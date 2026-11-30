@@ -1,0 +1,39 @@
+# Deletes every ci/ branch and every Actions artifact in this repository. Run it by hand from the Actions tab.
+name: Clean CI leftovers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete ci/ branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh api --paginate "repos/$REPO/git/matching-refs/heads/ci/" --jq '.[].ref' | while read -r ref; do
+            echo "deleting $ref"
+            gh api -X DELETE "repos/$REPO/git/${ref}"
+          done
+      - name: Delete every artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" --jq '.artifacts[].id' | while read -r id; do
+            echo "deleting artifact $id"
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id"
+          done
+      - name: What is left
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          echo "ci/ branches left: $(gh api "repos/$REPO/git/matching-refs/heads/ci/" --jq 'length')"
+          echo "artifacts left: $(gh api "repos/$REPO/actions/artifacts" --jq '.total_count')"
