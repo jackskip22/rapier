@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: MIT
+// Simulator UI tests and screenshot capture (iPhone and iPad) for the native Animation Maker,
+// Animated & HDR Viewer, Glitch Ring, and 3D Scene.
+import Foundation
+import XCTest
+
+@MainActor
+final class JPEGXLMakerFeaturesUITests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    override func tearDownWithError() throws {
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    func testAnimationMakerFromPhotosAndVideo() throws {
+        let kind = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        XCUIDevice.shared.orientation = .portrait
+
+        // 1. Photos into strip -> Boomerang -> Advanced -> Make JPEG XL
+        let app = XCUIApplication()
+        app.launchArguments = ["-JXLSampleMaker"]
+        app.launch()
+
+        let makeButton = app.buttons["jxl-maker-make"]
+        XCTAssertTrue(makeButton.waitForExistence(timeout: 30), "Animated maker did not load sample frames")
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-20-maker-strip")
+
+        let boomerang = app.buttons["jxl-maker-act-boomerang"]
+        if boomerang.waitForExistence(timeout: 5) {
+            boomerang.tap()
+        }
+
+        let advanced = app.descendants(matching: .any)["jxl-maker-advanced"].firstMatch
+        if advanced.waitForExistence(timeout: 5) {
+            advanced.tap()
+            sleep(1)
+            saveScreenshot(named: "\(kind)-jxl-21-maker-advanced")
+            advanced.tap()
+        }
+
+        makeButton.tap()
+        let afterNote = app.staticTexts["jxl-maker-after-note"]
+        XCTAssertTrue(afterNote.waitForExistence(timeout: 120), "Animated JPEG XL did not finish encoding")
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-22-maker-made")
+
+        // 2. AVFoundation video clip trimmer -> Add frames -> Make JPEG XL
+        app.terminate()
+        let videoApp = XCUIApplication()
+        videoApp.launchArguments = ["-JXLSampleMakerVideo"]
+        videoApp.launch()
+
+        let addFrames = videoApp.buttons["jxl-clip-add-frames"]
+        XCTAssertTrue(addFrames.waitForExistence(timeout: 30), "Video clip sheet did not appear")
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-23-maker-video-clip")
+
+        addFrames.tap()
+        let videoMake = videoApp.buttons["jxl-maker-make"]
+        XCTAssertTrue(videoMake.waitForExistence(timeout: 30), "Video frames did not land in strip")
+        videoMake.tap()
+
+        let videoAfter = videoApp.staticTexts["jxl-maker-after-note"]
+        XCTAssertTrue(videoAfter.waitForExistence(timeout: 120), "Video animated JPEG XL did not finish encoding")
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-24-maker-video-made")
+    }
+
+    func testViewerPlaysAnimatedJXLAndShowsHDRInPhotoScreen() throws {
+        let kind = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        XCUIDevice.shared.orientation = .portrait
+
+        // 1. Animated JPEG XL in JXLPhotoScreen
+        let animApp = XCUIApplication()
+        animApp.launchArguments = ["-JXLSampleViewerAnimated"]
+        animApp.launch()
+
+        let firstCell = animApp.buttons.matching(identifier: "jxl-photo").firstMatch
+        // A failed encode now lands as a failed photo, so a missing cell means the encode never returned.
+        XCTAssertTrue(firstCell.waitForExistence(timeout: 45), "Animated sample encode did not return within 45 s")
+        if (firstCell.value as? String) == "Failed" {
+            saveScreenshot(named: "\(kind)-jxl-30-viewer-animated-failed")
+            XCTFail("Animated sample encode failed; its reason is on the photo in \(kind)-jxl-30-viewer-animated-failed")
+            return
+        }
+        firstCell.tap()
+
+        let fullPhoto = animApp.images["jxl-photo-full"]
+        XCTAssertTrue(fullPhoto.waitForExistence(timeout: 20), "Animated JPEG XL did not open in photo screen")
+        let playToggle = animApp.buttons["jxl-viewer-play-toggle"]
+        XCTAssertTrue(playToggle.waitForExistence(timeout: 20), "Animated JPEG XL playback controls did not appear")
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-30-viewer-animated")
+
+        // 2. HDR JPEG XL in JXLPhotoScreen
+        animApp.terminate()
+        let hdrApp = XCUIApplication()
+        hdrApp.launchArguments = ["-JXLSampleViewerHDR"]
+        hdrApp.launch()
+
+        let brief = hdrApp.descendants(matching: .any)["jxl-brief"]
+        XCTAssertTrue(brief.waitForExistence(timeout: 90), "HDR sample did not finish converting")
+        let hdrCell = hdrApp.buttons.matching(identifier: "jxl-photo").firstMatch
+        XCTAssertTrue(hdrCell.waitForExistence(timeout: 15))
+        hdrCell.tap()
+
+        let hdrFull = hdrApp.images["jxl-photo-full"]
+        XCTAssertTrue(hdrFull.waitForExistence(timeout: 20), "HDR JPEG XL did not open in photo screen")
+        let hdrBadge = hdrApp.staticTexts["jxl-viewer-hdr-badge"]
+        XCTAssertTrue(hdrBadge.waitForExistence(timeout: 20), "HDR badge did not appear for HDR JPEG XL")
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-31-viewer-hdr")
+    }
+
+    func testGlitchRingAdjustmentAndCapture() throws {
+        let kind = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        XCUIDevice.shared.orientation = .portrait
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-JXLSampleGlitch"]
+        app.launch()
+
+        let ring = app.descendants(matching: .any)["jxl-glitch-ring"].firstMatch
+        XCTAssertTrue(ring.waitForExistence(timeout: 30), "Glitch adjustment ring did not mount")
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-40-glitch-ring")
+
+        // Single-gesture press + vertical drag on an outer segment
+        let start = ring.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.50))
+        let end = ring.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.22))
+        start.press(forDuration: 0.12, thenDragTo: end)
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-41-glitch-dragged")
+
+        let openCapture = app.buttons["jxl-glitch-open-capture"]
+        XCTAssertTrue(openCapture.waitForExistence(timeout: 10))
+        openCapture.tap()
+
+        let runCapture = app.buttons["jxl-glitch-capture-go"]
+        XCTAssertTrue(runCapture.waitForExistence(timeout: 10))
+        runCapture.tap()
+
+        let saveJXL = app.buttons["jxl-glitch-save-jxl"]
+        XCTAssertTrue(saveJXL.waitForExistence(timeout: 90), "Glitch capture did not finish encoding")
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-42-glitch-captured")
+    }
+
+    func testScenePanoramaCreatorLightAndDark() throws {
+        try runPanoramaCreatorFlow(darkMode: false)
+        try runPanoramaCreatorFlow(darkMode: true)
+    }
+
+    private func runPanoramaCreatorFlow(darkMode: Bool) throws {
+        let kind = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let suffix = darkMode ? "-dark" : ""
+        let themeArg = darkMode ? "-JXLColorSchemeDark" : "-JXLColorSchemeLight"
+        XCUIDevice.shared.orientation = .portrait
+
+        let sampleDir = try XCTUnwrap(
+            Bundle(for: Self.self).url(forResource: "PanoramaSample", withExtension: nil),
+            "PanoramaSample must be present in JPEGXLUITests bundle"
+        )
+
+        // 1. Empty state + verify exact tab order: Library, Animated, Scene, Glitch
+        let emptyApp = XCUIApplication()
+        emptyApp.launchArguments = ["-JXLSampleSceneEmpty", themeArg]
+        emptyApp.launch()
+
+        let chooseBtn = emptyApp.buttons["jxl-scene-choose-photos"]
+        XCTAssertTrue(chooseBtn.waitForExistence(timeout: 30), "Scene empty state did not mount")
+
+        assertTabOrder(in: emptyApp, isPad: kind == "ipad")
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-50-scene-empty\(suffix)")
+        emptyApp.terminate()
+
+        // 2. Choosing overlapping photos -> stitch -> Look Around -> Little Planet -> save JPEG XL
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-JXLSampleSceneChoosing",
+            "-JXLSampleSceneDir", sampleDir.path,
+            themeArg
+        ]
+        app.launch()
+
+        let stitchGo = app.buttons["jxl-scene-stitch-go"]
+        XCTAssertTrue(stitchGo.waitForExistence(timeout: 30), "Choosing photos sheet did not open")
+        let enableDeadline = Date().addingTimeInterval(20)
+        while Date() < enableDeadline && !stitchGo.isEnabled {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTAssertTrue(stitchGo.isEnabled, "Sample photos did not load into choosing sheet")
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-51-scene-choosing\(suffix)")
+
+        // Stitch overlapping photos into one seamless panorama
+        stitchGo.tap()
+        let lookAroundTile = app.buttons["jxl-scene-look-around"]
+        XCTAssertTrue(lookAroundTile.waitForExistence(timeout: 90), "Stitched panorama did not appear")
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-52-scene-panorama\(suffix)")
+
+        if kind == "ipad" {
+            let heroPreview = app.descendants(matching: .any)["jxl-scene-preview"].firstMatch
+            XCTAssertTrue(heroPreview.waitForExistence(timeout: 10), "iPad hero Look Around stage missing")
+            XCTAssertGreaterThan(
+                heroPreview.frame.height,
+                400,
+                "iPad hero Look Around stage should fill the left column, got height \(heroPreview.frame.height)"
+            )
+            let heroFrom = heroPreview.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.50))
+            let heroTo = heroPreview.coordinate(withNormalizedOffset: CGVector(dx: 0.40, dy: 0.50))
+            heroFrom.press(forDuration: 0.08, thenDragTo: heroTo)
+            let heroReset = app.buttons["jxl-scene-hero-reset"]
+            XCTAssertTrue(heroReset.waitForExistence(timeout: 10), "Dragging iPad hero Look Around did not pan live view")
+            heroReset.tap()
+        }
+
+        // Open Look Around and pan smoothly
+        lookAroundTile.tap()
+        let panoSurface = app.descendants(matching: .any)["jxl-scene-pano-surface"].firstMatch
+        XCTAssertTrue(panoSurface.waitForExistence(timeout: 30), "Look Around sheet did not open")
+        let dragFrom = panoSurface.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.50))
+        let dragTo = panoSurface.coordinate(withNormalizedOffset: CGVector(dx: 0.40, dy: 0.50))
+        dragFrom.press(forDuration: 0.08, thenDragTo: dragTo)
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-53-scene-look-around\(suffix)")
+
+        let panoDone = app.buttons["jxl-scene-pano-done"]
+        XCTAssertTrue(panoDone.waitForExistence(timeout: 10), "Look Around Done button missing")
+        panoDone.tap()
+
+        // Open Little Planet
+        let littlePlanetTile = app.buttons["jxl-scene-little-planet"]
+        XCTAssertTrue(littlePlanetTile.waitForExistence(timeout: 15), "Little Planet button missing")
+        littlePlanetTile.tap()
+        let planetSurface = app.descendants(matching: .any)["jxl-scene-planet-surface"].firstMatch
+        XCTAssertTrue(planetSurface.waitForExistence(timeout: 30), "Little Planet sheet did not open")
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-54-scene-little-planet\(suffix)")
+
+        let planetDone = app.buttons["jxl-scene-planet-done"]
+        XCTAssertTrue(planetDone.waitForExistence(timeout: 10), "Little Planet Done button missing")
+        planetDone.tap()
+
+        // Save finished panorama as JPEG XL
+        let saveButton = app.buttons["jxl-scene-save"]
+        XCTAssertTrue(saveButton.waitForExistence(timeout: 15), "Save JPEG XL button missing")
+        saveButton.tap()
+
+        let openRowButton = app.buttons["jxl-scene-row-open-0"]
+        let noteLabel = app.staticTexts["jxl-scene-row-note-0"]
+        if !openRowButton.waitForExistence(timeout: 120) {
+            // The row note carries the encode's progress or the engine's reason for a failure.
+            let note = noteLabel.exists ? noteLabel.label : "no row note"
+            saveScreenshot(named: "\(kind)-jxl-55-scene-save-stuck\(suffix)")
+            XCTFail("Panorama JPEG XL save did not complete in 120 s; row note: \(note)")
+            return
+        }
+        XCTAssertTrue(noteLabel.waitForExistence(timeout: 10), "Saved panorama note missing")
+        XCTAssertTrue(
+            noteLabel.label.contains("KB") || noteLabel.label.contains("MB"),
+            "Expected saved file size in note, got: \(noteLabel.label)"
+        )
+        sleep(1)
+        saveScreenshot(named: "\(kind)-jxl-55-scene-saved\(suffix)")
+    }
+
+    private func assertTabOrder(in app: XCUIApplication, isPad: Bool) {
+        let names = ["Library", "Animated", "Scene", "Glitch"]
+        let useTabBar = !isPad && app.tabBars.firstMatch.waitForExistence(timeout: 5)
+        let container: XCUIElementQuery = useTabBar ? app.tabBars.firstMatch.buttons : app.buttons
+        var midXs: [CGFloat] = []
+        for name in names {
+            let tab = container[name].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 10), "Tab '\(name)' missing")
+            midXs.append(tab.frame.midX)
+        }
+        XCTAssertLessThan(midXs[0], midXs[1], "Library must come before Animated: \(midXs)")
+        XCTAssertLessThan(midXs[1], midXs[2], "Animated must come before Scene: \(midXs)")
+        XCTAssertLessThan(midXs[2], midXs[3], "Scene must come before Glitch: \(midXs)")
+    }
+
+    private func saveScreenshot(named name: String) {
+        jxlDismissAppleKeyboardTipIfPresent()
+        let shot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

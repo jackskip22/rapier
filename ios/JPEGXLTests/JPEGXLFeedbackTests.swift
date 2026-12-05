@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT
+// Feedback: the URL the app opens decodes to the report Rapier's feedback page expects, and that report passes the
+// checks `repo/feedback-server.js` makes (kind, message length in UTF-16 units and UTF-8 bytes, version, source, id).
+import Foundation
+import XCTest
+@testable import JPEGXL
+
+final class JPEGXLFeedbackTests: XCTestCase {
+    private let fixedID = "3f2b8c1e-6d4a-4b7e-9a10-5c2d8e7f1a42"
+
+    /// The page's fragment, decoded the way `feedback.html` decodes it: base64url, no padding, UTF-8 JSON.
+    private func decode(_ url: URL) throws -> [String: String] {
+        let text = url.absoluteString
+        XCTAssertTrue(text.hasPrefix("https://rapier.website/feedback#r="))
+        var fragment = String(text.dropFirst("https://rapier.website/feedback#r=".count))
+        XCTAssertFalse(fragment.contains("="), "no padding")
+        XCTAssertFalse(fragment.contains("+") || fragment.contains("/"), "base64url alphabet")
+        fragment = fragment.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while fragment.count % 4 != 0 { fragment += "=" }
+        let data = try XCTUnwrap(Data(base64Encoded: fragment))
+        return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: String])
+    }
+
+    func testURLDecodesToTheReportJSON() throws {
+        let report = JXLFeedbackReport(kind: .idea, message: "  Add a dark icon.  ", version: "8.5.0", id: fixedID)
+        let body = try decode(try report.url())
+        XCTAssertEqual(body, ["kind": "idea", "message": "Add a dark icon.", "version": "8.5.0", "source": "jpegxl-ios", "id": fixedID])
+    }
+
+    func testPassesTheServersChecks() throws {
+        let messages = ["It stops at 40 percent.", String(repeating: "a", count: 1600), "Caf\u{00E9} \u{1F4F7} \u{65E5}\u{672C}\u{8A9E}"]
+        for kind in JXLFeedbackKind.allCases {
+            for message in messages {
+                let report = JXLFeedbackReport(kind: kind, message: message, id: JXLFeedbackReport.newID())
+                let url = try report.url()
+                let body = try decode(url)
+                // feedback-server.js: kinds, message, version, source, id.
+                XCTAssertTrue(["bug", "idea", "other"].contains(body["kind"]))
+                let text = try XCTUnwrap(body["message"])
+                XCTAssertEqual(text, text.trimmingCharacters(in: .whitespacesAndNewlines))
+                XCTAssertFalse(text.isEmpty)
+                XCTAssertLessThanOrEqual(text.utf16.count, 1600)
+                XCTAssertLessThanOrEqual(text.utf8.count, 3000)
+                let version = try XCTUnwrap(body["version"])
+                XCTAssertTrue(version.range(of: "^[0-9a-zA-Z.\\-]+$", options: .regularExpression) != nil)
+                XCTAssertLessThanOrEqual(version.count, 40)
+                let source = try XCTUnwrap(body["source"])
+                XCTAssertTrue(source.range(of: "^[a-zA-Z0-9-]+$", options: .regularExpression) != nil)
+                XCTAssertLessThanOrEqual(source.count, 32)
+                let id = try XCTUnwrap(body["id"])
+                XCTAssertTrue(id.range(of: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                                       options: [.regularExpression, .caseInsensitive]) != nil)
+                XCTAssertLessThan(try report.json().count, 3800)
+            }
+        }
+    }
+
+    func testLimitsMatchTheServer() throws {
+        XCTAssertNoThrow(try JXLFeedbackReport(kind: .bug, message: String(repeating: "a", count: 1600)).url())
+        XCTAssertThrowsError(try JXLFeedbackReport(kind: .bug, message: String(repeating: "a", count: 1601)).url()) {
+            XCTAssertEqual($0 as? JXLFeedbackError, .tooLong)
+        }
+        // 1,001 three-byte characters is under 1,600 characters and over 3,000 bytes.
+        XCTAssertThrowsError(try JXLFeedbackReport(kind: .bug, message: String(repeating: "\u{65E5}", count: 1001)).url()) {
+            XCTAssertEqual($0 as? JXLFeedbackError, .tooLong)
+        }
+        XCTAssertThrowsError(try JXLFeedbackReport(kind: .bug, message: " \n ").url()) {
+            XCTAssertEqual($0 as? JXLFeedbackError, .empty)
+        }
+        XCTAssertTrue(JXLFeedbackReport.isAcceptable("Works."))
+        XCTAssertFalse(JXLFeedbackReport.isAcceptable("   "))
+        XCTAssertFalse(JXLFeedbackReport.isAcceptable(String(repeating: "a", count: 1601)))
+    }
+
+    func testVersionIsCleanedAndNeverEmpty() {
+        XCTAssertEqual(JXLFeedbackReport.cleanVersion("8.5.0"), "8.5.0")
+        XCTAssertEqual(JXLFeedbackReport.cleanVersion("8.5.0 (3)"), "8.5.03")
+        XCTAssertEqual(JXLFeedbackReport.cleanVersion(""), "0")
+        XCTAssertEqual(JXLFeedbackReport.cleanVersion(String(repeating: "1", count: 60)).count, 40)
+    }
+
+    func testEachDraftGetsItsOwnIDAndARetryKeepsIt() throws {
+        XCTAssertNotEqual(JXLFeedbackReport.newID(), JXLFeedbackReport.newID())
+        let first = JXLFeedbackReport(kind: .bug, message: "Same draft", version: "8.5.0", id: fixedID)
+        let again = JXLFeedbackReport(kind: .bug, message: "Same draft", version: "8.5.0", id: fixedID)
+        XCTAssertEqual(try first.url(), try again.url())
+    }
+
+    func testTheAppSendsItsOwnSourceAndTheBundlesVersion() throws {
+        let report = JXLFeedbackReport(kind: .other, message: "Hello")
+        let body = try decode(try report.url())
+        XCTAssertEqual(body["source"], "jpegxl-ios")
+        XCTAssertEqual(body["version"], JXLFeedbackReport.cleanVersion(JXLFeedbackReport.appVersion))
+    }
+}

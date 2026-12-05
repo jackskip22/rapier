@@ -1,0 +1,1881 @@
+// SPDX-License-Identifier: MIT
+// Typed off-main-thread Swift async interface around rapier-jxl.
+// Heavy work (ImageIO 16-bit admission, DNG 1.7 TIFF/SOF3 unpacking, SHA-256/MD5 digests, loopback HTTP
+// binary transport, and WebAssembly SIMD + optional WebGPU execution in `com.apple.WebKit.WebContent`)
+// runs off the main thread; only lightweight `WKWebView` lifecycle and JSON control envelopes touch `@MainActor`.
+import Foundation
+import UIKit
+import WebKit
+
+public protocol JXLEngineProtocol: Sendable {
+    func encode(
+        _ data: Data,
+        fileName: String?,
+        options: JXLEncodeOptions,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) async throws -> JXLEncodeOutput
+
+    func encodeFile(
+        at url: URL,
+        options: JXLEncodeOptions,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) async throws -> JXLEncodeOutput
+
+    func recompressJPEG(
+        _ jpegData: Data,
+        effort: Int,
+        gainMap: Bool,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) async throws -> JXLEncodeOutput
+
+    func encodeProRAWDNG(
+        _ dngData: Data,
+        options: JXLEncodeOptions,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) async throws -> JXLEncodeOutput
+
+    func decodeProRAWDNG(_ dngData: Data) async throws -> JXLDNGDecodedRawImage
+
+    func restoreJPEG(_ jxlData: Data) async throws -> Data
+    func decode(_ jxlData: Data) async throws -> JXLDecodedImage
+    func inspect(_ jxlData: Data) async throws -> JXLHeaderInfo
+    func verifyArchiveCandidate(originalData: Data, encodedJXL: Data) async throws -> Bool
+
+    func encodeAnimation(
+        width: Int,
+        height: Int,
+        loops: Int,
+        frames: [JXLAnimationFrameInput],
+        options: JXLEncodeOptions,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) async throws -> JXLAnimationEncodeOutput
+
+    func decodeAnimation(_ jxlData: Data) async throws -> JXLDecodedAnimation
+    func decodeHDR(_ jxlData: Data) async throws -> JXLDecodedHDRImage
+    func encodeRGBA8(
+        _ rgbaBytes: Data,
+        width: Int,
+        height: Int,
+        options: JXLEncodeOptions,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) async throws -> JXLEncodeOutput
+
+    func probeMediabunnyVideo(
+        at url: URL,
+        mimeType: String,
+        includePoster: Bool
+    ) async throws -> JXLMediabunnyVideoInfo
+
+    func readMediabunnyVideo(
+        at url: URL,
+        mimeType: String,
+        startSeconds: Double,
+        endSeconds: Double,
+        fps: Int,
+        longSide: Int,
+        budget: Int,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) async throws -> JXLMediabunnyVideoFrames
+}
+
+public extension JXLEngineProtocol {
+    func encodeAnimation(
+        width: Int,
+        height: Int,
+        loops: Int = 0,
+        frames: [JXLAnimationFrameInput],
+        options: JXLEncodeOptions = JXLEncodeOptions(),
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> JXLAnimationEncodeOutput {
+        try await JXLEngine.shared.encodeAnimation(
+            width: width,
+            height: height,
+            loops: loops,
+            frames: frames,
+            options: options,
+            onProgress: onProgress
+        )
+    }
+    func encodeProRAWDNG(
+        _ dngData: Data,
+        options: JXLEncodeOptions = JXLEncodeOptions(),
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> JXLEncodeOutput {
+        var opts = options
+        opts.preserveProRAWDNG = true
+        return try await encode(dngData, fileName: "Image.DNG", options: opts, onProgress: onProgress)
+    }
+
+    func decodeProRAWDNG(_ dngData: Data) async throws -> JXLDNGDecodedRawImage {
+        try await JXLEngine.shared.decodeProRAWDNG(dngData)
+    }
+
+    func decodeAnimation(_ jxlData: Data) async throws -> JXLDecodedAnimation {
+        try await JXLEngine.shared.decodeAnimation(jxlData)
+    }
+
+    func decodeHDR(_ jxlData: Data) async throws -> JXLDecodedHDRImage {
+        try await JXLEngine.shared.decodeHDR(jxlData)
+    }
+
+    func encodeRGBA8(
+        _ rgbaBytes: Data,
+        width: Int,
+        height: Int,
+        options: JXLEncodeOptions = JXLEncodeOptions(),
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> JXLEncodeOutput {
+        try await JXLEngine.shared.encodeRGBA8(
+            rgbaBytes,
+            width: width,
+            height: height,
+            options: options,
+            onProgress: onProgress
+        )
+    }
+
+    func probeMediabunnyVideo(
+        at url: URL,
+        mimeType: String,
+        includePoster: Bool = true
+    ) async throws -> JXLMediabunnyVideoInfo {
+        try await JXLEngine.shared.probeMediabunnyVideo(
+            at: url,
+            mimeType: mimeType,
+            includePoster: includePoster
+        )
+    }
+
+    func readMediabunnyVideo(
+        at url: URL,
+        mimeType: String,
+        startSeconds: Double,
+        endSeconds: Double,
+        fps: Int,
+        longSide: Int,
+        budget: Int,
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> JXLMediabunnyVideoFrames {
+        try await JXLEngine.shared.readMediabunnyVideo(
+            at: url,
+            mimeType: mimeType,
+            startSeconds: startSeconds,
+            endSeconds: endSeconds,
+            fps: fps,
+            longSide: longSide,
+            budget: budget,
+            onProgress: onProgress
+        )
+    }
+}
+
+public struct JXLEngineCapabilities: Equatable, Sendable {
+    public let wasmSIMD: Bool
+    public let webGPU: Bool
+    public let isSecureContext: Bool
+}
+
+private final class WeakMessageProxy: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(target: WKScriptMessageHandler) {
+        self.target = target
+        super.init()
+    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+@MainActor
+private final class EngineWebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    private static let handlerName = "rapierJXL"
+    private let pageURL: URL
+    private let expectedPort: Int
+    private var webView: WKWebView?
+    private var starting = false
+    private var readyWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+    private var activeJob: (
+        id: String,
+        continuation: CheckedContinuation<[String: Any], Error>,
+        onProgress: (@Sendable (Double) -> Void)?,
+        onStarted: (@Sendable (String) -> Void)?
+    )?
+    private var memoryWarningObserver: NSObjectProtocol?
+
+    init(pageURL: URL, expectedPort: Int) {
+        self.pageURL = pageURL
+        self.expectedPort = expectedPort
+        super.init()
+        self.memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.activeJob == nil else { return }
+                self.recycleIfIdle()
+            }
+        }
+    }
+
+    deinit {
+        if let obs = memoryWarningObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
+
+    func ensureReady() async throws {
+        if webView != nil && !starting { return }
+        if !starting {
+            starting = true
+            let controller = WKUserContentController()
+            controller.add(WeakMessageProxy(target: self), name: Self.handlerName)
+
+            let config = WKWebViewConfiguration()
+            config.userContentController = controller
+            config.defaultWebpagePreferences.allowsContentJavaScript = true
+            config.preferences.javaScriptCanOpenWindowsAutomatically = false
+            config.suppressesIncrementalRendering = true
+
+            let wk = WKWebView(frame: .zero, configuration: config)
+            wk.navigationDelegate = self
+            #if DEBUG
+            wk.isInspectable = true
+            #endif
+            self.webView = wk
+            wk.load(URLRequest(url: pageURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
+        }
+
+        let waiterId = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    cont.resume(throwing: CancellationError())
+                } else {
+                    readyWaiters[waiterId] = cont
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.readyWaiters.removeValue(forKey: waiterId)?.resume(throwing: CancellationError())
+            }
+        }
+    }
+
+    func dispatchJob(
+        id: String,
+        payloadJSON: String,
+        onStarted: (@Sendable (String) -> Void)?,
+        onProgress: (@Sendable (Double) -> Void)?,
+        onCancel: (@Sendable () -> Void)? = nil
+    ) async throws -> [String: Any] {
+        try await ensureReady()
+        do {
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (cont: CheckedContinuation<[String: Any], Error>) in
+                    guard let webView else {
+                        cont.resume(throwing: JXLError(code: "JXL_BRIDGE", message: "The WebContent process stopped before dispatch."))
+                        return
+                    }
+                    if Task.isCancelled {
+                        onCancel?()
+                        cont.resume(throwing: CancellationError())
+                        return
+                    }
+                    self.activeJob = (id, cont, onProgress, onStarted)
+                    webView.evaluateJavaScript("window.rapierJXL && window.rapierJXL.run(\(payloadJSON));", completionHandler: nil)
+                }
+            } onCancel: {
+                onCancel?()
+                Task { @MainActor [weak self] in
+                    self?.webView?.evaluateJavaScript("window.rapierJXL && window.rapierJXL.cancel(\"\(id)\");", completionHandler: nil)
+                }
+            }
+        } catch let error as JXLError where error.code == "JXL_CANCELED" {
+            throw CancellationError()
+        }
+    }
+
+    func recycleWorker() {
+        guard activeJob == nil else { return }
+        if let webView {
+            webView.stopLoading()
+            webView.configuration.userContentController.removeAllScriptMessageHandlers()
+        }
+        webView = nil
+        starting = false
+    }
+
+    private func recycleIfIdle() {
+        guard activeJob == nil && readyWaiters.isEmpty else { return }
+        recycleWorker()
+    }
+
+    #if DEBUG
+    func simulateWebContentTerminationForTesting() {
+        guard let webView else { return }
+        let killSel = NSSelectorFromString("_killWebContentProcess")
+        if webView.responds(to: killSel) {
+            webView.perform(killSel)
+        }
+        webViewWebContentProcessDidTerminate(webView)
+    }
+    #endif
+
+    // MARK: - WKScriptMessageHandler & WKNavigationDelegate
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        let origin = message.frameInfo.securityOrigin
+        guard origin.protocol.lowercased() == "http",
+              origin.host == "127.0.0.1",
+              origin.port == expectedPort,
+              let raw = message.body as? String,
+              let data = raw.data(using: .utf8),
+              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return
+        }
+
+        switch dict["type"] as? String {
+        case "ready":
+            starting = false
+            let waiters = readyWaiters.values
+            readyWaiters.removeAll()
+            waiters.forEach { $0.resume() }
+
+        case "started":
+            if let id = dict["id"] as? String, activeJob?.id == id {
+                activeJob?.onStarted?(id)
+            }
+
+        case "progress":
+            if let id = dict["id"] as? String,
+               activeJob?.id == id,
+               let fraction = (dict["fraction"] as? NSNumber)?.doubleValue {
+                activeJob?.onProgress?(fraction)
+            }
+
+        case "done":
+            if let id = dict["id"] as? String, let current = activeJob, current.id == id {
+                activeJob = nil
+                let meta = (dict["meta"] as? [String: Any]) ?? [:]
+                current.continuation.resume(returning: meta)
+            }
+
+        case "error":
+            let code = (dict["code"] as? String) ?? "JXL_INTERNAL"
+            let errMsg = (dict["message"] as? String) ?? "Unknown worker failure."
+            let err = JXLError(code: code, message: errMsg)
+            if let id = dict["id"] as? String, let current = activeJob, current.id == id {
+                activeJob = nil
+                current.continuation.resume(throwing: err)
+            } else {
+                teardown(with: err)
+            }
+
+        default:
+            break
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard webView === self.webView else { return }
+        teardown(with: JXLError(code: "JXL_BRIDGE", message: "Engine page failed to load: \(error.localizedDescription)"))
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard webView === self.webView else { return }
+        teardown(with: JXLError(code: "JXL_BRIDGE", message: "Engine navigation failed: \(error.localizedDescription)"))
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === self.webView else { return }
+        teardown(with: JXLError(code: "JXL_BRIDGE", message: "WebContent process terminated; the next call starts a fresh worker."))
+    }
+
+    private func teardown(with error: JXLError) {
+        let old = webView
+        webView = nil
+        starting = false
+        old?.stopLoading()
+        let waiters = readyWaiters.values
+        readyWaiters.removeAll()
+        let running = activeJob
+        activeJob = nil
+        waiters.forEach { $0.resume(throwing: error) }
+        running?.continuation.resume(throwing: error)
+    }
+}
+
+public actor JXLEngine: JXLEngineProtocol {
+    public static let shared = JXLEngine()
+
+    private let bundleDirectoryOverride: URL?
+    public private(set) var memoryGuard: JXLMemoryGuard
+    private var server: JXLLoopbackServer?
+    private var webHost: EngineWebHost?
+
+    private var isBusy = false
+    private var turnQueue: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
+
+    /// Test hook notified when the Web Worker begins executing a job.
+    var onJobStarted: (@Sendable (String) -> Void)?
+    private var maxJobOutputBytesOverride: Int?
+
+    public init(bundleDirectory: URL? = nil, memoryGuard: JXLMemoryGuard = JXLMemoryGuard()) {
+        self.bundleDirectoryOverride = bundleDirectory
+        self.memoryGuard = memoryGuard
+    }
+
+    public func updateMemoryGuard(_ guardInstance: JXLMemoryGuard) {
+        self.memoryGuard = guardInstance
+    }
+
+    public func setOnJobStarted(_ callback: (@Sendable (String) -> Void)?) {
+        self.onJobStarted = callback
+    }
+
+    func setMaxJobOutputBytesForTesting(_ limit: Int?) {
+        self.maxJobOutputBytesOverride = limit
+    }
+
+    var loopbackEndpointForTesting: (port: UInt16, token: String)? {
+        guard let srv = server else { return nil }
+        return (srv.port, srv.capabilityToken)
+    }
+
+    public func warmUp() async throws {
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+        let (_, host) = try await ensureRuntime()
+        try await host.ensureReady()
+    }
+
+    public func probeCapabilities() async throws -> JXLEngineCapabilities {
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+        let (srv, host) = try await ensureRuntime()
+        let id = UUID().uuidString.lowercased()
+        defer { srv.clearJobBuffers(jobId: id) }
+        let meta = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: ["id": id, "op": "probe"],
+            id: id,
+            expectedOutputs: [],
+            onProgress: nil
+        )
+        return JXLEngineCapabilities(
+            wasmSIMD: (meta["wasmSimd"] as? Bool) ?? false,
+            webGPU: (meta["webgpu"] as? Bool) ?? false,
+            isSecureContext: (meta["isSecureContext"] as? Bool) ?? false
+        )
+    }
+
+    public func encode(
+        _ data: Data,
+        fileName: String? = nil,
+        options: JXLEncodeOptions = JXLEncodeOptions(),
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> JXLEncodeOutput {
+        try validateOptions(options)
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+
+        let keepDNG = options.effectivePreserveProRAWDNG
+            && options.longerSide == nil
+            && options.maxBytes == nil
+            && !options.removeLocation
+            && options.crop == nil
+        let stripLoc = options.removeLocation
+        let guardSnapshot = self.memoryGuard
+        let effort = options.effort
+        let maxPx = options.maxPixels
+        let side = options.longerSide
+        let cropSpec = options.crop
+        let admitted = try await Task.detached(priority: .userInitiated) {
+            try JXLImageAdmission.admit(
+                data: data,
+                fileName: fileName,
+                preserveProRAWDNG: keepDNG,
+                removeLocation: stripLoc,
+                memoryGuard: guardSnapshot,
+                effort: effort,
+                maxPixels: maxPx,
+                longerSide: side,
+                crop: cropSpec
+            )
+        }.value
+        return try await runEncode(admitted: admitted, options: options, alreadyHoldingTurn: true, onProgress: onProgress)
+    }
+
+    public func encodeFile(
+        at url: URL,
+        options: JXLEncodeOptions = JXLEncodeOptions(),
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> JXLEncodeOutput {
+        try validateOptions(options)
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+
+        let keepDNG = options.effectivePreserveProRAWDNG
+            && options.longerSide == nil
+            && options.maxBytes == nil
+            && !options.removeLocation
+            && options.crop == nil
+        let stripLoc = options.removeLocation
+        let guardSnapshot = self.memoryGuard
+        let effort = options.effort
+        let maxPx = options.maxPixels
+        let side = options.longerSide
+        let cropSpec = options.crop
+        let admitted = try await Task.detached(priority: .userInitiated) {
+            try JXLImageAdmission.admit(
+                fileURL: url,
+                preserveProRAWDNG: keepDNG,
+                removeLocation: stripLoc,
+                memoryGuard: guardSnapshot,
+                effort: effort,
+                maxPixels: maxPx,
+                longerSide: side,
+                crop: cropSpec
+            )
+        }.value
+        return try await runEncode(admitted: admitted, options: options, alreadyHoldingTurn: true, onProgress: onProgress)
+    }
+
+    public func encodeProRAWDNG(
+        _ dngData: Data,
+        options: JXLEncodeOptions = JXLEncodeOptions(),
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> JXLEncodeOutput {
+        try validateOptions(options)
+        let info = try JXLDNGConverter.inspect(data: dngData)
+        return try await runProRAWDNGEncode(
+            dngData: dngData,
+            width: info.width,
+            height: info.height,
+            bitDepth: info.bitsPerSample,
+            tileWidth: info.tileWidth,
+            tileHeight: info.tileHeight,
+            options: options,
+            onProgress: onProgress
+        )
+    }
+
+    public func decodeProRAWDNG(_ dngData: Data) async throws -> JXLDNGDecodedRawImage {
+        guard !dngData.isEmpty else {
+            throw JXLError(code: "JXL_INPUT", message: "DNG input is empty.")
+        }
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+
+        let (srv, host) = try await ensureRuntime()
+        return try await JXLDNGConverter.decodeRawImage(dngData: dngData) { [weak self] jxlChunk, expW, expH, expCh, bits, sf in
+            guard let self else {
+                throw JXLError(code: "JXL_BRIDGE", message: "Engine was deallocated during DNG tile decode.")
+            }
+            return try await self.runRawTileDecodeLocked(
+                srv: srv,
+                host: host,
+                jxlBytes: jxlChunk,
+                expectedWidth: expW,
+                expectedHeight: expH,
+                expectedChannels: expCh,
+                bitDepth: bits,
+                sampleFormat: sf
+            )
+        }
+    }
+
+    public func encodeAnimation(
+        width: Int,
+        height: Int,
+        loops: Int = 0,
+        frames: [JXLAnimationFrameInput],
+        options: JXLEncodeOptions = JXLEncodeOptions(),
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> JXLAnimationEncodeOutput {
+        try validateOptions(options)
+        guard width > 0, height > 0 else {
+            throw JXLError(code: "JXL_DIMENSIONS", message: "Animation dimensions must be positive.")
+        }
+        guard !frames.isEmpty, frames.count <= 3600 else {
+            throw JXLError(code: "JXL_FRAMING", message: "Animation requires between 1 and 3600 frames.")
+        }
+        let pixelsPerFrame = width * height
+        guard pixelsPerFrame <= 24_000_000, pixelsPerFrame * frames.count <= 80_000_000 else {
+            throw JXLError(code: "JXL_DIMENSIONS", message: "Animation exceeds frame or memory limits.")
+        }
+        let frameByteCount = pixelsPerFrame * 4
+        for (idx, frame) in frames.enumerated() where frame.rgbaBytes.count != frameByteCount {
+            throw JXLError(
+                code: "JXL_INPUT",
+                message: "Frame \(idx + 1) raster size (\(frame.rgbaBytes.count)) does not match \(width)x\(height) RGBA."
+            )
+        }
+
+        let clampedEffort = min(9, max(1, options.effort))
+        let totalRawBytes = frameByteCount * frames.count
+        let shouldRecycle = totalRawBytes >= 64 * 1_048_576
+
+        let tempDir = FileManager.default.temporaryDirectory
+        try JXLDiskSpace.ensureAvailable(requiredBytes: Int64(totalRawBytes), at: tempDir)
+        let tempURL = tempDir
+            .appendingPathComponent("jxl-anim-in-\(UUID().uuidString.lowercased()).rgba", isDirectory: false)
+        guard FileManager.default.createFile(atPath: tempURL.path, contents: nil) else {
+            try JXLDiskSpace.ensureAvailable(requiredBytes: max(1, Int64(totalRawBytes)), at: tempDir)
+            throw JXLError(code: "JXL_IO", message: "Could not create temporary animation frame file.")
+        }
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        do {
+            let handle = try FileHandle(forWritingTo: tempURL)
+            defer { try? handle.close() }
+            for frame in frames {
+                try Task.checkCancellation()
+                try handle.write(contentsOf: frame.rgbaBytes)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw JXLDiskSpace.normalizeWriteError(error)
+        }
+
+        let durations = frames.map(\.durationMs)
+        let clampedLoops = max(0, min(65_535, loops))
+
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+
+        let (srv, host) = try await ensureRuntime()
+        let id = UUID().uuidString.lowercased()
+        srv.registerInput(key: id, source: .file(tempURL, byteCount: totalRawBytes))
+        defer {
+            srv.clearJobBuffers(jobId: id)
+            if shouldRecycle {
+                Task { @MainActor in host.recycleWorker() }
+            }
+        }
+
+        var jsOptions: [String: Any] = [
+            "effort": clampedEffort,
+        ]
+        if !options.allowWebGPU {
+            jsOptions["webgpu"] = false
+        }
+        switch options.fidelity {
+        case .exact:
+            jsOptions["fidelity"] = "exact"
+        case .lossy(let q):
+            jsOptions["quality"] = q
+        case .ssimulacra2(let s2):
+            jsOptions["ssimulacra2"] = s2
+        }
+
+        let job: [String: Any] = [
+            "id": id,
+            "op": "encodeAnimation",
+            "mime": "application/x-rgba-animation",
+            "animationSpec": [
+                "width": width,
+                "height": height,
+                "loops": clampedLoops,
+                "durations": durations,
+                "colorSpace": "srgb",
+            ],
+            "options": jsOptions,
+        ]
+
+        let meta = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: job,
+            id: id,
+            expectedOutputs: ["result"],
+            onProgress: onProgress
+        )
+        guard let outBytes = srv.takeOutput(jobId: id, kind: "result"), JXLSignature.isValidJPEGXL(outBytes) else {
+            throw JXLError(code: "JXL_BRIDGE", message: "Worker finished animation encode without valid JPEG XL output.")
+        }
+
+        return JXLAnimationEncodeOutput(
+            bytes: outBytes,
+            width: (meta["width"] as? NSNumber)?.intValue ?? width,
+            height: (meta["height"] as? NSNumber)?.intValue ?? height,
+            frameCount: (meta["frameCount"] as? NSNumber)?.intValue ?? frames.count,
+            loops: (meta["loops"] as? NSNumber)?.intValue ?? clampedLoops,
+            sha256: JXLDigest.sha256Hex(outBytes)
+        )
+    }
+
+    public func encodeRGBA8(
+        _ rgbaBytes: Data,
+        width: Int,
+        height: Int,
+        options: JXLEncodeOptions = JXLEncodeOptions(),
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> JXLEncodeOutput {
+        try validateOptions(options)
+        guard width > 0, height > 0, rgbaBytes.count == width * height * 4 else {
+            throw JXLError(code: "JXL_INPUT", message: "RGBA8 buffer does not match \(width)x\(height).")
+        }
+        let admitted = JXLAdmittedSource.decodedPixels(
+            rgbaBytes: rgbaBytes,
+            width: width,
+            height: height,
+            bitDepth: 8,
+            colorSpace: "srgb",
+            transferFunction: nil,
+            iccProfile: nil,
+            exifBytes: nil,
+            xmpPacket: nil,
+            locationRemoved: false,
+            originalBytes: rgbaBytes.count
+        )
+        var cleanOpts = options
+        cleanOpts.preserveMetadata = false
+        return try await runEncode(admitted: admitted, options: cleanOpts, onProgress: onProgress)
+    }
+
+    public func encodeImage(
+        _ image: UIImage,
+        options: JXLEncodeOptions = JXLEncodeOptions(),
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> JXLEncodeOutput {
+        guard let pngData = image.pngData() else {
+            throw JXLError(code: "JXL_INPUT", message: "UIImage contains no PNG-representable raster.")
+        }
+        return try await encode(pngData, fileName: "Image.png", options: options, onProgress: onProgress)
+    }
+
+    public func recompressJPEG(
+        _ jpegData: Data,
+        effort: Int = 7,
+        gainMap: Bool = true,
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> JXLEncodeOutput {
+        guard (1...9).contains(effort) else {
+            throw JXLError(code: "JXL_OPTIONS", message: "JPEG lossless recompression effort must be 1...9.")
+        }
+        guard !jpegData.isEmpty else {
+            throw JXLError(code: "JXL_INPUT", message: "JPEG input is empty.")
+        }
+
+        if JXLImageAdmission.requiresColorManagedJPEGDecode(data: jpegData) {
+            throw JXLError(
+                code: "JXL_UNSUPPORTED",
+                message: "CMYK or non-YCbCr JPEG requires color-managed pixel conversion instead of lossless YCbCr recompression."
+            )
+        }
+        let admitted = try JXLImageAdmission.admit(data: jpegData, fileName: "input.jpg", preserveProRAWDNG: false)
+        let (w, h): (Int, Int)
+        switch admitted {
+        case .passThroughData(_, _, let width, let height, _, let isJPEG) where isJPEG:
+            w = width
+            h = height
+        default:
+            throw JXLError(
+                code: "JXL_UNSUPPORTED",
+                message: "JPEG input requires color-managed pixel conversion."
+            )
+        }
+        let memEst = try memoryGuard.checkAdmission(
+            width: w,
+            height: h,
+            bitDepth: 8,
+            effort: effort,
+            isLosslessJPEGRecompress: true,
+            hostDecodedPixels: false,
+            inputFileBytes: jpegData.count
+        )
+
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+
+        let (srv, host) = try await ensureRuntime()
+        let id = UUID().uuidString.lowercased()
+        srv.registerInput(key: id, source: .data(jpegData))
+        defer {
+            srv.clearJobBuffers(jobId: id)
+            if memEst.recycleWorkerAfterJob {
+                Task { @MainActor in host.recycleWorker() }
+            }
+        }
+
+        let job: [String: Any] = [
+            "id": id,
+            "op": "recompress",
+            "mime": "image/jpeg",
+            "options": [
+                "effort": effort,
+                "gainMap": gainMap,
+            ],
+        ]
+        let meta = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: job,
+            id: id,
+            expectedOutputs: ["result"],
+            onProgress: onProgress
+        )
+        guard let outBytes = srv.takeOutput(jobId: id, kind: "result"), JXLSignature.isValidJPEGXL(outBytes) else {
+            throw JXLError(code: "JXL_BRIDGE", message: "Worker finished JPEG recompression without valid JPEG XL bytes.")
+        }
+
+        return JXLEncodeOutput(
+            bytes: outBytes,
+            width: (meta["width"] as? NSNumber)?.intValue ?? w,
+            height: (meta["height"] as? NSNumber)?.intValue ?? h,
+            kept: .jpegBytes,
+            meetsTarget: (meta["meetsTarget"] as? Bool) ?? true,
+            sha256: JXLDigest.sha256Hex(outBytes),
+            originalBytes: jpegData.count,
+            usedWebGPU: false
+        )
+    }
+
+    public func restoreJPEG(_ jxlData: Data) async throws -> Data {
+        guard !jxlData.isEmpty else {
+            throw JXLError(code: "JXL_INPUT", message: "JPEG XL input is empty.")
+        }
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+
+        let (srv, host) = try await ensureRuntime()
+        let id = UUID().uuidString.lowercased()
+        srv.registerInput(key: id, source: .data(jxlData))
+        defer { srv.clearJobBuffers(jobId: id) }
+
+        let job: [String: Any] = ["id": id, "op": "restore", "mime": "image/jxl"]
+        _ = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: job,
+            id: id,
+            expectedOutputs: ["result"],
+            onProgress: nil
+        )
+        guard let restored = srv.takeOutput(jobId: id, kind: "result"), JXLSignature.isJPEG(restored) else {
+            throw JXLError(code: "JXL_RECONSTRUCTION", message: "Restored output is not a valid JPEG.")
+        }
+        return restored
+    }
+
+    public func probeMediabunnyVideo(
+        at url: URL,
+        mimeType: String,
+        includePoster: Bool = true
+    ) async throws -> JXLMediabunnyVideoInfo {
+        let byteCount = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard byteCount > 0 else {
+            throw JXLError(code: "JXL_INPUT", message: "This file has no picture.")
+        }
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+
+        let (srv, host) = try await ensureRuntime()
+        let id = UUID().uuidString.lowercased()
+        srv.registerInput(key: id, source: .file(url, byteCount: byteCount))
+        defer { srv.clearJobBuffers(jobId: id) }
+
+        let job: [String: Any] = [
+            "id": id,
+            "op": "probeVideo",
+            "mime": mimeType,
+            "fileName": url.lastPathComponent,
+            "includePoster": includePoster,
+        ]
+        let meta = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: job,
+            id: id,
+            expectedOutputs: includePoster ? ["poster"] : [],
+            onProgress: nil
+        )
+        let width = (meta["width"] as? NSNumber)?.intValue ?? 0
+        let height = (meta["height"] as? NSNumber)?.intValue ?? 0
+        let origin = (meta["origin"] as? NSNumber)?.doubleValue ?? 0
+        let duration = (meta["duration"] as? NSNumber)?.doubleValue ?? 0
+        let sound = (meta["sound"] as? Bool) ?? false
+        guard width > 0, height > 0, duration.isFinite, duration > 0 else {
+            throw JXLError(code: "JXL_INPUT", message: "This file has no picture.")
+        }
+        let posterData = includePoster ? srv.takeOutput(jobId: id, kind: "poster") : nil
+        let posterW = (meta["posterWidth"] as? NSNumber)?.intValue ?? 0
+        let posterH = (meta["posterHeight"] as? NSNumber)?.intValue ?? 0
+        let validPoster: Data?
+        if let posterData, posterW > 0, posterH > 0, posterData.count == posterW * posterH * 4 {
+            validPoster = posterData
+        } else {
+            validPoster = nil
+        }
+        return JXLMediabunnyVideoInfo(
+            width: width,
+            height: height,
+            originSeconds: origin,
+            durationSeconds: duration,
+            hasAudio: sound,
+            posterRGBA: validPoster,
+            posterWidth: validPoster != nil ? posterW : 0,
+            posterHeight: validPoster != nil ? posterH : 0
+        )
+    }
+
+    public func readMediabunnyVideo(
+        at url: URL,
+        mimeType: String,
+        startSeconds: Double,
+        endSeconds: Double,
+        fps: Int,
+        longSide: Int,
+        budget: Int,
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> JXLMediabunnyVideoFrames {
+        let byteCount = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard byteCount > 0 else {
+            throw JXLError(code: "JXL_INPUT", message: "This file has no picture.")
+        }
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+
+        let (srv, host) = try await ensureRuntime()
+        let id = UUID().uuidString.lowercased()
+        srv.registerInput(key: id, source: .file(url, byteCount: byteCount))
+        var shouldRecycle = false
+        defer {
+            srv.clearJobBuffers(jobId: id)
+            if shouldRecycle {
+                Task { @MainActor in host.recycleWorker() }
+            }
+        }
+
+        let job: [String: Any] = [
+            "id": id,
+            "op": "readVideo",
+            "mime": mimeType,
+            "fileName": url.lastPathComponent,
+            "options": [
+                "start": max(0.0, startSeconds),
+                "end": max(0.0, endSeconds),
+                "fps": fps,
+                "longSide": longSide,
+                "budget": max(1, budget),
+            ],
+        ]
+        let meta = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: job,
+            id: id,
+            expectedOutputs: ["result"],
+            onProgress: onProgress
+        )
+        guard let packed = srv.takeOutput(jobId: id, kind: "result") else {
+            throw JXLError(code: "JXL_INPUT", message: "This file has no picture.")
+        }
+        shouldRecycle = packed.count >= 64 * 1_048_576
+        let width = (meta["width"] as? NSNumber)?.intValue ?? 0
+        let height = (meta["height"] as? NSNumber)?.intValue ?? 0
+        let outFPS = (meta["fps"] as? NSNumber)?.intValue ?? fps
+        let seconds = (meta["seconds"] as? NSNumber)?.doubleValue ?? 0
+        let durations = (meta["durations"] as? [NSNumber])?.map(\.intValue) ?? []
+        let cut = (meta["cut"] as? Bool) ?? false
+        let scaled = (meta["scaled"] as? Bool) ?? false
+        let sound = (meta["sound"] as? Bool) ?? false
+        let frameLen = width * height * 4
+        guard width > 0, height > 0, !durations.isEmpty, packed.count == frameLen * durations.count else {
+            throw JXLError(code: "JXL_DECODE", message: "Mediabunny frame buffer size did not match decoded dimensions.")
+        }
+
+        var frames: [JXLDecodedAnimationFrame] = []
+        frames.reserveCapacity(durations.count)
+        for (idx, dur) in durations.enumerated() {
+            let start = packed.startIndex + idx * frameLen
+            let slice = Data(packed[start..<(start + frameLen)])
+            frames.append(JXLDecodedAnimationFrame(rgbaBytes: slice, durationMs: max(1, dur)))
+        }
+        return JXLMediabunnyVideoFrames(
+            width: width,
+            height: height,
+            fps: outFPS,
+            seconds: seconds,
+            frames: frames,
+            cut: cut,
+            scaled: scaled,
+            hasAudio: sound
+        )
+    }
+
+    public func decodeAnimation(_ jxlData: Data) async throws -> JXLDecodedAnimation {
+        guard JXLSignature.isValidJPEGXL(jxlData) else {
+            throw JXLError(code: "JXL_DECODE", message: "Input does not carry a valid JPEG XL signature.")
+        }
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+
+        let (srv, host) = try await ensureRuntime()
+        let id = UUID().uuidString.lowercased()
+        srv.registerInput(key: id, source: .data(jxlData))
+        defer { srv.clearJobBuffers(jobId: id) }
+
+        let job: [String: Any] = [
+            "id": id,
+            "op": "decodeAnimation",
+            "mime": "image/jxl",
+        ]
+        let meta = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: job,
+            id: id,
+            expectedOutputs: ["result"],
+            onProgress: nil
+        )
+        guard let packed = srv.takeOutput(jobId: id, kind: "result") else {
+            throw JXLError(code: "JXL_DECODE", message: "Worker decoded animation without returning frame data.")
+        }
+        let width = (meta["width"] as? NSNumber)?.intValue ?? 0
+        let height = (meta["height"] as? NSNumber)?.intValue ?? 0
+        let loops = (meta["loops"] as? NSNumber)?.intValue ?? 0
+        let durations = (meta["durations"] as? [NSNumber])?.map(\.intValue) ?? [100]
+        let frameLen = width * height * 4
+        guard width > 0, height > 0, !durations.isEmpty, packed.count == frameLen * durations.count else {
+            throw JXLError(code: "JXL_DECODE", message: "Decoded animation frame dimensions did not match buffer.")
+        }
+        var frames: [JXLDecodedAnimationFrame] = []
+        frames.reserveCapacity(durations.count)
+        for (idx, dur) in durations.enumerated() {
+            let start = packed.startIndex + idx * frameLen
+            let slice = Data(packed[start..<(start + frameLen)])
+            frames.append(JXLDecodedAnimationFrame(rgbaBytes: slice, durationMs: dur))
+        }
+        return JXLDecodedAnimation(width: width, height: height, loops: loops, frames: frames)
+    }
+
+    public func decodeHDR(_ jxlData: Data) async throws -> JXLDecodedHDRImage {
+        guard JXLSignature.isValidJPEGXL(jxlData) else {
+            throw JXLError(code: "JXL_DECODE", message: "Input does not carry a valid JPEG XL signature.")
+        }
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+
+        let (srv, host) = try await ensureRuntime()
+        let id = UUID().uuidString.lowercased()
+        srv.registerInput(key: id, source: .data(jxlData))
+        defer { srv.clearJobBuffers(jobId: id) }
+
+        let job: [String: Any] = [
+            "id": id,
+            "op": "decodeHDR",
+            "mime": "image/jxl",
+        ]
+        let meta = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: job,
+            id: id,
+            expectedOutputs: ["result"],
+            onProgress: nil
+        )
+        guard let f16Bytes = srv.takeOutput(jobId: id, kind: "result") else {
+            throw JXLError(code: "JXL_DECODE", message: "Worker finished HDR decode without float16 output.")
+        }
+        let width = (meta["width"] as? NSNumber)?.intValue ?? 0
+        let height = (meta["height"] as? NSNumber)?.intValue ?? 0
+        return JXLDecodedHDRImage(
+            rgbaFloat16Bytes: f16Bytes,
+            width: width,
+            height: height,
+            colorSpaceName: (meta["colorSpace"] as? String) ?? "srgb",
+            transferFunction: (meta["transferFunction"] as? String) ?? "linear",
+            peakLuminanceRatio: (meta["peakLuminanceRatio"] as? NSNumber)?.doubleValue ?? 1.0
+        )
+    }
+
+    public func decode(_ jxlData: Data) async throws -> JXLDecodedImage {
+        guard JXLSignature.isValidJPEGXL(jxlData) else {
+            throw JXLError(code: "JXL_DECODE", message: "Input does not carry a valid JPEG XL signature.")
+        }
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+
+        let (srv, host) = try await ensureRuntime()
+        let id = UUID().uuidString.lowercased()
+        srv.registerInput(key: id, source: .data(jxlData))
+        defer { srv.clearJobBuffers(jobId: id) }
+
+        let job: [String: Any] = [
+            "id": id,
+            "op": "decode",
+            "mime": "image/jxl",
+            "options": ["format": "auto"],
+        ]
+        let meta = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: job,
+            id: id,
+            expectedOutputs: ["result", "icc"],
+            onProgress: nil
+        )
+        guard let pixels = srv.takeOutput(jobId: id, kind: "result") else {
+            throw JXLError(code: "JXL_DECODE", message: "Worker decoded JPEG XL without returning RGBA pixel bytes.")
+        }
+        let icc = srv.takeOutput(jobId: id, kind: "icc")
+        return JXLDecodedImage(
+            rgbaBytes: pixels,
+            width: (meta["width"] as? NSNumber)?.intValue ?? 0,
+            height: (meta["height"] as? NSNumber)?.intValue ?? 0,
+            bitDepth: (meta["bitDepth"] as? NSNumber)?.intValue ?? 8,
+            format: (meta["format"] as? String) ?? "uint8",
+            colorSpaceName: (meta["colorSpace"] as? String) ?? "srgb",
+            frameCount: (meta["frameCount"] as? NSNumber)?.intValue ?? 1,
+            iccProfile: icc
+        )
+    }
+
+    public func inspect(_ jxlData: Data) async throws -> JXLHeaderInfo {
+        if JXLDNGConverter.isJXLEncodedDNG(jxlData) {
+            let info = try JXLDNGConverter.inspect(data: jxlData)
+            return JXLHeaderInfo(
+                width: info.width,
+                height: info.height,
+                bitDepth: info.bitsPerSample,
+                hasAlpha: false,
+                isAnimated: false,
+                hasJPEGReconstruction: false,
+                hasExif: info.hasExif,
+                hasXMP: info.hasXMP
+            )
+        }
+        guard JXLSignature.isValidJPEGXL(jxlData) else {
+            throw JXLError(code: "JXL_INPUT", message: "Input does not carry a valid JPEG XL signature.")
+        }
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+
+        let (srv, host) = try await ensureRuntime()
+        let id = UUID().uuidString.lowercased()
+        srv.registerInput(key: id, source: .data(jxlData))
+        defer { srv.clearJobBuffers(jobId: id) }
+
+        let meta = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: ["id": id, "op": "inspect", "mime": "image/jxl"],
+            id: id,
+            expectedOutputs: [],
+            onProgress: nil
+        )
+        return JXLHeaderInfo(
+            width: (meta["width"] as? NSNumber)?.intValue ?? 0,
+            height: (meta["height"] as? NSNumber)?.intValue ?? 0,
+            bitDepth: (meta["bitDepth"] as? NSNumber)?.intValue ?? 8,
+            hasAlpha: (meta["hasAlpha"] as? Bool) ?? false,
+            isAnimated: (meta["isAnimated"] as? Bool) ?? false,
+            hasJPEGReconstruction: (meta["hasJPEGReconstruction"] as? Bool) ?? false,
+            hasExif: (meta["hasExif"] as? Bool) ?? false,
+            hasXMP: (meta["hasXMP"] as? Bool) ?? false,
+            hasGainMap: (meta["hasGainMap"] as? Bool) ?? false
+        )
+    }
+
+    /// Independently verifies that `encodedJXL` is valid and:
+    /// - when `originalData` is a JPEG, restores byte-for-byte;
+    /// - when `encodedJXL` is a DNG 1.7 with JPEG XL inside, decodes all raw tiles and verifies bit-for-bit raw pixels (when lossless) and preserved metadata/opcode tags.
+    public func verifyArchiveCandidate(originalData: Data, encodedJXL: Data) async throws -> Bool {
+        if JXLDNGConverter.isJXLEncodedDNG(encodedJXL), JXLSignature.isDNG(originalData) {
+            let origDecoded = try await decodeProRAWDNG(originalData)
+            let candDecoded = try await decodeProRAWDNG(encodedJXL)
+            guard candDecoded.width == origDecoded.width,
+                  candDecoded.height == origDecoded.height,
+                  candDecoded.samplesPerPixel == origDecoded.samplesPerPixel,
+                  candDecoded.bitsPerSample == origDecoded.bitsPerSample,
+                  candDecoded.sampleFormat == origDecoded.sampleFormat else {
+                throw JXLError(code: "JXL_VERIFICATION", message: "Encoded DNG 1.7 raw geometry or sample format did not match original DNG.")
+            }
+            if (candDecoded.inspection.jxlDistance ?? 0.0) == 0.0 {
+                guard candDecoded.sampleBytes == origDecoded.sampleBytes,
+                      candDecoded.computedNewRawImageDigest == origDecoded.computedNewRawImageDigest else {
+                    throw JXLError(code: "JXL_RECONSTRUCTION", message: "Decoded DNG 1.7 raw pixels differed from original ProRAW pixels.")
+                }
+            }
+            guard candDecoded.inspection.opcodeList1Bytes == origDecoded.inspection.opcodeList1Bytes,
+                  candDecoded.inspection.opcodeList2Bytes == origDecoded.inspection.opcodeList2Bytes,
+                  candDecoded.inspection.opcodeList3Bytes == origDecoded.inspection.opcodeList3Bytes,
+                  candDecoded.inspection.hasProfileGainTableMap == origDecoded.inspection.hasProfileGainTableMap,
+                  candDecoded.inspection.ifds.count == origDecoded.inspection.ifds.count else {
+                throw JXLError(code: "JXL_VERIFICATION", message: "Encoded DNG 1.7 metadata IFD tree or opcode lists did not match original DNG.")
+            }
+            return true
+        }
+
+        guard JXLSignature.isValidJPEGXL(encodedJXL) else {
+            throw JXLError(code: "JXL_DECODE", message: "Archive candidate does not have a valid JPEG XL signature.")
+        }
+        try await acquireTurn()
+        defer { releaseTurn() }
+        try Task.checkCancellation()
+
+        let (srv, host) = try await ensureRuntime()
+        let id = UUID().uuidString.lowercased()
+        srv.registerInput(key: id, source: .data(originalData))
+        srv.registerInput(key: "\(id).jxl", source: .data(encodedJXL))
+        defer { srv.clearJobBuffers(jobId: id) }
+
+        let meta = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: ["id": id, "op": "verifyArchive"],
+            id: id,
+            expectedOutputs: [],
+            onProgress: nil
+        )
+        let ok = (meta["verified"] as? Bool) ?? false
+        if ok && JXLSignature.isJPEG(originalData) {
+            let expectedBytes = (meta["restoredBytes"] as? NSNumber)?.intValue ?? -1
+            guard expectedBytes == originalData.count else {
+                throw JXLError(code: "JXL_RECONSTRUCTION", message: "Restored JPEG byte count mismatch.")
+            }
+        }
+        return ok
+    }
+
+    // MARK: - Internal Helpers
+
+    var heldServerPayloadsForTesting: Int {
+        server?.heldPayloadCount ?? 0
+    }
+
+    #if DEBUG
+    func simulateProcessCrashForTesting() async {
+        guard let host = webHost else { return }
+        await host.simulateWebContentTerminationForTesting()
+    }
+    #endif
+
+    private func runProRAWDNGEncode(
+        dngData: Data,
+        width: Int,
+        height: Int,
+        bitDepth: Int,
+        tileWidth: Int,
+        tileHeight: Int,
+        options: JXLEncodeOptions,
+        alreadyHoldingTurn: Bool = false,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) async throws -> JXLEncodeOutput {
+        if let maxPx = options.maxPixels, width * height > maxPx {
+            throw JXLError(code: "JXL_DIMENSIONS", message: "Image (\(width)x\(height)) exceeds maxPixels (\(maxPx)).")
+        }
+        let memEst = try memoryGuard.checkAdmission(
+            width: max(1, tileWidth),
+            height: max(1, tileHeight),
+            bitDepth: bitDepth > 8 ? 16 : 8,
+            effort: options.effort,
+            isLosslessJPEGRecompress: false,
+            hostDecodedPixels: true,
+            inputFileBytes: dngData.count
+        )
+        let shouldRecycle = memEst.recycleWorkerAfterJob || (width * height >= JXLMemoryGuard.bandCodingThresholdPixels)
+
+        if !alreadyHoldingTurn {
+            try await acquireTurn()
+        }
+        defer {
+            if !alreadyHoldingTurn {
+                releaseTurn()
+            }
+        }
+        try Task.checkCancellation()
+
+        let (srv, host) = try await ensureRuntime()
+        defer {
+            if shouldRecycle {
+                Task { @MainActor in host.recycleWorker() }
+            }
+        }
+
+        let converted = try await JXLDNGConverter.convert(
+            dngData: dngData,
+            options: options,
+            encodeTile: { [weak self] samples, tW, tH, ch, bits, sf, opts, tileProgress in
+                guard let self else {
+                    throw JXLError(code: "JXL_BRIDGE", message: "Engine was deallocated during DNG tile encode.")
+                }
+                return try await self.runRawTileEncodeLocked(
+                    srv: srv,
+                    host: host,
+                    packedSamples: samples,
+                    width: tW,
+                    height: tH,
+                    channels: ch,
+                    bitDepth: bits,
+                    sampleFormat: sf,
+                    options: opts,
+                    onProgress: tileProgress
+                )
+            },
+            decodeTile: { [weak self] jxlChunk, expW, expH, expCh, bits, sf in
+                guard let self else {
+                    throw JXLError(code: "JXL_BRIDGE", message: "Engine was deallocated during DNG tile decode.")
+                }
+                return try await self.runRawTileDecodeLocked(
+                    srv: srv,
+                    host: host,
+                    jxlBytes: jxlChunk,
+                    expectedWidth: expW,
+                    expectedHeight: expH,
+                    expectedChannels: expCh,
+                    bitDepth: bits,
+                    sampleFormat: sf
+                )
+            },
+            onProgress: onProgress
+        )
+
+        return JXLEncodeOutput(
+            bytes: converted.dngBytes,
+            width: converted.inspection.width,
+            height: converted.inspection.height,
+            kept: converted.kept,
+            meetsTarget: true,
+            sha256: JXLDigest.sha256Hex(converted.dngBytes),
+            originalBytes: dngData.count,
+            usedWebGPU: converted.usedWebGPU
+        )
+    }
+
+    private func runRawTileEncodeLocked(
+        srv: JXLLoopbackServer,
+        host: EngineWebHost,
+        packedSamples: Data,
+        width: Int,
+        height: Int,
+        channels: Int,
+        bitDepth: Int,
+        sampleFormat: String,
+        options: JXLEncodeOptions,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) async throws -> (codestream: Data, kept: JXLKeptKind, distance: Float, usedWebGPU: Bool) {
+        try Task.checkCancellation()
+        let id = UUID().uuidString.lowercased()
+        srv.registerInput(key: id, source: .data(packedSamples))
+        defer { srv.clearJobBuffers(jobId: id) }
+
+        var jsOptions: [String: Any] = [
+            "effort": options.effort,
+            "bareCodestream": true,
+        ]
+        if !options.allowWebGPU {
+            jsOptions["webgpu"] = false
+        }
+        switch options.fidelity {
+        case .exact:
+            jsOptions["fidelity"] = "exact"
+        case .lossy(let q):
+            jsOptions["quality"] = q
+        case .ssimulacra2(let s2):
+            jsOptions["ssimulacra2"] = s2
+        }
+
+        let job: [String: Any] = [
+            "id": id,
+            "op": "encodeRawTile",
+            "mime": "application/x-dng-raw-samples",
+            "pixelSpec": [
+                "width": width,
+                "height": height,
+                "channels": channels,
+                "bitDepth": bitDepth,
+                "sampleFormat": sampleFormat,
+            ],
+            "options": jsOptions,
+        ]
+        let meta = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: job,
+            id: id,
+            expectedOutputs: ["result"],
+            onProgress: onProgress
+        )
+        guard let outBytes = srv.takeOutput(jobId: id, kind: "result"), JXLSignature.isValidJPEGXL(outBytes) else {
+            throw JXLError(code: "JXL_BRIDGE", message: "Worker finished DNG raw tile encode without valid JPEG XL codestream.")
+        }
+        let keptRaw = (meta["kept"] as? String) ?? (options.fidelity == .exact ? "pixels" : "lossy")
+        let kept = JXLKeptKind(rawValue: keptRaw) ?? .pixels
+        let dist = (meta["distance"] as? NSNumber)?.floatValue ?? (options.fidelity == .exact ? 0.0 : 1.0)
+        let webgpu = (meta["usedWebGPU"] as? Bool) ?? false
+        return (outBytes, kept, dist, webgpu)
+    }
+
+    private func runRawTileDecodeLocked(
+        srv: JXLLoopbackServer,
+        host: EngineWebHost,
+        jxlBytes: Data,
+        expectedWidth: Int,
+        expectedHeight: Int,
+        expectedChannels: Int,
+        bitDepth: Int,
+        sampleFormat: String
+    ) async throws -> Data {
+        guard JXLSignature.isValidJPEGXL(jxlBytes) else {
+            throw JXLError(code: "JXL_DECODE", message: "DNG raw tile does not start with a valid JPEG XL signature.")
+        }
+        try Task.checkCancellation()
+        let id = UUID().uuidString.lowercased()
+        srv.registerInput(key: id, source: .data(jxlBytes))
+        defer { srv.clearJobBuffers(jobId: id) }
+
+        let job: [String: Any] = [
+            "id": id,
+            "op": "decodeRawTile",
+            "mime": "image/jxl",
+            "options": [
+                "expectedWidth": expectedWidth,
+                "expectedHeight": expectedHeight,
+                "expectedChannels": expectedChannels,
+                "bitDepth": bitDepth,
+                "sampleFormat": sampleFormat,
+            ],
+        ]
+        _ = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: job,
+            id: id,
+            expectedOutputs: ["result"],
+            onProgress: nil
+        )
+        guard let samples = srv.takeOutput(jobId: id, kind: "result") else {
+            throw JXLError(code: "JXL_DECODE", message: "Worker decoded DNG raw tile without returning sample bytes.")
+        }
+        return samples
+    }
+
+    private func runEncode(
+        admitted: JXLAdmittedSource,
+        options: JXLEncodeOptions,
+        alreadyHoldingTurn: Bool = false,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) async throws -> JXLEncodeOutput {
+        switch admitted {
+        case .proRAWDNGData(let dngData, let w, let h, let depth, let tW, let tH):
+            return try await runProRAWDNGEncode(
+                dngData: dngData,
+                width: w,
+                height: h,
+                bitDepth: depth,
+                tileWidth: tW,
+                tileHeight: tH,
+                options: options,
+                alreadyHoldingTurn: alreadyHoldingTurn,
+                onProgress: onProgress
+            )
+
+        case .proRAWDNGFile(let url, _, let w, let h, let depth, let tW, let tH):
+            let dngData = try Data(contentsOf: url, options: .mappedIfSafe)
+            return try await runProRAWDNGEncode(
+                dngData: dngData,
+                width: w,
+                height: h,
+                bitDepth: depth,
+                tileWidth: tW,
+                tileHeight: tH,
+                options: options,
+                alreadyHoldingTurn: alreadyHoldingTurn,
+                onProgress: onProgress
+            )
+
+        default:
+            break
+        }
+
+        let memEst: JXLMemoryEstimate
+        let srcWidth: Int
+        let srcHeight: Int
+        switch admitted {
+        case .passThroughData(let d, _, let w, let h, let depth, let isJPEG):
+            srcWidth = w
+            srcHeight = h
+            if let maxPx = options.maxPixels, w * h > maxPx {
+                throw JXLError(code: "JXL_DIMENSIONS", message: "Image (\(w)x\(h)) exceeds maxPixels (\(maxPx)).")
+            }
+            let exactJPEG = isJPEG
+                && options.fidelity == .exact
+                && options.jpegMode == .preserveExactBytes
+                && options.maxBytes == nil
+                && options.longerSide == nil
+            memEst = try memoryGuard.checkAdmission(
+                width: w,
+                height: h,
+                bitDepth: depth,
+                effort: options.effort,
+                isLosslessJPEGRecompress: exactJPEG,
+                hostDecodedPixels: false,
+                inputFileBytes: d.count
+            )
+        case .passThroughFile(_, let count, _, let w, let h, let depth, let isJPEG):
+            srcWidth = w
+            srcHeight = h
+            if let maxPx = options.maxPixels, w * h > maxPx {
+                throw JXLError(code: "JXL_DIMENSIONS", message: "Image (\(w)x\(h)) exceeds maxPixels (\(maxPx)).")
+            }
+            let exactJPEG = isJPEG
+                && options.fidelity == .exact
+                && options.jpegMode == .preserveExactBytes
+                && options.maxBytes == nil
+                && options.longerSide == nil
+            memEst = try memoryGuard.checkAdmission(
+                width: w,
+                height: h,
+                bitDepth: depth,
+                effort: options.effort,
+                isLosslessJPEGRecompress: exactJPEG,
+                hostDecodedPixels: false,
+                inputFileBytes: count
+            )
+        case .decodedPixels(_, let w, let h, let depth, _, _, _, _, _, _, let origBytes, _):
+            srcWidth = w
+            srcHeight = h
+            if let maxPx = options.maxPixels, w * h > maxPx {
+                throw JXLError(code: "JXL_DIMENSIONS", message: "Image (\(w)x\(h)) exceeds maxPixels (\(maxPx)).")
+            }
+            memEst = try memoryGuard.checkAdmission(
+                width: w,
+                height: h,
+                bitDepth: depth,
+                effort: options.effort,
+                isLosslessJPEGRecompress: false,
+                hostDecodedPixels: true,
+                inputFileBytes: origBytes
+            )
+        case .proRAWDNGData, .proRAWDNGFile:
+            throw JXLError(code: "JXL_INTERNAL", message: "Unexpected ProRAW DNG state in standard encode branch.")
+        }
+
+        if !alreadyHoldingTurn {
+            try await acquireTurn()
+        }
+        defer {
+            if !alreadyHoldingTurn {
+                releaseTurn()
+            }
+        }
+        try Task.checkCancellation()
+
+        let (srv, host) = try await ensureRuntime()
+        let id = UUID().uuidString.lowercased()
+        defer {
+            srv.clearJobBuffers(jobId: id)
+            if memEst.recycleWorkerAfterJob {
+                Task { @MainActor in host.recycleWorker() }
+            }
+        }
+
+        var jsOptions: [String: Any] = [
+            "effort": options.effort,
+            "progressive": options.progressive,
+            "jpegPixels": options.jpegMode == .reencodePixels,
+            "gainMap": options.gainMapInContainer,
+            "preserveMetadata": options.preserveMetadata,
+            "sourceWidth": srcWidth,
+            "sourceHeight": srcHeight,
+        ]
+        if !options.allowWebGPU {
+            jsOptions["webgpu"] = false
+        }
+        if let maxBytes = options.maxBytes {
+            jsOptions["maxBytes"] = maxBytes
+        }
+        if let maxPixels = options.maxPixels {
+            jsOptions["maxPixels"] = maxPixels
+        }
+        if let longerSide = options.longerSide, longerSide > 0 {
+            jsOptions["longerSide"] = longerSide
+        }
+        if options.removeLocation {
+            jsOptions["removeLocation"] = true
+        }
+        if options.compareCarriedJPEG && options.crop == nil {
+            jsOptions["compareCarriedJPEG"] = true
+        }
+        if let crop = options.crop {
+            jsOptions["crop"] = [
+                "angle": crop.angle,
+                "cx": crop.cx,
+                "cy": crop.cy,
+                "hw": crop.hw,
+                "hh": crop.hh,
+            ]
+        }
+        switch options.fidelity {
+        case .exact:
+            jsOptions["fidelity"] = "exact"
+        case .lossy(let q):
+            if q >= 100.0 {
+                jsOptions["fidelity"] = "exact"
+            } else {
+                jsOptions["quality"] = q
+            }
+        case .ssimulacra2(let s2):
+            jsOptions["ssimulacra2"] = s2
+        }
+
+        var job: [String: Any] = [
+            "id": id,
+            "op": "encode",
+        ]
+
+        let sourceOriginalBytes: Int
+        func registerInputs(for jobId: String) {
+            switch admitted {
+            case .passThroughData(let data, _, _, _, _, _):
+                srv.registerInput(key: jobId, source: .data(data))
+            case .passThroughFile(let url, let count, _, _, _, _, _):
+                srv.registerInput(key: jobId, source: .file(url, byteCount: count))
+            case .decodedPixels(let rgba, _, _, _, _, _, let icc, let exif, _, _, _, let gmJPEG):
+                srv.registerInput(key: jobId, source: .data(rgba))
+                if let icc {
+                    srv.registerInput(key: "\(jobId).icc", source: .data(icc))
+                }
+                if let exif, options.preserveMetadata {
+                    srv.registerInput(key: "\(jobId).exif", source: .data(exif))
+                }
+                if let gmJPEG, options.gainMapInContainer {
+                    srv.registerInput(key: "\(jobId).gmjpeg", source: .data(gmJPEG))
+                }
+            case .proRAWDNGData, .proRAWDNGFile:
+                break
+            }
+        }
+
+        switch admitted {
+        case .passThroughData(let data, let mime, _, _, _, _):
+            job["mime"] = mime
+            sourceOriginalBytes = data.count
+
+        case .passThroughFile(_, let count, let mime, _, _, _, _):
+            job["mime"] = mime
+            sourceOriginalBytes = count
+
+        case .decodedPixels(_, let w, let h, let depth, let cs, let tf, let icc, let exif, let xmp, let locRemoved, let origBytes, let gmJPEG):
+            if gmJPEG != nil && options.gainMapInContainer {
+                jsOptions["hasGainMapSourceJpeg"] = true
+            }
+            if exif != nil && options.preserveMetadata {
+                jsOptions["hasSuppliedExif"] = true
+            }
+            if let xmp, options.preserveMetadata {
+                jsOptions["suppliedXmp"] = xmp
+            }
+            if locRemoved {
+                jsOptions["hostLocationRemoved"] = true
+            }
+            var spec: [String: Any] = [
+                "width": w,
+                "height": h,
+                "bitDepth": depth,
+                "sampleFormat": "uint",
+                "colorSpace": cs,
+                "hasICC": icc != nil,
+                "originalBytes": origBytes,
+            ]
+            if let tf {
+                spec["transferFunction"] = tf
+            }
+            job["mime"] = "application/x-rgba-pixels"
+            job["pixelSpec"] = spec
+            sourceOriginalBytes = origBytes
+
+        case .proRAWDNGData, .proRAWDNGFile:
+            throw JXLError(code: "JXL_INTERNAL", message: "Unexpected ProRAW DNG state in standard encode branch.")
+        }
+
+        job["options"] = jsOptions
+        registerInputs(for: id)
+
+        var meta = try await executeOnHost(
+            srv: srv,
+            host: host,
+            job: job,
+            id: id,
+            expectedOutputs: ["result"],
+            onProgress: onProgress
+        )
+        guard var outBytes = srv.takeOutput(jobId: id, kind: "result"), JXLSignature.isValidJPEGXL(outBytes) else {
+            throw JXLError(code: "JXL_BRIDGE", message: "Worker finished without returning valid JPEG XL output bytes.")
+        }
+
+        var keptRaw = (meta["kept"] as? String) ?? "lossy"
+        var kept = JXLKeptKind(rawValue: keptRaw) ?? .lossy
+        var usedLosslessFallback = false
+
+        // Mirror `convert.mjs` `opens`: if a lossy encode cannot be decoded by ImageIO, retry once lossless.
+        if kept == .lossy && !JXLSignature.canDecodeWithImageIO(outBytes) {
+            let retryId = UUID().uuidString.lowercased()
+            defer { srv.clearJobBuffers(jobId: retryId) }
+            registerInputs(for: retryId)
+            var retryOptions = jsOptions
+            retryOptions["fidelity"] = "exact"
+            retryOptions["exactFallback"] = true
+            retryOptions.removeValue(forKey: "quality")
+            retryOptions.removeValue(forKey: "ssimulacra2")
+            retryOptions.removeValue(forKey: "compareCarriedJPEG")
+            var retryJob = job
+            retryJob["id"] = retryId
+            retryJob["options"] = retryOptions
+            if let retryMeta = try? await executeOnHost(
+                srv: srv,
+                host: host,
+                job: retryJob,
+                id: retryId,
+                expectedOutputs: ["result"],
+                onProgress: nil
+            ),
+               let retryBytes = srv.takeOutput(jobId: retryId, kind: "result"),
+               JXLSignature.isValidJPEGXL(retryBytes),
+               (options.maxBytes == nil || retryBytes.count <= options.maxBytes!),
+               JXLSignature.canDecodeWithImageIO(retryBytes) {
+                outBytes = retryBytes
+                meta = retryMeta
+                keptRaw = (retryMeta["kept"] as? String) ?? "pixels"
+                kept = JXLKeptKind(rawValue: keptRaw) ?? .pixels
+                usedLosslessFallback = true
+            }
+        }
+
+        return JXLEncodeOutput(
+            bytes: outBytes,
+            width: (meta["width"] as? NSNumber)?.intValue ?? srcWidth,
+            height: (meta["height"] as? NSNumber)?.intValue ?? srcHeight,
+            kept: kept,
+            meetsTarget: (meta["meetsTarget"] as? Bool) ?? true,
+            sha256: JXLDigest.sha256Hex(outBytes),
+            originalBytes: sourceOriginalBytes,
+            usedWebGPU: (meta["usedWebGPU"] as? Bool) ?? false,
+            locationRemoved: (meta["locationRemoved"] as? Bool) ?? false,
+            exactKept: (meta["exactKept"] as? Bool) ?? false,
+            losslessFallback: usedLosslessFallback
+        )
+    }
+
+    private func validateOptions(_ options: JXLEncodeOptions) throws {
+        guard (1...10).contains(options.effort) else {
+            throw JXLError(code: "JXL_OPTIONS", message: "Effort must be in 1...10 (got \(options.effort)).")
+        }
+        if let side = options.longerSide, side < 1 {
+            throw JXLError(code: "JXL_OPTIONS", message: "Longer side must be positive (got \(side)).")
+        }
+        if case .lossy(let q) = options.fidelity, !(1.0...100.0).contains(q) {
+            throw JXLError(code: "JXL_OPTIONS", message: "Quality must be in 1...100 (got \(q)).")
+        }
+    }
+
+    private func ensureRuntime() async throws -> (JXLLoopbackServer, EngineWebHost) {
+        if let existingServer = server, let existingHost = webHost {
+            existingServer.ensureListening()
+            return (existingServer, existingHost)
+        }
+        let srv = try JXLLoopbackServer(bundleDirectory: bundleDirectoryOverride)
+        let url = srv.pageURL
+        let port = Int(srv.port)
+        let host = await MainActor.run {
+            EngineWebHost(pageURL: url, expectedPort: port)
+        }
+        self.server = srv
+        self.webHost = host
+        return (srv, host)
+    }
+
+    private func executeOnHost(
+        srv: JXLLoopbackServer,
+        host: EngineWebHost,
+        job: [String: Any],
+        id: String,
+        expectedOutputs: Set<String>,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) async throws -> [String: Any] {
+        let jsonData = try JSONSerialization.data(withJSONObject: job, options: [])
+        let jsonText = String(data: jsonData, encoding: .utf8)!
+        let startCallback = onJobStarted
+        let outputLimit: Int
+        if expectedOutputs.isEmpty {
+            outputLimit = 0
+        } else if let overrideLimit = maxJobOutputBytesOverride {
+            outputLimit = overrideLimit
+        } else {
+            outputLimit = JXLLoopbackServer.defaultMaxJobOutputBytes
+        }
+        srv.beginJob(id: id, expectedOutputs: expectedOutputs, maxOutputBytes: outputLimit)
+        do {
+            let meta = try await host.dispatchJob(
+                id: id,
+                payloadJSON: jsonText,
+                onStarted: startCallback,
+                onProgress: onProgress,
+                onCancel: {
+                    srv.cancelJob(id: id)
+                }
+            )
+            srv.settleJob(id: id)
+            return meta
+        } catch {
+            srv.cancelJob(id: id)
+            throw error
+        }
+    }
+
+    private func acquireTurn() async throws {
+        if !isBusy {
+            isBusy = true
+            return
+        }
+        let waiterId = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    cont.resume(throwing: CancellationError())
+                } else {
+                    turnQueue.append((waiterId, cont))
+                }
+            }
+        } onCancel: {
+            Task { [weak self] in
+                await self?.cancelWaitingTurn(id: waiterId)
+            }
+        }
+    }
+
+    private func cancelWaitingTurn(id: UUID) {
+        if let idx = turnQueue.firstIndex(where: { $0.id == id }) {
+            let removed = turnQueue.remove(at: idx)
+            removed.continuation.resume(throwing: CancellationError())
+        }
+    }
+
+    private func releaseTurn() {
+        if turnQueue.isEmpty {
+            isBusy = false
+        } else {
+            let next = turnQueue.removeFirst()
+            next.continuation.resume()
+        }
+    }
+}

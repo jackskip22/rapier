@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: MIT
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, cpSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+	CARRIED_JXL_MODULES,
+	MEDIABUNNY_SHA256,
+	MEDIABUNNY_VERSION,
+	PINNED_FIXTURE_VECTORS_850,
+	PINNED_FIXTURE_VECTORS_860,
+	stageAppIconCatalog,
+	selectSimulators,
+	stageJpegxlApp,
+} from './stage-jxl.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const sha256Hex = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+test('stages rapier-jxl modules, Mediabunny 1.66.5 + MPL-2.0, verifies SHA-256 manifest pins, and stages fixtures', async () => {
+	const scratch = mkdtempSync(join(tmpdir(), 'ios-jpegxl-stage-test-'));
+	try {
+		const fakeRepo = join(scratch, 'repo');
+		const fakeIos = join(fakeRepo, 'ios-jpegxl');
+		cpSync(join(here, 'JPEGXL', 'EngineWeb'), join(fakeIos, 'JPEGXL', 'EngineWeb'), { recursive: true });
+
+		const packetRoot = resolve(here, '..', '..', '..');
+		const pkgTgzCandidates = [
+			process.env.JXL_PACKAGE_TGZ && resolve(process.env.JXL_PACKAGE_TGZ),
+			join(packetRoot, 'context', 'rapier-jxl', 'PACKAGE.tgz'),
+			join(packetRoot, 'context', 'package', 'rapier-jxl-8.6.0.tgz'),
+			join(packetRoot, 'context', 'package', 'jpegxl-8.6.0.tgz'),
+			join(packetRoot, 'context', 'package', 'jpegxl-8.6.0-candidate.tgz'),
+		].filter(Boolean);
+		const pkgTgz = pkgTgzCandidates.find((p) => existsSync(p));
+		const fixturesDir = process.env.JXL_FIXTURES
+			? resolve(process.env.JXL_FIXTURES)
+			: join(packetRoot, 'context', 'fixtures');
+		assert.ok(pkgTgz, 'Expected rapier-jxl tarball via JXL_PACKAGE_TGZ or context/');
+
+		const hasKodimFixtures =
+			existsSync(join(fixturesDir, 'kodim03.png')) && existsSync(join(fixturesDir, 'kodim23.png'));
+
+		const summary = await stageJpegxlApp({
+			repoDir: fakeRepo,
+			iosDir: fakeIos,
+			packageTgz: pkgTgz,
+			fixturesDir: hasKodimFixtures ? fixturesDir : null,
+			buildNumber: '42',
+		});
+
+		assert.equal(summary.app, 'jpegxl');
+		assert.equal(summary.bundleId, 'app.jpegxl');
+		assert.equal(summary.marketingVersion, '8.6.0');
+		assert.equal(summary.buildNumber, 42);
+		assert.deepEqual(summary.carriedModules, CARRIED_JXL_MODULES);
+
+		const xcconfigText = readFileSync(join(fakeIos, 'build-version.xcconfig'), 'utf8');
+		assert.match(xcconfigText, /RAPIER_MARKETING_VERSION = 8\.6\.0/);
+
+		const manifest = JSON.parse(readFileSync(join(fakeIos, 'JPEGXL', 'EngineWeb', 'manifest.json'), 'utf8'));
+		assert.equal(manifest.modules.length, CARRIED_JXL_MODULES.length);
+		for (const mod of manifest.modules) {
+			const diskBytes = readFileSync(join(fakeIos, 'JPEGXL', 'EngineWeb', mod.path));
+			assert.equal(diskBytes.length, mod.bytes);
+			assert.equal(sha256Hex(diskBytes), mod.sha256);
+		}
+		for (const host of manifest.hostFiles) {
+			const diskBytes = readFileSync(join(fakeIos, 'JPEGXL', 'EngineWeb', host.path));
+			assert.equal(diskBytes.length, host.bytes);
+			assert.equal(sha256Hex(diskBytes), host.sha256);
+		}
+		for (const notice of manifest.notices) {
+			const diskBytes = readFileSync(join(fakeIos, 'JPEGXL', 'EngineWeb', notice.path));
+			assert.equal(diskBytes.length, notice.bytes);
+			assert.equal(sha256Hex(diskBytes), notice.sha256);
+		}
+
+		const mediabunnyPin = manifest.hostFiles.find((h) => h.path === `vendor/mediabunny-${MEDIABUNNY_VERSION}.min.js`);
+		assert.ok(mediabunnyPin, 'manifest.hostFiles must pin Mediabunny vendor script');
+		assert.equal(mediabunnyPin.sha256, MEDIABUNNY_SHA256);
+
+		const readerPin = manifest.hostFiles.find((h) => h.path === 'vendor/mediabunny-reader.mjs');
+		assert.ok(readerPin, 'manifest.hostFiles must pin mediabunny-reader.mjs');
+		const sourceReader = readFileSync(resolve(here, '..', 'jxl', 'mediabunny-reader.mjs'));
+		assert.equal(readerPin.sha256, sha256Hex(sourceReader));
+
+		const mplNotice = manifest.notices.find((n) => n.path === 'vendor/MPL-2.0.txt');
+		assert.ok(mplNotice, 'manifest.notices must carry MPL-2.0.txt for Mediabunny');
+		const mplText = readFileSync(join(fakeIos, 'JPEGXL', 'EngineWeb', mplNotice.path), 'utf8');
+		assert.match(mplText, /Mozilla Public License\s+Version 2\.0/);
+
+		if (hasKodimFixtures) {
+			assert.equal(summary.fixturesStaged, true);
+			const vectors = JSON.parse(readFileSync(join(fakeIos, 'JPEGXLTests', 'Fixtures', 'expected-vectors.json'), 'utf8'));
+			const pinned = summary.packageName === 'rapier-jxl' ? PINNED_FIXTURE_VECTORS_860 : PINNED_FIXTURE_VECTORS_850;
+			for (const [name, meta] of Object.entries(PINNED_FIXTURE_VECTORS_850.fixtures)) {
+				const stagedPath = join(fakeIos, 'JPEGXLTests', 'Fixtures', name);
+				if (!existsSync(stagedPath)) continue;
+				const stagedRaw = readFileSync(stagedPath);
+				assert.equal(stagedRaw.length, meta.sourceBytes);
+				assert.equal(sha256Hex(stagedRaw), meta.sourceSha256);
+				assert.ok(vectors.fixtures[name]);
+				if (pinned === PINNED_FIXTURE_VECTORS_860 && pinned.fixtures[name]) {
+					for (const [caseKey, expectedCase] of Object.entries(pinned.fixtures[name].cases)) {
+						assert.equal(vectors.fixtures[name].cases[caseKey].bytes, expectedCase.bytes);
+						assert.equal(vectors.fixtures[name].cases[caseKey].sha256, expectedCase.sha256);
+					}
+				}
+			}
+		}
+	} finally {
+		rmSync(scratch, { recursive: true, force: true });
+	}
+});
+
+test('selectSimulators chooses matching SDK runtime iPad and iPhone devices', () => {
+	const selected = selectSimulators('26.5', {
+		devices: {
+			'com.apple.CoreSimulator.SimRuntime.iOS-18-2': [
+				{ name: 'iPad Pro 11-inch', udid: 'OLD-IPAD', isAvailable: true },
+				{ name: 'iPhone 16', udid: 'OLD-IPHONE', isAvailable: true },
+			],
+			'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+				{ name: 'iPad Air', udid: 'PAD-AIR', isAvailable: true },
+				{ name: 'iPad Pro 13-inch (M5)', udid: 'PAD-PRO-M5', isAvailable: true },
+				{ name: 'iPhone 17 Pro', udid: 'PHONE-17-PRO', isAvailable: true },
+			],
+		},
+	});
+	assert.equal(selected.SIM_RUNTIME, 'com.apple.CoreSimulator.SimRuntime.iOS-26-5');
+	assert.equal(selected.IPAD_UDID, 'PAD-PRO-M5');
+	assert.equal(selected.IPHONE_UDID, 'PHONE-17-PRO');
+});
+
+test('stageAppIconCatalog takes his Icon Composer bundle, removes the old catalog, and a release refuses without it', () => {
+	const root = mkdtempSync(join(tmpdir(), 'jxl-icon-'));
+	try {
+		cpSync(join(here, 'JPEGXL', 'JPEGXLAppIcon.icon'), join(root, 'JPEGXL', 'JPEGXLAppIcon.icon'), { recursive: true });
+		cpSync(join(here, 'JPEGXL', 'JPEGXLAppIcon.icon'), join(root, 'JPEGXL', 'Assets.xcassets', 'AppIcon.appiconset'), { recursive: true });
+		assert.equal(stageAppIconCatalog(root, { required: true }), true);
+		assert.equal(existsSync(join(root, 'JPEGXL', 'Assets.xcassets')), false);
+		rmSync(join(root, 'JPEGXL', 'JPEGXLAppIcon.icon'), { recursive: true, force: true });
+		assert.equal(stageAppIconCatalog(root), false);
+		assert.throws(() => stageAppIconCatalog(root, { required: true }), /JPEGXLAppIcon\.icon/);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('stageJpegxlApp defaults marketing version to 8.6.0 when package omits version or carries an older pre-tag version', async () => {
+	const scratch = mkdtempSync(join(tmpdir(), 'jxl-ver-'));
+	try {
+		const fakeRepo = join(scratch, 'repo');
+		const fakeIos = join(fakeRepo, 'ios-jpegxl');
+		const fakePkg = join(scratch, 'pkg');
+		cpSync(join(here, 'JPEGXL', 'EngineWeb'), join(fakeIos, 'JPEGXL', 'EngineWeb'), { recursive: true });
+		cpSync(join(here, 'JPEGXL', 'JPEGXLAppIcon.icon'), join(fakeIos, 'JPEGXL', 'JPEGXLAppIcon.icon'), { recursive: true });
+		const { mkdirSync, writeFileSync } = await import('node:fs');
+		mkdirSync(join(fakePkg, 'dist'), { recursive: true });
+		writeFileSync(join(fakePkg, 'package.json'), JSON.stringify({ name: 'rapier-jxl', version: '8.5.0' }));
+		for (const mod of CARRIED_JXL_MODULES) {
+			writeFileSync(join(fakePkg, 'dist', `${mod}.mjs`), 'export default {};\n');
+		}
+		const summary = await stageJpegxlApp({
+			repoDir: fakeRepo,
+			iosDir: fakeIos,
+			packageDir: fakePkg,
+			buildNumber: '1',
+			skipNodeVectors: true,
+		});
+		assert.equal(summary.packageName, 'rapier-jxl');
+		assert.equal(summary.packageVersion, '8.5.0');
+		assert.equal(summary.marketingVersion, '8.6.0');
+		const xcconfigText = readFileSync(join(fakeIos, 'build-version.xcconfig'), 'utf8');
+		assert.match(xcconfigText, /RAPIER_MARKETING_VERSION = 8\.6\.0/);
+	} finally {
+		rmSync(scratch, { recursive: true, force: true });
+	}
+});
