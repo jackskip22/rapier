@@ -1,0 +1,47 @@
+name: obsidian
+# Video Shrinker for Obsidian in the real Obsidian for Linux on a GitHub-hosted machine: the exact plugin files by
+# SHA-256, installed into a vault, a phone-style H.264 video opened with Shrink video, converted, saved into the vault,
+# with screenshots. The run fails only when a step of the check breaks.
+on:
+  push:
+    branches: [ci/obsidian-jpeg-xl-20261205before]
+permissions:
+  contents: write
+concurrency:
+  group: rapier-obsidian
+  cancel-in-progress: false
+jobs:
+  obsidian:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: The plugin, by SHA-256
+        run: cd ci-inputs && sha256sum -c SHA256SUMS
+      - name: Obsidian for Linux, the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/obsidianmd/obsidian-releases/releases/latest --jq .tag_name)
+          gh release download "$tag" -R obsidianmd/obsidian-releases --pattern "Obsidian-${tag#v}.AppImage" -D "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP" && chmod +x Obsidian-*.AppImage && ./Obsidian-*.AppImage --appimage-extract > /dev/null
+          echo "OBSIDIAN=$RUNNER_TEMP/squashfs-root/obsidian" >> "$GITHUB_ENV"
+          echo "OBSIDIAN_VERSION=${tag#v}" >> "$GITHUB_ENV"
+      - name: Playwright, to drive Obsidian's own window
+        run: npm install --no-save --no-audit --no-fund playwright-core@1.63.0
+      - name: Shrink a video in Obsidian
+        run: OUT="$RUNNER_TEMP/out" xvfb-run -a -s "-screen 0 1440x1000x24" node obsidian-check/run.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: obsidian-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out
+          retention-days: 1
+          if-no-files-found: error
+      - name: Delete this branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${GITHUB_REF_NAME}" || echo 'branch already gone'
