@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# XcodeGen specification for Watercolor on iPad and iPhone (bundle id app.watercolor).
+# Generated on demand in CI (`xcodegen generate`); never commit a hand-kept .xcodeproj.
+name: Watercolor
+
+configFiles:
+  Debug: build-version.xcconfig
+  Release: build-version.xcconfig
+
+options:
+  bundleIdPrefix: app
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "26.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: YES
+    SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    DEAD_CODE_STRIPPING: YES
+
+targets:
+  Watercolor:
+    type: application
+    platform: iOS
+    sources:
+      - path: Watercolor
+        excludes:
+          - "WebBundle/**"
+          - "Info.plist"
+          - "PrivacyInfo.xcprivacy"
+          - "Watercolor.entitlements"
+      - path: Watercolor/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: Watercolor/WebBundle
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.watercolor
+        CODE_SIGN_ENTITLEMENTS: Watercolor/Watercolor.entitlements
+        PRODUCT_NAME: Watercolor
+        MARKETING_VERSION: $(RAPIER_MARKETING_VERSION)
+        CURRENT_PROJECT_VERSION: $(RAPIER_BUILD_NUMBER)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Watercolor/Info.plist
+    info:
+      path: Watercolor/Info.plist
+      properties:
+        CFBundleDisplayName: Watercolor
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundlePackageType: APPL
+        CFBundleInfoDictionaryVersion: "6.0"
+        LSRequiresIPhoneOS: true
+        UIApplicationSupportsIndirectInputEvents: true
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+        UIRequiresFullScreen: false
+        UIStatusBarHidden: false
+        UIViewControllerBasedStatusBarAppearance: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        ITSAppUsesNonExemptEncryption: false
+        NSPhotoLibraryAddUsageDescription: "Watercolor saves your finished painting to Photos when you choose Save Image in Share."
+        NSPhotoLibraryUsageDescription: "Watercolor imports pictures from Photos onto your canvas or brush tip when you choose one."
+        NSCameraUsageDescription: "Watercolor takes a photo for a reference picture or custom brush tip only when you choose Take Photo."
+        NSDocumentsFolderUsageDescription: "Watercolor opens and saves your paintings in the folder you choose in Files."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+        UISupportsDocumentBrowser: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: SVG Painting
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.svg-image
+          - CFBundleTypeName: JPEG XL Painting
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - org.jpeg.jpeg-xl
+          - CFBundleTypeName: OpenRaster Painting
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - org.freedesktop.openraster
+          - CFBundleTypeName: Rapier Document
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.html
+          - CFBundleTypeName: Image
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.image
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.jpeg.jpeg-xl
+            UTTypeDescription: JPEG XL Image
+            UTTypeConformsTo:
+              - public.image
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - jxl
+              public.mime-type:
+                - image/jxl
+          - UTTypeIdentifier: org.freedesktop.openraster
+            UTTypeDescription: OpenRaster Layered Painting
+            UTTypeConformsTo:
+              - public.data
+              - public.archive
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - ora
+              public.mime-type:
+                - image/openraster
+    dependencies:
+      - sdk: AppIntents.framework
+      - sdk: SwiftUI.framework
+      - sdk: WebKit.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: CryptoKit.framework
+      - sdk: ImageIO.framework
+      - sdk: LinkPresentation.framework
+
+  WatercolorTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: WatercolorTests
+    dependencies:
+      - target: Watercolor
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.watercolor.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+
+  WatercolorUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: WatercolorUITests
+    dependencies:
+      - target: Watercolor
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.watercolor.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Watercolor
+        CODE_SIGN_STYLE: Automatic
+
+schemes:
+  Watercolor:
+    build:
+      targets:
+        Watercolor: all
+        WatercolorTests: [test]
+        WatercolorUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - WatercolorTests
+        - WatercolorUITests
+    archive:
+      config: Release

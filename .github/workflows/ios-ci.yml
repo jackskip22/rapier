@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Watercolor on iPad and iPhone simulators in parallel on xcode-27.
+# The page bundle is staged before the push; the branch deletes itself when the run ends.
+name: iOS simulators
+
+on:
+  push:
+    branches:
+      - 'ci/ios-sim-*'
+
+permissions:
+  contents: write
+
+jobs:
+  simulators:
+    runs-on: xcode-27
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        kind: [ipad, iphone]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Use the newest Xcode
+        run: |
+          X="$(ls -d /Applications/Xcode_*.app | grep -viE 'beta|_rc' | sort -V | tail -n 1)"
+          sudo xcode-select -s "$X/Contents/Developer"
+          XVER="$(xcodebuild -version | tr '\n' ' ')"
+          IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "$XVER"
+          echo "iOS SDK $IOS_SDK"
+          echo "::notice title=Xcode::$XVER | iOS SDK $IOS_SDK"
+
+      - name: Generate the Xcode project and pick the scheme
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          xcodegen --version
+          (cd ios && xcodegen generate)
+          SCHEME=Watercolor
+          if [ -f ci-scheme ]; then SCHEME="$(head -n 1 ci-scheme | tr -d '\r')"; fi
+          [[ "$SCHEME" =~ ^[A-Za-z0-9][A-Za-z0-9\ ]*$ ]] || { echo "unexpected scheme name"; exit 1; }
+          PROJECTS=(ios/*.xcodeproj)
+          [ "${#PROJECTS[@]}" = 1 ] && [ -d "${PROJECTS[0]}" ] || { echo "expected one generated project"; exit 1; }
+          xcodebuild -list -project "${PROJECTS[0]}" | sed -n '/Schemes:/,$p' | grep -qx "        $SCHEME" || { xcodebuild -list -project "${PROJECTS[0]}"; echo "scheme not in the project: $SCHEME"; exit 1; }
+          echo "SCHEME=$SCHEME" >> "$GITHUB_ENV"
+          echo "PROJECT=${PROJECTS[0]}" >> "$GITHUB_ENV"
+          echo "SLUG=$(echo "$SCHEME" | tr 'A-Z ' 'a-z-')" >> "$GITHUB_ENV"
+
+      - name: Pick simulator
+        run: |
+          SDK_VER="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          xcodebuild -version
+          echo "iphonesimulator SDK: $SDK_VER"
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/sim-devices.json"
+          node ios/ci-helpers.mjs select-simulators "$SDK_VER" "$RUNNER_TEMP/sim-devices.json" >> "$GITHUB_ENV"
+
+      - name: Build and test ${{ matrix.kind }} simulator
+        timeout-minutes: 55
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          if [ "$KIND" = "ipad" ]; then
+            TARGET_UDID="$IPAD_UDID"
+            TARGET_NAME="$IPAD_NAME"
+          else
+            TARGET_UDID="$IPHONE_UDID"
+            TARGET_NAME="$IPHONE_NAME"
+          fi
+          echo "Testing $KIND: $TARGET_NAME ($TARGET_UDID)"
+          mkdir -p ios/build
+          xcodebuild build-for-testing -project "$PROJECT" -scheme "$SCHEME" \
+            -destination "platform=iOS Simulator,id=$TARGET_UDID" -derivedDataPath ios/build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO > "ios/build/xcodebuild-build-${KIND}.log" 2>&1 || { tail -n 200 "ios/build/xcodebuild-build-${KIND}.log"; exit 1; }
+          grep -E "warning: |error: " "ios/build/xcodebuild-build-${KIND}.log" | sort -u | head -60 || true
+
+          xcrun simctl boot "$TARGET_UDID" || true
+          xcrun simctl bootstatus "$TARGET_UDID" -b
+          # Suppress Apple's first-run QuickPath/Slide-to-Type keyboard tip so it never appears in pictures.
+          xcrun simctl spawn "$TARGET_UDID" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true || true
+          xcrun simctl spawn "$TARGET_UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
+          xcrun simctl spawn "$TARGET_UDID" defaults write com.apple.keyboard.preferences DidShowGestureKeyboardIntroduction -bool true || true
+          xcrun simctl spawn "$TARGET_UDID" defaults write com.apple.keyboard.preferences UIKeyboardDidShowInternationalInfoIntroduction -bool true || true
+          xcrun simctl spawn "$TARGET_UDID" defaults write com.apple.Preferences UIKeyboardDidShowInternationalInfoIntroduction -bool true || true
+          xcodebuild test-without-building -project "$PROJECT" -scheme "$SCHEME" \
+            -destination "platform=iOS Simulator,id=$TARGET_UDID" -derivedDataPath ios/build/DerivedData \
+            -resultBundlePath "ios/build/${KIND}.xcresult" > "ios/build/xcodebuild-${KIND}.log" 2>&1 || { tail -n 200 "ios/build/xcodebuild-${KIND}.log"; echo "SIM_FAILED=1" >> "$GITHUB_ENV"; }
+          xcrun simctl shutdown "$TARGET_UDID" || true
+
+      - name: Export screenshots and test summaries
+        if: always()
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          mkdir -p ios/build/artifacts/screenshots
+          BUNDLE="ios/build/${KIND}.xcresult"
+          if [ -d "$BUNDLE" ]; then
+            mkdir -p "ios/build/artifacts/${KIND}-raw"
+            xcrun xcresulttool export attachments --path "$BUNDLE" --output-path "ios/build/artifacts/${KIND}-raw" || true
+            node ios/ci-helpers.mjs export-attachments "ios/build/artifacts/${KIND}-raw" ios/build/artifacts/screenshots "$KIND" || true
+            xcrun xcresulttool get test-results summary --path "$BUNDLE" > "ios/build/artifacts/${KIND}-summary.json" 2>&1 || true
+            xcrun xcresulttool get test-results tests --path "$BUNDLE" > "ios/build/artifacts/${KIND}-tests.json" 2>&1 || true
+          fi
+          ls -la ios/build/artifacts ios/build/artifacts/screenshots || true
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: ${{ env.SLUG }}-ios-${{ matrix.kind }}-${{ github.run_id }}
+          path: |
+            ios/build/artifacts/screenshots
+            ios/build/artifacts/*.json
+            ios/build/xcodebuild-*.log
+          if-no-files-found: warn
+          retention-days: 1
+
+      - name: Fail when simulator run failed
+        run: |
+          if [ "${SIM_FAILED:-0}" = 1 ]; then exit 1; fi
+
+  cleanup:
+    needs: [simulators]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete this branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh api -X DELETE "repos/$REPO/git/refs/heads/$GITHUB_REF_NAME" || echo "branch already gone"

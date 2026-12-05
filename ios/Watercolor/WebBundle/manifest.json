@@ -1,0 +1,77 @@
+{
+  "app": "watercolor",
+  "bundleId": "app.watercolor",
+  "version": "1.2.82",
+  "marketingVersion": "1.2.82",
+  "buildNumber": 1,
+  "carriedParts": [
+    "archive",
+    "partshared",
+    "drawing",
+    "notes",
+    "jxlcomplete",
+    "sheets"
+  ],
+  "html": {
+    "file": "rapier.html",
+    "bytes": 2133233,
+    "sha256": "391e3d1a1d38ba30d8720ef2a406c849810ebf1f8510369189277288922cab25"
+  },
+  "parts": [
+    {
+      "id": "archive",
+      "file": "rapier-archive-fa6ab08ce919fae5.txt",
+      "bytes": 10802,
+      "sha256": "fa6ab08ce919fae5fec1716d46243cf7e5d40e48e4da6131aba47ef6dfcb28d5",
+      "sri": "4sXcreDc8uy8dqLsljmZgEt45da1WRDNaZBKU5m9u3hy8W9++KAg6NOQ8rBoaCW8"
+    },
+    {
+      "id": "partshared",
+      "file": "rapier-partshared-8a176e6e7e3527ae.txt",
+      "bytes": 28304,
+      "sha256": "8a176e6e7e3527ae772cc2d053d64873ff29f4736d01481ba3bf3f9877c3761b",
+      "sri": "cOFEHjJiayU6VxjM/mzqrk3N69Zpi1DEIdnYX5HoEoETq+IKRumFOIfPXwMgv66A"
+    },
+    {
+      "id": "drawing",
+      "file": "rapier-drawing-07ad9fbe266a1baa.txt",
+      "bytes": 795247,
+      "sha256": "07ad9fbe266a1baae26350986b227444f19d173c2c1d31e4482d6486f12be591",
+      "sri": "QC2usAWOc7ZFJPDOj2mWxMRegcNnkwm+wBzuUny2CD86QlJVPwCGLjhHz6ySQv9t"
+    },
+    {
+      "id": "notes",
+      "file": "rapier-notes-0d4a9f9b00b2693c.txt",
+      "bytes": 438710,
+      "sha256": "0d4a9f9b00b2693cf247ce06989f9e38fbaab0a7a6ed441327aeddc50e1691e3",
+      "sri": "55cyT3DCW4PBtb7De075el7HOPCrIqW982oiamcVIYsDZpTa/AMVqrOX+vu/BJB7"
+    },
+    {
+      "id": "jxlcomplete",
+      "file": "rapier-jxlcomplete-e548da1b2def0eee.txt",
+      "bytes": 812552,
+      "sha256": "e548da1b2def0eeedc982dc8cae5284c2b7a6e3841579d6b3a048e401d0f53a7",
+      "sri": "BtTFyhAo+y3Ja/nL8P5orcHXm+ScRkLTSOiHaOvvH8oiDlcL+CJIFTxi+xy6Ih7h"
+    },
+    {
+      "id": "sheets",
+      "file": "rapier-sheets-3609ae708306a000.txt",
+      "bytes": 22569,
+      "sha256": "3609ae708306a000470454876ef1032dde2abed402c9d589a10db10463e3c258",
+      "sri": "XgjjCz8DdKai6u0kg9gcb1D3oqI3+WqR6Z4iFHPT880xZRXQ1ZLnWXBLLLXspmW4"
+    }
+  ],
+  "plugins": [],
+  "notices": [
+    {
+      "file": "LICENSE",
+      "bytes": 34253,
+      "sha256": "b6d2eebf0cbcd6f2cdd173cd835efd54257904ceb683a33cae22adbb4b41d13b"
+    },
+    {
+      "file": "LICENSE-MIT",
+      "bytes": 5676,
+      "sha256": "7311de87df51642790d8fe5089ff329258da2246ca6fff88bba47fc272b021f5"
+    }
+  ]
+}
