@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Generated on demand by `node ios/stage-web.mjs` and `xcodegen generate`.
+Watercolor.xcodeproj/
+Watercolor.xcworkspace/
+Watercolor/Info.plist
+Watercolor/WebBundle/
+Watercolor/Assets.xcassets/
+build/
+DerivedData/
+*.ipa
+*.xcarchive
+*.xcresult
