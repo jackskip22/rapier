@@ -1,0 +1,31 @@
+{
+  "app": "opus-converter",
+  "bundleId": "app.opusconverter",
+  "version": "1.6.12",
+  "marketingVersion": "1.6.12",
+  "buildNumber": 1006012,
+  "mediabunnyVersion": "1.66.5",
+  "mediabunnyLicense": "MPL-2.0",
+  "html": {
+    "file": "Opus.html",
+    "bytes": 2957240,
+    "sha256": "be1ff6cc0789028f139bccef0a020422f8ae3598a3df5d63ec55c83b92684d0a"
+  },
+  "notices": [
+    {
+      "file": "MPL-2.0.txt",
+      "bytes": 16726,
+      "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
+    },
+    {
+      "file": "THIRD_PARTY_NOTICES.txt",
+      "bytes": 102002,
+      "sha256": "10b2013288e20b42dfadd7de5f9995d26d4e20c8b3538263fdf37b8e8d71c78d"
+    },
+    {
+      "file": "LICENSE",
+      "bytes": 579,
+      "sha256": "53b31c7d7c5d460b5e4d6a854a15e18093cd32c74539d6be715f7022c628f26e"
+    }
+  ]
+}

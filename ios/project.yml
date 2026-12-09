@@ -1,0 +1,298 @@
+# XcodeGen specification for Opus Converter on iPhone and iPad (bundle id app.opusconverter).
+# Generated on demand in CI (`xcodegen generate`); never commit a hand-kept .xcodeproj.
+name: OpusConverter
+
+configFiles:
+  Debug: build-version.xcconfig
+  Release: build-version.xcconfig
+
+options:
+  bundleIdPrefix: app
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "26.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: YES
+    SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    DEAD_CODE_STRIPPING: YES
+
+targets:
+  OpusConverter:
+    type: application
+    platform: iOS
+    sources:
+      - path: OpusConverter
+        excludes:
+          - "WebBundle/**"
+          - "Info.plist"
+          - "OpusAppIcon.icon/**"
+          - "PrivacyInfo.xcprivacy"
+          - "*.entitlements"
+      # His icon (the owner, 30 Nov), an Icon Composer bundle: one file to Xcode, compiled by actool as the App Icon.
+      - path: OpusConverter/OpusAppIcon.icon
+        type: file
+        buildPhase: resources
+      - path: Shared
+      - path: OpusConverter/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: OpusConverter/WebBundle
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.opusconverter
+        PRODUCT_NAME: OpusConverter
+        MARKETING_VERSION: $(RAPIER_MARKETING_VERSION)
+        CURRENT_PROJECT_VERSION: $(RAPIER_BUILD_NUMBER)
+        ASSETCATALOG_COMPILER_APPICON_NAME: OpusAppIcon
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: OpusConverter/Info.plist
+    entitlements:
+      path: OpusConverter/OpusConverter.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.app.opusconverter
+    info:
+      path: OpusConverter/Info.plist
+      properties:
+        CFBundleDisplayName: Opus Converter
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundlePackageType: APPL
+        CFBundleInfoDictionaryVersion: "6.0"
+        LSRequiresIPhoneOS: true
+        UIUserInterfaceStyle: Dark
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+        UIRequiresFullScreen: false
+        UIStatusBarHidden: false
+        UIViewControllerBasedStatusBarAppearance: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        ITSAppUsesNonExemptEncryption: false
+        NSPhotoLibraryUsageDescription: Opus Converter reads the video you select to extract its audio.
+        NSDocumentsFolderUsageDescription: Opus Converter opens the audio or video files you choose and saves converted audio where you select.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UIBackgroundModes:
+          - processing
+        BGTaskSchedulerPermittedIdentifiers:
+          - app.opusconverter.convert.continued
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: false
+        UISupportsDocumentBrowser: false
+        CFBundleURLTypes:
+          - CFBundleURLName: app.opusconverter.url
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes:
+              - opusconverter
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Audio File
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.audio
+              - org.xiph.opus
+              - org.xiph.ogg-audio
+              - org.xiph.flac
+              - org.matroska.mka
+          - CFBundleTypeName: Video File
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.movie
+              - public.mpeg-4
+              - com.apple.quicktime-movie
+              - org.matroska.mkv
+              - org.webmproject.webm
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.xiph.opus
+            UTTypeDescription: Opus Audio
+            UTTypeConformsTo:
+              - public.audio
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - opus
+              public.mime-type:
+                - audio/ogg
+                - audio/opus
+          - UTTypeIdentifier: org.xiph.ogg-audio
+            UTTypeDescription: Ogg Audio
+            UTTypeConformsTo:
+              - public.audio
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - ogg
+                - oga
+                - spx
+              public.mime-type:
+                - audio/ogg
+          - UTTypeIdentifier: org.xiph.flac
+            UTTypeDescription: FLAC Audio
+            UTTypeConformsTo:
+              - public.audio
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - flac
+              public.mime-type:
+                - audio/flac
+          - UTTypeIdentifier: org.matroska.mka
+            UTTypeDescription: Matroska Audio
+            UTTypeConformsTo:
+              - public.audio
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - mka
+              public.mime-type:
+                - audio/x-matroska
+          - UTTypeIdentifier: org.matroska.mkv
+            UTTypeDescription: Matroska Video
+            UTTypeConformsTo:
+              - public.movie
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - mkv
+              public.mime-type:
+                - video/x-matroska
+          - UTTypeIdentifier: org.webmproject.webm
+            UTTypeDescription: WebM Media
+            UTTypeConformsTo:
+              - public.movie
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - webm
+                - weba
+              public.mime-type:
+                - video/webm
+                - audio/webm
+    dependencies:
+      - target: OpusShareExtension
+        embed: true
+      - sdk: AppIntents.framework
+      - sdk: AVFAudio.framework
+      - sdk: BackgroundTasks.framework
+      - sdk: CryptoKit.framework
+      - sdk: PhotosUI.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: WebKit.framework
+
+  OpusShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: OpusShareExtension
+        excludes:
+          - "Info.plist"
+          - "PrivacyInfo.xcprivacy"
+          - "*.entitlements"
+      - path: Shared
+      - path: OpusShareExtension/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.opusconverter.share
+        PRODUCT_NAME: OpusShareExtension
+        MARKETING_VERSION: $(RAPIER_MARKETING_VERSION)
+        CURRENT_PROJECT_VERSION: $(RAPIER_BUILD_NUMBER)
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: OpusShareExtension/Info.plist
+    entitlements:
+      path: OpusShareExtension/OpusShareExtension.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.app.opusconverter
+    info:
+      path: OpusShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Opus Converter
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundlePackageType: XPC!
+        CFBundleInfoDictionaryVersion: "6.0"
+        ITSAppUsesNonExemptEncryption: false
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsFileWithMaxCount: 100
+              NSExtensionActivationSupportsMovieWithMaxCount: 100
+    dependencies:
+      - sdk: UniformTypeIdentifiers.framework
+
+  OpusConverterTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: OpusConverterTests
+      - path: OpusShareExtension/ShareViewController.swift
+    dependencies:
+      - target: OpusConverter
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.opusconverter.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+
+  OpusConverterUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: OpusConverterUITests
+    dependencies:
+      - target: OpusConverter
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.opusconverter.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: OpusConverter
+        CODE_SIGN_STYLE: Automatic
+
+schemes:
+  OpusConverter:
+    build:
+      targets:
+        OpusConverter: all
+        OpusShareExtension: all
+        OpusConverterTests: [test]
+        OpusConverterUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - OpusConverterTests
+        - OpusConverterUITests
+    archive:
+      config: Release
