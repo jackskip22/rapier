@@ -1,0 +1,5 @@
+# Append-only tables: two leads append on two lines (CLAUDE.md "Two leads, two lines"); a merge keeps both sides' rows.
+handover/dispositions.tsv merge=union
+handover/ui-decisions.tsv merge=union
+handover/public-edits.tsv merge=union
+docs/backlog.tsv merge=union

@@ -1,0 +1,9 @@
+Sample panorama frames (pano-01.jpg through pano-05.jpg) are overlapping rectilinear
+views extracted from "Cayley Lookout" by Greg Zaal on Poly Haven:
+
+  Source:  https://polyhaven.com/a/cayley_lookout
+  Author:  Greg Zaal
+  License: CC0 1.0 Universal (Public Domain)
+           https://creativecommons.org/publicdomain/zero/1.0/
+
+Used strictly in JPEGXLTests and JPEGXLUITests test bundles; never shipped in the app.

@@ -1,0 +1,123 @@
+{
+  "packageVersion": "8.5.0",
+  "generatedByNode": "22.23.5",
+  "fixtures": {
+    "kodim03.png": {
+      "sourceBytes": 502888,
+      "sourceSha256": "e25ca1ff2f0c0cb5fdfd5f9b0a0bb21ac4c3de3c84a67f35b09a85d3306249db",
+      "width": 768,
+      "height": 512,
+      "cases": {
+        "exact_e3": {
+          "op": "encode",
+          "options": {
+            "fidelity": "exact",
+            "effort": 3
+          },
+          "nodeFile": "kodim03.exact_e3.node.jxl",
+          "bytes": 363533,
+          "sha256": "8732340a329c231eb86daf8278aeb03783d0d7441ea90de42e5f3c031decf192"
+        },
+        "lossy_q80_e3": {
+          "op": "encode",
+          "options": {
+            "quality": 80,
+            "effort": 3
+          },
+          "nodeFile": "kodim03.lossy_q80_e3.node.jxl",
+          "bytes": 34330,
+          "sha256": "998edcc671c14d35af32ebad8661cb1b1ed38a1e697b9bd511ef4392dfaefdce"
+        },
+        "default_q90_e7": {
+          "op": "encode",
+          "options": {
+            "quality": 90,
+            "effort": 7
+          },
+          "nodeFile": "kodim03.default_q90_e7.node.jxl",
+          "bytes": 41331,
+          "sha256": "022d9802f4f7e190364ca589da602e9a999661debce11acbfeeacfff8c4a34f4"
+        }
+      }
+    },
+    "kodim23.png": {
+      "sourceBytes": 557596,
+      "sourceSha256": "e3111a2fd4da24af15d6459ef9eacfe54106b38e27b4a21821b75c3f5d2d5baf",
+      "width": 768,
+      "height": 512,
+      "cases": {
+        "exact_e3": {
+          "op": "encode",
+          "options": {
+            "fidelity": "exact",
+            "effort": 3
+          },
+          "nodeFile": "kodim23.exact_e3.node.jxl",
+          "bytes": 403522,
+          "sha256": "2f3e45759ef5b1d62ef3a4263e21f05509b0b6aa10a9ee0713f0026b95fdf49b"
+        },
+        "lossy_q80_e3": {
+          "op": "encode",
+          "options": {
+            "quality": 80,
+            "effort": 3
+          },
+          "nodeFile": "kodim23.lossy_q80_e3.node.jxl",
+          "bytes": 30383,
+          "sha256": "fa0e9f748bb0ccf6f2ee9c6aa1bece60d7fcda9d1c20a5337b611caebcdc0e83"
+        },
+        "default_q90_e7": {
+          "op": "encode",
+          "options": {
+            "quality": 90,
+            "effort": 7
+          },
+          "nodeFile": "kodim23.default_q90_e7.node.jxl",
+          "bytes": 34366,
+          "sha256": "8c420bcb7cad525a26d10815c7a5b4a2b357a06d8917831c136e758becf76d3a"
+        }
+      }
+    },
+    "phone01-pixel9.jpg": {
+      "sourceBytes": 1822054,
+      "sourceSha256": "e7d895a01fd1733fd90477a27920ae53936894e16c35e55f25dec4b996b5bc92",
+      "width": 3072,
+      "height": 4080,
+      "cases": {
+        "recompress_e7": {
+          "op": "recompress",
+          "options": {
+            "effort": 7,
+            "gainMap": true
+          },
+          "nodeFile": "phone01-pixel9.recompress_e7.node.jxl",
+          "bytes": 1353898,
+          "sha256": "a7f71eee2956077acacbd735080bc296e7d4a39317aaafe29baaca6507baa2d6",
+          "restoredSha256": "e7d895a01fd1733fd90477a27920ae53936894e16c35e55f25dec4b996b5bc92"
+        },
+        "recompress_e3": {
+          "op": "recompress",
+          "options": {
+            "effort": 3,
+            "gainMap": true
+          },
+          "nodeFile": "phone01-pixel9.recompress_e3.node.jxl",
+          "bytes": 1355337,
+          "sha256": "bc6ed99d664688b5e8caf43d3b29102f15cf2481ef7bee4f990d819fe317e87d",
+          "restoredSha256": "e7d895a01fd1733fd90477a27920ae53936894e16c35e55f25dec4b996b5bc92"
+        },
+        "lossy_pixels_q80_e3": {
+          "op": "encode",
+          "options": {
+            "quality": 80,
+            "effort": 3,
+            "jpegPixels": true
+          },
+          "nodeFile": "phone01-pixel9.lossy_pixels_q80_e3.node.jxl",
+          "bytes": 349020,
+          "sha256": "e8b5ab13741d58b497a333376d59987677aff3769cf6724210c635d6fd9e274f"
+        }
+      }
+    }
+  }
+}

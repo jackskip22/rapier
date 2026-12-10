@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Generated on demand by `node ios-jpegxl/stage-jxl.mjs` and `xcodegen generate`.
+JPEGXL.xcodeproj/
+JPEGXL.xcworkspace/
+JPEGXL/Info.plist
+JPEGXLShareExtension/Info.plist
+JPEGXLUITests/Info.plist
+JPEGXL/EngineWeb/jpegxl/
+JPEGXL/EngineWeb/vendor/
+JPEGXL/EngineWeb/manifest.json
+JPEGXL/Assets.xcassets/
+JPEGXLTests/Fixtures/
+build/
+DerivedData/
+*.ipa
+*.xcarchive
+*.xcresult
