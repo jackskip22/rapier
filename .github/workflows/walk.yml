@@ -18,6 +18,7 @@ jobs:
           $errors = $null; foreach ($f in @("ci\walk\archive-recycle.ps1", "ci\walk\archive-auto.ps1", "ci\walk\recycle\run-windows.ps1", "ci\walk\recycle\standard-user.ps1")) { [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errors) | Out-Null; if ($errors.Count) { break } }
           if ($errors.Count) { $errors | Out-String; throw 'a walk script does not parse' }
       - name: Every custody and recycle cell as a standard user, with the real Recycle Bin and NTFS
+        if: always()
         shell: pwsh
         run: |
           $exe = Resolve-Path ci\walk\recycle\archive-recycle-test.exe

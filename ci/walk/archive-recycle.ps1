@@ -61,11 +61,15 @@ function Page([string]$tag) {
 }
 # Why the page did not come up: node, the port, DevTools' list and the web view command lines.
 function Launch-Why {
-  $why = [ordered]@{node = (& node --version 2>&1 | Out-String).Trim(); lastProbe = $script:lastRaw; port = (netstat -ano | Select-String ':9222 ' | Out-String).Trim()
-    json = try { (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9222/json -TimeoutSec 5).Content } catch { $_.Exception.Message }
-    webviews = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Select-Object -First 3 | ForEach-Object { $_.CommandLine })}
+  $why = [ordered]@{}
+  $why.node = (& node --version 2>&1 | Out-String).Trim()
+  $why.lastProbe = $script:lastRaw
+  $why.port = (netstat -ano | Select-String ':9222 ' | Out-String).Trim()
+  try { $why.json = (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9222/json -TimeoutSec 5).Content } catch { $why.json = $_.Exception.Message }
+  $why.webviews = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Select-Object -First 3 | ForEach-Object { $_.CommandLine })
   $why | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 (Join-Path $Out 'recycle-launch-why.json')
-  "the page did not come up: $(($script:lastRaw -split "`n" | Select-Object -Last 2) -join ' ')"
+  $tail = @($script:lastRaw -split "`n" | Select-Object -Last 2) -join ' '
+  "the page did not come up: $tail"
 }
 function Page-Click([string]$regex) { (& node $pageJs 9222 click $regex 2>&1 | Out-String) -match '"clicked":true' }
 function Controls { @((Page '').controls | ForEach-Object { $_.text }) }
