@@ -1,0 +1,59 @@
+name: Windows app walk
+# Runs when a ci/windows-walk-* branch is pushed to the public repository. The branch carries the built package, the walk scripts, the
+# custody test and the real sample files and nothing else; its last step deletes the branch.
+on:
+  push:
+    branches: ['ci/windows-walk-*']
+permissions:
+  contents: write
+jobs:
+  walk:
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Parse the walk scripts before anything runs
+        shell: pwsh
+        run: |
+          $errors = $null; foreach ($f in @("ci\walk\archive-recycle.ps1", "ci\walk\recycle\run-windows.ps1", "ci\walk\recycle\standard-user.ps1")) { [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errors) | Out-Null; if ($errors.Count) { break } }
+          if ($errors.Count) { $errors | Out-String; throw 'a walk script does not parse' }
+      - name: Every custody and recycle cell as a standard user, with the real Recycle Bin and NTFS
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path ci\walk\recycle\archive-recycle-test.exe
+          & .\ci\walk\recycle\run-windows.ps1 -Helper $exe -HelperSha256 (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          if ($LASTEXITCODE -ne 0) { throw 'Archive custody check failed: see recycle\standard-user.json' }
+      - name: The folder watcher takes new, renamed and still-copying photos once, whole
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\ci\walk\out | Out-Null
+          & .\ci\walk\recycle\archive-watch-test.exe C:\ci\walk\watch | Tee-Object C:\ci\walk\out\archive-watch-test.jsonl
+          if ($LASTEXITCODE -ne 0) { throw 'archive-watch-test found faults' }
+      - name: The app archives a folder with Remove originals on by default
+        if: always()
+        shell: pwsh
+        run: |
+          $failed = 0
+          foreach ($pkg in Get-ChildItem -Path ci\walk\pkg -Filter 'JpegXlConverter-*.msix') {
+            & .\ci\walk\archive-recycle.ps1 -Msix $pkg.FullName -Out "C:\ci\walk\out\$($pkg.BaseName)"
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          }
+          if ($failed) { throw "$failed package walk(s) found faults: see RECYCLE-RECEIPT.json" }
+      - name: Keep the receipts and every screenshot on every exit
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\ci\walk\out | Out-Null
+          if (Test-Path C:\ci\recycle\out) { Copy-Item -Recurse C:\ci\recycle\out C:\ci\walk\out\recycle }
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: walk-${{ github.run_id }}
+          path: C:\ci\walk\out
+          if-no-files-found: error
+          retention-days: 1
+      - name: Delete this branch
+        if: always()
+        shell: pwsh
+        run: git push origin --delete "${{ github.ref_name }}"
