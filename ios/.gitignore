@@ -1,0 +1,9 @@
+OpusConverter.xcodeproj/
+DerivedData/
+build/
+*.ipa
+*.xcarchive
+OpusConverter/WebBundle/
+OpusConverter/Assets.xcassets/
+OpusConverter/Info.plist
+OpusShareExtension/Info.plist
