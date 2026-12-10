@@ -121,7 +121,7 @@ Step 'choose-two-folders' {
   $null = Page 'two-folders'; "offered: $($facts.offered -join ', ')"
 }
 Step 'switches' {
-  foreach ($name in 'Watch for new photos', 'Import from cameras and cards') {
+  foreach ($name in 'Watch for new photos', 'Import from phones and cards') {
     if (-not ((Controls) -contains "${name}: On")) { if (-not (Page-Click "^${name}: Off$")) { throw "no $name switch" } }
     Start-Sleep -Seconds 1; if (-not ((Controls) -contains "${name}: On")) { throw "$name did not turn on" }
   }
