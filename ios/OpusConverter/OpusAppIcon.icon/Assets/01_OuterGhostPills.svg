@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <title>Opus 01 - Outer Ghost Pills</title>
+  <path id="outer-pill-left" fill="#2A3038" d="M 90.000 426.000 A 24.000 24.000 0 0 1 138.000 426.000 L 138.000 598.000 A 24.000 24.000 0 0 1 90.000 598.000 Z"/>
+  <path id="outer-pill-right" fill="#2A3038" d="M 886.000 426.000 A 24.000 24.000 0 0 1 934.000 426.000 L 934.000 598.000 A 24.000 24.000 0 0 1 886.000 598.000 Z"/>
+</svg>

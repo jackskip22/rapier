@@ -1,0 +1,72 @@
+{
+  "fill": {
+    "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
+  },
+  "groups": [
+    {
+      "name": "Front",
+      "layers": [
+        {
+          "name": "04_CenterWaveformPills",
+          "image-name": "04_CenterWaveformPills.svg",
+          "fill": {
+            "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+          },
+          "opacity": 0.92,
+          "glass": true
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.4
+      }
+    },
+    {
+      "name": "Middle",
+      "layers": [
+        {
+          "name": "03_TealTrimBrackets",
+          "image-name": "03_TealTrimBrackets.svg",
+          "fill": {
+            "solid": "srgb:0.07059,0.64706,0.58039,1.00000"
+          },
+          "opacity": 0.88,
+          "glass": true
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      }
+    },
+    {
+      "name": "Back",
+      "layers": [
+        {
+          "name": "02_BacklitStage_Optional",
+          "image-name": "02_BacklitStage_Optional.svg",
+          "opacity": 0.45,
+          "hidden": false
+        },
+        {
+          "name": "01_OuterGhostPills",
+          "image-name": "01_OuterGhostPills.svg",
+          "opacity": 0.35
+        }
+      ],
+      "specular": true
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}
