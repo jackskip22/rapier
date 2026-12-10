@@ -52,7 +52,21 @@ function Wait-For([scriptblock]$probe, [int]$seconds) {
 }
 function Sha([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower() }
 $pageJs = Join-Path $PSScriptRoot 'page.mjs'
-function Page([string]$tag) { $o = & node $pageJs 9222 read 2>&1 | Out-String; if ($tag) { $o | Set-Content -Encoding utf8 (Join-Path $Out "recycle-page-$tag.json") }; try { $o | ConvertFrom-Json } catch { $null } }
+# page.mjs prints one JSON line; anything else node says (a warning) is kept beside it, never parsed (CV1's walk 2 probe).
+function Page([string]$tag) {
+  $o = & node $pageJs 9222 read 2>&1 | Out-String; $script:lastRaw = $o
+  if ($tag) { $o | Set-Content -Encoding utf8 (Join-Path $Out "recycle-page-$tag.json") }
+  $line = @($o -split "`r?`n" | Where-Object { $_.TrimStart().StartsWith('{') }) | Select-Object -Last 1
+  try { $line | ConvertFrom-Json } catch { $null }
+}
+# Why the page did not come up: node, the port, DevTools' list and the web view command lines.
+function Launch-Why {
+  $why = [ordered]@{node = (& node --version 2>&1 | Out-String).Trim(); lastProbe = $script:lastRaw; port = (netstat -ano | Select-String ':9222 ' | Out-String).Trim()
+    json = try { (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9222/json -TimeoutSec 5).Content } catch { $_.Exception.Message }
+    webviews = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Select-Object -First 3 | ForEach-Object { $_.CommandLine })}
+  $why | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 (Join-Path $Out 'recycle-launch-why.json')
+  "the page did not come up: $(($script:lastRaw -split "`n" | Select-Object -Last 2) -join ' ')"
+}
 function Page-Click([string]$regex) { (& node $pageJs 9222 click $regex 2>&1 | Out-String) -match '"clicked":true' }
 function Controls { @((Page '').controls | ForEach-Object { $_.text }) }
 function Count-Line { @(((Page '').text -split "`n") | Where-Object { $_ -match ' of \d' -or $_ -match '^Nothing new' }) | Select-Object -Last 1 }
@@ -92,9 +106,9 @@ Step 'launch-fresh' {
   $facts.exeSha256 = Sha "$app\rapier-host.exe"
   Remove-Item -Recurse -Force (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'JPEG XL Archive') -ErrorAction SilentlyContinue
   Remove-Item -Force "$env:LOCALAPPDATA\RapierJxlConverter\archive.json" -ErrorAction SilentlyContinue
-  $env:RAPIER_TEST_DEVTOOLS_PORT = '9222'
+  $env:RAPIER_TEST_DEVTOOLS_PORT = '9222'; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222 --force-renderer-accessibility'
   $script:proc = Start-Process "$app\rapier-host.exe" -PassThru
-  if (-not (Wait-For { (Page '').viewFound } 90)) { throw 'the page did not come up' }
+  if (-not (Wait-For { (Page '').viewFound } 90)) { throw (Launch-Why) }
   Start-Sleep -Seconds 3; "pid $($proc.Id), exe sha256 $($facts.exeSha256)"
 }
 Step 'archive-tab' { if (-not (Page-Click '^archive$')) { throw 'no Archive tab' }; Start-Sleep -Seconds 2; $null = Page 'tab'; $true }
