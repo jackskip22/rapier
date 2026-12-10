@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# An iOS app on iPad and iPhone simulators. The page bundle is staged before the push, so nothing is built here but the app.
+# The scheme is the one line in ci-scheme at the branch root (Watercolor when the file is absent).
+# The branch deletes itself when the run ends.
+name: iOS simulators
+
+on:
+  push:
+    branches:
+      - 'ci/ios-sim-*'
+
+permissions:
+  contents: write
+
+jobs:
+  simulators:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      # Apps for App Store Connect build with the newest release Xcode and iOS SDK on the runner (iOS 27 SDK or later,
+      # his word 1 Dec). The step prints the SDK; read it before calling a build done.
+      - name: Use the newest Xcode
+        run: |
+          X="$(ls -d /Applications/Xcode_*.app | grep -viE 'beta|_rc' | sort -V | tail -n 1)"
+          sudo xcode-select -s "$X/Contents/Developer"
+          xcodebuild -version
+          echo "iOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Generate the Xcode project and pick the scheme
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          xcodegen --version
+          (cd ios && xcodegen generate)
+          SCHEME=Watercolor
+          if [ -f ci-scheme ]; then SCHEME="$(head -n 1 ci-scheme | tr -d '\r')"; fi
+          [[ "$SCHEME" =~ ^[A-Za-z0-9][A-Za-z0-9\ ]*$ ]] || { echo "unexpected scheme name"; exit 1; }
+          PROJECTS=(ios/*.xcodeproj)
+          [ "${#PROJECTS[@]}" = 1 ] && [ -d "${PROJECTS[0]}" ] || { echo "expected one generated project"; exit 1; }
+          xcodebuild -list -project "${PROJECTS[0]}" | sed -n '/Schemes:/,$p' | grep -qx "        $SCHEME" || { xcodebuild -list -project "${PROJECTS[0]}"; echo "scheme not in the project: $SCHEME"; exit 1; }
+          echo "SCHEME=$SCHEME" >> "$GITHUB_ENV"
+          echo "PROJECT=${PROJECTS[0]}" >> "$GITHUB_ENV"
+          echo "SLUG=$(echo "$SCHEME" | tr 'A-Z ' 'a-z-')" >> "$GITHUB_ENV"
+
+      - name: Pick an iPad and an iPhone simulator
+        run: |
+          SDK_VER="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          xcodebuild -version
+          echo "iphonesimulator SDK: $SDK_VER"
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/sim-devices.json"
+          node ios/ci-helpers.mjs select-simulators "$SDK_VER" "$RUNNER_TEMP/sim-devices.json" >> "$GITHUB_ENV"
+
+      - name: Build the app and its tests once
+        run: |
+          mkdir -p ios/build
+          xcodebuild build-for-testing -project "$PROJECT" -scheme "$SCHEME" \
+            -destination "platform=iOS Simulator,id=$IPAD_UDID" -derivedDataPath ios/build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO > ios/build/xcodebuild-build.log 2>&1 || { grep -E -A6 "error: " ios/build/xcodebuild-build.log | head -250; tail -n 40 ios/build/xcodebuild-build.log; exit 1; }
+          grep -E "warning: |error: " ios/build/xcodebuild-build.log | sort -u | head -60 || true
+
+      - name: Test on the iPad simulator
+        timeout-minutes: 35
+        run: |
+          xcrun simctl boot "$IPAD_UDID" || true
+          xcrun simctl bootstatus "$IPAD_UDID" -b
+          xcodebuild test-without-building -project "$PROJECT" -scheme "$SCHEME" \
+            -destination "platform=iOS Simulator,id=$IPAD_UDID" -derivedDataPath ios/build/DerivedData \
+            -resultBundlePath ios/build/ipad.xcresult > ios/build/xcodebuild-ipad.log 2>&1 || { tail -n 200 ios/build/xcodebuild-ipad.log; echo "IPAD_FAILED=1" >> "$GITHUB_ENV"; }
+          xcrun simctl shutdown "$IPAD_UDID" || true
+
+      - name: Test on the iPhone simulator
+        if: always()
+        timeout-minutes: 35
+        run: |
+          xcrun simctl boot "$IPHONE_UDID" || true
+          xcrun simctl bootstatus "$IPHONE_UDID" -b
+          xcodebuild test-without-building -project "$PROJECT" -scheme "$SCHEME" \
+            -destination "platform=iOS Simulator,id=$IPHONE_UDID" -derivedDataPath ios/build/DerivedData \
+            -resultBundlePath ios/build/iphone.xcresult > ios/build/xcodebuild-iphone.log 2>&1 || { tail -n 200 ios/build/xcodebuild-iphone.log; echo "IPHONE_FAILED=1" >> "$GITHUB_ENV"; }
+          mkdir -p ios/build/artifacts/screenshots
+          xcodebuild build -project "$PROJECT" -scheme "$SCHEME" -configuration Release -destination "platform=iOS Simulator,id=$IPHONE_UDID" -derivedDataPath ios/build/ReleaseDD CODE_SIGNING_ALLOWED=NO > ios/build/xcodebuild-release.log 2>&1 || true
+          APPDIR="$(ls -d ios/build/ReleaseDD/Build/Products/Release-iphonesimulator/*.app | grep -v -E 'Tests(-Runner)?\.app$' | head -n 1)"
+          if [ -n "$APPDIR" ]; then BID="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APPDIR/Info.plist")"
+            xcrun simctl status_bar "$IPHONE_UDID" override --time 9:41 || true; xcrun simctl terminate "$IPHONE_UDID" "$BID" || true; xcrun simctl install "$IPHONE_UDID" "$APPDIR" || true; SIMCTL_CHILD_OPUS_HERO_TIMER_CLOCK=0.0156 xcrun simctl launch "$IPHONE_UDID" "$BID" || true; sleep 8
+            mkdir -p ios/build/artifacts/screenshots/motion; END=$((SECONDS+60)); for i in $(seq -w 1 60); do [ $SECONDS -lt $END ] || break; perl -MTime::HiRes=time -e 'printf "%.3f\n", time' >> ios/build/artifacts/screenshots/motion/times.txt; xcrun simctl io "$IPHONE_UDID" screenshot ios/build/artifacts/screenshots/motion/iphone-motion-$i.png >/dev/null 2>&1 || true; done
+          fi # motion
+          xcrun simctl shutdown "$IPHONE_UDID" || true
+
+      - name: Export screenshots and test summaries
+        if: always()
+        run: |
+          mkdir -p ios/build/artifacts/screenshots
+          for KIND in ipad iphone; do
+            BUNDLE="ios/build/${KIND}.xcresult"
+            if [ -d "$BUNDLE" ]; then
+              mkdir -p "ios/build/artifacts/${KIND}-raw"
+              xcrun xcresulttool export attachments --path "$BUNDLE" --output-path "ios/build/artifacts/${KIND}-raw" || true
+              node ios/ci-helpers.mjs export-attachments "ios/build/artifacts/${KIND}-raw" ios/build/artifacts/screenshots "$KIND" || true
+              xcrun xcresulttool get test-results summary --path "$BUNDLE" > "ios/build/artifacts/${KIND}-summary.json" 2>&1 || true
+              xcrun xcresulttool get test-results tests --path "$BUNDLE" > "ios/build/artifacts/${KIND}-tests.json" 2>&1 || true
+            fi
+          done
+          ls -la ios/build/artifacts ios/build/artifacts/screenshots || true
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: ${{ env.SLUG }}-ios-${{ github.run_id }}
+          path: |
+            ios/build/artifacts/screenshots
+            ios/build/artifacts/*.json
+            ios/build/xcodebuild-*.log
+          if-no-files-found: warn
+          retention-days: 1
+
+      - name: Fail when a simulator run failed
+        run: |
+          if [ "${IPAD_FAILED:-0}" = 1 ] || [ "${IPHONE_FAILED:-0}" = 1 ]; then exit 1; fi
+
+      - name: Delete this branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh api -X DELETE "repos/$REPO/git/refs/heads/$GITHUB_REF_NAME" || echo "branch already gone"
