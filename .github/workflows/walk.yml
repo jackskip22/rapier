@@ -15,7 +15,7 @@ jobs:
       - name: Parse the walk scripts before anything runs
         shell: pwsh
         run: |
-          $errors = $null; foreach ($f in @("ci\walk\archive-recycle.ps1", "ci\walk\recycle\run-windows.ps1", "ci\walk\recycle\standard-user.ps1")) { [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errors) | Out-Null; if ($errors.Count) { break } }
+          $errors = $null; foreach ($f in @("ci\walk\archive-recycle.ps1", "ci\walk\archive-auto.ps1", "ci\walk\recycle\run-windows.ps1", "ci\walk\recycle\standard-user.ps1")) { [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errors) | Out-Null; if ($errors.Count) { break } }
           if ($errors.Count) { $errors | Out-String; throw 'a walk script does not parse' }
       - name: Every custody and recycle cell as a standard user, with the real Recycle Bin and NTFS
         shell: pwsh
@@ -30,6 +30,13 @@ jobs:
           New-Item -ItemType Directory -Force C:\ci\walk\out | Out-Null
           & .\ci\walk\recycle\archive-watch-test.exe C:\ci\walk\watch | Tee-Object C:\ci\walk\out\archive-watch-test.jsonl
           if ($LASTEXITCODE -ne 0) { throw 'archive-watch-test found faults' }
+      - name: Import from a camera card brings only new photos, byte for byte, into date folders
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\ci\walk\out | Out-Null
+          & .\ci\walk\recycle\archive-import-test.exe C:\ci\walk\import | Tee-Object C:\ci\walk\out\archive-import-test.jsonl
+          if ($LASTEXITCODE -ne 0) { throw 'archive-import-test found faults' }
       - name: The app archives a folder with Remove originals on by default
         if: always()
         shell: pwsh
@@ -40,6 +47,17 @@ jobs:
             if ($LASTEXITCODE -ne 0) { $failed++ }
           }
           if ($failed) { throw "$failed package walk(s) found faults: see RECYCLE-RECEIPT.json" }
+      - name: Archive as an automatic system, with no window, from two folders, a camera card and a start with Windows
+        if: always()
+        shell: pwsh
+        run: |
+          $failed = 0
+          foreach ($pkg in Get-ChildItem -Path ci\walk\pkg -Filter 'JpegXlConverter-*.msix') {
+            Get-Process -Name rapier-host, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            & .\ci\walk\archive-auto.ps1 -Msix $pkg.FullName -Out "C:\ci\walk\out\auto-$($pkg.BaseName)"
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          }
+          if ($failed) { throw "$failed automatic walk(s) found faults: see AUTO-RECEIPT.json" }
       - name: Keep the receipts and every screenshot on every exit
         if: always()
         shell: pwsh
