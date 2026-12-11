@@ -44,7 +44,7 @@ export async function plainMediaChoice({folder, store, file, id, path, guard = (
 	return {kind: 'media', file, id: note.id, digest: note.digest, ledger: note.ledger.sha256, path, local, remote: {...other, rev: remote.rev}};
 }
 
-export async function resolvePlainMedia({folder, store, choice, guard = () => {}, now = Date.now}) {
+export async function resolvePlainMedia({folder, store, choice, guard = () => {}, now = Date.now, publishCopy = null}) {
 	choice = structuredClone(choice);
 	if (!['local', 'remote'].includes(choice.version)) throw stale();
 	const {file, id, path} = choice, {area, name} = mediaPath(path);
@@ -59,6 +59,19 @@ export async function resolvePlainMedia({folder, store, choice, guard = () => {}
 		!sameContent(await identity(remoteFile.bytes), choice.remote)) throw stale();
 	const extension = /\.[a-z0-9]{1,24}$/i.exec(name)?.[0] || '';
 	const copies = Object.fromEntries(['local', 'remote'].map(version => [version, area.dir + '/sync-' + choice[version].hash + extension]));
+	const stem = name.slice(0, name.length - extension.length).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	const held = new RegExp('^' + stem + ' \\(conflict \\d{4}-\\d{2}-\\d{2}(?: [0-9a-f]{12})?\\)' + extension.replace('.', '\\.') + '$');
+	const beside = (await folder.store.list(area.dir)).filter(leaf => held.test(leaf)).sort(), reuse = {};
+	const started = await folder.store.read(copies.local) != null || await folder.store.read(copies.remote) != null;
+	for (const version of started ? [] : ['local', 'remote']) {
+		for (const leaf of beside) {
+			if (Object.values(reuse).includes(area.dir + '/' + leaf) || !await privacy.allows(area.dir + '/' + leaf)) continue;
+			if (!sameContent(await identity(await folder.store.read(area.dir + '/' + leaf)), choice[version])) continue;
+			const there = await remote.get(leaf);
+			if (there && sameContent(await identity(there.bytes), choice[version])) { reuse[version] = area.dir + '/' + leaf; break; }
+		}
+	}
+	if (reuse.local && reuse.remote) Object.assign(copies, reuse);
 	for (const [version, bytes] of [['local', localBytes], ['remote', remoteFile.bytes]]) {
 		const kept = copies[version], copyName = kept.slice(area.dir.length + 1);
 		await guard();
@@ -66,8 +79,10 @@ export async function resolvePlainMedia({folder, store, choice, guard = () => {}
 		let here = await folder.store.read(kept);
 		if (here == null) { await area.create(folder, copyName, bytes, guard); here = await folder.store.read(kept); }
 		if (!sameContent(await identity(here), choice[version])) throw stale();
+		if (publishCopy) await publishCopy(kept, bytes);
 		let there = await remote.get(copyName);
 		if (!there) {
+			if (publishCopy) throw stale();
 			await guard();
 			try { await remote.put(copyName, bytes, {ifAbsent: true}); }
 			catch (error) { if (error?.code !== 'conflict') throw error; }

@@ -2,6 +2,7 @@
 import {BitWriter, FRAME_SIZE} from './bits.mjs';
 import {boxes, SIGNATURE, CODESTREAM, PARTIAL} from './container.mjs';
 import {fault} from './admit.mjs';
+import {writeSizeHeader} from './frame.mjs';
 
 const framingFault = message => fault('JXL_FRAMING', message);
 
@@ -12,8 +13,9 @@ class BitReader {
   read(count) {
     let value = 0;
     for (let i = 0; i < count; i++, this.pos++) {
-      if (this.pos >> 3 >= this.bytes.length) throw framingFault('header: incomplete');
-      value += ((this.bytes[this.pos >> 3] >> (this.pos & 7)) & 1) * BIT_WEIGHTS[i];
+      const bytePos = Math.floor(this.pos / 8);
+      if (bytePos >= this.bytes.length) throw framingFault('header: incomplete');
+      value += ((this.bytes[bytePos] >> (this.pos % 8)) & 1) * BIT_WEIGHTS[i];
     }
     return value;
   }
@@ -30,7 +32,7 @@ class BitReader {
     return value;
   }
   enumeration() { return this.u32(ENUM); }
-  padToByte() { this.pos = (this.pos + 7) & ~7; }
+  padToByte() { const rem = this.pos % 8; if (rem) this.pos += 8 - rem; }
 }
 
 const ENUM = [[0, 0], [0, 1], [4, 2], [6, 18]];
@@ -50,7 +52,7 @@ const LAST_PASS = [[0, 0], [0, 1], [0, 2], [3, 0]];
 const DC_LEVEL = [[0, 1], [0, 2], [0, 3], [0, 4]];
 const TOC_ENTRY = [[10, 0], [14, 1024], [22, 17408], [30, 4211712]];
 const REPLACE = 0, BLEND = 2, REGULAR = 0, DC_FRAME = 1, REFERENCE_ONLY = 2, SKIP_PROGRESSIVE = 3;
-export const BLEND_MODES = Object.freeze({replace: REPLACE, blend: BLEND});
+export const BLEND_MODES = /* @__PURE__ */ Object.freeze({replace: REPLACE, blend: BLEND});
 
 function readSizeHeader(r) {
   const small = r.bool();
@@ -96,7 +98,7 @@ function readImageFields(bytes, options) {
   if (r.bool()) return {...header, defaults: true};
   header.extraAt = r.pos;
   header.extra = r.bool();
-  if (header.extra) {
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && header.extra) {
     header.orientation = r.read(3) + 1;
     if (r.bool()) header.intrinsicSize = readSizeHeader(r);
     header.previewAt = r.pos;
@@ -149,13 +151,13 @@ function readImageFields(bytes, options) {
   header.extensionsAt = r.pos;
   if (r.u64()) throw framingFault('metadata extensions');
   header.transformAt = r.pos;
-  if (!r.bool()) {
+  if (!r.bool() && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) {
     if (header.xyb && !r.bool()) r.read(16 * 16);
     const mask = r.read(3);
     for (const [bit, count] of [[1, 15], [2, 55], [4, 210]]) if (mask & bit) r.read(16 * count);
   }
   header.iccAt = r.pos;
-  if (header.icc) {
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && header.icc) {
     if (typeof iccBits === 'function') iccBits = iccBits(bytes, r.pos);
     if (!Number.isSafeInteger(iccBits) || iccBits < 1 || r.pos + iccBits > bytes.length * 8)
       throw framingFault('ICC image: needs iccBitLength');
@@ -163,12 +165,12 @@ function readImageFields(bytes, options) {
   }
   header.payloadEnd = r.pos;
   r.padToByte();
-  header.end = r.pos >> 3;
+  header.end = Math.floor(r.pos / 8);
   return header;
 }
 
 function readFrame(r, image, animation, tocPermutation) {
-  const frame = {start: r.pos >> 3};
+  const frame = {start: Math.floor(r.pos / 8)};
   if (r.bool()) throw framingFault('all-default frame header');
   frame.type = r.read(2);
   frame.modular = r.read(1) === 1;
@@ -186,7 +188,7 @@ function readFrame(r, image, animation, tocPermutation) {
   frame.passes = 1; frame.passShifts = [0]; frame.downsample = []; frame.lastPass = [];
   if (frame.type !== REFERENCE_ONLY) {
     frame.passes = r.u32(NUM_PASSES);
-    if (frame.passes > 1) {
+    if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && frame.passes > 1) {
       const count = r.u32(NUM_DOWNSAMPLE);
       if (count > frame.passes) throw framingFault('milestones: over pass count');
       frame.passShifts = Array.from({length: frame.passes - 1}, () => r.read(2)); frame.passShifts.push(0);
@@ -260,7 +262,7 @@ function readFrame(r, image, animation, tocPermutation) {
   r.padToByte();
   frame.sizes = Array.from({length: count}, () => r.u32(TOC_ENTRY));
   r.padToByte();
-  frame.sectionsAt = r.pos >> 3;
+  frame.sectionsAt = Math.floor(r.pos / 8);
   frame.end = frame.sectionsAt + frame.sizes.reduce((a, b) => a + b, 0);
   if (frame.end > r.bytes.length) throw framingFault('frame: incomplete');
   if (permutation) {
@@ -311,13 +313,13 @@ export function readStill(bytes, options) {
 
 export function copyBits(w, bytes, from, to) {
   let at = from;
-  while (at < to && (at & 7)) { w.write(1, (bytes[at >> 3] >> (at & 7)) & 1); at++; }
-  while (at + 8 <= to) { w.write(8, bytes[at >> 3]); at += 8; }
-  while (at < to) { w.write(1, (bytes[at >> 3] >> (at & 7)) & 1); at++; }
+  while (at < to && (at % 8)) { w.write(1, (bytes[Math.floor(at / 8)] >> (at % 8)) & 1); at++; }
+  while (at + 8 <= to) { w.write(8, bytes[Math.floor(at / 8)]); at += 8; }
+  while (at < to) { w.write(1, (bytes[Math.floor(at / 8)] >> (at % 8)) & 1); at++; }
 }
 
 export function writeStillImageHeader(w, still, {width, height, modular16 = still.image.modular16}) {
-  w.write(16, 0x0AFF); w.write(1, 0); w.writeU32(SIZE, height); w.write(3, 0); w.writeU32(SIZE, width);
+  w.write(16, 0x0AFF); writeSizeHeader(w, width, height);
   copyBits(w, still.codestream, still.image.metadataAt, still.image.modular16At);
   w.write(1, modular16 ? 1 : 0);
   copyBits(w, still.codestream, still.image.modular16At + 1, still.image.payloadEnd);
@@ -537,7 +539,7 @@ export function metadataKey(still) {
 export function compositionMetadataKey(still) {
   const w = new BitWriter(128), {image, codestream} = still;
   if (image.defaultColor) w.write(1, 1); else copyBits(w, codestream, image.colorAt, image.toneAt);
-  const defaultTone = !image.extra || !!(codestream[image.toneAt >> 3] >> (image.toneAt & 7) & 1);
+  const defaultTone = !image.extra || !!(codestream[Math.floor(image.toneAt / 8)] >> (image.toneAt % 8) & 1);
   w.write(1, defaultTone ? 1 : 0);
   if (!defaultTone) copyBits(w, codestream, image.toneAt + 1, image.extensionsAt);
   copyBits(w, codestream, image.extensionsAt, image.payloadEnd);

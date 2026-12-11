@@ -38,6 +38,8 @@ The tools and receipts are the hosted door's. Markdown and HTML exports work wit
 `--chromium <path> --chromium-version <version>` for page, text, Word and PDF. Two hosts on the same folder share one
 door: the second joins the first, and takes it over when the first quits.
 
+The eighth tool, `feedback`, is the hosted door's too. When an agent calls it, the server sends the Rapier team that one line of text, and nothing else. No document, path or name goes with it.
+
 `open` returns an `editor_url` on `http://127.0.0.1:<port>/d/<id>`. Open it on the same computer to work beside the
 agent. The page has the local folder owner's authority and uses the same document history and Undo. Its editor parts,
 including Drawing, come from the package. The listener checks its exact Host, refuses cross-site reads, and requires

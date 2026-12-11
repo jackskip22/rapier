@@ -59,6 +59,53 @@
       }
     },
     {
+      "id": "toast-container-centered",
+      "selector": ".toast-container[data-rapier-centered]",
+      "rule": {
+        "file": "editor/styles/rapier-app.css",
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "top",
+            "value": "calc(50% - var(--rapier-keyboard-occlusion, 0px) / 2)",
+            "important": false
+          },
+          {
+            "property": "bottom",
+            "value": "auto",
+            "important": false
+          },
+          {
+            "property": "left",
+            "value": "16px",
+            "important": false
+          },
+          {
+            "property": "right",
+            "value": "16px",
+            "important": false
+          },
+          {
+            "property": "transform",
+            "value": "translateY(-50%)",
+            "important": false
+          }
+        ]
+      },
+      "basis": "production CSS; synthetic component content, not an app-opening receipt",
+      "component": {
+        "kind": "existing-toast",
+        "classes": "toast-container",
+        "controlClass": "toast__action",
+        "attributes": {
+          "aria-hidden": "false",
+          "data-rapier-centered": ""
+        }
+      }
+    },
+    {
       "id": "paste-overlay",
       "selector": "html[data-pasting=\"on\"] body::after",
       "rule": {
@@ -221,6 +268,28 @@
         "attributes": {
           "aria-hidden": "false"
         }
+      }
+    },
+    {
+      "id": "draw-stage-ios-native",
+      "selector": ".rapier-draw-surface--ios.rapier-draw-surface--native-chrome>.rapier-draw-stage",
+      "rule": {
+        "file": "editor/styles/rapier-draw.css",
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "inset",
+            "value": "0",
+            "important": false
+          }
+        ]
+      },
+      "basis": "iOS Watercolor native-host layout; measured by portrait and landscape UI-test DOM geometry assertions.",
+      "inactive": {
+        "condition": "The ordinary browser fixture does not run the iOS Watercolor host or install its native-chrome surface classes.",
+        "reason": "The native host's testOpenPaintStrokeSaveShareAndRelaunch measures the Draw stage and SVG against the window in both orientations. Run that simulator test to verify this host-specific override."
       }
     },
     {
@@ -2019,12 +2088,12 @@
           },
           {
             "property": "top",
-            "value": "calc(var(--rapier-view-zoom-top, 0px) + var(--space-3))",
+            "value": "calc(anchor(bottom) + var(--space-3))",
             "important": false
           },
           {
             "property": "left",
-            "value": "var(--rapier-view-zoom-left, 0px)",
+            "value": "anchor(left)",
             "important": false
           }
         ]
@@ -2032,6 +2101,64 @@
       "inactive": {
         "condition": "#editor-blocks[data-view-zoom] (a pinch has zoomed the document view)",
         "reason": "Shown only while the document view is zoomed, under the top bar's settings icon; at rest on the phone cases the page is at its own size, and the icon never reaches the bottom band."
+      }
+    },
+    {
+      "id": "signature-view",
+      "selector": ".rapier-signature-view",
+      "rule": {
+        "file": "editor/styles/rapier-signature.css",
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "position",
+            "value": "fixed",
+            "important": false
+          },
+          {
+            "property": "inset",
+            "value": "0",
+            "important": false
+          }
+        ]
+      },
+      "basis": "production CSS; synthetic component content, not an app-opening receipt",
+      "component": {
+        "kind": "surface",
+        "classes": "rapier-signature-view",
+        "controlClass": "rapier-signature-bar-btn",
+        "attributes": {
+          "aria-hidden": "false"
+        }
+      }
+    },
+    {
+      "id": "jxl-info-tip",
+      "selector": ".rapier-jxl-view__tip",
+      "rule": {
+        "file": "editor/styles/rapier-jxl.css",
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "position",
+            "value": "fixed",
+            "important": false
+          },
+          {
+            "property": "inset",
+            "value": "auto",
+            "important": false
+          }
+        ]
+      },
+      "basis": "Converter app (i) popups are opened by the converter page harness, windows/converter/page-host.mjs, with Archive set.",
+      "inactive": {
+        "condition": "The ordinary bottom-surface fixture runs no converter host, which alone adds the (i) buttons and their popups.",
+        "reason": "page-host opens Remove originals' (i) on every check at four window sizes and fails unless its popup shows its words; the popup holds words only."
       }
     }
   ],

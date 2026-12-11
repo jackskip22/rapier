@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 (() => {
 	const C = globalThis.RapierJxlConvert;
-	const LANES = 2;
+	const LANES = Math.max(2, Math.min(4, Number(globalThis.navigator?.hardwareConcurrency) || 2));
 	const QUALITY_WORDS = Object.freeze({high: 'High', veryhigh: 'Very high', lossless: 'Lossless'});
 	const START_MODE = 'high';
 	const JXL_VERSION = (() => { try { return JSON.parse('RAPIER_JXL_VERSION'); } catch (_) { return null; } })();
 	const UPLOAD_KB = (() => { try { return JSON.parse('RAPIER_JXL_UPLOAD_KB'); } catch (_) { return null; } })();
 	const ANDROID_APP = 'https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Djxl-page';
-	let view = null;
+	let view = null, revision = 0;
 	const make = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
 	const size = bytes => bytes < 1024 ? bytes + ' B' : bytes < 1048576 ? (bytes / 1024).toFixed(bytes < 10240 ? 1 : 0) + ' KB' : bytes < 1073741824 ? (bytes / 1048576).toFixed(bytes < 10485760 ? 2 : 1) + ' MB' : (bytes / 1073741824).toFixed(2) + ' GB';
 	const percent = r => { const change = Math.round((1 - r.size / r.before) * 100); return change > 0 ? change + '% smaller' : change < 0 ? -change + '% larger' : 'same size'; };
@@ -88,8 +88,6 @@
 		part.show = value => { slider.value = String(value); seek.style.setProperty('--seek-frac', String((value - 1) / 99)); level.textContent = String(value); slider.setAttribute('aria-valuetext', 'Quality ' + value); };
 		slider.addEventListener('input', () => { part.show(Number(slider.value)); part.onQuality?.(Number(slider.value), false); });
 		slider.addEventListener('change', () => part.onQuality?.(Number(slider.value), true));
-		slider.addEventListener('pointerdown', () => seek.classList.add('rapier-draw-seek--active'));
-		for (const event of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) slider.addEventListener(event, () => seek.classList.remove('rapier-draw-seek--active'));
 		const changed = () => part.onChange?.(part.read());
 		part.limit = joined('Size limit', ADVANCED.limits, changed);
 		part.limitOn = onoff('Size limit', changed, part.limit.group);
@@ -112,7 +110,137 @@
 		});
 		return part;
 	}
-	const STORED = Object.freeze({quality: 'jxlQuality', limit: 'jxlSizeLimit', limitChoice: 'jxlSizeLimitChoice', side: 'jxlLongerSide', removeLocation: 'jxlRemoveLocation'});
+	const STORED = Object.freeze({quality: 'jxlQuality', effort: 'jxlEffort', limit: 'jxlSizeLimit', limitChoice: 'jxlSizeLimitChoice', side: 'jxlLongerSide', removeLocation: 'jxlRemoveLocation'});
+	const SESSION_KEY = 'rapier:jxl:session', SESSION_OPEN = 'rapier:jxl:open', SESSION_DB = 'rapier:jxl-session', SESSION_STORE = 'sessions';
+	let sessionDb = null;
+	const sessionBags = () => {
+		const out = [];
+		try { if (typeof localStorage === 'object' && localStorage) out.push(localStorage); } catch (_) {}
+		try { if (typeof sessionStorage === 'object' && sessionStorage && !out.includes(sessionStorage)) out.push(sessionStorage); } catch (_) {}
+		return out;
+	};
+	const sessionRead = key => { for (const bag of sessionBags()) { try { const v = bag.getItem(key); if (v) return v; } catch (_) {} } return null; };
+	const sessionWrite = (key, val) => { for (const bag of sessionBags()) { try { if (val === null) bag.removeItem(key); else bag.setItem(key, val); } catch (_) {} } };
+	function openSessionDb() {
+		if (typeof indexedDB !== 'object' || !indexedDB) return Promise.resolve(null);
+		sessionDb ||= new Promise(resolve => {
+			try {
+				const req = indexedDB.open(SESSION_DB, 1);
+				req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains(SESSION_STORE)) req.result.createObjectStore(SESSION_STORE); };
+				req.onsuccess = () => resolve(req.result);
+				req.onerror = () => { sessionDb = null; resolve(null); };
+			} catch (_) { sessionDb = null; resolve(null); }
+		});
+		return sessionDb;
+	}
+	const blobBytesOf = async blob => blob && typeof blob.arrayBuffer === 'function' ? new Uint8Array(await blob.arrayBuffer()) : null;
+	function saveSession(self) {
+		if (!self || self !== view) return;
+		const bags = sessionBags();
+		if (!bags.length || typeof indexedDB !== 'object' || !indexedDB) return;
+		let id = sessionRead(SESSION_KEY);
+		const liveRows = self.rows.filter(r => !r.removed && r.file && !r.file._rapierHosted && !r.file._rapierAutoSave);
+		if (!liveRows.length && !id) { sessionWrite(SESSION_OPEN, null); return; }
+		if (!id) id = 's-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+		sessionWrite(SESSION_KEY, id);
+		sessionWrite(SESSION_OPEN, liveRows.length ? '1' : null);
+		if (self._savingSession) { self._saveSessionAgain = true; return; }
+		const tab = self.maker?.tab || 'still', to = self.to;
+		const snap = liveRows.map(r => {
+			const key = rowKey(self, r);
+			const done = r.state === 'done' && r.result ? r.result : r.results.get(key) || null;
+			return {
+				row: r, file: r.file, name: r.name, outputName: r.outputName, customName: !!r.customName,
+				side: r.side, location: r.location, crop: r.crop, cropPreview: r.cropPreview,
+				doneKey: done ? key : null, done,
+			};
+		});
+		self._savingSession = true;
+		void (async () => {
+			try {
+				const rows = await Promise.all(snap.map(async s => {
+					const fileBytes = s.row._idbFileBytes ||= await blobBytesOf(s.file);
+					const cropPreviewBytes = s.cropPreview ? await blobBytesOf(s.cropPreview) : null;
+					let result = null;
+					if (s.done) {
+						const {blob, ...rest} = s.done;
+						const blobBytes = s.done._idbBlobBytes || await blobBytesOf(blob);
+						if (blobBytes) try { Object.defineProperty(s.done, '_idbBlobBytes', {value: blobBytes, configurable: true}); } catch (_) {}
+						result = {...rest, blobBytes, blobType: blob?.type || 'image/jxl'};
+					}
+					return {
+						fileBytes, fileType: s.file?.type || '', lastModified: s.file?.lastModified || 0,
+						name: s.name, outputName: s.outputName, customName: s.customName,
+						side: s.side, location: s.location, crop: s.crop,
+						cropPreviewBytes, cropPreviewType: s.cropPreview?.type || 'image/png',
+						doneKey: s.doneKey, result,
+					};
+				}));
+				const db = await openSessionDb();
+				if (!db) return;
+				await new Promise(resolve => {
+					let settled = false;
+					const fin = () => { if (!settled) { settled = true; resolve(); } };
+					try {
+						const tx = db.transaction(SESSION_STORE, 'readwrite');
+						const req = tx.objectStore(SESSION_STORE).put({tab, to, rows}, id);
+						tx.oncomplete = tx.onerror = tx.onabort = fin;
+						if (req) req.onsuccess = req.onerror = fin;
+					} catch (_) { fin(); }
+				});
+			} catch (_) {}
+			finally {
+				self._savingSession = false;
+				if (self._saveSessionAgain && self === view) { self._saveSessionAgain = false; saveSession(self); }
+			}
+		})();
+	}
+	function clearSession() {
+		try {
+			const id = sessionRead(SESSION_KEY);
+			sessionWrite(SESSION_KEY, null);
+			sessionWrite(SESSION_OPEN, null);
+			if (id) void openSessionDb().then(db => {
+				if (!db) return;
+				try { db.transaction(SESSION_STORE, 'readwrite').objectStore(SESSION_STORE).delete(id); } catch (_) {}
+			});
+		} catch (_) {}
+	}
+	async function restoreSession(self) {
+		try {
+			if (!self || self !== view || !sessionBags().length) return;
+			const id = sessionRead(SESSION_KEY);
+			if (!id) return;
+			const db = await openSessionDb();
+			if (!db || self !== view || self.rows.length) return;
+			const record = await new Promise(resolve => {
+				try {
+					const req = db.transaction(SESSION_STORE, 'readonly').objectStore(SESSION_STORE).get(id);
+					req.onsuccess = () => resolve(req.result || null);
+					req.onerror = () => resolve(null);
+				} catch (_) { resolve(null); }
+			});
+			if (!record || self !== view || self.rows.length) return;
+			if (record.to === 'svg' && self.to !== 'svg') configure({to: 'svg'});
+			if (record.tab && record.tab !== 'still') self.maker?.show?.(record.tab, {address: false});
+			if (Array.isArray(record.rows) && record.rows.length) {
+				const hydrated = record.rows.map(r => {
+					const file = r.file instanceof Blob ? r.file : r.fileBytes ? new File([r.fileBytes], r.name || 'picture', {type: r.fileType || '', lastModified: r.lastModified || Date.now()}) : null;
+					const cropPreview = r.cropPreview instanceof Blob ? r.cropPreview : r.cropPreviewBytes ? new Blob([r.cropPreviewBytes], {type: r.cropPreviewType || 'image/png'}) : null;
+					let result = null;
+					if (r.result) {
+						if (r.result.blob instanceof Blob) result = r.result;
+						else if (r.result.blobBytes) {
+							const {blobBytes, blobType, ...rest} = r.result;
+							result = {...rest, blob: new Blob([blobBytes], {type: blobType || 'image/jxl'})};
+						}
+					}
+					return {...r, file, cropPreview, result};
+				}).filter(r => r.file);
+				if (hydrated.length) enqueue(self, hydrated.map(r => r.file), null, 0, hydrated);
+			}
+		} catch (_) {}
+	}
 	const stored = field => { try { return typeof RapierPreferences === 'object' ? RapierPreferences.read(STORED[field]) : undefined; } catch (_) { return undefined; } };
 	const store = (field, value) => { try { if (typeof RapierPreferences === 'object') RapierPreferences.write(STORED[field], value); } catch (_) {} };
 	function build() {
@@ -124,8 +252,27 @@
 		const info = make('button', 'settings-info-btn'), heading = make('div', 'rapier-jxl-view__heading');
 		info.type = 'button'; info.setAttribute('aria-label', 'about rapier-jxl'); info.setAttribute('aria-haspopup', 'dialog');
 		info.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>';
-		heading.append(title, info);
+		heading.append(title);
 		bar.append(heading, shut);
+		const top = make('div', 'rapier-jxl-view__top'), topInner = make('div', 'rapier-jxl-view__top-inner'), topInfo = make('div', 'rapier-top-aside');
+		const alone = typeof _rapierConverterAlone === 'function' && _rapierConverterAlone();
+		const modeRow = !alone && typeof _rapierCreateModeSelector === 'function' ? _rapierCreateModeSelector({labeled: false, host: 'jxl'}) : null;
+		const mainTheme = document.getElementById('switch-theme');
+		let theme = null;
+		if (mainTheme) {
+			theme = mainTheme.cloneNode(true);
+			theme.removeAttribute('id'); theme.removeAttribute('style');
+			theme.classList.add('rapier-jxl-view__theme', 'rapier-top-theme');
+			if (typeof renderSwitch === 'function' && typeof RapierPreferences !== 'undefined') renderSwitch(theme, RapierPreferences.look('theme'));
+		}
+		topInfo.append(info);
+		if (theme) topInfo.append(theme);
+		if (modeRow) topInner.append(modeRow);
+		topInner.append(topInfo);
+		top.append(topInner);
+		if (modeRow) bar.hidden = true;
+		else if (alone) { top.hidden = true; bar.hidden = true; root.classList.add('rapier-jxl-view--alone'); }
+		else { top.hidden = true; heading.append(info); }
 		const body = make('div', 'rapier-jxl-view__body');
 		const pick = make('label', 'settings-action-btn rapier-jxl-view__pick'), input = make('input'), pickText = C.pickLabel(make('span'));
 		pick.append(pickText, input);
@@ -183,7 +330,7 @@
 		links.append(linkLine);
 		const more = make('section', 'rapier-jxl-view__more'), moreTitle = make('h2', 'rapier-jxl-view__title', C.COMPARE.title), facts = make('ul', 'rapier-jxl-view__facts');
 		moreTitle.id = 'rapier-jxl-compare'; more.setAttribute('aria-labelledby', moreTitle.id);
-		for (const fact of C.COMPARE.lines) facts.append(make('li', 'rapier-jxl-view__note', UPLOAD_KB ? fact.replace('{upload}', UPLOAD_KB) : fact.replace(' about {upload} KB,', '')));
+		for (const fact of C.COMPARE.lines.filter(line => !(alone && /on your device/i.test(line)))) facts.append(make('li', 'rapier-jxl-view__note', UPLOAD_KB ? fact.replace('{upload}', UPLOAD_KB) : fact.replace(' about {upload} KB,', '')));
 		more.append(moreTitle, facts, make('p', 'rapier-jxl-view__note', C.COMPARE.basis));
 		const scene = make('section', 'rapier-jxl-view__more'), sceneTitle = make('h2', 'rapier-jxl-view__title', C.SCENE.title), stage = make('div', 'rapier-jxl-scene__stage');
 		sceneTitle.id = 'rapier-jxl-scene'; scene.setAttribute('aria-labelledby', sceneTitle.id);
@@ -208,8 +355,8 @@
 		big.box.style.aspectRatio = C.BIG.width + ' / ' + C.BIG.height;
 		big.row.append(big.load, big.box, big.info); big.section.append(big.title, big.row, big.note);
 		_rapierJxlMakerPart.tabs(body, [fold, localNote, example.section, links, more, big.section, clip.section, _rapierToolAlso('/jxl')], [scene, _rapierToolAlso('/jxl')]);
-		root.append(bar, body);
-		return {info, root, shut, input, group, modes, quick: {root: quick, qualityOpen, effortOpen, qualityDrop, effortDrop}, effort: C.EFFORT.start, quality: C.QUALITY[START_MODE], limit: 0, side: 0, location: true, advanced, slider, seek, level, line, count, cancel, list, all, help, pick, pickText, scene, stage, clips: [example, clip], big, showing: null, following: null, rows: [], mode: START_MODE, running: false, controller: null, inert: [], wasFocus: null};
+		root.append(top, bar, body);
+		return {alone, info, root, title, shut, bar, top, topInfo, theme, headingBox: heading, hasModes: !!modeRow, input, group, modes, qualityBox: quality, effortBox: effort, quick: {root: quick, qualityOpen, effortOpen, qualityDrop, effortDrop}, to: 'jxl', trace: '', effort: C.EFFORT.start, quality: C.QUALITY[START_MODE], limit: 0, side: 0, location: true, advanced, slider, seek, level, line, count, cancel, list, all, help, pick, pickText, more, scene, stage, clips: [example, clip], big, showing: null, following: null, pickPicture: null, rows: [], archived: {count: 0, done: 0, before: 0, after: 0}, takenNames: new Set(), nextWaiting: 0, lastOverall: 0, mode: START_MODE, running: false, controller: null, inert: [], wasFocus: null};
 	}
 
 	function clearPicture(self) {
@@ -217,7 +364,8 @@
 		self.showing = null;
 		row?.picture?.close();
 		if (row) row.picture = null;
-		self.pick.querySelector('img')?.remove();
+		self.pickPicture?.remove();
+		self.pickPicture = null;
 		filled(self);
 	}
 	function showPicture(self, row, manual = false) {
@@ -226,12 +374,13 @@
 			clearPicture(self); self.showing = row;
 			row.picture = C.createPicture(shown => {
 				if (self !== view || self.showing !== row || row.removed) return;
-				const previous = self.pick.querySelector('img');
-				if (!shown) { previous?.remove(); filled(self); return; }
+				const previous = self.pickPicture;
+				if (!shown) { previous?.remove(); self.pickPicture = null; filled(self); return; }
 				if (previous?.getAttribute('src') === shown.url) return;
 				const image = make('img', 'rapier-jxl-view__pick-picture');
 				image.alt = row.name; image.decoding = 'async'; image.src = shown.url;
 				if (previous) previous.replaceWith(image); else self.pick.prepend(image);
+				self.pickPicture = image;
 				filled(self);
 			});
 			if (row.state === 'done') void row.picture.finish(row.result.blob);
@@ -239,34 +388,43 @@
 		}
 		if (manual) self.pick.scrollIntoView({block: 'nearest'});
 	}
+	function hasWaitingRows(self) {
+		for (let i = self.nextWaiting || 0; i < self.rows.length; i++) if (self.rows[i].state === 'waiting') return true;
+		return false;
+	}
 	function followPicture(self, row) {
 		if (self !== view || row.removed || row.state !== 'working' || self.following?.run === row.attempt) return;
+		if (self.showing && (row.file?._rapierAutoSave || hasWaitingRows(self))) return;
 		self.following = {row, run: row.attempt}; showPicture(self, row);
 	}
 	function sourcePicture(row) {
-		if (!row.removed && row.owner === view) void row.picture?.source(row.file);
+		if (!row.removed && row.owner === view && row.file) void row.picture?.source(row.file);
 	}
 	function finishPicture(row, blob) {
 		if (row.removed || row.owner !== view) return;
+		if (row.file?._rapierAutoSave && (hasWaitingRows(row.owner) || row.owner.batchPending)) return;
 		if (!row.owner.showing) showPicture(row.owner, row);
 		else void row.picture?.finish(blob);
 	}
 	function filled(of) {
-		of.pick.toggleAttribute('data-filled', !!of.pick.querySelector('img') || of.rows.some(row => row.state === 'working' || row.state === 'waiting'));
+		of.pick.toggleAttribute('data-filled', !!of.pickPicture || of.rows.some(row => row.state === 'working' || row.state === 'waiting'));
 	}
 
 	function paint(row) {
-		const note = row.node.querySelector('.rapier-jxl-view__row-note'), download = row.node.querySelector('.rapier-jxl-view__row-download');
+		const note = row.noteNode, download = row.downloadButton;
 		let text = '';
 		const r = row.result;
-		if (row.state === 'waiting') text = size(row.file.size) + ' · waiting';
-		else if (row.state === 'working') text = size(row.file.size) + (row.say ? ' · ' + row.say : '') + (row.progress > 0 && row.progress < 1 ? ' · ' + Math.round(row.progress * 100) + '%' : '');
+		const fileBytes = row.file ? row.file.size : row.size;
+		if (row.state === 'waiting') text = size(fileBytes) + ' · waiting';
+		else if (row.state === 'working') text = size(fileBytes) + (row.say ? ' · ' + row.say : '') + (row.progress > 0 && row.progress < 1 ? ' · ' + Math.round(row.progress * 100) + '%' : '');
 		else if (row.state === 'failed' || row.state === 'stopped') text = row.say;
 		else if (r.back) text = size(r.before) + ' → ' + size(r.size);
+		else if (r.svg) text = size(r.before) + ' → ' + size(r.size) + ' · SVG';
 		else if (r.frames) text = size(r.before) + ' → ' + size(r.size) + (r.video ? '' : ' · ' + percent(r)) + C.mediaNote(r);
 		else text = size(r.before) + ' → ' + size(r.size) + ' · ' + percent(r) + (r.side ? ' · ' + r.side + ' px' : '') + (r.located ? ' · location removed' : '') + (r.exact ? ' · restores your JPEG exactly' + (r.exactKept ? ' · lossy is no smaller' : '') : r.fallback ? ' · made lossless: this browser could not open the smaller file' : r.jpeg ? (r.before > C.CARRY_BYTES ? ' · over ' + C.CARRY_BYTES / 1048576 + ' MB, so made from its pixels' : ' · ' + (r.mode === 'lossless' ? 'made from its pixels, so the JPEG can\'t be restored' : 'lossy')) : r.note === 'bits8' ? ' · kept at 8 bits' : r.note === 'colors' ? ' · converted to sRGB' : r.mode === 'lossless' ? ' · lossless' : '') + (r.refused ? ' · this browser cannot open this file' : '');
 		note.textContent = text;
 		download.hidden = row.state !== 'done';
+		if (row.customName && row.outputName && row.nameButton.textContent !== row.outputName) row.nameButton.textContent = row.outputName;
 		row.nameButton.disabled = row.state !== 'done';
 		media(row);
 	}
@@ -278,18 +436,30 @@
 		row.shown = {...C.showMade(r.blob, 'rapier-jxl-view__media', row.outputName), result: r};
 		row.node.append(row.shown.node);
 	}
-	function overall(of = view) {
+	function overall(of = view, throttled = false) {
 		if (!of) return;
-		const rows = of.rows, done = rows.filter(row => row.state === 'done' && row.result), settled = rows.filter(row => row.state !== 'waiting' && row.state !== 'working').length;
-		const working = rows.some(row => row.state === 'working' || row.state === 'waiting');
-		let fraction = rows.length ? (settled + rows.filter(row => row.state === 'working').reduce((sum, row) => sum + (row.progress || 0), 0)) / rows.length : 0;
+		const now = performance.now();
+		if (throttled && of.rows.length >= 24 && now - (of.lastOverall || 0) < 60) return;
+		of.lastOverall = now;
+		const a = of.archived || {count: 0, done: 0, before: 0, after: 0}, rows = of.rows;
+		let liveDone = 0, settled = a.count, working = false, partProgress = 0, before = a.before, after = a.after;
+		for (let i = 0; i < rows.length; i++) {
+			const row = rows[i], st = row.state;
+			if (st === 'waiting') working = true;
+			else if (st === 'working') { working = true; partProgress += row.progress || 0; }
+			else {
+				settled++;
+				if (st === 'done' && row.result) { liveDone++; before += row.result.before; after += row.result.size; }
+			}
+		}
+		const total = a.count + rows.length, doneCount = a.done + liveDone;
+		const fraction = total ? (settled + partProgress) / total : 0;
 		of.line.style.setProperty('--rapier-progress', String(Math.min(1, fraction)));
 		of.line.hidden = !working;
-		const before = done.reduce((sum, row) => sum + row.result.before, 0), after = done.reduce((sum, row) => sum + row.result.size, 0);
-		of.count.textContent = !rows.length ? '' : (working ? settled + ' of ' + rows.length + ' · ' : done.length + ' of ' + rows.length + ' converted · ') + (done.length ? size(before) + ' → ' + size(after) : '');
+		of.count.textContent = !total ? '' : (working ? settled + ' of ' + total + ' · ' : doneCount + ' of ' + total + ' converted · ') + (doneCount ? size(before) + ' → ' + size(after) : '');
 		of.cancel.hidden = !of.running;
-		of.all.hidden = done.length < 2;
-		filled(of);
+		of.all.hidden = liveDone < 2;
+		of.pick.toggleAttribute('data-filled', !!of.pickPicture || working);
 	}
 
 	const PART = 'jxlcomplete', held = () => ['ready', 'carried', 'stored'].includes(RapierParts.status(PART)?.status);
@@ -297,7 +467,7 @@
 	function completeFor(self, row) {
 		return async () => {
 			if (!held()) await RapierParts.check(PART).catch(() => {});
-			if (RapierParts.status(PART)?.status === 'carried') { await _rapierPartWait(PART).catch(error => { throw unavailable(error); }); return; }
+			if (window.RapierPlatform?.environment.id === 'android' || ['carried', 'downloading', 'installing'].includes(RapierParts.status(PART)?.status)) { await _rapierPartWait(PART).catch(error => { throw unavailable(error); }); return; }
 			if (held()) return;
 			if (self.declined) throw Object.assign(new Error('Not converted: needs JPEG XL complete'), {shown: true});
 			self.asking ||= (async () => {
@@ -329,72 +499,119 @@
 
 	async function run() {
 		const self = view;
-		if (!self || self.running) return;
+		if (!self) return;
+		if (self.running) { self.pumpLanes?.(); return; }
 		self.running = true; self.controller = new AbortController();
 		const signal = self.controller.signal;
-		let out = false;
+		let out = false, activeLanes = 0, wakeDone = null, heavyGate = Promise.resolve();
+		const takeHeavy = row => {
+			if (!((row.file?.size || 0) > 524288) || ((self.quality === 100 || row.file?._rapierCarryJpeg) && !self.limit && !(row.side ?? self.side) && !row.crop && /\.(?:jpe?g|jpe|jfif)$/i.test(row.name || ''))) return null;
+			let release;
+			const prev = heavyGate;
+			heavyGate = new Promise(done => { release = done; });
+			return prev.then(() => release);
+		};
 		const lane = async () => {
 			while (!out && !signal.aborted) {
-				const row = self.rows.find(each => each.state === 'waiting');
+				while (self.nextWaiting < self.rows.length && self.rows[self.nextWaiting].state !== 'waiting') self.nextWaiting++;
+				const row = self.rows[self.nextWaiting];
 				if (!row) return;
 				row.state = 'working'; row.progress = 0; row.say = ''; row.stop = new AbortController();
 				const attempt = row.attempt = {};
 				const current = () => self === view && row.attempt === attempt && row.state === 'working' && !row.removed && !signal.aborted && !row.stop?.signal.aborted;
-				paint(row); overall(self);
+				paint(row); overall(self, true);
 				if (!self.following) followPicture(self, row);
+				let releaseHeavy = null;
 				try {
-					const key = keyOf(self), {quality, effort, limit, side, location} = self;
-					const made = await C.convert(row.file, {quality, effort, maxBytes: limit, side, location, complete: completeFor(self, row), signal: AbortSignal.any([signal, row.stop.signal]),
+					const waitHeavy = takeHeavy(row);
+					if (waitHeavy) releaseHeavy = await waitHeavy;
+					signal.throwIfAborted(); row.stop.signal.throwIfAborted();
+					const key = rowKey(self, row), {to, quality, effort, limit, trace} = self, side = row.side ?? self.side, location = row.location ?? self.location, crop = row.crop || null;
+					const made = await C.convert(row.file, {to, trace, quality, effort, maxBytes: limit, side, location, crop, complete: completeFor(self, row), signal: AbortSignal.any([signal, row.stop.signal]),
 						say: text => { row.say = text; paint(row); follow1(self, row); },
 						progress: value => {
 							if (current() && value > 0 && (!row.progress || !self.following)) followPicture(self, row);
-							row.progress = value; paint(row); overall(self); follow1(self, row);
+							row.progress = value; paint(row); overall(self, true); follow1(self, row);
 						}});
 					const {also, ...kept} = made;
 					row.results.set(key, kept);
-					if (also && (!limit || also.size <= limit)) row.results.set(keyOf({effort, limit, side, location}, 100), also);
-					if (kept.ext && !row.outputName.toLowerCase().endsWith(kept.ext)) row.outputName = C.outputName(row.file.name, new Set(self.rows.filter(other => other !== row).map(other => other.outputName.toLowerCase())), kept.ext);
-					const now = row.results.get(keyOf(self));
-					if (now) { row.result = now; row.state = 'done'; finishPicture(row, now.blob); }
-					else { row.state = 'waiting'; sourcePicture(row); }
+					if (also && to !== 'svg' && (!limit || also.size <= limit)) row.results.set(rowKey({to: 'jxl', effort, limit, side, location}, row, 100), also);
+					if (kept.ext && !row.outputName.toLowerCase().endsWith(kept.ext)) {
+						self.takenNames.delete(row.outputName.toLowerCase());
+						const stem = row.customName ? row.outputName.replace(/\.(?:jxl|jpe?g|png|svg)$/i, '') : row.name;
+						row.outputName = C.outputName(row.customName ? stem + kept.ext : stem, self.takenNames, kept.ext);
+					}
+					const now = row.results.get(rowKey(self, row));
+					if (now) { row.result = now; row.state = 'done'; finishPicture(row, now.blob); saveSession(self); }
+					else { row.state = 'waiting'; self.nextWaiting = Math.min(self.nextWaiting, self.rows.indexOf(row)); sourcePicture(row); }
 				} catch (error) {
 					row.picture?.stop();
 					if (error?.name === 'AbortError') { row.state = 'stopped'; row.say = 'Canceled'; }
-					else if (error?.code === 'IMAGE_CANCELLED' && (row.again = (row.again || 0) + 1) <= 3) row.state = 'waiting';
+					else if (error?.code === 'IMAGE_CANCELLED' && (row.again = (row.again || 0) + 1) <= 3) { row.state = 'waiting'; self.nextWaiting = Math.min(self.nextWaiting, self.rows.indexOf(row)); }
 					else if (C.exhausted(error)) {
 						out = true; row.state = 'stopped'; row.say = 'Not converted: this device ran out of memory';
 						self.help.textContent = 'This device ran out of memory. The files that finished are kept. Choose the rest again, a few at a time.';
 					} else { row.state = 'failed'; row.say = C.refusal(error, row.file); }
-				}
+				} finally { releaseHeavy?.(); }
 				row.stop = null; row.attempt = null;
 				if (row.removed) row.results.clear();
-				paint(row); overall(self); follow1(self, row);
+				paint(row); overall(self, true); follow1(self, row);
 			}
 		};
-		try { await Promise.all(Array.from({length: LANES}, lane)); }
+		self.pumpLanes = () => {
+			while (!out && !signal.aborted && activeLanes < LANES) {
+				while (self.nextWaiting < self.rows.length && self.rows[self.nextWaiting].state !== 'waiting') self.nextWaiting++;
+				if (self.nextWaiting >= self.rows.length) break;
+				activeLanes++;
+				void lane().finally(() => {
+					activeLanes--;
+					if (!out && !signal.aborted) self.pumpLanes?.();
+					if (activeLanes === 0) wakeDone?.();
+				});
+			}
+		};
+		try {
+			await new Promise(done => {
+				wakeDone = done;
+				self.pumpLanes();
+				if (activeLanes === 0) done();
+			});
+		}
 		finally {
+			self.pumpLanes = null;
 			for (const row of self.rows) if (row.state === 'waiting') { row.picture?.stop(); row.state = 'stopped'; row.say = signal.aborted ? 'Canceled' : 'Not converted'; paint(row); }
 			self.running = false; self.controller = null; overall(self);
 			if (!signal.aborted) document.getElementById('sr-live')?.replaceChildren(document.createTextNode(self.rows.filter(row => row.state === 'done').length + ' files converted'));
-			if (self === view) try {
-				const settings = settingsOf(self), key = keyOf(self);
-				self.settled?.(self.rows.map(row => {
-					const result = row.state === 'done' && row.result === row.results.get(key) ? row.result : null;
-					return {file: row.file, name: row.name, state: row.state, say: row.say, ...(result ? {before: result.before, size: result.size} : {})};
-				}), {settings, canceled: signal.aborted});
-			} catch (_) {}
+			self.lastRunCanceled = signal.aborted;
+			publishSettled(self);
 		}
 	}
 
-	const keyOf = (of, quality = of.quality) => [quality, of.effort, of.limit, of.side, of.location].join('|');
-	const settingsOf = of => ({quality: of.quality, effort: of.effort, maxBytes: of.limit, side: of.side, location: of.location});
+	function publishSettled(self) {
+		saveSession(self);
+		if (self === view) try {
+			const settings = settingsOf(self);
+			self.settled?.(self.rows.map(row => {
+				const result = row.state === 'done' && row.result === row.results.get(rowKey(self, row)) ? row.result : null;
+				return {file: row.file, name: row.name, outputName: row.outputName, state: row.state, say: row.say, ...(result ? {before: result.before, size: result.size} : {})};
+			}), {settings, canceled: self.lastRunCanceled, revision: self.revision});
+		} catch (_) {}
+	}
+
+	const rowKey = (of, row, quality = of.quality) => [of.to === 'svg' ? 'svg' + (of.trace ? ':' + of.trace : '') : quality, of.to === 'svg' ? '' : of.effort, of.to === 'svg' ? 0 : of.limit, row ? row.side ?? of.side : of.side, of.to === 'svg' ? true : (row ? row.location ?? of.location : of.location), row?.crop ? C.cropKey(row.crop) : ''].join('|');
+	const settingsOf = of => ({...(of.to === 'svg' ? {to: 'svg', ...(of.trace ? {trace: of.trace} : {})} : {}), quality: of.quality, effort: of.effort, maxBytes: of.limit, side: of.side, location: of.location});
+	function changed(of, closed = false) {
+		if (of !== view) return;
+		of.revision = ++revision;
+		try { of.changed?.(settingsOf(of), {revision: of.revision, closed}); } catch (_) {}
+	}
 	function remake() {
-		try { view.changed?.(settingsOf(view)); } catch (_) {}
+		changed(view);
 		for (const row of view.rows) {
 			if (row.state === 'working') continue;
-			const hit = row.results.get(keyOf(view));
+			const hit = row.results.get(rowKey(view, row));
 			if (hit) { row.result = hit; row.state = 'done'; finishPicture(row, hit.blob); }
-			else { row.state = 'waiting'; sourcePicture(row); }
+			else if (row.file) { row.state = 'waiting'; view.nextWaiting = 0; sourcePicture(row); }
 			paint(row);
 		}
 		overall(); void run();
@@ -408,35 +625,279 @@
 		of.slider.setAttribute('aria-valuetext', 'Effort ' + value);
 	}
 
+	const SVG_NS = 'http://www.w3.org/2000/svg';
+	function featherIcon(kind) {
+		const svg = document.createElementNS(SVG_NS, 'svg');
+		svg.setAttribute('width', '20'); svg.setAttribute('height', '20'); svg.setAttribute('viewBox', '0 0 24 24');
+		svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2');
+		svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round'); svg.setAttribute('aria-hidden', 'true');
+		const specs = kind === 'crop'
+			? [['path', {d: 'M6.13 1L6 16a2 2 0 0 0 2 2h15'}], ['path', {d: 'M1 6.13L16 6a2 2 0 0 1 2 2v15'}]]
+			: kind === 'edit'
+			? [['path', {d: 'M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z'}]]
+			: [['line', {x1: '18', y1: '6', x2: '6', y2: '18'}], ['line', {x1: '6', y1: '6', x2: '18', y2: '18'}]];
+		for (const [tag, attrs] of specs) {
+			const el = document.createElementNS(SVG_NS, tag);
+			for (const [k, val] of Object.entries(attrs)) el.setAttribute(k, val);
+			svg.append(el);
+		}
+		return svg;
+	}
+
 	function add(files) {
 		if (!view || !files.length) return;
-		const self = view;
-		view.help.textContent = '';
+		const self = view, L = typeof _rapierLargePhotoPart === 'object' ? _rapierLargePhotoPart : null;
+		self.help.textContent = '';
+		const hosted = files.every(f => f?._rapierHosted || f?._rapierAutoSave);
+		const candidates = L && self.to !== 'svg' && !hosted && !(self.side > 0 && self.side <= C.RECOMMENDED_SIDE)
+			&& files.some(f => f && f.size >= 4096 && !/^video\//.test(f.type || '') && !/\.(?:mp4|m4v|mov|webm|ogv|mkv|avi|jxl|gif|svg)$/i.test(f.name || ''));
+		if (!candidates) { enqueue(self, files, null, 0); return; }
+		void (async () => {
+			const checks = await Promise.all(files.map(async file => {
+				const info = await L.inspectLarge(file);
+				return info ? {file, ...info} : null;
+			}));
+			const large = checks.filter(Boolean);
+			if (view !== self) return;
+			if (!large.length) { enqueue(self, files, null, 0); return; }
+			const choice = await L.ask(large, self.root);
+			if (!choice || view !== self) return;
+			enqueue(self, files, new Set(large.map(item => item.file)), choice.downsize ? C.RECOMMENDED_SIDE : 0);
+		})();
+	}
+
+	function reencodeRow(self, row) {
+		if (view !== self || row.removed || !row.file) return;
+		if (row.state === 'working') row.stop?.abort();
+		const hit = row.results.get(rowKey(self, row));
+		if (hit) {
+			row.result = hit; row.state = 'done'; finishPicture(row, hit.blob);
+		} else {
+			row.state = 'waiting';
+			const at = self.rows.indexOf(row);
+			if (at >= 0) self.nextWaiting = Math.min(self.nextWaiting, at);
+			if (row.cropPreview) void row.picture?.finish(row.cropPreview);
+			else sourcePicture(row);
+		}
+		paint(row); changed(self); overall(self, self.running);
+		if (!self.running && row.state === 'done') publishSettled(self);
+		else void run();
+	}
+
+	function isStillRow(row) {
+		const file = row.file;
+		if (!file || row.result?.frames || row.result?.back) return false;
+		return !/^video\//.test(file.type || '') && !/\.(?:mp4|m4v|mov|webm|ogv|mkv|avi|jxl|gif|svg)$/i.test(file.name || '');
+	}
+
+	function openRowDetails(self, row) {
+		if (view !== self || row.removed || !row.file) return;
+		const overlay = make('dialog', 'link-dialog__overlay'), titleId = 'rapier-jxl-row-details-title';
+		overlay.style.setProperty('z-index', '2150');
+		overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-labelledby', titleId);
+		const dialog = make('div', 'link-dialog');
+		const title = make('div', 'link-dialog__title', 'Image details');
+		title.id = titleId;
+		const nameLabel = make('label', 'link-dialog__label', 'File name');
+		nameLabel.htmlFor = 'rapier-jxl-row-name-input';
+		const nameInput = make('input', 'link-dialog__input');
+		nameInput.id = 'rapier-jxl-row-name-input'; nameInput.type = 'text'; nameInput.spellcheck = false;
+		nameInput.value = row.outputName;
+		dialog.append(title, nameLabel, nameInput);
+
+		const still = isStillRow(row);
+		let chosenSide = row.side ?? self.side, locToggle = null;
+		if (still) {
+			const sideLabel = make('div', 'link-dialog__label', 'Longer side');
+			const sideGroup = make('div', 'theme-switcher theme-switcher--joined theme-switcher--onoff');
+			sideGroup.setAttribute('role', 'radiogroup'); sideGroup.setAttribute('aria-label', 'Longer side');
+			const sideOptions = [[0, 'Original'], [C.RECOMMENDED_SIDE, String(C.RECOMMENDED_SIDE)], ...C.ADVANCED.sides.filter(s => s > 0).map(s => [s, String(s)])];
+			const syncSide = val => {
+				chosenSide = val;
+				for (const btn of sideGroup.children) {
+					const on = Number(btn.dataset.value) === val;
+					btn.toggleAttribute('data-active', on);
+					btn.setAttribute('aria-checked', String(on));
+				}
+				_rapierSwitchSlide(sideGroup);
+			};
+			for (const [val, words] of sideOptions) {
+				const btn = make('button', 'theme-switcher__btn onoff-btn', words);
+				btn.type = 'button'; btn.dataset.value = String(val); btn.setAttribute('role', 'radio');
+				btn.addEventListener('click', () => syncSide(val));
+				sideGroup.append(btn);
+			}
+			arrowKeys(sideGroup, () => [...sideGroup.children]);
+			syncSide(chosenSide);
+
+			const locWrap = make('label', 'link-dialog__toggle');
+			locToggle = make('input');
+			locToggle.type = 'checkbox'; locToggle.setAttribute('role', 'switch');
+			locToggle.checked = !(row.location ?? self.location);
+			locWrap.append(locToggle, make('span', '', 'Remove location'));
+			dialog.append(sideLabel, sideGroup, locWrap);
+		}
+
+		const actions = make('div', 'link-dialog__actions');
+		const cancelBtn = make('button', 'link-dialog__btn', 'Cancel'), saveBtn = make('button', 'link-dialog__btn link-dialog__btn--primary', 'Save');
+		cancelBtn.type = saveBtn.type = 'button';
+		actions.append(make('span', 'link-dialog__spacer'), cancelBtn, saveBtn);
+		dialog.append(actions); overlay.append(dialog);
+
+		const priorFocus = document.activeElement;
+		let closed = false;
+		const closeDetails = () => {
+			if (closed) return;
+			closed = true; if (overlay.open) overlay.close?.(); overlay.remove();
+			try { priorFocus?.focus?.({preventScroll: true}); } catch (_) {}
+		};
+		const applyDetails = () => {
+			if (view !== self || row.removed) { closeDetails(); return; }
+			const ext = row.result?.ext || (self.to === 'svg' ? '.svg' : /\.jxl$/i.test(row.name) ? '.png' : '.jxl');
+			const rawName = nameInput.value.trim().replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_');
+			if (rawName && rawName !== row.outputName) {
+				self.takenNames.delete(row.outputName.toLowerCase());
+				const withExt = rawName.replace(/\.(?:jxl|jpe?g|png|svg)$/i, '') + ext;
+				row.outputName = C.outputName(withExt, self.takenNames, ext);
+				row.customName = true;
+				row.nameButton.textContent = row.outputName;
+			}
+			let needsEncode = false;
+			if (still) {
+				const nextLoc = !locToggle.checked;
+				if (chosenSide !== (row.side ?? self.side)) { row.side = chosenSide; needsEncode = true; }
+				if (nextLoc !== (row.location ?? self.location)) { row.location = nextLoc; needsEncode = true; }
+			}
+			closeDetails();
+			saveSession(self);
+			if (needsEncode) reencodeRow(self, row);
+		};
+		cancelBtn.addEventListener('click', closeDetails);
+		saveBtn.addEventListener('click', applyDetails);
+		overlay.addEventListener('pointerdown', event => { if (event.target === overlay) closeDetails(); });
+		overlay.addEventListener('cancel', event => { event.preventDefault(); closeDetails(); });
+		overlay.addEventListener('keydown', event => {
+			if (event.key === 'Enter' && event.target === nameInput) { event.preventDefault(); applyDetails(); }
+		});
+		document.body.append(overlay);
+		overlay.showModal?.();
+		if (still) for (const g of dialog.querySelectorAll('.theme-switcher')) _rapierSwitchSlide(g);
+		nameInput.focus({preventScroll: true});
+	}
+
+	async function openRowCrop(self, row) {
+		if (view !== self || row.removed || !isStillRow(row) || !_rapierJxlCropPart) return;
+		const outcome = await _rapierJxlCropPart.open(row.file, row.crop, self.root);
+		if (!outcome || view !== self || row.removed) return;
+		row.crop = outcome.crop;
+		row.cropPreview = outcome.preview || null;
+		thumbPaint(row);
+		saveSession(self);
+		reencodeRow(self, row);
+	}
+
+	function thumbShow(self, row) {
+		if (self !== view || row.removed || !row.file || row.thumb) return;
+		row.thumb = C.createPicture(shown => {
+			if (self !== view || row.removed) return;
+			row.thumbImg?.remove(); row.thumbImg = null;
+			if (!shown) return;
+			const img = make('img', 'rapier-jxl-view__thumb-img');
+			img.alt = ''; img.decoding = 'async'; img.src = shown.url;
+			row.thumbNode.append(img); row.thumbImg = img;
+		});
+		thumbPaint(row);
+	}
+	function thumbPaint(row) {
+		if (!row.thumb || !row.file) return;
+		if (row.cropPreview) void row.thumb.finish(row.cropPreview); else void row.thumb.source(row.file);
+	}
+	function thumbHide(self, row, leaving = false) {
+		row.thumb?.close(); row.thumb = null; row.thumbImg?.remove(); row.thumbImg = null;
+		if (leaving && row.thumbNode) self.thumbsNear?.unobserve?.(row.thumbNode);
+	}
+	function thumbsNear(self) {
+		if (self.thumbsNear !== undefined) return self.thumbsNear;
+		self.thumbRows = new WeakMap();
+		self.thumbsNear = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+			for (const entry of entries) {
+				const row = self.thumbRows.get(entry.target);
+				if (!row) continue;
+				if (entry.isIntersecting) thumbShow(self, row); else thumbHide(self, row);
+			}
+		}, {root: self.list.closest('.rapier-jxl-view__body'), rootMargin: '50% 0px'}) : null;
+		return self.thumbsNear;
+	}
+
+	function enqueue(self, files, largeSet, largeSide, restored = null) {
+		if (view !== self || !files.length) return;
 		const fragment = document.createDocumentFragment();
-		for (const file of files) {
-			const row = {file, owner: self, state: 'waiting', progress: 0, say: '', results: new Map(), result: null, picture: null};
-			const node = make('li', 'rapier-jxl-view__row'), text = make('div', 'rapier-jxl-view__row-text'), actions = make('div', 'rapier-jxl-view__row-actions');
-			const download = make('button', 'settings-action-btn rapier-jxl-view__row-download', 'Download'), remove = make('button', 'navigator-close');
+		for (let idx = 0; idx < files.length; idx++) {
+			const file = files[idx], saved = restored?.[idx] || null;
+			if (!file) continue;
+			const rowSide = saved ? saved.side ?? null : largeSet?.has(file) ? largeSide : null;
+			const row = {file, size: file.size, owner: self, side: rowSide, location: saved ? saved.location ?? null : null, crop: saved?.crop || null, cropPreview: saved?.cropPreview || null, customName: !!saved?.customName, state: 'waiting', progress: 0, say: '', results: new Map(), result: null, picture: null, thumb: null, thumbImg: null};
+			const node = make('li', 'rapier-jxl-view__row'), thumb = make('div', 'rapier-jxl-view__thumb'), thumbBar = make('div', 'rapier-jxl-view__thumb-bar');
+			const cropBtn = make('button', 'rapier-jxl-view__thumb-btn rapier-jxl-view__crop');
+			const editBtn = make('button', 'rapier-jxl-view__thumb-btn rapier-jxl-view__edit');
+			const remove = make('button', 'navigator-close rapier-jxl-view__thumb-btn');
+			cropBtn.type = editBtn.type = remove.type = 'button';
+			cropBtn.setAttribute('aria-label', 'Crop ' + file.name);
+			editBtn.setAttribute('aria-label', 'Edit details for ' + file.name);
+			remove.setAttribute('aria-label', 'Remove ' + file.name);
+			cropBtn.append(featherIcon('crop')); editBtn.append(featherIcon('edit')); remove.append(featherIcon('close'));
+			const cropSlot = make('div', 'rapier-jxl-view__thumb-slot');
+			cropSlot.append(cropBtn);
+			cropBtn.hidden = !isStillRow(row);
+			thumbBar.append(cropSlot, editBtn, remove);
+			thumb.append(thumbBar);
+
+			const main = make('div', 'rapier-jxl-view__row-main'), text = make('div', 'rapier-jxl-view__row-text'), actions = make('div', 'rapier-jxl-view__row-actions');
+			const download = make('button', 'settings-action-btn rapier-jxl-view__row-download', 'Download');
 			const name = make('button', 'rapier-jxl-view__row-name', file.name);
 			name.type = 'button'; name.disabled = true; name.setAttribute('aria-label', 'Show ' + file.name);
 			name.addEventListener('click', () => { if (row.state === 'done') showPicture(self, row, true); });
-			row.nameButton = name;
-			text.append(name, make('div', 'rapier-jxl-view__row-note'));
-			download.type = 'button'; download.hidden = true; remove.type = 'button'; remove.setAttribute('aria-label', 'Remove ' + file.name);
-			remove.innerHTML = view.shut.innerHTML;
+			const note = make('div', 'rapier-jxl-view__row-note');
+			row.nameButton = name; row.noteNode = note; row.downloadButton = download; row.cropButton = cropBtn;
+			text.append(name, note);
+			download.type = 'button'; download.hidden = true;
 			download.addEventListener('click', () => save(row.result.blob, row.outputName));
+			cropBtn.addEventListener('click', () => void openRowCrop(self, row));
+			editBtn.addEventListener('click', () => openRowDetails(self, row));
 			remove.addEventListener('click', () => {
 				row.removed = true; row.stop?.abort();
+				thumbHide(self, row, true); row.cropPreview = null;
 				if (self.following?.row === row) self.following = null;
 				if (self.showing === row) clearPicture(self);
 				const at = self.rows.indexOf(row);
-				self.rows.splice(at, 1); node.remove(); row.shown?.end(); row.results.clear(); row.result = null; overall(self);
+				self.takenNames.delete(row.outputName.toLowerCase());
+				if (self.nextWaiting > at) self.nextWaiting--;
+				self.rows.splice(at, 1); node.remove(); row.shown?.end(); row.results.clear(); row.result = null; row.file = null; row._idbFileBytes = null; overall(self);
+				changed(self); saveSession(self);
+				if (!self.running && self.rows.length) publishSettled(self);
 				(self.list.children[at]?.querySelector('.navigator-close') || self.pick.querySelector('input'))?.focus();
 			});
-			actions.append(download, remove); node.append(text, actions); fragment.append(node);
-			row.node = node; row.name = file.name; row.outputName = C.outputName(file.name, new Set(view.rows.map(other => other.outputName.toLowerCase()))); view.rows.push(row); paint(row);
+			row.thumbNode = thumb;
+			const near = thumbsNear(self);
+			if (near) { self.thumbRows.set(thumb, row); near.observe(thumb); }
+			actions.append(download); main.append(text, actions); node.append(thumb, main); fragment.append(node);
+			row.node = node; row.name = saved?.name || file.name;
+			if (saved?.outputName) {
+				const ext = saved.result?.ext || defaultExt(self, file);
+				row.outputName = C.outputName(saved.outputName, self.takenNames, ext);
+				if (row.customName) row.nameButton.textContent = row.outputName;
+			} else row.outputName = C.outputName(row.name, self.takenNames, defaultExt(self, file));
+			if (saved?.result && saved.doneKey === rowKey(self, row)) {
+				row.results.set(saved.doneKey, saved.result);
+				row.result = saved.result;
+				row.state = 'done';
+			}
+			self.rows.push(row); paint(row);
+			if (row.state === 'done') finishPicture(row, row.result.blob);
 		}
-		view.list.append(fragment); overall(); void run();
+		self.list.append(fragment); changed(self); overall(self, self.running); saveSession(self);
+		if (self.rows.some(r => r.state === 'waiting')) void run();
+		else if (!self.running && self.rows.length) publishSettled(self);
 	}
 	async function save(blob, name) {
 		if (typeof window.RapierMcpApp?.saveFile === 'function') {
@@ -458,7 +919,8 @@
 		const zips = C.zipSeries(done);
 		void (async () => { for (const [at, zip] of zips.entries()) {
 			if (at) await new Promise(next => setTimeout(next, 600));
-			await save(zip.blob, zips.length === 1 ? 'rapier-jxl.zip' : 'rapier-jxl-' + (at + 1) + '.zip');
+			const base = view.to === 'svg' ? 'rapier-svg' : 'rapier-jxl';
+			await save(zip.blob, zips.length === 1 ? base + '.zip' : base + '-' + (at + 1) + '.zip');
 		} })();
 	}
 
@@ -498,6 +960,7 @@
 			return;
 		}
 		view = adopt(build());
+		view.revision = ++revision;
 		const {root} = view;
 		view.wasFocus = document.activeElement;
 		for (const node of document.body.children) if (!node.inert && node.id !== 'toast-root' && node.id !== 'sr-live') { node.inert = true; view.inert.push(node); }
@@ -507,9 +970,12 @@
 		const notices = document.getElementById('toast-root');
 		if (notices) { view.notices = {root: notices, home: notices.parentElement}; root.append(notices); if (typeof _rapierScheduleToastLift === 'function') _rapierScheduleToastLift(); }
 		if (typeof _rapierDoorPathMark === 'function') _rapierDoorPathMark('jxl', true);
+		if (typeof _rapierRenderDocumentHead === 'function') _rapierRenderDocumentHead();
 		document.documentElement.classList.remove('rapier-jxl-start');
 		view.input.addEventListener('change', () => { add([...view.input.files]); view.input.value = ''; });
 		view.shut.addEventListener('click', close);
+		if (typeof _rapierRenderModeSelector === 'function') _rapierRenderModeSelector();
+		if (view.theme && typeof renderSwitch === 'function' && typeof RapierPreferences !== 'undefined') renderSwitch(view.theme, RapierPreferences.look('theme'));
 		view.info.addEventListener('click', about);
 		view.cancel.addEventListener('click', () => { view.controller?.abort(); view.following = null; clearPicture(view); });
 		view.all.addEventListener('click', saveAll);
@@ -530,6 +996,11 @@
 				side: C.ADVANCED.sides.includes(stored('side')) ? stored('side') : 0, location: stored('removeLocation') !== true});
 			Object.assign(view, view.advanced.read());
 			setQuality(view, stored('quality') ?? C.QUALITY[START_MODE], false);
+			const savedEffort = stored('effort');
+			if (Number.isInteger(savedEffort) && savedEffort >= C.STILL_EFFORT.min && savedEffort < C.STILL_EFFORT.slow) {
+				view.effort = savedEffort;
+				view.slider.value = String(savedEffort);
+			}
 		}
 		const {qualityOpen, effortOpen, qualityDrop, effortDrop} = view.quick;
 		const toggle = (drop, opener) => { const show = drop.hidden; dropQuick(view); drop.hidden = !show; opener.toggleAttribute('data-active', show); opener.setAttribute('aria-expanded', String(show)); };
@@ -539,13 +1010,12 @@
 		effortDrop.addEventListener('click', event => {
 			const level = Number(event.target.closest('[data-effort]')?.dataset.effort); if (!level) return; dropQuick(view);
 			if (level === C.STILL_EFFORT.slow && level !== view.effort) { const of = view; void slowChosen().then(yes => { if (yes && view === of) configure({effort: level}); }); return; }
+			if (level < C.STILL_EFFORT.slow) store('effort', level);
 			configure({effort: level});
 		});
 		root.addEventListener('pointerdown', event => { if (!view.quick.root.contains(event.target)) dropQuick(view); });
 		paintQuick(view);
 		view.slider.addEventListener('input', () => seekTo(view));
-		view.slider.addEventListener('pointerdown', () => view.seek.classList.add('rapier-draw-seek--active'));
-		for (const event of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) view.slider.addEventListener(event, () => view.seek.classList.remove('rapier-draw-seek--active'));
 		view.slider.addEventListener('change', () => void effortChosen(view));
 		seekTo(view);
 		view.group.addEventListener('keydown', event => {
@@ -554,17 +1024,48 @@
 			const at = view.modes.findIndex(button => button.hasAttribute('data-active')), next = view.modes[(at + step + view.modes.length) % view.modes.length];
 			event.preventDefault(); next.click(); next.focus();
 		});
-		root.addEventListener('keydown', event => { if (event.key !== 'Escape') return; event.preventDefault(); if (!dropQuick(view)) close(); });
+		root.addEventListener('keydown', event => { if (event.key !== 'Escape') return; event.preventDefault(); if (!dropQuick(view) && !view.alone) close(); });
 		root.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('Files')) { event.preventDefault(); view.pick.toggleAttribute('data-over', true); } });
 		root.addEventListener('dragleave', event => { if (!root.contains(event.relatedTarget)) view.pick.removeAttribute('data-over'); });
 		root.addEventListener('drop', event => { if (!event.dataTransfer?.files.length) return; event.preventDefault(); view.pick.removeAttribute('data-over'); add([...event.dataTransfer.files]); });
-		root.addEventListener('paste', event => { const files = [...event.clipboardData?.files || []].filter(file => /^(image|video)\//.test(file.type)); if (files.length) { event.preventDefault(); add(files); } });
+		root.addEventListener('paste', event => { const files = C.pastedFiles(event.clipboardData); if (files.length) { event.preventDefault(); add(files); } });
+		textPhotosWhenNear(view);
 		sceneWhenNear(view);
 		for (const block of view.clips) clipWhenNear(view, block);
 		bigWhenPressed(view);
 		overall();
 		view.pick.querySelector('input').focus({preventScroll: true});
+		if (typeof _rapierWhenRuntime === 'function' && typeof _rapierInflateVendor === 'function')
+			queueMicrotask(() => { if (view) _rapierWhenRuntime('rapier-jxl-worker').then(() => _rapierInflateVendor('rapier-jxl-worker')).catch(() => {}); });
 		if (view.chosen?.length) { const chosen = view.chosen; view.chosen = null; view.input.value = ''; add(chosen); }
+		else void restoreSession(view);
+	}
+	function textPhotosWhenNear(self) {
+		const spec = C.TEXT_OVER_PHOTOS, target = self.more?.lastElementChild || self.more;
+		if (!spec || !target) return;
+		self.textNear = new IntersectionObserver(entries => {
+			if (!entries.some(entry => entry.isIntersecting)) return;
+			self.textNear.disconnect(); self.textNear = null;
+			const load = side => {
+				const img = make('img', 'rapier-jxl-view__compare-picture');
+				img.alt = side.alt; img.decoding = 'async'; img.src = side.src;
+				return img.decode().then(() => img);
+			};
+			Promise.all([load(spec.rapier), load(spec.avif)]).then(([a, b]) => {
+				if (view !== self || self.textShown) return;
+				self.textShown = true;
+				const section = make('section', 'rapier-jxl-view__more'), title = make('h2', 'rapier-jxl-view__title', spec.title), grid = make('div', 'rapier-jxl-view__compare');
+				title.id = spec.id; section.setAttribute('aria-labelledby', title.id);
+				for (const [img, side] of [[a, spec.rapier], [b, spec.avif]]) {
+					const item = make('figure', 'rapier-jxl-view__compare-item');
+					item.append(img, make('figcaption', 'rapier-jxl-view__label', side.caption));
+					grid.append(item);
+				}
+				section.append(title, make('p', 'rapier-jxl-view__note', spec.note), grid, make('p', 'rapier-jxl-view__note', spec.basis));
+				self.more.after(section);
+			}, () => {});
+		}, {root: self.more.closest('.rapier-jxl-view__body'), rootMargin: '120px 0px'});
+		self.textNear.observe(target);
 	}
 	function sceneWhenNear(self) {
 		if (!_rapierPartAvailable('jxlscene')) { self.scene.hidden = true; return; }
@@ -681,13 +1182,15 @@
 	}
 	function close() {
 		if (!view) return;
+		clearSession();
+		changed(view, true);
 		view.controller?.abort();
-		view.near?.disconnect(); for (const block of view.clips) block.near?.disconnect(); view.mounted?.unmount();
+		view.textNear?.disconnect(); view.near?.disconnect(); view.thumbsNear?.disconnect(); for (const block of view.clips) block.near?.disconnect(); view.mounted?.unmount();
 		const done = view;
 		view = null;
 		done.follow?.popup.end();
 		clearPicture(done); done.following = null;
-		for (const row of done.rows) { row.removed = true; row.shown?.end(); row.results.clear(); row.result = null; }
+		for (const row of done.rows) { row.removed = true; row.shown?.end(); thumbHide(done, row); row.results.clear(); row.result = null; }
 		for (const block of done.clips) block.shown?.end();
 		stopBig(done.big);
 		if (done.notices?.root.parentElement === done.root) done.notices.home.append(done.notices.root);
@@ -695,6 +1198,7 @@
 		done.root.remove();
 		for (const node of done.inert) node.inert = false;
 		if (typeof _rapierDoorPathMark === 'function') _rapierDoorPathMark('jxl', false);
+		if (typeof _rapierRenderDocumentHead === 'function') _rapierRenderDocumentHead();
 		try { done.wasFocus?.focus({preventScroll: true}); } catch (_) {}
 	}
 	const slowChosen = async () => await rapierConfirm({title: 'Effort 10', message: C.SLOW_WORDS, confirmLabel: 'Use effort 10', plain: true, bare: true}) === true;
@@ -705,10 +1209,14 @@
 			if (view !== of) return;
 			if (!yes) { chosen = C.STILL_EFFORT.slow - 1; of.slider.value = String(chosen); seekTo(of); }
 		}
+		if (chosen < C.STILL_EFFORT.slow) store('effort', chosen);
 		of.effort = chosen; paintQuick(of); remake();
 	}
 	function remember({limit, limitChoice, side, location}) {
+		const sideChanged = side !== view.side, locChanged = location !== view.location;
 		Object.assign(view, {limit, side, location});
+		if (sideChanged) for (const row of view.rows) row.side = null;
+		if (locChanged) for (const row of view.rows) row.location = null;
 		store('limit', limit); store('limitChoice', limitChoice); store('side', side); store('removeLocation', !location);
 	}
 	function lightQuality(of, value) {
@@ -724,9 +1232,27 @@
 		paintQuick(of);
 		if (remember) store('quality', of.quality);
 	}
-	function configure({mode, quality, effort, maxBytes, side, location} = {}) {
+	function configure({to, mode, quality, effort, maxBytes, side, location, trace} = {}) {
 		if (!view) return;
 		let again = false;
+		const nextTo = to === 'svg' ? 'svg' : to === 'jxl' ? 'jxl' : undefined;
+		if (nextTo && nextTo !== view.to) {
+			view.to = nextTo;
+			const svg = nextTo === 'svg';
+			const headingText = svg ? 'Trace to SVG' : 'JPEG XL converter';
+			view.title.textContent = headingText;
+			if (view.hasModes) { view.top.hidden = svg; view.bar.hidden = !svg; if (svg) view.headingBox.append(view.info); else view.topInfo.prepend(view.info); }
+			view.root.setAttribute('aria-label', headingText);
+			dropQuick(view);
+			view.quick.root.hidden = view.qualityBox.hidden = view.effortBox.hidden = view.advanced.node.hidden = svg;
+			if (!svg) _rapierSwitchSlide(view.group);
+			for (const row of view.rows) if (!row.customName) {
+				selfTakenDelete(view, row.outputName);
+				row.outputName = C.outputName(row.name, view.takenNames, defaultExt(view, row.file));
+			}
+			again = true;
+		}
+		if (trace !== undefined && C.TRACE_WORDS.includes(trace) && trace !== view.trace) { view.trace = trace; again = true; }
 		const asked = typeof quality === 'number' ? C.qualityOf(quality) : C.QUALITY[quality] ?? C.QUALITY[mode];
 		if (asked !== undefined && asked !== view.quality) { setQuality(view, asked); again = true; }
 		const advanced = {...maxBytes !== undefined && {limit: C.ADVANCED.limits.includes(maxBytes) ? maxBytes : 0}, ...side !== undefined && {side: C.ADVANCED.sides.includes(side) ? side : 0}, ...location !== undefined && {location: !!location}};
@@ -756,11 +1282,40 @@
 		}
 		return was;
 	}
+	function release(node) {
+		if (!view || !node) return false;
+		const at = view.rows.findIndex(row => row.node === node);
+		if (at < 0) return false;
+		const row = view.rows[at];
+		if (row.state === 'waiting' || row.state === 'working') return false;
+		if (view.showing === row) clearPicture(view);
+		if (view.following?.row === row) view.following = null;
+		view.archived.count++;
+		if (row.state === 'done' && row.result) {
+			view.archived.done++;
+			view.archived.before += row.result.before;
+			view.archived.after += row.result.size;
+		}
+		selfTakenDelete(view, row.outputName);
+		row.removed = true;
+		row.shown?.end(); row.shown = null;
+		row.picture?.close(); row.picture = null;
+		thumbHide(view, row, true);
+		row.results.clear(); row.result = null; row.file = null; row._idbFileBytes = null;
+		view.rows.splice(at, 1);
+		if (view.nextWaiting > at) view.nextWaiting--;
+		node.remove();
+		saveSession(view);
+		return true;
+	}
+	const defaultExt = (of, file) => of.to === 'svg' ? '.svg' : file?.type === 'image/jxl' || /\.jxl$/i.test(file?.name || '') ? '.png' : '.jxl';
+	const selfTakenDelete = (of, name) => { if (name) of.takenNames?.delete(name.toLowerCase()); };
+	const batchPending = flag => { if (view) view.batchPending = !!flag; };
 	const say = text => { if (view) view.help.textContent = text; };
-	const face = Object.freeze({open, close, save, configure, say, settled: fn => { if (view) view.settled = fn; }, changed: fn => { if (view) view.changed = fn; }, add: files => add([...files]), has: file => !!view?.rows.some(row => row.file === file),
+	const face = Object.freeze({open, close, save, configure, say, release, batchPending, settled: fn => { if (view) view.settled = fn; }, changed: fn => { if (view) view.changed = fn; }, add: files => add([...files]), has: file => !!view?.rows.some(row => row.file === file),
 		complete: state => completeFor(state, null)(),
 		ownsInputTarget: node => !!view && node instanceof Element && view.root.isConnected && view.root.contains(node) && !node.closest('[inert]'),
-		get state() { return Object.freeze({open: !!view, settings: view ? settingsOf(view) : null}); }});
+		get state() { return Object.freeze({open: !!view, settings: view ? settingsOf(view) : null, revision}); }});
 	_rapierJxlPart = face;
 	if (_rapierJxlDoor?.born) _rapierBootFactsPublished.then(open, open);
 })();

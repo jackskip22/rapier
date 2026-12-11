@@ -439,7 +439,7 @@ export function mountHtmlBlocks(doc, options = {}) {
               (name === 'src' && tag === 'img' || name.endsWith('href') && tag === 'image') && /^data:image\/(?:(?:png|jpeg|webp|gif|jxl|svg\+xml);|svg\+xml,)/i.test(value))) el.removeAttribute(attr.name);
         }
         if (tag.startsWith('animate') || tag === 'set') {
-          const attribute = (el.getAttribute('attributeName') || '').trim().toLowerCase().split(':').pop();
+          const attribute = (el.getAttribute('attributeName') || '').trim().toLowerCase().split(':').pop().trim();
           if (/^(?:href|base|on.*|style|src)$/.test(attribute)) {el.remove(); continue;}
           if (/[a-z_]\w*\./i.test(el.getAttribute('begin') || '')) el.setAttribute('begin', '0s');
         }

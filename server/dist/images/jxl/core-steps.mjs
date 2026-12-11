@@ -10,6 +10,7 @@ import {LIMITS} from './limits.mjs';
 import {complete, part} from './bits.mjs';
 import {admitOptions, admitPixels, job} from './admit.mjs';
 import {admitSampleFormat, statedSpace} from './admit-samples.mjs';
+import {admitFiniteFloat} from './sample-domain.mjs';
 import {captureFillClear} from './capture-kernels.mjs';
 import {journaling, unit} from './step-journal.mjs';
 import {recall, spaceKey} from './call-memo.mjs';
@@ -24,6 +25,7 @@ export function coreSteps(data, width, height, options, gpu, hdr = null) {
   const {quality, colorSpace} = admitOptions(options), filter = admitPhotoFilter(options);
   admitPixels(data, width, height);
   const samples = admitSampleFormat(data, options);
+  if (quality < 100) admitFiniteFloat(data, samples);
   if (samples.iccSpace) return iccShape(data, samples.iccSpace, pixelSteps(data, width, height, quality, samples.iccSpace, options?.photo !== false, filter));
   if (!samples.native8 && quality >= 100 && exactSignal(samples)) return pixelSteps(data, width, height, 100, signalSpace(samples), false, filter, gpu);
   const stated = quality < 100 && statedSpace(samples);

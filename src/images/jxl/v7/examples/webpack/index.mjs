@@ -9,6 +9,8 @@ const NAME = 'rapier-jxl';
 const shared = new Map();
 
 export function jxl(options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options))
+    throw Object.assign(new Error('options: object'), {code: 'JXL_OPTIONS'});
   const {fidelity, effort = 3, read, cache = true, beside = false} = options;
   return {
     apply(compiler) {
@@ -35,7 +37,10 @@ export function jxl(options = {}) {
   };
 }
 
-export function jxlGenerator({fidelity, effort = 3, read, cache = true} = {}) {
+export function jxlGenerator(options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options))
+    throw Object.assign(new Error('options: object'), {code: 'JXL_OPTIONS'});
+  const {fidelity, effort = 3, read, cache = true} = options;
   const files = jxlFiles({fidelity, effort, read, cacheDir: cache ? join(process.cwd(), 'node_modules', '.cache', NAME) : undefined});
   return async original => {
     if (!IMAGE.test(original.filename)) return null;
@@ -51,6 +56,8 @@ export function jxlGenerator({fidelity, effort = 3, read, cache = true} = {}) {
 }
 
 export default async function loader(content) {
+  if (typeof this?.async !== 'function')
+    throw Object.assign(new Error('webpack loader: call from webpack or Rspack'), {code: 'JXL_PLATFORM'});
   const callback = this.async();
   const file = this.resourcePath;
   try {

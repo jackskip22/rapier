@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {diff} from '../packages/rapier-diff/index.mjs';
 import {restore, restoreEdits} from '../packages/rapier-diff/restore.mjs';
-import {toHTML} from '../packages/rapier-diff/html.mjs';
 import {review, OPEN, CLOSE, marked} from '../packages/rapier-diff/review.mjs';
-export {diff, restore, restoreEdits, toHTML, review, OPEN, CLOSE, marked};
+export {diff, restore, restoreEdits, review, OPEN, CLOSE, marked};
 
 const STRUCTURE_CHARS = 1048576;
 export function compare(before, after, options = {}) {

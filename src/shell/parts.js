@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const RapierParts = (() => {
 	const PINS = /* RAPIER_PARTS */ null;
-	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.2.81/';
+	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.1/';
 	const PART_DIRECTORY = 'parts/';
 	const pins = new Map((PINS || []).map((pin, order) => [pin.id, {...pin, order}]));
 	const carriedOnly = Array.isArray(window.__RAPIER_CARRIED_PARTS) ? new Set(window.__RAPIER_CARRIED_PARTS) : null;
 	if (carriedOnly) for (const id of [...pins.keys()]) if (!carriedOnly.has(id)) pins.delete(id);
 	const runs = new Map(), states = new Map(), kept = new Set(), updates = new Map(), noted = new Set();
 	const FORMAT = 1;
-	const local = () => ['android', 'windows', 'linux', 'native'].includes(window.RapierPlatform?.environment.id);
+	const local = () => ['android', 'windows', 'ios', 'linux', 'native'].includes(window.RapierPlatform?.environment.id);
 	let cache = null;
 	const store = () => cache ||= RapierBundleIO.store('parts');
 	const say = (id, status, error, progress = null) => {
@@ -43,12 +43,17 @@ const RapierParts = (() => {
 	async function fetched(pin, quiet = false) {
 		const hosted = RapierBundleIO.hostedUrl(pin.file) || RapierBundleIO.pluginUrl(pin.file);
 		const urls = hosted ? [hosted] : [RapierBundleIO.sameOriginUrl(PART_DIRECTORY + pin.file), CDN + PART_DIRECTORY + pin.file].filter(Boolean);
+		const badPin = err => /SHA-384|unexpected size/.test(String(err?.message));
 		let failure = null;
 		for (const url of urls) {
 			const onBytes = quiet ? undefined : at => say(pin.id, 'downloading', null, at / pin.bytes);
-			try { return await verified(pin, await RapierBundleIO.fetchBytes(url, 60000, {length: pin.bytes, cache: 'no-store', onBytes}), RapierBundleIO.shortUrl(url)); }
+			const attempt = cache => RapierBundleIO.fetchBytes(url, 60000, {length: pin.bytes, cache, onBytes}).then(bytes => verified(pin, bytes, RapierBundleIO.shortUrl(url)));
+			try { return await attempt(hosted ? 'no-store' : 'default').catch(error => {
+				if (hosted || !badPin(error)) throw error;
+				return attempt('reload');
+			}); }
 			catch (error) {
-				if (!/SHA-384|unexpected size/.test(String(failure?.message))) failure = error;
+				if (!badPin(failure)) failure = error;
 			}
 		}
 		throw failure || new Error('could not download ' + pin.id);
@@ -58,8 +63,15 @@ const RapierParts = (() => {
 		const element = carried(pin);
 		if (element) return element.textContent;
 		if (availableOnly) {
-			if (pin.held) return Promise.race([pin.held, Promise.resolve(null)]).catch(() => null);
+			if (pin.held) {
+				const text = await Promise.race([pin.held, Promise.resolve(null)]).catch(() => null);
+				if (text !== null) return text;
+			}
 			if (sealed() || local()) return null;
+			if (pin.warmed) {
+				const warmed = await Promise.race([pin.warmed, Promise.resolve(null)]).catch(() => null);
+				if (warmed) return new TextDecoder('utf-8', {fatal: true}).decode(warmed);
+			}
 			const bytes = await stored(pin);
 			return bytes ? new TextDecoder('utf-8', {fatal: true}).decode(bytes) : null;
 		}
@@ -90,19 +102,40 @@ const RapierParts = (() => {
 		for (let at = 0; at < Math.max(x.length, y.length); at++) if ((x[at] || 0) !== (y[at] || 0)) return (x[at] || 0) < (y[at] || 0);
 		return false;
 	}
+	const otherKeys = async pin => (await store().keys().catch(() => [])).filter(key => String(key).startsWith('rapier-' + pin.id + '-') && key !== pin.file);
 	async function dropOlder(pin) {
-		for (const key of (await store().keys().catch(() => [])).filter(key => String(key).startsWith('rapier-' + pin.id + '-') && key !== pin.file)) {
+		for (const key of await otherKeys(pin)) {
 			const record = await store().get(key).catch(() => null);
 			if (!record?.release || earlier(record.release, pin.release)) await store().remove(key).catch(() => {});
 		}
 	}
+	function warmNeeds(pin) {
+		if (sealed() && !carried(pin)) return null;
+		const letters = pin.id === 'drawing' && typeof RapierBundledPlugins !== 'undefined'
+			? RapierBundledPlugins.need('letters') : null;
+		if (letters) letters.catch(() => {});
+		const seen = new Set([pin.id]), queue = [...(pin.needs || [])];
+		while (queue.length) {
+			const id = queue.shift();
+			if (seen.has(id)) continue;
+			seen.add(id);
+			const req = pins.get(id);
+			if (!req || runs.has(id) || (sealed() && !carried(req))) continue;
+			body(req).catch(() => {});
+			if (req.needs) queue.push(...req.needs);
+		}
+		return letters;
+	}
 	async function run(pin) {
+		const letters = warmNeeds(pin);
 		const text = await body(pin);
 		say(pin.id, 'installing');
 		const spans = await _rapierInflateVendor('rapier-part-' + pin.id, text);
 		const names = ['-shared.js', '-styles.json', '.js'].map(end => 'rapier-part-' + pin.id + end);
 		if (spans.length !== 3 || spans.some((span, index) => span.name !== names[index])) throw new Error('The ' + pin.id + ' part is incomplete');
-		if (pin.id === 'drawing') await RapierBundledPlugins.need('letters');
+		if (letters) await letters;
+		else if (pin.id === 'drawing') await RapierBundledPlugins.need('letters');
+		if (pin.needs) for (const req of pin.needs) await need(req);
 		pin.started = true;
 		await _rapierExecuteBootSource(spans[0]);
 		const later = [...document.querySelectorAll('style[data-rapier-part]')].find(sheet => Number(sheet.dataset.rapierPart) > pin.order);
@@ -112,8 +145,7 @@ const RapierParts = (() => {
 		await _rapierExecuteBootSource(spans[2]);
 	}
 	async function older(pin) {
-		const keys = (await store().keys().catch(() => [])).filter(key => String(key).startsWith('rapier-' + pin.id + '-') && key !== pin.file);
-		for (const key of keys) if ((await store().get(key).catch(() => null))?.bytes) return true;
+		for (const key of await otherKeys(pin)) if ((await store().get(key).catch(() => null))?.bytes) return true;
 		return false;
 	}
 	async function update(id) {
@@ -160,6 +192,17 @@ const RapierParts = (() => {
 		runs.set(id, running);
 		return running;
 	}
+	async function needInstalled(id) {
+		const pin = pins.get(id);
+		const platform = window.RapierPlatform?.environment?.id;
+		if (pin && (platform === 'android' || platform === 'native') && !sealed() && !carried(pin) && !pin.held && !runs.has(id)) {
+			const url = RapierBundleIO.sameOriginUrl(PART_DIRECTORY + pin.file);
+			if (!url) throw new Error('The app part has no local address');
+			const bytes = await verified(pin, await RapierBundleIO.fetchBytes(url, 60000, {length: pin.bytes, cache: 'no-store'}), url);
+			pin.held ||= Promise.resolve(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+		}
+		return need(id);
+	}
 	async function forget(id) {
 		const pin = pins.get(id);
 		if (!pin) return false;
@@ -188,10 +231,20 @@ const RapierParts = (() => {
 	function warm(id) {
 		const pin = pins.get(id);
 		if (!pin || local() || sealed() || carried(pin) || runs.has(id) || pin.held || pin.warmed || kept.has(id)) return false;
+		if (pin.bytes > 262144) {
+			const conn = typeof navigator !== 'undefined' ? navigator.connection : null;
+			if (conn && (conn.saveData || conn.type === 'cellular' || (conn.downlink > 0 && conn.downlink < 8))) return false;
+			if (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) return false;
+		}
 		pin.warmed = fetched(pin, true);
 		pin.warmed.catch(() => { pin.warmed = null; });
 		return true;
 	}
+	try {
+		const doorParts = {'/jxl': 'jxl', '/notes': 'notes', '/draw': 'drawing', '/paint': 'drawing', '/watercolor': 'drawing', '/convert': 'convert', '/diff': 'diff', '/diagrams': 'diagrams', '/math': 'math', '/signature': 'signature'};
+		const activePart = doorParts[String(location.pathname || '').replace(/\/+$/, '')];
+		if (activePart && pins.has(activePart)) queueMicrotask(() => { try { warm(activePart); } catch (_) {} });
+	} catch (_) {}
 	return Object.freeze({
 		has: id => pins.has(id),
 		ready: id => states.get(id)?.status === 'ready',
@@ -199,6 +252,6 @@ const RapierParts = (() => {
 		ids: () => [...pins.keys()],
 		pin: id => pins.has(id) ? {id, label: pins.get(id).label, file: pins.get(id).file, bytes: pins.get(id).bytes, sri: pins.get(id).sri} : null,
 		deletable: id => kept.has(id),
-		need, check, warm, forget, update, element, sealed,
+		need, needInstalled, check, warm, forget, update, element, sealed,
 	});
 })();

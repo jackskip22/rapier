@@ -3,7 +3,9 @@ import {complete} from './bits.mjs';
 import {photoCoefficientSteps} from './photo-dct.mjs';
 import {reconstructYCbCr} from './reconstruct-planes.mjs';
 import {ssimulacra2, ssimulacra2Reference} from './ssimulacra2.mjs';
-import {askedLook} from './photo-quality-table.mjs';
+import {lookWhole} from './photo-look.mjs';
+import {S2_LOOK} from './look-table.mjs';
+import {askedLook, measuredLook} from './photo-quality-table.mjs';
 import {fillHoles} from './screen-photo-mask.mjs';
 import {gradientRegions, gradientProtectionRects} from './screen-gradient-regions.mjs';
 import {screenPhotoRegions, photoCells, photoCellText} from './screen-photo-regions.mjs';
@@ -104,7 +106,15 @@ function prepareState(data, width, height, givenFound, sharedMemo = null) {
     return state;
   }
   const found = givenFound ?? findText(data, width, height);
-  const cells = photoCells(data, width, height), text = photoCellText(cells, 0, 0, cells.cols - 1, cells.rows - 1);
+  const cells = photoCells(data, width, height);
+  let strongSeeds = 0;
+  for (let i = 0; i < cells.kind.length; i++) strongSeeds += cells.kind[i] === 2;
+  if (strongSeeds >= 20) {
+    state = {data, givenFound, width, height, eligible: false};
+    sharedMemo?.set(MEMO_KEY, state);
+    return state;
+  }
+  const text = photoCellText(cells, 0, 0, cells.cols - 1, cells.rows - 1);
   const hasTextCells = text.includes(1);
   if (!found?.lines?.length && !hasTextCells) {
     state = {data, givenFound, width, height, eligible: false};
@@ -143,27 +153,28 @@ function prepareState(data, width, height, givenFound, sharedMemo = null) {
     sharedMemo?.set(MEMO_KEY, state);
     return state;
   }
-  state = {data, givenFound, width, height, eligible: true, mask, filled, probes: new Map(), libjxlProbes: new Map(), landings: new Map(), overlays: new Map(), bases: new Map(), results: new Map()};
+  state = {data, givenFound, width, height, eligible: true, mask, filled, probes: new Map(), landings: new Map(), overlays: new Map(), bases: new Map(), results: new Map()};
   sharedMemo?.set(MEMO_KEY, state);
   return state;
 }
 
-function landQuality(data, state, intent, signal, measured, libjxl, targetFloor) {
-  const {width, height, mask, filled, probes, libjxlProbes, landings} = state;
-  const floor = targetFloor ?? askedLook(intent);
-  const key = `${floor}|${measured ? 1 : 0}|${libjxl ? 1 : 0}`;
+function scoreLook(wholeRef, rgba, width, height) {
+  const stream = wholeRef.begin();
+  for (let y = 0; y < height; y += 64) {
+    const rows = Math.min(64, height - y);
+    stream.push(y, rows, [rgba.subarray(y * width * 4, (y + rows) * width * 4)]);
+  }
+  return stream.finish()[0];
+}
+
+function landQuality(data, state, intent, signal, measured, targetFloor) {
+  const {width, height, mask, filled, probes, landings} = state;
+  const floor = targetFloor ?? (measured ? measuredLook(intent) : askedLook(intent));
+  const key = `${floor}|${measured ? 1 : 0}`;
   if (landings.has(key)) return landings.get(key);
   const n = width * height, cache = Math.min(16 << 20, n * 48);
-  const reference = ssimulacra2Reference({rgba: data}, width, height, {immutable: true, cacheBytes: cache});
-  const readLibjxl = entry => {
-    let toolScore = libjxlProbes.get(entry.q);
-    if (toolScore === undefined) {
-      const tool = ssimulacra2Reference({rgba: data}, width, height, {immutable: true, cacheBytes: cache, arithmetic: 'libjxl'});
-      try { toolScore = ssimulacra2(tool, {rgba: entry.rgba}, width, height).score; } finally { tool.release(); }
-      libjxlProbes.set(entry.q, toolScore);
-    }
-    return toolScore;
-  };
+  const reference = S2_LOOK ? ssimulacra2Reference({rgba: data}, width, height, {immutable: true, cacheBytes: cache}) : null;
+  const wholeRef = S2_LOOK ? null : lookWhole(data, width, height);
   try {
     const probe = rawQ => {
       if (signal?.aborted) throw signal.reason;
@@ -177,8 +188,8 @@ function landQuality(data, state, intent, signal, measured, libjxl, targetFloor)
         const p = i * 4;
         rgba[p] = data[p]; rgba[p + 1] = data[p + 1]; rgba[p + 2] = data[p + 2]; rgba[p + 3] = 255;
       }
-      const score = ssimulacra2(reference, {rgba}, width, height).score;
-      const entry = {q, image, rgba, score};
+      const score = S2_LOOK ? ssimulacra2(reference, {rgba}, width, height).score : scoreLook(wholeRef, rgba, width, height);
+      const entry = {q, image, score};
       probes.set(q, entry);
       return entry;
     };
@@ -248,31 +259,21 @@ function landQuality(data, state, intent, signal, measured, libjxl, targetFloor)
       if (p.score >= target) hi = p;
       else lo = p;
     }
-    let chosen = hi;
-    if (chosen.score < floor + MARGIN && libjxl) {
-      const toolScore = readLibjxl(chosen);
-      if (toolScore >= floor + 0.15) chosen = {...chosen, libjxlScore: toolScore};
-      else if (unmeasured && (unmeasured.score >= floor + MARGIN || readLibjxl(unmeasured) >= floor + 0.15)) chosen = unmeasured;
-      else chosen = null;
-    }
-    let safeUnmeasured = unmeasured;
-    if (safeUnmeasured && safeUnmeasured.score < floor + MARGIN && libjxl && readLibjxl(safeUnmeasured) < floor + 0.15)
-      safeUnmeasured = null;
-    const result = chosen ? {...chosen, floor, unmeasured: safeUnmeasured} : null;
+    const result = {...hi, floor, unmeasured};
     landings.set(key, result);
     return result;
-  } finally { reference.release(); }
+  } finally { reference?.release(); wholeRef?.release(); }
 }
 
 export function gradientPageLayers(data, width, height, intent, effort = 3, tools = CAPTURE_TOOLS_LEAN, signal = null, options = {}) {
-  const {measured = false, libjxl = true, found = null, targetFloor = null, memo = null} = options;
+  const {measured = false, found = null, targetFloor = null, memo = null} = options;
   const state = prepareState(data, width, height, found, memo);
   if (!state.eligible) return null;
-  const floorKey = targetFloor ?? askedLook(intent);
-  const resKey = `${floorKey}|${effort}|${measured ? 1 : 0}|${libjxl ? 1 : 0}|${tools.top}`;
+  const floorKey = targetFloor ?? (measured ? measuredLook(intent) : askedLook(intent));
+  const resKey = `${floorKey}|${effort}|${measured ? 1 : 0}|${tools.top}`;
   const cached = state.results.get(resKey);
   if (cached !== undefined) return cached ? {...cached, bytes: cached.bytes.slice()} : null;
-  const landed = landQuality(data, state, intent, signal, measured, libjxl, targetFloor);
+  const landed = landQuality(data, state, intent, signal, measured, targetFloor);
   if (!landed) {
     state.results.set(resKey, null);
     return null;
@@ -283,13 +284,13 @@ export function gradientPageLayers(data, width, height, intent, effort = 3, tool
     state.results.set(resKey, null);
     return null;
   }
-  let score = landed.libjxlScore ?? landed.score, chosenQ = landed.q;
+  let score = landed.score, chosenQ = landed.q;
   if (measured && landed.unmeasured && landed.unmeasured.q !== landed.q) {
     const altBytes = photoTextLayers(data, width, height, state.mask, landed.unmeasured.q, effort, tools, null,
       {...prepared, image: landed.unmeasured.image});
     if (altBytes && altBytes.length < bytes.length) {
       bytes = altBytes;
-      score = landed.unmeasured.libjxlScore ?? landed.unmeasured.score;
+      score = landed.unmeasured.score;
       chosenQ = landed.unmeasured.q;
     }
   }

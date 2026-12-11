@@ -252,7 +252,8 @@ export function encodeStrategyImage(image, orders = true) {
 }
 
 export function encodeXYBStrategies(rgba, width, height, quality, photoOptions, strategyOptions = {}) {
-  const base = complete(photoXYBSteps(rgba, width, height, quality, {...photoOptions, keepPlanes: true}));
+  const base = complete(photoXYBSteps(rgba, width, height, quality, {...photoOptions,
+    filter: photoOptions.filterAlways || quality <= 90 ? photoOptions.filter : 'off', keepPlanes: true}));
   const {image, counts, layout} = xybStrategies(base, width, height, {deadzone: photoOptions.deadzone, ...strategyOptions});
   return {bytes: encodeStrategyImage(image), counts, layout};
 }
@@ -263,7 +264,8 @@ export function strategyMaps(png, rgba, width, height, quality, photoOptions, op
   const key = cache && join(cache, basename(png) + '.' + quality + '.' + p + tag + '.maps');
   if (key && existsSync(key)) { const all = new Float64Array(readFileSync(key).buffer.slice(0)), n = all.length / FORCED.length;
     const maps = []; FORCED.forEach((id, i) => { maps[id] = all.subarray(i * n, (i + 1) * n); }); return maps; }
-  const base = complete(photoXYBSteps(rgba, width, height, quality, {...photoOptions, keepPlanes: true}));
+  const base = complete(photoXYBSteps(rgba, width, height, quality, {...photoOptions,
+    filter: photoOptions.filterAlways || quality <= 90 ? photoOptions.filter : 'off', keepPlanes: true}));
   const work = mkdtempSync(join(tmpdir(), 'xs-')), maps = [], stride = Math.ceil(width / 8), rows = Math.ceil(height / 8);
   try {
     for (const id of FORCED) {

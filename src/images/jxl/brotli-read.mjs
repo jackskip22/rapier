@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import {BROTLI_TRANSFORMS} from './brotli-transforms.mjs';
 export const INSERT_BITS = [0,0,0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,7,8,9,10,12,14,24];
 export const COPY_BITS = [0,0,0,0,0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,7,8,9,10,24];
 export const INSERT_GROUP = [0,0,0,0,8,8,0,16,8,16,16], COPY_GROUP = [0,8,0,8,0,8,16,0,16,8,16];
@@ -7,8 +6,6 @@ const bases = (bits, start) => bits.map(n => { const v = start; start += 1 << n;
 export const INSERT_BASE = /* @__PURE__ */ bases(INSERT_BITS, 0), COPY_BASE = /* @__PURE__ */ bases(COPY_BITS, 2);
 const COUNT_BITS = [2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,6,6,7,8,9,10,11,12,13,24];
 const COUNT_BASE = /* @__PURE__ */ bases(COUNT_BITS, 1);
-const WORD_BITS = [0,0,0,0,10,10,11,11,10,10,10,10,10,9,9,8,7,7,8,7,7,6,6,5,5];
-const WORD_BASE = /* @__PURE__ */ WORD_BITS.reduce((a, b, i) => [...a, a[i] + (i < 4 ? 0 : i << b)], [0]);
 const UTF8_FIRST = /* @__PURE__ */ Uint8Array.from([0,0,0,0,0,0,0,0,0,4,4,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8,12,16,12,12,20,12,16,24,28,12,12,32,12,36,12,44,44,44,44,44,44,44,44,44,44,32,32,24,40,28,12,12,48,52,52,52,48,52,52,52,48,52,52,52,52,52,48,52,52,52,52,52,48,52,52,52,52,52,24,12,28,12,12,12,56,60,60,60,56,60,60,60,56,60,60,60,60,60,56,60,60,60,60,60,56,60,60,60,60,60,24,12,28,12,0]);
 const UTF8_PREVIOUS = /* @__PURE__ */ Uint8Array.from({length:256}, (_,v) => v < 33 || v >= 127 && v < 224 ? 0 :
   v >= 224 || v >= 48 && v <= 57 || v >= 65 && v <= 90 ? 2 : v >= 97 && v <= 122 ? 3 : 1);
@@ -21,21 +18,13 @@ export function literalContext(mode, previous, older) {
 }
 
 const MAX_BROTLI_ARRAY = 268435456;
-function brotliHostMemory() {
-  let gigabytes;
-  try { gigabytes = globalThis.navigator?.deviceMemory; } catch {}
-  if (gigabytes > 0) return gigabytes * 2 ** 29;
-  const constrained = globalThis.process?.constrainedMemory?.();
-  if (constrained > 0 && constrained < Number.MAX_SAFE_INTEGER) return constrained;
-  const os = globalThis.process?.getBuiltinModule?.('node:os');
-  return os ? os.totalmem() : Infinity;
-}
+import {hostMemory as brotliHostMemory} from './host-memory.mjs';
 function brotliBytes(length) {
   try { return new Uint8Array(length); }
   catch (cause) { throw Object.assign(new Error('Brotli: out of memory'), {code: 'JXL_MEMORY', cause}); }
 }
 
-export function brotliReader(readCode, readSymbol, requireValue, limit, readerAt, settings) {
+export function brotliReader(readCode, readSymbol, requireValue, limit, readerAt, settings, word) {
   const count8 = r => r.read(1) ? (n => (1 << n) + r.read(n) + 1)(r.read(3)) : 1;
   const codeCount = (r, code) => { const n = readSymbol(r, code); return COUNT_BASE[n] + r.read(COUNT_BITS[n]); };
   function blockTypes(r) {
@@ -86,32 +75,6 @@ export function brotliReader(readCode, readSymbol, requireValue, limit, readerAt
     if (symbol < 16 + direct) return symbol - 15;
     const code = symbol - 16 - direct, high = code >>> postfix, low = code & ((1 << postfix) - 1), bits = 1 + (high >>> 1);
     return (((2 + (high & 1)) * (1 << bits) - 4 + r.read(bits)) * (1 << postfix)) + low + direct + 1;
-  }
-
-  function dictionaryWord(length, wordId, d, r, dictionary, remaining) {
-    requireValue(d <= 0x7ffffffc && length >= 4 && length <= 24, 'Invalid Brotli dictionary word length.', r);
-    const words = 1 << WORD_BITS[length], transform = BROTLI_TRANSFORMS[Math.floor(wordId / words)];
-    requireValue(transform, 'Invalid Brotli dictionary transformation.', r);
-    const [prefix, action, suffix] = transform, start = action >= 3 && action <= 11 ? Math.min(length, action - 2) : 0;
-    const stop = action >= 12 ? Math.max(0, length - (action - 11)) : length, wordLength = Math.max(0, stop - start);
-    const total = prefix.length + wordLength + suffix.length;
-    requireValue(total <= remaining && !(total === 0 && d <= 120), 'Brotli dictionary word exceeds its meta-block.', r);
-    const dict = dictionary(), output = new Uint8Array(total); let at = 0;
-    for (let i = 0; i < prefix.length; i++) output[at++] = prefix.charCodeAt(i);
-    const wordStart = at, base = WORD_BASE[length] + (wordId % words) * length + start;
-    if (wordLength) output.set(dict.subarray(base, base + wordLength), at);
-    at += wordLength;
-    if (action === 1 || action === 2) {
-      for (let i = wordStart; i < at;) {
-        const byte = output[i], width = byte < 192 ? 1 : byte < 224 ? 2 : 3;
-        if (width === 1) { if (byte >= 97 && byte <= 122) output[i] ^= 32; }
-        else if (i + width <= at) output[i + width - 1] ^= width === 2 ? 32 : 5;
-        if (action === 1) break;
-        i += width;
-      }
-    }
-    for (let i = 0; i < suffix.length; i++) output[at++] = suffix.charCodeAt(i);
-    return output;
   }
 
   function streamStart(bytes) {
@@ -188,8 +151,7 @@ export function brotliReader(readCode, readSymbol, requireValue, limit, readerAt
         const d = distanceValue(r, symbol, head.postfix, head.direct, state.history), available = Math.min(state.at, state.window);
         requireValue(d > 0, 'Invalid Brotli backward distance.', r);
         if (d > available) {
-          run.word = typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true
-            ? dictionary() : dictionaryWord(run.copy, d - available - 1, d, r, dictionary, head.end - state.at);
+          run.word = word(run.copy, d - available - 1, d, r, dictionary, head.end - state.at, requireValue);
           run.index = 0; run.left = run.word.length;
         }
         else {
@@ -202,17 +164,22 @@ export function brotliReader(readCode, readSymbol, requireValue, limit, readerAt
       const n = Math.min(run.left, out.length - (state.at - from));
       if (run.word) { out.set(run.word.subarray(run.index, run.index + n), state.at - from); run.index += n; state.at += n; }
       else if (run.distance === 1) { out.fill(get(state.at - 1), state.at - from, state.at - from + n); state.at += n; }
-      else if (state.at - from >= run.distance) {
-        const pos = state.at - from, d = run.distance;
-        let step = Math.min(d, n);
-        out.copyWithin(pos, pos - d, pos - d + step);
-        while (step < n) {
-          const next = Math.min(step, n - step);
-          out.copyWithin(pos + step, pos, pos + next);
-          step += next;
+      else {
+        const d = run.distance, cross = Math.min(n, Math.max(0, d - (state.at - from)));
+        for (let i = 0; i < cross; i++) { out[state.at - from] = get(state.at - d); state.at++; }
+        const rem = n - cross;
+        if (rem) {
+          const pos = state.at - from;
+          let step = Math.min(d, rem);
+          out.copyWithin(pos, pos - d, pos - d + step);
+          while (step < rem) {
+            const next = Math.min(step, rem - step);
+            out.copyWithin(pos + step, pos, pos + next);
+            step += next;
+          }
+          state.at += rem;
         }
-        state.at += n;
-      } else for (let i = 0; i < n; i++) { out[state.at - from] = get(state.at - run.distance); state.at++; }
+      }
       run.left -= n; if (run.left) break;
       requireValue(state.at > run.started || r.bit > run.bit, 'Brotli command does not advance.', r); state.run = null;
     }
@@ -231,7 +198,14 @@ export function brotliReader(readCode, readSymbol, requireValue, limit, readerAt
         while (lo < hi) { const mid = (lo + hi) >>> 1; if (parts[mid].at <= at) lo = mid + 1; else hi = mid; }
         cached = parts[lo];
       }
-      return cached.bytes[at - cached.from];
+      return cached.bytes ? cached.bytes[at - cached.from] : cached.fill;
+    };
+    const uniform = (from, d) => {
+      if (d > 64) return -1;
+      const fill = history(from - 1);
+      if (d === 1 || cached && !cached.bytes && cached.at === from && from - cached.from >= d) return fill;
+      for (let i = 2; i <= d; i++) if (history(from - i) !== fill) return -1;
+      return fill;
     };
     while (!state.last) {
       const head = metaHeader(bytes, state, limits); state = head.state;
@@ -242,15 +216,29 @@ export function brotliReader(readCode, readSymbol, requireValue, limit, readerAt
         model = {trees: treeGroups(head).map(([c, a]) => readTrees(r, c, a)), bit: r.bit}; state.bit = r.bit;
       }
       while (state.at < head.end) {
-        const from = state.at, next = outputPart(bytes, head, model, state, history, limits.dictionary, Infinity);
+        const from = state.at, run = state.run;
+        if (run && run.phase === 'copy' && !run.word) {
+          const fill = uniform(from, run.distance);
+          if (fill >= 0) {
+            const n = Math.min(run.left, head.end - from);
+            state.at += n; run.left -= n;
+            if (!run.left) state.run = null;
+            parts.push({bytes: null, fill, from, at: state.at});
+            continue;
+          }
+        }
+        const next = outputPart(bytes, head, model, state, history, limits.dictionary, Infinity);
         state = next.state; parts.push({bytes: next.bytes, from, at: state.at});
       }
       state = metaEnd(state);
     }
     streamEnd(bytes, state);
-    if (parts.length === 1) return parts[0].bytes;
+    if (parts.length === 1 && parts[0].bytes) return parts[0].bytes;
     const out = brotliBytes(state.at);
-    for (const p of parts) { out.set(p.bytes, p.from); p.bytes = null; }
+    for (const p of parts) {
+      if (p.bytes) { out.set(p.bytes, p.from); p.bytes = null; }
+      else if (p.fill) out.fill(p.fill, p.from, p.at);
+    }
     return out;
   }
 
@@ -286,15 +274,15 @@ class Reader {
     brNeed(this.pos + count <= this.bytes.length * 8, 'truncated');
     let value = 0, shift = 0;
     while (count) {
-      const available = Math.min(count, 8 - (this.pos & 7));
-      value += ((this.byte(this.pos >> 3) >> (this.pos & 7)) & ((1 << available) - 1)) * (1 << shift);
+      const rem = this.pos % 8, available = Math.min(count, 8 - rem);
+      value += ((this.byte(Math.floor(this.pos / 8)) >> rem) & ((1 << available) - 1)) * (2 ** shift);
       this.pos += available; count -= available; shift += available;
     }
     return value;
   }
   pad() { brNeed(this.read((8 - this.pos % 8) % 8) === 0, 'nonzero padding'); }
   get bit() { return this.pos; }
-  skip(count) { brNeed(this.pos + count <= this.bytes.length * 8, 'truncated'); this.pos += count; }
+  skip(count) { brNeed(count >= 0 && this.pos + count <= this.bytes.length * 8, 'truncated'); this.pos += count; }
   align() { this.pad(); }
   end() { this.align(); brNeed(this.pos === this.bytes.length * 8, 'trailing bytes'); }
 }
@@ -365,9 +353,12 @@ function brotliLimits(bytes, options = {}) {
     return words;
   }};
 }
+let portableWord;
+export function useBrotliDictionaryWord(fn) { portableWord = fn; }
 const sharedBrotli = /* @__PURE__ */ brotliReader(readTree, (r, m) => prefixRead(m, r), brNeed, blocks => {
   throw blocks ? fault('JXL_SIZE', 'Brotli: over maxBlocks') : brTooLarge();
-}, readerAt, brotliLimits);
+}, readerAt, brotliLimits, (length, wordId, d, r, dictionary, remaining, requireValue) =>
+  portableWord ? portableWord(length, wordId, d, r, dictionary, remaining, requireValue) : dictionary());
 export const decompressBrotli = (bytes, options = {}) => sharedBrotli.read(bytes, options);
 export function* decompressBrotliSteps(bytes, options = {}) {
   if (!journaling()) return decompressBrotli(bytes, options);

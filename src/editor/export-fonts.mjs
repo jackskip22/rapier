@@ -3,10 +3,11 @@
 import {exportFontCss, requireDocumentFonts, fontRequests, waitForFonts, waitForFontRequests} from '../kit/export-fonts.mjs';
 import {materializeDocumentFonts, materializeComparisonFonts} from './document-fonts.mjs';
 import {importFonts, printFont, fontSession, fontFaceFamily, fontDataURL} from '../draw/font.mjs';
-import {fontCids, maskFontGlyphs} from '../draw/font-subset.mjs';
+import {fontCids, maskFontGlyphs, subsetSfnt} from '../draw/font-subset.mjs';
+import {collectPdfGlyphs} from '../kit/pdf-glyphs.mjs';
 
 export {exportFontCss, requireDocumentFonts, fontRequests, waitForFonts, waitForFontRequests, materializeDocumentFonts, materializeComparisonFonts};
-export {maskFontGlyphs as maskPdfFont};
+export {maskFontGlyphs as maskPdfFont, subsetSfnt, collectPdfGlyphs};
 
 export async function embedDiagramFonts(svg, factoryFonts) {
   const session = fontSession(), runs = new Map();

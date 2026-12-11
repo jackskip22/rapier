@@ -33,8 +33,7 @@
  }
  function hash(bytes) { return globalThis.RapierNotesIntegrity.sha256(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)); }
  function bytesOf(raster) {
-  const binary = atob(raster.slice(raster.indexOf(',') + 1));
-  return Uint8Array.from(binary, character => character.charCodeAt(0));
+  return Uint8Array.fromBase64(raster.slice(raster.indexOf(',') + 1));
  }
  async function loadFixture(id, context) {
   check(context);

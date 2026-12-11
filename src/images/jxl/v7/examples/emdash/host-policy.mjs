@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {encode, fit} from 'rapier-jxl';
+import {encode, fit} from 'rapier-jxl/max';
 import {recompress} from 'rapier-jxl/jpeg';
 import {workerAdmission} from 'rapier-jxl/resumable';
 import {settings, nativeImageJob} from './media-settings.mjs';
@@ -69,7 +69,6 @@ function measuredWork(host, item, work) {
   return true;
 }
 function nodeWork(host, item, work) {
-  if (host.memoryBytes === undefined && host.memoryLimitBytes === null) return true;
   const memory = host.memoryBytes ?? host.memoryLimitBytes;
   if (!dimensions(item) || !Number.isSafeInteger(memory) || memory <= 0) return false;
   for (const stage of [work, ...(work.delivery ? [work.delivery] : [])]) {

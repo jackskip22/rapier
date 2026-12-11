@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MIT
-export function perceptualMaskField(planes, stride, rows, rowsOf = () => ({planes, top: 0})) {
-  const steps = perceptualMaskSteps(stride, rows, rowsOf);
+export function perceptualMaskField(planes, stride, rows, rowsOf = () => ({planes, top: 0}), saturation = 0.08) {
+  const steps = perceptualMaskSteps(stride, rows, rowsOf, saturation);
   for (;;) { const step = steps.next(); if (step.done) return step.value; }
 }
-export function* perceptualMaskSteps(stride, rows, rowsOf) {
+export function* perceptualMaskSteps(stride, rows, rowsOf, saturation = 0.08) {
   const hf = new Float64Array(stride * rows);
-  for (let by = 0; by < rows; by++) { const {planes: p, top} = rowsOf(by); maskEnergy(p, top, stride, by, by + 1, hf); yield; }
+  for (let by = 0; by < rows; by++) { const {planes: p, top} = rowsOf(by); maskEnergy(p, top, stride, by, by + 1, hf, saturation); yield; }
   return maskWeights(hf, stride, rows);
 }
-export function maskEnergy(planes, top, stride, by0, by1, hf) {
-  maskEnergyRange(planes, top, stride, by0 * stride, by1 * stride, hf);
+export function maskEnergy(planes, top, stride, by0, by1, hf, saturation = 0.08) {
+  maskEnergyRange(planes, top, stride, by0 * stride, by1 * stride, hf, saturation);
 }
-function maskEnergyRange([X, Y, B], top, stride, from, to, hf) {
+function maskEnergyRange([X, Y, B], top, stride, from, to, hf, saturation) {
+  if (X?.arenaHandle) { X = X.view(); Y = Y.view(); B = B.view(); }
   const W = stride * 8, endRow = Math.ceil(to / stride);
   for (let by = Math.floor(from / stride); by < endRow; by++) for (let bx = Math.max(0, from - by * stride); bx < Math.min(stride, to - by * stride); bx++) {
     let s = 0;
@@ -23,7 +24,7 @@ function maskEnergyRange([X, Y, B], top, stride, from, to, hf) {
         const dx = X[i + 1] - X[i], db = B[i + 1] - B[i];
         const eY = Math.sqrt(dy1 * dy1 + dy2 * dy2 + 0.5 * dd * dd);
         const eC = Math.sqrt(4 * dx * dx + 0.25 * db * db);
-        s += (eY / (1 + 0.08 * eY)) + 0.35 * (eC / (1 + 0.08 * eC));
+        s += (eY / (1 + saturation * eY)) + 0.35 * (eC / (1 + saturation * eC));
       }
     }
     hf[by * stride + bx] = s / 49;

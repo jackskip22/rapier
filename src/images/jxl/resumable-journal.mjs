@@ -2,7 +2,8 @@
 import {DECODER_SNAPSHOT} from './decoder-setting.mjs';
 import {createStepper, MAX_PART_BYTES, refOf} from './resumable-encode.mjs';
 import {encodeValue, decodeValue, lazySource, lazyValue, unreadPath, joinedBytes, journalFact, JOIN, SAVED, PASSED, journalNext, journalProtocol, plainJournal} from './step-journal.mjs';
-import {writeData, parseData} from './resumable-data.mjs';
+import {flatSampleAt} from './screen-samples.mjs';
+import {writeData, parseData, encodeData} from './resumable-data.mjs';
 import {prefetchParts, READ_BATCH_BYTES} from './resumable-prefetch.mjs';
 const READS = 64;
 import {fault} from './fault.mjs';
@@ -197,13 +198,18 @@ export function createJournalStepper({id, build, normalize, open, run, verify, e
     start: (plan, source) => ({journal: {}, plan, source, hot: []}),
     refs: state => Object.values(state?.journal ?? {}).flatMap(entry => entry.passed || !Array.isArray(entry.bytes) ? [] : entry.bytes.map(slice => slice[0])),
     async step(state, host) {
-      const {journal, plan, source: description, hot = [], tried = false, costs: lastCosts = {}} = state;
+      const {journal, plan, source: description, hot = [], tried = false, costs: lastCosts = {}, flats: savedFlats} = state;
       const io = host, callReads = host.reads ?? Infinity, initialReads = io.callsRead(), hostReads = () => io.callsRead() - initialReads;
       let capped = false;
       if (!journal || typeof journal !== 'object' || Array.isArray(journal) || !plan || !description || !Array.isArray(hot) ||
           !hot.every(p => typeof p === 'string') || typeof tried !== 'boolean' || !lastCosts || typeof lastCosts !== 'object' || Array.isArray(lastCosts) ||
-          !Object.values(lastCosts).every(ms => Number.isFinite(ms) && ms >= 0))
+          !Object.values(lastCosts).every(ms => Number.isFinite(ms) && ms >= 0) ||
+          savedFlats !== undefined && !(Array.isArray(savedFlats) && savedFlats.length === 256 && savedFlats.every(f => f === 0 || f === 1 || f === 2 || f === 3)))
         invalid('invalid journal state');
+      const {width: pictureWidth, height: pictureHeight} = description, picture = Number.isSafeInteger(pictureWidth) && pictureWidth > 0 &&
+        Number.isSafeInteger(pictureHeight) && pictureHeight > 0 && pictureWidth * pictureHeight * 4 === description.byteLength;
+      let flats = picture && savedFlats ? savedFlats : null;
+      const sourceFacts = flats && {flats: Uint8Array.from(flats)};
       expandJournal(journal,state.metas);
       const started = now(), budget = io.budgetMs ?? plan.budgetMs ?? 20;
       const holdLimit = host.memoryBytes ?? Infinity;
@@ -281,6 +287,7 @@ export function createJournalStepper({id, build, normalize, open, run, verify, e
           holding(description.byteLength);
           const t0 = now();
           source = await io.readSource(0, description.byteLength);
+          if (picture && !flats) flats = Array.from({length: 256}, (_, s) => flatSampleAt(source, pictureWidth, pictureHeight, s));
           sourceMs += now() - t0; sourceBytes += source.length; if (!warming) wholeBytes = source.length; ranges.length = 0;
         }
         const spans = source ? [] : wanted.filter(p => p.startsWith('source:')).map(p => p.split(':').slice(1).map(Number));
@@ -329,7 +336,7 @@ export function createJournalStepper({id, build, normalize, open, run, verify, e
       const readBorrowed = (path, index) => borrowNow(path, index), missBorrowed = path => missNow(path);
       while (true) {
         attempts++; replay = null; attempted = now();
-        const missing = new Set(), miss = p => missing.add(p), input = source ?? lazySource(description.byteLength, miss, ranges);
+        const missing = new Set(), miss = p => missing.add(p), input = source ?? lazySource(description.byteLength, miss, ranges, 0, null, sourceFacts);
         const owned = new Map(), refs = new Map(), sums = new Map();
         const known = {get: (buffer, from, to) => {
           const ref = refs.get(buffer);
@@ -465,6 +472,18 @@ export function createJournalStepper({id, build, normalize, open, run, verify, e
         };
         let result, parts = null, abandoned = false;
         request.tools = tools; request.host = io;
+        if ((typeof __RAPIER_JXL_UNIFIED_METER__ === 'undefined' || __RAPIER_JXL_UNIFIED_METER__ === true)) {
+          request.plain = straight;
+          let inputIdentity = null;
+          request.inputScope = () => {
+            if (straight) return null;
+            inputIdentity ??= new TextDecoder().decode(encodeData({id, build, source: description, plan}));
+            const parent = stack.at(-1);
+            if (!parent || typeof parent.path !== 'string' || !Number.isSafeInteger(parent.children)) return null;
+            return JSON.stringify(['rapier-jxl.journal.input-scope/1', inputIdentity,
+              stack.map(frame => [frame.path, frame.name ?? null]), parent.children]);
+          };
+        }
         journalProtocol(request);
         request.part = async ref => {
           if (hostReads() >= callReads) { stopped = true; throw STOP; }
@@ -580,7 +599,7 @@ export function createJournalStepper({id, build, normalize, open, run, verify, e
       }), ...ranges.filter(r => r.used).map(r => r.used)]
         .filter(([from, to]) => (nearbyBytes += to - from) <= NEARBY_BYTES).map(([from, to]) => `source:${from}:${to}`);
       for (const p of finished) if (!missed.has(p)) { keep.delete(p); stays.delete(p); }
-      const next = {journal, plan, source: description, ...(tried && {tried}), costs: Object.fromEntries([...costs].map(([name, ms]) => [name, Math.round(ms)])), hot: [...(stay !== null ? ['source@' + stay] : []), ...nearby, ...[...keep].filter(p => live(p) && !stays.has(p)),
+      const next = {journal, plan, source: description, ...(flats && {flats}), ...(tried && {tried}), costs: Object.fromEntries([...costs].map(([name, ms]) => [name, Math.round(ms)])), hot: [...(stay !== null ? ['source@' + stay] : []), ...nearby, ...[...keep].filter(p => live(p) && !stays.has(p)),
         ...[...stays].map(p => '!' + p), ...remembered.map(p => '~' + p)]};
       const reads = [];
       let batch = 0;

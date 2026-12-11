@@ -10,7 +10,7 @@ import {MEASURED_EFFORT} from '../effort-level.mjs';
 import {usesRegionalCalibration} from '../photo-quality-table.mjs';
 import {PAGE_MARGIN} from './page-margin.mjs';
 
-export const LOOK_FROM = 2;
+export const LOOK_FROM = 1;
 const WINDOW = 128, TILE = 64, MIN_SIDE = 16, CEILING = 99.99, DZ_WEIGHT = 0.34;
 const T80 = /* @__PURE__ */ photoRegionTarget(0.8), T_SPAN = photoRegionTarget(0.92) - T80;
 const A = [3.915, -0.4208, -4.735, -0.2311, -0.8905, 0.2038, -0.4545, -0.1007, 0.4095, -0.4763, 0.3165, 0.3825, -1.892, -0.578, -0.9284, -0.6515, 0.7811, 0.331, -0.1218, 0.06389];
@@ -80,21 +80,21 @@ function cut(data, width, height, r, exactRects) {
   return {pixels: out, x, y, width: w, height: h, full: w === clipW && h === clipH, replacing: windowOverlaps?.length ? windowOverlaps : null};
 }
 
-export function photoWindow(data, width, height, r = {x: 0, y: 0, width, height}, dx = 0, dy = 0, vulnerable = true, side = WINDOW) {
+export function photoWindow(data, width, height, r = {x: 0, y: 0, width, height}, dx = 0, dy = 0, vulnerable = true, side = WINDOW, tile = TILE) {
   const {x: x0, y: y0, width: w, height: h} = clipPhotoRect(r, width, height);
   if (w <= side || h <= side) return null;
-  const n = side / TILE, out = new Uint8Array(side * side * 4);
-  const at = (o, span, i, d, f = 0.5) => Math.min(o + span - TILE, Math.max(o, ((o + Math.round((span - TILE) * (i + f) / n) + d + 4) & ~7) - d));
+  const n = side / tile, out = new Uint8Array(side * side * 4);
+  const at = (o, span, i, d, f = 0.5) => Math.min(o + span - tile, Math.max(o, ((o + Math.round((span - tile) * (i + f) / n) + d + 4) & ~7) - d));
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     let tx = at(x0, w, i, dx), ty = at(y0, h, j, dy);
     if (vulnerable) {
       let most = -1;
       for (const fy of SPOTS) for (const fx of SPOTS) {
-        const cx = at(x0, w, i, dx, fx), cy = at(y0, h, j, dy, fy), v = windowVulnerability(data, width, cx, cy, TILE, TILE, null).sum;
+        const cx = at(x0, w, i, dx, fx), cy = at(y0, h, j, dy, fy), v = windowVulnerability(data, width, cx, cy, tile, tile, null).sum;
         if (v > most) { most = v; tx = cx; ty = cy; }
       }
     }
-    cutPhotoRGBA(data, width, tx, ty, TILE, TILE, out, i * TILE, j * TILE, side);
+    cutPhotoRGBA(data, width, tx, ty, tile, tile, out, i * tile, j * tile, side);
   }
   return {pixels: out, x: x0, y: y0, width: side, height: side, full: false, mosaic: true, replacing: null};
 }

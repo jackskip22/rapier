@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 export interface PrepareUploadOptions {
-  /** Upload encoding effort from 1 (fastest) to 3. */
+  /** Upload encoding effort from 1 (fastest) to 3. Defaults to 3 for non-JPEG images and 7 for JPEG recompression when omitted. Higher efforts take longer for smaller files. */
   effort?: 1 | 2 | 3;
   /** Encoder fidelity for non-JPEG formats. JPEGs always recompress losslessly. */
   fidelity?: 'exact' | {quality: number};

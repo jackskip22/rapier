@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 const parts = {};
-const LOADERS = {
+const LOADERS = typeof __RAPIER_JXL_VERSION__ !== 'undefined' ? {} : {
   features: () => import('./decode-features.mjs'),
   icc: () => import('./decode-icc.mjs'),
   iccColor: () => import('./decode-color-icc.mjs'),

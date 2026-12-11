@@ -3,6 +3,7 @@ import {createPreparationScope, supportsRichStyle, captureFontAuthority} from '.
 import {createParagraphFitter} from './paragraph-fit.mjs';
 import {initialRange, segment, opening} from './initial-range.mjs';
 
+// Rapier Justifier (MIT) sets justified paragraphs here (layout/paragraph-fit.mjs). Layout projections keep the original text in place. The factory also runs in an exported page.
 export function createTypography() {
   const fitter = createParagraphFitter();
   const mark = 'data-rapier-typography', boundary = mark + '-break', hang = mark + '-hang';
@@ -447,12 +448,12 @@ export function createTypography() {
     return {lines, advance, lead};
   }
 
-  const topology = plan => plan && plan.lines.map(line => [line.start,line.end,line.next,line.kind,line.glyph].join(':')).join('|');
+  const topology = plan => plan && plan.lines.map(line => [line.start,line.end,line.next,line.kind,line.glyph,line.letterSpacing?'l':''].join(':')).join('|');
   function updateProjection(projection, plan) {
     for (const {node,property,line,sign} of projection.bindings) {
       const value = sign * plan.lines[line][property] + 'px';
       if (node.hasAttribute(boundary)) { if (node.style.getPropertyValue('--md-fit-protrude') !== value) node.style.setProperty('--md-fit-protrude', value); continue; }
-      const name = property === 'opening' ? 'marginInlineStart' : property === 'closing' ? 'marginInlineEnd' : 'wordSpacing';
+      const name = property === 'opening' ? 'marginInlineStart' : property === 'closing' ? 'marginInlineEnd' : property === 'letterSpacing' ? 'letterSpacing' : 'wordSpacing';
       if (node.style[name] !== value) node.style[name] = value;
     }
   }
@@ -474,6 +475,7 @@ export function createTypography() {
         }
         add(line.end);
       }
+      if (line.letterSpacing) operations.push({start:line.start,end:line.end,letter:true,line:lineIndex});
       if (line.kind === 'space') operations.push({start:line.end,end:line.next,boundary:true});
       else if (line.kind !== 'end') inserts.push({offset:line.end,glyph:line.glyph,line:lineIndex,protrudes:line.closing>0});
       const first = words[line.firstWord], last = words[line.lastWord];
@@ -511,6 +513,7 @@ export function createTypography() {
         const wrapper=paragraph.ownerDocument.createElement('span'); wrapper.setAttribute(gapMark,'');
         for (const op of piece.operations) {
           if (op.spacing) bindings.push({node:wrapper,property:'wordSpacing',line:op.line,sign:1});
+          if (op.letter) bindings.push({node:wrapper,property:'letterSpacing',line:op.line,sign:1});
           if (op.boundary) {
             wrapper.setAttribute(mark+'-separator','');
             if (end===op.end) wrapper.setAttribute(boundary,'');
@@ -567,6 +570,8 @@ export function createTypography() {
       const hanging=paragraph.getAttribute('data-md-hanging')==='on',size=dimensions(paragraph,style,box,hanging);
       if (!(size.width>0)) continue;
       if (paragraph.getAttribute('data-md-align')!=='justify') {size.shrink=0;size.stretch=0;}
+      else size.letter=/^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Common}\p{Script=Inherited}]*$/u.test(paragraph.textContent) &&
+        (style.letterSpacing==='normal' || parseFloat(style.letterSpacing)===0) ? (parseFloat(style.fontSize)||16)/60 : 0;
       const beside=floatMeasures(paragraph,style,box,size.width);
       if (beside?.refuse) {clear(paragraph);continue;}
       if (beside?.widths.some(width=>!(width>0))) {clear(paragraph);continue;}

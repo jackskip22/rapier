@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {encode, fit} from '../v7/index.mjs';
+import {encode, fit} from '../v7/max.mjs';
 import {recompress, restore} from '../v7/jpeg.mjs';
 import {decode} from '../v7/decode.mjs';
 import {configureDecoder, verify} from '../v7/verify.mjs';

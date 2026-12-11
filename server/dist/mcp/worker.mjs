@@ -3,6 +3,7 @@ import {parseJsonStream, parseJsonChunks, JSON_STRING_LIMIT, jsonStringExceedsBy
 import {jsonBodyInit, jsonResponse, preparedJson, preparedJsonResponse} from './json-transport.mjs';
 import {jsonRecord} from './json-record.mjs';
 import {admitOwnedJson} from '../agent/json-value.mjs';
+import {clipHumanMessage} from '../agent/operation-contracts.mjs';
 import {transposeAuthored, authoredPlacement, authoredHistory, authoredBasis} from '../kit/ledger/transport.mjs';
 import {sourceFacts} from '../kit/ledger/source.mjs';
 import {sha256} from '../kit/ledger/hash.mjs';
@@ -28,7 +29,7 @@ import {withWaterEditorLink} from './water-refusal.mjs';
 import {browserWhere} from './browser-where.mjs';
 import {meter, routeClass, personOf, callerOf, takeDailyShare} from './governor.mjs';
 import { parseFlowchart } from '../spec/flowchart.mjs';
-import { HOST_TOOLS, TOOLS, HUMAN_OPERATIONS, ICONS, MAX_TEXT_BYTES, MAX_EXPORT_BYTES, MAX_FILENAME_CHARS, UI_RESOURCE, getTool, getHumanOperation, inputGuide, mcpDescriptors, publishedSchema, validateInput, withoutNulls } from '../agent/catalog.mjs';
+import { GUIDE_TOPICS, HOST_TOOLS, TOOLS, HUMAN_OPERATIONS, ICONS, MAX_TEXT_BYTES, MAX_EXPORT_BYTES, MAX_FILENAME_CHARS, UI_RESOURCE, getTool, getHumanOperation, inputGuide, mcpDescriptors, publishedSchema, validateInput, withoutNulls } from '../agent/catalog.mjs';
 import { analyzeDocument } from '../agent/structure.mjs';
 import { analyzeMarkdown, checkMarkdownReferences } from '../agent/markdown-server.mjs';
 import { resolveCaller, validateOrigin, WORKER_PRESENCE, sealForEditor, fromBase64url } from '../agent/door-identity.mjs';
@@ -40,6 +41,8 @@ import {TaskLifetime, TASK_EXTENSION, TASK_TTL_MS} from './task-lifetime.mjs';
 import { exportRenderer } from './export-port.mjs';
 import {verifyWordExport, unavailableExport} from './export-artifact.mjs';
 import {handleOAuth, oauthChallenge, oauthForbidden, oauthOrigin, HOUSE_STYLE, validGrantReference, oauthGrantCurrent} from './oauth.mjs';
+import {handleNotesGrant, consumeNotesGrantCode, bindOwnerNotesGrant, ownerNotesGrant} from './notes-grant.mjs';
+import {createDoorNotesHost} from './notes-door.mjs';
 import {changeSignal, validWait, waitInObject} from './waited-read.mjs';
 import {oauthStoreRequest} from './oauth-store.mjs';
 import {GrantVerdicts, watchGrant, tellRevoked} from './grant-watch.mjs';
@@ -60,7 +63,7 @@ import {handlePublishedPages} from './publish.mjs';
 export const PROTOCOL_VERSION = '2025-11-25';
 export const MODERN_PROTOCOL_VERSION = '2026-07-28';
 export const PROTOCOL_VERSIONS = Object.freeze([MODERN_PROTOCOL_VERSION, PROTOCOL_VERSION]);
-const LEGACY_VERSIONS = Object.freeze([PROTOCOL_VERSION, '2025-06-18', '2025-03-26']);
+const LEGACY_VERSIONS = Object.freeze([PROTOCOL_VERSION, '2025-06-18', '2025-03-26', '2024-11-05']);
 const DOORS = new Set(['/mcp', '/muse', '/editor']);
 const META_VERSION = 'io.modelcontextprotocol/protocolVersion', META_CLIENT = 'io.modelcontextprotocol/clientCapabilities', META_SERVER = 'io.modelcontextprotocol/serverInfo';
 const UNSUPPORTED_VERSION = -32022, HEADER_MISMATCH = -32020;
@@ -126,7 +129,6 @@ const WORKSPACE_STATE_FORMAT = 'rapier-workspace/2';
 const MAX_RECEIPTS = 64;
 const MAX_UI_BYTES = 16 * 1024 * 1024;
 const VIEW_LEASE_MS = 15000;
-const HUMAN_MESSAGE_CHARS = 1500;
 const HUMAN_MESSAGE_KEEP = 5;
 const ASK_KEPT_MS = 10 * 60 * 1000;
 
@@ -223,7 +225,7 @@ const assertRequestActive = authority => {
   else authority?.signal?.throwIfAborted();
 };
 const json = jsonResponse;
-const rpcError = (id, code, message, status = 200, data) => json({ jsonrpc: '2.0', ...(id == null ? {} : { id }), error: { code, message, ...(data ? { data } : {}) } }, status);
+const rpcError = (id, code, message, status = 200, data) => json({ jsonrpc: '2.0', ...(id != null ? { id } : {}), error: { code, message, ...(data ? { data } : {}) } }, status);
 const bounded = (value, fallback, min, max) => Number.isFinite(Number(value)) ? Math.min(max, Math.max(min, Math.floor(Number(value)))) : fallback;
 
 function contentBytes(text) {
@@ -250,7 +252,7 @@ function holdsDrawing(text) {
   return false;
 }
 
-async function exportFile(env, { format, filename, docKind, text, base, file: supplied, signal }) {
+async function exportFile(env, { format, filename, docKind, text, source, selectionText, base, file: supplied, signal }) {
   signal?.throwIfAborted();
   let file;
   if (supplied) file = supplied;
@@ -285,6 +287,15 @@ async function exportFile(env, { format, filename, docKind, text, base, file: su
       file = { name: exportFilename(filename, format), mimeType: 'text/plain',
         bytes: encoder.encode(rendered.text), ...(rendered.fidelity ? { fidelity: rendered.fidelity } : {}) };
     } catch (error) { return { reason: error?.code === 'export_render_limit' ? 'export_render_limit' : 'export_render_unavailable' }; }
+  } else if (format === 'svg') {
+    try {
+      const {exportSvgFromMarkdown} = await import('./svg-export.mjs');
+      file = await exportSvgFromMarkdown({text, source, selectionText, filename, docKind, signal});
+      if (!file?.bytes) return {reason: file?.reason || 'export_unavailable'};
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error;
+      return {reason: 'export_render_unavailable'};
+    }
   } else return { reason: 'export_format_invalid' };
   signal?.throwIfAborted();
   file.fidelity ||= exportFidelity(format, docKind);
@@ -603,13 +614,153 @@ function operationEnvelope(operation, recorded, head, {notesVersions = false} = 
   return result;
 }
 
-function documentValueRecovery(name, value) {
-  return `The ${name} did not happen. ` + (value === undefined || value === ''
-    ? 'Pass document from a successful open in this chat.'
-    : 'Pass the private document value exactly as a successful open in this chat returned it.');
+function documentValueRecovery(name, value, args = {}) {
+  const notes = plain(args) && (args.search !== undefined || args.note !== undefined);
+  if (value === undefined || value === '') {
+    if (notes) {
+      const next = name === 'read' ? `read {document, ${args.note !== undefined ? 'note' : 'search'}}`
+        : name === 'open' ? 'open {document, note:"new", title, text} or read {document, search}' : name;
+      return `The ${name} did not happen because Notes need document from a successful open in this chat, so call open {text:"", filename:"notes.md"} first and pass its document to ${next}.`;
+    }
+    return name === 'read'
+      ? 'The read did not happen because document is missing, so pass document from a successful open in this chat, call open {text, filename} first to create one, or call read {guide:"overview"} with no document.'
+      : `The ${name} did not happen because document is missing, so pass document from a successful open in this chat or call open {text, filename} first to create one.`;
+  }
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (name === 'read' && (/^rapier:\/\/guide(?:\/[a-z0-9_-]+)?\/?$/i.test(raw) || GUIDE_TOPICS.includes(raw.toLowerCase()) || plain(args) && args.guide !== undefined))
+    return 'The read did not happen because a guide uses read {guide:"overview"} (or draw, water, blocks) with no document, while reading a document needs the private document value from a successful open in this chat.';
+  if (name === 'read' && raw.startsWith(CURSOR_PREFIX))
+    return 'The read did not happen because a next_cursor belongs in read {cursor} alone, while document takes the private document value from a successful open in this chat.';
+  if (/^https?:\/\//i.test(raw) || /^\/?d\/ws_[A-Za-z0-9_-]+/.test(raw) || /^ws_[A-Za-z0-9_-]{20,}$/.test(raw))
+    return `The ${name} did not happen because a browser link or page id is not a document id, so call open {url} on an authorized connection or pass the private document value from a successful open in this chat.`;
+  return `The ${name} did not happen because document must be the private document value from a successful open in this chat, or call open {text, filename} first to get one.`;
 }
 
-const DOCUMENT_UNAVAILABLE_RECOVERY = 'This document is unavailable to this connection. Return to the chat or connection that opened the original and use its current document value.';
+function shapeHint(name, args, error) {
+  const path = error?.path || '', message = typeof error?.message === 'string' ? error.message : '';
+  if (name === 'open' && path === 'arguments' && /expected exactly one supported variant/.test(message))
+    return 'Call open {text, filename} to create a document, open {document} to resume one, open {file} to import a host file, or open {url} on an authorized connection.';
+  if (name === 'open' && /^arguments\.(content|markdown|body|source)$/.test(path))
+    return `Call open {text, filename} with the Markdown in text instead of ${path.slice(10)}.`;
+  if (name === 'read' && /^arguments\.(text|content|markdown|changes)$/.test(path))
+    return 'Call open {text, filename} to create a document or edit {document, revision, changes} to change one, because read only reads.';
+  if (name === 'read' && plain(args) && args.guide !== undefined && /invalid field combination|expected exactly one supported variant/.test(message))
+    return 'Call read {guide} alone with one of overview, draw, water or blocks and no document or other fields.';
+  if (name === 'edit' && (!plain(args) || !Array.isArray(args.changes)) && /^arguments\.(text|content|old|new|after|insert)$/.test(path))
+    return 'Call edit {document, revision, changes:[{old, new}]} (or [{after, insert}] or [{text}]) with revision from the latest read or open.';
+  if (name === 'undo' && path === 'arguments' && /expected exactly one supported variant/.test(message))
+    return 'Call undo {document, act} or undo {document, turn_id} (not both) using act from edit or read {document, history:true}.';
+  if (name === 'convert' && /^arguments\.(url|image|file|path|data|bytes|src)$/.test(path))
+    return 'Call convert {files:[{file_id, download_url}]} with chat files, or convert {} to open the picker in Rapier\'s view.';
+  if (name === 'feedback' && path === 'arguments' && /missing text/.test(message))
+    return 'Call feedback {text} with one short line (1 to 500 characters) describing what failed.';
+  if (name === 'feedback' && /unknown field/.test(message))
+    return 'Call feedback {text, tool, host} with only text and optional tool and host.';
+  if (name === 'feedback' && path === 'arguments.tool')
+    return 'Call feedback {text, tool} with tool set to one of open, read, edit, undo, show, export, convert or feedback.';
+  return null;
+}
+
+const UNKNOWN_TOOL_CALL = {
+  open: 'Call open {text, filename} to create a document, or open {document} to resume an existing one.',
+  read: 'Call read {document} with the private document value from open (or open {text, filename} first, or read {guide:"overview"}).',
+  edit: 'Call edit {document, revision, changes:[{old, new}]} (or open {text, filename} if no document is open yet).',
+  undo: 'Call undo {document, act} or undo {document, turn_id} using act from edit or read {document, history:true}.',
+  show: 'Call show {document, target, text} (with target passage, comparison, comment, ask, file or pair) to focus or present in the editor.',
+  export: 'Call export {document, format:"markdown"} using the private document value from open.',
+  convert: 'Call convert {files:[{file_id, download_url}]} with chat files, or convert {} to open the JPEG XL converter.',
+  feedback: 'Call feedback {text} with one short line describing where Rapier failed the request.',
+};
+
+function nearToolName(candidate) {
+  for (const tool of Object.keys(UNKNOWN_TOOL_CALL)) {
+    if (candidate === tool) return tool;
+    if (candidate.length === tool.length) {
+      let diffs = [];
+      for (let i = 0; i < tool.length; i++) if (candidate[i] !== tool[i]) diffs.push(i);
+      if (diffs.length === 1) return tool;
+      if (diffs.length === 2 && diffs[1] === diffs[0] + 1 && candidate[diffs[0]] === tool[diffs[1]] && candidate[diffs[1]] === tool[diffs[0]]) return tool;
+    } else if (Math.abs(candidate.length - tool.length) === 1) {
+      const [shorter, longer] = candidate.length < tool.length ? [candidate, tool] : [tool, candidate];
+      let i = 0, j = 0, skipped = 0;
+      while (i < shorter.length && j < longer.length) {
+        if (shorter[i] === longer[j]) { i++; j++; }
+        else { if (++skipped > 1) break; j++; }
+      }
+      if (skipped <= 1) return tool;
+    }
+  }
+  return null;
+}
+
+function unknownToolMessage(rawName, args) {
+  const clean = String(rawName || '').trim();
+  const lower = clean.toLowerCase();
+  if (['document.sync', 'document.human_context', 'document.visual_ack', 'document.editor_ack', 'document.view_ack', 'document.material_ack', 'document.export_ack'].includes(lower))
+    return 'Call read {document, state:true} instead, because editor sync and acknowledgement operations run only on the editor transport.';
+  if (lower === 'document.commit') return 'Call edit {document, revision, changes:[{old, new}]} instead of the editor-only commit operation.';
+  if (lower === 'document.read') return UNKNOWN_TOOL_CALL.read;
+  if (lower === 'comments.read') return 'Call read {document, state:true} to read comments on a document.';
+  if (lower === 'comments.write') return 'Call edit {document, revision, changes:[{comment:{text}}]} to add, reply to or resolve a comment.';
+  if (lower === 'comparison.present') return 'Call show {document, target:"comparison", text} (or act) to present a side-by-side comparison.';
+  if (['editor.pair', 'document.pair_pending', 'document.pair_confirm', 'document.pair_status'].includes(lower))
+    return 'Call show {document, target:"pair", code} with the 4-letter code from the browser editor.';
+  if (['document.connect_agents', 'document.rotate_capability', 'document.delete', 'document.human_message'].includes(lower))
+    return 'Call read {document, state:true} instead, because agent connection, rotation and deletion belong to the person in the editor.';
+  const stripped = clean.replace(/^(?:mcp__rapier__|rapier[._:/-]|tools[._:/-])/i, '');
+  const tokens = stripped.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const has = (...words) => words.some(w => tokens.includes(w));
+  if (has('guide', 'guides', 'help', 'manual', 'docs', 'documentation', 'tutorial'))
+    return 'Call read {guide:"overview"} (or draw, water, blocks) with no document to read Rapier\'s guide.';
+  if (has('note', 'notes')) {
+    if (has('create', 'new', 'add', 'open')) return 'Call open {document, note:"new", title, text} using document from open {text:"", filename:"notes.md"} to create a Note.';
+    if (has('edit', 'update', 'write', 'pin', 'archive', 'remind', 'delete', 'trash')) return 'Call edit {document, note, fields} or edit {document, note, revision, changes} to update a Note.';
+    if (has('read', 'get', 'view') && !has('search', 'find', 'list')) return 'Call read {document, note} (after open {text:"", filename:"notes.md"} if you have no document) to read a Note.';
+    return 'Call read {document, search} (after open {text:"", filename:"notes.md"} if you have no document) to search or list Notes.';
+  }
+  if (has('comment', 'comments'))
+    return has('read', 'list', 'get') ? 'Call read {document, state:true} to read comments on a document.'
+      : 'Call edit {document, revision, changes:[{comment:{text}}]} to add, reply to or resolve a comment.';
+  if (has('draw', 'drawing', 'diagram', 'flowchart', 'shape', 'shapes', 'figure', 'figures'))
+    return 'Call read {guide:"draw"} first, then pass a rapier-draw fence in open {text, filename} or edit {document, revision, changes}.';
+  if (has('paint', 'painting', 'water', 'watercolor', 'watercolour', 'brush', 'stroke', 'strokes', 'canvas'))
+    return 'Call read {guide:"water"} first, then pass a rapier-paint or rapier-water fence in open {text, filename} or edit {document, revision, changes}.';
+  if (has('convert', 'jxl', 'jpegxl', 'trace', 'vectorize', 'vector') || has('svg') && has('to', 'from', 'image', 'png', 'jpg', 'jpeg'))
+    return has('svg', 'trace', 'vector', 'vectorize')
+      ? 'Call convert {files:[{file_id, download_url}], to:"svg"} (or convert {to:"svg"} to open the picker) to trace an image to SVG.'
+      : UNKNOWN_TOOL_CALL.convert;
+  if (has('pair', 'pairing')) return 'Call show {document, target:"pair", code} with the 4-letter code from the browser editor.';
+  if (has('compare', 'comparison', 'diff')) return 'Call show {document, target:"comparison", text} (or act) to present a side-by-side comparison.';
+  if (has('ask', 'prompt', 'question')) return 'Call show {document, target:"ask", text} to ask the person a question in the editor.';
+  if (has('show', 'present', 'focus', 'highlight', 'reveal')) return UNKNOWN_TOOL_CALL.show;
+  if (has('clipboard', 'copy')) return 'Call export {document, to:"clipboard", format:"markdown"} (or plain, formatted, complete) to copy to the clipboard.';
+  if (has('save')) return 'Call export {document, to:"save"} to save to the person\'s chosen file, or export {document, format:"markdown"} for a download.';
+  if (has('export', 'download', 'pdf', 'docx', 'word')) {
+    const fmt = tokens.find(t => ['pdf', 'docx', 'html', 'svg', 'txt', 'page', 'markdown'].includes(t)) || (has('word') ? 'docx' : 'markdown');
+    return `Call export {document, format:${JSON.stringify(fmt)}} using the private document value from open.`;
+  }
+  if (has('undo', 'revert', 'rollback')) return UNKNOWN_TOOL_CALL.undo;
+  if (has('feedback', 'bug', 'report', 'issue')) return UNKNOWN_TOOL_CALL.feedback;
+  if (has('open', 'create', 'new', 'init', 'import', 'resume')) {
+    if (plain(args) && args.note !== undefined) return 'Call open {document, note:"new", title, text} using document from open {text:"", filename:"notes.md"} to create a Note.';
+    if (has('import') || plain(args) && args.file !== undefined) return 'Call open {file:{name, resourceUri}} to import a host file, or open {text, filename} to create a document.';
+    return UNKNOWN_TOOL_CALL.open;
+  }
+  if (has('edit', 'write', 'update', 'modify', 'patch', 'replace', 'insert', 'append', 'prepend', 'rename'))
+    return has('rename') ? 'Call edit {document, revision, filename} with revision from the latest read or open to rename a document.' : UNKNOWN_TOOL_CALL.edit;
+  if (has('read', 'get', 'fetch', 'view', 'inspect', 'outline', 'toc', 'headings', 'history', 'state', 'status', 'search', 'find', 'query')) {
+    if (has('outline', 'toc', 'headings')) return 'Call read {document, as:"outline"} using the private document value from open.';
+    if (has('history')) return 'Call read {document, history:true} using the private document value from open.';
+    if (has('state', 'status')) return 'Call read {document, state:true} using the private document value from open.';
+    if (has('search', 'find', 'query')) return 'Call read {document, query} to search a document, or read {document, search} to search Notes.';
+    return UNKNOWN_TOOL_CALL.read;
+  }
+  const near = nearToolName(stripped.toLowerCase()) || (tokens.length === 1 ? nearToolName(tokens[0]) : null);
+  if (near) return UNKNOWN_TOOL_CALL[near];
+  return 'Call tools/list, then call tools/call with one of open, read, edit, undo, show, export, convert or feedback.';
+}
+
+const DOCUMENT_UNAVAILABLE_RECOVERY = 'This call did not read or change the document because it is unavailable to this connection, so return to the chat or connection that opened the original and use its current document value.';
 
 function viewRecovery(name, result) {
   const value = result?.structuredContent;
@@ -625,11 +776,15 @@ function viewRecovery(name, result) {
 }
 
 function toolError(error, head, meta) {
-  if (!error?.[PUBLIC_FAILURE]) error = failure('WORKSPACE_UNAVAILABLE', 'The workspace operation was not acknowledged. Retry with the same operation identity.');
+  if (!error?.[PUBLIC_FAILURE]) error = failure('WORKSPACE_UNAVAILABLE', 'The workspace operation was not acknowledged, so retry with the same operation identity.');
   const uncertain = ['WORKSPACE_UNAVAILABLE', 'WORKSPACE_UNACKNOWLEDGED'].includes(error.code);
   const unavailable = error.code === 'DOCUMENT_UNAVAILABLE';
+  const rawMessage = error.message || 'The workspace operation failed.';
+  const message = unavailable && !/did not read or change/i.test(rawMessage)
+    ? 'This call did not read or change the document because ' + rawMessage[0].toLowerCase() + rawMessage.slice(1)
+    : rawMessage;
   return envelope({ outcome: uncertain ? 'uncertain' : 'refused', isError: true, code: typeof error.code === 'string' ? error.code : 'WORKSPACE_ERROR',
-    message: (unavailable ? 'This call did not read or change the document. ' : '') + (error.message || 'The workspace operation failed.'),
+    message,
     ...(unavailable ? {recovery: 'document_unavailable'} : {}), ...(error.details || {}) }, head, meta);
 }
 
@@ -717,7 +872,7 @@ async function skillsBundle(request, env) {
         }
       }
       if (admitted.size !== Object.keys(bundle.contents).length) throw failure('SKILLS_NOT_BUILT', 'The skill snapshot contains undeclared resources.');
-      if (!/^[a-f0-9]{64}$/.test(bundle.cursorKey || '')) throw failure('SKILLS_NOT_BUILT', 'The skill snapshot has no catalogue key.');
+      if (!/^[a-f0-9]{64}$/.test(bundle.cursorKey || '')) throw failure('SKILLS_NOT_BUILT', 'The skill snapshot has no catalog key.');
       return bundle;
     })();
     skillBundles.set(assets, loading);
@@ -944,6 +1099,7 @@ async function takeVerifiedToolBudget(env, editor, principal) {
 async function initialObservation(kernel, input) {
   return kernel.invoke('open', input.args.note ? input.args : typeof input.args.agent === 'string' ? {agent: input.args.agent} : {},
     {...resolveCaller({actor: 'agent', principal: remotePrincipal(input), requestId: mintId('observation_')}, {transport: 'mcp'}),
+      ...(input.hostAgent ? {hostAgent: input.hostAgent} : {}),
       world: {presence: WORKER_PRESENCE}});
 }
 
@@ -978,7 +1134,7 @@ function observeToolSelection(observation, name, args, create = false) {
       if (args.to === 'save') { observation.feature('export_save'); break; }
       if (args.to === 'sync') { observation.feature('export_sync'); break; }
       const clipboard = args.to === 'clipboard', format = args.format || (clipboard ? 'plain' : 'markdown');
-      const known = (clipboard ? ['plain', 'markdown', 'formatted', 'complete'] : ['markdown', 'html', 'page', 'txt', 'docx', 'pdf']).includes(format);
+      const known = (clipboard ? ['plain', 'markdown', 'formatted', 'complete'] : ['markdown', 'html', 'page', 'txt', 'docx', 'pdf', 'svg']).includes(format);
       observation.feature(clipboard ? 'export_clipboard' : 'export_file', known ? format === 'html' ? 'html_editor' : format : 'unknown');
       break;
     }
@@ -1001,38 +1157,69 @@ function observeToolOutcome(observation, result) {
     let errorClass = value.outcome === 'conflict' ? 'conflict' : value.outcome === 'invalid' ? 'validation' : 'other';
     switch (value.code ?? value.reason) {
       case 'REVISION_CONFLICT': errorClass = 'conflict'; break;
-      case 'invalid_arguments': case 'INVALID_DOCUMENT_INPUT': case 'OPEN_ARGUMENTS_CONFLICT':
+      case 'invalid_arguments': case 'INVALID_DOCUMENT': case 'INVALID_DOCUMENT_INPUT': case 'OPEN_ARGUMENTS_CONFLICT':
       case 'INVALID_CREATE_TOKEN': case 'READ_WAIT_SELECTOR_CONFLICT': errorClass = 'validation'; break;
       case 'TEXT_TOO_LARGE': case 'EXPORT_TOO_LARGE': case 'result_over_budget': errorClass = 'limit'; break;
       case 'DOCUMENT_UNAVAILABLE': case 'HUMAN_AUTHORITY_REQUIRED': case 'PAIRING_PAGE_ONLY': errorClass = 'permission'; break;
       case 'STORAGE_UNAVAILABLE': case 'editor_unavailable': case 'editor_not_present': case 'HOST_FILE_UNAVAILABLE':
-      case 'EDITOR_KEY_UNCONFIGURED': errorClass = 'unavailable'; break;
+      case 'EDITOR_KEY_UNCONFIGURED': case 'export_unavailable': errorClass = 'unavailable'; break;
     }
     observation.outcome('tool_error', errorClass); return;
   }
-  observation.outcome(['ok', 'applied', 'rebased', 'exported', 'saved', 'created', 'resumed', 'current', 'unchanged', 'shown', 'message'].includes(value.outcome) ? 'succeeded' : 'unknown');
+  observation.outcome(['ok', 'applied', 'rebased', 'exported', 'saved', 'created', 'resumed', 'current', 'unchanged', 'shown', 'message', 'converter', 'received'].includes(value.outcome) ? 'succeeded' : 'unknown');
 }
 
 const FEEDBACK_HINT = 'If Rapier failed the request, tell us with feedback.';
-const feedbackHint = receipt => ({...receipt, hint: typeof receipt.hint === 'string' ? receipt.hint + ' ' + FEEDBACK_HINT : FEEDBACK_HINT});
+const feedbackHint = receipt => ({...receipt, hint: typeof receipt.hint === 'string' ? (receipt.hint.endsWith(FEEDBACK_HINT) ? receipt.hint : receipt.hint.trimEnd().replace(/([^.!?])$/, '$1.') + ' ' + FEEDBACK_HINT) : FEEDBACK_HINT});
+function boundedFeedbackHint(cleanResult, receipt, restContent = []) {
+  const withHint = feedbackHint(receipt);
+  const pack = entry => ({...cleanResult, content: [{type: 'text', text: JSON.stringify(entry)}, ...restContent]});
+  const packed = pack(withHint);
+  if (contentBytes(JSON.stringify(packed)) <= LIMITS.resultBytes || typeof receipt.hint !== 'string') return packed;
+  const base = receipt.hint.endsWith('…') ? receipt.hint.slice(0, -1) : receipt.hint;
+  const omitted = {...(plain(receipt.omitted) ? receipt.omitted : {}), details: true};
+  const candidate = end => {
+    if (end > 0 && (base.charCodeAt(end - 1) & 0xfc00) === 0xd800 && (base.charCodeAt(end) & 0xfc00) === 0xdc00) end--;
+    return pack({...receipt, hint: (end > 0 ? base.slice(0, end) + '… ' : '') + FEEDBACK_HINT, omitted});
+  };
+  if (contentBytes(JSON.stringify(candidate(0))) > LIMITS.resultBytes) return pack(receipt);
+  let low = 0, high = base.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (contentBytes(JSON.stringify(candidate(mid))) <= LIMITS.resultBytes) low = mid; else high = mid - 1;
+  }
+  return candidate(low);
+}
 
-async function callTool(name, args, env, request, authority, hostAgent = null, door = '/mcp', editorProof = null, editorActivity = false, task = null, peek = false, wait = null, visualObservation = null, toolAdmission = null, observation = null, appsCall = false) {
+async function callTool(name, args, env, request, authority, hostAgent = null, door = '/mcp', editorProof = null, editorActivity = false, task = null, peek = false, wait = null, visualObservation = null, toolAdmission = null, observation = null, appsCall = false, ctx = null) {
   const invalidInput = error => {
     observation?.outcome('tool_error', 'validation'); observation?.errorCode?.(error?.code);
     const message = typeof error?.message === 'string' ? error.message : '';
-    if (authority?.source === 'page' || !/(?:^|; )arguments: missing document(?:;|$)/.test(message)) return inputErrorResult(error);
-    return toolError(failure('invalid_arguments', documentValueRecovery(name),
-      {recovery: 'document_required', path: error.path, ...(error.omitted ? {omitted: error.omitted} : {})}));
+    if (authority?.source !== 'page' && /(?:^|[.;] )arguments: missing document(?:[.;]|$)/.test(message))
+      return toolError(failure('invalid_arguments', documentValueRecovery(name, undefined, args),
+        {recovery: 'document_required', path: error.path, ...(error.omitted ? {omitted: error.omitted} : {})}));
+    const shaped = authority?.source === 'page' ? null : shapeHint(name, args, error);
+    return inputErrorResult(shaped ? {...error, message: shaped} : error);
   };
   if (authority?.source !== 'page') args = withoutNulls(args, TOOL_BY_NAME.get(name)?.inputSchema);
+  if (authority?.source !== 'page' && name === 'read' && plain(args)) {
+    const hasGuide = typeof args.guide === 'string' && args.guide !== '';
+    const hasSealedCursor = typeof args.cursor === 'string' && args.cursor.startsWith(CURSOR_PREFIX);
+    const hasDoc = typeof args.document === 'string' && args.document !== '';
+    if (args.document === '' && (hasGuide || hasSealedCursor) || args.cursor === '' && (hasGuide || hasDoc)) {
+      args = {...args};
+      if (args.document === '' && (hasGuide || hasSealedCursor)) delete args.document;
+      if (args.cursor === '' && (hasGuide || hasDoc)) delete args.cursor;
+    }
+  }
   if (name === 'show' && plain(args) && args.target === undefined) args = {...args, target: showTarget(args)};
   if (name === 'read' && plain(args) && (args.wait_ms !== undefined || args.after_revision !== undefined) && authority?.source !== 'page') {
     const descriptor = TOOL_BY_NAME.get(name);
     try { validateInput(toolInputShape(descriptor), args, 'arguments', true); } catch (error) { if (error.code === 'invalid_arguments') return invalidInput(error); throw error; }
     const {wait_ms: asked = 0, after_revision: after, ...plainArgs} = args;
-    if (after === undefined) return toolError(failure('INVALID_DOCUMENT_INPUT', 'wait_ms needs after_revision, the revision you last read.'));
+    if (after === undefined) return toolError(failure('INVALID_DOCUMENT_INPUT', 'Call read {document, after_revision, wait_ms} with after_revision set to the revision you last read.'));
     if (args.search !== undefined) return toolError(failure('READ_WAIT_SELECTOR_CONFLICT',
-      'after_revision and wait_ms watch this document. Read Notes with the same document and search, without after_revision or wait_ms.'));
+      'Call read {document, search} without after_revision or wait_ms to search Notes, or omit search to wait on this document.'));
     const result = await callTool(name, plainArgs, env, request, authority, hostAgent, door, editorProof, editorActivity, task, false,
       {after, waitMs: door === '/muse' ? Math.min(asked, MUSE_WAIT_MS) : asked}, null, toolAdmission, observation, appsCall);
     if (!result.isError && plain(result.structuredContent) && Object.hasOwn(result.structuredContent, 'waited_ms')) {
@@ -1042,20 +1229,20 @@ async function callTool(name, args, env, request, authority, hostAgent = null, d
     return result;
   }
   const descriptor = TOOL_BY_NAME.get(name);
-  if (!descriptor) throw failure('UNKNOWN_TOOL', 'Unknown tool.');
+  if (!descriptor) throw failure('UNKNOWN_TOOL', unknownToolMessage(name, args));
   if (name === 'open' && args?.url !== undefined) {
     try {validateInput(toolInputShape(descriptor),args,'arguments',true);} catch(error) {if(error.code==='invalid_arguments') return invalidInput(error); throw error;}
-    if (Object.keys(args).some(key => !['url', 'agent', 'operation_id'].includes(key))) return toolError(failure('OPEN_ARGUMENTS_CONFLICT', 'Open a document link with url alone.'));
+    if (Object.keys(args).some(key => !['url', 'agent', 'operation_id'].includes(key))) return toolError(failure('OPEN_ARGUMENTS_CONFLICT', 'Call open {url} with url alone.'));
     let url; try {url = new URL(args.url);} catch {}
     const id = url && url.origin === new URL(request.url).origin && PAIRED_PATH.exec(url.pathname)?.[1];
     if (!id || url.username || url.password || !(['oauth', 'server'].includes(authority.source) || env.ACCESS_PROFILE === true && ['access', 'browser'].includes(authority.source))) {
       const hint = id && !url.username && !url.password && authority.source === 'anonymous'
-        ? 'This is a browser editor link, not permission to edit from this chat. Return to the chat that opened the document to continue there.'
-        : 'A document link requires its authorized connection. Otherwise use the private document value.';
+        ? 'This call did not read or change the document because this is a browser editor link, not permission to edit from this chat, so return to the chat that opened the document to continue there.'
+        : 'This call did not read or change the document because a document link requires its authorized connection, so call open {url} on that connection or pass the private document value from open.';
       return toolError(failure('DOCUMENT_UNAVAILABLE', hint));
     }
     const resolved = await resolveOwnerLink(env, pageAddress(id), authority);
-    if (!resolved?.document) return toolError(failure('DOCUMENT_UNAVAILABLE', 'This document is unavailable to this connection.'));
+    if (!resolved?.document) return toolError(failure('DOCUMENT_UNAVAILABLE', DOCUMENT_UNAVAILABLE_RECOVERY));
     args = {document: resolved.document, ...(args.agent ? {agent: args.agent} : {}), ...(args.operation_id ? {operation_id: args.operation_id} : {})};
   }
   let rawArgs = args;
@@ -1076,23 +1263,23 @@ async function callTool(name, args, env, request, authority, hostAgent = null, d
     return invalidInput(error);
   }
   if (humanNamed) args.editorKey = keyArgument;
-  if (name === 'show' && args.code !== undefined && args.target !== 'pair') return toolError(failure('INVALID_DOCUMENT_INPUT', 'A browser code pairs an editor only with target:"pair": show {document, target:"pair", code}.'));
+  if (name === 'show' && args.code !== undefined && args.target !== 'pair') return toolError(failure('INVALID_DOCUMENT_INPUT', 'Call show {document, target:"pair", code} because a 4-letter browser code is valid only with target:"pair".'));
   if (name === PAIR_STATUS) return toolError(failure('PAIRING_PAGE_ONLY', 'Only the paired editor page asks for its own pairing code, on its own route.'));
-  if (door === '/muse' && name === 'open' && args.file) return toolError(failure('HOST_FILE_UNAVAILABLE', 'Host file references require an embedded editor. Read the file and pass its text to open.'));
+  if (door === '/muse' && name === 'open' && args.file) return toolError(failure('HOST_FILE_UNAVAILABLE', 'Read the file in the host and call open {text, filename} instead of open {file}, because this route has no embedded editor.'));
   for (const field of ['text', 'query']) if (typeof args[field] === 'string' && contentBytes(args[field]) > MAX_TEXT_BYTES) return toolError(failure('TEXT_TOO_LARGE', `${field} exceeds the UTF-8 text limit.`, { limitBytes: MAX_TEXT_BYTES }));
   if (name === 'open') {
     const supplied = key => Object.hasOwn(args, key);
     if (supplied('note') && (!args.note || ['file', 'filename'].some(supplied) || args.note !== 'new' && ['text', 'title'].some(supplied)))
-      return toolError(failure('OPEN_ARGUMENTS_CONFLICT', 'Open an existing note by its reference, or create with note:new, text and optional title.'));
+      return toolError(failure('OPEN_ARGUMENTS_CONFLICT', 'Call open {document, note:"new", text, title} to create a Note, or read {document, note} to read an existing Note.'));
     if (supplied('title') && args.note !== 'new' || args.note === 'new' && !supplied('text'))
-      return toolError(failure('OPEN_ARGUMENTS_CONFLICT', 'title belongs only to a new Note (note:"new" with text). For a document use filename with text, or document to resume.'));
+      return toolError(failure('OPEN_ARGUMENTS_CONFLICT', 'Call open {text, filename} to create a document, or open {document, note:"new", title, text} to create a Note.'));
   }
   const verdict = deployment(env, {authentication: env.ACCESS_PROFILE === true ? 'access' : authority.source === 'server' ? 'server-bearer' : 'oauth'});
   if (!verdict.documents) return toolError(failure('STORAGE_UNAVAILABLE', 'The document storage binding is unavailable.'));
   const page = authority.source === 'page' ? authority : null, anonymous = authority.source === 'anonymous';
   const create = !page && name === 'open' && args.document === undefined;
-  if (create && args.note) return toolError(failure('INVALID_DOCUMENT', 'Notes require the current document returned by open.'));
-  if (name === 'open' && args.file && ['document', 'text', 'filename', 'docKind'].some(key => Object.hasOwn(args, key))) return toolError(failure('OPEN_ARGUMENTS_CONFLICT', 'Open a host file with file alone. Its contents are read by the editor through the host.'));
+  if (create && args.note) return toolError(failure('INVALID_DOCUMENT', documentValueRecovery('open', undefined, args), {recovery: 'document_required'}));
+  if (name === 'open' && args.file && ['document', 'text', 'filename', 'docKind'].some(key => Object.hasOwn(args, key))) return toolError(failure('OPEN_ARGUMENTS_CONFLICT', 'Call open {file:{name, resourceUri}} alone so the editor reads the file through the host.'));
   if (name === 'open' && args.file && (/[\\/\u0000-\u001f\u007f]/.test(args.file.name) || !args.file.resourceUri.trim())) return toolError(failure('INVALID_DOCUMENT_INPUT', 'A host file needs a filename without a path and a nonempty resource URI.'));
   if (!page && name === 'read' && args.guide && args.document === undefined) {
     try {validateInput(descriptor.inputSchema, args, 'arguments', true);} catch (error) {if (error.code === 'invalid_arguments') return invalidInput(error); throw error;}
@@ -1103,43 +1290,45 @@ async function callTool(name, args, env, request, authority, hostAgent = null, d
   if (!page && name === 'feedback') {
     const fields = checkFeedback(args);
     if (fields.error) return toolError(failure('INVALID_DOCUMENT_INPUT', fields.error));
-    const stored = await storeFeedback(env, fields);
-    if (stored === 'rate_limited') return toolError(failure('FEEDBACK_LIMIT', 'Many reports just arrived. Try again in a few minutes.'));
-    if (stored !== 'stored') return toolError(failure('FEEDBACK_UNAVAILABLE', 'The report could not be saved. Try again later.'));
+    const stored = typeof env.FEEDBACK_FORWARD === 'function' ? await env.FEEDBACK_FORWARD(fields) : await storeFeedback(env, fields, Date.now(), ctx);
+    if (stored === 'rate_limited') return toolError(failure('FEEDBACK_LIMIT', 'Many reports just arrived, so wait a few minutes before calling feedback {text} again.'));
+    if (stored !== 'stored') return toolError(failure('FEEDBACK_UNAVAILABLE', 'Retry feedback {text} later, because the feedback store could not save this report right now.'));
     return envelope({outcome: 'received', message: FEEDBACK_REPLY});
   }
   if (!page && name === 'convert') {
     const answered = convertOnDoor(args, unpassed, observation?.family?.());
     observation?.pictures?.(args.files, answered.reply.pictures, answered.reply.unpassed, args.quality, args.effort);
-    observation?.feature('convert'); observation?.dispatched();
+    observation?.feature('convert', args.to === 'svg' ? 'svg' : 'not_applicable'); observation?.dispatched();
     return envelope(answered.reply);
   }
   if (!page && name === 'read' && typeof args.cursor === 'string' && args.cursor.startsWith(CURSOR_PREFIX)) {
     const opened = await openCursor(env, args.cursor);
-    if (!opened) return toolError(failure('INVALID_DOCUMENT_INPUT', 'The read did not happen. Repeat the original read with its document value and no cursor.', {recovery: 'cursor_invalid'}));
-    if (args.document !== undefined && args.document !== opened.document) return toolError(failure('INVALID_DOCUMENT', 'The read did not happen. Continue with cursor alone from the last read.', {recovery: 'cursor_invalid'}));
+    if (!opened) return toolError(failure('INVALID_DOCUMENT_INPUT', 'The read did not happen because cursor is invalid or expired, so repeat read {document} with no cursor.', {recovery: 'cursor_invalid'}));
+    if (args.document !== undefined && args.document !== opened.document) return toolError(failure('INVALID_DOCUMENT', 'The read did not happen because cursor belongs to another document, so call read {cursor} alone from the last read.', {recovery: 'cursor_invalid'}));
     args = {...args, document: opened.document, cursor: opened.cursor};
     rawArgs = {...rawArgs, document: opened.document, cursor: opened.cursor};
   }
   if (!page && name === 'read' && args.document === undefined && args.cursor === undefined && args.guide === undefined)
-    return toolError(failure('INVALID_DOCUMENT', documentValueRecovery(name), {recovery: 'document_required'}));
-  if (page ? args.document !== page.id : !create && !WORKSPACE_HANDLE.test(args.document || '')) return toolError(failure('INVALID_DOCUMENT', page ? 'Use the document value returned by open.' : documentValueRecovery(name, args.document), page ? undefined : {recovery: 'document_required'}));
+    return toolError(failure('INVALID_DOCUMENT', documentValueRecovery(name, undefined, args), {recovery: 'document_required'}));
+  if (page ? args.document !== page.id : !create && !WORKSPACE_HANDLE.test(args.document || '')) return toolError(failure('INVALID_DOCUMENT', page ? 'Use the document value returned by open.' : documentValueRecovery(name, args.document, args), page ? undefined : {recovery: 'document_required'}));
   const connectedOwner = page || anonymous ? null : await digest(authority.ownerId);
   const createToken = typeof args.createToken === 'string' ? args.createToken : null;
   if (create && createToken !== null) {
     const refusal = anonymous ? secretTokenRefusal(createToken) : createTokenRefusal(createToken);
     if (refusal) return toolError(failure('INVALID_CREATE_TOKEN', refusal));
   }
-  if (!create && args.createToken !== undefined) return toolError(failure('OPEN_ARGUMENTS_CONFLICT', 'createToken belongs to a create. Reopening uses the existing document value.'));
-  if (!create && name === 'open' && args.note !== 'new' && ['text', 'filename', 'docKind'].some(key => Object.hasOwn(args, key))) return toolError(failure('OPEN_ARGUMENTS_CONFLICT', 'Reopen with document alone. Create with text and no document. Replace content with edit.'));
+  if (!create && args.createToken !== undefined) return toolError(failure('OPEN_ARGUMENTS_CONFLICT', 'Call open {document} without createToken to resume an existing document, or omit document to create one.'));
+  if (!create && name === 'open' && args.note !== 'new' && ['text', 'filename', 'docKind'].some(key => Object.hasOwn(args, key))) return toolError(failure('OPEN_ARGUMENTS_CONFLICT', 'Call open {document} alone to resume, open {text, filename} without document to create, or edit {document, revision, changes} to update text.'));
   if (!page && ['open', 'read'].includes(name)) {
     try {validateInput(descriptor.inputSchema, args, 'arguments', true);} catch (error) {
       if (error.code !== 'invalid_arguments') throw error;
       if (create && args.filename !== undefined && !_rapierValidMetadata({filename: args.filename, docKind: 'markdown'}))
-        return toolError(failure('INVALID_DOCUMENT_INPUT', 'filename_invalid'));
+        return toolError(failure('INVALID_DOCUMENT_INPUT', HINTS.filename_invalid));
       return invalidInput(error);
     }
   }
+  if (create && args.filename !== undefined && !_rapierValidMetadata({filename: args.filename, docKind: 'markdown'}))
+    return toolError(failure('INVALID_DOCUMENT_INPUT', HINTS.filename_invalid));
   const createNamespace = authority.source === 'oauth' ? connectedOwner + ':connection:' + authority.connectionId : connectedOwner;
   const minted = create ? (createToken !== null ? await tokenCapability(createToken, env, createNamespace) : newCapability()) : null;
   const createBudget = create ? { takeId: await takeIdOf(minted), retryable: createToken !== null,
@@ -1335,6 +1524,16 @@ function editorCapabilityScopes(meta, value) {
   return scopes;
 }
 
+function errorReceipt(source) {
+  const {isError: _error, code, message, ...rest} = source;
+  const reason = typeof rest.reason === 'string' ? rest.reason : typeof code === 'string' ? code.toLowerCase() : undefined;
+  const hint = typeof rest.hint === 'string' ? rest.hint : typeof message === 'string' ? message : undefined;
+  return {...(rest.outcome !== undefined ? {outcome: rest.outcome} : {}),
+    ...(reason !== undefined ? {reason} : {}),
+    ...(hint !== undefined ? {hint} : {}),
+    ...rest};
+}
+
 function publicToolResult(name, result, door, {workspaceNotes = false, appsClient = false} = {}) {
   const facts = result.structuredContent || {};
   if (door === '/muse' && result._meta) { const {_meta, ...value} = result; result = value; }
@@ -1342,10 +1541,7 @@ function publicToolResult(name, result, door, {workspaceNotes = false, appsClien
     const reply = modelReply(name, result.structuredContent, {notesVersions: workspaceNotes}), {text, ...shaped} = reply;
     if (workspaceNotes && name === 'open' && !result.isError && reply.availability === 'available' && typeof reply.note_ref === 'string')
       for (const key of ['filename', 'chars', 'editor_url', 'presentation']) delete shaped[key];
-    const {isError: _error, code, message, ...rest} = shaped;
-    const receipt = typeof code === 'string' && rest.reason === undefined
-      ? {outcome: rest.outcome, reason: code.toLowerCase(), ...(typeof message === 'string' && rest.hint === undefined ? {hint: message} : {}), ...rest}
-      : shaped;
+    const receipt = result.isError ? errorReceipt(shaped) : shaped;
     const {structuredContent, ...value} = result;
     if (name === 'open' && door !== '/muse') value._meta = {...value._meta, rapier: {...value._meta?.rapier,
       open: Object.fromEntries(['document', 'documentId', 'outcome', 'created', 'resumed', 'version', 'currentVersion']
@@ -1355,11 +1551,19 @@ function publicToolResult(name, result, door, {workspaceNotes = false, appsClien
     result = {...value,
       content: [{type: 'text', text: JSON.stringify(result.isError ? feedbackHint(receipt) : receipt) + (typeof text === 'string' ? '\n' + text : '')},
         ...(result.content || []).filter(item => ['image', 'resource', 'resource_link'].includes(item.type))]};
-  } else if (['open', 'read', 'edit', 'undo', 'show', 'export'].includes(name) && result.isError && result.content?.[0]?.type === 'text') {
+  } else if (['convert', 'feedback'].includes(name) && result.isError && plain(result.structuredContent)) {
+    const receipt = errorReceipt(result.structuredContent);
+    const {structuredContent: _omitted, ...value} = result;
+    result = {...value, content: [{type: 'text', text: JSON.stringify(name === 'feedback' ? receipt : feedbackHint(receipt))},
+      ...(result.content || []).filter(item => ['image', 'resource', 'resource_link'].includes(item.type))]};
+  } else if (['open', 'read', 'edit', 'undo', 'show', 'export', 'convert', 'feedback'].includes(name) && result.isError && result.content?.[0]?.type === 'text') {
     let value; try {value = JSON.parse(result.content[0].text);} catch {}
-    if (plain(value) && typeof value.code === 'string' && value.reason === undefined) {
-      const {isError: _error, code, message, ...rest} = value;
-      result = {...result, content: [{type: 'text', text: JSON.stringify(feedbackHint({outcome: rest.outcome, reason: code.toLowerCase(), ...(typeof message === 'string' ? {hint: message} : {}), ...rest}))}, ...result.content.slice(1)]};
+    if (plain(value) && (typeof value.code === 'string' || typeof value.reason === 'string')) {
+      const shaped = errorReceipt(value);
+      const {structuredContent: _omitted, ...cleanResult} = result;
+      result = name === 'feedback'
+        ? {...cleanResult, content: [{type: 'text', text: JSON.stringify(shaped)}, ...result.content.slice(1)]}
+        : boundedFeedbackHint(cleanResult, shaped, result.content.slice(1));
     }
   }
   if (result._meta?.rapier && !(['page', '/editor'].includes(door) &&
@@ -1406,8 +1610,9 @@ async function taskRoute(method, taskId, input, authority, env) {
 
 async function createTask(name, args, request, authority, env, hostAgent, door, observation = null, appsCall = false) {
   request.signal.throwIfAborted();
-  if (name === 'show' && plain(args) && args.target === undefined) args = {...args, target: showTarget(args)};
   const descriptor = TOOL_BY_NAME.get(name);
+  args = withoutNulls(args, descriptor?.inputSchema);
+  if (name === 'show' && plain(args) && args.target === undefined) args = {...args, target: showTarget(args)};
   try { validateInput(descriptor.inputSchema, args, 'arguments', true); }
   catch { return callTool(name, args, env, request, authority, hostAgent, door, null, false, null, false, null, null, null, observation, appsCall); }
   const operationId = args.operation_id || crypto.randomUUID();
@@ -1438,8 +1643,8 @@ function requestScope(request, authority, door, modern) {
 }
 
 export const REQUEST_OWNER_AFTER_MS = 1000;
-async function requestTool(name, args, env, request, authority, hostAgent, door, editorProof, editorActivity, scope, id, visualObservation = null, toolAdmission = null, observation = null, appsCall = false) {
-  if (!scope) return callTool(name, args, env, request, authority, hostAgent, door, editorProof, editorActivity, null, false, null, visualObservation, toolAdmission, observation, appsCall);
+async function requestTool(name, args, env, request, authority, hostAgent, door, editorProof, editorActivity, scope, id, visualObservation = null, toolAdmission = null, observation = null, appsCall = false, ctx = null) {
+  if (!scope) return callTool(name, args, env, request, authority, hostAgent, door, editorProof, editorActivity, null, false, null, visualObservation, toolAdmission, observation, appsCall, ctx);
   const key = sha256(JSON.stringify(id)), occurrence = 'request_' + crypto.randomUUID().replaceAll('-', ''), startedAt = Date.now();
   const lifetime = createRequestLifetime(request.signal), held = new AbortController();
   let refused = null, cancelledByOwner = false, owner = null;
@@ -1458,7 +1663,7 @@ async function requestTool(name, args, env, request, authority, hostAgent, door,
   try {
     const result = await callTool(name, args, env, new Request(request.url, {method: 'POST',
       headers: {'CF-Connecting-IP': request.headers.get('CF-Connecting-IP') || 'unknown'}, signal: lifetime.signal}),
-      authority, hostAgent, door, editorProof, editorActivity, null, false, null, visualObservation, toolAdmission, observation, appsCall);
+      authority, hostAgent, door, editorProof, editorActivity, null, false, null, visualObservation, toolAdmission, observation, appsCall, ctx);
     if (refused) throw refused;
     if (lifetime.signal.aborted) throw new DOMException('Request canceled', 'AbortError');
     return result;
@@ -1493,13 +1698,14 @@ function handleMcpRequest(request, env, ctx, observation) {
   const path = new URL(request.url).pathname;
   if (!DOORS.has(path)) { const metered = meter(env, routeClass(request)); if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(metered); }
   if (path === '/.well-known/assetlinks.json') return handlePublishedPages(request, env);
+  if (path === '/notes/grant' || path === '/notes/revoke' || path === '/notes/status') return handleNotesGrant(request, env);
   return withOrigin(request, env, async () => {
     if (new URL(request.url).pathname === '/editor') {
       const ticket = await verifyEditorTicket(editorSecret(env), request.headers.get('Authorization')?.replace(/^Bearer /, ''));
       if (!ticket || ticket.authority.grant && !await oauthGrantCurrent(ticket.authority.grant, env)) return rpcError(null, -32000, 'Editor authority is required.', 401);
-      return handleRequest(request, env, {...ticket.authority, editorDocument: ticket.document});
+      return handleRequest(request, env, {...ticket.authority, editorDocument: ticket.document}, observation, ctx);
     }
-    return handleOAuth(request, env, ctx, (incoming, authority) => handleRequest(incoming, env, authority, observation));
+    return handleOAuth(request, env, ctx, (incoming, authority) => handleRequest(incoming, env, authority, observation, ctx));
   });
 }
 
@@ -1651,7 +1857,7 @@ async function exportResource(response, uri) {
   return {contents: [{uri, mimeType, blob: encodeBase64(bytes)}]};
 }
 
-async function handleRequest(request, env, authority, observation = null) {
+async function handleRequest(request, env, authority, observation = null, ctx = null) {
   const refuseRpc = (id, code, message, status = 200, details, errorClass) => {
     observation?.rpcError?.(code);
     observation?.outcome(code === REQUEST_CANCELLED ? 'cancelled' : status === 401 || status === 403 ? 'auth_refused' : 'protocol_error',
@@ -1846,6 +2052,7 @@ async function handleRequest(request, env, authority, observation = null) {
   try {
     message = await readBody(request);
   } catch (error) {
+    if (request.signal.aborted || error?.name === 'AbortError') return refuseRpc(null, REQUEST_CANCELLED, 'Request canceled.');
     const oversized = error?.[PUBLIC_FAILURE] && error.code === 'REQUEST_TOO_LARGE';
     observation?.coverage(oversized || error?.[PUBLIC_FAILURE] && error.code === 'JSON_TOO_DEEP' ? 'body_limit'
       : error?.[PUBLIC_FAILURE] && error.code === 'REQUEST_TIMEOUT' ? 'timeout' : 'invalid_json');
@@ -1874,8 +2081,6 @@ async function handleRequest(request, env, authority, observation = null) {
   }
   if (door === '/editor' && (message.method !== 'tools/call' || !authority?.editorDocument || params.arguments?.document !== authority.editorDocument))
     return refuseRpc(id, -32601, 'This editor transport is bound to one document.', 403);
-  if (Object.hasOwn(message, 'id') && ['resources/read', 'skills/get'].includes(message.method) &&
-      (typeof params.uri !== 'string' || !params.uri.trim())) return refuseRpc(id, -32602, 'A nonempty resource URI is required.');
   const header = headerField(request.headers.get('MCP-Protocol-Version'));
   if (params._meta !== undefined && !plain(params._meta)) return refuseRpc(id ?? null, -32602, 'params._meta: expected an object.', id === undefined || header === MODERN_PROTOCOL_VERSION ? 400 : 200);
   const meta = params._meta || {};
@@ -1892,14 +2097,14 @@ async function handleRequest(request, env, authority, observation = null) {
     if (requested !== MODERN_PROTOCOL_VERSION) return refuseRpc(id ?? null, UNSUPPORTED_VERSION, 'Unsupported protocol version', 400, { supported: PROTOCOL_VERSIONS, requested });
     const method = headerField(request.headers.get('Mcp-Method'));
     if (method !== message.method) return refuseRpc(id ?? null, HEADER_MISMATCH, method === null ? 'Header mismatch: Mcp-Method header is missing.' : `Header mismatch: Mcp-Method header value '${method}' does not match body value '${message.method}'.`, 400);
-    const named = TASK_METHODS.has(message.method) ? params.taskId : message.method === 'tools/call' ? params.name : message.method === 'resources/read' ? params.uri : message.method === 'prompts/get' ? params.name : undefined;
-    if (named !== undefined) {
+    if (TASK_METHODS.has(message.method) || ['tools/call', 'resources/read', 'prompts/get'].includes(message.method)) {
+      const named = TASK_METHODS.has(message.method) ? params.taskId : message.method === 'resources/read' ? params.uri : params.name;
       const name = headerValue(request.headers.get('Mcp-Name'));
-      if (name !== named) return refuseRpc(id ?? null, HEADER_MISMATCH, name === null ? 'Header mismatch: Mcp-Name header is missing or malformed.' : `Header mismatch: Mcp-Name header value '${name}' does not match body value '${named}'.`, 400);
+      if (typeof named !== 'string' || name === null || name !== named) return refuseRpc(id ?? null, HEADER_MISMATCH, name === null ? 'Header mismatch: Mcp-Name header is missing or malformed.' : `Header mismatch: Mcp-Name header value '${name}' does not match body value '${named}'.`, 400);
     }
     const client = meta['io.modelcontextprotocol/clientInfo'];
     if (client !== undefined && (!plain(client) || typeof client.name !== 'string' || typeof client.version !== 'string'))
-      return refuseRpc(id ?? null, -32602, 'io.modelcontextprotocol/clientInfo: expected name and version strings.', id === undefined ? 400 : 200);
+      return refuseRpc(id ?? null, -32602, 'io.modelcontextprotocol/clientInfo: expected name and version strings.', 400);
     if (client) {
       observation?.client(clientFamily(client.name));
       try { agentActorId('mcp', {name: client.name}); hostAgent = client.name; }
@@ -1908,7 +2113,7 @@ async function handleRequest(request, env, authority, observation = null) {
     appsClient = declaresAppsUi({ capabilities: meta[META_CLIENT] });
   } else {
     if (message.method !== 'initialize' && header !== null) observation?.protocol?.(header, 'legacy');
-    if (message.method !== 'initialize' && header !== null && !LEGACY_VERSIONS.includes(header)) return refuseRpc(id ?? null, -32600, `MCP-Protocol-Version must be one of ${LEGACY_VERSIONS.join(', ')}.`, 400);
+    if (message.method !== 'initialize' && header !== null && !LEGACY_VERSIONS.includes(header)) return refuseRpc(id, -32600, `Send MCP-Protocol-Version as one of ${LEGACY_VERSIONS.join(', ')} (or ${MODERN_PROTOCOL_VERSION} with _meta).`, 400);
     const session = request.headers.get('Mcp-Session-Id');
     appsClient = session ? await clientSessionApps(editorSecret(env), session, clientSessionBinding(request, authority, door)) : false;
   }
@@ -1925,7 +2130,7 @@ async function handleRequest(request, env, authority, observation = null) {
   }
   const fields = {initialize: ['protocolVersion', 'capabilities', 'clientInfo'], 'server/discover': [], 'subscriptions/listen': ['notifications'],
     ping: [], 'tools/list': ['cursor'], 'tools/call': ['name', 'arguments'],
-    'prompts/list': [], 'prompts/get': ['name', 'arguments'], 'resources/list': ['cursor'], 'resources/templates/list': ['cursor'], 'resources/read': ['uri'], 'skills/list': ['cursor'], 'skills/get': ['uri'],
+    'prompts/list': ['cursor'], 'prompts/get': ['name', 'arguments'], 'resources/list': ['cursor'], 'resources/templates/list': ['cursor'], 'resources/read': ['uri'], 'skills/list': ['cursor'], 'skills/get': ['uri'],
     'tasks/get': ['taskId'], 'tasks/update': ['taskId', 'inputResponses'], 'tasks/cancel': ['taskId']};
   const methodFields = Object.hasOwn(fields, message.method) ? fields[message.method] : null;
   if (methodFields) for (const key of Object.keys(params)) {
@@ -1937,15 +2142,22 @@ async function handleRequest(request, env, authority, observation = null) {
     ? new Request(authority.grant.audience, {headers: request.headers}) : request;
   let result, headers = {};
   const cacheable = (value, ttlMs, cacheScope) => modern ? { ...value, ttlMs, cacheScope } : value;
-  const skillResult = value => ({...value, resultType: 'complete', ttlMs: 3600000, cacheScope: 'public'});
+  const skillResult = value => cacheable(value, 3600000, 'public');
   const complete = value => modern ? {...value, resultType: value.resultType === 'task' ? 'task' : 'complete',
     _meta: {...(plain(value._meta) ? value._meta : {}), [META_SERVER]: serverInfo(env)}} : value;
-  if (['page', '/editor'].includes(door) && message.method !== 'tools/call') return refuseRpc(id, -32601, 'Method not found.');
+  if (['page', '/editor'].includes(door) && message.method !== 'tools/call') return refuseRpc(id, -32601, 'Method not found.', modern ? 404 : 200);
+  if (['resources/read', 'skills/get'].includes(message.method) && (typeof params.uri !== 'string' || !params.uri.trim())) {
+    if (modern && message.method === 'skills/get' && !plain(meta[META_CLIENT]?.extensions?.['io.modelcontextprotocol/skills']))
+      return refuseRpc(id, -32021, 'Missing required client capability.', 400, {requiredCapabilities: {extensions: {'io.modelcontextprotocol/skills': {}}}});
+    return refuseRpc(id, -32602, 'A nonempty resource URI is required.');
+  }
   const challenged = refusal => {
     observation?.outcome('auth_refused', 'permission');
     const challenge = refusal.headers.get('WWW-Authenticate');
+    const toolChallenge = /\berror="/.test(challenge || '') ? challenge
+      : `${challenge}, error="invalid_token", error_description="Connect Rapier with the permission this tool needs."`;
     return json({jsonrpc: '2.0', id, result: complete({isError: true, content: [{type: 'text', text: 'Connect Rapier with the permission this tool needs.'}],
-      _meta: {'mcp/www_authenticate': [challenge]}})}, refusal.status, {'WWW-Authenticate': challenge});
+      _meta: {'mcp/www_authenticate': [toolChallenge]}})}, refusal.status, {'WWW-Authenticate': challenge});
   };
   if (authority?.grantUnchecked && message.method !== 'tools/call' && !await oauthGrantCurrent(authority.grant, env))
     return challenged(oauthChallenge(authorityRequest, env));
@@ -1956,7 +2168,7 @@ async function handleRequest(request, env, authority, observation = null) {
       case 'initialize':
         for (const [key, metaKey] of [['protocolVersion', META_VERSION], ['capabilities', META_CLIENT], ['clientInfo', 'io.modelcontextprotocol/clientInfo']])
           if (params[key] === undefined && meta[metaKey] !== undefined) params[key] = meta[metaKey];
-        if (typeof params.protocolVersion !== 'string' || !plain(params.capabilities) || !plain(params.clientInfo) || typeof params.clientInfo.name !== 'string' || typeof params.clientInfo.version !== 'string') return refuseRpc(id, -32602, 'initialize requires protocolVersion, capabilities, and clientInfo.');
+        if (typeof params.protocolVersion !== 'string' || !plain(params.capabilities) || !plain(params.clientInfo) || typeof params.clientInfo.name !== 'string' || typeof params.clientInfo.version !== 'string') return refuseRpc(id, -32602, 'Call initialize with {protocolVersion, capabilities:{}, clientInfo:{name, version}}.');
         observation?.client(clientFamily(params.clientInfo.name));
         observation?.protocol?.(params.protocolVersion, 'legacy', params.capabilities);
         result = { protocolVersion: LEGACY_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSION, capabilities: INITIALIZE_CAPABILITIES, serverInfo: serverInfo(env), instructions };
@@ -1969,11 +2181,18 @@ async function handleRequest(request, env, authority, observation = null) {
       case 'subscriptions/listen': {
         if (!modern) return refuseRpc(id, -32601, 'Method not found.');
         if (params.notifications !== undefined && !plain(params.notifications)) return refuseRpc(id, -32602, 'params.notifications: expected an object.');
+        if (params.notifications?.taskIds !== undefined) {
+          if (!Array.isArray(params.notifications.taskIds) || params.notifications.taskIds.some(taskId => typeof taskId !== 'string'))
+            return refuseRpc(id, -32602, 'params.notifications.taskIds: expected an array of task ID strings.');
+          if (!plain(meta[META_CLIENT]?.extensions?.[TASK_EXTENSION])) return refuseRpc(id, -32021,
+            'Missing required client capability.', 400, {requiredCapabilities: {extensions: {[TASK_EXTENSION]: {}}}});
+        }
         const subscriptionId = {'io.modelcontextprotocol/subscriptionId': id};
         const event = message => `event: message\ndata: ${JSON.stringify({jsonrpc: '2.0', ...message})}\n\n`;
         observation?.outcome('succeeded');
         return new Response(event({method: 'notifications/subscriptions/acknowledged', params: {_meta: subscriptionId, notifications: {}}}) +
-          event({id, result: {resultType: 'complete', _meta: subscriptionId}}), {status: 200, headers: {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store'}});
+          event({id, result: {resultType: 'complete', _meta: {...subscriptionId, [META_SERVER]: serverInfo(env)}}}),
+          {status: 200, headers: {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'}});
       }
       case 'tasks/get':
       case 'tasks/update':
@@ -1991,73 +2210,88 @@ async function handleRequest(request, env, authority, observation = null) {
         if (modern) return refuseRpc(id, -32601, 'Method not found.', 404);
         result = {}; break;
       case 'tools/list':
-        if (Object.hasOwn(params, 'cursor')) return refuseRpc(id, -32602, 'Rapier returns its full fixed tool catalog in one page.');
+        if (Object.hasOwn(params, 'cursor')) return refuseRpc(id, -32602, 'Call tools/list with {} and no cursor to receive all eight tools in one page.');
         result = door === '/muse' ? cacheable({ tools: MUSE_DESCRIPTORS }, 3600000, 'public')
           : cacheable({ tools: listedTools(env, appsClient, authority) }, env.HOST_TOOLS_LISTING === 'all' ? 3600000 : 0, env.HOST_TOOLS_LISTING === 'all' ? 'public' : 'private'); break;
-      case 'tools/call':
-        if (typeof params.name !== 'string' || (params.arguments !== undefined && !plain(params.arguments))) return refuseRpc(id, -32602, 'tools/call requires name and an arguments object.');
-        if (params.name === 'show' && plain(params.arguments) && params.arguments.target === undefined)
-          params.arguments = {...params.arguments, target: showTarget(params.arguments)};
-        if (!TOOL_BY_NAME.has(params.name) || !['page', '/editor'].includes(door) && !TOOLS.some(tool => tool.name === params.name)) throw failure('UNKNOWN_TOOL', 'Unknown tool ' + JSON.stringify(String(params.name).slice(0, 64)) + '. Tools: ' + TOOLS.map(tool => tool.name).join(', ') + '.');
-        if (TOOL_BY_NAME.has(params.name)) {
-          const reads = TOOL_BY_NAME.get(params.name).annotations.readOnlyHint || params.name === 'open' &&
-            (params.arguments?.document !== undefined || params.arguments?.url !== undefined) && params.arguments.note === undefined;
-          const refusal = requireScope(authorityRequest, env, authority, reads ? ['rapier:read'] : ['rapier:read', 'rapier:write']);
-          if (refusal) return challenged(refusal);
+      case 'tools/call': {
+        if (typeof params.name !== 'string' || (params.arguments !== undefined && !plain(params.arguments))) {
+          observation?.errorCode?.('invalid_arguments');
+          return refuseRpc(id, -32602, 'Call tools/call with a listed tool name (open, read, edit, undo, show, export, convert, feedback) and an arguments object.');
         }
-        const hostedTask = modern && door !== 'page' && taskTool(params.name, params.arguments) && plain(meta[META_CLIENT]?.extensions?.[TASK_EXTENSION]) && taskHosting(env, authority);
+        if (!TOOL_BY_NAME.has(params.name) || !['page', '/editor'].includes(door) && !TOOLS.some(tool => tool.name === params.name)) throw failure('UNKNOWN_TOOL', unknownToolMessage(params.name, params.arguments));
+        const descriptor = TOOL_BY_NAME.get(params.name);
+        let toolArgs = door === 'page' ? (params.arguments || {}) : withoutNulls(params.arguments || {}, descriptor.inputSchema);
+        if (params.name === 'show' && plain(toolArgs) && toolArgs.target === undefined)
+          toolArgs = {...toolArgs, target: showTarget(toolArgs)};
+        params.arguments = toolArgs;
+        const reads = descriptor.annotations.readOnlyHint || params.name === 'open' &&
+          (toolArgs.document !== undefined || toolArgs.url !== undefined) && toolArgs.note === undefined;
+        const refusal = requireScope(authorityRequest, env, authority, reads ? ['rapier:read'] : ['rapier:read', 'rapier:write']);
+        if (refusal) return challenged(refusal);
+        const hostedTask = modern && door !== 'page' && taskTool(params.name, toolArgs) && plain(meta[META_CLIENT]?.extensions?.[TASK_EXTENSION]) && taskHosting(env, authority);
         observation?.mode?.(!!hostedTask, appsClient, modern ? 'modern' : 'legacy');
-        if (hostedTask && authority.grantUnchecked && !await oauthGrantCurrent(authority.grant, env)) return challenged(oauthChallenge(authorityRequest, env));
-        const admission = await takeToolBudget(request, env, authority, params.name, params.arguments || {}, door, meta['rapier/editorKey'], {deferOAuth: !hostedTask});
+        const precheckGrant = hostedTask || params.name === 'feedback';
+        if (precheckGrant && authority?.grantUnchecked && !await oauthGrantCurrent(authority.grant, env)) return challenged(oauthChallenge(authorityRequest, env));
+        const admission = await takeToolBudget(request, env, authority, params.name, toolArgs, door, meta['rapier/editorKey'], {deferOAuth: !precheckGrant});
         if (admission && !admission.deferred) throw failure('TOOL_INVOCATION_ADMISSION', 'Tool invocation admission refused.', admission);
         if (door !== 'page') {
-          const share = await takeDailyShare(env, personOf(authority, params.arguments, await callerOf(request, env)),
-            {creating: params.name === 'open' && params.arguments?.document === undefined && params.arguments?.url === undefined});
+          const share = await takeDailyShare(env, personOf(authority, toolArgs, await callerOf(request, env)),
+            {creating: params.name === 'open' && toolArgs.document === undefined && toolArgs.url === undefined});
           if (share) throw failure('TOOL_INVOCATION_ADMISSION', 'Tool invocation admission refused.', share);
         }
-        if (door === 'page' && params.name === PAIR_STATUS) { result = await pairStatus(request, env, authority, params.arguments, cookies); break; }
+        if (door === 'page' && params.name === PAIR_STATUS) { result = await pairStatus(request, env, authority, toolArgs, cookies); break; }
         result = hostedTask
-          ? await createTask(params.name, params.arguments || {}, request, authority, env, hostAgent, door, observation, appsClient && door === '/mcp')
-          : await requestTool(params.name, params.arguments || {}, env, request, authority, hostAgent, door, meta['rapier/editorKey'], meta['rapier/editorActivity'], scope, id, meta['rapier/visual'] ?? null, admission, observation, appsClient && door === '/mcp');
+          ? await createTask(params.name, toolArgs, request, authority, env, hostAgent, door, observation, appsClient && door === '/mcp')
+          : await requestTool(params.name, toolArgs, env, request, authority, hostAgent, door, meta['rapier/editorKey'], meta['rapier/editorActivity'], scope, id, meta['rapier/visual'] ?? null, admission, observation, appsClient && door === '/mcp', ctx);
         if (appsClient && door !== 'page') result = viewRecovery(params.name, result);
-        if (authority?.grant && !await oauthGrantCurrent(authority.grant, env)) return challenged(oauthChallenge(authorityRequest, env));
+        if (authority?.grant && !(params.name === 'feedback' && authority.grantUnchecked) && !await oauthGrantCurrent(authority.grant, env))
+          return challenged(oauthChallenge(authorityRequest, env));
         if (admission?.deferred && !admission.sent) {
-          const refusal = await takeToolBudget(request, env, authority, params.name, params.arguments || {}, door, meta['rapier/editorKey']);
+          const refusal = await takeToolBudget(request, env, authority, params.name, toolArgs, door, meta['rapier/editorKey']);
           if (refusal) throw failure('TOOL_INVOCATION_ADMISSION', 'Tool invocation admission refused.', refusal);
         }
         if (env.ACCESS_PROFILE !== true && door === 'page' && params.name === ROTATE && result.structuredContent?.rotated === true)
           cookies.push(...setCookies(authority.id, sessionCookie(authority.id), await mintSession(editorSecret(env), authority.id, result.structuredContent.rotations), PAIR_SESSION_MS / 1000));
         break;
+      }
       case 'skills/list': {
+        if (modern && !plain(meta[META_CLIENT]?.extensions?.['io.modelcontextprotocol/skills'])) return refuseRpc(id, -32021,
+          'Missing required client capability.', 400, {requiredCapabilities: {extensions: {'io.modelcontextprotocol/skills': {}}}});
         const bundle = await skillsBundle(request, env);
         const cursor = position => bundle.cursorKey + ':' + position;
         const start = Object.hasOwn(params, 'cursor')
           ? bundle.skills.findIndex((_, position) => position > 0 && position % SKILLS_PAGE_SIZE === 0 && params.cursor === cursor(position)) : 0;
-        if (start < 0) return refuseRpc(id, -32602, 'Unknown or stale skill cursor.');
+        if (start < 0) return refuseRpc(id, -32602, 'Call skills/list with {} and no cursor (or nextCursor from the latest skills/list response).');
         const end = start + SKILLS_PAGE_SIZE;
         result = skillResult({skills: bundle.skills.slice(start, end), ...(end < bundle.skills.length ? {nextCursor: cursor(end)} : {})}); break;
       }
       case 'skills/get': {
+        if (modern && !plain(meta[META_CLIENT]?.extensions?.['io.modelcontextprotocol/skills'])) return refuseRpc(id, -32021,
+          'Missing required client capability.', 400, {requiredCapabilities: {extensions: {'io.modelcontextprotocol/skills': {}}}});
         const skill = (await skillsBundle(request, env)).skills.find(entry => entry.uri === params.uri);
-        if (!skill) return refuseRpc(id, -32602, 'Unknown skill URI.');
+        if (!skill) return refuseRpc(id, -32602, 'Call skills/list first, then call skills/get with a listed skill uri.');
         result = skillResult({skill}); break;
       }
       case 'resources/list': {
-        if (Object.hasOwn(params, 'cursor')) return refuseRpc(id, -32602, 'Rapier returns its resources in one page.');
+        if (Object.hasOwn(params, 'cursor')) return refuseRpc(id, -32602, 'Call resources/list with {} and no cursor to receive all resources in one page.');
         const bundle = await skillsBundle(request, env);
         const skills = bundle.skills.flatMap(skill => skill.resources.map(entry => ({
           uri: entry.uri, name: entry.uri === skill.uri ? skill.frontmatter.name : entry.uri.slice('skill://'.length), mimeType: bundle.contents[entry.uri].mimeType,
           ...(entry.uri === skill.uri ? { description: skill.frontmatter.description } : {}) })));
         result = cacheable({ resources: [...GUIDE_RESOURCES, ...(door === '/muse' ? [] : [{ uri: UI_RESOURCE, name: 'rapier-editor', title: 'Rapier document workspace', mimeType: UI_MIME, description: 'The full Rapier editor, connected to the canonical document through the MCP Apps bridge.' }]), ...skills] }, 3600000, 'public'); break;
       }
-      case 'prompts/list': result = cacheable({prompts: PROMPTS}, 3600000, 'public'); break;
+      case 'prompts/list':
+        if (Object.hasOwn(params, 'cursor')) return refuseRpc(id, -32602, 'Call prompts/list with {} and no cursor to receive all prompts in one page.');
+        result = cacheable({prompts: PROMPTS}, 3600000, 'public'); break;
       case 'prompts/get': {
+        if (typeof params.name !== 'string' || (params.arguments !== undefined && !plain(params.arguments)))
+          return refuseRpc(id, -32602, 'Call prompts/list first, then call prompts/get with a listed prompt name and optional arguments object.');
         const prompt = promptResult(params.name, params.arguments || {});
-        if (!prompt) return refuseRpc(id, -32602, 'Unknown prompt.');
+        if (!prompt) return refuseRpc(id, -32602, 'Call prompts/list first, then call prompts/get with one of the listed prompt names.');
         result = prompt; break;
       }
       case 'resources/templates/list':
-        if (Object.hasOwn(params, 'cursor')) return refuseRpc(id, -32602, 'The empty resource template catalog has no continuation.');
+        if (Object.hasOwn(params, 'cursor')) return refuseRpc(id, -32602, 'Call resources/templates/list with {} and no cursor.');
         result = cacheable({resourceTemplates: []}, 3600000, 'public'); break;
       case 'resources/read': {
         if (params.uri.startsWith('skill://')) {
@@ -2094,7 +2328,10 @@ async function handleRequest(request, env, authority, observation = null) {
         admission.retryAfter ? {'Retry-After': String(admission.retryAfter)} : {});
     }
     if (error?.[PUBLIC_FAILURE] && error.code === 'REQUEST_ID_IN_USE') return refuseRpc(id, -32600, error.message);
-    if (error?.[PUBLIC_FAILURE] && error.code === 'UNKNOWN_TOOL') return refuseRpc(id, -32602, error.message);
+    if (error?.[PUBLIC_FAILURE] && error.code === 'UNKNOWN_TOOL') {
+      observation?.errorCode?.('UNKNOWN_TOOL');
+      return refuseRpc(id, -32602, error.message);
+    }
     if (error?.[PUBLIC_FAILURE] && error.code === 'RESOURCE_NOT_FOUND') return refuseRpc(id, modern || /^skill:/i.test(params.uri) ? -32602 : -32002, error.message, 200,
       typeof params.uri === 'string' ? {uri: params.uri} : undefined);
     if (error?.[PUBLIC_FAILURE] && ['UI_NOT_BUILT', 'INVALID_UI_CONFIGURATION', 'UI_RESOURCE_TOO_LARGE', 'SKILLS_NOT_BUILT'].includes(error.code)) return refuseRpc(id, -32603, error.message, 200, error.details);
@@ -2108,7 +2345,7 @@ async function handleRequest(request, env, authority, observation = null) {
       result.structuredContent.pending?.requirements?.kind === 'material' && typeof result.structuredContent.next === 'string')
     result.structuredContent = {...result.structuredContent, next: materialWait(result.structuredContent, result.structuredContent.editor_url,
       typeof params.arguments?.operation_id === 'string' && params.arguments.operation_id !== '', true).next};
-  if (message.method === 'tools/call' && result.resultType !== 'task') result = publicToolResult(params.name, result, door, {workspaceNotes: env.ACCESS_PROFILE === true, appsClient});
+  if (message.method === 'tools/call' && result.resultType !== 'task') result = publicToolResult(params.name, result, door, {workspaceNotes: true, appsClient});
   if (door === '/muse' && message.method === 'tools/call' && result.resultType !== 'task' && params.name === 'export' && params.arguments?.format === 'markdown' && parseReply(result.content[0].text).outcome === 'ok') {
     const link = result.content.find(item => item.type === 'resource_link');
     const file = link ? await handleRequest(new Request(link.uri), env, authority) : null;
@@ -2444,7 +2681,7 @@ export class RapierDocument {
         const material = operation === 'read' && value.outcome === 'ok' && materialReport(head);
         return material ? {...value, material} : value;
       },
-      envelope: (operation, value, head) => json(operationEnvelope(operation, value, head, {notesVersions: this.env.ACCESS_PROFILE === true})),
+      envelope: (operation, value, head) => json(operationEnvelope(operation, value, head, {notesVersions: true})),
       opened: async (input, value, head, state, collaboration) => {
         const result = envelope({...value, outcome: value.outcome === 'ok' ? 'resumed' : value.outcome, created: false, resumed: true}, head,
           {snapshot: {...snapshot(state, collaboration, head.viewIntent, head.visualIntent, head.exportIntent, head.editorIntent),
@@ -2468,6 +2705,12 @@ export class RapierDocument {
     this.stoppingRequests = new Set();
     this.materialRetries = new Set();
     this.retention = bounded(env.RETENTION_DAYS, 30, 1, 365) * DAY;
+    this.notesReadReceipts = new Map();
+    this.notesUndoLog = [];
+    this.notesCursors = new Map();
+    this.notesSeq = 0;
+    this.notesTail = Promise.resolve();
+    this.ownerGrantSeen = false;
     this.maxStateBytes = bounded(env.MAX_STATE_MIB, 48, 8, 64) * 1024 * 1024;
   }
 
@@ -2498,7 +2741,7 @@ export class RapierDocument {
   tasks() {
     const complete = (input, result) => {
       if (input.appsCall === true) result = viewRecovery(input.name, result);
-      const projected = publicToolResult(input.name, result, input.door, {workspaceNotes: this.env.ACCESS_PROFILE === true});
+      const projected = publicToolResult(input.name, result, input.door, {workspaceNotes: true});
       return {result: {...projected, resultType: 'complete', _meta: {...projected._meta, [META_SERVER]: serverInfo(this.env)}}};
     };
     return this.taskLifetime ||= new TaskLifetime(this.ctx, {
@@ -2893,6 +3136,44 @@ export class RapierDocument {
     if (journalText !== undefined) this.cachedJournal = journal;
     if (live) this.live.publish(live, head);
     this.wakeMaterialRetries();
+  }
+
+  isDoorNotesOperation(operation, args) {
+    if (this.env.ACCESS_PROFILE === true) return false;
+    return args?.note !== undefined || args?.search !== undefined || args?.to === 'sync' ||
+      (typeof args?.cursor === 'string' && args.cursor.startsWith('notes')) ||
+      /^notes-(?:controls|source):/.test(args?.act || '') ||
+      (typeof operation === 'string' && operation.startsWith('notes.'));
+  }
+
+  async notesHost(input, head = this.ctx.storage.kv.get('head')) {
+    if (!this.isDoorNotesOperation(input.operation, input.args)) return null;
+    let grantId = head?.notesGrantId || null;
+    let hadGrant = head?.notesGrantHad === true || this.ownerGrantSeen === true;
+    if (!grantId && head && !head.bearer && head.ownerKey && input.ownerKey === head.ownerKey) {
+      grantId = await ownerNotesGrant(this.env, head.ownerKey);
+      if (grantId) { this.ownerGrantSeen = true; hadGrant = true; }
+    }
+    const host = createDoorNotesHost({
+      env: this.env,
+      grantId,
+      hadGrant,
+      readReceipts: this.notesReadReceipts,
+      undoLog: this.notesUndoLog,
+      nextSeq: () => this.notesSeq++,
+    });
+    return Object.fromEntries(Object.entries(host).map(([name, value]) => [name, typeof value !== 'function' ? value : async request => {
+      const prior = this.notesTail;
+      let release;
+      this.notesTail = new Promise(resolve => { release = resolve; });
+      await prior;
+      try {
+        await this.assertAuthority(input, {remembered: true});
+        return await value(request);
+      } finally {
+        release();
+      }
+    }]));
   }
 
   describe(state, head, version, collaboration) {
@@ -3829,7 +4110,7 @@ export class RapierDocument {
         if (head.capabilityHash !== capabilityHash) return toolError(failure('WORKSPACE_EXISTS', 'A workspace cannot be created at this capability.'));
         if (input.hostFileBinding && head.fileHydration?.binding !== input.hostFileBinding)
           return toolError(failure('HOST_FILE_CHANGED', 'This creation token belongs to a different source. Resume its workspace or use a new creation token.'));
-        if (head.agentAccess === false) return toolError(failure('DOCUMENT_UNAVAILABLE', 'Agent access to this workspace is disconnected. The person can share it again from the editor.'));
+        if (head.agentAccess === false) return toolError(failure('DOCUMENT_UNAVAILABLE', 'This call did not read or change the document because agent access is disconnected, so ask the person to share it again from the editor.'));
         const state = this.readState(head);
         const kernel = createKernel({ state, host: {retainHistory: true, liveSession: true}, clock: Date.now, mintId, invocationJournal: this.readJournal() });
         const observation = await initialObservation(kernel, input);
@@ -3877,7 +4158,10 @@ export class RapierDocument {
             seen = fields;
           } catch (_) {}
         }
-        return {...edited, structuredContent: {...seen, ...edited.structuredContent, ...(edited.structuredContent?.outcome === 'applied' ? {outcome: 'created'} : {}), created: true, resumed: false},
+        const {lines: _el, lines_written: _ew, hash: _eh, passage: _ep, previews: _epr, blocks: editBlocks, hint: editHint, ...editRest} = edited.structuredContent || {};
+        const keepEditHint = editHint && !_epr?.length ? {hint: editHint} : {};
+        const keepEditBlocks = editBlocks && !(seen?.complete === true && typeof seen?.text === 'string') ? {blocks: editBlocks} : {};
+        return {...edited, structuredContent: {...seen, ...editRest, ...keepEditHint, ...keepEditBlocks, ...(edited.structuredContent?.outcome === 'applied' ? {outcome: 'created'} : {}), created: true, resumed: false},
           _meta: {rapier: {...edited._meta?.rapier, snapshot: snapshot(currentState, latest.collaboration), editorIssuedAt: latest.editorIssuedAt ?? latest.createdAt}}};
       }
       return envelope({...observation, outcome: observation.outcome === 'ok' ? 'created' : observation.outcome, created: true, resumed: false}, head, { snapshot: snapshot(state, collaboration) });
@@ -3889,7 +4173,7 @@ export class RapierDocument {
       }
       return toolError(failure('DOCUMENT_UNAVAILABLE', DOCUMENT_UNAVAILABLE_RECOVERY));
     }
-    if (head.agentAccess === false && input.editorAuthorized !== true) return toolError(failure('DOCUMENT_UNAVAILABLE', 'Agent access to this workspace is disconnected. The person can share it again from the editor.'));
+    if (head.agentAccess === false && input.editorAuthorized !== true) return toolError(failure('DOCUMENT_UNAVAILABLE', 'This call did not read or change the document because agent access is disconnected, so ask the person to share it again from the editor.'));
     if (input.editorAuthorized === true && !input.page && typeof input.requestKey === 'string') this.viewReportedAt = Date.now();
     const retainedTask = this.readTaskResult(input, head);
     if (retainedTask) return retainedTask;
@@ -3898,7 +4182,7 @@ export class RapierDocument {
     const agentCaller = () => ({...resolveCaller({ actor, principal: actor === 'human' ? principal : remotePrincipal(input), ...(actor === 'human' ? {session: 'editor'} : {}), requestId: input.operationId }, { transport: 'mcp' }), ...(actor === 'agent' && input.hostAgent ? {hostAgent: input.hostAgent} : {})});
     const queued = actor === 'agent' && queuedConflict(this.ctx.storage.kv, {operationId: input.operationId,
       agent: {principal: agentCaller().principal}, same: {operation, args}});
-    if (queued) return operationEnvelope(operation, queued, head, {notesVersions: this.env.ACCESS_PROFILE === true});
+    if (queued) return operationEnvelope(operation, queued, head, {notesVersions: true});
     const invocationKey = agentCaller().invocationKey;
     const inFlight = [this.returnWaiter, this.visualWaiter, this.exportWaiter, this.editorWaiter, head.materialOwner].filter(row => row &&
       row.capabilityHash === capabilityHash && row.caller.invocationKey !== invocationKey).map(row => row.caller);
@@ -3906,7 +4190,7 @@ export class RapierDocument {
       const caller = agentCaller(), journal = this.readJournal();
       if (journal.some(row => row.key === caller.invocationKey || row.spent?.some(([key]) => key === caller.invocationKey))) {
         const replay = createKernel({state: this.readState(head), host: {retainHistory: true, liveSession: true}, invocationJournal: journal, inFlight, clock: Date.now, mintId}).replay(operation, args, caller);
-        if (replay) return operationEnvelope(operation, replay, head, {notesVersions: this.env.ACCESS_PROFILE === true});
+        if (replay) return operationEnvelope(operation, replay, head, {notesVersions: true});
       }
     }
     for (const kind of ['visual', 'export']) {
@@ -3998,6 +4282,20 @@ export class RapierDocument {
       const store = new PairingStore(this.ctx.storage.kv, head.pairEpoch || 0), found = store.code(code, now);
       const row = found?.confirmedAt ? null : found;
       if (!row) {
+        const notesGrantId = await consumeNotesGrantCode(this.env, code);
+        if (notesGrantId) {
+          head.notesGrantId = notesGrantId;
+          head.notesGrantHad = true;
+          this.notesReadReceipts?.clear?.();
+          if (this.notesUndoLog) this.notesUndoLog.length = 0;
+          this.notesCursors?.clear?.();
+          if (head.ownerKey && !head.bearer) await bindOwnerNotesGrant(this.env, head.ownerKey, notesGrantId);
+          head.agentCall = {id: 'pair_' + crypto.randomUUID(), at: now, operation: PAIR_BROWSER};
+          this.ctx.storage.transactionSync(() => this.ctx.storage.kv.put('head', head));
+          if (this.leased) this.leased.stored = JSON.stringify(head);
+          await this.ctx.storage.sync();
+          return envelope({outcome: 'paired', paired: true, notes: 'granted', message: 'Notes library connected.'}, head);
+        }
         head.pairingAttempts = {...attempts, misses: attempts.misses + 1};
         this.ctx.storage.transactionSync(() => this.ctx.storage.kv.put('head', head));
         if (this.leased) this.leased.stored = JSON.stringify(head);
@@ -4048,7 +4346,11 @@ export class RapierDocument {
     };
     const commitFence = createCommitFence(() => kernel, () => state.text, analyzeMarkdown);
     const liveSessions = this.live;
-    const notesHost = this.env.ACCESS_PROFILE === true && typeof this.notesHost === 'function' ? await this.notesHost(input) : null;
+    const doorNotesCall = this.isDoorNotesOperation(operation, args);
+    if (doorNotesCall && this.notesCursors?.size) {
+      for (const [id, cur] of this.notesCursors.entries()) state.cursors[id] = structuredClone(cur);
+    }
+    const notesHost = typeof this.notesHost === 'function' ? await this.notesHost(input, head) : null;
     const kernel = createKernel({ state, inFlight, host: {...notesHost, retainHistory: true,
       ...(operation === 'document.human_context' && this.live.holds(args.contextId) ? {presenceMs: LIVE_LIMITS.heldContextMs} : {}),
       get liveSession() {
@@ -4151,9 +4453,7 @@ export class RapierDocument {
       ...(head.askIntent && (this.returnWaiter?.askId === head.askIntent.id || head.askIntent.keptUntil > Date.now()) ? {askIntent: {id: head.askIntent.id, question: head.askIntent.question}} : {}),
       ...(head.humanMessages?.length ? {messagesQueued: head.humanMessages.length} : {})});
     if (operation === 'document.human_message') {
-      const raw = String(args.text);
-      const truncated = raw.length > HUMAN_MESSAGE_CHARS;
-      const text = raw.slice(0, HUMAN_MESSAGE_CHARS);
+      const {text, truncated} = clipHumanMessage(args.text);
       const referent = admitHumanReferent(args.referent);
       const waiter = this.returnWaiter;
       if (waiter?.mode === 'message' && waiter.askId && waiter.finish({
@@ -4332,8 +4632,10 @@ export class RapierDocument {
     if (operation === 'open' || operation === 'document.sync') {
       if (operation === 'open') {
         const observation = await initialObservation(kernel, input);
-        refresh();
-        await this.persist(head, state, kernel.invocationJournal({readonly: true}), false, null, undefined, input);
+        if (!doorNotesCall) {
+          refresh();
+          await this.persist(head, state, kernel.invocationJournal({readonly: true}), false, null, undefined, input);
+        }
         return envelope({...observation, outcome: observation.outcome === 'ok' ? 'resumed' : observation.outcome, created: false, resumed: true}, head, {snapshot: current()});
       }
       return envelope({outcome: 'current', unchanged: false, ...agentReport(head)}, head, {snapshot: current()});
@@ -4645,7 +4947,7 @@ export class RapierDocument {
     if (download) value = {...value, hostedDownload: download};
     let retainedResult;
     if (!value.replayed) {
-      const journal = kernel.invocationJournal({readonly: true});
+      const journal = doorNotesCall ? this.readJournal() : kernel.invocationJournal({readonly: true});
       this.live.observe(state, journal, {...agentCaller(), ...(args.agent ? {agent: args.agent} : {})}, value);
       if (operation === 'export' && value.outcome !== 'pending' || operation === 'read' && value.messages) {
         const caller = agentCaller(), owner = JSON.stringify([caller.transport, caller.actor, caller.principal]);
@@ -4681,11 +4983,22 @@ export class RapierDocument {
           ...(value.field ? {field: value.field} : {})};
         head.materialIntent = null; head.materialOwner = null; head.version++;
       }
-      const taskResult = input.task && value.outcome !== 'pending' ? operationEnvelope(operation, value, head, {notesVersions: this.env.ACCESS_PROFILE === true}) : null;
+      const taskResult = input.task && value.outcome !== 'pending' ? operationEnvelope(operation, value, head, {notesVersions: true}) : null;
       if (taskResult && operation === 'read' && value.outcome === 'ok' && observation?.fact?.image)
         taskResult.content.push({type: 'image', mimeType: 'image/png', data: observation.fact.image.data});
-      const unchanged = ['edit', 'undo'].includes(operation) && ['conflict', 'refused'].includes(value.outcome) &&
-        !publication && !taskResult && retainedMaterial === undefined && head.version === initialVersion;
+      if (doorNotesCall) {
+        this.notesCursors.clear();
+        for (const [id, cur] of Object.entries(state.cursors || {})) {
+          if (id.startsWith('notes_')) {
+            this.notesCursors.set(id, structuredClone(cur));
+            delete state.cursors[id];
+          }
+        }
+        while (this.notesCursors.size > 64) this.notesCursors.delete(this.notesCursors.keys().next().value);
+      }
+      const unchanged = (doorNotesCall && !publication && !taskResult && retainedMaterial === undefined && head.version === initialVersion) ||
+        (['edit', 'undo'].includes(operation) && ['conflict', 'refused'].includes(value.outcome) &&
+        !publication && !taskResult && retainedMaterial === undefined && head.version === initialVersion);
       if (!unchanged) {
         try { await this.persist(head, state, journal, false, publication, retainedMaterial, input,
           taskResult ? {task: input.task, result: taskResult} : null); }
@@ -4699,7 +5012,7 @@ export class RapierDocument {
     }
     await this.assertAuthority(input, {remembered: true});
     if (retainedResult) return retainedResult;
-    const result = operationEnvelope(operation, value, head, {notesVersions: this.env.ACCESS_PROFILE === true});
+    const result = operationEnvelope(operation, value, head, {notesVersions: true});
     if (operation === 'read' && value.outcome === 'ok' && observation?.fact?.image) result.content.push({type: 'image', mimeType: 'image/png', data: observation.fact.image.data});
     return result;
   }

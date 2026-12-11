@@ -41,10 +41,10 @@ function parseXml(src, enml = false) {
 	let i = 0, nodes = 0;
 	while (i < n) {
 		const lt = s.indexOf('<', i);
-		if (lt < 0) { if (i < n) stack[stack.length - 1].children.push(decodeXml(s.slice(i), true)); break; }
-		if (lt > i) stack[stack.length - 1].children.push(decodeXml(s.slice(i, lt), true));
+		if (lt < 0) { if (i < n) stack.at(-1).children.push(decodeXml(s.slice(i), true)); break; }
+		if (lt > i) stack.at(-1).children.push(decodeXml(s.slice(i, lt), true));
 		if (s.startsWith('<!--', lt)) { const e = s.indexOf('-->', lt + 4); if (e < 0) throw new Error('ENEX comment is incomplete'); i = e + 3; continue; }
-		if (s.startsWith('<![CDATA[', lt)) { const e = s.indexOf(']]>', lt + 9); if (e < 0) throw new Error('ENEX CDATA is incomplete'); stack[stack.length - 1].children.push(s.slice(lt + 9, e)); i = e + 3; continue; }
+		if (s.startsWith('<![CDATA[', lt)) { const e = s.indexOf(']]>', lt + 9); if (e < 0) throw new Error('ENEX CDATA is incomplete'); stack.at(-1).children.push(s.slice(lt + 9, e)); i = e + 3; continue; }
 		if (s[lt + 1] === '?' || s[lt + 1] === '!') {
 			const e = s.indexOf('>', lt); if (e < 0) throw new Error('ENEX declaration is incomplete');
 			const declaration = s.slice(lt, e + 1);
@@ -67,7 +67,7 @@ function parseXml(src, enml = false) {
 		if (stack.length > 128) throw Object.assign(new Error('ENEX nesting exceeds the import limit'), {code: 'IMPORT_TOO_DEEP'});
 		if (++nodes > 1000000) throw Object.assign(new Error('ENEX element count exceeds the import limit'), {code: 'IMPORT_TOO_COMPLEX'});
 		const node = {tag: name, attrs: parseXmlAttrs(attrsRaw, true), children: [], start: lt, openEnd: i};
-		stack[stack.length - 1].children.push(node);
+		stack.at(-1).children.push(node);
 		if (!/\/\s*$/.test(attrsRaw)) stack.push(node);
 	}
 	if (stack.length !== 1 || root.children.filter(c => typeof c === 'object').length !== 1 || root.children.some(c => typeof c === 'string' && c.trim())) throw new Error('ENEX document is incomplete');

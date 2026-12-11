@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import * as paint from '../../draw/paint.mjs';
 import * as drawCore from '../../draw/core.mjs';
 import {_rapierDrawAdmitRecipe as admit, _rapierDrawBuildSVG as svg, RAPIER_DRAW_VERSION} from '../../draw/core.mjs';
-import {encode as encodeFull} from '../../images/jxl/v7/index.mjs';
+import {encode as rapierEncode} from '../../images/jxl/v7/rapier.mjs';
+import {encode as maxEncode} from '../../images/jxl/v7/max.mjs';
+const encodeFull = (input, options) => (options?.effort === 1 ? maxEncode : rapierEncode)(input, options);
 const encodeJXL = async (...args) => (await encodeFull(...args)).bytes;
 import {refractionRecipeKey} from '../../draw/refraction-rendition.mjs';
 

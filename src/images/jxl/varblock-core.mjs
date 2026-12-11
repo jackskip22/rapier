@@ -1,11 +1,18 @@
+import {markArena, releaseArena, allocPlaneTrio} from './kernel-runtime.mjs';
 // SPDX-License-Identifier: MIT
 import {strategyTableList} from './vardct-tables.mjs';
 import {fitRawSteps} from './vardct-planes.mjs';
+import {blockQuantField, mergedQuantField} from './quant-field-block.mjs';
+import {strategyTeachingOptions} from './strategy-teach.mjs';
 import {perceptualMaskField, maskDoubtOver} from './photo-mask.mjs';
+import {maskChromaThresholds} from './photo-mask-chroma.mjs';
 import {scaledDCT, scaledDCTAt, smallTransform, naturalOrder, lowFrequenciesScratch, lowFrequencyTable, TRANSFORMS, scaledDCTBases} from './vardct-strategies.mjs';
 import {kernelHooks, ensured, missing} from './kernel-hooks.mjs';
 import {timed} from './stage-trace.mjs';
 import {fault, outOfMemory} from './fault.mjs';
+import {onCallEnd, onTransientDrop} from './call-scope.mjs';
+import {shrinkSharedKernels} from './kernel-runtime.mjs';
+import {retainsWhole, ONE_PLANE_BYTES, smallHost} from './memory-device.mjs';
 const noSmall = () => { throw fault('JXL_INTERNAL', 'varblock-core:small'); };
 import {zeroDensityContext} from './vardct.mjs';
 import {prepareQuantParams, quantParamSteps} from './quantization-params.mjs';
@@ -29,7 +36,7 @@ const vbZdLut = () => {
   }
   return VB_ZD_LUT;
 };
-const VB_SCAN_U8 = /* @__PURE__ */ Uint8Array.from(VB_SCAN), VB_RATE_MODELS = new WeakMap();
+const VB_SCAN_U8 = /* @__PURE__ */ Uint8Array.from(VB_SCAN), VB_RATE_MODELS = /* @__PURE__ */ new WeakMap();
 export const rateModel = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function rateModel(image, stride, rows, smoothing) {
   const kept = VB_RATE_MODELS.get(image)?.get(smoothing);
   if (kept) return kept;
@@ -59,10 +66,12 @@ const vbRecon = (m, c) => m === 0 ? 0 : m === 1 ? VB_ONE[c] : m - 0.145 / m;
 const VB_RECON = /* @__PURE__ */ Float64Array.from({length: 4096}, (_, m) => m > 1 ? m - 0.145 / m : 0);
 const VB_QS = 256;
 
-const VB_SMALL = new Set([3, 12, 13]);
+const VB_SMALL = /* @__PURE__ */ new Set([3, 12, 13]);
 export const VB_DOUBT = 2130706432;
-function deadZoneThresholds(dead, gentleDz, c, z) {
-  const d0 = dead ? dead[c * 2] : 0.5, d1 = dead ? dead[c * 2 + 1] : 0.5;
+function deadZoneThresholds(dead, gentleDz, c, z, decoupled = false) {
+  if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && decoupled) return maskChromaThresholds(dead, c, z);
+  const hiMul = gentleDz === 2 ? (c === 2 ? 1.22 : c === 0 ? 1.06 : 1) : 1;
+  const d0 = dead ? dead[c * 2] : 0.5, d1 = (dead ? dead[c * 2 + 1] : 0.5) * hiMul;
   if (z === 1) return [d0, d1];
   if (gentleDz) return [d0 * z, d1 * z];
   if (z > 1) {
@@ -72,11 +81,12 @@ function deadZoneThresholds(dead, gentleDz, c, z) {
   const zc = c === 1 ? z : 1 + 0.55 * (z - 1);
   return [d0 * zc, d1 * (1 + 0.90 * (zc - 1))];
 }
-function vbSettle(certified, id, bx, by, w, h, bw, bh, area, size, table, comps, planeRows, W, cfl, fine, dead, zone = 1, gentleDz = false) {
+function vbSettle(certified, id, bx, by, w, h, bw, bh, area, size, table, comps, planeRows, W, cfl, fine, dead, zone = 1, gentleDz = false, decoupled = false) {
   const high = highOf(id, size), order = naturalOrder(bw, bh), ti = (by >> 3) * cfl.width + (bx >> 3), factor = [cfl.x[ti] / 84, 0, cfl.b[ti] / 84];
   const pixelsOf = c => {
     const {planes: rowsOf, top, left = 0, stride: rowW = W} = planeRows(by * 8, by * 8 + h, bx * 8, bx * 8 + w), p = new Float64Array(size);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) p[y * w + x] = rowsOf[c][(by * 8 + y - top) * rowW + bx * 8 - left + x];
+    const rc = rowsOf[c].arenaHandle ? rowsOf[c].view() : rowsOf[c];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) p[y * w + x] = rc[(by * 8 + y - top) * rowW + bx * 8 - left + x];
     return p;
   };
   const pixels = [], exact = [null, null, null], need = [new Set(), new Set(), new Set()];
@@ -88,7 +98,7 @@ function vbSettle(certified, id, bx, by, w, h, bw, bh, area, size, table, comps,
   }
   for (let c = 0; c < 3; c++) if (need[c].size) { pixels[c] = pixelsOf(c); exact[c] = scaledDCTAt(pixels[c], w, h, need[c]); }
   for (let c = 0; c < 3; c++) {
-    const q = certified.coeffs[c], steps = table.planes[c], [lo, hi] = deadZoneThresholds(dead, gentleDz, c, zone);
+    const q = certified.coeffs[c], steps = table.planes[c], [lo, hi] = deadZoneThresholds(dead, gentleDz, c, zone, decoupled);
     for (let k = area; k < size; k++) {
       const pos = order[k];
       if (q[pos] !== VB_DOUBT) continue;
@@ -119,6 +129,8 @@ function freqOf(id, pos, sizeScale, smallScale = 1) {
   const fl = (pos % L) * 8 / L, fs = Math.floor(pos / L) * 8 / S;
   return [wide ? fl : fs, wide ? fs : fl, 8 / Math.sqrt(w * h) * (w * h > 64 ? sizeScale : 1)];
 }
+export const edgeBlocksOn = () => !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true)
+  && globalThis.__RAPIER_JXL_EDGE_BLOCKS === false);
 const VB_PIXEL = new Map();
 function pixelWeights(id) {
   let weights = VB_PIXEL.get(id);
@@ -161,7 +173,8 @@ function stepAt(quant, id, pos, sizeScale, env) {
 
 const strategyTableEnvironment = (base, options) => ({field: base.quantFields ? base.quantFieldBase : 32,
   smallScale: options.smallScale ?? 1, activeBands: options.tableBands ?? (options.perceptual ? 8 : VB_BANDS),
-  dct8Bands: options.dct8Bands ?? 8, compactDct8: !!options.compactDct8});
+  dct8Bands: options.dct8Bands ?? 8, compactDct8: !!options.compactDct8,
+  ...(options.largeTilt && {largeTilt: options.largeTilt})});
 const searchTables = (base, options) => Object.assign(new Map(), {env: strategyTableEnvironment(base, options)});
 const VB_BANDS = 12;
 
@@ -211,7 +224,16 @@ function tableFor(id, components, sizeScale, cache) {
   const env = cache.env;
   if (cache.has(TRANSFORMS[id].table)) return cache.get(TRANSFORMS[id].table);
   const t = TRANSFORMS[id], w = t.width, h = t.height, L = Math.max(w, h), S = Math.min(w, h);
-  const targets = components.map(comp => fillStrategyTableTargets(comp.quant, id, sizeScale, env, new Float64Array(L * S)));
+  const targets = components.map(comp => {
+    const arr = fillStrategyTableTargets(comp.quant, id, sizeScale, env, new Float64Array(L * S));
+    if (env.largeTilt && L * S > 64) {
+      for (let k = 1; k < L * S; k++) {
+        const rx = (k % L) / (L - 1), ry = Math.floor(k / L) / (S - 1);
+        arr[k] *= Math.exp(env.largeTilt * (Math.sqrt(rx * rx + ry * ry) * Math.SQRT1_2 - 0.32));
+      }
+    }
+    return arr;
+  });
   let table, input;
   if (id === 0 && !env.compactDct8) table = {w: L, h: S, planes: fitRawSteps(targets.map(p => Int32Array.from(p)))};
   else {
@@ -238,15 +260,16 @@ export function strategyInputs(base, width, height, options = {}) {
   const norm = channelNorm(comps, weights, options.lowScale);
   const tables = searchTables(base, options), transforms = new Map();
   for (const id of [0, ...ids]) {
-    if (VB_SMALL.has(id) || transforms.has(id)) continue;
+    if (VB_SMALL.has(id) && options.smallTransforms !== true || transforms.has(id)) continue;
     const t = TRANSFORMS[id], bw = t.width / 8, bh = t.height / 8, table = tableFor(id, comps, sizeScale, tables);
-    transforms.set(id, {w: t.width, h: t.height, bw, bh, order: naturalOrder(bw, bh), high: highOf(id, t.width * t.height), steps: [0, 1, 2].map(c => table.planes[c])});
+    transforms.set(id, {w: t.width, h: t.height, bw, bh, order: naturalOrder(bw, bh), high: highOf(id, t.width * t.height), steps: [0, 1, 2].map(c => table.planes[c]),
+      ...(VB_SMALL.has(id) && {pixel: pixelWeights(id)})});
   }
   const fine = new Float64Array(stride * rows).fill(1);
   if (base.quantFields) for (let i = 0; i < fine.length; i++) fine[i] = base.quantFields[i] / base.quantFieldBase;
   let zones = null;
   if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && !options.costs && options.deadzoneMap && options.gpuDeadzone) {
-    const map = options.deadzoneMap, gentle = !!options.gentleChromaDz, byScale = new Map(), list = [];
+    const map = options.deadzoneMap, gentle = options.gentleChromaDz || false, byScale = new Map(), list = [];
     const indices = new Uint32Array(stride * rows);
     for (let i = 0; i < indices.length; i++) {
       const z = map[i];
@@ -254,14 +277,16 @@ export function strategyInputs(base, width, height, options = {}) {
       if (idx === undefined) {
         idx = list.length / 6;
         byScale.set(z, idx);
-        for (let c = 0; c < 3; c++) list.push(...deadZoneThresholds(deadzone, gentle, c, z));
+        for (let c = 0; c < 3; c++) list.push(...deadZoneThresholds(deadzone, gentle, c, z, options.maskChroma));
       }
       indices[i] = idx;
     }
     zones = {indices, thresholds: Float64Array.from(list)};
   }
   return {stride, rows, planes: base.planes, transforms, tokens: !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && options.model !== 'simple' ? rateModel(base, stride, rows, 8) : null,
-    norm, dead: deadzone || null, zones, fine, cfl: base.cfl, one: VB_ONE, dcSteps: comps.map(comp => comp.quant[0] / VB_QS), recon: VB_RECON, log2: vbLog2Table()};
+    norm, dead: deadzone || null, zones, fine,
+    ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && {poolQuantFields: !!base.quantFields && mergedQuantField(options, base)}),
+    cfl: base.cfl, one: VB_ONE, dcSteps: comps.map(comp => comp.quant[0] / VB_QS), recon: VB_RECON, log2: vbLog2Table()};
 }
 
 export class TransformCache extends Map {
@@ -295,7 +320,7 @@ export class TransformCache extends Map {
   clear() { super.clear(); this.bytes = 0; this.source = null; }
 }
 
-function tokenBitsOf(tokens, c, plane, order, area, size) {
+const tokenBitsOf = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function tokenBitsOf(tokens, c, plane, order, area, size) {
   return (kernelHooks.vbTokenBits ?? ensured().vbTokenBits ?? missing())(plane, order, area, size, tokens.nz[c], tokens.zd[c], vbZdLut());
 }
 export const tokenRate = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function tokenRate(block, tokens, rc = [4, 3, 2, 0.6]) {
@@ -321,17 +346,22 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
   let maps = options.maps, repricing = false, settled = 0, measuredCost = null;
   const {lambda = 1, sizeScale = 1, ids = [5, 10, 11, 4, 6, 7], rate: rc = [4, 3, 2, 0.6], deadzone, weights = [1, 1, 1],
     detailWeight: detailW = 1.25, inhom = 0.08} = options;
+  const zeroRate = options.zeroRate ?? null, zeroBits = area => zeroRate?.[area] ?? rc[3];
   const comps = base.components, stride = comps[0].stride, rows = comps[0].rows, W = stride * 8, planes = base.planes;
   const transforms = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && options.transforms instanceof TransformCache ? options.transforms.forSource(planes, width, height, stride, rows) : null;
-  const fineOf = (bx, by) => base.quantFields ? base.quantFields[by * stride + bx] / base.quantFieldBase : 1;
+  const poolQuantFields = mergedQuantField(options, base);
+  const [fBx0, fBy0, fStride] = options.fieldOrigin ?? [0, 0, stride];
+  const fineOf = (bx, by, bw = 1, bh = 1) => base.quantFields ? blockQuantField(base.quantFields, fStride, bx - fBx0, by - fBy0, bw, bh, poolQuantFields) / base.quantFieldBase : 1;
   const tables = searchTables(base, options), cfl = base.cfl, dead = deadzone;
   const still = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true);
-  const zoneMap = still && !options.costs && options.deadzoneMap || null, zoneAt = (bx, by) => zoneMap ? zoneMap[by * stride + bx] : 1;
-  const gentleDz = !!options.gentleChromaDz;
+  const zoneMap = !options.costs && options.deadzoneMap || null, zoneAt = (bx, by) => zoneMap ? zoneMap[by * stride + bx] : 1;
+  const gentleDz = options.gentleChromaDz || false, decoupled = (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && !!options.maskChroma;
   const deadPairScratch = new Float64Array(2), runZones = new Float64Array(6);
   let runZonesAt = NaN;
   const deadZonePair = (c, z) => {
-    const d0 = dead ? dead[c * 2] : 0.5, d1 = dead ? dead[c * 2 + 1] : 0.5;
+    if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && decoupled) return maskChromaThresholds(dead, c, z, deadPairScratch);
+    const hiMul = gentleDz === 2 ? (c === 2 ? 1.22 : c === 0 ? 1.06 : 1) : 1;
+    const d0 = dead ? dead[c * 2] : 0.5, d1 = (dead ? dead[c * 2 + 1] : 0.5) * hiMul;
     if (z === 1) { deadPairScratch[0] = d0; deadPairScratch[1] = d1; return deadPairScratch; }
     if (gentleDz) { deadPairScratch[0] = d0 * z; deadPairScratch[1] = d1 * z; return deadPairScratch; }
     if (z > 1) {
@@ -386,13 +416,13 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
     if (!maps || !rates?.has(id)) return full(id, bx, by, loses);
     return {id, bx, by, bw, bh, light: true, ...measuredCost(id, bx, by, bw, bh, rates.get(id)[by * stride + bx])};
   };
-  const gpuBlocks = options.blocks;
+  const gpuBlocks = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : options.blocks;
   const priced = !options.layout;
   const blockPixels = new Map(), blockOutputs = new Map();
   const planeRows = base.planeRows || (() => ({planes, top: 0}));
   const useMask = !!options.perceptual && priced && !options.maps && (!costs || certifiedCosts) && options.force === undefined && !!(planes || options.maskWeight);
   const wholeMask = useMask ? options.maskWeight ?? perceptualMaskField(planes, stride, rows).weight : null;
-  const cellMW = (bx, by) => wholeMask[by * stride + bx];
+  const cellMW = (bx, by) => wholeMask[(by - fBy0) * fStride + (bx - fBx0)];
   let priceOnly = !!options.priceOnly && priced;
   const built = priced ? null : options.built, scratch = new Map(), keepChosen = priceOnly && !!options.keepChosen && !options.chooseOnly;
   const kept = storage ?? (stride * rows >= 16384 ? slabAllocator() : n => new Int32Array(n));
@@ -427,36 +457,60 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
   const vkKernel = kernelHooks.varblock?.(vbLog2Table(), scaledDCTBases) ?? null;
   if (!vkKernel) throw Object.assign(new Error('WebAssembly SIMD required'), {code: 'JXL_WASM'});
   const vk = !tokens && !options.maps && !rates && (!costs || certifiedCosts) && !transforms && !gpuBlocks && !options.exact ? vkKernel : null, sums = new Float64Array(3);
-  const dctPack = vk && !priced && base.dctPack || null, needSums = priced || rated;
-  const canPriceRow8 = priced && !!vk?.priceRow8 && !zoneMap;
+  const dctPack = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && vk && !priced && base.dctPack || null, needSums = priced || rated;
+  const canPriceRow8 = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && priced && !!vk?.priceRow8 && !zoneMap;
   let pricedRowDone = null, pricedDR = null, pricedValid = null, priceParams = null, priceOnes = null, priceZones = null;
-  const fillPriceRow8 = by => {
+  const fillPriceRow8 = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : by => {
     if (!pricedDR) {
-      pricedRowDone = new Int32Array(8).fill(-1);
-      pricedDR = new Float64Array(8 * stride * 2);
-      pricedValid = new Uint8Array(8 * stride);
-      priceParams = new Float64Array(stride * 5);
-      priceZones = Float64Array.from(zonesOf(1));
-      priceOnes = Float64Array.from([VB_ONE[0], VB_ONE[1], VB_ONE[2], norm[0], norm[1], norm[2], useMask ? detailW : 1]);
+      if (priceOnly && options.chooseOnly) {
+        if (!sharedPriceScratch || sharedPriceScratch.stride < stride) {
+          sharedPriceScratch = {
+            stride,
+            done: new Int32Array(8),
+            dr: new Float64Array(8 * stride * 2),
+            valid: new Uint8Array(8 * stride),
+            params: new Float64Array(stride * 5),
+            zones: new Float64Array(6),
+            ones: new Float64Array(7),
+          };
+        }
+        pricedRowDone = sharedPriceScratch.done; pricedRowDone.fill(-1);
+        pricedDR = sharedPriceScratch.dr;
+        pricedValid = sharedPriceScratch.valid;
+        priceParams = sharedPriceScratch.params;
+        priceZones = sharedPriceScratch.zones; priceZones.set(zonesOf(1));
+        priceOnes = sharedPriceScratch.ones;
+        priceOnes[0] = VB_ONE[0]; priceOnes[1] = VB_ONE[1]; priceOnes[2] = VB_ONE[2];
+        priceOnes[3] = norm[0]; priceOnes[4] = norm[1]; priceOnes[5] = norm[2];
+        priceOnes[6] = useMask ? detailW : 1;
+      } else {
+        pricedRowDone = new Int32Array(8).fill(-1);
+        pricedDR = new Float64Array(8 * stride * 2);
+        pricedValid = new Uint8Array(8 * stride);
+        priceParams = new Float64Array(stride * 5);
+        priceZones = Float64Array.from(zonesOf(1));
+        priceOnes = Float64Array.from([VB_ONE[0], VB_ONE[1], VB_ONE[2], norm[0], norm[1], norm[2], useMask ? detailW : 1]);
+      }
     }
+    const [col0, col1] = options.regionCols ? [Math.max(0, options.regionCols[0]), Math.min(stride, options.regionCols[1])] : [0, stride];
     const slotRow = by & 7, vBase = slotRow * stride, drBase = vBase * 2;
     pricedRowDone[slotRow] = by;
-    const {planes: rowsOf, top, left = 0, stride: rowW = W} = planeRows(by * 8, by * 8 + 8, 0, stride * 8);
+    const {planes: rowsOf, top, left = 0, stride: rowW = W} = planeRows(by * 8, by * 8 + 8, col0 * 8, col1 * 8);
     const table = tableFor(0, comps, sizeScale, tables), order = naturalOrder(1, 1);
     const slot = vk.table(0, table, 64, order, highOf(0, 64));
-    if (!slot) { pricedValid.fill(0, vBase, vBase + stride); return; }
-    const tiRow = (by >> 3) * cfl.width;
-    for (let bx = 0; bx < stride; bx++) {
-      const ti = tiRow + (bx >> 3), fine = fineOf(bx, by), o = bx * 5;
+    if (!slot) { pricedValid.fill(0, vBase + col0, vBase + col1); return; }
+    const tiRow = ((by >> 3) - (fBy0 >> 3)) * cfl.width;
+    for (let bx = col0; bx < col1; bx++) {
+      const ti = tiRow + ((bx >> 3) - (fBx0 >> 3)), fine = fineOf(bx, by), o = bx * 5;
       priceParams[o] = cfl.x[ti] / 84; priceParams[o + 1] = cfl.b[ti] / 84;
       priceParams[o + 2] = fine; priceParams[o + 3] = 8 * VB_QS * fine;
       priceParams[o + 4] = useMask ? cellMW(bx, by) : 1;
     }
-    for (let bx0 = 0; bx0 < stride;) {
-      const rem = stride - bx0;
+    for (let bx0 = col0; bx0 < col1;) {
+      const rem = col1 - bx0;
       const made = vk.priceRow8(rowsOf, top, bx0 * 8 - left, by * 8, rowW, rem, slot,
         bx0 ? priceParams.subarray(bx0 * 5) : priceParams, priceZones, priceOnes, rc[0], rc[1], rc[2], rc[3]);
-      if (!made) { pricedValid.fill(0, vBase + bx0, vBase + stride); break; }
+      if (!made) { pricedValid.fill(0, vBase + bx0, vBase + col1); break; }
       const done = made.done;
       if (done > 0) {
         pricedDR.set(made.dr, drBase + bx0 * 2);
@@ -469,6 +523,7 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
   };
   const smallWeights = id => VB_SMALL.has(id) ? ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? noSmall() : pixelWeights(id)) : null;
   const kernelBlock = (id, bx, by, w, h, bw, bh, area, size, table, order, loses) => {
+    const numericLimit = typeof loses === 'number';
     let rowsOf = null, top = 0, left = 0, rowW = W, slot = null;
     const packedAt = dctPack ? dctPack.at[by * stride + bx] : 0xffffffff;
     if (packedAt !== 0xffffffff) {
@@ -479,10 +534,10 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
       ({planes: rowsOf, top, left = 0, stride: rowW = W} = planeRows(by * 8, by * 8 + h, bx * 8, bx * 8 + w));
       slot = vkKernel.table(id, table, size, order, highOf(id, size), smallWeights(id));
       if (!slot) throw fault('JXL_PLATFORM', 'varblock:table-size');
-      if (loses) vkKernel.block(rowsOf, top, bx * 8 - left, by * 8, rowW, w, h, 1, 1, id);
+      if (loses && !numericLimit) vkKernel.block(rowsOf, top, bx * 8 - left, by * 8, rowW, w, h, 1, 1, id);
       else vkKernel.block(rowsOf, top, bx * 8 - left, by * 8, rowW, w, h, 0, 2, id);
     }
-    const ti = (by >> 3) * cfl.width + (bx >> 3), fine = fineOf(bx, by), unit = 8 * VB_QS * fine;
+    const ti = ((by >> 3) - (fBy0 >> 3)) * cfl.width + ((bx >> 3) - (fBx0 >> 3)), fine = fineOf(bx, by, bw, bh), unit = 8 * VB_QS * fine;
     const levels = priceOnly ? null : keepsAll ? kept(3 * (size + area)) : new Int32Array(3 * (size + area)), coeffs = priceOnly ? null : [null, null, null], dc = priceOnly ? null : [null, null, null];
     let keep = priceOnly && keepChosen ? vkKernel.reserve(size) : -1, lows = null, wide = false;
     const L = Math.max(bw, bh), S = Math.min(bw, bh);
@@ -520,12 +575,15 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
       if (needSums) {
         const d = sums[0], zeros = sums[2]; R = sums[1];
         D += norm[c] * d * w * h * blockMW;
-        R += rc[0] + rc[3] * zeros;
+        R += rc[0] + zeroBits(area) * zeros;
       }
       if (coeffs) coeffs[c] = plane;
-      if (c === 1 && loses) {
-        if (loses(D + lambda * R)) { if (keep >= 0) vkKernel.unreserve(keep); return {id, bx, by, bw, bh, light: true, J: Infinity}; }
-        vkKernel.block(rowsOf, top, bx * 8 - left, by * 8, rowW, w, h, 0, 0, id); vkKernel.block(rowsOf, top, bx * 8 - left, by * 8, rowW, w, h, 2, 2, id);
+      if (c === 1 && (numericLimit || loses)) {
+        const J = D + lambda * R;
+        if (numericLimit ? J >= loses : loses(J)) { if (keep >= 0) vkKernel.unreserve(keep); return {id, bx, by, bw, bh, light: true, J: Infinity}; }
+        if (!numericLimit) {
+          vkKernel.block(rowsOf, top, bx * 8 - left, by * 8, rowW, w, h, 0, 0, id); vkKernel.block(rowsOf, top, bx * 8 - left, by * 8, rowW, w, h, 2, 2, id);
+        }
       }
       if (keep >= 0) {
         lows ||= new Float64Array(3 * area);
@@ -562,14 +620,14 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
     const certified = options.exact?.get(id * 16777216 + by * stride + bx) ?? options.exact?.get(id + ':' + bx + ':' + by);
     if (certified) {
       const table = tableFor(id, comps, sizeScale, tables);
-      if (certified.uncertain) vbSettle(certified, id, bx, by, w, h, bw, bh, area, size, table, comps, planeRows, W, cfl, fineOf(bx, by), dead, zoneAt(bx, by), gentleDz);
+      if (certified.uncertain) vbSettle(certified, id, bx, by, w, h, bw, bh, area, size, table, comps, planeRows, W, cfl, fineOf(bx, by, bw, bh), dead, zoneAt(bx, by), gentleDz, decoupled);
       const order = naturalOrder(bw, bh);
       let R = 0;
       if (rated) for (const c of [1, 0, 2]) {
         const plane = certified.coeffs[c];
         let zeros = 0, run = 0;
         for (let k = area; k < size; k++) { const q = Math.abs(plane[order[k]]); if (q) { R += rc[1] + rc[2] * vbLog2(q); zeros += run; run = 0; } else run++; }
-        R += rc[0] + rc[3] * zeros;
+        R += rc[0] + zeroBits(area) * zeros;
       }
       return {id, bx, by, bw, bh, area, size, order, coeffs: certified.coeffs, dc: certified.dc, R, J: 0, narrow: !!certified.narrow && !certified.uncertain};
     }
@@ -584,6 +642,7 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
       if (!priced) built?.set(id * 16777216 + by * stride + bx, block);
       return block;
     }
+    const numericLimit = typeof loses === 'number';
     const cache = transforms, key = id * 16777216 + by * stride + bx;
     let transformed = cache?.get(key), transformChannel = null;
     if (!transformed) {
@@ -598,16 +657,17 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
           const src = vkKernel.coefficients(c, size), dst = cache ? new Float64Array(size) : outputs[c];
           dst.set(src); transformed[c] = dst; return;
         }
-        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) pixels[y * w + x] = rowsOf[c][(by * 8 + y - top) * rowW + bx * 8 - left + x];
+        const rc = rowsOf[c].arenaHandle ? rowsOf[c].view() : rowsOf[c];
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) pixels[y * w + x] = rc[(by * 8 + y - top) * rowW + bx * 8 - left + x];
         transformed[c] = scaledDCT(pixels, w, h, cache ? undefined : outputs[c]);
       };
-      const early = bounded && !!loses;
+      const early = bounded && !numericLimit && !!loses;
       for (let c = 0; c < 3; c++) if (!early || c === 1) transformChannel(c);
       cache?.set(key, transformed);
     }
-    const ti = (by >> 3) * cfl.width + (bx >> 3), factor = [cfl.x[ti] / 84, 0, cfl.b[ti] / 84];
+    const ti = ((by >> 3) - (fBy0 >> 3)) * cfl.width + ((bx >> 3) - (fBx0 >> 3)), factor = [cfl.x[ti] / 84, 0, cfl.b[ti] / 84];
     const high = highOf(id, size);
-    const coeffs = [], dc = [], fine = fineOf(bx, by), levels = priceOnly ? scratch.get(size) || scratch.set(size, new Int32Array(3 * size)).get(size) : keepsAll ? kept(3 * (size + area)) : new Int32Array(3 * (size + area));
+    const coeffs = [], dc = [], fine = fineOf(bx, by, bw, bh), levels = priceOnly ? scratch.get(size) || scratch.set(size, new Int32Array(3 * size)).get(size) : keepsAll ? kept(3 * (size + area)) : new Int32Array(3 * (size + area));
     if (priceOnly) levels.fill(0);
     let blockMW = 1;
     if (useMask) {
@@ -638,7 +698,7 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
           plane[pos] = v < 0 ? -q : q;
           if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && rated) { if (q) { R += rc[1] + rc[2] * vbLog2(q); zeros += run; run = 0; } else run++; }
         }
-        if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && rated) R += rc[0] + rc[3] * zeros;
+        if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && rated) R += rc[0] + zeroBits(area) * zeros;
         coeffs[c] = plane;
         continue;
       }
@@ -656,8 +716,9 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
       }
       D += norm[c] * d * w * h * blockMW;
       if (!priced) {} else if (tokens) R += tokenBits(c, plane, order, area, size) - (R - R0);
-      else R += rc[0] + rc[3] * zeros;
+      else R += rc[0] + zeroBits(area) * zeros;
       coeffs[c] = plane;
+      if (c === 1 && bounded && numericLimit && D + lambda * R >= loses) return {id, bx, by, bw, bh, light: true, J: Infinity};
       if (c === 1 && !transformed[0]) {
         if (loses(D + lambda * R)) return {id, bx, by, bw, bh, light: true, J: Infinity};
         transformChannel(0); transformChannel(2);
@@ -707,7 +768,7 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
       : vk.row8(rowsOf, top, bx0 * 8 - left, by * 8, rowW, n, slot, params, zones, VB_ONE, rc[1], rc[2], rateArg);
     return made ? {made, order} : null;
   };
-  const run8 = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? () => null : (by, bx0, n) => {
+  const run8 = (by, bx0, n) => {
     if (!vk?.row8 || priced || rateBlock && by + 1 > rateFrom) return null;
     const res = run8Raw(by, bx0, n, rated);
     if (!res) return null;
@@ -731,9 +792,9 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
     }
     return out;
   };
-  const compactRun8 = (by, bx0, n, by0, meta, mPos, levelsOut, lOff, dcsOut, dc0, dc1, dc2) => {
-    if (!vk?.row8 || priced || rated || rateBlock) return 0;
-    const res = run8Raw(by, bx0, n, false);
+  const compactRun8 = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : (by, bx0, n, by0, meta, mPos, levelsOut, lOff, dcsOut, dc0, dc1, dc2, ratesOut = null) => {
+    if (!vk?.row8 || priced || rateBlock) return 0;
+    const res = run8Raw(by, bx0, n, !!ratesOut);
     if (!res || !res.made.done) return 0;
     const {made} = res, done = made.done, byRel = by - by0, rowBase = byRel * stride;
     const step0 = comps[0].quant[0] / VB_QS, step1 = comps[1].quant[0] / VB_QS, step2 = comps[2].quant[0] / VB_QS;
@@ -744,13 +805,14 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
       const d0 = Math.round(made.dc[mOff] * 8 / step0), d1 = Math.round(made.dc[mOff + 1] * 8 / step1), d2 = Math.round(made.dc[mOff + 2] * 8 / step2);
       dc0[pos] = d0; dc1[pos] = d1; dc2[pos] = d2;
       if (dcsOut) { const dOff = u >> 6; dcsOut[dOff] = d0; dcsOut[dOff + 1] = d1; dcsOut[dOff + 2] = d2; }
+      if (ratesOut) ratesOut[by * stride + bx0 + j] = made.rates[j];
     }
     return done;
   };
-  const compactBlock = (id, bx, by, by0, meta, mPos, levelsOut, lOff, dcsOut, dc0, dc1, dc2) => {
+  const compactBlock = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : (id, bx, by, by0, meta, mPos, levelsOut, lOff, dcsOut, dc0, dc1, dc2, ratesOut = null) => {
     const t = TRANSFORMS[id], w = t.width, h = t.height, bw = w >> 3, bh = h >> 3, area = bw * bh, size = area * 64;
     const table = tableFor(id, comps, sizeScale, tables), order = naturalOrder(bw, bh), high = highOf(id, size);
-    const ti = (by >> 3) * cfl.width + (bx >> 3), fine = fineOf(bx, by), unit = 8 * VB_QS * fine, zone = zoneAt(bx, by);
+    const ti = (by >> 3) * cfl.width + (bx >> 3), fine = fineOf(bx, by, bw, bh), unit = 8 * VB_QS * fine, zone = zoneAt(bx, by);
     let wide = false, usedVk = false;
     if (vk) {
       const packedAt = dctPack ? dctPack.at[by * stride + bx] : 0xffffffff;
@@ -766,6 +828,7 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
       if (slot) {
         usedVk = true;
         const lAt = packedAt !== 0xffffffff && dctPack.lowAt ? dctPack.lowAt[by * stride + bx] : 0xffffffff;
+        let R = 0;
         for (let i = 0; i < 3; i++) {
           const c = i === 0 ? 1 : i === 1 ? 0 : 2, plane = levelsOut.subarray(lOff + c * size, lOff + (c + 1) * size);
           const fc = c === 0 ? cfl.x[ti] / 84 : c === 2 ? cfl.b[ti] / 84 : 0, dzp = deadZonePair(c, zone), lo = dzp[0], hi = dzp[1];
@@ -790,9 +853,14 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
               if (dcsOut) dcsOut[dOff + k] = dv;
             }
           }
-          if (!vk.quant(c, slot, area, size, fc, lo, hi, fine, unit, VB_ONE[c], 1, rc[1], rc[2], 0, plane, null, -1)) {
+          const qRes = vk.quant(c, slot, area, size, fc, lo, hi, fine, unit, VB_ONE[c], 1, rc[1], rc[2], R, plane, ratesOut ? sums : null, -1);
+          if (qRes) {
+            if (qRes === 2) wide = true;
+            if (ratesOut) R = sums[1] + rc[0] + zeroBits(area) * sums[2];
+          } else {
             const luma = vk.coefficients(1, size), steps = table.planes[c];
             for (let k = 0; k < area; k++) plane[order[k]] = 0;
+            let zeros = 0, run = 0;
             for (let k = area; k < size; k++) {
               const pos = order[k], step = steps[pos];
               const coefficient = tr[pos] - (c !== 1 ? fc * luma[pos] : 0);
@@ -800,9 +868,12 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
               const q = a < (high[pos] ? hi : lo) ? 0 : Math.round(a), sv = v < 0 ? -q : q;
               plane[pos] = sv;
               if (sv < -32768 || sv > 32767) wide = true;
+              if (ratesOut) { if (q) { R += rc[1] + rc[2] * vbLog2(q); zeros += run; run = 0; } else run++; }
             }
+            if (ratesOut) R += rc[0] + zeroBits(area) * zeros;
           }
         }
+        if (ratesOut) ratesOut[by * stride + bx] = R;
       }
     }
     if (!usedVk) {
@@ -818,6 +889,7 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
           if (dcsOut) dcsOut[dOff + k] = dv;
         }
       }
+      if (ratesOut) ratesOut[by * stride + bx] = b.R;
     }
     meta[mPos] = id; meta[mPos + 1] = bx; meta[mPos + 2] = by - by0; meta[mPos + 3] = bw; meta[mPos + 4] = bh; meta[mPos + 5] = lOff;
     return wide;
@@ -825,8 +897,8 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
   let rowJobs = new ArrayBuffer(0), rowI32 = null, rowF64 = null, rowU8 = null;
   const NONE = [0, 0];
   let packSizes = new Int32Array(0);
-  const compactRow = (layout, i0, i1, by0, meta, mPos, levelsOut, lOff0, dcsOut, dc0, dc1, dc2, zones, used, pk = null) => {
-    if (!vk?.band || !vk.row8 || priced || rated || rateBlock || dctPack) return NONE;
+  const compactRow = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : (layout, i0, i1, by0, meta, mPos, levelsOut, lOff0, dcsOut, dc0, dc1, dc2, zones, used, pk = null) => {
+    if (!vk?.band || !vk.row8 || priced || rateBlock || dctPack) return NONE;
     const by = layout[i0].by;
     let h = 8, end = i0;
     for (; end < i1; end++) { const t = TRANSFORMS[layout[end].id]; if (t.width * t.height > 1024) break; if (t.height > h) h = t.height; }
@@ -883,7 +955,7 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
       } else {
         const ti = (by >> 3) * cfl.width + (bx >> 3), zone = zoneAt(bx, by);
         if (bw * bh > 1) rowI32[J + 12] = lows.get(bw * 64 + bh);
-        rowF64[F + 8] = cfl.x[ti] / 84; rowF64[F + 9] = cfl.b[ti] / 84; rowF64[F + 10] = fineOf(bx, by);
+        rowF64[F + 8] = cfl.x[ti] / 84; rowF64[F + 9] = cfl.b[ti] / 84; rowF64[F + 10] = fineOf(bx, by, bw, bh);
         for (let c = 0; c < 3; c++) { const pair = deadZonePair(c, zone); rowF64[F + 12 + 2 * c] = pair[0]; rowF64[F + 13 + 2 * c] = pair[1]; }
         lRel += 3 * size;
       }
@@ -935,6 +1007,7 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
   };
   return {lambda, sizeScale, ids, inhom, comps, stride, rows, tables, allowed, rates, costs, certifiedCosts, costDoubt,
     useMask, keepChosen, bounded, vk, candidateRate, candidate, full, make, run8, compactRun8, compactBlock, compactRow,
+    ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && {poolQuantFields}),
     get settled() { return settled; },
     set repricing(value) { repricing = value; },
     setMeasuredCost(value) { measuredCost = value; },
@@ -942,21 +1015,34 @@ export function createStrategyBuilder(base, width, height, options = {}, storage
     finish(chosen) {
       priceOnly = false;
       for (let i = 0; i < chosen.length; i++) if (chosen[i].light) chosen[i] = full(chosen[i].id, chosen[i].bx, chosen[i].by);
-      const out = strategyImage(base, chosen, tables, !!options.perceptual, !!options.layout);
+      const out = strategyImage(base, chosen, tables, !!options.perceptual, !!options.layout, poolQuantFields);
       if (still && options.rated && !options.layout) {
         const rs = out.image.rates = new Float64Array(stride * rows);
         for (const b of chosen) rs[b.by * stride + b.bx] = b.R;
       }
+      if (!storage && options.compactBy0 === undefined && !options.regionRows && !options.regionCols && !options.band && !options.exact && !options.blocks)
+        out.image[RECIPE_META] = {base, layout: options.layout ?? chosen, options, gaborish: base.rowsRecipe ?? null};
       return out;
     },
   };
 }
 
 const EMPTY_I16 = /* @__PURE__ */ new Int16Array(0);
+let sharedCompactSlots = [null, null], sharedCompactOwner = null;
+let sharedPriceScratch = null;
+const dropSharedCompactSlots = () => { sharedCompactSlots = [null, null]; sharedCompactOwner = null; sharedPriceScratch = null; };
+export function trimSharedCompactSlots(keepBy0) {
+  for (let i = 0; i < sharedCompactSlots.length; i++) {
+    const s = sharedCompactSlots[i];
+    if (s && s.by1 >= 0 && s.by1 <= keepBy0) sharedCompactSlots[i] = null;
+  }
+}
+onCallEnd(dropSharedCompactSlots, dropSharedCompactSlots);
+onTransientDrop(dropSharedCompactSlots, true);
 export function fixedStrategyImage(base, width, height, options, storage = null) {
   if (!options.layout) throw fault('JXL_INTERNAL', 'varblock-core:layout');
   const builder = createStrategyBuilder(base, width, height, options, storage), layout = options.layout;
-  if (options.compactBy0 !== undefined && options.compactBy1 !== undefined && builder.vk && !options.rated && !options.rateBlock && !options.exact && !options.blocks) {
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && options.compactBy0 !== undefined && options.compactBy1 !== undefined && builder.vk && !options.rateBlock && !options.exact && !options.blocks) {
     const by0 = options.compactBy0, by1 = options.compactBy1, bandRows = by1 - by0, stride = builder.stride, fullRows = builder.rows, M = layout.length;
     let ok = bandRows > 0, cellsSum = 0, maxBottom = by1, prevBy = by0;
     for (let i = 0; i < M && ok; i++) {
@@ -972,7 +1058,12 @@ export function fixedStrategyImage(base, width, height, options, storage = null)
       const holder = !storage ? options.built : null;
       let pk = null, meta, levels, dcs = null, dc0, dc1, dc2, rowBlock = null, rowLevel = null, rowWide = null, prev = null, published = null;
       if (holder) {
-        const slots = holder.compactSlots ||= [null, null], turn = holder.compactTurn ? 1 : 0;
+        if (sharedCompactOwner !== holder) {
+          for (const s of sharedCompactSlots) if (s) s.by0 = s.by1 = -1;
+          sharedCompactOwner = holder;
+          holder.compactTurn = 0;
+        }
+        const slots = sharedCompactSlots, turn = holder.compactTurn ? 1 : 0;
         prev = slots[1 - turn];
         let slot = slots[turn];
         if (!slot || slot.meta.length < M * 6 || slot.levels.length < cellsSum * 192 || slot.dc0.length < dcLen || slot.rowBlock.length < bandRows + 1) {
@@ -1003,8 +1094,9 @@ export function fixedStrategyImage(base, width, height, options, storage = null)
         dc0 = alloc(dcLen); dc1 = alloc(dcLen); dc2 = alloc(dcLen);
       }
       const used = new Set(), zones = options.deadzoneMap;
+      const rates = options.rated ? (options.ratesOut ?? new Float64Array(stride * fullRows)) : null;
       let i = 0, lCursor = 0, curRow = 0, wideCoefficients = false;
-      if (prev && prev.by0 >= 0 && prev.by0 <= by0 && by0 < prev.by1) {
+      if (prev && prev.by0 >= 0 && prev.by0 <= by0 && by0 < prev.by1 && (!rates || prev.rates === rates)) {
         const overEnd = Math.min(by1, prev.by1), r0 = by0 - prev.by0, r1 = overEnd - prev.by0;
         const b0 = prev.rowBlock[r0], b1 = prev.rowBlock[r1], nOver = b1 - b0;
         if (nOver >= 0 && nOver <= M && (nOver === 0 || layout[nOver - 1].by < overEnd) && (nOver === M || layout[nOver].by >= overEnd)) {
@@ -1045,7 +1137,7 @@ export function fixedStrategyImage(base, width, height, options, storage = null)
       while (i < M) {
         const {id, bx, by} = layout[i], byRel = by - by0;
         if (rowBlock) while (curRow <= byRel) { rowBlock[curRow] = i; rowLevel[curRow] = lCursor; curRow++; }
-        if (tried !== i) {
+        if (!rates && tried !== i) {
           tried = i;
           let rowEnd = i + 1;
           while (rowEnd < M && layout[rowEnd].by === by) rowEnd++;
@@ -1057,7 +1149,7 @@ export function fixedStrategyImage(base, width, height, options, storage = null)
           const zone = zones ? zones[by * stride + bx] : 1;
           while (i + n < M && layout[i + n].id === 0 && layout[i + n].by === by && layout[i + n].bx === bx + n && (!zones || zones[by * stride + bx + n] === zone)) n++;
           if (n > 1) {
-            const done = builder.compactRun8(by, bx, n, by0, meta, i * 6, levels, lCursor, dcs, dc0, dc1, dc2);
+            const done = builder.compactRun8(by, bx, n, by0, meta, i * 6, levels, lCursor, dcs, dc0, dc1, dc2, rates);
             if (done > 0) {
               used.add(0);
               i += done; lCursor += done * 192;
@@ -1067,13 +1159,25 @@ export function fixedStrategyImage(base, width, height, options, storage = null)
         }
         const b = layout[i], t = TRANSFORMS[b.id], size = t.width * t.height;
         used.add(t.table);
-        if (builder.compactBlock(b.id, b.bx, b.by, by0, meta, i * 6, levels, lCursor, dcs, dc0, dc1, dc2)) {
+        if (builder.compactBlock(b.id, b.bx, b.by, by0, meta, i * 6, levels, lCursor, dcs, dc0, dc1, dc2, rates)) {
           wideCoefficients = true;
           if (rowWide) rowWide[b.by - by0] = 1;
         }
         i++; lCursor += 3 * size;
       }
       if (rowBlock) while (curRow <= bandRows) { rowBlock[curRow] = M; rowLevel[curRow] = lCursor; curRow++; }
+      if ((!((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false)) && by0 === 0 && bandRows >= fullRows && Math.max(width, height) <= 256) {
+        used.clear();
+        for (let b = 0, p = 0; b < M; b++, p += 6) {
+          const fam = TRANSFORMS[meta[p]].table;
+          if (used.has(fam)) continue;
+          const bw = meta[p + 3], bh = meta[p + 4], area = bw * bh, size = area * 64, off = meta[p + 5], ord = naturalOrder(bw, bh);
+          for (let c = 0; c < 3 && !used.has(fam); c++) {
+            const baseOff = off + c * size;
+            for (let k = area; k < size; k++) if (levels[baseOff + ord[k]]) { used.add(fam); break; }
+          }
+        }
+      }
       for (const family of builder.tables.keys()) if (!used.has(family)) builder.tables.delete(family);
       const comps = base.components, components = [
         {h: 1, v: 1, stride, rows: fullRows, dcRow0: by0, quant: comps[0].quant, coeffs: EMPTY_I16, dc: dc0},
@@ -1082,11 +1186,12 @@ export function fixedStrategyImage(base, width, height, options, storage = null)
       ];
       const {planes: _p, values: _v, planeRows: _r, dctPack: _d, ...rest} = base;
       const made = {
-        image: {...rest, components, wideCoefficients, ...(options.perceptual ? {perceptual: true} : {}),
+        image: {...rest, components, wideCoefficients, ...(options.perceptual ? {perceptual: true} : {}), ...(rates && {rates}),
+          ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && {teachMergedQuantField: builder.poolQuantFields}),
           strategyData: {compact: {meta: meta.subarray(0, M * 6), levels: levels.subarray(0, lCursor), by0, rows: bandRows, ...(pk?.used && {packed: pk})}, tables: strategyTableList(builder.tables), stride}},
         counts: {}, layout: null, open: [], reprices: [], reverted: 0, settled: builder.settled,
       };
-      if (published) { published.slot.by0 = by0; published.slot.by1 = by1; holder.compactTurn = published.next; }
+      if (published) { published.slot.by0 = by0; published.slot.by1 = by1; published.slot.rates = rates; holder.compactTurn = published.next; }
       return made;
     }
   }
@@ -1109,7 +1214,7 @@ export function fixedStrategyImage(base, width, height, options, storage = null)
   return {...made, open: [], reprices: [], reverted: 0, settled: builder.settled};
 }
 
-export function strategyImage(base, chosen, tables, perceptual, skipLayout = false) {
+export function strategyImage(base, chosen, tables, perceptual, skipLayout = false, poolQuantFields = mergedQuantField(null, base)) {
   const comps = base.components, stride = comps[0].stride, rows = comps[0].rows;
   let wideCoefficients = false, top = rows, bottom = 0;
   for (let i = 0; i < chosen.length; i++) {
@@ -1154,7 +1259,16 @@ export function strategyImage(base, chosen, tables, perceptual, skipLayout = fal
           if (block) {
             at[outOff + bx] = blocks.length; blocks.push(block); group.push(block);
             const t = TRANSFORMS[block.id];
-            used.add(t.table); counts[t.name] = (counts[t.name] || 0) + 1;
+            if ((!((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false)) && top === 0 && bottom === rows && Math.max(base.width, base.height) <= 256) {
+              if (!used.has(t.table)) {
+                const area = block.area, size = block.size, ord = block.order;
+                for (let c = 0; c < 3 && !used.has(t.table); c++) {
+                  const plane = block.coeffs[c];
+                  for (let k = area; k < size; k++) if (plane[ord[k]]) { used.add(t.table); break; }
+                }
+              }
+            } else used.add(t.table);
+            counts[t.name] = (counts[t.name] || 0) + 1;
           }
         }
       }
@@ -1163,15 +1277,17 @@ export function strategyImage(base, chosen, tables, perceptual, skipLayout = fal
   }
   for (const family of tables.keys()) if (!used.has(family)) tables.delete(family);
   const {planes: _p, values: _v, planeRows: _r, dctPack: _d, ...rest} = base;
-  return {image: {...rest, components, wideCoefficients, ...(perceptual ? {perceptual: true} : {}), strategyData: {groups, blocks, at, tables: strategyTableList(tables), stride}}, counts,
+  return {image: {...rest, components, wideCoefficients, ...(perceptual ? {perceptual: true} : {}),
+    ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && {teachMergedQuantField: poolQuantFields}),
+    strategyData: {groups, blocks, at, tables: strategyTableList(tables), stride}}, counts,
     layout: skipLayout ? null : blocks.map(({id, bx, by}) => ({id, bx, by}))};
 }
 
-export function packLayoutDct(planes, stride, rows, layout) {
+export const packLayoutDct = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function packLayoutDct(planes, stride, rows, layout) {
   const vk = kernelHooks.varblock?.(vbLog2Table(), scaledDCTBases);
   if (!vk || planes?.length !== 3) return null;
   const W = stride * 8, H = rows * 8;
-  if (planes.some(p => !(p instanceof Float64Array) || p.length < W * H)) return null;
+  if (planes.some(p => !(p instanceof Float64Array || (p?.arenaHandle && p.T === Float64Array)) || p.length < W * H)) return null;
   const byRow = Array.from({length: rows}, () => []);
   let multiAreaSum = 0;
   for (let i = 0; i < layout.length; i++) {
@@ -1182,41 +1298,46 @@ export function packLayoutDct(planes, stride, rows, layout) {
     byRow[b.by].push(b);
   }
   for (let by = 0; by < rows; by++) if (byRow[by].length > 1) byRow[by].sort((a, b) => a.bx - b.bx);
-  const shared = typeof SharedArrayBuffer === 'function' && planes[0].buffer instanceof SharedArrayBuffer;
+  const shared = !planes[0].arenaHandle && typeof SharedArrayBuffer === 'function' && planes[0].buffer instanceof SharedArrayBuffer;
   const alloc = (T, n) => shared ? new T(new SharedArrayBuffer(n * T.BYTES_PER_ELEMENT)) : new T(n);
   let winTop = 0, winEnd = Math.min(H, 64), writeAt = 0, lowCursor = 0;
-  const win = [0, 1, 2].map(c => { const buf = new Float64Array(64 * W); buf.set(planes[c].subarray(0, winEnd * W)); return buf; });
-  const at = alloc(Uint32Array, stride * rows); at.fill(0xffffffff);
-  const lowAt = multiAreaSum > 0 ? alloc(Uint32Array, stride * rows) : null;
-  if (lowAt) lowAt.fill(0xffffffff);
-  const lows = multiAreaSum > 0 ? alloc(Float64Array, multiAreaSum * 3) : null;
-  for (let by = 0; by < rows; by++) {
-    const rowBlocks = byRow[by];
-    if (!rowBlocks.length) continue;
-    const y = by * 8;
-    if (Math.min(H, y + 32) > winEnd) {
-      const keep = winEnd - y, nextEnd = Math.min(H, y + 64);
-      for (let c = 0; c < 3; c++) {
-        if (keep > 0) win[c].copyWithin(0, (y - winTop) * W, (winEnd - winTop) * W);
-        win[c].set(planes[c].subarray(winEnd * W, nextEnd * W), keep * W);
-      }
-      winTop = y; winEnd = nextEnd;
+  const inArena = !!planes[0].arenaHandle, mark = inArena ? markArena() : 0;
+  try {
+    const win = inArena ? allocPlaneTrio(64 * W, Float64Array) : [0, 1, 2].map(() => new Float64Array(64 * W));
+    for (let c = 0; c < 3; c++) {
+      const wv = inArena ? win[c].view() : win[c], pv = inArena ? planes[c].view() : planes[c];
+      wv.set(pv.subarray(0, winEnd * W));
     }
-    for (let i = 0; i < rowBlocks.length; i++) {
-      const {id, bx} = rowBlocks[i], t = TRANSFORMS[id], w = t.width, h = t.height, bw = w >> 3, bh = h >> 3, area = bw * bh, size = w * h;
-      vk.block(win, winTop, bx * 8, y, W, w, h, 0, 2);
-      for (let c = 0; c < 3; c++) {
-        const tr = vk.coefficients(c, size);
-        if (area > 1) lows.set(lowFrequenciesScratch(tr, bw, bh), lowCursor + c * area);
-        planes[c].set(tr, writeAt);
+    const at = alloc(Uint32Array, stride * rows); at.fill(0xffffffff);
+    const lowAt = multiAreaSum > 0 ? alloc(Uint32Array, stride * rows) : null;
+    if (lowAt) lowAt.fill(0xffffffff);
+    const lows = multiAreaSum > 0 ? alloc(Float64Array, multiAreaSum * 3) : null;
+    for (let by = 0; by < rows; by++) {
+      const rowBlocks = byRow[by];
+      if (!rowBlocks.length) continue;
+      const y = by * 8;
+      if (Math.min(H, y + 32) > winEnd) {
+        const keep = winEnd - y, nextEnd = Math.min(H, y + 64);
+        for (let c = 0; c < 3; c++) {
+          const wv = inArena ? win[c].view() : win[c], pv = inArena ? planes[c].view() : planes[c];
+          if (keep > 0) wv.copyWithin(0, (y - winTop) * W, (winEnd - winTop) * W);
+          wv.set(pv.subarray(winEnd * W, nextEnd * W), keep * W);
+        }
+        winTop = y; winEnd = nextEnd;
       }
-      const cell = by * stride + bx;
-      at[cell] = writeAt;
-      writeAt += size;
-      if (area > 1) { lowAt[cell] = lowCursor; lowCursor += 3 * area; }
+      for (let i = 0; i < rowBlocks.length; i++) {
+        const {id, bx} = rowBlocks[i], t = TRANSFORMS[id], w = t.width, h = t.height, bw = w >> 3, bh = h >> 3, area = bw * bh, size = w * h;
+        vk.block(win, winTop, bx * 8, y, W, w, h, 0, 2);
+        if (area > 1) for (let c = 0; c < 3; c++) lows.set(lowFrequenciesScratch(vk.coefficients(c, size), bw, bh), lowCursor + c * area);
+        vk.store(planes, writeAt, size);
+        const cell = by * stride + bx;
+        at[cell] = writeAt;
+        writeAt += size;
+        if (area > 1) { lowAt[cell] = lowCursor; lowCursor += 3 * area; }
+      }
     }
-  }
-  return {planes, at, lows, lowAt};
+    return {planes, at, lows, lowAt};
+  } finally { if (inArena) releaseArena(mark); }
 }
 export function strategyTables(base, ids, options) {
   const tables = searchTables(base, options);
@@ -1264,6 +1385,7 @@ export function auditLevels(base, width, height, options, layout, answer) {
 }
 
 export function lazyStrategyImage(base, width, height, options, layout) {
+  options = strategyTeachingOptions(options, base);
   const stride = base.components[0].stride, built = new Map();
   let byRow = null;
   const rows = (by0, by1, compact = false) => {
@@ -1273,8 +1395,19 @@ export function lazyStrategyImage(base, width, height, options, layout) {
     for (let by = by0; by < Math.min(by1, byRow.length); by++) entries.push(...byRow[by]);
     return fixedStrategyImage(base, width, height, {...options, layout: entries, built, ...(compact && {compactBy0: by0, compactBy1: by1})}).image;
   };
-  return {width, height, components: base.components, layout, lazyStrategy: {rows, materialize: () => timed('materialize', () => fixedStrategyImage(base, width, height, {...options, layout}).image)}};
+  const meta = {base, layout, options, gaborish: base.rowsRecipe ?? null};
+  const {planes: _p, values: _v, planeRows: _r, dctPack: _d, devicePlanes: _dp, ...rest} = base;
+  const out = {...rest, width, height, components: base.components, layout,
+    ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && {teachMergedQuantField: mergedQuantField(options, base)}),
+    lazyStrategy: {rows, materialize: () => {
+      const img = timed('materialize', () => fixedStrategyImage(base, width, height, {...options, layout}).image);
+      if (img && typeof img === 'object') img[RECIPE_META] = meta;
+      return img;
+    }}};
+  out[RECIPE_META] = meta;
+  return out;
 }
+export const RECIPE_META = /* @__PURE__ */ Symbol('rapier-jxl.recipe');
 export {materialize} from './materialize.mjs';
 
 export {vbPackSigned, VB_SMALL, VB_ZD, VB_TOKENS, tableFor};

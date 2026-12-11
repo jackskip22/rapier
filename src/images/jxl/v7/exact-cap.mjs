@@ -29,7 +29,7 @@ const narrowPalette = ({data, width, height}) => Math.min(width, height) < 128 &
 const smallExactCouldWin = (bytes, input, effort) => {
   const {width, height} = input;
   if (!(effort < MEASURED_EFFORT) || captureExact(bytes)) return false;
-  return width * height <= SMALL_EXACT ? bytes.length * 8 > LOSSY_LINE * width * height : narrowPalette(input);
+  return width * height <= SMALL_EXACT && bytes.length * 8 > LOSSY_LINE * width * height || narrowPalette(input);
 };
 export async function smallExactBeside(bytes, input, effort, exactAt) {
   if (!smallExactCouldWin(bytes, input, effort)) return null;

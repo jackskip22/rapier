@@ -55,20 +55,6 @@ export function omitVendor(source, id) {
   const spans = node.arguments[2];
   return edits(source, [[spans.start, spans.end, `id === ${JSON.stringify(id)} ? [{name: ${JSON.stringify(BLANK_SPAN)}, source: ' '}] : ${source.slice(spans.start, spans.end)}`]]);
 }
-export function omitPdf(source) {
-  const calls = [], props = [];
-  walk(parse(source), node => {
-    if (node.type === 'ExpressionStatement' && node.expression.type === 'AwaitExpression') {
-      const call = node.expression.argument;
-      if (call.type === 'CallExpression' && call.callee.name === 'bundle' && call.arguments[0]?.value === 'interchange/pdf.mjs') calls.push([node.start, node.end, '']);
-    }
-    if (node.type === 'VariableDeclarator' && node.id?.name === 'globals' && node.init?.type === 'ObjectExpression') {
-      const ps = node.init.properties, i = ps.findIndex(p => (p.key?.value || p.key?.name) === 'RapierPdf');
-      if (i >= 0) props.push(i < ps.length - 1 ? [ps[i].start, ps[i + 1].start, ''] : [ps[i - 1].end, ps[i].end, '']);
-    }
-  });
-  return edits(source, [one(calls, 'PDF bundle call'), one(props, 'RapierPdf global')]);
-}
 export const fontRules = css => [...css.matchAll(/@font-face\{[^}]*\}/g)].filter(m => /font-family:["']?Geist(?: Mono)?["']?;/.test(m[0]));
 const packedStyles = a => JSON.parse(a.text('rapier-styles.json') || '[]').map(row => row.css).join('\n');
 const factoryFaces = a => a.spans.has('rapier-factory-fonts.js')
@@ -161,16 +147,12 @@ export const GROUPS = [
     carries: a => /["']?family["']?\s*:\s*["']Geist/.test(a.text('rapier-codecs.js'))},
   {id: 'plugins', name: 'Plug-in loader, maths and Mermaid manifests (not the engines it fetches)', edits: {'tools/build.mjs': s => omitLoader(s, 'shell/plugin-loader.js')},
     inputs: () => ['shell/plugin-loader.js'], carries: a => a.spans.has('rapier-plugin-loader.js')},
-  {id: 'pdf', name: 'PDF plug-in + resources', edits: {'tools/build.mjs': omitPdf},
-    inputs: () => ['interchange/pdf.mjs', 'interchange/pdf-resources.mjs'],
-    carries: a => modules(a).has('interchange/pdf.mjs') || modules(a).has('interchange/pdf-resources.mjs')},
   {id: 'styles', name: "Styles (core's rows: every editor/styles.json row no part carries; parts carry their own; the boot style stays)", edits: {'tools/build.mjs': omitStyles},
     inputs: (a, ctx) => ctx.styles.filter(row => !ctx.partStyleIds.has(row.id) && row.id !== 'rapier-font-style').map(row => row.path),
     carries: a => styleRecords(a).some(row => row.css.length > 0)},
   ...[
     ['lib-markdownit', 'DOMPurify, Turndown and the Markdown binding (the lib-markdownit element; markdown-it itself is in the editor runtime)'],
     ['lib-gpu-lexer', 'GPU syntax lexer'],
-    ['lib-acorn', 'Acorn JavaScript parser (the browser derivation)'],
   ].map(([id, name]) => ({id, name, edits: {'tools/build.mjs': source => omitVendor(source, id)},
     inputs: (a, ctx) => ctx.vendors[id === 'lib-markdownit' ? 'lib-dompurify' : id].concat(id === 'lib-markdownit' ? ctx.vendors['lib-turndown'] : []).map(name => 'shell/vendor/' + name),
     carries: vendorCarries(id)})),
@@ -314,8 +296,9 @@ export function report(r) {
     '## Reading it', '',
     '- Marginals do not add up: payloads share compression with their neighbours, and the build-derived search-cache identity moves with any edit to the build inputs. A negative marginal would mean growth.',
     '- The partition does add up, and it is the only table that does. A payload that crosses parts -- Draw lives in the editor runtime and the shared runtime -- is not another part to add to them.',
-    '- The encoder omission ships the decoder worker (adapter and refusal, no encoder); the styles build blanks core\'s style rows (the boot style stays; parts carry their own sheets); the PDF build drops the module and its global, not the export caller; the plug-in loader is the loader and its two manifests, not the maths and Mermaid engines fetched on demand.',
+    '- The encoder omission ships the decoder worker (adapter and refusal, no encoder); the styles build blanks core\'s style rows (the boot style stays; parts carry their own sheets); the plug-in loader is the loader and its two manifests, not the maths and Mermaid engines fetched on demand.',
     '- Draw is a fetched part, not a row: the page carries only draw/core, draw/edit and draw/font, which the kernel\'s document.draw imports, so no omission build exists for them.',
+    '- PDF import is a fetched part, not a row: it left the page for its own part (tools/parts.mjs) on 4 Dec, so no omission build exists for it.',
     '- A zero where a profile ships none of a payload is a measurement: that omission build is byte-identical to its baseline.',
     '- Each vendor omission leaves its packed element holding one blank span after the normal pinned derivation; the parser identities used by the search cache and all callers stay. The input column names the upstream files; the marginal measures the shipped derivation, not the upstream source size.',
     '- The gzip -9 column concatenates the listed inputs in the listed order: a proxy, not an allocation of the file.',

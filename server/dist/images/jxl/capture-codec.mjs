@@ -1,5 +1,8 @@
+const screens860 = () => globalThis.__RAPIER_JXL_SCREENS_860__ !== false;
 // SPDX-License-Identifier: MIT
+import {CAPTURE_DEFAULTS} from './v7/defaults.mjs';
 import {unit, stage, carried, journaling, unread, PASSED, journalJoin} from './step-journal.mjs';
+import {hasMemo, getMemo, setMemo, spaceKey} from './call-memo.mjs';
 import {BitWriter, packSigned} from './bits.mjs';
 import {captureHeld, exclusive, turn} from './turn.mjs';
 import {admitOptions, admitPixels, admitSize, admitOutputSize, answer, fault, guard} from './admit.mjs';
@@ -7,22 +10,29 @@ import {abortReason, hostShort} from './fault.mjs';
 import {fullFrame, groupLayout, groupRect, writeHeaderFields as generalHeader, writeModularFrameHeader as generalFrame, assembleCodestream as generalAssembly} from './frame.mjs';
 import {writeCaptureHeaderFields, writeCaptureFrameHeader, assembleCaptureCodestream, writeCaptureModularHeader} from './capture-headers.mjs';
 import {pixelKeys, screenColumns, screenCrop, screenRegions, viewPixels, writeScreenBackground} from './screen-crop.mjs';
-import {leaf, split, writeTree, writeModularHeader as generalModular} from './modular.mjs';
+import {leaf, split, writeTree, writeModularHeader as generalModular, setUiTinyTree} from './modular.mjs';
 import {WEIGHTED_PREDICTOR, WEIGHTED_PROPERTY} from './weighted-policy.mjs';
-import {kernelFail, captureFrameRows, capturePageGroupStats, captureCopies, captureHold, captureRelease, captureLiterals, captureScan, captureTextDelta, captureDenseTiles, treeArena, captureWeighted, captureStripMargin as stripMarginBpp, captureResidualCopies2d as has2dResidualCopies, captureWeightedLanes, captureColourGroup, captureWeightedPieces, capturePrune, captureNearestWalk, captureRowsModel, captureRowsBits, compileCaptureKernels, requireCaptureKernels, WEIGHTED_BANDS} from './capture-kernels.mjs';
+import {kernelFail, captureFrameRows, capturePageGroupStats, captureCopies, captureHold, captureRelease, captureRgbaShape, captureLiterals, captureScan, captureTextDelta, captureDenseTiles, treeArena, captureWeighted, captureStripMargin as stripMarginBpp, captureResidualCopies2d as has2dResidualCopies, captureWeightedLanes, captureColourGroup, captureWeightedPieces, capturePrune, captureNearestWalk, captureRowsModel, captureRowsBits, compileCaptureKernels, requireCaptureKernels, WEIGHTED_BANDS} from './capture-kernels.mjs';
 import {upTo, intervals, spatialLookup, LITERAL_CONFIGS, SMALL, log2x32, valueCounts, sortedCode, DISTANCE_CONFIGS, distancePrice, distanceCode, countTokens, writeChannels, learnedRuns, writeCaptureStream, letGoStreamKeys, setStreamLevel, setStreamProbe} from './capture-modular-stream.mjs';
-import {capturePatches, capturePeel, fillPatches, writeAtlasFrameHeader, writeCapturePatches, writePatchedFrameHeader} from './capture-patches.mjs';
-import {buildCode, writeHistograms, setSmallCoding, jobSmall} from './prefix.mjs';
+import {capturePatches, capturePeel, captureCardPeel, fillPatches, writeAtlasFrameHeader, writeCapturePatches, writePatchedFrameHeader} from './capture-patches.mjs';
+import {buildCode, compactCode, prefixCodeBits, hybridToken, uintConfig, writeHistograms, smallCoding, setSmallCoding, jobSmall} from './prefix.mjs';
+import {SCREEN_SPECIAL_DISTANCES} from './screen-codes.mjs';
+import {screenLike, sharedFlatSamples, screenFlatShortCircuit, screenCardPeel} from './screen-samples.mjs';
 import './prefix-small.mjs';
-import {steerLosslessNineGroup} from './search-models.mjs';
 
 const SMALL_FLOOR = 1 << 16, NEAREST_LIMIT = 4096, DIM = 1024, PALETTE_LIMIT = 16384, RARE_PALETTE = 8192, SMALL_PICTURE = 1 << 18;
 const NEVER = 1 << 30;
-export const DEFAULT_EFFORT = 3;
+export const DEFAULT_EFFORT = CAPTURE_DEFAULTS.effort;
 const PEEL_UP_TO = 2100000;
 const L3 = {indexDepth: 24, lazyUnder: NEVER, nice: NEVER, tree: {split: 96, min: 128, nodes: 48}, prices: 4, weighted: 'sample',
   palette: 'scan', routes: 'rare', alphaPlane: 'soft', patches: 'peel', peelLeast: 0.01, peelUpTo: PEEL_UP_TO, patchesAbove: 'one', smallBoth: true, floor: false, oneFrame: true, smallGroups: true, fineTiles: true, compareTiles: true, needs: [], textDelta: false,
   lane: true, channelsToo: true};
+const L3_ANS = (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true)
+  ? {...L3, ans: true, needs: ['ans']} : null;
+export const losslessE3 = () => (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) &&
+  globalThis.__RAPIER_JXL_LOSSLESS_E3 === true;
+const L3_ANS_E3 = L3_ANS && {...L3_ANS, indexDepth: 28, tree: {split: 96, min: 128, nodes: 56}, prices: 8};
+const l3Ans = () => ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && losslessE3()) ? L3_ANS_E3 : L3_ANS;
 const L4 = {...L3, textDelta: false, rowCopies: true, indexRamp: true, patches: 'peel', peelLeast: undefined, peelUpTo: Infinity, indexDepth: 64, tree: {split: 96, min: 128, nodes: 96}, prices: 50, routes: 'all', alphaPlane: 'all', floor: true, smallGroups: false, fineTiles: false, compareTiles: false};
 const L5 = {...L4, smallBoth: false, weighted: 'both', palette: 'both', rcts: [6]};
 function deepLevels() {
@@ -31,9 +41,9 @@ function deepLevels() {
   const NINE = [{peelLeast: 0}, {minCopy: 5}, {glyph: 10}, {common: 32}, {minCopy: 4}, {glyph: 24}, {common: 8}, {lazyUnder: 8},
     {learnRcts: [6, 0, 1, 2, 3, 4, 5], learn: {samples: 1 << 22}}, {signs: true, tree: {split: 32, min: 32, nodes: 384}}, {morton: true},
     {channels: true}, {indexPredict: true}];
-  const L8 = {...L7, also: NINE.slice(0, 4).map(delta => ({...L7, ...delta, delta}))};
-  const L9 = {...L7, needs: ['ans', 'trees', 'signs'], combine: true, also: NINE.map(delta => ({...L7, ...delta, delta}))};
-  return [L6, L7, L8, L9];
+  const E8 = {...L7, also: NINE.slice(0, 4).map(delta => ({...L7, ...delta, delta}))};
+  const E9 = {...L7, needs: ['ans', 'trees', 'signs'], combine: true, also: NINE.map(delta => ({...L7, ...delta, delta}))};
+  return [L6, L7, E8, E9];
 }
 const FLOOR2 = {...L3, smallBoth: false, lane: false, channelsToo: false, textDelta: false, indexDepth: 16, lazyUnder: 32, routes: 'one', alphaPlane: 'never', patches: false, patchesAbove: false, fineTiles: false, compareTiles: false};
 const L1 = {...L3, smallBoth: false, patchesAbove: false, compareTiles: false, lane: false, channelsToo: false, textDelta: false, routes: 'one', alphaPlane: 'never'};
@@ -49,6 +59,8 @@ let shapeFloor = null;
 export const CAPTURE_TOOLS = Symbol('capture tools');
 export const CAPTURE_TOOLS_LEAN = Object.freeze({top: 5, next: 'jpegxl/capture-complete'});
 let tools = CAPTURE_TOOLS_LEAN;
+let steerNine = null;
+export function useCaptureSteer(fn) { steerNine = fn; }
 const writeHeaderFields = typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true ? writeCaptureHeaderFields : generalHeader;
 const writeModularFrameHeader = typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true ? writeCaptureFrameHeader : generalFrame;
 const writeModularHeader = typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true ? writeCaptureModularHeader : generalModular;
@@ -80,7 +92,15 @@ function timed(stage, work) {
   }
 }
 if (typeof __RAPIER_JXL_PROBES__ === 'undefined') setStreamProbe({timed, timing: () => timing});
-const writeCodecChannels = (out, models, trace) => writeChannels(out, models, trace, (typeof __RAPIER_JXL_CAPTURE_LEAN__ === 'undefined' || !__RAPIER_JXL_CAPTURE_LEAN__) && L.ans ? tools.ans : null);
+const losslessScreens = () => !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) &&
+  !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) &&
+  !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true);
+const writeCodecChannels = (out, models, trace) => {
+  setUiTinyTree(Boolean(L.ui860));
+  try {
+    return writeChannels(out, models, trace, (typeof __RAPIER_JXL_CAPTURE_LEAN__ === 'undefined' || !__RAPIER_JXL_CAPTURE_LEAN__) && L.ans && !(screens860() && L.ui860 && models.reduce((sum, m) => sum + m.count, 0) <= 512) ? tools.ans : null);
+  } finally { setUiTinyTree(false); }
+};
 
 function scanColours(rgba, stride, x0, y0, w, h, limit, rows = false, blank = null) {
   if (limit === 0) return null;
@@ -146,16 +166,19 @@ function pruneSkewCopies(model, n) {
 }
 
 function paletteModel(colours, models, shape) {
-  for (const m of models) if (m.kind === 'index' && !m.group) timed('prune', () => pruneSkewCopies(m, colours.length));
+  const opt = (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true)) && Boolean(L.optLz);
+  if (!opt) for (const m of models) if (m.kind === 'index' && !m.group) timed('prune', () => pruneSkewCopies(m, colours.length));
   const n = colours.length, uses = captureLiterals(models, n);
   const morton = !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) &&
     !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && L.morton;
-  const {order, sorted, remap, commonCount} = buildPaletteOrder(colours, uses, L.common ?? 16, morton ? 'morton' : 'rgba', true);
+  let commonCut = L.common ?? 16;
+  if (screens860() && L.ui860 && L.common === undefined && opt && L.autoCommon8 && n <= 2048) commonCut = 8;
+  const {order, sorted, remap, commonCount} = buildPaletteOrder(colours, uses, commonCut, morton ? 'morton' : 'rgba', true);
   const rare = order.length - commonCount;
   const rows = m => ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && L.rowCopies ? channelModel(m.plane, m.width, m.height, 'rows', 1, models[0]?.minimum ?? 3, true, m.width, 0, false, true)
     : channelModel(m.plane, m.width, m.height, 'rows');
   let meta = paletteMeta(sorted, shape), model = rows(meta);
-  if (rare >= 16 && rare >= 2 * commonCount && rare <= NEAREST_LIMIT) {
+  if (rare >= 16 && rare >= 2 * commonCount && rare <= (opt ? PALETTE_LIMIT : NEAREST_LIMIT)) {
     const from = commonCount, walk = order.slice();
     walked(colours, order, from, walk);
     const path = new Uint32Array(walk.length);
@@ -167,7 +190,10 @@ function paletteModel(colours, models, shape) {
     }
   }
   captureLiterals(models, n, remap);
-  for (const m of models) timed('tree', () => learnContexts(m, remap, commonCount, order.length));
+  for (const m of models) {
+    timed('tree', () => learnContexts(m, remap, commonCount, order.length));
+    if (opt && m.optMatches) timed('copies', () => optLzContextReParse(m, remap, order.length));
+  }
   return {meta, model};
 }
 
@@ -255,7 +281,7 @@ function walked(colours, order, from, walk) {
 }
 
 function rowsBits({count, pieceValue: V, pieceDistance: D, pieceContext: C, classes}) {
-  return captureRowsBits(V, D, C, count, classes, (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__));
+  return captureRowsBits(V, D, C, count, classes, (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__));
 }
 function rowsPieces(values, w, h, contexts, classes, minimum) {
   const n = w * h, plain = {count: n, value: values, distance: new Int32Array(n), context: contexts};
@@ -295,13 +321,23 @@ function predictSmooth(plane, w, h, values, contexts, step) {
   }
 }
 
+const stripMargins = /* @__PURE__ */ new WeakMap();
 function useWeighted(plane, w, h) {
-  return stripMarginBpp(plane, w, h, h).chooseW;
+  const cached = stripMargins.get(plane);
+  if (cached !== undefined) return cached.chooseW ? 1 : 0;
+  const m = stripMarginBpp(plane, w, h, h);
+  if (typeof plane.constant === 'boolean') stripMargins.set(plane, m);
+  return m.chooseW;
 }
 function useWeightedGroup(planes, w, h) {
   if (w * h < 4096 || h < 8) return true;
   let sumM = 0;
-  for (let c = 0; c < 3; c++) if (!constantPlane(planes[c])) sumM += stripMarginBpp(planes[c], w, h, 2).marginBpp;
+  for (let c = 0; c < 3; c++) if (!constantPlane(planes[c])) {
+    const p = planes[c];
+    let m = stripMargins.get(p);
+    if (m === undefined) { m = stripMarginBpp(p, w, h, 2); if (typeof p.constant === 'boolean') stripMargins.set(p, m); }
+    sumM += m.marginBpp;
+  }
   return sumM > 0.02;
 }
 
@@ -355,11 +391,17 @@ function channelModel(plane, w, h, kind, step = 1, minimum = 3, weighted = true,
       split(11, 0, node(row * 3 + 1), split(11, -1, node(row * 3), split(11, -9, node(row * 3 + 1), node(row * 3 + 2))))) : node(0));
   } else { if (!fastSmooth) predictSmooth(plane, w, h, values, contexts, step); tree = smoothTree(leaves, step); classes = 16; }
   if (classes === 1) { tree.local = 0; leaves.push(tree); }
-  const {count, value: pieceValue, distance: pieceDistance, context: pieceContext} = kind === 'rows'
+  const useOptLz = !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) &&
+    !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) &&
+    !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) &&
+    kind === 'index' && searched && Boolean(L.optLz);
+  const opt = useOptLz ? optLzParse(values, stride, origin, w, h, minimum) : null;
+  const {count, value: pieceValue, distance: pieceDistance, context: pieceContext} = opt ?? (kind === 'rows'
     ? ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && rowCopies ? rowsPieces(values, w, h, contexts, classes, minimum) : {count: n, value: values, distance: new Int32Array(n), context: contexts}
-    : captureCopies(values, stride, origin, w, h, contexts, searched ? L.indexDepth : 0, minimum, scale, spatialLookup(w)[0], L.lazyUnder, L.nice);
-  const model = {kind, tree, leaves, classes, width: w, height: h, stride, origin, plane, minimum, count, pieceValue, pieceDistance, pieceContext};
-  if (kind === 'index' && searched) timed('prune', () => pruneCopies(model));
+    : captureCopies(values, stride, origin, w, h, contexts, searched ? L.indexDepth : 0, minimum, scale, spatialLookup(w)[0], L.lazyUnder, L.nice));
+  const model = {kind, tree, leaves, classes, width: w, height: h, stride, origin, plane, minimum, count, pieceValue, pieceDistance, pieceContext,
+    ...(opt && {optMatches: opt.matches, optPlane: opt.compact})};
+  if (kind === 'index' && searched && !opt) timed('prune', () => pruneCopies(model));
   return model;
 }
 
@@ -383,8 +425,8 @@ function gradientModel({count, value, distance, context}, plane, w, minimum) {
   return {kind: 'smooth', tree, leaves, classes: 16, width: w, plane, minimum, count, pieceValue: value, pieceDistance: distance, pieceContext: context};
 }
 const constantPlane = plane => { if (plane.constant !== undefined) return plane.constant; const v0 = plane[0]; for (let i = 1; i < plane.length; i++) if (plane[i] !== v0) return false; return true; };
-const activeSmallPalette = () => !L.combined && (!L.delta || Boolean(L.delta.common || L.delta.minCopy));
-const activeSmallChannels = () => !L.patches || L === L3 || Boolean(L.ans && !L.delta && !L.combined);
+const activeSmallPalette = (coding = null) => (!screenFlatShortCircuit() || !coding || L === coding.level || Boolean(L.ui860)) && !L.combined && (!L.delta || Boolean(L.delta.common || L.delta.minCopy || (screens860() && L.delta.optLz)));
+const activeSmallChannels = (coding = null) => !(screenFlatShortCircuit() && coding?.screenFlat) && (!L.patches || L === L3 || Boolean(L.ans && !L.delta && !L.combined));
 
 function compactRowsResiduals(plane, n, channels, p0, p1, values, contexts) {
   let score = 0;
@@ -416,7 +458,7 @@ function compactRowsModel(meta, mode, minimum, allowCopies) {
   const values = new Int32Array(m), contexts = new Uint8Array(m), tmpV = new Int32Array(m), tmpC = new Uint8Array(m);
   let bestP0 = 1, bestP1 = 5, bestScore = Infinity;
   if (mode === 1 || channels === 1) {
-    for (const p of [5, 1, 2, 0]) {
+    for (const p of (screens860() && L.ui860 ? (channels === 1 ? [1, 0] : [1, 5, 2, 0]) : [5, 1, 2, 0])) {
       const s = compactRowsResiduals(plane, n, channels, p, p, tmpV, tmpC);
       if (s < bestScore) { bestScore = s; bestP0 = bestP1 = p; }
     }
@@ -436,7 +478,7 @@ function compactRowsModel(meta, mode, minimum, allowCopies) {
     l0.local = 0; l1.local = 1; leaves.push(l1, l0);
     tree = split(2, 0, l1, l0); classes = 2;
   }
-  const canCopy = allowCopies && ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && m >= 12;
+  const canCopy = allowCopies && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__) && m >= 12;
   const pieces = canCopy ? rowsPieces(values, n, channels, contexts, classes, minimum) : {count: m, value: values, distance: new Int32Array(m), context: contexts};
   return {kind: 'rows', tree, leaves, classes, width: n, height: channels, stride: n, origin: 0, plane, minimum,
     count: pieces.count, pieceValue: pieces.value, pieceDistance: pieces.distance, pieceContext: pieces.context};
@@ -455,10 +497,11 @@ function buildPaletteOrder(colours, uses, commonCut, keyMode, retainOrder = fals
   const lumaKey = c => ((c & 255) * 299 + (c >>> 8 & 255) * 587 + (c >>> 16 & 255) * 114) * 256 + (c >>> 24);
   for (let i = 0, j = 0; i < n; i++) if (uses[i] && uses[i] < commonCut) {
     const c = colours[i];
-    const k = keyMode === 'morton' ? mortonKey(c) : keyMode === 'luma' ? lumaKey(c) : rgbaKey(c);
+    const k = keyMode === 'morton' ? mortonKey(c) : (keyMode === 'luma' || keyMode === 'lumaDesc' || keyMode === 'ycocg') ? lumaKey(c) : rgbaKey(c);
     keys[j++] = k * 65536 + i;
   }
   keys.sort();
+  if (keyMode === 'lumaDesc') keys.reverse();
   const order = new Int32Array(common.length + rare);
   order.set(common);
   for (let j = 0; j < rare; j++) order[common.length + j] = keys[j] % 65536;
@@ -466,6 +509,53 @@ function buildPaletteOrder(colours, uses, commonCut, keyMode, retainOrder = fals
     const walk = order.slice();
     walked(colours, order, common.length, walk);
     order.set(walk);
+  } else if ((keyMode === 'ycocg' || keyMode === 'octaveYcocg') && order.length >= 3 && order.length <= 256) {
+    const stepCost = (a, b) => {
+      const ar = a & 255, ag = a >>> 8 & 255, ab = a >>> 16 & 255, aco = ar - ab, at = ab + (aco >> 1), acg = ag - at, ay = at + (acg >> 1);
+      const br = b & 255, bg = b >>> 8 & 255, bb = b >>> 16 & 255, bco = br - bb, bt = bb + (bco >> 1), bcg = bg - bt, by = bt + (bcg >> 1);
+      const rc = d => d === 0 ? 1 : 3 + (32 - Math.clz32(packSigned(d)));
+      return rc(by - ay) + rc(bco - aco) + rc(bcg - acg);
+    };
+    const tspSlice = (fromIdx, toIdx) => {
+      if (toIdx - fromIdx < 2) return;
+      const rem = Array.from(order.subarray(fromIdx, toIdx)), w = [];
+      let prev = fromIdx > 0 ? colours[order[fromIdx - 1]] : colours[rem[0]];
+      while (rem.length) {
+        let bk = 0, bd = Infinity;
+        for (let k = 0; k < rem.length; k++) { const d = stepCost(prev, colours[rem[k]]); if (d < bd) { bd = d; bk = k; } }
+        const chosen = rem.splice(bk, 1)[0];
+        w.push(chosen); prev = colours[chosen];
+      }
+      for (let pass = 0; pass < 3; pass++) {
+        let imp = false;
+        for (let i = 0; i < w.length - 1; i++) {
+          const pA = i === 0 ? (fromIdx > 0 ? colours[order[fromIdx - 1]] : null) : colours[w[i - 1]];
+          for (let j = i + 1; j < w.length; j++) {
+            const pD = j + 1 < w.length ? colours[w[j + 1]] : null;
+            const oldC = (pA !== null ? stepCost(pA, colours[w[i]]) : 0) + (pD !== null ? stepCost(colours[w[j]], pD) : 0);
+            const newC = (pA !== null ? stepCost(pA, colours[w[j]]) : 0) + (pD !== null ? stepCost(colours[w[i]], pD) : 0);
+            if (newC < oldC) {
+              for (let l = i, r = j; l < r; l++, r--) { const t = w[l]; w[l] = w[r]; w[r] = t; }
+              imp = true;
+            }
+          }
+        }
+        if (!imp) break;
+      }
+      order.set(w, fromIdx);
+    };
+    if (keyMode === 'octaveYcocg') {
+      const allUsed = [];
+      for (let i = 0; i < n; i++) if (uses[i]) allUsed.push(i);
+      allUsed.sort((a, b) => uses[b] - uses[a] || lumaKey(colours[a]) - lumaKey(colours[b]));
+      order.set(allUsed);
+      const cutHi = commonCut === 2 ? 16 : 32;
+      for (let lo = 2; lo < Math.min(order.length, cutHi); lo *= 2) tspSlice(lo, Math.min(order.length, lo * 2));
+      if (order.length > cutHi) tspSlice(cutHi, order.length);
+    } else {
+      for (let lo = 2; lo < common.length; lo *= 2) tspSlice(lo, Math.min(common.length, lo * 2));
+      tspSlice(common.length, order.length);
+    }
   }
   const sorted = new Uint32Array(order.length), remap = new Int32Array(n);
   for (let j = 0; j < order.length; j++) { sorted[j] = colours[order[j]]; remap[order[j]] = j; }
@@ -483,26 +573,149 @@ function compactRampIndex(plane, stride, origin, w, h, remap, minimum) {
     plane: remapped, minimum, count: c.count, pieceValue: c.value, pieceDistance: c.distance, pieceContext: c.context.fill(0)};
 }
 
-function smallPaletteCandidates(colours, baseSnap, palShape) {
+function refinePaletteHuffman(cand, sortedCols) {
+  const m0Base = cand.models[0], m1Base = cand.models[1], mCols = sortedCols.length;
+  if (mCols < 4 || mCols > 128 || m0Base.classes !== 1 || m1Base.classes !== 1 || m0Base.count !== mCols * 3) return null;
+  const rP = new Int16Array(mCols), gP = new Int16Array(mCols), bP = new Int16Array(mCols);
+  for (let i = 0; i < mCols; i++) { const c = sortedCols[i]; rP[i] = c & 255; gP[i] = c >>> 8 & 255; bP[i] = c >>> 16 & 255; }
+  const [y0, y1, y2] = forwardRct([rP, gP, bP], 6);
+  const colCnt = new Uint32Array(mCols), cfg0 = uintConfig(2, 0, 0), cfg1 = uintConfig(1, 0, 1), lenCfg = uintConfig(0, 0, 0), tk = [0, 0, 0];
+  const tok0 = new Uint8Array(512), raw0 = new Uint8Array(512);
+  for (let v = 0; v < 512; v++) { hybridToken(cfg0, v, tk); tok0[v] = tk[0]; raw0[v] = tk[1]; }
+  const tok1 = new Uint8Array(mCols), raw1 = new Uint8Array(mCols);
+  let maxLit1 = 7;
+  for (let i = 0; i < mCols; i++) { hybridToken(cfg1, 2 * i, tk); tok1[i] = tk[0]; raw1[i] = tk[1]; if (tk[0] > maxLit1) maxLit1 = tk[0]; }
+  const minSym = maxLit1 + 1, baseFreq1 = new Uint32Array(minSym + 64);
+  for (let k = 0; k < m1Base.count; k++) {
+    if (m1Base.pieceDistance[k]) {
+      hybridToken(lenCfg, m1Base.pieceValue[k], tk);
+      if (minSym + tk[0] < baseFreq1.length) baseFreq1[minSym + tk[0]]++;
+    } else if ((m1Base.pieceValue[k] & 1) === 0) colCnt[m1Base.pieceValue[k] >>> 1]++;
+    else { hybridToken(cfg1, m1Base.pieceValue[k], tk); baseFreq1[tk[0]]++; }
+  }
+  const freq0 = new Uint32Array(64), freq1 = new Uint32Array(baseFreq1.length), used0 = [], used1 = [];
+  const perm = Int32Array.from({length: mCols}, (_, i) => i);
+  let cachedB1 = -1, cachedR1 = 0;
+  const computeIdxCost = () => {
+    freq1.set(baseFreq1);
+    let r1 = 0;
+    for (let pos = 0; pos < mCols; pos++) {
+      const cnt = colCnt[perm[pos]];
+      if (cnt) { freq1[tok1[pos]] += cnt; r1 += cnt * raw1[pos]; }
+    }
+    used1.length = 0;
+    for (let s = 0; s < freq1.length; s++) if (freq1[s]) used1.push(s);
+    const cd1 = compactCode(freq1, used1);
+    let b1 = prefixCodeBits(cd1.lengths, cd1.alphabetSize);
+    for (let i = 0; i < used1.length; i++) { const s = used1[i]; b1 += freq1[s] * cd1.lengths[s]; }
+    cachedB1 = b1; cachedR1 = r1;
+  };
+  const scorePerm = sameIdxBucket => {
+    freq0.fill(0);
+    let r0 = 0;
+    for (let x = 0; x < mCols; x++) {
+      const c = perm[x], prev = x ? perm[x - 1] : -1;
+      const d0 = packSigned(y0[c] - (x ? y0[prev] : 0));
+      const d1 = packSigned(y1[c] - (x ? y1[prev] : y0[c]));
+      const d2 = packSigned(y2[c] - (x ? y2[prev] : y1[c]));
+      freq0[tok0[d0]]++; freq0[tok0[d1]]++; freq0[tok0[d2]]++;
+      r0 += raw0[d0] + raw0[d1] + raw0[d2];
+    }
+    used0.length = 0;
+    for (let s = 0; s < 64; s++) if (freq0[s]) used0.push(s);
+    const cd0 = compactCode(freq0, used0);
+    let b0 = prefixCodeBits(cd0.lengths, cd0.alphabetSize);
+    for (let i = 0; i < used0.length; i++) { const s = used0[i]; b0 += freq0[s] * cd0.lengths[s]; }
+    if (!sameIdxBucket || cachedB1 < 0) computeIdxCost();
+    return b0 + r0 + cachedB1 + cachedR1;
+  };
+  let bestScore = scorePerm(false), anyImp = false;
+  for (let pass = 0; pass < 3; pass++) {
+    let imp = false;
+    for (let i = 1; i < mCols - 1; i++) {
+      for (let j = i + 1; j < mCols; j++) {
+        const sameB = tok1[i] === tok1[j] && raw1[i] === raw1[j];
+        const prevB1 = cachedB1, prevR1 = cachedR1;
+        const t = perm[i]; perm[i] = perm[j]; perm[j] = t;
+        const sc = scorePerm(sameB);
+        if (sc < bestScore) { bestScore = sc; imp = true; anyImp = true; }
+        else { perm[j] = perm[i]; perm[i] = t; cachedB1 = prevB1; cachedR1 = prevR1; }
+      }
+    }
+    if (!imp) break;
+  }
+  for (let i = 1; i < mCols; i++) {
+    const v = perm[i];
+    let bestPos = i;
+    for (let pos = 1; pos < mCols; pos++) {
+      if (pos === i) continue;
+      const prevB1 = cachedB1, prevR1 = cachedR1;
+      if (pos < i) { for (let k = i; k > pos; k--) perm[k] = perm[k - 1]; perm[pos] = v; }
+      else { for (let k = i; k < pos; k++) perm[k] = perm[k + 1]; perm[pos] = v; }
+      const loB = pos < i ? pos : i, hiB = pos < i ? i : pos;
+      const sc = scorePerm(tok1[loB] === tok1[hiB] && raw1[loB] === raw1[hiB]);
+      if (sc < bestScore) { bestScore = sc; bestPos = pos; anyImp = true; }
+      if (pos < i) { for (let k = pos; k < i; k++) perm[k] = perm[k + 1]; perm[i] = v; }
+      else { for (let k = pos; k > i; k--) perm[k] = perm[k - 1]; perm[i] = v; }
+      cachedB1 = prevB1; cachedR1 = prevR1;
+    }
+    if (bestPos !== i) {
+      if (bestPos < i) { for (let k = i; k > bestPos; k--) perm[k] = perm[k - 1]; perm[bestPos] = v; }
+      else { for (let k = i; k < bestPos; k++) perm[k] = perm[k + 1]; perm[bestPos] = v; }
+      computeIdxCost();
+    }
+  }
+  if (!anyImp) return null;
+  const inv = new Int32Array(mCols);
+  for (let i = 0; i < mCols; i++) inv[perm[i]] = i;
+  const rPl = new Int32Array(mCols * 3);
+  for (let i = 0; i < mCols; i++) { const c = perm[i]; rPl[i] = y0[c]; rPl[mCols + i] = y1[c]; rPl[2 * mCols + i] = y2[c]; }
+  const vals = new Int32Array(mCols * 3), ctxs = new Uint8Array(mCols * 3);
+  for (let y = 0; y < 3; y++) for (let x = 0; x < mCols; x++) {
+    const idx = y * mCols + x, W = x ? rPl[idx - 1] : y ? rPl[idx - mCols] : 0;
+    vals[idx] = packSigned(rPl[idx] - W);
+  }
+  const lf = leaf(1); lf.local = 0;
+  const m0 = {...m0Base, tree: lf, leaves: [lf], classes: 1, plane: rPl, count: mCols * 3, pieceValue: vals, pieceDistance: new Int32Array(mCols * 3), pieceContext: ctxs};
+  const pv1 = m1Base.pieceValue.slice();
+  for (let k = 0; k < m1Base.count; k++) if (!m1Base.pieceDistance[k] && (pv1[k] & 1) === 0) pv1[k] = 2 * inv[pv1[k] >>> 1];
+  return {transforms: cand.transforms, models: [m0, {...m1Base, pieceValue: pv1}]};
+}
+
+function smallPaletteCandidates(colours, baseSnap, palShape, coding = null) {
   const n = colours.length;
-  if (!activeSmallPalette() || n < 2 || n > 1024 || baseSnap.width * baseSnap.height > SMALL_FLOOR) return [];
+  if (!activeSmallPalette(coding) || n < 2 || n > 1024 || baseSnap.width * baseSnap.height > SMALL_FLOOR) return [];
   const cloneSnap = snap => ({
     kind: 'index', tree: leaf(0), leaves: [], classes: 1,
     width: snap.width, height: snap.height, stride: snap.stride, origin: snap.origin,
     plane: snap.plane, minimum: snap.minimum, count: snap.count,
     pieceValue: snap.pieceValue.slice(), pieceDistance: snap.pieceDistance.slice(),
     pieceContext: new Uint8Array(snap.count),
+    ...(snap.optMatches && {optMatches: snap.optMatches, optPlane: snap.optPlane}),
   });
   const scratch = cloneSnap(baseSnap);
-  if (!baseSnap.group) pruneSkewCopies(scratch, n);
+  if (!baseSnap.group && !L.optLz) pruneSkewCopies(scratch, n);
   const uses = captureLiterals([scratch], n);
   let totalLits = 0;
   for (let i = 0; i < n; i++) totalLits += uses[i];
   const stdCut = L.common ?? 16, scaledCut = Math.max(2, Math.min(stdCut, totalLits >> 5));
-  const orderSpecs = L.delta
-    ? [[stdCut, 'walk'], [scaledCut, 'morton']]
-    : [[stdCut, 'rgba'], [stdCut, 'walk'], [scaledCut, 'walk'], [scaledCut, 'morton']];
-  if (!L.delta && n <= 256) orderSpecs.push([Infinity, 'walk'], [Infinity, 'luma'], [1 << 30, 'rgba']);
+  if (screenFlatShortCircuit() && coding?.screenFlat && !(screens860() && L.ui860 && coding?.exactUi)) {
+    const ord = buildPaletteOrder(colours, uses, stdCut, 'walk'), meta = paletteMeta(ord.sorted, palShape);
+    const r = compactRowsModel(meta, palShape.channels > 1 ? 2 : 1, scratch.minimum, true);
+    const oneIdx = cloneSnap(scratch), oneTree = leaf(0);
+    oneTree.local = 0; oneIdx.tree = oneTree; oneIdx.leaves = [oneTree]; oneIdx.classes = 1;
+    captureLiterals([oneIdx], n, ord.remap);
+    return [{transforms: [meta.transform], models: [r, {...oneIdx, group: true}]}];
+  }
+  const deltaOnly = Boolean(L.delta && (!screens860() || L.delta.common || L.delta.minCopy));
+  const tinyOpt = screens860() && Boolean(L.ui860) && Boolean(L.optLz) && (L.common === undefined || L.common === 8) && baseSnap.width * baseSnap.height <= 1024 && n <= 256;
+  const orderSpecs = tinyOpt
+    ? (palShape.colour === 1
+        ? [[stdCut, 'lumaDesc'], [8, 'lumaDesc'], [stdCut, 'walk'], [Infinity, 'walk']]
+        : [[1, 'octaveYcocg'], [2, 'octaveYcocg'], [8, 'ycocg'], [stdCut, 'walk']])
+    : deltaOnly
+      ? [[stdCut, 'walk'], [scaledCut, 'morton']]
+      : [[stdCut, 'rgba'], [stdCut, 'walk'], [scaledCut, 'walk'], [scaledCut, 'morton'], ...(!deltaOnly && n <= 256 ? [[Infinity, 'walk'], [Infinity, 'luma'], [1 << 30, 'rgba']] : [])];
   const seenOrders = new Set(), orders = [];
   for (const [cut, mode] of orderSpecs) {
     const ord = buildPaletteOrder(colours, uses, cut, mode);
@@ -511,16 +724,78 @@ function smallPaletteCandidates(colours, baseSnap, palShape) {
     seenOrders.add(sig);
     orders.push({ord, smoothAll: cut >= 1 << 29});
   }
+  const tinyRgb = tinyOpt && palShape.colour === 3 && !palShape.alpha;
+  const buildYccMeta = sortedCols => {
+    const mCols = sortedCols.length, rP = new Int16Array(mCols), gP = new Int16Array(mCols), bP = new Int16Array(mCols);
+    for (let i = 0; i < mCols; i++) { const c = sortedCols[i]; rP[i] = c & 255; gP[i] = c >>> 8 & 255; bP[i] = c >>> 16 & 255; }
+    const tr = forwardRct([rP, gP, bP], 6), rPl = new Int32Array(mCols * 3);
+    for (let ch = 0; ch < 3; ch++) rPl.set(tr[ch], ch * mCols);
+    return {plane: rPl, width: mCols, height: 3, transform: {type: 'palette', beginC: 0, numC: 3, nbColors: mCols}};
+  };
   const out = [];
   for (let oi = 0; oi < orders.length; oi++) {
     const {ord, smoothAll} = orders[oi], meta = paletteMeta(ord.sorted, palShape);
     const r1 = compactRowsModel(meta, 1, scratch.minimum, true);
     const r2 = palShape.channels > 1 ? compactRowsModel(meta, 2, scratch.minimum, true) : null;
-    const oneIdx = cloneSnap(scratch);
-    const oneTree = leaf(0); oneTree.local = 0; oneIdx.tree = oneTree; oneIdx.leaves = [oneTree]; oneIdx.classes = 1;
-    captureLiterals([oneIdx], n, ord.remap);
-    out.push({transforms: [meta.transform], models: [r1, {...oneIdx, group: true}]});
-    if (r2) out.push({transforms: [meta.transform], models: [r2, {...oneIdx, group: true}]});
+    const makeOneIdx = maxD => {
+      const idx = cloneSnap(scratch), oneTree = leaf(0);
+      oneTree.local = 0; idx.tree = oneTree; idx.leaves = [oneTree]; idx.classes = 1;
+      captureLiterals([idx], n, ord.remap);
+      if (idx.optMatches) optLzContextReParse(idx, ord.remap, ord.totalCount, maxD);
+      return {...idx, group: true};
+    };
+    const idxVariants = tinyOpt && oi < 3 && scratch.optMatches ? [makeOneIdx(0), makeOneIdx(4), makeOneIdx(2)] : [makeOneIdx(0)];
+    for (const oneIdx of idxVariants) {
+      out.push({transforms: [meta.transform], models: [r1, oneIdx]});
+      if (r2 && !tinyRgb) out.push({transforms: [meta.transform], models: [r2, oneIdx]});
+      if (tinyRgb) {
+        const yMeta = buildYccMeta(ord.sorted), rr1 = compactRowsModel(yMeta, 1, scratch.minimum, true), rr2 = compactRowsModel(yMeta, 2, scratch.minimum, true);
+        const yTfs = [{type: 'rct', beginC: 0, rctType: 6}, yMeta.transform];
+        const baseYccCand = {transforms: yTfs, models: [rr1, oneIdx], sortedCols: ord.sorted};
+        out.push(baseYccCand, {transforms: yTfs, models: [rr2, oneIdx]});
+        const iw = oneIdx.width, ih = oneIdx.height, inpx = iw * ih, minL = oneIdx.minimum, cRef = new Uint8Array(inpx);
+        for (let k = 0, pos = 0; k < oneIdx.count; k++) {
+          const d = oneIdx.pieceDistance[k];
+          if (d) { const l = oneIdx.pieceValue[k] + minL; for (let t = 0; t < l; t++) if (pos - d + t >= 0) cRef[pos - d + t] = 1; pos += l; }
+          else pos++;
+        }
+        const mCols = ord.sorted.length, sPl = yMeta.plane;
+        const c0 = new Int16Array(inpx), c1 = new Int16Array(inpx), c2 = new Int16Array(inpx);
+        for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) {
+          const pi = y * iw + x, ci = ord.remap[baseSnap.plane[baseSnap.origin + y * baseSnap.stride + x]];
+          c0[pi] = sPl[ci]; c1[pi] = sPl[mCols + ci]; c2[pi] = sPl[2 * mCols + ci];
+        }
+        const selOk = (pl, x, y) => {
+          const i = y * iw + x, W = x ? pl[i - 1] : y ? pl[i - iw] : 0, N = y ? pl[i - iw] : W, NW = x && y ? pl[i - iw - 1] : W;
+          return (Math.abs(N - NW) < Math.abs(W - NW) ? W : N) === pl[i];
+        };
+        let hits = 0;
+        const npv = oneIdx.pieceValue.slice(), usedCol = new Uint8Array(mCols);
+        for (let k = 0, pos = 0; k < oneIdx.count; k++) {
+          const d = oneIdx.pieceDistance[k];
+          if (d) {
+            const l = oneIdx.pieceValue[k] + minL;
+            for (let t = 0; t < l; t++) { const sp = pos + t; usedCol[ord.remap[baseSnap.plane[baseSnap.origin + ((sp / iw) | 0) * baseSnap.stride + (sp % iw)]]] = 1; }
+            pos += l; continue;
+          }
+          const x = pos % iw, y = (pos / iw) | 0;
+          if (pos > 0 && !cRef[pos] && npv[k] >= 2 && selOk(c0, x, y) && selOk(c1, x, y) && selOk(c2, x, y)) { npv[k] = 1; hits++; }
+          else usedCol[npv[k] >>> 1] = 1;
+          pos++;
+        }
+        if (hits >= 1) {
+          const keptCols = [], colMap = new Int32Array(mCols);
+          for (let ci = 0; ci < mCols; ci++) if (usedCol[ci]) { colMap[ci] = keptCols.length; keptCols.push(ord.sorted[ci]); }
+          const kc = keptCols.length, kSorted = Uint32Array.from(keptCols);
+          if (kc < mCols) for (let k = 0; k < oneIdx.count; k++) if (!oneIdx.pieceDistance[k] && npv[k] !== 1) npv[k] = 2 * colMap[npv[k] >>> 1];
+          const pMeta = buildYccMeta(kSorted);
+          pMeta.transform = {type: 'palette', beginC: 0, numC: 3, nbColors: kc, nbDeltas: 0, predictor: 4};
+          const pTfs = [{type: 'rct', beginC: 0, rctType: 6}, pMeta.transform];
+          const pr1 = compactRowsModel(pMeta, 1, scratch.minimum, true);
+          out.push({transforms: pTfs, models: [pr1, {...oneIdx, pieceValue: npv}], sortedCols: kSorted});
+        }
+      }
+    }
     if (smoothAll && baseSnap.width * baseSnap.height <= 16384) {
       const ramp = compactRampIndex(baseSnap.plane, baseSnap.stride, baseSnap.origin, baseSnap.width, baseSnap.height, ord.remap, scratch.minimum);
       out.push({transforms: [meta.transform], models: [r2 ?? r1, ramp]});
@@ -532,6 +807,7 @@ function smallPaletteCandidates(colours, baseSnap, palShape) {
       L = {...L, tree: {split: 320, min: 64, nodes: 12}};
       try { learnContexts(lrnIdx, ord.remap, ord.commonCount, ord.totalCount); } finally { L = prevL; }
       if (lrnIdx.classes > 1) {
+        if (lrnIdx.optMatches) optLzContextReParse(lrnIdx, ord.remap, ord.totalCount, 0);
         out.push({transforms: [meta.transform], models: [r1, {...lrnIdx, group: false}]});
         if (r2) out.push({transforms: [meta.transform], models: [r2, {...lrnIdx, group: true}]});
       }
@@ -543,7 +819,7 @@ function smallPaletteCandidates(colours, baseSnap, palShape) {
 const COMPACT_WEIGHTED_CUTS = [-12, -1, 0, 11];
 function smallChannelCandidates(rgba, stride, x, y, w, h, shape, coding) {
   const n = w * h;
-  if (!activeSmallChannels() || n > SMALL_FLOOR || coding.pixels > SMALL_FLOOR || coding.maxError !== 0 || L.gradient) return [];
+  if (!activeSmallChannels(coding) || n > SMALL_FLOOR || coding.pixels > SMALL_FLOOR || coding.maxError !== 0 || L.gradient) return [];
   const alphaPlane = shape.alpha ? samplePlane(rgba, stride, x, y, w, h, 3) : null;
   const spatial = spatialLookup(w)[0], copyDepth = Math.min(L.indexDepth || 16, 16);
   const withChainCopies = model => {
@@ -653,7 +929,7 @@ function* groupChannels(rgba, stride, x, y, w, h, shape, coding, single = false,
   const scanned = !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !single ? answered?.get(answerKey(x, y, w, h, 10, 'scan')) : undefined;
   const groupCachedScan = coding.groupScanKnown ? coding.groupScanValue : undefined;
   const kept = !single && groupCachedScan === undefined && scanned === undefined && sized.pixels === rgba ? takeScan(`${x},${y},${w},${h}`) : undefined;
-  const scan = single || ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true)) && paletteChannels ? null : groupCachedScan !== undefined ? groupCachedScan : scanned !== undefined ? scanned : kept !== undefined ? kept : groupScan(rgba, stride, x, y, w, h);
+  const scan = single || ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true)) && (paletteChannels || (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && L.noGroupScan) ? null : groupCachedScan !== undefined ? groupCachedScan : scanned !== undefined ? scanned : kept !== undefined ? kept : groupScan(rgba, stride, x, y, w, h);
   if (coding.groupScanCache && !single && !paletteChannels) { coding.groupScanKnown = true; coding.groupScanValue = scan; }
   if (scan) {
     const index = timed('copies', () => channelModel(scan.indices, w, h, 'index', 1, L.minCopy ?? 3)); index.group = true;
@@ -728,6 +1004,11 @@ function* groupChannels(rgba, stride, x, y, w, h, shape, coding, single = false,
         yield* colour(planes[1], 'blue-green', planes[1] === singletonPlane ? null : 'weighted');
         yield* colour(planes[2], 'red-green', planes[2] === singletonPlane ? null : 'weighted');
       } else {
+        if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) &&
+            (mode === 'learned' || mode === 'runs') && !ownWp && tools.trees?.warm) {
+          const batch = planes.filter((p, idx) => !constantPlane(p) && !take(COLOUR_CHANNELS[idx]));
+          if (batch.length >= 2) timed('weighted', () => tools.trees.warm(batch, w, h));
+        }
         const greenWeighted = yield* colour(planes[0], 'green');
         yield* colour(planes[1], 'blue-green', greenWeighted ? 'weighted' : null);
         yield* colour(planes[2], 'red-green', greenWeighted ? 'weighted' : null);
@@ -1064,13 +1345,15 @@ function* groupCandidatesSteps(write, pixels, stride, x, y, w, h, shape, coding,
       {mode: 'lane', single, rct: 10}, ...(shape.alpha ? [{mode: 'sample', single, rct: topRct}] : []));
     seen = new Set(!fallback ? [`${capturePredictorModes(L)[0]}/${first.rct}/${+single}`] : []);
   }
-  if (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) &&
-      !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) &&
-      !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) &&
-      L.learnedNine && !L.groupWp && !first.palette && shape.colour === 3 && !shape.alpha && coding.maxError === 0 && w * h > 65536) {
-    const plan = steerLosslessNineGroup(pixels, stride, x, y, w, h, L.learnedNine[0], L.learnedNine[1]);
+  if (steerNine && L.learnedNine && !L.groupWp && !first.palette && shape.colour === 3 &&
+      (!shape.alpha || L.learnedNine[3]) &&
+      coding.maxError === 0 && w * h > 65536) {
+    const plan = shape.alpha
+      ? {keepFixed: false, allLearned: false, keepR1: false}
+      : steerNine(pixels, stride, x, y, w, h, L.learnedNine[0], L.learnedNine[1]);
     if (!plan.allLearned || !plan.keepFixed) {
-      const firstNine = L.learnSets?.[0]?.learn, r0 = L.learnedNine[0], r1 = L.learnedNine[1], eightLearn = L.learnSets?.[2]?.learn;
+      const firstNine = L.learnSets?.[0]?.learn, r0 = L.learnedNine[0], r1 = L.learnedNine[1];
+      const eightLearn = L.learnSets?.[L.learnedNine[2] ?? 2]?.learn;
       const filtered = choices.filter(c => {
         if (c.mode !== 'learned') return plan.keepFixed;
         if (plan.allLearned) return true;
@@ -1134,7 +1417,7 @@ function* groupCandidatesSteps(write, pixels, stride, x, y, w, h, shape, coding,
   if (((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true))) paletteChannels = false;
   if (fallback && !best) { if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true)) label = 'fixed'; keep(write(yield* fixed(), planned)); }
   if (!coding.legacy && single && coding.pixels <= SMALL_FLOOR && first.paletteSnap && coding.maxError === 0) {
-    for (const cand of smallPaletteCandidates(first.paletteSnap.colours, first.paletteSnap.snap, shape)) keep(write(cand, planned));
+    for (const cand of smallPaletteCandidates(first.paletteSnap.colours, first.paletteSnap.snap, shape, coding)) keep(write(cand, planned));
   }
   if (!coding.legacy && single && coding.pixels <= SMALL_FLOOR && !first.palette && coding.maxError === 0 && !L.gradient) {
     for (const cand of smallChannelCandidates(pixels, stride, x, y, w, h, shape, coding)) keep(write(cand, planned));
@@ -1145,14 +1428,10 @@ function* groupCandidatesSteps(write, pixels, stride, x, y, w, h, shape, coding,
 }
 
 function shapeOf(keys, margin = keys[0], rgb = false, width = keys.length, height = 1, stride = width, origin = 0) {
-  let grey = !rgb && !((margin ^ margin >>> 8) & 0xffff), opaque = margin >>> 24 === 255;
-  for (let y = 0; y < height && (grey || opaque); y++) {
-    for (let i = origin + y * stride, end = i + width; i < end && (grey || opaque); i++) {
-      const key = keys[i];
-      if (key >>> 24 !== 255) opaque = false;
-      if ((key ^ key >>> 8) & 0xffff) grey = false;
-    }
-  }
+  const floor = !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) ? shapeFloor : null;
+  let grey = !rgb && !(floor?.colour >= 3) && !((margin ^ margin >>> 8) & 0xffff);
+  let opaque = !floor?.alpha && margin >>> 24 === 255;
+  if (grey || opaque) ({grey, opaque} = captureRgbaShape(keys, width, height, stride, origin, grey, opaque));
   return shapeFrom(grey, opaque);
 }
 export function captureStillShape(data, width, height, floor = null) { if (typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) return null;
@@ -1214,6 +1493,374 @@ function* takeSteps({asked, handle}, gpu) { if (typeof __RAPIER_JXL_CAPTURE_LEAN
   if (Array.isArray(given) && given.length === asked.length) asked.forEach((key, i) => gpu.map.set(key, given[i]));
 }
 
+const OPT_TOK = [0, 0, 0];
+let optTables = null;
+const optLzTables = () => optTables ||= (() => {
+  const dist = uintConfig(7, 2, 0), len = uintConfig(4, 1, 1), tok = new Uint8Array(257), raw = new Uint8Array(257), t = [0, 0, 0];
+  for (let i = 0; i <= 256; i++) { hybridToken(len, i, t); tok[i] = Math.min(127, t[0]); raw[i] = t[1]; }
+  return {dist, len, lenTok: {tok, raw}};
+})();
+function findOptMatches(plane, w, h, minLen, maxChain = 64, spCap = 32) {
+  const n = w * h, [, sCodes] = spatialLookup(w), sLen = sCodes.length, spDists = [];
+  for (let i = 0; i < SCREEN_SPECIAL_DISTANCES.length && spDists.length < spCap; i += 2) {
+    const d = SCREEN_SPECIAL_DISTANCES[i] + w * SCREEN_SPECIAL_DISTANCES[i + 1];
+    if (d >= 1 && !spDists.includes(d)) spDists.push(d);
+  }
+  const topSp = Int32Array.from(spDists), runLen = new Int32Array(n), upRun = new Int32Array(n);
+  if (n) {
+    runLen[n - 1] = 1;
+    for (let i = n - 2; i >= 0; i--) runLen[i] = plane[i] === plane[i + 1] ? runLen[i + 1] + 1 : 1;
+    for (let i = n - 1; i >= w; i--) upRun[i] = plane[i] === plane[i - w] ? (i + 1 < n ? upRun[i + 1] + 1 : 1) : 0;
+  }
+  const HBITS = 17, HMASK = (1 << HBITS) - 1, MAX_MATCH = 2048;
+  const head3 = new Int32Array(1 << HBITS).fill(-1), prev3 = new Int32Array(n).fill(-1), mOff = new Int32Array(n + 1);
+  let cap = Math.max(1024, n), cD = new Int32Array(cap), cL = new Int32Array(cap), cLen = 0, maxD = 1;
+  const push = (d, l) => {
+    if (cLen === cap) { cap <<= 1; const nd = new Int32Array(cap), nl = new Int32Array(cap); nd.set(cD); nl.set(cL); cD = nd; cL = nl; }
+    cD[cLen] = d; cL[cLen] = l; cLen++;
+    if (d > maxD) maxD = d;
+  };
+  const hash3 = i => (Math.imul(plane[i] ^ Math.imul(plane[i + 1], 0x9e3779b1) ^ Math.imul(plane[i + 2], 0x85ebca77), 0x27d4eb2f) >>> (32 - HBITS)) & HMASK;
+  const nearAll = Boolean(L.ui860) && n <= 1024;
+  for (let i = 0; i < n; ) {
+    mOff[i] = cLen;
+    const rem = n - i;
+    if (rem < minLen) { i++; continue; }
+    const v0 = plane[i];
+    if (i && plane[i - 1] === v0 && runLen[i] >= 64) {
+      const rl = runLen[i];
+      push(1, rl);
+      if (i + 2 < n) { const h3 = hash3(i); prev3[i] = head3[h3]; head3[h3] = i; }
+      const skipTo = i + rl - 4;
+      for (let t = i + 1; t < skipTo; t++) mOff[t] = cLen;
+      if (skipTo - 1 > i && skipTo + 1 < n) { const h3 = hash3(skipTo - 1); prev3[skipTo - 1] = head3[h3]; head3[h3] = skipTo - 1; }
+      i = skipTo; continue;
+    }
+    const v1 = plane[i + 1], v2 = plane[i + 2], lim = rem < MAX_MATCH ? rem : MAX_MATCH;
+    let bestL = minLen - 1;
+    if (i && plane[i - 1] === v0 && runLen[i] > bestL) { const l = runLen[i] < lim ? runLen[i] : lim; push(1, l); bestL = l; }
+    if (upRun[i] >= minLen && (nearAll || upRun[i] > bestL)) { const l = upRun[i] < lim ? upRun[i] : lim; push(w, l); if (l > bestL) bestL = l; }
+    if (bestL < lim) {
+      for (let k = 0; k < topSp.length; k++) {
+        const d = topSp[k];
+        if (d > i || d === 1 || d === w) continue;
+        const j = i - d, keepNear = nearAll && k < 6;
+        if ((!keepNear && plane[j + bestL] !== plane[i + bestL]) || plane[j] !== v0 || plane[j + 1] !== v1 || plane[j + 2] !== v2) continue;
+        let l = 3;
+        while (l < lim && plane[j + l] === plane[i + l]) l++;
+        if (keepNear ? l >= minLen : l > bestL) { push(d, l); if (l > bestL) { bestL = l; if (bestL >= lim && !keepNear) break; } }
+      }
+    }
+    const h3 = hash3(i);
+    if (bestL < lim && bestL < 256) {
+      for (let j = head3[h3], steps = 0; j >= 0 && steps < maxChain; j = prev3[j], steps++) {
+        if (plane[j + bestL] !== plane[i + bestL] || plane[j] !== v0 || plane[j + 1] !== v1 || plane[j + 2] !== v2) continue;
+        let l = 3;
+        while (l < lim && plane[j + l] === plane[i + l]) l++;
+        if (l > bestL) { push(i - j, l); bestL = l; if (bestL >= 256 || bestL >= lim) break; }
+      }
+    }
+    prev3[i] = head3[h3]; head3[h3] = i;
+    i++;
+  }
+  mOff[n] = cLen;
+  return {mOff, cD: cD.subarray(0, cLen), cL: cL.subarray(0, cLen), sCodes, sLen, maxD};
+}
+function optDpParse(n, matches, minLen, litBitArr, lenBitFn, distBitFn, plane, remPlane, pixCtx) {
+  const {mOff, cD, cL} = matches, dp = new Float64Array(n + 1), cLen = new Int32Array(n), cDist = new Int32Array(n);
+  dp[n] = 0;
+  for (let i = n - 1; i >= 0; i--) {
+    let best = litBitArr[i] + dp[i + 1], bL = 0, bD = 0;
+    for (let k = mOff[i], e = mOff[i + 1]; k < e; k++) {
+      const d = cD[k], maxL = cL[k], dc = distBitFn(d);
+      let c = dc + lenBitFn(i, maxL) + dp[i + maxL];
+      if (c < best) { best = c; bL = maxL; bD = d; }
+      if (maxL > minLen) {
+        c = dc + lenBitFn(i, maxL - 1) + dp[i + maxL - 1];
+        if (c < best) { best = c; bL = maxL - 1; bD = d; }
+        if (maxL - 2 >= minLen) { c = dc + lenBitFn(i, maxL - 2) + dp[i + maxL - 2]; if (c < best) { best = c; bL = maxL - 2; bD = d; } }
+        if (maxL <= 24) for (let l = minLen; l < maxL - 2; l++) { c = dc + lenBitFn(i, l) + dp[i + l]; if (c < best) { best = c; bL = l; bD = d; } }
+        else { c = dc + lenBitFn(i, minLen) + dp[i + minLen]; if (c < best) { best = c; bL = minLen; bD = d; } }
+      }
+    }
+    dp[i] = best; cLen[i] = bL; cDist[i] = bD;
+  }
+  let count = 0;
+  for (let i = 0; i < n; ) { count++; i += cDist[i] ? cLen[i] : 1; }
+  const value = new Int32Array(count), distance = new Int32Array(count), context = new Uint8Array(count);
+  for (let i = 0, k = 0; i < n; k++) {
+    if (pixCtx) context[k] = pixCtx[i];
+    if (cDist[i]) { value[k] = cLen[i] - minLen; distance[k] = cDist[i]; i += cLen[i]; }
+    else { value[k] = 2 * (remPlane ? remPlane[i] : plane[i]); distance[k] = 0; i++; }
+  }
+  return {count, value, distance, context};
+}
+function optDpParseLut(n, matches, minLen, litBitArr, lenTable, distTable, plane, remPlane, pixCtx, lenFallback) {
+  const {mOff, cD, cL} = matches, dp = new Float64Array(n + 1), cLen = new Int32Array(n), cDist = new Int32Array(n);
+  const fullLen = n <= 4096;
+  dp[n] = 0;
+  for (let i = n - 1; i >= 0; i--) {
+    let best = litBitArr[i] + dp[i + 1], bL = 0, bD = 0;
+    const lBase = (pixCtx ? pixCtx[i] * 2049 : 0) - minLen;
+    for (let k = mOff[i], e = mOff[i + 1]; k < e; k++) {
+      const d = cD[k], dc = distTable[d];
+      if (dc >= 1e8) continue;
+      const maxL = cL[k];
+      if (fullLen && maxL <= 64) {
+        for (let l = minLen; l <= maxL; l++) { const c = dc + lenTable[lBase + l] + dp[i + l]; if (c < best) { best = c; bL = l; bD = d; } }
+        continue;
+      }
+      let c = dc + (maxL - minLen <= 2048 ? lenTable[lBase + maxL] : lenFallback(i, maxL - minLen)) + dp[i + maxL];
+      if (c < best) { best = c; bL = maxL; bD = d; }
+      if (maxL > minLen) {
+        const l1 = maxL - 1, l2 = maxL - 2;
+        c = dc + (l1 - minLen <= 2048 ? lenTable[lBase + l1] : lenFallback(i, l1 - minLen)) + dp[i + l1];
+        if (c < best) { best = c; bL = l1; bD = d; }
+        if (l2 >= minLen) { c = dc + (l2 - minLen <= 2048 ? lenTable[lBase + l2] : lenFallback(i, l2 - minLen)) + dp[i + l2]; if (c < best) { best = c; bL = l2; bD = d; } }
+        if (maxL <= 24) for (let l = minLen; l < l2; l++) { c = dc + lenTable[lBase + l] + dp[i + l]; if (c < best) { best = c; bL = l; bD = d; } }
+        else { c = dc + lenTable[lBase + minLen] + dp[i + minLen]; if (c < best) { best = c; bL = minLen; bD = d; } }
+      }
+    }
+    dp[i] = best; cLen[i] = bL; cDist[i] = bD;
+  }
+  let count = 0;
+  for (let i = 0; i < n; ) { count++; i += cDist[i] ? cLen[i] : 1; }
+  const value = new Int32Array(count), distance = new Int32Array(count), context = new Uint8Array(count);
+  for (let i = 0, k = 0; i < n; k++) {
+    if (pixCtx) context[k] = pixCtx[i];
+    if (cDist[i]) { value[k] = cLen[i] - minLen; distance[k] = cDist[i]; i += cLen[i]; }
+    else { value[k] = 2 * (remPlane ? remPlane[i] : plane[i]); distance[k] = 0; i++; }
+  }
+  return {count, value, distance, context};
+}
+function buildDistLut(maxD, sCodes, sLen, dBit, OPT_DIST_CFG, allowDist = null) {
+  const lut = new Float32Array(maxD + 1);
+  if (!dBit) {
+    for (let d = 1; d <= maxD; d++) {
+      const sc = d < sLen && sCodes[d] >= 0 ? sCodes[d] : -1;
+      lut[d] = sc >= 0 ? (sc < 2 ? 3 : sc < 12 ? 5.5 : 8) : 7.5 + Math.log2(d + 120);
+    }
+    return lut;
+  }
+  const dTok = new Uint8Array(2048), dRaw = new Uint8Array(2048);
+  for (let v = 0; v < 2048; v++) { hybridToken(OPT_DIST_CFG, v, OPT_TOK); dTok[v] = Math.min(255, OPT_TOK[0]); dRaw[v] = OPT_TOK[1]; }
+  for (let d = 1; d <= maxD; d++) {
+    if (allowDist && !allowDist.has(d)) { lut[d] = 1e9; continue; }
+    if (d < sLen && sCodes[d] >= 0) { lut[d] = dBit[sCodes[d]]; continue; }
+    const ds = d + 119;
+    if (ds < 2048) lut[d] = dBit[dTok[ds]] + dRaw[ds];
+    else { hybridToken(OPT_DIST_CFG, ds, OPT_TOK); lut[d] = dBit[Math.min(255, OPT_TOK[0])] + OPT_TOK[1]; }
+  }
+  return lut;
+}
+function optLzParse(values, stride, origin, w, h, minLen) {
+  const {dist: OPT_DIST_CFG, len: OPT_LEN_CFG, lenTok: OPT_LEN_TOK} = optLzTables();
+  const n = w * h, uiMode = Boolean(L.ui860), fast = uiMode && Boolean(L.optFast) && n > 65536;
+  let compact = values;
+  if (stride !== w || origin !== 0 || !(values instanceof Uint16Array)) {
+    compact = new Uint16Array(n);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) compact[y * w + x] = values[origin + y * stride + x];
+  }
+  let top = 0;
+  for (let i = 0; i < n; i++) if (compact[i] > top) top = compact[i];
+  const nCol = top + 1;
+  let matches = null;
+  const maxChain = uiMode ? (L.optChain ?? (fast ? 12 : 64)) : 64, spCap = fast ? 14 : 32;
+  const cacheMap = stepCache?.optMatches && values !== baseBuffer ? stepCache.optMatches : null;
+  const cacheKey = cacheMap ? `${stride}:${origin}:${w}:${h}:${minLen}:${maxChain}:${uiMode ? 1 : 0}` : null;
+  if (cacheMap) {
+    const byBuf = cacheMap.get(values);
+    matches = byBuf?.get(cacheKey) ?? null;
+  }
+  if (!matches) {
+    matches = findOptMatches(compact, w, h, minLen, maxChain, spCap);
+    if (cacheMap && cacheMap.size < 4) {
+      let byBuf = cacheMap.get(values);
+      if (!byBuf) { byBuf = new Map(); cacheMap.set(values, byBuf); }
+      if (byBuf.size < 4) byBuf.set(cacheKey, matches);
+    }
+  }
+  const {sCodes, sLen, maxD} = matches;
+  const litFreq = new Uint32Array(nCol), litCost = new Float32Array(nCol), litArr = new Float32Array(n);
+  for (let i = 0; i < n; i++) litFreq[compact[i]]++;
+  for (let c = 0; c < nCol; c++) litCost[c] = litFreq[c] ? Math.max(1, Math.log2(n / litFreq[c])) : 16;
+  for (let i = 0; i < n; i++) litArr[i] = litCost[compact[i]];
+  if (!uiMode) {
+    let p = optDpParse(n, matches, minLen, litArr, (_, l) => 4 + Math.log2(l - minLen + 2),
+      d => { const sc = d < sLen && sCodes[d] >= 0 ? sCodes[d] : -1; return sc >= 0 ? (sc < 2 ? 3 : sc < 12 ? 5.5 : 8) : 7.5 + Math.log2(d + 120); }, compact, null, null);
+    const lF = new Uint32Array(nCol), lenF = new Uint32Array(128), dF = new Uint32Array(256);
+    let totS = 0, totD = 0;
+    for (let k = 0; k < p.count; k++) {
+      if (p.distance[k]) {
+        const dl = p.value[k];
+        lenF[dl <= 256 ? OPT_LEN_TOK.tok[dl] : (hybridToken(OPT_LEN_CFG, dl, OPT_TOK), Math.min(127, OPT_TOK[0]))]++; totS++;
+        const ds = p.distance[k] < sLen && sCodes[p.distance[k]] >= 0 ? sCodes[p.distance[k]] : p.distance[k] + 119;
+        hybridToken(OPT_DIST_CFG, ds, OPT_TOK); dF[Math.min(255, OPT_TOK[0])]++; totD++;
+      } else { lF[p.value[k] >>> 1]++; totS++; }
+    }
+    const logS = Math.log2(Math.max(1, totS)), logD = Math.log2(Math.max(1, totD)), lenBit = new Float32Array(128), dBit = new Float32Array(256);
+    for (let c = 0; c < nCol; c++) litCost[c] = lF[c] ? Math.max(0.5, logS - Math.log2(lF[c])) : logS + 2;
+    for (let i = 0; i < n; i++) litArr[i] = litCost[compact[i]];
+    for (let s = 0; s < 128; s++) lenBit[s] = lenF[s] ? Math.max(0.5, logS - Math.log2(lenF[s])) : logS + 2;
+    for (let s = 0; s < 256; s++) dBit[s] = dF[s] ? Math.max(0.5, logD - Math.log2(dF[s])) : logD + 2;
+    const lenLut = new Float32Array(257);
+    for (let dl = 0; dl <= 256; dl++) lenLut[dl] = lenBit[OPT_LEN_TOK.tok[dl]] + OPT_LEN_TOK.raw[dl];
+    p = optDpParse(n, matches, minLen, litArr,
+      (_, l) => { const dl = l - minLen; if (dl <= 256) return lenLut[dl]; hybridToken(OPT_LEN_CFG, dl, OPT_TOK); return lenBit[Math.min(127, OPT_TOK[0])] + OPT_TOK[1]; },
+      d => { if (d < sLen && sCodes[d] >= 0) return dBit[sCodes[d]]; hybridToken(OPT_DIST_CFG, d + 119, OPT_TOK); return dBit[Math.min(255, OPT_TOK[0])] + OPT_TOK[1]; },
+      compact, null, null);
+    return {...p, matches, compact};
+  }
+  const lenLut0 = new Float32Array(2049);
+  for (let dl = 0; dl <= 2048; dl++) lenLut0[dl] = 4 + Math.log2(dl + 2);
+  let p = optDpParseLut(n, matches, minLen, litArr, lenLut0, buildDistLut(maxD, sCodes, sLen, null, OPT_DIST_CFG), compact, null, null, (_, dl) => 4 + Math.log2(dl + 2));
+  if (fast) return {...p, matches, compact};
+  const lF = new Uint32Array(nCol), lenF = new Uint32Array(128), dF = new Uint32Array(256);
+  let totS = 0, totD = 0;
+  for (let k = 0; k < p.count; k++) {
+    if (p.distance[k]) {
+      const dl = p.value[k];
+      lenF[dl <= 256 ? OPT_LEN_TOK.tok[dl] : (hybridToken(OPT_LEN_CFG, dl, OPT_TOK), Math.min(127, OPT_TOK[0]))]++; totS++;
+      const ds = p.distance[k] < sLen && sCodes[p.distance[k]] >= 0 ? sCodes[p.distance[k]] : p.distance[k] + 119;
+      hybridToken(OPT_DIST_CFG, ds, OPT_TOK); dF[Math.min(255, OPT_TOK[0])]++; totD++;
+    } else { lF[p.value[k] >>> 1]++; totS++; }
+  }
+  const logS = Math.log2(Math.max(1, totS)), logD = Math.log2(Math.max(1, totD)), lenBit = new Float32Array(128), dBit = new Float32Array(256);
+  for (let c = 0; c < nCol; c++) litCost[c] = lF[c] ? Math.max(0.5, logS - Math.log2(lF[c])) : logS + 2;
+  for (let i = 0; i < n; i++) litArr[i] = litCost[compact[i]];
+  for (let s = 0; s < 128; s++) lenBit[s] = lenF[s] ? Math.max(0.5, logS - Math.log2(lenF[s])) : logS + 2;
+  for (let s = 0; s < 256; s++) dBit[s] = dF[s] ? Math.max(0.5, logD - Math.log2(dF[s])) : logD + 2;
+  const lenLut1 = new Float32Array(2049);
+  for (let dl = 0; dl <= 256; dl++) lenLut1[dl] = lenBit[OPT_LEN_TOK.tok[dl]] + OPT_LEN_TOK.raw[dl];
+  for (let dl = 257; dl <= 2048; dl++) { hybridToken(OPT_LEN_CFG, dl, OPT_TOK); lenLut1[dl] = lenBit[Math.min(127, OPT_TOK[0])] + OPT_TOK[1]; }
+  p = optDpParseLut(n, matches, minLen, litArr, lenLut1, buildDistLut(maxD, sCodes, sLen, dBit, OPT_DIST_CFG), compact, null, null,
+    (_, dl) => { hybridToken(OPT_LEN_CFG, dl, OPT_TOK); return lenBit[Math.min(127, OPT_TOK[0])] + OPT_TOK[1]; });
+  return {...p, matches, compact};
+}
+function optLzContextReParse(m, remap, total, maxDistSyms = 0) {
+  const {dist: OPT_DIST_CFG, len: OPT_LEN_CFG, lenTok: OPT_LEN_TOK} = optLzTables();
+  const matches = m.optMatches, plane = m.optPlane, w = m.width, h = m.height, n = w * h, C = m.classes, minLen = m.minimum, uiMode = Boolean(L.ui860);
+  m.optMatches = m.optPlane = null;
+  if (!matches || !plane) return;
+  const rem = new Int32Array(n);
+  for (let i = 0; i < n; i++) rem[i] = remap[plane[i]];
+  const flat = [];
+  const emit = node => {
+    const idx = flat.length; flat.push(0, 0, 0, 0);
+    if (node.left) { flat[idx] = node.property; flat[idx + 1] = node.splitval; flat[idx + 2] = emit(node.left); flat[idx + 3] = emit(node.right); }
+    else { flat[idx] = -1; flat[idx + 1] = node.local; }
+    return idx;
+  };
+  emit(m.tree);
+  const f = Int32Array.from(flat), pixCtx = new Uint8Array(n);
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    const W = x ? rem[i - 1] : y ? rem[i - w] : 0, N = y ? rem[i - w] : W, NW = x && y ? rem[i - w - 1] : W, NE = y && x + 1 < w ? rem[i - w + 1] : N;
+    let k = 0;
+    for (;;) {
+      const p = f[k];
+      if (p < 0) { pixCtx[i] = f[k + 1]; break; }
+      const v = p === 2 ? y : p === 3 ? x : p === 7 ? W : p === 6 ? N : p === 10 ? W - NW : p === 11 ? NW - N : N - NE;
+      k = v > f[k + 1] ? f[k + 2] : f[k + 3];
+    }
+  }
+  if (!uiMode) {
+    const {sCodes, sLen} = matches, litArr = new Float32Array(n), tokIdx = new Uint8Array(total), rawIdx = new Uint8Array(total);
+    for (let j = 0; j < total; j++) { hybridToken(OPT_LEN_CFG, 2 * j, OPT_TOK); tokIdx[j] = Math.min(127, OPT_TOK[0]); rawIdx[j] = OPT_TOK[1]; }
+    const {tok: lTok, raw: lRaw} = OPT_LEN_TOK;
+    for (let rp = 0; rp < 2; rp++) {
+      const ctxTot = new Uint32Array(C), ctxLitF = new Uint32Array(C * 128), ctxLenF = new Uint32Array(C * 128), dF = new Uint32Array(256);
+      let totD = 0;
+      for (let k = 0; k < m.count; k++) {
+        const c = m.pieceContext[k]; ctxTot[c]++;
+        if (m.pieceDistance[k]) {
+          const dl = m.pieceValue[k];
+          ctxLenF[c * 128 + (dl <= 256 ? lTok[dl] : (hybridToken(OPT_LEN_CFG, dl, OPT_TOK), Math.min(127, OPT_TOK[0])))]++;
+          const ds = m.pieceDistance[k] < sLen && sCodes[m.pieceDistance[k]] >= 0 ? sCodes[m.pieceDistance[k]] : m.pieceDistance[k] + 119;
+          hybridToken(OPT_DIST_CFG, ds, OPT_TOK); dF[Math.min(255, OPT_TOK[0])]++; totD++;
+        } else { hybridToken(OPT_LEN_CFG, m.pieceValue[k], OPT_TOK); ctxLitF[c * 128 + Math.min(127, OPT_TOK[0])]++; }
+      }
+      const ctxLitBit = new Float32Array(C * 128), ctxLenBit = new Float32Array(C * 128);
+      for (let c = 0; c < C; c++) {
+        const logC = Math.log2(Math.max(1, ctxTot[c])), base = c * 128;
+        for (let s = 0; s < 128; s++) {
+          ctxLitBit[base + s] = ctxLitF[base + s] ? Math.max(0.2, logC - Math.log2(ctxLitF[base + s])) : logC + 3;
+          ctxLenBit[base + s] = ctxLenF[base + s] ? Math.max(0.2, logC - Math.log2(ctxLenF[base + s])) : logC + 3;
+        }
+      }
+      for (let i = 0; i < n; i++) { const idx = rem[i]; litArr[i] = ctxLitBit[pixCtx[i] * 128 + tokIdx[idx]] + rawIdx[idx]; }
+      const logD = Math.log2(Math.max(1, totD)), dBit = new Float32Array(256);
+      for (let s = 0; s < 256; s++) dBit[s] = dF[s] ? Math.max(0.25, logD - Math.log2(dF[s])) : logD + 3;
+      const p = optDpParse(n, matches, minLen, litArr,
+        (i, l) => { const dl = l - minLen; if (dl <= 256) return ctxLenBit[pixCtx[i] * 128 + lTok[dl]] + lRaw[dl]; hybridToken(OPT_LEN_CFG, dl, OPT_TOK); return ctxLenBit[pixCtx[i] * 128 + Math.min(127, OPT_TOK[0])] + OPT_TOK[1]; },
+        d => { if (d < sLen && sCodes[d] >= 0) return dBit[sCodes[d]]; hybridToken(OPT_DIST_CFG, d + 119, OPT_TOK); return dBit[Math.min(255, OPT_TOK[0])] + OPT_TOK[1]; },
+        plane, rem, pixCtx);
+      m.count = p.count; m.pieceValue = p.value; m.pieceDistance = p.distance; m.pieceContext = p.context;
+    }
+    return;
+  }
+  const exactHuff = n <= 1024 && (maxDistSyms === 1 || maxDistSyms === 2);
+  const litCfg = exactHuff ? uintConfig(1, 0, 1) : OPT_LEN_CFG, lenCfg = exactHuff ? uintConfig(0, 0, 0) : OPT_LEN_CFG;
+  const sCodes = matches.sCodes, sLen = sCodes.length;
+  const litArr = new Float32Array(n), tokIdx = new Uint8Array(total), rawIdx = new Uint8Array(total);
+  for (let j = 0; j < total; j++) { hybridToken(litCfg, 2 * j, OPT_TOK); tokIdx[j] = Math.min(127, OPT_TOK[0]); rawIdx[j] = OPT_TOK[1]; }
+  const lTok = new Uint8Array(2049), lRaw = new Uint8Array(2049);
+  for (let dl = 0; dl <= 2048; dl++) { hybridToken(lenCfg, dl, OPT_TOK); lTok[dl] = Math.min(127, OPT_TOK[0]); lRaw[dl] = OPT_TOK[1]; }
+  const allowDist = (maxDistSyms === 2 || maxDistSyms === 4) ? new Set([1, w]) : null;
+  const passes = Boolean(L.optFast) && n > 65536 ? 1 : 2;
+  const ctxLenLut = new Float32Array(C * 2049);
+  for (let rp = 0; rp < passes; rp++) {
+    const ctxTot = new Uint32Array(C), ctxLitF = new Uint32Array(C * 128), ctxLenF = new Uint32Array(C * 128), dF = new Uint32Array(256);
+    let totD = 0;
+    for (let k = 0; k < m.count; k++) {
+      const c = m.pieceContext[k]; ctxTot[c]++;
+      if (m.pieceDistance[k]) {
+        const dl = m.pieceValue[k], pd = m.pieceDistance[k];
+        ctxLenF[c * 128 + lTok[dl <= 2048 ? dl : 2048]]++;
+        const ds = pd < sLen && sCodes[pd] >= 0 ? sCodes[pd] : pd + 119;
+        hybridToken(OPT_DIST_CFG, ds, OPT_TOK); dF[Math.min(255, OPT_TOK[0])]++; totD++;
+      } else { hybridToken(litCfg, m.pieceValue[k], OPT_TOK); ctxLitF[c * 128 + Math.min(127, OPT_TOK[0])]++; }
+    }
+    const ctxLitBit = new Float32Array(C * 128), ctxLenBit = new Float32Array(C * 128), dBit = new Float32Array(256);
+    if (exactHuff) {
+      const dUsed = [];
+      for (let s = 0; s < 256; s++) if (dF[s]) dUsed.push(s);
+      const dCode = dUsed.length ? compactCode(dF, dUsed) : null;
+      for (let s = 0; s < 256; s++) dBit[s] = dCode && dF[s] ? Math.max(1, dCode.lengths[s]) : 11;
+      for (let c = 0; c < C; c++) {
+        const base = c * 128;
+        let mSym = 8;
+        for (let s = 0; s < 128; s++) if (ctxLitF[base + s]) mSym = Math.max(mSym, s + 1);
+        const sF = new Uint32Array(mSym + 128), sUsed = [];
+        for (let s = 0; s < mSym; s++) if (ctxLitF[base + s]) { sF[s] = ctxLitF[base + s]; sUsed.push(s); }
+        for (let s = 0; s < 128; s++) if (ctxLenF[base + s]) { sF[mSym + s] = ctxLenF[base + s]; sUsed.push(mSym + s); }
+        const sCode = sUsed.length ? compactCode(sF, sUsed) : null;
+        for (let s = 0; s < 128; s++) {
+          ctxLitBit[base + s] = sCode && s < mSym && ctxLitF[base + s] ? sCode.lengths[s] : 11;
+          ctxLenBit[base + s] = sCode && ctxLenF[base + s] ? sCode.lengths[mSym + s] : 11;
+        }
+      }
+    } else {
+      for (let c = 0; c < C; c++) {
+        const logC = Math.log2(Math.max(1, ctxTot[c])), base = c * 128;
+        for (let s = 0; s < 128; s++) {
+          ctxLitBit[base + s] = ctxLitF[base + s] ? Math.max(0.2, logC - Math.log2(ctxLitF[base + s])) : logC + 3;
+          ctxLenBit[base + s] = ctxLenF[base + s] ? Math.max(0.2, logC - Math.log2(ctxLenF[base + s])) : logC + 3;
+        }
+      }
+      const logD = Math.log2(Math.max(1, totD));
+      for (let s = 0; s < 256; s++) dBit[s] = dF[s] ? Math.max(0.25, logD - Math.log2(dF[s])) : logD + 3;
+    }
+    for (let c = 0; c < C; c++) {
+      const b128 = c * 128, bLut = c * 2049;
+      for (let dl = 0; dl <= 2048; dl++) ctxLenLut[bLut + dl] = ctxLenBit[b128 + lTok[dl]] + lRaw[dl];
+    }
+    for (let i = 0; i < n; i++) { const idx = rem[i]; litArr[i] = ctxLitBit[pixCtx[i] * 128 + tokIdx[idx]] + rawIdx[idx]; }
+    const p = optDpParseLut(n, matches, minLen, litArr, ctxLenLut, buildDistLut(matches.maxD, sCodes, sLen, dBit, OPT_DIST_CFG, allowDist), plane, rem, pixCtx,
+      (i, dl) => { hybridToken(lenCfg, dl, OPT_TOK); return ctxLenBit[pixCtx[i] * 128 + Math.min(127, OPT_TOK[0])] + OPT_TOK[1]; });
+    m.count = p.count; m.pieceValue = p.value; m.pieceDistance = p.distance; m.pieceContext = p.context;
+  }
+}
+
 function lightOrder(colours) {
   const n = colours.length, key = c => ((c & 255) * 299 + (c >>> 8 & 255) * 587 + (c >>> 16 & 255) * 114) * 256 + (c >>> 24);
   const order = Array.from({length: n}, (_, i) => i).sort((a, b) => key(colours[a]) - key(colours[b]) || a - b);
@@ -1244,9 +1891,11 @@ function predictedIndices(indices, stride, origin, w, h, remap) {
 
 function* captureFrameSteps(pixels, width, height, shape, coding, frame, header, placement, pStride = width, px = 0, py = 0) {
   const written = yield* stage('frame', function* () {
-    const file = yield* frameSteps(pixels, width, height, shape, coding, frame, header, placement, pStride, px, py);
-    return {file, header: {bytes: header.bytes, at: header.at, acc: header.acc, pending: header.pending}};
+    const frameCoding = {...coding, stepped: false};
+    const file = yield* frameSteps(pixels, width, height, shape, frameCoding, frame, header, placement, pStride, px, py);
+    return {file, stepped: frameCoding.stepped, header: {bytes: header.bytes, at: header.at, acc: header.acc, pending: header.pending}};
   });
+  if (written.stepped) coding.stepped = true;
   Object.assign(header, written.header);
   return written.file;
 }
@@ -1268,7 +1917,8 @@ function* frameSteps(pixels, width, height, shape, coding, frame, header, placem
     return least(one, two);
   }
   if (((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && L.indexRamp && frame && frame.predicted === undefined &&
-    !frame.alpha && coding.maxError === 0 && frame.colours.length >= 256) {
+    !frame.alpha && coding.maxError === 0 && frame.colours.length >= 256 &&
+    !(losslessScreens() && L.delta && (L.delta.common || L.delta.morton || L.delta.signs || L.delta.optLz))) {
     const copy = new BitWriter(header.bytes.length);
     copy.append(header);
     const one = yield* within(captureFrameSteps(pixels, width, height, shape, coding, {...frame, predicted: false}, header, placement, pStride, px, py));
@@ -1359,10 +2009,10 @@ function* frameSteps(pixels, width, height, shape, coding, frame, header, placem
       for (let row = 0; row < h; row++) plane.set(frame.alpha.subarray((y + row) * width + x, (y + row) * width + x + w), row * w);
       return timed('gradient', () => channelModel(plane, w, h, 'smooth', 1, indexModels[g].minimum, false, w, 0, true));
     }) : null;
-    const singleSnap = !coding.legacy && frame && layout.single && activeSmallPalette() && !frame.alpha && !lit && frame.predicted !== 'select' && coding.pixels <= SMALL_FLOOR && width * height <= SMALL_FLOOR && frame.colours.length <= 1024
+    const singleSnap = !coding.legacy && frame && layout.single && activeSmallPalette(coding) && !frame.alpha && !lit && frame.predicted !== 'select' && coding.pixels <= SMALL_FLOOR && width * height <= SMALL_FLOOR && frame.colours.length <= 1024
       ? {width: indexModels[0].width, height: indexModels[0].height, stride: indexModels[0].stride, origin: indexModels[0].origin,
          plane: indexModels[0].plane, minimum: indexModels[0].minimum, count: indexModels[0].count,
-         pieceValue: indexModels[0].pieceValue.slice(), pieceDistance: indexModels[0].pieceDistance.slice(), group: false} : null;
+         pieceValue: indexModels[0].pieceValue.slice(), pieceDistance: indexModels[0].pieceDistance.slice(), group: false, ...(indexModels[0].optMatches && {optMatches: indexModels[0].optMatches, optPlane: indexModels[0].optPlane})} : null;
     const palette = frame ? yield* unit('palette', () => typeof __RAPIER_JXL_VERSION__ === 'undefined' && frame.predicted === 'select'
       ? {...timed('palette', () => deltaPaletteModel(frame.deltas, frame.deltaCount, shape.channels, indexModels, shape, TEXT_DELTA_PREDICTOR)), models: indexModels}
       : lit ? {...lit.palette(shape), models: indexModels}
@@ -1380,18 +2030,27 @@ function* frameSteps(pixels, width, height, shape, coding, frame, header, placem
       const asked = (typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true) && tasked(coding, frame, rows, placement) ? yield* groupSteps(pixels, pStride, [{x: px, y: py, width, height, single: true}], shape) : null;
       if ((typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true) && asked) return fits(assembleCodestream(header, asked));
       if (frame) {
-        const planned = coding.maxError === 0 && !L.needs.length && !coding.trace;
-        let bestSec = stream({transforms: [palette.meta.transform], models: [palette.model, indexModels[0], ...alphaModels ?? []]}, planned);
+        const planned = coding.maxError === 0 && (Boolean(L.ui860) || !L.needs.length) && !coding.trace;
+        let bestSec = stream({transforms: [palette.meta.transform], models: [palette.model, indexModels[0], ...alphaModels ?? []]}, planned), bestYccCand = null;
         if (singleSnap && coding.maxError === 0) {
-          for (const cand of smallPaletteCandidates(frame.colours, singleSnap, shape)) {
+          for (const cand of smallPaletteCandidates(frame.colours, singleSnap, shape, coding)) {
             const sec = stream(cand, planned);
-            if (sec.length < bestSec.length) bestSec = sec;
+            if (sec.length < bestSec.length) { bestSec = sec; if (cand.sortedCols) bestYccCand = cand; }
+            else if (cand.sortedCols && !bestYccCand && sec.length <= bestSec.length + 1) bestYccCand = cand;
+          }
+          if (bestYccCand && L.ui860 && width * height <= 1024) {
+            const refCand = refinePaletteHuffman(bestYccCand, bestYccCand.sortedCols);
+            if (refCand) {
+              const refSec = stream(refCand, planned);
+              if (refSec.length < bestSec.length) bestSec = refSec;
+            }
           }
         }
         return fits(assembleCodestream(header, [planned ? bestSec.finish() : bestSec]));
       }
-      return fits(assembleCodestream(header, [journaling() ? groupSections(stream, rows ? wholeRows(pixels) : pixels, pStride, px, py, width, height, shape, coding, true)
-          : yield* groupSectionsSteps(stream, rows ? wholeRows(pixels) : pixels, pStride, px, py, width, height, shape, coding, true, !placement.prefix)]));
+      const singleRes = journaling() ? groupSections(stream, rows ? wholeRows(pixels) : pixels, pStride, px, py, width, height, shape, coding, true, !placement.prefix)
+        : yield* groupSectionsSteps(stream, rows ? wholeRows(pixels) : pixels, pStride, px, py, width, height, shape, coding, true, !placement.prefix);
+      return fits(assembleCodestream(header, [singleRes]));
     }
     append(yield* unit('global', () => {
       const global = new BitWriter(1024);
@@ -1428,18 +2087,24 @@ function* frameSteps(pixels, width, height, shape, coding, frame, header, placem
           yield* takeSteps(batch, gpu);
         }
         const [x, y, w, h] = groupRect(layout, width, height, g, dim);
-        append(written ? written[g] : !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && L.deviceTrees && !frame && !rows && !journaling()
+        const groupOut = written ? written[g] : !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && L.deviceTrees && !frame && !rows && !journaling()
           ? yield* requestsOf(groupSectionsSteps(groupSection(w, h, coding), pixels, pStride, px + x, py + y, w, h, shape, coding)) : yield* unit('group', () => {
-          const section = groupSection(w, h, coding);
-          if (frame) return section({transforms: [], models: alphaModels ? [indexModels[g], alphaModels[g]] : [indexModels[g]]});
-          if (!rows) return groupSections(section, pixels, pStride, px + x, py + y, w, h, shape, coding);
-          if (typeof pixels.rect === 'function') {
+          const groupCoding = {...coding, stepped: false};
+          const section = groupSection(w, h, groupCoding);
+          let bytes;
+          if (frame) bytes = section({transforms: [], models: alphaModels ? [indexModels[g], alphaModels[g]] : [indexModels[g]]});
+          else if (!rows) bytes = groupSections(section, pixels, pStride, px + x, py + y, w, h, shape, groupCoding);
+          else if (typeof pixels.rect === 'function') {
             if (g + 1 < groups) { const [x2, y2, w2, h2] = groupRect(layout, width, height, g + 1, dim); pixels.ahead?.(y2 * width * 4, (y2 + h2) * width * 4, x2, w2); }
-            return groupSections(section, pixels.rect(x, y, w, h), w, 0, 0, w, h, shape, coding);
+            bytes = groupSections(section, pixels.rect(x, y, w, h), w, 0, 0, w, h, shape, groupCoding);
+          } else {
+            if (y !== bandY) { band = null; band = readRows(pixels, y, h); bandY = y; }
+            bytes = groupSections(section, band, width, x, 0, w, h, shape, groupCoding);
           }
-          if (y !== bandY) { band = null; band = readRows(pixels, y, h); bandY = y; }
-          return groupSections(section, band, width, x, 0, w, h, shape, coding);
-        }, undefined, false, true));
+          return groupCoding.stepped ? {bytes, stepped: true} : bytes;
+        }, undefined, false, true);
+        const groupRes = groupOut instanceof Uint8Array ? groupOut : (coding.stepped = true, groupOut.bytes);
+        append(groupRes);
         if ((typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true) && strips) { strips.choices[g] = written ? written.choices?.[g] ?? null : strips.chosen; strips.chosen = null; }
         if (frame) { indexModels[g] = null; if (alphaModels) alphaModels[g] = null; }
         if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && gpu) { for (const key of held[g]) gpu.map.delete(key); held[g] = null; }
@@ -1510,7 +2175,8 @@ export function captureSingleCandidateBytes(pixels, stride, {x, y, width, height
     const write = writeCodecChannels(global, channels.models);
     writeModularHeader(global, {transforms: channels.transforms, weighted: channels.wp});
     write();
-    return global.finish();
+    const bytes = global.finish();
+    return bytes;
   } finally { L = outerLevel; tools = outerTools; paletteChannels = outerPal; setStreamLevel(L); if (!stepping) letGo(kit); }
 }
 
@@ -1574,25 +2240,49 @@ function* captureSteps(source, imageWidth, imageHeight, colorSpace, coding) {
     const marking = coding.maxError === 0 && (!coding.base || coding.patches);
     const many = marking && coding.patches === undefined && imageWidth * imageHeight > (L.peelUpTo ?? Infinity) &&
       !(yield* unit('many-colours', () => !!scanColours(source, imageWidth, 0, 0, imageWidth, imageHeight, PALETTE_LIMIT)));
-    if (many && typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true && coding.effort > 1 && (L.fineTiles || L.compareTiles)) { levelHeld = L; L = {...L, fineTiles: false, compareTiles: false}; setStreamLevel(L); }
     if (many && L.fineTiles && L.finerTiles !== false && (yield* unit('split-copies', () => stepCached(stepCache?.wideCopies, source, () => wideCopiesPay(words ?? pixelKeys(source), imageWidth, imageHeight))))) {
       levelHeld = L; L = {...L, finerTiles: false, patchesAbove: 'one'}; setStreamLevel(L);
     }
     const mode = marking ? coding.patches ?? (many ? L.patchesAbove : L.patches) : false;
     const peel = (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__) && mode === 'peel' ? yield* unit('peel', () => {
       const leastShare = imageWidth * imageHeight <= 131072 && L.peelLeast !== undefined ? 0 : L.peelLeast ?? 0.03;
-      const found = timed('patches', () => capturePeel(source, imageWidth, imageHeight, leastShare, L.glyph));
+      const found = timed('patches', () => capturePeel(source, imageWidth, imageHeight, leastShare, L.glyph, Boolean(L.ui860)));
       if (found) found.scan = scanColours(found.body, imageWidth, 0, 0, imageWidth, imageHeight, PALETTE_LIMIT);
       return found;
     }) : null;
-    if (!peel) return yield* markSteps(source, imageWidth, imageHeight, colorSpace, coding, mode);
-    const peeled = yield* scaledSteps(patchedSteps(source, imageWidth, imageHeight, colorSpace, coding, peel), 0, 1 / 2);
-    const outer = ceiling;
-    ceiling = peeled.length;
+    let base;
+    if (!peel) base = yield* markSteps(source, imageWidth, imageHeight, colorSpace, coding, mode);
+    else {
+      const peeled = yield* scaledSteps(patchedSteps(source, imageWidth, imageHeight, colorSpace, coding, peel), 0, 1 / 2);
+      const outer = ceiling;
+      ceiling = peeled.length;
+      try {
+        const other = yield* scaledSteps(within(markSteps(source, imageWidth, imageHeight, colorSpace, coding, mode, imageWidth * imageHeight > 131072 ? peel : null)), 1 / 2, 1 / 2);
+        base = other && other.length <= peeled.length ? other : peeled;
+      } finally { ceiling = outer; }
+    }
+    if (!(typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true)) return base;
+    if (!base || !screenCardPeel() || mode !== 'peel' ||
+        (typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) ||
+        (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) ||
+        (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ||
+        many || (peel && imageWidth * imageHeight > PEEL_UP_TO) || !(source instanceof Uint8Array || source instanceof Uint8ClampedArray) || imageWidth * imageHeight <= 65536) return base;
+    const leastShare = imageWidth * imageHeight <= 131072 && L.peelLeast !== undefined ? 0 : L.peelLeast ?? 0.015;
+    const card = yield* unit('card-peel', () => stepCached(stepCache?.cardPeel, source, () => {
+      const found = timed('patches', () => captureCardPeel(source, imageWidth, imageHeight, peel, peel ? Math.max(0.015, leastShare ?? 0.01) : (imageWidth * imageHeight <= 131072 && L.peelLeast !== undefined ? 0.005 : L.peelLeast ?? 0.01)));
+      if (found) found.scan = scanColours(found.body, imageWidth, 0, 0, imageWidth, imageHeight, PALETTE_LIMIT);
+      return found;
+    }));
+    if (!card || card.paid === false) return base;
+    const firstTry = card.paid === undefined;
+    const limitLen = firstTry ? Math.floor(base.length * 1.015) : base.length;
+    const outerCard = ceiling;
+    ceiling = ceiling < Infinity ? Math.min(ceiling, limitLen) : limitLen;
     try {
-      const other = yield* scaledSteps(within(markSteps(source, imageWidth, imageHeight, colorSpace, coding, mode, imageWidth * imageHeight > 131072 ? peel : null)), 1 / 2, 1 / 2);
-      return other && other.length <= peeled.length ? other : peeled;
-    } finally { ceiling = outer; }
+      const cardBytes = yield* within(patchedSteps(source, imageWidth, imageHeight, colorSpace, coding, card));
+      if (firstTry) card.paid = Boolean(cardBytes && cardBytes.length <= limitLen);
+      return cardBytes && cardBytes.length < base.length ? cardBytes : base;
+    } finally { ceiling = outerCard; }
   } finally {
     if (levelHeld) { L = levelHeld; setStreamLevel(L); }
     captureRelease();
@@ -1632,20 +2322,26 @@ function onePalette(source, width, height) {
 function* patchedSteps(source, width, height, colorSpace, coding, patches) {
   const peeled = (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__) && patches.peel;
   let scan = yield* unit('scan', () => {
-    const found = scanColours(source, width, 0, 0, width, height, PALETTE_LIMIT);
+    const found = peeled ? scanOf(source, width, 0, 0, width, height, PALETTE_LIMIT)
+      : scanColours(source, width, 0, 0, width, height, PALETTE_LIMIT);
     if (found && !peeled) fillPatches(found.indices, width, patches);
     return found;
   });
   const shape = shapeOf(scan ? scan.colours : pixelKeys(source), undefined, coding.base);
-  const header = new BitWriter(128), atlasScan = yield* unit('atlas-scan', () => scanOf(patches.atlas, patches.width, 0, 0, patches.width, patches.height, PALETTE_LIMIT));
+  const header = new BitWriter(128), atlasScan = patches.photoPeel ? null : yield* unit('atlas-scan', () => scanOf(patches.atlas, patches.width, 0, 0, patches.width, patches.height, PALETTE_LIMIT));
   writeHeaderFields(header, width, height, shape.colour, shape.alpha, {colorSpace});
   const atlas = yield* scaledSteps(captureFrameSteps(atlasScan ? null : patches.atlas, patches.width, patches.height, shape, coding, atlasScan,
     header, {frameHeader: (w, shift) => writeAtlasFrameHeader(w, shape.alpha, patches.width, patches.height, shift, coding.patchSlot)}), 0, 1 / 4);
-  let pixels = scan ? null : new Uint8Array(source);
+  let pixels = peeled || scan ? null : new Uint8Array(source);
   if (peeled) { pixels = patches.body; scan = patches.scan; if (scan) pixels = null; }
   else if (!scan) fillPatches(pixelKeys(pixels), width, patches);
-  const body = yield* scaledSteps(captureFrameSteps(pixels, width, height, shape, coding, scan, new BitWriter(64),
-    {frameHeader: (w, shift) => writePatchedFrameHeader(w, shape.alpha, shift, coding.reference ? 1 : 0), prefix: w => writeCapturePatches(w, patches, shape.alpha, coding.patchSlot)}), 1 / 4, 3 / 4);
+  const outer = ceiling;
+  ceiling = outer - atlas.length;
+  let body;
+  try {
+    body = yield* scaledSteps(captureFrameSteps(pixels, width, height, shape, coding, scan, new BitWriter(64),
+      {frameHeader: (w, shift) => writePatchedFrameHeader(w, shape.alpha, shift, coding.reference ? 1 : 0), prefix: w => writeCapturePatches(w, patches, shape.alpha, coding.patchSlot)}), 1 / 4, 3 / 4);
+  } finally { ceiling = outer; }
   return concatenate([atlas, body]);
 }
 
@@ -1693,7 +2389,7 @@ function* pageSteps(source, imageWidth, imageHeight, colorSpace, coding) {
     const palette = yield* scaledSteps(under(channels, routeSteps(source, imageWidth, imageHeight, colorSpace, coding, new BitWriter(128), crop, scan)), 1 / 2, 1 / 2);
     return least(channels, palette);
   }
-  if (choice === 'palette' && !coding.legacy && activeSmallChannels() && !coding.base && width * height <= 16384 && scan.colours.length > 8) {
+  if (choice === 'palette' && !coding.legacy && !L.ui860 && activeSmallChannels(coding) && !coding.base && width * height <= 16384 && scan.colours.length > 8 && !(screenFlatShortCircuit() && (source instanceof Uint8Array || source instanceof Uint8ClampedArray) && screenLike(source, imageWidth, imageHeight) && scan.colours.length * 16 <= width * height)) {
     const palette = yield* scaledSteps(within(routeSteps(source, imageWidth, imageHeight, colorSpace, coding, header, crop, scan)), 0, 1 / 2);
     const channels = yield* scaledSteps(under(palette, routeSteps(source, imageWidth, imageHeight, colorSpace, coding, new BitWriter(128), crop, null)), 1 / 2, 1 / 2);
     return least(palette, channels);
@@ -1718,7 +2414,7 @@ function repeats(indices, width) {
 
 function* routeSteps(source, imageWidth, imageHeight, colorSpace, coding, header, crop, scan) {
   if (typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true ||
-      typeof __RAPIER_JXL_VERSION__ !== 'undefined' && typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) {
+      typeof __RAPIER_JXL_VERSION__ !== 'undefined') {
     if (L.routes === 'all' || L.routes === 'rare' && imageWidth * imageHeight <= SMALL_PICTURE || scan && L.routes !== 'one')
       return least(yield* scaledSteps(within(pictureSteps(source, imageWidth, imageHeight, colorSpace, coding, header, null, null, scan)), 0, 1 / 2));
     return yield* pictureSteps(source, imageWidth, imageHeight, colorSpace, coding, header, null, null, scan);
@@ -1993,7 +2689,8 @@ function* pictureSteps(source, imageWidth, imageHeight, colorSpace, coding, head
     r.local = null;
   }
   coding.kept = null;
-  return concatenate(frames);
+  const joined = concatenate(frames);
+  return joined;
 }
 
 function blanked(source, regions, imageWidth, background) {
@@ -2009,8 +2706,10 @@ export function admitCapture(data, width, height, options) {
   if (!Number.isInteger(maxError) || maxError < 0 || maxError > 8)
     throw fault('JXL_INPUT', 'maxError: integer 0-8');
   const tools = options[CAPTURE_TOOLS] ?? CAPTURE_TOOLS_LEAN, effort = options.effort ?? DEFAULT_EFFORT;
-  if (!Number.isInteger(effort) || effort < 1 || effort > 9) throw fault('JXL_INPUT', 'effort: integer 1-9, default 3');
-  const level = options[CAPTURE_LEVEL] ?? LEVELS[effort];
+  if (!Number.isInteger(effort) || effort < 1 || effort > 9) throw fault('JXL_INPUT', `effort: integer 1-9, default ${DEFAULT_EFFORT}`);
+  const baseLevel = options[CAPTURE_LEVEL] ?? LEVELS[effort];
+  const ansOverride = (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && options.ans === true;
+  const level = ansOverride && !baseLevel.ans ? (baseLevel === L3 ? l3Ans() : {...baseLevel, ans: true, needs: baseLevel.needs.includes('ans') ? baseLevel.needs : [...baseLevel.needs, 'ans']}) : baseLevel;
   if (effort > tools.top || level.needs.some(tool => !tools[tool]))
     throw fault('JXL_UNSUPPORTED', `effort ${effort}: use ${tools.next}; available 1-${tools.top}`);
   const {colorSpace} = admitOptions({colorSpace: options.colorSpace});
@@ -2022,10 +2721,15 @@ export function admitCapture(data, width, height, options) {
     if (!(data instanceof Uint8Array || data instanceof Uint8ClampedArray)) throw fault('JXL_INPUT', 'data: Uint8Array/Uint8ClampedArray RGBA8');
   }
   const base = options[CAPTURE_BASE];
+  const exactUi = screens860() && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) &&
+    !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) &&
+    maxError === 0 && (effort === 7 || effort === 8) && !options[CAPTURE_LEVEL] && !base &&
+    (data instanceof Uint8Array || data instanceof Uint8ClampedArray) && sharedFlatSamples(data, width, height) >= 64;
   const legacy = !((options.small === true || smallActive || jobSmall()) && width * height <= SMALL_FLOOR && effort <= 4);
   setSmallCoding(!legacy);
-  return {colorSpace, coding: {legacy, maxError, onPredictor: typeof __RAPIER_JXL_PROBES__ === 'undefined' ? options[CAPTURE_PREDICTOR_PROBE] : null, base: base === true || base === 'reference',
-    oneFrame: !!base || level.oneFrame === true, reference: base === 'reference', timing: typeof __RAPIER_JXL_PROBES__ === 'undefined' ? options[CAPTURE_TIMING] : null, trace: typeof __RAPIER_JXL_PROBES__ === 'undefined' ? options[CAPTURE_TRACE] : null, effort, level, tools, sizes: options[CAPTURE_SIZES],
+  const screenFlat = screenFlatShortCircuit() && (data instanceof Uint8Array || data instanceof Uint8ClampedArray) && (screenLike(data, width, height) || Math.min(width, height) < 32);
+  return {colorSpace, coding: {legacy, exactUi, customLevel: Boolean(options[CAPTURE_LEVEL]), screenFlat, maxError, onPredictor: typeof __RAPIER_JXL_PROBES__ === 'undefined' ? options[CAPTURE_PREDICTOR_PROBE] : null, base: base === true || base === 'reference',
+    oneFrame: !!base || level.oneFrame === true, reference: base === 'reference', timing: typeof __RAPIER_JXL_PROBES__ === 'undefined' ? options[CAPTURE_TIMING] : null, trace: typeof __RAPIER_JXL_PROBES__ === 'undefined' ? options[CAPTURE_TRACE] : null, effort, level, tools, sizes: options[CAPTURE_SIZES], ...(ansOverride && {ans: true}),
     gpu: !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && options[CAPTURE_GPU] === true && level.gpu && tools.gpu ? {pixels: null, map: new Map()} : null, helpers: options[CAPTURE_HELPERS] === true,
     patches: [false, 'one', 'peel'].includes(options[CAPTURE_PATCHES]) ? options[CAPTURE_PATCHES] : undefined,
     patchSlot: options[CAPTURE_PATCH_SLOT] === 1 && base !== 'reference' ? 1 : undefined}};
@@ -2050,11 +2754,21 @@ let stepping = false;
 const idle = () => { if (stepping) throw fault('JXL_INTERNAL', 'capture:active-call'); };
 export const captureBusy = () => stepping;
 captureHeld(captureBusy);
+const SKIP_UI8 = Symbol('skip ui8');
 export function* encodeCaptureSteps(data, width, height, options = {}) {
+  if (screens860() && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) &&
+      !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) &&
+      options?.effort === 9 && (options.maxError ?? 0) === 0 && !options[CAPTURE_LEVEL] && !options[CAPTURE_BASE] && !options[SKIP_UI8] &&
+      (data instanceof Uint8Array || data instanceof Uint8ClampedArray) && sharedFlatSamples(data, width, height) >= 64) {
+    const own9 = yield* scaledSteps(encodeCaptureSteps(data, width, height, {...options, [SKIP_UI8]: true}), 0, 0.85);
+    const ui8 = yield* scaledSteps(captureFileSteps(data, width, height, {...options, effort: 8, [CAPTURE_SIZES]: undefined}), 0.85, 0.15);
+    return ui8 && (!own9 || ui8.length < own9.length) ? ui8 : own9;
+  }
   if (options?.small === true && width * height <= SMALL_FLOOR && !options[CAPTURE_LEVEL] && !options[CAPTURE_BASE]) {
     if (options.effort > 4) {
       const own = yield* scaledSteps(captureFileSteps(data, width, height, options), 0, 0.5);
-      const low = yield* scaledSteps(smallFourSteps(data, width, height, {...options, effort: 4}), 0.5, 0.5);
+      const fastSmall = screenFlatShortCircuit() && (data instanceof Uint8Array || data instanceof Uint8ClampedArray) && (screenLike(data, width, height) || Math.min(width, height) < 32);
+      const low = yield* scaledSteps(smallFourSteps(data, width, height, fastSmall ? {...options, effort: 4, ans: false, [CAPTURE_LEVEL]: {...L4, floor: false}} : screenFlatShortCircuit() ? {...options, effort: 4, ans: false} : {...options, effort: 4}), 0.5, 0.5);
       return low && (!own || low.length < own.length) ? low : own;
     }
     if (options.effort === 4) return yield* smallFourSteps(data, width, height, options);
@@ -2072,6 +2786,28 @@ function* smallFourSteps(data, width, height, options) {
 function* captureFileSteps(data, width, height, options) {
   idle();
   const {colorSpace, coding} = admitCapture(data, width, height, options);
+  if (hasMemo(data) && coding.maxError === 0 && !options[CAPTURE_BASE] && !options[CAPTURE_FLOOR] && !(options[CAPTURE_LIMIT] > 0) && !options[CAPTURE_LEVEL] && options[CAPTURE_PATCHES] === undefined && options[CAPTURE_PATCH_SLOT] === undefined && !coding.gpu && !coding.helpers && !coding.timing && !coding.trace && !coding.onPredictor) {
+    const space = spaceKey(colorSpace);
+    if (space !== null) {
+      const memoKey = `cap-exact:${width}x${height}:${space}:${coding.effort}:${!coding.legacy}:${coding.tools === CAPTURE_TOOLS_LEAN ? 0 : 1}:${screens860() ? 1 : 0}${losslessE3() ? ':' + (coding.ans ? 1 : 0) : ''}`;
+      const hit = getMemo(data, memoKey);
+      if (hit) { setSmallCoding(smallActive); if (coding.sizes && hit.three !== undefined) coding.sizes.three = hit.three; return hit.bytes; }
+      requireCaptureKernels();
+      const runCoding = coding.sizes ? coding : {...coding, sizes: {}};
+      if (typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) {
+        const bytes = yield* smallestSteps({...runCoding, pixels: width * height}, c => captureSteps(data, width, height, colorSpace, c), true);
+        if (bytes) setMemo(data, memoKey, {bytes, three: runCoding.sizes.three});
+        return bytes;
+      }
+      shapeFloor = options[CAPTURE_FLOOR] ?? null;
+      const heldSmall = smallActive; smallActive = !coding.legacy;
+      try {
+        const bytes = yield* smallestSteps({...runCoding, pixels: width * height}, c => captureSteps(data, width, height, colorSpace, c), true);
+        if (bytes) setMemo(data, memoKey, {bytes, three: runCoding.sizes.three});
+        return bytes;
+      } finally { shapeFloor = null; smallActive = heldSmall; setSmallCoding(heldSmall); }
+    }
+  }
   requireCaptureKernels();
   if (typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) return yield* smallestSteps({...coding, pixels: width * height}, c => captureSteps(data, width, height, colorSpace, c), true);
   shapeFloor = options[CAPTURE_FLOOR] ?? null;
@@ -2124,10 +2860,15 @@ export function capturePicture(coder, data, width, height, options, drive) {
 }
 const EXACT_PICTURE = {whole: encodeCaptureBytes, steps: encodeCaptureSteps};
 
-export async function captureAnswer({data, width, height, colorSpace, effort, tools, sizes, floor, frame, limit, small}, signal, drive) {
+export async function captureAnswer({data, width, height, colorSpace, effort, tools, sizes, floor, frame, limit, small, cutoutFloor}, signal, drive) {
   await compileCaptureKernels();
-  const makeOptions = () => ({colorSpace, effort, small, [CAPTURE_TOOLS]: tools, [CAPTURE_SIZES]: sizes, [CAPTURE_FLOOR]: floor,
-    ...frameCapture(frame, floor), [CAPTURE_LIMIT]: limit});
+  const ans = (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && arguments[0]?.ans;
+  const makeOptions = () => {
+    const out = {colorSpace, effort, small, [CAPTURE_TOOLS]: tools, [CAPTURE_SIZES]: sizes, [CAPTURE_FLOOR]: floor,
+      ...frameCapture(frame, floor), [CAPTURE_LIMIT]: limit, ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && ans && {ans: true})};
+    if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && cutoutFloor) out.cutoutFloor = true;
+    return out;
+  };
   const options = drive ? null : makeOptions();
   return exclusive(async () => {
     if (!drive && signal?.aborted) throw signal.reason;
@@ -2163,10 +2904,24 @@ export function warmCapture() {
 }
 
 export function captureCandidateLevels(coding) {
-  const levels = ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && coding.level.floor ? [L3, coding.level] : [coding.level];
+  const ui = screens860() && losslessScreens() && coding.exactUi && !coding.customLevel && !coding.level.combine;
+  const fastFlag = coding.pixels > 131072;
+  const e7Opt = ui ? {...coding.level, ui860: true, optLz: true, optFast: fastFlag, autoCommon8: coding.pixels >= 200000, optChain: fastFlag ? 12 : 64, also: undefined, combine: false} : null;
+  const e8Delta = ui ? {...coding.level, ui860: true, common: 8, optLz: true, optFast: false, optChain: fastFlag ? 24 : 64, also: undefined, combine: false, delta: {common: 8, optLz: true}} : null;
+  const levels = ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && coding.level.floor ? [!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && coding.ans ? l3Ans() : L3, coding.level] : [coding.level];
   if (coding.pixels <= SMALL_FLOOR && (coding.effort <= 3 || levels.length > 1)) levels.unshift(FLOOR2);
   if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== "undefined" && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true || typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && coding.level.orders) levels.push({...coding.level, morton: true});
-  if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && coding.level.also) levels.push(...coding.level.also);
+  if (ui && !coding.level.also) levels.push(e7Opt);
+  if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && coding.level.also) {
+    if (ui) {
+      levels.push(e7Opt, e8Delta);
+      const common32 = coding.level.also.find(c => c.common === 32);
+      if (common32) levels.push(common32);
+    } else {
+      levels.push(...coding.level.also);
+      if (losslessScreens() && coding.level.combine) levels.push({...coding.level, optLz: true, delta: {optLz: true}, also: undefined, combine: false});
+    }
+  }
   return {levels, own: levels.indexOf(coding.level)};
 }
 
@@ -2180,31 +2935,37 @@ function* smallestSteps(coding, run, exactToo) {
   let best = null, bestExact = false;
   stepping = true;
   const outer = stepCache;
-  stepCache = {patches: new Map(), onePalette: new Map(), scans: new Map(), wideCopies: new Map()};
+  stepCache = {patches: new Map(), cardPeel: new Map(), onePalette: new Map(), scans: new Map(), wideCopies: new Map(), ...((!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true)) && {optMatches: new Map()})};
   try {
     const {levels, own} = captureCandidateLevels(coding);
     const span = 1 / (levels.length + (coding.level.combine ? 1 : 0)) / (exactToo ? 2 : 1), sizes = [];
     for (let i = 0; i < levels.length; i++) {
       const both = levels[i].smallBoth && coding.pixels <= SMALL_FLOOR ? {...levels[i], weighted: 'both'} : levels[i];
       const level = coding.maxError > 0 && both.treeContexts ? {...both, treeContexts: false} : both;
-      const candidate = {...coding, level, stepped: false, oneFrame: coding.base === true || level.oneFrame === true}, start = exactToo ? 2 * i * span : i * span;
+      const uiSmall = Boolean(level.ui860) && coding.pixels <= SMALL_FLOOR;
+      const candidate = {...coding, legacy: uiSmall ? false : coding.legacy, level, stepped: false, oneFrame: coding.base === true || level.oneFrame === true}, start = exactToo ? 2 * i * span : i * span;
+      const prevSmall = smallCoding();
+      if (uiSmall) setSmallCoding(true);
       L = level; tools = coding.tools; setStreamLevel(L);
-      const written = yield* stage('candidate', function* () {
-        const file = yield* scaledSteps(guarded(run(candidate)), start, span);
-        return {file, stepped: candidate.stepped};
-      });
-      candidate.stepped = written.stepped;
-      let bytes = answer(written.file), kept = !candidate.stepped;
-      if (exactToo && candidate.stepped) {
-        L = levels[i]; setStreamLevel(L);
-        try {
-          const exact = answer(yield* stage('exact', () => scaledSteps(guarded(run({...candidate, level: levels[i], maxError: 0})), start + span, span)));
-          if (exact.length <= bytes.length) { bytes = exact; kept = true; }
-        } finally { L = level; setStreamLevel(L); }
-      }
+      let bytes, kept;
+      try {
+        const written = yield* stage('candidate', function* () {
+          const file = yield* scaledSteps(guarded(run(candidate)), start, span);
+          return {file, stepped: candidate.stepped};
+        });
+        candidate.stepped = written.stepped;
+        bytes = answer(written.file); kept = !candidate.stepped;
+        if (exactToo && candidate.stepped) {
+          L = levels[i]; setStreamLevel(L);
+          try {
+            const exact = answer(yield* stage('exact', () => scaledSteps(guarded(run({...candidate, level: levels[i], maxError: 0})), start + span, span)));
+            if (exact.length <= bytes.length) { bytes = exact; kept = true; }
+          } finally { L = level; setStreamLevel(L); }
+        }
+      } finally { if (uiSmall) setSmallCoding(prevSmall); }
       sizes[i] = bytes.length;
       if (!best || bytes.length < best.length) { best = bytes; bestExact = kept; }
-      if (coding.sizes && levels[i] === L3) coding.sizes.three = coding.pixels <= SMALL_FLOOR ? best.length : bytes.length;
+      if (coding.sizes && (levels[i] === L3 || levels[i] === L3_ANS || levels[i] === L3_ANS_E3)) coding.sizes.three = coding.pixels <= SMALL_FLOOR ? best.length : bytes.length;
       yield exactToo ? start + 2 * span : start + span;
       if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && coding.level.combine && i === levels.length - 1 && !levels[i].combined) {
         const combined = captureCombinedLevel(coding.level, levels, sizes, own);
@@ -2218,6 +2979,9 @@ function* smallestSteps(coding, run, exactToo) {
 const exactFiles = new WeakSet();
 export const markCaptureExact = bytes => { exactFiles.add(bytes); return bytes; };
 export const captureExact = bytes => exactFiles.has(bytes);
+const noPhotoExactFiles = new WeakSet();
+export const markNoPhotoExact = bytes => { noPhotoExactFiles.add(bytes); return bytes; };
+export const captureNoPhotoExact = bytes => noPhotoExactFiles.has(bytes);
 function* guarded(steps) {
   let step, reply;
   try { while (!(step = guard(() => steps.next(reply))).done) reply = yield step.value; }

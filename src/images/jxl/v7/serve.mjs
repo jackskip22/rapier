@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 import './engines.mjs';
 import {restoreJPEG} from '../jpeg-reconstruction.mjs';
-import {brotliDictionary} from '../brotli-dictionary.mjs';
+import {brotliDictionary, prepareBrotliDictionary} from '../brotli-dictionary.mjs';
+import {dictionaryWord} from '../brotli-dictionary-word.mjs';
+import {useBrotliDictionaryWord} from '../brotli-read.mjs';
+useBrotliDictionaryWord(dictionaryWord);
 import {arrayBufferBytes, copyBytes, encodedByteLength} from './bytes.mjs';
 import {bytes, check, fail, declared, object, snapshotOptions, callers, abortable, dimensions, admitSignal, pixelLimit, blobBytes, isBlob, rejectOptionSymbols} from './primitives.mjs';
 const NO_SERVE = 'No JPEG reconstruction data: serve it as image/jxl, or make it with recompress().';
@@ -244,6 +247,8 @@ export function serve(input, request, second, third) {
     let restoredJpeg;
     if (!wantsJxl && (!fallback || weightJpeg >= weightFallback)) {
       if (disconnected()) return undefined;
+      const dict = prepareBrotliDictionary();
+      if (dict) { await dict; check(signal); if (disconnected()) return undefined; }
       try { restoredJpeg = restoreJPEG(jxlBytes, brotliDictionary, {maxPixels}); }
       catch (error) { const named = declared(error); if (named?.code === 'JXL_MEMORY' || named?.code === 'JXL_DIMENSIONS' || (!fallback && !(weightJxl > 0))) throw named; }
     }

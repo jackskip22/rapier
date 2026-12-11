@@ -283,6 +283,7 @@ function splitTextRuns(runs, boundary) {
   return [before, after];
 }
 
+let docxMeasurementFacesReady = null;
 export async function prepareDocxTypography(root, canonical, {work, willTokens = [], wordLayout = false} = {}) {
   const carriers = new Set(willTokens);
   const pictureCaps = new Map();
@@ -321,6 +322,13 @@ export async function prepareDocxTypography(root, canonical, {work, willTokens =
   document.body.appendChild(measure);
   try {
     measure.getBoundingClientRect();
+    if (typeof FontFace === 'function' && document.fonts?.add && globalThis.RapierDocxFonts?.DOCX_FONTS?.length) {
+      await (docxMeasurementFacesReady ||= Promise.allSettled(globalThis.RapierDocxFonts.DOCX_FONTS.map(async font => {
+        const face = new FontFace(font.family, font.read(), {weight: String(font.weight), display: 'swap'});
+        document.fonts.add(face);
+        return face.load();
+      })));
+    }
     if (document.fonts) await document.fonts.ready;
     for (const paragraph of paragraphs) {
       check(work);
@@ -2809,7 +2817,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   if (rejectedHtml !== null) rejectedHtml = guardMathFences(rejectedHtml);
   if ((guardedDetails || mathFences.tails.length) && (html.length > ARCHIVE_LIMITS.bytes || new Blob([html]).size > ARCHIVE_LIMITS.bytes)) return fail('Converted DOCX exceeds 128 MiB.');
   const acceptedHtml = html;
-  for (const row of revisions) for (const edge of ['S', 'E']) html = html.split(sourceToken(reviewMarker + row.id + edge + reviewMarker)).join('');
+  for (const row of revisions) for (const edge of ['S', 'E']) html = html.replaceAll(sourceToken(reviewMarker + row.id + edge + reviewMarker), '');
   progress(1, 'complete');
   const finalSect = child(body, 'w', 'sectPr'), pgSz = child(finalSect, 'w', 'pgSz'), pgMar = child(finalSect, 'w', 'pgMar');
   const pgW = integer(attr(pgSz, 'w', 'w'), 12240, 1, 31680), pgH = integer(attr(pgSz, 'w', 'h'), 15840, 1, 31680);
@@ -3841,8 +3849,12 @@ function fromBase64(ascii) {
 }
 const animationOf = image => /^data:image\/gif;base64,/i.test(image.getAttribute('data-rapier-animation') || '') ? image.getAttribute('data-rapier-animation') : null;
 function decodeDataUrl(url) {
-  const text = String(url || '').trim(), match = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/]+=*)$/i.exec(text);
-  if (match) return {type: match[1].toLowerCase(), bytes: fromBase64(match[2])};
+  const text = String(url || '').trim(), head = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(text);
+  if (head) {
+    const body = text.slice(head[0].length), pad = body.indexOf('=');
+    if (body && !/[^A-Za-z0-9+/=]/.test(body) && (pad < 0 || (pad > 0 && !/[^=]/.test(body.slice(pad)))))
+      return {type: head[1].toLowerCase(), bytes: fromBase64(body)};
+  }
   const info = dataImage(text);
   if (info?.encoding !== 'percent') return null;
   const bytes = new Uint8Array(info.byteLength);
@@ -4949,12 +4961,12 @@ function* docxBlocksFromDomSteps(root, {canonical, willTokens = [], pointSize = 
       blocks.push({type: 'table', header, rows: body, caption: null, direction: directionOf(table)});
       continue;
     }
-    if (tag === 'P' && element.classList.contains('rapier-table-caption') && blocks.length && blocks[blocks.length - 1].type === 'table') {
-      Object.assign(blocks[blocks.length - 1], captionOf(yield* runsOf(element), /^(?:Table:|:) +/));
+    if (tag === 'P' && element.classList.contains('rapier-table-caption') && blocks.length && blocks.at(-1).type === 'table') {
+      Object.assign(blocks.at(-1), captionOf(yield* runsOf(element), /^(?:Table:|:) +/));
       continue;
     }
-    if (tag === 'P' && element.classList.contains('rapier-figure-caption') && blocks.length && blocks[blocks.length - 1].type === 'image') {
-      Object.assign(blocks[blocks.length - 1], captionOf(yield* runsOf(element), /^Figure: +/));
+    if (tag === 'P' && element.classList.contains('rapier-figure-caption') && blocks.length && blocks.at(-1).type === 'image') {
+      Object.assign(blocks.at(-1), captionOf(yield* runsOf(element), /^Figure: +/));
       continue;
     }
     if (['P', 'DIV', 'FIGURE', 'DETAILS', 'SECTION', 'ARTICLE', 'ASIDE', 'MAIN', 'HEADER', 'FOOTER'].includes(tag)) {
@@ -5668,7 +5680,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
         const item = block.items[itemAt];
       await tick();
         if (item.continuation) {
-          while (idAt.length && idAt[idAt.length - 1].level > item.level) idAt.pop();
+          while (idAt.length && idAt.at(-1).level > item.level) idAt.pop();
           bodyParts.push(...await emitBlocks(item.blocks, leftAt[item.level] ?? inset, targets, availableWidth, decoration, tableCell));
           continue;
         }
@@ -5680,8 +5692,8 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
         const numTab = Math.round(left + authoredIndent + (item.heading ? 0 : item.layout?.first || 0) * pointSize * 40);
         const ind = indOf(item.layout, {first: false, base: left, pointSize,
           hanging: (item.ordered ? 660 : 240) + authoredIndent - (item.layout?.marker || 0) * pointSize * 40});
-        while (idAt.length && idAt[idAt.length - 1].level > item.level) idAt.pop();
-        const top = idAt[idAt.length - 1];
+        while (idAt.length && idAt.at(-1).level > item.level) idAt.pop();
+        const top = idAt.at(-1);
         let numId;
         const task = item.task != null;
         const abstract = item.ordered ? item.delimiter === ')' ? 4 : 2 : task ? 3 : 1;

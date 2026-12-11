@@ -181,11 +181,12 @@ async function _rapierAgentUndoSpell() {
 document.getElementById('agent-note-open')?.addEventListener('click', () => {
 	if (_rapierAgentInviteEnd('accepted')) return;
 	_rapierAgentNoteQuiet();
-	_rapierOpenDocumentNavigator(_rapierNavigatorKindForFab());
-	const parked = _rapierWaitPendingHere() || _rapierHostedAskHere();
-	if (!parked || parked.event !== 'message') return;
-	const reply = document.getElementById('agent-row-note-input');
-	if (reply && !reply.disabled) reply.focus({ preventScroll: true });
+	Promise.resolve(_rapierOpenDocumentNavigator(_rapierNavigatorKindForFab())).then(() => {
+		const parked = _rapierWaitPendingHere() || _rapierHostedAskHere();
+		if (!parked || parked.event !== 'message') return;
+		const reply = document.getElementById('agent-row-note-input');
+		if (reply && !reply.disabled) reply.focus({ preventScroll: true });
+	});
 });
 document.getElementById('agent-note-undo')?.addEventListener('click', () => { void _rapierAgentUndoSpell(); });
 document.getElementById('agent-note-paint')?.addEventListener('click', () => {
@@ -196,29 +197,35 @@ document.getElementById('agent-note-paint')?.addEventListener('click', () => {
 	if (!found || !_rapierSelectImage(found.block, found.image)) { showToast('Drawing not found.', 'info'); return; }
 	document.querySelector('.rapier-image-tools [data-image-act="draw"]')?.click();
 });
-document.getElementById('agent-row-who')?.addEventListener('click', event => {
-	const panel = document.getElementById('agent-self');
-	panel.hidden = !panel.hidden;
-	event.currentTarget.setAttribute('aria-expanded', String(!panel.hidden));
-	if (panel.hidden) return;
-	const self = _rapierAgentSelf(), name = document.getElementById('agent-self-name');
-	name.value = self.name;
-	name.placeholder = _rapierAgentSpell.name || 'Agent';
-	for (const choice of panel.querySelectorAll('[data-mark]')) choice.setAttribute('aria-checked', String(choice.dataset.mark === self.mark));
-});
-new MutationObserver(() => {
-	const panel = document.getElementById('agent-self');
-	if (panel.hidden || document.getElementById('navigator-overlay').getAttribute('aria-hidden') !== 'true') return;
-	panel.hidden = true;
-	document.getElementById('agent-row-who').setAttribute('aria-expanded', 'false');
-}).observe(document.getElementById('navigator-overlay'), { attributes: true, attributeFilter: ['aria-hidden'] });
-document.getElementById('agent-self-name')?.addEventListener('input', event => { _rapierAgentSelfSet({ name: event.target.value }); });
-document.getElementById('agent-self')?.addEventListener('click', event => {
-	const choice = event.target.closest('[data-mark]');
-	if (!choice) return;
-	for (const other of event.currentTarget.querySelectorAll('[data-mark]')) other.setAttribute('aria-checked', String(other === choice));
-	_rapierAgentSelfSet({ mark: choice.dataset.mark });
-});
+function _rapierAgentPresenceBindNavigator() {
+	const nav = document.getElementById('navigator-overlay');
+	if (!nav || nav._rapierAgentPresenceBound) return;
+	nav._rapierAgentPresenceBound = true;
+	document.getElementById('agent-row-who')?.addEventListener('click', event => {
+		const panel = document.getElementById('agent-self');
+		panel.hidden = !panel.hidden;
+		event.currentTarget.setAttribute('aria-expanded', String(!panel.hidden));
+		if (panel.hidden) return;
+		const self = _rapierAgentSelf(), name = document.getElementById('agent-self-name');
+		name.value = self.name;
+		name.placeholder = _rapierAgentSpell.name || 'Agent';
+		for (const choice of panel.querySelectorAll('[data-mark]')) choice.setAttribute('aria-checked', String(choice.dataset.mark === self.mark));
+	});
+	new MutationObserver(() => {
+		const panel = document.getElementById('agent-self');
+		if (!panel || panel.hidden || nav.getAttribute('aria-hidden') !== 'true') return;
+		panel.hidden = true;
+		document.getElementById('agent-row-who')?.setAttribute('aria-expanded', 'false');
+	}).observe(nav, { attributes: true, attributeFilter: ['aria-hidden'] });
+	document.getElementById('agent-self-name')?.addEventListener('input', event => { _rapierAgentSelfSet({ name: event.target.value }); });
+	document.getElementById('agent-self')?.addEventListener('click', event => {
+		const choice = event.target.closest('[data-mark]');
+		if (!choice) return;
+		for (const other of event.currentTarget.querySelectorAll('[data-mark]')) other.setAttribute('aria-checked', String(other === choice));
+		_rapierAgentSelfSet({ mark: choice.dataset.mark });
+	});
+	document.getElementById('agent-row-follow')?.addEventListener('click', () => { _rapierAgentFollowSet(!_rapierAgentFollowing()); });
+}
 
 const _RAPIER_AGENT_INVITE_MS = 8000;
 const _RAPIER_AGENT_INVITE_SAID = Object.freeze({ drawing: 'is drawing', painting: 'is painting', comparison: 'has a comparison',
@@ -294,4 +301,4 @@ document.getElementById('agent-note-go')?.addEventListener('click', () => { _rap
 document.getElementById('agent-note')?.addEventListener('keydown', event => {
 	if (event.key === 'Escape' && _rapierAgentInviteEnd('declined')) event.preventDefault();
 });
-document.getElementById('agent-row-follow')?.addEventListener('click', () => { _rapierAgentFollowSet(!_rapierAgentFollowing()); });
+_rapierAgentPresenceBindNavigator();

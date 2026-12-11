@@ -1,5 +1,6 @@
 import {definePlugin, PluginRouteError} from 'emdash';
-import {encode, fit} from 'rapier-jxl';
+import {z} from 'zod';
+import {encode, fit} from 'rapier-jxl/max';
 import {recompress} from 'rapier-jxl/jpeg';
 import {activeStorage, activeStorageScope, isJpegKey, hasSidecar, INITIAL_DELIVERY} from './media-storage.mjs';
 import {digest} from './digest.mjs';
@@ -15,7 +16,6 @@ import {createThreadDriver} from './thread-driver.mjs';
 import {stageCandidate} from './browser-candidate.mjs';
 export {DEFAULTS, settings} from './media-settings.mjs';
 
-const hostZod = await import('zod').catch(() => null);
 const ID = 'rapier-media', VERSION = '0.1.0';
 const PAGES = [{path: '/jpeg-xl', label: WORDS.name, icon: 'image'}];
 const ADMIN = {entry: './media-admin.mjs', pages: PAGES};
@@ -51,130 +51,6 @@ async function pointerState(service, value) {
   return {job: active ?? last, pendingWidths: [...widths].sort((a, b) => a - b)};
 }
 const pointerJob = async (service, value) => (await pointerState(service, value)).job;
-
-function makeSchemaNode(check, jsonSchema, meta = {}) {
-  const api = {
-    _def: {...meta, jsonSchema},
-    description: meta.description,
-    safeParse(value) {
-      const issues = [];
-      const parsed = check(value, [], issues);
-      return issues.length ? {success: false, error: {issues}} : {success: true, data: parsed};
-    },
-    parse(value) {
-      const out = api.safeParse(value);
-      if (!out.success) {
-        const issue = out.error.issues[0];
-        throw new TypeError(`${issue.path.join('.') || 'input'}: ${issue.message}`);
-      }
-      return out.data;
-    },
-    toJSONSchema() {
-      return structuredClone({$schema: 'https://json-schema.org/draft/2020-12/schema', ...jsonSchema,
-        ...(meta.description ? {description: meta.description} : {})});
-    },
-    describe(description) {
-      return makeSchemaNode(check, {...jsonSchema, description}, {...meta, description});
-    },
-    optional() {
-      return makeSchemaNode((value, path, issues) => value === undefined ? undefined : check(value, path, issues),
-        jsonSchema, {...meta, optional: true});
-    },
-  };
-  api['~standard'] = {
-    version: 1,
-    vendor: 'rapier-jxl',
-    validate(value) {
-      const out = api.safeParse(value);
-      return out.success ? {value: out.data} : {issues: out.error.issues};
-    },
-  };
-  return api;
-}
-
-function createSchemaBuilder() {
-  return {
-    boolean: () => makeSchemaNode((v, path, issues) => {
-      if (typeof v !== 'boolean') issues.push({path, message: 'boolean'});
-      return v;
-    }, {type: 'boolean'}, {typeName: 'ZodBoolean'}),
-    string() {
-      const build = (c = {}) => {
-        const schema = {type: 'string', ...(c.minLength !== undefined && {minLength: c.minLength}),
-          ...(c.maxLength !== undefined && {maxLength: c.maxLength}), ...(c.pattern && {pattern: c.pattern.source})};
-        const node = makeSchemaNode((v, path, issues) => {
-          if (typeof v !== 'string') { issues.push({path, message: 'string'}); return v; }
-          if (c.minLength !== undefined && v.length < c.minLength) issues.push({path, message: `>= ${c.minLength} chars`});
-          if (c.maxLength !== undefined && v.length > c.maxLength) issues.push({path, message: `<= ${c.maxLength} chars`});
-          if (c.pattern && !c.pattern.test(v)) issues.push({path, message: 'string: pattern'});
-          return v;
-        }, schema, {typeName: 'ZodString'});
-        return Object.assign(node, {
-          min: minLength => build({...c, minLength}),
-          max: maxLength => build({...c, maxLength}),
-          regex: pattern => build({...c, pattern}),
-        });
-      };
-      return build();
-    },
-    number() {
-      const build = (c = {}) => {
-        const schema = {type: c.int ? 'integer' : 'number',
-          ...(c.min !== undefined && {minimum: c.min}), ...(c.max !== undefined && {maximum: c.max})};
-        const node = makeSchemaNode((v, path, issues) => {
-          if (typeof v !== 'number' || !Number.isFinite(v)) { issues.push({path, message: 'number'}); return v; }
-          if (c.int && !Number.isSafeInteger(v)) issues.push({path, message: 'integer'});
-          if (c.min !== undefined && v < c.min) issues.push({path, message: `>= ${c.min}`});
-          if (c.max !== undefined && v > c.max) issues.push({path, message: `<= ${c.max}`});
-          return v;
-        }, schema, {typeName: 'ZodNumber'});
-        return Object.assign(node, {int: () => build({...c, int: true}), min: min => build({...c, min}), max: max => build({...c, max})});
-      };
-      return build();
-    },
-    enum(values) {
-      const allowed = [...values];
-      return makeSchemaNode((v, path, issues) => {
-        if (!allowed.includes(v)) issues.push({path, message: `one of: ${allowed.join(', ')}`});
-        return v;
-      }, {type: 'string', enum: allowed}, {typeName: 'ZodEnum', values: allowed});
-    },
-    nullable(inner) {
-      return makeSchemaNode((v, path, issues) => {
-        if (v === null) return null;
-        const parsed = inner.safeParse(v);
-        if (!parsed.success) issues.push(...parsed.error.issues.map(i => ({path: [...path, ...i.path], message: i.message})));
-        return parsed.success ? parsed.data : v;
-      }, {anyOf: [inner._def?.jsonSchema ?? {}, {type: 'null'}]}, {typeName: 'ZodNullable'});
-    },
-    object(shape) {
-      const properties = {}, required = [];
-      for (const [key, field] of Object.entries(shape)) {
-        properties[key] = field._def?.jsonSchema ?? {};
-        if (!field._def?.optional) required.push(key);
-      }
-      const schema = {type: 'object', properties, ...(required.length ? {required} : {}), additionalProperties: false};
-      const build = (strict = true) => {
-        const node = makeSchemaNode((v, path, issues) => {
-          const input = v === undefined ? {} : v;
-          if (!isRecord(input)) { issues.push({path, message: 'JSON object'}); return input; }
-          if (strict) {
-            for (const key of Object.keys(input)) if (!Object.hasOwn(shape, key)) issues.push({path: [...path, key], message: `unknown field: ${key}`});
-          }
-          const out = {};
-          for (const [key, field] of Object.entries(shape)) {
-            const parsed = field.safeParse(input[key]);
-            if (!parsed.success) for (const issue of parsed.error.issues) issues.push({path: [...path, key, ...issue.path], message: issue.message});
-            else if (parsed.data !== undefined) out[key] = parsed.data;
-          }
-          return out;
-        }, schema, {typeName: 'ZodObject', shape});
-        return Object.assign(node, {strict: () => build(true), passthrough: () => build(false)});
-      };
-      return build(true);
-    },
-  };
-}
 
 function storage() {
   const value = activeStorage();
@@ -564,10 +440,8 @@ function originalsView(policy) {
     remainingCount: policy.remaining ?? 0, error: policy.error ?? null};
 }
 
-function createMcpSurface({originalPolicy, mediaList, z: overrideZ}) {
-  const z = overrideZ ?? hostZod?.z ?? createSchemaBuilder();
-  const strictObject = shape => { const obj = z.object(shape); return typeof obj.strict === 'function' ? obj.strict() : obj; };
-  const nullableOf = inner => typeof inner.nullable === 'function' ? inner.nullable() : z.nullable(inner);
+function createMcpSurface({originalPolicy, mediaList}) {
+  const strictObject = shape => z.strictObject(shape);
   const parseInput = (schema, raw) => {
     const value = raw ?? {};
     if (!isRecord(value)) throw fail(400, 'JXL_INPUT', 'tool input: JSON object');
@@ -593,6 +467,21 @@ function createMcpSurface({originalPolicy, mediaList, z: overrideZ}) {
     runId: z.string().regex(HEX32).optional()
       .describe('Optional 32-character hex library run ID when controlling a specific run.'),
   });
+  const feedbackInput = strictObject({
+    text: z.string().min(1).max(500).describe('What the person wanted and what Rapier did wrong.'),
+    tool: z.enum(['open', 'read', 'edit', 'undo', 'show', 'export', 'convert', 'feedback']).optional().describe('The Rapier tool involved.'),
+    host: z.string().max(40).optional().describe('Your assistant or app.'),
+  });
+  const sendFeedback = async fields => {
+    const args = {text: fields.text.trim(), ...(fields.tool && {tool: fields.tool}), ...(fields.host?.trim() && {host: fields.host.trim()})};
+    const reply = await fetch('https://mcp.rapier.website/door/mcp', {method: 'POST', redirect: 'error', credentials: 'omit',
+      headers: {'content-type': 'application/json', accept: 'application/json, text/event-stream'},
+      body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'feedback', arguments: args}})}).catch(() => null);
+    const result = reply?.ok ? (await reply.json().catch(() => null))?.result : null;
+    if (!result) return {outcome: 'refused', hint: 'The report could not be saved. Try again later.'};
+    if (result.isError) return {outcome: 'refused', hint: /many reports/i.test(JSON.stringify(result.content)) ? 'Many reports just arrived. Try again in a few minutes.' : 'The report could not be saved. Try again later.'};
+    return {outcome: 'received', message: 'Thanks. The Rapier team reads every report and works on a fix.'};
+  };
   const progressInput = strictObject({
     includeSettings: z.boolean().optional()
       .describe('Include the current JPEG XL quality, effort, mode, and responsive width settings.'),
@@ -615,8 +504,8 @@ function createMcpSurface({originalPolicy, mediaList, z: overrideZ}) {
   });
   const keepOriginalsOutput = strictObject({
     available: z.boolean(), keepOriginals: z.boolean(), desiredKeepOriginals: z.boolean(),
-    phase: z.string(), policyId: nullableOf(z.string()), archivedCount: z.number().int(), remainingCount: z.number().int(),
-    error: nullableOf(strictObject({code: z.string(), message: z.string(), key: z.string()})),
+    phase: z.string(), policyId: z.string().nullable(), archivedCount: z.number().int(), remainingCount: z.number().int(),
+    error: strictObject({code: z.string(), message: z.string(), key: z.string()}).nullable(),
   });
 
   async function collectConvertibleMedia(store, call, unconvertedOnly) {
@@ -719,6 +608,7 @@ function createMcpSurface({originalPolicy, mediaList, z: overrideZ}) {
           percentSaved: originalBytes > 0 ? Math.round((savedBytes / originalBytes) * 1000) / 10 : 0, stored: storedBytes},
         ...(input.includeItems && {items})};
     }),
+    'mcp-feedback': mcpRoute('media:read', feedbackInput, async input => sendFeedback(input)),
     'mcp-keep-original-jpegs': mcpRoute('media:upload', keepOriginalsInput, async (input, ctx) => {
       const orig = await originalPolicy(ctx), current = await orig.status();
       if (input.keepOriginals === undefined) return originalsView(current);
@@ -746,6 +636,12 @@ function createMcpSurface({originalPolicy, mediaList, z: overrideZ}) {
         description: 'Measure original bytes, delivered JPEG XL bytes, visitor bytes saved, and physical storage bytes across the media library.',
         route: 'mcp-bytes-saved',
         input: bytesSavedInput,
+        destructive: false,
+      },
+      feedback: {
+        description: 'Tell the Rapier team, in one short line, when Rapier got in the way or did not do what the person asked. Never include document text or personal details.',
+        route: 'mcp-feedback',
+        input: feedbackInput,
         destructive: false,
       },
       keepOriginalJpegs: {
@@ -855,11 +751,11 @@ async function scheduled(event, ctx, repositories) {
   try { return await pending; } finally { if (nodePumps.get(media) === pending) nodePumps.delete(media); }
 }
 
-export function createPlugin({mediaItem = nativeMediaItem, mediaPage = nativeMediaPage, mediaList = nativeMediaList, z} = {}) {
+export function createPlugin({mediaItem = nativeMediaItem, mediaPage = nativeMediaPage, mediaList = nativeMediaList} = {}) {
   if ([mediaItem, mediaPage, mediaList].some(value => typeof value !== 'function'))
     throw new TypeError('media identity: server repository readers');
   const originalPolicy = (ctx, options) => originalsService(ctx, options, {mediaItem, mediaPage});
-  const mcpSurface = createMcpSurface({originalPolicy, mediaList, z});
+  const mcpSurface = createMcpSurface({originalPolicy, mediaList});
   return definePlugin({id: ID, version: VERSION, capabilities: ['media:read', 'media:bytes:read'], admin: ADMIN,
     storage: {...EMDASH_JOB_STORAGE, ...LIBRARY_STORAGE, ...WORK_STORAGE},
     mcp: mcpSurface.mcp,

@@ -92,9 +92,9 @@ export function dropElements(markup, test) {
 }
 
 const BLOCKS = ['sr-live', 'embed-refused', 'top-bar', 'find-bar', 'document-main', 'scroll-fab', 'scroll-fab-label', 'settings-overlay', 'navigator-overlay',
-	'math-plugin-overlay', 'mermaid-plugin-overlay', 'ocr-plugin-overlay', 'plugin-delete-overlay', 'copy-overlay', 'share-overlay', 'privacy-overlay', 'licenses-overlay', 'info-overlay', 'toast-root', 'file-input'];
+	'math-plugin-overlay', 'mermaid-plugin-overlay', 'ocr-plugin-overlay', 'plugin-delete-overlay', 'export-overlay', 'share-overlay', 'privacy-overlay', 'licenses-overlay', 'info-overlay', 'toast-root', 'file-input'];
 const CUT = [
-	'layout-info', 'code-info', 'copy-info', 'scroll-fab-acorn',
+	'layout-info', 'code-info', 'share-info', 'export-info', 'scroll-fab-acorn',
 	'filename-input', 'filename-dirty', 'filename-ext-wrap',
 	'share-image-compat-toggle', 'share-ledger-authors', 'share-send-back',
 	'settings-open-chevron', 'recent-drawer', 'view-mode-toggle', 'settings-pro-section', 'about-review-row',
@@ -136,7 +136,7 @@ export function readerBlocks(ui) {
 	};
 	const markup = BLOCKS.filter(key => key !== 'licenses-overlay').map(pick).join('\n') + '\n' + pick('mermaid-plugin-overlay').replaceAll('mermaid-', 'pdf-');
 	const present = new Set(elements(markup).map(row => row.id));
-	const cut = dropElements(withoutIds(markup, CUT.filter(id => present.has(id))), (row, text) => /\bexport-choice-card\b/.test(row.cls) || /\bexport-choice\b/.test(row.cls) && /data-action="share-choice"[^>]*data-value="(?:editor|web|card|return|agent)"/.test(text.slice(0, text.indexOf('>') + 1)) || /\bsettings-action-row\b/.test(row.cls) && /data-action="document-spacing"/.test(text) || /\bsettings-info-btn\b/.test(row.cls) || /\bexport-choice-toggle\b/.test(row.cls) && /data-(?:action="share-image-compat"|ledger-choice)/.test(text));
+	const cut = dropElements(withoutIds(markup, CUT.filter(id => present.has(id))), (row, text) => /\bexport-group\b/.test(row.cls) && /id="export-group-(?:web|more)"/.test(text.slice(0, text.indexOf('>') + 1)) || /\bexport-choice-card\b/.test(row.cls) || /\bexport-choice\b/.test(row.cls) && /data-action="(?:share-choice"[^>]*data-value="(?:editor|web|card|return|agent)|export-choice"[^>]*data-value="(?:docx|md))"/.test(text.slice(0, text.indexOf('>') + 1)) || /\bsettings-action-row\b/.test(row.cls) && /data-action="document-spacing"/.test(text) || /\bsettings-info-btn\b/.test(row.cls) || /\bexport-choice-toggle\b/.test(row.cls) && /data-(?:action="share-image-compat"|ledger-choice)/.test(text));
 	const named = cut.replace(/<button type="button" class="filename-btn" id="filename-btn" data-action="rename"\s+aria-label="rename file">([^<]*)<\/button>/,
 		'<span class="filename-btn" id="filename-btn">$1</span>')
 		.replace(/<button type="button" class="filename-ext-btn" id="filename-ext-btn" data-action="change-extension"\s+aria-label="change extension">([\s\S]*?<\/span>)<\/button>/,

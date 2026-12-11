@@ -1,0 +1,1286 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {signingPenPath} from '../draw/pen-path.mjs';
+import {findMarkdownSignatureBoxes} from './box.mjs';
+
+const encoder = new TextEncoder();
+const latin1Decoder = new TextDecoder('latin1');
+
+const fmtNum = n => {
+	const v = Math.round(Number(n) * 1000) / 1000;
+	return Object.is(v, -0) ? '0' : String(v);
+};
+
+export function encodePdfLiteralString(value) {
+	const str = String(value ?? '');
+	let asciiSafe = true;
+	for (let i = 0; i < str.length; i++) {
+		const code = str.charCodeAt(i);
+		if (code > 0xff || (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d)) {
+			asciiSafe = false;
+			break;
+		}
+	}
+	if (asciiSafe) {
+		const escaped = str
+			.replace(/\\/g, '\\\\')
+			.replace(/\(/g, '\\(')
+			.replace(/\)/g, '\\)')
+			.replace(/\r/g, '\\r')
+			.replace(/\n/g, '\\n');
+		return '(' + escaped + ')';
+	}
+	let hex = 'FEFF';
+	for (let i = 0; i < str.length; i++) {
+		hex += str.charCodeAt(i).toString(16).padStart(4, '0').toUpperCase();
+	}
+	return '<' + hex + '>';
+}
+
+export function formatPdfDate(input) {
+	const ms = typeof input === 'number' ? input : Date.parse(String(input || ''));
+	if (!Number.isFinite(ms)) return '';
+	const d = new Date(ms);
+	const pad = (n, w = 2) => String(n).padStart(w, '0');
+	return 'D:' +
+		pad(d.getUTCFullYear(), 4) +
+		pad(d.getUTCMonth() + 1) +
+		pad(d.getUTCDate()) +
+		pad(d.getUTCHours()) +
+		pad(d.getUTCMinutes()) +
+		pad(d.getUTCSeconds()) + 'Z';
+}
+
+function decodePdfStringToken(raw) {
+	if (!raw) return '';
+	if (raw.startsWith('(') && raw.endsWith(')')) {
+		const inner = raw.slice(1, -1);
+		let out = '';
+		for (let i = 0; i < inner.length; i++) {
+			const ch = inner[i];
+			if (ch !== '\\') { out += ch; continue; }
+			const next = inner[++i];
+			if (next === undefined) break;
+			if (next === 'n') out += '\n';
+			else if (next === 'r') out += '\r';
+			else if (next === 't') out += '\t';
+			else if (next === 'b') out += '\b';
+			else if (next === 'f') out += '\f';
+			else if (next >= '0' && next <= '7') {
+				let oct = next;
+				while (oct.length < 3 && inner[i + 1] >= '0' && inner[i + 1] <= '7') oct += inner[++i];
+				out += String.fromCharCode(parseInt(oct, 8));
+			} else out += next;
+		}
+		if (out.length >= 2 && out.charCodeAt(0) === 0xfe && out.charCodeAt(1) === 0xff) {
+			let u16 = '';
+			for (let i = 2; i + 1 < out.length; i += 2) {
+				u16 += String.fromCharCode((out.charCodeAt(i) << 8) | out.charCodeAt(i + 1));
+			}
+			return u16;
+		}
+		return out;
+	}
+	if (raw.startsWith('<') && raw.endsWith('>')) {
+		const clean = raw.slice(1, -1).replace(/\s+/g, '');
+		const padded = clean.length % 2 ? clean + '0' : clean;
+		const bytes = new Uint8Array(padded.length / 2);
+		for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(padded.slice(i * 2, i * 2 + 2), 16) || 0;
+		if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+			let u16 = '';
+			for (let i = 2; i + 1 < bytes.length; i += 2) u16 += String.fromCharCode((bytes[i] << 8) | bytes[i + 1]);
+			return u16;
+		}
+		return latin1Decoder.decode(bytes);
+	}
+	return raw;
+}
+
+export function svgPathToPdfOperators(d, mapPoint) {
+	const tokens = String(d || '').match(/[A-Za-z]|[+-]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][+-]?\d+)?/g) || [];
+	const counts = {M: 2, L: 2, Q: 4, T: 2, C: 6};
+	let at = 0, cmd = '', prev = '', x = 0, y = 0, startX = 0, startY = 0, qx = 0, qy = 0, out = '';
+	const emitPt = (op, pts) => {
+		const flat = [];
+		for (let i = 0; i < pts.length; i += 2) {
+			const [px, py] = mapPoint(pts[i], pts[i + 1]);
+			flat.push(fmtNum(px), fmtNum(py));
+		}
+		out += flat.join(' ') + ' ' + op + '\n';
+	};
+	while (at < tokens.length) {
+		if (/^[A-Za-z]$/.test(tokens[at])) cmd = tokens[at++];
+		if (!cmd) break;
+		const upper = cmd.toUpperCase(), rel = cmd !== upper;
+		if (upper === 'Z') {
+			out += 'h\n';
+			x = startX; y = startY; prev = 'Z'; cmd = '';
+			continue;
+		}
+		const arity = counts[upper];
+		if (!arity || at + arity > tokens.length) break;
+		const p = tokens.slice(at, at + arity).map(Number);
+		at += arity;
+		const ax = idx => p[idx] + (rel ? x : 0);
+		const ay = idx => p[idx] + (rel ? y : 0);
+		if (upper === 'M' || upper === 'L') {
+			const nx = ax(0), ny = ay(1);
+			emitPt(upper === 'M' ? 'm' : 'l', [nx, ny]);
+			if (upper === 'M') { startX = nx; startY = ny; cmd = rel ? 'l' : 'L'; }
+			x = nx; y = ny;
+		} else if (upper === 'Q' || upper === 'T') {
+			const cx = upper === 'Q' ? ax(0) : (prev === 'Q' || prev === 'T' ? 2 * x - qx : x);
+			const cy = upper === 'Q' ? ay(1) : (prev === 'Q' || prev === 'T' ? 2 * y - qy : y);
+			const nx = ax(upper === 'Q' ? 2 : 0), ny = ay(upper === 'Q' ? 3 : 1);
+			emitPt('c', [
+				x + (cx - x) * (2 / 3), y + (cy - y) * (2 / 3),
+				nx + (cx - nx) * (2 / 3), ny + (cy - ny) * (2 / 3),
+				nx, ny,
+			]);
+			qx = cx; qy = cy; x = nx; y = ny;
+		} else if (upper === 'C') {
+			const nx = ax(4), ny = ay(5);
+			emitPt('c', [ax(0), ay(1), ax(2), ay(3), nx, ny]);
+			x = nx; y = ny;
+		}
+		prev = upper;
+	}
+	return out;
+}
+
+
+function isPdfWs(ch) {
+	return ch === 0x00 || ch === 0x09 || ch === 0x0a || ch === 0x0c || ch === 0x0d || ch === 0x20;
+}
+
+function skipWsAndComments(str, pos) {
+	while (pos < str.length) {
+		const c = str.charCodeAt(pos);
+		if (isPdfWs(c)) { pos++; continue; }
+		if (c === 0x25 ) {
+			while (pos < str.length && str.charCodeAt(pos) !== 0x0a && str.charCodeAt(pos) !== 0x0d) pos++;
+			continue;
+		}
+		break;
+	}
+	return pos;
+}
+
+function readPdfRawValue(str, startPos) {
+	let pos = skipWsAndComments(str, startPos);
+	if (pos >= str.length) return null;
+	const begin = pos;
+	const c = str.charCodeAt(pos);
+	if (c === 0x3c && str.charCodeAt(pos + 1) === 0x3c) {
+		let depth = 0;
+		while (pos < str.length) {
+			pos = skipWsAndComments(str, pos);
+			if (str.startsWith('<<', pos)) { depth++; pos += 2; }
+			else if (str.startsWith('>>', pos)) { depth--; pos += 2; if (depth === 0) return {raw: str.slice(begin, pos), end: pos}; }
+			else if (str[pos] === '(') { pos = skipLiteralString(str, pos); }
+			else if (str[pos] === '<') { const gt = str.indexOf('>', pos + 1); pos = gt < 0 ? str.length : gt + 1; }
+			else pos++;
+		}
+		return null;
+	}
+	if (c === 0x5b) {
+		let depth = 0;
+		while (pos < str.length) {
+			pos = skipWsAndComments(str, pos);
+			if (str[pos] === '[') { depth++; pos++; }
+			else if (str[pos] === ']') { depth--; pos++; if (depth === 0) return {raw: str.slice(begin, pos), end: pos}; }
+			else if (str[pos] === '(') { pos = skipLiteralString(str, pos); }
+			else if (str.startsWith('<<', pos)) { const sub = readPdfRawValue(str, pos); pos = sub ? sub.end : str.length; }
+			else pos++;
+		}
+		return null;
+	}
+	if (c === 0x28) {
+		const end = skipLiteralString(str, pos);
+		return {raw: str.slice(begin, end), end};
+	}
+	if (c === 0x3c) {
+		const gt = str.indexOf('>', pos + 1);
+		const end = gt < 0 ? str.length : gt + 1;
+		return {raw: str.slice(begin, end), end};
+	}
+	if (c === 0x2f) {
+		pos++;
+		while (pos < str.length && !isPdfWs(str.charCodeAt(pos)) && !'()<>[]{}/%'.includes(str[pos])) pos++;
+		return {raw: str.slice(begin, pos), end: pos};
+	}
+	const refMatch = /^(\d+)\s+(\d+)\s+R(?![A-Za-z0-9])/.exec(str.slice(pos, pos + 48));
+	if (refMatch) {
+		const end = pos + refMatch[0].length;
+		return {raw: `${refMatch[1]} ${refMatch[2]} R`, end, ref: {num: Number(refMatch[1]), gen: Number(refMatch[2])}};
+	}
+	while (pos < str.length && !isPdfWs(str.charCodeAt(pos)) && !'()<>[]{}/%'.includes(str[pos])) pos++;
+	return {raw: str.slice(begin, pos), end: pos};
+}
+
+function skipLiteralString(str, pos) {
+	let depth = 0;
+	while (pos < str.length) {
+		const ch = str[pos++];
+		if (ch === '\\') { pos++; continue; }
+		if (ch === '(') depth++;
+		else if (ch === ')') { depth--; if (depth <= 0) break; }
+	}
+	return pos;
+}
+
+function parsePdfDict(dictRaw) {
+	const entries = new Map();
+	if (!dictRaw || !dictRaw.startsWith('<<')) return entries;
+	let pos = 2;
+	const limit = dictRaw.length - 2;
+	while (pos < limit) {
+		pos = skipWsAndComments(dictRaw, pos);
+		if (pos >= limit || dictRaw.startsWith('>>', pos)) break;
+		if (dictRaw[pos] !== '/') { pos++; continue; }
+		const keyStart = pos;
+		const keyTok = readPdfRawValue(dictRaw, pos);
+		if (!keyTok) break;
+		const valTok = readPdfRawValue(dictRaw, keyTok.end);
+		if (!valTok) break;
+		entries.set(keyTok.raw, {raw: valTok.raw, keyStart, valEnd: valTok.end, ref: valTok.ref || null});
+		pos = valTok.end;
+	}
+	return entries;
+}
+
+function parseNumberArray(raw) {
+	if (!raw || !raw.startsWith('[')) return null;
+	const nums = raw.slice(1, -1).trim().split(/\s+/).filter(Boolean).map(Number);
+	return nums.length && nums.every(Number.isFinite) ? nums : null;
+}
+
+function parseRefsFromArrayOrRef(raw) {
+	const trimmed = String(raw || '').trim();
+	const refs = [];
+	for (const m of trimmed.matchAll(/(\d+)\s+(\d+)\s+R\b/g)) {
+		refs.push(`${m[1]} ${m[2]} R`);
+	}
+	return refs;
+}
+
+async function inflateFlate(bytes, predictor = 1, columns = 1) {
+	const ds = new DecompressionStream('deflate');
+	const writer = ds.writable.getWriter();
+	writer.write(bytes);
+	writer.close();
+	const raw = new Uint8Array(await new Response(ds.readable).arrayBuffer());
+	if (predictor < 10) return raw;
+	const rowBytes = columns;
+	const stride = rowBytes + 1;
+	const rows = Math.floor(raw.length / stride);
+	const out = new Uint8Array(rows * rowBytes);
+	for (let r = 0; r < rows; r++) {
+		const filter = raw[r * stride];
+		const srcOff = r * stride + 1;
+		const dstOff = r * rowBytes;
+		const prevOff = (r - 1) * rowBytes;
+		for (let c = 0; c < rowBytes; c++) {
+			const x = raw[srcOff + c];
+			const left = c > 0 ? out[dstOff + c - 1] : 0;
+			const up = r > 0 ? out[prevOff + c] : 0;
+			const upLeft = r > 0 && c > 0 ? out[prevOff + c - 1] : 0;
+			if (filter === 0) out[dstOff + c] = x;
+			else if (filter === 1) out[dstOff + c] = (x + left) & 0xff;
+			else if (filter === 2) out[dstOff + c] = (x + up) & 0xff;
+			else if (filter === 3) out[dstOff + c] = (x + ((left + up) >> 1)) & 0xff;
+			else if (filter === 4) {
+				const p = left + up - upLeft;
+				const pa = Math.abs(p - left), pb = Math.abs(p - up), pc = Math.abs(p - upLeft);
+				const pr = pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft;
+				out[dstOff + c] = (x + pr) & 0xff;
+			} else out[dstOff + c] = x;
+		}
+	}
+	return out;
+}
+
+async function readIndirectStreamAt(bytes, str, offset) {
+	const headerMatch = /^\s*(\d+)\s+(\d+)\s+obj\b/.exec(str.slice(offset, offset + 64));
+	if (!headerMatch) throw new Error('Invalid PDF indirect object at offset ' + offset);
+	const afterHeader = offset + headerMatch[0].length;
+	const dictTok = readPdfRawValue(str, afterHeader);
+	if (!dictTok || !dictTok.raw.startsWith('<<')) throw new Error('Expected PDF dictionary at offset ' + offset);
+	const dict = parsePdfDict(dictTok.raw);
+	let streamPos = skipWsAndComments(str, dictTok.end);
+	if (!str.startsWith('stream', streamPos)) return {dict, dictRaw: dictTok.raw, stream: null};
+	streamPos += 6;
+	if (str[streamPos] === '\r' && str[streamPos + 1] === '\n') streamPos += 2;
+	else if (str[streamPos] === '\n' || str[streamPos] === '\r') streamPos += 1;
+	const lenRaw = dict.get('/Length')?.raw;
+	let streamLen = Number(lenRaw);
+	if (!Number.isFinite(streamLen)) {
+		const endIdx = str.indexOf('endstream', streamPos);
+		streamLen = endIdx < 0 ? 0 : endIdx - streamPos;
+	}
+	let rawBytes = bytes.subarray(streamPos, streamPos + streamLen);
+	const filter = dict.get('/Filter')?.raw || '';
+	if (filter.includes('/FlateDecode')) {
+		const parmsRaw = dict.get('/DecodeParms')?.raw || '';
+		const parms = parmsRaw.startsWith('<<') ? parsePdfDict(parmsRaw) : new Map();
+		const predictor = Number(parms.get('/Predictor')?.raw || 1);
+		const columns = Number(parms.get('/Columns')?.raw || 1);
+		rawBytes = await inflateFlate(rawBytes, predictor, columns);
+	}
+	return {dict, dictRaw: dictTok.raw, stream: rawBytes};
+}
+
+async function parsePdfStructure(bytes) {
+	if (bytes.length < 32 || latin1Decoder.decode(bytes.subarray(0, 5)) !== '%PDF-') {
+		throw new Error('Not a valid PDF file');
+	}
+	const str = latin1Decoder.decode(bytes);
+	const tailStart = Math.max(0, str.length - 4096);
+	const tail = str.slice(tailStart);
+	const sxMatches = [...tail.matchAll(/startxref\s+(\d+)/g)];
+	if (!sxMatches.length) throw new Error('PDF is missing startxref');
+	const latestXrefOffset = Number(sxMatches.at(-1)[1]);
+
+	const objects = new Map();
+	let usesXrefStream = false;
+	let maxSize = 0;
+	let rootRef = null, infoRef = null, idRaw = null;
+
+	const visitedXrefs = new Set();
+	let curXref = latestXrefOffset;
+	let isFirst = true;
+
+	while (Number.isFinite(curXref) && curXref >= 0 && curXref < str.length && !visitedXrefs.has(curXref)) {
+		visitedXrefs.add(curXref);
+		const pos = skipWsAndComments(str, curXref);
+		if (str.startsWith('xref', pos)) {
+			let p = skipWsAndComments(str, pos + 4);
+			while (p < str.length && !str.startsWith('trailer', p)) {
+				const sub = /^(\d+)\s+(\d+)/.exec(str.slice(p, p + 48));
+				if (!sub) break;
+				const firstId = Number(sub[1]), count = Number(sub[2]);
+				p = skipWsAndComments(str, p + sub[0].length);
+				for (let k = 0; k < count; k++) {
+					const line = /^(\d{10})\s+(\d{5})\s+([nf])/.exec(str.slice(p, p + 24));
+					if (!line) break;
+					const objId = firstId + k;
+					if (!objects.has(objId)) {
+						if (line[3] === 'n') objects.set(objId, {type: 'uncompressed', offset: Number(line[1]), gen: Number(line[2])});
+						else objects.set(objId, {type: 'free'});
+					}
+					const nl = str.indexOf('\n', p);
+					p = nl < 0 ? p + 20 : nl + 1;
+					p = skipWsAndComments(str, p);
+				}
+			}
+			const trIdx = str.indexOf('trailer', p);
+			if (trIdx < 0) break;
+			const trTok = readPdfRawValue(str, trIdx + 7);
+			if (!trTok) break;
+			const trDict = parsePdfDict(trTok.raw);
+			if (trDict.has('/Encrypt')) throw new Error('Encrypted PDFs cannot be signed without unlocking first');
+			const sz = Number(trDict.get('/Size')?.raw || 0);
+			if (sz > maxSize) maxSize = sz;
+			if (!rootRef && trDict.get('/Root')) rootRef = trDict.get('/Root').raw;
+			if (!infoRef && trDict.get('/Info')) infoRef = trDict.get('/Info').raw;
+			if (!idRaw && trDict.get('/ID')) idRaw = trDict.get('/ID').raw;
+			curXref = trDict.has('/Prev') ? Number(trDict.get('/Prev').raw) : NaN;
+		} else {
+			if (isFirst) usesXrefStream = true;
+			const {dict, stream} = await readIndirectStreamAt(bytes, str, pos);
+			if (dict.has('/Encrypt')) throw new Error('Encrypted PDFs cannot be signed without unlocking first');
+			const sz = Number(dict.get('/Size')?.raw || 0);
+			if (sz > maxSize) maxSize = sz;
+			if (!rootRef && dict.get('/Root')) rootRef = dict.get('/Root').raw;
+			if (!infoRef && dict.get('/Info')) infoRef = dict.get('/Info').raw;
+			if (!idRaw && dict.get('/ID')) idRaw = dict.get('/ID').raw;
+			const w = parseNumberArray(dict.get('/W')?.raw) || [1, 4, 1];
+			const idxArr = parseNumberArray(dict.get('/Index')?.raw) || [0, sz];
+			const entryLen = w[0] + w[1] + w[2];
+			if (stream && entryLen > 0) {
+				let byteAt = 0;
+				const readField = (len, defVal) => {
+					if (len === 0) return defVal;
+					let v = 0;
+					for (let b = 0; b < len; b++) v = v * 256 + (stream[byteAt++] || 0);
+					return v;
+				};
+				for (let s = 0; s < idxArr.length; s += 2) {
+					const firstId = idxArr[s], count = idxArr[s + 1];
+					for (let k = 0; k < count && byteAt + entryLen <= stream.length; k++) {
+						const t = readField(w[0], 1);
+						const f2 = readField(w[1], 0);
+						const f3 = readField(w[2], 0);
+						const objId = firstId + k;
+						if (!objects.has(objId)) {
+							if (t === 1) objects.set(objId, {type: 'uncompressed', offset: f2, gen: f3});
+							else if (t === 2) objects.set(objId, {type: 'compressed', stmObj: f2, index: f3, gen: 0});
+							else objects.set(objId, {type: 'free'});
+						}
+					}
+				}
+			}
+			curXref = dict.has('/Prev') ? Number(dict.get('/Prev').raw) : NaN;
+		}
+		isFirst = false;
+	}
+
+	if (!rootRef) throw new Error('PDF trailer is missing /Root');
+	for (const k of objects.keys()) if (k >= maxSize) maxSize = k + 1;
+
+	const objStreamCache = new Map();
+	async function readObjectRaw(objNum) {
+		const rec = objects.get(objNum);
+		if (!rec || rec.type === 'free') return null;
+		if (rec.type === 'uncompressed') {
+			const headerMatch = /^\s*\d+\s+\d+\s+obj\b/.exec(str.slice(rec.offset, rec.offset + 64));
+			if (!headerMatch) return null;
+			const val = readPdfRawValue(str, rec.offset + headerMatch[0].length);
+			return val ? {raw: val.raw, gen: rec.gen || 0} : null;
+		}
+		if (rec.type === 'compressed') {
+			let parsedStm = objStreamCache.get(rec.stmObj);
+			if (!parsedStm) {
+				const stmEntry = objects.get(rec.stmObj);
+				if (!stmEntry || stmEntry.type !== 'uncompressed') return null;
+				const {dict, stream} = await readIndirectStreamAt(bytes, str, stmEntry.offset);
+				const first = Number(dict.get('/First')?.raw || 0);
+				const n = Number(dict.get('/N')?.raw || 0);
+				const text = latin1Decoder.decode(stream);
+				const headerTokens = text.slice(0, first).trim().split(/\s+/).map(Number);
+				const map = new Map();
+				for (let i = 0; i < n * 2 && i + 1 < headerTokens.length; i += 2) {
+					const id = headerTokens[i];
+					const off = first + headerTokens[i + 1];
+					const nextOff = i + 3 < headerTokens.length && i + 2 < n * 2 ? first + headerTokens[i + 3] : text.length;
+					map.set(id, text.slice(off, nextOff).trim());
+				}
+				parsedStm = map;
+				objStreamCache.set(rec.stmObj, parsedStm);
+			}
+			const raw = parsedStm.get(objNum);
+			return raw ? {raw, gen: 0} : null;
+		}
+		return null;
+	}
+
+	async function resolveVal(rawVal) {
+		if (!rawVal) return null;
+		const refMatch = /^(\d+)\s+(\d+)\s+R$/.exec(rawVal.trim());
+		if (!refMatch) return rawVal;
+		const obj = await readObjectRaw(Number(refMatch[1]));
+		return obj ? obj.raw : null;
+	}
+
+	const rootNum = Number(/^(\d+)/.exec(rootRef)[1]);
+	const rootObj = await readObjectRaw(rootNum);
+	if (!rootObj) throw new Error('Could not read PDF /Catalog object');
+	const rootDict = parsePdfDict(rootObj.raw);
+	const pagesRefRaw = rootDict.get('/Pages')?.raw;
+	if (!pagesRefRaw) throw new Error('PDF /Catalog is missing /Pages');
+
+	const pages = [];
+	const visitedNodes = new Set();
+	async function walkPages(refRaw, inherited) {
+		const m = /^(\d+)\s+(\d+)\s+R$/.exec(refRaw.trim());
+		if (!m) return;
+		const num = Number(m[1]), gen = Number(m[2]);
+		if (visitedNodes.has(num)) return;
+		visitedNodes.add(num);
+		const obj = await readObjectRaw(num);
+		if (!obj || !obj.raw.startsWith('<<')) return;
+		const dict = parsePdfDict(obj.raw);
+		const mediaBox = parseNumberArray(await resolveVal(dict.get('/MediaBox')?.raw)) || inherited.mediaBox;
+		const cropBox = parseNumberArray(await resolveVal(dict.get('/CropBox')?.raw)) || inherited.cropBox;
+		const rotRaw = await resolveVal(dict.get('/Rotate')?.raw);
+		const rotate = rotRaw != null && Number.isFinite(Number(rotRaw)) ? Number(rotRaw) : inherited.rotate;
+		const resourcesRaw = dict.get('/Resources')?.raw || inherited.resourcesRaw;
+		const type = dict.get('/Type')?.raw;
+		if (type === '/Pages' || dict.has('/Kids')) {
+			const kidsRaw = await resolveVal(dict.get('/Kids')?.raw);
+			for (const kidRef of parseRefsFromArrayOrRef(kidsRaw)) {
+				await walkPages(kidRef, {mediaBox, cropBox, rotate, resourcesRaw});
+			}
+		} else {
+			pages.push({
+				num,
+				gen,
+				dictRaw: obj.raw,
+				dict,
+				mediaBox: mediaBox || [0, 0, 612, 792],
+				cropBox: cropBox || null,
+				rotate: rotate || 0,
+				inheritedResourcesRaw: !dict.has('/Resources') ? resourcesRaw : null,
+			});
+		}
+	}
+	await walkPages(pagesRefRaw, {mediaBox: [0, 0, 612, 792], cropBox: null, rotate: 0, resourcesRaw: null});
+
+	return {
+		latestXrefOffset,
+		usesXrefStream,
+		maxSize,
+		rootRef,
+		infoRef,
+		idRaw,
+		pages,
+		resolveVal,
+		readObjectRaw,
+	};
+}
+
+function replaceOrSetDictEntry(dictRaw, dict, key, newValRaw) {
+	const existing = dict.get(key);
+	if (existing) {
+		return dictRaw.slice(0, existing.keyStart) + key + ' ' + newValRaw + dictRaw.slice(existing.valEnd);
+	}
+	const closeIdx = dictRaw.lastIndexOf('>>');
+	return dictRaw.slice(0, closeIdx) + ' ' + key + ' ' + newValRaw + ' >>';
+}
+
+function makeViewportToPdfMapper(pageInfo) {
+	const box = pageInfo.cropBox || pageInfo.mediaBox || [0, 0, 612, 792];
+	const [xMin, yMin, xMax, yMax] = box;
+	const rot = ((pageInfo.rotate % 360) + 360) % 360;
+	return (vx, vy) => {
+		if (rot === 90) return [xMin + vy, yMin + vx];
+		if (rot === 180) return [xMax - vx, yMin + vy];
+		if (rot === 270) return [xMax - vy, yMax - vx];
+		return [xMin + vx, yMax - vy];
+	};
+}
+
+function rotationTextMatrix(rotate, px, py) {
+	const rot = ((Number(rotate || 0) % 360) + 360) % 360;
+	const x = fmtNum(px), y = fmtNum(py);
+	if (rot === 90) return `0 1 -1 0 ${x} ${y}`;
+	if (rot === 180) return `-1 0 0 -1 ${x} ${y}`;
+	if (rot === 270) return `0 -1 1 0 ${x} ${y}`;
+	return `1 0 0 1 ${x} ${y}`;
+}
+
+async function attachFontToResources(pdf, pageInfo, fontTag, fontObjId) {
+	let resRaw = pageInfo.dict.get('/Resources')?.raw || pageInfo.inheritedResourcesRaw || '';
+	if (resRaw && !resRaw.startsWith('<<')) resRaw = await pdf.resolveVal(resRaw) || '';
+	if (!resRaw || !resRaw.startsWith('<<')) resRaw = '<< >>';
+	const resDict = parsePdfDict(resRaw);
+	let fontRaw = resDict.get('/Font')?.raw || '';
+	if (fontRaw && !fontRaw.startsWith('<<')) fontRaw = await pdf.resolveVal(fontRaw) || '';
+	if (!fontRaw || !fontRaw.startsWith('<<')) fontRaw = '<< >>';
+	const fontDict = parsePdfDict(fontRaw);
+	const nextFontRaw = replaceOrSetDictEntry(fontRaw, fontDict, '/' + fontTag, `${fontObjId} 0 R`);
+	return replaceOrSetDictEntry(resRaw, resDict, '/Font', nextFontRaw);
+}
+
+function wrapPlainPdfTextLine(line, fontSize, maxWidthPt) {
+	const clean = winAnsiClean(line);
+	if (!clean.trim()) return [''];
+	const spaceW = approxCharWidthFactor(' ', false) * fontSize;
+	const measure = s => {
+		let sum = 0;
+		for (let i = 0; i < s.length; i++) sum += approxCharWidthFactor(s[i], false) * fontSize;
+		return sum;
+	};
+	if (measure(clean) <= maxWidthPt) return [clean];
+	const words = clean.split(/(\s+)/);
+	const lines = [];
+	let cur = '', curW = 0;
+	for (const tok of words) {
+		if (!tok) continue;
+		const wPt = measure(tok);
+		if (!cur) {
+			cur = tok.trimStart();
+			curW = measure(cur);
+		} else if (curW + wPt <= maxWidthPt) {
+			cur += tok;
+			curW += wPt;
+		} else if (/^\s+$/.test(tok)) {
+		} else {
+			lines.push(cur.trimEnd());
+			cur = tok;
+			curW = wPt;
+		}
+	}
+	if (cur) lines.push(cur.trimEnd());
+	return lines.length ? lines : [''];
+}
+
+function groupSubsections(entries) {
+	const sorted = [...entries].sort((a, b) => a.id - b.id);
+	const groups = [];
+	for (const item of sorted) {
+		const last = groups.at(-1);
+		if (last && last.firstId + last.items.length === item.id) {
+			last.items.push(item);
+		} else {
+			groups.push({firstId: item.id, items: [item]});
+		}
+	}
+	return groups;
+}
+
+export async function readPdfInfoFields(pdfBytes) {
+	const bytes = pdfBytes instanceof Uint8Array ? pdfBytes : new Uint8Array(pdfBytes);
+	const pdf = await parsePdfStructure(bytes);
+	if (!pdf.infoRef) return {};
+	const raw = await pdf.resolveVal(pdf.infoRef);
+	if (!raw || !raw.startsWith('<<')) return {};
+	const dict = parsePdfDict(raw);
+	const out = {};
+	for (const [k, v] of dict.entries()) {
+		out[k.slice(1)] = decodePdfStringToken(v.raw);
+	}
+	return out;
+}
+
+export async function writeSignedPdf(originalBytes, boxes, info = null, textBoxes = null) {
+	const orig = originalBytes instanceof Uint8Array ? originalBytes : new Uint8Array(originalBytes);
+	const signedBoxes = (boxes || []).filter(b => Array.isArray(b?.strokes) && b.strokes.length > 0);
+	const rawTexts = Array.isArray(textBoxes) ? textBoxes : (Array.isArray(info?.textBoxes) ? info.textBoxes : []);
+	const textItems = rawTexts.filter(t => t && (String(t.text ?? '').length > 0 || (t.isFormField && t.dirty)));
+	const hasInfo = Boolean(info && (info.signedAt || info.documentSha256 || info.title));
+	if (!signedBoxes.length && !textItems.length && !hasInfo) return orig;
+
+	const pdf = await parsePdfStructure(orig);
+	const byPage = new Map();
+	for (const box of signedBoxes) {
+		const idx = Number(box.pageIndex ?? 0);
+		if (idx < 0 || idx >= pdf.pages.length) throw new RangeError(`Signature pageIndex ${idx} out of bounds (0..${pdf.pages.length - 1})`);
+		if (!byPage.has(idx)) byPage.set(idx, []);
+		byPage.get(idx).push(box);
+	}
+	const textByPage = new Map();
+	for (const item of textItems) {
+		const idx = Number(item.pageIndex ?? 0);
+		if (idx < 0 || idx >= pdf.pages.length) throw new RangeError(`Text box pageIndex ${idx} out of bounds (0..${pdf.pages.length - 1})`);
+		if (!textByPage.has(idx)) textByPage.set(idx, []);
+		textByPage.get(idx).push(item);
+	}
+
+	let nextObjId = Math.max(1, pdf.maxSize);
+	const chunks = [orig];
+	let cursor = orig.length;
+	const pushBytes = buf => { chunks.push(buf); cursor += buf.length; };
+	const pushText = txt => pushBytes(encoder.encode(txt));
+
+	const lastByte = orig[orig.length - 1];
+	if (lastByte !== 0x0a && lastByte !== 0x0d) pushText('\n');
+
+	const updatedEntries = [];
+	const writeObj = (id, gen, bodyBytesOrString) => {
+		const offset = cursor;
+		pushText(`${id} ${gen} obj\n`);
+		if (typeof bodyBytesOrString === 'string') pushText(bodyBytesOrString);
+		else pushBytes(bodyBytesOrString);
+		pushText('\nendobj\n');
+		updatedEntries.push({id, gen, offset});
+	};
+
+	let sigFontId = 0;
+	const ensureSigFont = () => {
+		if (!sigFontId) {
+			sigFontId = nextObjId++;
+			writeObj(sigFontId, 0, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+		}
+		return sigFontId;
+	};
+
+	const touchedPages = new Set([...byPage.keys(), ...textByPage.keys()]);
+	for (const pageIdx of touchedPages) {
+		const pageInfo = pdf.pages[pageIdx];
+		const toPdf = makeViewportToPdfMapper(pageInfo);
+		const pageBoxes = byPage.get(pageIdx) || [];
+		const pageTexts = textByPage.get(pageIdx) || [];
+
+		let streamOps = '';
+		let pageUsedFont = false;
+		for (const box of pageBoxes) {
+			const padW = Number(box.svgWidth || box.width || 320);
+			const padH = Number(box.svgHeight || box.height || 110);
+			const scaleX = box.width / Math.max(1, padW);
+			const scaleY = box.height / Math.max(1, padH);
+			const [r, g, b] = Array.isArray(box.color) ? box.color : [0, 0, 0];
+			const mapStrokePt = (sx, sy) => toPdf(box.x + sx * scaleX, box.y + sy * scaleY);
+
+			streamOps += `q\n${fmtNum(r)} ${fmtNum(g)} ${fmtNum(b)} rg\n`;
+			for (const stroke of box.strokes) {
+				const d = signingPenPath(stroke);
+				if (!d) continue;
+				const ops = svgPathToPdfOperators(d, mapStrokePt);
+				if (ops) streamOps += ops + 'f\n';
+			}
+			streamOps += 'Q\n';
+		}
+
+		for (const item of pageTexts) {
+			const rawStr = String(item.text ?? '').replace(/\r\n?/g, '\n');
+			if (!rawStr.trim()) continue;
+			ensureSigFont();
+			pageUsedFont = true;
+			const fontSize = Math.max(6, Math.min(72, Number(item.fontSize) || 12));
+			const padX = 2;
+			const padTop = 2;
+			const availW = Math.max(24, Number(item.width || 180) - padX * 2);
+			const paragraphs = rawStr.split('\n');
+			const wrappedLines = [];
+			for (const para of paragraphs) {
+				if (!para) { wrappedLines.push(''); continue; }
+				for (const w of wrapPlainPdfTextLine(para, fontSize, availW)) wrappedLines.push(w);
+			}
+			const lineHeight = fontSize * 1.25;
+			const singleCentered = Boolean(item.isFormField && !item.multiline && wrappedLines.length === 1);
+			const firstBaselineY = singleCentered
+				? (Number(item.y) + Number(item.height || fontSize * 1.4) / 2 + fontSize * 0.34)
+				: (Number(item.y) + padTop + fontSize * 0.88);
+			const [r, g, b] = Array.isArray(item.color) ? item.color : [0, 0, 0];
+			streamOps += `q\n${fmtNum(r)} ${fmtNum(g)} ${fmtNum(b)} rg\n`;
+			for (let li = 0; li < wrappedLines.length; li++) {
+				const lineText = wrappedLines[li];
+				if (!lineText) continue;
+				const [px, py] = toPdf(Number(item.x) + padX, firstBaselineY + li * lineHeight);
+				streamOps += `BT\n/RapierSigF1 ${fmtNum(fontSize)} Tf\n${rotationTextMatrix(pageInfo.rotate, px, py)} Tm\n${encodePdfLiteralString(lineText)} Tj\nET\n`;
+			}
+			streamOps += 'Q\n';
+		}
+
+		if (!streamOps) continue;
+
+		const existingContentsEntry = pageInfo.dict.get('/Contents');
+		let contentRefs = [];
+		if (existingContentsEntry) {
+			if (existingContentsEntry.raw.startsWith('[')) {
+				contentRefs = parseRefsFromArrayOrRef(existingContentsEntry.raw);
+			} else if (existingContentsEntry.ref) {
+				const targetRaw = await pdf.resolveVal(existingContentsEntry.raw);
+				if (targetRaw && targetRaw.trim().startsWith('[')) {
+					contentRefs = parseRefsFromArrayOrRef(targetRaw);
+				} else {
+					contentRefs = [existingContentsEntry.raw];
+				}
+			}
+		}
+
+		let newContentsArrayRaw;
+		if (contentRefs.length) {
+			const guardId = nextObjId++;
+			const guardBody = 'q\n';
+			writeObj(guardId, 0, `<< /Length ${guardBody.length} >>\nstream\n${guardBody}\nendstream`);
+
+			const sigId = nextObjId++;
+			const sigBody = 'Q\n' + streamOps;
+			const sigBytes = encoder.encode(sigBody);
+			writeObj(sigId, 0, `<< /Length ${sigBytes.length} >>\nstream\n${sigBody}endstream`);
+
+			newContentsArrayRaw = `[${guardId} 0 R ${contentRefs.join(' ')} ${sigId} 0 R]`;
+		} else {
+			const sigId = nextObjId++;
+			const sigBytes = encoder.encode(streamOps);
+			writeObj(sigId, 0, `<< /Length ${sigBytes.length} >>\nstream\n${streamOps}endstream`);
+			newContentsArrayRaw = `${sigId} 0 R`;
+		}
+
+		let newPageDictRaw = replaceOrSetDictEntry(pageInfo.dictRaw, pageInfo.dict, '/Contents', newContentsArrayRaw);
+		if (pageUsedFont) {
+			const mergedResRaw = await attachFontToResources(pdf, pageInfo, 'RapierSigF1', sigFontId);
+			const parsedAgain = parsePdfDict(newPageDictRaw);
+			newPageDictRaw = replaceOrSetDictEntry(newPageDictRaw, parsedAgain, '/Resources', mergedResRaw);
+		} else if (pageInfo.inheritedResourcesRaw && !pageInfo.dict.has('/Resources')) {
+			const parsedAgain = parsePdfDict(newPageDictRaw);
+			newPageDictRaw = replaceOrSetDictEntry(newPageDictRaw, parsedAgain, '/Resources', pageInfo.inheritedResourcesRaw);
+		}
+		writeObj(pageInfo.num, pageInfo.gen, newPageDictRaw);
+	}
+
+	const editedWidgets = textItems.filter(t => t.isFormField && t.dirty && Number.isInteger(t.annotObjNum) && t.annotObjNum > 0);
+	if (editedWidgets.length) {
+		let emptyApId = 0;
+		const ensureEmptyAp = () => {
+			if (!emptyApId) {
+				emptyApId = nextObjId++;
+				writeObj(emptyApId, 0, '<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 0 >>\nstream\n\nendstream');
+			}
+			return emptyApId;
+		};
+		const writtenAnnots = new Set();
+		const writtenParents = new Set();
+		for (const item of editedWidgets) {
+			if (writtenAnnots.has(item.annotObjNum)) continue;
+			const annotObj = await pdf.readObjectRaw(item.annotObjNum);
+			if (!annotObj || !annotObj.raw.startsWith('<<')) continue;
+			writtenAnnots.add(item.annotObjNum);
+			const valLit = encodePdfLiteralString(String(item.text ?? ''));
+			const apId = ensureEmptyAp();
+			const annotDict = parsePdfDict(annotObj.raw);
+			let nextAnnotRaw = replaceOrSetDictEntry(annotObj.raw, annotDict, '/V', valLit);
+			nextAnnotRaw = replaceOrSetDictEntry(nextAnnotRaw, parsePdfDict(nextAnnotRaw), '/AP', `<< /N ${apId} 0 R >>`);
+			writeObj(item.annotObjNum, annotObj.gen, nextAnnotRaw);
+			const parentRef = annotDict.get('/Parent')?.ref;
+			if (parentRef && !writtenParents.has(parentRef.num)) {
+				const parentObj = await pdf.readObjectRaw(parentRef.num);
+				if (parentObj && parentObj.raw.startsWith('<<')) {
+					writtenParents.add(parentRef.num);
+					const nextParentRaw = replaceOrSetDictEntry(parentObj.raw, parsePdfDict(parentObj.raw), '/V', valLit);
+					writeObj(parentRef.num, parentObj.gen, nextParentRaw);
+				}
+			}
+		}
+	}
+
+	let finalInfoRef = pdf.infoRef;
+	if (hasInfo) {
+		let infoDictRaw = '<< /Producer (Rapier) >>';
+		let infoNum = 0, infoGen = 0;
+		const refMatch = pdf.infoRef ? /^(\d+)\s+(\d+)\s+R$/.exec(pdf.infoRef.trim()) : null;
+		if (refMatch) {
+			infoNum = Number(refMatch[1]);
+			infoGen = Number(refMatch[2]);
+			const resolved = await pdf.resolveVal(pdf.infoRef);
+			if (resolved && resolved.startsWith('<<')) infoDictRaw = resolved;
+		} else {
+			if (pdf.infoRef && pdf.infoRef.startsWith('<<')) infoDictRaw = pdf.infoRef;
+			infoNum = nextObjId++;
+			infoGen = 0;
+			finalInfoRef = `${infoNum} 0 R`;
+		}
+		const setKey = (key, literal) => {
+			const parsed = parsePdfDict(infoDictRaw);
+			infoDictRaw = replaceOrSetDictEntry(infoDictRaw, parsed, key, literal);
+		};
+		if (info.title) {
+			const parsed = parsePdfDict(infoDictRaw);
+			if (!parsed.has('/Title')) setKey('/Title', encodePdfLiteralString(info.title));
+		}
+		const signedIso = info.signedAt != null
+			? (typeof info.signedAt === 'number' ? new Date(info.signedAt).toISOString() : String(info.signedAt))
+			: '';
+		const pdfDate = signedIso ? formatPdfDate(signedIso) : '';
+		if (pdfDate) {
+			const parsed = parsePdfDict(infoDictRaw);
+			if (!parsed.has('/CreationDate')) setKey('/CreationDate', encodePdfLiteralString(pdfDate));
+			setKey('/ModDate', encodePdfLiteralString(pdfDate));
+		}
+		if (signedIso) {
+			setKey('/SigningDate', encodePdfLiteralString(signedIso));
+		}
+		const docHash = typeof info.documentSha256 === 'string' ? info.documentSha256.trim().toLowerCase() : '';
+		if (docHash) {
+			setKey('/DocumentSHA256', encodePdfLiteralString(docHash));
+		}
+		const keywordTokens = ['rapier-signature'];
+		if (signedIso) keywordTokens.push('signedAt=' + signedIso);
+		if (docHash) keywordTokens.push('sha256=' + docHash);
+		setKey('/Keywords', encodePdfLiteralString(keywordTokens.join(' ')));
+		writeObj(infoNum, infoGen, infoDictRaw);
+	}
+
+	const newXrefOffset = cursor;
+	if (!pdf.usesXrefStream) {
+		const groups = groupSubsections(updatedEntries);
+		let xrefText = 'xref\n';
+		for (const grp of groups) {
+			xrefText += `${grp.firstId} ${grp.items.length}\n`;
+			for (const it of grp.items) {
+				xrefText += String(it.offset).padStart(10, '0') + ' ' + String(it.gen).padStart(5, '0') + ' n \n';
+			}
+		}
+		const trailerParts = [
+			`/Size ${nextObjId}`,
+			`/Root ${pdf.rootRef}`,
+			`/Prev ${pdf.latestXrefOffset}`,
+		];
+		if (finalInfoRef) trailerParts.push(`/Info ${finalInfoRef}`);
+		if (pdf.idRaw) trailerParts.push(`/ID ${pdf.idRaw}`);
+		xrefText += `trailer\n<< ${trailerParts.join(' ')} >>\nstartxref\n${newXrefOffset}\n%%EOF\n`;
+		pushText(xrefText);
+	} else {
+		const xrefObjId = nextObjId++;
+		const allEntries = [...updatedEntries, {id: xrefObjId, gen: 0, offset: newXrefOffset}];
+		const groups = groupSubsections(allEntries);
+		const indexNums = [];
+		for (const grp of groups) indexNums.push(grp.firstId, grp.items.length);
+		const bin = new Uint8Array(allEntries.length * 7);
+		let at = 0;
+		for (const grp of groups) {
+			for (const it of grp.items) {
+				bin[at++] = 1;
+				bin[at++] = (it.offset >>> 24) & 0xff;
+				bin[at++] = (it.offset >>> 16) & 0xff;
+				bin[at++] = (it.offset >>> 8) & 0xff;
+				bin[at++] = it.offset & 0xff;
+				bin[at++] = (it.gen >>> 8) & 0xff;
+				bin[at++] = it.gen & 0xff;
+			}
+		}
+		const dictParts = [
+			'/Type /XRef',
+			`/Size ${nextObjId}`,
+			`/Root ${pdf.rootRef}`,
+			`/Prev ${pdf.latestXrefOffset}`,
+			`/Index [${indexNums.join(' ')}]`,
+			'/W [1 4 2]',
+			`/Length ${bin.length}`,
+		];
+		if (finalInfoRef) dictParts.push(`/Info ${finalInfoRef}`);
+		if (pdf.idRaw) dictParts.push(`/ID ${pdf.idRaw}`);
+		pushText(`${xrefObjId} 0 obj\n<< ${dictParts.join(' ')} >>\nstream\n`);
+		pushBytes(bin);
+		pushText(`\nendstream\nendobj\nstartxref\n${newXrefOffset}\n%%EOF\n`);
+	}
+
+	const total = chunks.reduce((s, c) => s + c.length, 0);
+	const out = new Uint8Array(total);
+	let pos = 0;
+	for (const c of chunks) { out.set(c, pos); pos += c.length; }
+	return out;
+}
+
+
+function winAnsiClean(text) {
+	return String(text ?? '')
+		.replace(/[\u2018\u2019]/g, "'")
+		.replace(/[\u201C\u201D]/g, '"')
+		.replace(/\u2013/g, '-')
+		.replace(/\u2014/g, '--')
+		.replace(/\u2026/g, '...')
+		.replace(/\u2022/g, '*')
+		.replace(/\u00a0/g, ' ')
+		.replace(/[^\x20-\x7e\xa1-\xff]/g, '');
+}
+
+function stripInlineMd(text) {
+	return winAnsiClean(String(text ?? '')
+		.replace(/\*\*([^*]+)\*\*/g, '$1')
+		.replace(/\*([^*]+)\*/g, '$1')
+		.replace(/`([^`]+)`/g, '$1')
+		.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'));
+}
+
+function approxCharWidthFactor(ch, bold = false) {
+	if ('ilI.,:;\'|! '.includes(ch)) return bold ? 0.31 : 0.28;
+	if ('MW@%'.includes(ch)) return bold ? 0.88 : 0.84;
+	if (ch >= 'A' && ch <= 'Z') return bold ? 0.69 : 0.65;
+	return bold ? 0.56 : 0.52;
+}
+
+function wrapTextLine(text, fontSize, maxWidthPt, bold = false) {
+	const clean = stripInlineMd(text).trim();
+	if (!clean) return [''];
+	const words = clean.split(/\s+/);
+	const lines = [];
+	let cur = '', curW = 0;
+	const spaceW = approxCharWidthFactor(' ', bold) * fontSize;
+	const measure = w => {
+		let sum = 0;
+		for (let i = 0; i < w.length; i++) sum += approxCharWidthFactor(w[i], bold) * fontSize;
+		return sum;
+	};
+	for (const word of words) {
+		const wPt = measure(word);
+		if (!cur) {
+			cur = word;
+			curW = wPt;
+		} else if (curW + spaceW + wPt <= maxWidthPt) {
+			cur += ' ' + word;
+			curW += spaceW + wPt;
+		} else {
+			lines.push(cur);
+			cur = word;
+			curW = wPt;
+		}
+	}
+	if (cur) lines.push(cur);
+	return lines.length ? lines : [''];
+}
+
+function pdfTextOp(fontTag, fontSize, x, pdfY, text) {
+	return `BT /${fontTag} ${fmtNum(fontSize)} Tf 0 0 0 rg ${fmtNum(x)} ${fmtNum(pdfY)} Td ${encodePdfLiteralString(winAnsiClean(text))} Tj ET\n`;
+}
+
+export function renderMarkdownBasePdf(markdown, boxOverrides = null, {title = ''} = {}) {
+	const pageW = 612, pageH = 792;
+	const marginX = 54, marginTop = 56, marginBottom = 56;
+	const contentW = pageW - marginX * 2;
+	const entries = findMarkdownSignatureBoxes(markdown);
+	const overrideById = new Map((boxOverrides || []).map(b => [b.id, b]));
+	const byId = new Map(entries.map(e => [e.id, e]));
+	const byAsset = new Map(entries.filter(e => e.assetLabel).map(e => [e.assetLabel.toUpperCase(), e]));
+	const placedIds = new Set();
+
+	const pageStreams = [''];
+	let pageIndex = 0;
+	let cursorY = marginTop;
+	let inferredTitle = String(title || '').trim();
+	const placements = [];
+
+	const ensureSpace = neededPt => {
+		if (cursorY + neededPt > pageH - marginBottom && cursorY > marginTop + 4) {
+			pageStreams.push('');
+			pageIndex++;
+			cursorY = marginTop;
+		}
+	};
+	const emit = ops => { pageStreams[pageIndex] += ops; };
+
+	const placeSignatureSlot = (entry, {xPt = null, wPt = null} = {}) => {
+		if (!entry || placedIds.has(entry.id)) return;
+		placedIds.add(entry.id);
+		const ov = overrideById.get(entry.id);
+		const widthPct = ov?.widthPct ?? entry.layoutProps?.width ?? 60;
+		const offsetPct = ov?.offsetPct ?? entry.layoutProps?.x ?? 0;
+		const boxW = wPt ?? Math.round(Math.max(140, Math.min(contentW, (contentW * widthPct) / 100)));
+		const boxX = xPt ?? Math.round(marginX + Math.min(contentW - boxW, (contentW * offsetPct) / 100));
+		const svgW = Number(ov?.viewW || ov?.svgWidth || entry.box.width || 320);
+		const svgH = Number(ov?.viewH || ov?.svgHeight || entry.box.height || 110);
+		const boxH = Math.round(Math.max(44, Math.min(110, boxW * (svgH / Math.max(80, svgW)) * 0.72)));
+		const label = String(ov?.label ?? entry.box.label ?? '').trim();
+		const totalNeed = boxH + (label ? 18 : 10);
+		ensureSpace(totalNeed);
+		cursorY += 4;
+		const topY = cursorY;
+		const lineViewportY = topY + Math.round(boxH * 0.82);
+		const linePdfY = pageH - lineViewportY;
+		emit(`q 0.55 G 0.75 w ${fmtNum(boxX)} ${fmtNum(linePdfY)} m ${fmtNum(boxX + boxW)} ${fmtNum(linePdfY)} l S Q\n`);
+		if (label) {
+			const captionPdfY = pageH - (topY + boxH + 10);
+			emit(`q 0.35 0.35 0.35 rg BT /F1 8.5 Tf ${fmtNum(boxX)} ${fmtNum(captionPdfY)} Td ${encodePdfLiteralString(label)} Tj ET Q\n`);
+		}
+		placements.push({
+			id: entry.id,
+			label,
+			pageIndex,
+			x: boxX,
+			y: topY,
+			width: boxW,
+			height: boxH,
+			svgWidth: svgW,
+			svgHeight: svgH,
+		});
+		cursorY = topY + totalNeed;
+	};
+
+	const lines = String(markdown || '').split(/\r?\n/);
+	for (let i = 0; i < lines.length; i++) {
+		const rawLine = lines[i];
+		const trimmed = rawLine.trim();
+		if (!trimmed) {
+			cursorY += 5;
+			continue;
+		}
+		if (/^\[[^\]]+\]:\s*\S+/.test(trimmed)) continue;
+
+		const blockMatch = /^<!--\s*rapier-block:([A-Za-z0-9_-]+)\s+rapier-signature\s*-->$/.exec(trimmed);
+		if (blockMatch) {
+			while (i + 1 < lines.length && !lines[i + 1].trim()) i++;
+			if (i + 1 < lines.length && /^!\[/.test(lines[i + 1].trim())) i++;
+			placeSignatureSlot(byId.get(blockMatch[1]));
+			continue;
+		}
+		const imgMatch = /^!\[[^\]]*\]\[([^\]]+)\](?:\s*<!--md-layout:v1[^>]*-->)?$/.exec(trimmed);
+		if (imgMatch) {
+			const entry = byAsset.get(imgMatch[1].trim().toUpperCase());
+			if (entry) placeSignatureSlot(entry);
+			continue;
+		}
+		const fenceOpen = /^(`{3,}|~{3,})[ \t]*rapier-signature\b([^\r\n]*)/.exec(trimmed);
+		if (fenceOpen) {
+			const idAttr = /\bid=([A-Za-z0-9_-]+)/.exec(fenceOpen[2])?.[1] || '';
+			const bodyLines = [];
+			for (i++; i < lines.length && !lines[i].trim().startsWith(fenceOpen[1]); i++) bodyLines.push(lines[i]);
+			if (i + 1 < lines.length && /^<!--md-layout:v1/.test(lines[i + 1].trim())) i++;
+			let id = idAttr;
+			if (!id) { try { id = JSON.parse(bodyLines.join('\n')).id || ''; } catch (_) {} }
+			const entry = byId.get(id) || entries.find(e => !placedIds.has(e.id));
+			placeSignatureSlot(entry);
+			continue;
+		}
+		if (/^(`{3,}|~{3,})/.test(trimmed)) {
+			const fence = /^(`{3,}|~{3,})/.exec(trimmed)[1];
+			for (i++; i < lines.length && !lines[i].trim().startsWith(fence); i++) {
+				ensureSpace(14);
+				cursorY += 12;
+				emit(pdfTextOp('F3', 9.5, marginX + 8, pageH - cursorY, lines[i]));
+			}
+			cursorY += 4;
+			continue;
+		}
+		const h = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+		if (h) {
+			const level = h[1].length;
+			const size = level === 1 ? 19 : level === 2 ? 14.5 : 12;
+			const lead = size * 1.32;
+			if (!inferredTitle && level === 1) inferredTitle = stripInlineMd(h[2]);
+			const wrapped = wrapTextLine(h[2], size, contentW, true);
+			ensureSpace(wrapped.length * lead + 8);
+			cursorY += level === 1 ? 4 : 8;
+			for (const wLine of wrapped) {
+				cursorY += size;
+				emit(pdfTextOp('F2', size, marginX, pageH - cursorY, wLine));
+				cursorY += lead - size;
+			}
+			cursorY += 3;
+			continue;
+		}
+		if (trimmed.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+			const splitCells = row => row.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+			const headers = splitCells(rawLine);
+			const cols = Math.max(1, headers.length);
+			const colW = contentW / cols;
+			ensureSpace(24);
+			cursorY += 14;
+			for (let c = 0; c < headers.length; c++) {
+				emit(pdfTextOp('F2', 9.5, marginX + c * colW + 4, pageH - cursorY, stripInlineMd(headers[c])));
+			}
+			const sepY = pageH - (cursorY + 4);
+			emit(`q 0.75 G 0.5 w ${fmtNum(marginX)} ${fmtNum(sepY)} m ${fmtNum(marginX + contentW)} ${fmtNum(sepY)} l S Q\n`);
+			cursorY += 8;
+			i += 2;
+			for (; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) {
+				const cells = splitCells(lines[i]);
+				let rowHeight = 20;
+				const rowEntries = cells.map(cell => {
+					const m = /^!\[[^\]]*\]\[([^\]]+)\]$/.exec(cell);
+					return m ? byAsset.get(m[1].trim().toUpperCase()) : null;
+				});
+				if (rowEntries.some(Boolean)) rowHeight = 56;
+				ensureSpace(rowHeight + 6);
+				const rowTop = cursorY;
+				for (let c = 0; c < cells.length; c++) {
+					const cellEntry = rowEntries[c];
+					if (cellEntry && !placedIds.has(cellEntry.id)) {
+						placedIds.add(cellEntry.id);
+						const boxX = Math.round(marginX + c * colW + 4);
+						const boxW = Math.round(colW - 8);
+						const boxH = 44;
+						const linePdfY = pageH - (rowTop + 36);
+						emit(`q 0.55 G 0.75 w ${fmtNum(boxX)} ${fmtNum(linePdfY)} m ${fmtNum(boxX + boxW)} ${fmtNum(linePdfY)} l S Q\n`);
+						placements.push({
+							id: cellEntry.id,
+							label: cellEntry.box.label || '',
+							pageIndex,
+							x: boxX,
+							y: rowTop + 4,
+							width: boxW,
+							height: boxH,
+							svgWidth: cellEntry.box.width || 320,
+							svgHeight: cellEntry.box.height || 110,
+						});
+					} else {
+						emit(pdfTextOp('F1', 9.5, marginX + c * colW + 4, pageH - (rowTop + 14), stripInlineMd(cells[c])));
+					}
+				}
+				cursorY = rowTop + rowHeight;
+			}
+			i--;
+			cursorY += 4;
+			continue;
+		}
+		if (/^(?:[-*+]|\d+\.)\s+/.test(trimmed)) {
+			const markerMatch = /^([-*+]|\d+\.)\s+(.*)$/.exec(trimmed);
+			const bullet = /^\d+\./.test(markerMatch[1]) ? markerMatch[1] : '-';
+			const wrapped = wrapTextLine(markerMatch[2], 10.5, contentW - 18, false);
+			for (let wIdx = 0; wIdx < wrapped.length; wIdx++) {
+				ensureSpace(15);
+				cursorY += 11;
+				if (wIdx === 0) emit(pdfTextOp('F1', 10.5, marginX + 2, pageH - cursorY, bullet));
+				emit(pdfTextOp('F1', 10.5, marginX + 18, pageH - cursorY, wrapped[wIdx]));
+				cursorY += 3.5;
+			}
+			continue;
+		}
+		if (/^!\[/.test(trimmed) || /^<!--md-layout:v1/.test(trimmed)) continue;
+
+		const wrapped = wrapTextLine(trimmed, 10.5, contentW, false);
+		for (const wLine of wrapped) {
+			ensureSpace(15);
+			cursorY += 11;
+			emit(pdfTextOp('F1', 10.5, marginX, pageH - cursorY, wLine));
+			cursorY += 3.5;
+		}
+		cursorY += 2;
+	}
+
+	for (const entry of entries) {
+		if (!placedIds.has(entry.id)) placeSignatureSlot(entry);
+	}
+
+	const objs = [];
+	const pageObjNums = [];
+	let nextNum = 6;
+	for (let p = 0; p < pageStreams.length; p++) {
+		const pageNum = nextNum++;
+		const contentNum = nextNum++;
+		pageObjNums.push(pageNum);
+		const streamBytes = encoder.encode(pageStreams[p]);
+		objs.push({
+			num: pageNum,
+			body: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${contentNum} 0 R >>`,
+		});
+		objs.push({
+			num: contentNum,
+			body: `<< /Length ${streamBytes.length} >>\nstream\n${pageStreams[p]}endstream`,
+		});
+	}
+	const infoNum = nextNum++;
+	const infoEntries = ['/Producer (Rapier)'];
+	if (inferredTitle) infoEntries.push('/Title ' + encodePdfLiteralString(inferredTitle));
+	objs.push({num: infoNum, body: `<< ${infoEntries.join(' ')} >>`});
+
+	const orderedObjs = [
+		{num: 1, body: '<< /Type /Catalog /Pages 2 0 R >>'},
+		{num: 2, body: `<< /Type /Pages /Kids [${pageObjNums.map(n => n + ' 0 R').join(' ')}] /Count ${pageObjNums.length} >>`},
+		{num: 3, body: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'},
+		{num: 4, body: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'},
+		{num: 5, body: '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>'},
+		...objs,
+	];
+
+	const header = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]);
+	const parts = [header];
+	let byteLen = header.length;
+	const offsets = [0];
+	for (const obj of orderedObjs) {
+		offsets[obj.num] = byteLen;
+		const chunk = encoder.encode(`${obj.num} 0 obj\n${obj.body}\nendobj\n`);
+		parts.push(chunk);
+		byteLen += chunk.length;
+	}
+	const xrefOffset = byteLen;
+	let xref = `xref\n0 ${nextNum}\n0000000000 65535 f \n`;
+	for (let i = 1; i < nextNum; i++) {
+		xref += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+	}
+	xref += `trailer\n<< /Size ${nextNum} /Root 1 0 R /Info ${infoNum} 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+	const tailBytes = encoder.encode(xref);
+	parts.push(tailBytes);
+	byteLen += tailBytes.length;
+
+	const pdfBytes = new Uint8Array(byteLen);
+	let pos = 0;
+	for (const c of parts) { pdfBytes.set(c, pos); pos += c.length; }
+	return {pdfBytes, placements, title: inferredTitle};
+}
+
+export async function buildSignedMarkdownPdf({markdown, boxes, signedAt, documentSha256, title = ''}) {
+	const base = renderMarkdownBasePdf(markdown, boxes, {title});
+	const strokesById = new Map();
+	for (const b of boxes || []) {
+		if (b && b.id && Array.isArray(b.strokes) && b.strokes.length) {
+			strokesById.set(b.id, b);
+		}
+	}
+	const signedPlacements = base.placements.map((slot, idx) => {
+		const match = strokesById.get(slot.id) || (boxes && boxes[idx]);
+		return {
+			...slot,
+			...(match?.viewW ? {svgWidth: match.viewW} : {}),
+			...(match?.viewH ? {svgHeight: match.viewH} : {}),
+			...(match?.svgWidth ? {svgWidth: match.svgWidth} : {}),
+			...(match?.svgHeight ? {svgHeight: match.svgHeight} : {}),
+			strokes: Array.isArray(match?.strokes) ? match.strokes : [],
+		};
+	});
+	return writeSignedPdf(base.pdfBytes, signedPlacements, {
+		signedAt,
+		documentSha256,
+		title: base.title,
+	});
+}

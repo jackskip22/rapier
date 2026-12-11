@@ -3,25 +3,36 @@ import {fail} from './primitives.mjs';
 import {isResultFidelity, isImageResult} from './result-shape.mjs';
 import {imageResultRecord, targetMiss} from './result-record.mjs';
 import {qualityTarget} from '../photo-quality-table.mjs';
+import {lookMetadata} from '../look-table.mjs';
 export {resultJSON, useJpegDisplay} from './result-record.mjs';
 const METRICS = ['ssimulacra2', 'max-error'];
+const UNIFIED = (typeof __RAPIER_JXL_UNIFIED_METER__ === 'undefined' || __RAPIER_JXL_UNIFIED_METER__ === true) ||
+  (typeof __RAPIER_JXL_S2_LOOK__ === 'undefined' || __RAPIER_JXL_S2_LOOK__ === false);
 function measurementsOf(given = []) {
   if (!Array.isArray(given)) throw fail('JXL_INTERNAL', "result:measurements-array");
   return given.map(measurement => {
     if (measurement?.domain === 'predicted') {
-      if (measurement.metric !== 'ssimulacra2' || !Number.isFinite(measurement.floor) || measurement.score !== undefined || measurement.region !== undefined ||
+      const unified = UNIFIED && measurement.metric === 'unified-look';
+      if (measurement.metric !== 'ssimulacra2' && !unified || !Number.isFinite(measurement.floor) || measurement.score !== undefined || measurement.region !== undefined || measurement.limit !== undefined ||
+          unified && (typeof measurement.scale !== 'string' || !measurement.scale) ||
           measurement.view !== undefined && measurement.view !== 'pu21' && measurement.view !== 'without-noise')
         throw fail('JXL_INTERNAL', "result:prediction");
-      return {metric: 'ssimulacra2', domain: 'predicted', floor: measurement.floor, ...(measurement.view && {view: measurement.view})};
+      return {metric: measurement.metric, domain: 'predicted', floor: measurement.floor,
+        ...(unified && {scale: measurement.scale}), ...(measurement.view && {view: measurement.view})};
     }
-    if (!measurement || !METRICS.includes(measurement.metric) || !Number.isFinite(measurement.score) ||
+    const unified = UNIFIED && (measurement?.metric === 'unified-jod' || measurement?.metric === 'unified-look');
+    if (!measurement || !METRICS.includes(measurement.metric) && !unified || !Number.isFinite(measurement.score) ||
         !['encoder-reconstruction', 'decoded-output', 'predicted'].includes(measurement.domain))
       throw fail('JXL_INTERNAL', "result:measurement-entry");
     const out = {metric: measurement.metric, score: measurement.score, domain: measurement.domain};
+    if (unified && measurement.metric === 'unified-look') {
+      if (typeof measurement.scale !== 'string' || !measurement.scale) throw fail('JXL_INTERNAL', 'result:unified-scale');
+      out.scale = measurement.scale;
+    }
     if (measurement.view !== undefined) { if (measurement.view !== 'pu21' && measurement.view !== 'without-noise') throw fail('JXL_INTERNAL', "result:measurement-view"); out.view = measurement.view; }
     for (const key of ['floor', 'limit']) if (measurement[key] !== undefined) {
       if (!Number.isFinite(measurement[key])) throw fail('JXL_INTERNAL', "result:measurement-value");
-      if ((key === 'floor') !== (measurement.metric === 'ssimulacra2'))
+      if ((key === 'floor') !== (measurement.metric === 'ssimulacra2' || unified))
         throw fail('JXL_INTERNAL', "result:measurement-bound");
       out[key] = measurement[key];
     }
@@ -39,7 +50,8 @@ function targetReason(fidelity, measurements, kept) {
   for (const metric of ['ssimulacra2']) {
     if (typeof fidelity?.[metric] !== 'number') continue;
     const measurement = measurements.find(item => item.metric === metric && item.region === undefined);
-    if (!measurement) return {code: 'JXL_UNSUPPORTED', message: 'measurement: missing ' + metric + ', use exact or quality'};
+    if (!measurement || measurement.domain === 'predicted' || !Number.isFinite(measurement.score))
+      return {code: 'JXL_UNSUPPORTED', message: 'measurement: missing ' + metric + ', use exact or quality'};
     const bound = fidelity[metric];
     if (metric === 'ssimulacra2') measurement.floor = bound; else measurement.limit = bound;
     if (metric === 'ssimulacra2' ? measurement.score < bound : measurement.score > bound)
@@ -57,7 +69,7 @@ function targetReason(fidelity, measurements, kept) {
 function describe(settings, fidelity, kept) {
   const measurements = measurementsOf(settings.measurements);
   if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !measurements.length && kept === 'lossy' && typeof fidelity?.quality === 'number' && fidelity.quality < 100)
-    measurements.push({metric: 'ssimulacra2', domain: 'predicted', floor: qualityTarget(fidelity.quality)});
+    measurements.push({...lookMetadata(), domain: 'predicted', floor: qualityTarget(fidelity.quality)});
   return {measurements, reason: targetReason(fidelity, measurements, kept)};
 }
 function resultFidelity(requested = {quality: 90}, missed) {

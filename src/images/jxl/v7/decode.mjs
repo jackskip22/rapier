@@ -1,21 +1,24 @@
+import {DECODE_TABLE, FN_RULE, checkField, admitTable} from './options-table.mjs';
 import './engines.mjs';
 import {wasmBytes} from '../wasm-text.mjs';
-import {decodeBands, decodeBandsAsync} from '../decode-parallel.mjs';
+import {decodeBands, decodeBandsAsync, DECODE_BANDS} from '../decode-parallel.mjs';
 import {decodeOptions, openImageSteps, admitContainer, unreadAfterLastFrame} from '../decode-image.mjs';
-import {PUBLIC_DECODE_LIMITS, decodeLimits} from './decode-limits.mjs';
+import {decodeLimits} from './decode-limits.mjs';
+import {admitInputBytes} from '../admit.mjs';
 import {addPart} from '../decode-parts.mjs';
 import {readFeatures, applyPatches, applySplines, applyNoise} from '../decode-features.mjs';
 import {readICC, readICCSteps} from '../decode-icc.mjs';
 import {readICCColor} from '../decode-color-icc.mjs';
 import {upsamplePlane} from '../decode-upsample.mjs';
+import {D50, whiteXYZ, adaptWhite, primariesXYZ, floatColorMatrix, inverse3} from '../decode-color-math.mjs';
 import {decompressBrotli, decompressBrotliSteps} from '../decode-brotli.mjs';
 import {readModularTransforms, inverseModularTransforms} from '../decode-modular-transforms.mjs';
-import {brotliDictionary} from '../brotli-dictionary.mjs';
+import {brotliDictionary, prepareBrotliDictionary} from '../brotli-dictionary.mjs';
 import {compileWasm, wasmFailure} from '../wasm-modules.mjs';
 import {DECODE_KERNELS} from '../decode-kernels-bytes.mjs';
 import {wasmRequired} from '../capture-wasm-error.mjs';
 import {decodedFields} from './describe.mjs';
-import {bytes, check, fail, declared, callers, snapshotOptions, snapshotArray, pixelLimit, PIXELS, admitSignal, progressOf, blobBytes, preparedAlone, isBlob} from './primitives.mjs';
+import {bytes, check, fail, declared, callers, snapshotOptions, snapshotArray, pixelLimit, PIXELS, progressOf, blobBytes, preparedAlone, isBlob} from './primitives.mjs';
 import {header} from './inspect.mjs';
 import {publicDecoded, publicFrameFields} from './header-fields.mjs';
 import {copyBytes, encodedByteLength, viewBytes, admitSignature} from './bytes.mjs';
@@ -29,6 +32,7 @@ const prepare = preparedAlone(async () => {
   let compiled;
   try { compiled = await compileKernels(); } catch (error) { throw declared(error); }
   if (!compiled) throw wasmRequired(wasmFailure('decode'));
+  try { const dict = prepareBrotliDictionary(); if (dict) await dict; } catch (error) { throw declared(error); }
 });
 export async function supported(feature) {
   if (feature === 'webgpu') return false;
@@ -36,8 +40,6 @@ export async function supported(feature) {
   try { return await compileKernels(); } catch { return false; }
 }
 const HDR = ['pq', 'hlg'];
-const FLAGS = ['applyOrientation', 'unpremultiplyAlpha', 'renderSpotColors', 'planes', 'partial', 'firstFrame', 'components'];
-const KEYS = new Set([...PUBLIC_DECODE_LIMITS, ...FLAGS, 'format', 'colorSpace', 'region', 'signal', 'onProgress', 'onFrame']);
 const NAMED_SPACES = ['original', 'srgb', 'linear-srgb', 'display-p3', 'rec2020', 'xyb'];
 const TARGET = {space: ['rgb', 'gray', 'xyb'], whitePoint: ['d65', 'dci', 'e', 'd50'], primaries: ['srgb', 'display-p3', 'rec2020'],
   transferFunction: ['srgb', 'linear', 'bt709', 'dci', 'pq', 'hlg', 'gamma']};
@@ -77,33 +79,38 @@ function colorTarget(value) {
   if (transferFunction === 'gamma' && gamma === undefined) throw fail('JXL_OPTIONS', "gamma: required with transferFunction: 'gamma'");
   if (space === 'xyb' && (gamma !== undefined && gamma !== 1 / 3 || transferFunction !== undefined && transferFunction !== 'gamma'))
     throw fail('JXL_OPTIONS', 'xyb gamma: 1/3 or omit');
+  if (target.whitePoint !== undefined || target.primaries !== undefined) {
+    try {
+      const wp = target.whitePoint ?? 'd65', pr = target.primaries ?? 'srgb';
+      const w = whiteXYZ(wp); adaptWhite(w, D50); adaptWhite(D50, w);
+      inverse3(primariesXYZ(pr, wp));
+      const {pcs} = floatColorMatrix(pr, wp);
+      if (!pcs.every(Number.isFinite)) throw 0;
+      inverse3(pcs);
+    } catch { throw refuse(); }
+  }
   return target;
 }
 function admitDecode(options) {
   const given = snapshotOptions(options);
-  for (const key of Object.keys(given)) if (!KEYS.has(key)) throw fail('JXL_OPTIONS', `unknown option: ${key}`);
-  for (const key of FLAGS) if (given[key] !== undefined && typeof given[key] !== 'boolean') throw fail('JXL_OPTIONS', `${key}: boolean`);
-  if (given.format !== undefined && !['auto', 'uint8', 'uint16', 'float32'].includes(given.format)) throw fail('JXL_OPTIONS', "format: auto|uint8|uint16|float32");
-  for (const key of PUBLIC_DECODE_LIMITS) if (key !== 'maxPixels' && given[key] !== undefined && !(Number.isSafeInteger(given[key]) && given[key] > 0))
-    throw fail('JXL_OPTIONS', `${key}: positive safe integer`);
-  admitSignal(given.signal);
+  admitTable(given, DECODE_TABLE, key => fail('JXL_OPTIONS', `unknown option: ${key}`));
   if (given.colorSpace !== undefined) given.colorSpace = colorTarget(given.colorSpace);
   if (given.region !== undefined) given.region = admitRegion(given.region);
   if (given.partial && given.region) throw fail('JXL_OPTIONS', 'partial: not with region');
   if (given.components && (given.unpremultiplyAlpha || given.renderSpotColors))
     throw fail('JXL_OPTIONS', 'components: not with unpremultiplyAlpha or renderSpotColors');
   if (given.onFrame !== undefined) {
-    if (typeof given.onFrame !== 'function') throw fail('JXL_OPTIONS', 'onFrame: function');
+    checkField('onFrame', given.onFrame, FN_RULE);
     if (given.region || given.partial) throw fail('JXL_OPTIONS', 'onFrame: not with region or partial');
   }
   return given;
 }
 const decode = (input, options) => decodeHere(input, options).catch(error => { throw declared(error); });
-const limitsOf = bounds => decodeOptions({...bounds, ...decodeLimits(bounds), maxPixels: pixelLimit(bounds.maxPixels), dictionary: brotliDictionary});
+const limitsOf = bounds => decodeOptions({...bounds, ...decodeLimits(bounds), maxPixels: pixelLimit(bounds.maxPixels), dictionary: brotliDictionary, ...(bounds[DECODE_BANDS] && {[DECODE_BANDS]: bounds[DECODE_BANDS]})});
 decode[Symbol.for('rapier-jxl.verify.groups')] = Object.freeze({
   *open(input, options = {}) {
     bytes(input); const limits = {...limitsOf(admitDecode(options)), borrowed: true};
-    if (input.length > limits.maxInputBytes) throw fail('JXL_LIMIT', 'maxInputBytes: exceeded');
+    admitInputBytes(input.length, limits.maxInputBytes);
     try { return yield* openImageSteps(input, limits); } catch (error) { throw declared(error); }
   },
   region: (input, options, opened) => decodeRegion(input,options,opened,false),
@@ -125,6 +132,7 @@ async function decodeHere(input, options, opened = null, withoutNoise = false) {
   check(signal);
   if (onProgress !== undefined && typeof onProgress !== 'function') throw fail('JXL_OPTIONS', 'onProgress: function');
   const limits = limitsOf(onFrame ? {...bounds, onFrame} : bounds);
+  if (signal) limits.signal = signal;
   if (bounds.maxTotalSamples !== undefined) limits.callerTotalSamples = true;
   if (onFrame) limits.onFrame = async (frame, index) => {
     publicFrameFields(frame);
@@ -137,34 +145,34 @@ async function decodeHere(input, options, opened = null, withoutNoise = false) {
   if (borrowed) limits.borrowed = true;
   else limits.ownedInput = true;
   if (withoutNoise) limits.withoutNoise = true;
-  let owned;
+  let owned, admittedHeader = opened?.h ?? null;
   if (borrowed) {
     bytes(input);
-    if (input.length > limits.maxInputBytes) throw fail('JXL_LIMIT', 'maxInputBytes: exceeded');
+    admitInputBytes(input.length, limits.maxInputBytes);
     owned = input;
   } else if (isBlob(input)) {
-    if (input.size > limits.maxInputBytes) throw fail('JXL_LIMIT', 'maxInputBytes: exceeded');
+    admitInputBytes(input.size, limits.maxInputBytes);
     owned = await blobBytes(input, signal);
   } else {
-    if (encodedByteLength(input) > limits.maxInputBytes) throw fail('JXL_LIMIT', 'maxInputBytes: exceeded');
+    admitInputBytes(encodedByteLength(input), limits.maxInputBytes);
     const view = viewBytes(input);
     admitSignature(view, 'JXL_DECODE');
     if (!limits.partial) admitContainer(view, limits);
-    try { header(view, {maxBoxes: limits.maxBoxes, maxPixels: limits.maxPixels, maxDimension: limits.maxDimension}); }
+    try { admittedHeader = header(view, {maxBoxes: limits.maxBoxes, maxPixels: limits.maxPixels, maxDimension: limits.maxDimension}); }
     catch (error) { if (error?.code && error.code !== 'JXL_INPUT' && error.code !== 'JXL_LIMIT') throw error; }
     owned = copyBytes(input);
   }
   bytes(owned);
   const target = limits.colorSpace ?? 'original';
   if (target !== 'original') {
-    let transfer; try { transfer = (opened?.h ?? header(owned)).colorEncoding?.transferFunction; } catch {}
+    let transfer; try { transfer = (admittedHeader ?? header(owned)).colorEncoding?.transferFunction; } catch {}
     const dstTf = typeof target === 'string' ? (target === 'xyb' ? 'xyb' : 'sdr') : (target.space === 'xyb' ? 'xyb' : target.transferFunction ?? 'sdr');
     if (HDR.includes(transfer) && (dstTf === 'xyb' || HDR.includes(dstTf)))
       throw fail('JXL_UNSUPPORTED', "HDR PQ/HLG: colorSpace 'original' or an SDR target");
   }
   await prepare();
   check(signal);
-  const result = onFrame ? await decodeBandsAsync(owned, limits, opened) : decodeBands(owned, limits, opened);
+  const result = onFrame || limits[DECODE_BANDS] ? await decodeBandsAsync(owned, limits, opened) : decodeBands(owned, limits, opened);
   if (limits.region) result.region = {...limits.region};
   Object.assign(result, decodedFields(result));
   publicDecoded(result);
@@ -179,12 +187,20 @@ async function decodeHere(input, options, opened = null, withoutNoise = false) {
 }
 
 import * as self from './decode.mjs';
-import {serveRole} from './module-role.mjs';
+import {serveRole, ownFile, roleName} from './module-role.mjs';
 import {simpleRuntime, inPlaceSimple} from './decode-runtime.mjs';
+import {withDecodeBands, serveDecodeHelper} from './decode-helpers.mjs';
+import {helperReservation} from './helper-reservation.mjs';
 import {install, workerPort} from './worker-runtime.mjs';
-serveRole('rapier-jxl/decode', {worker: () => install(workerPort(), [], simpleRuntime(self, 'rapier-jxl/decode'))});
+const NAME = 'rapier-jxl/decode', raw = {decode, prepare};
+serveRole(NAME, {
+  worker: () => install(workerPort(), [], simpleRuntime(self, NAME)),
+  bands: () => install(workerPort(), [], withDecodeBands(simpleRuntime(self, NAME), ownFile(roleName(NAME, 'band helper')))),
+  'band helper': () => serveDecodeHelper(compileKernels),
+});
 
-const here = inPlaceSimple('rapier-jxl/decode', {decode, prepare});
+const here = inPlaceSimple(NAME, raw, {helpers: helperReservation,
+  runtime: ready => withDecodeBands(simpleRuntime(raw, NAME), ownFile(roleName(NAME, 'band helper'), () => new URL(import.meta.url)), ready)});
 const decodeIn = here.wrap('decode'), prepareIn = here.wrap('prepare');
 export {decodeIn as decode, prepareIn as prepare};
 export const {configure, close} = here;

@@ -195,11 +195,6 @@ function _rapierViewZoomRestore(on) {
 		button.addEventListener('click', () => _rapierViewZoomReset());
 		document.body.appendChild(button);
 	}
-	const settings = document.getElementById('btn-overflow'), box = settings?.getBoundingClientRect();
-	if (box && box.width) {
-		button.style.setProperty('--rapier-view-zoom-left', box.left + 'px');
-		button.style.setProperty('--rapier-view-zoom-top', box.bottom + 'px');
-	}
 	button.hidden = false;
 }
 
@@ -304,6 +299,7 @@ function _rapierPageZoomStart(event) {
 		_rapierPinch.swallowUntil = performance.now() + RAPIER_PINCH_LIFT_MS;
 		_rapierPageZoomSettle();
 	};
+	state.move = move; state.end = end;
 	document.addEventListener('touchmove', move, { capture: true, passive: false });
 	document.addEventListener('touchend', end, { capture: true, passive: false });
 	document.addEventListener('touchcancel', end, { capture: true, passive: false });
@@ -336,3 +332,22 @@ function _rapierPinchInstall() {
 	}, true);
 }
 _rapierPinchInstall();
+if (window._rapierZoomDoor) {
+	const held = window._rapierZoomDoor.detach();
+	for (const item of held.wheels) {
+		const fake = {...item, ctrlKey: true, preventDefault() {}};
+		if (item.pageView) _rapierPageZoomWheel(fake); else _rapierPinchWheel(fake);
+	}
+	if (held.touch) {
+		const t = held.touch;
+		if (t.pageView) {
+			_rapierPageZoomStart({touches: t.start});
+			if (t.move && _rapierPageZoom.move) _rapierPageZoom.move({touches: t.move, cancelable: false, preventDefault() {}});
+			if (t.ended && _rapierPageZoom.end) _rapierPageZoom.end({touches: [], cancelable: false, preventDefault() {}});
+		} else {
+			_rapierPinchStart({touches: t.start});
+			if (t.move) _rapierPinchMove({touches: t.move, cancelable: false, preventDefault() {}});
+			if (t.ended) _rapierPinchEnd({touches: [], cancelable: false, preventDefault() {}});
+		}
+	}
+}

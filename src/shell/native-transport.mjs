@@ -14,9 +14,8 @@ const parseHeader = text => { new JsonDepthGuard(128).write(text); return JSON.p
 
 export function nativeTransportOrigin(origin) {
 	if (typeof origin !== 'string' || !origin || origin.includes('*')) throw new TypeError('the transport binds one exact origin');
-	let url;
-	try { url = new URL(origin); } catch (_) { throw new TypeError('the transport binds one exact origin'); }
-	if (url.origin !== origin || url.origin === 'null') throw new TypeError('the transport binds one exact origin');
+	const url = URL.canParse(origin) ? new URL(origin) : null;
+	if (!url || url.origin !== origin || url.origin === 'null') throw new TypeError('the transport binds one exact origin');
 	return origin;
 }
 

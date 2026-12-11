@@ -5,11 +5,12 @@ import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {mermaidResourceFiles} from './mermaid-resources.mjs';
 import {fontSubsetResourceFiles} from './font-subset-resources.mjs';
-import {CDN_ORIGIN} from '../version.mjs';
+import {CDN_ORIGIN, GALLERY_ORIGIN} from '../version.mjs';
 import {unobservedBuildIO} from './build-reuse.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const PLUGIN_ORIGIN = CDN_ORIGIN;
+export {GALLERY_ORIGIN};
 const MAIN_ORIGIN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@main/';
 
 function bundlePin(loader, key, versionName) {
@@ -33,10 +34,10 @@ export async function pluginPackFiles({root = ROOT, loader = null} = {}) {
 	const {LETTER_SETS} = await import(pathToFileURL(join(root, 'draw/letters.mjs')).href);
 	const {BORDER_PINS, ELEMENT_PINS, LETTERSET_PINS = []} = await import(pathToFileURL(join(root, 'presets/pins.mjs')).href);
 	const ornamentsAt = /const RAPIER_ORNAMENTS_URL = '([^']+)'/.exec(await readFile(join(root, 'editor/composer.js'), 'utf8'))?.[1];
-	if (ornamentsAt !== PLUGIN_ORIGIN) throw new Error('Starters ornament address disagrees with the resource owner');
+	if (ornamentsAt !== GALLERY_ORIGIN) throw new Error('Starters ornament address disagrees with the resource owner');
 	const {PDF_JS_VERSION} = await import(pathToFileURL(join(root, 'interchange/pdf-resources.mjs')).href);
 	const lettersAt = /const RAPIER_DRAW_LETTERS_URL = '([^']+)'/.exec(await readFile(join(root, 'draw/draw.js'), 'utf8'))?.[1];
-	if (lettersAt !== PLUGIN_ORIGIN + 'letters/') throw new Error('Draw letter-set address disagrees with the resource owner');
+	if (lettersAt !== GALLERY_ORIGIN + 'letters/') throw new Error('Draw letter-set address disagrees with the resource owner');
 	const math = bundlePin(loader, 'math', 'MATH_VERSION');
 	math.path = join(root, 'shell/vendor', 'rapier-math-' + math.version + '.js');
 	math.plugin = 'math'; math.hostFile = 'rapier-math-' + math.version + '.js';
@@ -66,7 +67,8 @@ export async function readPluginFile(file, path) {
 	const held = path ? await readFile(path).catch(() => null) : null;
 	if (held && exact(file, held)) return {bytes: held, fetched: false};
 	let response = file.path ? null : await fetch(file.url, {redirect: 'follow'});
-	if (response?.status === 404 && file.url.startsWith(PLUGIN_ORIGIN)) response = await fetch(MAIN_ORIGIN + file.url.slice(PLUGIN_ORIGIN.length), {redirect: 'follow'});
+	const tagged = [PLUGIN_ORIGIN, GALLERY_ORIGIN].find(origin => file.url?.startsWith(origin));
+	if (response?.status === 404 && tagged) response = await fetch(MAIN_ORIGIN + file.url.slice(tagged.length), {redirect: 'follow'});
 	if (response && !response.ok) throw new Error('plugin pack: HTTP ' + response.status + ' for ' + file.url);
 	const bytes = response ? Buffer.from(await response.arrayBuffer()) : local;
 	if (!exact(file, bytes)) {

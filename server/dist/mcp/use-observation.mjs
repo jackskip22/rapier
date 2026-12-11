@@ -13,7 +13,7 @@ export const USE_ENUMS = Object.freeze({
     'edit_note_fields', 'edit_rename', 'edit_unspecified',
     'undo', 'show_pair', 'show_comparison', 'show_ask', 'show_other', 'export_file', 'export_save',
     'export_clipboard', 'export_sync', 'convert', 'none', 'unknown'),
-  format: values('markdown', 'html_editor', 'page', 'txt', 'docx', 'pdf', 'plain', 'formatted', 'complete',
+  format: values('markdown', 'html_editor', 'page', 'txt', 'docx', 'pdf', 'svg', 'plain', 'formatted', 'complete',
     'not_applicable', 'unknown'),
   outcome: values('succeeded', 'tool_error', 'protocol_error', 'auth_refused', 'budget_refused', 'cancelled',
     'task_accepted', 'unknown'),

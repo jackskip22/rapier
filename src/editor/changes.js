@@ -78,7 +78,14 @@
     return JSON.stringify([act.actor.kind, act.actor.id, act.turnId || null, act.turnId ? null : act.id]);
   }
   function otherAuthor(actor) {
-    return actor?.kind === 'agent' || actor?.kind === 'human' && _rapierLive.active() && actor.id !== _rapierLive.author()?.id;
+    if (actor?.kind === 'agent') return true;
+    if (actor?.kind !== 'human') return false;
+    if (_rapierLive.active()) return actor.id !== _rapierLive.author()?.id;
+    const myId = typeof _rapierLocalAuthor === 'function' ? _rapierLocalAuthor().id : 'local';
+    return Boolean(typeof actor.id === 'string' && actor.id.startsWith('person:') && actor.id !== myId);
+  }
+  function isActSeen(act) {
+    return seen.spans.some(span => span.actId === act.id && span.from <= act.after.from && span.to >= act.after.to);
   }
   function imageOnly(source) {
     const images = _rapierRenderModule('render')._rapierScanMarkdownImages(source);
@@ -219,7 +226,7 @@
         const start = region.after?.from ?? region.afterAnchor, end = region.after?.to ?? start;
         const block = blocks.find(block => block.from <= start && start < block.to)
           || blocks.find(block => block.from >= start) || blocks.at(-1);
-        if (!block || visited.has(block.id) || globalThis.RapierImageAssets.isAssetBlock(block.raw)) continue;
+        if (!block || visited.has(block.id) || globalThis.RapierImageAssets.isAssetBlock(block.raw) || /^<!-- md-comments:v1 [^\r\n]*-->\s*$/.test(block.raw)) continue;
         visited.add(block.id);
         rows.push({kind: 'text', key: JSON.stringify(['snapshot', changeKey, region.before?.from ?? region.beforeAnchor]),
           diffIds: family.map(row => row.id), change: {kind: change.kind, unit: change.unit, ...(change.name ? {name: change.name} : {})},
@@ -257,8 +264,9 @@
       const others = records.some(record => otherAuthor(record.transaction?.actor));
       const projected = globalThis.RapierLedger.historyPlaces(input, others ? blockRows() : []);
       if (!projected.ok) return projected;
-      const word = rapier.document.source.contains('<!-- rapier-word:v1\n')
-        ? globalThis.RapierDocxImport.wordReview(source) : {body: source, changes: []};
+      const hasWordReview = rapier.document.source.contains('<!-- rapier-word:v1\n');
+      if (hasWordReview && !globalThis.RapierDocxImport && typeof RapierParts !== 'undefined') await RapierParts.need('word');
+      const word = hasWordReview ? globalThis.RapierDocxImport.wordReview(source) : {body: source, changes: []};
       const fallback = await snapshotPlaces(input, blockRows, id, rev, gen, others ? null : projected), next = fallback.places.filter(place => place.from < word.body.length);
       for (const row of word.changes) {
         const block = blockRows().find(block => block.from <= row.from && row.from < block.to)
@@ -272,11 +280,21 @@
       }
       if (!valid()) { dirty = true; schedule(); return {ok: false, reason: 'document_changed'}; }
       for (const block of projected.blocks) {
-        if (globalThis.RapierImageAssets.isAssetBlock(block.source)) continue;
+        if (globalThis.RapierImageAssets.isAssetBlock(block.source) || /^<!-- md-comments:v1 [^\r\n]*-->\s*$/.test(block.source)) continue;
         const groups = new Map();
+        let humanRun = 0, lastHumanRun = null;
         for (const act of block.acts) {
-          if (!otherAuthor(act.actor) || projected.reversed.includes(act.id)) continue;
-          const key = groupKey(act), group = groups.get(key);
+          if (!otherAuthor(act.actor) || projected.reversed.includes(act.id)) { lastHumanRun = null; continue; }
+          let key;
+          if (!act.turnId && act.actor.kind === 'human') {
+            const run = act.actor.id + ':' + (isActSeen(act) ? '1' : '0');
+            if (run !== lastHumanRun) { humanRun++; lastHumanRun = run; }
+            key = JSON.stringify(['human', act.actor.id, humanRun]);
+          } else {
+            lastHumanRun = null;
+            key = groupKey(act);
+          }
+          const group = groups.get(key);
           const coverage = {actId: act.id, from: act.after.from, to: act.after.to};
           if (group) { group.actIds.push(act.id); group.coverage.push(coverage); group.after = act.after.source; group.act = act; }
           else groups.set(key, {kind: 'text', groupKey: key, actId: act.id, actIds: [act.id], act,
@@ -451,6 +469,7 @@
   async function renderBefore(place) {
     const ledger = globalThis.RapierLedger, input = {source: _rapierSourceText(), records: rapier.undo.ledger,
       revision: rapier.revision.settled, earliestRevision: rapier.undo.earliestRevision, metadata: _rapierDocumentMetadata()};
+    if (place.wordId != null && !globalThis.RapierDocxImport && typeof RapierParts !== 'undefined') await RapierParts.need('word');
     const history = place.wordId != null ? {ok: true, source: globalThis.RapierDocxImport.wordReview(input.source).base}
       : place.actId ? ledger.sourceBefore(input, place.actId) : {ok: !!snapshot, source: snapshot?.before};
     if (!history.ok) throw new Error(history.reason);
@@ -460,8 +479,10 @@
     const after = document.createElement('div');
     let previous = beforeText(place);
     if (place.actId && place.after !== place.current) {
+      if (typeof ledger.transportTouchedInterval !== 'function' && typeof RapierParts !== 'undefined' && RapierParts.has('partshared'))
+        await RapierParts.need('partshared').catch(() => {});
       const undone = ledger.selectiveUndo(input, place.actIds || [place.actId]);
-      const range = undone.ok && ledger.transportTouchedInterval(place.from, place.to, undone.splices);
+      const range = undone.ok && typeof ledger.transportTouchedInterval === 'function' && ledger.transportTouchedInterval(place.from, place.to, undone.splices);
       const text = range && undone.after.slice(range.start, range.end);
       if (text && text !== place.current) previous = text;
     }
@@ -554,8 +575,12 @@
     }
     const who = document.createElement('span'); who.className = 'rapier-changes-controls__who';
     const name = document.createElement('strong'); name.textContent = place.actor?.name || place.act?.actor?.name || (place.actor?.kind === 'human' ? 'Person' : 'Agent');
+    const when = place.createdAt == null ? '' : (() => {
+      const at = new Date(place.createdAt), today = at.toDateString() === new Date().toDateString();
+      return ' · ' + at.toLocaleString([], today ? {hour: 'numeric', minute: '2-digit'} : {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+    })();
     const rows = currentRows(), index = rows.findIndex(row => row.key === key);
-    who.append(name, document.createTextNode(' · ' + String(index + 1).padStart(2, '0') + ' / ' + String(rows.length).padStart(2, '0')));
+    who.append(name, document.createTextNode(when + ' · ' + String(index + 1).padStart(2, '0') + ' / ' + String(rows.length).padStart(2, '0')));
     who.title = place.act?.turnLabel || place.act?.label || place.change?.name || '';
     const undoButton = button('Undo', place.act?.turnId ? 'Undo this turn, keeping later edits' : 'Undo this change, keeping later edits');
     const doneButton = button('Done', place.wordId != null ? 'Accept this Word change' : 'Mark this change seen');
@@ -654,7 +679,7 @@
   function presence(value) { presenceValue = value; scheduleLocate(); }
   function cancelHold() { if (hold) clearTimeout(hold.timer); hold = null; }
   nextButton.addEventListener('click', event => void next({focus: event.detail === 0}));
-  edge.addEventListener('click', () => { void _rapierAgentBarJump(); });
+  edge.addEventListener('click', () => { if (typeof _rapierAgentBarJump === 'function') void _rapierAgentBarJump(); else void RapierParts.need('agent').then(() => { if (typeof _rapierAgentBarJump === 'function') void _rapierAgentBarJump(); }, () => {}); });
   document.addEventListener('pointerdown', event => {
     const target = event.target;
     if (target.closest?.('.rapier-changes-layer, .rapier-changes-controls')) {

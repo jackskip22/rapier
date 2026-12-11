@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
+import {blockQuantField, mergedQuantField} from './quant-field-block.mjs';
 import {rebuildKernels} from './rebuild-kernels.mjs';
 import {bandScratch} from './band-scratch.mjs';
-import {renderVarBlock, renderBlock8} from './vardct-render.mjs';
+import {renderVarBlockFast} from './vardct-render.mjs';
 import {blockTables, prepareLF, epfSigma, xybKernelConstants} from './vardct-render-base.mjs';
 import {restorePlanes, restorationStages, restorationSizes, RESTORE_ROWS, SLICE_ROWS} from './vardct-restore.mjs';
 import {scaledBasis} from './vardct-dct8-basis.mjs';
@@ -10,9 +11,7 @@ import {varDCTLayout} from './vardct-header.mjs';
 import {varDCTDCSpec, copyVarDCTDCRows, copyVarDCTCorrelation} from './vardct-planes.mjs';
 import {prepareQuantParams, photoDCT8Table} from './quantization-params.mjs';
 import {DEFAULT_OPSIN} from './opsin-defaults.mjs';
-import {OPSIN, inverse, times, SRGB_CURVE} from './color-transform.mjs';
-import {wideLevels} from './color-bytes.mjs';
-import {half} from './reconstruct-dct8.mjs';
+import {half, halfBits, xybDcBits} from './reconstruct-dct8.mjs';
 import {materialize} from './materialize.mjs';
 import {nativeRGBA, nativeGammaRGBA} from './photo-output.mjs';
 import {fault} from './fault.mjs';
@@ -58,60 +57,6 @@ function frameFilter(image, epf) {
       pass0SigmaScale: half(0.9), pass2SigmaScale: half(6.5), borderSadMul: half(2 / 3), sigmaForModular: 1} : {iters: 0}};
 }
 
-const TRANSFORM_SPECS = new WeakMap();
-const isSrgbTable = t => t === SRGB_CURVE || t?.length === 256 && t.every((v, i) => v === SRGB_CURVE[i]);
-function prepareTransformSpec(transform) {
-  if (!transform?.lms || transform.tables?.length !== 3) return null;
-  let spec = TRANSFORM_SPECS.get(transform);
-  if (spec !== undefined) return spec;
-  const mat = inverse(times(inverse(OPSIN), transform.lms));
-  const srgb = transform.tables.every(isSrgbTable) ? 1 : 0;
-  const bytes = new Uint8Array(srgb ? 80016 : 30848), f64 = new Float64Array(bytes.buffer, 0, 780);
-  f64.set(mat, 0);
-  let mode = srgb;
-  if (srgb) {
-    const lv = wideLevels();
-    f64.set(lv, 9); f64[9 + 256] = Infinity;
-    const first = bytes.subarray(6272, 6272 + 8192);
-    let k = 0;
-    for (let b = 0; b < 8192; b++) {
-      while (k < 256 && b / 8192 >= f64[9 + k + 1]) k++;
-      first[b] = k;
-    }
-    const u16 = new Uint16Array(bytes.buffer, 14464, 32769);
-    u16[0] = 0; u16[32768] = 255;
-    let kk = 0;
-    for (let b = 1; b < 32768; b++) {
-      const lo = b / 32768, hi = (b + 1) / 32768;
-      while (kk < 255 && f64[9 + kk + 1] <= lo) kk++;
-      u16[b] = lo - f64[9 + kk] > 2e-11 && f64[9 + kk + 1] - hi > 2e-11 ? kk : 256;
-    }
-  } else {
-    let oneStep = true;
-    for (let c = 0; c < 3; c++) {
-      const tbl = transform.tables[c], mBase = 9 + c * 258;
-      if (tbl?.length !== 256) { TRANSFORM_SPECS.set(transform, null); return null; }
-      for (let k = 0; k < 255; k++) {
-        const m = (tbl[k] + tbl[k + 1]) * 0.5;
-        if (!(m >= 0 && m < 1) || (k > 0 && m < f64[mBase + k - 1])) { TRANSFORM_SPECS.set(transform, null); return null; }
-        f64[mBase + k] = m;
-      }
-      f64[mBase + 255] = Infinity;
-      const first = bytes.subarray(6272 + c * 8192, 6272 + (c + 1) * 8192);
-      let k = 0;
-      for (let b = 0; b < 8192; b++) {
-        while (k < 255 && f64[mBase + k] < b / 8192) k++;
-        first[b] = k;
-      }
-      for (let b = 0; b < 8192; b++) if ((b < 8191 ? first[b + 1] : 255) - first[b] > 1) oneStep = false;
-    }
-    if (oneStep) mode = 2;
-  }
-  spec = {bytes, mode};
-  TRANSFORM_SPECS.set(transform, spec);
-  return spec;
-}
-
 function cellCoefficients(arena, used, c0, c1, c2, st, BW, by0, by1, kernels, scratchAt) {
   const rows = by1 - by0;
   if (rows <= 0 || BW <= 0) return used;
@@ -137,17 +82,17 @@ function renderCells8(by0, by1, tTop, BW, width, height, dcGroupsX, groups, base
       const tile = (ty - (group.by >> 3)) * group.width + (bx >> 3) - (group.bx >> 3);
       const corrx = baseX + group.xFromY[tile] / corrFactor, corrb = baseB + group.bFromY[tile] / corrFactor;
       const x0 = bx * 8, dstOff = dstRow + x0 * 4, a0 = arenaByte + u * 4;
+      const f0 = fields ? fields[atCell] : 0, scale = fields ? 65536 / (gScale * (f0 * shift)) : uniformScale;
       if (blocks8 && ys === 8 && x0 + 8 <= width) {
-        const run = Math.min(((bx >> 3) + 1) * 8, width >> 3) - bx;
-        if (run > 1) {
-          blocks8(run, a0, w0, uniformScale, b0, b1, b2, num, corrx, corrb,
-            lf0Off + atCell * 4, lf1Off + atCell * 4, lf2Off + atCell * 4,
-            t0 + dstOff, t1 + dstOff, t2 + dstOff, rowBytes, basis8);
-          bx += run; u += run * 192;
-          continue;
-        }
+        const tileEnd = Math.min(((bx >> 3) + 1) * 8, width >> 3);
+        let run = fields ? 1 : tileEnd - bx;
+        if (fields) while (bx + run < tileEnd && fields[atCell + run] === f0) run++;
+        blocks8(run, a0, w0, scale, b0, b1, b2, num, corrx, corrb,
+          lf0Off + atCell * 4, lf1Off + atCell * 4, lf2Off + atCell * 4,
+          t0 + dstOff, t1 + dstOff, t2 + dstOff, rowBytes, basis8);
+        bx += run; u += run * 192;
+        continue;
       }
-      const scale = fields ? 65536 / (gScale * (fields[atCell] * shift)) : uniformScale;
       block8(a0, a0 + 256, a0 + 512, w0, scale, scale, scale, b0, b1, b2, num,
         corrx, corrb,
         lf0[atCell], lf1[atCell], lf2[atCell], t0 + dstOff, t1 + dstOff, t2 + dstOff, rowBytes,
@@ -160,20 +105,32 @@ function renderCells8(by0, by1, tTop, BW, width, height, dcGroupsX, groups, base
 function lfScaled(lf, src, scale, lift, step, cells) { for (let i = 0; i < cells; i++) lf[i] = (src[i] * scale + lift) * step; }
 function lfStepped(lf, dc, step, cells) { for (let i = 0; i < cells; i++) lf[i] = dc[i] * step; }
 
-const CELL_LOOPS = /* @__PURE__ */ Object.freeze([cellCoefficients, renderCells8, lfScaled, lfStepped]);
+let lastDct8 = null;
+function fastQuant0(image, comps, field, QS) {
+  const compact = photoDCT8Table(image, [comps[0].quant, comps[1].quant, comps[2].quant], field, QS, comps);
+  if (!compact) return null;
+  if (compact.library) return libraryMatrix(0);
+  if (lastDct8?.compact !== compact) lastDct8 = {compact, m: compact.weights.map(p => Float32Array.from(p, v => 1 / v))};
+  return lastDct8.m;
+}
+const CELL_LOOPS = /* @__PURE__ */ Object.freeze([cellCoefficients, renderCells8, lfScaled, lfStepped, fastQuant0]);
 
-export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinear = false, gamma: wantGamma = false, xyb: wantXYB = false, rendered = false, inputs = false, only = null, views = false, upsample = null, transform = null, sliceFrom = 0, sliceCount = -1, transformOut = null} = {}) {
+let gpuEnabled = false;
+export function enableRebuildGpu() { gpuEnabled = true; }
+
+export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinear = false, gamma: wantGamma = false, xyb: wantXYB = false, rendered = false, inputs = false, only = null, views = false, upsample = null, transform = null, sliceFrom = 0, sliceCount = -1} = {}) {
+  const inputsOn = gpuEnabled && inputs, renderedOn = gpuEnabled && rendered, onlyList = gpuEnabled && only ? [...only] : null, needBlocks = inputsOn || !!onlyList;
   const image = materialize(source.lazyStrategy || source.coefficientRows ? coded(source) : source);
-  const factor = upsample && rebuildableUpsampled(image) && !inputs && !rendered && !only ? image.upsampling : 1;
+  const factor = upsample && rebuildableUpsampled(image) && !inputsOn && !renderedOn && !onlyList ? image.upsampling : 1;
   if (factor === 1 && !rebuildable(image)) throw Object.assign(new Error('photo-rebuild:unsupported'), {code: 'JXL_INTERNAL'});
   const kernels = rebuildKernels(), layout = varDCTLayout(image), {width, height} = image, ycbcr = !!image.ycbcr;
   const global = ycbcr ? YCBCR_GLOBAL : GLOBAL, map = layout.map;
   const {comps, dcScale, quantScale: QS, field, shift, xsizeBlocks: BW, ysizeBlocks: BH, dcGroupsX, numDcGroups, epf} = layout;
   const strategy = image.strategyData, fields = image.quantFields, n = width * height, cells = BW * BH;
+  const pooledField = mergedQuantField(null, image);
   const filter = frameFilter(image, epf), stages = restorationStages(filter);
   const full = ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategy : null);
-  const cMeta = full?.compact?.meta ?? null;
-  const onlyList = only ? [...only] : null, needBlocks = inputs || !!onlyList;
+  const cMeta = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? (full?.compact?.meta ?? null) : null;
   const blocks = needBlocks ? (cMeta ? new Array(cMeta.length / 6) : full ? new Array(full.blocks.length) : new Array(cells)) : null;
   if (needBlocks) {
     if (cMeta) {
@@ -181,7 +138,7 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
       for (let i = 0, p = 0; p < cMeta.length; i++, p += 6) {
         const id = cMeta[p], bx = cMeta[p + 1], by = cMeta[p + 2], bw = cMeta[p + 3], bh = cMeta[p + 4], off = cMeta[p + 5], sz = bw * bh * 64;
         blocks[i] = {id, x: bx, y: by, bw, bh, area: bw * bh,
-          multiplier: fields ? fields[by * BW + bx] * shift : field,
+          multiplier: fields ? blockQuantField(fields, BW, bx, by, bw, bh, pooledField) * shift : field,
           lfGroup: (by >> 8) * dcGroupsX + (bx >> 8),
           source: {coeffs: [lv.subarray(off, off + sz), lv.subarray(off + sz, off + 2 * sz), lv.subarray(off + 2 * sz, off + 3 * sz)]},
           coefficients: null, arena: null};
@@ -191,7 +148,7 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
       for (let i = 0; i < src.length; i++) {
         const b = src[i];
         blocks[i] = {id: b.id, x: b.bx, y: b.by, bw: b.bw, bh: b.bh, area: b.bw * b.bh,
-          multiplier: fields ? fields[b.by * BW + b.bx] * shift : field,
+          multiplier: fields ? blockQuantField(fields, BW, b.bx, b.by, b.bw, b.bh, pooledField) * shift : field,
           lfGroup: (b.by >> 8) * dcGroupsX + (b.bx >> 8), source: b, coefficients: null, arena: null};
       }
     } else {
@@ -204,7 +161,7 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
       }
     }
   }
-  const canSlice = factor === 1 && !ycbcr && !rendered && !inputs && !onlyList && !image.alpha &&
+  const canSlice = factor === 1 && !ycbcr && !renderedOn && !inputsOn && !onlyList && !image.alpha &&
     sliceCount > 0 && sliceFrom >= 0 && sliceFrom + sliceCount <= n &&
     sliceFrom % width === 0 && sliceCount % width === 0;
   const ySlice0 = canSlice ? sliceFrom / width : 0, ySlice1 = canSlice ? (sliceFrom + sliceCount) / width : height;
@@ -219,7 +176,7 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
   else if (full) { const src = full.blocks; for (let i = 0; i < src.length; i++) areaSum += src[i].bw * src[i].bh * 64; }
   else areaSum = (by1 - by0) * BW * 64;
   const coefficientCount = 3 * areaSum;
-  const narrowArena = inputs && !image.wideCoefficients;
+  const narrowArena = inputsOn && !image.wideCoefficients;
   const denominator = half(field / (8 * 255 * QS)), matrices = new Map();
   const quant = table => {
     let m = matrices.get(table), compact;
@@ -229,8 +186,8 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
       else if (!(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && own && table === 0 && own.w === 8 && own.h === 8 && (compact = photoDCT8Table(image, map.map(c => own.planes[c]), field, QS)))
         m = compact.weights.map(p => Float32Array.from(p, v => 1 / v));
       else if (own) m = [0, 1, 2].map(c => Float32Array.from(own.planes[map[c]], v => f(v * denominator)));
-      else if (!(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && !((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategy : null) && table === 0 && (compact = photoDCT8Table(image, comps.map(c => c.quant), field, QS, comps)))
-        m = compact.library ? libraryMatrix(0) : compact.weights.map(p => Float32Array.from(p, v => 1 / v));
+      else if (!(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && !((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategy : null) && table === 0 && (m = CELL_LOOPS[4](image, comps, field, QS))) {
+      }
       else if (!((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategy : null) && table === 0) m = [0, 1, 2].map(c => {
         const q = comps[c].quant, out = new Float32Array(64);
         for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) out[8 * x + y] = f(q[8 * y + x] * denominator);
@@ -241,11 +198,11 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
     }
     return m;
   };
-  const tableBytes = TABLE_BYTES;
-  const needPlanes = !inputs;
+  const tableBytes = full ? TABLE_BYTES : [768, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const needPlanes = !inputsOn;
   const sizes = [...Array(9).fill(cells * 4), ...tableBytes, 65536 + 3 * 1024 * 8, numDcGroups * 8192,
-    ...(needPlanes ? [tCount * 4, tCount * 4, tCount * 4] : [0, 0, 0]), coefficientCount * (narrowArena ? 2 : 4), needPlanes && !rendered ? outCount * 4 : 0, Math.max(1, Math.min(Math.max(1, by1 - by0), (1024 / Math.max(1, comps[0].stride)) | 0)) * comps[0].stride * 768];
-  const inPlace = !cellSlice && needPlanes && !rendered && !narrowArena && stages.length > 0 && coefficientCount >= 3 * n;
+    ...(needPlanes ? [tCount * 4, tCount * 4, tCount * 4] : [0, 0, 0]), coefficientCount * (narrowArena ? 2 : 4), needPlanes && !renderedOn ? outCount * 4 : 0, Math.max(1, Math.min(Math.max(1, by1 - by0), (1024 / Math.max(1, comps[0].stride)) | 0)) * comps[0].stride * 768];
+  const inPlace = !cellSlice && needPlanes && !renderedOn && !narrowArena && stages.length > 0 && coefficientCount >= 3 * n;
   const frameBytes = sizes.reduce((sum, size) => sum + Math.ceil(size / 16) * 16, 0);
   const restoreSpan = cellSlice ? Math.max(1, ySlice1 - ySlice0) : RESTORE_ROWS;
   const frameSizes = inPlace || cellSlice && stages.length > 0 ? [...sizes, ...restorationSizes(width, height, filter, restoreSpan)] : sizes;
@@ -256,7 +213,7 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
   if (needBlocks) for (const block of blocks) if (block?.source) block.source = readOut(block.source);
   const lfAt = at.slice(0, 9), weightsAt = at.slice(9, 26), [tablesAt, cflAt, xAt, yAt, bAt, arenaAt, rgbaAt, scratchAt] = at.slice(26);
   const buffer = kernels.buffer;
-  const lfDequant = [0, 1, 2].map(c => half(comps[c].quant[0] / dcScale[c] / (255 * 8 * QS) * 128));
+  const lfDequant = [0, 1, 2].map(c => image.xyb && image.smoothDc ? halfBits(xybDcBits(c, comps[c].quant[0], QS, true)) : half(comps[c].quant[0] / dcScale[c] / (255 * 8 * QS) * 128));
   for (let c = 0; c < 3; c++) {
     const spec = varDCTDCSpec(image, layout, c, 0, 0, BW, BH);
     const step = f(lfDequant[c] * (1 << 9) / (global.globalScale * global.quantLF)), lf = new Float32Array(buffer, lfAt[c], cells);
@@ -337,9 +294,9 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
     used = CELL_LOOPS[0](arena, used, comps[0].coeffs, comps[1].coeffs, comps[2].coeffs, comps[0].stride, BW, by0, by1, kernels, scratchAt);
   }
   let sigma = null;
-  if (filter.epf.iters && !rendered) {
+  if (filter.epf.iters && !renderedOn) {
     const sharp = image.sharpness, hasBlocks = cMeta ? cMeta.length > 0 : full ? full.blocks.length > 0 : cells > 0;
-    if (!fields && !sharp && hasBlocks && !onlyList && !inputs) {
+    if (!fields && !sharp && hasBlocks && !onlyList && !inputsOn) {
       filter.epf.sigmaForModular = f(epfSigma(filter.epf, global.globalScale, field, 7));
     } else {
       sigma = new Float32Array(cells);
@@ -353,7 +310,7 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
       } else if (cMeta) {
         for (let p = 0; p < cMeta.length; p += 6) {
           const bx = cMeta[p + 1], by = cMeta[p + 2], bw = cMeta[p + 3], bh = cMeta[p + 4];
-          const mul = fields ? fields[by * BW + bx] * shift : field;
+          const mul = fields ? blockQuantField(fields, BW, bx, by, bw, bh, pooledField) * shift : field;
           for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
             const cell = (by + y) * BW + bx + x;
             sigma[cell] = epfSigma(filter.epf, global.globalScale, mul, sharp ? sharp[cell] : 7);
@@ -361,7 +318,7 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
         }
       } else if (full) {
         for (const b of full.blocks) {
-          const mul = fields ? fields[b.by * BW + b.bx] * shift : field;
+          const mul = fields ? blockQuantField(fields, BW, b.bx, b.by, b.bw, b.bh, pooledField) * shift : field;
           for (let y = 0; y < b.bh; y++) for (let x = 0; x < b.bw; x++) {
             const cell = (b.by + y) * BW + b.bx + x;
             sigma[cell] = epfSigma(filter.epf, global.globalScale, mul, sharp ? sharp[cell] : 7);
@@ -379,7 +336,7 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
     numerator: DEFAULT_OPSIN.quantizationBiases[3], qmScale: [1, 1, 1], global, dcWidth: dims, ox: 0, hshift: zero, vshift: zero,
     cflBlock: true, weights: {offsets: weightsAt, loaded: []}, blocks: blockTables(tablesAt, cflAt), blockPlanes: [null, null, null],
     quant, group: g => groups[g]};
-  if (inputs) {
+  if (inputsOn) {
     const tables = new Map();
     for (const block of blocks) { const t = TRANSFORMS[block.id].table; if (!tables.has(t)) tables.set(t, quant(t)); }
     for (const block of blocks) { block.source = null; block.arena = null; }
@@ -389,13 +346,8 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
     return {inputs: out};
   }
   const targets = [xAt, yAt, bAt].map(o => new Float32Array(buffer, o, tCount));
-  if ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && onlyList) for (const k of onlyList) { if (blocks[k]) renderVarBlock(ctx, blocks[k], targets, zero); }
-  else if (needBlocks) for (const block of blocks) {
-    if (!renderBlock8(ctx, block, targets, zero)) {
-      if ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true)) renderVarBlock(ctx, block, targets, zero);
-      else throw fault('JXL_INTERNAL', 'photo-rebuild:dct8');
-    }
-  } else {
+  if ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && onlyList) for (const k of onlyList) { if (blocks[k]) renderVarBlockFast(ctx, blocks[k], targets, zero); }
+  else {
     const q0 = quant(0), w0 = weightsAt[0];
     for (let k = 0; k < 3; k++) new Float32Array(kernels.buffer, w0 + k * 256, 64).set(q0[k]);
     ctx.weights.loaded[0] = true;
@@ -405,7 +357,7 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
     const b0 = BIAS3[0], b1 = BIAS3[1], b2 = BIAS3[2], num = ctx.numerator, rowBytes = width * 4;
     const corr = global.correlation, baseX = corr.baseX, baseB = corr.baseB, corrFactor = corr.factor;
     const gScale = global.globalScale, uniformScale = !fields ? 65536 / (gScale * field) : 0;
-    const block8 = kernels.block8, blocks8 = !fields ? kernels.blocks8 : null;
+    const block8 = kernels.block8, blocks8 = kernels.blocks8;
     if (cMeta || full) {
       let varBlock = null;
       const render8 = (bx, by, u, lfGroup, run) => {
@@ -413,7 +365,7 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
         const tile = ((by >> 3) - (group.by >> 3)) * group.width + (bx >> 3) - (group.bx >> 3), atCell = by * BW + bx;
         const x0 = bx * 8, y0 = by * 8, dstOff = (y0 * width + x0) * 4, a0 = arenaByte + u * 4;
         const corrx = baseX + group.xFromY[tile] / corrFactor, corrb = baseB + group.bFromY[tile] / corrFactor;
-        if (run > 1) {
+        if (blocks8 && y0 + 8 <= height && x0 + 8 <= width) {
           blocks8(run, a0, w0, scale, b0, b1, b2, num, corrx, corrb,
             lf0Off + atCell * 4, lf1Off + atCell * 4, lf2Off + atCell * 4,
             t0 + dstOff, t1 + dstOff, t2 + dstOff, rowBytes, basis8);
@@ -429,9 +381,9 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
           const size = bw * bh * 64;
           varBlock ??= {id: 0, x: 0, y: 0, bw: 1, bh: 1, area: 1, multiplier: 0, lfGroup: 0, coefficients: null, arena: null};
           varBlock.id = id; varBlock.x = bx; varBlock.y = by; varBlock.bw = bw; varBlock.bh = bh; varBlock.area = bw * bh;
-          varBlock.multiplier = fields ? fields[by * BW + bx] * shift : field; varBlock.lfGroup = lfGroup;
+          varBlock.multiplier = fields ? blockQuantField(fields, BW, bx, by, bw, bh, pooledField) * shift : field; varBlock.lfGroup = lfGroup;
           varBlock.coefficients = [u, u + size, u + 2 * size]; varBlock.arena = arena;
-          renderVarBlock(ctx, varBlock, targets, zero);
+          renderVarBlockFast(ctx, varBlock, targets, zero);
         } else throw fault('JXL_INTERNAL', 'photo-rebuild:dct8');
       };
       if (cMeta) {
@@ -442,10 +394,10 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
           if (id === 0) {
             let run = 1;
             if (blocks8 && by * 8 + 8 <= height && bx * 8 + 8 <= width) {
-              const tileEnd = Math.min(((bx >> 3) + 1) * 8, width >> 3);
+              const tileEnd = Math.min(((bx >> 3) + 1) * 8, width >> 3), rowCell = by * BW, f0 = fields ? fields[rowCell + bx] : 0;
               while (bx + run < tileEnd && p + run * 6 < cMeta.length) {
                 const np = p + run * 6;
-                if (cMeta[np] !== 0 || cMeta[np + 2] !== by || cMeta[np + 1] !== bx + run || cMeta[np + 5] !== u + run * 192) break;
+                if (cMeta[np] !== 0 || cMeta[np + 2] !== by || cMeta[np + 1] !== bx + run || cMeta[np + 5] !== u + run * 192 || fields && fields[rowCell + bx + run] !== f0) break;
                 run++;
               }
             }
@@ -462,10 +414,10 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
           if (b.id === 0) {
             let run = 1;
             if (blocks8 && by * 8 + 8 <= height && bx * 8 + 8 <= width) {
-              const tileEnd = Math.min(((bx >> 3) + 1) * 8, width >> 3);
+              const tileEnd = Math.min(((bx >> 3) + 1) * 8, width >> 3), rowCell = by * BW, f0 = fields ? fields[rowCell + bx] : 0;
               while (bx + run < tileEnd && i + run < src.length) {
                 const nb = src[i + run];
-                if (nb.id !== 0 || nb.by !== by || nb.bx !== bx + run || fullOffsets[i + run] !== u + run * 192) break;
+                if (nb.id !== 0 || nb.by !== by || nb.bx !== bx + run || fullOffsets[i + run] !== u + run * 192 || fields && fields[rowCell + bx + run] !== f0) break;
                 run++;
               }
             }
@@ -478,7 +430,7 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
       CELL_LOOPS[1](by0, by1, tTop, BW, width, height, dcGroupsX, groups, baseX, baseB, corrFactor, arenaByte, w0, uniformScale, fields, shift, gScale, b0, b1, b2, num, lf0, lf1, lf2, lf0Off, lf1Off, lf2Off, t0, t1, t2, rowBytes, basis8, block8, blocks8);
     }
   }
-  if (rendered) { if (blocks) for (const block of blocks) block.source = null; return {rendered: only ? targets : targets.map(p => p.slice())}; }
+  if (renderedOn) { if (blocks) for (const block of blocks) block.source = null; return {rendered: onlyList ? targets : targets.map(p => p.slice())}; }
   let planes = targets;
   if (cellSlice && stages.length) {
     planes = restorePlanes(kernels, targets, width, height, filter, sigma, 'final', at[0] + frameBytes, ySlice0, ySlice1, tTop, ySlice0);
@@ -528,23 +480,13 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
     return result;
   }
   if (wantXYB) result.xyb = views ? planes.slice(0, 3) : planes.slice(0, 3).map(p => p.slice());
-  if (!wantLinear && !wantRGBA && !(transform && transformOut)) {
+  if (!wantLinear && !wantRGBA && !transform) {
     if (blocks) for (const block of blocks) block.source = null;
     return result;
   }
   const constants = DEFAULT_XYB ??= xybKernelConstants(DEFAULT_OPSIN.inverseMatrix.map(f), DEFAULT_OPSIN.opsinBiases, 255);
   const planeSkip = cellSlice ? (stages.length ? 0 : (ySlice0 - tTop) * width) : canSlice ? sliceFrom : 0;
-  const trSpec = transform && transformOut && !wantRGBA && !alpha && factor === 1 && kernels.xybTransform ? prepareTransformSpec(transform) : null;
-  if (trSpec) {
-    const sc = sliceCount >= 0 ? sliceCount : count - sliceFrom, trLen = trSpec.bytes.length, trSkip = cellSlice ? planeSkip : sliceFrom;
-    const p0Off = planes[0].byteOffset, p1Off = planes[1].byteOffset, p2Off = planes[2].byteOffset;
-    const [constAt, trAt, outAt] = kernels.reserve([64, trLen, sc * 4], Math.max(p0Off, p1Off, p2Off) + planes[0].byteLength);
-    constants.packed ??= new Float32Array([...constants.root, ...constants.bias, ...constants.m]);
-    new Float32Array(kernels.buffer, constAt, 15).set(constants.packed);
-    new Uint8Array(kernels.buffer, trAt, trLen).set(trSpec.bytes);
-    kernels.xybTransform(sc, p0Off + trSkip * 4, p1Off + trSkip * 4, p2Off + trSkip * 4,
-      constAt, trAt, trSpec.mode, outAt);
-    transformOut.set(new Uint8Array(kernels.buffer, outAt, sc * 4));
+  if (transform && !wantRGBA && !alpha && factor === 1 && transform(kernels, planes, constants, sliceCount >= 0 ? sliceCount : count - sliceFrom, cellSlice ? planeSkip : sliceFrom)) {
     result.transformed = true;
     if (blocks) for (const block of blocks) block.source = null;
     return result;
@@ -554,7 +496,7 @@ export function rebuildPicture(source, {rgba: wantRGBA = true, linear: wantLinea
   if (cellSlice) result.sliced = true;
   if (wantLinear) kernels.xyb(sc, sPlanes[0], sPlanes[1], sPlanes[2], constants);
   if (wantRGBA) {
-    const rgba8 = new Uint8Array(kernels.buffer, planes.rgbaAt, outCount * 4);
+    const rgba8 = new Uint8Array(kernels.buffer, planes.rgbaAt, (cellSlice ? sliceCount : count) * 4);
     const rgbaSlice = cellSlice ? rgba8 : canSlice ? rgba8.subarray(sf * 4, (sf + sc) * 4) : rgba8;
     if (wantLinear) kernels.srgb8(sc, sPlanes[0], sPlanes[1], sPlanes[2], rgbaSlice);
     else kernels.xyb(sc, sPlanes[0], sPlanes[1], sPlanes[2], constants, rgbaSlice);
@@ -587,17 +529,34 @@ export function rebuildShown(image, {upsample = null} = {}) {
     return out;
   }};
 }
-export function xybToShown(xyb, width, height, wantRGBA = true) {
-  const kernels = rebuildKernels(), count = width * height;
+function shownXYB(kernels, xyb, count, wantRGBA) {
   const constants = DEFAULT_XYB ??= xybKernelConstants(DEFAULT_OPSIN.inverseMatrix.map(f), DEFAULT_OPSIN.opsinBiases, 255);
   const [x, y, b, out] = kernels.reserve([count * 4, count * 4, count * 4, wantRGBA ? count * 4 : 0]);
-  const planes = [x, y, b].map((o, c) => { const plane = new Float32Array(kernels.buffer, o, count); plane.set(xyb[c]); return plane; });
-  kernels.xyb(count, planes[0], planes[1], planes[2], constants);
-  let rgba = null;
-  if (wantRGBA) {
-    const rgba8 = new Uint8Array(kernels.buffer, out, count * 4);
-    kernels.srgb8(count, planes[0], planes[1], planes[2], rgba8);
-    rgba = rgba8.slice();
+  const linear = [x, y, b].map((offset, channel) => {
+    const plane = new Float32Array(kernels.buffer, offset, count);
+    plane.set(xyb[channel]);
+    return plane;
+  });
+  kernels.xyb(count, linear[0], linear[1], linear[2], constants);
+  const rgba = wantRGBA ? new Uint8Array(kernels.buffer, out, count * 4) : null;
+  if (rgba) kernels.srgb8(count, linear[0], linear[1], linear[2], rgba);
+  return {linear, rgba};
+}
+
+export function xybToShown(xyb, width, height, wantRGBA = true) {
+  const {linear, rgba} = shownXYB(rebuildKernels(), xyb, width * height, wantRGBA);
+  return {linear: linear.map(plane => plane.slice()), rgba: rgba ? rgba.slice() : null};
+}
+
+export function xybToShownPixels(xyb, width, height, wantNative) {
+  const kernels = rebuildKernels(), rgba = new Uint8Array(width * height * 4);
+  const native = wantNative ? new Uint8Array(rgba.length) : null;
+  const rows = Math.max(1, Math.floor(262144 / width));
+  for (let y = 0; y < height; y += rows) {
+    const h = Math.min(rows, height - y), from = y * width, count = width * h;
+    const band = shownXYB(kernels, xyb.map(p => p.subarray(from, from + count)), count, true);
+    rgba.set(band.rgba, from * 4);
+    if (native) nativeRGBA(band.linear, width, h, {y}, native.subarray(from * 4, (from + count) * 4));
   }
-  return {linear: planes.map(plane => plane.slice()), rgba};
+  return {width, height, rgba, native};
 }

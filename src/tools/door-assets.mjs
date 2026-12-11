@@ -3,13 +3,21 @@ import {readFile, readdir, rm, writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {unobservedBuildIO} from './build-reuse.mjs';
 import {join} from 'node:path';
-import {DOORS, GUIDES, doorAssetPath, doorPage} from '../door-worker.js';
+import {DOORS, GUIDES, doorAssetPath, doorPage, llmsTxt, robotsTxt} from '../door-worker.js';
 import {createGroupPacker} from './packed-group.mjs';
 import {guideSection} from './seo-page.mjs';
 import {firstScreenElement} from './first-screen-record.mjs';
 
 export const DOOR_ASSET_NAMES = Object.freeze(Object.keys(DOORS).map(path => doorAssetPath(path).slice(1)));
 export const GUIDE_ASSET_NAMES = Object.freeze(Object.keys(GUIDES).map(path => doorAssetPath(path).slice(1)));
+
+export async function writeSiteSurfaces(directory) {
+	await Promise.all([
+		writeFile(join(directory, 'robots.txt'), robotsTxt()),
+		writeFile(join(directory, 'llms.txt'), llmsTxt()),
+	]);
+	return ['robots.txt', 'llms.txt'];
+}
 
 export async function readGuides(docs, transform = text => text) {
 	return Object.fromEntries(await Promise.all(Object.entries(GUIDES).map(async ([path, guide]) =>
@@ -24,7 +32,7 @@ async function removeDoorAssets(directory, keep = []) {
 }
 
 export const SITE_RUNTIME_GROUPS = Object.freeze([
-	Object.freeze(['lib-markdownit', 'lib-gpu-lexer', 'rapier-editor-runtime', 'lib-acorn']),
+	Object.freeze(['lib-markdownit', 'lib-gpu-lexer', 'rapier-editor-runtime']),
 	Object.freeze(['rapier-jxl-worker']),
 ]);
 export const SITE_RUNTIME_FILE = /^rapier-editor-[0-9a-f]{16}\.txt$/;

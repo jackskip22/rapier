@@ -1,4 +1,4 @@
-import {EDGE, PIXELS} from '../limits.mjs';
+import {EDGE, PIXELS, admitSize} from '../admit.mjs';
 import {outOfMemory, hostWords, abortError} from '../fault.mjs';
 export {abortError};
 export {PIXELS};
@@ -43,11 +43,14 @@ export const gpuDrawn = data => {
 };
 export function proveRead(context) {
   if (context?.isContextLost?.() || typeof context?.putImageData !== 'function' || typeof context.createImageData !== 'function') return;
-  const half = context.getContextAttributes?.().colorType === 'float16';
+  const attrs = context.getContextAttributes?.(), half = attrs?.colorType === 'float16' || attrs?.pixelFormat === 'float16';
   const native = () => context.getImageData(0, 0, 1, 1, half ? {pixelFormat: 'rgba-float16'} : undefined);
   let saved;
   try { saved = native(); }
-  catch (cause) { throw Object.assign(fail('JXL_INPUT', "canvas read failed: redraw with readable sources or pass RGBA pixels"), {cause}); }
+  catch (cause) {
+    if (half && cause instanceof TypeError) return;
+    throw Object.assign(fail('JXL_INPUT', "canvas read failed: redraw with readable sources or pass RGBA pixels"), {cause});
+  }
   if (half && saved.data.BYTES_PER_ELEMENT !== 2) return;
   const bits = data => new Uint8Array(data.buffer, data.byteOffset, data.byteLength).some(Boolean);
   if (bits(saved.data)) return;
@@ -209,11 +212,13 @@ export function object(value, name = 'Options') {
 export const OPTION_SYMBOLS = /* @__PURE__ */ new Set([
   Symbol.for('rapier-jxl.fit.bytes'),
   Symbol.for('rapier-jxl.retain-input'),
+  Symbol.for('rapier-jxl.max-pending-bytes'),
   Symbol.for('rapier-jxl.jpeg-source'),
   Symbol.for('rapier-jxl.journal'),
   Symbol.for('rapier-jxl.decoder.snapshot'),
   Symbol.for('rapier-jxl.configured-webgpu'),
   Symbol.for('rapier-jxl.groups'),
+  Symbol.for('rapier-jxl.decode.bands'),
 ]);
 export const optionSymbol = description => { const s = Symbol(description); OPTION_SYMBOLS.add(s); return s; };
 export function rejectOptionSymbols(value, what = 'option') {
@@ -251,10 +256,7 @@ export function snapshotArray(value, name = 'The list', exactLength, code = 'JXL
 }
 
 export function dimensions(width, height, maxPixels = PIXELS, maxDimension = EDGE) {
-  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || width > maxDimension || height > maxDimension)
-    throw fail('JXL_DIMENSIONS', `sides: integer 1-${maxDimension}${maxDimension === EDGE ? ', JPEG XL size field' : ''}`);
-  if (width * height > maxPixels)
-    throw fail('JXL_DIMENSIONS', `${width * height} pixels: maxPixels ${maxPixels} exceeded`);
+  admitSize(width, height, {edge: maxDimension, pixels: maxPixels}, 'JXL_DIMENSIONS');
 }
 export const JPEG_ELSEWHERE = 'JPEG: use jpegxl/jpeg recompress(bytes)';
 export const NO_JPEG = "original JPEG: absent, use recompress()";
@@ -287,3 +289,67 @@ export const bounded = (client, name) => (input, options) => {
   catch (error) { return Promise.reject(error); }
   return client[name](input, options);
 };
+
+export function admitGifStructure(bytes, maxPixels) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 13)
+    throw fail('JXL_INPUT', 'GIF header: incomplete, pass a GIF87a or GIF89a file');
+  if (bytes[0] !== 0x47 || bytes[1] !== 0x49 || bytes[2] !== 0x46 || bytes[3] !== 0x38 ||
+      (bytes[4] !== 0x37 && bytes[4] !== 0x39) || bytes[5] !== 0x61)
+    throw fail('JXL_INPUT', 'GIF header: invalid, pass a GIF87a or GIF89a file');
+  let width = bytes[6] | (bytes[7] << 8), height = bytes[8] | (bytes[9] << 8);
+  if (!width || !height) throw fail('JXL_INPUT', 'GIF dimensions: invalid, pass a non-empty GIF');
+  dimensions(width, height, maxPixels);
+  let p = 13;
+  const packed = bytes[10];
+  if (packed & 0x80) p += 3 * (2 << (packed & 7));
+  if (p > bytes.length) throw fail('JXL_INPUT', 'GIF color table: incomplete, pass a complete GIF');
+  let frames = 0;
+  while (p < bytes.length) {
+    const tag = bytes[p++];
+    if (tag === 0x3b) break;
+    if (tag === 0x21) {
+      if (p >= bytes.length) throw fail('JXL_INPUT', 'GIF extension: incomplete, pass a complete GIF');
+      p++;
+      let terminated = false;
+      while (p < bytes.length) {
+        const len = bytes[p++];
+        if (len === 0) { terminated = true; break; }
+        p += len;
+        if (p > bytes.length) throw fail('JXL_INPUT', 'GIF extension: incomplete, pass a complete GIF');
+      }
+      if (!terminated) throw fail('JXL_INPUT', 'GIF extension: incomplete, pass a complete GIF');
+      continue;
+    }
+    if (tag === 0x2c) {
+      if (p + 9 > bytes.length) throw fail('JXL_INPUT', 'GIF image header: incomplete, pass a complete GIF');
+      const fw = bytes[p + 4] | (bytes[p + 5] << 8), fh = bytes[p + 6] | (bytes[p + 7] << 8);
+      if (!fw || !fh) throw fail('JXL_INPUT', 'GIF dimensions: invalid, pass a non-empty GIF');
+      dimensions(fw, fh, maxPixels);
+      const lp = bytes[p + 8];
+      p += 9;
+      if (lp & 0x80) p += 3 * (2 << (lp & 7));
+      if (p >= bytes.length) throw fail('JXL_INPUT', 'GIF image data: incomplete, pass a complete GIF');
+      const minCode = bytes[p++];
+      if (minCode < 2 || minCode > 8) throw fail('JXL_INPUT', 'GIF LZW code size: invalid, pass a complete GIF');
+      let dataBytes = 0, terminated = false;
+      while (p < bytes.length) {
+        const len = bytes[p++];
+        if (len === 0) { terminated = true; break; }
+        dataBytes += len;
+        p += len;
+        if (p > bytes.length) throw fail('JXL_INPUT', 'GIF image data: incomplete, pass a complete GIF');
+      }
+      if (!terminated || !dataBytes) throw fail('JXL_INPUT', 'GIF image data: incomplete, pass a complete GIF');
+      frames++;
+      continue;
+    }
+    throw fail('JXL_INPUT', 'GIF block: invalid, pass a complete GIF');
+  }
+  if (frames < 1) throw fail('JXL_INPUT', 'GIF frames: missing, pass a non-empty GIF');
+  return frames;
+}
+
+export const isGifMime = type => /^image\/gif(?:;|$)/i.test(String(type || '').trim());
+export const isGifTaggedOrMagic = (blob, bytes) =>
+  isGifMime(blob?.type) ||
+  (bytes instanceof Uint8Array && bytes.length >= 3 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46);

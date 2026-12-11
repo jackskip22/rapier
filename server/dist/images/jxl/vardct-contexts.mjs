@@ -19,8 +19,8 @@ export const DESIGNS = {
   },
   fine: () => (row, ord, i, n) => (row * 8 + ORDER_CLASS[ord]) * n + i,
   standard: () => (row, ord) => (row ? STANDARD_CHROMA : STANDARD_LUMA)[ord],
-  dcShared: grey => (row, ord, i, n) => row === 0 ? i : grey ? n : n + (i >> 1),
   ...((typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) && {
+    dcShared: grey => (row, ord, i, n) => row === 0 ? i : grey ? n : n + (i >> 1),
     dcChroma1: grey => (row, ord, i, n) => row === 0 ? i : n + (grey ? 0 : row - 1),
     dcChroma2: grey => (row, ord, i, n) => row === 0 ? i : n + (grey ? 0 : (row - 1) * Math.min(2, (n + 1) >> 1) + ((i >> 1) >= ((n + 3) >> 2) ? 1 : 0)),
   }),

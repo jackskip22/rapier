@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {crc32} from '../images/crc32.mjs';
+import {exhausted} from './large-photo.mjs';
 
 const SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 const PASSES = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
@@ -172,7 +173,7 @@ async function colorOf(chunks, gray) {
 }
 
 export async function readPng(bytes, limit = 24_000_000, {colorsOnly = false} = {}) {
-	if (!isPng(bytes) || typeof DecompressionStream !== 'function') return null;
+	if (!isPng(bytes)) return null;
 	try {
 		const {chunks, packed, width, height, depth, type, interlace} = chunksOf(bytes, Infinity);
 		if (width * height > limit) throw Object.assign(new Error('Over ' + limit / 1e6 + ' megapixels.'), {shown: true});
@@ -233,5 +234,5 @@ export async function readPng(bytes, limit = 24_000_000, {colorsOnly = false} = 
 			await rows.end();
 		} catch (error) { await rows.cancel(); throw error; }
 		return {width, height, data, bitDepth: wide ? 16 : 8, options: color};
-	} catch (error) { if (error?.shown || error instanceof RangeError) throw error; return null; }
+	} catch (error) { if (error?.shown || exhausted(error)) throw error; return null; }
 }

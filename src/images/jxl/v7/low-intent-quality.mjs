@@ -1,6 +1,7 @@
 import {qualityForIntent, gradientRows, blockFacts, exactlyPredicted, softEdges, qualityFor, fixedQuality, regionQuality, ceilingFor, smallReading} from './intent-quality.mjs';
 import {inspectPixels, shapeResult, shapeScanNext, shapeFloors} from '../lossless.mjs';
-import {journalFact, FACTS} from '../step-journal.mjs';
+import {inCall, onCallEnd} from '../call-scope.mjs';
+import {journalFact, FACTS, JOIN} from '../step-journal.mjs';
 import {screenLike} from '../screen-samples.mjs';
 import {preferXYB} from '../photo-preference.mjs';
 
@@ -21,33 +22,48 @@ const nativeRgb = picture => (picture.data instanceof Uint8Array || picture.data
 
 export const settledFacts = /* @__PURE__ */ new WeakMap();
 export const settledWideFacts = /* @__PURE__ */ new WeakMap();
+let callFacts = /* @__PURE__ */ new WeakMap(), callWideFacts = /* @__PURE__ */ new WeakMap();
+onCallEnd(() => { callFacts = new WeakMap(); callWideFacts = new WeakMap(); }, () => { callFacts = new WeakMap(); callWideFacts = new WeakMap(); });
+export function knownIntentFacts(data, width, height) {
+  if (!data || typeof data !== 'object' || shapeFloors.has(data)) return null;
+  const hit = settledFacts.get(data) ?? (inCall() && !journalFact(data, JOIN) ? callFacts.get(data) : null);
+  return hit && hit.eligible && hit.width === width && hit.height === height ? hit : null;
+}
 export const lowIntentEligible = picture => nativeRgb(picture) && (picture.colorSpace ?? 'srgb') === 'srgb';
 export const lowIntentWideEligible = picture => nativeRgb(picture) && picture.colorSpace === 'display-p3';
 
 export function lowIntentFacts(picture, {wide = false} = {}) {
   if (!(wide ? lowIntentWideEligible(picture) : lowIntentEligible(picture))) return {eligible: false};
-  const settled = (wide ? settledWideFacts : settledFacts).get(picture.data);
+  const {data, width, height} = picture;
+  const settled = (wide ? settledWideFacts : settledFacts).get(data);
   if (settled) return settled;
-  const {data, width, height} = picture, carried = carriedFacts(data, width * height);
-  const shape = carried ? shapeResult(structuredClone(carried.scan)) : inspectPixels(data, width, height);
-  const stats = carried ? structuredClone(carried.gradient) : {sum: 0, n: 0};
-  if (!carried) gradientRows(stats, data, width, height, 1, height);
+  const canMemo = inCall() && !journalFact(data, JOIN) && !shapeFloors.has(data);
+  if (canMemo) {
+    const hit = (wide ? callWideFacts : callFacts).get(data);
+    if (hit && hit.width === width && hit.height === height) return hit;
+  }
+  const carried = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : carriedFacts(data, width * height);
+  const shape = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && carried ? shapeResult(structuredClone(carried.scan)) : inspectPixels(data, width, height);
+  const stats = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && carried ? structuredClone(carried.gradient) : {sum: 0, n: 0};
+  if ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || !carried) gradientRows(stats, data, width, height, 1, height);
   const chroma = stats.n ? stats.chroma / stats.n : 0, screen = screenLike(data, width, height);
   const slots = shape.palette?.colours.length ?? null;
   const greyPhoto = !screen && chroma < 2 && Math.min(width, height) >= 128 && (slots ?? 0) > 64;
-  return {eligible: true, width, height, pixels: width * height, shorterSide: Math.min(width, height),
+  const out = {eligible: true, width, height, pixels: width * height, shorterSide: Math.min(width, height),
     gradient: stats.n ? stats.sum / stats.n : 0, blocks: blockFacts(stats), chroma, palette: Boolean(shape.palette) && !greyPhoto, paletteSlots: slots, alpha: shape.alpha,
     visibleShare: stats.n ? 1 - stats.clear / stats.n : 1,
     smooth: exactlyPredicted(stats),
     soft: softEdges(stats),
     screenLike: screen, preferXYB: Math.min(width, height) < 128 || preferXYB(data, width, height)};
+  if (canMemo) (wide ? callWideFacts : callFacts).set(data, out);
+  return out;
 }
 
-function carriedFacts(data, pixels) {
+const carriedFacts = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function carriedFacts(data, pixels) {
   const facts = journalFact(data, FACTS), floor = shapeFloors.get(data);
   const scan = facts?.scans && !floor?.alpha ? facts.scans[floor?.colour === 3 ? 1 : 0] : null;
   return scan && facts.gradient && shapeScanNext(scan) >= pixels ? {scan, gradient: facts.gradient} : null;
-}
+};
 
 function anchor(q, values) {
   const knots = LOW_INTENT_CALIBRATION.q;
@@ -103,14 +119,14 @@ export function lowPhotoReading(q, picture, baseQuality, sampling) {
   return Math.min(LOW_INTENT_CALIBRATION.maximumLossy, baseQuality + (p3 ? t : 0) + (chroma ? p3 ? 1 : t : 0));
 }
 
-const P3_STILL = Object.freeze({offset: -0.3, slope: 50, cap: Object.freeze({q: [0.8, 0.84, 0.88, 0.9, 0.92], over: [0.4, 0.6, 0.6, 0.5, 0]}),
-  large: Object.freeze({q: [0.5, 0.8, 0.88, 0.92], offset: [0.8, 1.4, 1.8, 0]})});
+const P3_STILL = /* @__PURE__ */ Object.freeze({offset: -0.3, slope: 50, cap: /* @__PURE__ */ Object.freeze({q: [0.8, 0.84, 0.88, 0.9, 0.92], over: [0.4, 0.6, 0.6, 0.5, 0]}),
+  large: /* @__PURE__ */ Object.freeze({q: [0.5, 0.8, 0.88, 0.92], offset: [0.8, 1.4, 1.8, 0]})});
 const knots = (q, at, values) => {
   if (q <= at[0]) return values[0];
   for (let k = 1; k < at.length; k++) if (q <= at[k]) return values[k - 1] + (values[k] - values[k - 1]) * (q - at[k - 1]) / (at[k] - at[k - 1]);
   return values.at(-1);
 };
-export function p3StillQuality(q, reading, large = false, longSide = 1280) {
+export const p3StillQuality = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function p3StillQuality(q, reading, large = false, longSide = 1280) {
   const {cap, large: big} = P3_STILL, offset = large ? knots(q, big.q, big.offset) : P3_STILL.offset;
   const small = 0.9 * Math.min(1, Math.max(0, Math.log2(1280 / Math.max(1, longSide))));
   return Math.min(reading + offset, q * 100 + knots(q, cap.q, cap.over) + P3_STILL.slope * Math.max(0, cap.q[0] - q)) + small;

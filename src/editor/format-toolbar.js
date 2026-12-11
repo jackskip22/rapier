@@ -3,31 +3,7 @@ const _rapierFormatToolbarMedia = typeof matchMedia === 'function' ? {
 	anyHover: matchMedia('(any-hover: hover)'),
 	anyFine: matchMedia('(any-pointer: fine)'),
 } : null;
-const _RAPIER_FORMAT_TOOLBAR_EDGE_FADE_DISTANCE = 46;
-function _rapierFormatToolbarEdgeAlphas(scrollLeft, maximum, edge = _RAPIER_FORMAT_TOOLBAR_EDGE_FADE_DISTANCE) {
-	const max = Math.max(0, Number(maximum) || 0);
-	if (max <= 1) return { left: 1, right: 1 };
-	const distance = Math.max(1, Number(edge) || _RAPIER_FORMAT_TOOLBAR_EDGE_FADE_DISTANCE);
-	const left = Math.max(0, Math.min(max, Number(scrollLeft) || 0));
-	const clamp = value => Math.max(0, Math.min(1, value));
-	return {
-		left: 1 - clamp(left / distance),
-		right: 1 - clamp((max - left) / distance),
-	};
-}
-function _rapierSyncFormatToolbarEdgeFade(surface = FT.surface()) {
-	if (!surface || !FT.get()?.classList.contains('visible')) return;
-	const scrolls = /auto|scroll/.test(getComputedStyle(surface).overflowX);
-	const maximum = scrolls ? Math.max(0, surface.scrollWidth - surface.clientWidth) : 0;
-	const alpha = _rapierFormatToolbarEdgeAlphas(surface.scrollLeft, maximum);
-	const left = alpha.left.toFixed(3), right = alpha.right.toFixed(3);
-	if (surface.style.getPropertyValue('--format-toolbar-left-edge-alpha') !== left) surface.style.setProperty('--format-toolbar-left-edge-alpha', left);
-	if (surface.style.getPropertyValue('--format-toolbar-right-edge-alpha') !== right) surface.style.setProperty('--format-toolbar-right-edge-alpha', right);
-}
 const _rapierFormatToolbarFadeSurface = FT.surface();
-_rapierFormatToolbarFadeSurface?.addEventListener('scroll', () => {
-	_rapierSyncFormatToolbarEdgeFade(_rapierFormatToolbarFadeSurface);
-}, { passive: true });
 const _RAPIER_FORMAT_TOOLBAR_PAN_SLOP = 4;
 const _rapierFormatToolbarPan = Object.seal({ pointerId: -1, startX: 0, startY: 0, startLeft: 0, startTop: 0, moved: false, lastX: 0, lastT: 0, velocity: 0, fling: 0, panel: false, scroller: null });
 function _rapierFormatToolbarStopFling() {
@@ -380,26 +356,8 @@ function _rapierPaintColorLetter(hex) {
 	const letter = document.getElementById('fmt-btn-color')?.querySelector('.fmt-color-letter');
 	if (letter && letter.style.stroke !== (hex || '')) letter.style.stroke = hex || '';
 }
-function _rapierClearDesktopFormatToolbarPlacement() {
-	const stack = FT.stack();
-	if (!stack) return;
-	stack.style.removeProperty('left');
-	stack.style.removeProperty('top');
-	stack.style.removeProperty('bottom');
-	stack.style.removeProperty('width');
-	stack.style.removeProperty('height');
-	stack.style.removeProperty('min-height');
-	stack.style.removeProperty('max-width');
-	stack.style.removeProperty('max-height');
-	stack.style.removeProperty('overflow-y');
-	stack.style.removeProperty('visibility');
-	delete stack.dataset.placement;
-	delete stack.dataset.overlap;
-}
 function _rapierFormatToolbarModalityChanged() {
-	_rapierClearDesktopFormatToolbarPlacement();
 	refreshFormatToolbar();
-	_rapierSyncFormatToolbarEdgeFade();
 	_rapierScheduleFormatToolbarPosition();
 	_rapierScheduleKeyboardAccommodation();
 }

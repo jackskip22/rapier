@@ -27,7 +27,7 @@ const entropyCursor = code => ({remaining: code.remaining, state: code.state, po
   history: code.history?.slice(0, Math.min(code.position, code.history.length)) ?? null});
 function resumeEntropy(code, saved) {
   const {history, ...cursor} = saved; Object.assign(code, cursor); code.finished = false;
-  if (history) { code.begin(); code.history.set(history); }
+  if (history) { code.begin(); code.ensureHistory().set(history); }
 }
 
 function* unpackInput(bytes,limits,owner) {

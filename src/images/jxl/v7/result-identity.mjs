@@ -7,7 +7,7 @@ import {pixels} from './input.mjs';
 import {admitRows, readBand} from './rows.mjs';
 import {isTexture, readTexture} from './texture.mjs';
 import {own} from './ownership.mjs';
-import {admitSampleKind} from './verify-samples.mjs';
+import {admitSampleKind, admitExtraChannelsForVerify, planarToPixels, decodedToReference} from './verify-samples.mjs';
 import {stable, sampleDescription} from './identity-record.mjs';
 import {sha256Start, sha256Update, sha256Finish} from '../sha256.mjs';
 export {sampleDescription};
@@ -73,7 +73,10 @@ export function snapshotSource(source, options = {}) {
   check(options.signal);
   const maxPixels = options.maxPixels ?? PIXELS;
   if (isPlainRecord(source)) {
-    source = snapshotOptions(source, 'Original', ['data', 'width', 'height', 'parts', 'rows', 'frames', 'description', 'loops', ...DESCRIPTION]);
+    const planar = Object.getOwnPropertyDescriptor(source, 'data')?.value === undefined &&
+      Array.isArray(Object.getOwnPropertyDescriptor(source, 'color')?.value);
+    const allowed = ['data', ...(planar ? ['color'] : []), 'width', 'height', 'parts', 'rows', 'frames', 'description', 'loops', ...DESCRIPTION];
+    source = snapshotOptions(source, 'Original', allowed);
     if (source.parts !== undefined && (!Number.isSafeInteger(source.parts) || source.parts < 1 || source.frames || isRows(source)))
       throw fail('JXL_INPUT', 'Invalid picture parts count; use a positive integer.');
   }
@@ -86,7 +89,7 @@ export function snapshotSource(source, options = {}) {
     return {width: admitted.width, height: admitted.height, rows: admitted.rows, description: descriptionCopy(admitted.description)};
   }
   if (isTexture(source)) return readTexture(source, maxPixels).then(value => snapshotSource(value, options));
-  if (isDecoded(source)) source = fromDecoded(source);
+  if (isDecoded(source)) source = decodedToReference(source, fromDecoded);
   if (source?.frames) {
     dimensions(source.width, source.height, maxPixels);
     const invalid = () => fail('JXL_INPUT', "animation: frames; nonnegative integer loops");
@@ -109,10 +112,15 @@ export function snapshotSource(source, options = {}) {
         return {data: copiedSamples(frame.data, description), duration: frame.duration};
       })};
   }
+  if (source && source.data === undefined && Array.isArray(source.color)) source = planarToPixels(source, maxPixels);
   if (!source || !ArrayBuffer.isView(source.data)) source = pixels(source, {readAs: options.readAs}, maxPixels, true);
   dimensions(source.width, source.height, maxPixels);
   if (source.data.length !== source.width * source.height * 4) throw fail('JXL_INPUT', "picture samples: width*height*4");
   const description = descriptionCopy(source);
+  if (description.extraChannels !== undefined) {
+    admitExtraChannelsForVerify(description.extraChannels, source.width, source.height);
+    if (!description.extraChannels.length) delete description.extraChannels;
+  }
   if (typedName.call(source.data) === 'Float16Array') description.sampleFormat ??= 'float16';
   return {width: source.width, height: source.height, ...description, data: copiedSamples(source.data, description)};
 }
@@ -157,4 +165,3 @@ export async function identityOfSnapshot(source, options = {}) {
 export function sourceIdentity(original, options = {}) {
   try { return identityOfSnapshot(snapshotSource(original, options), options); } catch (error) { return Promise.reject(error); }
 }
-

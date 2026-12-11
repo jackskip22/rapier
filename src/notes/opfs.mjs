@@ -1,7 +1,7 @@
 import {createNativeByteStore as nativeByteStore, createNativeNotesLocks as nativeNotesLocks} from './native-store.mjs';
 import {createWorkerExecution} from '../shell/worker-execution.mjs';
 import {exactBytes, blobByteChunks, checkByteAbort} from './integrity.mjs';
-import {parts, FOLDERS} from './opfs-paths.mjs';
+import {parts, FOLDERS, isNestedRootNote} from './opfs-paths.mjs';
 import {stampFor} from './search-store.mjs';
 import {directoryEntries, directoryStamps} from './opfs-read.mjs';
 import {isRecordingPartial, recordingStorageError} from './recording-files.mjs';
@@ -98,7 +98,7 @@ export function createByteStore({directory, memory = null, token = () => crypto.
 	const walk = async prefix => directoryEntries(await directory(), prefix);
 	const list = async (prefix = '') => {
 		if (!FOLDERS.has(prefix)) throw fail('name', 'This folder is not part of Notes.');
-		if (memory) return [...memory.keys()].filter(n => prefix ? n.startsWith(prefix + '/') : !n.includes('/')).map(n => prefix ? n.slice(prefix.length + 1) : n);
+		if (memory) return [...memory.keys()].filter(n => prefix ? n.startsWith(prefix + '/') : (!n.includes('/') || isNestedRootNote(n))).map(n => prefix ? n.slice(prefix.length + 1) : n);
 		try { return (await walk(prefix)).map(([name]) => name); }
 		catch (error) { if (prefix && missing(error)) return []; throw error; }
 	};
@@ -113,7 +113,7 @@ export function createByteStore({directory, memory = null, token = () => crypto.
 		const wanted = names ? new Set(names) : null;
 		if (memory) {
 			const out = new Map();
-			for (const [name, value] of memory) if (prefix ? name.startsWith(prefix + '/') : !name.includes('/'))
+			for (const [name, value] of memory) if (prefix ? name.startsWith(prefix + '/') : (!name.includes('/') || isNestedRootNote(name)))
 				if (!wanted || wanted.has(prefix ? name.slice(prefix.length + 1) : name)) out.set(prefix ? name.slice(prefix.length + 1) : name, {size: value instanceof Blob ? value.size : value.length, modified: null});
 			return out;
 		}
@@ -192,4 +192,196 @@ export function createByteStore({directory, memory = null, token = () => crypto.
 	};
 	return {read, readBlob, readChunks, write, writeBlob, remove, list, stat, statAll, prepare, recording, deletePressure, get streamingAttachments() { return !memory && writable === true; }, get writable() { return writable; }, get ascii() { return ascii; }, get reason() { return reason; },
 		async removeThumbnails() {}};
+}
+
+const isVaultPrivatePath = name => name === 'notes.json' || name === '.rapier-owner.json' ||
+	name.startsWith('history/') || name.startsWith('thumbs/') || name.startsWith('imports/') ||
+	name.startsWith('.rapier-') || isDeletePrivateName(name);
+
+export function createDirectoryByteStore({handle, privateStore}) {
+	if (!handle || !privateStore) throw new TypeError('createDirectoryByteStore needs a directory handle and privateStore.');
+	const td = new TextDecoder();
+	const trashedSet = new Set();
+	const stashKey = name => 'history/blobs/.vault-trash-' + encodeURIComponent(name);
+
+	const locateInVault = async (name, create = false) => {
+		const segs = parts(name);
+		let dir = handle;
+		for (let i = 0; i < segs.length - 1; i++) dir = await dir.getDirectoryHandle(segs[i], {create});
+		return {dir, leaf: segs.at(-1), segs};
+	};
+	const removeFromVault = async name => {
+		const segs = parts(name);
+		const dirs = [handle];
+		try {
+			for (let i = 0; i < segs.length - 1; i++) dirs.push(await dirs[i].getDirectoryHandle(segs[i]));
+			await dirs.at(-1).removeEntry(segs.at(-1));
+		} catch (error) {
+			if (!missing(error)) throw error;
+			return;
+		}
+		for (let i = segs.length - 2; i >= 0; i--) {
+			const sub = dirs[i + 1];
+			let empty = true;
+			for await (const _ of sub) { empty = false; break; }
+			if (!empty) break;
+			try { await dirs[i].removeEntry(segs[i]); } catch (_) { break; }
+		}
+	};
+	const writeToVault = async (name, bytes) => {
+		const {dir, leaf} = await locateInVault(name, true);
+		const fh = await dir.getFileHandle(leaf, {create: true});
+		const w = await fh.createWritable();
+		await w.write(bytes);
+		await w.close();
+		const back = new Uint8Array(await (await fh.getFile()).arrayBuffer());
+		if (back.length !== bytes.length || !back.every((b, i) => b === bytes[i])) throw fail('atomic', 'The folder file write did not read back identically.');
+	};
+	const readVaultOnly = async name => {
+		try {
+			const {dir, leaf} = await locateInVault(name, false);
+			return new Uint8Array(await (await (await dir.getFileHandle(leaf)).getFile()).arrayBuffer());
+		} catch (error) { if (missing(error)) return null; throw error; }
+	};
+	const syncTrashedWithVault = async indexBytes => {
+		let parsed;
+		try { parsed = JSON.parse(td.decode(indexBytes)); } catch { return; }
+		const notes = parsed?.notes || {};
+		for (const [file, entry] of Object.entries(notes)) {
+			if (entry?.trashed) {
+				trashedSet.add(file);
+				try {
+					const {dir, leaf} = await locateInVault(file, false);
+					const diskBytes = new Uint8Array(await (await (await dir.getFileHandle(leaf)).getFile()).arrayBuffer());
+					await privateStore.write(stashKey(file), diskBytes);
+					await removeFromVault(file);
+				} catch (error) { if (!missing(error)) throw error; }
+			} else if (trashedSet.has(file)) {
+				trashedSet.delete(file);
+				const stashed = await privateStore.read(stashKey(file));
+				if (stashed != null) {
+					const existing = await readVaultOnly(file);
+					if (existing == null) await writeToVault(file, stashed);
+					await privateStore.remove(stashKey(file));
+				}
+			}
+		}
+	};
+	const read = async name => {
+		parts(name);
+		if (isVaultPrivatePath(name)) return privateStore.read(name);
+		const live = await readVaultOnly(name);
+		if (live != null) return live;
+		if (trashedSet.has(name)) return privateStore.read(stashKey(name));
+		return null;
+	};
+	const readBlob = async name => {
+		if (typeof name === 'string' && !name.includes('/') && !isVaultPrivatePath(name)) {
+			try { return await (await handle.getFileHandle(name)).getFile(); }
+			catch (error) { if (!missing(error)) throw error; }
+		}
+		parts(name);
+		if (isVaultPrivatePath(name)) return privateStore.readBlob(name);
+		try { const {dir, leaf} = await locateInVault(name, false); return await (await dir.getFileHandle(leaf)).getFile(); }
+		catch (error) {
+			if (!missing(error)) throw error;
+			if (trashedSet.has(name)) return privateStore.readBlob(stashKey(name));
+			return null;
+		}
+	};
+	async function* readChunks(name, {signal, chunkBytes, onOpen} = {}) {
+		const file = await readBlob(name); checkByteAbort(signal);
+		onOpen?.(file === null ? null : {size: file.size, modified: file.lastModified ?? null});
+		if (file !== null) yield* blobByteChunks(file, {signal, chunkBytes});
+	}
+	const write = async (name, value) => {
+		parts(name);
+		const bytes = exactBytes(value);
+		if (isVaultPrivatePath(name)) {
+			await privateStore.write(name, bytes);
+			if (name === 'notes.json') await syncTrashedWithVault(bytes);
+			return;
+		}
+		if (trashedSet.has(name)) { await privateStore.write(stashKey(name), bytes); return; }
+		await writeToVault(name, bytes);
+	};
+	const writeBlob = async (name, blob, {signal} = {}) => {
+		parts(name);
+		if (!(blob instanceof Blob)) throw new TypeError('A file copy needs an original Blob.');
+		checkByteAbort(signal);
+		if (isVaultPrivatePath(name)) return privateStore.writeBlob(name, blob, {signal});
+		await writeToVault(name, new Uint8Array(await blob.arrayBuffer()));
+	};
+	const remove = async name => {
+		parts(name);
+		if (isVaultPrivatePath(name)) return privateStore.remove(name);
+		trashedSet.delete(name);
+		await privateStore.remove(stashKey(name));
+		await removeFromVault(name);
+	};
+	const list = async (prefix = '') => {
+		if (!FOLDERS.has(prefix)) throw fail('name', 'This folder is not part of Notes.');
+		if (prefix === 'thumbs' || prefix === 'imports' || prefix.startsWith('history/')) {
+			const res = await privateStore.list(prefix);
+			return prefix === 'history/blobs' ? res.filter(n => !n.startsWith('.vault-trash-')) : res;
+		}
+		let names = [];
+		try { names = (await directoryEntries(handle, prefix)).map(([n]) => n); }
+		catch (error) { if (!(prefix && missing(error))) throw error; }
+		if (!prefix) {
+			const set = new Set(names.filter(n => !isVaultPrivatePath(n)));
+			for (const t of trashedSet) set.add(t);
+			return [...set];
+		}
+		return names;
+	};
+	const stat = async name => {
+		parts(name);
+		if (isVaultPrivatePath(name)) return privateStore.stat(name);
+		try { const {dir, leaf} = await locateInVault(name, false); return stampFor(await (await dir.getFileHandle(leaf)).getFile()); }
+		catch (error) {
+			if (!missing(error)) throw error;
+			if (trashedSet.has(name)) return privateStore.stat(stashKey(name));
+			return null;
+		}
+	};
+	const statAll = async (prefix = '', names) => {
+		if (!FOLDERS.has(prefix)) throw fail('name', 'This folder is not part of Notes.');
+		if (prefix === 'thumbs' || prefix === 'imports' || prefix.startsWith('history/')) {
+			const map = await privateStore.statAll(prefix, names);
+			if (prefix === 'history/blobs') for (const k of [...map.keys()]) if (k.startsWith('.vault-trash-')) map.delete(k);
+			return map;
+		}
+		const map = await directoryStamps(handle, prefix, names);
+		if (!prefix) {
+			for (const k of [...map.keys()]) if (isVaultPrivatePath(k)) map.delete(k);
+			for (const t of trashedSet) if (!names || names.includes(t)) {
+				const st = await privateStore.stat(stashKey(t));
+				if (st) map.set(t, st);
+			}
+		}
+		return map;
+	};
+	return {
+		externalVault: true,
+		read, readBlob, readChunks, write, writeBlob, remove, list, stat, statAll,
+		prepare: async () => {
+			await privateStore.prepare?.();
+			const existing = await privateStore.read('notes.json');
+			if (existing) {
+				try {
+					const parsed = JSON.parse(td.decode(existing));
+					for (const [f, e] of Object.entries(parsed?.notes || {})) if (e?.trashed) trashedSet.add(f);
+				} catch {}
+			}
+			return true;
+		},
+		recording: null,
+		deletePressure: privateStore.deletePressure,
+		get streamingAttachments() { return true; },
+		get writable() { return true; },
+		get ascii() { return false; },
+		get reason() { return ''; },
+		async removeThumbnails() {},
+	};
 }

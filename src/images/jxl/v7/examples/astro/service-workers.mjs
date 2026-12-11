@@ -1,5 +1,5 @@
 import {baseService} from 'astro/assets';
-import {encode, variants} from 'rapier-jxl';
+import {encode, variants} from 'rapier-jxl/max';
 import {recompress} from 'rapier-jxl/jpeg';
 import {asked, bytes, getHTMLAttributes, propertiesToHash, settings, validateOptions} from './options.mjs';
 

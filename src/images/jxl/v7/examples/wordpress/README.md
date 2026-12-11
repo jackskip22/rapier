@@ -8,6 +8,8 @@ A small WordPress plug-in that encodes new image uploads to JPEG XL in the brows
 2. In WordPress 6.8 or later (PHP 7.4 or later), open **Plugins -> Add New Plugin -> Upload Plugin**, upload the zip, and activate **JPEG XL Storage**.
 3. Open **Settings -> Media** to choose **JPEG XL storage**.
 
+**Feedback** is on the same page: a bug, an idea or anything else, in a few words. Report opens your browser to send it. The plug-in sends nothing itself.
+
 ## Storage modes
 
 ### Keep originals (default)

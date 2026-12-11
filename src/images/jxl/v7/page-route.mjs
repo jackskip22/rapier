@@ -24,14 +24,15 @@ function textOnGradient(data, width, height) {
   let marked = 0;
   for (const cell of text) marked += cell === 1;
   if (lowColourFloor(data, width, height)) return false;
-  return marked > 0 || lettersFound(data, width, height);
+  if (lettersFound(data, width, height)) return true;
+  return marked > 0 && flatSamples(data, width, height) < PAGE_FLAT;
 }
 
 export function pagePicture(data, width, height, settings) {
   if (!(settings.quality < 100) || !(data instanceof Uint8Array || data instanceof Uint8ClampedArray)) return false;
   if ((settings.colorSpace ?? 'srgb') !== 'srgb' || !namedColour(settings) || settings.photo === false || settings.orientation !== undefined || settings.extraChannels !== undefined) return false;
   if (width < 4 * CELL || height < 3 * CELL) return false;
-  const samples = admitSampleFormat(data, settings);
+  const samples = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? {native8: true} : admitSampleFormat(data, settings);
   if (!samples.native8 || samples.iccSpace) return false;
   let smoothText;
   const smoothPage = () => smoothText ??= textOnGradient(data, width, height) && !screenPhotoRegions(data, width, height).length;
@@ -60,11 +61,11 @@ export function pageWithoutPhotograph(data, width, height) {
   return false;
 }
 
-export async function pageFile(run, picture, fidelity, effort, hooks, selected, webgpu, exact) {
+export const pageFile = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : async function pageFile(run, picture, fidelity, effort, hooks, selected, webgpu, exact) {
   const off = await pageFileOnce(run, picture, fidelity, effort, hooks, selected, webgpu, exact, false, []);
   if (effort < 8 || !gradientRegions(picture.data, picture.width, picture.height).length) return off;
   const {data, width, height} = picture;
-  const exactRects = !screenPhotoRegions(data, width, height).length
+  const exactRects = !screenPhotoRegions(data, width, height).length && smoothPageGround(data, width, height)
     ? gradientProtectionRects(data, width, height) : [];
   let facts;
   const on = await pageFileOnce(run, picture, fidelity, effort, hooks, f => { facts = f; }, webgpu, exact, true, exactRects);
@@ -90,7 +91,7 @@ async function pageFileOnce(run, {data, width, height}, fidelity, effort, hooks,
   return own && own.length < bytes.length ? own : bytes;
 }
 
-export function photographsRepeat(data, width, height) {
+export const photographsRepeat = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function photographsRepeat(data, width, height) {
   const regions = screenPhotoRegions(data, width, height);
   if (!regions.length) return false;
   const hashes = captureBlockHashes(new Uint32Array(data.buffer, data.byteOffset, width * height), width, height);
@@ -107,18 +108,18 @@ export function photographsRepeat(data, width, height) {
   return 2 * repeats > blocks;
 }
 
-export function cutoutPage(data, width, height) {
+export const cutoutPage = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function cutoutPage(data, width, height) {
   if (!flatSurround(data, width, height)) return false;
-  let clear = false;
-  for (let i = 3; i < data.length && !clear; i += 4) clear = data[i] < 255;
+  let clear = data[3] < 255;
+  for (let i = 7; i < data.length && !clear; i += 4) clear = data[i] < 255;
   return clear && !screenPhotoRegions(data, width, height).length;
 }
 
-export const exactCodec = ({qualityIntent: _intent, lowIntent: _low, lowFilteredQuality: _filtered, lowFilteredOther: _other, lowBoth: _both, ...codec}) => ({...codec, quality: 100});
+export const exactCodec = ({qualityIntent: _intent, lowIntent: _low, lowFilteredQuality: _filtered, lowFilteredOther: _other, lowBoth: _both, lowHighQ: _hq, ...codec}) => ({...codec, quality: 100});
 
 export {lettersFound};
 
-export async function unletteredFile(picture, exact, lossyCodec, code) {
+export const unletteredFile = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : async function unletteredFile(picture, exact, lossyCodec, code) {
   if (picture.extraChannels !== undefined || lettersFound(picture.data, picture.width, picture.height)) return null;
   const lossy = await lossyCodec();
   if (!(lossy.quality < 100)) return null;
@@ -133,7 +134,7 @@ export function letteredSteps(picture, codec, intent, exact, selected) {
   const found = letteredFound(picture, codec);
   if (!found) return null;
   const {data, width, height} = picture;
-  const grad = gradientPageLayers(data, width, height, intent, codec.effort, undefined, null, {measured: false, libjxl: false, found});
+  const grad = gradientPageLayers(data, width, height, intent, codec.effort, undefined, null, {measured: false, found});
   let bytes = grad ? grad.bytes : null;
   if (!bytes) {
     const rect = {x: 0, y: 0, width, height}, read = smooth => (d, w, r, off, cs) => lowCaptureReading(intent, d, w, r, off, cs, smooth);

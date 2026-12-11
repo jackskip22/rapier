@@ -5,8 +5,10 @@ export function mathReadme(resources) {
 TeX to SVG or MathML, synchronously and offline. Latin Modern outlines are embedded in the SVG, so there are no font requests and no runtime downloads. No dependencies.
 
 \`\`\`sh
-npm install rapier-math
+npx rapier-math add
 \`\`\`
+
+Installs into npm, plain HTML, React, Vue, Svelte, Astro or Next projects, or run \`npm install rapier-math\`.
 
 \`\`\`js
 import {renderToString} from 'rapier-math';
@@ -24,7 +26,7 @@ Try it in [Rapier](https://rapier.website): type \\$x^2\\$.
 | \`rapier-math/mathml\` | Native MathML, no font |
 | \`rapier-math/combined\` | SVG and MathML from one parse |
 | \`rapier-math/accessible\` | Accessible output for your own layout, with \`rapier-math/accessible.css\` |
-| \`rapier-math/markdown-it\`, \`rapier-math/rehype\` | Markdown integrations; your parser stays in charge |
+| \`rapier-math/markdown-it\`, \`rapier-math/rehype\` | Markdown integrations. Your parser stays in charge |
 | \`rapier-math/stream\` | Formulas in streamed text, such as model output |
 | \`rapier-math/classic\` | [${resources.packageBundle}](${resources.packageBundle}): one file, \`globalThis.RapierMath\` |
 

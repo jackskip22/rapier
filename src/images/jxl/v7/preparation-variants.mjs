@@ -45,8 +45,8 @@ export async function variantsWith(encode, input, options, hooks = {}) {
   let retained = 0;
   const budget = variantOutputBudget(maxPixels);
   const rates = new Map();
-  const originalSource = jpegSource(input, supplied);
-  const jpeg = originalSource ? await readJpegSource(originalSource, {signal, maxPixels}) : null;
+  const originalSource = !(typeof __RAPIER_JXL_RAPIER__ === 'undefined' ? hooks.noJpeg : __RAPIER_JXL_RAPIER__ === true) ? jpegSource(input, supplied) : null;
+  const jpeg = !(typeof __RAPIER_JXL_RAPIER__ === 'undefined' ? hooks.noJpeg : __RAPIER_JXL_RAPIER__ === true) && originalSource ? await readJpegSource(originalSource, {signal, maxPixels}) : null;
   const encoded = new WeakMap();
   const defaultEffort = hooks.admitEncode ? hooks.admitEncode({}).effort : hooks.carriesJpeg ? 3 : 7;
   const fixedOnly = hooks.journal === undefined && requests.every(r => !r.policy);
@@ -276,7 +276,7 @@ export async function variantsWith(encode, input, options, hooks = {}) {
       const search = {...request.policy.search, rates: rates.get(key), area: resized.width * resized.height};
       const policy = {...intentPolicy(request.policy, source), search};
       let result;
-      if (unchanged) {
+      if (!(typeof __RAPIER_JXL_RAPIER__ === 'undefined' ? hooks.noJpeg : __RAPIER_JXL_RAPIER__ === true) && unchanged) {
         let fitted;
         const selected = {}, choosing = {...settings, onProgress: progress,
           [RESULT_REFERENCE]: (_picture, _input, facts) => { if (facts) Object.assign(selected, facts); }};
@@ -284,8 +284,8 @@ export async function variantsWith(encode, input, options, hooks = {}) {
         const bytes = await chooseJpeg(jpeg.source, {effort, quality: search.maxQuality === 100 ? 100 : 90,
           qualityIntent: search.maxQuality / 100}, choosing, {signal, maxPixels, maxBytes: request.policy.maxBytes,
           journal: hooks.journal, probes: search.maxProbes,
-          carry: (bytes, effort, carryHooks) => encode(new Blob([bytes], {type: 'image/jpeg'}), {
-            fidelity: 'exact', effort, maxPixels, signal, onProgress: carryHooks.onProgress,
+          carry: (bytes, effort, carryHooks, _belowBytes, gainMap) => encode(new Blob([bytes], {type: 'image/jpeg'}), {
+            fidelity: 'exact', effort, ...(gainMap === false && {gainMap: false}), maxPixels, signal, onProgress: carryHooks.onProgress,
             [RESULT_REFERENCE]: (_picture, _input, facts) => { if (facts?.otherDecoders) carryHooks.outside?.(facts.otherDecoders.missing); }})}, async (chosen, _jpeg, spentProbes = 0) => {
           fitted = await fitPrepared(encode, resized, {...policy, spentProbes, encode: {...chosen, ...original, jpeg: 'pixels'}}, hooks);
           resultFacts(chosen, {fidelity: fitted.fidelity, meetsTarget: fitted.meetsTarget, measurements: fitted.measurements});

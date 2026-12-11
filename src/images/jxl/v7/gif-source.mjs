@@ -6,15 +6,7 @@ import {FrameTape} from '../frame-tape.mjs';
 export const READ_GIFS = new WeakSet();
 
 const MAX_CANVAS_BYTES = 2 ** 30;
-function gifHostMemory() {
-  let gigabytes;
-  try { gigabytes = globalThis.navigator?.deviceMemory; } catch {}
-  if (gigabytes > 0) return gigabytes * 2 ** 29;
-  const constrained = globalThis.process?.constrainedMemory?.();
-  if (constrained > 0 && constrained < Number.MAX_SAFE_INTEGER) return constrained;
-  const os = globalThis.process?.getBuiltinModule?.('node:os');
-  return os ? os.totalmem() : Infinity;
-}
+import {hostMemory as gifHostMemory} from '../host-memory.mjs';
 
 function lzwDecode(minCodeSize, data, pixelCount, bad) {
   const clearCode = 1 << minCodeSize, eoiCode = clearCode + 1;
@@ -179,8 +171,10 @@ function* gifTape(bytes, filePath, maxPixels, maxBytes, stream) {
       }
       for (let sy = 0; sy < fh; sy++) {
         const dy = top + (interlaced ? rowOrder[sy] : sy);
+        if (dy < 0 || dy >= height) continue;
         for (let sx = 0; sx < fw; sx++) {
           const dx = left + sx;
+          if (dx < 0 || dx >= width) continue;
           const idx = indices[sy * fw + sx];
           if (idx === transIdx) continue;
           const dst = (dy * width + dx) * 4, red = pal[idx * 3] ?? 0, green = pal[idx * 3 + 1] ?? 0, blue = pal[idx * 3 + 2] ?? 0;
@@ -202,11 +196,12 @@ function* gifTape(bytes, filePath, maxPixels, maxBytes, stream) {
         const k = frames.length, shown = tape;
         frames.push({get data() { return shown.frameAt(k); }, duration: delayMs});
       }
-      if ((disposal === 2 || disposal === 3 && prevCanvas) && left < width && top < height) touch(Math.min(left, width - 1), Math.min(top, height - 1), Math.min(width, left + fw) - 1, Math.min(height, top + fh) - 1);
-      if (disposal === 2) {
+      const rx0 = Math.max(0, left), ry0 = Math.max(0, top), rx1 = Math.min(width, left + fw) - 1, ry1 = Math.min(height, top + fh) - 1;
+      if ((disposal === 2 || disposal === 3 && prevCanvas) && rx0 <= rx1 && ry0 <= ry1) touch(rx0, ry0, rx1, ry1);
+      if (disposal === 2 && rx0 <= rx1) {
         for (let sy = 0; sy < fh; sy++) {
           const dy = top + sy;
-          if (dy < height) canvas.fill(0, (dy * width + left) * 4, (dy * width + Math.min(width, left + fw)) * 4);
+          if (dy >= 0 && dy < height) canvas.fill(0, (dy * width + rx0) * 4, (dy * width + rx1 + 1) * 4);
         }
       } else if (disposal === 3 && prevCanvas) {
         canvas.set(prevCanvas);

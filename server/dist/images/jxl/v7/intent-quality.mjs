@@ -14,14 +14,14 @@ function linearOf({data, sampleFormat, transferFunction, icc}) {
 }
 
 export function gradient(picture, {stride = picture.width, origin = 0} = {}) {
-  const {data, width, height, bitDepth, sampleFormat} = picture, linear = linearOf(picture);
+  const {data, width, height, bitDepth, sampleFormat} = picture, linear = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? false : linearOf(picture);
   const float = data instanceof Float32Array, halves = sampleFormat === 'float16', wide = data instanceof Uint16Array;
   const depth = wide ? bitDepth ?? 16 : 8;
   if (wide && !halves && ![10, 12, 16].includes(depth))
     throw fail('JXL_INPUT', 'bitDepth: 10, 12 or 16');
   const top = halves || float ? 65535 : 2 ** depth - 1;
   let table = null;
-  if (wide || float || linear) {
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (wide || float || linear)) {
     table = new Float64Array(top + 1);
     for (let w = 0; w <= top; w++) {
       let v = halves ? (w & 0x8000 ? -1 : 1) * (w & 0x7c00 ? (1024 + (w & 1023)) * 2 ** ((w >> 10 & 31) - 25) : (w & 1023) * 2 ** -24) : w / top;
@@ -33,17 +33,17 @@ export function gradient(picture, {stride = picture.width, origin = 0} = {}) {
   gradientRows(acc, data, width, height, 1, height, {table, stride, origin});
   return acc.n ? acc.sum / acc.n : 0;
 }
-const whole = new WeakMap();
+const whole = /* @__PURE__ */ new WeakMap();
 const wholeTable = table => {
   if (table.length === 65536) return table;
   if (!whole.has(table)) { const full = new Float64Array(65536).fill(table[table.length - 1]); full.set(table); whole.set(table, full); }
   return whole.get(table);
 };
 function sweep(acc, data, width, height, from, to, stride, origin, row0, blocks, table) {
-  const kind = !table ? 0 : data instanceof Float32Array ? 2 : data instanceof Uint16Array ? 1 : 3, T = data.constructor === Uint8ClampedArray ? Uint8Array : data.constructor;
+  const kind = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || !table ? 0 : data instanceof Float32Array ? 2 : data instanceof Uint16Array ? 1 : 3, T = data.constructor === Uint8ClampedArray ? Uint8Array : data.constructor;
   if (!kind && !(data instanceof Uint8Array || data instanceof Uint8ClampedArray)) throw fault('JXL_INTERNAL', 'intent-quality:depth');
   const columns = (width - 1) >> 3, sample = kind === 2 ? 4 : kind === 1 ? 2 : 1, pair = width * 8, pairBytes = pair * sample, band = Math.max(1, (4 << 20) / pairBytes | 0), rowSamples = stride * 4;
-  const wordTable = kind ? wholeTable(table) : new Float64Array(1);
+  const wordTable = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && kind ? wholeTable(table) : new Float64Array(1);
   let sums = Float64Array.of(acc.sum, acc.n, acc.chroma ?? 0, acc.clear ?? 0, acc.edge ?? 0, acc.leaves ?? (kind ? 0 : 0x7fff));
   let columnSums = blocks ? Float64Array.of(...blocks.sum, ...blocks.squares, ...blocks.steps) : new Float64Array(1);
   for (let y = from + ((1 - from) % 4 + 4) % 4, last = Math.min(to, height - 1); y < last;) {
@@ -137,7 +137,7 @@ export const lookNeed = (look, pixels = 0) => {
   return table[Math.min(table.length - 1, Math.max(0, Math.ceil((look - LOOK_NEED_FROM) * 10 - 1e-9)))];
 };
 
-const SMALL_TEXTURE = 25;
+export const SMALL_TEXTURE = 25;
 const SMOOTH_256 = /* @__PURE__ */ tenths(24, "''%%%%%%%)%$$''%''%''+%%%%$$%%)%%$#$$$%%%%$$%$$$$%$$$##$%$##$$#$%$$%$####$$&$$%%%%%%%%%%%%%%%#$$##", 2);
 const TINY_STEP = /* @__PURE__ */ {
   24: tenths(1, "################################.#$##$##$$&##&##'$%#$#*##&'%$%##$&%##&$#&#%&&&#$$$'$$$&$$%$$$$$#$$", 1),

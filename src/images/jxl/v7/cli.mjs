@@ -1,18 +1,26 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
+import {CLI_DEFAULTS} from './defaults.mjs';
 import './cli-floor.mjs';
 import {readFile, writeFile, stat, readdir, mkdir, mkdtemp, link, rm, realpath, open} from 'node:fs/promises';
+import * as os from 'node:os';
+import {availableParallelism, cpus} from 'node:os';
 import {basename, dirname, extname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {Worker, isMainThread, parentPort, workerData} from 'node:worker_threads';
 import {deflateSync} from 'node:zlib';
-import {fail, declared, dimensions, PIXELS} from './primitives.mjs';
+import {fail, declared, dimensions, PIXELS, admitGifStructure} from './primitives.mjs';
 import {readGifBytes} from './gif-source.mjs';
 import {imageResult, resultJSON} from './result.mjs';
+import {measuredLook, smallPicture} from '../photo-quality-table.mjs';
+import {lookMetadata} from '../look-table.mjs';
 import {readPNG16} from '../source.mjs';
 import {orientSamples} from '../sample-transforms.mjs';
 import {jpegInfo} from './input-native.mjs';
 import {JPEG_SOURCE, jpegChoiceMode, jpegWins} from './jpeg-choice-policy.mjs';
 import {COMMAND} from './package-name.mjs';
+import {headSize} from './head-size.mjs';
+import {folderJobs, largestPixels, freeBytes} from './cli-memory.mjs';
 import {belowFloor, FLOOR} from './node-floor.mjs';
 import {cliError, cliArgs} from './cli-error.mjs';
 import {isPlainRecord} from './records.mjs';
@@ -35,15 +43,15 @@ JPEGs are recompressed losslessly by default and restore exactly.
 Most EPUB readers cannot show JPEG XL yet.
 
 Options:
-  -q, --quality <1-100>    Target quality (default 90, and a JPEG without it stays exact)
-  -e, --effort <1-10>      Encoding effort, 1 fastest, 10 slowest (default: 7)
+  -q, --quality <1-100>    Target quality (default ${CLI_DEFAULTS.fidelity.quality}, and a JPEG without it stays exact)
+  -e, --effort <1-10>      Encoding effort, 1 fastest to 10 smallest file (default: ${CLI_DEFAULTS.effort})
       --max-bytes <size>   Fit output under byte budget (e.g. 80KB, 1.5MB, 120000)
       --exact              Every pixel kept (default for JPEG)
       --jpeg-pixels        Re-encode JPEG pixels, retaining no JPEG reconstruction
       --restore            Restore recompressed JPEGs in an EPUB or .jxl file
   -o, --out <path>         Output file or directory
       --keep-extension     Keep the source extension in automatic .jxl names
-  -j, --jobs <count>       Nonnegative helper count (default: 0)
+  -j, --jobs <count>       Worker count (folder default: all cores, single file: ${CLI_DEFAULTS.helpers})
       --verify             Verify each output before writing it
       --json               One JSON line per file, then a summary
   -h, --help               Show this help
@@ -65,6 +73,17 @@ Examples:
 `;
 
 const withoutBytes = ({bytes, byteEncoding, ...record}) => record;
+const defaultCoreCount = () => Math.max(1, availableParallelism?.() || cpus().length || 1);
+async function headPixels(path) {
+  let handle;
+  try {
+    handle = await open(path, 'r');
+    const head = new Uint8Array(65536), {bytesRead} = await handle.read(head, 0, head.length, 0);
+    const size = headSize(head.subarray(0, bytesRead));
+    return size ? size.width * size.height : 0;
+  } catch { return 0; } finally { await handle?.close().catch(() => {}); }
+}
+
 export function parseByteSize(raw) {
   if (typeof raw !== 'string' && typeof raw !== 'number')
     throw cliError('JXL_OPTIONS', 'byte size: positive', 'size: 100KB');
@@ -104,7 +123,7 @@ export function parseCliArgs(argv) {
     help: false,
     version: false,
     quality: undefined,
-    effort: 7,
+    effort: CLI_DEFAULTS.effort,
     effortExplicit: false,
     maxBytes: undefined,
     exact: false,
@@ -112,7 +131,8 @@ export function parseCliArgs(argv) {
     restore: false,
     out: undefined,
     keepExtension: false,
-    jobs: 0,
+    jobs: CLI_DEFAULTS.helpers,
+    jobsExplicit: false,
     verify: false,
     json: false,
   };
@@ -195,6 +215,7 @@ export function parseCliArgs(argv) {
           `run: npx ${COMMAND} photos/ --jobs 4`);
       }
       options.jobs = num;
+      options.jobsExplicit = true;
     } else if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && flag === '--teach') {
       options.teach = takeValue('--teach', `npx ${COMMAND} photo.png --effort 9 --teach taught.jsonl`);
     } else {
@@ -216,8 +237,8 @@ export function parseCliArgs(argv) {
   return {inputs, options};
 }
 
-let stillMod, maxMod, jpegMod, decodeMod, animationMod, verifyMod;
-const getStill = effort => effort === 10 ? (maxMod ||= import('./max.mjs')) : (stillMod ||= import('./index.mjs'));
+let maxMod, jpegMod, decodeMod, animationMod, verifyMod;
+const getStill = () => (maxMod ||= import('./max.mjs'));
 const getJpeg = () => (jpegMod ||= import('./jpeg.mjs'));
 const getDecode = () => (decodeMod ||= import('./decode.mjs'));
 const getAnimation = () => (animationMod ||= import('./animation.mjs'));
@@ -352,11 +373,20 @@ function pngOutput(decoded) {
 
 export function writePngBytes(decoded) { return pngOutput(decoded).bytes; }
 
-async function jpegPixels(raw, displayIn, effort, existing, refusal = null, keep = true) {
+const cliJpegRecompress = () => !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false);
+async function carryCliJpeg(raw, effort, runner) {
+  if (cliJpegRecompress() && effort === 10 && runner) {
+    const carried = await runner.encode(new Blob([raw], {type: 'image/jpeg'}), {fidelity: 'exact', effort: 10});
+    if (carried?.kept === 'jpeg-bytes') return carried;
+  }
+  const {recompress} = await getJpeg();
+  return recompress(raw, {effort: Math.min(effort, 9)});
+}
+async function jpegPixels(raw, displayIn, effort, existing, refusal = null, keep = true, runner = null) {
   const {recompress} = await getJpeg();
   try {
     if (refusal) throw refusal;
-    const exact = existing ?? (keep ? await recompress(raw, {effort: Math.min(effort, 9)}) : null);
+    const exact = existing ?? (keep ? await carryCliJpeg(raw, effort, runner) : null);
     return {exact, decoded: await recompress[Symbol.for('rapier-jxl.jpeg.pixels')](raw, {scale: 8})};
   }
   catch (error) {
@@ -445,7 +475,7 @@ function formatLine(inDisplay, outDisplay, inSize, outSize, note = '') {
 
 async function encodeFile(raw, format, displayIn, options, runner) {
   const fidelity = options.exact || options.quality === 100 ? 'exact'
-    : {quality: options.quality ?? (options.maxBytes !== undefined ? 100 : 90)};
+    : {quality: options.quality ?? (options.maxBytes !== undefined ? 100 : CLI_DEFAULTS.fidelity.quality)};
   const produce = (input, engine = runner, details = {}) => {
     const settings = {fidelity, effort: options.effort, ...details};
     return options.maxBytes === undefined ? engine.encode(input, settings)
@@ -467,16 +497,15 @@ async function encodeFile(raw, format, displayIn, options, runner) {
     try { info = jpegInfo(raw, PIXELS); } catch (error) { if (error?.code !== 'JXL_JPEG') throw error; refusal = error; }
     const mode = jpegChoiceMode(info, {effort: options.effort,
       quality: options.exact || options.quality === 100 || options.quality === undefined && !options.jpegPixels ? 100 : 90,
-      qualityIntent: (options.quality ?? 90) / 100}, {jpeg: options.jpegPixels ? 'pixels' : undefined});
+      qualityIntent: (options.quality ?? CLI_DEFAULTS.fidelity.quality) / 100}, {jpeg: options.jpegPixels ? 'pixels' : undefined});
     if (mode === 'jpeg') {
-      const {recompress} = await getJpeg();
-      try { exact = await recompress(raw, {effort: Math.min(options.effort, 9)}); } catch (error) { if (error?.code !== 'JXL_JPEG') throw error; refusal = error; }
+      try { exact = await carryCliJpeg(raw, options.effort, runner); } catch (error) { if (error?.code !== 'JXL_JPEG') throw error; refusal = error; }
       if (exact && (options.maxBytes === undefined || exact.bytes.byteLength <= options.maxBytes)) return {result: exact, note: 'exact JPEG'};
       if (exact && fidelity === 'exact') return {result: await imageResult(null, {width: exact.width, height: exact.height}, {
         owned: true, fidelity, format: 'jxl', maxBytes: options.maxBytes, originalBytes: raw.byteLength,
       })};
     }
-    const read = await jpegPixels(raw, displayIn, options.effort, exact, refusal, mode !== 'pixels');
+    const read = await jpegPixels(raw, displayIn, options.effort, exact, refusal, mode !== 'pixels', runner);
     const made = await pixels(read.decoded, runner, {jpeg: 'pixels', [JPEG_SOURCE]: {bytes: raw, info,
       ...(options.maxBytes !== undefined && mode !== 'pixels' && {spentProbes: 1})}});
     if (mode !== 'pixels' && jpegWins(read.exact.bytes, made.result.bytes, made.result, options.maxBytes,
@@ -493,6 +522,7 @@ async function encodeFile(raw, format, displayIn, options, runner) {
     }
   }
   if (format === 'gif') {
+    admitGifStructure(raw, PIXELS);
     const decoded = readGifBytes(raw, displayIn);
     if (decoded.kind !== 'animation') return pixels(decoded.picture);
     const {encode} = await getAnimation();
@@ -530,6 +560,74 @@ async function writeWhole(path, bytes) {
   finally { await rm(temporary, {recursive: true, force: true}); }
 }
 
+async function verifyExistingOutput(raw, format, task, options) {
+  let existing = null;
+  try { existing = new Uint8Array(await readFile(task.outputPath)); }
+  catch (cause) {
+    if (cause?.code === 'ENOENT' || cause?.code === 'ENOTDIR') return null;
+    throw Object.assign(cliError('JXL_IO', `"${task.displayOut}": unreadable`, 'check: file permissions'), {cause});
+  }
+  const shownPath = replaceExtension(task.displayOut, extname(task.outputPath));
+  const differsError = () => cliError('JXL_OPTIONS', `"${shownPath}": exists, differing`,
+    `run: npx ${COMMAND} "${task.displayIn}" --out "${replaceExtension(shownPath, '')}-new${extname(task.outputPath)}"`);
+  if (!existing.byteLength) throw differsError();
+  if (options.maxBytes !== undefined && existing.byteLength > options.maxBytes) throw differsError();
+  const [{verify}, {header}] = await Promise.all([getVerify(), import('./metadata.mjs')]);
+  let h;
+  try { h = header(existing); } catch { throw differsError(); }
+  const [width, height] = h.orientation > 4 ? [h.height, h.width] : [h.width, h.height];
+  const baseRecord = {bytes: existing, width, height, format: 'jxl', source: null, meetsTarget: true, measurements: []};
+  const wantExact = options.exact || options.quality === 100 ||
+    (format === 'jpeg' && options.quality === undefined && !options.jpegPixels && options.maxBytes === undefined);
+  const requestedQuality = options.quality ?? CLI_DEFAULTS.fidelity.quality;
+  const checkQuality = options.maxBytes !== undefined ? 1 : requestedQuality;
+  const small = smallPicture(width, height);
+  const scale = !wantExact ? measuredLook(checkQuality / 100) : 100;
+  const useMeasuredScale = !wantExact && !small && options.maxBytes === undefined;
+  const look = !wantExact ? lookMetadata() : null;
+  const claims = [
+    ...(format === 'jpeg' && !options.jpegPixels ? [{fidelity: 'exact', kept: 'jpeg-bytes', measurements: []}] : []),
+    {fidelity: 'exact', kept: 'pixels', measurements: []},
+    ...(useMeasuredScale ? [{fidelity: {quality: checkQuality}, kept: 'lossy',
+      measurements: [{...look, domain: 'predicted', floor: scale}]}] : []),
+    ...(!wantExact ? [{fidelity: {quality: checkQuality}, kept: 'lossy', measurements: []}] : []),
+  ];
+  let reference = null, receipt = null;
+  for (const claim of claims) {
+    try {
+      const ref = claim.kept === 'jpeg-bytes' ? raw : (reference ??= format === 'hdr' ? await (await getHdr()).read(raw) : raw);
+      receipt = await verify(ref, {...baseRecord, ...claim});
+      break;
+    } catch (error) {
+      if (error?.code === 'JXL_PLATFORM') throw error;
+      if (!['JXL_TARGET', 'JXL_RECONSTRUCTION', 'JXL_UNSUPPORTED'].includes(error?.code)) break;
+    }
+  }
+  if (!receipt?.verified) throw differsError();
+  const kept = receipt.kind === 'jpeg-restore' ? 'jpeg-bytes' : receipt.kind === 'pixels' ? 'pixels' : 'lossy';
+  const fidelity = kept === 'lossy' ? {quality: requestedQuality} : 'exact';
+  const measurements = kept === 'lossy' && receipt.metric
+    ? [{metric: receipt.metric, score: receipt.score, ...(receipt.scale !== undefined && {scale: receipt.scale}), ...(receipt.floor !== undefined && {floor: receipt.floor}), domain: 'decoded-output'}]
+    : [];
+  const fullResult = await imageResult(existing, {width, height}, {
+    owned: true, fidelity, kept, measurements, format: 'jxl', originalBytes: raw.byteLength,
+    ...(options.maxBytes !== undefined && {maxBytes: options.maxBytes}),
+  });
+  const note = kept === 'jpeg-bytes' ? 'exact JPEG' : h.animation ? 'animation' : '';
+  return {
+    result: {...fullResult, bytes: null},
+    inputPath: task.inputPath,
+    outputPath: task.outputPath,
+    inputBytes: raw.byteLength,
+    outputBytes: existing.byteLength,
+    effort: options.effort,
+    skipped: true,
+    written: false,
+    ...(options.verify && {verification: receipt}),
+    line: formatLine(task.displayIn, shownPath, raw.byteLength, existing.byteLength, note ? `${note}, skipped` : 'skipped'),
+  };
+}
+
 async function processSingleTask(task, options, runner) {
   const {inputPath, displayIn, named} = task;
   const raw = new Uint8Array(await readFile(inputPath));
@@ -538,6 +636,11 @@ async function processSingleTask(task, options, runner) {
   if (!format) throw cliError('JXL_INPUT', `"${displayIn}": unsupported format (expected PNG/JPEG/GIF/WebP/AVIF/JXL/EXR/HDR)`, `run: npx ${COMMAND} photo.png`);
   if (format === 'jxl' && options.maxBytes !== undefined)
     throw cliError('JXL_OPTIONS', `"${displayIn}": --max-bytes not with JXL`, `remove: --max-bytes`);
+  if (task.inFolder && format !== 'jxl') {
+    if (await samePath(task.outputPath, inputPath)) throw cliError('JXL_OPTIONS', `"${displayIn}": output equals input`, '--out: different path');
+    const skipped = await verifyExistingOutput(raw, format, task, options);
+    if (skipped) return skipped;
+  }
   const taught = (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && options.teach !== undefined && format !== 'jxl' ? [] : null;
   if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && taught) globalThis.__RAPIER_JXL_TEACH = record => { taught.push(record); };
   const made = format === 'jxl' ? await decodeFile(raw, displayIn, task.outputPath, named, options.restore)
@@ -550,12 +653,15 @@ async function processSingleTask(task, options, runner) {
     await appendFile(options.teach, [head, ...taught].map(r => JSON.stringify(r, (_, v) => ArrayBuffer.isView(v) ? Array.from(v) : v) + '\n').join(''));
   }
   let verification;
-  const record = (skipped, written) => ({result: made.result, inputPath, outputPath: made.outputPath,
-    inputBytes: raw.byteLength, outputBytes: made.result.bytes?.byteLength ?? 0,
+  const outputBytes = made.result.bytes?.byteLength ?? 0;
+  const record = (skipped, written) => ({
+    result: task.inFolder && (skipped || written) ? {...made.result, bytes: null} : made.result,
+    inputPath, outputPath: made.outputPath,
+    inputBytes: raw.byteLength, outputBytes,
     effort: format === 'jxl' ? null : options.effort, skipped, written,
     ...(verification && {verification}),
     line: formatLine(displayIn, replaceExtension(task.displayOut, extname(made.outputPath)), raw.byteLength,
-      made.result.bytes?.byteLength ?? 0, made.note)});
+      outputBytes, made.note)});
   if (!made.result.meetsTarget) return record(false, false);
   if (await samePath(made.outputPath, inputPath)) throw cliError('JXL_OPTIONS', `"${displayIn}": output equals input`, '--out: different path');
   if (options.verify && made.dropped?.length) throw cliError('JXL_UNSUPPORTED', `--verify: "${displayIn}" ${made.dropped.join(' and ')}: PNG cannot hold`,
@@ -571,6 +677,179 @@ async function processSingleTask(task, options, runner) {
     return record(true, false);
   }
   return record(false, true);
+}
+
+function serveCliWorker({options, helpersPerWorker = 0}) {
+  let configured = null, runner = null;
+  const cleanClose = async () => {
+    if (configured) { await configured.close().catch(() => {}); configured.configure(); configured = null; }
+  };
+  parentPort.on('message', async message => {
+    if (!message || message.close) {
+      await cleanClose();
+      parentPort.postMessage({closed: true});
+      return;
+    }
+    const {id, task} = message;
+    try {
+      if (!runner) {
+        if (helpersPerWorker >= 1) {
+          configured = await getStill(options.effort);
+          configured.configure({helpers: {count: helpersPerWorker, memoryBytes: Math.max(1, helpersPerWorker) * 512 * 1024 * 1024}});
+          runner = {
+            encode: (picture, encodeOptions) => configured.encode(picture, encodeOptions),
+            fit: (picture, fitOptions) => configured.fit(picture, fitOptions),
+          };
+        } else {
+          runner = {
+            encode: async (picture, encodeOptions) => (await getStill(options.effort)).encode(picture, encodeOptions),
+            fit: async (picture, fitOptions) => (await getStill(options.effort)).fit(picture, fitOptions),
+          };
+        }
+      }
+      const result = await processSingleTask(task, options, runner);
+      parentPort.postMessage({id, ok: true, result});
+    } catch (error) {
+      parentPort.postMessage({
+        id,
+        ok: false,
+        error: {
+          code: error?.code,
+          message: String(error?.message ?? error),
+          ...(error?.fix !== undefined && {fix: error.fix}),
+          ...(error?.verification && {verification: error.verification}),
+        },
+      });
+    }
+  });
+  parentPort.postMessage({ready: true});
+}
+
+function workerExecArgv() {
+  const flags = globalThis.process?.execArgv ?? [];
+  const barred = flag => flag.startsWith('--input-type') || flag === '-e' || flag === '--eval' || flag.startsWith('--eval=') || flag === '-p' || flag === '--print' || flag.startsWith('--print=') || flag === '--test' || flag.startsWith('--test-');
+  if (!flags.some(barred)) return undefined;
+  const out = [];
+  for (let i = 0; i < flags.length; i++) {
+    const f = flags[i];
+    if (f === '-e' || f === '--eval' || f === '-p' || f === '--print' || f === '--input-type' || f === '--max-old-space-size' || f === '--max-semi-space-size') { i++; continue; }
+    if (barred(f) || f.startsWith('--max-old-space-size=') || f.startsWith('--max-semi-space-size=')) continue;
+    out.push(f);
+  }
+  return out;
+}
+
+async function runWorkerStage(stageTasks, options, workerCount, helpersPerWorker, caller, onSettled) {
+  if (!stageTasks.length) return;
+  const count = Math.max(1, Math.min(stageTasks.length, workerCount));
+  const selfUrl = new URL(import.meta.url);
+  const execArgv = workerExecArgv();
+  let nextIndex = 0, serial = 0;
+  let emitChain = Promise.resolve();
+  const enqueue = fn => { emitChain = emitChain.then(fn); };
+  const workers = new Set();
+
+  await new Promise((resolveStage, rejectStage) => {
+    let activeWorkers = 0, settledCount = 0, finished = false;
+    const stopAll = async err => {
+      if (finished) return;
+      finished = true;
+      await Promise.allSettled([...workers].map(w => w.terminate()));
+      workers.clear();
+      if (err) rejectStage(err); else resolveStage();
+    };
+    const maybeDone = () => {
+      if (!finished && settledCount >= stageTasks.length && activeWorkers === 0) {
+        finished = true;
+        resolveStage();
+      }
+    };
+    const spawnOne = () => {
+      if (finished || caller.failed) return;
+      activeWorkers++;
+      const worker = new Worker(selfUrl, {execArgv, workerData: {rapierCliWorker: true, options, helpersPerWorker}});
+      workers.add(worker);
+      let current = null, closing = false;
+      const sendNext = () => {
+        if (finished || caller.failed) {
+          if (!closing) { closing = true; worker.postMessage({close: true}); }
+          return;
+        }
+        if (nextIndex >= stageTasks.length) {
+          if (!closing) { closing = true; worker.postMessage({close: true}); }
+          return;
+        }
+        const task = stageTasks[nextIndex++];
+        current = {id: ++serial, task, begun: performance.now()};
+        worker.postMessage({id: current.id, task});
+      };
+      worker.on('message', reply => {
+        if (reply?.ready) {
+          sendNext();
+          return;
+        }
+        if (reply?.closed) {
+          workers.delete(worker);
+          activeWorkers--;
+          worker.terminate().catch(() => {});
+          maybeDone();
+          return;
+        }
+        if (!current || reply?.id !== current.id) return;
+        const {task, begun} = current;
+        current = null;
+        settledCount++;
+        enqueue(async () => {
+          if (caller.failed) return;
+          if (reply.ok) await onSettled(task, begun, reply.result, null);
+          else {
+            const reconstructed = Object.assign(new Error(reply.error?.message || 'worker failure'), reply.error);
+            await onSettled(task, begun, null, reconstructed);
+          }
+          if (caller.failed) await stopAll(caller.reason);
+        });
+        sendNext();
+      });
+      const handleCrash = cause => {
+        if (!workers.has(worker)) return;
+        workers.delete(worker);
+        activeWorkers--;
+        if (!current && !closing && activeWorkers === 0 && nextIndex < stageTasks.length) {
+          const err = cause instanceof Error ? cause
+            : cliError('JXL_INTERNAL', `worker exited (${cause ?? 'unexpectedly'})`, 'check: worker startup');
+          void stopAll(err);
+          return;
+        }
+        if (current) {
+          const {task, begun} = current;
+          current = null;
+          settledCount++;
+          const err = cause instanceof Error ? cause
+            : cliError('JXL_INTERNAL', `worker exited (${cause ?? 'unexpectedly'})`, 'reduce: --jobs or picture size');
+          enqueue(async () => {
+            if (caller.failed) return;
+            await onSettled(task, begun, null, err);
+            if (caller.failed) await stopAll(caller.reason);
+          });
+        }
+        if (!finished && !caller.failed && nextIndex < stageTasks.length && activeWorkers === 0) spawnOne();
+        else maybeDone();
+      };
+      worker.on('error', err => handleCrash(err));
+      worker.on('exit', code => {
+        if (workers.has(worker)) {
+          if (closing && !current) {
+            workers.delete(worker);
+            activeWorkers--;
+            maybeDone();
+          } else handleCrash(code);
+        }
+      });
+    };
+    for (let i = 0; i < count; i++) spawnOne();
+  });
+  await emitChain;
+  if (caller.failed) throw caller.reason;
 }
 
 function writeError(error, shown) {
@@ -814,6 +1093,7 @@ async function runCliHere(argv, io, caller, extra = {}) {
       found.push({rawInput, fullInput, isDirectory: info.isDirectory()});
     }
     const many = found.length > 1 || found[0].isDirectory;
+    const folderMode = Boolean(extra.inFolder) || found.some(item => item.isDirectory);
     const out = options.out === undefined ? null : resolve(cwd, options.out);
     let outIsDir = many || /[\\/]$/.test(options.out ?? '');
     if (out !== null) {
@@ -877,64 +1157,108 @@ async function runCliHere(argv, io, caller, extra = {}) {
       seen.set(key, task);
     }
 
-    let runner;
-    if (options.jobs > 0) {
-      configured = await getStill(options.effort);
-      configured.configure({helpers: {count: options.jobs, memoryBytes: Math.max(1, options.jobs) * 512 * 1024 * 1024}});
-      runner = {encode: (picture, encodeOptions) => configured.encode(picture, encodeOptions),
-        fit: (picture, fitOptions) => configured.fit(picture, fitOptions)};
-    } else runner = {encode: async (picture, encodeOptions) => (await getStill(options.effort)).encode(picture, encodeOptions),
-      fit: async (picture, fitOptions) => (await getStill(options.effort)).fit(picture, fitOptions)};
+    const effectiveJobs = options.jobsExplicit ? options.jobs
+      : (folderMode && options.teach === undefined ? defaultCoreCount() : options.jobs);
 
     const results = [];
-    let next = 0, failed = 0, unread = 0;
-    await Promise.all(Array.from({length: options.jobs > 0 ? Math.min(tasks.length, options.jobs) : 1}, async () => {
-      while (next < tasks.length) {
-        const task = tasks[next++], begun = performance.now();
-        try {
-          if (task.epub) {
-            const {processEpubTask} = await import('./cli-epub.mjs');
-            const result = await processEpubTask({
-              task, options, runner, encodeFile, detectFormat, getJpeg, getVerify, getHdr,
-              writeWhole, samePath, writeError, formatLine, friendlyError, formatFriendlyError,
-              emit, stdout, stderr, json, caller, elapsed, begun,
-            });
-            results.push(result);
-            unread += result.unread ?? 0;
-            continue;
-          }
-          const result = await processSingleTask(task, options, runner);
-          results.push(result);
-          const accepted = result.result.meetsTarget;
-          if (!accepted) failed++;
-          if (!json) {
-            if (accepted) await stdout(result.line);
-            else await stderr(formatFriendlyError(result.result.reason ?? fail('JXL_TARGET', "target: raise maxBytes or lower quality")));
-          } else await emit({type: 'file', input: task.displayIn, output: replaceExtension(task.displayOut, extname(result.outputPath)),
-            inputBytes: result.inputBytes, outputBytes: result.outputBytes, ...(result.written || result.skipped ? withoutBytes(resultJSON({...result.result, bytes: null})) : resultJSON(result.result)),
-            effort: result.effort, ms: elapsed(begun), skipped: result.skipped, written: result.written,
-            ...(result.verification && {verification: result.verification})});
-        } catch (error) {
-          if (caller.failed) throw caller.reason;
-          if (task.inFolder && error?.code === 'JXL_PLATFORM') {
-            unread++;
-            if (json) await emit({type: 'unread', input: task.displayIn, reason: friendlyError(error)});
-            else await stderr(`${task.displayIn}: not converted: ${formatFriendlyError(error)}`);
-            continue;
-          }
-          failed++;
-          if (json) await emit({type: 'file', input: task.displayIn, output: task.displayOut, ms: elapsed(begun), error: friendlyError(error),
-            ...(error?.verification && {verification: error.verification})});
-          else await stderr(tasks.length > 1 ? `${task.displayIn}: ${formatFriendlyError(error)}` : formatFriendlyError(error));
+    let failed = 0, unread = 0;
+
+    const recordTaskOutcome = async (task, begun, result, error) => {
+      if (caller.failed) throw caller.reason;
+      if (error) {
+        if (task.inFolder && error?.code === 'JXL_PLATFORM') {
+          unread++;
+          if (json) await emit({type: 'unread', input: task.displayIn, reason: friendlyError(error)});
+          else await stderr(`${task.displayIn}: not converted: ${formatFriendlyError(error)}`);
+          return;
         }
+        failed++;
+        if (json) await emit({type: 'file', input: task.displayIn, output: task.displayOut, ms: elapsed(begun), error: friendlyError(error),
+          ...(error?.verification && {verification: error.verification})});
+        else await stderr(tasks.length > 1 || folderMode ? `${task.displayIn}: ${formatFriendlyError(error)}` : formatFriendlyError(error));
+        return;
       }
-    }));
+      results.push(result);
+      const accepted = result.result.meetsTarget;
+      if (!accepted) failed++;
+      if (!json) {
+        if (accepted) await stdout(result.line);
+        else await stderr(formatFriendlyError(result.result.reason ?? fail('JXL_TARGET', "target: raise maxBytes or lower quality")));
+      } else await emit({type: 'file', input: task.displayIn, output: replaceExtension(task.displayOut, extname(result.outputPath)),
+        inputBytes: result.inputBytes, outputBytes: result.outputBytes, ...(result.written || result.skipped ? withoutBytes(resultJSON({...result.result, bytes: null})) : resultJSON(result.result)),
+        effort: result.effort, ms: elapsed(begun), skipped: result.skipped, written: result.written,
+        ...(result.verification && {verification: result.verification})});
+    };
+
+    if (folderMode && effectiveJobs > 0 && tasks.every(task => !task.epub)) {
+      const existingTasks = [], missingTasks = [];
+      await Promise.all(tasks.map(async (task, index) => {
+        const [outInfo, inInfo] = await Promise.all([
+          stat(task.outputPath).catch(() => null),
+          stat(task.inputPath).catch(() => null),
+        ]);
+        const entry = {...task, _index: index, _inSize: inInfo?.size ?? 0, _pixels: outInfo ? 0 : await headPixels(task.inputPath)};
+        if (outInfo) existingTasks.push(entry);
+        else missingTasks.push(entry);
+      }));
+      existingTasks.sort((a, b) => a._index - b._index);
+      if (effectiveJobs > 1) missingTasks.sort((a, b) => b._inSize - a._inSize || a._index - b._index);
+      else missingTasks.sort((a, b) => a._index - b._index);
+
+      const stripMeta = ({_index, _inSize, _pixels, ...clean}) => clean;
+      if (existingTasks.length) {
+        await runWorkerStage(existingTasks.map(stripMeta), options, effectiveJobs, 0, caller, recordTaskOutcome);
+      }
+      if (missingTasks.length) {
+        const exact = options.exact || options.quality === 100;
+        const memoryJobs = options.jobsExplicit ? effectiveJobs
+          : folderJobs(effectiveJobs, freeBytes(os), largestPixels(missingTasks), options.effort, exact);
+        const fileWorkers = Math.min(missingTasks.length, memoryJobs);
+        const helpersPerWorker = Math.floor((effectiveJobs - fileWorkers) / fileWorkers);
+        await runWorkerStage(missingTasks.map(stripMeta), options, fileWorkers, helpersPerWorker, caller, recordTaskOutcome);
+      }
+    } else {
+      let runner;
+      if (effectiveJobs > 0) {
+        configured = await getStill(options.effort);
+        configured.configure({helpers: {count: effectiveJobs, memoryBytes: Math.max(1, effectiveJobs) * 512 * 1024 * 1024}});
+        runner = {encode: (picture, encodeOptions) => configured.encode(picture, encodeOptions),
+          fit: (picture, fitOptions) => configured.fit(picture, fitOptions)};
+      } else runner = {encode: async (picture, encodeOptions) => (await getStill(options.effort)).encode(picture, encodeOptions),
+        fit: async (picture, fitOptions) => (await getStill(options.effort)).fit(picture, fitOptions)};
+
+      let next = 0;
+      await Promise.all(Array.from({length: effectiveJobs > 0 ? Math.min(tasks.length, effectiveJobs) : 1}, async () => {
+        while (next < tasks.length) {
+          const task = tasks[next++], begun = performance.now();
+          try {
+            if (task.epub) {
+              const {processEpubTask} = await import('./cli-epub.mjs');
+              const result = await processEpubTask({
+                task, options, runner, encodeFile, detectFormat, getJpeg, getVerify, getHdr,
+                writeWhole, samePath, writeError, formatLine, friendlyError, formatFriendlyError,
+                emit, stdout, stderr, json, caller, elapsed, begun,
+              });
+              results.push(result);
+              unread += result.unread ?? 0;
+              continue;
+            }
+            const result = await processSingleTask(task, options, runner);
+            await recordTaskOutcome(task, begun, result, null);
+          } catch (error) {
+            await recordTaskOutcome(task, begun, null, error);
+          }
+        }
+      }));
+    }
+
     if (json) await emit({...summary(results, tasks.length, failed), unread});
-    else if (tasks.length > 1) {
+    else if (tasks.length > 1 || folderMode) {
       const totalIn = total(results, 'inputBytes'), totalOut = total(results, 'outputBytes');
       const saved = totalIn - totalOut, pct = totalIn > 0 ? Math.abs(saved / totalIn) * 100 : 0;
       const completed = results.filter(result => result.result.meetsTarget).length;
-      await stdout(`${completed} of ${tasks.length} files: ${formatBytes(totalIn)} -> ${formatBytes(totalOut)} (${saved >= 0 ? '-' : '+'}${pct.toFixed(1)}%)${failed ? `, ${failed} failed` : ''}${unread ? `, ${unread} not read here` : ''}`);
+      const skippedCount = results.filter(result => result.skipped).length;
+      await stdout(`${completed} of ${tasks.length} files: ${formatBytes(totalIn)} -> ${formatBytes(totalOut)} (${saved >= 0 ? '-' : '+'}${pct.toFixed(1)}%)${skippedCount ? `, ${skippedCount} skipped` : ''}${failed ? `, ${failed} failed` : ''}${unread ? `, ${unread} not read here` : ''}`);
     }
     return {exitCode: failed ? 1 : 0, files: results};
   } catch (error) {
@@ -944,18 +1268,22 @@ async function runCliHere(argv, io, caller, extra = {}) {
   }
 }
 
-const isMain = await (async () => {
-  if (!process.argv[1]) return false;
-  try { return await realpath(process.argv[1]) === await realpath(fileURLToPath(import.meta.url)); } catch { return false; }
-})();
+if (!isMainThread && workerData?.rapierCliWorker === true) {
+  serveCliWorker(workerData);
+} else {
+  const isMain = isMainThread && await (async () => {
+    if (!process.argv[1]) return false;
+    try { return await realpath(process.argv[1]) === await realpath(fileURLToPath(import.meta.url)); } catch { return false; }
+  })();
+  if (isMain) {
+    const old = nodeBelowFloor();
+    if (old) { process.stderr.write(old + '\n'); process.exit(1); }
+    const {exitCode} = await runCli(process.argv.slice(2));
+    if (exitCode !== 0) process.exitCode = exitCode;
+  }
+}
+
 export function nodeBelowFloor(version = process.versions.node) {
   if (typeof version !== 'string') throw cliError('JXL_OPTIONS', 'version: string', 'version: 22.3.0');
   return belowFloor(version) ? `${COMMAND}: JXL_PLATFORM: Node ${version} is too old. ${FLOOR}` : null;
 }
-if (isMain) {
-  const old = nodeBelowFloor();
-  if (old) { process.stderr.write(old + '\n'); process.exit(1); }
-  const {exitCode} = await runCli(process.argv.slice(2));
-  if (exitCode !== 0) process.exitCode = exitCode;
-}
-

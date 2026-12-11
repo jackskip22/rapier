@@ -27,7 +27,7 @@ Tap ••• at the top right, then open, and pick a .md file. On Android, open
 
 ## Markdown to PDF
 
-Paste or open your Markdown, tap ••• at the top right, then .pdf under export. The PDF is written on your device, nothing uploaded: searchable text, tables, code, math and pictures as they look on the page. The Markdown travels inside the PDF, so Rapier opens it again as the same file. [Markdown to PDF](${sitePage('/markdown-to-pdf')})
+Paste or open your Markdown, tap ••• at the top right, then .pdf under export. The PDF is written on your device, with no signup and nothing uploaded: searchable text, clickable links, optional footer page numbers, tables, code, math and pictures as they look on the page. The Markdown travels inside the PDF, so Rapier opens it again as the same file. [Markdown to PDF](${sitePage('/markdown-to-pdf')})
 
 ## Markdown to Word
 
@@ -55,7 +55,7 @@ Rapier also opens text, code, TextPack and PDF (PDF import is a free plug-in), a
 
 ## Notes, drawing and painting
 
-[Notes](${sitePage('/notes')}) are Markdown files with colors, pins, checklists, voice recordings, tags, history and search. Import from Google Keep, Evernote, Notion, Obsidian and 15+ other apps. [Draw](${sitePage('/draw')}) freehand or build diagrams with connected arrows, kept as editable SVG inside your file. [Paint](${sitePage('/paint')}) with oil, pencil, marker and MyPaint brushes, or [watercolor](${sitePage('/watercolor')}) with flowing pigments on textured paper. The [Gallery](${sitePage('/gallery')}) holds thousands of free ornaments, borders and decorative letters, the [JPEG XL converter](${sitePage('/jxl')}) makes JXL pictures on your device, and the [LaTeX equation editor](${sitePage('/math')}) draws equations for Word, SVG and PNG.
+[Notes](${sitePage('/notes')}) are Markdown files with colors, pins, checklists, voice recordings, tags, history and search. Import from Google Keep, Evernote, Notion, Obsidian and 15+ other apps. [Draw](${sitePage('/draw')}) freehand or build diagrams with connected arrows, kept as editable SVG inside your file. [Paint](${sitePage('/paint')}) with oil, pencil, marker and MyPaint brushes, or [watercolor](${sitePage('/watercolor')}) with flowing pigments on textured paper. The [Gallery](${sitePage('/gallery')}) holds thousands of free ornaments, borders and decorative letters, [Image to SVG](${sitePage('/svg')}) converts PNG and JPG pictures to SVG in your browser, the [JPEG XL converter](${sitePage('/jxl')}) makes JXL pictures on your device, and the [LaTeX equation editor](${sitePage('/math')}) draws equations for Word, SVG and PNG.
 
 ## AI agents
 
@@ -238,19 +238,19 @@ Add a watercolor sketch to a field journal, illustrate a garden plan, paint a st
 Painting runs on your device, with no account or ads. After the editor has loaded, you can keep working offline.
 `;
 
+import {NOTES_IMPORT_CHOICES} from '../notes/import.mjs';
 const IMPORT_NAMES = {keep: 'Google Keep', obsidian: 'Obsidian', logseq: 'Logseq', roam: 'Roam Research', bear: 'Bear', textbundle: 'TextBundle',
 	joplin: 'Joplin', notion: 'Notion', evernote: 'Evernote', simplenote: 'Simplenote', standardnotes: 'Standard Notes', dayone: 'Day One',
 	zoho: 'Zoho Notebook', craft: 'Craft', upnote: 'UpNote', amplenote: 'Amplenote', nextcloud: 'Nextcloud Notes', apple: 'Apple Notes',
 	paper: 'Dropbox Paper', onenote: 'OneNote', samsung: 'Samsung Notes'};
 const NOT_APPS = new Set(['rapier', 'restore', 'any']);
-function notesImportGuide(uiMarkup, escape) {
-	const rows = [...uiMarkup.matchAll(/data-action="notes-import-pick" data-value="([a-z]+)"><span class="export-choice__label">[^<]*<\/span><span class="export-choice__description">([^<]*)<\/span>/g)]
-		.filter(([, value]) => !NOT_APPS.has(value));
-	if (rows.length < 10 || rows.some(([, value]) => !IMPORT_NAMES[value])) throw new Error('Every import sheet row needs its name in tools/seo-page.mjs IMPORT_NAMES');
+function notesImportGuide(escape) {
+	const rows = NOTES_IMPORT_CHOICES.filter(([value]) => !NOT_APPS.has(value));
+	if (rows.length < 10 || rows.some(([value]) => !IMPORT_NAMES[value])) throw new Error('Every import sheet row needs its name in tools/seo-page.mjs IMPORT_NAMES');
 	const proper = {json: 'JSON', html: 'HTML', csv: 'CSV', markdown: 'Markdown', textbundle: 'TextBundle', word: 'Word', google: 'Google', takeout: 'Takeout', keep: 'Keep'};
 	const sentence = text => (text = text.replace(/&amp;/g, '&').replace(/\b[a-z]+\b/g, word => proper[word] || word)).charAt(0).toUpperCase() + text.slice(1) + '.';
 	return '<h2>Import notes from other apps</h2>\n<p>In Notes, tap Import and pick the app you are coming from, then the files it exported. Rapier reads them on your device and makes each one a Markdown note. Nothing already in your notes changes.</p>\n' +
-		rows.map(([, value, text]) => '<h3>Import from ' + escape(IMPORT_NAMES[value]) + '</h3>\n<p>' + escape(sentence(text)) + '</p>\n').join('');
+		rows.map(([value, , text]) => '<h3>Import from ' + escape(IMPORT_NAMES[value]) + '</h3>\n<p>' + escape(sentence(text)) + '</p>\n').join('');
 }
 
 export function seoDoorSections(engineSource, uiMarkup) {
@@ -271,12 +271,13 @@ export function seoDoorSections(engineSource, uiMarkup) {
 	const escape = value => parser.utils.escapeHtml(String(value));
 	const searched = door => !door.h1 ? '' : '<p>' + escape(door.lead) + '</p>\n' +
 		(door.related?.length ? '<p>Also: ' + door.related.map(other => '<a href="https://rapier.website' + other + '">' + escape(other === '/' ? HOME_H1 : SITE_PAGES[other].h1 || SITE_PAGES[other].name) + '</a>').join(' · ') + '</p>\n' : '') +
+		(door.features?.length ? '<h2>Features</h2>\n<ul>\n' + door.features.map(item => '<li>' + escape(item) + '</li>\n').join('') + '</ul>\n' : '') +
 		(!door.howTo ? [] : typeof door.howTo[0] === 'string' ? [door.howTo] : door.howTo).map(([heading, steps]) =>
 			'<h2>' + escape(heading) + '</h2>\n<ol>\n' + steps.map(step => '<li>' + escape(step) + '</li>\n').join('') + '</ol>\n').join('') +
 		'<h2>Questions</h2>\n' + door.faq.map(([question, answer]) => '<h3>' + escape(question) + '</h3>\n<p>' + escape(answer) + '</p>\n').join('') +
 		(door.sections || []).map(([heading, text, links]) => '<h2>' + escape(heading) + '</h2>\n<p>' + escape(text) + '</p>\n' +
 			(links?.length ? '<p>' + links.map(([label, href]) => '<a href="' + escape(href) + '">' + escape(label) + '</a>').join(' · ') + '</p>\n' : '')).join('');
-	bodies['/notes'] += notesImportGuide(uiMarkup, escape);
+	bodies['/notes'] += notesImportGuide(escape);
 	return Object.fromEntries(Object.entries(DOORS).map(([path, door]) => {
 		if (!bodies[path] && !door.h1) throw new Error('The site door has no guide: ' + path);
 		if (door.picture && !door.pictureCaption) throw new Error('A door picture needs its caption: ' + path);

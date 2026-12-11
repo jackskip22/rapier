@@ -1,4 +1,4 @@
-import {attachmentFileName, isAttachmentName, NOTES_ATTACHMENT_DIR} from './model.mjs';
+import {attachmentFileName, isAttachmentName, isNoteFile, NOTES_ATTACHMENT_DIR} from './model.mjs';
 import {scanLinks, linkRemovalEnd} from './links.mjs';
 import {addSiblingLinkLine, siblingHref, renameSiblings} from './sibling-links.mjs';
 import {escapeImageAlt} from '../spec/md-assets.mjs';
@@ -14,10 +14,21 @@ export function attachmentHref(name) {
 	if (!isAttachmentName(name)) throw new Error('This attachment name is not a portable sibling file.');
 	return siblingHref(NOTES_ATTACHMENT_DIR, name);
 }
+export function attachmentFromWiki(target) {
+	if (typeof target !== 'string' || !target) return null;
+	let clean = target.split('#')[0];
+	try { clean = decodeURIComponent(clean); } catch (_) { return null; }
+	clean = clean.trim();
+	const inDir = /^(?:(?:\.\.?\/)+)?attachments\/([^/?#]+)$/i.exec(clean);
+	const bare = inDir ? inDir[1] : !clean.includes('/') && /\.[a-z0-9]{1,24}$/i.test(clean) && !isNoteFile(clean) ? clean : null;
+	return bare && isAttachmentName(bare) ? bare : null;
+}
 export function attachmentFromHref(href) {
-	if (typeof href !== 'string' || !/^(?:\.\/)?attachments\//.test(href) || href.includes('?')) return null;
+	if (typeof href !== 'string') return null;
+	if (href.startsWith('?rapier-wiki=')) return attachmentFromWiki(href.slice('?rapier-wiki='.length));
+	if (!/^(?:(?:\.\.?\/)+)?attachments\//.test(href) || href.includes('?')) return null;
 	let name;
-	try { name = decodeURIComponent(href.replace(/^\.\//, '').slice(NOTES_ATTACHMENT_DIR.length + 1).split('#')[0]); }
+	try { name = decodeURIComponent(href.replace(/^(?:\.\.?\/)+/, '').slice(NOTES_ATTACHMENT_DIR.length + 1).split('#')[0]); }
 	catch (_) { return null; }
 	return isAttachmentName(name) ? name : null;
 }
@@ -25,7 +36,7 @@ export function attachmentsOf(text, links = null) {
 	const source = String(text ?? '');
 	return (Array.isArray(links) ? links : scanLinks(source)).flatMap(link => {
 		if (!['inline', 'reference', 'wikilink', 'embed', 'html'].includes(link.kind) || link.unresolvedDecode) return [];
-		const name = attachmentFromHref(link.dest);
+		const name = (link.kind === 'wikilink' || link.kind === 'embed') ? attachmentFromWiki(link.dest) : attachmentFromHref(link.dest);
 		if (!name) return [];
 		const end = linkRemovalEnd(source, link) ?? link.end;
 		return [{...link, end, name, label: link.text || name, href: attachmentHref(name), raw: source.slice(link.start, end)}];

@@ -87,9 +87,8 @@ export function s3Bucket({endpoint, bucket, addressingStyle, network = 'public',
 	if (typeof endpoint !== 'string' || !endpoint.trim() || /[\x00-\x20\x7f\\]/.test(endpoint.trim())) refuse('config', 'enter the S3 API origin in Sync');
 	const address = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(endpoint.trim()) ? endpoint.trim() : 'https://' + endpoint.trim();
 	if (!/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#@]+\/?$/.test(address)) refuse('authority', 'the endpoint must be an API origin without a path, credentials, query or fragment');
-	let url;
-	try { url = new URL(address); }
-	catch { refuse('config', 'the S3 endpoint is not a valid origin'); }
+	const url = URL.parse(address);
+	if (!url) refuse('config', 'the S3 endpoint is not a valid origin');
 	if (url.username || url.password || url.search || url.hash || url.pathname !== '/' ||
 		!['https:', 'http:'].includes(url.protocol) || url.hostname.endsWith('.')) refuse('authority', 'the endpoint must be an API origin without a path, credentials, query or fragment');
 	if (!['public', 'lan'].includes(network) || typeof allowInsecureLan !== 'boolean') refuse('config', 'choose a public or LAN destination explicitly');

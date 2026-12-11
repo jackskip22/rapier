@@ -10,8 +10,8 @@ function integer(value, label, max) { if (!Number.isSafeInteger(value) || value 
 function finite(value, label, min = -1000, max = 1000) { if (!Number.isFinite(value) || value < min || value > max) fail(label); return value; }
 function pin(value) { if (typeof value !== 'string' || !sriPattern.test(value)) fail('SHA-384'); return value; }
 function https(value) {
-	string(value, 'URL', 2048); let url;
-	try { url = new URL(value); } catch (_) { fail('URL'); }
+	string(value, 'URL', 2048);
+	const url = URL.parse(value); if (!url) fail('URL');
 	if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || value.includes('\\')) fail('HTTPS URL');
 	return url.href;
 }

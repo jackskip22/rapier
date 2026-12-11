@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createHTTP, jsonBody, fail, refuse} from './provider-http.mjs';
 import {createVerifier, challengeFor} from './provider-oauth.mjs';
+import {workspaceOrigin} from './workspace-origin.mjs';
 
 const SUFFIX = '/cdn-cgi/access/oauth/';
 const text = value => typeof value === 'string' && value.length > 0 && value.length <= 16384 && !/[\x00-\x20\x7f]/.test(value);
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 export const WORKSPACE_SIGNIN_QUALIFICATION = Object.freeze({browser: false});
-export function workspaceOrigin(value) {
-	let url;
-	try { if (typeof value !== 'string' || value !== value.trim()) throw 0; url = new URL(value); } catch { refuse('workspace-address', 'Enter the HTTPS origin of your workspace.'); }
-	if (url.protocol !== 'https:' || url.username || url.password || url.port || url.pathname !== '/' || url.search || url.hash)
-		refuse('workspace-address', 'Enter the HTTPS origin of your workspace.');
-	return url.origin;
-}
+export {workspaceOrigin};
 function accessOrigin(value) {
 	const origin = workspaceOrigin(value);
 	if (!/^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$/.test(new URL(origin).hostname)) refuse('issuer', 'The workspace did not name a Cloudflare Access issuer.');
@@ -22,8 +17,8 @@ export function workspaceSignInAvailability({environment = {}, qualification = W
 	const denied = reason => Object.freeze({ready: false, reason, authority: 'cloudflare-access-managed-oauth'});
 	if (environment.native) return denied('native-companion');
 	if (environment.framed) return denied('framed');
-	let here;
-	try { here = new URL(environment.url); } catch { return denied('page-origin'); }
+	const here = URL.parse(environment.url);
+	if (!here) return denied('page-origin');
 	const loopback = here.protocol === 'http:' && here.hostname === '127.0.0.1' && !!here.port &&
 		qualification.loopbackOrigin === here.origin;
 	if (here.username || here.password || !(here.origin === 'https://rapier.website' || loopback)) return denied('page-origin');
@@ -31,8 +26,8 @@ export function workspaceSignInAvailability({environment = {}, qualification = W
 	return Object.freeze({ready: true, reason: null, authority: 'cloudflare-access-managed-oauth', origin: here.origin});
 }
 export function workspaceRedirect(value, pageOrigin) {
-	let url;
-	try { url = new URL(value); } catch { refuse('redirect', 'The registered sign-in return is missing.'); }
+	const url = URL.parse(value);
+	if (!url) refuse('redirect', 'The registered sign-in return is missing.');
 	if (url.origin !== pageOrigin || url.username || url.password || url.search || url.hash || !['https:', 'http:'].includes(url.protocol))
 		refuse('redirect', 'The sign-in return does not belong to this page.');
 	return url.href;
@@ -89,8 +84,8 @@ export async function workspaceProof(context, {redirectUri, random, digest, now 
 	return Object.freeze({url: url.href, pending: Object.freeze({verifier, state, redirectUri, at: now(), context: verified})});
 }
 export function workspaceCallback(value, pending, now = Date.now()) {
-	let url;
-	try { url = new URL(value); } catch { refuse('redirect', 'The full sign-in return address is required.'); }
+	const url = URL.parse(value);
+	if (!url) refuse('redirect', 'The full sign-in return address is required.');
 	if (!pending || !Number.isSafeInteger(pending.at) || pending.at > now || now - pending.at > 600000 ||
 		!text(pending.state) || !/^[A-Za-z0-9._~-]{43,128}$/.test(pending.verifier || '')) refuse('state', 'This sign-in expired or was already used.');
 	const context = validateWorkspaceContext(pending.context);

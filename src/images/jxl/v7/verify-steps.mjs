@@ -23,6 +23,7 @@ const PROFILE_BYTES = 65536;
 const DECODE_FIELDS = ['format','extraChannels','colorEncoding','icc','rgbaColorEncoding','rgbaICC','alphaPremultiplied',
   'orientation','orientationApplied','animation','bitDepth','sampleFormat','colorSpace','transferFunction','header','colorScope'];
 const isJXL = head => head[0] === 255 && head[1] === 10 || head[0] === 0 && head[4] === 74 && head[5] === 88 && head[6] === 76;
+const isWebP = head => head.length >= 12 && [82,73,70,70].every((v,i) => head[i] === v) && [87,69,66,80].every((v,i) => head[i + 8] === v);
 function fileBlob(bytes,BlobType = Blob) {
   const parts = [];
   for (let at = 0; at < bytes.length; at += HASH_BYTES) parts.push(() => bytes.subarray(at,Math.min(bytes.length,at + HASH_BYTES)));
@@ -41,7 +42,8 @@ async function pngReference(file,options,{journal},metadata = false) {
 }
 
 async function nativeReferenceInSteps(bytes,size,options,context) {
-  const {journal,unit} = context, {nativeBitmap,requirePNGReader} = context.tools, head = bytes.subarray(0,Math.min(bytes.length,32));
+  const {journal,unit} = context, {nativeBitmap,requirePNGReader,riffDimensions,ownProfile} = context.tools, head = bytes.subarray(0,Math.min(bytes.length,32));
+  const profiled = head[0] === 255 && head[1] === 216 || isWebP(head);
   let geometry = size;
   if (head[0] === 255 && head[1] === 216)
     await drain(jpegDisplayDimensionsSteps(bytes,options.maxPixels,value => { geometry = value; }),journal);
@@ -49,6 +51,7 @@ async function nativeReferenceInSteps(bytes,size,options,context) {
     if (head[24] === 16) requirePNGReader({readAs:options.readAs});
     geometry = await pngReference(bytes,options,context,true);
   } else if (isJXL(head)) geometry = displaySize(await drain(boundedHeaderSteps(bytes),journal));
+  else if (isWebP(head)) geometry = riffDimensions(head,options.maxPixels);
   const {width,height,orientation = 1,orientationAt,orientationBig,exifAt,exifLength} = geometry;
   dimensions(width,height,options.maxPixels);
   let blob, description;
@@ -64,14 +67,23 @@ async function nativeReferenceInSteps(bytes,size,options,context) {
     }
     return new Blob([original.slice(0,orientationAt),value,original.slice(orientationAt + 2)]);
   };
+  const prepare = async () => {
+    const original = nativeSource(), own = profiled ? await ownProfile(original,head,options.signal) : null;
+    if (own?.unread) throw fail('JXL_UNSUPPORTED',`ICC ${own.unread}: pass pixels with icc`);
+    if (own && options.readAs !== undefined && options.readAs !== own.space)
+      throw fail('JXL_OPTIONS',`readAs '${options.readAs}': not with exact`);
+    blob = own?.plain ?? original;
+    return own ? {icc:own.icc} : null;
+  };
+  if (profiled) ({value:description} = await unit('verify-native-profile',prepare));
   const bands = [];
   for (let y = 0; y < height; y += GROUP) {
     const band = [];
     for (let x = 0; x < width; x += GROUP) {
       const w = Math.min(GROUP,width - x), h = Math.min(GROUP,height - y);
       const {value} = await unit('verify-native-group',async () => {
-        blob ??= nativeSource();
-        const picture = await nativeBitmap(blob,options,{maxPixels:options.maxPixels,signal:options.signal},
+        if (!blob) await prepare();
+        const picture = await nativeBitmap(blob,description?.icc ? {} : options,{maxPixels:options.maxPixels,signal:options.signal},
           {region:{x,y,width:w,height:h},platform:() => 'source: RGBA/PNG; JPEG: jpegxl/jpeg recompress'});
         if (picture.width !== w || picture.height !== h) throw fail('JXL_PLATFORM',"decoder: crop dimensions");
         return {data:new Uint8Array(picture.data.buffer,picture.data.byteOffset,picture.data.byteLength),colorSpace:picture.colorSpace};
@@ -326,7 +338,7 @@ async function referenceInSteps(original,options,context) {
     }
     else { picture = await pngReference(original,options,context); orient = !!picture; }
     if (!picture) {
-      if (head[0] === 255 && head[1] === 216 || [137,80,78,71,13,10,26,10].every((v,i) => head[i] === v))
+      if (head[0] === 255 && head[1] === 216 || isWebP(head) || [137,80,78,71,13,10,26,10].every((v,i) => head[i] === v))
         picture = await nativeReferenceInSteps(original,options.size,options,context);
       else throw fail('JXL_UNSUPPORTED','source: use verify()');
     }
@@ -346,8 +358,8 @@ async function noiseOffInSteps(bytes,reference,decoded,decodedEvidence,compared,
     : await wholeDecoded(bytes,{width:decoded.width,height:decoded.height},options,context.unit,context.tools,withoutNoiseFile);
   let readings = 0;
   const evidence = await context.tools.pixelEvidence(reference,plain,fidelity,options,compared,
-    (before,after,profile,encoding,_options,arithmetic) => scoreInSteps(before,after,profile,encoding,
-      arithmetic === 'libjxl' ? context : readings++ ? namedContext(context,'djxl-') : context,arithmetic));
+    (before,after,profile,encoding,given,arithmetic) => scoreInSteps(before,after,profile,encoding,
+      arithmetic === 'libjxl' ? context : readings++ ? namedContext(context,'djxl-') : context,arithmetic,context.tools.measurementTarget?.(null,given).metric));
   return {...evidence,proof:{...evidence.proof,view:'without-noise',...(Number.isFinite(decodedScore) && {decodedScore})}};
 }
 
@@ -358,7 +370,7 @@ export async function pixelResultInSteps(bytes,original,{fidelity,format,size,ou
   const withSnap = {...options, ...(context && DECODER_SNAPSHOT in context && {[DECODER_SNAPSHOT]:context[DECODER_SNAPSHOT]})};
   const reference = await referenceInSteps(original,{...withSnap,size},namedContext(here,'reference-'));
   const outputContext = namedContext(here,'output-');
-  const djxl = format === 'jxl' && fidelity !== 'exact' && !!context.tools.measurementTarget && context.tools.measurementTarget(fidelity,options).metric === 'ssimulacra2';
+  const djxl = format === 'jxl' && fidelity !== 'exact' && !!context.tools.measurementTarget && ['ssimulacra2','unified-look'].includes(context.tools.measurementTarget(fidelity,options).metric);
   const decoded = format === 'jxl' ? await decodedGroups(bytes,withSnap,outputContext,false,djxl)
     : await pngReference(bytes,{...options,readAs:undefined},outputContext);
   if (!decoded) throw fail('JXL_UNSUPPORTED','output: use verify()');
@@ -407,9 +419,9 @@ export async function pixelResultInSteps(bytes,original,{fidelity,format,size,ou
       return 'sha256:' + sha256Finish(hash);
     });
   let readings = 0, evidence = await pixelEvidence(reference,decoded,fidelity,options,state.compared,
-    (before,after,profile,encoding,_options,arithmetic) => scoreInSteps(before,after,profile,encoding,
-      arithmetic === 'libjxl' ? here : readings++ ? namedContext(here,'djxl-') : here,arithmetic));
-  if (noiseOff && format === 'jxl' && evidence.proof.metric === 'ssimulacra2')
+    (before,after,profile,encoding,given,arithmetic) => scoreInSteps(before,after,profile,encoding,
+      arithmetic === 'libjxl' ? here : readings++ ? namedContext(here,'djxl-') : here,arithmetic,here.tools.measurementTarget?.(null,given).metric));
+  if (noiseOff && format === 'jxl' && ['ssimulacra2','unified-look'].includes(evidence.proof.metric))
     evidence = await noiseOffInSteps(bytes,reference,decoded,evidence,state.compared,fidelity,withSnap,namedContext(here,'noise-off-'));
   evidence = protectionEvidence(evidence,state.compared,options);
   check(options.signal);

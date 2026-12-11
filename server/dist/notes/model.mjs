@@ -21,7 +21,7 @@ export function cutText(text, limit, maxUnits = Infinity) {
 	if (text.length <= limit && text.length <= maxUnits) return text;
 	let end = 0, count = 0;
 	for (const point of text) { if (count++ === limit || end + point.length > maxUnits) break; end += point.length; }
-	if (end < text.length && typeof Intl.Segmenter === 'function') end = graphemes(text).containing(end).index;
+	if (end < text.length) end = graphemes(text).containing(end).index;
 	return text.slice(0, end);
 }
 
@@ -180,9 +180,20 @@ const CODE_EXTENSIONS = new Set(('txt js mjs cjs ts tsx jsx json jsonc html htm 
 	'py rb go rs php cs fs fsx java kt swift m mm c h cpp cc cxx hpp hh zig sh bash zsh fish ps1 psm1 psd1 yml yaml toml ini ' +
 	'cfg conf env properties sql lua r dart vb pl pm ex exs erl hrl clj cljs scala groovy nim graphql gql proto diff patch ' +
 	'tex rst adoc asciidoc tf tfvars hcl sol gradle log csv tsv').split(' '));
-export function isMarkdownNote(name) { return typeof name === 'string' && /^[^/\\]+\.md$/i.test(name) && name !== NOTES_INDEX_FILE; }
+const ignoredSystemFile = name => typeof name === 'string' && !/[\\/]/.test(name) &&
+	(name === '.DS_Store' || name.startsWith('._') || /^(?:thumbs\.db|desktop\.ini)$/i.test(name));
+function isFlatMarkdownNote(name) { return typeof name === 'string' && !ignoredSystemFile(name) && !name.startsWith('.') && /^[^/\\]+\.md$/i.test(name) && name !== NOTES_INDEX_FILE; }
+const RESERVED_NOTE_DIRS = new Set(['audio', 'attachments', 'thumbs', 'imports', 'history']);
+export function isMarkdownNote(name) {
+	if (typeof name === 'string' && !ignoredSystemFile(name) && /^[^/\\]+\.md$/i.test(name) && name !== NOTES_INDEX_FILE) return true;
+	if (typeof name !== 'string' || !name.includes('/') || name.includes('\\')) return false;
+	const segs = name.split('/');
+	if (segs.length < 2 || segs.length > 16 || RESERVED_NOTE_DIRS.has(segs[0].toLowerCase())) return false;
+	for (let i = 0; i < segs.length - 1; i++) if (!isAttachmentName(segs[i])) return false;
+	return isFlatMarkdownNote(segs[segs.length - 1]);
+}
 export function isCodeFile(name) {
-	const m = typeof name === 'string' && /^([^/\\.][^/\\]*)\.([A-Za-z0-9]+)$/.exec(name);
+	const m = typeof name === 'string' && !ignoredSystemFile(name) && /^([^/\\.][^/\\]*)\.([A-Za-z0-9]+)$/.exec(name);
 	return !!m && CODE_EXTENSIONS.has(m[2].toLowerCase()) && name !== NOTES_INDEX_FILE && name !== 'rapier-backup.json';
 }
 export function isNoteFile(name) { return isMarkdownNote(name) || isCodeFile(name); }
@@ -208,7 +219,10 @@ export function reconcile(index, files) {
 	}
 	for (const file of [...present].sort((a, b) => arrivalCollator.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0))) {
 		last = orderAfter(last);
-		out.notes[file] = {order: last, pinned: false, skill: false, archived: false, trashed: false, colour: ''};
+		const folderCat = file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '';
+		const useCat = folderCat && !isBuiltinSectionName(folderCat) ? folderCat : '';
+		if (useCat && !out.sections.some(s => s.name.toLowerCase() === useCat.toLowerCase())) out.sections.push({name: useCat, collapsed: false});
+		out.notes[file] = {order: last, pinned: false, skill: false, archived: false, trashed: false, colour: '', ...(useCat ? {category: out.sections.find(s => s.name.toLowerCase() === useCat.toLowerCase())?.name || useCat} : {})};
 		added.push(file);
 	}
 	for (const entry of Object.values(out.notes)) if (!entry.order) { last = orderAfter(last); entry.order = last; }
@@ -364,18 +378,41 @@ export function noteControlGroups(entry) {
 	return Object.fromEntries(Object.entries(NOTE_CONTROL_GROUPS).map(([group, keys]) => [group,
 		Object.fromEntries(keys.filter(key => Object.hasOwn(entry, key)).map(key => [key, entry[key]]))]));
 }
-function controlGroupValue(group, entry) {
-	if (group === 'pinned') return entry.pinned === true;
-	if (group === 'colour') return entry.colour || '';
-	if (group === 'section') return entry.category || '';
-	return NOTE_CONTROL_GROUPS[group].map(key => ['archived', 'trashed'].includes(key) ? entry[key] === true : entry[key] ?? null);
-}
-export function stampNoteControls(before, after, generation, touched = []) {
-	const versions = {...before?.controlVersions};
-	if (before) for (const group of Object.keys(NOTE_CONTROL_GROUPS)) {
-		if (touched.includes(group) || JSON.stringify(controlGroupValue(group, before)) !== JSON.stringify(controlGroupValue(group, after))) versions[group] = generation;
+function sameControlGroup(group, a, b) {
+	if (group === 'pinned') return (a.pinned === true) === (b.pinned === true);
+	if (group === 'colour') return (a.colour || '') === (b.colour || '');
+	if (group === 'section') return (a.category || '') === (b.category || '');
+	if (group === 'archiveTrash') {
+		return (a.archived === true) === (b.archived === true) &&
+			(a.trashed === true) === (b.trashed === true) &&
+			(a.trashedAt ?? null) === (b.trashedAt ?? null) &&
+			(a.trashDigest ?? null) === (b.trashDigest ?? null) &&
+			(a.trashRevision ?? null) === (b.trashRevision ?? null);
 	}
-	if (Object.keys(versions).length) after.controlVersions = versions; else delete after.controlVersions;
+	return (a.remindDone ?? null) === (b.remindDone ?? null) &&
+		(a.remindDoneFor ?? null) === (b.remindDoneFor ?? null) &&
+		(a.remindSnoozedUntil ?? null) === (b.remindSnoozedUntil ?? null) &&
+		(a.remindAction ?? null) === (b.remindAction ?? null) &&
+		(a.remind === b.remind || JSON.stringify(a.remind ?? null) === JSON.stringify(b.remind ?? null));
+}
+const CONTROL_GROUP_NAMES = Object.freeze(Object.keys(NOTE_CONTROL_GROUPS));
+export function stampNoteControls(before, after, generation, touched = []) {
+	const priorVersions = before?.controlVersions;
+	if (!before) {
+		delete after.controlVersions;
+		return after;
+	}
+	let versions = null;
+	for (let i = 0; i < CONTROL_GROUP_NAMES.length; i++) {
+		const group = CONTROL_GROUP_NAMES[i];
+		if ((touched && touched.length > 0 && touched.includes(group)) || (before !== after && !sameControlGroup(group, before, after))) {
+			versions ||= {...priorVersions};
+			versions[group] = generation;
+		}
+	}
+	if (versions) after.controlVersions = versions;
+	else if (priorVersions && Object.keys(priorVersions).length) after.controlVersions = {...priorVersions};
+	else delete after.controlVersions;
 	return after;
 }
 export function noteControlsSnapshot(index, file, text) {
@@ -490,11 +527,9 @@ export function remindFromWords(text, now) {
 }
 
 function localDayNumber(date) { return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000); }
-const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+let _clockFmt, _weekdayShortFmt, _dayMonthFmt, _dayMonthYearFmt;
 export function clockWords(date) {
-	const hour = date.getHours() % 12 || 12;
-	return hour + ':' + String(date.getMinutes()).padStart(2, '0') + ' ' + (date.getHours() < 12 ? 'am' : 'pm');
+	return (_clockFmt ||= new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit', hour12: true})).format(date).toLowerCase();
 }
 export function remindWords(remind, now) {
 	if (!remind) return '';
@@ -505,8 +540,10 @@ export function remindWords(remind, now) {
 	let date;
 	if (offset === 0) date = 'Today';
 	else if (offset === 1) date = 'Tomorrow';
-	else if (offset >= 2 && offset <= 6) date = WEEKDAY_SHORT[occ.getDay()];
-	else date = occ.getDate() + ' ' + MONTH_SHORT[occ.getMonth()] + (occ.getFullYear() !== current.getFullYear() ? ' ' + occ.getFullYear() : '');
+	else if (offset >= 2 && offset <= 6) date = (_weekdayShortFmt ||= new Intl.DateTimeFormat(undefined, {weekday: 'short'})).format(occ);
+	else date = (occ.getFullYear() !== current.getFullYear()
+		? (_dayMonthYearFmt ||= new Intl.DateTimeFormat(undefined, {day: 'numeric', month: 'short', year: 'numeric'}))
+		: (_dayMonthFmt ||= new Intl.DateTimeFormat(undefined, {day: 'numeric', month: 'short'}))).format(occ);
 	let words = date + ' ' + clockWords(occ);
 	if (remind.repeat) words += ', ' + remind.repeat;
 	if (at < now) words += ' (missed)';
@@ -778,9 +815,8 @@ function linkCardLines(visible) {
 		} catch (_) {}
 	}
 	if (!m && !one) return null;
-	let url = null; try { url = new URL(m ? m[1] : one.dest); } catch (_) {}
-	if (url && !['http:', 'https:'].includes(url.protocol)) return null;
-	if (!url) return null;
+	const url = URL.parse(m ? m[1] : one.dest);
+	if (!url || !['http:', 'https:'].includes(url.protocol)) return null;
 	const host = url.hostname.replace(/^www\./, '');
 	if (one?.text && one.text !== one.dest) return {title: one.text, host};
 	const parts = url.pathname.split('/').filter(Boolean).slice(-3).map(part => { try { part = decodeURIComponent(part); } catch (_) {} return /^\d+$/.test(part) ? '#' + part : part; });
@@ -810,14 +846,15 @@ function noteWords(text) {
 		.replace(/\\([!-\/:-@\[-`{-~])/g, '$1');
 }
 export function noteTitle(text) { return cutText(cardInkWords(noteWords(text)).replace(/[*_`~]/g, '').trim(), 80, 80); }
+export function noteNameKey(name) { return String(name).normalize('NFC').toLowerCase(); }
 export function noteFileName(text, existing = [], {ascii = false, taken: live = null, suffixes = null} = {}) {
 	let base = noteWords(text).replace(/[^\p{L}\p{M}\p{N} _-]+/gu, '');
 	if (ascii) base = base.normalize('NFD').replace(/\p{M}+/gu, '').replace(/[^A-Za-z0-9 _-]+/g, '');
 	base = cutText(base.trim().replace(/\s+/g, ' '), 48, 48).replace(/\s+$/, '') || 'note';
 	if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(base)) base += ' note';
-	const taken = live || new Set(existing.map(f => f.toLowerCase())), key = base.toLowerCase();
+	const taken = live || new Set(existing.map(noteNameKey)), key = noteNameKey(base);
 	let n = suffixes?.get(key) || 2, name = n > 2 ? base + ' ' + (n++) + '.md' : base + '.md';
-	while (taken.has(name.toLowerCase())) name = base + ' ' + (n++) + '.md';
+	while (taken.has(noteNameKey(name))) name = base + ' ' + (n++) + '.md';
 	suffixes?.set(key, n);
 	return name;
 }

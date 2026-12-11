@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {capture} from '../v7/capture.mjs';
-import {encode} from '../v7/index.mjs';
+import {encode} from '../v7/max.mjs';
 import {drive, sha256} from './durable-host.mjs';
 import {tiled} from './photo-fixture.mjs';
 

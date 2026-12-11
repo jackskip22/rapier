@@ -134,7 +134,43 @@ function packAtlas(boxes, data, width, below = []) {
   return {atlas, aw, ah};
 }
 
-const frameRows = (data, width, dx, dy, boxes) => anyRows(fusedFrameRows(data, width, dx, dy, boxes), width + dx);
+function plainFrameRows(data, width, dx, dy, boxes) {
+  const fw = width + dx, height = data.length / (width * 4);
+  const inside = boxes.map(r => {
+    const x = Math.max(0, r.x), y = Math.max(0, r.y);
+    return {x, y, w: Math.min(width, r.x + r.w) - x, h: Math.min(height, r.y + r.h) - y};
+  }).filter(r => r.w > 0 && r.h > 0).sort((a, b) => a.y - b.y);
+  const mask = new Uint8Array(width);
+  return (y, count) => {
+    const out = new Uint8Array(fw * count * 4);
+    for (let r = 0; r < count; r++) {
+      const py = Math.max(0, y + r - dy), row = r * fw * 4, base = row + dx * 4;
+      out.set(data.subarray(py * width * 4, (py + 1) * width * 4), base);
+      mask.fill(0);
+      for (const b of inside) {
+        if (b.y > py) break;
+        if (b.y + b.h > py) mask.fill(1, b.x, b.x + b.w);
+      }
+      for (let x = 0; x < width;) {
+        if (!mask[x]) { x++; continue; }
+        let e = x; while (e < width && mask[e]) e++;
+        const L = x > 0 ? base + (x - 1) * 4 : -1, R = e < width ? base + e * 4 : -1;
+        for (let k = x; k < e; k++) {
+          const t = (k - x + 1) / (e - x + 1), o = base + k * 4;
+          for (let c = 0; c < 3; c++) {
+            const a = L >= 0 ? out[L + c] : R >= 0 ? out[R + c] : 255, b = R >= 0 ? out[R + c] : a;
+            out[o + c] = Math.round(a + (b - a) * t);
+          }
+        }
+        x = e;
+      }
+      for (let c = 0; c < dx; c++) out.copyWithin(row + c * 4, base, base + 4);
+    }
+    return out;
+  };
+}
+const rawFrameRows = (data, width, dx, dy, boxes) => fusedFrameRows(data, width, dx, dy, boxes) ?? plainFrameRows(data, width, dx, dy, boxes);
+const frameRows = (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) ? null : (data, width, dx, dy, boxes) => anyRows(rawFrameRows(data, width, dx, dy, boxes), width + dx);
 
 const sameMarkGroups = (a, b) => a.length === b.length && a.every((g, i) => {
   const o = b[i];
@@ -167,7 +203,9 @@ function textPieces(data, width, height, exactRects, regions, protectedBoxes, re
   if (!plain.length && !glyphs.length && !maskPieces.length) return {pieces: [], blocks: []};
   const photos = confirmedPhotoBoxes, exactBoxes = [...plain, ...glyphs];
   const maskBoxes = textComplete && photos.length ? [...exactBoxes, ...maskPieces, ...patchBoxes(photos, width, height)] : [...exactBoxes, ...maskPieces];
-  append(plain, patchBoxes(unboxedMarks(data, width, height, maskBoxes, readUnboxed, textComplete ? [] : photos), width, height));
+  const unboxed = unboxedMarks(data, width, height, maskBoxes, readUnboxed, textComplete ? [] : photos);
+  if (!unboxed) throw Object.assign(fault('JXL_LIMIT', 'text marks: budget exhausted'), {[MARKS_SPENT]: true});
+  append(plain, patchBoxes(unboxed, width, height));
   let {groups, covered} = readMarks();
   if (photos.length && groups.length) {
     let dropped = false;
@@ -327,12 +365,12 @@ const MARKS_SPENT = Symbol('marks spent');
 function unboxedSourceMarks(data, width, height, y0, h) {
   const part = data.subarray(y0 * width * 4, (y0 + h) * width * 4);
   const marks = capturePatchMarks(pixelKeys(part), width, h, MARK_LONG, 1 << 16, 1);
-  if (!marks) throw Object.assign(fault('JXL_LIMIT', 'text marks: budget exhausted'), {[MARKS_SPENT]: true});
+  if (!marks) return null;
   const small = [];
   for (let i = 0; i < marks.length; i += 4) if (Math.min(marks[i + 2], marks[i + 3]) <= MARK_SIDE) small.push(marks[i], marks[i + 1] + y0, marks[i + 2], marks[i + 3]);
   return captureMarkStrokes(data, width, height, y0, h, Int32Array.from(small));
 }
-function unboxedMarks(data, width, height, boxes, readSource = null, photos = []) {
+export function unboxedMarks(data, width, height, boxes = [], readSource = null, photos = []) {
   const rows = Math.max(1, Math.floor(UNBOXED_PIXELS / width)), boxed = new Uint8Array(Math.min(height, rows) * width), out = [];
   for (let y0 = 0; y0 < height; y0 += rows) {
     const h = Math.min(rows, height - y0), strip = boxed.subarray(0, h * width);
@@ -342,6 +380,7 @@ function unboxedMarks(data, width, height, boxes, readSource = null, photos = []
       for (let y = top; y < end; y++) strip.fill(1, (y - y0) * width + b.x, (y - y0) * width + b.x + b.w);
     }
     const sourceMarks = readSource ? readSource(y0, h) : unboxedSourceMarks(data, width, height, y0, h);
+    if (!sourceMarks) return null;
     const {facts, grounded} = captureMarkFacts(data, width, y0, h, strip, sourceMarks);
     for (let q = 0; q < sourceMarks.length; q++) {
       const {x, y, w, h: mh, ground} = sourceMarks[q], {open, lo, hi} = facts[q];
@@ -554,7 +593,7 @@ export function* patchedPageSteps(source, width, height, {quality, regions = [],
   let laidOut = null;
   const rowsOf = () => laidOut ??= (() => {
     const data = masks.length ? inkFilled(source, width, masks, withoutText?.data) : source;
-    return fusedFrameRows(data, width, dx, dy, placedBoxes);
+    return rawFrameRows(data, width, dx, dy, placedBoxes);
   })();
   const targets = regions.flatMap(r => {
     if (!photoRects.length || photoRects.length > 256) return [r];

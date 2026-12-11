@@ -198,7 +198,8 @@ With a letter capital the paragraph opens on three lines. <!--md-layout:v1 align
 
 - `align=justify` alone stays native. `lang` sets the language, otherwise the device's language applies.
 - Prose only. No characters are added. A paragraph open for editing stays native.
-- Fit, for an admitted read-only paragraph, prefers whole words. Spaces run 60–180% of natural. At most two
+- Fit, by Rapier Justifier (MIT), for an admitted read-only paragraph, prefers whole words. A Latin, Greek or Cyrillic
+  line moves its letters by at most a sixtieth of an em before its spaces. Spaces run 60–180% of natural. At most two
   discretionary endings come in a row. The last line's first word is whole and the last line is unstretched.
 - Hyphenation: three graphemes each side, one split per word. `en` and `en-US` use the bundled American patterns.
   Other languages use native offline dictionaries, else native. The hyphen is the face's hyphen-minus. An authored

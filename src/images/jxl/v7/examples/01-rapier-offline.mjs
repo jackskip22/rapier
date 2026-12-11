@@ -1,6 +1,6 @@
 import {feature, pixels, same, assert} from './helpers.mjs';
 export async function run({dist, observe}) {
-  const {encode} = await feature(dist), offline = await feature(dist, 'upload');
+  const {encode} = await feature(dist, 'max'), offline = await feature(dist, 'upload');
   const input = pixels(), before = {...input, data: input.data.slice()}, options = {fidelity: 'exact', effort: 1};
   const pending = [encode(input, options), offline.encode(input, options)];
   input.data.fill(0);

@@ -2,13 +2,13 @@
 import {BitWriter, ceilLog2} from './bits.mjs';
 import {hybridToken, writeUintConfig} from './prefix.mjs';
 import {SCREEN_INTEGER_CONFIGS} from './screen-codes.mjs';
-import {learnedModel, learnedModelSteps, letGoTrees} from './capture-trees.mjs';
+import {learnedModel, learnedModelSteps, letGoTrees, warmLearnedPlanes} from './capture-trees.mjs';
 import {colourTransform} from './rct-fill.mjs';
 import {fault} from './fault.mjs';
 import {reverseAlias, shapeHistogram, writeModularAnsHeader, SYMBOL_BITS} from './ans-core.mjs';
 import './kernels.mjs';
-import {captureAnsTokens, captureAnsWrite, capturePrices} from './capture-kernels.mjs';
-import {ANS_FIT, mergeCounts as joined, sharedHistograms, valueCounts} from './capture-modular-stream.mjs';
+import {captureAnsPrices, captureAnsTokens, captureAnsWrite} from './capture-kernels.mjs';
+import {ANS_FIT, ANS_FIT_ROWS, mergeCounts as joined, sharedHistograms, valueCounts} from './capture-modular-stream.mjs';
 import {writeSmallestContextMap} from './context-map.mjs';
 
 export {captureAnsTokens};
@@ -38,10 +38,8 @@ const SPARE = [0, 0, 0];
 
 function clusterModel(literals, trials = 3) {
   const ranked = [];
-  for (let at = 0; at < ANS_FIT.length; at += 64) {
-    const some = ANS_FIT.slice(at, at + 64), prices = capturePrices(some, literals);
-    for (let c = 0; c < some.length; c++) if (prices[c * 2 + 1] < 256) ranked.push({config: some[c], estimate: prices[c * 2]});
-  }
+  const prices = captureAnsPrices(ANS_FIT_ROWS, literals);
+  for (let c = 0; c < ANS_FIT.length; c++) if (prices[c * 2 + 1] < 256) ranked.push({config: ANS_FIT[c], estimate: prices[c * 2]});
   ranked.sort((a, b) => a.estimate - b.estimate);
   let best = null;
   for (const {config} of ranked.slice(0, trials)) {
@@ -274,6 +272,6 @@ function lengthConfig(live, room) {
 
 export const CAPTURE_ANS = /* @__PURE__ */ Object.freeze({tokens: captureAnsTokens, write: writeCaptureAns, distanceConfig, lengthConfig});
 export const CAPTURE_TOOLS_COMPLETE = /* @__PURE__ */ Object.freeze({top: 9, next: null, ans: CAPTURE_ANS,
-  signs: !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true), trees: Object.freeze({model: learnedModel, steps: learnedModelSteps, letGo: letGoTrees}), transform: (typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) ? colourTransform : null, gpu: Object.freeze({pixels: 1 << 20})});
+  signs: !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true), trees: /* @__PURE__ */ Object.freeze({model: learnedModel, steps: learnedModelSteps, letGo: letGoTrees, warm: warmLearnedPlanes}), transform: (typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) ? colourTransform : null, gpu: /* @__PURE__ */ Object.freeze({pixels: 1048576})});
 
 export const writeCrossChannelAnsWide = (models, live, index, contextMap, pieces) => writeCrossChannelAns(models, live, index, contextMap, pieces, true, 96);

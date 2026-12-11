@@ -303,7 +303,7 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		for (const source of rows) {
 			if (!source.length) continue;
 			const row = { ...source };
-			const prior = out[out.length - 1];
+			const prior = out.at(-1);
 			if (prior && prior.length + row.length <= MERGE_CHARS) {
 				const text = pieceText(prior) + pieceText(row);
 				const buffer = addBuffer(text);

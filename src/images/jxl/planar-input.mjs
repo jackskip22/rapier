@@ -33,11 +33,14 @@ export function admitChannelPrecision(data, options) {
   return {data: words, bitDepth, exponentBits, sampleFormat};
 }
 
+const DISCRETE_CHANNEL = /(?:^|[^a-z0-9])(?:labels?|indices|index|ids?)(?:$|[^a-z0-9])/i;
+
 export function admitExtraChannels(extraChannels, width, height, upsampling = 1) {
   if (!Array.isArray(extraChannels) || extraChannels.length > 256) throw fault('JXL_INPUT', 'extraChannels: array <=256');
   return extraChannels.map((entry, index) => {
     requireChannelObject(entry, 'Extra channel ' + index);
-    const kind = extraChannelType(new Map(Object.entries(entry)).get('type')), dimShift = checkInteger(entry.dimShift ?? 0, 0, 3, 'dimShift');
+    const fields = new Map(Object.entries(entry));
+    const kind = extraChannelType(fields.get('type')), dimShift = checkInteger(entry.dimShift ?? 0, 0, 3, 'dimShift');
     if (entry.alphaPremultiplied !== undefined && kind !== 0 || entry.spotColor !== undefined && kind !== 2 || entry.cfaChannel !== undefined && kind !== 5)
       throw fault('JXL_INPUT', 'alpha/spot/CFA: matching channel type');
     const factor = channelUpsampling(entry.upsampling ?? Math.max(1, upsampling / channelPowers[dimShift]), 'Extra-channel upsampling');
@@ -53,6 +56,23 @@ export function admitExtraChannels(extraChannels, width, height, upsampling = 1)
     const channel = {...admitChannelPrecision(entry.data, entry), width: Math.ceil(width / total), height: Math.ceil(height / total),
       shift: 31 - Math.clz32(total / upsampling), kind, dimShift, factor, name, alphaPremultiplied: !!entry.alphaPremultiplied, spotColor, cfaChannel};
     if (channel.data.length !== channel.width * channel.height) throw fault('JXL_INPUT', 'extra channel ' + index + ': samples width*height');
+    const rawTolerance = fields.get('tolerance');
+    const tolerance = rawTolerance === undefined ? 0 : checkInteger(rawTolerance, 0, 1073741823, 'tolerance');
+    let step = 1;
+    if (tolerance) {
+      if (channel.exponentBits) throw fault('JXL_INPUT', 'tolerance: integer extra channels only');
+      if (kind === 3 || kind === 5 || DISCRETE_CHANNEL.test(name.replace(/([a-z0-9])([A-Z])/g, '$1 $2')))
+        throw fault('JXL_INPUT', 'tolerance: labels and indices stay exact');
+      const maximum = channelPowers[channel.bitDepth] - 1, bound = Math.min(tolerance, maximum);
+      step = 2 * bound + 1;
+      const cap = channel.bitDepth === 31 ? Math.floor(maximum / step) * step : Infinity;
+      if (channel.bitDepth === 31 && maximum - cap > tolerance) throw fault('JXL_INPUT', 'tolerance: 31-bit step exceeds int32');
+      const src = channel.data, quantized = new Int32Array(src.length);
+      for (let i = 0; i < src.length; i++) quantized[i] = Math.min(cap, Math.floor((src[i] + bound) / step) * step);
+      channel.data = quantized;
+    }
+    channel.tolerance = tolerance;
+    channel.step = step;
     return channel;
   });
 }

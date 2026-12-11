@@ -1,3 +1,4 @@
+import {EDGE} from '../admit.mjs';
 import {check, dimensions, fail, object, typedName, unknownOption} from './primitives.mjs';
 import {admitSamples} from './surface.mjs';
 import {drain} from './common.mjs';
@@ -34,12 +35,13 @@ function refuseLost(kind, image) {
   if (NO_EXTRA_CHANNELS.includes(kind) && image.extraChannels !== undefined && !(Array.isArray(image.extraChannels) && !image.extraChannels.length))
     throw fail('JXL_UNSUPPORTED', `${kind} extra channels: kind 'photo' or 'channels'`);
 }
-export function admitFormat(request, options) {
+const SUB_PICTURE_KINDS = ['channels', 'patch-composition', 'patches'];
+export function admitFormat(request, options, maxPixels) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) throw fail('JXL_INPUT', "format request: {kind}");
   options = object(options);
   if (!KINDS.includes(request.kind)) throw fail('JXL_OPTIONS', "kind: 'photo', 'channels', 'layers' or 'atlas'");
   for (const key of Object.keys(options)) if (!TAKES[request.kind].includes(key)) throw unknownOption(key, options, `${request.kind} option`);
-  if (PIXEL_KINDS.includes(request.kind)) { refuseDescription(options, `a ${request.kind} request's options`); admitSamples(request); }
+  if (PIXEL_KINDS.includes(request.kind)) { refuseDescription(options, `a ${request.kind} request's options`); admitSamples(request, maxPixels); }
   if (options.effort !== undefined && (!Number.isInteger(options.effort) || options.effort < 1 || options.effort > 9))
     throw fail('JXL_OPTIONS', options.effort === 10 ? "effort 10: import {encode} from 'jpegxl/max'" : 'effort: integer 1-9');
   if (options.fidelity === undefined) return;
@@ -52,6 +54,18 @@ export function admitFormat(request, options) {
   }
 }
 const isFloat16 = value => typedName.call(value) === 'Float16Array';
+export function extraTolerance(request, options) {
+  const maxOf = list => Array.isArray(list) ? list.reduce((m, entry) => Math.max(m, Number.isInteger(entry?.tolerance) && entry.tolerance > 0 ? entry.tolerance : 0), 0) : 0;
+  const image = request?.image ?? request;
+  let bound = maxOf(options?.preview?.extraChannels);
+  if (request?.kind === 'channels' || request?.kind === 'photo') bound = Math.max(bound, maxOf(image?.extraChannels));
+  else if (request?.kind === 'layers' && Array.isArray(image?.layers)) for (const layer of image.layers) bound = Math.max(bound, maxOf(layer?.image?.extraChannels));
+  else if (request?.kind === 'patch-composition') {
+    bound = Math.max(bound, maxOf(image?.base?.image?.extraChannels));
+    if (Array.isArray(image?.references)) for (const ref of image.references) bound = Math.max(bound, maxOf(ref?.image?.extraChannels));
+  }
+  return bound;
+}
 function normalizeFloat16Picture(picture) {
   if (!picture || !isFloat16(picture.data)) return picture;
   if (picture.sampleFormat !== undefined && picture.sampleFormat !== 'float16') throw fail('JXL_INPUT', "Float16Array: sampleFormat float16");
@@ -67,7 +81,10 @@ export async function author(request, options, hooks) {
   for (const frame of sized) dimensions(frame.width, frame.height, hooks.maxPixels);
   const finish = iterator => drain(iterator, hooks);
   if (PIXEL_KINDS.includes(request.kind)) { refuseLost(request.kind, image); image = normalizeFloat16Picture(image); }
-  const {fidelity, ...rest} = options, codec = PIXEL_KINDS.includes(request.kind) ? {...rest, ...described(image)} : {...rest};
+  const {fidelity, ...rest} = options;
+  const codec = {...(PIXEL_KINDS.includes(request.kind) ? {...rest, ...described(image)} : rest),
+    ...(hooks.maxPixels !== undefined && SUB_PICTURE_KINDS.includes(request.kind) && {maxPixels: hooks.maxPixels})};
+  const limits = hooks.maxPixels !== undefined ? {edge: EDGE, pixels: hooks.maxPixels} : undefined;
   if (request.kind === 'patch-composition') {
     const mapFrame = frame => frame?.image ? {...frame, image: normalizeFloat16Picture(frame.image)} : frame;
     if (isFloat16(image.base?.image?.data) || image.references?.some(ref => isFloat16(ref?.image?.data))) codec.sampleFormat ??= 'float16';
@@ -78,13 +95,17 @@ export async function author(request, options, hooks) {
     image = {...image, frames: image.frames.map(frame => ({...frame, data: new Uint16Array(frame.data.buffer, frame.data.byteOffset, frame.data.length)}))};
     codec.sampleFormat = 'float16';
   }
-  if (fidelity !== undefined) { const read = encodeFidelity(fidelity); codec.quality = read.qualityIntent !== undefined ? read.qualityIntent * 100 : read.quality; }
+  if (fidelity !== undefined) {
+    const read = encodeFidelity(fidelity);
+    codec.quality = read.qualityIntent !== undefined ? read.qualityIntent * 100 : read.quality;
+    if (codec.quality === 100 && extraTolerance(request, codec) > 0) throw fail('JXL_OPTIONS', "fidelity conflict: 'exact' or tolerance");
+  }
   if ((request.kind === 'graphics' || request.kind === 'palette') && codec.effort !== undefined) codec.screenEffort = codec.effort;
   if (request.kind === 'profile' && codec.effort > 2) codec.effort = 2;
   check(hooks.signal);
   switch (request.kind) {
     case 'channels': return finish(encodeChannelsSteps(image, codec));
-    case 'layers': return finish(encodeLayersSteps(image, codec));
+    case 'layers': return finish(encodeLayersSteps(image, codec, limits));
     case 'patch-composition': return finish(encodePatchCompositionSteps(image, codec));
     case 'patches': return finish(encodePatchesSteps(image.data, image.width, image.height, codec));
     case 'splines': return finish(encodeSplinesSteps(image.data, image.width, image.height, codec));

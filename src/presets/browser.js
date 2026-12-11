@@ -103,7 +103,7 @@ _rapierPresetPart = (() => {
   const isPageTemplate = record => record.content?.scope === 'document' && isPage(record.content.text);
   const ELEMENT = /^!\[([^\]\n]*)\]\[element\] <!--md-layout:v1 [^>\n]*-->\n\n\[element\]: (data:image\/svg\+xml;base64,[A-Za-z0-9+/]+=*)\n$/;
   const ownElement = record => record.content?.scope === 'selection' && !record.presentation && ELEMENT.exec(record.content.text);
-  const svgOf = url => new TextDecoder().decode(Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), character => character.charCodeAt(0)));
+  const svgOf = url => new TextDecoder().decode(Uint8Array.fromBase64(url.slice(url.indexOf(',') + 1)));
   const own = test => Object.values(shelf.values('preset/')).flatMap(record => { try { const admitted = owner.admitPreset(record); return test(admitted) ? [admitted] : []; } catch (_) { return []; } });
   async function startText(name, text, stamp) {
     stamp = await leaveLine(stamp);
@@ -133,7 +133,7 @@ _rapierPresetPart = (() => {
     try {
       const url = image && _rapierDrawImageDataUrl(image);
       if (!url || !/^data:image\/svg\+xml;base64,/i.test(url)) throw new Error('Only an SVG picture can be an Element.');
-      return await keepElement(Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), character => character.charCodeAt(0)), name);
+      return await keepElement(Uint8Array.fromBase64(url.slice(url.indexOf(',') + 1)), name);
     } catch (error) { showToast(_rapierErrorWords(error, 'Couldn’t save that.'), 'error'); return false; }
   }
   const chooseFile = (accept, then) => {
@@ -145,7 +145,7 @@ _rapierPresetPart = (() => {
   };
   const gallery = {tab: 'borders', group: {}, scroll: {}};
   function open(capture, {place = null} = {}) {
-    const overlay = document.createElement('div'), box = document.createElement('div');
+    const overlay = document.createElement('dialog'), box = document.createElement('div');
     overlay.id = 'rapier-starters'; overlay.className = 'link-dialog__overlay';
     box.className = 'link-dialog rapier-gallery'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Starters'); overlay.append(box);
     let active = true, busy = false;

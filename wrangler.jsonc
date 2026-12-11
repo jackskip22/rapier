@@ -2,17 +2,57 @@
   "name": "rapier",
   "compatibility_date": "2026-08-08",
   "workers_dev": false,
-  // Dedicated pages are static files named by _redirects. Assets answer them, including
-  // trailing-slash redirects, and the worker is not invoked for those requests. An address no asset
-  // matches gets the 404 page from the assets too, so the worker runs only for the routes it takes
-  // first: the feedback endpoint and the converter's tab addresses (/jxl/<tab> to /jxl#<tab>).
+  // Dedicated pages are static files named by _redirects. Static Assets answer them directly, including trailing-slash
+  // redirects, at zero Worker request cost. The Worker runs first only for routes that execute server code: feedback, Rapier
+  // Pro's webhook, restore and thanks page, Cloudflare Sync setup, GitHub App OAuth exchange, converter tab query redirects
+  // (/jxl/<tab> to /jxl#<tab>), the live rapier-jxl documentation (/jxl/docs and /jxl/docs/*), and encrypted signature relays
+  // (/signature/s/*).
   "main": "door-worker.js",
+  // The GitHub App's public Client ID and Web Push VAPID placeholders. Secrets (GITHUB_CLIENT_SECRET, VAPID_PRIVATE_KEY) live
+  // only in Cloudflare Worker secrets, never here. A text variable set in the dashboard is dropped by the next deploy, so public
+  // values and placeholders live in this file (6 Dec 17:2x).
+  "vars": {
+    "GITHUB_CLIENT_ID": "Iv23liOJVS6E01tCaN5Y",
+    "VAPID_PUBLIC_KEY": "",
+    "VAPID_SUBJECT": "mailto:hello@rapier.website"
+  },
   "assets": {
     "directory": "./site",
     "binding": "ASSETS",
     "html_handling": "none",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/api/feedback", "/jxl/animated", "/jxl/animated/", "/jxl/xr", "/jxl/xr/", "/jxl/glitch", "/jxl/glitch/"]
+    "run_worker_first": [
+      "/api/feedback",
+      "/api/pro/webhook",
+      "/api/pro/restore",
+      "/api/sync/cloudflare/*",
+      "/api/github/oauth/token",
+      "/api/github/oauth/refresh",
+      "/pro/thanks",
+      "/pro/thanks/",
+      "/jxl/animated",
+      "/jxl/animated/",
+      "/jxl/xr",
+      "/jxl/xr/",
+      "/jxl/glitch",
+      "/jxl/glitch/",
+      "/jxl/docs",
+      "/jxl/docs/*",
+      "/signature/s/*"
+    ]
   },
+  // Hourly scheduled cleanup removes expired rows from signature_links on Workers Free.
+  "triggers": {
+    "crons": ["17 * * * *"]
+  },
+  // Minute-window edge admission per hashed client IP: counted in the isolate at zero cost on Workers Free, before any
+  // upstream fetch or D1 write. Namespace IDs stay distinct from rapier-mcp (1091, 1092).
+  "ratelimits": [
+    {"name": "SYNC_SETUP_CALLS", "namespace_id": "1093", "simple": {"limit": 30, "period": 60}},
+    {"name": "GITHUB_OAUTH_CALLS", "namespace_id": "1094", "simple": {"limit": 20, "period": 60}},
+    {"name": "FEEDBACK_CALLS", "namespace_id": "1095", "simple": {"limit": 10, "period": 60}},
+    {"name": "RESTORE_CALLS", "namespace_id": "1096", "simple": {"limit": 20, "period": 60}},
+    {"name": "WEBHOOK_CALLS", "namespace_id": "1097", "simple": {"limit": 120, "period": 60}}
+  ],
   "d1_databases": [{"binding":"FEEDBACK_DB","database_name":"rapier-feedback","database_id":"e21b2e17-bd85-4b04-80a4-b5ef0aa7513e"}]
 }

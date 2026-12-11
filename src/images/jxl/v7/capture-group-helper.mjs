@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 import {captureGroupBytes, compileCaptureKernels} from '../capture-codec.mjs';
-import {regionFrameBytes} from '../capture-photo.mjs';
+import {regionFrameBytes, setRegionFrameHook} from '../capture-photo.mjs';
+import {regionLexerFrameBytes} from '../photo-rgb.mjs';
 import {photoKernels} from '../capture-kernels.mjs';
 import '../kernels.mjs';
+if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true)) setRegionFrameHook(regionLexerFrameBytes);
 import {CAPTURE_TOOLS_COMPLETE} from '../capture-ans.mjs';
-import {configureModules} from '../wasm-modules.mjs';
+import {seedModules} from '../wasm-modules.mjs';
 import {WORKER_PROTOCOL} from './protocol.mjs';
 
 const nodePort = () => { try { return globalThis.process?.getBuiltinModule?.('node:worker_threads')?.parentPort; } catch { return undefined; } };
@@ -15,7 +17,7 @@ let ready = null;
 const serve = data => {
   if (data?.groupsInit) {
     ready = (async () => {
-      if (data.wasmModules) configureModules(data.wasmModules);
+      if (data.wasmModules) seedModules(data.wasmModules);
       if (!await compileCaptureKernels()) throw new Error('The capture kernels did not compile in this helper.');
     })();
     ready.then(() => post({configured: true}), () => post({refused: true}));

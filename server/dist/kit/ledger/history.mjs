@@ -3,7 +3,7 @@ import {_rapierTransformSplices, _rapierValidMetadata, _rapierTransformMetadata,
 import {projectInverseSource} from './inverse-source.mjs';
 import {sourceView, HistorySource} from './source.mjs';
 import {textRootParts, rootAfter} from './hash.mjs';
-import {authoredHistory, authoredPlacements} from './transport.mjs';
+import {authoredHistory, authoredPlacements} from './transport-core.mjs';
 import {plainData, canonicalJSON} from './data.mjs';
 import {evaluateWill} from '../../agent/will.mjs';
 

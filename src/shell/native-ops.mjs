@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-export const NATIVE_HOSTS = Object.freeze(['android', 'windows', 'standin']);
+import {PRO_RECEIPT_KEYS} from '../family/pro-state.mjs';
+
+export const NATIVE_HOSTS = Object.freeze(['android', 'windows', 'standin', 'ios']);
 
 const ALL = Object.freeze(['android', 'windows', 'standin']);
 const ANDROID_STANDIN = Object.freeze(['android', 'standin']);
 const ANDROID_WINDOWS = Object.freeze(['android', 'windows']);
 const ANDROID = Object.freeze(['android']);
 const WINDOWS = Object.freeze(['windows']);
+const IOS = Object.freeze(['ios']);
 const NO_ARGS = Object.freeze({});
 const NO_KEYS = Object.freeze([]);
 const NO_DIFFS = Object.freeze([]);
@@ -27,7 +30,7 @@ function op(name, hosts, args, result, purpose, options = {}) {
 
 const MEDIA_RESULT = ['id', 'key', 'position', 'duration', 'paused', 'ended', 'speed', 'error'];
 const STAT_RESULT = ['size', 'modified', 'missing'];
-const PRO_RESULT = ['available', 'unlocked', 'billingStatus', 'purchasePending', 'acknowledgementPending', 'message'];
+const PRO_RESULT = PRO_RECEIPT_KEYS;
 const RESOURCE_RESULT = ['pack', 'status', 'progress', 'error', 'plugins', 'words'];
 const REMINDER_STATE_RESULT = ['notificationsAllowed', 'exact', 'blocked'];
 
@@ -39,9 +42,10 @@ const ENTRIES = [
 		'currentFileGeneration', 'pro', 'support', 'windowInsets', 'installation', 'accent',
 	], 'Read the native host bootstrap capabilities, bindings, entitlements and window state.', {
 		disagreements: [
-			'windows omits Android-only bootstrap fields (resources, partPacks, notesBackupSettings, waterPro, launcherIcon, saveRecoveryPending, recoveryAutoResume, support, windowInsets, installation) because desktop bundles resources in RCDATA and has no Play packs, Android cloud backup, launcher-icon aliases or system window insets; PlatformState() leaves notesPin off because MSIX VFS redirects FOLDERID_Programs out of Start Menu and versioned WindowsApps .lnk targets break across Store updates (note-shortcuts.h:51,88), and leaves syncTransport off because desktop OAuth client IDs are unregistered in this cut (sync-native.h:202,217)',
+			'windows omits Android-only bootstrap fields (partPacks, notesBackupSettings, waterPro, launcherIcon, saveRecoveryPending, recoveryAutoResume, support, windowInsets, installation) because desktop has no Play part packs, Android cloud backup, launcher-icon aliases or system window insets; PlatformState() leaves notesPin off because MSIX VFS redirects FOLDERID_Programs out of Start Menu and versioned WindowsApps .lnk targets break across Store updates (note-shortcuts.h:51,88), and leaves syncTransport off because desktop OAuth client IDs are unregistered in this cut (sync-native.h:202,217)',
 			'android and standin omit accent because only the Windows Watercolor app takes the person\'s Windows accent color (shell/platform.js, the owner 25 Nov ~17:25 AWST)',
-			'standin baseState() sets pro to {unlocked, state} instead of {available, unlocked, billingStatus, purchasePending, ...} and waterPro to {unlocked: false} instead of {available, features}',
+			'pro is the six-key receipt on every host (family/pro-state.mjs PRO_RECEIPT_KEYS), and windows sets it only when the Store sells Pro for this app (StoreSellsPro) because a free Store app has no add-on to read',
+			'standin baseState() sets waterPro to {unlocked: false} instead of {available, features}',
 		],
 	}),
 	op('page.ready', ALL, {}, [], 'Tell the native host the editor document is interactive and ready for deferred work and receipts.'),
@@ -67,6 +71,9 @@ const ENTRIES = [
 		disagreements: ['windows leaves newWindow off because a person would see a new choice on Windows, which waits for the owner\'s word with pictures; the handler answers'],
 	}),
 	op('document.dirty', ALL, { dirty: 'boolean' }, [], 'Publish whether the open document has unsaved edits that block unconfirmed close.'),
+	op('controls.describe', IOS, {}, [], 'Send the native studio the page\'s Watercolor control registry.'),
+	op('controls.state', IOS, {}, [], 'Send the native studio the Watercolor controls\' live values.'),
+	op('controls.result', IOS, { requestId: 'string' }, [], 'Answer the native studio\'s controls.invoke with its outcome.'),
 	op('document.title', WINDOWS, { title: 'string' }, [], 'Update the native desktop window title for the active document.'),
 	op('operations.listed', ANDROID_STANDIN, { tools: 'array' }, [], 'Publish the page tool definitions to the Android on-device agent bridge.'),
 	op('operations.result', ANDROID_STANDIN, {
@@ -158,12 +165,12 @@ const ENTRIES = [
 
 	op('resources.status', ALL, { id: 'string' }, RESOURCE_RESULT, 'Read the install state of the plug-in pack carrying a resource id.', {
 		disagreements: [
-			'windows omits pack, progress, error, plugins and words because desktop plug-in resources are embedded in executable RCDATA and always return {status: "ready"}; standin returns {status: "absent", progress: 0} when pluginPacks is unset (host.mjs:259)',
+			'Windows omits pack, progress, error, plugins and words for embedded resources because their bytes are in executable RCDATA and always ready. Windows optional packages and Android return {pack, status, progress, error, plugins, words}. The standin returns {status: "absent", progress: 0} when pluginPacks is unset.',
 		],
 	}),
 	op('resources.ensure', ALL, { id: 'string' }, RESOURCE_RESULT, 'Download or verify the plug-in pack carrying a resource id.', {
 		disagreements: [
-			'windows omits pack, progress, error, plugins and words because desktop plug-in resources are embedded in executable RCDATA and always return {status: "ready"}',
+			'Windows omits pack, progress, error, plugins and words for embedded resources because their bytes are in executable RCDATA and always ready. Windows optional packages, Android and standin return {pack, status, progress, error, plugins, words}.',
 		],
 	}),
 	op('resources.remove', ANDROID_STANDIN, { id: 'string' }, RESOURCE_RESULT, 'Request removal of an on-demand Google Play plug-in pack.'),
@@ -178,21 +185,9 @@ const ENTRIES = [
 	], 'Delete allowlisted expired staging, temporary Note files and old acknowledged shares.'),
 	op('storage.cancel', ANDROID_STANDIN, {}, [], 'Cancel an active Android storage count or temporary-files cleanup.'),
 
-	op('pro.purchase', ANDROID_WINDOWS, {}, PRO_RESULT, 'Start a native store purchase flow for Rapier Pro.', {
-		disagreements: [
-			'windows omits acknowledgementPending and always includes message because Microsoft Store durable add-ons require no client acknowledgement and ProAsync/ProStateOf is owned by the FACTORY F4/S3 Store purchase lane',
-		],
-	}),
-	op('pro.restore', ANDROID_WINDOWS, {}, PRO_RESULT, 'Restore and re-query the user Rapier Pro store entitlement.', {
-		disagreements: [
-			'windows omits acknowledgementPending and always includes message because Microsoft Store durable add-ons require no client acknowledgement and ProAsync/ProStateOf is owned by the FACTORY F4/S3 Store purchase lane',
-		],
-	}),
-	op('pro.refresh', ALL, {}, [...PRO_RESULT, 'state'], 'Refresh the cached Rapier Pro entitlement state from the native store.', {
-		disagreements: [
-			'windows omits acknowledgementPending and state because Microsoft Store durable add-ons require no client acknowledgement and ProAsync/ProStateOf is owned by the FACTORY F4/S3 Store purchase lane; standin returns {unlocked, state} (host.mjs:87, 174)',
-		],
-	}),
+	op('pro.purchase', ANDROID_WINDOWS, {}, PRO_RESULT, 'Start a native store purchase flow for Rapier Pro.'),
+	op('pro.restore', ANDROID_WINDOWS, {}, PRO_RESULT, 'Restore and re-query the user Rapier Pro store entitlement.'),
+	op('pro.refresh', ALL, {}, PRO_RESULT, 'Refresh the cached Rapier Pro entitlement state from the native store.'),
 	op('pro.review', ANDROID, { code: 'string' }, PRO_RESULT, 'Redeem a Google Play review access code on the native entitlement owner.'),
 	op('support.state', ANDROID_STANDIN, {}, [
 		'available', 'products', 'billingStatus', 'purchasePending', 'consumptionPending', 'product', 'message',
@@ -450,13 +445,17 @@ const ENTRIES = [
 	op('sync.resume', ANDROID, { destination: 'string' }, ['verifiedObjects', 'keptObjects'], 'Resume Android Rapier Sync courier transfers for an approved plain destination.'),
 	op('sync.status', ANDROID_STANDIN, {}, ['state', 'listing', 'ready'], 'Read Android Rapier Sync companion installation and readiness state.'),
 	op('sync.cancel', ANDROID_STANDIN, { transfer: 'string' }, [], 'Cancel and delete staging for an open Android sync transfer.'),
-	op('sync.plain.status', ANDROID_STANDIN, {}, ['offered', 'destinations'], 'List approved plain-file sync destinations from the Android companion.'),
+	op('sync.plain.status', ANDROID_STANDIN, {}, ['offered', 'outbox', 'destinations'], 'List approved plain-file sync destinations from the Android companion.'),
 	op('sync.plain.list', ANDROID, { destination: 'string', area: 'string' }, ['files'], 'List remote files and revisions in a plain-sync destination area.'),
+	op('sync.plain.locate', ANDROID, { destination: 'string', area: 'string', id: 'string', operationId: 'string?' },
+		['missing', 'name', 'rev', 'size', 'id'], 'Read the original provider item in its approved folder.'),
+	op('sync.plain.move', ANDROID, { destination: 'string', area: 'string', from: 'string', to: 'string', id: 'string', ifRev: 'string', operationId: 'string' },
+		['name', 'rev', 'size', 'id'], 'Rename one provider item at its observed revision.'),
 	op('sync.plain.get.begin', ANDROID, {
 		destination: 'string',
 		area: 'string',
 		name: 'string',
-	}, ['missing', 'transfer', 'size', 'rev', 'sha256'], 'Stage a remote plain-sync file into native no-backup storage for chunked reading.'),
+	}, ['missing', 'transfer', 'size', 'rev', 'sha256', 'name', 'id'], 'Stage a remote plain-sync file into native no-backup storage for chunked reading.'),
 	op('sync.plain.get.chunk', ANDROID, {
 		transfer: 'string',
 		offset: 'number',
@@ -484,6 +483,38 @@ const ENTRIES = [
 		name: 'string',
 		ifRev: 'string',
 	}, ['removed'], 'Delete a remote plain-sync file at its expected revision via Rapier Sync.'),
+
+	op('sync.detach', ANDROID, {}, [], 'RapierSyncCourier closes the page renderer while the companion retains committed custody.'),
+	op('sync.plain.enqueue.begin', ANDROID, {
+		destination: 'string', area: 'string', name: 'string', size: 'number', sha256: 'string',
+		ifAbsent: 'boolean?', ifRev: 'string?', operationId: 'string', op: 'string',
+		batchId: 'string', batchIndex: 'number', batchSize: 'number', dependencies: 'array',
+	}, ['transfer'], 'RapierSyncCourier stages one core-declared immutable operation for PlainOutbox custody.'),
+	op('sync.plain.enqueue.end', ANDROID, { transfer: 'string' }, [
+		'queued', 'operationId', 'state', 'sha256', 'size', 'op', 'batchId', 'batchIndex', 'batchSize', 'rev', 'code',
+	], 'RapierSyncSession verifies exact PlainOutbox custody and returns its immutable operation receipt.'),
+	op('sync.plain.batch.commit', ANDROID, {
+		destination: 'string', batchId: 'string', operationIds: 'array',
+	}, ['committed', 'batchId', 'count'], 'RapierSyncSession admits the complete ordered PlainOutbox manifest declared by the core.'),
+	op('sync.plain.batch.retire', ANDROID, {
+		destination: 'string', batchId: 'string', operationIds: 'array', sha256s: 'array',
+	}, ['retired', 'batchId', 'count'], 'RapierSyncSession requests an atomic whole-cohort never-dispatched proof without ACK or provider work.'),
+	op('sync.plain.github.batch.commit', ANDROID, {
+		destination: 'string', batchId: 'string', operationIds: 'array', place: 'string', expectedHead: 'string',
+	}, ['committed', 'batchId', 'count'], 'RapierSyncSession admits one immutable GitHub cohort at the core-declared place and expected head.'),
+	op('sync.plain.github.census', ANDROID, { destination: 'string' }, ['place', 'expectedHead', 'areas'],
+		'RapierSyncSession returns one complete GitHub snapshot with its public identity and observed head.'),
+	op('sync.plain.outbox.list', ANDROID, { destination: 'string' }, ['jobs', 'retirements', 'publications'],
+		'RapierSyncSession reads retained PlainOutbox jobs and receipts without provider access.'),
+	op('sync.plain.outbox.get.begin', ANDROID, { destination: 'string', operationId: 'string' }, [
+		'transfer', 'operationId', 'size', 'sha256',
+	], 'RapierSyncCourier opens exact PlainOutbox originals for the core to preserve before acknowledgement.'),
+	op('sync.plain.outbox.ack', ANDROID, {
+		destination: 'string', operationId: 'string', sha256: 'string', disposition: 'string',
+	}, ['acknowledged', 'operationId', 'sha256'], 'RapierSyncSession acknowledges a PlainOutbox receipt only after durable core settlement.'),
+	op('sync.plain.outbox.retire', ANDROID, {
+		destination: 'string', operationId: 'string', sha256: 'string',
+	}, ['retired', 'operationId', 'sha256'], 'RapierSyncSession durably fences one core-declared operation in PlainOutbox before Lock or Forget.'),
 	op('sync.bootstrap', WINDOWS, {}, ['schema', 'available', 'providers'], 'Read Windows native Sync provider registrations and qualification state.', {
 		disagreements: [
 			'windows leaves capability syncTransport off in PlatformState() because desktop OAuth provider client IDs are unregistered and Bootstrap() sets available: false in this cut (sync-native.h:202,217)',

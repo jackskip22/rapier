@@ -1,4 +1,5 @@
 import {serve, acceptsJxl as accepts} from 'rapier-jxl/serve';
+import {DEFAULT_TRANSFORM_QUALITY} from 'emdash/media/image-endpoint';
 import {isSharePreviewRequest} from './space-saver.mjs';
 
 const FILE = /^\/_emdash\/api\/media\/file\/([0-9A-HJKMNP-TV-Z]{26}(?:\.[0-9A-HJKMNP-TV-Z]{26})*\.(?:jpe?g|jpe|jfif|png|webp|avif))$/i;
@@ -51,7 +52,7 @@ function matchesQuality(result, format, requestedQuality) {
   if (format === 'png') return exact || result?.kept === 'pixels';
   if (requestedQuality === null) return true;
   const storedQuality = exact ? 100 : fidelity?.quality;
-  return requestedQuality === 85 || requestedQuality === storedQuality;
+  return requestedQuality === DEFAULT_TRANSFORM_QUALITY || requestedQuality === storedQuality;
 }
 
 export async function serveMedia({request, storage}) {
@@ -139,7 +140,7 @@ export async function serveWidth({request, storage, endpoint = '/_image'}) {
 
 export async function announceUpload(hooks, response, id = 'rapier-media') {
   if (![200, 201].includes(response.status) || typeof hooks?.getTypedHooks !== 'function' || typeof hooks.getContext !== 'function') return;
-  const data = (await response.clone().json().catch(() => null))?.data, item = data?.item ?? data;
+  const item = (await response.clone().json().catch(() => null))?.data?.item;
   if (!item?.id || typeof item.url !== 'string') return;
   const media = {id: item.id, filename: item.filename, mimeType: item.mimeType, size: item.size, url: item.url, createdAt: item.createdAt};
   for (const hook of hooks.getTypedHooks('media:afterUpload').filter(hook => hook.pluginId === id))
@@ -148,10 +149,8 @@ export async function announceUpload(hooks, response, id = 'rapier-media') {
 
 const activation = new WeakMap();
 
-const MEMORY_LIMIT = 10 * 1024 * 1024;
 let cacheHelper;
-const loadCacheHelper = () => cacheHelper ??= import('emdash/media/image-endpoint').then(
-  module => typeof module.cacheMediaResponse === 'function' ? module : null, () => null);
+const loadCacheHelper = () => cacheHelper ??= import('emdash/media/image-endpoint');
 export const useCacheHelper = module => { cacheHelper = module === undefined ? undefined : Promise.resolve(module); };
 
 function storageKeyOf(url) {
@@ -162,11 +161,10 @@ function storageKeyOf(url) {
 }
 
 async function tagOwn(response, url, cache) {
-  const key = storageKeyOf(url), helper = key && cache?.enabled ? await loadCacheHelper() : null;
-  if (helper) {
-    const size = Number(response.headers.get('content-length'));
-    helper.cacheMediaResponse(cache, key, Number.isFinite(size) && size > 0 ? size : undefined,
-      helper.MEMORY_ROUTE_CACHE_MAX_MEDIA_BYTES ?? MEMORY_LIMIT);
+  const key = storageKeyOf(url);
+  if (key && cache?.enabled) {
+    const helper = await loadCacheHelper();
+    helper.cacheMediaResponse(cache, key);
   }
   return response;
 }

@@ -11,12 +11,11 @@ function _rapierComposerHex(color) {
 	return /^#[0-9a-f]{6}$/.test(context.fillStyle) ? context.fillStyle : '#121212';
 }
 function _rapierComposerOpen(title, fill, onClose) {
-	const overlay = _rapierTextElement('div', 'link-dialog__overlay');
+	const overlay = _rapierTextElement('dialog', 'link-dialog__overlay');
 	overlay.id = 'rapier-composer';
+	overlay.setAttribute('role', 'dialog');
+	overlay.setAttribute('aria-label', title);
 	const panel = _rapierTextElement('div', 'link-dialog rapier-composer');
-	panel.setAttribute('role', 'dialog');
-	panel.setAttribute('aria-modal', 'true');
-	panel.setAttribute('aria-label', title);
 	const state = _rapierBeginEngineDialog(overlay, onClose);
 	const actions = _rapierTextElement('div', 'link-dialog__actions');
 	const cancel = _rapierTextElement('button', 'link-dialog__btn', 'cancel');
@@ -30,7 +29,7 @@ function _rapierComposerOpen(title, fill, onClose) {
 	return state;
 }
 
-const RAPIER_ORNAMENTS_URL = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.2.81/';
+const RAPIER_ORNAMENTS_URL = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-g-v1.3.1/';
 const _rapierOrnamentDoor = {providers: new Map(), allowed: new Set(), held: new Map(), bringing: new Map(), hubs: new Map(), plugins: new Map()};
 const RAPIER_ORNAMENT_FORMAT = 1;
 const _RAPIER_ORNAMENT_KINDS = Object.freeze({
@@ -482,7 +481,7 @@ function _rapierComposerRecolor() {
 	const image = _rapierImageRuntime.image, record = _rapierImageRecord(_rapierImageRuntime.blockId, _rapierImageRuntime.imageIndex);
 	const url = image && _rapierDrawImageDataUrl(image);
 	if (!record || !url) return;
-	const text = new TextDecoder().decode(Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), character => character.charCodeAt(0)));
+	const text = new TextDecoder().decode(Uint8Array.fromBase64(url.slice(url.indexOf(',') + 1)));
 	const current = RapierOrnaments.readElement(text);
 	if (!current) return;
 	const title = /<title>([^<]*)<\/title>/.exec(text)?.[1] || 'Element';

@@ -1,3 +1,6 @@
+const screens860 = () => globalThis.__RAPIER_JXL_SCREENS_860__ !== false;
+let uiTinyTree = false;
+export const setUiTinyTree = v => { uiTinyTree = v; };
 // Rapier's JPEG XL encoder: the modular sub-bitstream. MIT (images/jxl/LICENSE).
 import {BitWriter, packSigned} from './bits.mjs';
 import {fault} from './fault.mjs';
@@ -8,12 +11,12 @@ export const PREDICTOR = /*#__PURE__*/ Object.freeze({zero: ZERO_PREDICTOR, left
   topRight: 7, topLeft: 8, leftLeft: 9, average1: 10, average2: 11, average3: 12, average4: 13});
 
 export const MIN_RUN_SYMBOL = 224, MIN_RUN_LENGTH = 7, RUN_CONFIG = uintConfig(4);
-export const LZ77 = Object.freeze({minSymbol: MIN_RUN_SYMBOL, minLength: MIN_RUN_LENGTH, lengthConfig: RUN_CONFIG});
+export const LZ77 = /* @__PURE__ */ Object.freeze({minSymbol: MIN_RUN_SYMBOL, minLength: MIN_RUN_LENGTH, lengthConfig: RUN_CONFIG});
 export const RESIDUAL_CONFIG = uintConfig(0);
 export const ALPHABET = MIN_RUN_SYMBOL + 33;
 
 export function leaf(predictor, offset = 0, multiplier = 1) { return {predictor, offset, multiplier, context: -1}; }
-const EDGE_SPLITS = new Map([[-8193, -8192], [8191, 8190]]);
+const EDGE_SPLITS = /* @__PURE__ */ new Map([[-8193, -8192], [8191, 8190]]);
 export function split(property, splitval, left, right) {
   if ((property === 9 || property === 15) && EDGE_SPLITS.has(splitval)) splitval = EDGE_SPLITS.get(splitval);
   return {property, splitval, left, right};
@@ -76,8 +79,20 @@ function writeContextTree(w, tokens, contexts, oldCode) {
     counts.set(value, (counts.get(value) ?? 0) + 1);
     whole.set(value, (whole.get(value) ?? 0) + 1);
   }
+  let bestOneCfg = RESIDUAL_CONFIG, bestOneCode = oldCode;
   let header = treeHeader([{config: RESIDUAL_CONFIG, code: oldCode}], TREE_ONE);
-  const originalBits = header.bitLength + treeDataBits(whole, oldCode, RESIDUAL_CONFIG);
+  let originalBits = header.bitLength + treeDataBits(whole, oldCode, RESIDUAL_CONFIG);
+  if (screens860() && uiTinyTree && tokens.length <= 64) {
+    for (const cfg of [...TREE_CONFIGS, uintConfig(15)]) {
+      const freqs = new Uint32Array(256), tk = [0, 0, 0];
+      let ok = true;
+      for (const [val, cnt] of whole) { hybridToken(cfg, val, tk); if (tk[0] >= 256) { ok = false; break; } freqs[tk[0]] += cnt; }
+      if (!ok) continue;
+      const cd = priceCode(freqs), dBits = treeDataBits(whole, cd, cfg), th = treeHeader([{config: cfg, code: cd}], TREE_ONE);
+      if (th.bitLength + dBits < originalBits) { originalBits = th.bitLength + dBits; header = th; bestOneCfg = cfg; bestOneCode = cd; }
+    }
+    if (bestOneCode !== oldCode) bestOneCode.codes = canonicalCodes(bestOneCode.lengths);
+  }
   const histograms = values.map(counts => {
     let best = null;
     for (const config of TREE_CONFIGS) {
@@ -100,7 +115,7 @@ function writeContextTree(w, tokens, contexts, oldCode) {
   const splitBits = splitHeader.bitLength + histograms.reduce((n, h) => n + h.dataBits, 0);
   const split = splitBits < originalBits;
   if (split) { header = splitHeader; for (const h of histograms) h.code.codes = canonicalCodes(h.code.lengths); }
-  const single = {code: oldCode, config: RESIDUAL_CONFIG};
+  const single = {code: bestOneCode, config: bestOneCfg};
   w.append(header);
   for (let i = 0; i < tokens.length; i++) {
     const h = split ? histograms[contexts[i]] : single;

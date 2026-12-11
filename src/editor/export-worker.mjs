@@ -3,7 +3,7 @@ import {markdownItConstructor} from '../agent/vendor/markdown-runtime.mjs';
 import {markdownPlugins} from '../agent/markdown-plugins.mjs';
 import {createMarkdownRenderer} from '../kit/render-markdown.mjs';
 import {parseMarkdownWork} from '../kit/parse-work.mjs';
-import {createRenderer} from '../kit/render.mjs';
+import {createRenderer} from '../kit/render-core.mjs';
 import {createPandocDialect} from './export-dialect.mjs';
 import {_rapierLineStartOffsets, _rapierSourceLineSpan} from './source-facts.mjs';
 import {RAPIER_MARKDOWN_SPEC, RAPIER_HIGHLIGHT_COLORS, applyMarkdownSpec, installMarkdownMath, splitOpeningFrontmatter, sourceCharEscaped, parseInkBody, fontFamilyCss, typography} from '../agent/markdown-spec.mjs';

@@ -38,7 +38,7 @@ export function readElement(svgText) {
 export function recolorElement(svgText, ink) {
 	const record = readElement(svgText);
 	if (!record || !HEX.test(ink)) return null;
-	return String(svgText).split(record.ink).join(ink);
+	return String(svgText).replaceAll(record.ink, ink);
 }
 
 export function elementLayout(item) {

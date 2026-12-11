@@ -69,7 +69,7 @@ function buildTree(tokens, source) {
 	const root = {tag: '#root', attrs: {}, children: []};
 	const stack = [root];
 	for (const tok of tokens) {
-		const top = stack[stack.length - 1];
+		const top = stack.at(-1);
 		if (tok.t === 'text') { const v = decodeEntities(tok.v); if (v) top.children.push(v); continue; }
 		if (tok.t === 'literal') { top.children.push({tag: tok.name, attrs: {}, children: [], raw: source.slice(tok.start, tok.end), literal: true, parent: top}); continue; }
 		if (tok.t === 'open') { const node = {tag: tok.name, attrs: tok.attrs, children: [], start: tok.start, end: tok.end, raw: source.slice(tok.start, tok.end), parent: top}; top.children.push(node); if (!tok.self) stack.push(node); continue; }

@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: MIT
 import {fault} from './fault.mjs';
 import {reconstructionRows} from './band-geometry.mjs';
-import {fixedStrategyImage} from './varblock-core.mjs';
+import {fixedStrategyImage, trimSharedCompactSlots, RECIPE_META} from './varblock-core.mjs';
+import {shrinkSharedKernels} from './kernel-runtime.mjs';
+import {retainsWhole, ONE_PLANE_BYTES} from './memory-device.mjs';
 import {packRows} from './photo-packed-picture.mjs';
 import {timed} from './stage-trace.mjs';
+import {strategyTeachingOptions} from './strategy-teach.mjs';
+import {mergedQuantField} from './quant-field-block.mjs';
 
 const pack = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) ? null : packRows;
 
 export function layoutPicture(base, width, height, layout, options, keep = true, storage = null) {
+  options = strategyTeachingOptions(options, base);
   const {planeRows: _r, devicePlanes: _d, planes: _p, dctPack: _dp, ...fields} = base;
   const stride = base.components[0].stride, built = new Map(), packed = keep ? [] : null;
-  const rates = options.rated ? new Float64Array(stride * base.components[0].rows) : null;
+  const rates = options.rated ? (options.ratesOut ?? new Float64Array(stride * base.components[0].rows)) : null;
   let byRow = null, made = [0, 0];
   const rows = (by0, by1, compact = false) => {
     for (const key of built.keys()) if (((key % 16777216) / stride | 0) < by0) built.delete(key);
@@ -20,21 +25,33 @@ export function layoutPicture(base, width, height, layout, options, keep = true,
     made = [by0, Math.max(end, from)];
     const entries = [];
     for (let by = by0; by < Math.min(by1, byRow.length); by++) entries.push(...byRow[by]);
-    const image = fixedStrategyImage(base, width, height, {...options, ...(rates && {ratesOut: rates}), layout: entries, built, ...(compact && !rates && {compactBy0: by0, compactBy1: by1})}, storage).image;
+    const image = fixedStrategyImage(base, width, height, {...options, ...(rates && {ratesOut: rates}), layout: entries, built, ...(compact && {compactBy0: by0, compactBy1: by1})}, storage).image;
     if (packed && pack) pack(image, by0, by1, packed);
     return image;
   };
   let whole = null;
-  return {...fields, width, height, components: base.components, layout, ...(rates && {rates}),
-    lazyStrategy: {rows, packed, held: () => !!whole,
+  const meta = storage ? null : {base, layout, options, gaborish: base.rowsRecipe ?? null};
+  const out = {...fields, width, height, components: base.components, layout, ...(rates && {rates}),
+    ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && {teachMergedQuantField: mergedQuantField(options, base)}),
+    lazyStrategy: {trim: by0 => trimSharedCompactSlots(by0), rows, packed, held: () => !!whole,
       hold: exact => { whole = timed('materialize:device-levels', () => fixedStrategyImage(base, width, height, {...options, ...(rates && {ratesOut: rates}), layout, exact}, storage).image); },
-      materialize: () => { const made = whole; whole = null; return made ?? timed('materialize', () => fixedStrategyImage(base, width, height, {...options, ...(rates && {ratesOut: rates}), layout}, storage).image); }}};
+      materialize: () => {
+        const made = whole; whole = null;
+        const img = made ?? timed('materialize', () => fixedStrategyImage(base, width, height, {...options, ...(rates && {ratesOut: rates}), layout}, storage).image);
+        if (meta && img && typeof img === 'object') img[RECIPE_META] = meta;
+        return img;
+      }}};
+  if (meta) out[RECIPE_META] = meta;
+  return out;
 }
 
-export function scoreBandPicture(base, width, height, layout, options) {
+export function scoreBandPicture(base, width, height, layout, options, keep = true) {
+  options = strategyTeachingOptions(options, base);
   const fixed = {...base, components: base.components.map(c => ({...c, coeffs: new Int16Array(0)}))};
+  const planeDesc = Object.getOwnPropertyDescriptor(base, 'planes');
+  if (planeDesc) Object.defineProperty(fixed, 'planes', planeDesc);
   if (base.sourceRgba) Object.defineProperty(fixed, "sourceRgba", {value: base.sourceRgba, enumerable: false, configurable: true});
-  const image = layoutPicture(fixed, width, height, layout, options);
+  const image = layoutPicture(fixed, width, height, layout, options, keep);
   image.recipe = {base: fixed, layout: packLayout(layout), options, gaborish: fixed.rowsRecipe};
   return image;
 }
@@ -53,10 +70,18 @@ const owned = (value, allocate, seen = new Map()) => {
     : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, owned(entry, allocate, seen)])) : value;
 };
 const FIXED_OPTIONS = ['deadzone', 'deadzoneMap', 'compactDct8', 'dct8Bands', 'sizeScale', 'smallScale', 'tableBands', 'perceptual', 'model', 'ids', 'rate',
-  'lambda', 'weights', 'detailWeight', 'inhom', 'lowScale', 'gentleChromaDz'];
+  'lambda', 'weights', 'detailWeight', 'inhom', 'inhom32', 'lowScale', 'gentleChromaDz', 'zeroRate', 'largeTilt',
+  ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) ? ['maskChroma', 'teachMergedQuantField'] : [])];
 const fixedOptions = (options, allocate, seen) => Object.fromEntries(FIXED_OPTIONS.filter(key => options[key] !== undefined).map(key => [key, owned(options[key], allocate, seen)]));
 
-export function bandRecipe(recipe, y0, y1, allocate = allocated, margin) {
+const uniformFill = arr => {
+  if (!arr?.length) return null;
+  const v = arr[0];
+  for (let i = 1; i < arr.length; i++) if (arr[i] !== v) return null;
+  return v;
+};
+
+export function bandRecipe(recipe, y0, y1, allocate = allocated, margin, extraOptions = null) {
   const source = recipe.base, stride = source.components[0].stride, seen = new Map();
   const [by0, by1] = margin === 0 ? [y0 / 8, Math.min(source.components[0].rows, Math.ceil(y1 / 8))] : reconstructionRows(source, y0, y1, true), origin = by0 * 8, rows = by1 - by0;
   const base = {width: source.width, height: Math.min(source.height, by1 * 8) - origin,
@@ -85,6 +110,18 @@ export function bandRecipe(recipe, y0, y1, allocate = allocated, margin) {
   }
   const options = fixedOptions({...recipe.options, deadzoneMap: undefined}, allocate, seen), zones = recipe.options.deadzoneMap;
   if (zones) options.deadzoneMap = owned(zones.subarray(by0 * stride, by1 * stride), allocate);
+  let scaleOptions = null;
+  if (extraOptions) {
+    scaleOptions = extraOptions.map(o => {
+      const opt = fixedOptions({...o, deadzoneMap: undefined}, allocate, seen), z = o.deadzoneMap;
+      if (z) {
+        const u = uniformFill(z);
+        if (u !== null) opt.deadzoneFill = u;
+        else opt.deadzoneMap = owned(z.subarray(by0 * stride, by1 * stride), allocate);
+      }
+      return opt;
+    });
+  }
   let sharedDct = null, sharedPlanes = null;
   const sab = typeof SharedArrayBuffer === 'function';
   if (sab && source.dctPack?.planes?.[0]?.buffer instanceof SharedArrayBuffer) {
@@ -116,5 +153,6 @@ export function bandRecipe(recipe, y0, y1, allocate = allocated, margin) {
     sharedPlanes = {planes: source.planes.map(p => p.subarray(p0 * stride * 8, p1 * stride * 8)), top: p0 - origin};
   }
   return {base, layout: layout.subarray(0, used), options, gaborish: owned(recipe.gaborish, allocate, seen), origin,
-    ...(sharedDct && {sharedDct}), ...(sharedPlanes && {sharedPlanes})};
+    ...(scaleOptions && {scaleOptions}), ...(sharedDct && {sharedDct}), ...(sharedPlanes && {sharedPlanes})};
 }
+

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 export const MATH_CLASSIC = 'dist/rapier-math.js';
+export const MATH_BIN = Object.freeze({'rapier-math': './dist/cli.mjs'});
 
 // One public location per authored input. Runtime formats share dist/.
 export function mathPackagePath(file) {
@@ -15,7 +16,7 @@ export function mathPackagePath(file) {
     'math/typeset-verify.mjs': 'tests/typeset.mjs',
   };
   if (owners[file]) return owners[file];
-  if (file.startsWith('math/examples/')) return file.slice(5);
+  if (file.startsWith('math/examples/') || file.startsWith('math/skills/')) return file.slice(5);
   if (/^math\/(?!package-).+\.(?:mjs|d\.ts)$/.test(file)) return 'dist/' + file.slice(5);
   return 'src/' + file;
 }

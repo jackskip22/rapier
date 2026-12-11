@@ -1,0 +1,3662 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+(() => {
+	const SVG_NS = 'http://www.w3.org/2000/svg';
+	const PAD_W = 320, PAD_H = 150;
+	const PDF_ZOOM_MIN = 1, PDF_ZOOM_MAX = 4;
+	const PICK_ACCEPT = '.pdf,.docx,.dotx,.md,.markdown,.txt,.html,.htm,.xhtml,.textpack,.ora,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/markdown,text/plain,text/html';
+	const QUEUE_STORAGE_KEY = 'rapier-signature-offline-queue-v1';
+	const EXPIRY_CHOICES = Object.freeze([
+		{key: 'day', label: '1 DAY'},
+		{key: 'week', label: '1 WEEK'},
+		{key: 'month', label: '1 MONTH'},
+	]);
+	let view = null;
+	let optionsIsReopen = false;
+	let plainRelay = null;
+	const pendingQueue = new Map();
+	const encoder = new TextEncoder();
+
+	const make = (tag, cls, text) => {
+		const node = document.createElement(tag);
+		if (cls) node.className = cls;
+		if (text !== undefined) node.textContent = text;
+		return node;
+	};
+	const makeSvg = (tag, attrs = {}) => {
+		const node = document.createElementNS(SVG_NS, tag);
+		for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+		return node;
+	};
+	const makeCrossIcon = () => {
+		const svg = makeSvg('svg', {viewBox: '0 0 16 16', 'aria-hidden': 'true'});
+		svg.append(makeSvg('path', {d: 'M4 4L12 12M12 4L4 12', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'square'}));
+		return svg;
+	};
+	const makeMoveIcon = () => {
+		const svg = makeSvg('svg', {viewBox: '0 0 16 16', 'aria-hidden': 'true'});
+		svg.append(makeSvg('path', {d: 'M8 2V14M2 8H14M6 4L8 2L10 4M6 12L8 14L10 12M4 6L2 8L4 10M12 6L14 8L12 10', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'square'}));
+		return svg;
+	};
+	const APPLE_LOGO_PATH = 'M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701';
+	const makeAppleButton = (action, label = 'SIGN IN WITH APPLE') => {
+		const btn = make('button', 'settings-action-btn rapier-signature-choice rapier-signature-apple');
+		btn.type = 'button';
+		btn.dataset.action = action;
+		const svg = makeSvg('svg', {class: 'rapier-apple__logo', viewBox: '0 0 24 24', 'aria-hidden': 'true'});
+		svg.append(makeSvg('path', {d: APPLE_LOGO_PATH}));
+		btn.append(svg, document.createTextNode(label));
+		return btn;
+	};
+	const makeMicrosoftButton = (action, label = 'SIGN IN WITH MICROSOFT') => {
+		const btn = make('button', 'settings-action-btn rapier-signature-choice rapier-signature-microsoft');
+		btn.type = 'button';
+		btn.dataset.action = action;
+		const logo = makeSvg('svg', {class: 'rapier-microsoft__logo', viewBox: '0 0 24 24', 'aria-hidden': 'true'});
+		for (const [x, y, fill] of [[2, 2, '#f25022'], [13, 2, '#7fba00'], [2, 13, '#00a4ef'], [13, 13, '#ffb900']]) logo.append(makeSvg('rect', {x, y, width: 9, height: 9, fill}));
+		btn.append(logo, document.createTextNode(label));
+		return btn;
+	};
+	const todayIso = () => new Date().toISOString().slice(0, 10);
+	const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+	const runtime = () => globalThis.RapierSignatureRuntime;
+	const CLOUDFLARE_SENDING = false;
+	const MICROSOFT_SENDING = false;
+	const cloneStrokes = strokes => (strokes || []).map(s => s.map(p => p.slice()));
+	const isBrowserOffline = () => globalThis.__rapierForceOffline === true;
+
+	function strokeBounds(strokes, margin = 3) {
+		let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+		for (const stroke of strokes || []) {
+			for (const pt of stroke) {
+				if (pt[0] < minX) minX = pt[0];
+				if (pt[1] < minY) minY = pt[1];
+				if (pt[0] > maxX) maxX = pt[0];
+				if (pt[1] > maxY) maxY = pt[1];
+			}
+		}
+		if (!Number.isFinite(minX)) return null;
+		return {
+			minX: minX - margin,
+			minY: minY - margin,
+			width: Math.max(1, (maxX - minX) + margin * 2),
+			height: Math.max(1, (maxY - minY) + margin * 2),
+		};
+	}
+
+	function syncPdfBoxViewSize(box) {
+		const rt = runtime();
+		const baseH = rt?.DEFAULT_SIGNATURE_HEIGHT || 110;
+		const ratio = Math.max(0.5, (box.wPt || 180) / Math.max(1, box.hPt || 46));
+		box.viewH = baseH;
+		box.viewW = clamp(Math.round(baseH * ratio), 80, 1200);
+	}
+
+	function fitStrokesToBox(padStrokes, box, mode) {
+		const bounds = strokeBounds(padStrokes, 3);
+		if (!bounds) return [];
+		if (mode === 'pdf') syncPdfBoxViewSize(box);
+		const viewW = box.viewW || 320;
+		const viewH = box.viewH || 110;
+		const padX = mode === 'pdf' ? Math.max(6, Math.round(viewW * 0.03)) : 16;
+		const padTop = mode === 'pdf' ? 6 : 8;
+		const padBottom = mode === 'pdf' ? 10 : 24;
+		const destW = Math.max(24, viewW - padX * 2);
+		const destH = Math.max(20, viewH - padTop - padBottom);
+		const effW = Math.max(bounds.width, 64);
+		const effH = Math.max(bounds.height, 33);
+		const scale = Math.min(destW / effW, destH / effH);
+		const alignX = mode === 'pdf' ? 0.12 : 0.05;
+		const alignY = mode === 'pdf' ? 0.85 : 0.92;
+		const offsetX = padX + Math.max(0, destW - bounds.width * scale) * alignX;
+		const offsetY = padTop + Math.max(0, destH - bounds.height * scale) * alignY;
+		return padStrokes.map(stroke => stroke.map(pt => {
+			const row = [
+				Math.round((offsetX + (pt[0] - bounds.minX) * scale) * 100) / 100,
+				Math.round((offsetY + (pt[1] - bounds.minY) * scale) * 100) / 100,
+			];
+			if (pt.length > 2) row.push(pt[2]);
+			if (pt.length > 3) row.push(pt[3]);
+			return row;
+		}));
+	}
+
+	function mapBoxStrokesToPad(strokes) {
+		const bounds = strokeBounds(strokes, 3);
+		if (!bounds) return [];
+		const destW = PAD_W - 40;
+		const destH = 96;
+		const scale = Math.min(destW / Math.max(bounds.width, 56), destH / Math.max(bounds.height, 28));
+		const offsetX = 20 + (destW - bounds.width * scale) * 0.5;
+		const offsetY = 16 + (destH - bounds.height * scale) * 0.85;
+		return strokes.map(stroke => stroke.map(pt => {
+			const row = [
+				Math.round((offsetX + (pt[0] - bounds.minX) * scale) * 100) / 100,
+				Math.round((offsetY + (pt[1] - bounds.minY) * scale) * 100) / 100,
+			];
+			if (pt.length > 2) row.push(pt[2]);
+			if (pt.length > 3) row.push(pt[3]);
+			return row;
+		}));
+	}
+
+	function formatSignedTimestamp(iso) {
+		if (!iso) return '';
+		const d = new Date(iso);
+		if (Number.isNaN(d.getTime())) return String(iso);
+		return d.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+	}
+
+	function currentSignaturePageUrl() {
+		const u = new URL(location.href);
+		u.search = '';
+		u.hash = '';
+		if (!/^\/signature\/?$/.test(u.pathname) && !/\.html$/i.test(u.pathname)) {
+			u.pathname = '/signature';
+		}
+		return u.href;
+	}
+
+	function isIphoneNonStandalone() {
+		if (globalThis.__rapierForceIphoneNonStandalone === true) return true;
+		const ua = String(navigator.userAgent || '');
+		if (!/\biPhone\b/i.test(ua)) return false;
+		if (navigator.standalone === true) return false;
+		if (window.matchMedia?.('(display-mode: standalone), (display-mode: fullscreen)')?.matches) return false;
+		return true;
+	}
+
+	async function workerFetch(url, init = {}) {
+		const target = new URL(String(url), location.origin);
+		if (target.origin !== location.origin && location.protocol === 'https:') {
+			if (!globalThis.RapierNotesSyncSession && typeof _rapierPartReady === 'function') {
+				await _rapierPartReady('notes', 'Sync');
+			}
+			if (typeof globalThis.RapierNotesSyncSession?.createPlainRelay === 'function') {
+				plainRelay ||= globalThis.RapierNotesSyncSession.createPlainRelay({
+					document,
+					window,
+					origin: location.origin,
+				});
+				return plainRelay.fetch(target.href, init);
+			}
+		}
+		return fetch(target.href, init);
+	}
+
+	function triggerPdfDownload(outName, signedBytes) {
+		const blob = new Blob([signedBytes], {type: 'application/pdf'});
+		const url = URL.createObjectURL(blob);
+		const a = make('a');
+		a.href = url;
+		a.download = outName;
+		a.rel = 'noopener';
+		document.body.append(a);
+		a.click();
+		a.remove();
+		setTimeout(() => URL.revokeObjectURL(url), 15000);
+		try {
+			window.dispatchEvent(new CustomEvent('rapier:signature-pdf-saved', {detail: {name: outName, bytes: signedBytes}}));
+		} catch (_) {}
+	}
+
+	async function saveOrSharePdf(outName, signedBytes) {
+		const blob = new Blob([signedBytes], {type: 'application/pdf'});
+		const platform = globalThis._rapierPlatform;
+		let shared = false;
+		if (platform?.host?.canShare && typeof platform.host.share === 'function') {
+			try {
+				shared = await platform.host.share(blob, outName, 'application/pdf') === true;
+			} catch (err) {
+				if (err?.name === 'AbortError') shared = true;
+			}
+		} else if (platform?.environment?.allowsWebShareFallback === true &&
+			navigator.share && navigator.canShare && typeof File !== 'undefined') {
+			try {
+				const file = new File([blob], outName, {type: 'application/pdf'});
+				if (navigator.canShare({files: [file]}) && navigator.userActivation?.isActive !== false) {
+					await navigator.share({files: [file], title: outName});
+					shared = true;
+				}
+			} catch (err) {
+				if (err?.name === 'AbortError') shared = true;
+			}
+		}
+		if (!shared) {
+			triggerPdfDownload(outName, signedBytes);
+			return;
+		}
+		try {
+			window.dispatchEvent(new CustomEvent('rapier:signature-pdf-saved', {detail: {name: outName, bytes: signedBytes}}));
+		} catch (_) {}
+	}
+
+	async function copyText(text, btn) {
+		const val = String(text || '');
+		if (!val) return;
+		let ok = false;
+		try {
+			if (navigator.clipboard?.writeText) {
+				await navigator.clipboard.writeText(val);
+				ok = true;
+			}
+		} catch (_) {}
+		if (!ok) {
+			const ta = make('textarea');
+			ta.value = val;
+			ta.style.position = 'fixed';
+			ta.style.opacity = '0';
+			document.body.append(ta);
+			ta.select();
+			try { document.execCommand('copy'); ok = true; } catch (_) {}
+			ta.remove();
+		}
+		if (btn) {
+			const prev = btn.textContent;
+			btn.textContent = 'COPIED';
+			setTimeout(() => { btn.textContent = prev; }, 1400);
+		}
+	}
+
+	function loadSavedQueue() {
+		try {
+			const raw = localStorage.getItem(QUEUE_STORAGE_KEY);
+			if (!raw) return;
+			const items = JSON.parse(raw);
+			if (!Array.isArray(items)) return;
+			for (const item of items) {
+				if (item && typeof item.id === 'string' && typeof item.url === 'string' && typeof item.bodyB64 === 'string') {
+					pendingQueue.set(item.id, item);
+				}
+			}
+		} catch (_) {}
+	}
+
+	function persistQueue() {
+		try {
+			if (!pendingQueue.size) localStorage.removeItem(QUEUE_STORAGE_KEY);
+			else localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify([...pendingQueue.values()]));
+		} catch (_) {}
+	}
+
+	async function sendQueuedItem(item) {
+		if (isBrowserOffline()) return false;
+		const rt = runtime();
+		const body = item.isText ? rt.fromBase64Url(item.bodyB64) : rt.fromBase64Url(item.bodyB64);
+		const payload = item.isText ? new TextDecoder().decode(body) : body;
+		const res = await workerFetch(item.url, {
+			method: 'PUT',
+			headers: {'Content-Type': item.contentType},
+			body: payload,
+		});
+		if (res.status === 200 || res.status === 201 || res.status === 409) {
+			pendingQueue.delete(item.id);
+			persistQueue();
+			return {ok: true, status: res.status};
+		}
+		if (res.status === 429) {
+			return {ok: false, status: 429, words: rt.SIGNATURE_DAILY_LIMIT_WORDS};
+		}
+		return {ok: false, status: res.status};
+	}
+
+	async function flushPendingQueue() {
+		if (isBrowserOffline() || !pendingQueue.size) return false;
+		let deliveredCurrent = false;
+		for (const item of [...pendingQueue.values()]) {
+			try {
+				const res = await sendQueuedItem(item);
+				if (res?.ok && view?.clientDoneId === item.id) {
+					deliveredCurrent = true;
+				}
+			} catch (_) {}
+		}
+		if (deliveredCurrent && view?.mode === 'status' && view.statusAlert) {
+			view.statusAlert.hidden = true;
+			view.statusAlert.textContent = '';
+			try {
+				window.dispatchEvent(new CustomEvent('rapier:signature-offline-flushed', {detail: {id: view.clientDoneId}}));
+			} catch (_) {}
+		}
+		return deliveredCurrent;
+	}
+
+	function buildExpiryControl(initialKey, onSelect) {
+		const group = make('div', 'rapier-signature-expiry');
+		group.setAttribute('role', 'radiogroup');
+		group.setAttribute('aria-label', 'Expires');
+		const buttons = EXPIRY_CHOICES.map(choice => {
+			const b = make('button', 'rapier-signature-expiry-btn', choice.label);
+			b.type = 'button';
+			b.dataset.expiry = choice.key;
+			b.setAttribute('role', 'radio');
+			const active = choice.key === initialKey;
+			b.setAttribute('aria-checked', String(active));
+			b.toggleAttribute('data-active', active);
+			b.addEventListener('click', () => {
+				for (const btn of buttons) {
+					const isCur = btn === b;
+					btn.setAttribute('aria-checked', String(isCur));
+					btn.toggleAttribute('data-active', isCur);
+				}
+				onSelect(choice.key);
+			});
+			return b;
+		});
+		group.append(...buttons);
+		return group;
+	}
+
+	function buildLinksOutputBox() {
+		const wrap = make('div', 'rapier-signature-links');
+		wrap.hidden = true;
+
+		const clientCard = make('div', 'rapier-signature-link-card');
+		const clientTitle = make('div', 'rapier-signature-link-title', 'SEND THIS TO THE SIGNER');
+		const clientUrl = make('div', 'rapier-signature-link-url');
+		clientUrl.hidden = true;
+		clientUrl.dataset.role = 'signing-link-url';
+		const clientActions = make('div', 'rapier-signature-link-actions');
+		const clientCopy = make('button', 'rapier-signature-primary', 'COPY SIGNING LINK');
+		clientCopy.type = 'button';
+		clientCopy.dataset.action = 'copy-signing-link';
+		clientActions.append(clientCopy);
+		clientCard.append(clientTitle, clientUrl, clientActions);
+
+		const statusCard = make('div', 'rapier-signature-link-card');
+		const statusTitle = make('div', 'rapier-signature-link-title', 'KEEP THIS TO SEE WHEN IT IS SIGNED');
+		const statusUrl = make('div', 'rapier-signature-link-url');
+		statusUrl.hidden = true;
+		statusUrl.dataset.role = 'status-link-url';
+		const statusActions = make('div', 'rapier-signature-link-actions');
+		const statusCopy = make('button', 'rapier-signature-nav-btn', 'COPY STATUS LINK');
+		statusCopy.type = 'button';
+		statusCopy.dataset.action = 'copy-status-link';
+		const statusOpen = make('button', 'rapier-signature-nav-btn', 'OPEN STATUS');
+		statusOpen.type = 'button';
+		statusOpen.dataset.action = 'open-status-link';
+		statusActions.append(statusCopy, statusOpen);
+		statusCard.append(statusTitle, statusUrl, statusActions);
+
+		wrap.append(clientCard, statusCard);
+
+		let currentClient = '', currentStatus = '';
+		clientCopy.addEventListener('click', () => void copyText(currentClient, clientCopy));
+		statusCopy.addEventListener('click', () => void copyText(currentStatus, statusCopy));
+		statusOpen.addEventListener('click', () => {
+			if (!currentStatus) return;
+			try {
+				const u = new URL(currentStatus);
+				if (u.hash) {
+					location.hash = u.hash;
+					void openFromLocationHash();
+				}
+			} catch (_) {}
+		});
+
+		return {
+			wrap,
+			setLinks(clientLink, statusLink) {
+				currentClient = clientLink;
+				currentStatus = statusLink;
+				clientUrl.textContent = clientLink;
+				statusUrl.textContent = statusLink;
+				wrap.hidden = !clientLink;
+			},
+			clear() {
+				currentClient = '';
+				currentStatus = '';
+				clientUrl.textContent = '';
+				statusUrl.textContent = '';
+				wrap.hidden = true;
+			},
+			getLinks: () => ({clientLink: currentClient, statusLink: currentStatus}),
+		};
+	}
+
+	function announce(msg) {
+		if (typeof srAnnounce === 'function') srAnnounce(msg);
+		else document.getElementById?.('sr-live')?.replaceChildren?.(document.createTextNode(msg));
+	}
+
+	function buildShell() {
+		const rt = runtime();
+		const root = make('div', 'rapier-signature-view rapier-mode-scrim-host');
+		root.hidden = true;
+		root.dataset.mode = 'empty';
+		root.setAttribute('role', 'dialog');
+		root.setAttribute('aria-modal', 'true');
+		root.setAttribute('aria-label', 'Signature');
+
+		const head = make('div', 'rapier-signature-head');
+		const headInner = make('div', 'rapier-signature-head__inner');
+		const modeRow = typeof _rapierCreateModeSelector === 'function' ? _rapierCreateModeSelector({labeled: false, host: 'sign'}) : null;
+		if (modeRow) headInner.append(modeRow);
+		let themeEl = null;
+		const mainTheme = document.getElementById('switch-theme');
+		if (mainTheme) {
+			themeEl = mainTheme.cloneNode(true);
+			themeEl.removeAttribute('id');
+			themeEl.removeAttribute('style');
+			themeEl.classList.add('rapier-signature-theme', 'rapier-top-theme');
+			const aside = make('div', 'rapier-top-aside');
+			aside.append(themeEl);
+			headInner.append(aside);
+			if (typeof renderSwitch === 'function' && typeof RapierPreferences !== 'undefined') renderSwitch(themeEl, RapierPreferences.look('theme'));
+		}
+		head.append(headInner);
+
+		const topBar = make('div', 'rapier-signature-topbar');
+		topBar.hidden = true;
+		const topLeft = make('div', 'rapier-signature-topbar-group');
+		const topRight = make('div', 'rapier-signature-topbar-group');
+		const backBtn = make('button', 'rapier-signature-nav-btn', 'BACK');
+		backBtn.type = 'button';
+		backBtn.dataset.action = 'signature-back';
+		const addBoxBtn = make('button', 'rapier-signature-nav-btn', 'ADD SIGNATURE BOX');
+		addBoxBtn.type = 'button';
+		addBoxBtn.dataset.action = 'signature-add-box';
+		const previewBtn = make('button', 'rapier-signature-nav-btn', 'PREVIEW');
+		previewBtn.type = 'button';
+		previewBtn.dataset.action = 'signature-preview';
+		const typeToolBtn = make('button', 'rapier-signature-nav-btn', 'TYPE');
+		typeToolBtn.type = 'button';
+		typeToolBtn.dataset.action = 'sign-own-tool-text';
+		typeToolBtn.hidden = true;
+		const signToolBtn = make('button', 'rapier-signature-nav-btn', 'SIGN');
+		signToolBtn.type = 'button';
+		signToolBtn.dataset.action = 'sign-own-tool-sign';
+		signToolBtn.hidden = true;
+		topLeft.append(backBtn);
+		topRight.append(addBoxBtn, previewBtn, typeToolBtn, signToolBtn);
+		topBar.append(topLeft, topRight);
+
+		const empty = make('div', 'rapier-signature-empty');
+		const choices = make('div', 'rapier-signature-choices');
+		const writeBtn = make('button', 'settings-action-btn rapier-signature-choice rapier-signature-choice--primary', 'WRITE OR PASTE A DOCUMENT');
+		writeBtn.type = 'button';
+		writeBtn.dataset.action = 'pathway-one';
+		const pick = make('label', 'settings-action-btn rapier-signature-pick');
+		pick.dataset.action = 'pathway-two';
+		const pickLabel = make('span', '', 'CHOOSE A FILE');
+		const input = make('input');
+		input.type = 'file';
+		input.accept = PICK_ACCEPT;
+		pick.append(pickLabel, input);
+		const signOwnPick = make('label', 'settings-action-btn rapier-signature-pick');
+		signOwnPick.dataset.action = 'sign-own';
+		const signOwnLabel = make('span', '', 'SIGN YOUR OWN DOCUMENT');
+		const signOwnInput = make('input');
+		signOwnInput.type = 'file';
+		signOwnInput.accept = PICK_ACCEPT;
+		signOwnPick.append(signOwnLabel, signOwnInput);
+		signOwnLabel.textContent = 'SIGN A DOCUMENT';
+		signOwnPick.className = 'settings-action-btn rapier-signature-choice rapier-signature-choice--primary rapier-signature-pick';
+		const sendBtn = make('button', 'settings-action-btn rapier-signature-choice', 'SEND FOR SIGNING');
+		sendBtn.type = 'button';
+		sendBtn.dataset.action = 'send-for-signing';
+		choices.append(make('div', 'rapier-signature-beta', 'BETA'), signOwnPick, sendBtn);
+		pick.className = 'settings-action-btn rapier-signature-pick';
+		writeBtn.className = 'settings-action-btn rapier-signature-choice rapier-signature-choice--primary';
+		const sendPanel = make('div', 'rapier-signature-choices rapier-signature-send');
+		sendPanel.hidden = true;
+		const sendTitle = make('div', 'rapier-signature-send__title', 'Sign in to send a document for signing');
+		const sendAppleBtn = makeAppleButton('send-apple-signin');
+		const sendMicrosoftBtn = makeMicrosoftButton('send-microsoft-signin');
+		if (!MICROSOFT_SENDING) { sendMicrosoftBtn.classList.add('rapier-signature-faded'); sendMicrosoftBtn.disabled = true; }
+		const sendCloudflareBtn = make('button', 'settings-action-btn rapier-signature-choice rapier-cloudflare rapier-signature-faded', 'SIGN IN WITH CLOUDFLARE');
+		sendCloudflareBtn.type = 'button';
+		sendCloudflareBtn.disabled = true;
+		sendCloudflareBtn.dataset.action = 'send-cloudflare-signin';
+		sendPanel.append(sendTitle, sendAppleBtn, sendMicrosoftBtn, sendCloudflareBtn);
+		const sendSourcePanel = make('div', 'rapier-signature-choices rapier-signature-send rapier-signature-send-source');
+		sendSourcePanel.hidden = true;
+		sendSourcePanel.append(make('div', 'rapier-signature-send__title', 'What do you want signed'), writeBtn, pick);
+		empty.append(choices, sendPanel, sendSourcePanel);
+
+		const compose = make('div', 'rapier-signature-compose');
+		compose.hidden = true;
+		const composeInner = make('div', 'rapier-signature-compose-inner');
+		const editor = make('textarea', 'rapier-signature-editor');
+		editor.placeholder = 'Write or paste your document';
+		editor.setAttribute('aria-label', 'Write or paste your document');
+		editor.spellcheck = true;
+
+		const p1Controls = make('div', 'rapier-signature-controls');
+		let p1Expiry = 'week';
+		const p1ExpiryGroup = buildExpiryControl('week', next => { p1Expiry = next; });
+		const p1PushBtn = make('button', 'rapier-signature-toggle', "TELL ME WHEN IT'S SIGNED: OFF");
+		p1PushBtn.type = 'button';
+		p1PushBtn.dataset.action = 'toggle-push';
+		p1PushBtn.dataset.on = 'false';
+		const p1Privacy = make('p', 'rapier-signature-note', rt.SIGNATURE_PRIVACY_WORDS);
+		const p1Alert = make('p', 'rapier-signature-alert');
+		p1Alert.hidden = true;
+		const p1MakeBtn = make('button', 'rapier-signature-primary', 'MAKE LINK');
+		p1MakeBtn.type = 'button';
+		p1MakeBtn.dataset.action = 'make-pathway-one-link';
+		const p1Links = buildLinksOutputBox();
+		p1Controls.append(p1ExpiryGroup, p1PushBtn, p1Privacy, p1Alert, p1MakeBtn, p1Links.wrap);
+		p1Controls.hidden = true;
+		composeInner.append(editor, p1Controls);
+		compose.append(composeInner);
+
+		const p2Dock = make('div', 'rapier-signature-p2-dock');
+		p2Dock.hidden = true;
+		const p2SignInBtn = make('button', 'settings-action-btn rapier-signature-choice rapier-cloudflare', 'SIGN IN WITH CLOUDFLARE');
+		p2SignInBtn.type = 'button';
+		p2SignInBtn.dataset.action = 'pathway-two-signin';
+		const p2AppleSignInBtn = makeAppleButton('pathway-two-apple-signin');
+		const p2AuthedWrap = make('div', 'rapier-signature-controls');
+		p2AuthedWrap.hidden = true;
+		let p2Expiry = 'week';
+		const p2ExpiryGroup = buildExpiryControl('week', next => { p2Expiry = next; });
+		const p2EmailToggle = make('button', 'rapier-signature-toggle', "EMAIL ME WHEN IT'S SIGNED: OFF");
+		p2EmailToggle.type = 'button';
+		p2EmailToggle.dataset.action = 'toggle-p2-email';
+		p2EmailToggle.dataset.on = 'false';
+		const p2EmailInput = make('input', 'rapier-signature-email-input');
+		p2EmailInput.type = 'email';
+		p2EmailInput.placeholder = 'Verified email address';
+		p2EmailInput.setAttribute('aria-label', 'Verified email address');
+		p2EmailInput.hidden = true;
+		const p2PushBtn = make('button', 'rapier-signature-toggle', "TELL ME WHEN IT'S SIGNED: OFF");
+		p2PushBtn.type = 'button';
+		p2PushBtn.dataset.action = 'toggle-p2-push';
+		p2PushBtn.dataset.on = 'false';
+		p2PushBtn.hidden = true;
+		const p2ApplePrivacy = make('p', 'rapier-signature-note', rt.SIGNATURE_APPLE_PRIVACY_WORDS);
+		p2ApplePrivacy.hidden = true;
+		const p2Alert = make('p', 'rapier-signature-alert');
+		p2Alert.hidden = true;
+		const p2MakeBtn = make('button', 'rapier-signature-primary', 'MAKE LINK');
+		p2MakeBtn.type = 'button';
+		p2MakeBtn.dataset.action = 'make-pathway-two-link';
+		const p2Links = buildLinksOutputBox();
+		p2AuthedWrap.append(p2ExpiryGroup, p2EmailToggle, p2EmailInput, p2PushBtn, p2ApplePrivacy, p2Alert, p2MakeBtn, p2Links.wrap);
+		p2Dock.append(p2SignInBtn, p2AppleSignInBtn, p2AuthedWrap);
+
+		const stage = make('div', 'rapier-signature-stage');
+		stage.hidden = true;
+
+		const statusWrap = make('div', 'rapier-signature-status');
+		statusWrap.hidden = true;
+		const statusCard = make('div', 'rapier-signature-status-card');
+		const statusState = make('h2', 'rapier-signature-status-state', 'Waiting');
+		const statusTime = make('p', 'rapier-signature-status-time');
+		statusTime.hidden = true;
+		const statusNote = make('p', 'rapier-signature-note rapier-signature-status-note');
+		statusNote.hidden = true;
+		const statusAlert = make('p', 'rapier-signature-alert');
+		statusAlert.hidden = true;
+		const statusDownloadBtn = make('button', 'rapier-signature-primary', 'DOWNLOAD');
+		statusDownloadBtn.type = 'button';
+		statusDownloadBtn.dataset.action = 'status-download';
+		statusDownloadBtn.hidden = true;
+		const statusAppleSignInBtn = makeAppleButton('status-apple-signin');
+		statusAppleSignInBtn.hidden = true;
+		const statusMicrosoftSignInBtn = makeMicrosoftButton('status-microsoft-signin');
+		statusMicrosoftSignInBtn.hidden = true;
+		const statusRefreshBtn = make('button', 'rapier-signature-nav-btn', 'REFRESH');
+		statusRefreshBtn.type = 'button';
+		statusRefreshBtn.dataset.action = 'status-refresh';
+		statusRefreshBtn.hidden = true;
+		const statusDeleteBtn = make('button', 'rapier-signature-danger', 'DELETE');
+		statusDeleteBtn.type = 'button';
+		statusDeleteBtn.dataset.action = 'status-delete';
+		statusDeleteBtn.hidden = true;
+		statusCard.append(statusState, statusTime, statusNote, statusAlert, statusAppleSignInBtn, statusMicrosoftSignInBtn, statusDownloadBtn, statusRefreshBtn, statusDeleteBtn);
+		statusWrap.append(statusCard);
+
+		const doneWrap = make('div', 'rapier-signature-bar');
+		doneWrap.hidden = true;
+		const doneBtn = make('button', 'rapier-signature-bar-btn', 'NEXT');
+		doneBtn.type = 'button';
+		doneBtn.dataset.action = 'signature-done';
+		const nextBtn = make('button', 'rapier-signature-bar-next', 'NEXT');
+		nextBtn.type = 'button';
+		nextBtn.dataset.action = 'signature-next';
+		nextBtn.dataset.state = 'next';
+		nextBtn.hidden = true;
+		doneWrap.append(doneBtn, nextBtn);
+
+		const padWrap = make('div', 'rapier-signature-sheet-wrap');
+		padWrap.hidden = true;
+		const padSheet = make('div', 'rapier-signature-sheet');
+		padSheet.setAttribute('role', 'dialog');
+		padSheet.setAttribute('aria-modal', 'true');
+		padSheet.setAttribute('aria-label', 'Signature pad');
+		const padSvg = makeSvg('svg', {
+			class: 'rapier-signature-sheet-pad',
+			viewBox: `0 0 ${PAD_W} ${PAD_H}`,
+			preserveAspectRatio: 'xMidYMid meet',
+			tabindex: '0',
+			role: 'application',
+			'aria-label': 'Signature drawing area. Press Enter to place a signature stroke, or Space to toggle pen and Arrow keys to draw.',
+		});
+		const padActions = make('div', 'rapier-signature-sheet-actions');
+		const padUndo = make('button', 'rapier-signature-sheet-btn', 'UNDO');
+		const padClear = make('button', 'rapier-signature-sheet-btn', 'CLEAR');
+		const padSign = make('button', 'rapier-signature-sheet-btn rapier-signature-sheet-sign', 'SIGN');
+		for (const b of [padUndo, padClear, padSign]) b.type = 'button';
+		padUndo.dataset.action = 'signature-undo';
+		padClear.dataset.action = 'signature-clear';
+		padSign.dataset.action = 'signature-place';
+		padActions.append(padUndo, padClear, padSign);
+		padSheet.append(padSvg, padActions);
+		padWrap.append(padSheet);
+
+		root.append(head, topBar, empty, compose, stage, statusWrap, doneWrap, padWrap);
+		document.body.append(root);
+
+		const state = {
+			choices, sendPanel, sendSourcePanel, root, head, themeEl, topBar, backBtn, addBoxBtn, previewBtn, typeToolBtn, signToolBtn,
+			empty, writeBtn, pick, input, signOwnPick, signOwnInput,
+			compose, editor, p1PushBtn, p1Alert, p1MakeBtn, p1Links,
+			getP1Expiry: () => p1Expiry,
+			p1PushEnabled: false,
+			p1PushSubscription: null,
+			p2Dock, p2SignInBtn, p2AppleSignInBtn, p2AuthedWrap, p2ExpiryGroup, p2EmailToggle, p2EmailInput, p2PushBtn, p2ApplePrivacy, p2Alert, p2MakeBtn, p2Links,
+			getP2Expiry: () => p2Expiry,
+			setP2Expiry: next => {
+				p2Expiry = next;
+				for (const btn of p2ExpiryGroup.querySelectorAll('.rapier-signature-expiry-btn')) {
+					const active = btn.dataset.expiry === next;
+					btn.setAttribute('aria-checked', String(active));
+					btn.toggleAttribute('data-active', active);
+				}
+			},
+			p2EmailEnabled: false,
+			p2PushEnabled: false,
+			p2PushSubscription: null,
+			p2Provider: null,
+			p2PreferredProvider: null,
+			p2Target: null,
+			p2AppleTarget: null,
+			stage,
+			statusWrap, statusState, statusTime, statusNote, statusAlert, statusAppleSignInBtn, statusMicrosoftSignInBtn, statusDownloadBtn, statusRefreshBtn, statusDeleteBtn,
+			doneWrap, nextBtn, doneBtn,
+			padWrap, padSheet, padSvg, padUndo, padClear, padSign, pad: null,
+			open: false,
+			mode: 'empty',
+			flow: 'none',
+			signOwnTool: 'text',
+			linkSession: null,
+			clientDoneId: '',
+			markdown: '',
+			docName: 'document.md',
+			boxes: [],
+			textBoxes: [],
+			activeId: '',
+			activeTextId: '',
+			pdfBytes: null,
+			pdfName: '',
+			pdfPages: [],
+			pagesHost: null,
+			docHost: null,
+			pdfZoom: 1,
+			pdfBaseWidth: 0,
+			pinchSwallowUntil: 0,
+			pdfSession: null,
+			lastSavedPdf: null,
+			inert: [],
+			wasFocus: null,
+		};
+
+		sendBtn.addEventListener('click', () => void openSendFlow());
+		sendAppleBtn.addEventListener('click', () => void handleSendSignIn('icloud'));
+		sendMicrosoftBtn.addEventListener('click', () => void handleSendSignIn('onedrive'));
+		writeBtn.addEventListener('click', () => openPathwayOneCompose());
+		input.addEventListener('change', () => {
+			const file = input.files && input.files[0];
+			input.value = '';
+			if (file) void intakeFile(file, {pathwayTwo: true});
+		});
+		signOwnInput.addEventListener('change', () => {
+			const file = signOwnInput.files && signOwnInput.files[0];
+			signOwnInput.value = '';
+			if (file) void intakeFile(file, {flow: 'sign-own'});
+		});
+		backBtn.addEventListener('click', () => void handleTopBack());
+		addBoxBtn.addEventListener('click', () => void handleTopAddBox());
+		previewBtn.addEventListener('click', () => void togglePathwayOnePreview());
+		typeToolBtn.addEventListener('click', () => setSignOwnTool('text'));
+		signToolBtn.addEventListener('click', () => setSignOwnTool('sign'));
+		p1PushBtn.addEventListener('click', () => void handleTogglePush());
+		p1MakeBtn.addEventListener('click', () => void handleMakePathwayOneLink());
+		p2SignInBtn.addEventListener('click', () => void handlePathwayTwoSignIn('cloudflare'));
+		p2AppleSignInBtn.addEventListener('click', () => void handlePathwayTwoSignIn('icloud'));
+		p2EmailToggle.addEventListener('click', () => void handleTogglePathwayTwoEmail());
+		p2PushBtn.addEventListener('click', () => void handleTogglePush('p2'));
+		p2MakeBtn.addEventListener('click', () => void handleMakePathwayTwoLink());
+		statusAppleSignInBtn.addEventListener('click', () => void handleStatusAppleSignIn());
+		statusMicrosoftSignInBtn.addEventListener('click', () => void handleStatusSignIn('onedrive'));
+		statusDownloadBtn.addEventListener('click', () => {
+			if (state.lastSavedPdf) triggerPdfDownload(state.lastSavedPdf.name, state.lastSavedPdf.bytes);
+		});
+		statusRefreshBtn.addEventListener('click', () => void refreshStatusLink());
+		statusDeleteBtn.addEventListener('click', () => void deleteStatusLink());
+
+		editor.addEventListener('input', () => {
+			p1Alert.hidden = true;
+			p1Links.clear();
+		});
+
+		root.addEventListener('dragover', event => {
+			if (!event.dataTransfer?.types?.includes('Files')) return;
+			event.preventDefault();
+			root.setAttribute('data-over', '');
+		});
+		root.addEventListener('dragleave', event => {
+			if (event.relatedTarget && root.contains(event.relatedTarget)) return;
+			root.removeAttribute('data-over');
+		});
+		root.addEventListener('drop', event => {
+			root.removeAttribute('data-over');
+			const file = event.dataTransfer?.files?.[0];
+			if (!file) return;
+			event.preventDefault();
+			event.stopPropagation();
+			const onSignOwn = Boolean(event.target?.closest?.('[data-action="sign-own"]')) || state.flow === 'sign-own';
+			if (onSignOwn) void intakeFile(file, {flow: 'sign-own'});
+			else void intakeFile(file, {pathwayTwo: state.mode === 'empty' || state.flow === 'pathway2'});
+		});
+		nextBtn.addEventListener('click', () => {
+			const next = state.boxes.find(b => !isBoxSigned(b));
+			if (next) openPad(next, {scroll: true});
+		});
+		doneBtn.addEventListener('click', () => {
+			if (doneBtn.dataset.state === 'done') { void finishSigning(); return; }
+			const next = state.boxes.find(b => !isBoxSigned(b));
+			if (next) openPad(next, {scroll: true}); else void finishSigning();
+		});
+		padWrap.addEventListener('pointerdown', event => { if (event.target === padWrap) closePad(); });
+		padUndo.addEventListener('click', () => {
+			if (!state.pad) return;
+			if (state.pad.strokes.length) state.pad.strokes.pop();
+			else if (state.pad.existingPaths.length) state.pad.existingPaths.pop();
+			drawPad();
+		});
+		padClear.addEventListener('click', () => {
+			if (!state.pad) return;
+			state.pad.strokes.length = 0;
+			state.pad.existingPaths.length = 0;
+			drawPad();
+		});
+		padSign.addEventListener('click', () => placePad());
+		wirePadDrawing(state);
+		wirePdfZoom(state);
+		root.addEventListener('keydown', event => {
+			if (event.key === 'Tab' && state.pad) {
+				const stops = [state.padSvg, state.padUndo, state.padClear, state.padSign].filter(el => el && !el.disabled);
+				if (stops.length) {
+					const idx = stops.indexOf(document.activeElement);
+					if (event.shiftKey && idx <= 0) { event.preventDefault(); stops[stops.length - 1].focus({preventScroll: true}); }
+					else if (!event.shiftKey && (idx === -1 || idx === stops.length - 1)) { event.preventDefault(); stops[0].focus({preventScroll: true}); }
+				}
+			} else if (event.key === 'Escape' && state.pad) {
+				event.preventDefault();
+				closePad();
+			} else if (event.key === 'Escape' && state.activeTextId) {
+				event.preventDefault();
+				try { document.activeElement?.blur?.(); } catch (_) {}
+				setActiveTextBox('');
+			} else if (event.key === 'Escape' && state.mode === 'empty') {
+				event.preventDefault();
+				closeView();
+			} else if ((event.key === 'Delete' || event.key === 'Backspace') && !state.pad && state.flow !== 'client-link' &&
+				(state.mode === 'markdown' || state.mode === 'pdf') && !document.activeElement?.matches?.('input, textarea')) {
+				const focused = document.activeElement?.classList?.contains('rapier-signature-box') ? document.activeElement : null;
+				const boxId = focused?.dataset.boxId || state.activeId;
+				const target = boxId ? state.boxes.find(b => b.id === boxId) : null;
+				if (target && (!isBoxSigned(target) || state.flow === 'sign-own') && (!focused || focused === target.el)) {
+					event.preventDefault();
+					deleteBox(target.id);
+				}
+			}
+		});
+		return state;
+	}
+
+	function stageZoomHost(state = view) {
+		if (!state) return null;
+		if (state.mode === 'pdf') return state.pagesHost;
+		if (state.mode === 'markdown') return state.docHost;
+		return null;
+	}
+
+	function applyStageZoomLayout(state, host, finalZoom) {
+		const baseW = state.pdfBaseWidth || host.getBoundingClientRect().width || 390;
+		if (state.mode === 'pdf') {
+			if (finalZoom === 1) {
+				host.style.width = '';
+				delete host.dataset.zoomed;
+			} else {
+				host.dataset.zoomed = 'true';
+				host.style.width = Math.round(baseW * finalZoom) + 'px';
+			}
+		} else {
+			if (finalZoom === 1) {
+				host.style.width = '';
+				host.style.zoom = '';
+				delete host.dataset.zoomed;
+			} else {
+				host.dataset.zoomed = 'true';
+				host.style.width = Math.round(baseW) + 'px';
+				host.style.zoom = String(Math.round(finalZoom * 1000) / 1000);
+			}
+		}
+	}
+
+	function setPdfZoom(nextZoom, anchorX, anchorY) {
+		const host = stageZoomHost(view);
+		if (!view || !host) return 1;
+		const stageRect = view.stage.getBoundingClientRect();
+		const ax = Number.isFinite(anchorX) ? anchorX : stageRect.left + stageRect.width / 2;
+		const ay = Number.isFinite(anchorY) ? anchorY : stageRect.top + stageRect.height / 2;
+		const before = host.getBoundingClientRect();
+		if ((view.pdfZoom || 1) === 1 && before.width > 0) view.pdfBaseWidth = before.width;
+		const u = (ax - before.left) / Math.max(1, before.width);
+		const v = (ay - before.top) / Math.max(1, before.height);
+		let z = clamp(Number(nextZoom) || 1, PDF_ZOOM_MIN, PDF_ZOOM_MAX);
+		if (z < 1.01) z = 1;
+		view.pdfZoom = z;
+		applyStageZoomLayout(view, host, z);
+		const after = host.getBoundingClientRect();
+		view.stage.scrollLeft += (after.left + u * after.width) - ax;
+		view.stage.scrollTop += (after.top + v * after.height) - ay;
+		return z;
+	}
+
+	function wirePdfZoom(state) {
+		const pinch = {phase: 'idle', span0: 1, mid0: null, lastMid: null, startZoom: 1, targetZoom: 1, u: 0.5, v: 0.5};
+		const measureTouches = touches => {
+			const a = touches[0], b = touches[1];
+			return {
+				span: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1,
+				x: (a.clientX + b.clientX) / 2,
+				y: (a.clientY + b.clientY) / 2,
+			};
+		};
+		state.stage.addEventListener('touchstart', event => {
+			const host = stageZoomHost(state);
+			if (!host || state.pad) return;
+			if (event.touches.length !== 2) {
+				if (pinch.phase === 'armed') pinch.phase = 'idle';
+				return;
+			}
+			const f = measureTouches(event.touches);
+			pinch.phase = 'armed';
+			pinch.span0 = f.span;
+			pinch.mid0 = f;
+			pinch.lastMid = f;
+		}, {passive: true});
+
+		state.stage.addEventListener('touchmove', event => {
+			const host = stageZoomHost(state);
+			if (!host || state.pad || event.touches.length < 2) return;
+			const f = measureTouches(event.touches);
+			if (pinch.phase === 'armed') {
+				if (Math.abs(f.span - pinch.span0) <= Math.max(12, pinch.span0 * 0.04)) return;
+				const rect0 = host.getBoundingClientRect();
+				pinch.startZoom = state.pdfZoom || 1;
+				if (pinch.startZoom === 1 && rect0.width > 0) state.pdfBaseWidth = rect0.width;
+				pinch.u = (f.x - rect0.left) / Math.max(1, rect0.width);
+				pinch.v = (f.y - rect0.top) / Math.max(1, rect0.height);
+				pinch.span0 = f.span;
+				pinch.mid0 = f;
+				pinch.targetZoom = pinch.startZoom;
+				pinch.phase = 'zooming';
+				const cssScale = state.mode === 'markdown' ? pinch.startZoom : 1;
+				host.style.transformOrigin = ((f.x - rect0.left) / cssScale) + 'px ' + ((f.y - rect0.top) / cssScale) + 'px';
+				host.style.willChange = 'transform';
+			}
+			if (pinch.phase !== 'zooming') return;
+			if (event.cancelable) event.preventDefault();
+			const targetZoom = clamp(pinch.startZoom * (f.span / pinch.span0), PDF_ZOOM_MIN, PDF_ZOOM_MAX);
+			const scale = targetZoom / pinch.startZoom;
+			const cssScale = state.mode === 'markdown' ? pinch.startZoom : 1;
+			const dx = (f.x - pinch.mid0.x) / cssScale;
+			const dy = (f.y - pinch.mid0.y) / cssScale;
+			pinch.targetZoom = targetZoom;
+			pinch.lastMid = f;
+			host.style.transform = `translate(${dx}px, ${dy}px) scale(${scale})`;
+		}, {passive: false});
+
+		const finishPinch = event => {
+			if (event.touches && event.touches.length >= 2) return;
+			const host = stageZoomHost(state);
+			if (pinch.phase === 'zooming' && host) {
+				if (event.cancelable) event.preventDefault();
+				state.pinchSwallowUntil = performance.now() + 320;
+				host.style.transform = '';
+				host.style.transformOrigin = '';
+				host.style.willChange = '';
+				const finalZoom = pinch.targetZoom < 1.01 ? 1 : pinch.targetZoom;
+				state.pdfZoom = finalZoom;
+				applyStageZoomLayout(state, host, finalZoom);
+				const after = host.getBoundingClientRect();
+				state.stage.scrollLeft += (after.left + pinch.u * after.width) - pinch.lastMid.x;
+				state.stage.scrollTop += (after.top + pinch.v * after.height) - pinch.lastMid.y;
+			}
+			pinch.phase = 'idle';
+		};
+		state.stage.addEventListener('touchend', finishPinch, {passive: false});
+		state.stage.addEventListener('touchcancel', finishPinch, {passive: false});
+
+		state.stage.addEventListener('wheel', event => {
+			const host = stageZoomHost(state);
+			if (!event.ctrlKey || !host || state.pad) return;
+			event.preventDefault();
+			const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+			const factor = Math.exp(-clamp(event.deltaY * unit, -30, 30) * 0.01);
+			setPdfZoom((state.pdfZoom || 1) * factor, event.clientX, event.clientY);
+		}, {passive: false});
+
+		window.addEventListener('resize', () => {
+			const host = stageZoomHost(state);
+			if (!state.open || !host) return;
+			if ((state.pdfZoom || 1) === 1) {
+				const w = host.getBoundingClientRect().width;
+				if (w > 0) state.pdfBaseWidth = w;
+			}
+		});
+	}
+
+	function ensureShell() {
+		if (!view) view = buildShell();
+		return view;
+	}
+
+	function setSignOwnTool(tool) {
+		if (!view) return;
+		const next = tool === 'sign' ? 'sign' : 'text';
+		view.signOwnTool = next;
+		view.typeToolBtn.dataset.active = next === 'text' ? 'true' : 'false';
+		view.signToolBtn.dataset.active = next === 'sign' ? 'true' : 'false';
+		view.root.dataset.tool = view.flow === 'sign-own' ? next : '';
+	}
+
+	function updateTopBar() {
+		if (!view) return;
+		const flow = view.flow;
+		view.root.dataset.flow = flow;
+		view.typeToolBtn.hidden = flow !== 'sign-own';
+		view.signToolBtn.hidden = flow !== 'sign-own';
+		if (flow === 'pathway1-compose') {
+			view.topBar.hidden = false;
+			view.backBtn.hidden = false;
+			view.backBtn.textContent = 'BACK';
+			view.addBoxBtn.hidden = false;
+			view.previewBtn.hidden = false;
+			view.previewBtn.textContent = 'CONTINUE';
+			view.previewBtn.dataset.active = 'false';
+		} else if (flow === 'pathway1-preview') {
+			view.topBar.hidden = false;
+			view.backBtn.hidden = true;
+			view.addBoxBtn.hidden = false;
+			view.previewBtn.hidden = false;
+			view.previewBtn.textContent = 'EDIT';
+			view.previewBtn.dataset.active = 'true';
+		} else if (flow === 'pathway2') {
+			view.topBar.hidden = false;
+			view.backBtn.hidden = false;
+			view.backBtn.textContent = 'BACK';
+			view.addBoxBtn.hidden = false;
+			view.previewBtn.hidden = true;
+		} else if (flow === 'sign-own') {
+			view.topBar.hidden = false;
+			view.backBtn.hidden = false;
+			view.backBtn.textContent = 'BACK';
+			view.addBoxBtn.hidden = true;
+			view.previewBtn.hidden = true;
+			view.typeToolBtn.dataset.active = view.signOwnTool === 'text' ? 'true' : 'false';
+			view.signToolBtn.dataset.active = view.signOwnTool === 'sign' ? 'true' : 'false';
+		} else {
+			view.topBar.hidden = true;
+		}
+		view.root.dataset.tool = flow === 'sign-own' ? view.signOwnTool : '';
+		view.root.dataset.clientLink = flow === 'client-link' ? 'true' : 'false';
+		view.head.hidden = flow === 'client-link' || flow === 'client-done';
+	}
+
+	function showSurface(mode, flow = 'none') {
+		const self = ensureShell();
+		self.mode = mode;
+		self.flow = flow;
+		self.root.dataset.mode = mode;
+		self.pad = null;
+		self.padWrap.hidden = true;
+		delete self.root.dataset.pad;
+		self.empty.hidden = mode !== 'empty';
+		if (mode !== 'empty') { self.sendPanel.hidden = true; self.sendSourcePanel.hidden = true; self.choices.hidden = false; }
+		self.compose.hidden = mode !== 'compose';
+		self.stage.hidden = !(mode === 'markdown' || mode === 'pdf');
+		self.statusWrap.hidden = mode !== 'status';
+		self.doneWrap.hidden = !(mode === 'markdown' || mode === 'pdf');
+		self.p2Dock.hidden = flow !== 'pathway2';
+		updateTopBar();
+		if (!self.open) {
+			self.wasFocus = document.activeElement instanceof HTMLElement && !self.root.contains(document.activeElement) ? document.activeElement : null;
+			self.open = true;
+			self.root.hidden = false;
+			try { document.documentElement.classList.remove('rapier-signature-start'); } catch (_) {}
+			for (const child of document.body.children) {
+				if (child === self.root || child.id === 'toast-root' || child.id === 'confirm-overlay' ||
+					child.id === 'sr-live' || child.id === 'notes-sync-overlay' || child.inert) continue;
+				child.inert = true;
+				self.inert.push(child);
+			}
+		}
+		if (typeof _rapierRenderModeSelector === 'function') _rapierRenderModeSelector();
+		if (self.themeEl && typeof renderSwitch === 'function' && typeof RapierPreferences !== 'undefined') renderSwitch(self.themeEl, RapierPreferences.look('theme'));
+	}
+
+	function closePdfSession() {
+		if (view?.pdfSession) {
+			try { view.pdfSession.close(); } catch (_) {}
+			view.pdfSession = null;
+		}
+	}
+
+	function closeView() {
+		if (!view || !view.open) return;
+		closePad(false);
+		closePdfSession();
+		view.open = false;
+		view.root.hidden = true;
+		for (const child of view.inert.splice(0)) child.inert = false;
+		if (/^\/signature\/?$/.test(String(location.pathname || ''))) {
+			try { _rapierDoorPathMark?.('signature', false); } catch (_) {}
+		}
+		const restore = view.wasFocus;
+		view.wasFocus = null;
+		if (restore?.isConnected) try { restore.focus({preventScroll: true}); } catch (_) {}
+	}
+
+	function openPathwayOneCompose() {
+		const self = ensureShell();
+		closePdfSession();
+		self.linkSession = null;
+		self.p1Alert.hidden = true;
+		showSurface('compose', 'pathway1-compose');
+		requestAnimationFrame(() => { try { self.editor.focus(); } catch (_) {} });
+	}
+
+	async function handleTopBack() {
+		if (!view) return;
+		if (view.flow === 'pathway1-preview' || (view.flow === 'pathway2' && view.fromCompose)) {
+			await togglePathwayOnePreview();
+			return;
+		}
+		closePdfSession();
+		view.linkSession = null;
+		showSurface('empty', 'none');
+	}
+
+	async function handleTopAddBox() {
+		if (!view) return;
+		if (view.flow === 'pathway1-compose') {
+			const cur = view.editor.value;
+			const count = (cur.match(/rapier-signature\b/g) || []).length + 1;
+			const fence = `\n\n\`\`\`rapier-signature id=sig-${count} label="Signature"\n\`\`\`\n`;
+			const pos = Number.isFinite(view.editor.selectionStart) ? view.editor.selectionStart : cur.length;
+			view.editor.value = cur.slice(0, pos) + fence + cur.slice(pos);
+			view.p1Links.clear();
+			view.editor.focus();
+			return;
+		}
+		await addBox({label: 'Signature', open: false});
+	}
+
+	async function togglePathwayOnePreview() {
+		const self = ensureShell();
+		const rt = runtime();
+		if (self.flow === 'pathway1-preview' || (self.flow === 'pathway2' && self.fromCompose)) {
+			self.fromCompose = false;
+			const synced = await syncCurrentMarkdownBoxes(self.markdown);
+			self.editor.value = await rt.compactMarkdownForLink(synced, self.boxes);
+			showSurface('compose', 'pathway1-compose');
+			return;
+		}
+		if (!self.editor.value.trim()) {
+			self.p1Alert.textContent = 'Write or paste a document first.';
+			self.p1Alert.hidden = false;
+			return;
+		}
+		self.p1Alert.hidden = true;
+		const compact = await rt.compactMarkdownForLink(self.editor.value);
+		self.editor.value = compact;
+		self.fromCompose = true;
+		await openMarkdown({markdown: compact, flow: 'pathway2'});
+	}
+
+	function setStatusNote(words) {
+		const self = ensureShell();
+		self.statusNote.textContent = words || '';
+		self.statusNote.hidden = !words;
+	}
+
+	function setComposeAlert(el, words) {
+		if (!words) {
+			el.hidden = true;
+			el.textContent = '';
+		} else {
+			el.textContent = words;
+			el.hidden = false;
+		}
+	}
+
+	async function handleTogglePush(which = 'p1') {
+		const self = ensureShell();
+		const rt = runtime();
+		const isP2 = which === 'p2';
+		const btn = isP2 ? self.p2PushBtn : self.p1PushBtn;
+		const alertEl = isP2 ? self.p2Alert : self.p1Alert;
+		const enabled = isP2 ? self.p2PushEnabled : self.p1PushEnabled;
+		const setState = (on, sub) => {
+			if (isP2) { self.p2PushEnabled = on; self.p2PushSubscription = sub; }
+			else { self.p1PushEnabled = on; self.p1PushSubscription = sub; }
+			btn.dataset.on = on ? 'true' : 'false';
+			btn.textContent = on ? "TELL ME WHEN IT'S SIGNED: ON" : "TELL ME WHEN IT'S SIGNED: OFF";
+		};
+		if (enabled) {
+			setState(false, null);
+			setComposeAlert(alertEl, '');
+			return;
+		}
+		if (isIphoneNonStandalone()) {
+			setComposeAlert(alertEl, rt.SIGNATURE_IPHONE_HOMESCREEN_WORDS);
+			return;
+		}
+		try {
+			if (typeof Notification === 'undefined') {
+				setComposeAlert(alertEl, 'Notifications are unavailable here.');
+				return;
+			}
+			const permission = await Notification.requestPermission();
+			if (permission !== 'granted') {
+				setComposeAlert(alertEl, 'Allow notifications to be told when signed.');
+				return;
+			}
+			const vapidRes = await fetch('/signature/s/vapid', {headers: {Accept: 'application/json'}});
+			const vapidData = vapidRes.ok ? await vapidRes.json() : null;
+			if (!vapidData?.publicKey) {
+				setComposeAlert(alertEl, 'Notifications are not configured on this server.');
+				return;
+			}
+			let subJson = null;
+			if (typeof globalThis.__rapierPushSubscribeStandIn === 'function') {
+				subJson = await globalThis.__rapierPushSubscribeStandIn(vapidData.publicKey);
+			} else if (navigator.serviceWorker) {
+				let reg = await navigator.serviceWorker.getRegistration();
+				if (!reg) reg = await navigator.serviceWorker.register('/sw.js');
+				await navigator.serviceWorker.ready;
+				const existing = await reg.pushManager.getSubscription();
+				const sub = existing || await reg.pushManager.subscribe({
+					userVisibleOnly: true,
+					applicationServerKey: rt.fromBase64Url(vapidData.publicKey),
+				});
+				subJson = typeof sub.toJSON === 'function' ? sub.toJSON() : sub;
+			}
+			if (!subJson?.endpoint || !subJson?.keys?.p256dh || !subJson?.keys?.auth) {
+				setComposeAlert(alertEl, 'Could not subscribe for notifications.');
+				return;
+			}
+			setState(true, {
+				endpoint: subJson.endpoint,
+				keys: {p256dh: subJson.keys.p256dh, auth: subJson.keys.auth},
+			});
+			setComposeAlert(alertEl, '');
+		} catch (_) {
+			setComposeAlert(alertEl, 'Could not subscribe for notifications.');
+		}
+	}
+
+	async function handleMakePathwayOneLink() {
+		const self = ensureShell();
+		const rt = runtime();
+		setComposeAlert(self.p1Alert, '');
+		self.p1Links.clear();
+		let links;
+		try {
+			links = await rt.makePathwayOneLinks({
+				baseUrl: currentSignaturePageUrl(),
+				markdown: self.editor.value,
+				maxLength: rt.MAX_SIGNING_LINK_LENGTH,
+			});
+		} catch (err) {
+			setComposeAlert(self.p1Alert, err?.message || rt.SIGNATURE_LINK_TOO_LONG_WORDS);
+			return;
+		}
+		self.p1MakeBtn.disabled = true;
+		try {
+			const ttlSeconds = rt.SIGNATURE_EXPIRY_SECONDS[self.getP1Expiry()] || rt.SIGNATURE_EXPIRY_SECONDS.week;
+			const body = {
+				senderHash: links.senderHash,
+				ttlSeconds,
+				...(self.p1PushEnabled && self.p1PushSubscription ? {pushSubscription: self.p1PushSubscription} : {}),
+			};
+			const res = await fetch(`/signature/s/${links.id}`, {
+				method: 'PUT',
+				headers: {'Content-Type': 'application/json'},
+				body: JSON.stringify(body),
+			});
+			if (res.status === 429) {
+				setComposeAlert(self.p1Alert, rt.SIGNATURE_DAILY_LIMIT_WORDS);
+				return;
+			}
+			if (!res.ok) {
+				const errJson = await res.json().catch(() => ({}));
+				setComposeAlert(self.p1Alert, errJson?.message || 'Could not make signing link.');
+				return;
+			}
+			self.editor.value = links.markdown;
+			self.p1Links.setLinks(links.clientLink, links.statusLink);
+		} catch (_) {
+			setComposeAlert(self.p1Alert, 'Offline. Connect to make a signing link.');
+		} finally {
+			self.p1MakeBtn.disabled = false;
+		}
+	}
+
+	function showSendStep(step) {
+		const self = ensureShell();
+		self.choices.hidden = step !== 'choices';
+		self.sendPanel.hidden = step !== 'signin';
+		self.sendSourcePanel.hidden = step !== 'source';
+	}
+	async function senderSignedIn() {
+		const [apple, microsoft] = await Promise.all([resolveICloudTarget(), MICROSOFT_SENDING ? resolveOneDriveTarget() : null]);
+		return Boolean((apple?.apiToken && apple?.webAuthToken) || (microsoft?.accessToken));
+	}
+	async function openSendFlow() {
+		const self = ensureShell();
+		showSendStep(await senderSignedIn().catch(() => false) ? 'source' : 'signin');
+		return self;
+	}
+	async function handleSendSignIn(provider) {
+		const self = ensureShell();
+		self.p2PreferredProvider = provider;
+		const done = async () => { if (await senderSignedIn().catch(() => false)) showSendStep('source'); };
+		if ((provider === 'icloud' && globalThis.__rapierSignatureICloudTarget) || (provider === 'onedrive' && globalThis.__rapierSignatureOneDriveTarget)) { await done(); return; }
+		await openSyncOverlayAndWait({provider}, done);
+		await done();
+	}
+
+	async function resolveCloudflareTarget() {
+		if (globalThis.__rapierSignatureCloudflareTarget) {
+			return typeof globalThis.__rapierSignatureCloudflareTarget === 'function'
+				? await globalThis.__rapierSignatureCloudflareTarget()
+				: globalThis.__rapierSignatureCloudflareTarget;
+		}
+		if (typeof _rapierNotesSyncUi === 'undefined' && typeof _rapierPartReady === 'function') {
+			await _rapierPartReady('notes', 'Sync');
+		}
+		if (typeof _rapierNotesSyncUi?.cloudflareSignatureTarget === 'function') {
+			return await _rapierNotesSyncUi.cloudflareSignatureTarget();
+		}
+		return null;
+	}
+
+	async function resolveICloudTarget() {
+		if (globalThis.__rapierSignatureICloudTarget) {
+			return typeof globalThis.__rapierSignatureICloudTarget === 'function'
+				? await globalThis.__rapierSignatureICloudTarget()
+				: globalThis.__rapierSignatureICloudTarget;
+		}
+		if (typeof _rapierNotesSyncUi === 'undefined' && typeof _rapierPartReady === 'function') {
+			await _rapierPartReady('notes', 'Sync');
+		}
+		if (typeof _rapierNotesSyncUi?.icloudSignatureTarget === 'function') {
+			return await _rapierNotesSyncUi.icloudSignatureTarget();
+		}
+		return null;
+	}
+
+	async function resolveOneDriveTarget() {
+		if (globalThis.__rapierSignatureOneDriveTarget) {
+			return typeof globalThis.__rapierSignatureOneDriveTarget === 'function'
+				? await globalThis.__rapierSignatureOneDriveTarget()
+				: globalThis.__rapierSignatureOneDriveTarget;
+		}
+		if (typeof _rapierNotesSyncUi === 'undefined' && typeof _rapierPartReady === 'function') {
+			await _rapierPartReady('notes', 'Sync');
+		}
+		if (typeof _rapierNotesSyncUi?.onedriveSignatureTarget === 'function') {
+			return await _rapierNotesSyncUi.onedriveSignatureTarget();
+		}
+		return null;
+	}
+
+	function applyPathwayTwoProviderUi(provider) {
+		if (!view) return;
+		const signedIn = provider === 'cloudflare' || provider === 'icloud' || provider === 'onedrive';
+		const isApple = provider === 'icloud' || provider === 'onedrive';
+		view.p2Provider = provider;
+		view.p2SignInBtn.hidden = signedIn;
+		view.p2AppleSignInBtn.hidden = signedIn;
+		view.p2AuthedWrap.hidden = !signedIn;
+		const monthBtn = view.p2ExpiryGroup.querySelector('[data-expiry="month"]');
+		if (monthBtn) monthBtn.hidden = isApple;
+		view.p2ExpiryGroup.dataset.cols = isApple ? '2' : '3';
+		if (isApple && view.getP2Expiry() === 'month') view.setP2Expiry('week');
+		view.p2ExpiryGroup.hidden = isApple;
+		view.p2EmailToggle.hidden = isApple;
+		view.p2EmailInput.hidden = isApple || !view.p2EmailEnabled;
+		view.p2PushBtn.hidden = true;
+		view.p2ApplePrivacy.hidden = !isApple;
+		view.p2ApplePrivacy.textContent = provider === 'onedrive' ? 'Your file stays in your OneDrive.' : 'Your file stays in your iCloud.';
+	}
+
+	async function refreshPathwayTwoAuthState() {
+		if (!view || view.flow !== 'pathway2') return;
+		const [cfTarget, appleTarget, msTarget] = await Promise.all([CLOUDFLARE_SENDING ? resolveCloudflareTarget() : null, resolveICloudTarget(), resolveOneDriveTarget()]);
+		view.p2Target = cfTarget;
+		view.p2AppleTarget = appleTarget;
+		view.p2MicrosoftTarget = msTarget;
+		const cfOk = Boolean(cfTarget?.endpoint && cfTarget?.accessToken);
+		const appleOk = Boolean(appleTarget?.apiToken && appleTarget?.webAuthToken);
+		const msOk = Boolean(msTarget?.accessToken);
+		let provider = null;
+		if (view.p2PreferredProvider === 'icloud' && appleOk) provider = 'icloud';
+		else if (view.p2PreferredProvider === 'onedrive' && msOk) provider = 'onedrive';
+		else if (view.p2PreferredProvider === 'cloudflare' && cfOk) provider = 'cloudflare';
+		else if (appleOk) provider = 'icloud';
+		else if (msOk) provider = 'onedrive';
+		else if (cfOk) provider = 'cloudflare';
+		applyPathwayTwoProviderUi(provider);
+		if (provider === 'cloudflare' && view.p2EmailEnabled) {
+			await checkPathwayTwoEmailStatus(cfTarget);
+		}
+	}
+
+	async function openSyncOverlayAndWait(openOpts, onClose) {
+		if (typeof _rapierNotesSyncUi === 'undefined' && typeof _rapierPartReady === 'function') {
+			const ok = await _rapierPartReady('notes', 'Sync');
+			if (!ok) return;
+		}
+		if (typeof _rapierNotesSyncUi?.open === 'function') {
+			_rapierNotesSyncUi.open(openOpts);
+			const overlay = document.getElementById('notes-sync-overlay');
+			if (overlay) {
+				const obs = new MutationObserver(() => {
+					if (!overlay.classList.contains('open')) {
+						obs.disconnect();
+						void onClose();
+					}
+				});
+				obs.observe(overlay, {attributes: true, attributeFilter: ['class', 'inert']});
+			}
+		}
+	}
+
+	async function handlePathwayTwoSignIn(provider = 'cloudflare') {
+		if (view) view.p2PreferredProvider = provider;
+		if ((provider === 'icloud' && globalThis.__rapierSignatureICloudTarget) || (provider === 'onedrive' && globalThis.__rapierSignatureOneDriveTarget)) {
+			await refreshPathwayTwoAuthState();
+			return;
+		}
+		if (provider === 'cloudflare' && globalThis.__rapierSignatureCloudflareTarget) {
+			await refreshPathwayTwoAuthState();
+			return;
+		}
+		await openSyncOverlayAndWait(
+			provider === 'cloudflare' ? {} : {provider},
+			refreshPathwayTwoAuthState,
+		);
+		await refreshPathwayTwoAuthState();
+	}
+
+	function senderStore(provider) {
+		if (provider === 'icloud') return {name: 'Apple', signInText: 'Sign in with Apple', target: resolveICloudTarget, ok: t => Boolean(t?.apiToken && t?.webAuthToken),
+			signInBtn: self => self.statusAppleSignInBtn, saved: rt => rt.APPLE_SIGNING_WORDS.savedToICloud, auth: rt => rt.APPLE_SIGNING_WORDS.authRequired,
+			pickup: 'checkAndPickupAppleSignature', remove: 'deleteAppleSigningLink'};
+		if (provider === 'onedrive') return {name: 'Microsoft', signInText: 'Sign in with Microsoft', target: resolveOneDriveTarget, ok: t => Boolean(t?.accessToken),
+			signInBtn: self => self.statusMicrosoftSignInBtn, saved: rt => rt.MICROSOFT_SIGNING_WORDS.savedToOneDrive, auth: rt => rt.MICROSOFT_SIGNING_WORDS.authRequired,
+			pickup: 'checkAndPickupMicrosoftSignature', remove: 'deleteMicrosoftSigningLink'};
+		return null;
+	}
+	async function handleStatusSignIn(provider) {
+		const globalTarget = provider === 'onedrive' ? globalThis.__rapierSignatureOneDriveTarget : globalThis.__rapierSignatureICloudTarget;
+		if (globalTarget) { await refreshStatusLink(); return; }
+		await openSyncOverlayAndWait({provider}, refreshStatusLink);
+		await refreshStatusLink();
+	}
+	async function handleStatusAppleSignIn() {
+		if (globalThis.__rapierSignatureICloudTarget) {
+			await refreshStatusLink();
+			return;
+		}
+		await openSyncOverlayAndWait({provider: 'icloud'}, refreshStatusLink);
+		await refreshStatusLink();
+	}
+
+	async function checkPathwayTwoEmailStatus(target = view?.p2Target) {
+		if (!view || !target?.endpoint || !target?.accessToken) return;
+		try {
+			const res = await workerFetch(`${target.endpoint.replace(/\/+$/, '')}/signature/s/email-status`, {
+				headers: {Authorization: `Bearer ${target.accessToken}`},
+			});
+			if (!res.ok) return;
+			const data = await res.json();
+			if (data && data.emailBound === false && data.step) {
+				setComposeAlert(view.p2Alert, data.step);
+			} else if (data?.emailBound === true) {
+				setComposeAlert(view.p2Alert, '');
+			}
+		} catch (_) {}
+	}
+
+	async function handleTogglePathwayTwoEmail() {
+		if (!view) return;
+		view.p2EmailEnabled = !view.p2EmailEnabled;
+		view.p2EmailToggle.dataset.on = view.p2EmailEnabled ? 'true' : 'false';
+		view.p2EmailToggle.textContent = view.p2EmailEnabled
+			? "EMAIL ME WHEN IT'S SIGNED: ON"
+			: "EMAIL ME WHEN IT'S SIGNED: OFF";
+		view.p2EmailInput.hidden = !view.p2EmailEnabled;
+		if (view.p2EmailEnabled) {
+			view.p2EmailInput.focus();
+			await checkPathwayTwoEmailStatus();
+		} else {
+			setComposeAlert(view.p2Alert, '');
+		}
+	}
+
+	async function handleMakePathwayTwoLink() {
+		const self = ensureShell();
+		const rt = runtime();
+		setComposeAlert(self.p2Alert, '');
+		self.p2Links.clear();
+		await refreshPathwayTwoAuthState();
+
+		if (self.p2Provider === 'icloud' || self.p2Provider === 'onedrive') {
+			const isMs = self.p2Provider === 'onedrive';
+			const appleTarget = isMs ? self.p2MicrosoftTarget : self.p2AppleTarget;
+			if (isMs ? !appleTarget?.accessToken : (!appleTarget?.apiToken || !appleTarget?.webAuthToken)) {
+				await refreshPathwayTwoAuthState();
+				return;
+			}
+			self.p2MakeBtn.disabled = true;
+			try {
+				const isPdf = self.mode === 'pdf' && self.pdfBytes;
+				const filename = isPdf ? (self.pdfName || 'document.pdf') : (self.docName || 'document.md');
+				const ttlKey = isMs || self.p2Provider === 'icloud' ? 'week' : self.getP2Expiry();
+				const ttlSeconds = ttlKey === 'day' ? rt.SIGNATURE_EXPIRY_SECONDS.day : (isMs ? rt.MAX_MICROSOFT_TTL_SECONDS : rt.MAX_APPLE_TTL_SECONDS);
+				const compactMd = isPdf ? '' : await rt.compactMarkdownForLink(await syncCurrentMarkdownBoxes(self.markdown), self.boxes);
+				const out = await (isMs ? rt.sendMicrosoftSigningLink : rt.sendAppleSigningLink)({
+					target: appleTarget,
+					kind: isPdf ? 'pdf' : 'markdown',
+					filename,
+					pdfBytes: isPdf ? self.pdfBytes : null,
+					markdown: compactMd,
+					boxes: isPdf
+						? self.boxes.map(b => ({
+							id: b.id,
+							label: b.label || '',
+							pageIndex: b.pageIndex,
+							x: b.xPt,
+							y: b.yPt,
+							width: b.wPt,
+							height: b.hPt,
+							viewW: b.viewW,
+							viewH: b.viewH,
+						}))
+						: self.boxes.map(b => ({
+							id: b.id,
+							label: b.label || '',
+							viewW: b.viewW,
+							viewH: b.viewH,
+							widthPct: b.widthPct ?? 60,
+							offsetPct: b.offsetPct ?? 0,
+						})),
+					ttlSeconds,
+					pushSubscription: null,
+					baseUrl: currentSignaturePageUrl(),
+				});
+				self.p2Links.setLinks(out.clientLink, out.statusLink);
+			} catch (err) {
+				setComposeAlert(self.p2Alert, err?.message || (isMs ? 'Could not make the signing link in your OneDrive.' : 'Could not publish locked signing copy to iCloud.'));
+			} finally {
+				self.p2MakeBtn.disabled = false;
+			}
+			return;
+		}
+
+		const target = self.p2Target;
+		if (!target?.endpoint || !target?.accessToken) {
+			await refreshPathwayTwoAuthState();
+			return;
+		}
+		let notifyEmail = '';
+		if (self.p2EmailEnabled) {
+			notifyEmail = self.p2EmailInput.value.trim();
+			if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(notifyEmail)) {
+				setComposeAlert(self.p2Alert, 'Enter a verified email address.');
+				return;
+			}
+		}
+		self.p2MakeBtn.disabled = true;
+		try {
+			const workerOrigin = new URL(target.endpoint).origin;
+			const isPdf = self.mode === 'pdf' && self.pdfBytes;
+			const filename = isPdf ? (self.pdfName || 'document.pdf') : (self.docName || 'document.md');
+			const links = await rt.makePathwayTwoLinks({workerOrigin, filename});
+			let encBytes;
+			if (isPdf) {
+				const docSha = await rt.sha256Hex(self.pdfBytes);
+				encBytes = await rt.encryptPathwayTwoDocument({
+					key: links.key,
+					id: links.id,
+					kind: 'pdf',
+					filename,
+					pdfBytes: self.pdfBytes,
+					boxes: self.boxes.map(b => ({
+						id: b.id,
+						label: b.label || '',
+						pageIndex: b.pageIndex,
+						x: b.xPt,
+						y: b.yPt,
+						width: b.wPt,
+						height: b.hPt,
+						viewW: b.viewW,
+						viewH: b.viewH,
+					})),
+					documentSha256: docSha,
+				});
+			} else {
+				const compactMd = await rt.compactMarkdownForLink(await syncCurrentMarkdownBoxes(self.markdown), self.boxes);
+				const docSha = await rt.sha256Hex(compactMd);
+				encBytes = await rt.encryptPathwayTwoDocument({
+					key: links.key,
+					id: links.id,
+					kind: 'markdown',
+					filename,
+					markdown: compactMd,
+					boxes: self.boxes.map(b => ({
+						id: b.id,
+						label: b.label || '',
+						viewW: b.viewW,
+						viewH: b.viewH,
+						widthPct: b.widthPct ?? 60,
+						offsetPct: b.offsetPct ?? 0,
+					})),
+					documentSha256: docSha,
+				});
+			}
+			const ttlSeconds = rt.SIGNATURE_EXPIRY_SECONDS[self.getP2Expiry()] || rt.SIGNATURE_EXPIRY_SECONDS.week;
+			const metaHeader = rt.toBase64Url(encoder.encode(JSON.stringify({
+				senderHash: links.senderHash,
+				ttlSeconds,
+				...(notifyEmail ? {notifyEmail} : {}),
+			})));
+			const res = await workerFetch(`${workerOrigin}/signature/s/${links.id}`, {
+				method: 'PUT',
+				headers: {
+					Authorization: `Bearer ${target.accessToken}`,
+					'Content-Type': 'application/octet-stream',
+					'X-Rapier-Meta': metaHeader,
+				},
+				body: encBytes,
+			});
+			if (res.status === 429) {
+				setComposeAlert(self.p2Alert, rt.SIGNATURE_DAILY_LIMIT_WORDS);
+				return;
+			}
+			const outJson = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				setComposeAlert(self.p2Alert, outJson?.error === 'sign_in_required' ? 'Sign in with Cloudflare again.' : 'Could not upload encrypted file.');
+				return;
+			}
+			if (outJson?.emailStep) {
+				setComposeAlert(self.p2Alert, outJson.emailStep);
+			}
+			self.p2Links.setLinks(links.clientLink, links.statusLink);
+		} catch (_) {
+			setComposeAlert(self.p2Alert, 'Could not reach your Cloudflare Worker.');
+		} finally {
+			self.p2MakeBtn.disabled = false;
+		}
+	}
+
+	async function intakeFile(file, {pathwayTwo = false, flow: explicitFlow = null} = {}) {
+		if (view) view.fromCompose = false;
+		const name = String(file.name || 'document');
+		const lower = name.toLowerCase();
+		const type = String(file.type || '').toLowerCase().split(';')[0].trim();
+		const flow = explicitFlow || (pathwayTwo ? 'pathway2' : 'none');
+
+		if (/\.pdf$/i.test(lower) || type === 'application/pdf') {
+			await openPdf(file, name, {flow});
+			return;
+		}
+		const openConvertedForOwnOrMarkdown = async (markdownText, docFilename, recordMeta = null) => {
+			if (flow === 'sign-own') {
+				const rt = runtime();
+				let md = String(markdownText || '');
+				const found = rt.findMarkdownSignatureBoxes(md);
+				if (!found.length) {
+					const candidates = rt.detectMarkdownSignatures(md);
+					if (candidates.length) md = await rt.applyDetectedMarkdownBoxes(md, candidates);
+				}
+				const stem = String(name || docFilename || 'document').replace(/\.[^.]+$/, '') || 'document';
+				const base = rt.renderMarkdownBasePdf(md, null, {title: stem});
+				await openPdf(base.pdfBytes, stem + '.pdf', {flow: 'sign-own', presetBoxes: base.placements});
+				return;
+			}
+			if (recordMeta && flow === 'none' && typeof rapierOpenPlatformPayload === 'function') {
+				await rapierOpenPlatformPayload({
+					text: markdownText,
+					name: docFilename,
+					admittedBytes: recordMeta.bytes,
+					bom: recordMeta.bom,
+					encoding: recordMeta.encoding,
+				});
+				await openMarkdown({autoDetected: true, flow});
+				return;
+			}
+			await openMarkdown({markdown: markdownText, filename: docFilename, autoDetected: true, flow});
+		};
+		const importKind = typeof _rapierImportKind === 'function' ? _rapierImportKind(lower, type) : null;
+		if (importKind === 'docx' || importKind === 'textpack' || importKind === 'ora') {
+			if (typeof _rapierReadImportedDocument !== 'function' && typeof _rapierPartReady === 'function') {
+				await _rapierPartReady('convert', 'Document converter');
+			}
+			if (typeof _rapierReadImportedDocument === 'function') {
+				const imported = await _rapierReadImportedDocument(file, name, {quiet: true, original: true, plain: true});
+				if (imported?.text) {
+					await openConvertedForOwnOrMarkdown(imported.text, imported.filename || (name + '.md'));
+					return;
+				}
+			}
+		}
+		const record = typeof RapierTextCodec !== 'undefined' && typeof RapierTextCodec.readDocumentRecord === 'function'
+			? await RapierTextCodec.readDocumentRecord(file, {})
+			: {text: await file.text(), bytes: new Uint8Array(await file.arrayBuffer()), bom: false, encoding: 'utf-8'};
+		let text = record.text.charCodeAt(0) === 0xFEFF ? record.text.slice(1) : record.text;
+		if (/\.x?html?$/i.test(lower) || type === 'text/html' || type === 'application/xhtml+xml') {
+			const parsed = new DOMParser().parseFromString(text, 'text/html');
+			const carried = parsed.getElementById('rapier-document');
+			if (carried?.tagName === 'SCRIPT' && String(carried.type).toLowerCase() === 'text/markdown' && globalThis.RapierLedgerCarried?.decodeCarried) {
+				const decoded = globalThis.RapierLedgerCarried.decodeCarried(carried.textContent);
+				text = decoded.charCodeAt(0) === 0xFEFF ? decoded.slice(1) : decoded;
+			} else if (typeof turndown !== 'undefined' && parsed.body) {
+				text = String(turndown.turndown(parsed.body) || '').trim() + '\n';
+			}
+		}
+		await openConvertedForOwnOrMarkdown(text, name, record);
+	}
+
+	function appendInlineMarkdown(parent, raw) {
+		const text = String(raw || '');
+		const pattern = /(\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`)/g;
+		let cursor = 0, match;
+		while ((match = pattern.exec(text)) !== null) {
+			if (match.index > cursor) parent.append(document.createTextNode(text.slice(cursor, match.index)));
+			if (match[2] !== undefined) parent.append(make('strong', '', match[2]));
+			else if (match[3] !== undefined) parent.append(make('em', '', match[3]));
+			else if (match[4] !== undefined) parent.append(make('code', '', match[4]));
+			cursor = match.index + match[0].length;
+		}
+		if (cursor < text.length) parent.append(document.createTextNode(text.slice(cursor)));
+	}
+
+	function isBoxSigned(box) {
+		return box.strokes.length > 0 || box.existingPaths.length > 0;
+	}
+
+	function setActiveBox(id, {scroll = false} = {}) {
+		if (!view) return;
+		view.activeId = id || '';
+		for (const box of view.boxes) {
+			const active = box.id === view.activeId;
+			box.el.dataset.active = active ? 'true' : 'false';
+			if (active && scroll) {
+				const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+				try { box.el.scrollIntoView({behavior: reduced ? 'auto' : 'smooth', block: 'center'}); } catch (_) {}
+			}
+		}
+	}
+
+	function scrollBoxAbovePad(box) {
+		if (!view || !box?.el) return;
+		const stageRect = view.stage.getBoundingClientRect();
+		const sheetRect = view.pad && !view.padWrap.hidden ? view.padSheet.getBoundingClientRect() : null;
+		const availBottom = sheetRect && sheetRect.height > 0 ? Math.min(stageRect.bottom, sheetRect.top) : stageRect.bottom;
+		const availHeight = Math.max(80, availBottom - stageRect.top);
+		const targetY = stageRect.top + availHeight * 0.5;
+		const boxRect = box.el.getBoundingClientRect();
+		const dy = (boxRect.top + boxRect.height * 0.5) - targetY;
+		if (Math.abs(dy) > 12) view.stage.scrollTop += dy;
+		if ((view.mode === 'pdf' || view.mode === 'markdown') && (view.pdfZoom || 1) > 1) {
+			const targetX = stageRect.left + stageRect.width * 0.5;
+			const dx = (boxRect.left + boxRect.width * 0.5) - targetX;
+			if (Math.abs(dx) > 12) view.stage.scrollLeft += dx;
+		}
+	}
+	function redrawBoxSvg(box) {
+		const rt = runtime();
+		const isPdf = view?.mode === 'pdf';
+		if (isPdf) syncPdfBoxViewSize(box);
+		while (box.svgEl.firstChild) box.svgEl.firstChild.remove();
+		const svgH = isPdf ? box.viewH : Math.max(24, Math.round(box.viewH * 0.78));
+		box.svgEl.setAttribute('viewBox', `0 0 ${box.viewW} ${svgH}`);
+		box.svgEl.setAttribute('preserveAspectRatio', isPdf ? 'xMidYMid meet' : 'xMinYMax meet');
+		for (const d of box.existingPaths) {
+			box.svgEl.append(makeSvg('path', {d, fill: 'currentColor'}));
+		}
+		for (const stroke of box.strokes) {
+			const d = rt.signingPenPath(stroke);
+			if (d) box.svgEl.append(makeSvg('path', {d, fill: 'currentColor'}));
+		}
+		box.el.dataset.signed = isBoxSigned(box) ? 'true' : 'false';
+		updateBar();
+	}
+
+	function updateBar() {
+		if (!view) return;
+		const left = view.boxes.some(b => !isBoxSigned(b));
+		if (view.flow === 'sign-own') {
+			const hasEdits = view.boxes.some(isBoxSigned) ||
+				(view.textBoxes || []).some(t => t.isFormField ? t.dirty : t.text.trim().length > 0);
+			if (!left) {
+				view.nextBtn.hidden = true;
+				view.doneBtn.textContent = 'DONE';
+				view.doneBtn.dataset.state = 'done';
+			} else if (hasEdits) {
+				view.nextBtn.hidden = false;
+				view.doneBtn.textContent = 'DONE';
+				view.doneBtn.dataset.state = 'done';
+			} else {
+				view.nextBtn.hidden = true;
+				view.doneBtn.textContent = 'NEXT';
+				view.doneBtn.dataset.state = 'next';
+			}
+			return;
+		}
+		view.nextBtn.hidden = true;
+		view.doneBtn.textContent = left ? 'NEXT' : 'DONE';
+		view.doneBtn.dataset.state = left ? 'next' : 'done';
+	}
+
+	function attachBoxWidget(box) {
+		const el = make('div', 'rapier-signature-box');
+		el.tabIndex = 0;
+		el.dataset.boxId = box.id;
+		el.dataset.active = 'false';
+		el.dataset.signed = isBoxSigned(box) ? 'true' : 'false';
+		el.setAttribute('role', 'button');
+		el.setAttribute('aria-label', box.label ? `Sign: ${box.label}` : 'Sign');
+
+		if (view?.mode !== 'pdf') {
+			el.append(make('span', 'rapier-signature-cta', 'SIGN'));
+			el.append(make('span', 'rapier-signature-rule'));
+			if (box.label) el.append(make('span', 'rapier-signature-label', box.label));
+		}
+
+		const isPdf = view?.mode === 'pdf';
+		const svgH = isPdf ? box.viewH : Math.max(24, Math.round(box.viewH * 0.78));
+		const svgEl = makeSvg('svg', {
+			class: 'rapier-signature-pad',
+			viewBox: `0 0 ${box.viewW} ${svgH}`,
+			preserveAspectRatio: isPdf ? 'xMidYMid meet' : 'xMinYMax meet',
+		});
+		el.append(svgEl);
+
+		const moveGrip = make('div', 'rapier-signature-move');
+		const resizeGrip = make('div', 'rapier-signature-resize');
+		el.append(moveGrip, resizeGrip);
+
+		if (isPdf && view?.flow === 'sign-own') {
+			const delBtn = make('button', 'rapier-signature-box-delete');
+			delBtn.type = 'button';
+			delBtn.tabIndex = -1;
+			delBtn.setAttribute('aria-label', 'Delete signature');
+			delBtn.append(makeCrossIcon());
+			delBtn.addEventListener('pointerdown', event => {
+				event.preventDefault();
+				event.stopPropagation();
+			});
+			delBtn.addEventListener('click', event => {
+				event.preventDefault();
+				event.stopPropagation();
+				deleteBox(box.id);
+			});
+			el.append(delBtn);
+		}
+
+		box.el = el;
+		box.svgEl = svgEl;
+
+		el.addEventListener('click', event => {
+			if (event.target.closest('.rapier-signature-box-delete')) return;
+			if (view && performance.now() < view.pinchSwallowUntil) return;
+			setActiveTextBox('');
+			openPad(box, {scroll: true});
+		});
+		el.addEventListener('keydown', event => {
+			if (event.key !== 'Enter' && event.key !== ' ') return;
+			event.preventDefault();
+			openPad(box, {scroll: true});
+		});
+
+		wireMoveAndResize(box, moveGrip, resizeGrip);
+		redrawBoxSvg(box);
+		return el;
+	}
+
+	function openPad(boxOrId, {scroll = true} = {}) {
+		if (!view || !view.open) return false;
+		const box = typeof boxOrId === 'string' ? view.boxes.find(b => b.id === boxOrId) : boxOrId;
+		if (!box) return false;
+		setActiveBox(box.id, {scroll: false});
+		const wasSigned = isBoxSigned(box);
+		const strokes = box.rawPadStrokes?.length
+			? cloneStrokes(box.rawPadStrokes)
+			: box.strokes.length ? mapBoxStrokesToPad(box.strokes) : [];
+		const existingPaths = !strokes.length && box.existingPaths.length ? box.existingPaths.slice() : [];
+		view.pad = {box, strokes, existingPaths, live: null, wasSigned, kx: 48, ky: Math.round(PAD_H * 0.62), kbStroke: null};
+		view.head.inert = true;
+		view.stage.inert = true;
+		view.doneWrap.inert = true;
+		view.padWrap.hidden = false;
+		view.root.dataset.pad = 'open';
+		drawPad();
+		if (scroll) scrollBoxAbovePad(box);
+		requestAnimationFrame(() => { try { view.padSvg.focus({preventScroll: true}); } catch (_) {} });
+		return true;
+	}
+
+	function closePad(restoreFocus = true) {
+		if (!view || !view.pad) return;
+		const closedBox = view.pad.box;
+		view.pad = null;
+		view.padWrap.hidden = true;
+		view.head.inert = false;
+		view.stage.inert = false;
+		view.doneWrap.inert = false;
+		delete view.root.dataset.pad;
+		if (view.flow === 'sign-own' && closedBox?.freeSpot && !isBoxSigned(closedBox)) {
+			deleteBox(closedBox.id);
+			return;
+		}
+		setActiveBox('', {scroll: false});
+		updateBar();
+		if (restoreFocus && closedBox?.el?.isConnected) try { closedBox.el.focus({preventScroll: true}); } catch (_) {}
+	}
+
+	function drawPad() {
+		const rt = runtime();
+		const svg = view.padSvg, pad = view.pad;
+		while (svg.firstChild) svg.firstChild.remove();
+		svg.append(makeSvg('line', {x1: 16, y1: Math.round(PAD_H * 0.76), x2: PAD_W - 16, y2: Math.round(PAD_H * 0.76),
+			stroke: 'currentColor', 'stroke-opacity': '0.22', 'stroke-width': '1'}));
+		if (!pad) return;
+		for (const d of pad.existingPaths) svg.append(makeSvg('path', {d, fill: 'currentColor'}));
+		for (const stroke of [...pad.strokes, ...(pad.live ? [pad.live] : [])]) {
+			const d = rt.signingPenPath(stroke);
+			if (d) svg.append(makeSvg('path', {d, fill: 'currentColor'}));
+		}
+		const ink = pad.strokes.length > 0 || pad.existingPaths.length > 0;
+		view.padUndo.disabled = !ink;
+		view.padClear.disabled = !ink;
+		view.padSign.disabled = !ink && !pad.wasSigned;
+	}
+
+	function wirePadDrawing(state) {
+		const svg = state.padSvg;
+		let drawingId = null;
+		const point = event => {
+			const r = svg.getBoundingClientRect();
+			const k = Math.min(r.width / PAD_W, r.height / PAD_H) || 1;
+			const ox = r.left + (r.width - PAD_W * k) / 2, oy = r.top + (r.height - PAD_H * k) / 2;
+			const x = clamp((event.clientX - ox) / k, 0, PAD_W), y = clamp((event.clientY - oy) / k, 0, PAD_H);
+			const t = Number.isFinite(event.timeStamp) ? Math.round(event.timeStamp * 10) / 10 : 0;
+			return event.pointerType === 'pen' && event.pressure > 0 ? [x, y, t, event.pressure] : [x, y, t];
+		};
+		svg.addEventListener('pointerdown', event => {
+			if (!state.pad || event.button > 0) return;
+			event.preventDefault();
+			drawingId = event.pointerId;
+			try { svg.setPointerCapture(event.pointerId); } catch (_) {}
+			state.pad.live = [point(event)];
+			drawPad();
+		});
+		svg.addEventListener('pointermove', event => {
+			if (drawingId !== event.pointerId || !state.pad?.live) return;
+			event.preventDefault();
+			const samples = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [event];
+			for (const sample of samples.length ? samples : [event]) state.pad.live.push(point(sample));
+			drawPad();
+		});
+		const end = event => {
+			if (drawingId !== event.pointerId) return;
+			try { svg.releasePointerCapture(event.pointerId); } catch (_) {}
+			drawingId = null;
+			const live = state.pad?.live;
+			if (!live) return;
+			if (live.length === 1) live.push([live[0][0] + 0.5, live[0][1] + 0.5, (live[0][2] || 0) + 12]);
+			state.pad.strokes.push(live);
+			state.pad.live = null;
+			drawPad();
+		};
+		svg.addEventListener('pointerup', end);
+		svg.addEventListener('pointercancel', end);
+		svg.addEventListener('keydown', event => {
+			const pad = state.pad;
+			if (!pad) return;
+			if (event.key === 'Enter') {
+				event.preventDefault();
+				if (!pad.strokes.length && !pad.existingPaths.length) {
+					pad.strokes.push([[44, 98, 0], [82, 58, 24], [116, 102, 48], [156, 66, 72], [198, 96, 96], [248, 84, 120]]);
+					drawPad();
+				} else {
+					placePad();
+				}
+			} else if (event.key === ' ') {
+				event.preventDefault();
+				if (pad.kbStroke) {
+					pad.kbStroke = null;
+				} else {
+					pad.kbStroke = [[pad.kx, pad.ky, 0], [pad.kx + 1, pad.ky, 12]];
+					pad.strokes.push(pad.kbStroke);
+				}
+				drawPad();
+			} else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+				event.preventDefault();
+				const step = event.shiftKey ? 24 : 12;
+				if (!pad.kbStroke) {
+					pad.kbStroke = [[pad.kx, pad.ky, 0]];
+					pad.strokes.push(pad.kbStroke);
+				}
+				if (event.key === 'ArrowLeft') pad.kx = clamp(pad.kx - step, 12, PAD_W - 12);
+				else if (event.key === 'ArrowRight') pad.kx = clamp(pad.kx + step, 12, PAD_W - 12);
+				else if (event.key === 'ArrowUp') pad.ky = clamp(pad.ky - step, 12, PAD_H - 12);
+				else if (event.key === 'ArrowDown') pad.ky = clamp(pad.ky + step, 12, PAD_H - 12);
+				pad.kbStroke.push([pad.kx, pad.ky, pad.kbStroke.length * 16]);
+				drawPad();
+			}
+		});
+	}
+
+	function placePad() {
+		if (!view?.pad) return false;
+		const {box, strokes, existingPaths, wasSigned} = view.pad;
+		const hasInk = strokes.length > 0 || existingPaths.length > 0;
+		if (!hasInk) {
+			if (!wasSigned) return false;
+			box.rawPadStrokes = null;
+			box.strokes = [];
+			box.existingPaths = [];
+			box.signedAt = null;
+			closePad();
+			redrawBoxSvg(box);
+			return true;
+		}
+		if (strokes.length) {
+			box.rawPadStrokes = cloneStrokes(strokes);
+			box.strokes = runtime().normalizeSignatureStrokes(fitStrokesToBox(box.rawPadStrokes, box, view.mode));
+			box.existingPaths = [];
+		} else {
+			box.rawPadStrokes = null;
+			box.strokes = [];
+			box.existingPaths = existingPaths.slice();
+		}
+		box.signedAt = todayIso();
+		redrawBoxSvg(box);
+		announce('Signature placed');
+		if (view.flow === 'sign-own') {
+			closePad();
+			return true;
+		}
+		const idx = view.boxes.findIndex(b => b.id === box.id);
+		const next = (idx >= 0 ? view.boxes.slice(idx + 1).find(b => !isBoxSigned(b)) : null) ||
+			view.boxes.slice(0, Math.max(0, idx)).find(b => !isBoxSigned(b));
+		if (next) openPad(next, {scroll: true});
+		else closePad();
+		return true;
+	}
+
+	function wireMoveAndResize(box, moveGrip, resizeGrip) {
+		moveGrip.addEventListener('pointerdown', event => {
+			if (event.button > 0 || (event.pointerType === 'touch' && view?.flow !== 'sign-own') || view?.flow === 'client-link') return;
+			event.preventDefault();
+			event.stopPropagation();
+			const startX = event.clientX, startY = event.clientY;
+			let moved = false;
+			try { moveGrip.setPointerCapture(event.pointerId); } catch (_) {}
+			if (view.mode === 'pdf') {
+				const page = view.pdfPages[box.pageIndex];
+				const rect = page.node.getBoundingClientRect();
+				const baseX = box.xPt, baseY = box.yPt;
+				const onMove = e => {
+					if (!moved && Math.hypot(e.clientX - startX, e.clientY - startY) <= 5) return;
+					moved = true;
+					const dxPt = ((e.clientX - startX) / Math.max(1, rect.width)) * page.widthPt;
+					const dyPt = ((e.clientY - startY) / Math.max(1, rect.height)) * page.heightPt;
+					box.xPt = clamp(baseX + dxPt, 0, page.widthPt - box.wPt);
+					box.yPt = clamp(baseY + dyPt, 0, page.heightPt - box.hPt);
+					applyPdfBoxPosition(box, page);
+				};
+				const onUp = () => {
+					moveGrip.removeEventListener('pointermove', onMove);
+					moveGrip.removeEventListener('pointerup', onUp);
+					if (!moved) openPad(box, {scroll: true});
+				};
+				moveGrip.addEventListener('pointermove', onMove);
+				moveGrip.addEventListener('pointerup', onUp);
+			} else {
+				const hostWidth = view.stage.querySelector('.rapier-signature-doc')?.getBoundingClientRect().width || 680;
+				const baseOffset = box.offsetPct || 0;
+				const onMove = e => {
+					if (!moved && Math.hypot(e.clientX - startX, e.clientY - startY) <= 5) return;
+					moved = true;
+					const dPct = ((e.clientX - startX) / Math.max(1, hostWidth)) * 100;
+					box.offsetPct = Math.round(clamp(baseOffset + dPct, 0, 100 - (box.widthPct || 60)));
+					if (box.slotEl) box.slotEl.style.marginLeft = box.offsetPct ? box.offsetPct + '%' : '';
+				};
+				const onUp = () => {
+					moveGrip.removeEventListener('pointermove', onMove);
+					moveGrip.removeEventListener('pointerup', onUp);
+					if (!moved) openPad(box, {scroll: true});
+				};
+				moveGrip.addEventListener('pointermove', onMove);
+				moveGrip.addEventListener('pointerup', onUp);
+			}
+		});
+
+		resizeGrip.addEventListener('pointerdown', event => {
+			if (event.button > 0 || (event.pointerType === 'touch' && view?.flow !== 'sign-own') || view?.flow === 'client-link') return;
+			event.preventDefault();
+			event.stopPropagation();
+			const startX = event.clientX, startY = event.clientY;
+			let moved = false;
+			try { resizeGrip.setPointerCapture(event.pointerId); } catch (_) {}
+			if (view.mode === 'pdf') {
+				const page = view.pdfPages[box.pageIndex];
+				const rect = page.node.getBoundingClientRect();
+				const baseW = box.wPt, baseH = box.hPt;
+				const onMove = e => {
+					if (!moved && Math.hypot(e.clientX - startX, e.clientY - startY) <= 5) return;
+					moved = true;
+					const dwPt = ((e.clientX - startX) / Math.max(1, rect.width)) * page.widthPt;
+					const dhPt = ((e.clientY - startY) / Math.max(1, rect.height)) * page.heightPt;
+					box.wPt = clamp(baseW + dwPt, 48, page.widthPt - box.xPt);
+					box.hPt = clamp(baseH + dhPt, 20, page.heightPt - box.yPt);
+					applyPdfBoxPosition(box, page);
+					if (box.rawPadStrokes?.length) box.strokes = fitStrokesToBox(box.rawPadStrokes, box, 'pdf');
+					redrawBoxSvg(box);
+				};
+				const onUp = () => {
+					resizeGrip.removeEventListener('pointermove', onMove);
+					resizeGrip.removeEventListener('pointerup', onUp);
+					if (!moved) openPad(box, {scroll: true});
+				};
+				resizeGrip.addEventListener('pointermove', onMove);
+				resizeGrip.addEventListener('pointerup', onUp);
+			} else {
+				const hostWidth = view.stage.querySelector('.rapier-signature-doc')?.getBoundingClientRect().width || 680;
+				const basePct = box.widthPct || 60, baseH = box.heightPx || 104;
+				const onMove = e => {
+					if (!moved && Math.hypot(e.clientX - startX, e.clientY - startY) <= 5) return;
+					moved = true;
+					const dPct = ((e.clientX - startX) / Math.max(1, hostWidth)) * 100;
+					box.widthPct = Math.round(clamp(basePct + dPct, 20, 100 - (box.offsetPct || 0)));
+					box.heightPx = Math.round(clamp(baseH + (e.clientY - startY), 72, 320));
+					if (box.slotEl) box.slotEl.style.width = box.widthPct + '%';
+					box.el.style.height = box.heightPx + 'px';
+				};
+				const onUp = () => {
+					resizeGrip.removeEventListener('pointermove', onMove);
+					resizeGrip.removeEventListener('pointerup', onUp);
+					if (!moved) openPad(box, {scroll: true});
+				};
+				resizeGrip.addEventListener('pointermove', onMove);
+				resizeGrip.addEventListener('pointerup', onUp);
+			}
+		});
+	}
+
+	function applyPdfBoxPosition(box, page) {
+		const leftPct = (box.xPt / page.widthPt) * 100;
+		const topPct = (box.yPt / page.heightPt) * 100;
+		const widthPct = (box.wPt / page.widthPt) * 100;
+		const heightPct = (box.hPt / page.heightPt) * 100;
+		box.el.style.left = leftPct.toFixed(3) + '%';
+		box.el.style.top = topPct.toFixed(3) + '%';
+		box.el.style.width = widthPct.toFixed(3) + '%';
+		box.el.style.height = heightPct.toFixed(3) + '%';
+	}
+
+	function applyPdfTextPosition(tbox, page) {
+		const leftPct = (tbox.xPt / page.widthPt) * 100;
+		const topPct = (tbox.yPt / page.heightPt) * 100;
+		const widthPct = (tbox.wPt / page.widthPt) * 100;
+		const heightPct = (tbox.hPt / page.heightPt) * 100;
+		tbox.el.style.left = leftPct.toFixed(3) + '%';
+		tbox.el.style.top = topPct.toFixed(3) + '%';
+		tbox.el.style.width = widthPct.toFixed(3) + '%';
+		tbox.el.style.height = heightPct.toFixed(3) + '%';
+		tbox.el.style.setProperty('--txt-pt', String(tbox.fontSizePt || 12));
+		tbox.el.dataset.controlsBelow = tbox.yPt < 26 ? 'true' : 'false';
+	}
+
+	function setActiveTextBox(id) {
+		if (!view) return;
+		view.activeTextId = id || '';
+		for (const tb of view.textBoxes || []) {
+			tb.el.dataset.active = tb.id === view.activeTextId ? 'true' : 'false';
+		}
+	}
+
+	function autoGrowTextBox(tbox) {
+		if (!view || tbox.isFormField || !tbox.inputEl) return;
+		const page = view.pdfPages[tbox.pageIndex];
+		if (!page) return;
+		const pageRect = page.node.getBoundingClientRect();
+		if (pageRect.height <= 0) return;
+		const neededPx = tbox.inputEl.scrollHeight;
+		const curPx = tbox.el.clientHeight;
+		if (neededPx > curPx + 2) {
+			const neededPt = (neededPx / pageRect.height) * page.heightPt;
+			tbox.hPt = clamp(Math.ceil(neededPt), 20, page.heightPt - tbox.yPt);
+			applyPdfTextPosition(tbox, page);
+		}
+	}
+
+	function wireTextMoveAndResize(tbox, moveBtn, resizeGrip) {
+		moveBtn.addEventListener('pointerdown', event => {
+			if (event.button > 0) return;
+			event.preventDefault();
+			event.stopPropagation();
+			setActiveTextBox(tbox.id);
+			const page = view.pdfPages[tbox.pageIndex];
+			if (!page) return;
+			const rect = page.node.getBoundingClientRect();
+			const startX = event.clientX, startY = event.clientY;
+			const baseX = tbox.xPt, baseY = tbox.yPt;
+			try { moveBtn.setPointerCapture(event.pointerId); } catch (_) {}
+			const onMove = e => {
+				const dxPt = ((e.clientX - startX) / Math.max(1, rect.width)) * page.widthPt;
+				const dyPt = ((e.clientY - startY) / Math.max(1, rect.height)) * page.heightPt;
+				tbox.xPt = clamp(Math.round((baseX + dxPt) * 10) / 10, 4, page.widthPt - tbox.wPt - 4);
+				tbox.yPt = clamp(Math.round((baseY + dyPt) * 10) / 10, 4, page.heightPt - tbox.hPt - 4);
+				applyPdfTextPosition(tbox, page);
+			};
+			const onUp = () => {
+				moveBtn.removeEventListener('pointermove', onMove);
+				moveBtn.removeEventListener('pointerup', onUp);
+				moveBtn.removeEventListener('pointercancel', onUp);
+			};
+			moveBtn.addEventListener('pointermove', onMove);
+			moveBtn.addEventListener('pointerup', onUp);
+			moveBtn.addEventListener('pointercancel', onUp);
+		});
+
+		resizeGrip.addEventListener('pointerdown', event => {
+			if (event.button > 0) return;
+			event.preventDefault();
+			event.stopPropagation();
+			setActiveTextBox(tbox.id);
+			const page = view.pdfPages[tbox.pageIndex];
+			if (!page) return;
+			const rect = page.node.getBoundingClientRect();
+			const startX = event.clientX, startY = event.clientY;
+			const baseW = tbox.wPt, baseH = tbox.hPt, baseFont = tbox.fontSizePt || 12;
+			const singleLine = !tbox.text.includes('\n');
+			try { resizeGrip.setPointerCapture(event.pointerId); } catch (_) {}
+			const onMove = e => {
+				const dwPt = ((e.clientX - startX) / Math.max(1, rect.width)) * page.widthPt;
+				const dhPt = ((e.clientY - startY) / Math.max(1, rect.height)) * page.heightPt;
+				tbox.wPt = clamp(Math.round((baseW + dwPt) * 10) / 10, 40, page.widthPt - tbox.xPt - 4);
+				tbox.hPt = clamp(Math.round((baseH + dhPt) * 10) / 10, 16, page.heightPt - tbox.yPt - 4);
+				if (singleLine && Math.abs(dhPt) >= 3) {
+					tbox.fontSizePt = clamp(Math.round(baseFont * (tbox.hPt / Math.max(12, baseH)) * 10) / 10, 7, 48);
+				}
+				applyPdfTextPosition(tbox, page);
+			};
+			const onUp = () => {
+				resizeGrip.removeEventListener('pointermove', onMove);
+				resizeGrip.removeEventListener('pointerup', onUp);
+				resizeGrip.removeEventListener('pointercancel', onUp);
+			};
+			resizeGrip.addEventListener('pointermove', onMove);
+			resizeGrip.addEventListener('pointerup', onUp);
+			resizeGrip.addEventListener('pointercancel', onUp);
+		});
+	}
+
+	function attachTextWidget(tbox) {
+		const el = make('div', 'rapier-signature-text');
+		el.dataset.textId = tbox.id;
+		el.dataset.active = 'false';
+		el.dataset.formField = tbox.isFormField ? 'true' : 'false';
+		el.dataset.dirty = tbox.dirty ? 'true' : 'false';
+		el.dataset.empty = tbox.text.trim() ? 'false' : 'true';
+		if (tbox.fieldName) el.dataset.fieldName = tbox.fieldName;
+
+		const useInput = tbox.isFormField && !tbox.multiline;
+		const inputEl = make(useInput ? 'input' : 'textarea', 'rapier-signature-text-input');
+		if (useInput) inputEl.type = 'text';
+		else inputEl.rows = 1;
+		inputEl.value = tbox.text;
+		inputEl.spellcheck = false;
+		inputEl.setAttribute('aria-label', tbox.label || tbox.fieldName || 'Text');
+		if (tbox.maxLen) inputEl.maxLength = tbox.maxLen;
+		el.append(inputEl);
+
+		if (!tbox.isFormField) {
+			const moveBtn = make('button', 'rapier-signature-text-move');
+			moveBtn.type = 'button';
+			moveBtn.tabIndex = -1;
+			moveBtn.setAttribute('aria-label', 'Move text');
+			moveBtn.append(makeMoveIcon());
+
+			const delBtn = make('button', 'rapier-signature-text-delete');
+			delBtn.type = 'button';
+			delBtn.tabIndex = -1;
+			delBtn.setAttribute('aria-label', 'Delete text');
+			delBtn.append(makeCrossIcon());
+			delBtn.addEventListener('pointerdown', event => {
+				event.preventDefault();
+				event.stopPropagation();
+			});
+			delBtn.addEventListener('click', event => {
+				event.preventDefault();
+				event.stopPropagation();
+				deleteTextBox(tbox.id);
+			});
+
+			const resizeGrip = make('div', 'rapier-signature-text-resize');
+			resizeGrip.setAttribute('aria-hidden', 'true');
+
+			el.append(moveBtn, delBtn, resizeGrip);
+			wireTextMoveAndResize(tbox, moveBtn, resizeGrip);
+		}
+
+		tbox.el = el;
+		tbox.inputEl = inputEl;
+
+		el.addEventListener('pointerdown', event => {
+			event.stopPropagation();
+			if (!event.target.closest('.rapier-signature-text-delete')) {
+				setActiveTextBox(tbox.id);
+			}
+		});
+		el.addEventListener('click', event => event.stopPropagation());
+
+		inputEl.addEventListener('focus', () => {
+			setActiveTextBox(tbox.id);
+		});
+		inputEl.addEventListener('input', () => {
+			tbox.text = inputEl.value;
+			if (tbox.isFormField) {
+				tbox.dirty = tbox.text !== tbox.initialValue;
+				el.dataset.dirty = tbox.dirty ? 'true' : 'false';
+			} else {
+				autoGrowTextBox(tbox);
+			}
+			el.dataset.empty = tbox.text.trim() ? 'false' : 'true';
+			updateBar();
+		});
+		inputEl.addEventListener('blur', event => {
+			if (event.relatedTarget && el.contains(event.relatedTarget)) return;
+			if (!tbox.isFormField && !tbox.text.trim()) {
+				deleteTextBox(tbox.id);
+				return;
+			}
+			if (view?.activeTextId === tbox.id) setActiveTextBox('');
+		});
+		return el;
+	}
+
+	function addPdfTextBox(pageIndex, spec = {}, {focus = true} = {}) {
+		if (!view || view.mode !== 'pdf') return null;
+		const page = view.pdfPages[pageIndex] || view.pdfPages[0];
+		if (!page) return null;
+		const isFormField = Boolean(spec.isFormField);
+		const fontSizePt = clamp(Number(spec.fontSize || 12), 7, 48);
+		const wPt = clamp(Number(spec.width || Math.min(180, page.widthPt - 24)), 12, page.widthPt - 8);
+		const hPt = clamp(Number(spec.height || Math.max(24, Math.round(fontSizePt * 2.1))), 10, page.heightPt - 8);
+		const xPt = clamp(Number(spec.x ?? 72), isFormField ? 0 : 4, Math.max(0, page.widthPt - wPt - (isFormField ? 0 : 4)));
+		const yPt = clamp(Number(spec.y ?? 72), isFormField ? 0 : 4, Math.max(0, page.heightPt - hPt - (isFormField ? 0 : 4)));
+		const id = spec.id || ('pdf-txt-' + ((view.textBoxes?.length || 0) + 1) + '-' + Date.now().toString(36));
+		const initialValue = String(spec.text ?? spec.value ?? '');
+		const tbox = {
+			id,
+			pageIndex: page.pageIndex,
+			xPt,
+			yPt,
+			wPt,
+			hPt,
+			fontSizePt,
+			text: initialValue,
+			initialValue,
+			isFormField,
+			annotObjNum: spec.annotObjNum ?? null,
+			fieldName: String(spec.fieldName || ''),
+			label: String(spec.label || ''),
+			multiline: spec.multiline !== undefined ? Boolean(spec.multiline) : !isFormField,
+			maxLen: spec.maxLen ?? null,
+			dirty: Boolean(spec.dirty),
+			el: null,
+			inputEl: null,
+		};
+		view.textBoxes.push(tbox);
+		const el = attachTextWidget(tbox);
+		applyPdfTextPosition(tbox, page);
+		page.node.append(el);
+		updateBar();
+		if (focus) {
+			setActiveTextBox(tbox.id);
+			try { tbox.inputEl.focus({preventScroll: true}); } catch (_) {}
+		}
+		return tbox.id;
+	}
+
+	function setTextBoxValue(id, text) {
+		const tbox = view?.textBoxes?.find(t => t.id === id);
+		if (!tbox) return false;
+		tbox.text = String(text ?? '');
+		if (tbox.inputEl) tbox.inputEl.value = tbox.text;
+		if (tbox.isFormField) {
+			tbox.dirty = tbox.text !== tbox.initialValue;
+			tbox.el.dataset.dirty = tbox.dirty ? 'true' : 'false';
+		} else {
+			autoGrowTextBox(tbox);
+		}
+		tbox.el.dataset.empty = tbox.text.trim() ? 'false' : 'true';
+		updateBar();
+		return true;
+	}
+
+	function moveTextBox(id, spec = {}) {
+		const tbox = view?.textBoxes?.find(t => t.id === id);
+		if (!tbox || tbox.isFormField) return false;
+		const page = view.pdfPages[tbox.pageIndex];
+		if (!page) return false;
+		if (Number.isFinite(spec.x)) tbox.xPt = clamp(spec.x, 4, page.widthPt - tbox.wPt - 4);
+		if (Number.isFinite(spec.y)) tbox.yPt = clamp(spec.y, 4, page.heightPt - tbox.hPt - 4);
+		applyPdfTextPosition(tbox, page);
+		return true;
+	}
+
+	function resizeTextBox(id, spec = {}) {
+		const tbox = view?.textBoxes?.find(t => t.id === id);
+		if (!tbox || tbox.isFormField) return false;
+		const page = view.pdfPages[tbox.pageIndex];
+		if (!page) return false;
+		const prevH = tbox.hPt;
+		if (Number.isFinite(spec.width)) tbox.wPt = clamp(spec.width, 40, page.widthPt - tbox.xPt - 4);
+		if (Number.isFinite(spec.height)) tbox.hPt = clamp(spec.height, 16, page.heightPt - tbox.yPt - 4);
+		if (Number.isFinite(spec.fontSize)) {
+			tbox.fontSizePt = clamp(spec.fontSize, 7, 48);
+		} else if (Number.isFinite(spec.height) && !tbox.text.includes('\n') && Math.abs(tbox.hPt - prevH) >= 3) {
+			tbox.fontSizePt = clamp(Math.round(tbox.fontSizePt * (tbox.hPt / Math.max(12, prevH)) * 10) / 10, 7, 48);
+		}
+		applyPdfTextPosition(tbox, page);
+		return true;
+	}
+
+	function deleteTextBox(id) {
+		if (!view || !view.open) return false;
+		const idx = (view.textBoxes || []).findIndex(t => t.id === id);
+		if (idx < 0) return false;
+		const [removed] = view.textBoxes.splice(idx, 1);
+		removed.el?.remove();
+		if (view.activeTextId === id) view.activeTextId = '';
+		updateBar();
+		return true;
+	}
+
+	function renderMarkdownStage(markdown, boxRecords) {
+		const self = ensureShell();
+		self.stage.replaceChildren();
+		if (self.flow === 'pathway2') self.stage.append(self.p2Dock);
+		const doc = make('div', 'rapier-signature-doc');
+		self.docHost = doc;
+		const byId = new Map(boxRecords.map(b => [b.id, b]));
+		const byAsset = new Map(boxRecords.filter(b => b.assetLabel).map(b => [b.assetLabel.toUpperCase(), b]));
+		const renderedIds = new Set();
+
+		const lines = String(markdown || '').split(/\r?\n/);
+		for (let i = 0; i < lines.length; i++) {
+			const line = lines[i];
+			const trimmed = line.trim();
+			if (!trimmed) continue;
+			if (/^\[[^\]]+\]:\s*\S+/.test(trimmed)) continue;
+
+			const blockMatch = /^<!--\s*rapier-block:([A-Za-z0-9_-]+)\s+rapier-signature\s*-->$/.exec(trimmed);
+			if (blockMatch) {
+				const id = blockMatch[1];
+				while (i + 1 < lines.length && !lines[i + 1].trim()) i++;
+				if (i + 1 < lines.length && /^!\[/.test(lines[i + 1].trim())) i++;
+				const box = byId.get(id);
+				if (box && !renderedIds.has(box.id)) {
+					renderedIds.add(box.id);
+					doc.append(buildMarkdownSlot(box));
+				}
+				continue;
+			}
+			const imgMatch = /^!\[[^\]]*\]\[([^\]]+)\](?:\s*<!--md-layout:v1[^>]*-->)?$/.exec(trimmed);
+			if (imgMatch) {
+				const box = byAsset.get(imgMatch[1].trim().toUpperCase());
+				if (box && !renderedIds.has(box.id)) {
+					renderedIds.add(box.id);
+					doc.append(buildMarkdownSlot(box));
+				}
+				continue;
+			}
+			const fenceOpen = /^(`{3,}|~{3,})[ \t]*rapier-signature\b([^\r\n]*)/.exec(trimmed);
+			if (fenceOpen) {
+				const idAttr = /\bid=([A-Za-z0-9_-]+)/.exec(fenceOpen[2])?.[1] || '';
+				const bodyLines = [];
+				for (i++; i < lines.length && !lines[i].trim().startsWith(fenceOpen[1]); i++) bodyLines.push(lines[i]);
+				if (i + 1 < lines.length && /^<!--md-layout:v1/.test(lines[i + 1].trim())) i++;
+				let id = idAttr;
+				if (!id) { try { id = JSON.parse(bodyLines.join('\n')).id || ''; } catch (_) {} }
+				const box = byId.get(id) || boxRecords.find(b => !renderedIds.has(b.id));
+				if (box && !renderedIds.has(box.id)) {
+					renderedIds.add(box.id);
+					doc.append(buildMarkdownSlot(box));
+				}
+				continue;
+			}
+			const h = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+			if (h) {
+				const el = make('h' + h[1].length);
+				appendInlineMarkdown(el, h[2]);
+				doc.append(el);
+				continue;
+			}
+			if (trimmed.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+				const table = make('table'), thead = make('thead'), tbody = make('tbody'), trHead = make('tr');
+				const splitCells = row => row.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+				for (const cell of splitCells(line)) { const th = make('th'); appendInlineMarkdown(th, cell); trHead.append(th); }
+				thead.append(trHead);
+				i += 2;
+				for (; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) {
+					const tr = make('tr');
+					for (const cell of splitCells(lines[i])) {
+						const td = make('td');
+						const cellImg = /^!\[[^\]]*\]\[([^\]]+)\]$/.exec(cell);
+						const cellBox = cellImg ? byAsset.get(cellImg[1].trim().toUpperCase()) : null;
+						if (cellBox && !renderedIds.has(cellBox.id)) {
+							renderedIds.add(cellBox.id);
+							cellBox.widthPct = 100;
+							td.append(buildMarkdownSlot(cellBox));
+						} else {
+							appendInlineMarkdown(td, cell);
+						}
+						tr.append(td);
+					}
+					tbody.append(tr);
+				}
+				i--;
+				table.append(thead, tbody);
+				doc.append(table);
+				continue;
+			}
+			if (/^[-*+]\s+/.test(trimmed)) {
+				const ul = make('ul');
+				for (; i < lines.length && /^\s*[-*+]\s+/.test(lines[i]); i++) {
+					const li = make('li');
+					appendInlineMarkdown(li, lines[i].replace(/^\s*[-*+]\s+/, ''));
+					ul.append(li);
+				}
+				i--;
+				doc.append(ul);
+				continue;
+			}
+			if (/^!\[/.test(trimmed) || /^<!--md-layout:v1/.test(trimmed)) continue;
+
+			const p = make('p');
+			appendInlineMarkdown(p, trimmed);
+			doc.append(p);
+		}
+
+		for (const box of boxRecords) {
+			if (!renderedIds.has(box.id)) doc.append(buildMarkdownSlot(box));
+		}
+
+		doc.addEventListener('dblclick', event => {
+			if (self.flow === 'client-link' || event.target.closest('.rapier-signature-box')) return;
+			void addBox();
+		});
+
+		self.stage.append(doc);
+	}
+
+	function buildMarkdownSlot(box) {
+		const slot = make('div', 'rapier-signature-slot');
+		slot.style.width = (box.widthPct || 60) + '%';
+		if (box.offsetPct) slot.style.marginLeft = box.offsetPct + '%';
+		const widget = attachBoxWidget(box);
+		widget.style.height = (box.heightPx || 104) + 'px';
+		box.slotEl = slot;
+		slot.append(widget);
+		return slot;
+	}
+
+	async function openMarkdown(options = {}) {
+		const rt = runtime();
+		const self = ensureShell();
+		closePdfSession();
+		self.pagesHost = null;
+		self.docHost = null;
+		self.pdfZoom = 1;
+		self.pdfBaseWidth = 0;
+		const flow = options.flow || 'none';
+		let md = typeof options.markdown === 'string'
+			? options.markdown
+			: (typeof _rapierSourceText === 'function' ? _rapierSourceText() : '');
+		self.docName = String(options.filename || (typeof rapier !== 'undefined' ? rapier?.document?.filename : '') || 'document.md');
+		let found = rt.findMarkdownSignatureBoxes(md);
+		if (!found.length) {
+			const candidates = rt.detectMarkdownSignatures(md);
+			if (candidates.length) {
+				md = await rt.applyDetectedMarkdownBoxes(md, candidates);
+				found = rt.findMarkdownSignatureBoxes(md);
+			} else if (options.autoDetected || _rapierSignatureDoor?.born || flow !== 'none') {
+				const added = await rt.addMarkdownSignatureBox(md, {label: 'Signature', layout: {width: 60}});
+				md = added.source;
+				found = rt.findMarkdownSignatureBoxes(md);
+			}
+		}
+		if (flow === 'none') {
+			for (const entry of found) {
+				if (entry.kind === 'fence') {
+					const projected = await rt.updateMarkdownSignatureBox(md, entry.id, {});
+					if (projected) md = projected.source;
+				}
+			}
+			found = rt.findMarkdownSignatureBoxes(md);
+		}
+
+		const presetMap = new Map((options.presetBoxes || []).map(b => [b.id, b]));
+		self.markdown = md;
+		self.boxes = found.map(entry => {
+			const ov = presetMap.get(entry.id);
+			return {
+				id: entry.id,
+				assetLabel: entry.assetLabel || '',
+				label: ov?.label ?? entry.box.label ?? '',
+				viewW: ov?.viewW || entry.box.width || rt.DEFAULT_SIGNATURE_WIDTH,
+				viewH: ov?.viewH || entry.box.height || rt.DEFAULT_SIGNATURE_HEIGHT,
+				widthPct: ov?.widthPct ?? entry.layoutProps?.width ?? 60,
+				offsetPct: ov?.offsetPct ?? entry.layoutProps?.x ?? 0,
+				heightPx: Math.round((ov?.viewH || entry.box.height || rt.DEFAULT_SIGNATURE_HEIGHT) * 0.95),
+				strokes: Array.isArray(entry.box.strokes) ? cloneStrokes(entry.box.strokes) : [],
+				rawPadStrokes: null,
+				existingPaths: Array.isArray(entry.box.paths) ? entry.box.paths.slice() : [],
+				signedAt: entry.box.date || null,
+			};
+		});
+		self.activeId = '';
+		showSurface('markdown', flow);
+		renderMarkdownStage(self.markdown, self.boxes);
+		self.stage.scrollTop = 0;
+		self.stage.scrollLeft = 0;
+		self.pdfBaseWidth = self.docHost?.getBoundingClientRect().width || 0;
+		updateBar();
+		if (flow === 'pathway2') {
+			self.p2Links.clear();
+			setComposeAlert(self.p2Alert, '');
+			await refreshPathwayTwoAuthState();
+		}
+		return true;
+	}
+
+	async function ensurePdfReaderReady() {
+		if (!globalThis.RapierPdfPlugin && typeof _rapierPartReady === 'function') {
+			if (!await _rapierPartReady('pdf', 'PDF reader')) return false;
+		}
+		const plugin = globalThis.RapierPdfPlugin;
+		if (!plugin) throw new Error('The PDF reader is unavailable.');
+		if (!await plugin.checkInstalled()) {
+			const run = {controller: new AbortController(), banner: null};
+			if (typeof _rapierEnsurePdfImportPlugin === 'function') {
+				if (!await _rapierEnsurePdfImportPlugin(run, false)) return false;
+			} else {
+				await plugin.install({signal: run.controller.signal});
+			}
+		}
+		await plugin.ensureLoaded();
+		return true;
+	}
+
+	async function openPdf(blobOrBytes, filename = 'document.pdf', options = {}) {
+		const rt = runtime();
+		const self = ensureShell();
+		const flow = options.flow || 'none';
+		if (!await ensurePdfReaderReady()) {
+			if (!self.open) showSurface('empty');
+			return false;
+		}
+		closePdfSession();
+		const rawBytes = blobOrBytes instanceof Uint8Array
+			? blobOrBytes
+			: new Uint8Array(await blobOrBytes.arrayBuffer());
+		self.pdfBytes = rawBytes;
+		self.pdfName = String(filename || 'document.pdf');
+		self.pdfPages = [];
+		self.boxes = [];
+		self.textBoxes = [];
+		self.activeTextId = '';
+		self.docHost = null;
+		self.pdfZoom = 1;
+		if (flow === 'sign-own' && !optionsIsReopen) self.signOwnTool = 'text';
+
+		const session = await globalThis.RapierPdfPlugin.createSession();
+		self.pdfSession = session;
+		const loadingTask = session.api.getDocument({
+			data: rawBytes.slice(),
+			worker: session.worker,
+			...session.options,
+		});
+		const pdfDoc = await Promise.race([loadingTask.promise, session.failure]);
+
+		showSurface('pdf', flow);
+		self.stage.replaceChildren();
+		if (flow === 'pathway2') self.stage.append(self.p2Dock);
+		const pagesHost = make('div', 'rapier-signature-pages');
+		self.pagesHost = pagesHost;
+		self.stage.append(pagesHost);
+
+		const presetBoxes = Array.isArray(options.presetBoxes) ? options.presetBoxes : null;
+		const dpr = clamp(window.devicePixelRatio || 1, 1, 2);
+		let boxSeq = 1;
+		let fieldSeq = 1;
+		for (let p = 1; p <= pdfDoc.numPages; p++) {
+			const page = await pdfDoc.getPage(p);
+			const baseVp = page.getViewport({scale: 1});
+			const renderScale = (960 / Math.max(1, baseVp.width)) * dpr;
+			const renderVp = page.getViewport({scale: renderScale});
+
+			const pageNode = make('div', 'rapier-signature-page');
+			pageNode.dataset.pageIndex = String(p - 1);
+			pageNode.style.setProperty('--page-w-pt', String(baseVp.width));
+			const canvas = make('canvas');
+			canvas.width = Math.ceil(renderVp.width);
+			canvas.height = Math.ceil(renderVp.height);
+			pageNode.append(canvas);
+			pagesHost.append(pageNode);
+
+			const ctx = canvas.getContext('2d', {alpha: false});
+			await page.render({canvasContext: ctx, viewport: renderVp}).promise;
+
+			const pageRecord = {
+				pageIndex: p - 1,
+				widthPt: baseVp.width,
+				heightPt: baseVp.height,
+				node: pageNode,
+				canvas,
+			};
+			self.pdfPages.push(pageRecord);
+
+			let pageBoxes = [];
+			let pageTextFields = [];
+			if (presetBoxes) {
+				pageBoxes = presetBoxes.filter(b => (b.pageIndex ?? 0) === p - 1);
+			} else if (!optionsIsReopen) {
+				const primitives = await rt.extractPdfPagePrimitives(page, session.api.OPS);
+				pageBoxes = rt.detectPdfPageSignatureBoxes(primitives, p - 1, boxSeq);
+				boxSeq += pageBoxes.length;
+				if (flow === 'sign-own' && typeof rt.detectPdfPageTextFields === 'function') {
+					pageTextFields = rt.detectPdfPageTextFields(primitives, p - 1, fieldSeq);
+					fieldSeq += pageTextFields.length;
+				}
+			}
+
+			for (const det of pageBoxes) {
+				const box = {
+					id: det.id || ('pdf-sig-' + p + '-' + (boxSeq++)),
+					pageIndex: p - 1,
+					xPt: det.x ?? det.xPt ?? 72,
+					yPt: det.y ?? det.yPt ?? Math.round(baseVp.height * 0.75),
+					wPt: det.width ?? det.wPt ?? 180,
+					hPt: Math.max(det.height ?? det.hPt ?? 46, presetBoxes ? 20 : 34),
+					label: det.label || '',
+					viewW: det.viewW || rt.DEFAULT_SIGNATURE_WIDTH,
+					viewH: det.viewH || rt.DEFAULT_SIGNATURE_HEIGHT,
+					strokes: [],
+					rawPadStrokes: null,
+					existingPaths: [],
+					signedAt: null,
+				};
+				syncPdfBoxViewSize(box);
+				self.boxes.push(box);
+				const el = attachBoxWidget(box);
+				applyPdfBoxPosition(box, pageRecord);
+				pageNode.append(el);
+			}
+
+			for (const tf of pageTextFields) {
+				addPdfTextBox(p - 1, {
+					id: tf.id,
+					x: tf.x,
+					y: tf.y,
+					width: tf.width,
+					height: tf.height,
+					fontSize: tf.fontSize,
+					value: tf.value,
+					isFormField: true,
+					annotObjNum: tf.annotObjNum,
+					fieldName: tf.fieldName,
+					label: tf.label,
+					multiline: tf.multiline,
+					maxLen: tf.maxLen,
+				}, {focus: false});
+			}
+
+			let tapStart = null;
+			pageNode.addEventListener('pointerdown', event => {
+				if (self.flow !== 'sign-own' || self.pad || event.button > 0 || !event.isPrimary) return;
+				if (event.target.closest('.rapier-signature-box, .rapier-signature-text')) return;
+				tapStart = {id: event.pointerId, x: event.clientX, y: event.clientY};
+			});
+			pageNode.addEventListener('pointerup', event => {
+				if (!tapStart || tapStart.id !== event.pointerId) return;
+				const start = tapStart;
+				tapStart = null;
+				if (self.flow !== 'sign-own' || self.pad) return;
+				if (performance.now() < self.pinchSwallowUntil) return;
+				if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) return;
+				if (event.target.closest('.rapier-signature-box, .rapier-signature-text')) return;
+				const rect = pageNode.getBoundingClientRect();
+				const xPt = ((event.clientX - rect.left) / Math.max(1, rect.width)) * baseVp.width;
+				const yPt = ((event.clientY - rect.top) / Math.max(1, rect.height)) * baseVp.height;
+				if (self.signOwnTool === 'sign') {
+					const w = Math.min(180, baseVp.width - 24);
+					const h = 46;
+					addPdfBox(p - 1, {
+						x: clamp(xPt - w / 2, 12, baseVp.width - w - 12),
+						y: clamp(yPt - h / 2, 12, baseVp.height - h - 12),
+						width: w,
+						height: h,
+						freeSpot: true,
+					}, {open: true});
+				} else {
+					const w = Math.min(180, baseVp.width - 24);
+					const h = 26;
+					addPdfTextBox(p - 1, {
+						x: clamp(xPt, 8, baseVp.width - w - 8),
+						y: clamp(yPt - h / 2, 6, baseVp.height - h - 6),
+						width: w,
+						height: h,
+						fontSize: 12,
+					}, {focus: true});
+				}
+			});
+			pageNode.addEventListener('pointercancel', () => { tapStart = null; });
+
+			pageNode.addEventListener('dblclick', event => {
+				if (self.flow === 'client-link' || self.flow === 'sign-own' || event.target.closest('.rapier-signature-box, .rapier-signature-text')) return;
+				const rect = pageNode.getBoundingClientRect();
+				const xPt = clamp(((event.clientX - rect.left) / Math.max(1, rect.width)) * baseVp.width - 90, 12, baseVp.width - 192);
+				const yPt = clamp(((event.clientY - rect.top) / Math.max(1, rect.height)) * baseVp.height - 24, 12, baseVp.height - 60);
+				addPdfBox(p - 1, {x: xPt, y: yPt, width: 180, height: 46}, {open: true});
+			});
+		}
+
+		try { await pdfDoc.destroy(); } catch (_) {}
+		closePdfSession();
+
+		if (!self.boxes.length && self.pdfPages.length && !optionsIsReopen && flow !== 'sign-own') {
+			const last = self.pdfPages.at(-1);
+			addPdfBox(last.pageIndex, {
+				x: clamp(last.widthPt * 0.12, 24, last.widthPt - 220),
+				y: clamp(last.heightPt * 0.76, 24, last.heightPt - 72),
+				width: Math.min(220, last.widthPt * 0.45),
+				height: 48,
+				label: 'Signature',
+			}, {open: false});
+		}
+
+		self.activeId = '';
+		self.stage.scrollTop = 0;
+		self.stage.scrollLeft = 0;
+		self.pdfBaseWidth = pagesHost.getBoundingClientRect().width || 0;
+		updateBar();
+		if (flow === 'pathway2') {
+			self.p2Links.clear();
+			setComposeAlert(self.p2Alert, '');
+			await refreshPathwayTwoAuthState();
+		}
+		return true;
+	}
+
+	function addPdfBox(pageIndex, rect = {}, {open = true} = {}) {
+		if (!view || view.mode !== 'pdf') return null;
+		const rt = runtime();
+		const page = view.pdfPages[pageIndex] || view.pdfPages[0];
+		if (!page) return null;
+		const id = 'pdf-sig-' + (view.boxes.length + 1) + '-' + Date.now().toString(36);
+		const box = {
+			id,
+			pageIndex: page.pageIndex,
+			xPt: rect.x ?? 72,
+			yPt: rect.y ?? Math.round(page.heightPt * 0.75),
+			wPt: rect.width ?? 180,
+			hPt: rect.height ?? 46,
+			label: rect.label || '',
+			viewW: rt.DEFAULT_SIGNATURE_WIDTH,
+			viewH: rt.DEFAULT_SIGNATURE_HEIGHT,
+			strokes: [],
+			rawPadStrokes: null,
+			existingPaths: [],
+			signedAt: null,
+			freeSpot: Boolean(rect.freeSpot),
+		};
+		syncPdfBoxViewSize(box);
+		view.boxes.push(box);
+		const el = attachBoxWidget(box);
+		applyPdfBoxPosition(box, page);
+		page.node.append(el);
+		updateBar();
+		if (open) openPad(box, {scroll: true});
+		return box.id;
+	}
+
+	async function addBox(spec = {}) {
+		if (!view || !view.open) return null;
+		if (view.mode === 'pdf') return addPdfBox(spec.pageIndex ?? (view.pdfPages.length - 1), spec, {open: spec.open !== false});
+		const rt = runtime();
+		const synced = await syncCurrentMarkdownBoxes(view.markdown);
+		const widthPct = spec.widthPct ?? 60;
+		const offsetPct = spec.offsetPct ?? 0;
+		const added = await rt.addMarkdownSignatureBox(synced, {
+			id: spec.id,
+			label: spec.label ?? '',
+			layout: {width: widthPct, ...(offsetPct ? {x: offsetPct} : {})},
+		});
+		view.markdown = added.source;
+		const entry = rt.findMarkdownSignatureBoxes(view.markdown).find(x => x.id === added.id);
+		const record = {
+			id: added.id,
+			assetLabel: entry?.assetLabel || '',
+			label: entry?.box.label || spec.label || '',
+			viewW: rt.DEFAULT_SIGNATURE_WIDTH,
+			viewH: rt.DEFAULT_SIGNATURE_HEIGHT,
+			widthPct,
+			offsetPct,
+			heightPx: Math.round(rt.DEFAULT_SIGNATURE_HEIGHT * 0.95),
+			strokes: [],
+			rawPadStrokes: null,
+			existingPaths: [],
+			signedAt: null,
+			freeSpot: Boolean(rect.freeSpot),
+		};
+		view.boxes.push(record);
+		const doc = view.stage.querySelector('.rapier-signature-doc');
+		if (doc) doc.append(buildMarkdownSlot(record));
+		updateBar();
+		if (spec.open !== false) openPad(record, {scroll: true});
+		return record.id;
+	}
+
+	function deleteBox(id) {
+		if (!view || !view.open) return false;
+		const idx = view.boxes.findIndex(b => b.id === id);
+		if (idx < 0) return false;
+		const [removed] = view.boxes.splice(idx, 1);
+		if (view.mode === 'markdown') {
+			const res = runtime().removeMarkdownSignatureBox(view.markdown, id);
+			if (res) view.markdown = res.source;
+			removed.slotEl?.remove();
+		} else {
+			removed.el?.remove();
+		}
+		if (view.activeId === id) {
+			if (view.pad) closePad();
+			else setActiveBox('', {scroll: false});
+		}
+		updateBar();
+		return true;
+	}
+
+	function moveBox(id, spec = {}) {
+		const box = view?.boxes.find(b => b.id === id);
+		if (!box) return false;
+		if (view.mode === 'pdf') {
+			const page = view.pdfPages[box.pageIndex];
+			if (Number.isFinite(spec.x)) box.xPt = clamp(spec.x, 0, page.widthPt - box.wPt);
+			if (Number.isFinite(spec.y)) box.yPt = clamp(spec.y, 0, page.heightPt - box.hPt);
+			applyPdfBoxPosition(box, page);
+		} else if (Number.isFinite(spec.offsetPct)) {
+			box.offsetPct = Math.round(clamp(spec.offsetPct, 0, 100 - (box.widthPct || 60)));
+			if (box.slotEl) box.slotEl.style.marginLeft = box.offsetPct ? box.offsetPct + '%' : '';
+		}
+		return true;
+	}
+
+	function resizeBox(id, spec = {}) {
+		const box = view?.boxes.find(b => b.id === id);
+		if (!box) return false;
+		if (view.mode === 'pdf') {
+			const page = view.pdfPages[box.pageIndex];
+			if (Number.isFinite(spec.width)) box.wPt = clamp(spec.width, 48, page.widthPt - box.xPt);
+			if (Number.isFinite(spec.height)) box.hPt = clamp(spec.height, 20, page.heightPt - box.yPt);
+			applyPdfBoxPosition(box, page);
+			if (box.rawPadStrokes?.length) box.strokes = fitStrokesToBox(box.rawPadStrokes, box, 'pdf');
+			redrawBoxSvg(box);
+		} else if (Number.isFinite(spec.widthPct)) {
+			box.widthPct = Math.round(clamp(spec.widthPct, 20, 100 - (box.offsetPct || 0)));
+			if (box.slotEl) box.slotEl.style.width = box.widthPct + '%';
+		}
+		return true;
+	}
+
+	async function syncCurrentMarkdownBoxes(md) {
+		const rt = runtime();
+		let next = md;
+		for (const box of view?.boxes || []) {
+			const signed = isBoxSigned(box);
+			const layout = {width: box.widthPct || 60, ...(box.offsetPct ? {x: box.offsetPct} : {})};
+			const updated = await rt.updateMarkdownSignatureBox(next, box.id, {
+				label: box.label,
+				width: box.viewW,
+				height: box.viewH,
+				signed,
+				date: signed ? (box.signedAt || todayIso()) : '',
+				strokes: box.strokes,
+				...(box.existingPaths.length && !box.strokes.length ? {paths: box.existingPaths} : {}),
+				layout,
+			});
+			if (updated) next = updated.source;
+		}
+		return next;
+	}
+
+	async function finishClientLinkSigning() {
+		const self = ensureShell();
+		const rt = runtime();
+		const session = self.linkSession;
+		if (!session) return false;
+		const signedAt = new Date().toISOString();
+
+		if (session.pathway === 1) {
+			const cleanBoxes = self.boxes.filter(isBoxSigned).map((b, idx) => ({
+				id: String(b.id || ('sig-' + (idx + 1))),
+				...(b.label ? {label: String(b.label).slice(0, 160)} : {}),
+				viewW: Math.round(b.viewW || rt.DEFAULT_SIGNATURE_WIDTH),
+				viewH: Math.round(b.viewH || rt.DEFAULT_SIGNATURE_HEIGHT),
+				widthPct: Math.round(b.widthPct ?? 60),
+				offsetPct: Math.round(b.offsetPct ?? 0),
+				strokes: rt.normalizeSignatureStrokes(b.strokes),
+			}));
+			const signedBytes = await rt.buildSignedMarkdownPdf({
+				markdown: session.markdown,
+				boxes: cleanBoxes,
+				signedAt,
+				documentSha256: session.documentSha256,
+			});
+			const outName = 'signed-document.pdf';
+			self.lastSavedPdf = {name: outName, bytes: signedBytes};
+
+			const ciphertext = await rt.encryptSignaturePayload({
+				key: session.key,
+				id: session.id,
+				boxes: cleanBoxes,
+				signedAt,
+				documentSha256: session.documentSha256,
+			});
+			const bodyJson = JSON.stringify({ciphertext});
+			const queueItem = {
+				id: session.id,
+				url: `/signature/s/${session.id}`,
+				contentType: 'application/json',
+				isText: true,
+				bodyB64: rt.toBase64Url(encoder.encode(bodyJson)),
+			};
+			await deliverOrQueueClientUpload(queueItem, signedAt);
+			return true;
+		}
+
+		const stem = String(session.filename || 'document').replace(/\.[^.]+$/, '') || 'document';
+		const outName = stem.endsWith('-signed') ? stem + '.pdf' : stem + '-signed.pdf';
+		let signedBytes;
+		const cleanBoxes = self.boxes.filter(isBoxSigned).map((b, idx) => ({
+			id: String(b.id || ('sig-' + (idx + 1))),
+			label: b.label || '',
+			viewW: Math.round(b.viewW || rt.DEFAULT_SIGNATURE_WIDTH),
+			viewH: Math.round(b.viewH || rt.DEFAULT_SIGNATURE_HEIGHT),
+			widthPct: Math.round(b.widthPct ?? 60),
+			offsetPct: Math.round(b.offsetPct ?? 0),
+			...(self.mode === 'pdf' ? {
+				pageIndex: b.pageIndex,
+				x: b.xPt,
+				y: b.yPt,
+				width: b.wPt,
+				height: b.hPt,
+			} : {}),
+			strokes: rt.normalizeSignatureStrokes(b.strokes),
+		}));
+		if (self.mode === 'pdf' && self.pdfBytes) {
+			const placements = self.boxes.filter(isBoxSigned).map(box => ({
+				pageIndex: box.pageIndex,
+				x: box.xPt,
+				y: box.yPt,
+				width: box.wPt,
+				height: box.hPt,
+				svgWidth: box.viewW,
+				svgHeight: box.viewH,
+				strokes: rt.normalizeSignatureStrokes(box.strokes),
+			}));
+			signedBytes = await rt.writeSignedPdf(self.pdfBytes, placements, {
+				signedAt,
+				documentSha256: session.documentSha256,
+			});
+		} else {
+			signedBytes = await rt.buildSignedMarkdownPdf({
+				markdown: session.markdown,
+				boxes: cleanBoxes,
+				signedAt,
+				documentSha256: session.documentSha256,
+			});
+		}
+		self.lastSavedPdf = {name: outName, bytes: signedBytes};
+
+		if (session.provider === 'icloud' || session.provider === 'onedrive') {
+			const ciphertext = await rt.encryptSignaturePayload({
+				key: session.key,
+				id: session.id,
+				boxes: cleanBoxes,
+				signedAt,
+				documentSha256: session.documentSha256,
+			});
+			const bodyJson = JSON.stringify({ciphertext});
+			const queueItem = {
+				id: session.id,
+				url: `/signature/s/${session.id}`,
+				contentType: 'application/json',
+				isText: true,
+				bodyB64: rt.toBase64Url(encoder.encode(bodyJson)),
+			};
+			await deliverOrQueueClientUpload(queueItem, signedAt);
+			return true;
+		}
+
+		const encCopy = await rt.encryptPathwayTwoSignedCopy({
+			key: session.key,
+			id: session.id,
+			filename: outName,
+			signedAt,
+			documentSha256: session.documentSha256,
+			boxes: cleanBoxes,
+			signedPdfBytes: signedBytes,
+		});
+		const queueItem = {
+			id: session.id,
+			url: `${session.workerOrigin}/signature/s/${session.id}`,
+			contentType: 'application/octet-stream',
+			isText: false,
+			bodyB64: rt.toBase64Url(encCopy),
+		};
+		await deliverOrQueueClientUpload(queueItem, signedAt);
+		return true;
+	}
+
+	async function deliverOrQueueClientUpload(queueItem, signedAt) {
+		const self = ensureShell();
+		const rt = runtime();
+		self.clientDoneId = queueItem.id;
+		pendingQueue.set(queueItem.id, queueItem);
+		persistQueue();
+
+		let sent = false;
+		let errorWords = rt.SIGNATURE_OFFLINE_WORDS;
+		if (!isBrowserOffline()) {
+			try {
+				const res = await sendQueuedItem(queueItem);
+				if (res?.ok) sent = true;
+				else if (res?.words) errorWords = res.words;
+			} catch (_) {
+				sent = false;
+			}
+		}
+
+		showSurface('status', 'client-done');
+		self.statusState.textContent = 'Signed';
+		self.statusTime.textContent = formatSignedTimestamp(signedAt);
+		self.statusTime.dataset.signedAt = signedAt;
+		self.statusTime.hidden = false;
+		self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = true;
+		self.statusDownloadBtn.hidden = true;
+		self.statusRefreshBtn.hidden = true;
+		self.statusDeleteBtn.hidden = true;
+		if (!sent) {
+			setStatusNote('');
+			self.statusAlert.textContent = errorWords;
+			self.statusAlert.hidden = false;
+		} else {
+			setStatusNote('Your signature was sent. You can close this page.');
+			self.statusAlert.hidden = true;
+			self.statusAlert.textContent = '';
+		}
+	}
+
+	async function finishSigning() {
+		if (!view || !view.open) return false;
+		if (view.pad && (view.pad.strokes.length > 0 || view.pad.existingPaths.length > 0)) placePad();
+		closePad();
+		if (view.flow === 'pathway1-preview') {
+			await togglePathwayOnePreview();
+			return true;
+		}
+		if (view.flow === 'client-link') {
+			return await finishClientLinkSigning();
+		}
+		const rt = runtime();
+		if (view.mode === 'pdf') {
+			setActiveTextBox('');
+			const signedAt = new Date().toISOString();
+			const docSha = await rt.sha256Hex(view.pdfBytes);
+			const placements = view.boxes.filter(isBoxSigned).map(box => ({
+				pageIndex: box.pageIndex,
+				x: box.xPt,
+				y: box.yPt,
+				width: box.wPt,
+				height: box.hPt,
+				svgWidth: box.viewW,
+				svgHeight: box.viewH,
+				strokes: box.strokes,
+			}));
+			const textPlacements = (view.textBoxes || [])
+				.filter(t => t.isFormField ? t.dirty : t.text.trim().length > 0)
+				.map(t => ({
+					pageIndex: t.pageIndex,
+					x: t.xPt,
+					y: t.yPt,
+					width: t.wPt,
+					height: t.hPt,
+					fontSize: t.fontSizePt,
+					text: t.text,
+					isFormField: t.isFormField,
+					multiline: t.multiline,
+					dirty: t.dirty,
+					annotObjNum: t.annotObjNum,
+				}));
+			const hasChanges = placements.length > 0 || textPlacements.length > 0;
+			const signedBytes = hasChanges
+				? await rt.writeSignedPdf(view.pdfBytes, placements, {signedAt, documentSha256: docSha}, textPlacements)
+				: view.pdfBytes.slice();
+			const stem = String(view.pdfName || 'document.pdf').replace(/\.pdf$/i, '') || 'document';
+			const outName = stem.endsWith('-signed') ? stem + '.pdf' : stem + '-signed.pdf';
+			view.lastSavedPdf = {name: outName, bytes: signedBytes};
+			const savedFlow = view.flow;
+			if (savedFlow === 'sign-own') await saveOrSharePdf(outName, signedBytes);
+			else triggerPdfDownload(outName, signedBytes);
+			if (hasChanges || savedFlow !== 'sign-own') {
+				optionsIsReopen = true;
+				try { await openPdf(signedBytes, outName, {flow: savedFlow === 'sign-own' ? 'sign-own' : 'none'}); }
+				finally { optionsIsReopen = false; }
+			}
+			announce('Document signed');
+			return true;
+		}
+
+		if (view.mode === 'markdown') {
+			const next = await syncCurrentMarkdownBoxes(view.markdown);
+			const before = typeof _rapierSourceText === 'function' ? _rapierSourceText() : '';
+			const door = _rapierSignatureDoor;
+			if (door) door.committing = true;
+			try {
+				if (next !== before) {
+					let pfx = 0;
+					const minLen = Math.min(before.length, next.length);
+					while (pfx < minLen && before.charCodeAt(pfx) === next.charCodeAt(pfx)) pfx++;
+					let sfx = 0;
+					while (sfx < minLen - pfx && before.charCodeAt(before.length - 1 - sfx) === next.charCodeAt(next.length - 1 - sfx)) sfx++;
+					const diff = {pos: pfx, removed: before.slice(pfx, before.length - sfx), inserted: next.slice(pfx, next.length - sfx)};
+					let committed = false;
+					if (typeof _rapierCommitSourceProjection === 'function') {
+						try { committed = await _rapierCommitSourceProjection([diff], 'document.signature') === true; } catch (_) { committed = false; }
+					}
+					if (!committed && typeof rapierOpenPlatformPayload === 'function') {
+						const curName = typeof rapier !== 'undefined' ? rapier?.document?.filename || 'signed.md' : 'signed.md';
+						await rapierOpenPlatformPayload({text: next, name: curName, transient: true});
+					}
+				}
+				if (typeof rapierFlushDirty === 'function') {
+					try { await rapierFlushDirty({snapshot: true, durable: true}); } catch (_) {}
+				}
+				try { globalThis.RapierAgentBrowser?.refresh?.(); } catch (_) {}
+				const fname = typeof rapier !== 'undefined' ? rapier?.document?.filename || '' : '';
+				const after = typeof _rapierSourceText === 'function' ? _rapierSourceText() : next;
+				if (door) {
+					const hasEmpty = door.hasEmptySignatureBox(after);
+					door.dismissedKey = String(fname) + ':' + String(after).length + ':' + (hasEmpty ? '1' : '0');
+				}
+			} finally {
+				if (door) door.committing = false;
+			}
+			closeView();
+			announce('Document signed');
+			return true;
+		}
+		closeView();
+		return true;
+	}
+
+	async function refreshStatusLink() {
+		const self = ensureShell();
+		const rt = runtime();
+		const session = self.linkSession;
+		if (!session || session.role !== 'status') return false;
+
+		showSurface('status', 'status-link');
+		self.statusAlert.hidden = true;
+		setStatusNote('');
+		self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = true;
+
+		const store = session.pathway === 2 ? senderStore(session.provider) : null;
+		if (store) {
+			const appleTarget = await store.target();
+			if (!store.ok(appleTarget)) {
+				self.statusState.textContent = store.signInText;
+				self.statusTime.hidden = true;
+				store.signInBtn(self).hidden = false;
+				self.statusDownloadBtn.hidden = true;
+				self.statusRefreshBtn.hidden = true;
+				self.statusDeleteBtn.hidden = true;
+				return false;
+			}
+			try {
+				const picked = await rt[store.pickup]({
+					target: appleTarget,
+					id: session.id,
+					key: session.key,
+					senderToken: session.senderToken,
+					filename: session.filename,
+				});
+				if (picked.status === 'Expired') {
+					self.statusState.textContent = 'Expired';
+					setStatusNote('This link expired. Send the document again for a new one.');
+					self.statusTime.hidden = true;
+					self.statusDownloadBtn.hidden = true;
+					self.statusRefreshBtn.hidden = true;
+					self.statusDeleteBtn.hidden = true;
+					return true;
+				}
+				if (picked.status !== 'Signed') {
+					self.statusState.textContent = 'Waiting';
+					setStatusNote('Waiting for the signature. Refresh to check again.');
+					self.statusTime.hidden = true;
+					self.statusDownloadBtn.hidden = true;
+					self.statusRefreshBtn.hidden = false;
+					self.statusDeleteBtn.hidden = false;
+					return true;
+				}
+				self.lastSavedPdf = {name: picked.filename, bytes: picked.signedPdfBytes};
+				self.statusState.textContent = 'Signed';
+				self.statusTime.textContent = formatSignedTimestamp(picked.signedAt);
+				self.statusTime.dataset.signedAt = picked.signedAt || '';
+				self.statusTime.hidden = !picked.signedAt;
+				setStatusNote(store.saved(rt));
+				self.statusDownloadBtn.hidden = false;
+				self.statusRefreshBtn.hidden = true;
+				self.statusDeleteBtn.hidden = true;
+				return true;
+			} catch (err) {
+				if (err?.code === 'auth') {
+					self.statusState.textContent = store.signInText;
+					self.statusTime.hidden = true;
+					store.signInBtn(self).hidden = false;
+					self.statusDownloadBtn.hidden = true;
+					self.statusRefreshBtn.hidden = true;
+					self.statusDeleteBtn.hidden = true;
+					self.statusAlert.textContent = err?.message || store.auth(rt);
+					self.statusAlert.hidden = false;
+					return false;
+				}
+				if (err?.code === 'forbidden') {
+					self.statusState.textContent = 'Denied';
+					self.statusTime.hidden = true;
+					self.statusDownloadBtn.hidden = true;
+					self.statusRefreshBtn.hidden = true;
+					self.statusDeleteBtn.hidden = true;
+					return false;
+				}
+				self.statusAlert.textContent = err?.message || 'Could not check status.';
+				self.statusAlert.hidden = false;
+				self.statusRefreshBtn.hidden = false;
+				return false;
+			}
+		}
+
+		const baseUrl = session.pathway === 2 ? session.workerOrigin : '';
+		try {
+			const res = await workerFetch(`${baseUrl}/signature/s/${session.id}`, {
+				headers: {'X-Rapier-Sender': session.senderToken},
+			});
+			if (res.status === 404) {
+				self.statusState.textContent = 'Expired';
+				setStatusNote('This link expired. Send the document again for a new one.');
+				self.statusTime.hidden = true;
+				self.statusDownloadBtn.hidden = true;
+				self.statusRefreshBtn.hidden = true;
+				self.statusDeleteBtn.hidden = true;
+				return true;
+			}
+			if (res.status === 403) {
+				self.statusState.textContent = 'Denied';
+				self.statusTime.hidden = true;
+				self.statusDownloadBtn.hidden = true;
+				self.statusRefreshBtn.hidden = true;
+				self.statusDeleteBtn.hidden = true;
+				return false;
+			}
+			const data = await res.json();
+			if (data.status !== 'Signed') {
+				self.statusState.textContent = 'Waiting';
+				setStatusNote('Waiting for the signature. Refresh to check again.');
+				self.statusTime.hidden = true;
+				self.statusDownloadBtn.hidden = true;
+				self.statusRefreshBtn.hidden = false;
+				self.statusDeleteBtn.hidden = false;
+				return true;
+			}
+			let signedPdfBytes, signedAt = data.signedAt, outName = 'signed-document.pdf';
+			if (session.pathway === 1) {
+				const decrypted = await rt.decryptSignaturePayload({
+					key: session.key,
+					id: session.id,
+					ciphertext: data.ciphertext,
+				});
+				signedAt = decrypted.signedAt || signedAt;
+				signedPdfBytes = await rt.buildSignedMarkdownPdf({
+					markdown: session.markdown,
+					boxes: decrypted.boxes,
+					signedAt: decrypted.signedAt,
+					documentSha256: decrypted.documentSha256,
+				});
+			} else {
+				const dlRes = await workerFetch(`${baseUrl}/signature/s/${session.id}`, {
+					headers: {
+						'X-Rapier-Sender': session.senderToken,
+						Accept: 'application/octet-stream',
+					},
+				});
+				if (!dlRes.ok) throw new Error('Could not download encrypted signed copy.');
+				const encBytes = new Uint8Array(await dlRes.arrayBuffer());
+				const decrypted = await rt.decryptPathwayTwoSignedCopy({
+					key: session.key,
+					id: session.id,
+					encryptedBytes: encBytes,
+				});
+				signedAt = decrypted.signedAt || signedAt;
+				outName = decrypted.filename || outName;
+				signedPdfBytes = decrypted.signedPdfBytes;
+			}
+			self.lastSavedPdf = {name: outName, bytes: signedPdfBytes};
+			self.statusState.textContent = 'Signed';
+			self.statusTime.textContent = formatSignedTimestamp(signedAt);
+			self.statusTime.dataset.signedAt = signedAt || '';
+			self.statusTime.hidden = !signedAt;
+			self.statusDownloadBtn.hidden = false;
+			self.statusRefreshBtn.hidden = true;
+			self.statusDeleteBtn.hidden = false;
+			return true;
+		} catch (err) {
+			self.statusAlert.textContent = err?.message || 'Could not check status.';
+			self.statusAlert.hidden = false;
+			self.statusRefreshBtn.hidden = false;
+			return false;
+		}
+	}
+
+	async function deleteStatusLink() {
+		const self = ensureShell();
+		const rt = runtime();
+		const session = self.linkSession;
+		if (!session || session.role !== 'status') return false;
+		const store = session.pathway === 2 ? senderStore(session.provider) : null;
+		if (store) {
+			try {
+				const appleTarget = await store.target();
+				if (!store.ok(appleTarget)) {
+					store.signInBtn(self).hidden = false;
+					self.statusAlert.textContent = store.auth(rt);
+					self.statusAlert.hidden = false;
+					return false;
+				}
+				const out = await rt[store.remove]({
+					target: appleTarget,
+					id: session.id,
+					senderToken: session.senderToken,
+				});
+				if (out?.deleted) {
+					self.lastSavedPdf = null;
+					self.statusState.textContent = 'Deleted';
+					self.statusTime.hidden = true;
+					self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = true;
+					self.statusDownloadBtn.hidden = true;
+					self.statusRefreshBtn.hidden = true;
+					self.statusDeleteBtn.hidden = true;
+					return true;
+				}
+			} catch (_) {}
+			self.statusAlert.textContent = 'Could not delete signature record.';
+			self.statusAlert.hidden = false;
+			return false;
+		}
+		const baseUrl = session.pathway === 2 ? session.workerOrigin : '';
+		try {
+			const res = await workerFetch(`${baseUrl}/signature/s/${session.id}`, {
+				method: 'DELETE',
+				headers: {'X-Rapier-Sender': session.senderToken},
+			});
+			if (res.ok || res.status === 404) {
+				self.lastSavedPdf = null;
+				self.statusState.textContent = 'Deleted';
+				self.statusTime.hidden = true;
+				self.statusDownloadBtn.hidden = true;
+				self.statusRefreshBtn.hidden = true;
+				self.statusDeleteBtn.hidden = true;
+				return true;
+			}
+		} catch (_) {}
+		self.statusAlert.textContent = 'Could not delete signature record.';
+		self.statusAlert.hidden = false;
+		return false;
+	}
+
+	async function openFromLocationHash(hash = location.hash) {
+		const rt = runtime();
+		let parsed = null;
+		try {
+			parsed = await rt.parseSignatureLinkFragment(hash);
+		} catch (err) {
+			const self = ensureShell();
+			showSurface('status', 'status-link');
+			self.statusState.textContent = 'Invalid link';
+			self.statusTime.hidden = true;
+			self.statusDownloadBtn.hidden = true;
+			self.statusRefreshBtn.hidden = true;
+			self.statusDeleteBtn.hidden = true;
+			self.statusAlert.textContent = err?.message || 'Unreadable link.';
+			self.statusAlert.hidden = false;
+			return false;
+		}
+		if (!parsed) return false;
+		const self = ensureShell();
+		closePdfSession();
+		self.linkSession = parsed;
+
+		if (parsed.role === 'status') {
+			return await refreshStatusLink();
+		}
+
+		if (parsed.pathway === 1) {
+			return await openMarkdown({markdown: parsed.markdown, flow: 'client-link'});
+		}
+
+		try {
+			let doc;
+			if (parsed.provider === 'icloud') {
+				doc = await rt.readAppleClientDocument({id: parsed.id, key: parsed.key});
+			} else if (parsed.provider === 'onedrive') {
+				doc = await rt.readMicrosoftClientDocument({id: parsed.id, key: parsed.key, share: parsed.share, expiresAt: parsed.expiresAt});
+			} else {
+				const res = await workerFetch(`${parsed.workerOrigin}/signature/s/${parsed.id}`);
+				if (res.status === 409) {
+					showSurface('status', 'client-done');
+					self.statusState.textContent = 'Signed';
+					self.statusTime.hidden = true;
+					self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = true;
+					self.statusDownloadBtn.hidden = true;
+					self.statusRefreshBtn.hidden = true;
+					self.statusDeleteBtn.hidden = true;
+					return true;
+				}
+				if (!res.ok) throw new Error('Expired or missing signing link.');
+				const encBytes = new Uint8Array(await res.arrayBuffer());
+				doc = await rt.decryptPathwayTwoDocument({
+					key: parsed.key,
+					id: parsed.id,
+					encryptedBytes: encBytes,
+				});
+			}
+			self.linkSession = {
+				...parsed,
+				filename: doc.filename,
+				documentSha256: doc.documentSha256,
+				markdown: doc.markdown || '',
+			};
+			if (doc.kind === 'pdf' && doc.pdfBytes) {
+				return await openPdf(doc.pdfBytes, doc.filename, {
+					flow: 'client-link',
+					presetBoxes: doc.boxes,
+				});
+			}
+			return await openMarkdown({
+				markdown: doc.markdown,
+				filename: doc.filename,
+				flow: 'client-link',
+				presetBoxes: doc.boxes,
+			});
+		} catch (err) {
+			showSurface('status', 'status-link');
+			self.statusState.textContent = err?.code === 'expired' || err?.code === 'not_found' ? 'Expired' : 'Unavailable';
+			self.statusTime.hidden = true;
+			self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = true;
+			self.statusDownloadBtn.hidden = true;
+			self.statusRefreshBtn.hidden = true;
+			self.statusDeleteBtn.hidden = true;
+			self.statusAlert.textContent = err?.message || 'Could not load document.';
+			self.statusAlert.hidden = false;
+			return false;
+		}
+	}
+
+	function bootFromDoor() {
+		loadSavedQueue();
+		void flushPendingQueue();
+		const door = _rapierSignatureDoor;
+		const bootHash = door?.hasLinkHash?.() ? String(location.hash) : (door?.initialHash || '');
+		if (bootHash) {
+			if (door) door.initialHash = '';
+			if (location.hash !== bootHash) {
+				try { history.replaceState(history.state, '', location.pathname + location.search + bootHash); } catch (_) {}
+			}
+			void openFromLocationHash(bootHash);
+			return;
+		}
+		if (!door) return;
+		const fname = typeof rapier !== 'undefined' ? rapier?.document?.filename || '' : '';
+		const md = typeof _rapierSourceText === 'function' ? _rapierSourceText() : '';
+		const hasDoc = md.trim().length > 0 && fname !== 'welcome.md';
+		if (door.pendingMarkdown || door.startsWithSignature(fname) || door.hasEmptySignatureBox(md) || (door.born && hasDoc)) {
+			door.pendingMarkdown = false;
+			void openMarkdown({autoDetected: door.startsWithSignature(fname)});
+		} else if (door.born) {
+			showSurface('empty');
+		}
+	}
+
+	window.addEventListener('online', () => { void flushPendingQueue(); });
+	window.addEventListener('rapier:signature-push', event => {
+		const id = event?.detail?.id;
+		if (view?.open && view.linkSession?.role === 'status' && (!id || view.linkSession.id === id)) {
+			void refreshStatusLink();
+		}
+	});
+	if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
+		navigator.serviceWorker.addEventListener('message', event => {
+			if (event?.data?.type === 'rapier:signature-push') {
+				try { window.dispatchEvent(new CustomEvent('rapier:signature-push', {detail: event.data})); } catch (_) {}
+			}
+		});
+	}
+
+	_rapierSignaturePart = Object.freeze({
+		isOpen: () => !!view?.open,
+		mode: () => view?.mode || 'empty',
+		flow: () => view?.flow || 'none',
+		tool: () => view?.flow === 'sign-own' ? (view.signOwnTool || 'text') : '',
+		setTool: setSignOwnTool,
+		boxes: () => (view?.boxes || []).map(b => ({
+			id: b.id,
+			label: b.label,
+			signed: isBoxSigned(b),
+			pageIndex: b.pageIndex ?? null,
+			widthPct: b.widthPct ?? null,
+			offsetPct: b.offsetPct ?? null,
+			x: b.xPt ?? null,
+			y: b.yPt ?? null,
+			width: b.wPt ?? null,
+			height: b.hPt ?? null,
+			viewWidth: b.viewW ?? null,
+			viewHeight: b.viewH ?? null,
+		})),
+		textBoxes: () => (view?.textBoxes || []).map(t => ({
+			id: t.id,
+			pageIndex: t.pageIndex,
+			x: t.xPt,
+			y: t.yPt,
+			width: t.wPt,
+			height: t.hPt,
+			fontSize: t.fontSizePt,
+			text: t.text,
+			isFormField: t.isFormField,
+			fieldName: t.fieldName,
+			dirty: t.dirty,
+		})),
+		activeId: () => view?.activeId || '',
+		activeTextId: () => view?.activeTextId || '',
+		isPadOpen: () => !!(view?.open && view?.pad),
+		activateBox: id => openPad(id, {scroll: true}),
+		openPad: id => openPad(id, {scroll: true}),
+		closePad: () => closePad(),
+		placePad: () => placePad(),
+		zoom: () => (view?.mode === 'pdf' || view?.mode === 'markdown') ? (view.pdfZoom || 1) : 1,
+		setZoom: (z, ax, ay) => setPdfZoom(z, ax, ay),
+		addBox,
+		moveBox,
+		resizeBox,
+		deleteBox,
+		addTextBox: (spec = {}) => addPdfTextBox(spec.pageIndex ?? 0, spec, {focus: spec.focus !== false}),
+		setTextBoxValue,
+		moveTextBox,
+		resizeTextBox,
+		deleteTextBox,
+		openSignOwnFile: file => intakeFile(file, {flow: 'sign-own'}),
+		openEmpty: () => showSurface('empty'),
+		openPathwayOne: openPathwayOneCompose,
+		openFromLocationHash,
+		flushOfflineQueue: flushPendingQueue,
+		refreshStatus: refreshStatusLink,
+		openMarkdown,
+		openPdf,
+		done: finishSigning,
+		close: closeView,
+		lastSavedPdf: () => view?.lastSavedPdf || null,
+	});
+
+	if (typeof _rapierBootFactsPublished === 'object' && typeof _rapierBootFactsPublished?.then === 'function') {
+		_rapierBootFactsPublished.then(bootFromDoor, bootFromDoor);
+	} else {
+		bootFromDoor();
+	}
+})();

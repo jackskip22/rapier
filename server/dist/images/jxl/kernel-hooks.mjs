@@ -8,7 +8,7 @@ let holds = 0, held = null, heldRelease = null;
 export function holdEntropy(lend) {
   if (holds++ > 0 || kernelHooks.entropy) return;
   held = lend() ?? null;
-  if (held) { const kernels = held; heldRelease = lend.release ?? null; kernelHooks.entropy = () => kernels; }
+  if (held) { heldRelease = lend.release ?? null; kernelHooks.entropy = () => lend() ?? missing(); }
 }
 export function releaseEntropy() {
   if (--holds > 0 || !held) return;

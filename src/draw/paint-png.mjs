@@ -89,7 +89,7 @@ export function createPaintPNGCodec() {
 		}
 		if (!ended) throw new Error('Damaged painting PNG');
 		if (profiled) return null;
-		const reader = new Blob(parts).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+		const reader = new ReadableStream({start(c) { for (const p of parts) c.enqueue(p); c.close(); }}).pipeThrough(new DecompressionStream('deflate')).getReader();
 		if (expected) {
 			const stride = width * 4, row = new Uint8Array(stride + 1);
 			let previous = new Uint8Array(stride), current = new Uint8Array(stride), used = 0, y = 0;

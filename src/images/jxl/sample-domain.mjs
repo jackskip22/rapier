@@ -30,6 +30,7 @@ export function admitSampleDomain(data, options = {}) {
     const max = (1 << bitDepth) - 1;
     for (const value of data) if (value > max) throw fault('JXL_INPUT', 'sample: bitDepth exceeded');
   }
+  if (exponentBits && options.quality !== undefined && options.quality < 100) admitFiniteFloat(data, {exponentBits});
   const samples = {sampleFormat, bitDepth, exponentBits, colorSpace, transferFunction, intensityTarget, alphaPremultiplied,
     native8: bitDepth === 8 && transferFunction === 'srgb' && colorSpace !== 'rec2020' && intensityTarget === 255 && !alphaPremultiplied};
   if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && options.icc !== undefined) {
@@ -61,4 +62,13 @@ function described(options) {
     throw fault('JXL_INPUT', 'colorEncoding: omit ICC/colorSpace/transferFunction');
   if (options.colorEncoding?.space !== 'rgb' && options.colorEncoding?.space !== 'gray') throw fault('JXL_INPUT', 'colorEncoding.space: rgb|gray');
   return prepareColorEncoding(options.colorEncoding);
+}
+
+export function admitFiniteFloat(data, samples) {
+  if (!samples?.exponentBits) return;
+  if (samples.exponentBits === 5 && data instanceof Uint16Array) {
+    for (let i = 0; i < data.length; i++) if ((data[i] & 0x7c00) === 0x7c00) throw fault('JXL_INPUT', 'lossy float: finite samples required');
+    return;
+  }
+  for (let i = 0; i < data.length; i++) if (!Number.isFinite(data[i])) throw fault('JXL_INPUT', 'lossy float: finite samples required');
 }

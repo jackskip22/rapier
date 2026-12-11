@@ -61,7 +61,7 @@ function _rapierProvenSegmentMatches(beforeBlocks, afterBlocks) {
 		tailIndices[lo] = index;
 	});
 	const keep = [];
-	let cursor = tailIndices.length ? tailIndices[tailIndices.length - 1] : -1;
+	let cursor = tailIndices.length ? tailIndices.at(-1) : -1;
 	while (cursor >= 0) {
 		keep.push(candidates[cursor]);
 		cursor = previous[cursor];

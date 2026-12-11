@@ -19,7 +19,7 @@
 
 	function _friendly(m, err, host) {
 		var s = String(err && err.message || err || 'unknown error'), d = m.dash;
-		if (/^Google Play(?: |'s )/.test(s)) return s;
+		if (/^(?:Google Play(?: |'s )|Microsoft Store |Rapier plug-ins )/.test(s)) return s;
 		if (/^The plug-in directory /.test(s)) return s;
 		if (host) {
 			if (/SHA-384 mismatch|unexpected size/.test(s)) return 'this app’s ' + m.noun + ' plug-in failed verification' + d + 'refusing to run it';
@@ -64,7 +64,7 @@
 		files: [{name: MATH_FILE, file: MATH_FILE, version: MATH_VERSION,
 			bytes: 742684,
 			sri: '1rjhOOw690Mr3aVXwRTPlwQO2atMrWHY8Rm3nZ+SZRrm5mB9HK5FkY6ZWCDYtgzv',
-			url: 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.2.81/math/rapier-math-2.7.0.js'}],
+			url: 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.1/math/rapier-math-2.7.0.js'}],
 		missing: 'Rapier math loaded but its SVG renderer is missing — cache purged',
 		usable: function () { return !!(window.RapierMath && window.RapierMath.version === MATH_VERSION &&
 			typeof window.RapierMath.renderToString === 'function' && typeof window.RapierMath.renderWithMathML === 'function'); },
@@ -446,7 +446,7 @@
 		if (!data) {
 			/* RAPIER_BUILTIN_FILES_REUSE */
 		}
-		if (!data && !Object.prototype.hasOwnProperty.call(_rapierProviders, m.key)) throw new Error('This page has no place for the plug-in ' + m.key);
+		if (!data && !Object.hasOwn(_rapierProviders, m.key)) throw new Error('This page has no place for the plug-in ' + m.key);
 		var KEY = m.version;
 		var FORMAT = m.format || 1, READS = m.reads || [FORMAT];
 		var total = m.files.reduce(function (sum, file) { return sum + file.bytes; }, 0);
@@ -478,8 +478,11 @@
 			var host = _host();
 			if (!host) return Promise.resolve(null);
 			return Promise.resolve().then(function () { return host.status(id(m.files[0])); }).then(function (s) {
-				return s && /^(?:absent|downloading|ready|error)$/.test(s.status) ? host : null;
-			}, function () { return null; }).then(function (h) { viaHost = h; return h; });
+				if (s && s.status === 'unavailable') return null;
+				if (!s || !/^(?:absent|downloading|installing|ready|error|unknown)$/.test(s.status))
+					throw new Error('The app could not check its plug-in');
+				return host;
+			}).then(function (h) { viaHost = h; return h; });
 		}
 		var Plugin = Object.seal({
 			status: 'checking',
@@ -538,13 +541,20 @@
 			if (pending || removing) return (removing || pending).then(function () { return Plugin.status; }, function () { return Plugin.status; });
 			if (checking) return checking;
 			checking = keeper().then(function (host) {
-				if (host) return Promise.all(m.files.map(function (file) { return Promise.resolve(host.status(id(file))).catch(function () { return null; }); }))
-					.then(function (states) { return states.every(function (s) { return s && s.status === 'ready'; }); });
+				if (host) return Promise.all(m.files.map(function (file) { return Promise.resolve(host.status(id(file))); }))
+					.then(function (states) {
+						const uncertain = states.find(function (s) { return !s || !/^(?:ready|absent|downloading|installing)$/.test(s.status); });
+						if (states.some(function (s) { return !s; }) || uncertain)
+							throw new Error(uncertain?.error || 'The app could not check its plug-in');
+						if (states.some(function (s) { return s.status === 'downloading' || s.status === 'installing'; })) return 'downloading';
+						return states.every(function (s) { return s.status === 'ready'; });
+					});
 				return Cache.get(KEY).then(function (record) {
 					if (complete(record)) { holding = {key: KEY, old: false}; Plugin.update = null; return true; }
 					return adopt();
 				}, function () { return adopt(); });
 			}).then(function (available) {
+				if (available === 'downloading') { set('downloading'); return; }
 				if (available) return prepared();
 				if (m.discard) m.discard();
 				set('absent');
@@ -745,7 +755,7 @@
 	async function portable(requiredKeys) {
 		var required = new Set(requiredKeys || []), groups = new Map();
 		for (const entry of globalThis.RapierDrawLetters?.LETTER_SETS || []) {
-			if (_portableReaders['letters-' + entry.id] || !Object.prototype.hasOwnProperty.call(_rapierProviders, 'letters-' + entry.id)) continue;
+			if (_portableReaders['letters-' + entry.id] || !Object.hasOwn(_rapierProviders, 'letters-' + entry.id)) continue;
 			_rapierVerifiedFiles({key: 'letters-' + entry.id, noun: entry.name + ' letter set', dash: ' — ',
 				version: entry.id + ' ' + entry.sha384,
 				files: [{name: entry.id, bytes: entry.bytes, sri: entry.sha384}]});

@@ -151,7 +151,7 @@ export function* jsonValueParts(value, canonical = false, unescaped = false, fro
   const plainPrototypes = !('toJSON' in Object.prototype) && !('toJSON' in Array.prototype);
   let chunk = '';
   while (frames.length) {
-    const frame = frames[frames.length - 1];
+    const frame = frames.at(-1);
     if (frame.index < 0) {
       if (typeof frame.value === 'string') {
         if (unescaped) yield {string: frame.value};

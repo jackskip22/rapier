@@ -17,7 +17,7 @@ export const PREFERENCE_SCHEMAS = Object.freeze(Object.fromEntries(Object.entrie
 
 const encoder = new TextEncoder();
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+const own = (value, key) => Object.hasOwn(value, key);
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 
 export function editorPreview(text) {

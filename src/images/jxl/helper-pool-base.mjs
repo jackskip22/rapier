@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {suppliedWasm} from './wasm-modules.mjs';
-import {startWorker} from './v7/worker-start.mjs';
+import {startWorker, endClosedThreads} from './v7/worker-start.mjs';
 import {ARENA_BYTES} from './arena.mjs';
 
 export const canShare = () => typeof SharedArrayBuffer === 'function' && globalThis.crossOriginIsolated !== false;
@@ -47,14 +47,34 @@ export function coreWorkerPool(spawn, count, setup) {
     for (const member of members.splice(0)) { member.dead = true; member.settle(false); end(member.worker); if (member.busy?.lease) member.busy.resolve(); }
     for (const job of [...pending.values()]) finish(job, undefined);
   };
+  const freshWasm = member => {
+    const all = spawn.wasm ? spawn.wasm(false) : suppliedWasm(false);
+    if (!all || typeof all !== 'object' || Array.isArray(all)) return undefined;
+    const fresh = {};
+    let any = false;
+    for (const [name, mod] of Object.entries(all)) {
+      if (mod && !member.sentWasm.has(name)) { fresh[name] = mod; any = true; }
+    }
+    return any ? fresh : undefined;
+  };
+  const recordWasm = (member, wasmModules) => {
+    if (wasmModules) for (const name of Object.keys(wasmModules)) member.sentWasm.add(name);
+  };
   const configure = member => {
     mark('kernels', true);
-    try { member.worker.postMessage({pool: 'parallel', kernels: true, wasmModules: spawn.wasm ? spawn.wasm() : suppliedWasm()}); }
+    const wasmModules = freshWasm(member);
+    try { member.worker.postMessage({pool: 'parallel', kernels: true, wasmModules, ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false && {smallPics: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false && {jpegRecomp: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_SCALE === false && {CHROMA_SCALE: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_DZ === false && {CHROMA_DZ: false})}); recordWasm(member, wasmModules); }
     catch { drop(member); }
+  };
+  const syncWasm = member => {
+    const wasmModules = freshWasm(member);
+    if (!wasmModules) return;
+    member.worker.postMessage({pool: 'parallel', kernels: true, wasmModules});
+    recordWasm(member, wasmModules);
   };
   const start = () => {
     let settle;
-    const member = {worker: spawn(), id: ++memberSerial, busy: null, sent: new Set(), dead: false, loaded: false, ready: new Promise(resolve => { settle = resolve; })};
+    const member = {worker: spawn(), id: ++memberSerial, busy: null, sent: new Set(), sentWasm: new Set(), dead: false, loaded: false, ready: new Promise(resolve => { settle = resolve; })};
     member.settle = settle;
     mark('spawn');
     members.push(member);
@@ -110,8 +130,9 @@ export function coreWorkerPool(spawn, count, setup) {
       member.busy = job;
       api.used = true;
       try {
+        syncWasm(member);
         if (hooks) hooks[0](member, job);
-        else member.worker.postMessage({pool: 'parallel', id: job.id, task: job.task});
+        else member.worker.postMessage({pool: 'parallel', id: job.id, task: job.task, ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false && {smallPics: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false && {jpegRecomp: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_SCALE === false && {CHROMA_SCALE: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_DZ === false && {CHROMA_DZ: false})});
         mark('task', job.task.kind, member.id, job.task.y1 - job.task.y0 || 0);
       } catch { drop(member); }
     }
@@ -134,9 +155,9 @@ export function coreWorkerPool(spawn, count, setup) {
       };
       return promise;
     },
-    lease() {
-      if (closed) return [];
-      return members.filter(m => !m.busy && usable(m)).map(member => {
+    lease(max = Infinity) {
+      if (closed || !(max > 0)) return [];
+      return members.filter(m => !m.busy && usable(m)).slice(0, max).map(member => {
         api.used = true;
         mark('lease');
         const waiting = new Map(), stopped = {error: {name: 'Error', message: 'helper stopped'}};
@@ -150,7 +171,7 @@ export function coreWorkerPool(spawn, count, setup) {
           if (member.dead) { resolve(stopped); return; }
           waiting.set(message.ticket, resolve);
           if (message.task?.kind === 'm') member.meter = true;
-          try { member.worker.postMessage(message, transfer); } catch { waiting.delete(message.ticket); resolve(stopped); }
+          try { syncWasm(member); member.worker.postMessage((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && (globalThis.__RAPIER_JXL_SMALL_PICTURES === false || globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false || globalThis.__RAPIER_JXL_CHROMA_SCALE === false || globalThis.__RAPIER_JXL_CHROMA_DZ === false) ? {...message, ...(globalThis.__RAPIER_JXL_SMALL_PICTURES === false && {smallPics: false}), ...(globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false && {jpegRecomp: false}), ...(globalThis.__RAPIER_JXL_CHROMA_SCALE === false && {CHROMA_SCALE: false}), ...(globalThis.__RAPIER_JXL_CHROMA_DZ === false && {CHROMA_DZ: false})} : message, transfer); } catch { waiting.delete(message.ticket); resolve(stopped); }
         });
         return {member, send};
       });
@@ -215,19 +236,22 @@ export async function ownerPool(owner, reservation, spawn, makePool = coreWorker
 }
 
 async function ordinaryPool(pool) {
+  while (pool.trimming) await pool.trimming;
   if (pool.bandBytes !== undefined && !pool.busy && !pool.jobs) {
-    await pool.trim(0);
     pool.bandBytes = undefined;
     pool.bandGeometry = undefined;
     pool.used = false;
+    const p = pool.trim(0);
+    pool.trimming = p;
+    try { await p; } finally { if (pool.trimming === p) pool.trimming = null; }
   }
   return pool;
 }
 
 export function closeHelpers(owner, final = false) {
-  if (final) closedOwners.add(owner);
-  const pool = helperPools.get(owner);
-  return pool ? pool.close() : Promise.resolve();
+  const ended = final ? (closedOwners.add(owner), endClosedThreads()) : null;
+  const pool = helperPools.get(owner), closing = pool ? pool.close() : Promise.resolve();
+  return ended ? Promise.all([closing, ended]).then(() => {}) : closing;
 }
 
 const lost = async pool => { await pool.retired(); return Object.assign(new Error('helper stopped'), {code: 'JXL_WORKER', lost: true}); };
@@ -253,28 +277,35 @@ export const nodeBuiltin = name => { try { return globalThis.process?.getBuiltin
 export async function spawnHelper(helper) {
   if (!helper) throw Object.assign(new Error('helper-pool:file'), {code: 'JXL_INTERNAL'});
   const named = spawn => Object.assign(spawn, {module: helper.module, protocol: helper.protocol, wasm: helper.wasm});
+  const threads = typeof Worker !== 'function' || typeof document === 'undefined' && typeof WorkerGlobalScope === 'undefined' ? nodeBuiltin('node:worker_threads') : undefined;
+  if (threads?.Worker && helper.url) {
+    const {Worker: NodeWorker} = threads;
+    const flags = Array.isArray(globalThis.process?.execArgv) ? globalThis.process.execArgv : [];
+    const execArgv = flags.some(flag => flag.startsWith('--input-type')) ? flags.filter(flag => !flag.startsWith('--input-type')) : undefined;
+    return named(() => {
+      const worker = new NodeWorker(helper.url(), {execArgv, workerData: helper.role}), host = {
+        postMessage: (message, transfer) => worker.postMessage(message, transfer),
+        terminate: () => worker.terminate(),
+        hold: on => on ? worker.ref?.() : worker.unref?.(),
+        set onmessage(f) { worker.removeAllListeners('message'); if (f) worker.on('message', data => f({data})); },
+        set onerror(f) { worker.removeAllListeners('error'); worker.removeAllListeners('exit'); if (f) { worker.on('error', f); worker.on('exit', () => f()); } },
+      };
+      return host;
+    });
+  }
   if (typeof Worker === 'function') return named(() => startWorker(helper));
-  const threads = nodeBuiltin('node:worker_threads');
-  if (!threads) throw Object.assign(new Error('no worker support'), {code: 'JXL_WORKER', lost: true});
-  const {Worker: NodeWorker} = threads;
-  const flags = globalThis.process.execArgv, execArgv = flags.some(flag => flag.startsWith('--input-type')) ? flags.filter(flag => !flag.startsWith('--input-type')) : undefined;
-  return named(() => {
-    const worker = new NodeWorker(helper.url(), {execArgv, workerData: helper.role}), host = {
-      postMessage: (message, transfer) => worker.postMessage(message, transfer),
-      terminate: () => worker.terminate(),
-      hold: on => on ? worker.ref() : worker.unref(),
-      set onmessage(f) { worker.removeAllListeners('message'); if (f) worker.on('message', data => f({data})); },
-      set onerror(f) { worker.removeAllListeners('error'); worker.removeAllListeners('exit'); if (f) { worker.on('error', f); worker.on('exit', () => f()); } },
-    };
-    return host;
-  });
+  throw Object.assign(new Error('no worker support'), {code: 'JXL_WORKER', lost: true});
 }
 
 export async function helperJob(owner, reservation, task, {signal, onProgress, helper} = {}, makePool = coreWorkerPool) {
-  const pool = await ordinaryPool(await ownerPool(owner, reservation, await spawnHelper(helper), makePool));
+  const spawn = await spawnHelper(helper);
+  const shared = await ownerPool(owner, reservation, spawn, makePool);
   if (signal?.aborted) throw signal.reason;
+  const once = !!shared.busy;
+  const pool = once ? makePool(spawn, 1) : await ordinaryPool(shared);
+  if (signal?.aborted) { if (once) await pool.close(); throw signal.reason; }
   if (pool.broken) throw await lost(pool);
-  pool.hold(true); pool.limit = pool.count; pool.jobs = (pool.jobs ?? 0) + 1;
+  pool.hold(true); if (!pool.busy) pool.limit = pool.count; pool.jobs = (pool.jobs ?? 0) + 1;
   const reply = pool.whole(task, onProgress), abort = () => reply.cancel();
   signal?.addEventListener('abort', abort, {once: true});
   try {
@@ -288,15 +319,18 @@ export async function helperJob(owner, reservation, task, {signal, onProgress, h
     return answer.result;
   } finally {
     signal?.removeEventListener('abort', abort);
-    pool.jobs--; idle(pool);
+    pool.jobs--;
+    if (once) await pool.close(); else idle(pool);
   }
 }
 
 export async function splitOnIdle(owner, reservation, request, signal, helper, makePool = coreWorkerPool) {
   const spawn = await spawnHelper(helper);
   if (signal?.aborted) return undefined;
-  const pool = await ordinaryPool(await ownerPool(owner, reservation, spawn, makePool));
-  if (signal?.aborted) return undefined;
+  const shared = await ownerPool(owner, reservation, spawn, makePool);
+  if (signal?.aborted || shared.busy) return undefined;
+  const pool = await ordinaryPool(shared);
+  if (signal?.aborted || pool.busy) return undefined;
   pool.warm();
   let leased = pool.lease();
   if (!leased.length && !pool.closed) {

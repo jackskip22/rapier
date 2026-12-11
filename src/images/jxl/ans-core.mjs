@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT
 import {floorLog2} from './bits.mjs';
+import {inCall, onCallEnd} from './call-scope.mjs';
 import {kernelHooks, ensured, missing, declined} from './kernel-hooks.mjs';
 import {writeContextMap, writeUintConfig} from './prefix.mjs';
 
 export const LOG_LENGTHS = [5, 4, 4, 4, 4, 4, 3, 3, 3, 3, 3, 6, 7];
 export const LOG_CODES = [17, 11, 15, 3, 9, 7, 4, 2, 5, 6, 0, 33, 1];
-export const SYMBOL_BITS = new Float64Array(4097);
-for (let count = 1; count <= 4096; count++) SYMBOL_BITS[count] = 12 - Math.log2(count);
+export const SYMBOL_BITS = /* @__PURE__ */ (() => {
+  const out = new Float64Array(4097);
+  for (let count = 1; count <= 4096; count++) out[count] = 12 - Math.log2(count);
+  return out;
+})();
 
 function varUint8(w, value) {
   if (!value) { w.write(1, 0); return; }
@@ -14,13 +18,14 @@ function varUint8(w, value) {
   w.write(1, 1); w.write(3, n); w.write(n, value - (1 << n));
 }
 
-export function normalise(freqs) {
+export function normalise(freqs, out = null) {
   let total = 0, last = 0;
   for (let i = 0; i < freqs.length; i++) {
     total += freqs[i];
     if (freqs[i]) last = i + 1;
   }
-  const counts = new Uint16Array(last || 1);
+  const len = last || 1, counts = out && out.length >= len ? out.subarray(0, len) : new Uint16Array(len);
+  if (out && out.length >= len) counts.fill(0);
   if (!total) { counts[0] = 4096; return counts; }
   let sum = 0;
   for (let i = 0; i < last; i++) if (freqs[i]) sum += counts[i] = Math.max(1, Math.round(freqs[i] * 4096 / total));
@@ -38,21 +43,45 @@ export function normalise(freqs) {
 
 const countPrecision = (bits, shift) => Math.max(0, Math.min(bits, shift - ((12 - bits) >> 1)));
 
+let shapeCache = null;
+
 export function shapeHistogram(freqs, headerAware = false) {
   let total = 0, last = 0, omit = 0, used = 0;
   for (let i = 0; i < freqs.length; i++) if (freqs[i]) { total += freqs[i]; last = i + 1; used++; if (freqs[i] > freqs[omit]) omit = i; }
   if (used <= 2) { const counts = normalise(freqs); return {counts, shift: 12, omit: -1, bits: distributionBits(counts, 12, -1) + expectedDataBits(freqs, counts)}; }
+  const cache = !((typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) ||
+    (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ||
+    (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) && inCall();
+  let key = 0;
+  if (cache) {
+    if (!shapeCache) { shapeCache = new Map(); onCallEnd(() => {}, () => shapeCache.clear()); }
+    key = (last * 31 + (headerAware ? 1 : 0)) | 0;
+    for (let i = 0; i < last; i++) key = Math.imul(key ^ freqs[i], 0x01000193);
+    const hit = shapeCache.get(key);
+    if (hit && hit.a === headerAware && hit.f.length === last) {
+      let eq = true;
+      for (let i = 0; i < last; i++) if (hit.f[i] !== freqs[i]) { eq = false; break; }
+      if (eq) return hit.r;
+    }
+  }
   const shaped = (kernelHooks.shape ?? ensured().shape ?? missing())(freqs, last, total, omit, SHAPE_TABLES, headerAware);
   if (!shaped) throw declined('shape');
-  return shaped.none ? null : shaped;
+  const result = shaped.none ? null : shaped;
+  if (cache) {
+    if (shapeCache.size > 8192) shapeCache.delete(shapeCache.keys().next().value);
+    shapeCache.set(key, {a: headerAware, f: freqs.slice(0, last), r: result});
+  }
+  return result;
 }
 const gammaBits = shift => { const log = floorLog2(shift + 1); return 2 * log + (log < 3 ? 1 : 0); };
-const REPEATS = Array.from({length: 13}, (_, shift) => shift < 12 && gammaBits(shift) === gammaBits(shift + 1) &&
-  Array.from({length: 11}, (_, b) => b + 1).every(bits => countPrecision(bits, shift) === countPrecision(bits, shift + 1)));
-const LOG2 = new Float64Array(4097);
-for (let n = 1; n <= 4096; n++) LOG2[n] = Math.log2(n);
 function distributionBits(counts, shift, omit) { return distributionLength(counts, true, shift, omit); }
-const SHAPE_TABLES = Object.freeze({log2: LOG2, symbolBits: SYMBOL_BITS, logLengths: Int32Array.from(LOG_LENGTHS), repeats: Int32Array.from(REPEATS, Number)});
+const SHAPE_TABLES = /* @__PURE__ */ (() => {
+  const repeats = Array.from({length: 13}, (_, shift) => shift < 12 && gammaBits(shift) === gammaBits(shift + 1) &&
+    Array.from({length: 11}, (_, b) => b + 1).every(bits => countPrecision(bits, shift) === countPrecision(bits, shift + 1)));
+  const log2 = new Float64Array(4097);
+  for (let n = 1; n <= 4096; n++) log2[n] = Math.log2(n);
+  return Object.freeze({log2, symbolBits: SYMBOL_BITS, logLengths: Int32Array.from(LOG_LENGTHS), repeats: Int32Array.from(repeats, Number)});
+})();
 
 const varUint8Length = value => value ? 4 + floorLog2(value) : 1;
 export function distributionLength(counts, runs = false, shift = 12, omit = -1) {

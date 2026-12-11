@@ -136,4 +136,5 @@
 	document.addEventListener('selectionchange', schedule);
 	document.addEventListener('input', schedule, true);
 	coarse.addEventListener('change', schedule);
+	schedule();
 })();

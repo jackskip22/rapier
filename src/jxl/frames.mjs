@@ -19,12 +19,13 @@ export function mediaKind(bytes, type = '') {
 	}
 	if (ascii(bytes, 0, 'RIFF') && ascii(bytes, 8, 'WEBPVP8X')) return bytes[20] & 2 ? 'image/webp' : '';
 	if (bytes[0] === 0x1A && bytes[1] === 0x45 && bytes[2] === 0xDF && bytes[3] === 0xA3) return 'video';
-	if (ascii(bytes, 4, 'ftyp')) return /^(avi[fs]|hei[cfmsx]|hev[cx]|mif1|msf1|jxl )/.test(String.fromCharCode(...bytes.subarray(8, 12))) ? '' : 'video';
+	if (ascii(bytes, 4, 'ftyp')) { const brand = String.fromCharCode(...bytes.subarray(8, 12)); return brand === 'avis' ? 'image/avif' : /^(avif|hei[cfmsx]|hev[cx]|mif1|msf1|jxl )/.test(brand) ? '' : 'video'; }
 	return /^video\//.test(type) ? 'video' : '';
 }
 
 const stopped = () => new DOMException('Image processing canceled', 'AbortError');
 const shown = text => Object.assign(new Error(text), {shown: true});
+const playbackFailure = text => Object.assign(shown(text), {code: 'video_playback'});
 
 async function rgbaOf(image, width, height) {
 	const order = {RGBA: [0, 1, 2, 3], RGBX: [0, 1, 2, -1], BGRA: [2, 1, 0, 3], BGRX: [2, 1, 0, -1]}[image.format];
@@ -40,7 +41,7 @@ async function rgbaOf(image, width, height) {
 
 const OVER_LEFT = 'Over the pixels left for this call. Send it in another call.';
 export async function readAnimation(bytes, type, {signal, say = () => {}, progress = () => {}, convert = false, budget = FRAME_PIXELS} = {}) {
-	if (typeof ImageDecoder !== 'function' || !await ImageDecoder.isTypeSupported(type)) throw shown('This browser cannot read animations.');
+	if (typeof ImageDecoder !== 'function' || !await ImageDecoder.isTypeSupported(type).catch(() => false)) throw shown('This browser cannot read animations.');
 	const decoder = new ImageDecoder({data: bytes, type, premultiplyAlpha: 'none', colorSpaceConversion: convert ? 'default' : 'none', preferAnimation: true});
 	try {
 		await decoder.tracks.ready; await decoder.completed;
@@ -69,26 +70,61 @@ export async function readAnimation(bytes, type, {signal, say = () => {}, progre
 	} finally { decoder.close(); }
 }
 
-export function videoPlan(width, height, seconds, {fps = FPS, longSide = LONG_SIDE, budget = FRAME_PIXELS} = {}) {
-	const rate = Math.min(FPS, Math.max(1, fps)), side = Math.min(LONG_SIDE, Math.max(16, longSide));
-	const long = Math.max(width, height), span = Math.min(Number.isFinite(seconds) && seconds > 0 ? seconds : SECONDS, SECONDS), frames = Math.ceil(span * rate);
-	const floor = Math.min(1, Math.min(SHORT_LONG_SIDE, side) / long) ** 2 * width * height;
-	const most = Math.max(floor, Math.min(Math.min(1, side / long) ** 2 * width * height, PIXEL_RATE / rate, budget / frames));
-	const scale = Math.min(1, Math.sqrt(most / (width * height)));
-	const even = value => Math.max(2, Math.floor(value * scale / 2) * 2);
-	const size = scale < 1 ? {width: even(width), height: even(height)} : {width, height};
+export function videoPlan(width, height, seconds, {fps = FPS, longSide = LONG_SIDE, width: chosenWidth = 0, height: chosenHeight = 0, budget = FRAME_PIXELS} = {}) {
+	const rate = Math.min(FPS, Math.max(1, fps)), span = Math.min(Number.isFinite(seconds) && seconds > 0 ? seconds : SECONDS, SECONDS);
+	let size;
+	if (chosenWidth > 0 && chosenHeight > 0) {
+		const fit = Math.min(1, Math.sqrt(PIXELS / (chosenWidth * chosenHeight)));
+		const even = value => Math.max(2, Math.floor(value * fit / 2) * 2);
+		size = {width: even(chosenWidth), height: even(chosenHeight)};
+	} else {
+		const side = Math.min(LONG_SIDE, Math.max(16, longSide));
+		const long = Math.max(width, height), frames = Math.ceil(span * rate);
+		const floor = Math.min(1, Math.min(SHORT_LONG_SIDE, side) / long) ** 2 * width * height;
+		const most = Math.max(floor, Math.min(Math.min(1, side / long) ** 2 * width * height, PIXEL_RATE / rate, budget / frames));
+		const scale = Math.min(1, Math.sqrt(most / (width * height)));
+		const even = value => Math.max(2, Math.floor(value * scale / 2) * 2);
+		size = scale < 1 ? {width: even(width), height: even(height)} : {width, height};
+	}
 	const limit = Math.min(span, Math.floor(budget / (size.width * size.height) / rate * 10) / 10);
 	return {...size, fps: rate, seconds: limit, cut: limit < (Number.isFinite(seconds) ? seconds : Infinity) - 1e-3, scaled: size.width !== width || size.height !== height};
 }
 
 const once = (target, name, signal) => new Promise((resolve, reject) => {
 	const done = event => { target.removeEventListener(name, done); target.removeEventListener('error', failed); signal?.removeEventListener('abort', aborted); resolve(event); };
-	const failed = () => { target.removeEventListener(name, done); signal?.removeEventListener('abort', aborted); reject(shown('This browser cannot play this video.')); };
+	const failed = () => { target.removeEventListener(name, done); signal?.removeEventListener('abort', aborted); reject(playbackFailure('This browser cannot play this video.')); };
 	const aborted = () => { target.removeEventListener(name, done); target.removeEventListener('error', failed); reject(stopped()); };
 	target.addEventListener(name, done); target.addEventListener('error', failed); signal?.addEventListener('abort', aborted, {once: true});
 });
 
-export async function readVideo(file, {signal, say = () => {}, progress = () => {}, start = 0, end = Infinity, fps = FPS, longSide = LONG_SIDE, budget = FRAME_PIXELS} = {}) {
+export async function androidVideoReader(error, signal) {
+	signal?.throwIfAborted();
+	if (typeof RapierParts === 'undefined' || !RapierParts.has('mediabunny')) throw error;
+	await RapierParts.need('mediabunny');
+	signal?.throwIfAborted();
+	return globalThis._rapierMediabunnyPart;
+}
+
+export async function readVideo(file, {signal, say = () => {}, progress = () => {}, start = 0, end = Infinity, fps = FPS, longSide = LONG_SIDE, width = 0, height = 0, budget = FRAME_PIXELS} = {}) {
+	const options = {signal, say, progress, start, end, fps, longSide, width, height, budget};
+	if (width > 0 && height > 0 && (globalThis._rapierMediabunnyPart || (typeof RapierParts !== 'undefined' && RapierParts.has('mediabunny')))) {
+		try {
+			const reader = globalThis._rapierMediabunnyPart || await androidVideoReader(new Error('No video reader.'), signal);
+			return await reader.read(file, options, videoPlan);
+		} catch (error) {
+			if (signal?.aborted || error?.shown) throw error;
+		}
+	}
+	try {
+		return await readVideoElement(file, options);
+	} catch (error) {
+		if (error.code !== 'video_playback' || signal?.aborted) throw error;
+		const reader = await androidVideoReader(error, signal);
+		return reader.read(file, options, videoPlan);
+	}
+}
+
+async function readVideoElement(file, {signal, say, progress, start, end, fps, longSide, width = 0, height = 0, budget}) {
 	const video = document.createElement('video'), url = URL.createObjectURL(file), bitmaps = [];
 	video.muted = true; video.playsInline = true; video.preload = 'auto'; video.disablePictureInPicture = true;
 	video.setAttribute('aria-hidden', 'true');
@@ -96,9 +132,10 @@ export async function readVideo(file, {signal, say = () => {}, progress = () => 
 	document.body.append(video);
 	try {
 		say('Opening the video');
+		if (typeof video.requestVideoFrameCallback !== 'function') throw playbackFailure('This browser cannot play this video.');
 		video.src = url;
 		await once(video, 'loadedmetadata', signal);
-		if (!video.videoWidth || !video.videoHeight) throw shown('This file has no picture.');
+		if (!video.videoWidth || !video.videoHeight) throw playbackFailure('This file has no picture.');
 		if (!Number.isFinite(video.duration)) {
 			video.currentTime = 1e9;
 			await once(video, 'seeked', signal);
@@ -106,11 +143,11 @@ export async function readVideo(file, {signal, say = () => {}, progress = () => 
 			await once(video, 'seeked', signal);
 		}
 		const from = Math.max(0, Math.min(Number(start) || 0, Math.max(0, video.duration - 1e-3))), to = Math.min(video.duration, end > from ? end : video.duration);
-		const length = to - from, plan = videoPlan(video.videoWidth, video.videoHeight, length, {fps, longSide, budget});
+		const length = to - from, plan = videoPlan(video.videoWidth, video.videoHeight, length, {fps, longSide, width, height, budget});
 		if (plan.width * plan.height > budget || plan.seconds <= 0) throw shown(OVER_LEFT);
 		const step = 1 / plan.fps;
 		const expected = () => {
-			const rate = Math.min(plan.fps, (times.length - 1) / (times[times.length - 1] - from));
+			const rate = Math.min(plan.fps, (times.length - 1) / (times.at(-1) - from));
 			return Math.max(times.length, Math.round(plan.seconds * rate));
 		};
 		const shoot = () => createImageBitmap(video, {resizeWidth: plan.width, resizeHeight: plan.height, resizeQuality: 'high'});
@@ -122,7 +159,7 @@ export async function readVideo(file, {signal, say = () => {}, progress = () => 
 		for (;; attempts++) {
 			try { bitmaps.push(await shoot()); break; }
 			catch (error) {
-				if (attempts >= 3) throw shown('This video stopped playing partway.');
+				if (attempts >= 3) throw playbackFailure('This video stopped playing partway.');
 				video.currentTime = from; await once(video, 'seeked', signal);
 			}
 		}
@@ -130,12 +167,12 @@ export async function readVideo(file, {signal, say = () => {}, progress = () => 
 		await new Promise((resolve, reject) => {
 			const end = () => { if (finished) return; finished = true; video.pause(); signal?.removeEventListener('abort', aborted); video.removeEventListener('ended', ended); video.removeEventListener('error', failed); };
 			const ended = () => { end(); resolve(); };
-			const failed = () => { end(); reject(shown('This video stopped playing partway.')); };
+			const failed = () => { end(); reject(playbackFailure('This video stopped playing partway.')); };
 			const aborted = () => { end(); reject(stopped()); };
-			const back = () => { video.pause(); video.addEventListener('seeked', resume, {once: true}); video.currentTime = times[times.length - 1]; };
+			const back = () => { video.pause(); video.addEventListener('seeked', resume, {once: true}); video.currentTime = times.at(-1); };
 			const take = (_, meta) => {
 				if (finished) return;
-				const time = meta.mediaTime, last = times[times.length - 1], skipped = presented >= 0 && meta.presentedFrames - presented > 1;
+				const time = meta.mediaTime, last = times.at(-1), skipped = presented >= 0 && meta.presentedFrames - presented > 1;
 				presented = meta.presentedFrames;
 				const spacing = times.length >= 3 ? (last - times[0]) / (times.length - 1) : 0;
 				const gap = spacing >= step * 0.9 && time - last > spacing * 1.6 && time > last;
@@ -145,7 +182,7 @@ export async function readVideo(file, {signal, say = () => {}, progress = () => 
 					presented = -1; back(); return;
 				}
 				if (time >= from + plan.seconds - 1e-6) { ended(); return; }
-				if (time >= next - step / 4 && time > times[times.length - 1]) {
+				if (time >= next - step / 4 && time > times.at(-1)) {
 					video.pause();
 					shoot().then(bitmap => {
 						if (finished) { bitmap.close(); return; }
@@ -154,7 +191,7 @@ export async function readVideo(file, {signal, say = () => {}, progress = () => 
 						resume();
 					}, () => {
 						if (finished) return;
-						if (++attempts > 3) { end(); reject(shown('This video stopped playing partway.')); return; }
+						if (++attempts > 3) { end(); reject(playbackFailure('This video stopped playing partway.')); return; }
 						back();
 					});
 					return;
@@ -162,7 +199,7 @@ export async function readVideo(file, {signal, say = () => {}, progress = () => 
 				video.pause(); queueMicrotask(resume);
 			};
 			const resume = () => { if (finished) return; dropped = droppedNow(); video.requestVideoFrameCallback(take); video.play().catch(refused); };
-			const refused = error => { end(); reject(error?.name === 'AbortError' && signal?.aborted ? stopped() : shown('This browser cannot play this video.')); };
+			const refused = error => { end(); reject(error?.name === 'AbortError' && signal?.aborted ? stopped() : playbackFailure('This browser cannot play this video.')); };
 			signal?.addEventListener('abort', aborted, {once: true});
 			video.addEventListener('ended', ended); video.addEventListener('error', failed);
 			video.requestVideoFrameCallback(take);

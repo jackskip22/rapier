@@ -1,3 +1,4 @@
+const screens860 = () => globalThis.__RAPIER_JXL_SCREENS_860__ !== false;
 import {offloading} from './offload.mjs';
 // SPDX-License-Identifier: MIT
 import {BitWriter, part, scaled, complete} from './bits.mjs';
@@ -17,11 +18,12 @@ import {smallPalette, SMALL_SCREEN, SMALL_PHOTO} from './small-palette.mjs';
 import {WEIGHTED_PREDICTOR, WEIGHTED_PROPERTY, WEIGHTED_CUTS, codeWeighted} from './weighted.mjs';
 import {fault, admitOptions, admitPixels} from './admit.mjs';
 import {admitSampleFormat, statedSpace} from './admit-samples.mjs';
-import {screenLike, flatSamples, flatSurround, tilesFit, CAPTURE_FLAT} from './screen.mjs';
+import {admitFiniteFloat} from './sample-domain.mjs';
+import {screenLike, sharedFlatSamples, flatSamples, flatSurround, tilesFit, CAPTURE_FLAT, screenFlatShortCircuit} from './screen.mjs';
 import {filledClear} from './core-steps.mjs';
 import {screenPhotoRegions} from './screen-photo-regions.mjs';
 import {exactSignal, signalSpace} from './color-signal.mjs';
-import {encodeCaptureSteps, captureBusy, captureExact, CAPTURE_TOOLS, CAPTURE_LIMIT, CAPTURE_LEVEL, CAPTURE_FLOOR, CAPTURE_HELPERS, LEVELS, markCaptureExact, holdCaptureMemory} from './capture-codec.mjs';
+import {encodeCaptureSteps, captureBusy, captureExact, CAPTURE_TOOLS, CAPTURE_LIMIT, CAPTURE_LEVEL, CAPTURE_FLOOR, CAPTURE_HELPERS, LEVELS, markCaptureExact, holdCaptureMemory, losslessE3} from './capture-codec.mjs';
 import {CAPTURE_TOOLS_COMPLETE} from './capture-ans.mjs';
 import {transformRanking} from './capture-trees.mjs';
 import {FAST_EFFORT} from './effort-level.mjs';
@@ -29,7 +31,7 @@ import {stage, unit, journaling, journalRequest, journalFact, JOIN} from './step
 import {exclusiveActive} from './turn.mjs';
 import {recall, spaceKey, capture} from './call-memo.mjs';
 
-const UPLOAD = typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true;
+const losslessLadder = () => (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_LOSSLESS_LADDER === true;
 export function effortJob(data, width, height, options, gpu = false, limits, search, writer = coefficientAnsSteps, deep = null, hdr = null) {
   const {quality, colorSpace} = admitOptions(options), effort = options?.effort === undefined ? FAST_EFFORT : options.effort;
   const filter = admitPhotoFilter(options);
@@ -43,6 +45,7 @@ export function effortJob(data, width, height, options, gpu = false, limits, sea
   if (effort >= 4 && !deep) throw fault('JXL_INTERNAL', 'effort-job:exact-ladder');
   admitPixels(data, width, height, limits);
   const samples = admitSampleFormat(data, options);
+  if (quality < 100) admitFiniteFloat(data, samples);
   if (samples.iccSpace)
     return iccShape(data, samples.iccSpace, effortSteps(data, width, height, quality, samples.iccSpace, effort, options?.photo !== false, filter, false, search, writer, deep));
   if (!samples.native8 && quality >= 100 && exactSignal(samples)) return effortSteps(data, width, height, 100, signalSpace(samples), effort, false, filter, gpu, search, writer, deep);
@@ -79,7 +82,7 @@ function* effortTenHeld(data, width, height, options, limits, deep, hdr) {
   const nine = yield* stage('effort-9', () => share(effortJob(data, width, height, {...options, effort: 9}, false, limits, undefined, undefined, deep, hdr), 0, NINE_SHARE));
   if (hurried) return nine;
   const ten = yield* stage('effort-10', () => share(deep.effortTen(data, width, height, options), NINE_SHARE, 1 - NINE_SHARE));
-  return ten instanceof Uint8Array && ten.length < nine.length ? ten : nine;
+  return ten instanceof Uint8Array && (!(nine instanceof Uint8Array) || ten.length < nine.length) ? ten : nine;
 }
 
 const exactSteps = (data, width, height, colorSpace, effort, photo, deep) => {
@@ -110,7 +113,7 @@ function* exactNativeSteps(data, width, height, quality, samples, effort, deep, 
   try { while (!(step = native.next(reply)).done) { reply = yield step.value; hurried ||= !!reply && !journalRequest(step.value); } } finally { if (!step?.done) native.return?.(); }
   const floor = step.value, answered = quality < 100 && facts?.kept !== 'pixels';
   const signal = quality < 100 && exactSignal(samples);
-  const compare = answered && (effort > 1 && (!UPLOAD && effort >= 6 || width * height < SMALL_PIXELS) && floor.length * 8 >= EXACT_BITS * width * height || signal && width * height <= 65536);
+  const compare = answered && (effort > 1 && (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 6 || width * height < SMALL_PIXELS) && floor.length * 8 >= EXACT_BITS * width * height || signal && width * height <= 65536);
   if (!hurried && signal && (!answered || compare) && !(journaling() && data instanceof Uint8Array)) {
     const sigExact = yield* effortSteps(data, width, height, 100, signalSpace(samples), effort, false, undefined, false, undefined, undefined, deep);
     if (sigExact.length <= floor.length) {
@@ -141,13 +144,15 @@ const exactAnswers = new WeakSet();
 export const exactAnswer = bytes => exactAnswers.has(bytes) || captureExact(bytes);
 const SMALL_TOP = 4;
 const LADDER_PIXELS = 16384;
-function* effortSteps(...args) {
-  if (args[5] <= SMALL_TOP) return yield* smallSteps(args);
-  const plain = yield* effortStepsOf(...args);
-  if (args[3] < 100 || args[1] * args[2] > LADDER_PIXELS || !(plain instanceof Uint8Array)) return plain;
-  const low = yield* smallSteps([...args.slice(0, 5), SMALL_TOP, ...args.slice(6)]);
-  return low instanceof Uint8Array && low.length < plain.length ? low : plain;
-}
+const effortSteps = (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true)
+  ? (...args) => smallSteps(args)
+  : function* effortSteps(...args) {
+      if (args[5] <= SMALL_TOP) return yield* smallSteps(args);
+      const plain = yield* effortStepsOf(...args);
+      if (args[3] < 100 || args[1] * args[2] > LADDER_PIXELS || !(plain instanceof Uint8Array) || (screenFlatShortCircuit() && (screenLike(args[0], args[1], args[2]) || Math.min(args[1], args[2]) < 32))) return plain;
+      const low = yield* smallSteps([...args.slice(0, 5), SMALL_TOP, ...args.slice(6)]);
+      return low instanceof Uint8Array && low.length < plain.length ? low : plain;
+    };
 function* smallSteps(args) {
   const steps = effortStepsOf(...args);
   let reply, step;
@@ -177,13 +182,13 @@ function* effortStepsOf(data, width, height, quality, colorSpace, effort, photo 
         const bytes = yield* within(shared ? coefficientAnsSteps(screen.image, effort) : lossy, 0.1, 0.9);
         let best = screen.captured.length <= bytes.length ? screen.captured : bytes;
         const regions = screenPhotoRegions(data, width, height);
-        if (regions.length) {
-          const mixed = yield {screenPhoto: {data, width, height, quality, regions, effort}};
+        if (regions.length && (colorSpace === undefined || typeof colorSpace === 'string')) {
+          const mixed = yield {screenPhoto: {data, width, height, quality, regions, effort, colorSpace}};
           if (mixed instanceof Uint8Array && mixed.length < best.length) best = mixed;
         }
         return best;
       }
-      const lower = !UPLOAD && shape.alpha && effort >= 6;
+      const lower = !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && shape.alpha && effort >= 6;
       const answer = yield* capturedFloor(data, width, height, colorSpace, yield* (lower ? within(lossy, 0, 0.5) : lossy), true);
       return lower ? yield* within(lowerFile(data, width, height, quality, colorSpace, effort, photo, filter, search, gpu, writer, deep, answer), 0.5, 0.5) : answer;
     }
@@ -234,25 +239,33 @@ function* effortStepsOf(data, width, height, quality, colorSpace, effort, photo 
       : complete(losslessSteps(data, width, height, {shape, colorSpace, ...(deep?.limit > 0 && {limit: deep.limit})}));
   };
   const screen = losslessScreenCandidate(data, width, height, shape, effort);
+  const ladder = losslessLadder(), e3 = ladder || losslessE3();
   const isScreen = journaling() ? yield* unit('screen-only', () => screenLike(data, width, height)) : screenLike(data, width, height);
-  const screenish = isScreen || (journaling() ? yield* unit('screenish', () => flatSamples(data, width, height) >= CAPTURE_FLAT)
-    : flatSamples(data, width, height) >= CAPTURE_FLAT);
-  const stream = effort < 3 || isScreen ? yield* streamOf() : null;
+  const screenish = isScreen || (journaling() ? yield* unit('screenish', () => (ladder && shape.alpha ? flatSamples(data, width, height, 0, width, 0, 0, 0, 256, true) : flatSamples(data, width, height)) >= CAPTURE_FLAT)
+    : (ladder && shape.alpha ? flatSamples(data, width, height, 0, width, 0, 0, 0, 256, true) : flatSamples(data, width, height)) >= CAPTURE_FLAT);
+  const stream = (!e3 ? (isScreen || screenFlatShortCircuit() && Math.min(width, height) < 32 && !!shape.palette)
+    : (isScreen ? (effort >= 3 || !!deep?.frame || typeof colorSpace === 'object' || width * height <= 65536)
+      : (effort < 3 && (width * height <= 65536 || !!shape.palette || !!deep?.frame)))) ? yield* streamOf() : null;
   const captureSizes = {};
   const greyPalette = !isScreen && !!shape.palette && shape.colour === 1 && !deep?.frame && width * height > 65536;
   const photoPage = !isScreen && !shape.palette && !deep?.frame && effort <= 3 && width * height > 2100000;
-  const tiled = !isScreen && !shape.palette && !deep?.frame && typeof colorSpace !== 'object' && tilesFit(data, width, height);
+  const tiled = !isScreen && !shape.palette && !deep?.frame && typeof colorSpace !== 'object' && !(ladder && shape.alpha) && tilesFit(data, width, height);
   const smallNonScreen = effort <= SMALL_TOP && !screenish && !shape.palette && width * height <= 65536;
+  const ladderAns = e3 && (effort >= 4 || effort === 3 && (!isScreen || width * height <= 262144)) && !smallNonScreen && !(greyPalette && effort <= 5);
   const captured = (!photoPage || tiled) && (screenish || (shape.palette || smallNonScreen) && !deep?.frame || tiled)
-    ? yield* exactCapture({data, width, height, colorSpace, effort: greyPalette && effort <= 5 || smallNonScreen ? 3 : Math.max(effort, 3), tools: deep?.capture, small: !deep?.frame, sizes: captureSizes, ...(deep?.limit > 0 && {limit: deep.limit})}) : null;
+    ? yield* exactCapture({data, width, height, colorSpace, effort: greyPalette && effort <= 5 || smallNonScreen ? 3 : Math.max(effort, 3), tools: ladderAns ? CAPTURE_TOOLS_COMPLETE : deep?.capture, ...(ladderAns && {ans: true}), small: !deep?.frame, sizes: captureSizes, ...(deep?.limit > 0 && {limit: deep.limit})}) : null;
   if (photoPage && tiled && captured instanceof Uint8Array) return captured;
-  if (!deep?.frame && typeof colorSpace !== 'object' && isScreen && captured instanceof Uint8Array && captured.length <= PROBE * stream.length && (!UPLOAD && effort >= 6 || captureSizes.three <= PROBE * stream.length)) {
-    if ((typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || effort < 6) return captured;
-    try {
-      const rank = yield* rankingOf(data, width, height, shape, colorSpace);
-      const bytes = yield* losslessCapture(data, width, height, colorSpace, losslessLevel(effort, ...rank, deep?.frame), smallLearnedFloor(effort, ...rank, deep?.frame), deep?.limit);
-      if (bytes && bytes.length < captured.length) return bytes;
-    } catch (error) { if (error.code !== 'JXL_SIZE') throw error; }
+  if (e3 && effort === 2 && isScreen && !deep?.frame && typeof colorSpace !== 'object' && width * height > 65536 && captured instanceof Uint8Array) return captured;
+  const tinyFlatUi = screens860() && (effort === 7 || effort === 8) && width * height <= 4096 && !!shape.palette && shape.palette.colours.length * 8 <= width * height && sharedFlatSamples(data, width, height) >= 64;
+  const smallFlatUi = tinyFlatUi || screenFlatShortCircuit() && width * height <= 65536 && (isScreen || Math.min(width, height) < 32 && !!shape.palette);
+  if (!deep?.frame && typeof colorSpace !== 'object' && (smallFlatUi || (isScreen || screenFlatShortCircuit() && Math.min(width, height) < 32 && !!shape.palette) && stream && captured instanceof Uint8Array && captured.length <= PROBE * stream.length && (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 6 || captureSizes.three <= PROBE * stream.length)) && captured instanceof Uint8Array) {
+    if (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 6) {
+      try {
+        const rank = yield* rankingOf(data, width, height, shape, colorSpace);
+        const bytes = yield* losslessCapture(data, width, height, colorSpace, losslessLevel(effort, ...rank, deep?.frame, fewColours(shape), tinyFlatUi ? 'tiny' : true), smallLearnedFloor(effort, ...rank, deep?.frame, true), deep?.limit);
+        if (bytes && bytes.length < captured.length) return bytes;
+      } catch (error) { if (error.code !== 'JXL_SIZE') throw error; }
+    }
     return captured;
   }
   const fast = captured instanceof Uint8Array && (!stream || captured.length < stream.length) ? captured : stream;
@@ -275,9 +288,22 @@ function* effortStepsOf(data, width, height, quality, colorSpace, effort, photo 
     const [ranked, estimate, pixels] = yield* rankingOf(data, width, height, shape, colorSpace), colours = shape.palette?.colours.length ?? 0;
     const held = captured instanceof Uint8Array && !deep?.frame && typeof colorSpace !== 'object' && colours > 1 && colours * 32 <= pixels &&
       (pixels > 262144 || colours <= 512) && (estimate === undefined || estimate < 1.35 * captured.length);
-    const level = held ? Object.freeze({...losslessLevel(effort, ranked, estimate, pixels, deep?.frame), paletteBytes: captured})
-      : losslessLevel(effort, ranked, estimate, pixels, deep?.frame);
-    searches.unshift(() => losslessCapture(data, width, height, colorSpace, level, smallLearnedFloor(effort, ranked, estimate, pixels, deep?.frame), deep?.limit > 0 ? (best ? Math.min(deep.limit, best.length) : deep.limit) : 0));
+    const flatSmall = isScreen || Math.min(width, height) < 32 && !!shape.palette;
+    const few = fewColours(shape);
+    const earnGate = losslessEarnNine() && effort === 9 && !deep?.frame && !(captured instanceof Uint8Array) &&
+      !held && shape.colour === 3 && !shape.alpha && largePhoto(estimate, pixels, few);
+    const earn = earnGate && Boolean(deep?.earnsNine?.(data, width, height));
+    const own = earnGate && !earn ? (ladder ? 8 : 7)
+      : !deep?.frame && !(captured instanceof Uint8Array) ? losslessEffort(effort, estimate, pixels, few) : effort;
+    const baseLevel = earn && !ladder ? earnNineLevel(ranked, estimate, pixels) : losslessLevel(own, ranked, estimate, pixels, deep?.frame, few, flatSmall);
+    const level = held ? Object.freeze({...baseLevel, paletteBytes: captured}) : baseLevel;
+    const floor = smallLearnedFloor(effort, ranked, estimate, pixels, deep?.frame, flatSmall);
+    const limitOf = () => deep?.limit > 0 ? (best ? Math.min(deep.limit, best.length) : deep.limit) : 0;
+    searches.unshift(earn ? function* () {
+      const out = yield* losslessCapture(data, width, height, colorSpace, level, floor, limitOf());
+      if (out instanceof Uint8Array) earnedNine.add(out);
+      return out;
+    } : () => losslessCapture(data, width, height, colorSpace, level, floor, limitOf()));
     const older = !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && deep?.screenSteps;
     if (older && screen) searches.unshift(() => older(data, width, height, shape, colorSpace, {fastFloor: effort === 3 ? best.length : 0, effort, deep: deep.screen}));
     if (older && effort >= 4 && !screen && losslessScreenCandidate(data, width, height, shape, 3))
@@ -295,7 +321,7 @@ function* effortStepsOf(data, width, height, quality, colorSpace, effort, photo 
     return best ?? (yield* streamOf());
   }
   try {
-    const level = losslessLevel(3, ...(yield* rankingOf(data, width, height, shape, colorSpace)));
+    const level = losslessLevel(e3 ? effort : 3, ...(yield* rankingOf(data, width, height, shape, colorSpace)));
     const bytes = yield* part(losslessCapture(data, width, height, colorSpace, level, null, deep?.limit > 0 ? (best ? Math.min(deep.limit, best.length) : deep.limit) : 0), 1, 2);
     if (bytes && (!best || bytes.length < best.length)) best = bytes;
   } catch (error) { if (error.code !== 'JXL_SIZE') throw error; }
@@ -303,7 +329,7 @@ function* effortStepsOf(data, width, height, quality, colorSpace, effort, photo 
 }
 
 function losslessScreenCandidate(data, width, height, shape, effort) {
-  return effort === 3 ? !!shape.palette : !UPLOAD && effort >= 4 && screenLike(data, width, height);
+  return effort === 3 ? !!shape.palette : !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 4 && screenLike(data, width, height);
 }
 
 
@@ -353,27 +379,55 @@ const LOSSLESS = Object.freeze({...LEVELS[3], lane: false, channelsToo: false, a
 const PRECISE = /* @__PURE__ */ Object.freeze([5, 3, 6, 1, 2, 4, 7, 8, 9, 10, 11, 12, 13, 0]);
 const BROAD = /* @__PURE__ */ Object.freeze([5, 3, 6, 1, 2, 4, 13, 0]);
 const SMALL_FAST = Object.freeze({referenceKinds: Object.freeze([]), properties: Object.freeze([15, 9, 10, 11, 12, 13, 14])});
-export function losslessSets(effort, ranked = [6, 6]) {
-  const [first, second] = ranked, small = !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 6 ? Object.freeze({charge: 0, predictors: PRECISE, bins: 255, nodes: 255, clustered: false}) : SMALL_FAST;
-  const set = (rcts, learn) => Object.freeze({rcts: [...new Set(rcts)], learn: Object.freeze({...learn, leaf: true, small})});
-  if (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) return [set([first], {samples: 4096, nodes: 31})];
-  const five = {samples: 32768, nodes: 127}, six = {samples: 65536, nodes: 169}, seven = {samples: 196608, nodes: 1023, bins: 64, charge: 8, predictors: BROAD};
-  const grown = {...seven, samples: 262144};
-  const eight = {samples: 131072, nodes: 575, predictors: PRECISE, bins: 128, charge: 8, clustered: true, clusters: 80, histBase: 38, histSym: 4.2}, nine = {...eight, samples: 393216, nodes: 1919, bins: 192, charge: 4, leafBits: 18, clusters: 84};
-  if (effort >= 9) return [set([first], nine), set([first], grown), set([first, second], eight), set([first], seven)];
-  if (effort >= 8) return [set([first], grown), set([first, second], eight), set([first], seven)];
-  if (effort >= 7) return [set([first], seven), set([first], six)];
-  if (effort >= 6) return [set([first], six), set([first], five)];
-  return [effort >= 5 ? set([first], five)
-    : effort >= 4 ? set([first], {samples: 16384, nodes: 63}) : set([first], {samples: 4096, nodes: 31})];
-}
+const SMALL_FAST_FLAT = /* @__PURE__ */ [63, 127].map(nodes => Object.freeze({...SMALL_FAST, clustered: false, predictors: undefined, bins: undefined, nodes}));
+const THREE_PROPS = /* @__PURE__ */ Object.freeze([15, 9, 10, 11, 12, 13, 14, 4, 5]);
+const THREE_PREDS = /* @__PURE__ */ Object.freeze([5, 6, 1, 2, 3, 4]);
+const THREE_REFS = /* @__PURE__ */ Object.freeze([0, 3]);
+const LADDER_LOW_SETS = /* @__PURE__ */ Object.freeze([
+  Object.freeze({samples: 4096, nodes: 31, predictors: Object.freeze([5, 6]), properties: SMALL_FAST.properties, referenceKinds: Object.freeze([3]), bins: 24, charge: 20}),
+  Object.freeze({samples: 12288, nodes: 63, depth: 6, predictors: THREE_PREDS, properties: THREE_PROPS, referenceKinds: THREE_REFS, bins: 16, charge: 18}),
+]);
+const LOW_SET = /* @__PURE__ */ Object.freeze({samples: 4096, nodes: 31});
+const LEARN_THREE = /* @__PURE__ */ Object.freeze({samples: 12288, nodes: 45, depth: 6, predictors: THREE_PREDS, properties: THREE_PROPS, referenceKinds: THREE_REFS, bins: 16, charge: 22});
+const lowLosslessSet = (effort, ladder) => ladder ? LADDER_LOW_SETS[effort >= 3 ? 1 : 0] : effort >= 3 && losslessE3() ? LEARN_THREE : LOW_SET;
+const lowSet = (first, learn) => Object.freeze({rcts: [first], learn: Object.freeze({...learn, leaf: true, small: SMALL_FAST})});
+const lowLosslessSets = (effort, first) => losslessLadder() && effort === 3
+  ? [lowSet(first, lowLosslessSet(3, true)), lowSet(first, LOW_SET)] : [lowSet(first, lowLosslessSet(effort, losslessLadder()))];
+export const losslessSets = (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true)
+  ? (effort, [first] = [6, 6]) => lowLosslessSets(effort, first)
+  : function losslessSets(effort, ranked = [6, 6]) {
+      const [first, second] = ranked, small = effort >= 6 ? Object.freeze({charge: 0, predictors: PRECISE, bins: 255, nodes: 255, clustered: false})
+        : effort >= 4 && losslessLadder() ? SMALL_FAST_FLAT[effort - 4] : SMALL_FAST;
+      const set = (rcts, learn) => Object.freeze({rcts: [...new Set(rcts)], learn: Object.freeze({...learn, leaf: true, small})});
+      if (effort <= 3) return lowLosslessSets(effort, first);
+      if (losslessLadder()) {
+        const clust = {clustered: true, histBase: 38, histSym: 4.2};
+        const four = {...clust, samples: 24576, nodes: 191, predictors: BROAD, bins: 32, charge: 10, clusters: 56};
+        const five = {...clust, samples: 49152, nodes: 383, predictors: BROAD, bins: 48, charge: 8, clusters: 68};
+        const six = {...clust, samples: 98304, nodes: 767, predictors: BROAD, bins: 64, charge: 6, clusters: 76};
+        const seven = {...clust, samples: 196608, nodes: 1023, predictors: BROAD, bins: 64, charge: 5, clusters: 80};
+        const eight = {...clust, samples: 204800, nodes: 1151, predictors: BROAD, bins: 64, charge: 4, clusters: 82};
+        const nine = {...clust, samples: 229376, nodes: 1535, predictors: BROAD, bins: 64, charge: 4, clusters: 84};
+        if (effort >= 9) return [set([first], nine), set([first], eight), ...(second !== first ? [set([second], eight)] : []), set([first], seven)];
+        if (effort >= 8) return [set([first], eight), ...(second !== first ? [set([second], eight)] : []), set([first], seven)];
+        return [set([first], [null, null, null, null, four, five, six, seven][effort])];
+      }
+      const five = {samples: 32768, nodes: 127}, six = {samples: 65536, nodes: 169}, seven = {samples: 196608, nodes: 1023, bins: 64, charge: 8, predictors: BROAD};
+      const grown = {...seven, samples: 262144};
+      const eight = {samples: 131072, nodes: 575, predictors: PRECISE, bins: 128, charge: 8, clustered: true, clusters: 80, histBase: 38, histSym: 4.2}, nine = {...eight, samples: 393216, nodes: 1919, bins: 192, charge: 4, leafBits: 18, clusters: 84};
+      if (effort >= 9) return [set([first], nine), set([first], grown), set([first, second], eight), set([first], seven)];
+      if (effort >= 8) return [set([first], grown), set([first, second], eight), set([first], seven)];
+      if (effort >= 7) return [set([first], seven), set([first], six)];
+      if (effort >= 6) return [set([first], six), set([first], five)];
+      return [effort >= 5 ? set([first], five) : set([first], {samples: 16384, nodes: 63})];
+    };
 const PUBLISHED_SEVEN = /* @__PURE__ */ Object.freeze({samples: 131072, nodes: 255, bins: 128, predictors: BROAD}), PUBLISHED_PIXELS = 8192;
 function publishedSeven(ranked) {
   const [own] = losslessSets(7, ranked);
   return Object.freeze({rcts: own.rcts, learn: Object.freeze({...PUBLISHED_SEVEN, leaf: true, small: own.learn.small})});
 }
-function smallSets(effort, ranked, pixels) {
-  const seen = new Map(), wide = !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && pixels <= 4096 && effort >= 6 ? 16 : 2;
+function smallSets(effort, ranked, pixels, screen = false) {
+  const seen = new Map(), wide = !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && pixels <= 4096 && effort >= 6 && !(screenFlatShortCircuit() && screen) ? 16 : 2;
   for (let e = pixels <= 4096 && effort <= 5 ? effort : 2; e <= effort; e++) for (const set of losslessSets(e, ranked)) seen.set(JSON.stringify(set), set);
   if (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 7 && pixels <= PUBLISHED_PIXELS) { const set = publishedSeven(ranked); seen.set(JSON.stringify(set), set); }
   return [...seen.values()].map(set => Object.freeze({...set, rcts: [...new Set([...set.rcts, ...ranked.slice(0, wide), 6])]}));
@@ -387,10 +441,35 @@ function frameSets(effort, ranked, pixels) {
 export const NOISE = Object.freeze({rcts: Object.freeze([0]), learn: Object.freeze({leaf: true, whole: true, least: Infinity})});
 export const retained = sets => sets.reduce((n, set) => n + set.rcts.length, 0) > 1
   ? sets.map(set => Object.freeze({...set, learn: Object.freeze({...set.learn, retainWeighted: true})})) : sets;
-export const losslessLevel = (effort, ranked, estimate, pixels = Infinity, frame = false) => Object.freeze({...LOSSLESS, estimate, treeContexts: !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 7, gate: !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 6 ? 2 : 1.5,
-  ...(!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort === 9 && !(estimate * 8 >= 16 * pixels) && pixels > 65536 && {learnedNine: Object.freeze([ranked[0], ranked[1]])}),
-  learnSets: retained(estimate * 8 >= 16 * pixels ? [...losslessSets(Math.min(effort, 3), ranked), NOISE] : pixels > 65536 ? losslessSets(effort, ranked) : !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && frame && effort >= 6 && effort <= 7 ? frameSets(effort, ranked, pixels) : smallSets(effort, ranked, pixels))});
-const smallLearnedFloor = (effort, ranked, estimate, pixels, frame) => effort > SMALL_TOP && !frame && pixels > LADDER_PIXELS && pixels <= 65536
+const STEERED_EIGHT = /* @__PURE__ */ Object.freeze({clustered: true, histBase: 38, histSym: 4.2, samples: 262144, nodes: 1407, predictors: PRECISE, bins: 96, charge: 5, leafBits: 20, clusters: 82});
+const STEERED_SMALL = /* @__PURE__ */ Object.freeze({charge: 0, predictors: PRECISE, bins: 255, nodes: 255, clustered: false});
+const steeredEight = ([first, second]) => [STEERED_EIGHT, ...(second !== first ? [STEERED_EIGHT] : []), {samples: 196608, nodes: 1023, bins: 64, charge: 8, predictors: BROAD}]
+  .map((learn, i) => Object.freeze({rcts: [i === 1 ? second : first], learn: Object.freeze({...learn, leaf: true, small: STEERED_SMALL})}));
+const losslessEarnNine = () => (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_LOSSLESS_E9_EARN === true;
+const largePhoto = (estimate, pixels, few) => !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) &&
+  pixels > 196608 && !(estimate * 8 >= 16 * pixels) && !few;
+const steersEight = (effort, estimate, pixels, ladder, few) => !ladder && effort === 8 && largePhoto(estimate, pixels, few);
+export const fewColours = shape => (shape.palette?.colours.length ?? Infinity) <= 256;
+export const borrowsSeven = (estimate, pixels, few) => !losslessLadder() && largePhoto(estimate, pixels, few);
+const earnedNine = /* @__PURE__ */ new WeakSet();
+const EARN_NINE_SINGLE = /* @__PURE__ */ Object.freeze({clustered: true, histBase: 38, histSym: 4.2, samples: 196608, nodes: 1023, predictors: BROAD, bins: 48, charge: 4, leafBits: 18, clusters: 80});
+const EARN_NINE_LARGE = /* @__PURE__ */ Object.freeze({clustered: true, histBase: 38, histSym: 4.2, samples: 262144, nodes: 1535, depth: 15, predictors: BROAD, bins: 48, charge: 4, leafBits: 18, clusters: 84});
+const earnNineLevel = (ranked, estimate, pixels) => Object.freeze({
+  ...LOSSLESS, estimate, smallGroups: false, fastAns: true, treeContexts: true, gate: 2,
+  learnSets: [Object.freeze({rcts: [ranked[0]], learn: Object.freeze({...(pixels > 1048576 ? EARN_NINE_LARGE : EARN_NINE_SINGLE), leaf: true, small: STEERED_SMALL})})],
+});
+export const earnsNine = bytes => (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_LOSSLESS_E9_EARN === true && bytes instanceof Uint8Array &&
+  earnedNine.has(bytes);
+export const losslessEffort = (effort, estimate, pixels, few) => (effort === 8 || effort === 9) && borrowsSeven(estimate, pixels, few) ? 7 : effort;
+export const losslessLevel = (effort, ranked, estimate, pixels = Infinity, frame = false, few = false, screen = false) => {
+  const ladder = losslessLadder(), fastThree = (ladder || losslessE3()) && effort === 3 && !frame && !screen && !few;
+  const fastHigh = ladder && effort >= 8 && !frame && !screen && largePhoto(estimate, pixels, few);
+  const steer8 = steersEight(effort, estimate, pixels, ladder, few);
+  return Object.freeze({...LOSSLESS, estimate, ...(fastThree && {smallGroups: false, fastAns: true, ...(pixels > 262144 && {noGroupScan: true})}), ...(fastHigh && {smallGroups: false}), treeContexts: !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= (ladder ? 4 : 7), gate: !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 6 ? 2 : 1.5,
+  ...(!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && (ladder ? effort >= 8 : effort === 9 || steer8) && !(estimate * 8 >= 16 * pixels) && pixels > 65536 && {learnedNine: Object.freeze(ladder ? [ranked[0], ranked[1], effort === 9 ? 2 : 1, 1] : steer8 ? [ranked[0], ranked[1], 1, 1] : [ranked[0], ranked[1]])}),
+  learnSets: retained(steer8 ? steeredEight(ranked) : estimate * 8 >= 16 * pixels ? [...losslessSets(Math.min(effort, 3), ranked), NOISE] : (screen === 'tiny' || screenFlatShortCircuit() && screen) && pixels <= 65536 ? [Object.freeze({rcts: [ranked[0]], learn: losslessSets(effort, ranked)[0].learn})] : fastHigh ? [Object.freeze({rcts: [ranked[0]], learn: Object.freeze({...losslessSets(effort, ranked)[0].learn, ...(pixels > 1048576 ? {depth: 16} : effort >= 9 ? {samples: 212992, nodes: 1279} : null)})})] : pixels > 65536 ? (ladder && effort >= 6 && effort <= 7 && pixels < 196608 ? [...losslessSets(effort, ranked), ...losslessSets(effort - 1, ranked)] : losslessSets(effort, ranked)) : !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && frame && effort >= 6 && effort <= 7 ? frameSets(effort, ranked, pixels) : smallSets(effort, ranked, pixels, screen))});
+};
+const smallLearnedFloor = (effort, ranked, estimate, pixels, frame, screen = false) => !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort > SMALL_TOP && !frame && !(screen === 'tiny' || screenFlatShortCircuit() && screen) && pixels > LADDER_PIXELS && pixels <= 65536
   ? losslessLevel(SMALL_TOP, ranked, estimate, pixels) : null;
 export function* rankingOf(data, width, height, shape, colorSpace) {
   if (!journaling() || shape.colour !== 3) return ranking(data, width, height, shape);
@@ -425,7 +504,9 @@ export function* losslessCapture(data, width, height, colorSpace, level, smallFl
 function* losslessFile(data, width, height, colorSpace, level, small, localOnly = false, limit = 0) {
   if (typeof colorSpace === 'object') {
     const bytes = yield* losslessFile(data, width, height, 'srgb', level, small, localOnly);
-    return bytes && withProfileHeader(bytes, width, height, colorSpace);
+    const profiled = bytes && withProfileHeader(bytes, width, height, colorSpace);
+    if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && profiled && earnsNine(bytes)) earnedNine.add(profiled);
+    return profiled;
   }
   while (captureBusy() || exclusiveActive()) if (yield 0) return null;
   const rowSource = journaling() && journalFact(data, JOIN);

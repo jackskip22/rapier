@@ -83,7 +83,7 @@ export function modelReply(name, result, {notesVersions = false} = {}) {
       const noteVersion = noteRead && key === 'version' && (!path || path === 'versions[]') && Number.isSafeInteger(item) && item > 0;
       if (omittedKeys.has(key) && !noteVersion || !path && editorKeys.has(key) || key === 'representation' && item === 'source' && path !== 'fidelity' ||
           ['history.acts[]', 'sourceChanges.changes[].act'].includes(path) && key === 'operation' ||
-          !path && (name !== 'open' && openKeys.has(key) && !keptKeys[name]?.(result).includes(key) || key === 'editor_url' && name !== 'open' &&
+          !path && (name !== 'open' && openKeys.has(key) && !keptKeys[name]?.(result).includes(key) || key === 'editor_url' && name !== 'open' && !(name === 'edit' && result.signing_ready === true) &&
             ['ok', 'applied', 'rebased', 'created', 'resumed', 'current', 'unchanged', 'saved', 'exported', 'shown', 'done', 'message'].includes(result.outcome) && result.availability !== 'unavailable')) continue;
       let shaped = item;
       if (key === 'sourceChanges' && item && typeof item === 'object') {

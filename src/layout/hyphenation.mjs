@@ -36,10 +36,17 @@ function partCuts(word) {
   return cuts;
 }
 
+const learned = new Map();
+const cutsIn = language => {
+  let words = learned.get(language);
+  if (!words || words.size > 50000) learned.set(language, words = new Map());
+  return words;
+};
+
 export function paragraphHyphens(words, text, items, offsets, language, document) {
   const result = new Map();
   if (!language) return result;
-  const exactEnglish = /^(?:en|en-US)(?:-u-.*)?$/i.test(language), unique = new Map(), english = new Map(), jobs = [];
+  const exactEnglish = /^(?:en|en-US)(?:-u-.*)?$/i.test(language), unique = new Map(), english = cutsIn(''), known = cutsIn(language), jobs = [];
   let segmenter, itemIndex = -1;
   for (const word of words) {
     if (word.protected) continue;
@@ -66,6 +73,8 @@ export function paragraphHyphens(words, text, items, offsets, language, document
       const local = english.get(match[1]);
       if (local) {result.set(word,local.map(offset => start+offset));continue;}
     }
+    const cuts = known.get(match[1]);
+    if (cuts) {result.set(word,cuts.map(offset => start+offset));continue;}
     let entry = unique.get(match[1]);
     if (!entry) {
       if (match[1].length < 6) continue;
@@ -113,6 +122,7 @@ export function paragraphHyphens(words, text, items, offsets, language, document
       active = next;
     }
   } finally { host.remove(); }
+  for (const entry of unique.values()) known.set(entry.text, entry.cuts);
   for (const {word,start,entry} of jobs) result.set(word, entry.cuts.map(offset => start+offset));
   return result;
 }

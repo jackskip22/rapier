@@ -67,8 +67,7 @@ a{color:inherit}
     if(hash.startsWith('#r=')){
       const raw=hash.slice(3);
       if(raw.length>5400||!/^[a-zA-Z0-9_-]+$/.test(raw))throw Error('This report link is invalid.');
-      const padded=raw.replace(/-/g,'+').replace(/_/g,'/');
-      const bytes=Uint8Array.from(atob(padded),ch=>ch.charCodeAt(0));
+      const bytes=Uint8Array.fromBase64(raw,{alphabet:'base64url'});
       const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
       if(!['bug','idea','other'].includes(data.kind)||typeof data.message!=='string'||
          data.message.length>1600||encoder.encode(data.message).length>3000||

@@ -6,7 +6,7 @@ import {gunzipSync} from 'node:zlib';
 import {capture as captureComplete, configureDecoder} from '../v7/capture-complete.mjs';
 import {decode} from '../v7/decode.mjs';
 import {capture} from '../v7/capture.mjs';
-import {encode} from '../v7/index.mjs';
+import {encode} from '../v7/max.mjs';
 import {start, advance, finish} from '../v7/resumable.mjs';
 import {memoryStore, sourceRecord, sha256} from './durable-host.mjs';
 

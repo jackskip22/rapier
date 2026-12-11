@@ -1,7 +1,10 @@
+import {timed} from './stage-trace.mjs';
+import {shrinkSharedKernels} from './kernel-runtime.mjs';
+import {dropTransientPools} from './call-scope.mjs';
 // SPDX-License-Identifier: MIT
 import {complete} from './bits.mjs';
-import {prepareV6, v6Options} from './photo-v6.mjs';
-import {uploadFlat, uploadGrain} from './photo-v6-settings.mjs';
+import {prepareV6, v6Options} from './photo-v6-planes.mjs';
+import {uploadFlat, uploadGrain, chromaDzMode} from './photo-v6-settings.mjs';
 import {pruneLayout} from './photo-whole-search.mjs';
 import {wholeRebuildMeasure} from './photo-whole-rebuild.mjs';
 import {photoXYBSteps} from './photo-xyb.mjs';
@@ -57,43 +60,51 @@ function costsMore(low, high) {
   return logRate + slope * gap > -2 * SAMPLE_MARGIN;
 }
 
-export function declineSampledSeed(source, width, height, quality, plan, reading = null) {
+export function declineSampledSeed(source, width, height, quality, plan, reading = null) { return timed('lexer-sample', () => declineSampledSeedInner(source, width, height, quality, plan, reading)); }
+function declineSampledSeedInner(source, width, height, quality, plan, reading = null) {
   if (reading) reading.low = reading.high = null;
   if (!plan?.layout || Math.min(width, height) < SIDE || width * height <= 4 * PIXELS) return false;
   const sample = sampleTiles(source, width, height, plan.layout);
   if (!sample) return false;
   const {pixels, cells, shape} = sample, fraction = PIXELS / (width * height);
+  const planQuality = plan.quality, planEpfScale = plan.epfScale ?? 1, planOptions = {...plan.options};
+  const sampleDz = plan.options?.deadzoneMap ? cells.map(i => plan.options.deadzoneMap[i]) : null;
+  const sampleField = plan.field ? Int32Array.from(cells, i => quantFieldValue(64 * plan.field[i])) : null;
+  const sampleSharpness = plan.sharpness ? Int16Array.from(cells, i => plan.sharpness[i]) : null;
+  plan = null;
+  if (width * height > 2097152) { dropTransientPools(); shrinkSharedKernels(); }
   const prepared = prepareV6(pixels, SIDE, SIDE, {}, {}, {upload: true});
   prepared.facts = {flat: uploadFlat(source, width, height), grain: uploadGrain(source, width, height)};
   const meter = wholeRebuildMeasure(pixels, SIDE, SIDE, {space: 'srgb'}), receipts = new WeakMap();
   try {
-    const options = {...plan.options, model: 'simple', deadzone: v6Options(prepared, 75).deadzone, layout: shape,
-      ...(quality > 85 && {gentleChromaDz: true})};
-    if (plan.options?.deadzoneMap) options.deadzoneMap = cells.map(i => plan.options.deadzoneMap[i]);
+    const options = {...planOptions, model: 'simple', deadzone: v6Options(prepared, 75).deadzone, layout: shape,
+      ...(quality > 85 && {gentleChromaDz: chromaDzMode()})};
+    if (sampleDz) options.deadzoneMap = sampleDz;
     const take = (image, file) => {
       const receipt = receipts.get(file);
       if (!receipt) return null;
       const {header, section} = receipt;
-      const native = meter.measure(image, {ssimulacra2: true, butteraugli: false, exact: true, arithmetic: 'libjxl'});
+      const native = meter.measure(image, {ssimulacra2: true, butteraugli: false, exact: true});
       const score = (typeof native?.next === 'function' ? complete(native) : native).ssimulacra2;
       return {score, price: section - header / 8 + fraction * header / 8};
     };
     const at = coder => {
       const plain = complete(photoXYBSteps(pixels, SIDE, SIDE, coder, {...v6Options(prepared, coder), keepPlanes: true}));
       const base = {...plain};
-      if (plan.field) {
-        base.quantFields = Int32Array.from(cells, i => quantFieldValue(64 * plan.field[i]));
+      if (sampleField) {
+        base.quantFields = sampleField;
         base.quantFieldBase = 64;
         base.epf *= 2;
       }
-      base.epf *= plan.epfScale ?? 1;
+      if (sampleSharpness) base.sharpness = sampleSharpness.slice();
+      base.epf *= planEpfScale;
       const image = fixedStrategyImage(base, SIDE, SIDE, options).image;
       plain.seedSampleCosts = image.seedSampleCosts = receipts;
       const ordinary = take(plain, complete(writeImageSteps(plain, 5)));
       const seed = take(image, complete(strategyAnsSteps(image, 6, learnedOrders(image))));
       return {ordinary, seed};
     };
-    const low = at(plan.quality), high = at(Math.min(99.5, plan.quality + 2));
+    const low = at(planQuality), high = at(Math.min(99.5, planQuality + 2));
     if (reading) { reading.low = low.seed; reading.high = high.seed; }
     return costsMore(low, high);
   } finally {

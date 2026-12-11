@@ -4,7 +4,9 @@ import {createDrivePlainStore} from './plain-drive.mjs';
 import {createOneDrivePlainStore} from './plain-onedrive.mjs';
 import {createWebDAVPlainStore} from './plain-webdav.mjs';
 import {createS3PlainStore} from './plain-s3.mjs';
-import {createWorkspacePlainStore} from './plain-workspace.mjs';
+import {createCloudflarePlainStore} from './plain-cloudflare.mjs';
+import {createGitHubPlainStore} from './plain-github.mjs';
+import {createICloudPlainStore} from './plain-icloud.mjs';
 
 const fail = (code, message) => Object.assign(new Error(message), {code});
 export function plainPlace(provider, value) {
@@ -13,11 +15,15 @@ export function plainPlace(provider, value) {
 	return provider === 'dropbox' ? '/' + name : name;
 }
 export function plainStore(provider, {place, token, settings, fetch, authorizeEndpoint} = {}) {
-	if (provider === 'dropbox') return createDropboxPlainStore({fetch, token, folder: place});
-	if (provider === 'drive') return createDrivePlainStore({fetch, token, folder: place});
-	if (provider === 'onedrive') return createOneDrivePlainStore({fetch, token, folder: place});
+	if (provider === 'github') return createGitHubPlainStore({...settings, fetch, token, folder: place});
+	if (provider === 'icloud') return createICloudPlainStore({...settings, fetch, token, folder: place});
+	if (provider === 'dropbox') return createDropboxPlainStore({...settings, fetch, token, folder: place});
+	if (provider === 'drive') return createDrivePlainStore({...settings, fetch, token, folder: place});
+	if (provider === 'onedrive') return createOneDrivePlainStore({...settings, fetch, token, folder: place});
 	if (provider === 'webdav') return createWebDAVPlainStore({fetch, authorizeEndpoint, ...settings, endpoint: String(settings?.endpoint || '').replace(/\/?$/, '/') + encodeURIComponent(place) + '/'});
-	if (provider === 's3' || provider === 'r2') return createS3PlainStore({fetch, ...settings, folder: place});
-	if (provider === 'workspace') return createWorkspacePlainStore({fetch, token, endpoint: settings?.endpoint});
+	if (provider === 's3') return createS3PlainStore({fetch, ...settings, folder: place});
+	if (provider === 'cloudflare') return createCloudflarePlainStore({fetch, token,
+		accountId: settings?.accountId, scriptName: settings?.scriptName, endpoint: settings?.endpoint, workspaceId: settings?.workspaceId,
+		folder: place, place: settings?.place, disk: settings?.disk, now: settings?.now, allowAreaRemove: true, authorizedFetch: settings?.authorizedFetch === true});
 	throw fail('config', 'plain files are not kept on this storage.');
 }

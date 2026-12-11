@@ -126,6 +126,7 @@ export async function bundleModules({root, entries, used, drop = () => false}) {
 	const cut = new Map();
 	for (const path of [...order].reverse()) {
 		const row = modules.get(path), ask = requested.get(path) || new Set();
+		if (!ask.all && !ask.size && drop(path)) { cut.set(path, ''); continue; }
 		let source = row.source;
 		if (!ask.all) {
 			const names = exportsOf(source), dropped = names.filter(name => !ask.has(name));

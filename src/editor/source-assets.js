@@ -44,7 +44,7 @@ globalThis.RapierSourceAssets = (() => {
       return prepared;
     }
     const result = await globalThis.RapierSourceWorker.requestSourceWork(value, {kind: 'prepare', floor, includeAssets},
-      {createWorker: _rapierFindRuntime.createWorker, signal, onProgress: fraction => onProgress?.(.8 * fraction), yield: pause});
+      {createWorker: globalThis._rapierFindRuntime?.createWorker || (() => _rapierCreateSourceWorker('rapier-source')), signal, onProgress: fraction => onProgress?.(.8 * fraction), yield: pause});
     if (signal?.aborted) throw new DOMException('Canceled', 'AbortError');
     const starts = new Uint32Array(result.starts);
     const sourceStarts = result.sourceStarts ? new Uint32Array(result.sourceStarts) : null;
@@ -119,7 +119,7 @@ globalThis.RapierSourceAssets = (() => {
     spans.sort((a, b) => a.start - b.start || a.end - b.end);
     const merged = [];
     for (const span of spans) {
-      const last = merged[merged.length - 1];
+      const last = merged.at(-1);
       if (last && span.start <= last.end) last.end = Math.max(last.end, span.end);
       else merged.push(span);
     }

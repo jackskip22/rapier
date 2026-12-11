@@ -56,6 +56,7 @@
 	async function read(file) {
 		const kind = _rapierImportKind(file.name, file.type);
 		if (kind === 'docx' || kind === 'pdf') {
+			if (typeof _rapierReadImportedDocument !== 'function' && !await _rapierPartReady('convert', 'Document import')) return null;
 			const result = await _rapierReadImportedDocument(file, file.name, {quiet: true});
 			if (!result) return null;
 			const words = kind === 'docx' ? globalThis.RapierDocxImport.wordReview(result.text).body.replace(/^---\n[\s\S]*?\n---\n+/, '') : result.text;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
+import {HELPER_PIXELS} from '../e8-allcores.mjs';
 
+import {ENCODE_DEFAULTS} from './defaults.mjs';
 import {hostPendingBytes, SNAPSHOTS, withCost, record, dimensions, measure, snapshot} from './ownership.mjs';
 import {fail as error, declared, callers, isCaller, PIXELS, abortError, progressOf, abortable, snapshotOptions} from './primitives.mjs';
 import {createTransport, REPLACED} from './transport.mjs';
@@ -94,7 +96,7 @@ export function createBaseCodec(config = {}, spec, admitFrames, checkResult, par
   const webgpu = config.webgpu;
   const maxPendingBytes = positive(config.maxPendingBytes, hostPendingBytes(), 'maxPendingBytes');
   const maxPixels = positive(config.maxPixels, PIXELS, 'maxPixels');
-  const helpers = config.helpers === undefined ? undefined : parseHelpers ? parseHelpers(config.helpers) : (() => { throw error('JXL_OPTIONS', 'helpers: unsupported here'); })();
+  const helpers = parseHelpers ? parseHelpers(config.helpers) : config.helpers === undefined ? undefined : (() => { throw error('JXL_OPTIONS', 'helpers: unsupported here'); })();
   const owner = helpers ? {} : undefined;
   const besideBytes = helpers ? helpers.memoryBytes - helpers.count * HELPER_BYTES : 0;
   const maxPendingJobs = positive(config.maxPendingJobs, DEFAULT_JOBS, 'maxPendingJobs');
@@ -119,9 +121,10 @@ export function createBaseCodec(config = {}, spec, admitFrames, checkResult, par
 
   const widens = job => {
     if (!helpers || job.operation === 'fit' || job.operation === 'variants') return true;
-    const {effort = spec.defaultEffort ?? 7} = job.operation === 'encode' && job.options || {};
+    const {effort = spec.defaultEffort ?? ENCODE_DEFAULTS.effort} = job.operation === 'encode' && job.options || {};
     if (effort === 10) return job.operation === 'encode';
-    return job.operation === 'encode' && job.area >= 500000 && effort >= 7;
+    const floor = HELPER_PIXELS;
+    return job.operation === 'encode' && job.area >= floor && effort >= 7;
   };
   function schedule() {
     if (scheduled || closed || stopping || !queue.length || lane(queue[0]) < 0) return;
@@ -216,7 +219,7 @@ export function createBaseCodec(config = {}, spec, admitFrames, checkResult, par
       watching = true; document.addEventListener('visibilitychange', onVisibility);
     }
   };
-  const host = {frame, deviceHeld, factory, module: spec.module, file: (() => { try { return spec.url?.().pathname.split('/').pop(); } catch { return undefined; } })(), maxPixels, helpers, retainInput, webgpu, workerStartupTimeout, complete, progress, schedule, running,
+  const host = {frame, deviceHeld, factory, module: spec.module, file: (() => { try { return spec.url?.().pathname.split('/').pop(); } catch { return undefined; } })(), maxPixels, helpers, pendingRoom: () => Math.max(0, maxPendingBytes - retainedBytes), retainInput, webgpu, workerStartupTimeout, complete, progress, schedule, running,
     get stopping() { return stopping; }, set stopping(value) { stopping = value; }};
   function pump() {
     while (!closed && !stopping && queue.length) {
@@ -260,7 +263,7 @@ export function createBaseCodec(config = {}, spec, admitFrames, checkResult, par
         transport.send(current, job);
       } catch (reason) { transport.stop(); complete(job, false, reason); }
     } else {
-      Promise.resolve(retiring).then(() => spec.runtime()).then(({run}) => { runtimeLoaded = true; return run(job.operation, job.input, job.options, {signal: job.controller.signal, onProgress: fraction => progress(job, fraction), ...(job.onFrame && {onFrame: (value, index) => job.onFrame(value, index)}), maxPixels, retainInput: bytes => retainInput(job, bytes), helpers, webgpu, owner, lane: job.lane, alone: job.alone}); })
+      Promise.resolve(retiring).then(() => spec.runtime()).then(({run}) => { runtimeLoaded = true; return run(job.operation, job.input, job.options, {signal: job.controller.signal, onProgress: fraction => progress(job, fraction), ...(job.onFrame && {onFrame: (value, index) => job.onFrame(value, index)}), maxPixels, maxPendingBytes: Math.max(0, maxPendingBytes - retainedBytes), retainInput: bytes => retainInput(job, bytes), helpers, webgpu, owner, lane: job.lane, alone: job.alone}); })
         .then(value => complete(job, true, value), reason => complete(job, false, coded(reason, job)));
     }
   }

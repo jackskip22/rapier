@@ -325,7 +325,7 @@ function parseAndroid(repoRoot, errors) {
 		for (const sub of kotlinWhenCases(bytesReq)) record(control, 'notes.store.' + sub, FILES.notesPortKt);
 		const sessReq = sliceBetween(notesPort, 'internal fun NativeNotesSession.request(', 'else -> execute(', FILES.notesPortKt, errors);
 		for (const sub of kotlinWhenCases(sessReq)) record(control, 'notes.store.' + sub, FILES.notesPortKt);
-		if (frameBlock.includes('notesStore.answer(frame')) {
+		if (/\bnotesStore(?:!!)?\.answer\(frame\b/.test(frameBlock)) {
 			const sessAns = sliceBetween(notesPort, 'internal fun NativeNotesSession.answer(', 'else -> error("Only byte operations cross as frames")', FILES.notesPortKt, errors);
 			for (const op of kotlinWhenCases(sessAns)) record(byte, op, FILES.notesPortKt);
 		}
@@ -868,7 +868,7 @@ function validateTableStructure(mod, errors) {
 		errors.push(`NATIVE_OPS must be a frozen object; fix ${FILES.table}`);
 		return {};
 	}
-	const allowedHosts = new Set(['android', 'windows', 'standin']);
+	const allowedHosts = new Set(['android', 'windows', 'standin', 'ios']);
 	if (!Array.isArray(NATIVE_HOSTS) || !Object.isFrozen(NATIVE_HOSTS)) {
 		errors.push(`NATIVE_HOSTS must be a frozen array; fix ${FILES.table}`);
 	}

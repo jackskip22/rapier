@@ -6,7 +6,7 @@ rapier-jxl is the encoder inside rapier.website, the free Markdown editor and pa
 
 ## Use it
 
-Copy `shrink.mjs` and `filepond.mjs` into the app (for example `src/rapier-jxl/`), with `rapier-jxl` installed, then:
+Copy `shrink.mjs` and `filepond.mjs` into the app (for example `src/rapier-jxl/`), with `jpegxl` installed, then:
 
 ```js
 import * as FilePond from 'filepond';
@@ -21,7 +21,7 @@ Options: `allowImageJxl` (`true`), `imageJxlQuality` (`70`, and `100` keeps a JP
 when they are added.
 
 A runnable example is in `filepond-example/`. In a folder with this package and `filepond` installed, run
-`node node_modules/rapier-jxl/examples/upload-widgets/filepond-example/server.mjs`, open the address it prints and pick
+`node node_modules/jpegxl/examples/upload-widgets/filepond-example/server.mjs`, open the address it prints and pick
 photographs. It is a local demo on 127.0.0.1, not a production server. It keeps each upload in `uploads/` under its own
 numbered name and lists them at `/uploads`. A still JPEG or PNG arrives as `photo.jxl`, `image/jxl`. With `?jxl=off`,
 or for a file the plug-in keeps, the file arrives as picked. Its test sends a GIF and a broken JPEG for those.

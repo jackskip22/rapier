@@ -3,6 +3,7 @@ import {fixedStrategyImage, strategyInputs, auditLevels} from './varblock-core.m
 import {perceptualMaskField} from './photo-mask.mjs';
 import {scaledDCTBases, lowFrequencies} from './vardct-strategies.mjs';
 import {leftDevice} from './device-trial.mjs';
+import {phoneGpuOn, ipQuantizeImage} from './int-phone.mjs';
 
 const check = signal => { if (signal?.aborted) throw signal.reason; };
 const unitWeight = base => new Float64Array(base.components[0].stride * base.components[0].rows).fill(1);
@@ -30,12 +31,21 @@ function levelsMessage(base, width, height, layout, options) {
   return {gpu: planeMessage(request, {kind: 'photo-block-levels', layout, audit: answer => auditLevels(base, width, height, options, layout, answer)})};
 }
 export function* planeLevelsSteps(base, width, height, layout, options, signal) {
-  if (leftDevice('core', width * height)) return null;
+  if (base?._ipMw || base?._phoneCall || leftDevice('core', width * height)) return null;
   const levels = yield levelsMessage(base, width, height, layout, options);
   check(signal);
   return levels?.exact ?? null;
 }
 export function* planeLayoutSteps(base, width, height, layout, options, signal) {
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && phoneGpuOn() && base?._ipMw) {
+    const input = strategyInputs(base, width, height, {...options, maskWeight: options.maskWeight ?? base.maskWeight, smallTransforms: true});
+    if (base._ipGpu) {
+      const gpuImg = yield {gpu: {kind: 'phone-levels', rgba: base._ipRgba, width, height, base, layout, input, options, capBytes: base._ipCap}};
+      check(signal);
+      if (gpuImg) return gpuImg;
+    }
+    return ipQuantizeImage(base._ipRgba, width, height, base, layout, input, options, base._ipCap);
+  }
   const exact = options.deadzoneMap && !options.gpuDeadzone ? null : yield* planeLevelsSteps(base, width, height, layout, options, signal);
   return fixedStrategyImage(base, width, height, {...options, layout, ...(exact ? {exact} : {})}).image;
 }

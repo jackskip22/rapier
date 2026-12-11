@@ -6,12 +6,14 @@ Everything is plain Markdown. Pictures, drawings and paintings are embedded insi
 
 - **Write** Markdown, plain text and code, with tables, checklists, footnotes, LaTeX, Mermaid diagrams, comments,
   compare and read aloud. Switch to the Markdown source without losing your place.
-- **Add pictures** that are saved inside the file as JPEG XL by [Rapier's own encoder](https://github.com/jackskip22/rapier-jxl),
-  so files stay small and pictures stay sharp.
+- **Add pictures** that are saved inside the file as JPEG XL by [rapier-jxl 9.0](https://github.com/jackskip22/rapier-jxl),
+  Rapier's own encoder, so files stay small and pictures stay sharp.
 - **Draw** with a finger or a stylus. Boxes and arrows stay tidy, and drawings are SVGs you can edit later.
 - **Paint** with watercolors that flow, mix and dry, or with oil, pencil and MyPaint brushes.
-- **Keep notes** as cards with colors, pins, checklists, reminders and voice recordings. Import them from Google Keep,
-  Apple Notes, Evernote, Notion, Obsidian and Joplin.
+- **Keep notes** as cards with colors, pins, checklists, reminders and voice recordings. Rapier documents show in Notes
+  as document cards. Import from Google Keep, Apple Notes, Evernote, Notion, Obsidian and Joplin.
+- **Sync** notes, documents and settings as plain files you own. Sign in with Cloudflare for free storage in your own
+  account, or use GitHub, any folder, WebDAV or S3-compatible storage.
 - **Open and export** Word and PDF, and export an HTML page that opens offline in any browser.
 
 ## Get Rapier
@@ -23,6 +25,15 @@ Everything is plain Markdown. Pictures, drawings and paintings are embedded insi
   [rapier-reader.html](https://github.com/jackskip22/rapier/raw/main/rapier-reader.html) just reads. Open either in a browser.
 - **Linux (beta, x86_64):** [rapier-linux](https://github.com/jackskip22/rapier/raw/main/rapier-linux) (version 1.2.73). Run
   `chmod +x rapier-linux && ./rapier-linux --install` once. [Requirements](src/linux/README.md).
+
+## More free apps
+
+- **Watercolor:** [in your browser](https://rapier.website/watercolor), [for Windows](https://apps.microsoft.com/detail/9P0C7CK0G1CM)
+  or for iPhone and iPad (coming soon). Real watercolor with simulated fluid and spectral color mixing.
+- **JPEG XL Converter:** [for Windows](https://apps.microsoft.com/detail/9N1WNXSD3Z1H) and at [rapier.website/jxl](https://rapier.website/jxl).
+- **Video Shrinker:** [for Windows](https://apps.microsoft.com/detail/9MZ2ZJMNSP93) and at [shrinker.video](https://shrinker.video).
+  Shrink videos on your own device into AV1, H.265 and VP9.
+- **Opus Converter:** [for Windows](https://apps.microsoft.com/detail/9N5JWRJKDSCQ). Convert audio and video to small Opus files on your own device.
 
 ## With AI agents
 
@@ -74,5 +85,7 @@ Rapier writes CommonMark that other Markdown apps read, with pictures inside the
 
 AGPL-3.0-only with the [stated terms](LICENSE). The reusable modules are [MIT](docs/LICENSE-MIT). A commercial license is
 available ([`LICENSING.md`](docs/LICENSING.md)). Contributions are welcome: see [`CONTRIBUTING.md`](.github/CONTRIBUTING.md) and [`SECURITY.md`](.github/SECURITY.md).
+
+Feedback: https://rapier.website/feedback
 
 Related: [rapier-jxl](https://github.com/jackskip22/rapier-jxl) and [will](https://github.com/jackskip22/will).

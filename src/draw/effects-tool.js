@@ -150,7 +150,7 @@ function _rapierDrawEffectsFlush() {
 function _rapierDrawEffectsPreviewSource(recipe = _rapierDrawState.recipe) {
 	const state = _rapierDrawState;
 	if (!recipe) return '';
-	const display = JSON.parse(JSON.stringify(recipe));
+	const display = structuredClone(recipe);
 	const defer = effect => { if (effect?.type === 'copier') effect.smear = 0; };
 	defer(display.effect);
 	for (const shape of display.shapes || []) defer(shape.effect);
@@ -198,7 +198,7 @@ async function _rapierDrawEffectsPreviewRaster() {
 	if (!view || !rect?.width || !rect.height) return;
 	const refracted = globalThis.RapierDrawRefraction.hasRefraction(liveRecipe);
 	const gesture = refracted && _rapierDrawEffectsType() === 'refraction' && state.effectsPreviewHold && state.effectsGesture?.previewKey ? state.effectsGesture : null;
-	const recipe = gesture ? JSON.parse(JSON.stringify(liveRecipe)) : liveRecipe;
+	const recipe = gesture ? structuredClone(liveRecipe) : liveRecipe;
 	const source = _rapierDrawEffectsPreviewSource(recipe);
 	const scope = state.effectsScope, layer = state.effectsLayer, selection = JSON.stringify(state.effectsSelection || []);
 	const ids = gesture && new Set(_rapierDrawEffectsTargets().map(target => target.id));

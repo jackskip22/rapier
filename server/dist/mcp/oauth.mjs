@@ -140,15 +140,17 @@ const askedScopes = scope => scope.length ? scope : ['rapier:read', 'rapier:writ
 export function oauthChallenge(request, env, scopes = OAUTH_SCOPES) {
   const metadata = oauthOrigin(env) + metadataPath(new URL(request.url).pathname);
   const scope = requiredScopes(scopes).join(' ');
-  const invalidToken = /^Bearer /i.test(request.headers.get('Authorization') || '');
-  return json(401, {error: invalidToken ? 'invalid_token' : 'authentication_required', message: 'Connect Rapier to use this private workspace.'}, {
-    'WWW-Authenticate': `Bearer resource_metadata="${metadata}"${scope ? `, scope="${scope}"` : ''}${invalidToken ? ', error="invalid_token"' : ''}`,
+  const invalidToken = /^Bearer(?:[ \t]|$)/i.test(request.headers.get('Authorization') || '');
+  const message = 'Connect Rapier to use this private workspace.';
+  return json(401, {error: invalidToken ? 'invalid_token' : 'authentication_required', message}, {
+    'WWW-Authenticate': `Bearer resource_metadata="${metadata}"${scope ? `, scope="${scope}"` : ''}${invalidToken ? `, error="invalid_token", error_description="${message}"` : ''}`,
   });
 }
 export function oauthForbidden(request, env, scopes = ['rapier:write']) {
   const scope = requiredScopes(scopes).join(' ');
-  return json(403, {error: 'insufficient_scope', message: 'This connection has not been granted the required permission.'}, {
-    'WWW-Authenticate': `Bearer error="insufficient_scope", resource_metadata="${oauthOrigin(env)}${metadataPath(new URL(request.url).pathname)}"${scope ? `, scope="${scope}"` : ''}`,
+  const message = 'This connection has not been granted the required permission.';
+  return json(403, {error: 'insufficient_scope', message}, {
+    'WWW-Authenticate': `Bearer error="insufficient_scope", error_description="${message}", resource_metadata="${oauthOrigin(env)}${metadataPath(new URL(request.url).pathname)}"${scope ? `, scope="${scope}"` : ''}`,
   });
 }
 
@@ -156,7 +158,7 @@ async function ownerKey(env, usages) {
   return crypto.subtle.importKey('raw', editorSecretKeyMaterial(env.EDITOR_KEY_SECRET, 'rapier-anonymous-owner-v1\0'),
     {name: 'HMAC', hash: 'SHA-256'}, false, usages);
 }
-async function browserOwner(request, env) {
+export async function browserOwner(request, env) {
   if (!editorSecretUsable(env.EDITOR_KEY_SECRET)) return null;
   const matches = (request.headers.get('Cookie') || '').split(';').map(value => value.trim())
     .filter(value => value.startsWith(OWNER_COOKIE + '='));
@@ -425,21 +427,42 @@ export async function handleOAuth(request, env, ctx, next) {
   if ((protocolRoute || bearer || humanRoute) && url.origin !== origin) return json(421, {error: 'wrong_origin'});
   let authority = null;
   try {
+    const discoveryCors = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+      'Access-Control-Allow-Headers': 'Accept, Content-Type, MCP-Protocol-Version'};
+    const discoveryMetadata = url.pathname === '/.well-known/oauth-authorization-server' || url.pathname === '/.well-known/openid-configuration';
     const described = {'/.well-known/oauth-protected-resource/mcp': '/mcp', '/.well-known/oauth-protected-resource/muse': '/muse', '/.well-known/oauth-protected-resource': '/muse'}[url.pathname];
+    if ((described || discoveryMetadata || url.pathname === '/.well-known/oauth-protected-resource/door/mcp') && request.method === 'OPTIONS')
+      return new Response(null, {status: 204, headers: headers(discoveryCors)});
     if (url.pathname === '/.well-known/oauth-protected-resource/door/mcp') {
-      if (request.method !== 'GET' && request.method !== 'HEAD') return json(405, {error: 'method_not_allowed'}, {Allow: 'GET, HEAD'});
-      const response = json(200, {resource: origin + '/door/mcp', bearer_methods_supported: [], resource_name: 'Rapier'});
+      if (request.method !== 'GET' && request.method !== 'HEAD') return json(405, {error: 'method_not_allowed'}, {...discoveryCors, Allow: 'GET, HEAD, OPTIONS'});
+      const response = json(200, {resource: origin + '/door/mcp', bearer_methods_supported: [], resource_name: 'Rapier'}, discoveryCors);
       return request.method === 'HEAD' ? new Response(null, {status: response.status, headers: response.headers}) : response;
     }
     if (described) {
-      if (request.method !== 'GET' && request.method !== 'HEAD') return json(405, {error: 'method_not_allowed'}, {Allow: 'GET, HEAD'});
+      if (request.method !== 'GET' && request.method !== 'HEAD') return json(405, {error: 'method_not_allowed'}, {...discoveryCors, Allow: 'GET, HEAD, OPTIONS'});
       const response = json(200, {resource: origin + described, authorization_servers: [origin],
-        scopes_supported: [...OAUTH_SCOPES], bearer_methods_supported: ['header'], resource_name: 'Rapier'});
+        scopes_supported: [...OAUTH_SCOPES], bearer_methods_supported: ['header'], resource_name: 'Rapier'}, discoveryCors);
       return request.method === 'HEAD' ? new Response(null, {status: response.status, headers: response.headers}) : response;
     }
+    if (discoveryMetadata && request.method !== 'GET' && request.method !== 'HEAD')
+      return json(405, {error: 'method_not_allowed'}, {...discoveryCors, Allow: 'GET, HEAD, OPTIONS'});
     if (protocolRoute) {
       if (!env.OAUTH_KV) return json(503, {error: 'authentication_unavailable'});
       const server = await authorizationServer(env), api = server.getOAuthApi(env);
+      if (discoveryMetadata) {
+        const metaResponse = await server.fetch(new Request(new URL('/.well-known/oauth-authorization-server' + url.search, origin),
+          {method: 'GET', headers: request.headers, signal: request.signal}), env, ctx);
+        const metaHeaders = new Headers(metaResponse.headers);
+        metaHeaders.delete('Content-Length');
+        for (const [key, value] of Object.entries(discoveryCors)) metaHeaders.set(key, value);
+        if (!metaResponse.ok)
+          return new Response(request.method === 'HEAD' ? null : metaResponse.body, {status: metaResponse.status, statusText: metaResponse.statusText, headers: headers(metaHeaders)});
+        const metadata = await metaResponse.json();
+        metadata.token_endpoint_auth_methods_supported = ['none'];
+        delete metadata.token_endpoint_auth_signing_alg_values_supported;
+        const normalized = json(metaResponse.status, metadata, metaHeaders);
+        return request.method === 'HEAD' ? new Response(null, {status: normalized.status, statusText: metaResponse.statusText, headers: normalized.headers}) : normalized;
+      }
       if (url.pathname === '/authorize') return await consent(request, env, api);
       if (url.pathname === '/oauth/disconnect') return await disconnect(request, env, api);
       if (url.pathname === '/oauth/register' && request.method === 'POST' && !await registrationAllowed(request, env))
@@ -485,12 +508,6 @@ export async function handleOAuth(request, env, ctx, next) {
       if (url.pathname === '/oauth/token' && request.method === 'POST' && response.ok && editorSecretUsable(env.EDITOR_KEY_SECRET))
         return signedTokenResponse(response, server, env, assertion);
       if (assertion && response.ok) return json(503, {error: 'authentication_unavailable'});
-      if (url.pathname === '/.well-known/oauth-authorization-server' && request.method !== 'HEAD' && response.ok) {
-        const metadata = await response.json();
-        metadata.token_endpoint_auth_methods_supported = ['none'];
-        delete metadata.token_endpoint_auth_signing_alg_values_supported;
-        return json(response.status, metadata, response.headers);
-      }
       return new Response(response.body, {status: response.status, statusText: response.statusText, headers: headers(response.headers)});
     }
     if (bearer !== null) {

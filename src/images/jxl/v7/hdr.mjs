@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import './engines.mjs';
 import {snapshotOptions, blobBytes, declared, fail as refuse, isBlob} from './primitives.mjs';
-import {copyBytes, arrayBufferBytes} from './bytes.mjs';
+import {viewBytes, arrayBufferBytes} from './bytes.mjs';
 import {outOfMemory} from '../fault.mjs';
 
 const EXPANSION = [1, 64, 1032, 1032, 454, 1032, 3, 11, 66048, 66048];
@@ -182,44 +182,50 @@ function parseHeader(bytes) {
   };
 }
 
-function decodeScanlines(bytes, cursor, scanWidth, scanCount) {
-  const rowBytes = scanWidth * 4, all = new Uint8Array(scanCount * rowBytes), len = bytes.length;
-  for (let s = 0, rowBase = 0; s < scanCount; s++, rowBase += rowBytes) {
-    if (cursor + 4 > len) throw fail('HDR_TRUNCATED', 'Radiance scanline: incomplete');
-    const b0 = bytes[cursor], b1 = bytes[cursor + 1], b2 = bytes[cursor + 2], b3 = bytes[cursor + 3];
-    if (scanWidth >= 8 && scanWidth <= 0x7fff && b0 === 2 && b1 === 2 && (b2 & 0x80) === 0) {
-      const encodedWidth = (b2 << 8) | b3;
-      if (encodedWidth !== scanWidth) throw fail('HDR_MALFORMED', `Radiance RLE width: ${encodedWidth} vs ${scanWidth}`);
-      cursor += 4;
-      for (let ch = 0; ch < 4; ch++) {
-        let dst = rowBase + ch;
-        const dstEnd = dst + rowBytes;
-        while (dst < dstEnd) {
-          if (cursor >= len) throw fail('HDR_TRUNCATED', 'Radiance RLE: incomplete');
-          const code = bytes[cursor++];
-          if (code > 128) {
-            const runEnd = dst + ((code - 128) << 2);
-            if (cursor >= len || runEnd > dstEnd) throw fail('HDR_MALFORMED', 'Radiance RLE run: bounds');
-            const val = bytes[cursor++];
-            for (; dst < runEnd; dst += 4) all[dst] = val;
-          } else {
-            const litEnd = dst + (code << 2);
-            if (code === 0 || cursor + code > len || litEnd > dstEnd) throw fail('HDR_MALFORMED', 'Radiance RLE literal: bounds');
-            for (; dst < litEnd; dst += 4) all[dst] = bytes[cursor++];
-          }
+function decodeRadianceRow(bytes, cursor, scanWidth, row, skipWrite) {
+  const rowBytes = scanWidth * 4, len = bytes.length;
+  if (cursor + 4 > len) throw fail('HDR_TRUNCATED', 'Radiance scanline: incomplete');
+  const b0 = bytes[cursor], b1 = bytes[cursor + 1], b2 = bytes[cursor + 2], b3 = bytes[cursor + 3];
+  if (scanWidth >= 8 && scanWidth <= 0x7fff && b0 === 2 && b1 === 2 && (b2 & 0x80) === 0) {
+    const encodedWidth = (b2 << 8) | b3;
+    if (encodedWidth !== scanWidth) throw fail('HDR_MALFORMED', `Radiance RLE width: ${encodedWidth} vs ${scanWidth}`);
+    cursor += 4;
+    for (let ch = 0; ch < 4; ch++) {
+      let dst = ch * scanWidth;
+      const dstEnd = dst + scanWidth;
+      while (dst < dstEnd) {
+        if (cursor >= len) throw fail('HDR_TRUNCATED', 'Radiance RLE: incomplete');
+        const code = bytes[cursor++];
+        if (code > 128) {
+          const runEnd = dst + code - 128;
+          if (cursor >= len || runEnd > dstEnd) throw fail('HDR_MALFORMED', 'Radiance RLE run: bounds');
+          const val = bytes[cursor++];
+          if (!skipWrite) row.fill(val, dst, runEnd);
+          dst = runEnd;
+        } else {
+          const litEnd = dst + code;
+          if (code === 0 || cursor + code > len || litEnd > dstEnd) throw fail('HDR_MALFORMED', 'Radiance RLE literal: bounds');
+          if (!skipWrite) row.set(bytes.subarray(cursor, cursor + code), dst);
+          cursor += code;
+          dst = litEnd;
         }
       }
-      continue;
     }
-    if (cursor + rowBytes > len) throw fail('HDR_TRUNCATED', 'Radiance scanline: incomplete');
-    for (let p = cursor, pEnd = cursor + rowBytes; p < pEnd; p += 4) {
-      if (bytes[p] === 1 && bytes[p + 1] === 1 && bytes[p + 2] === 1) throw fail('HDR_UNSUPPORTED', 'Radiance RLE: old-style unsupported');
-    }
-    all.set(bytes.subarray(cursor, cursor + rowBytes), rowBase);
-    cursor += rowBytes;
+    return cursor;
   }
-  if (cursor !== len) throw fail('HDR_MALFORMED', 'Radiance picture: trailing bytes');
-  return all;
+  if (cursor + rowBytes > len) throw fail('HDR_TRUNCATED', 'Radiance scanline: incomplete');
+  for (let p = cursor, pEnd = cursor + rowBytes; p < pEnd; p += 4) {
+    if (bytes[p] === 1 && bytes[p + 1] === 1 && bytes[p + 2] === 1) throw fail('HDR_UNSUPPORTED', 'Radiance RLE: old-style unsupported');
+  }
+  if (!skipWrite) {
+    for (let x = 0, p = cursor; x < scanWidth; x++, p += 4) {
+      row[x] = bytes[p];
+      row[scanWidth + x] = bytes[p + 1];
+      row[scanWidth * 2 + x] = bytes[p + 2];
+      row[scanWidth * 3 + x] = bytes[p + 3];
+    }
+  }
+  return cursor + rowBytes;
 }
 
 
@@ -347,9 +353,16 @@ function huffman(src, count) {
 
 function unwavelet(w, at, nx, ox, ny, oy, max) {
   const w14 = max < 1 << 14;
-  const dec = w14
-    ? (l, h) => { const hs = (h << 16) >> 16, a = ((l << 16) >> 16) + (hs & 1) + (hs >> 1); return [a & 0xffff, (a - hs) & 0xffff]; }
-    : (l, h) => { const b = (l - (h >> 1)) & 0xffff; return [(h + b - 32768) & 0xffff, b]; };
+  const pair = (i, j) => {
+    const l = w[i], h = w[j];
+    if (w14) {
+      const hs = (h << 16) >> 16, a = ((l << 16) >> 16) + (hs & 1) + (hs >> 1);
+      w[i] = a; w[j] = a - hs;
+    } else {
+      const b = (l - (h >> 1)) & 0xffff;
+      w[i] = h + b - 32768; w[j] = b;
+    }
+  };
   const n = Math.min(nx, ny);
   let p = 1;
   while (p <= n) p <<= 1;
@@ -364,15 +377,14 @@ function unwavelet(w, at, nx, ox, ny, oy, max) {
       let px = py;
       for (; px <= ex; px += ox2) {
         const p01 = px + ox1, p10 = px + oy1, p11 = p10 + ox1;
-        const [i00, i10] = dec(w[px], w[p10]), [i01, i11] = dec(w[p01], w[p11]);
-        [w[px], w[p01]] = dec(i00, i01);
-        [w[p10], w[p11]] = dec(i10, i11);
+        pair(px, p10); pair(p01, p11);
+        pair(px, p01); pair(p10, p11);
       }
-      if (nx & p) { const p10 = px + oy1; [w[px], w[p10]] = dec(w[px], w[p10]); }
+      if (nx & p) pair(px, px + oy1);
     }
     if (ny & p) {
       const ex = py + ox * (nx - p2);
-      for (let px = py; px <= ex; px += ox2) { const p01 = px + ox1; [w[px], w[p01]] = dec(w[px], w[p01]); }
+      for (let px = py; px <= ex; px += ox2) pair(px, px + ox1);
     }
   }
 }
@@ -1085,6 +1097,13 @@ function radianceColour(primaries) {
   return colour(primaries, 1.5e-3);
 }
 
+function rgbeHalf(m, e) {
+  if (!e || !m) return 0;
+  const k = 31 - Math.clz32(m), exp = e - 136 + k;
+  if (exp > 15 || exp - k + (31 - Math.clz32(m & -m)) < -24) return -1;
+  return exp >= -14 ? ((exp + 14) << 10) + (m << (10 - k)) : e >= 112 ? m << (e - 112) : m >>> (112 - e);
+}
+
 function readRadianceBytes(bytes, maxPixels) {
   const hdr = parseHeader(bytes);
   const {scanCount, scanWidth, axis1, axis2, format} = hdr;
@@ -1096,37 +1115,39 @@ function readRadianceBytes(bytes, maxPixels) {
   const rowBytes = scanWidth >= 8 && scanWidth <= 0x7fff ? Math.min(4 * scanWidth, 4 + 8 * Math.ceil(scanWidth / 127)) : 4 * scanWidth;
   if (bytes.length - hdr.dataStart < scanCount * rowBytes) throw fail('HDR_TRUNCATED', 'Radiance picture: incomplete');
   const look = radianceColour(hdr.primaries);
-  const rgbe = decodeScanlines(bytes, hdr.dataStart, scanWidth, scanCount);
-  const out = new Float32Array(width * height * 4);
+  const row = new Uint8Array(scanWidth * 4), w2 = scanWidth * 2, w3 = scanWidth * 3;
+  let cursor = hdr.dataStart, exact = true;
   for (let s = 0; s < scanCount; s++) {
-    const outRow = flipY ? scanCount - 1 - s : s;
+    cursor = decodeRadianceRow(bytes, cursor, scanWidth, row, !exact);
+    if (!exact) continue;
     for (let x = 0; x < scanWidth; x++) {
-      const src = (s * scanWidth + x) * 4, dst = (outRow * scanWidth + (flipX ? scanWidth - 1 - x : x)) * 4, e = rgbe[src + 3];
-      out[dst + 3] = 1;
+      const e = row[w3 + x];
       if (!e) continue;
-      const scale = EXP_SCALE[e];
-      for (let c = 0; c < 3; c++) {
-        out[dst + c] = rgbe[src + c] * scale;
+      if (rgbeHalf(row[x], e) < 0 || rgbeHalf(row[scanWidth + x], e) < 0 || rgbeHalf(row[w2 + x], e) < 0) {
+        exact = false;
+        break;
       }
     }
   }
-  let data = out, sampleFormat = 'float32', bitDepth = 32;
-  const bits = new Uint32Array(out.buffer), halves = new Uint16Array(out.length);
-  let exact = true;
-  for (let i = 0; i < bits.length && exact; i++) { const half = floatBitsToHalfBits(bits[i]); if (half < 0) exact = false; else halves[i] = half; }
-  if (exact) { data = halves; sampleFormat = 'float16'; bitDepth = 16; }
-  return {data, width, height, bitDepth, sampleFormat, ...look, transferFunction: 'linear', alphaPremultiplied: false};
-}
-
-function floatBitsToHalfBits(bits) {
-  const sign = (bits >>> 16) & 0x8000, exponent = (bits >>> 23) & 255, fraction = bits & 0x7fffff;
-  if (exponent === 0 && fraction === 0) return sign;
-  if (exponent >= 113 && exponent <= 142) return fraction & 0x1fff ? -1 : sign | ((exponent - 112) << 10) | (fraction >>> 13);
-  if (exponent >= 103 && exponent < 113) {
-    const shift = 126 - exponent, value = fraction | 0x800000;
-    return value & ((1 << shift) - 1) ? -1 : sign | (value >>> shift);
+  if (cursor !== bytes.length) throw fail('HDR_MALFORMED', 'Radiance picture: trailing bytes');
+  const data = exact ? new Uint16Array(width * height * 4) : new Float32Array(width * height * 4);
+  const one = exact ? 0x3c00 : 1;
+  cursor = hdr.dataStart;
+  for (let s = 0; s < scanCount; s++) {
+    cursor = decodeRadianceRow(bytes, cursor, scanWidth, row, false);
+    const outRow = (flipY ? scanCount - 1 - s : s) * scanWidth;
+    for (let x = 0; x < scanWidth; x++) {
+      const dst = (outRow + (flipX ? scanWidth - 1 - x : x)) * 4, e = row[w3 + x];
+      data[dst + 3] = one;
+      if (!e) continue;
+      const scale = EXP_SCALE[e];
+      for (let c = 0; c < 3; c++) {
+        const m = row[c * scanWidth + x];
+        data[dst + c] = exact ? rgbeHalf(m, e) : m * scale;
+      }
+    }
   }
-  return -1;
+  return {data, width, height, bitDepth: exact ? 16 : 32, sampleFormat: exact ? 'float16' : 'float32', ...look, transferFunction: 'linear', alphaPremultiplied: false};
 }
 
 const ascii = (b, a, e) => { let t = ''; for (let i = a; i < Math.min(e, b.length); i++) t += String.fromCharCode(b[i]); return t; };
@@ -1140,17 +1161,18 @@ export async function read(input, options = {}) {
   if (window !== 'data' && window !== 'display') throw refuse('JXL_OPTIONS', "window: data or display");
   if (maxPixels !== undefined && (!Number.isSafeInteger(maxPixels) || maxPixels < 1))
     throw refuse('JXL_OPTIONS', "maxPixels: positive safe integer");
-  let bytes;
-  if (isBlob(input)) bytes = await blobBytes(input);
+  let bytes, owned = false;
+  if (isBlob(input)) { bytes = await blobBytes(input); owned = true; }
   else {
     if (arrayBufferBytes(input) !== null) {
       try { input = new Uint8Array(input); }
       catch { throw refuse('JXL_INPUT', "ArrayBuffer: detached"); }
     }
-    bytes = copyBytes(input);
+    bytes = viewBytes(input);
   }
   try {
-    if (bytes.length >= 4 && new DataView(bytes.buffer).getUint32(0, true) === EXR_MAGIC) return await readExr(bytes, window, maxPixels);
+    if (bytes.length >= 4 && new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0, true) === EXR_MAGIC)
+      return await readExr(owned ? bytes : bytes.slice(), window, maxPixels);
     if (isRadianceHeader(bytes)) return readRadianceBytes(bytes, maxPixels);
     throw fail('HDR_FORMAT', 'not OpenEXR (.exr) or Radiance (.hdr)');
   } catch (error) { throw declared(error); }

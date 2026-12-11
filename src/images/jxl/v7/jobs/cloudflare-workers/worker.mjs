@@ -1,4 +1,4 @@
-import {encode} from 'rapier-jxl';
+import {encode} from 'rapier-jxl/max';
 import {recompress, restore} from 'rapier-jxl/jpeg';
 import {decode} from 'rapier-jxl/decode';
 import {verify, configureDecoder} from 'rapier-jxl/verify';

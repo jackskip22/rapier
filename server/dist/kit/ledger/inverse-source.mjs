@@ -91,11 +91,11 @@ export function projectInverseSource(prepared, selected, projectedEffects, optio
 		const effectiveBefore = (hunk, effects) => {
 			const active = new Set([hunk.id]), pending = [{hunk, at: 0, parts: []}];
 			while (pending.length) {
-				const frame = pending[pending.length - 1];
+				const frame = pending.at(-1);
 				if (frame.at === frame.hunk.before.length) {
 					const text = frame.parts.join(''); pending.pop(); active.delete(frame.hunk.id);
 					if (!pending.length) return text;
-					pending[pending.length - 1].parts.push(text); continue;
+					pending.at(-1).parts.push(text); continue;
 				}
 				const piece = frame.hunk.before[frame.at++];
 				if (!piece.text) continue;

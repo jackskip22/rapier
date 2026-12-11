@@ -12,39 +12,22 @@ import {writeCrossChannelAns, CAPTURE_TOOLS_COMPLETE} from './capture-ans.mjs';
 import {captureGroupSteps, captureStillShape} from './capture-codec.mjs';
 import {
   stripFramesSteps, stripTreeSteps, REGION_DIM, FOREST_DIM, regionSectionsSteps,
-  candidateChainsFromRanking, optimizeGroupWp, probeForestGroup, learnForestSpanSteps,
-  bucketedLeafClusters, writeTreeAns, shapeGlobalForestAns, encodeForestGroupSection, fallbackGlobalSection,
+  candidateChainsFromRanking, optimizeGroupWp, probeForestGroup, scoreForestChain, learnForestSpanSteps,
+  bucketedLeafClusters, refitPrunedConfigs, scoreUnitUnderTable, pruneTreeByAns, writeTreeAns, shapeGlobalForestAns, encodeForestGroupSection, fallbackGlobalSection,
 } from './capture-strips.mjs';
-import {captureColourChain, captureCustomWeighted, captureCustomWeightedBins, captureScanColours} from './capture-kernels.mjs';
-import {letGoTrees, streamTreeOf} from './capture-trees.mjs';
+import {captureColourChain, captureCustomWeighted, captureScanColours} from './capture-kernels.mjs';
+import {streamTreeOf} from './capture-trees.mjs';
 import {hybridToken} from './prefix.mjs';
 import {pixelKeys} from './screen-crop.mjs';
-import {offloading} from './offload.mjs';
+import {offloading, offloadWorkers, callerIsSlow} from './offload.mjs';
 import {deviceNodes} from './tree-device.mjs';
-import {encodeEffortTen16Steps, effortTenGroup16} from './effort-ten-16.mjs';
+import {encodeEffortTen16Steps, effortTenGroup16, DEFAULT_WP, PRESETS_8 as PRESETS, WP_MAX, wpStripCost as wpBits} from './effort-ten-16.mjs';
 import {steerTenSmallPhoto, isForcedFullSearch} from './search-models.mjs';
 
 const TOOLS = /* @__PURE__ */ Object.freeze({ansExtra: writeCrossChannelAns,
   ...((typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) && {deviceTrees: deviceNodes})});
 
-const DEFAULT_WP = [16, 10, 7, 7, 7, 0, 0, 13, 12, 12, 12];
-const PRESETS = [DEFAULT_WP, [8, 8, 4, 0, 3, 23, 2, 13, 12, 12, 11], [10, 9, 7, 0, 0, 16, 9, 13, 12, 13, 12],
-  [6, 6, 3, 0, 2, 26, 4, 13, 12, 12, 11], [12, 10, 6, 3, 6, 12, 6, 13, 12, 12, 12], [14, 11, 7, 5, 7, 6, 3, 12, 12, 12, 11],
-  [4, 4, 2, 0, 2, 0, 0, 14, 11, 11, 10], [9, 9, 5, 0, 4, 20, 6, 13, 12, 12, 12]];
 
-function wpBits(planes, width, wp, strips) {
-  let bits = 0;
-  for (const plane of planes) {
-    const {bins, raw} = captureCustomWeightedBins(plane, width, plane.length / width, wp, strips);
-    bits += raw;
-    for (let b = 0; b < 14; b++) {
-      let total = 0;
-      for (let t = 0; t < 48; t++) total += bins[b * 48 + t];
-      for (let t = 0; t < 48; t++) if (bins[b * 48 + t]) bits += bins[b * 48 + t] * Math.log2(total / bins[b * 48 + t]);
-    }
-  }
-  return bits;
-}
 
 function cheapest(planes, width, strips) {
   let best = null, least = Infinity;
@@ -70,7 +53,6 @@ function chosenWeighted(data, width, height) {
   return [...new Set([best, PRESETS[3], PRESETS[1]])].filter(wp => wp !== DEFAULT_WP);
 }
 
-const WP_MAX = [31, 31, 31, 31, 31, 31, 31, 15, 15, 15, 15];
 function groupWeighted(planes, width, height) {
   const rows = Math.min(64, height), count = Math.min(4, Math.max(1, Math.floor(height / rows))), strips = [];
   for (let k = 0; k < count; k++) { const y = Math.floor((height - rows) * k / Math.max(1, count - 1)); strips.push([y, y + rows]); }
@@ -137,6 +119,7 @@ function* tenLevel(data, width, height, colorSpace) {
       forest: true,
       cands,
       ranked,
+      estimate,
       shape: {colour: 3, alpha: false, channels: 3},
       fallbackLevel: losslessLevel(3, ranked, estimate, pixels),
       level: Object.freeze({...nine, ...TOOLS}),
@@ -176,44 +159,218 @@ function* tenLevel(data, width, height, colorSpace) {
 const partsOf = ({parts, searched}) => parts.length + (searched ? 1 : 0);
 
 const streamId = (dcGroups, g) => 1 + 3 * dcGroups + 17 + g;
-const PROBE_BATCH = 6, SPAN_BATCH = 4, SECTION_BATCH = 6, MAX_SPAN_GROUPS = 3, MAX_SPAN_PIXELS = 3200000;
+const PROBE_BATCH = 6, SPAN_BATCH = 4, SECTION_BATCH = 6, MAX_SPAN_GROUPS = 6, MAX_SPAN_PIXELS = 3200000;
 const SP = [0, 0, 0];
-
-function* encodeForestCandidateSteps(data, width, height, colorSpace, groups, layout, helped, progressBase, progressSpan) {
-  const numGroups = groups.length, dc = layout.dcGroupsX * layout.dcGroupsY, single = layout.single;
-  const activeGroups = groups.filter(g => !g.flatOwn);
-  if (!activeGroups.length) {
-    const out = new BitWriter(256);
-    writeImageHeader(out, width, height, 3, false, {colorSpace: typeof colorSpace === 'object' ? 'srgb' : colorSpace});
-    writeModularFrameHeader(out, {alpha: false, shift: 3, last: true});
-    const sections = single ? [groups[0].own] : [
-      fallbackGlobalSection(),
-      ...Array.from({length: dc + 1}, () => new Uint8Array(0)),
-      ...groups.map(g => g.own),
-    ];
-    const file = assembleCodestream(out, sections);
-    admitOutputSize(file.length);
-    return typeof colorSpace === 'object' ? withProfileHeader(file, width, height, colorSpace) : file;
+function* runSharedTasks(tasks, runLocal, prefetched = false) {
+  const n = tasks.length, out = new Array(n).fill(null);
+  const indices = [];
+  for (let i = 0; i < n; i++) if (tasks[i]) indices.push(i);
+  if (!indices.length) return out;
+  const workers = offloadWorkers(), slowCaller = callerIsSlow();
+  const inFlight = [], inFlightIdxs = [], fallback = [];
+  let nextPos = 0;
+  if (prefetched) {
+    for (; nextPos < indices.length; nextPos++) {
+      const origIdx = indices[nextPos];
+      inFlight.push(tasks[origIdx]);
+      inFlightIdxs.push(origIdx);
+    }
   }
+  for (;;) {
+    while (inFlight.length) {
+      const hit = yield {offload: 'race', tasks: inFlight, poll: true};
+      if (!hit) break;
+      inFlight.splice(hit.idx, 1);
+      const [origIdx] = inFlightIdxs.splice(hit.idx, 1);
+      if (hit.result) out[origIdx] = hit.result;
+      else fallback.push(origIdx);
+    }
+    while (inFlight.length < workers && (slowCaller || !runLocal ? nextPos < indices.length : nextPos + 1 < indices.length)) {
+      const origIdx = indices[nextPos++];
+      inFlight.push(tasks[origIdx]);
+      inFlightIdxs.push(origIdx);
+      yield {offload: 'prefetch', tasks: [tasks[origIdx]]};
+    }
+    if (runLocal && !slowCaller && (fallback.length || nextPos < indices.length)) {
+      const fromFallback = fallback.length > 0;
+      const origIdx = fromFallback ? fallback.pop() : indices[nextPos++];
+      const t = tasks[origIdx];
+      if (fromFallback && t.pixels && t.pixels.byteLength === 0) continue;
+      const stepGen = runLocal(t);
+      let lastPoll = performance.now(), stepRes, stepReply;
+      try {
+        while (!(stepRes = stepGen.next(stepReply)).done) {
+          stepReply = undefined;
+          if (typeof stepRes.value !== 'number') {
+            stepReply = yield stepRes.value;
+          } else if (performance.now() - lastPoll >= 8) {
+            lastPoll = performance.now();
+            yield 0;
+            while (inFlight.length) {
+              const hit = yield {offload: 'race', tasks: inFlight, poll: true};
+              if (!hit) break;
+              inFlight.splice(hit.idx, 1);
+              const [doneOrig] = inFlightIdxs.splice(hit.idx, 1);
+              if (hit.result) out[doneOrig] = hit.result;
+              else fallback.push(doneOrig);
+            }
+            while (inFlight.length < workers && nextPos < indices.length) {
+              const nextOrig = indices[nextPos++];
+              inFlight.push(tasks[nextOrig]);
+              inFlightIdxs.push(nextOrig);
+              yield {offload: 'prefetch', tasks: [tasks[nextOrig]]};
+            }
+          }
+        }
+        out[origIdx] = stepRes.value;
+      } finally {
+        if (!stepRes?.done) stepGen.return?.();
+      }
+      continue;
+    }
+    if (runLocal && fallback.length) {
+      const origIdx = fallback.pop(), t = tasks[origIdx];
+      if (!(t.pixels && t.pixels.byteLength === 0)) out[origIdx] = yield* runLocal(t);
+      continue;
+    }
+    if (!inFlight.length) break;
+    const won = yield {offload: 'race', tasks: inFlight};
+    if (!won) {
+      for (const remIdx of inFlightIdxs.splice(0)) if (runLocal) fallback.push(remIdx);
+      inFlight.length = 0;
+      if (!fallback.length) break;
+      continue;
+    }
+    inFlight.splice(won.idx, 1);
+    const [doneOrig] = inFlightIdxs.splice(won.idx, 1);
+    if (won.result) out[doneOrig] = won.result;
+    else if (runLocal) fallback.push(doneOrig);
+  }
+  for (let i = 0; i < n; i++) tasks[i] = null;
+  return out;
+}
+function* runOffload(tasks) {
+  return yield* runSharedTasks(tasks, t => {
+    if (t.payload?.stage === 'forest-span' && t.payload.groupSlices?.some(s => s.pixels?.byteLength === 0)) return (function* () { return null; })();
+    return effortTenGroup(t.pixels ?? t.data, t.width, t.height, t.colorSpace, t.rect, t.part, t.shape, t.payload);
+  });
+}
 
-  const spans = [];
-  for (let i = 0; i < activeGroups.length;) {
-    const span = [activeGroups[i]];
-    let area = activeGroups[i].w * activeGroups[i].h;
-    const targetKey = activeGroups[i].chainKey;
-    while (i + span.length < activeGroups.length && span.length < MAX_SPAN_GROUPS) {
-      const nxt = activeGroups[i + span.length];
+function bfsLeaves(root) {
+  const queue = [root], leaves = [];
+  for (const node of queue) {
+    if (node.left) queue.push(node.left, node.right);
+    else leaves.push(node);
+  }
+  return leaves;
+}
+
+function remapStreamTree(node, ids) {
+  if (!node.left) return node;
+  const left = remapStreamTree(node.left, ids);
+  const right = remapStreamTree(node.right, ids);
+  const sv = node.property === 1 ? ids[Math.max(0, Math.min(ids.length - 1, node.splitval))] : node.splitval;
+  return sv === node.splitval && left === node.left && right === node.right ? node : {...node, splitval: sv, left, right};
+}
+
+function tileClusterCost(cl, U) {
+  if (!cl || !U) return 4000;
+  let bits = 0;
+  for (const m of cl.models) bits += m.bits;
+  const cnt = new Uint32Array(cl.configs.length);
+  for (let i = 0; i < U; i++) cnt[cl.of[i]]++;
+  let mapEnt = U > 1 ? U * Math.log2(U) : 0;
+  for (let c = 0; c < cnt.length; c++) if (cnt[c] > 1) mapEnt -= cnt[c] * Math.log2(cnt[c]);
+  return bits + mapEnt + 4000;
+}
+
+function forestTiles(width, height, dim = FOREST_DIM) {
+  const layout = groupLayout(width, height, dim);
+  if (width * height <= 4500000 || layout.groupsX * layout.groupsY < 6) {
+    return [{gx0: 0, gx1: layout.groupsX, gy0: 0, gy1: layout.groupsY, x: 0, y: 0, width, height}];
+  }
+  const yStepG = layout.groupsX === 1 ? 2 : 1;
+  const yBands = [];
+  for (let gy = 0; gy < layout.groupsY; gy += yStepG) {
+    const gy1 = Math.min(layout.groupsY, gy + yStepG);
+    const h = Math.min(height, gy1 * dim) - gy * dim;
+    if (yBands.length && h <= (layout.groupsX === 1 ? dim : 384) && gy1 === layout.groupsY) yBands[yBands.length - 1][1] = gy1;
+    else yBands.push([gy, gy1]);
+  }
+  const gx = layout.groupsX, cols = gx <= 3 ? 1 : Math.ceil(gx / 3);
+  const xSpans = [];
+  for (let c = 0; c < cols; c++) {
+    xSpans.push([Math.floor(c * gx / cols), Math.floor((c + 1) * gx / cols)]);
+  }
+  const tiles = [];
+  for (const [gy0, gy1] of yBands) {
+    const y = gy0 * dim, h = Math.min(height, gy1 * dim) - y;
+    for (const [gx0, gx1] of xSpans) {
+      const x = gx0 * dim, w = Math.min(width, gx1 * dim) - x;
+      tiles.push({gx0, gx1, gy0, gy1, x, y, width: w, height: h});
+    }
+  }
+  return tiles;
+}
+
+function snapConsensusChains(data, width, groups, layout) {
+  const keyCounts = new Map();
+  for (const g of groups) if (!g.flatOwn) keyCounts.set(g.chainKey, (keyCounts.get(g.chainKey) ?? 0) + 1);
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    if (g.flatOwn || !g.rctRanking?.length) continue;
+    const bestBits = g.rctRanking[0].bits, gx = g.gx, gy = g.gy;
+    const neigh = new Set();
+    if (gx > 0 && !groups[i - 1].flatOwn) neigh.add(groups[i - 1].chainKey);
+    if (gx + 1 < layout.groupsX && !groups[i + 1].flatOwn) neigh.add(groups[i + 1].chainKey);
+    if (gy > 0 && !groups[i - layout.groupsX].flatOwn) neigh.add(groups[i - layout.groupsX].chainKey);
+    if (gy + 1 < layout.groupsY && !groups[i + layout.groupsX].flatOwn) neigh.add(groups[i + layout.groupsX].chainKey);
+    if (neigh.has(g.chainKey)) continue;
+    let pick = null, pickScore = 0;
+    for (const cand of g.rctRanking) {
+      if (cand.bits > bestBits * 1.0012) break;
+      const cnt = keyCounts.get(cand.key) ?? 0;
+      const score = (neigh.has(cand.key) ? 1000 : 0) + cnt;
+      if (score > pickScore && (neigh.has(cand.key) || cnt >= 3)) { pickScore = score; pick = cand; }
+    }
+    if (pick && pick.key !== g.chainKey) {
+      g.chain = pick.chain;
+      g.chainKey = pick.key;
+      const words = pixelKeys(slicePixels(data, width, g.x, g.y, g.w, g.h));
+      g.wp = optimizeGroupWp(captureColourChain(words, g.w, 0, 0, g.w, g.h, g.chain), g.w, g.h);
+    }
+  }
+}
+
+function buildForestSpans(data, width, tileGroups, partialWidth = false, dryRun = false) {
+  const active = tileGroups.filter(g => !g.flatOwn), spans = [];
+  for (let i = 0; i < active.length;) {
+    const span = [active[i]];
+    let area = active[i].w * active[i].h;
+    const targetKey = active[i].chainKey;
+    while (i + span.length < active.length && span.length < MAX_SPAN_GROUPS) {
+      const nxt = active[i + span.length];
+      if (partialWidth && nxt.gy !== span[0].gy) break;
       if (area + nxt.w * nxt.h > MAX_SPAN_PIXELS) break;
       if (nxt.chainKey === targetKey) {
         span.push(nxt);
         area += nxt.w * nxt.h;
       } else {
-        const alt = nxt.rctRanking.find(r => r.key === targetKey);
-        if (alt && alt.bits <= nxt.rctRanking[0].bits * 1.0012) {
-          nxt.chain = span[0].chain;
-          nxt.chainKey = targetKey;
-          const words = pixelKeys(slicePixels(data, width, nxt.x, nxt.y, nxt.w, nxt.h));
-          nxt.wp = optimizeGroupWp(captureColourChain(words, nxt.w, 0, 0, nxt.w, nxt.h, nxt.chain), nxt.w, nxt.h, nxt.wpPresets ?? null, Boolean(nxt.fastWp));
+        const partial = nxt.w * nxt.h < 655360;
+        let alt = nxt.rctRanking.find(r => r.key === targetKey);
+        if (!alt && partial) {
+          alt = {chain: span[0].chain, key: targetKey, bits: scoreForestChain(slicePixels(data, width, nxt.x, nxt.y, nxt.w, nxt.h), nxt.w, nxt.h, span[0].chain, nxt.seedWp)};
+          nxt.rctRanking.push(alt);
+        }
+        const bestBits = nxt.rctRanking[0].bits;
+        const slack = partial ? Math.max(bestBits * 0.0012, 8000) : bestBits * 0.0012;
+        if (alt && alt.bits <= bestBits + slack) {
+          if (!dryRun) {
+            nxt.chain = span[0].chain;
+            nxt.chainKey = targetKey;
+            const words = pixelKeys(slicePixels(data, width, nxt.x, nxt.y, nxt.w, nxt.h));
+            nxt.wp = optimizeGroupWp(captureColourChain(words, nxt.w, 0, 0, nxt.w, nxt.h, nxt.chain), nxt.w, nxt.h);
+          }
           span.push(nxt);
           area += nxt.w * nxt.h;
         } else break;
@@ -222,18 +379,19 @@ function* encodeForestCandidateSteps(data, width, height, colorSpace, groups, la
     spans.push(span);
     i += span.length;
   }
+  return spans;
+}
 
-  const spanTrees = [[], [], []], spanCuts = [];
-  const allLeafNodes = [], activeLids = [], units = [];
+function* learnForestSpansSteps(data, width, spans, helped, progressBase, progressSpan) {
+  const spanData = new Array(spans.length);
   const learnOpts = {leaves: 6144, charge: 8, leafBits: 12, device: TOOLS.deviceTrees};
-
   for (let s0 = 0; s0 < spans.length; s0 += SPAN_BATCH) {
     const s1 = Math.min(spans.length, s0 + SPAN_BATCH);
     let helperReplies = null;
     if (helped && spans.length > 1) {
       const tasks = [];
       for (let s = s0; s < s1; s++) {
-        const sp = spans[s], spanMode = sp.some(g => g.spanMode === 'all14') ? 'all14' : 'mid10';
+        const sp = spans[s];
         tasks.push({
           kind: 'effort-ten',
           width: sp[0].w,
@@ -245,121 +403,187 @@ function* encodeForestCandidateSteps(data, width, height, colorSpace, groups, la
           payload: {
             stage: 'forest-span',
             chain: sp[0].chain,
-            spanMode,
-            groupSlices: sp.map(g => ({pixels: slicePixels(data, width, g.x, g.y, g.w, g.h), w: g.w, h: g.h, id: g.id, wp: g.wp})),
+            groupSlices: sp.map((g, i) => ({pixels: slicePixels(data, width, g.x, g.y, g.w, g.h), w: g.w, h: g.h, id: i, wp: g.wp})),
           },
         });
       }
-      yield {offload: 'prefetch', tasks};
-      helperReplies = [];
-      for (let k = 0; k < tasks.length; k++) {
-        const task = tasks[k];
-        tasks[k] = null;
-        helperReplies.push(yield {offload: 'run', task});
-      }
+      helperReplies = yield* runOffload(tasks);
     }
     for (let s = s0; s < s1; s++) {
       const sp = spans[s];
       let learned = helperReplies?.[s - s0];
       if (!learned?.trees) {
-        const spanMode = sp.some(g => g.spanMode === 'all14') ? 'all14' : 'mid10';
-        const slices = sp.map(g => ({pixels: slicePixels(data, width, g.x, g.y, g.w, g.h), w: g.w, h: g.h, id: g.id, wp: g.wp}));
-        learned = yield* learnForestSpanSteps(slices, sp[0].chain, {...learnOpts, spanMode});
+        const slices = sp.map((g, i) => ({pixels: slicePixels(data, width, g.x, g.y, g.w, g.h), w: g.w, h: g.h, id: i, wp: g.wp}));
+        learned = yield* learnForestSpanSteps(slices, sp[0].chain, learnOpts);
       }
       if (!learned?.trees) return null;
+      const nodes = [], lids = [], units = [], trees = [];
       for (let c = 0; c < 3; c++) {
         const tree = learned.trees[c], chUnits = learned.channelUnits[c];
         let localIdx = 0;
         const collect = n => {
           if (n.left) { collect(n.left); collect(n.right); }
           else {
-            const lid = allLeafNodes.length, u = chUnits[localIdx++];
-            n.leafId = lid;
-            allLeafNodes.push(n);
-            if (u) { activeLids.push(lid); units.push(u); }
+            const lid = nodes.length, u = chUnits[localIdx++];
+            n.unit = u;
+            nodes.push(n);
+            if (u) { lids.push(lid); units.push(u); }
           }
         };
         collect(tree);
-        spanTrees[c].push(tree);
+        trees.push(tree);
       }
-      if (s + 1 < spans.length) spanCuts.push(sp[sp.length - 1].id);
+      spanData[s] = {sp, nodes, lids, units, trees};
       if (helperReplies) helperReplies[s - s0] = null;
-      const frac = progressBase + progressSpan * (0.65 * ((s + 1) / spans.length));
-      if (yield frac) return null;
+      if (yield progressBase + progressSpan * ((s + 1) / spans.length)) return null;
     }
   }
+  return spanData;
+}
 
-  const L = allLeafNodes.length;
-  const clusters = bucketedLeafClusters(units, 255, 320, 6, 8);
-  if (!clusters) return null;
-  const fullOf = new Int32Array(L);
-  activeLids.forEach((lid, uIdx) => { fullOf[lid] = clusters.of[uIdx]; });
-
-  const channelRoots = [0, 1, 2].map(c => spans.length === 1 ? spanTrees[c][0] : intervals(1, spanCuts, i => spanTrees[c][i]));
-  const root = intervals(0, [0, 1], c => channelRoots[c]);
-  const global = new BitWriter(65536);
-  global.write(1, 1); global.write(1, 1);
-  const orderedLeaves = writeTreeAns(global, root);
-
-  const remap = new Int32Array(clusters.configs.length).fill(-1), order = [];
-  const contextMap = Uint8Array.from(orderedLeaves, lf => {
-    const g = fullOf[lf.leafId];
-    if (remap[g] < 0) { remap[g] = order.length; order.push(g); }
-    return remap[g];
-  });
-  const configs = order.map(g => clusters.configs[g]);
-  const H = configs.length;
-  for (let lid = 0; lid < L; lid++) allLeafNodes[lid].local = Math.max(0, remap[fullOf[lid]]);
-
-  if (single) {
-    const grp = groups[0];
-    const pixels = slicePixels(data, width, grp.x, grp.y, grp.w, grp.h);
-    const enc = encodeForestGroupSection(pixels, grp.w, grp.h, {
-      id: 0, chain: grp.chain, wp: grp.wp, trees: [spanTrees[0][0], spanTrees[1][0], spanTrees[2][0]],
-      configs, single: true, contextMap,
-    });
-    if (!enc) return grp.own ?? null;
-    const transforms = grp.chain.map(rctType => ({type: 'rct', beginC: 0, rctType}));
-    global.append(enc.ansHeader);
-    writeModularHeader(global, {useGlobalTree: true, transforms, weighted: grp.wp});
-    global.append(enc.dataW);
+function* emitForestFrameSteps(data, canvasW, canvasH, colorSpace, groups, layout, spanData, preCluster, helped, progressBase, progressSpan, placement = null) {
+  const numGroups = groups.length, dc = layout.dcGroupsX * layout.dcGroupsY, single = layout.single;
+  const crop = placement?.crop ?? null, canvas = placement?.canvas ?? {width: canvasW, height: canvasH};
+  const last = placement?.last ?? true, reference = placement?.reference ?? 0;
+  const writeHeader = placement?.writeHeader ?? true, wrapProfile = placement?.wrapProfile ?? true;
+  const packForest = secs => {
     const out = new BitWriter(256);
-    writeImageHeader(out, width, height, 3, false, {colorSpace: typeof colorSpace === 'object' ? 'srgb' : colorSpace});
-    writeModularFrameHeader(out, {alpha: false, shift: 3, last: true});
-    let file = assembleCodestream(out, [global.finish()]);
-    if (grp.own) {
-      const ownOut = new BitWriter(256);
-      writeImageHeader(ownOut, width, height, 3, false, {colorSpace: typeof colorSpace === 'object' ? 'srgb' : colorSpace});
-      writeModularFrameHeader(ownOut, {alpha: false, shift: 3, last: true});
-      const ownFile = assembleCodestream(ownOut, [grp.own]);
-      if (ownFile.length <= file.length) file = ownFile;
+    if (writeHeader) writeImageHeader(out, canvas.width, canvas.height, 3, false, {colorSpace: typeof colorSpace === 'object' ? 'srgb' : colorSpace});
+    writeModularFrameHeader(out, {alpha: false, shift: 3, ...(crop ? {crop, canvas} : {}), last, reference});
+    return assembleCodestream(out, secs);
+  };
+  const finishForest = file => (admitOutputSize(file.length), wrapProfile && typeof colorSpace === 'object' ? withProfileHeader(file, canvas.width, canvas.height, colorSpace) : file);
+  if (!spanData.length) return finishForest(packForest(single ? [groups[0].own] : [fallbackGlobalSection(), ...Array.from({length: dc + 1}, () => new Uint8Array(0)), ...groups.map(g => g.own)]));
+
+  const localIdxOf = new Map(), localIdOf = new Map();
+  for (let g = 0; g < numGroups; g++) {
+    localIdxOf.set(groups[g].g, g);
+    localIdOf.set(groups[g].g, single ? 0 : streamId(dc, g));
+  }
+  const allUnits = [];
+  for (const sd of spanData) for (const u of sd.units) allUnits.push(u);
+
+  const globalClInit = preCluster ?? bucketedLeafClusters(allUnits, 255, 320, 6, 8);
+  if (!globalClInit) return null;
+  const localPayloads = new Map(), globalIdxs = [];
+  let unitOffset = 0;
+  for (let s = 0; s < spanData.length; s++) {
+    const sd = spanData[s], uLen = sd.units.length;
+    let isolated = false;
+    if (!single && spanData.length > 1 && sd.sp.length === 1 && sd.sp[0].w * sd.sp[0].h >= 300000 && uLen > 0) {
+      let globalBits = 0;
+      for (let i = 0; i < uLen; i++) {
+        const u = sd.units[i], cl = globalClInit.of[unitOffset + i];
+        globalBits += scoreUnitUnderTable(u.values, u.counts, globalClInit.vts[cl], Infinity);
+      }
+      const localCl = bucketedLeafClusters(sd.units, 255, 320, 6, 8);
+      const localOverhead = Math.max(400, 2400 - (uLen / allUnits.length) * globalClInit.configs.length * 40);
+      const localBits = localCl ? localCl.models.reduce((acc, m) => acc + m.bits, 0) + localOverhead : Infinity;
+      if (localCl && localBits < globalBits) {
+        isolated = true;
+        const grp = sd.sp[0], gLoc = localIdxOf.get(grp.g), fullOf = new Int32Array(sd.nodes.length);
+        sd.lids.forEach((lid, uIdx) => { fullOf[lid] = localCl.of[uIdx]; });
+        for (let lid = 0; lid < sd.nodes.length; lid++) sd.nodes[lid].local = fullOf[lid];
+        const pruned = sd.trees.map(t => streamTreeOf(pruneTreeByAns(t, localCl.vts, 19.5), 0));
+        const ordered = bfsLeaves(intervals(0, [0, 1], c => pruned[c]));
+        const remap = new Int32Array(localCl.configs.length).fill(-1), order = [];
+        const contextMap = Uint8Array.from(ordered, lf => {
+          const cl = lf.local ?? 0;
+          if (remap[cl] < 0) { remap[cl] = order.length; order.push(cl); }
+          return remap[cl];
+        });
+        for (const lf of ordered) lf.local = Math.max(0, remap[lf.local ?? 0]);
+        const configs = refitPrunedConfigs(ordered, order.map(cl => localCl.configs[cl]));
+        for (const lf of ordered) lf.unit = null;
+        localPayloads.set(gLoc, {trees: pruned, configs, contextMap});
+      }
     }
-    admitOutputSize(file.length);
-    if (yield progressBase + progressSpan) return file;
-    return typeof colorSpace === 'object' ? withProfileHeader(file, width, height, colorSpace) : file;
+    if (!isolated) globalIdxs.push(s);
+    unitOffset += uLen;
   }
 
-  const freqs = Array.from({length: H}, () => new Uint32Array(256));
-  for (let uIdx = 0; uIdx < units.length; uIdx++) {
-    const lid = activeLids[uIdx], h = allLeafNodes[lid].local, cfg = configs[h];
-    const {values, counts} = units[uIdx], f = freqs[h];
-    for (let k = 0; k < values.length; k++) {
-      hybridToken(cfg, values[k], SP);
-      f[SP[0]] += counts[k];
+  let globalBytes, shaped = null, globalConfigs = null;
+  const spanTrees = [[], [], []], spanOfGroup = new Int32Array(numGroups).fill(-1);
+  if (!globalIdxs.length) {
+    globalBytes = fallbackGlobalSection();
+  } else {
+    const gNodes = [], gLids = [], gUnits = [], spanCuts = [];
+    for (let gi = 0; gi < globalIdxs.length; gi++) {
+      const sd = spanData[globalIdxs[gi]], spIds = sd.sp.map(g => localIdOf.get(g.g));
+      for (let c = 0; c < 3; c++) spanTrees[c].push(sd.sp.length > 1 ? remapStreamTree(sd.trees[c], spIds) : sd.trees[c]);
+      for (const nd of sd.nodes) {
+        const lid = gNodes.length;
+        gNodes.push(nd);
+        if (nd.unit) { gLids.push(lid); gUnits.push(nd.unit); }
+      }
+      for (const g of sd.sp) spanOfGroup[localIdxOf.get(g.g)] = gi;
+      if (gi + 1 < globalIdxs.length) spanCuts.push(spIds[spIds.length - 1]);
     }
+    const clusters = localPayloads.size ? bucketedLeafClusters(gUnits, 255, 320, 6, 8) : globalClInit;
+    if (!clusters) return null;
+    const fullOf = new Int32Array(gNodes.length);
+    gLids.forEach((lid, uIdx) => { fullOf[lid] = clusters.of[uIdx]; });
+    for (let lid = 0; lid < gNodes.length; lid++) gNodes[lid].local = fullOf[lid];
+    for (let c = 0; c < 3; c++) {
+      for (let gi = 0; gi < globalIdxs.length; gi++) spanTrees[c][gi] = pruneTreeByAns(spanTrees[c][gi], clusters.vts, 19.5);
+    }
+
+    const channelRoots = [0, 1, 2].map(c => globalIdxs.length === 1 ? spanTrees[c][0] : intervals(1, spanCuts, i => spanTrees[c][i]));
+    const root = intervals(0, [0, 1], c => channelRoots[c]);
+    const global = new BitWriter(65536);
+    global.write(1, 1); global.write(1, 1);
+    const orderedLeaves = writeTreeAns(global, root);
+
+    const remap = new Int32Array(clusters.configs.length).fill(-1), order = [];
+    const contextMap = Uint8Array.from(orderedLeaves, lf => {
+      const g = lf.local ?? 0;
+      if (remap[g] < 0) { remap[g] = order.length; order.push(g); }
+      return remap[g];
+    });
+    for (const lf of orderedLeaves) lf.local = Math.max(0, remap[lf.local ?? 0]);
+    const configs = refitPrunedConfigs(orderedLeaves, order.map(g => clusters.configs[g]));
+    const H = configs.length;
+
+    if (single) {
+      const grp = groups[0];
+      const pixels = slicePixels(data, canvasW, grp.x, grp.y, grp.w, grp.h);
+      const enc = encodeForestGroupSection(pixels, grp.w, grp.h, {
+        id: 0, chain: grp.chain, wp: grp.wp, trees: [spanTrees[0][0], spanTrees[1][0], spanTrees[2][0]],
+        configs, single: true, contextMap,
+      });
+      if (!enc) return grp.own ? finishForest(packForest([grp.own])) : null;
+      const transforms = grp.chain.map(rctType => ({type: 'rct', beginC: 0, rctType}));
+      global.append(enc.ansHeader);
+      writeModularHeader(global, {useGlobalTree: true, transforms, weighted: grp.wp});
+      global.append(enc.dataW);
+      let file = packForest([global.finish()]);
+      if (grp.own) { const ownFile = packForest([grp.own]); if (ownFile.length <= file.length) file = ownFile; }
+      admitOutputSize(file.length);
+      if (yield progressBase + progressSpan) return file;
+      return finishForest(file);
+    }
+
+    const freqs = Array.from({length: H}, () => new Uint32Array(256));
+    for (const lf of orderedLeaves) {
+      if (!lf.unit) continue;
+      const h = lf.local, cfg = configs[h], {values, counts} = lf.unit, f = freqs[h];
+      for (let k = 0; k < values.length; k++) {
+        hybridToken(cfg, values[k], SP);
+        f[SP[0]] += counts[k];
+      }
+      lf.unit = null;
+    }
+    const ansHeader = new BitWriter(1024);
+    shaped = shapeGlobalForestAns(ansHeader, contextMap, configs, freqs);
+    if (!shaped) return null;
+    globalConfigs = configs;
+    global.append(ansHeader);
+    writeModularHeader(global);
+    global.write(16, 0); global.write(16, 0x13);
+    globalBytes = global.finish();
   }
-  const ansHeader = new BitWriter(1024);
-  const shaped = shapeGlobalForestAns(ansHeader, contextMap, configs, freqs);
-  if (!shaped) return null;
-  global.append(ansHeader);
-  writeModularHeader(global);
-  global.write(16, 0); global.write(16, 0x13);
-  const globalBytes = global.finish();
   let totalBytes = globalBytes.length;
   admitOutputSize(totalBytes);
-
-  const spanOfGroup = new Int32Array(numGroups).fill(-1);
-  spans.forEach((sp, sIdx) => { for (const g of sp) spanOfGroup[g.g] = sIdx; });
 
   const sectionBytes = new Array(numGroups);
   for (let g0 = 0; g0 < numGroups; g0 += SECTION_BATCH) {
@@ -368,52 +592,54 @@ function* encodeForestCandidateSteps(data, width, height, colorSpace, groups, la
     if (helped) {
       const tasks = [];
       for (let g = g0; g < g1; g++) {
-        const grp = groups[g], sIdx = spanOfGroup[g];
-        if (sIdx < 0) { tasks.push(null); continue; }
-        const treesForGroup = [0, 1, 2].map(c => streamTreeOf(spanTrees[c][sIdx], grp.id));
+        const grp = groups[g], lp = localPayloads.get(g), sIdx = spanOfGroup[g], gId = localIdOf.get(grp.g);
+        if (!lp && sIdx < 0) { tasks.push(null); continue; }
         tasks.push({
           kind: 'effort-ten',
-          pixels: slicePixels(data, width, grp.x, grp.y, grp.w, grp.h),
+          pixels: slicePixels(data, canvasW, grp.x, grp.y, grp.w, grp.h),
           width: grp.w,
           height: grp.h,
           colorSpace: 'srgb',
           rect: {stage: 'forest-section', g},
           part: 0,
           shape: {colour: 3, alpha: false, channels: 3},
-          payload: {
+          payload: lp ? {
             stage: 'forest-section',
-            id: grp.id,
+            id: gId,
             chain: grp.chain,
             wp: grp.wp,
-            trees: treesForGroup,
-            configs,
+            trees: lp.trees,
+            configs: lp.configs,
+            contextMap: lp.contextMap,
+            local: true,
+          } : {
+            stage: 'forest-section',
+            id: gId,
+            chain: grp.chain,
+            wp: grp.wp,
+            trees: [0, 1, 2].map(c => streamTreeOf(spanTrees[c][sIdx], gId)),
+            configs: globalConfigs,
             shapeCounts: shaped.shapeCounts,
             logAlphabet: shaped.logAlphabet,
             single: false,
           },
         });
       }
-      const realTasks = tasks.filter(Boolean);
-      if (realTasks.length) yield {offload: 'prefetch', tasks: realTasks};
-      helperSecs = [];
-      for (let k = 0; k < tasks.length; k++) {
-        const task = tasks[k];
-        tasks[k] = null;
-        helperSecs.push(task ? (yield {offload: 'run', task}) : null);
-      }
+      helperSecs = yield* runOffload(tasks);
     }
     for (let g = g0; g < g1; g++) {
-      const grp = groups[g], sIdx = spanOfGroup[g];
-      if (sIdx < 0) {
+      const grp = groups[g], lp = localPayloads.get(g), sIdx = spanOfGroup[g], gId = localIdOf.get(grp.g);
+      if (!lp && sIdx < 0) {
         sectionBytes[g] = grp.own;
       } else {
         let sec = helperSecs?.[g - g0]?.bytes;
         if (!(sec instanceof Uint8Array)) {
-          const pixels = slicePixels(data, width, grp.x, grp.y, grp.w, grp.h);
-          const treesForGroup = [0, 1, 2].map(c => streamTreeOf(spanTrees[c][sIdx], grp.id));
-          sec = encodeForestGroupSection(pixels, grp.w, grp.h, {
-            id: grp.id, chain: grp.chain, wp: grp.wp, trees: treesForGroup,
-            configs, shapes: shaped.shapes, single: false,
+          const pixels = slicePixels(data, canvasW, grp.x, grp.y, grp.w, grp.h);
+          sec = encodeForestGroupSection(pixels, grp.w, grp.h, lp ? {
+            id: gId, chain: grp.chain, wp: grp.wp, trees: lp.trees, configs: lp.configs, contextMap: lp.contextMap, local: true,
+          } : {
+            id: gId, chain: grp.chain, wp: grp.wp, trees: [0, 1, 2].map(c => streamTreeOf(spanTrees[c][sIdx], gId)),
+            configs: globalConfigs, shapes: shaped.shapes, single: false,
           })?.bytes;
         }
         if (!(sec instanceof Uint8Array)) {
@@ -428,26 +654,76 @@ function* encodeForestCandidateSteps(data, width, height, colorSpace, groups, la
       admitOutputSize(totalBytes);
       if (helperSecs) helperSecs[g - g0] = null;
     }
-    const frac = progressBase + progressSpan * (0.65 + 0.35 * (g1 / numGroups));
-    if (yield frac) return null;
+    if (yield progressBase + progressSpan * (g1 / numGroups)) return null;
   }
 
-  const out = new BitWriter(256);
-  writeImageHeader(out, width, height, 3, false, {colorSpace: typeof colorSpace === 'object' ? 'srgb' : colorSpace});
-  writeModularFrameHeader(out, {alpha: false, shift: 3, last: true});
-  const file = assembleCodestream(out, [
-    globalBytes,
-    ...Array.from({length: dc + 1}, () => new Uint8Array(0)),
-    ...sectionBytes,
-  ]);
-  admitOutputSize(file.length);
-  return typeof colorSpace === 'object' ? withProfileHeader(file, width, height, colorSpace) : file;
+  return finishForest(packForest([globalBytes, ...Array.from({length: dc + 1}, () => new Uint8Array(0)), ...sectionBytes]));
 }
 
-function* forestFileSteps(data, width, height, colorSpace, made, helped) {
-  const dim = FOREST_DIM, layout = groupLayout(width, height, dim), numGroups = layout.groupsX * layout.groupsY;
-  const dc = layout.dcGroupsX * layout.dcGroupsY, single = layout.single;
+function* encodeForestCandidateSteps(data, width, height, colorSpace, groups, layout, helped, progressBase, progressSpan) {
+  const spans = buildForestSpans(data, width, groups, false);
+  const spanData = spans.length ? yield* learnForestSpansSteps(data, width, spans, helped, progressBase, progressSpan * 0.65) : [];
+  if (!spanData) return null;
+  return yield* emitForestFrameSteps(data, width, height, colorSpace, groups, layout, spanData, null, helped, progressBase + progressSpan * 0.65, progressSpan * 0.35);
+}
 
+function mergeForestTilesRd(nodes, canvasW, canvasH, dim) {
+  const makeNode = (gx0, gx1, gy0, gy1, spans) => {
+    const sorted = spans.slice().sort((a, b) => a.sp[0].g - b.sp[0].g);
+    const units = [];
+    for (const sd of sorted) for (const u of sd.units) units.push(u);
+    const cl = units.length ? bucketedLeafClusters(units, 255, 320, 6, 8) : null;
+    const x = gx0 * dim, y = gy0 * dim;
+    return {
+      gx0, gx1, gy0, gy1, x, y,
+      width: Math.min(canvasW, gx1 * dim) - x,
+      height: Math.min(canvasH, gy1 * dim) - y,
+      spans: sorted, units, cl, cost: tileClusterCost(cl, units.length),
+    };
+  };
+  let cur = nodes.slice();
+  const cache = new Map();
+  const tryMerge = (a, b) => {
+    const gx0 = a.gx0, gx1 = b.gx1, gy0 = a.gy0, gy1 = b.gy1;
+    const key = `${gx0},${gx1},${gy0},${gy1}`;
+    let m = cache.get(key);
+    if (!m) { m = makeNode(gx0, gx1, gy0, gy1, [...a.spans, ...b.spans]); cache.set(key, m); }
+    return m;
+  };
+  for (;;) {
+    let bestGain = -1, bestI = -1, bestJ = -1, bestMerged = null;
+    for (let i = 0; i < cur.length; i++) {
+      for (let j = i + 1; j < cur.length; j++) {
+        let a = cur[i], b = cur[j];
+        const horiz = a.gy0 === b.gy0 && a.gy1 === b.gy1 && (a.gx1 === b.gx0 || b.gx1 === a.gx0);
+        const vert = a.gx0 === b.gx0 && a.gx1 === b.gx1 && (a.gy1 === b.gy0 || b.gy1 === a.gy0);
+        if (!horiz && !vert) continue;
+        if ((horiz && b.gx1 === a.gx0) || (vert && b.gy1 === a.gy0)) [a, b] = [b, a];
+        const m = tryMerge(a, b);
+        const gain = a.cost + b.cost - m.cost;
+        if (gain >= 0 && gain > bestGain) { bestGain = gain; bestI = i; bestJ = j; bestMerged = m; }
+      }
+    }
+    if (!bestMerged) break;
+    cur.splice(bestJ, 1);
+    cur[bestI] = bestMerged;
+  }
+  if (cur.length > 1) {
+    const allSpans = cur.flatMap(n => n.spans);
+    let gx0 = Infinity, gx1 = 0, gy0 = Infinity, gy1 = 0, sumCost = 0;
+    for (const n of cur) {
+      if (n.gx0 < gx0) gx0 = n.gx0; if (n.gx1 > gx1) gx1 = n.gx1;
+      if (n.gy0 < gy0) gy0 = n.gy0; if (n.gy1 > gy1) gy1 = n.gy1;
+      sumCost += n.cost;
+    }
+    const full = makeNode(gx0, gx1, gy0, gy1, allSpans);
+    if (full.cost <= sumCost) return [full];
+  }
+  return cur.sort((a, b) => a.gy0 - b.gy0 || a.gx0 - b.gx0);
+}
+
+function* probeForestTileGroups(data, width, height, layout, made, helped, progressBase, progressSpan) {
+  const dim = FOREST_DIM, numGroups = layout.groupsX * layout.groupsY, dc = layout.dcGroupsX * layout.dcGroupsY, single = layout.single;
   const groups = new Array(numGroups);
   for (let g0 = 0; g0 < numGroups; g0 += PROBE_BATCH) {
     const g1 = Math.min(numGroups, g0 + PROBE_BATCH);
@@ -465,31 +741,101 @@ function* forestFileSteps(data, width, height, colorSpace, made, helped) {
           rect: {stage: 'forest-probe', g},
           part: 0,
           shape: made.shape,
-          payload: {stage: 'forest-probe', cands: made.cands, fallbackRank: made.ranked.slice(0, 2), ranked: Array.from(made.ranked.slice(0, 3))},
+          payload: {stage: 'forest-probe', cands: made.cands, ranked: Array.from(made.ranked), estimate: made.estimate, framePixels: width * height},
         });
       }
-      yield {offload: 'prefetch', tasks};
-      probedBatch = [];
-      for (let k = 0; k < tasks.length; k++) {
-        const task = tasks[k];
-        tasks[k] = null;
-        probedBatch.push(yield {offload: 'run', task});
-      }
+      probedBatch = yield* runOffload(tasks);
     }
     for (let g = g0; g < g1; g++) {
       const [gx, gy, gw, gh] = groupRect(layout, width, height, g, dim);
       let probed = probedBatch?.[g - g0];
       if (!probed?.chain) {
-        probed = probeForestGroup(slicePixels(data, width, gx, gy, gw, gh), gw, gh, made.cands, made.shape, made.fallbackLevel, made.ranked.slice(0, 3));
+        probed = probeForestGroup(slicePixels(data, width, gx, gy, gw, gh), gw, gh, made.cands, made.shape, made.fallbackLevel);
       }
       groups[g] = {
-        g, x: gx, y: gy, w: gw, h: gh,
+        g, gx: g % layout.groupsX, gy: (g / layout.groupsX) | 0, x: gx, y: gy, w: gw, h: gh,
         id: single ? 0 : streamId(dc, g),
         ...probed,
       };
       if (probedBatch) probedBatch[g - g0] = null;
     }
-    if (yield 0.15 * (g1 / numGroups)) return null;
+    if (yield progressBase + progressSpan * (g1 / numGroups)) return null;
+  }
+  return groups;
+}
+
+function* forestFileSteps(data, width, height, colorSpace, made, helped) {
+  const dim = FOREST_DIM, layout = groupLayout(width, height, dim), single = layout.single;
+  const tiles = forestTiles(width, height, dim);
+  const groups = yield* probeForestTileGroups(data, width, height, layout, made, helped, 0, 0.15);
+  if (!groups) return null;
+
+  let useTiles = tiles.length > 1;
+  if (useTiles) {
+    const globalSpanCount = buildForestSpans(data, width, groups, false, true).length;
+    let tiledSpanCount = 0;
+    for (const tile of tiles) {
+      const tGroups = [];
+      for (let gy = tile.gy0; gy < tile.gy1; gy++) {
+        for (let gx = tile.gx0; gx < tile.gx1; gx++) tGroups.push(groups[gy * layout.groupsX + gx]);
+      }
+      tiledSpanCount += buildForestSpans(data, width, tGroups, tile.gx1 - tile.gx0 < layout.groupsX, true).length;
+    }
+    if (tiledSpanCount > globalSpanCount) useTiles = false;
+  }
+
+  if (useTiles) {
+    snapConsensusChains(data, width, groups, layout);
+    const allSpans = [], tileSpanCounts = [];
+    for (const tile of tiles) {
+      const tGroups = [];
+      for (let gy = tile.gy0; gy < tile.gy1; gy++) {
+        for (let gx = tile.gx0; gx < tile.gx1; gx++) tGroups.push(groups[gy * layout.groupsX + gx]);
+      }
+      const sp = buildForestSpans(data, width, tGroups, tile.gx1 - tile.gx0 < layout.groupsX);
+      tileSpanCounts.push(sp.length);
+      for (const s of sp) allSpans.push(s);
+    }
+    const allSpanData = allSpans.length ? yield* learnForestSpansSteps(data, width, allSpans, helped, 0.15, 0.50) : [];
+    if (!allSpanData) return null;
+    const atomicNodes = [];
+    let sOff = 0;
+    for (let t = 0; t < tiles.length; t++) {
+      const tile = tiles[t], spans = allSpanData.slice(sOff, sOff + tileSpanCounts[t]);
+      sOff += tileSpanCounts[t];
+      const units = [];
+      for (const sd of spans) for (const u of sd.units) units.push(u);
+      const cl = units.length ? bucketedLeafClusters(units, 255, 320, 6, 8) : null;
+      atomicNodes.push({...tile, spans, units, cl, cost: tileClusterCost(cl, units.length)});
+    }
+    const chosen = mergeForestTilesRd(atomicNodes, width, height, dim);
+    if (yield 0.68) return null;
+    if (chosen.length === 1) {
+      return yield* emitForestFrameSteps(data, width, height, colorSpace, groups, layout, chosen[0].spans, chosen[0].cl, helped, 0.68, 0.32);
+    }
+    const frames = [], plainSpace = typeof colorSpace === 'object' ? 'srgb' : colorSpace;
+    let totalBytes = 0;
+    for (let t = 0; t < chosen.length; t++) {
+      const tile = chosen[t], tileGroups = [];
+      for (let gy = tile.gy0; gy < tile.gy1; gy++) {
+        for (let gx = tile.gx0; gx < tile.gx1; gx++) tileGroups.push(groups[gy * layout.groupsX + gx]);
+      }
+      const tileLayout = groupLayout(tile.width, tile.height, dim);
+      const last = t === chosen.length - 1;
+      const p0 = 0.68 + 0.32 * (t / chosen.length), pSpan = 0.32 / chosen.length;
+      const frame = yield* emitForestFrameSteps(data, width, height, plainSpace, tileGroups, tileLayout, tile.spans, tile.cl, helped, p0, pSpan, {
+        crop: {x: tile.x, y: tile.y, width: tile.width, height: tile.height},
+        canvas: {width, height}, last, reference: last ? 0 : 1, writeHeader: t === 0, wrapProfile: false,
+      });
+      if (!frame) return null;
+      frames.push(frame);
+      totalBytes += frame.length;
+      admitOutputSize(totalBytes);
+    }
+    const file = new Uint8Array(totalBytes);
+    frames.reduce((at, f) => { file.set(f, at); return at + f.length; }, 0);
+    admitOutputSize(file.length);
+    return typeof colorSpace === 'object' ? withProfileHeader(file, width, height, colorSpace) : file;
   }
 
   const tryRunnerUp = single && width * height <= 524288 && !groups[0].flatOwn;
@@ -502,7 +848,7 @@ function* forestFileSteps(data, width, height, colorSpace, made, helped) {
 
   const g0 = groups[0];
   const words = pixelKeys(slicePixels(data, width, g0.x, g0.y, g0.w, g0.h));
-  const altWp = optimizeGroupWp(captureColourChain(words, g0.w, 0, 0, g0.w, g0.h, altEntry.chain), g0.w, g0.h, null, Boolean(g0.fastWp));
+  const altWp = optimizeGroupWp(captureColourChain(words, g0.w, 0, 0, g0.w, g0.h, altEntry.chain), g0.w, g0.h);
   const altGroup = {...g0, chain: altEntry.chain, chainKey: altEntry.key, wp: altWp};
   const secondFile = yield* encodeForestCandidateSteps(data, width, height, colorSpace, [altGroup], layout, helped, 0.60, 0.40);
   if (!firstFile) return secondFile;
@@ -519,11 +865,11 @@ export function* effortTenFile(data, width, height, colorSpace, helped = false) 
 
 export function* effortTenGroup(data, width, height, colorSpace, rect, part, shape, payload) {
   if (payload?.stage === 'forest-probe') {
-    const fallbackLevel = losslessLevel(3, payload.fallbackRank, undefined, width * height);
-    return probeForestGroup(data, width, height, payload.cands, shape ?? {colour: 3, alpha: false, channels: 3}, fallbackLevel, payload.ranked ?? null);
+    const fallbackLevel = losslessLevel(3, payload.ranked, payload.estimate, payload.framePixels);
+    return probeForestGroup(data, width, height, payload.cands, shape ?? {colour: 3, alpha: false, channels: 3}, fallbackLevel);
   }
   if (payload?.stage === 'forest-span') {
-    return yield* learnForestSpanSteps(payload.groupSlices, payload.chain, {leaves: 6144, charge: 8, leafBits: 12, spanMode: payload.spanMode, device: TOOLS.deviceTrees});
+    return yield* learnForestSpanSteps(payload.groupSlices, payload.chain, {leaves: 6144, charge: 8, leafBits: 12, device: TOOLS.deviceTrees});
   }
   if (payload?.stage === 'forest-section') {
     return encodeForestGroupSection(data, width, height, payload);
@@ -543,12 +889,12 @@ export function* effortTenGroup(data, width, height, colorSpace, rect, part, sha
 
 function* groupTasks(data, width, height, colorSpace, ask, count) {
   const tasks = ask.rects.flatMap(rect => Array.from({length: count}, (_, part) => ({kind: 'effort-ten', data, width, height, colorSpace, rect, part, shape: ask.shape})));
-  yield {offload: 'prefetch', tasks};
+  const results = yield* runSharedTasks(tasks, t => effortTenGroup(t.data, t.width, t.height, t.colorSpace, t.rect, t.part, t.shape), width * height <= 65536);
   const sections = [], choices = [];
   for (let r = 0; r < ask.rects.length; r++) {
     let best = null;
     for (let part = 0; part < count; part++) {
-      const written = yield {offload: 'run', task: tasks[r * count + part]};
+      const written = results[r * count + part];
       if (!(written?.bytes instanceof Uint8Array)) return null;
       if (!best || written.bytes.length < best.bytes.length) best = written;
     }
@@ -565,14 +911,8 @@ export function* effortTenTree(data, width, height, colorSpace, groups, channel)
 
 function* treeTasks(data, width, height, colorSpace, {asks}) {
   const tasks = asks.map(({groups, channel}) => ({kind: 'effort-ten-tree', data, width, height, colorSpace, groups, channel}));
-  yield {offload: 'prefetch', tasks};
-  const trees = [];
-  for (const task of tasks) {
-    const tree = yield {offload: 'run', task};
-    if (!tree) return null;
-    trees.push(tree);
-  }
-  return trees;
+  const trees = yield* runSharedTasks(tasks, t => effortTenTree(t.data, t.width, t.height, t.colorSpace, t.groups, t.channel));
+  return trees.every(Boolean) ? trees : null;
 }
 
 function tenRects(width, height) {

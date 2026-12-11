@@ -1,6 +1,6 @@
 # JPEG XL exports for SnapDOM 3
 
-This example uses rapier-jxl 8.4.0 or later. Copy `jxl.js` and `jxl.d.ts` together, then use SnapDOM's plug-in interface:
+This example uses jpegxl 9.0.0 or later (`jpegxl/page-rects`, `jpegxl/capture-complete` by default, and `jpegxl/decode` for display fallback). Copy `jxl.js` and `jxl.d.ts` together, then use SnapDOM's plug-in interface:
 
 ```js
 import {snapdom} from '@zumer/snapdom';
@@ -27,13 +27,13 @@ unless you set `backgroundColor`. Crop a capture with SnapDOM's `clip`.
 
 ## Options and defaults
 
-The port uses these names throughout 8.x. The runtime and TypeScript checks beside the source protect this boundary.
+The port uses these names throughout 9.x. The runtime and TypeScript checks beside the source protect this boundary.
 
 | `jxl()` option | Default | Meaning |
 | --- | --- | --- |
 | `module` | `'jpegxl/capture-complete'` | Capture-complete carries efforts 1–9. `'jpegxl/capture'` carries exact capture at 1–5. `'jpegxl/upload'` carries photographic capture at 1–3. The last two need their `codec`. |
 | `codec` | `jpegxl/capture-complete`, loaded when the plug-in is created | The capture module you imported, or any object with its `prepare` and `capture`. |
-| `effort` | The module's default, 3 | Default for each export. That export's `effort` overrides it. |
+| `effort` | The module's default, 3 | Default for each export. That export's `effort` overrides it. Default Effort 3 is fast but does not make the smallest files. A higher effort like Rapier's default Effort 7 takes longer to make significantly smaller files. |
 | `webgpu` | Omitted | `jpegxl/capture-complete` only: left out, it uses a device where it helps. `false` turns it off. `'required'` refuses without one. `jpegxl/capture` and `jpegxl/upload` run on WebAssembly and refuse it. |
 
 Helpers are the module's own setting: `import {configure} from 'jpegxl/capture-complete'; configure({helpers: true});`.
@@ -94,6 +94,8 @@ Exports read `context.meta`'s `contentX`, `contentY`, `vbW`, `vbH`, `clip`, `tar
 file: of the drawn canvas for an exact capture, of the decoded file for a lossy one. The saved Blob remains JPEG XL. Downloads use a file
 share sheet where supported on iOS, otherwise a browser download.
 
-`jxl.d.ts` exports `jxl`, `JxlOptions`, `JxlExportOptions`, `JxlContext`, `JxlPlugin`, `SnapDOMExports`,
-`CaptureEncoder`, `CaptureHelpers`, `CaptureModule`, `LeanCaptureModule`, `CompleteCaptureModule`, `CaptureEffort`,
+`jxl.d.ts` exports `jxl`, `JxlOptions`, `JxlExportOptions`, `JxlRecord`, `JxlContext`, `JxlPlugin`, `SnapDOMExports`,
+`CaptureEncoder`, `CompleteWebGPU`, `CaptureModule`, `LeanCaptureModule`, `CompleteCaptureModule`, `CaptureEffort`,
 `UploadEffort`, and `Effort`. It adds the three JPEG XL result methods to SnapDOM's `CaptureResult` type.
+
+Feedback: https://rapier.website/feedback

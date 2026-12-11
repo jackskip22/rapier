@@ -4,7 +4,7 @@ import {Progress} from '@cloudflare/kumo/primitives/progress';
 import {NumberField} from '@cloudflare/kumo/primitives/number-field';
 import {apiFetch} from 'emdash/plugin-utils';
 import {createApi, check, createLibraryClient, createQueue, createSettings, rewriteAndRead, workerResult} from './admin-work.mjs';
-import {DEFAULTS} from './media-settings.mjs';
+import {DEFAULTS, VERSION} from './media-settings.mjs';
 import {deliveryWidths} from './deliver.mjs';
 import {originalResponse} from './read-all.mjs';
 import {WORDS, words} from './media-words.mjs';
@@ -646,6 +646,40 @@ function Settings({settings, save, error, loaded, retry, draft}) {
     error && (!loaded || error.phase?.startsWith('originals-')) && h(Button, {variant: 'secondary', onClick: retry}, WORDS.retry));
 }
 
+function feedbackLink(kind, message) {
+  const text = String(message ?? '').trim(), utf8 = new TextEncoder();
+  if (!text) throw new Error(WORDS.feedbackEmpty);
+  if (text.length > 1600 || utf8.encode(text).length > 3000) throw new Error(WORDS.feedbackLong);
+  const random = crypto.getRandomValues(new Uint8Array(16));
+  random[6] = random[6] & 15 | 64; random[8] = random[8] & 63 | 128;
+  const hex = Array.from(random, value => value.toString(16).padStart(2, '0')).join('');
+  const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  let binary = '';
+  for (const value of utf8.encode(JSON.stringify({kind, message: text, id, version: VERSION, source: 'jxl-emdash'}))) binary += String.fromCharCode(value);
+  return 'https://rapier.website/feedback#r=' + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+export function Feedback() {
+  const [kind, setKind] = useState('bug'), [message, setMessage] = useState(''), [problem, setProblem] = useState('');
+  function report() {
+    try {
+      const link = document.createElement('a');
+      Object.assign(link, {href: feedbackLink(kind, message), target: '_blank', rel: 'noopener noreferrer'});
+      document.body.appendChild(link); link.click(); link.remove(); setProblem('');
+    } catch (error) { setProblem(error.message); }
+  }
+  return h(Card, {title: WORDS.feedback, id: 'rapier-feedback', style: {gap: 12}},
+    h('div', {role: 'group', 'aria-label': WORDS.feedback}, h(Tabs, {variant: 'segmented', value: kind, onValueChange: setKind, className: 'w-full', listClassName: 'w-full',
+      tabs: [['bug', WORDS.feedbackBug], ['idea', WORDS.feedbackIdea], ['other', WORDS.feedbackOther]].map(([value, label]) => ({value, label, className: 'flex-1',
+        render: props => h('button', {...props, style: {...props.style, flex: '1 1 0', justifyContent: 'center'}, id: `rapier-feedback-${value}`})}))})),
+    h('label', {htmlFor: 'rapier-feedback-message', className: 'text-sm'}, WORDS.feedbackAsk),
+    h('textarea', {id: 'rapier-feedback-message', rows: 4, maxLength: 1600, placeholder: WORDS.feedbackHint, value: message,
+      className: 'border border-kumo-line text-kumo-default', style: {width: '100%', padding: 10, borderRadius: 8, background: 'transparent', font: 'inherit', resize: 'vertical'},
+      onChange: event => { setMessage(event.target.value); setProblem(''); }}),
+    h('p', {className: 'text-sm text-kumo-subtle'}, WORDS.feedbackHelp),
+    problem && h('p', {role: 'alert'}, problem),
+    h('div', {style: line}, h(Button, {variant: 'secondary', onClick: report}, WORDS.feedbackReport)));
+}
+
 function ImportExport({open, setOpen, ready, refresh, setImportBusy, blocked}) {
   const queue = useQueue(), input = useRef(), [found, setFound] = useState(null), [message, setMessage] = useState(null);
   async function choose(event) {
@@ -714,6 +748,7 @@ function ImagesPage() {
       loaded: settingsState.loaded, draft: setDraft, retry: () => settingsError || !settingsState.loaded
         ? void writer.current?.load().catch(() => {}) : originals.retry()}),
     h(Recent, {images, ready}),
+    h(Feedback),
     h('footer', {className: 'text-sm text-kumo-subtle', style: {...line, justifyContent: 'center', gap: 8, paddingBlock: 2}},
       originals.loaded && h(Switch, {id: 'rapier-originals', size: 'sm', 'aria-label': WORDS.originals,
         ...originalsControl(originals), onCheckedChange: originals.setKeep}),

@@ -6,9 +6,9 @@ import {QUANT_PARAM_LIBRARY} from './quantization-defaults.mjs';
 import {buildCode, uintConfig, writeHybrid} from './prefix.mjs';
 
 const QUANT_PARAM_MODES = ['library', 'identity', 'dct2', 'dct4', 'dct4x8', 'afv', 'dct'];
-const QUANT_PARAM_AFV_FREQS = [0, 0, .8517778890324296, 5.37778436506804, 0, 0, 4.734747904497923,
+const QUANT_PARAM_AFV_FREQS = ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && !(typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? [0, 0, .8517778890324296, 5.37778436506804, 0, 0, 4.734747904497923,
   5.449245381693219, 1.6598270267479331, 4, 7.275749096817861, 10.423227632456525,
-  2.662932286148962, 7.630657783650829, 8.962388608184032, 12.97166202570235];
+  2.662932286148962, 7.630657783650829, 8.962388608184032, 12.97166202570235] : null;
 
 
 
@@ -26,14 +26,14 @@ function quantParamAdmit(input, width, height, family) {
   if (!source) throw fault('JXL_INPUT', 'unknown quantization family');
   const kind = QUANT_PARAM_MODES.indexOf(source.mode), table = {mode, kind, library};
   const positive = (v, divisor = 1) => quantParamNumber(v, divisor, true, library);
-  if ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && (kind === 1 || kind === 2)) table.weights = quantParamTriplet(source.weights, kind === 1 ? 3 : 6, v => positive(v, 64));
+  if (((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && !(typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) && (kind === 1 || kind === 2)) table.weights = quantParamTriplet(source.weights, kind === 1 ? 3 : 6, v => positive(v, 64));
   else if ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && kind === 3) {
     table.multipliers = quantParamTriplet(source.multipliers, 2, v => positive(v));
     table.bands = quantParamBands(source.bands, library);
   } else if ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && kind === 4) {
     table.multipliers = quantParamVector(source.multipliers, 3, v => positive(v));
     table.bands = quantParamBands(source.bands, library);
-  } else if ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && kind === 5) {
+  } else if (((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && !(typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) && kind === 5) {
     table.weights = quantParamTriplet(source.weights, 9, (v, i) => quantParamNumber(v, i < 6 ? 64 : 1, i < 6, library));
     table.bands4x8 = quantParamBands(source.bands4x8, library);
     table.bands4x4 = quantParamBands(source.bands4x4, library);
@@ -57,41 +57,43 @@ function quantParamDCT(parameters, width, height) {
   return fillQuantParamDCT(parameters, width, height, new Float64Array(width * height));
 }
 
-export function quantParamMatrix(table, channel, width, height) {
-  const {kind} = table;
-  if ((typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || kind === 6) return quantParamDCT(table.bands[channel], width, height);
-  const plane = new Float64Array(64), weights = table.weights?.[channel];
-  if (kind === 1) {
-    plane.fill(weights[0]); plane[1] = plane[8] = weights[1]; plane[9] = weights[2];
-  } else if (kind === 2) {
-    plane[0] = 1;
-    for (let i = 0; i < 6; i++) {
-      const size = 1 << Math.floor(i / 2);
-      for (let y = i & 1 ? size : 0; y < (i & 1 ? 2 * size : size); y++) for (let x = size; x < 2 * size; x++) {
-        plane[y * 8 + x] = weights[i];
-        if (!(i & 1)) plane[x * 8 + y] = weights[i];
+export const quantParamMatrix = (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true)
+  ? (table, channel, width, height) => quantParamDCT(table.bands[channel], width, height)
+  : function quantParamMatrix(table, channel, width, height) {
+      const {kind} = table;
+      if (kind === 6) return quantParamDCT(table.bands[channel], width, height);
+      const plane = new Float64Array(64), weights = table.weights?.[channel];
+      if (((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && !(typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) && kind === 1) {
+        plane.fill(weights[0]); plane[1] = plane[8] = weights[1]; plane[9] = weights[2];
+      } else if (((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && !(typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) && kind === 2) {
+        plane[0] = 1;
+        for (let i = 0; i < 6; i++) {
+          const size = 1 << Math.floor(i / 2);
+          for (let y = i & 1 ? size : 0; y < (i & 1 ? 2 * size : size); y++) for (let x = size; x < 2 * size; x++) {
+            plane[y * 8 + x] = weights[i];
+            if (!(i & 1)) plane[x * 8 + y] = weights[i];
+          }
+        }
+      } else if (kind === 3) {
+        const small = quantParamDCT(table.bands[channel], 4, 4);
+        for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) plane[y * 8 + x] = small[Math.floor(y / 2) * 4 + Math.floor(x / 2)];
+        plane[1] /= table.multipliers[channel][0]; plane[8] /= table.multipliers[channel][0]; plane[9] /= table.multipliers[channel][1];
+      } else if (!((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && !(typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) || kind === 4) {
+        const small = quantParamDCT(table.bands[channel], 8, 4);
+        for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) plane[y * 8 + x] = small[Math.floor(y / 2) * 8 + x];
+        plane[8] /= table.multipliers[channel];
+      } else {
+        const bands = quantParamExpandBands(weights.slice(5)), low = QUANT_PARAM_AFV_FREQS[2], span = QUANT_PARAM_AFV_FREQS[15] - low + .000001;
+        const half = quantParamDCT(table.bands4x8[channel], 8, 4), quarter = quantParamDCT(table.bands4x4[channel], 4, 4);
+        plane[0] = 1; plane[8] = weights[0]; plane[1] = weights[1]; plane[16] = weights[2]; plane[2] = weights[3]; plane[18] = weights[4];
+        for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) if (x >= 2 || y >= 2)
+          plane[y * 16 + x * 2] = quantParamInterpolate(bands, (QUANT_PARAM_AFV_FREQS[y * 4 + x] - low) * 3 / span);
+        for (let y = 0; y < 4; y++) for (let x = 0; x < 8; x++) if (x || y) plane[(y * 2 + 1) * 8 + x] = half[y * 8 + x];
+        for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) if (x || y) plane[y * 16 + x * 2 + 1] = quarter[y * 4 + x];
       }
-    }
-  } else if (kind === 3) {
-    const small = quantParamDCT(table.bands[channel], 4, 4);
-    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) plane[y * 8 + x] = small[Math.floor(y / 2) * 4 + Math.floor(x / 2)];
-    plane[1] /= table.multipliers[channel][0]; plane[8] /= table.multipliers[channel][0]; plane[9] /= table.multipliers[channel][1];
-  } else if (kind === 4) {
-    const small = quantParamDCT(table.bands[channel], 8, 4);
-    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) plane[y * 8 + x] = small[Math.floor(y / 2) * 8 + x];
-    plane[8] /= table.multipliers[channel];
-  } else {
-    const bands = quantParamExpandBands(weights.slice(5)), low = QUANT_PARAM_AFV_FREQS[2], span = QUANT_PARAM_AFV_FREQS[15] - low + .000001;
-    const half = quantParamDCT(table.bands4x8[channel], 8, 4), quarter = quantParamDCT(table.bands4x4[channel], 4, 4);
-    plane[0] = 1; plane[8] = weights[0]; plane[1] = weights[1]; plane[16] = weights[2]; plane[2] = weights[3]; plane[18] = weights[4];
-    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) if (x >= 2 || y >= 2)
-      plane[y * 16 + x * 2] = quantParamInterpolate(bands, (QUANT_PARAM_AFV_FREQS[y * 4 + x] - low) * 3 / span);
-    for (let y = 0; y < 4; y++) for (let x = 0; x < 8; x++) if (x || y) plane[(y * 2 + 1) * 8 + x] = half[y * 8 + x];
-    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) if (x || y) plane[y * 16 + x * 2 + 1] = quarter[y * 4 + x];
-  }
-  for (const weight of plane) quantParamWeight(weight);
-  return plane;
-}
+      for (const weight of plane) quantParamWeight(weight);
+      return plane;
+    };
 
 function quantParamWriteBands(writer, bands, order) {
   writer.write(4, bands[0].length - 1);
@@ -103,17 +105,22 @@ export function writeQuantParams(writer, table, order) {
   writer.write(3, table.mode);
   if (table.library) return;
   const {kind} = table;
-  if ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (kind === 1 || kind === 2))) for (const channel of order) for (const value of table.weights[channel]) writer.write(16, float16Bits(value / 64));
+  if (((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && !(typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) && (kind === 1 || kind === 2)) for (const channel of order) for (const value of table.weights[channel]) writer.write(16, float16Bits(value / 64));
   else if ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (kind === 3 || kind === 4)) {
     for (const channel of order) for (const value of kind === 3 ? table.multipliers[channel] : [table.multipliers[channel]]) writer.write(16, float16Bits(value));
     quantParamWriteBands(writer, table.bands, order);
-  } else if ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && kind === 5)) {
+  } else if (((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) && !(typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) && kind === 5) {
     for (const channel of order) for (let i = 0; i < 9; i++) writer.write(16, float16Bits(table.weights[channel][i] / (i < 6 ? 64 : 1)));
     quantParamWriteBands(writer, table.bands4x8, order); quantParamWriteBands(writer, table.bands4x4, order);
   } else quantParamWriteBands(writer, table.bands, order);
 }
 
 export function prepareQuantParams(input, width, height, family) {
+  if (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) {
+    if (input?.mode !== 'library' || family) throw fault('JXL_INTERNAL', 'quantization-params:upload');
+    const weights = QUANT_PARAM_LIBRARY[0].bands.map(b => quantParamDCT(b, 8, 8));
+    return {mode: 0, weights, library: true, syntax: {mode: 0, kind: 6, library: true}};
+  }
   const table = quantParamAdmit(input, width, height, family);
   const weights = [0, 1, 2].map(channel => quantParamMatrix(table, channel, width, height));
   return {mode: table.mode, weights, library: table.library, syntax: table};
@@ -128,7 +135,7 @@ export function quantParamSteps(prepared, quantScale, field, order) {
 }
 
 
-export function quantParamCoding(counts) {
+export const quantParamCoding = ((typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function quantParamCoding(counts) {
   const config = uintConfig(0), aggregate = counts.aggregate(Array.from({length: counts.contexts}, (_, i) => i));
   const code = buildCode(aggregate.tokens([0], config, 64)), contextMap = new Uint8Array(counts.contexts);
   const histograms = [{config, code}];
@@ -177,15 +184,21 @@ export function dct8Twin(steps, field, quantScale) {
 
 function acZero(comps) {
   for (const comp of comps) {
+    if (comp.packed && comp.row0 === undefined) {
+      if (comp.packed.levels.length) return false;
+      continue;
+    }
     const coeffs = comp.coeffs;
     if (!coeffs || comp.row0 !== undefined || coeffs.length < comp.stride * comp.rows * 64) return false;
     for (let i = 0; i < coeffs.length; i++) if (coeffs[i] && i & 63) return false;
   }
   return true;
 }
-const LIBRARY_DCT8 = Object.freeze({mode: 0, library: true});
+const LIBRARY_DCT8 = /* @__PURE__ */ Object.freeze({mode: 0, library: true});
 const COMPACT_SIDE = 64;
 export function photoDCT8Table(image, steps, field, quantScale, comps = null) {
-  if (!image.xyb || Math.min(image.width, image.height) >= COMPACT_SIDE) return null;
+  if (!image.xyb) return null;
+  const single = (!((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false)) && Math.max(image.width, image.height) <= 256;
+  if (!single && Math.min(image.width, image.height) >= COMPACT_SIDE) return null;
   return comps && acZero(comps) ? LIBRARY_DCT8 : dct8Twin(steps, field, quantScale);
 }

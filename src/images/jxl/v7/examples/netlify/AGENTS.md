@@ -5,7 +5,7 @@
 In the folder with the site's `package.json`:
 
 ```sh
-npm install --save-dev rapier-jxl
+npm install --save-dev jpegxl
 npx rapier-jxl add netlify --dry-run --json   # what it would change
 npx rapier-jxl add netlify --json
 ```
@@ -24,5 +24,5 @@ again changes nothing. No page changes: the same picture addresses serve JPEG XL
 ## Do not
 
 - Do not add `_redirects` rules for `.jxl`: redirects cannot read `Accept`, and would send every browser the JPEG XL file.
-- Do not edit the copied files to change options. Set `[plugins.inputs]` in `netlify.toml`.
+- Do not edit the copied files to change options. Set `[plugins.inputs]` in `netlify.toml` (`effort` defaults to 3 for fast builds rather than the smallest files, raise it up to 9 for smaller files).
 - Do not link `.jxl` files from pages directly: Edge and older browsers show nothing.

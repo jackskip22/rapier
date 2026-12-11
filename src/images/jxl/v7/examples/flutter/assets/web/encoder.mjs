@@ -1,9 +1,11 @@
 let animationMod, jpegMod;
-const loadAnimation = () => (animationMod ??= import('./jpegxl/animation.mjs'));
-const loadJpeg = () => (jpegMod ??= import('./jpegxl/jpeg.mjs'));
-
 const say = value => postMessage(value);
 const refusal = (code, message) => Object.assign(new Error(message), {code});
+const load = path => import(path).catch(error => {
+  throw refusal('JXL_BRIDGE', `${path.slice(2)} could not load${error?.message ? `: ${error.message}` : '.'}`);
+});
+const loadAnimation = () => (animationMod ??= load('./jpegxl/animation.mjs').catch(error => { animationMod = null; throw error; }));
+const loadJpeg = () => (jpegMod ??= load('./jpegxl/jpeg.mjs').catch(error => { jpegMod = null; throw error; }));
 const bytesOf = result => {
   if (!result.bytes) throw refusal(result.reason.code, result.reason.message);
   return result.bytes;

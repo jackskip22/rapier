@@ -36,7 +36,7 @@ export function nativeTree(hello, request, retire) {
         for (let at = 0; at < bytes.length; at += 8192) {
           check(signal);
           await call('writeChunk', {write: upload, offset: at,
-            data: btoa(String.fromCharCode(...bytes.subarray(at, at + 8192)))});
+            data: bytes.subarray(at, at + 8192).toBase64()});
         }
         check(signal);
         return await call('writeFinish', {write: upload});
@@ -58,7 +58,7 @@ export function nativeTree(hello, request, retire) {
         const length = Math.min(65536, bytes.length - at);
         const part = await call('readChunk', {read: first.read, offset: at, length});
         check(signal);
-        const data = Uint8Array.from(atob(part.data), c => c.charCodeAt(0));
+        const data = Uint8Array.fromBase64(part.data);
         if (part.version !== first.version || data.length !== length) throw failure('changed_during_read');
         bytes.set(data, at);
         if (onChunk) await onChunk(at + data.length);

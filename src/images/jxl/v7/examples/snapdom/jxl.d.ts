@@ -17,7 +17,8 @@ export type CaptureEncoder =
   {capture(input: LeanInput, options?: CaptureOptions): Promise<ImageResult>; prepare(): Promise<void>} |
   {capture(input: UploadCaptureInput, options?: UploadCaptureOptions): Promise<ImageResult>; prepare(operation?: 'encode' | 'capture'): Promise<void>};
 /** 'rapier-jxl/capture' and 'rapier-jxl/upload' come only as the codec you import, so a build holds the modules you
- * chose. Helpers are the module's own: configure({helpers}) from it. */
+ * chose. effort defaults to 3: fast, not the smallest file. A higher effort such as 7 takes longer and often writes a
+ * significantly smaller one where the page holds photos. Helpers are the module's own: configure({helpers}) from it. */
 export type JxlOptions =
   {module: 'rapier-jxl/capture' | 'jpegxl/capture'; codec: CaptureEncoder; effort?: CaptureEffort; webgpu?: never} |
   {module: 'rapier-jxl/upload' | 'jpegxl/upload'; codec: CaptureEncoder; effort?: UploadEffort; webgpu?: never} |
@@ -29,6 +30,8 @@ export type CompleteWebGPU = CaptureCompleteOptions['webgpu'];
 /** The export's record: exact, every pixel as drawn. textMarks 'skipped' where unboxed text was not looked for. */
 export type JxlRecord = {readonly exact: boolean; readonly textMarks?: 'skipped'};
 /** SnapDOM's export options (quality, scale, size, dpr, filename), effort and capture callbacks for this export.
+ * effort defaults to jxl()'s preset or 3: fast, not the smallest file. A higher effort such as 7 takes longer and
+ * often writes a significantly smaller one where the page holds photos.
  * backgroundColor left out keeps transparent samples transparent, as SnapDOM's PNG does.
  * onProgress reports encoding only, after SnapDOM draws. onEncoded gets the export's record once the file is written.
  * Callback promises settle before the export resolves unless aborted. A thrown or rejected value rejects the export unchanged. */
@@ -53,6 +56,8 @@ export interface JxlPlugin {
     download(context: JxlContext, options?: JxlExportOptions): Promise<void>;
   };
 }
+/** Create the SnapDOM JPEG XL plug-in. Default effort 3 is fast, not the smallest file. A higher effort such as 7
+ * takes longer and often writes a significantly smaller file where the page holds photos. */
 export function jxl(options?: JxlOptions): JxlPlugin;
 
 // Loading this plug-in's declaration adds its exports to SnapDOM's result.

@@ -1,6 +1,6 @@
 # Durable checkpoints with the public resumable API
 
-[resumable-store.mjs](./resumable-store.mjs) is a source example for a host that already has a linearizable compare-and-set store. Copy it into the host project alongside its declaration file and install rapier-jxl. This example is kept in the source repository. It is not an exported package API.
+[resumable-store.mjs](./resumable-store.mjs) is a source example for a host that already has a linearizable compare-and-set store. Copy it into the host project alongside its declaration file and install jpegxl. This example is kept in the source repository. It is not an exported package API.
 
 The imported operation is the ordinary public verb, such as capture from rapier-jxl/capture or encode from rapier-jxl/upload. The public resumable driver owns the operation's steps, source validation, immutable parts, result metadata and checkpoint format. The example saves the returned checkpoint unchanged and never reads its private fields.
 

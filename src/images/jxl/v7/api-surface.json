@@ -1,35 +1,7 @@
 {
   "schema": 1,
-  "version": "8.4.1",
+  "version": "8.5.0",
   "packageExports": {
-    ".": {
-      "runtime": "./dist/index.mjs",
-      "types": "./types/index.d.mts",
-      "values": [
-        "close",
-        "configure",
-        "configureDecoder",
-        "encode",
-        "fit",
-        "prepare",
-        "supported",
-        "variants"
-      ],
-      "declaredValues": [
-        "close",
-        "configure",
-        "configureDecoder",
-        "encode",
-        "fit",
-        "prepare",
-        "supported",
-        "variants"
-      ],
-      "conditions": [
-        "edge-light",
-        "workerd"
-      ]
-    },
     "./animation": {
       "runtime": "./dist/animation.mjs",
       "types": "./types/animation.d.mts",
@@ -243,6 +215,9 @@
         "slice",
         "sourceMetadata",
         "stream"
+      ],
+      "conditions": [
+        "node"
       ]
     },
     "./package.json": {
@@ -273,6 +248,40 @@
         "install",
         "supportsAnimatedJXL",
         "supportsJXL"
+      ]
+    },
+    "./polyfill/auto": {
+      "runtime": "./dist/polyfill-auto.mjs",
+      "types": "./types/polyfill-auto.d.mts",
+      "values": [],
+      "declaredValues": []
+    },
+    "./rapier": {
+      "runtime": "./dist/rapier.mjs",
+      "types": "./types/rapier.d.mts",
+      "values": [
+        "close",
+        "configure",
+        "configureDecoder",
+        "encode",
+        "fit",
+        "prepare",
+        "supported",
+        "variants"
+      ],
+      "declaredValues": [
+        "close",
+        "configure",
+        "configureDecoder",
+        "encode",
+        "fit",
+        "prepare",
+        "supported",
+        "variants"
+      ],
+      "conditions": [
+        "edge-light",
+        "workerd"
       ]
     },
     "./resumable": {
@@ -367,6 +376,50 @@
         "node",
         "workerd"
       ]
+    },
+    "./vite": {
+      "runtime": "./examples/vite/index.mjs",
+      "types": "./examples/vite/index.d.ts",
+      "values": [
+        "default",
+        "jxl"
+      ],
+      "declaredValues": [
+        "default",
+        "jxl"
+      ]
+    },
+    "./vite/client": {
+      "types": "./examples/vite/client.d.ts",
+      "values": [],
+      "declaredValues": [],
+      "typeOnly": true
+    },
+    "./wasm-modules": {
+      "runtime": "./dist/wasm-modules.mjs",
+      "types": "./types/wasm-modules.d.mts",
+      "values": [
+        "provideWasm"
+      ],
+      "declaredValues": [
+        "provideWasm"
+      ]
+    },
+    "./webpack": {
+      "runtime": "./examples/webpack/index.mjs",
+      "types": "./examples/webpack/index.d.ts",
+      "values": [
+        "default",
+        "jxl",
+        "jxlGenerator",
+        "raw"
+      ],
+      "declaredValues": [
+        "default",
+        "jxl",
+        "jxlGenerator",
+        "raw"
+      ]
     }
   },
   "options": {
@@ -399,6 +452,9 @@
     "decode": [
       "applyOrientation",
       "colorSpace",
+      "components",
+      "extraChannels",
+      "firstFrame",
       "format",
       "maxBoxes",
       "maxDimension",
@@ -437,6 +493,7 @@
       "effort",
       "fidelity",
       "firstRegion",
+      "gainMap",
       "jpeg",
       "maxPixels",
       "onProgress",
@@ -556,6 +613,9 @@
     "examples/emdash/index.d.ts",
     "examples/page-rects.d.ts",
     "examples/svg-jxl.d.ts",
+    "examples/vite/client.d.ts",
+    "examples/vite/index.d.ts",
+    "examples/webpack/index.d.ts",
     "types/animation.d.mts",
     "types/capture-complete.d.mts",
     "types/capture.d.mts",
@@ -581,18 +641,20 @@
     "types/decode.d.mts",
     "types/format.d.mts",
     "types/hdr.d.mts",
-    "types/index.d.mts",
     "types/jpeg.d.mts",
     "types/max.d.mts",
     "types/metadata.d.mts",
+    "types/polyfill-auto.d.mts",
     "types/polyfill.d.mts",
     "types/preparation-upload.d.mts",
+    "types/rapier.d.mts",
     "types/result.d.mts",
     "types/resumable.d.mts",
     "types/serve.d.mts",
     "types/types.d.mts",
     "types/upload.d.mts",
-    "types/verify.d.mts"
+    "types/verify.d.mts",
+    "types/wasm-modules.d.mts"
   ],
   "typeOptions": {
     "examples/emdash/index.d.ts#HostLimits": [
@@ -613,6 +675,32 @@
       "quality",
       "signal",
       "webgpu"
+    ],
+    "examples/vite/index.d.ts#JxlOptions": [
+      "cache",
+      "data",
+      "effort",
+      "fidelity",
+      "folder",
+      "height",
+      "read",
+      "width"
+    ],
+    "examples/webpack/index.d.ts#JxlOptions": [
+      "beside",
+      "cache",
+      "data",
+      "effort",
+      "errors",
+      "fidelity",
+      "filename",
+      "height",
+      "info",
+      "read",
+      "resourcePath",
+      "rootContext",
+      "warnings",
+      "width"
     ],
     "types/animation.d.mts#EncodeOptions": [],
     "types/capture-complete.d.mts#CaptureCompleteOptions": [
@@ -641,6 +729,7 @@
     "types/codec/channels.d.mts#ChannelOptions": [
       "colorEncoding",
       "colorSpace",
+      "effort",
       "groupSize",
       "height",
       "icc",
@@ -715,6 +804,9 @@
     "types/codec/decode.d.mts#DecodeOptions": [
       "applyOrientation",
       "colorSpace",
+      "components",
+      "extraChannels",
+      "firstFrame",
       "format",
       "onFrame",
       "partial",
@@ -948,6 +1040,18 @@
     "types/preparation-upload.d.mts#UploadVariantsOptions": [
       "outputs"
     ],
+    "types/rapier.d.mts#EncodeOptions": [
+      "effort",
+      "fidelity"
+    ],
+    "types/rapier.d.mts#FitOptions": [
+      "effort"
+    ],
+    "types/rapier.d.mts#VariantsOptions": [
+      "effort",
+      "fidelity",
+      "outputs"
+    ],
     "types/result.d.mts#ResultDescription": [
       "done",
       "fidelity",
@@ -977,11 +1081,18 @@
       "input",
       "signal"
     ],
+    "types/resumable.d.mts#ResumableCaptureCompleteOptions": [],
+    "types/resumable.d.mts#ResumableCaptureOptions": [],
+    "types/resumable.d.mts#ResumableJPEGOptions": [],
+    "types/resumable.d.mts#ResumableOptions": [],
+    "types/resumable.d.mts#ResumableRestoreOptions": [],
+    "types/resumable.d.mts#ResumableUploadOptions": [],
     "types/resumable.d.mts#ResumableVerificationOptions": [
       "maxPixels",
       "parts",
       "result"
     ],
+    "types/resumable.d.mts#SavedOptions": [],
     "types/resumable.d.mts#StartOptions": [
       "input",
       "options",
@@ -1030,10 +1141,12 @@
       "workerFactory",
       "workerStartupTimeout"
     ],
+    "types/types.d.mts#DecodeOptions": [],
     "types/types.d.mts#EncodeOptions": [
       "effort",
       "fidelity",
       "firstRegion",
+      "gainMap",
       "jpeg",
       "progressive",
       "readAs",
@@ -1043,6 +1156,7 @@
       "fidelity",
       "maxBytes"
     ],
+    "types/types.d.mts#HeaderOptions": [],
     "types/types.d.mts#InspectOptions": [
       "decompress",
       "details"

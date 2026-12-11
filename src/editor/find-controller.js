@@ -221,7 +221,7 @@ function _findBindOverlayGeometry() {
 	window.visualViewport?.addEventListener('scroll', _findRefreshOverlayGeometry, { passive: true });
 }
 
-const _rapierFindRuntime = Object.seal({
+const _rapierFindRuntime = globalThis._rapierFindRuntime = Object.seal({
 	overlayFrame: 0, overlayBound: false,
 	revealEpoch: 0, revealDeadline: 0, revealFrame: 0, revealTimers: [],
 	documentGuard: null, textRecords: [], textOverflow: false, job: null,
@@ -374,7 +374,7 @@ function _rapierFindProjectionRange(projection, start, end) {
 			else if (offset >= entry.end) lo = mid + 1;
 			else return { node: entry.node, local: offset - entry.start };
 		}
-		const last = projection.nodes[projection.nodes.length - 1];
+		const last = projection.nodes.at(-1);
 		return last ? { node: last.node, local: last.node.textContent.length } : null;
 	};
 	const from = locate(start);
@@ -625,7 +625,7 @@ function _rapierReplacementSpans(source, rows) {
 	const out = [];
 	let group = [rows[0]];
 	const close = () => {
-		const first = group[0], last = group[group.length - 1], end = last.pos + last.removed.length;
+		const first = group[0], last = group.at(-1), end = last.pos + last.removed.length;
 		let inserted = '', cursor = first.pos;
 		for (const row of group) { inserted += source.slice(cursor, row.pos) + row.inserted; cursor = row.pos + row.removed.length; }
 		out.push({pos: first.pos, removed: source.slice(first.pos, end), inserted});
@@ -643,7 +643,7 @@ async function _rapierReplaceCanonicalText(beforeText, splices, guard) {
 	if (_rapierSourceText() !== String(beforeText || '')) return false;
 	const rows = _rapierReplacementSpans(String(beforeText), splices.filter(row => row.removed !== row.inserted));
 	if (!rows.length) return false;
-	const first = rows[0], last = rows[rows.length - 1];
+	const first = rows[0], last = rows.at(-1);
 	const shift = rows.reduce((sum, row) => sum + row.inserted.length - row.removed.length, 0);
 	const end = last.pos + last.inserted.length + shift - (last.inserted.length - last.removed.length);
 	return !!await _rapierApplyCanonicalSplices(rows.slice().reverse(), {
@@ -706,6 +706,7 @@ async function rapierReplaceAll(currentOnly = false) {
 			return;
 		}
 	} else {
+		if (typeof _rapierHeavyWindowReplaceAll !== 'function') await _rapierEnsureSourceView(true);
 		_rapierHeavyWindowReplaceAll(result.value);
 	}
 
@@ -779,3 +780,163 @@ function _rapierUiRestoreFind(record) {
 	}
 	return true;
 }
+
+function _rapierUiToggleReplace() {
+	_rapierUi.replaceOpen = !_rapierUi.replaceOpen;
+	renderFindBar();
+	_findScheduleOverlay();
+	if (_rapierUi.replaceOpen) _rapierUi.refs.replaceInput.focus();
+}
+
+function _rapierMountFindBars() {
+	if (typeof document === 'undefined' || typeof _rapierUi === 'undefined' || !_rapierUi?.refs) return;
+	const refs = _rapierUi.refs;
+	let findBar = document.getElementById('find-bar');
+	let replaceBar = document.getElementById('replace-bar');
+	if (!findBar) {
+		const ns = 'http://www.w3.org/2000/svg';
+		const svgEl = (tag, attrs) => {
+			const node = document.createElementNS(ns, tag);
+			for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+			return node;
+		};
+		const makeArrowSvg = rotated => {
+			const svg = svgEl('svg', {xmlns: ns, width: '20', height: '20', viewBox: '0 0 24 24', fill: 'none',
+				stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true'});
+			if (rotated) svg.setAttribute('style', 'transform:rotate(180deg)');
+			svg.append(svgEl('line', {x1: '12', y1: '19', x2: '12', y2: '5'}), svgEl('polyline', {points: '5 12 12 5 19 12'}));
+			return svg;
+		};
+		findBar = document.createElement('div');
+		findBar.className = 'find-bar';
+		findBar.id = 'find-bar';
+		findBar.setAttribute('role', 'search');
+		findBar.setAttribute('aria-label', 'find in page');
+		findBar.hidden = true;
+
+		const findInput = document.createElement('input');
+		findInput.type = 'text';
+		findInput.className = 'find-input';
+		findInput.id = 'find-input';
+		findInput.setAttribute('aria-label', 'find text');
+		findInput.placeholder = 'search…';
+		findInput.autocomplete = 'off';
+		findInput.setAttribute('autocorrect', 'off');
+		findInput.spellcheck = false;
+		findInput.inputMode = 'search';
+
+		const findCount = document.createElement('span');
+		findCount.className = 'find-count';
+		findCount.id = 'find-count';
+		findCount.setAttribute('role', 'status');
+		findCount.setAttribute('aria-live', 'polite');
+		findCount.setAttribute('aria-atomic', 'true');
+		for (const [cls, txt] of [['find-count__cur', '0'], ['find-count__sep', '/'], ['find-count__tot', '0']]) {
+			const span = document.createElement('span');
+			span.className = cls;
+			span.textContent = txt;
+			findCount.append(span);
+		}
+
+		const prevBtn = document.createElement('button');
+		prevBtn.type = 'button';
+		prevBtn.className = 'icon-btn';
+		prevBtn.dataset.action = 'find-prev';
+		prevBtn.setAttribute('aria-label', 'previous match');
+		prevBtn.append(makeArrowSvg(false));
+
+		const nextBtn = document.createElement('button');
+		nextBtn.type = 'button';
+		nextBtn.className = 'icon-btn';
+		nextBtn.dataset.action = 'find-next';
+		nextBtn.setAttribute('aria-label', 'next match');
+		nextBtn.append(makeArrowSvg(true));
+
+		const replaceToggle = document.createElement('button');
+		replaceToggle.type = 'button';
+		replaceToggle.className = 'icon-btn';
+		replaceToggle.id = 'btn-replace-toggle';
+		replaceToggle.dataset.action = 'replace-toggle';
+		replaceToggle.setAttribute('aria-expanded', 'false');
+		replaceToggle.setAttribute('aria-label', 'replace');
+		const repSvg = svgEl('svg', {xmlns: ns, width: '20', height: '20', viewBox: '0 0 24 24', fill: 'none',
+			stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true'});
+		repSvg.append(
+			svgEl('polyline', {points: '17 1 21 5 17 9'}),
+			svgEl('path', {d: 'M3 11V9a4 4 0 0 1 4-4h14'}),
+			svgEl('polyline', {points: '7 23 3 19 7 15'}),
+			svgEl('path', {d: 'M21 13v2a4 4 0 0 1-4 4H3'}),
+		);
+		replaceToggle.append(repSvg);
+		findBar.append(findInput, findCount, prevBtn, nextBtn, replaceToggle);
+
+		replaceBar = document.createElement('div');
+		replaceBar.className = 'replace-bar';
+		replaceBar.id = 'replace-bar';
+		replaceBar.setAttribute('role', 'group');
+		replaceBar.setAttribute('aria-label', 'replace all');
+		replaceBar.hidden = true;
+
+		const replaceInput = document.createElement('input');
+		replaceInput.type = 'text';
+		replaceInput.className = 'replace-input';
+		replaceInput.id = 'replace-input';
+		replaceInput.setAttribute('aria-label', 'replacement text');
+		replaceInput.title = 'Enter: replace all. Shift+Enter: replace current match.';
+		replaceInput.placeholder = 'replace with…';
+		replaceInput.autocomplete = 'off';
+		replaceInput.setAttribute('autocorrect', 'off');
+		replaceInput.spellcheck = false;
+
+		const replaceAllBtn = document.createElement('button');
+		replaceAllBtn.type = 'button';
+		replaceAllBtn.className = 'replace-all-btn';
+		replaceAllBtn.dataset.action = 'replace-all';
+		replaceAllBtn.textContent = 'replace all';
+		replaceBar.append(replaceInput, replaceAllBtn);
+
+		const anchor = document.querySelector('header.top-bar');
+		if (anchor) anchor.after(findBar, replaceBar);
+		else document.body?.prepend(findBar, replaceBar);
+	}
+	refs.findBar = findBar;
+	refs.findInput = document.getElementById('find-input');
+	refs.replaceBar = replaceBar;
+	refs.replaceInput = document.getElementById('replace-input');
+	refs.replaceToggle = document.getElementById('btn-replace-toggle');
+	refs.find?.setAttribute('aria-controls', 'find-bar');
+
+	refs.findInput.addEventListener('input', () => rapierFindRun());
+	refs.findInput.addEventListener('keydown', event => {
+		if (event.isComposing || event.keyCode === 229 || !['Enter', 'Shift+Enter'].includes(_rapierChordOf(event))) return;
+		event.preventDefault();
+		rapierFindStep(event.shiftKey ? -1 : 1);
+	});
+	refs.replaceInput.addEventListener('keydown', event => {
+		if (event.isComposing || event.keyCode === 229 || !['Enter', 'Shift+Enter'].includes(_rapierChordOf(event))) return;
+		event.preventDefault();
+		if (event.shiftKey) rapierReplaceOne(); else rapierReplaceAll();
+	});
+}
+
+_rapierMountFindBars();
+
+globalThis.RapierFindPart = Object.freeze({
+	runtime: _rapierFindRuntime,
+	ownsCurrentDocument: _rapierFindOwnsCurrentDocument,
+	revealCurrent: _findRevealCurrent,
+	cancelStableReveal: _findCancelStableReveal,
+	scheduleOverlay: _findScheduleOverlay,
+	refreshBlockProjection: _rapierRefreshFindBlockProjection,
+	retireBlockProjection: _rapierRetireFindBlockProjection,
+	run: rapierFindRun,
+	step: rapierFindStep,
+	clear: rapierFindClear,
+	replaceAll: rapierReplaceAll,
+	replaceOne: rapierReplaceOne,
+	renderBar: renderFindBar,
+	setOpen: _rapierUiSetFindOpen,
+	openReplace: _rapierUiOpenReplace,
+	toggleReplace: _rapierUiToggleReplace,
+	restore: _rapierUiRestoreFind,
+});

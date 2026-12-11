@@ -9,8 +9,9 @@ import {coefficientAnsSteps, estimateBytes, strategyLfSteps} from './coefficient
 import {perceptualMaskField, perceptualMaskSteps, maskEnergy, maskWeights, maskWeightDoubts, maskDoubtMax} from './aq.mjs';
 import {offloading} from './offload.mjs';
 import {pictureBlocksSplit} from './block-split.mjs';
-import {V6, GABORISH, admitV6Memory, prepareV6, v6Image, gaborishRows, blockSearchOptions, v6Trace, idleWork} from './photo-v6.mjs';
-import {grainRegime} from './photo-v6-settings.mjs';
+import {admitV6Memory, prepareV6, v6Image, gaborishRows} from './photo-v6-planes.mjs';
+import {idleWork} from './photo-v6.mjs';
+import {V6, GABORISH, blockSearchOptions, v6Trace, grainRegime} from './photo-v6-settings.mjs';
 import {wholeBudget, WHOLE_BYTES} from './memory-device.mjs';
 import {journalRequest, unit} from './step-journal.mjs';
 

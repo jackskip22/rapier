@@ -34,17 +34,23 @@ function declarationIndex(source, sourceType = 'script') {
   declarationIndexes.set(key, found);
   return found;
 }
-const RENDER_OWNERS = ['render-markdown', 'render', 'render-styles', 'render-sanitize', 'render-print', 'render-work'];
+const RENDER_OWNERS = ['render-markdown', 'render-html-export', 'render-docx', 'render-core', 'render', 'render-styles', 'render-sanitize', 'render-print', 'render-work'];
 const RENDER_ALIASES = {Markdown: 'render-markdown', Print: 'render-print', Sanitizer: 'render-sanitize', Styles: 'render-styles'};
 function ownerDeclaration(owner, name) {
   const found = declarationIndex(readFileSync(new URL('../kit/' + owner + '.mjs', import.meta.url), 'utf8'), 'module');
   return found.get(name);
 }
-export const EXTRACTED_PARTS = ['editor/seen-margin.js', 'editor/format-toolbar.js', 'editor/heavy-window.js', 'editor/agent-bar.js', 'editor/compare-block.js', 'editor/ui-open.js', 'editor/plan-exact.js', 'editor/will-plate.js'];
+export const EXTRACTED_PARTS = ['editor/imagetools.js', 'editor/embed-part.js', 'editor/navigator.js', 'editor/parts.js', 'editor/speech.js', 'editor/document-layout.js', 'editor/paste.js', 'editor/review-door.js', 'editor/seen-margin.js', 'editor/format-toolbar.js', 'editor/heavy-window.js', 'editor/agent-bar.js', 'editor/compare-block.js', 'editor/ui-open.js', 'editor/plan-exact.js', 'editor/will-plate.js', 'editor/structure-worker.js', 'editor/share-part.js', 'editor/word-part.js', 'interchange/convert-import.js', 'editor/will-popover.js', 'editor/sheets.js'];
 function partDeclaration(name) {
   for (const part of EXTRACTED_PARTS) {
     const found = declarationIndex(readFileSync(new URL('../' + part, import.meta.url), 'utf8')).get(name);
-    if (found) return found;
+    if (found) {
+      if (name === '_rapierHeavyRuntime') {
+        const ext = declarationIndex(readFileSync(new URL('../editor/heavy-window.js', import.meta.url), 'utf8')).get('_rapierHeavyWindowRuntime');
+        return ext ? found + ext : found;
+      }
+      return found;
+    }
   }
   return undefined;
 }
@@ -53,9 +59,9 @@ function renderOwnerDeclaration(declaration, name, engine) {
   if (delegated) return ownerDeclaration(delegated[1], name);
   const alias = declaration?.match(/^const \w+ = globalThis\.RapierRender(Markdown|Print|Sanitizer|Styles)\./);
   if (alias) return ownerDeclaration(RENDER_ALIASES[alias[1]], name) ?? declaration;
-  if (declaration === undefined && engine) {
+  if (declaration === undefined) {
     const moved = partDeclaration(name); if (moved) return moved;
-    for (const owner of RENDER_OWNERS) { const found = ownerDeclaration(owner, name); if (found) return found; }
+    if (engine) for (const owner of RENDER_OWNERS) { const found = ownerDeclaration(owner, name); if (found) return found; }
   }
   return declaration;
 }

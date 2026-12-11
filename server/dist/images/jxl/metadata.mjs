@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 import {fault, guard, admitOutputSize} from './admit.mjs';
 import {SIGNATURE, FTYP, LEVEL, CODESTREAM, EXIF, XML, JUMBF, BROB, RECONSTRUCTION, boxes, fileHeader, boxHeader} from './container.mjs';
-import {compressBrotli, decompressBrotli} from './brotli.mjs';
+import {compressBrotli} from './brotli-compress.mjs';
+import {brotliDictionary} from './brotli-dictionary.mjs';
+import {dictionaryWord} from './brotli-dictionary-word.mjs';
+import {decompressBrotli, useBrotliDictionaryWord} from './brotli-read.mjs';
+useBrotliDictionaryWord(dictionaryWord);
 import {callers, isCaller, typedName, plainView} from './v7/primitives.mjs';
 import {codestreamLevel} from './framing.mjs';
 
@@ -144,8 +148,12 @@ function nativeBrotliUnsafe(versions) {
   return fixed ? older(versions.node, fixed) : major < 27;
 }
 
+const hostVersions = () => {
+  if (typeof EdgeRuntime === 'string') return null;
+  try { return globalThis.process?.versions ?? null; } catch { return null; }
+};
 function nodeZlib() {
-  if (!globalThis.process?.versions?.node) return null;
+  if (!hostVersions()?.node) return null;
   try { return globalThis.process.getBuiltinModule?.('node:zlib') ?? null; } catch { return null; }
 }
 
@@ -157,8 +165,8 @@ async function codec(data, direction, provided, maximum) {
     catch (error) { throw callers(error); }
   } else if (direction === 'compress') {
     result = compressBrotli(data, {maxOutputLength: maximum});
-  } else if (direction === 'decompress' && nativeBrotliUnsafe(globalThis.process?.versions)) {
-    try { result = decompressBrotli(data, {maxOutputLength: maximum}); }
+  } else if (direction === 'decompress' && nativeBrotliUnsafe(hostVersions())) {
+    try { result = decompressBrotli(data, {maxOutputLength: maximum, dictionary: brotliDictionary}); }
     catch (error) {
       if (error?.code === 'JXL_SIZE' || error?.code === 'JXL_MEMORY') throw error;
       throw invalid('unsafe runtime Brotli: update Node 22.23.4, 24.22.1 or 26.12.1, or Bun 1.4.4, or pass decompress');
@@ -166,55 +174,22 @@ async function codec(data, direction, provided, maximum) {
   } else if (nodeZlib()) {
     const zlib = nodeZlib();
     const method = zlib.brotliDecompress;
-    const os = globalThis.process?.getBuiltinModule?.('node:os');
-    const constrained = globalThis.process?.constrainedMemory?.();
-    const hostMem = constrained > 0 && constrained < Number.MAX_SAFE_INTEGER ? constrained : os ? os.totalmem() : Infinity;
     const memCap = 268435456;
-    const effective = Math.min(maximum, memCap);
+    const effective = Math.min(maximum, memCap), probe = Math.min(effective, 1048576);
     try {
-      const settings = {maxOutputLength: Math.max(1, effective)};
+      const settings = {maxOutputLength: Math.max(1, probe)};
       result = await new Promise((resolve, reject) => method(data, settings, (error, output) =>
         error ? reject(error) : resolve(new Uint8Array(output.buffer, output.byteOffset, output.byteLength))));
     } catch (error) {
-      if (error.code === 'ERR_BUFFER_TOO_LARGE')
-        throw maximum <= memCap
+      if (error.code === 'ERR_BUFFER_TOO_LARGE') {
+        if (probe < effective) result = decompressBrotli(data, {maxOutputLength: maximum, dictionary: brotliDictionary});
+        else throw maximum <= memCap
           ? fault('JXL_SIZE', 'decoded metadata: maxDecodedBytes exceeded')
           : fault('JXL_MEMORY', 'Brotli: output exceeds available memory; pass maxMetadataBytes or smaller metadata');
-      throw invalid('Brotli: ' + error.message);
+      } else throw invalid('Brotli: ' + error.message);
     }
   } else {
-    let stream;
-    try {
-      stream = new globalThis.DecompressionStream('brotli');
-    } catch {
-      return decompressBrotli(data, {maxOutputLength: maximum});
-    }
-    let gigabytes;
-    try { gigabytes = globalThis.navigator?.deviceMemory; } catch {}
-    const hostMem = gigabytes > 0 ? gigabytes * 2 ** 29 : Infinity;
-    const memCap = 268435456;
-    const reader = new Blob([data]).stream().pipeThrough(stream).getReader(), chunks = [];
-    let size = 0;
-    try {
-      while (true) {
-        let step;
-        try { step = await reader.read(); } catch (error) { throw invalid('Brotli: ' + (error?.message || error?.code || 'unreadable stream')); }
-        const {done, value} = step;
-        if (done) break;
-        size += value.length;
-        if (size > maximum) {
-          try { await reader.cancel(); } catch {}
-          throw fault('JXL_SIZE', 'decoded metadata: maxDecodedBytes exceeded');
-        }
-        if (size > memCap) {
-          try { await reader.cancel(); } catch {}
-          throw fault('JXL_MEMORY', 'Brotli: output exceeds available memory; pass maxMetadataBytes or smaller metadata');
-        }
-        chunks.push(value);
-      }
-    } finally { reader.releaseLock(); }
-    result = new Uint8Array(size); let at = 0;
-    for (const chunk of chunks) { result.set(chunk, at); at += chunk.length; }
+    result = decompressBrotli(data, {maxOutputLength: maximum, dictionary: brotliDictionary});
   }
   if (!(result instanceof Uint8Array) && typedName.call(result) !== 'Uint8Array') throw invalid('Brotli result: Uint8Array');
   result = plainView(result);

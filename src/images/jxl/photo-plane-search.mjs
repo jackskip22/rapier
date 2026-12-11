@@ -1,18 +1,37 @@
 // SPDX-License-Identifier: MIT
 import {xybStrategies, auditCosts, strategyRowsLayout} from './varblocks.mjs';
 import {unit, journaling} from './step-journal.mjs';
-import {offloading, offloadWorkers} from './offload.mjs';
+import {offloading, offloadWorkers, callerIsSlow, noteCallerPace} from './offload.mjs';
 import {perceptualMaskField, maskWeights} from './photo-mask.mjs';
 import {trialDue, tryStage, leftDevice} from './device-trial.mjs';
 import {traced, tracing} from './stage-trace.mjs';
 import {planeRequest, planeMessage, planeLayoutSteps} from './photo-plane-levels.mjs';
+import {strategyTeachingOptions} from './strategy-teach.mjs';
+import {strategyInputs} from './varblock-core.mjs';
+import {phoneGpuOn, ipPriceShapes, IP_SHAPE_IDS} from './int-phone.mjs';
+import {turn} from './turn.mjs';
 const check = signal => { if (signal?.aborted) throw signal.reason; };
-const maskOf = base => base.maskWeight ?? (base.devicePlanes ? (base.devicePlanes.maskWeight ??= perceptualMaskField(base.planes, base.components[0].stride, base.components[0].rows,
-  base.planeRows ? by => base.planeRows(by * 8, by * 8 + 8) : undefined).weight) : perceptualMaskField(base.planes, base.components[0].stride, base.components[0].rows,
-  base.planeRows ? by => base.planeRows(by * 8, by * 8 + 8) : undefined).weight);
+const calcMask = base => perceptualMaskField(base.planes, base.components[0].stride, base.components[0].rows, base.planeRows && (by => base.planeRows(by * 8, by * 8 + 8))).weight;
+const maskOf = base => base.maskWeight ?? (base.devicePlanes ? (base.devicePlanes.maskWeight ??= calcMask(base)) : calcMask(base));
 
 export function* planeSearchSteps(base, width, height, options, signal, layoutOnly = false) {
-  if (leftDevice('photo-block-costs', width * height))
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && phoneGpuOn() && base?._ipMw) {
+    options = strategyTeachingOptions(options, base);
+    const search = {...options, maskWeight: options.maskWeight ?? base.maskWeight};
+    const input = strategyInputs(base, width, height, {...search, smallTransforms: true});
+    const ids = search.ids ?? IP_SHAPE_IDS;
+    let layout = null;
+    if (base._ipGpu) {
+      const gpuRes = yield {gpu: {kind: 'phone-price', rgba: base._ipRgba, width, height, input, searchOpts: search, cfl: base.cfl, ipMw: base._ipMw, quantFields: base.quantFields, ids, pruneRare: !!search.pruneRare, gaborish: base._ipGab, capBytes: base._ipCap}};
+      check(signal);
+      if (gpuRes?.layout) layout = gpuRes.layout;
+    }
+    if (!layout) layout = ipPriceShapes(base._ipRgba, width, height, input, search, base.cfl, base._ipMw, base.quantFields, ids, !!search.pruneRare, base._ipCap, base._ipPlanes, base._ipGab).layout;
+    if (layoutOnly) return {layout};
+    return {image: yield* planeLayoutSteps(base, width, height, layout, search, signal), layout};
+  }
+  options = strategyTeachingOptions(options, base);
+  if (base?._phoneCall || options.zeroRate || leftDevice('photo-block-costs', width * height))
     return layoutOnly ? {layout: yield* planeSearchLayoutSteps(base, width, height, options, signal)} : xybStrategies(base, width, height, {...options, maskWeight: options.maskWeight ?? maskOf(base), priceOnly: true, keepChosen: true});
   const search = {...options, maskWeight: options.maskWeight ?? maskOf(base)}, request = planeRequest(base, width, height, search);
   const ask = {gpu: planeMessage(request, {kind: 'photo-block-costs', audit: answer => auditCosts(base, width, height, search, answer)})};
@@ -51,33 +70,35 @@ function costsSlice(base, width, height, search) {
   return ms;
 }
 export function* planeSearchLayoutSteps(base, width, height, options, signal) {
-  const rows = base.components[0].rows, bands = [];
+  options = strategyTeachingOptions(options, base);
+  const stride = base.components[0].stride, rows = base.components[0].rows, bands = [];
   const canOffload = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) &&
-    (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && !journaling() && offloading('score-band');
-  const count = Math.ceil(rows / 32), maskAhead = canOffload ? Math.min(count, offloadWorkers()) : 1;
-  const ahead = canOffload ? Math.min(count - 1, maskAhead) : 0;
+    (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && !journaling() && offloading('score-band') && offloadWorkers() >= 1;
   const sharedPlanes = typeof SharedArrayBuffer === 'function' && base.planes?.[0]?.buffer instanceof SharedArrayBuffer ? base.planes : null;
   const sourceRgba = !sharedPlanes && base.sourceRgba && base.rowsRecipe ? base.sourceRgba : null;
+  const arenaOf = (input, at0) => {
+    let at = at0;
+    const alloc = (Type, length) => {
+      const sz = Type.BYTES_PER_ELEMENT;
+      at = Math.ceil(at / sz) * sz;
+      const out = new Type(input, at, length);
+      at += length * sz;
+      return out;
+    };
+    const copyArr = (Type, src) => { const out = alloc(Type, src.length); out.set(src); return out; };
+    const copyVal = (v, seen = new Map()) => ArrayBuffer.isView(v) ? (seen.get(v) ?? (o => (seen.set(v, o), o))(copyArr(v instanceof Uint8Array ? Uint8Array : v.constructor, v)))
+      : Array.isArray(v) ? v.map(e => copyVal(e, seen)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([key, e]) => [key, copyVal(e, seen)])) : v;
+    return [alloc, copyArr, copyVal];
+  };
   let computedMask = options.maskWeight ?? base.maskWeight ?? base.devicePlanes?.maskWeight ?? null;
-  if (!computedMask && maskAhead > 1 && sourceRgba && !options.maps && !options.costs && !options.transforms) {
-    const stride = base.components[0].stride, srcCap = 4 * width * Math.min(height, 416);
-    const inputBytes = Math.ceil((srcCap + 65536) / 16) * 16;
+  if (!computedMask && canOffload && sourceRgba && !options.maps && !options.costs && !options.transforms) {
+    const stepBy = 32, mCount = Math.ceil(rows / stepBy), maskAhead = Math.min(mCount, offloadWorkers() + 1);
+    const srcCap = 4 * width * Math.min(height, 416), inputBytes = Math.ceil((srcCap + 65536) / 16) * 16;
     const free = Array.from({length: maskAhead}, () => new ArrayBuffer(inputBytes)), tasks = new Map(), look = {};
     const hf = new Float64Array(stride * rows);
     const makeMask = k => {
-      const by0 = k * 32, by1 = Math.min(rows, by0 + 32), input = free.pop();
-      let at = srcCap;
-      const alloc = (Type, src) => {
-        const sz = Type.BYTES_PER_ELEMENT;
-        at = Math.ceil(at / sz) * sz;
-        const out = new Type(input, at, src.length); out.set(src); at += src.length * sz; return out;
-      };
-      const copyVal = (v, seen = new Map()) => {
-        if (ArrayBuffer.isView(v)) { let o = seen.get(v); if (!o) { o = alloc(v instanceof Uint8Array ? Uint8Array : v.constructor, v); seen.set(v, o); } return o; }
-        return Array.isArray(v) ? v.map(e => copyVal(e, seen)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([key, e]) => [key, copyVal(e, seen)])) : v;
-      };
-      const top = Math.max(0, by0 * 8 - 64), end = Math.min(height, by1 * 8 + 96);
-      const rowsBuf = new Uint8Array(input, 0, (end - top) * width * 4);
+      const by0 = k * stepBy, by1 = Math.min(rows, by0 + stepBy), input = free.pop(), [, , copyVal] = arenaOf(input, srcCap);
+      const top = Math.max(0, by0 * 8 - 64), end = Math.min(height, by1 * 8 + 96), rowsBuf = new Uint8Array(input, 0, (end - top) * width * 4);
       rowsBuf.set(sourceRgba.subarray(top * width * 4, end * width * 4));
       const task = {kind: 'mask-band', look, input, inputBytes, rows: rowsBuf, top, width, height, stride, by0, by1, gaborish: copyVal(base.rowsRecipe)};
       tasks.set(k, task);
@@ -86,7 +107,7 @@ export function* planeSearchLayoutSteps(base, width, height, options, signal) {
     let ok = true;
     try {
       yield {offload: 'prefetch', tasks: Array.from({length: maskAhead}, (_, k) => makeMask(k))};
-      for (let k = 0; k < count; k++) {
+      for (let k = 0; k < mCount; k++) {
         check(signal);
         const task = tasks.get(k) ?? makeMask(k);
         tasks.delete(k);
@@ -95,7 +116,7 @@ export function* planeSearchLayoutSteps(base, width, height, options, signal) {
           free.push(reply.input);
           hf.set(reply.hf, task.by0 * stride);
         } else { ok = false; break; }
-        if (k + maskAhead < count) yield {offload: 'prefetch', tasks: [makeMask(k + maskAhead)]};
+        if (k + maskAhead < mCount) yield {offload: 'prefetch', tasks: [makeMask(k + maskAhead)]};
       }
       if (ok) {
         computedMask = maskWeights(hf, stride, rows).weight;
@@ -104,78 +125,145 @@ export function* planeSearchLayoutSteps(base, width, height, options, signal) {
     } finally { free.length = 0; tasks.clear(); }
   }
   const search = {...options, maskWeight: computedMask ?? maskOf(base)};
-  if (ahead > 0 && (sharedPlanes || sourceRgba) && !search.maps && !search.costs && !search.transforms) {
-    const stride = base.components[0].stride, srcCap = sharedPlanes ? 0 : 4 * width * Math.min(height, 416);
-    const mw = search.maskWeight, qf = base.quantFields, cfl = base.cfl;
-    const metaBytes = (mw ? mw.byteLength : 0) + (qf ? qf.byteLength : 0) + (cfl ? cfl.x.byteLength + cfl.b.byteLength : 0) + 65536;
+  if (canOffload && (sharedPlanes || sourceRgba) && !search.maps && !search.costs && !search.transforms) {
+    const W = offloadWorkers();
+    const target = Math.max(24, 4 * (W + 1));
+    let stepBy = 8;
+    for (const step of [16, 8]) {
+      if (Math.ceil(rows / step) >= target) { stepBy = step; break; }
+    }
+    const count = Math.ceil(rows / stepBy), ahead = Math.min(count, W + 1);
+    const srcCap = sharedPlanes ? 0 : 4 * width * Math.min(height, stepBy * 8 + 160);
+    const mw = search.maskWeight, qf = base.quantFields, sh = base.sharpness, cfl = base.cfl;
+    const bandCells = stride * stepBy, bandTiles = (cfl?.width ?? Math.ceil(stride / 8)) * Math.ceil(stepBy / 8);
+    const metaBytes = (mw ? bandCells * 8 : 0) + (qf ? bandCells * 4 : 0) + (sh ? bandCells * 2 : 0) + (cfl ? bandTiles * 2 : 0) + 65536;
     const inputBytes = Math.ceil((srcCap + metaBytes) / 16) * 16;
-    const free = Array.from({length: ahead}, () => new ArrayBuffer(inputBytes)), tasks = new Map(), look = {};
+    const free = Array.from({length: ahead}, () => new ArrayBuffer(inputBytes)), look = {};
+    const outBands = new Array(count);
     const {maskWeight: _m, ...plainOpts} = search;
-    const makeTask = k => {
-      const by0 = k * 32, by1 = Math.min(rows, by0 + 32), input = free.pop();
-      let at = srcCap;
-      const alloc = (Type, src) => {
-        const sz = Type.BYTES_PER_ELEMENT;
-        at = Math.ceil(at / sz) * sz;
-        const out = new Type(input, at, src.length);
-        out.set(src); at += src.length * sz;
-        return out;
-      };
-      const copyVal = (v, seen = new Map()) => {
-        if (ArrayBuffer.isView(v)) { let o = seen.get(v); if (!o) { o = alloc(v instanceof Uint8Array ? Uint8Array : v.constructor, v); seen.set(v, o); } return o; }
-        return Array.isArray(v) ? v.map(e => copyVal(e, seen)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([ key, e ]) => [key, copyVal(e, seen)])) : v;
-      };
+    const makeBand = k => {
+      const by0 = k * stepBy, by1 = Math.min(rows, by0 + stepBy);
+      const input = free.pop(), [alloc, copyArr, copyVal] = arenaOf(input, srcCap);
       let rowsBuf = new Uint8Array(input, 0, 0), top = 0, sPlanes = null, planeTop = 0;
       if (sharedPlanes) {
         planeTop = by0 * 8;
-        const pEnd = Math.min(rows * 8, by1 * 8 + 32);
-        sPlanes = sharedPlanes.map(p => p.subarray(planeTop * stride * 8, pEnd * stride * 8));
+        sPlanes = sharedPlanes.map(p => p.subarray(planeTop * stride * 8, Math.min(rows * 8, by1 * 8) * stride * 8));
       } else {
         top = Math.max(0, by0 * 8 - 64);
         const end = Math.min(height, by1 * 8 + 96);
         rowsBuf = new Uint8Array(input, 0, (end - top) * width * 4);
         rowsBuf.set(sourceRgba.subarray(top * width * 4, end * width * 4));
       }
-      const task = {
+      const cflTy0 = by0 >> 3, cflTy1 = Math.min(Math.ceil(rows / 8), Math.ceil(by1 / 8));
+      const cflFrom = cfl ? cflTy0 * cfl.width : 0, cflTo = cfl ? cflTy1 * cfl.width : 0;
+      const cellFrom = by0 * stride, cellTo = by1 * stride;
+      return {
         kind: 'shape-band', look, input, inputBytes, rows: rowsBuf, top, width, height, by0, by1,
+        fieldOrigin: [0, by0, stride],
         sharedPlanes: sPlanes, planeTop,
-        gaborish: base.rowsRecipe ? copyVal(base.rowsRecipe) : null,
+        gaborish: !sharedPlanes && base.rowsRecipe ? copyVal(base.rowsRecipe) : null,
         base: {
           width: base.width, height: base.height, stride, fullRows: rows,
           quants: base.components.map(c => copyVal(c.quant)),
           quantScale: base.quantScale, epf: base.epf, xyb: base.xyb, ycbcr: base.ycbcr,
           quantFieldBase: base.quantFieldBase,
-          quantFields: qf ? alloc(qf.constructor, qf) : null,
-          cfl: cfl ? {width: cfl.width, x: alloc(cfl.x.constructor, cfl.x), b: alloc(cfl.b.constructor, cfl.b)} : null,
+          quantFields: qf ? copyArr(qf.constructor, qf.subarray(cellFrom, cellTo)) : null,
+          sharpness: sh ? copyArr(sh.constructor, sh.subarray(cellFrom, cellTo)) : null,
+          cfl: cfl ? {width: cfl.width, x: copyArr(cfl.x.constructor, cfl.x.subarray(cflFrom, cflTo)), b: copyArr(cfl.b.constructor, cfl.b.subarray(cflFrom, cflTo))} : null,
         },
-        maskWeight: mw ? alloc(Float64Array, mw) : null,
+        maskWeight: mw ? copyArr(Float64Array, mw.subarray(cellFrom, cellTo)) : null,
         options: copyVal(plainOpts),
       };
-      tasks.set(k, task);
-      return task;
     };
-    try {
-      yield {offload: 'prefetch', tasks: Array.from({length: ahead}, (_, k) => makeTask(k))};
-      for (let k = 0; k < count; k++) {
-        check(signal);
-        const turn = ahead + 1, own = k + ahead;
-        if (k % turn === 0 && own < count)
-          bands[own] = xybStrategies(base, width, height, {...search, priceOnly: true, chooseOnly: true, regionRows: [own * 32, Math.min(rows, (own + 1) * 32)]});
-        if (k % turn === ahead) continue;
-        const task = tasks.get(k) ?? makeTask(k);
-        tasks.delete(k);
-        const reply = yield {offload: 'run', task};
-        if (reply?.chosen instanceof Int32Array && reply.input instanceof ArrayBuffer && reply.input.byteLength === inputBytes) {
-          free.push(reply.input);
-          bands[k] = {chosen: reply.chosen, useMask: reply.useMask, pruneRare: reply.pruneRare};
-        } else {
-          free.push(task.input.byteLength === inputBytes ? task.input : new ArrayBuffer(inputBytes));
-          bands[k] = xybStrategies(base, width, height, {...search, priceOnly: true, chooseOnly: true, regionRows: [task.by0, task.by1]});
-        }
-        if (reply && k + turn < count) yield {offload: 'prefetch', tasks: [makeTask(k + turn)]};
+    const inFlight = [];
+    let nextBand = 0, callerAllowed = !callerIsSlow(), callerSum = 0, callerN = 0, helperSum = 0, helperN = 0;
+    const refill = () => {
+      const added = [];
+      while (inFlight.length < ahead && nextBand < count) {
+        const k = nextBand++;
+        const task = makeBand(k);
+        inFlight.push({k, task});
+        added.push(task);
       }
-      return strategyRowsLayout(bands);
-    } finally { free.length = 0; tasks.clear(); }
+      return added;
+    };
+    const finishOne = (idx, reply) => {
+      const {k, task} = inFlight.splice(idx, 1)[0];
+      if (reply?.chosen instanceof Int32Array && reply.input instanceof ArrayBuffer && reply.input.byteLength === inputBytes) {
+        free.push(reply.input);
+        outBands[k] = {chosen: reply.chosen, useMask: reply.useMask, pruneRare: reply.pruneRare};
+        if (reply.workMs > 0) { helperSum += reply.workMs; helperN++; }
+      } else {
+        free.push(task.input.byteLength === inputBytes ? task.input : new ArrayBuffer(inputBytes));
+        outBands[k] = xybStrategies(base, width, height, {...search, priceOnly: true, chooseOnly: true, regionRows: [task.by0, task.by1]});
+      }
+      const more = refill();
+      return more.length ? more : null;
+    };
+    function* drainReady() {
+      while (inFlight.length > 0) {
+        const hit = yield {offload: 'race', tasks: inFlight.map(x => x.task), poll: true};
+        if (!hit) break;
+        const more = finishOne(hit.idx, hit.result);
+        if (more) yield {offload: 'prefetch', tasks: more};
+      }
+    }
+    function* waitOne() {
+      const hit = yield {offload: 'race', tasks: inFlight.map(x => x.task)};
+      let idx = 0, result;
+      if (hit && typeof hit.idx === 'number') { idx = hit.idx; result = hit.result; }
+      else result = yield {offload: 'run', task: inFlight[0].task};
+      const more = finishOne(idx, result);
+      if (more) yield {offload: 'prefetch', tasks: more};
+    }
+    try {
+      const init = refill();
+      if (init.length) yield {offload: 'prefetch', tasks: init};
+      while (inFlight.length > 0 || nextBand < count) {
+        check(signal);
+        yield* drainReady();
+        if (callerAllowed && nextBand < count && inFlight.length >= W) {
+          yield {await: turn()};
+          check(signal);
+          yield* drainReady();
+          if (callerAllowed && nextBand < count && inFlight.length >= W) {
+            const own = nextBand++, by0 = own * stepBy, by1 = Math.min(rows, by0 + stepBy);
+            let dt = 0, totalLen = 0, useMask = false, pruneRare = false;
+            const parts = [];
+            for (let r = by0; r < by1; r += 4) {
+              check(signal);
+              const r1 = Math.min(by1, r + 4), t0 = performance.now();
+              const sub = xybStrategies(base, width, height, {...search, priceOnly: true, chooseOnly: true, regionRows: [r, r1]});
+              dt += performance.now() - t0;
+              parts.push(sub.chosen); totalLen += sub.chosen.length;
+              useMask = sub.useMask; pruneRare = sub.pruneRare;
+              if (r1 < by1) { yield {await: turn()}; check(signal); yield* drainReady(); }
+            }
+            if (parts.length === 1) {
+              outBands[own] = {chosen: parts[0], useMask, pruneRare};
+            } else {
+              const merged = new Int32Array(totalLen);
+              let off = 0;
+              for (const p of parts) { merged.set(p, off); off += p.length; }
+              outBands[own] = {chosen: merged, useMask, pruneRare};
+            }
+            callerSum += dt; callerN++;
+            if (helperN >= W && noteCallerPace(callerSum / callerN, helperSum / helperN)) callerAllowed = false;
+          }
+          yield {await: turn()};
+          check(signal);
+          yield* drainReady();
+        } else if (inFlight.length > 0) {
+          yield* waitOne();
+          if (callerAllowed && callerN >= 1 && helperN >= W && noteCallerPace(callerSum / callerN, helperSum / helperN)) callerAllowed = false;
+        } else {
+          const more = refill();
+          if (more.length) yield {offload: 'prefetch', tasks: more};
+          else break;
+        }
+      }
+      return strategyRowsLayout(outBands);
+    } finally { free.length = 0; inFlight.length = 0; }
   }
   for (let by = 0; by < rows; by += 32) {
     check(signal);

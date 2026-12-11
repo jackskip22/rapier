@@ -28,3 +28,5 @@ export const JPEG_ANS = Object.freeze({
     return {config, freqs, extra};
   },
 });
+
+export const jpegRecompress = () => !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false);

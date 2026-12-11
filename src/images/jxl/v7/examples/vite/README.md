@@ -7,7 +7,7 @@ JPEGs without resizing or a custom reader are recompressed losslessly and restor
 and painting app.
 
 ```sh
-npm install --save-dev rapier-jxl
+npm install --save-dev jpegxl
 npx rapier-jxl add vite
 ```
 

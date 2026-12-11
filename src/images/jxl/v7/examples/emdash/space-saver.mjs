@@ -430,7 +430,8 @@ async function restoreCaptured(context, {stage, record}, {restore, dryRun}) {
   return !present;
 }
 
-export async function retireFolderJpegs(folder, {effort = 7, dryRun = false, recompress, restore = restoreJpeg} = {}) {
+const RETIRE_EFFORT = 7;
+export async function retireFolderJpegs(folder, {effort = RETIRE_EFFORT, dryRun = false, recompress, restore = restoreJpeg} = {}) {
   const recompressFn = recompress ?? (await import('rapier-jxl/jpeg')).recompress;
   return inFolder(folder, dryRun, async context => {
     const {fs, path, root} = context, pending = await readRecoveryRecords(context), files = await walkFolder(context);
@@ -448,7 +449,7 @@ export async function retireFolderJpegs(folder, {effort = 7, dryRun = false, rec
       let jxlBytes = existing?.bytes;
       if (!jxlBytes) {
         let encoded;
-        try { encoded = await recompressFn(raw, {effort: Math.min(effort, 9)}); }
+        try { encoded = await recompressFn(raw, {effort}); }
         catch { kept++; changes.push({file: rel, action: 'kept', reason: 'unreadable'}); continue; }
         if (!(encoded?.bytes instanceof Uint8Array) || encoded.bytes.byteLength >= raw.byteLength) {
           kept++; changes.push({file: rel, action: 'kept', reason: 'no_smaller'}); continue;
@@ -558,7 +559,7 @@ async function runSpaceSaverCli() {
   try { same = await fs.realpath(process.argv[1]) === await fs.realpath(url.fileURLToPath(import.meta.url)); } catch { return; }
   if (!same) return;
   const args = process.argv.slice(2);
-  let wayBack = false, dryRun = false, asJson = false, effort = 7, folder;
+  let wayBack = false, dryRun = false, asJson = false, effort = RETIRE_EFFORT, folder;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--restore') wayBack = true;

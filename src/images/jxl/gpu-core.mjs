@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import {gpuTrees} from './gpu-trees.mjs';
-import {fault} from './fault.mjs';
+import {fault, outOfMemory} from './fault.mjs';
 import {gpuDevice} from './gpu-device.mjs';
 import {traced, tracing} from './stage-trace.mjs';
 import {GC_BOUNDS, GC_DS, GC_CBRT, gcF, gcSplit, gpuCoreQualified, gpuCoreReadMs, gpuDeviceProbe, gpuBulkProbe, PROBE_BULK_BYTES, PROBE_DESKTOP_MS, PROBE_SLOW_MS, SLOW_READ_MS} from './gpu-arithmetic.mjs';
@@ -13,6 +13,9 @@ import {gpuCheck, gpuMap, gpuGroupsX, gpuDestroy, gpuAutoSet, gpuScoped, gpuWrit
 import {gpuRebuild, gpuRebuildPipelines} from './gpu-render.mjs';
 import {gpuS2Sums} from './gpu-s2.mjs';
 import {gpuS2Cells, gpuS2CellsPipelines} from './gpu-s2-cells.mjs';
+import {gpuMeterTwin} from './gpu-meter-twin.mjs';
+import {phoneGpuOn} from './int-phone.mjs';
+import {gpuPhoneForward, gpuPhonePrice, gpuPhoneLevels, gpuPhoneRebuildCells, gpuPhoneFits} from './gpu-phone.mjs';
 
 const GC_GAB = [0.115169525, 0.061248592], GC_MARGIN = 8;
 
@@ -51,7 +54,7 @@ function gcWindowPlanes(lib, data, width, height, x0, y0, w, h, options) {
     }
   };
   const planes = t.map(tc => {
-    const src = tc.length === cw * ch ? tc : tc.subarray(0, cw * ch), x = Float64Array.from(src), g = new Float64Array(src.length);
+    const src = (tc.arenaHandle ? tc.view() : tc).slice(0, cw * ch), x = Float64Array.from(src), g = new Float64Array(src.length);
     for (let i = 0; i < n; i++) {
       G(x, g); for (let k = 0; k < x.length; k++) x[k] += src[k] - g[k];
       if (!i && boost !== 1) for (let k = 0; k < x.length; k++) x[k] = src[k] + boost * (x[k] - src[k]);
@@ -138,191 +141,8 @@ function gcPasses(plan, run, t, xa, xb, K) {
   else run('gabTail', [t, K, cur], 0);
 }
 
-const GC_SHADER =  `
-struct Params { W: u32, H: u32, width: u32, height: u32, stride: u32, rows: u32, groupsX: u32, c: u32, a: f32, b: f32, d: f32, one: f32 }
-@group(0) @binding(0) var<uniform> P: Params;
-fn gcOne() -> f32 { return P.one; }
-fn gcIdx(wid: vec3u, lid: u32, wg: u32) -> u32 { return (wid.y * P.groupsX + wid.x) * wg + lid; }
-
-@group(0) @binding(1) var<storage, read> xRgba: array<u32>;
-@group(0) @binding(2) var<storage, read> cK: array<vec2f>;
-@group(0) @binding(3) var<storage, read_write> xTx: array<vec2f>;
-@group(0) @binding(4) var<storage, read_write> xTy: array<vec2f>;
-@group(0) @binding(5) var<storage, read_write> xTb: array<vec2f>;
-
-@group(0) @binding(1) var<storage, read> gT: array<vec2f>;
-@group(0) @binding(3) var<storage, read> gX: array<vec2f>;
-@group(0) @binding(4) var<storage, read_write> gNext: array<vec2f>;
-@group(0) @binding(1) var<storage, read_write> gsDst: array<vec2f>;
-
-@group(0) @binding(3) var<storage, read_write> dOut: array<vec2f>;
-
-@group(0) @binding(2) var<storage, read> fCy: array<vec2f>;
-@group(0) @binding(4) var<storage, read_write> fOut: array<i32>;
-@group(0) @binding(5) var<storage, read_write> fDoubt: array<u32>;
-@group(0) @binding(6) var<storage, read> fK: array<vec2f>;
-
-@group(0) @binding(3) var<storage, read> qK: array<vec2f>;
-@group(0) @binding(4) var<storage, read> qCfl: array<i32>;
-@group(0) @binding(6) var<storage, read_write> qDoubt: array<atomic<u32>>;
-
-${GC_DS}
-${GC_CBRT}
-
-// XYB of every padded pixel (edges repeated), into three planes.
-@compute @workgroup_size(${GC_WG})
-fn xyb(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
-  let i = gcIdx(wid, lid, ${GC_WG}u);
-  if (i >= P.W * P.H) { return; }
-  let x = min(i % P.W, P.width - 1u); let y = min(i / P.W, P.height - 1u); let p = xRgba[y * P.width + x];
-  let r = cK[${GK.linear}u + (p & 255u)]; let g = cK[${GK.linear}u + ((p >> 8u) & 255u)]; let b = cK[${GK.linear}u + ((p >> 16u) & 255u)];
-  var l = vec2f(0.0); var m = vec2f(0.0); var s = vec2f(0.0);
-  let third = cK[${GK.third}]; let root = cK[${GK.root}]; let z0 = u32(gcOne() < 0.0);
-  for (var q = z0; q < 3u; q++) {
-    let o = q * 3u;
-    let cone = dadd(dadd(dadd(dmul(cK[${GK.mix}u + o], r), dmul(cK[${GK.mix}u + o + 1u], g)), dmul(cK[${GK.mix}u + o + 2u], b)), cK[${GK.bias}]);
-    let v = dsub(dcbrt(cone, third), root);
-    if (q == 0u) { l = v; } else if (q == 1u) { m = v; } else { s = v; }
-  }
-  xTx[i] = dmul(dsub(l, m), vec2f(127.5, 0.0)); let Y = dmul(dadd(l, m), vec2f(127.5, 0.0)); xTy[i] = Y; xTb[i] = dsub(dmul(s, vec2f(255.0, 0.0)), Y);
-}
-
-fn gabBlur(i: u32) -> vec2f {
-  let px = i % P.W; let py = i / P.W;
-  let u = select(py - 1u, 0u, py == 0u) * P.W; let m = py * P.W; let d = min(py + 1u, P.H - 1u) * P.W;
-  let l = select(px - 1u, 0u, px == 0u); let r = min(px + 1u, P.W - 1u);
-  let near = dadd(dadd(dadd(gX[u + px], gX[d + px]), gX[m + l]), gX[m + r]);
-  let far = dadd(dadd(dadd(gX[u + l], gX[u + r]), gX[d + l]), gX[d + r]);
-  return dmul(dadd(dadd(gX[m + px], dmul(cK[${GK.w1}], near)), dmul(cK[${GK.w2}], far)), cK[${GK.norm}]);
-}
-
-// One Gaborish-inverse pass: next = x + (t - G x), G the decoder's 3x3 smoothing with edges repeated.
-@compute @workgroup_size(${GC_WG})
-fn gab(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
-  let i = gcIdx(wid, lid, ${GC_WG}u);
-  if (i >= P.W * P.H) { return; }
-  gNext[i] = dadd(gX[i], dsub(gT[i], gabBlur(i)));
-}
-
-// Mode 0 (gabLast): final pass at strength 1 written over t. Mode 1 (boost): first pass correction scaled in xa.
-// Mode 2 (finish): final pass scaled by strength into t.
-// The fourth pass at strength 1, written over t: each invocation reads only its own t[i], so the planes end in t, all
-// three channels kept for a caller's band hook (GpuCore.image \`band\`), the same values as \`gab\`.
-// The first step's correction scaled (the upload picture's \`boost\`): x = t + boost (x - t), in x.
-// The inverse's last step where the strength is not 1: pre = t + strength (x - t), into t.
-@compute @workgroup_size(${GC_WG})
-fn gabTail(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
-  let i = gcIdx(wid, lid, ${GC_WG}u);
-  if (i >= P.W * P.H) { return; }
-  if (P.c == 0u) { gsDst[i] = dadd(gX[i], dsub(gsDst[i], gabBlur(i))); }
-  else if (P.c == 1u) { gsDst[i] = dadd(gX[i], dmul(cK[${GK.boost}], dsub(gsDst[i], gX[i]))); }
-  else { gsDst[i] = dadd(gsDst[i], dmul(cK[${GK.strength}], dsub(gX[i], gsDst[i]))); }
-}
-
-var<workgroup> tile: array<vec2f, 64>;
-var<workgroup> horizontal: array<vec2f, 64>;
-
-// DCT8 of one channel, one workgroup per block (block-major out: block * 64 + v * 8 + u).
-@compute @workgroup_size(${GC_DCT_WG})
-fn dct(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
-  let blocks = P.stride * P.rows; let rawBlk = wid.y * P.groupsX + wid.x;
-  // Padded workgroups use valid reads and reach both barriers; only real blocks store a result.
-  let blk = min(rawBlk, blocks - 1u); let v = lid / 8u; let u = lid % 8u;
-  let x0 = (blk % P.stride) * 8u; let y0 = (blk / P.stride) * 8u;
-  tile[lid] = gT[(y0 + v) * P.W + x0 + u];
-  workgroupBarrier();
-  var row = vec2f(0.0);
-  for (var x = 0u; x < 8u; x++) { row = dadd(row, dmul(tile[v * 8u + x], cK[${GK.basis}u + u * 8u + x])); }
-  horizontal[lid] = row;
-  workgroupBarrier();
-  var s = vec2f(0.0);
-  for (var y = 0u; y < 8u; y++) { s = dadd(s, dmul(horizontal[y * 8u + u], cK[${GK.basis}u + v * 8u + y])); }
-  if (rawBlk < blocks) { dOut[blk * 64u + lid] = s; }
-}
-
-var<workgroup> wyy: array<vec2f, 64>;
-var<workgroup> wxy: array<vec2f, 64>;
-var<workgroup> wby: array<vec2f, 64>;
-var<workgroup> wa: array<vec4f, 64>;
-var<workgroup> wb: array<f32, 64>;
-
-// Each 64x64 tile's color correlation, one workgroup per tile and one invocation per block, the sums reduced in a
-// fixed tree; a doubt flag where the factor's bound reaches a half step. P.a is the coefficients' bound B_C.
-@compute @workgroup_size(${GC_CFL_WG})
-fn cfl(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
-  let tilesX = (P.stride + 7u) / 8u; let tiles = tilesX * ((P.rows + 7u) / 8u); let raw = wid.y * P.groupsX + wid.x; let tIdx = min(raw, tiles - 1u);
-  let bx0 = (tIdx % tilesX) * 8u; let by0 = (tIdx / tilesX) * 8u; let bi = bx0 + lid % 8u; let bj = by0 + lid / 8u;
-  var yy = vec2f(0.0); var xy = vec2f(0.0); var by = vec2f(0.0); var ax = 0.0; var ay = 0.0; var ab = 0.0; var axy = 0.0; var aby = 0.0;
-  let z0 = u32(gcOne() < 0.0);
-  if (bi < P.stride && bj < P.rows) {
-    let base = (bj * P.stride + bi) * 64u;
-    for (var k = 1u + z0; k < 64u; k++) {
-      let X = gT[base + k]; let Y = fCy[base + k]; let Bv = gX[base + k];
-      yy = dadd(yy, dmul(Y, Y)); xy = dadd(xy, dmul(X, Y)); by = dadd(by, dmul(Bv, Y));
-      ax += abs(X.x); ay += abs(Y.x); ab += abs(Bv.x); axy += abs(X.x * Y.x); aby += abs(Bv.x * Y.x);
-    }
-  }
-  wyy[lid] = yy; wxy[lid] = xy; wby[lid] = by; wa[lid] = vec4f(ax, ay, ab, axy); wb[lid] = aby;
-  workgroupBarrier();
-  for (var half = 32u; half > 0u; half >>= 1u) {
-    if (lid < half) {
-      wyy[lid] = dadd(wyy[lid], wyy[lid + half]); wxy[lid] = dadd(wxy[lid], wxy[lid + half]); wby[lid] = dadd(wby[lid], wby[lid + half]);
-      wa[lid] += wa[lid + half]; wb[lid] += wb[lid + half];
-    }
-    workgroupBarrier();
-  }
-  if (lid != 0u || raw >= tiles) { return; }
-  let bc = P.a; let terms = f32(min(8u, P.stride - bx0) * min(8u, P.rows - by0) * 63u);
-  let sy = wyy[0]; let sa = wa[0] * 1.001; let saby = wb[0] * 1.001; let den = dadd(sy, vec2f(1.0, 0.0)); let A = fK[${GK.cfl}];
-  let eyy = 2.0 * bc * sa.y + terms * bc * bc + ${gcF(B.sum)} * abs(sy.x) * 1.001 + ${gcF(B.floor)};
-  var flag = 0u;
-  for (var c = z0; c < 2u; c++) {
-    let num = select(wby[0], wxy[0], c == 0u); let anum = select(saby, sa.w, c == 0u); let aother = select(sa.z, sa.x, c == 0u);
-    let enm = bc * (aother + sa.y) + terms * bc * bc + ${gcF(B.sum)} * anum + ${gcF(B.floor)};
-    let v = ddiv(dmul(A, num), den);
-    let ev = (abs(A.x) * (enm + abs(num.x) * eyy / den.x) / den.x + ${gcF(B.rel)} * abs(v.x)) * 1.001 + ${gcF(B.floor)};
-    let n = dround(vec2f(clamp(v.x, -1000.0, 1000.0), v.y), fK[${GK.half}], ev + ${gcF(B.frac)});
-    if (n.y != 0.0 && abs(v.x) < 129.0) { flag = 1u; }
-    fOut[tIdx * 2u + c] = clamp(i32(n.x), -128, 127);
-  }
-  fDoubt[tIdx] = flag;
-}
-
-// Quantization, two coefficients (k, k + 1) of one block and channel per invocation, packed as i16 pairs.
-// Counts occupy three bytes of blockDoubt; bit 24 marks any rounding uncertainty. P.c is the channel, P.a is B_C.
-@compute @workgroup_size(${GC_WG})
-fn quant(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
-  let i = gcIdx(wid, lid, ${GC_WG}u);
-  let n64 = P.stride * P.rows * 64u; if (i * 2u >= n64) { return; }
-  let blk = (i * 2u) / 64u; let k0 = (i * 2u) % 64u;
-  let tIdx = ((blk / P.stride) / 8u) * ((P.stride + 7u) / 8u) + (blk % P.stride) / 8u;
-  var share = vec2f(0.0);
-  if (P.c == 0u) { share = qK[${GK.share}u + u32(qCfl[tIdx * 2u] + 128)]; } else if (P.c == 2u) { share = qK[${GK.share}u + u32(qCfl[tIdx * 2u + 1u] + 128)]; }
-  var packed = 0u; var doubt = false; var nonZero = 0u;
-  let z0 = u32(gcOne() < 0.0);
-  for (var j = z0; j < 2u; j++) {
-    let k = k0 + j; let R = qK[${GK.recip}u + P.c * 64u + k]; let th = qK[${GK.dead}u + P.c * 64u + k];
-    let c0 = gT[blk * 64u + k]; var cv = c0; var ec = P.a;
-    if (k > 0u && P.c != 1u) { let sy = dmul(share, fCy[blk * 64u + k]); cv = dsub(c0, sy); ec = P.a * (1.0 + abs(share.x)) + ${gcF(B.rel)} * (abs(c0.x) + abs(sy.x)); }
-    let value = dmul(cv, R);
-    let e = (ec * R.x + ${gcF(B.rel)} * abs(value.x)) * 1.001 + ${gcF(B.floor)};
-    let dz = dsub(dabs(value), th);
-    var level = 0;
-    if (abs(dz.x) <= e) { doubt = true; }
-    if (dz.x >= 0.0) {
-      let n = dround(vec2f(clamp(value.x, -40000.0, 40000.0), value.y), qK[${GK.half}], e + ${gcF(B.frac)});
-      if (n.y != 0.0) { doubt = true; }
-      level = i32(n.x);
-    }
-    if (abs(level) > 32767) { doubt = true; }
-    packed = packed | ((u32(level) & 65535u) << (16u * j));
-    if (k > 0u && level != 0) { nonZero += 1u; }
-  }
-  fDoubt[(P.c * n64 + i * 2u) / 2u] = packed;
-  // Each channel has at most 63 nonzero AC values, so additions cannot carry into another byte.
-  atomicAdd(&qDoubt[blk], nonZero << (P.c * 8u));
-  if (doubt) { atomicOr(&qDoubt[blk], 16777216u); }
-}`;
+const GC_SHADER =  `struct Params{W:u32,H:u32,width:u32,height:u32,stride:u32,rows:u32,groupsX:u32,c:u32,a:f32,b:f32,d:f32,one:f32}@group(0)@binding(0)var<uniform> P:Params;fn gcOne()->f32{return P.one;}fn gcIdx(wid:vec3u,lid:u32,wg:u32)->u32{return(wid.y*P.groupsX + wid.x)*wg + lid;}@group(0)@binding(1)var<storage,read> xRgba:array<u32>;@group(0)@binding(2)var<storage,read> cK:array<vec2f>;@group(0)@binding(3)var<storage,read_write> xTx:array<vec2f>;@group(0)@binding(4)var<storage,read_write> xTy:array<vec2f>;@group(0)@binding(5)var<storage,read_write> xTb:array<vec2f>;@group(0)@binding(1)var<storage,read> gT:array<vec2f>;@group(0)@binding(3)var<storage,read> gX:array<vec2f>;@group(0)@binding(4)var<storage,read_write> gNext:array<vec2f>;@group(0)@binding(1)var<storage,read_write> gsDst:array<vec2f>;@group(0)@binding(3)var<storage,read_write> dOut:array<vec2f>;@group(0)@binding(2)var<storage,read> fCy:array<vec2f>;@group(0)@binding(4)var<storage,read_write> fOut:array<i32>;@group(0)@binding(5)var<storage,read_write> fDoubt:array<u32>;@group(0)@binding(6)var<storage,read> fK:array<vec2f>;@group(0)@binding(3)var<storage,read> qK:array<vec2f>;@group(0)@binding(4)var<storage,read> qCfl:array<i32>;@group(0)@binding(6)var<storage,read_write> qDoubt:array<atomic<u32>>;${GC_DS}
+${GC_CBRT}@compute @workgroup_size(${GC_WG})fn xyb(@builtin(workgroup_id)wid:vec3u,@builtin(local_invocation_index)lid:u32){let i=gcIdx(wid,lid,${GC_WG}u);if(i >=P.W*P.H){return;}let x=min(i%P.W,P.width - 1u);let y=min(i/P.W,P.height - 1u);let p=xRgba[y*P.width + x];let r=cK[${GK.linear}u +(p&255u)];let g=cK[${GK.linear}u +((p >> 8u)&255u)];let b=cK[${GK.linear}u +((p >> 16u)&255u)];var l=vec2f(0.0);var m=vec2f(0.0);var s=vec2f(0.0);let third=cK[${GK.third}];let root=cK[${GK.root}];let z0=u32(gcOne()< 0.0);for(var q=z0;q < 3u;q++){let o=q*3u;let cone=dadd(dadd(dadd(dmul(cK[${GK.mix}u + o],r),dmul(cK[${GK.mix}u + o + 1u],g)),dmul(cK[${GK.mix}u + o + 2u],b)),cK[${GK.bias}]);let v=dsub(dcbrt(cone,third),root);if(q==0u){l=v;}else if(q==1u){m=v;}else{s=v;}}xTx[i]=dmul(dsub(l,m),vec2f(127.5,0.0));let Y=dmul(dadd(l,m),vec2f(127.5,0.0));xTy[i]=Y;xTb[i]=dsub(dmul(s,vec2f(255.0,0.0)),Y);}fn gabBlur(i:u32)->vec2f{let px=i%P.W;let py=i/P.W;let u=select(py - 1u,0u,py==0u)*P.W;let m=py*P.W;let d=min(py + 1u,P.H - 1u)*P.W;let l=select(px - 1u,0u,px==0u);let r=min(px + 1u,P.W - 1u);let near=dadd(dadd(dadd(gX[u + px],gX[d + px]),gX[m + l]),gX[m + r]);let far=dadd(dadd(dadd(gX[u + l],gX[u + r]),gX[d + l]),gX[d + r]);return dmul(dadd(dadd(gX[m + px],dmul(cK[${GK.w1}],near)),dmul(cK[${GK.w2}],far)),cK[${GK.norm}]);}@compute @workgroup_size(${GC_WG})fn gab(@builtin(workgroup_id)wid:vec3u,@builtin(local_invocation_index)lid:u32){let i=gcIdx(wid,lid,${GC_WG}u);if(i >=P.W*P.H){return;}gNext[i]=dadd(gX[i],dsub(gT[i],gabBlur(i)));}@compute @workgroup_size(${GC_WG})fn gabTail(@builtin(workgroup_id)wid:vec3u,@builtin(local_invocation_index)lid:u32){let i=gcIdx(wid,lid,${GC_WG}u);if(i >=P.W*P.H){return;}if(P.c==0u){gsDst[i]=dadd(gX[i],dsub(gsDst[i],gabBlur(i)));}else if(P.c==1u){gsDst[i]=dadd(gX[i],dmul(cK[${GK.boost}],dsub(gsDst[i],gX[i])));}else{gsDst[i]=dadd(gsDst[i],dmul(cK[${GK.strength}],dsub(gX[i],gsDst[i])));}}var<workgroup> tile:array<vec2f,64>;var<workgroup> horizontal:array<vec2f,64>;@compute @workgroup_size(${GC_DCT_WG})fn dct(@builtin(workgroup_id)wid:vec3u,@builtin(local_invocation_index)lid:u32){let blocks=P.stride*P.rows;let rawBlk=wid.y*P.groupsX + wid.x;let blk=min(rawBlk,blocks - 1u);let v=lid/8u;let u=lid%8u;let x0=(blk%P.stride)*8u;let y0=(blk/P.stride)*8u;tile[lid]=gT[(y0 + v)*P.W + x0 + u];workgroupBarrier();var row=vec2f(0.0);for(var x=0u;x < 8u;x++){row=dadd(row,dmul(tile[v*8u + x],cK[${GK.basis}u + u*8u + x]));}horizontal[lid]=row;workgroupBarrier();var s=vec2f(0.0);for(var y=0u;y < 8u;y++){s=dadd(s,dmul(horizontal[y*8u + u],cK[${GK.basis}u + v*8u + y]));}if(rawBlk < blocks){dOut[blk*64u + lid]=s;}}var<workgroup> wyy:array<vec2f,64>;var<workgroup> wxy:array<vec2f,64>;var<workgroup> wby:array<vec2f,64>;var<workgroup> wa:array<vec4f,64>;var<workgroup> wb:array<f32,64>;@compute @workgroup_size(${GC_CFL_WG})fn cfl(@builtin(workgroup_id)wid:vec3u,@builtin(local_invocation_index)lid:u32){let tilesX=(P.stride + 7u)/8u;let tiles=tilesX*((P.rows + 7u)/8u);let raw=wid.y*P.groupsX + wid.x;let tIdx=min(raw,tiles - 1u);let bx0=(tIdx%tilesX)*8u;let by0=(tIdx/tilesX)*8u;let bi=bx0 + lid%8u;let bj=by0 + lid/8u;var yy=vec2f(0.0);var xy=vec2f(0.0);var by=vec2f(0.0);var ax=0.0;var ay=0.0;var ab=0.0;var axy=0.0;var aby=0.0;let z0=u32(gcOne()< 0.0);if(bi < P.stride&&bj < P.rows){let base=(bj*P.stride + bi)*64u;for(var k=1u + z0;k < 64u;k++){let X=gT[base + k];let Y=fCy[base + k];let Bv=gX[base + k];yy=dadd(yy,dmul(Y,Y));xy=dadd(xy,dmul(X,Y));by=dadd(by,dmul(Bv,Y));ax +=abs(X.x);ay +=abs(Y.x);ab +=abs(Bv.x);axy +=abs(X.x*Y.x);aby +=abs(Bv.x*Y.x);}}wyy[lid]=yy;wxy[lid]=xy;wby[lid]=by;wa[lid]=vec4f(ax,ay,ab,axy);wb[lid]=aby;workgroupBarrier();for(var half=32u;half > 0u;half >>=1u){if(lid < half){wyy[lid]=dadd(wyy[lid],wyy[lid + half]);wxy[lid]=dadd(wxy[lid],wxy[lid + half]);wby[lid]=dadd(wby[lid],wby[lid + half]);wa[lid]+=wa[lid + half];wb[lid]+=wb[lid + half];}workgroupBarrier();}if(lid !=0u||raw >=tiles){return;}let bc=P.a;let terms=f32(min(8u,P.stride - bx0)*min(8u,P.rows - by0)*63u);let sy=wyy[0];let sa=wa[0]*1.001;let saby=wb[0]*1.001;let den=dadd(sy,vec2f(1.0,0.0));let A=fK[${GK.cfl}];let eyy=2.0*bc*sa.y + terms*bc*bc +${gcF(B.sum)}*abs(sy.x)*1.001 +${gcF(B.floor)};var flag=0u;for(var c=z0;c < 2u;c++){let num=select(wby[0],wxy[0],c==0u);let anum=select(saby,sa.w,c==0u);let aother=select(sa.z,sa.x,c==0u);let enm=bc*(aother + sa.y)+ terms*bc*bc +${gcF(B.sum)}*anum +${gcF(B.floor)};let v=ddiv(dmul(A,num),den);let ev=(abs(A.x)*(enm + abs(num.x)*eyy/den.x)/den.x +${gcF(B.rel)}*abs(v.x))*1.001 +${gcF(B.floor)};let n=dround(vec2f(clamp(v.x,-1000.0,1000.0),v.y),fK[${GK.half}],ev +${gcF(B.frac)});if(n.y !=0.0&&abs(v.x)< 129.0){flag=1u;}fOut[tIdx*2u + c]=clamp(i32(n.x),-128,127);}fDoubt[tIdx]=flag;}@compute @workgroup_size(${GC_WG})fn quant(@builtin(workgroup_id)wid:vec3u,@builtin(local_invocation_index)lid:u32){let i=gcIdx(wid,lid,${GC_WG}u);let n64=P.stride*P.rows*64u;if(i*2u >=n64){return;}let blk=(i*2u)/64u;let k0=(i*2u)%64u;let tIdx=((blk/P.stride)/8u)*((P.stride + 7u)/8u)+(blk%P.stride)/8u;var share=vec2f(0.0);if(P.c==0u){share=qK[${GK.share}u + u32(qCfl[tIdx*2u]+ 128)];}else if(P.c==2u){share=qK[${GK.share}u + u32(qCfl[tIdx*2u + 1u]+ 128)];}var packed=0u;var doubt=false;var nonZero=0u;let z0=u32(gcOne()< 0.0);for(var j=z0;j < 2u;j++){let k=k0 + j;let R=qK[${GK.recip}u + P.c*64u + k];let th=qK[${GK.dead}u + P.c*64u + k];let c0=gT[blk*64u + k];var cv=c0;var ec=P.a;if(k > 0u&&P.c !=1u){let sy=dmul(share,fCy[blk*64u + k]);cv=dsub(c0,sy);ec=P.a*(1.0 + abs(share.x))+${gcF(B.rel)}*(abs(c0.x)+ abs(sy.x));}let value=dmul(cv,R);let e=(ec*R.x +${gcF(B.rel)}*abs(value.x))*1.001 +${gcF(B.floor)};let dz=dsub(dabs(value),th);var level=0;if(abs(dz.x)<=e){doubt=true;}if(dz.x >=0.0){let n=dround(vec2f(clamp(value.x,-40000.0,40000.0),value.y),qK[${GK.half}],e +${gcF(B.frac)});if(n.y !=0.0){doubt=true;}level=i32(n.x);}if(abs(level)> 32767){doubt=true;}packed=packed|((u32(level)&65535u)<<(16u*j));if(k > 0u&&level !=0){nonZero +=1u;}}fDoubt[(P.c*n64 + i*2u)/2u]=packed;atomicAdd(&qDoubt[blk],nonZero <<(P.c*8u));if(doubt){atomicOr(&qDoubt[blk],16777216u);}}`;
 
 const GC_BASE_ENTRIES = [['xyb', GC_WG], ['gab', GC_WG], ['gabTail', GC_WG], ['dct', GC_DCT_WG], ['cfl', GC_CFL_WG]];
 
@@ -630,9 +450,21 @@ export function gpuCoreImage(device, request, strict = false, signal) {
   return answer;
 }
 async function gcAnswer(device, request, strict) {
+  const phoneStage = phoneGpuOn() && (request.kind === 's2-cells' || request.kind === 'meter-twin' || request.kind === 'phone-forward' ||
+    request.kind === 'phone-price' || request.kind === 'phone-levels' || request.kind === 'phone-rebuild-cells');
   try {
     gpuCheck(device);
     if (request.kind === 'ma-nodes') return (typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) ? await gpuTrees(device, request) : null;
+    if (request.kind === 'meter-twin') {
+      if (strict) {
+        const probed = await gpuDeviceProbe(device);
+        if (!probed.ok) throw fault('JXL_WEBGPU', 'device probe failed');
+      }
+      if (request.signal?.aborted) return null;
+      const sums = await gpuMeterTwin(device, request);
+      if (!sums && strict) throw fault('JXL_WEBGPU', 'meter-twin unavailable');
+      return sums;
+    }
     if (request.kind === 's2-cells') {
       if (strict) {
         const probed = await gpuDeviceProbe(device);
@@ -642,6 +474,22 @@ async function gcAnswer(device, request, strict) {
       const sums = await gpuS2Cells(device, request);
       if (!sums && strict) throw fault('JXL_WEBGPU', 's2-cells unavailable');
       return sums;
+    }
+    if (phoneGpuOn() && (request.kind === 'phone-forward' || request.kind === 'phone-price' || request.kind === 'phone-levels' || request.kind === 'phone-rebuild-cells')) {
+      const shape = request.image ?? request;
+      if (!gpuPhoneFits(device, shape.width, shape.height, request.capBytes)) return null;
+      if (strict) {
+        const probed = await gpuDeviceProbe(device);
+        if (!probed.ok) throw fault('JXL_WEBGPU', 'device probe failed');
+      }
+      if (request.signal?.aborted) return null;
+      const fn = request.kind === 'phone-forward' ? gpuPhoneForward
+        : request.kind === 'phone-price' ? gpuPhonePrice
+        : request.kind === 'phone-levels' ? gpuPhoneLevels
+        : gpuPhoneRebuildCells;
+      const res = await fn(device, request);
+      if (!res && strict && !request.signal?.aborted) throw fault('JXL_WEBGPU', `${request.kind} unavailable`);
+      return res;
     }
     if (strict) {
       const probed = await gpuDeviceProbe(device);
@@ -678,7 +526,7 @@ async function gcAnswer(device, request, strict) {
     return image;
   } catch (error) {
     if (error instanceof GpuCoreAuditError) gcCores.set(device, Promise.resolve(null));
-    if (strict) throw error;
+    if (strict || phoneStage && !outOfMemory(error)) throw error;
     return null;
   }
 }

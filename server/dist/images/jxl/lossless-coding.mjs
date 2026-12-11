@@ -50,3 +50,31 @@ export function losslessCoding(raw) {
   }
   return [original, best];
 }
+
+export function losslessLowerBoundBits(raw) {
+  const token = [0, 0, 0], end = raw.length - 33, lengths = raw.subarray(end);
+  let runExtra = 0;
+  for (let k = 0; k < 33; k++) runExtra += lengths[k] * Math.max(0, k - 12);
+  const literals = [];
+  for (let value = 0; value < end; value++) if (raw[value]) literals.push(value, raw[value]);
+  let least = Infinity;
+  candidate: for (const config of LOSSLESS_INTEGER_CONFIGS) {
+    const freqs = new Uint32Array(ALPHABET);
+    let extra = runExtra;
+    for (let i = 0; i < literals.length; i += 2) {
+      hybridToken(config, literals[i], token);
+      if (token[0] >= 224) continue candidate;
+      freqs[token[0]] += literals[i + 1]; extra += literals[i + 1] * token[1];
+    }
+    freqs.set(lengths, 224);
+    const leaves = [];
+    for (let k = 0; k < ALPHABET; k++) if (freqs[k]) leaves.push(freqs[k]);
+    leaves.sort((a, b) => a - b);
+    const parents = [];
+    let a = 0, b = 0, huff = 0;
+    const take = () => a < leaves.length && (b >= parents.length || leaves[a] <= parents[b]) ? leaves[a++] : parents[b++];
+    for (let i = 1; i < leaves.length; i++) { const weight = take() + take(); parents.push(weight); huff += weight; }
+    if (extra + huff < least) least = extra + huff;
+  }
+  return least;
+}

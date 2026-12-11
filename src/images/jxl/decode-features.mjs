@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {readEntropy} from './decode-entropy.mjs';
 import {requireDecode, unpackSigned} from './decode-bits.mjs';
-import {blendRows} from './decode-compose.mjs';
 import {decodeKernels} from './decode-kernels.mjs';
 
 const f32 = Math.fround;
@@ -62,22 +61,40 @@ export function applyPatches(frame, patches, references, imageHeader) {
   const channels = [...frame.planes, ...frame.extraChannels.map(c => c.data)], channelCount = channels.length;
   const hasAlpha = metadata.some(c => c.type === 0);
   const {groups, xy, blend, stride} = patches, fw = frame.width, fh = frame.height;
-  let addScratch = null;
-  const addPatch = (c, dst, src, rw, sx, sy, px, py, width, height) => {
-    const n = width * height;
-    if (!addScratch || addScratch.cap < n) {
-      const kernels = decodeKernels(), cap = Math.max(n, 4096), [specAt, outAt, bgAt, fgAt] = kernels.reserve([32, cap * 4, cap * 4, cap * 4]);
-      kernels.i32.set([outAt, bgAt, fgAt, bgAt, fgAt, 2, 0], specAt >> 2);
-      addScratch = {kernels, cap, specAt, out: new Float32Array(kernels.buffer, outAt, cap), bg: new Float32Array(kernels.buffer, bgAt, cap), fg: new Float32Array(kernels.buffer, fgAt, cap)};
+  const modes = new Int32Array(channelCount), flags = new Int32Array(channelCount), alphas = new Int32Array(channelCount), need = new Uint8Array(channelCount);
+  let sK = null, sCap = 0, sSpec = 0, sOutAt, sBgAt, sFgAt, sOut, sBg, sFg;
+  const runBlend = (source, rw, sx, sy, px, py, width, height, active) => {
+    const want = Math.max(width, Math.min(65536, Math.max(width * height, 4096)));
+    if (sCap < want) {
+      sK = decodeKernels(); sCap = want;
+      const at = sK.reserve([channelCount * 32, ...Array(3 * channelCount).fill(want * 4)]), buf = sK.buffer;
+      sSpec = at[0]; sOutAt = at.slice(1, 1 + channelCount); sBgAt = at.slice(1 + channelCount, 1 + 2 * channelCount); sFgAt = at.slice(1 + 2 * channelCount);
+      sOut = sOutAt.map(o => new Float32Array(buf, o, want)); sBg = sBgAt.map(o => new Float32Array(buf, o, want)); sFg = sFgAt.map(o => new Float32Array(buf, o, want));
     }
-    const {kernels, specAt, out, bg, fg} = addScratch;
-    for (let y = 0; y < height; y++) {
-      const dOff = (py + y) * fw + px, sOff = (sy + y) * rw + sx;
-      bg.set(dst.subarray(dOff, dOff + width), y * width);
-      fg.set(src.subarray(sOff, sOff + width), y * width);
+    const i32 = sK.i32;
+    for (let c = 0, s = sSpec >> 2; c < channelCount; c++) if (need[c] & 1) {
+      const a = alphas[c];
+      i32[s] = sOutAt[c]; i32[s + 1] = sBgAt[c]; i32[s + 2] = sFgAt[c];
+      i32[s + 3] = a >= 0 ? sBgAt[a] : sBgAt[c]; i32[s + 4] = a >= 0 ? sFgAt[a] : sFgAt[c];
+      i32[s + 5] = modes[c]; i32[s + 6] = flags[c]; s += 8;
     }
-    kernels.blend(n, specAt, 1);
-    for (let y = 0; y < height; y++) dst.set(out.subarray(y * width, (y + 1) * width), (py + y) * fw + px);
+    const chunk = Math.max(1, Math.min(height, Math.floor(sCap / width)));
+    for (let y0 = 0; y0 < height; y0 += chunk) {
+      const m = Math.min(chunk, height - y0);
+      for (let c = 0; c < channelCount; c++) if (need[c] & 2) {
+        const dst = channels[c], src = source[c], bc = sBg[c], fc = sFg[c];
+        for (let y = 0; y < m; y++) {
+          const dOff = (py + y0 + y) * fw + px, sOff = (sy + y0 + y) * rw + sx;
+          bc.set(dst.subarray(dOff, dOff + width), y * width);
+          fc.set(src.subarray(sOff, sOff + width), y * width);
+        }
+      }
+      sK.blend(m * width, sSpec, active);
+      for (let c = 0; c < channelCount; c++) if (need[c] & 1) {
+        const dst = channels[c], oc = sOut[c];
+        for (let y = 0; y < m; y++) dst.set(oc.subarray(y * width, (y + 1) * width), (py + y0 + y) * fw + px);
+      }
+    }
   };
   for (let g = 0; g < patches.count; g++) {
     const at = g * PATCH_FIELDS, ref = groups[at], sx = groups[at + 1], sy = groups[at + 2], w = groups[at + 3], h = groups[at + 4];
@@ -85,57 +102,45 @@ export function applyPatches(frame, patches, references, imageHeader) {
     const reference = references instanceof Map ? references.get(ref) : references[ref];
     requireDecode(reference && reference.saveBeforeColorTransform !== false, 'JPEG XL patch requires a saved pre-color reference.');
     requireDecode(sx <= reference.width - w && sy <= reference.height - h, 'JPEG XL patch is outside its reference.');
-    requireDecode(reference.planes.length === colorCount && reference.extraChannels.length === metadata.length &&
+    const refPlanes = reference.planes.length === 1 && colorCount === 3 ? [reference.planes[0], reference.planes[0], reference.planes[0]]
+      : reference.planes.length === 3 && colorCount === 1 ? [reference.planes[0]] : reference.planes;
+    requireDecode(refPlanes.length === colorCount && reference.extraChannels.length === metadata.length &&
       frame.extraChannels.every(c => c.width === fw && c.height === fh) &&
       reference.extraChannels.every(c => c.width === reference.width && c.height === reference.height),
     'JPEG XL patch channel dimensions do not agree.');
-    const source = [...reference.planes, ...reference.extraChannels.map(c => c.data)], rw = reference.width;
+    const source = [...refPlanes, ...reference.extraChannels.map(c => c.data)], rw = reference.width;
     for (let p = first; p < first + n; p++) {
       const px = xy[p * 2], py = xy[p * 2 + 1];
       requireDecode(px >= 0 && py >= 0 && px + w <= patches.width && py + h <= patches.height, 'JPEG XL patch is outside the destination.');
       const height = Math.min(h, fh - py), width = Math.min(w, fw - px);
       if (height <= 0 || width <= 0) continue;
       const bBase = p * stride, colorMode = blend[bBase];
-      let alphaUsed = hasAlpha && (colorMode === 4 || colorMode === 5);
-      if (!alphaUsed && hasAlpha) {
-        for (let b = 0; b <= metadata.length; b++) if (blend[bBase + 3 * b] >= 4 && (b > 0 || hasAlpha)) { alphaUsed = true; break; }
-      }
-      if (!alphaUsed) {
-        let general = false;
-        for (let b = 0; b <= metadata.length; b++) { const m = blend[bBase + 3 * b]; if (m === 3) { general = true; break; } }
-        if (!general) {
-          for (let c = 0; c < channelCount; c++) {
-            const b = c < colorCount ? 0 : c - colorCount + 1, raw = blend[bBase + 3 * b];
-            const m = raw < 4 ? raw : raw < 6 ? 1 : 2;
-            if (m === 0) continue;
-            const dst = channels[c], src = source[c];
-            if (m === 1) {
-              if (sx === 0 && px === 0 && width === rw && width === fw) dst.set(src.subarray(sy * rw, (sy + height) * rw), py * fw);
-              else for (let y = 0; y < height; y++) { const sOff = (sy + y) * rw + sx; dst.set(src.subarray(sOff, sOff + width), (py + y) * fw + px); }
-            } else {
-              addPatch(c, dst, src, rw, sx, sy, px, py, width, height);
-            }
-          }
-          continue;
-        }
-      }
-      const mode = c => blend[bBase + 3 * c], alphaOf = c => blend[bBase + 3 * c + 1], clampOf = c => !!blend[bBase + 3 * c + 2];
-      const blended = new Map();
-      const add = (c, m, clamp, a = -1, associated = false) => blended.set(c, {mode: m, clamp, associated, isAlpha: c === a,
-        fill(role, y, run) {
-          const k = role & 1 ? source[role < 2 ? c : a] : channels[role < 2 ? c : a], from = role & 1 ? (sy + y) * rw + sx : (py + y) * fw + px;
-          if (role < 2 || a >= 0) run.set(k.subarray(from, from + width));
-        },
-        write(y, run) { channels[c].set(run, (py + y) * fw + px); }});
+      need.fill(0);
+      let active = 0, copyOnly = true;
       for (let c = 0; c < channelCount; c++) {
-        const b = c < colorCount ? 0 : c - colorCount + 1, m = mode(b);
-        if (m < 4 || c < colorCount && !hasAlpha) add(c, m < 4 ? m : m < 6 ? 1 : 2, clampOf(b));
-        else add(c, m, clampOf(b), colorCount + alphaOf(b), metadata[alphaOf(b)].associated);
+        const b = c < colorCount ? 0 : c - colorCount + 1, m = blend[bBase + 3 * b], cl = blend[bBase + 3 * b + 2];
+        if (m < 4 || c < colorCount && !hasAlpha) { modes[c] = m < 4 ? m : m < 6 ? 1 : 2; flags[c] = cl; alphas[c] = -1; }
+        else { const ai = blend[bBase + 3 * b + 1], a = colorCount + ai; modes[c] = m; flags[c] = cl | (metadata[ai].associated ? 2 : 0) | (c === a ? 4 : 0); alphas[c] = a; }
       }
       if (hasAlpha && (colorMode === 4 || colorMode === 5)) {
-        const a = colorCount + alphaOf(0); add(a, colorMode, clampOf(0), a);
+        const a = colorCount + blend[bBase + 1];
+        modes[a] = colorMode; flags[a] = blend[bBase + 2] | 4; alphas[a] = a;
       }
-      blendRows([...blended.values()].filter(c => c.mode !== 0), height, width);
+      for (let c = 0; c < channelCount; c++) if (modes[c]) {
+        if (modes[c] !== 1) copyOnly = false;
+        need[c] |= 3; active++;
+        if (alphas[c] >= 0) need[alphas[c]] |= 2;
+      }
+      if (!active) continue;
+      if (copyOnly) {
+        for (let c = 0; c < channelCount; c++) if (modes[c]) {
+          const dst = channels[c], src = source[c];
+          if (sx === 0 && px === 0 && width === rw && width === fw) dst.set(src.subarray(sy * rw, (sy + height) * rw), py * fw);
+          else for (let y = 0; y < height; y++) { const sOff = (sy + y) * rw + sx; dst.set(src.subarray(sOff, sOff + width), (py + y) * fw + px); }
+        }
+        continue;
+      }
+      runBlend(source, rw, sx, sy, px, py, width, height, active);
     }
   }
   return frame;
@@ -193,7 +198,8 @@ export function readFeatures(r, imageHeader, frameHeader) {
 
 export function applyNoise(frame, noise, {visibleFrame = 0, nonvisibleFrame = 0, correlation = [0,1], groupSize = 256} = {}) {
   if (!noise || !noise.some(v => v > .001)) return frame;
-  requireDecode(frame.planes.length === 3 && [128,256,512,1024].includes(groupSize), 'Invalid JPEG XL noise geometry.');
+  const planeCount = frame.planes.length;
+  requireDecode((planeCount === 1 || planeCount === 3) && [128,256,512,1024].includes(groupSize), 'Invalid JPEG XL noise geometry.');
   const {width, height} = frame, n = width * height;
   const kernels = decodeKernels(), chunk = Math.min(n, 1048576);
   const [random0, random1, random2, ring, slots, state, lut, args, ...frameAt] = kernels.reserve([n * 4, n * 4, n * 4, (width + 4) * 20, 20, 128, 32, 16, chunk * 4, chunk * 4, chunk * 4]);
@@ -206,7 +212,7 @@ export function applyNoise(frame, noise, {visibleFrame = 0, nonvisibleFrame = 0,
   const [corrX, corrB] = correlation;
   for (let i = 0; i < n; i += chunk) {
     const m = Math.min(chunk, n - i), views = frameAt.map(at => new Float32Array(kernels.buffer, at, m));
-    frame.planes.forEach((p, c) => views[c].set(p.subarray(i, i + m)));
+    for (let c = 0; c < 3; c++) views[c].set(frame.planes[planeCount === 1 ? 0 : c].subarray(i, i + m));
     kernels.noiseApply(m, ...frameAt, ...random.map(at => at + i * 4), lut, corrX, corrB);
     frame.planes.forEach((p, c) => p.set(views[c], i));
   }
@@ -318,14 +324,15 @@ function splineArea(spline, inverse, correlation, areaLimit) {
 
 export function applySplines(frame, splines, {correlation = [0,1], level = 5} = {}) {
   if (!splines) return frame;
-  requireDecode(frame.planes.length === 3, 'JPEG XL splines require three color planes.');
+  const planeCount = frame.planes.length;
+  requireDecode(planeCount === 1 || planeCount === 3, 'JPEG XL splines require three color planes.');
   const qa = splines.quantizationAdjustment, inverse = qa >= 0 ? f32(1/f32(1+f32(qa*.125))) : f32(1-f32(qa*.125));
   const pixels = frame.width * frame.height, areaLimit = level === 10 ? Math.min(4398046511104,1024*pixels+4294967296) : Math.min(1073741824,8*pixels+33554432);
   let estimatedArea = 0, kernel = null;
   const kernelPlanes = () => {
     if (kernel) return kernel;
     const kernels = decodeKernels(), n = frame.width * frame.height, at = kernels.reserve([n * 4, n * 4, n * 4, 16, 3074 * 8]);
-    frame.planes.forEach((p, c) => new Float32Array(kernels.buffer, at[c], n).set(p));
+    for (let c = 0; c < 3; c++) new Float32Array(kernels.buffer, at[c], n).set(frame.planes[planeCount === 1 ? 0 : c]);
     kernels.i32.set(at.slice(0, 3), at[3] / 4);
     new Float64Array(kernels.buffer, at[4], 3074).set(splineErfTable());
     return kernel = {kernels, planes: at[3], tables: at[4], at, n};

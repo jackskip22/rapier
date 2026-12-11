@@ -6,9 +6,10 @@ export const CARDS_FILE = '.rapier-cards.json';
 const te = new TextEncoder(), td = new TextDecoder('utf-8', {fatal: true});
 const FIELDS = ['pinned', 'colour', 'category', 'archived', 'order'];
 const DEFAULTS = Object.freeze({pinned: false, colour: '', category: '', archived: false});
-const fieldsOf = entry => ({pinned: entry.pinned === true, colour: entry.colour || '', category: entry.category || '', archived: entry.archived === true, order: typeof entry.order === 'string' ? entry.order : ''});
+const fieldsOf = entry => ({pinned: entry.pinned === true, colour: entry.colour || '', category: entry.category || '', archived: entry.archived === true, order: typeof entry.order === 'string' ? entry.order : '', ...(entry.kind === 'document' ? {kind: 'document'} : {})});
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const valid = value => value && typeof value === 'object' && !Array.isArray(value);
+const nextAt = (clock, prev = 0) => { const n = Number(clock), t = Number.isFinite(n) ? Math.trunc(n) : 0; return Math.min(Number.MAX_SAFE_INTEGER, Math.max(t, prev < Number.MAX_SAFE_INTEGER ? prev + 1 : Number.MAX_SAFE_INTEGER)); };
 
 function read(bytes) {
 	if (!bytes) return {notes: {}, sections: null};
@@ -22,6 +23,7 @@ function read(bytes) {
 		if (typeof row.category === 'string') v.category = row.category;
 		if (typeof row.archived === 'boolean') v.archived = row.archived;
 		if (typeof row.order === 'string' && row.order) v.order = row.order;
+		if (row.kind === 'document') v.kind = 'document';
 		notes[file] = {at: row.at, v};
 	}
 	const list = doc?.sections?.list, sections = valid(doc?.sections) && Number.isSafeInteger(doc.sections.at) && Array.isArray(list) && list.every(name => typeof name === 'string' && name)
@@ -59,13 +61,17 @@ export async function syncPlainCards({folder, store, base, listing, guard = () =
 			const lc = was ? !same(lv, bv) : lv !== DEFAULTS[field], rc = rv !== undefined && (!was || !same(rv, bv));
 			v[field] = rc && (!lc || same(lv, rv) || clock < remote.at) ? rv : lv;
 		}
-		merged[file] = {at: remote && FIELDS.every(field => same(v[field], remote.v[field])) ? remote.at : Math.max(clock, (remote?.at ?? 0) + 1), v};
-		if (FIELDS.some(field => !same(v[field], mine[field]))) adopt.set(file, v);
+		const lk = mine.kind || '', bk = was?.v.kind || '', rk = remote?.v.kind || '';
+		const lkc = was ? lk !== bk : lk !== '', rkc = remote ? (!was ? rk !== '' : rk !== bk) : false;
+		const nextKind = rkc && (!lkc || lk === rk || clock < remote.at) ? rk : lk;
+		if (nextKind) v.kind = nextKind;
+		merged[file] = {at: remote && same(v, remote.v) ? remote.at : nextAt(clock, remote?.at ?? 0), v};
+		if (!same(v, mine)) adopt.set(file, v);
 	}
 	const lc = known.sections ? !same(listHere, known.sections.list) : listHere.length > 0;
 	const rc = !!there.sections && (!known.sections || !same(there.sections.list, known.sections.list));
 	const takeThere = rc && (!lc || same(listHere, there.sections.list) || clock < there.sections.at);
-	const sections = takeThere || (!lc && there.sections) ? there.sections : {at: Math.max(clock, (there.sections?.at ?? 0) + 1), list: listHere};
+	const sections = takeThere || (!lc && there.sections) ? there.sections : {at: nextAt(clock, there.sections?.at ?? 0), list: listHere};
 	const sectionsAdopt = takeThere && !same(listHere, there.sections.list) ? there.sections.list : null;
 
 	if (adopt.size || sectionsAdopt) {
@@ -79,6 +85,7 @@ export async function syncPlainCards({folder, store, base, listing, guard = () =
 			for (const [file, v] of adopt) if (next.notes[file]) {
 				next.notes[file] = {...next.notes[file], ...v};
 				if (!v.category) delete next.notes[file].category;
+				if (!v.kind) delete next.notes[file].kind;
 			}
 			await folder.metadata(before, next, {guard});
 			result.pulled = adopt.size + (sectionsAdopt ? 1 : 0);

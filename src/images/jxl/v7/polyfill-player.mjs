@@ -8,28 +8,42 @@ export async function play({decode, bytes, animation, signal, show, toURL, relea
   let current = null;
   try {
     for (let loop = 0; !signal.aborted && (animation.loops === 0 || loop < animation.loops); loop++) {
-      const queue = []; let finished = false, failure, producerWake = null, consumerWake = null;
+      const queue = []; let finished = false, stopped = false, failure, producerWake = null, consumerWake = null;
       const poke = () => { const wake = consumerWake; consumerWake = null; wake?.(); };
-      const pending = signal => new Promise(resolve => { producerWake = resolve; signal.addEventListener('abort', resolve, {once: true}); });
-      const producer = Promise.resolve(decode(bytes, {...options, signal, onFrame: async frame => {
+      const pending = producer => {
+        let wake;
+        return new Promise(resolve => {
+          wake = resolve;
+          if (producer) producerWake = resolve; else consumerWake = resolve;
+          signal.addEventListener('abort', resolve, {once: true});
+          if (signal.aborted) resolve();
+        }).finally(() => signal.removeEventListener('abort', wake));
+      };
+      const producer = Promise.resolve().then(() => decode(bytes, {...options, signal, onFrame: async frame => {
         const url = await toURL(frame);
-        if (signal.aborted) { release(url); return; }
+        if (signal.aborted || stopped) { release(url); if (stopped && !signal.aborted) throw new Error('display ended'); return; }
         queue.push({url, ms: frameMilliseconds(frame, animation)}); poke();
-        while (queue.length >= window && !signal.aborted) await pending(signal);
+        while (queue.length >= window && !signal.aborted && !stopped) await pending(true);
+        if (stopped && !signal.aborted) throw new Error('display ended');
       }})).then(() => {}, error => { failure = error; }).finally(() => { finished = true; poke(); });
       let at = now();
-      for (;;) {
-        while (!queue.length && !finished && !signal.aborted) await new Promise(resolve => { consumerWake = resolve; signal.addEventListener('abort', resolve, {once: true}); });
-        if (signal.aborted || !queue.length) break;
-        const frame = queue.shift(); { const wake = producerWake; producerWake = null; wake?.(); }
-        if (at > now()) await sleep(at - now(), signal);
-        if (signal.aborted) { release(frame.url); break; }
-        await show(frame.url);
-        if (current !== null) release(current);
-        current = frame.url; at += frame.ms;
+      try {
+        for (;;) {
+          while (!queue.length && !finished && !signal.aborted) await pending(false);
+          if (signal.aborted || !queue.length) break;
+          const frame = queue.shift(); { const wake = producerWake; producerWake = null; wake?.(); }
+          if (at > now()) await sleep(at - now(), signal);
+          if (signal.aborted) { release(frame.url); break; }
+          try { await show(frame.url); } catch (error) { release(frame.url); throw error; }
+          if (current !== null) release(current);
+          current = frame.url; at += frame.ms;
+        }
+      } finally {
+        stopped = true;
+        const wake = producerWake; producerWake = null; wake?.();
+        for (const frame of queue.splice(0)) release(frame.url);
+        await producer;
       }
-      for (const frame of queue.splice(0)) release(frame.url);
-      await producer;
       if (failure && !signal.aborted) throw failure;
       if (!signal.aborted && (animation.loops === 0 || loop + 1 < animation.loops) && at > now()) await sleep(at - now(), signal);
     }

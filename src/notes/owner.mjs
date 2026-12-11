@@ -12,7 +12,7 @@ const decode = value => new TextDecoder('utf-8', {fatal: true, ignoreBOM: false}
 const copy = cloneJSON;
 export const OWNER_JOURNAL_FILE = '.rapier-owner.json';
 const syncStateFile = file => file === '.rapier-sync.json';
-const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const own = (object, key) => Object.hasOwn(object, key);
 const fail = (code, message) => Object.assign(new Error(message), {code});
 const equal = (a, b) => {
 	if (a == null || b == null) return a == null && b == null;
@@ -62,9 +62,9 @@ const canonicalJSON = value => stringifyJSON(value, 0, true);
 const setOwn = (object, key, value) => Object.defineProperty(object, key, {value, enumerable: true, configurable: true, writable: true});
 function indexDelta(before, after) {
 	const notes = [], root = [];
-	for (const file of new Set([...Object.keys(before.notes), ...Object.keys(after.notes)])) {
+	if (before.notes !== after.notes) for (const file of new Set([...Object.keys(before.notes), ...Object.keys(after.notes)])) {
 		const old = before.notes[file], next = after.notes[file];
-		if (!jsonSame(old, next)) notes.push({file, id: (next || old)?.id ?? null, beforeId: old?.id ?? null, entry: next ?? null});
+		if (old !== next && !jsonSame(old, next)) notes.push({file, id: (next || old)?.id ?? null, beforeId: old?.id ?? null, entry: next ?? null});
 	}
 	const walk = (old, next, path, oldParent, nextParent, key) => {
 		if (equalJSONFields(oldParent, key, nextParent, key)) return;
@@ -142,12 +142,16 @@ export function folderGeneration(index) {
 }
 
 export function createOwner({store, locks, channel, shared = true, timeoutMs = 1500, clock = Date.now, onInvalidate = () => {}, onPending, admissionGuard, recover: repair, deleteKeep = null, timers = {setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id)}} = {}) {
-	const deletion = createDeleteIntent(store, {admissionGuard}); let armedGeneration = null;
+	let contentGeneration = 0;
+	const bumpContent = kind => { if (kind !== "sync-core-bytes" && kind !== "sync-state") contentGeneration++; };
+	const deletion = createDeleteIntent(store, {admissionGuard}); let armedGeneration = null, armedReceipt = null;
 	const tryArmDeletion = async (index, force = false) => {
 		if (!deletion || !index.deleteOwner) return false;
-		const size = exactBytes(serializeIndex(index)).length, key = incarnation + ':' + index.deleteOwner + ':' + folderGeneration(index) + ':' + size;
-		if (!force && armedGeneration === key) return true;
-		try { if (await deletion.arm(index, size)) { armedGeneration = key; return true; } } catch (_) {  }
+		const genKey = incarnation + ':' + index.deleteOwner + ':' + folderGeneration(index);
+		if (!force && armedGeneration === genKey && indexReceipt && armedReceipt && equal(indexReceipt, armedReceipt)) return true;
+		const size = exactBytes(serializeIndex(index)).length, key = genKey + ':' + size;
+		if (!force && armedGeneration === key) { armedGeneration = genKey; armedReceipt = indexReceipt?.slice() ?? null; return true; }
+		try { if (await deletion.arm(index, size)) { armedGeneration = genKey; armedReceipt = indexReceipt?.slice() ?? null; return true; } } catch (_) {  }
 		return false;
 	};
 
@@ -218,23 +222,29 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 		}
 	};
 	let indexReceipt = null, indexReading = null;
-	const readIndex = async (immutable = false) => {
-		const bytes = await readBytes(NOTES_INDEX_FILE); indexReceipt = bytes;
-		if (bytes == null && (await store.list()).includes(NOTES_INDEX_FILE)) throw fail('changed', 'The listed notes index could not be read. The folder changed or its handle is stale; nothing was rebuilt.');
-		if (indexReading && equal(bytes, indexReading.bytes)) return immutable ? indexReading.index : copy(indexReading.index);
-		let text = null;
-		if (bytes != null) { try { text = decode(bytes); } catch (_) { throw fail('corrupt', 'The notes index is not UTF-8 text.'); } }
-		const index = parseIndex(text);
-		if (!immutable) return index;
-		const pending = [index];
+	const freezeReading = root => {
+		const pending = [root];
 		while (pending.length) {
 			const value = pending.pop();
 			if (!value || typeof value !== 'object' || Object.isFrozen(value)) continue;
 			for (const child of Object.values(value)) if (child && typeof child === 'object') pending.push(child);
 			Object.freeze(value);
 		}
+		return root;
+	};
+	const parseCachedIndex = bytes => {
+		if (indexReading && equal(bytes, indexReading.bytes)) return indexReading.index;
+		let text = null;
+		if (bytes != null) { try { text = decode(bytes); } catch (_) { throw fail('corrupt', 'The notes index is not UTF-8 text.'); } }
+		const index = freezeReading(parseIndex(text));
 		indexReading = {bytes: bytes?.slice() ?? null, index};
 		return index;
+	};
+	const readIndex = async (immutable = false) => {
+		const bytes = await readBytes(NOTES_INDEX_FILE); indexReceipt = bytes;
+		if (bytes == null && (await store.list()).includes(NOTES_INDEX_FILE)) throw fail('changed', 'The listed notes index could not be read. The folder changed or its handle is stale; nothing was rebuilt.');
+		const frozen = parseCachedIndex(bytes);
+		return immutable ? frozen : copy(frozen);
 	};
 	const readBodies = async (files, requested) => {
 		const present = new Set(files), bodies = new Map();
@@ -248,6 +258,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 	};
 	const writeVerified = async (file, bytes, knownDigest = null) => {
 		const digest = file === NOTES_INDEX_FILE ? knownDigest || await sha256(bytes) : null;
+		if (file !== NOTES_INDEX_FILE && !file.startsWith(".") && !file.startsWith("history/")) contentGeneration++;
 		await store.write(file, bytes);
 		const actual = await readBytes(file);
 		if (digest ? await digestOf(actual) !== digest : !equal(actual, bytes)) throw fail('verify', 'The notes folder did not keep the bytes written to ' + file + '.');
@@ -262,7 +273,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 		return journal;
 	};
 	const journalBytes = journal => { const saved = {...journal}; delete saved.after; return exactBytes(stringifyJSON(saved)); };
-	const writeJournal = journal => writeVerified(OWNER_JOURNAL_FILE, journalBytes(journal));
+	const writeJournal = journal => { bumpContent(journal?.kind); return writeVerified(OWNER_JOURNAL_FILE, journalBytes(journal)); };
 	const clearJournal = async () => {
 		await store.remove(OWNER_JOURNAL_FILE);
 		if (await readBytes(OWNER_JOURNAL_FILE) != null) throw fail('verify', 'The completed notes journal could not be retired.');
@@ -375,7 +386,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 				if (!jsonObject(row)) throw fail('corrupt', 'The pending save file record is unreadable.');
 				if (row.stage === undefined) continue;
 				fileName(row.file);
-				if (!(isNoteFile(row.file) || row.file.startsWith('history/')) || !/^[a-f0-9]{64}$/.test(row.digest) || (row.stage !== saveStageName(row.digest) && !(journal.kind === 'canonical-recovery' && row.stage === '.rapier-rename-stage-' + row.digest + '.tmp')) ||
+				if (!(isNoteFile(row.file) || row.file.startsWith('history/') || /^(attachments|audio)\//.test(row.file)) || !/^[a-f0-9]{64}$/.test(row.digest) || (row.stage !== saveStageName(row.digest) && !(journal.kind === 'canonical-recovery' && row.stage === '.rapier-rename-stage-' + row.digest + '.tmp')) ||
 					row.data !== undefined || !Number.isSafeInteger(row.size) || row.size < 0 || stages.has(row.stage) && stages.get(row.stage).size !== row.size)
 					throw fail('corrupt', 'The pending save stage has no exact byte identity.');
 				stages.set(row.stage, row);
@@ -419,6 +430,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 				const publicationDigest = journal?.publicationDigest || (admissionGuard ? await sha256(bytes) : null);
 				admissionGuard?.();
 				await writeVerified(NOTES_INDEX_FILE, bytes, publicationDigest);
+				bumpContent(kind);
 				if (journal) {
 					await verifyCanonical(journal, index, preparation);
 					await retireSaveStages(journal);
@@ -471,6 +483,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 			const bytes = exactBytes(serializeIndex(index));
 			if (!await deletion.api.checkpoint(bytes, baseDigest)) throw fail('delete-pending', 'The deletion checkpoint changed before publication.');
 			if (!equal(bytes, await readBytes(NOTES_INDEX_FILE))) throw fail('delete-pending', 'The deletion checkpoint could not be verified.');
+			bumpContent(kind);
 			indexReceipt = bytes; dirty = notice(scope, index, [file], kind);
 			return {index, notice: dirty};
 		};
@@ -566,7 +579,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 				next.canonical.find(item => item.id === proof.id).file = name;
 				if (text === null) continue;
 				const entry = after.notes[proof.file], id = entry.id;
-				const manifest = preparation.freshCanonical(preparation.parseManifest(null, {noteId: id, now}), {filename: proof.file, docKind: isCodeFile(proof.file) ? 'code' : 'markdown'});
+				const manifest = preparation.freshCanonical(preparation.parseManifest(null, {noteId: id, now}), {filename: proof.file.slice(proof.file.lastIndexOf('/') + 1), docKind: isCodeFile(proof.file) ? 'code' : 'markdown'});
 				const appended = await preparation.appendCanonical(manifest, {text, author: {kind: 'system', id: 'notes-recovery'}, operation: 'notes.admit', now});
 				entry.canonicalHistory = appended.ledger.sha256;
 				const recorded = await preparation.recordVersion(appended.manifest, {file: proof.file, text, entry, reason: 'save', now});
@@ -612,7 +625,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 				if (journal.version !== 2 || !Number.isSafeInteger(journal.baseGeneration) || journal.baseGeneration < 0 || journal.generation !== journal.baseGeneration + 1 || !Number.isSafeInteger(journal.generation) ||
 					!(journal.baseDigest === null || /^[0-9a-f]{64}$/.test(journal.baseDigest)) || !Array.isArray(journal.writes) || !Array.isArray(journal.removes) ||
 					journal.publicationDigest !== undefined && !/^[0-9a-f]{64}$/.test(journal.publicationDigest) ||
-					journal.staging !== undefined && (!['save', 'canonical-save', 'canonical-recovery'].includes(journal.kind) || !['preparing', 'ready'].includes(journal.staging) || journal.removes.length || journal.staging === 'preparing' && journal.publicationDigest !== undefined)) throw fail('corrupt', 'The pending notes transaction is not readable; its files have been kept.');
+					journal.staging !== undefined && (!['save', 'canonical-save', 'canonical-recovery', 'sync-core-bytes', 'recording', 'attachment'].includes(journal.kind) || !['preparing', 'ready'].includes(journal.staging) || journal.removes.length || journal.staging === 'preparing' && journal.publicationDigest !== undefined)) throw fail('corrupt', 'The pending notes transaction is not readable; its files have been kept.');
 				canonicalRows(journal);
 				saveStages(journal);
 				const current = ours ? journal.baseDigest : await digestOf(indexReceipt);
@@ -1047,9 +1060,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 					isNoteFile(ordinary?.file) && validNoteId(ordinary?.id) && Array.isArray(ordinary?.expectedDigest)) {
 				const [base, body, pending] = await Promise.all([readBytes(NOTES_INDEX_FILE), readBytes(ordinary.file), readBytes(OWNER_JOURNAL_FILE)]);
 				if (base != null && body != null && pending == null) {
-					let text;
-					try { text = decode(base); } catch (_) { throw fail('corrupt', 'The notes index is not UTF-8 text.'); }
-					const index = parseIndex(text), entries = Object.values(index.notes), ids = entries.map(entry => entry.id);
+					const index = copy(parseCachedIndex(base)), entries = Object.values(index.notes), ids = entries.map(entry => entry.id);
 					let bodyDigest;
 					if (!index.transaction && !index.ownerNotice && !Object.keys(index.deletions || {}).length && index.folderDeviceId &&
 							index.notes[ordinary.file]?.id === ordinary.id && !index.notes[ordinary.file].trashed &&
@@ -1104,7 +1115,8 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 				for (const row of plan.removes || []) { const file = typeof row === 'string' ? row : row?.file; fileName(file); await store.assertRemovable(file); }
 				if (replacing) for (const row of original) if (!plannedWrites.some(write => write.file === row.file)) await store.assertRemovable(row.file);
 			}
-			const stageSave = !restoring && ['save', 'canonical-save'].includes(plan.kind) && !plan.removes?.length && plannedWrites.every(row => isNoteFile(row.file) || historyRow(row));
+			const mediaRow = row => typeof row.file === 'string' && /^(attachments|audio)\//.test(row.file);
+			const stageSave = !restoring && ['save', 'canonical-save', 'sync-core-bytes', 'recording', 'attachment'].includes(plan.kind) && !plan.removes?.length && plannedWrites.every(row => isNoteFile(row.file) || historyRow(row) || mediaRow(row));
 			let importPrevious = null;
 			if (plan.kind === 'import') {
 				const named = new Set();
@@ -1151,7 +1163,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 					writes.push({file: row.file, stage, size: bytes.length, digest, before: previousDigest, priorStage});
 				} else {
 					if (!digests.has(bytes)) digests.set(bytes, digestBytes(bytes));
-					const digest = await digests.get(bytes), staged = stageSave && bytes.length >= SAVE_STAGE_BYTES && (isNoteFile(row.file) || historyRow(row));
+					const digest = await digests.get(bytes), staged = stageSave && bytes.length >= SAVE_STAGE_BYTES && (isNoteFile(row.file) || historyRow(row) || mediaRow(row));
 					writes.push({file: row.file, ...(staged ? {stage: saveStageName(digest), size: bytes.length} : {data: pack(bytes)}), digest,
 						before: previousDigest, ...(row.requires === undefined ? {} : {requires: row.requires})});
 				}
@@ -1379,6 +1391,6 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 			return {certified: false, kind: 'deletion-recovery', entries: [...entries].map(([name, bytes]) => ({name, bytes}))};
 		} finally { await lease?.release(); }
 	};
-	return {admitOpen, keepDeletion, validateDeletionScratch, pendingDeletion, captureDeletion, assertRestore, get incarnation() { return incarnation; }, get pending() { return pending.size; }, settle, acquire, read, readImportReceipt, transact: async (scope, plan, options) => { if (options?.exactRestore === true) assertRestore(options); const lease = await acquire(scope); try { return await lease.transact(plan, options); } finally { await lease.release(); } }, close: () => { closed = true; channel?.removeEventListener?.('message', receive); }};
+	return {admitOpen, keepDeletion, validateDeletionScratch, pendingDeletion, captureDeletion, assertRestore, get incarnation() { return incarnation; }, get contentGeneration() { return contentGeneration; }, get pending() { return pending.size; }, settle, acquire, read, readImportReceipt, transact: async (scope, plan, options) => { if (options?.exactRestore === true) assertRestore(options); const lease = await acquire(scope); try { return await lease.transact(plan, options); } finally { await lease.release(); } }, close: () => { closed = true; channel?.removeEventListener?.('message', receive); }};
 }
 

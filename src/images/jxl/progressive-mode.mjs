@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT
-import {spectralPasses, lfSplitPasses} from './vardct-progressive.mjs';
+import {spectralPasses} from './vardct-progressive.mjs';
 
-let requested = null, cachedProgression = null, cachedLfSplit = null;
+let requested = null, cachedProgression = null;
 
-export const progressiveRequested = () => !!requested;
-export const progressiveWritten = () => requested;
-export const lfSplitProgression = () => cachedLfSplit ||= lfSplitPasses();
+export const progressiveRequested = () => (typeof __RAPIER_JXL_PROGRESSIVE__ === 'undefined' || __RAPIER_JXL_PROGRESSIVE__ === true) && !!requested;
+export const progressiveWritten = () => (typeof __RAPIER_JXL_PROGRESSIVE__ === 'undefined' || __RAPIER_JXL_PROGRESSIVE__ === true) ? requested : null;
 
 export function progressiveImage(jpeg) {
   if (!jpeg || jpeg.progression || jpeg.jpegReconstruction || jpeg.useDCFrame) return jpeg;

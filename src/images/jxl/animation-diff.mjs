@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
-import {kernelInstance, arenaHolder, takeArena, growArena} from './kernel-runtime.mjs';
+import {kernelInstance, arenaHolder, takeArena, growArena, ARENA_FLOOR, arenaTop} from './kernel-runtime.mjs';
 import {wasmRequired} from './capture-wasm-error.mjs';
 import {fault} from './fault.mjs';
 
 let kept = null;
 export const forgetFrame = () => { kept = null; };
 const holder = arenaHolder(forgetFrame), BASE = 65536, BAND = 1 << 22;
+const workBase = () => arenaTop() > ARENA_FLOOR ? (arenaTop() + 15) & ~15 : BASE;
 const bytesView = data => new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
 
 function copyRows(into, at, data, from, sourceStride, rowBytes, rows) {
@@ -35,24 +36,24 @@ function run(a, b, width, height, region, align, size, call, stop = false) {
   const stride = (x1 - x0) * pixelBytes, n = stride / 4, total = y1 - y0;
   const frameBytes = width * height * pixelBytes;
   if (B && region.held && frameBytes <= BAND) {
-    const {memory, exports} = acquire();
-    const second = BASE, first = BASE + frameBytes, output = first + frameBytes, line = width * pixelBytes;
+    const {memory, exports} = acquire(), b0 = workBase();
+    const second = b0, first = b0 + frameBytes, output = first + frameBytes, line = width * pixelBytes;
     growArena(output + size(total, n) + 64);
     const heap = new Uint8Array(memory.buffer);
-    if (kept?.a !== a) heap.set(A, first);
-    if (kept?.b !== b) heap.set(B, second);
-    kept = {a, b};
+    if (kept?.a !== a || kept.base !== b0) heap.set(A, first);
+    if (kept?.b !== b || kept.base !== b0) heap.set(B, second);
+    kept = {a, b, base: b0};
     const hits = call(exports, first + ((y0 + dy) * width + x0 + dx) * pixelBytes, line, second + (y0 * width + x0) * pixelBytes, line, n, total, output);
     const bytes = size(total, n);
     return {out: bytes ? heap.slice(output, output + bytes) : null, hits};
   }
   const rows = Math.min(total, Math.max(align, Math.floor(BAND / stride / align) * align));
   const totalBytes = size(total, n), out = totalBytes ? new Uint8Array(totalBytes) : null;
-  const {memory, exports} = acquire();
-  const second = BASE, first = BASE + (B ? rows * stride : 0), output = first + rows * stride;
+  const {memory, exports} = acquire(), b0 = workBase();
+  const second = b0, first = b0 + (B ? rows * stride : 0), output = first + rows * stride;
   growArena(output + size(rows, n) + 64);
   const heap = new Uint8Array(memory.buffer), fullB = x0 === 0 && x1 === width;
-  const key = B && rows === total && fullB ? `${y0},${y1},${width},${pixelBytes}` : null;
+  const key = B && rows === total && fullB ? `${b0},${y0},${y1},${width},${pixelBytes}` : null;
   let hits = 0;
   for (let y = y0, at = 0; y < y1; y += rows) {
     const count = Math.min(rows, y1 - y), reuse = key && kept?.frame === b && kept.key === key;
@@ -101,12 +102,29 @@ export function unchangedShare(before, after, width, [x0, y0, w, h]) {
   return hits / (w * h);
 }
 
+export function alphaMaskShare(before, after, width, [x0, y0, w, h]) {
+  let hits = 0;
+  const b = bytesView(before), c = bytesView(after);
+  for (let y = y0; y < y0 + h; y++) {
+    let i = (y * width + x0) * 4;
+    for (let x = 0; x < w; x++, i += 4) {
+      const br = b[i], bg = b[i + 1], bb = b[i + 2], ba = b[i + 3];
+      const cr = c[i], cg = c[i + 1], cb = c[i + 2], ca = c[i + 3];
+      if (br === cr && bg === cg && bb === cb && ba === ca) {
+        if (!ba && (br | bg | bb)) return 0;
+        hits++;
+      } else if (ca !== 255 && (!ca || ba)) return 0;
+    }
+  }
+  return hits / (w * h);
+}
+
 export function maskCrop(previous, crop, width, [x0, y0, w, h], fill) {
   const {memory, exports} = acquire();
   forgetFrame();
   const rowBytes = w * 4, up = fill !== 'zero';
   const rows = Math.max(1, Math.min(h, Math.floor(BAND / (rowBytes * 2))));
-  const previousAt = BASE, cropAt = previousAt + (rows + 1) * rowBytes;
+  const previousAt = workBase(), cropAt = previousAt + (rows + 1) * rowBytes;
   growArena(cropAt + (rows + 1) * rowBytes + 64);
   const heap = new Uint8Array(memory.buffer), before = bytesView(previous), pixels = bytesView(crop);
   for (let y = 0; y < h; y += rows) {
@@ -147,7 +165,7 @@ export function voteShifts2D(before, after, width, height, tilesMask, lossy = fa
   if (bx1 <= bx0 || ax1 <= ax0 || bRows < 5 || aRows < 5) return [];
 
   const column0 = ax0 - 2, columns = ax1 - ax0 + 4, rowBytes = columns * 4,
-    aAt = BASE, bAt = aAt + aRows * rowBytes, maskAt = (bAt + bRows * rowBytes + 15) & ~15,
+    aAt = workBase(), bAt = aAt + aRows * rowBytes, maskAt = (bAt + bRows * rowBytes + 15) & ~15,
     scratchAt = (maskAt + tilesMask.length + 15) & ~15, outAt = scratchAt + 196608;
   const {memory, exports} = acquire();
   growArena(outAt + 64); forgetFrame();
@@ -171,7 +189,7 @@ export function xybAddRect(dst, dstWidth, src, srcWidth, x, y, w, h, sx = 0, sy 
   const {memory, exports} = acquire();
   forgetFrame();
   const rowFloats = w, rowBytes = w * 4, rows = Math.max(1, Math.min(h, Math.floor(BAND / (rowBytes * 2))));
-  const dstAt = BASE, srcAt = dstAt + ((rows * rowBytes + 15) & ~15);
+  const dstAt = workBase(), srcAt = dstAt + ((rows * rowBytes + 15) & ~15);
   growArena(srcAt + rows * rowBytes + 64);
   const f32 = new Float32Array(memory.buffer), add = mode === 2 ? 1 : 0;
   for (let c = 0; c < 3; c++) {
@@ -213,15 +231,16 @@ export function xybShiftL1(targetY, wPad, refY, width, x0, y0, rw, rh, dx, dy, s
   const totalSampled = Math.ceil(rh / stepY);
   const tRowBytes = rw * 8, rRowBytes = rw * 4;
   const batchMax = Math.max(1, Math.min(totalSampled, Math.floor(BAND / (tRowBytes + rRowBytes))));
-  const tAt = BASE, rAt = tAt + ((batchMax * tRowBytes + 15) & ~15);
+  const tAt = workBase(), rAt = tAt + ((batchMax * tRowBytes + 15) & ~15);
   growArena(rAt + batchMax * rRowBytes + 64);
+  const tPlane = targetY?.arenaHandle ? targetY.view() : targetY;
   const f64 = new Float64Array(memory.buffer), f32 = new Float32Array(memory.buffer);
   let sum = 0, rowIdx = 0;
   while (rowIdx < totalSampled) {
     const count = Math.min(batchMax, totalSampled - rowIdx);
     for (let i = 0; i < count; i++) {
       const y = y0 + (rowIdx + i) * stepY;
-      f64.set(targetY.subarray(y * wPad + x0, y * wPad + x0 + rw), (tAt >> 3) + i * rw);
+      f64.set(tPlane.subarray(y * wPad + x0, y * wPad + x0 + rw), (tAt >> 3) + i * rw);
       f32.set(refY.subarray((y + dy) * width + x0 + dx, (y + dy) * width + x0 + dx + rw), (rAt >> 2) + i * rw);
     }
     sum += exports.xybShiftL1(tAt, tRowBytes, rAt, rRowBytes, rw, count);
@@ -244,23 +263,24 @@ export function xybPredictAndDelta(refMap, groups, targetPlanes, width, height) 
   const perRowBytes = wPad * 8 * 6 + width * 4 * 3;
   const bandRows = Math.max(1, Math.min(height, Math.floor(BAND / perRowBytes)));
   const tChunk = ((bandRows * wPad * 8) + 15) & ~15, pChunk = ((bandRows * width * 4) + 15) & ~15;
-  const t0 = BASE, t1 = t0 + tChunk, t2 = t1 + tChunk;
+  const t0 = workBase(), t1 = t0 + tChunk, t2 = t1 + tChunk;
   const o0 = t2 + tChunk, o1 = o0 + tChunk, o2 = o1 + tChunk;
   const p0 = o2 + tChunk, p1 = p0 + pChunk, p2 = p1 + pChunk;
   growArena(p2 + pChunk + 64);
+  const planes = targetPlanes.map(plane => plane?.arenaHandle ? plane.view() : plane);
   const f64 = new Float64Array(memory.buffer), f32 = new Float32Array(memory.buffer);
   const tStarts = [t0 >> 3, t1 >> 3, t2 >> 3], oStarts = [o0 >> 3, o1 >> 3, o2 >> 3], pStarts = [p0 >> 2, p1 >> 2, p2 >> 2];
   for (let y = 0; y < height; y += bandRows) {
     const count = Math.min(bandRows, height - y), tLen = count * wPad, pLen = count * width;
     for (let c = 0; c < 3; c++) {
-      f64.set(targetPlanes[c].subarray(y * wPad, y * wPad + tLen), tStarts[c]);
+      f64.set(planes[c].subarray(y * wPad, y * wPad + tLen), tStarts[c]);
       f32.set(pred[c].subarray(y * width, y * width + pLen), pStarts[c]);
     }
     exports.xybDeltaRows(t0, t1, t2, p0, p1, p2, o0, o1, o2, width, wPad, count);
-    for (let c = 0; c < 3; c++) delta[c].set(f64.subarray(oStarts[c], oStarts[c] + tLen), y * wPad);
+    for (let c = 0; c < 3; c++) planes[c].set(f64.subarray(oStarts[c], oStarts[c] + tLen), y * wPad);
   }
   for (let y = height; y < hPad; y++) {
-    for (let c = 0; c < 3; c++) delta[c].copyWithin(y * wPad, (height - 1) * wPad, height * wPad);
+    for (let c = 0; c < 3; c++) planes[c].copyWithin(y * wPad, (height - 1) * wPad, height * wPad);
   }
   return {pred, delta};
 }
@@ -294,7 +314,7 @@ export function blendPaste(canvas, canvasWidth, rgba, x, y, w, h, masked = false
   }
 }
 export function smearSpriteSheet(sheet, filled, sw, sh) {
-  const {memory, exports} = acquire(), n = sw * sh, sBytes = n * 4, sAt = BASE, fAt = sAt + sBytes;
+  const {memory, exports} = acquire(), n = sw * sh, sBytes = n * 4, sAt = workBase(), fAt = sAt + sBytes;
   forgetFrame(); growArena((fAt + n + 15) & ~15);
   const u8 = new Uint8Array(memory.buffer);
   u8.set(sheet, sAt); u8.set(filled, fAt);
@@ -302,7 +322,7 @@ export function smearSpriteSheet(sheet, filled, sw, sh) {
   sheet.set(u8.subarray(sAt, sAt + sBytes));
 }
 export function matchesCanvasRectWasm(canvas, canvasW, rx, ry, rw, rh, crop) {
-  const {memory, exports} = acquire(), rowBytes = rw * 4, total = rh * rowBytes, aAt = BASE, bAt = aAt + total;
+  const {memory, exports} = acquire(), rowBytes = rw * 4, total = rh * rowBytes, aAt = workBase(), bAt = aAt + total;
   forgetFrame(); growArena((bAt + total + 15) & ~15);
   const u8 = new Uint8Array(memory.buffer);
   copyRows(u8, aAt, bytesView(canvas), (ry * canvasW + rx) * 4, canvasW * 4, rowBytes, rh);

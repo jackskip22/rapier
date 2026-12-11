@@ -1,3 +1,4 @@
+import {scheduleFeedbackMail} from './feedback-mail.js';
 const kinds = new Set(['bug', 'idea', 'other']);
 const headers = {'content-type':'application/json; charset=utf-8','cache-control':'no-store',
   'x-content-type-options':'nosniff','access-control-allow-origin':'https://rapier.website',
@@ -80,6 +81,9 @@ export async function receiveFeedback(request,env,ctx) {
     const stored = lookup.results?.[0];
     if (!stored) return answer({error:'rate limited'},429);
     if (!matches(stored)) return answer({error:'report id already used'},409);
+    if (write.meta?.changes === 1) scheduleFeedbackMail(env, {
+      id: receipt, kind: data.kind, source, version, message, utc: new Date().toISOString()
+    }, ctx);
     try {
       ctx?.waitUntil?.(Promise.resolve()
         .then(() => env.FEEDBACK_DB.prepare('DELETE FROM feedback_rate WHERE bucket < ?').bind(bucket - 6).run())

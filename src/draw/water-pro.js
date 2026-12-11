@@ -1,20 +1,136 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-function _rapierWaterProAvailable() { return globalThis.RapierPlatform?.water?.available === true; }
-function _rapierWaterProOffered() { return typeof globalThis.RapierPlatform?.water?.authorize === 'function'; }
-function _rapierWaterProLocked(feature) { return _rapierWaterProOffered() && !_rapierWaterProAvailable() && !_rapierRequireFeature(feature, {source: 'water-' + feature}); }
+let _rapierIosWaterOwner = null;
+function _rapierWaterOwner() {
+	const hostWater = globalThis.RapierPlatform?.water;
+	if (hostWater && (hostWater.available === true || typeof hostWater.authorize === 'function' || typeof hostWater.readPalettes === 'function' || typeof hostWater.shareVideo === 'function')) {
+		return hostWater;
+	}
+	if (_rapierWaterCarriedHost() !== 'ios') return hostWater || null;
+	if (_rapierIosWaterOwner) return _rapierIosWaterOwner;
+	const storageKey = 'rapier:draw.water.palettes';
+	let memoryRecord = {revision: 'ios-0', palettes: []};
+	const readLocal = () => {
+		try {
+			const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(storageKey) : null;
+			if (raw) {
+				const parsed = JSON.parse(raw);
+				if (typeof parsed?.revision === 'string' && Array.isArray(parsed.palettes)) return parsed;
+			}
+		} catch (_) {}
+		return structuredClone(memoryRecord);
+	};
+	const writeLocal = next => {
+		memoryRecord = structuredClone(next);
+		try { if (typeof localStorage !== 'undefined') localStorage.setItem(storageKey, JSON.stringify(next)); } catch (_) {}
+		return structuredClone(next);
+	};
+	return _rapierIosWaterOwner = Object.freeze({
+		available: true,
+		authorize: async () => ({authorized: true}),
+		shareVideo: async (blob, name = 'drawing.mp4') => {
+			const share = globalThis.RapierPlatform?.host?.share;
+			return typeof share === 'function' ? !!(await share(blob, name, 'video/mp4')) : false;
+		},
+		readPalettes: async () => {
+			const hostRead = globalThis.RapierPlatform?.host?.readPalettes;
+			if (typeof hostRead === 'function') {
+				const remote = await hostRead();
+				if (typeof remote?.revision === 'string' && Array.isArray(remote.palettes)) return writeLocal(remote);
+			}
+			return readLocal();
+		},
+		writePalettes: async ({revision, palettes}) => {
+			const hostWrite = globalThis.RapierPlatform?.host?.writePalettes;
+			if (typeof hostWrite === 'function') {
+				const saved = await hostWrite({revision, palettes});
+				if (typeof saved?.revision === 'string' && Array.isArray(saved.palettes)) return writeLocal(saved);
+			}
+			const current = readLocal();
+			if (revision && current.revision !== revision) throw new Error('This palette changed. Open Palettes again.');
+			const nextRevision = 'ios-' + (Number(String(current.revision).replace(/^ios-/, '')) + 1 || Date.now());
+			return writeLocal({revision: nextRevision, palettes: structuredClone(palettes)});
+		},
+	});
+}
+function _rapierWaterProAvailable() {
+	if (_rapierWaterOwner()?.available === true) return true;
+	const env = globalThis.RapierPlatform?.environment;
+	return env?.app === 'watercolor' && env?.store === true && typeof _rapierWatercolorDemo === 'function' && !_rapierWatercolorDemo();
+}
+function _rapierWaterProOffered() {
+	const env = globalThis.RapierPlatform?.environment;
+	return typeof _rapierWaterOwner()?.authorize === 'function' || (env?.app === 'watercolor' && env?.store === true);
+}
+function _rapierWaterProLocked(feature) {
+	if (!_rapierWaterProOffered() || _rapierWaterProAvailable()) return false;
+	const detail = {feature, source: 'water-' + feature};
+	if (!_rapierRequireFeature(feature, detail)) return true;
+	if (typeof _rapierUiOpenProSheet === 'function') _rapierUiOpenProSheet(detail);
+	return true;
+}
 function _rapierWaterProFree(key, value) {
 	if (_rapierWaterProAvailable() || !_rapierWaterProOffered()) return true;
 	const order = globalThis.RapierWatercolorOrder, engine = _rapierWaterEngine();
-	if (key === 'pigment') return typeof value !== 'string' || order.watercolorFreeColors(engine.WATER_PIGMENTS).has(value);
-	if (key === 'brush') return !engine.WATER_BRUSHES.some(row => row.id === value) || order.watercolorFreeBrushes(engine.WATER_BRUSHES).has(value);
+	const tier = order.watercolorFreeTier(globalThis.RapierPlatform?.environment);
+	if (key === 'pigment') return typeof value === 'string' ? order.watercolorFreeColors(engine.WATER_PIGMENTS, tier).has(value) : !value?.finish;
+	if (key === 'brush') return !engine.WATER_BRUSHES.some(row => row.id === value) || order.watercolorFreeBrushes(engine.WATER_BRUSHES, tier).has(value);
 	return true;
+}
+function _rapierWaterCarriedHost() {
+	const environment = globalThis.RapierPlatform?.environment;
+	return environment?.id === 'ios' && environment?.app === 'watercolor' ? 'ios' : '';
+}
+function _rapierWaterAllPigments() {
+	const engine = _rapierWaterEngine(), base = globalThis.RapierWatercolorControls?.WATER_PIGMENT_SOURCE;
+	if (!Array.isArray(base) || !base.length) return engine.WATER_PIGMENTS;
+	const seen = new Set(), out = [];
+	for (const list of [base, engine.WATER_PIGMENTS]) for (const row of Array.isArray(list) ? list : [])
+		if (row && typeof row.id === 'string' && !seen.has(row.id)) { seen.add(row.id); out.push(row); }
+	return out;
+}
+function _rapierWaterAllBrushes() {
+	const engine = _rapierWaterEngine(), base = globalThis.RapierWatercolorControls?.WATER_BRUSH_SOURCE;
+	if (!Array.isArray(base) || !base.length) return engine.WATER_BRUSHES;
+	const seen = new Set(), out = [];
+	for (const list of [base, engine.WATER_BRUSHES]) for (const row of Array.isArray(list) ? list : [])
+		if (row && typeof row.id === 'string' && !seen.has(row.id)) { seen.add(row.id); out.push(row); }
+	return out;
+}
+function _rapierWaterCarried(key, value) {
+	const host = _rapierWaterCarriedHost();
+	if (!host) return true;
+	const order = globalThis.RapierWatercolorOrder;
+	if (key === 'pigment') return typeof value === 'string' ? order.watercolorCarriedColors(_rapierWaterAllPigments(), host).has(value) : !value?.finish;
+	if (key === 'brush') {
+		const own = typeof _rapierWaterOwn === 'function' && _rapierWaterOwn().some(row => row.id === value);
+		return own || (typeof value === 'string' && order.watercolorCarriedBrushes(_rapierWaterAllBrushes(), host).has(value));
+	}
+	return true;
+}
+const RAPIER_WATER_MORE_IN_RAPIER = 'Rapier exclusive';
+function _rapierWaterMoreInRapier() {
+	if (globalThis.RapierPlatform?.environment?.chrome !== 'native') showToast(RAPIER_WATER_MORE_IN_RAPIER, 'info');
+}
+function _rapierWaterChoiceLocked(key, id) {
+	if (!_rapierWaterCarried(key, id)) return true;
+	if (typeof _rapierWatercolorDemo === 'function' && _rapierWatercolorDemo()) {
+		const free = _rapierWatercolorFree();
+		return !(key === 'pigment' ? free.pigments : free.brushes).has(id);
+	}
+	return !_rapierWaterProFree(key, id);
 }
 function _rapierWaterProBrushAvailable(row) {
 	const water = row?.water, engine = _rapierWaterEngine();
-	return !water || _rapierWaterProAvailable() || (!engine.isWaterSpecialtyPigment(water.pigment) && !engine.waterPaperById(water.paper)?.pro);
+	return !water || (_rapierWaterCarried('pigment', water.pigment) && (!_rapierWaterCarriedHost() || !engine.waterPaperById(water.paper)?.pro) && (_rapierWaterProAvailable() || (_rapierWaterProFree('pigment', water.pigment) && !engine.isWaterSpecialtyPigment(water.pigment) && !engine.waterPaperById(water.paper)?.pro)));
 }
 function _rapierWaterProError(error) { if (error?.name !== 'AbortError') showToast(_rapierErrorWords(error, 'That didn’t work. Try again.'), 'error'); }
 function _rapierWaterProOpenDialog(options) {
+	if (typeof _rapierDrawNativeChrome === 'function' && _rapierDrawNativeChrome()) {
+		const controller = new AbortController();
+		controller.abort();
+		const dummy = typeof document !== 'undefined' ? document.createElement('div') : null;
+		return { overlay: dummy, dialog: dummy, body: dummy, close() {}, signal: controller.signal };
+	}
 	const state = _rapierDrawState, dialog = _openFieldDialog(options);
 	state.waterProDialog = dialog;
 	dialog.signal.addEventListener('abort', () => { if (state.waterProDialog === dialog) state.waterProDialog = null; }, {once:true});
@@ -26,7 +142,7 @@ function _rapierWaterProCancelDialog() {
 	if (dialog && active?.overlay === dialog.overlay) active.cancel(true);
 }
 async function _rapierWaterProAuthorize(feature) {
-	const water = globalThis.RapierPlatform?.water;
+	const water = _rapierWaterOwner();
 	if (!water?.available || !water.authorize) throw new Error('Pro watercolor is unavailable.');
 	const result = await water.authorize(feature);
 	if (!result?.authorized || !water.available) throw new Error('Pro watercolor is unavailable.');
@@ -52,6 +168,7 @@ function _rapierWaterProRefuseAgent(actions, options = {}) {
 async function _rapierWaterProChoose(key, value) {
 	const state = _rapierDrawState, session = state.session, engine = _rapierWaterEngine();
 	const choice = state.waterProChoice = (state.waterProChoice || 0) + 1;
+	if (!_rapierWaterCarried(key, value)) { _rapierWaterMoreInRapier(); return false; }
 	if (!_rapierWaterProFree(key, value)) { _rapierWaterProLocked(key === 'pigment' ? 'watercolorColors' : 'watercolorBrushes'); return false; }
 	try {
 		if (key === 'pigment' && engine.isWaterSpecialtyPigment(value)) await _rapierWaterProAuthorize('pigments');
@@ -69,12 +186,12 @@ async function _rapierWaterProChoose(key, value) {
 function _rapierWaterProPigmentsHTML() {
 	if (!_rapierWaterProOffered()) return '';
 	const engine = _rapierWaterEngine(), chosen = _rapierWaterState().pigment;
-	return (_rapierWaterProAvailable() ? '<div class="rapier-draw-water-pigment-name"><span>Specialty pigments</span></div><div class="rapier-draw-palette">' +
-		engine.WATER_SPECIALTY_PIGMENTS.map(pigment => '<button type="button" class="rapier-draw-swatch" data-water-pigment="' + pigment.id + '" aria-label="' + _rapierDrawEscapeAttr(pigment.name) + '" data-tip="' + _rapierDrawEscapeAttr(pigment.name) + '" aria-pressed="' + (chosen === pigment.id) + '"><span style="background:' + pigment.colour + '"></span></button>').join('') +
-		'</div>' : '') + '<div class="rapier-draw-water-palette-actions"><button type="button" class="rapier-draw-chip" data-water-act="palettes">Palettes</button><button type="button" class="rapier-draw-chip" data-water-act="mix" aria-pressed="' + !!_rapierDrawState.waterMixing + '">Mix</button><button type="button" class="rapier-draw-chip" data-water-act="find">Find mix</button></div>';
+	return '<div class="rapier-draw-water-pigment-name"><span>Specialty pigments</span></div><div class="rapier-draw-palette">' +
+		engine.WATER_SPECIALTY_PIGMENTS.map(pigment => '<button type="button" class="rapier-draw-swatch' + (_rapierWaterChoiceLocked('pigment', pigment.id) ? ' rapier-draw-swatch--locked' : '') + '" data-water-pigment="' + pigment.id + '" aria-label="' + _rapierDrawEscapeAttr(pigment.name) + '" data-tip="' + _rapierDrawEscapeAttr(pigment.name) + '" aria-pressed="' + (chosen === pigment.id) + '"><span style="background:' + pigment.colour + '"></span></button>').join('') +
+		'</div><div class="rapier-draw-water-palette-actions">' + (_rapierWaterOwner()?.readPalettes ? '<button type="button" class="rapier-draw-chip" data-water-act="palettes">Palettes</button>' : '') + '<button type="button" class="rapier-draw-chip" data-water-act="mix" aria-pressed="' + !!_rapierDrawState.waterMixing + '">Mix</button><button type="button" class="rapier-draw-chip" data-water-act="find">Find mix</button></div>';
 }
 async function _rapierWaterProReadPalettes() {
-	const owner = globalThis.RapierPlatform?.water;
+	const owner = _rapierWaterOwner();
 	if (!owner?.available || !owner.readPalettes) throw new Error('Saved palettes are unavailable.');
 	const record = await owner.readPalettes();
 	if (typeof record?.revision !== 'string' || !Array.isArray(record.palettes)) throw new Error('Couldn’t read your palettes.');
@@ -87,7 +204,7 @@ async function _rapierWaterProChange(change) {
 	const state = _rapierDrawState, session = state.session;
 	const record = await _rapierWaterProReadPalettes(), palettes = structuredClone(record.palettes);
 	change(palettes);
-	const kept = await globalThis.RapierPlatform.water.writePalettes({revision:record.revision,palettes});
+	const kept = await _rapierWaterOwner().writePalettes({revision:record.revision,palettes});
 	if (state.open && state.session === session && _rapierWaterProAvailable()) { state.waterPalettes = kept; _rapierWaterUpdate(); }
 	return kept;
 }
@@ -286,7 +403,7 @@ async function _rapierWaterProFind() {
 	if (!state.open || state.session !== session) return;
 	const palette = state.waterPalettePanel && state.waterPalettes?.palettes.find(row => row.id === state.waterPaletteId);
 	const paints = palette ? palette.entries.map(entry => ({name:entry.name,pigment:entry.pigment,...(typeof entry.pigment === 'string' ? {id:entry.pigment,coefficients:engine.waterPigmentById(entry.pigment).coefficients} : {coefficients:entry.pigment.coefficients})}))
-		: _rapierWaterPigmentsOrdered(engine.WATER_PIGMENTS).filter(row => row.id !== 'white-gouache').map(row => ({id:row.id,name:row.name,pigment:row.id,coefficients:row.coefficients}));
+		: _rapierWaterPigmentsOrdered(_rapierWaterAllPigments()).filter(row => row.id !== 'white-gouache' && _rapierWaterCarried('pigment', row.id) && engine.waterPigmentById(row.id)).map(row => ({id:row.id,name:row.name,pigment:row.id,coefficients:engine.waterPigmentById(row.id).coefficients}));
 	await _rapierDrawOpenDropper('water', hex => {
 		if (!state.open || state.session !== session) return;
 		const mixes = engine.waterMixes([1,3,5].map(i => parseInt(hex.slice(i,i + 2),16) / 255),paints);
@@ -308,7 +425,7 @@ async function _rapierWaterProFind() {
 function _rapierWaterProToolsHTML(chip) {
 	if (!_rapierWaterProOffered()) return '';
 	const on = !!_rapierDrawState.waterValues;
-	return chip('act','video','Time-lapse',RAPIER_DRAW_ICONS.download,false) +
+	return (_rapierWaterOwner()?.shareVideo ? chip('act','video','Time-lapse',RAPIER_DRAW_ICONS.download,false) : '') +
 		chip('act','values','Values',RAPIER_DRAW_ICON_WRAP('<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor"/>'),on).replace('<button ','<button aria-pressed="' + on + '" ');
 }
 async function _rapierWaterProVideo() {
@@ -329,7 +446,7 @@ async function _rapierWaterProVideo() {
 			current(); return result;
 		},onOk:async (_,result) => {
 			const notice = _rapierProgressOpen({label:'Preparing video to share',after:0});
-			try { await globalThis.RapierPlatform.water.shareVideo(result.blob,'drawing.mp4'); }
+			try { await _rapierWaterOwner().shareVideo(result.blob,'drawing.mp4'); }
 			finally { notice.end(); }
 		}});
 }
@@ -367,15 +484,16 @@ function _rapierWaterProChanged() {
 		state.waterProChoice = (state.waterProChoice || 0) + 1; state.waterPalettePanel = false; state.waterPalettes = null; state.waterValues = false;
 		const settings = state.waterSettings, engine = _rapierWaterEngine();
 		if (settings && engine) {
-			if (engine.isWaterSpecialtyPigment(settings.pigment) || !_rapierWaterProFree('pigment', settings.pigment)) settings.pigment = RAPIER_WATER_DEFAULT_PIGMENT;
+			if (engine.isWaterSpecialtyPigment(settings.pigment) || !_rapierWaterCarried('pigment', settings.pigment) || !_rapierWaterProFree('pigment', settings.pigment)) settings.pigment = RAPIER_WATER_DEFAULT_PIGMENT;
 			if (engine.waterPaperById(settings.paper)?.pro) settings.paper = 'cold-press';
 			if (settings.tool === 'trace') settings.tool = 'brush';
 			const own = _rapierWaterOwn().find(row => row.id === settings.brush);
 			if (own && !_rapierWaterProBrushAvailable(own)) { settings.tipKey = null; _rapierWaterSet('brush',RAPIER_WATER_DEFAULT_BRUSH); }
-			else if (!_rapierWaterProFree('brush', settings.brush)) _rapierWaterSet('brush',RAPIER_WATER_DEFAULT_BRUSH);
+			else if (!_rapierWaterCarried('brush', settings.brush) || !_rapierWaterProFree('brush', settings.brush)) _rapierWaterSet('brush',RAPIER_WATER_DEFAULT_BRUSH);
 			else _rapierWaterSave();
 		}
 	}
 	if (state.open) { _rapierWaterUpdate(); if (_rapierBgOpen()) _rapierBgSyncPanel(); }
+	globalThis.RapierControls?.notify?.();
 }
 globalThis.addEventListener?.('rapier:pro-changed', _rapierWaterProChanged);

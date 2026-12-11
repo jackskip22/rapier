@@ -6,13 +6,13 @@ import {smoothQuantize} from './capture-smooth-quantize.mjs';
 import {pagePalette} from './capture-page-palette.mjs';
 import {gradientPageLayers} from './capture-gradient-page.mjs';
 import {admitOptions, admitPixels, admitOutputSize, fault} from './admit.mjs';
-import {encodeCaptureSteps, encodeCaptureBytes, captureBandSteps, captureCompareLevel, captureExact, markCaptureExact, CAPTURE_LEVEL, CAPTURE_BASE, CAPTURE_FLOOR, CAPTURE_SMALL_FLOOR, CAPTURE_PATCHES, CAPTURE_TOOLS, CAPTURE_TRACE, CAPTURE_HELPERS, CAPTURE_GPU, DEFAULT_EFFORT} from './capture-codec.mjs';
+import {encodeCaptureSteps, encodeCaptureBytes, captureBandSteps, captureCompareLevel, captureExact, markCaptureExact, markNoPhotoExact, CAPTURE_LEVEL, CAPTURE_BASE, CAPTURE_FLOOR, CAPTURE_SMALL_FLOOR, CAPTURE_PATCHES, CAPTURE_TOOLS, CAPTURE_TRACE, CAPTURE_HELPERS, CAPTURE_GPU, DEFAULT_EFFORT, LEVELS} from './capture-codec.mjs';
 import {photoKernels, captureMergePhotoHints, captureBoxBound, captureFillUnder, captureTextDiff, captureUnionExact, captureProtectedBoxes} from './capture-kernels.mjs';
 import {photoCoefficientSteps} from './photo-dct.mjs';
 import {writeImage} from './photo-image-write.mjs';
 import {coefficientAnsSteps} from './coefficient-ans.mjs';
 import {lowWholePhotoSteps} from './photo-low.mjs';
-import {flatSamples} from './screen-samples.mjs';
+import {CAPTURE_FLAT, flatSamples, sharedFlatSamples} from './screen-samples.mjs';
 import {viewPixels} from './screen-crop.mjs';
 import {screenPhotoRegions, screenPhotoTiles, drawnRegion, photoCells, photoCellText} from './screen-photo-regions.mjs';
 import {hiddenColor, paletteKind, flattenGutter} from './screen-photo-kernels.mjs';
@@ -30,6 +30,7 @@ import {MEASURED_EFFORT} from './effort-level.mjs';
 import {PAGE_MARGIN} from './v7/page-margin.mjs';
 import {lettersFound} from './v7/letters-found.mjs';
 import {smallPicture} from './photo-v6-settings.mjs';
+import {lookMetadata} from './look-table.mjs';
 
 const CLUSTER = 1.2;
 export const UNION_CAP = Infinity;
@@ -58,6 +59,12 @@ function* denseStrips(data,width,height,options,from){
   const {bytes,pixels}=yield* stripBytes(data,width,height,options,from);
   return pixels>0&&dense(bytes,pixels);
 }
+const MOST_CLIPPED_STROKES=8;
+function photoLetters(data,width,height){
+  if(!lettersFound(data,width,height))return false;
+  const found=findText(data,width,height);
+  return Boolean(found?.lines.length&&!(found.lines.every(l=>l.ink===0xffffff||l.ink===0)&&found.lines.reduce((s,l)=>s+l.strokes,0)<=MOST_CLIPPED_STROKES));
+}
 function textLike(data,width,height){
   const cols=width>>5,rows=height>>5;if(!cols||!rows)return false;
   const cells=photoCells(data,width,height),text=photoCellText(cells,0,0,cols-1,rows-1);
@@ -83,7 +90,7 @@ export function validPhotoRegions(data,width,height,regions){
   return true;
 }
 const GRAPHIC=64;
-const palette=(data,width,r)=>paletteKind(data,width,r.x,r.y,r.width,r.height);
+const palette=(data,width,r)=>(typeof __RAPIER_JXL_PAGE_RECTS__ === 'undefined' || __RAPIER_JXL_PAGE_RECTS__ === true)?paletteKind(data,width,r.x,r.y,r.width,r.height):-1;
 function edgeText(data,width,height,r){
   const step=(a,b)=>Math.max(Math.abs(data[a]-data[b]),Math.abs(data[a+1]-data[b+1]),Math.abs(data[a+2]-data[b+2]));
   const cols=width>>5,rows=height>>5,x1=Math.ceil((r.x+r.width)/32),y1=Math.ceil((r.y+r.height)/32);
@@ -99,44 +106,46 @@ function edgeText(data,width,height,r){
   }
   return false;
 }
-export function captureGraphicRegions(data,width,height,hints,exactRects=[],textComplete=false){
-  if(!(typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true))return [];
-  const boxes=[];
-  let cells=null;
-  for(const h of hints){
-    const x=Math.max(0,h.x),y=Math.max(0,h.y),r={x,y,width:Math.min(width,h.x+h.width)-x,height:Math.min(height,h.y+h.height)-y};
-    const kind=r.width>=GRAPHIC&&r.height>=GRAPHIC?palette(data,width,r):-1;
-    if(kind===0&&!exactRects.length&&!textComplete){
-      const x0=r.x>>5,y0=r.y>>5,x1=Math.min(width>>5,Math.ceil((r.x+r.width)/32))-1,y1=Math.min(height>>5,Math.ceil((r.y+r.height)/32))-1;
-      if(x0<=x1&&y0<=y1){
-        cells??=photoCells(data,width,height);
-        const text=photoCellText(cells,x0,y0,x1,y1);
-        let has=false;
-        for(let ty=y0;!has&&ty<=y1;ty++)for(let tx=x0;tx<=x1;tx++)if(text[ty*cells.cols+tx]){has=true;break;}
-        if(has)continue;
+export const captureGraphicRegions = !(typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)
+  ? () => []
+  : function captureGraphicRegions(data,width,height,hints,exactRects=[],textComplete=false){
+      const boxes=[];
+      let cells=null;
+      for(const h of hints){
+        const x=Math.max(0,h.x),y=Math.max(0,h.y),r={x,y,width:Math.min(width,h.x+h.width)-x,height:Math.min(height,h.y+h.height)-y};
+        const kind=r.width>=GRAPHIC&&r.height>=GRAPHIC?palette(data,width,r):-1;
+        if(kind===0&&!exactRects.length&&!textComplete){
+          const x0=r.x>>5,y0=r.y>>5,x1=Math.min(width>>5,Math.ceil((r.x+r.width)/32))-1,y1=Math.min(height>>5,Math.ceil((r.y+r.height)/32))-1;
+          if(x0<=x1&&y0<=y1){
+            cells??=photoCells(data,width,height);
+            const text=photoCellText(cells,x0,y0,x1,y1);
+            let has=false;
+            for(let ty=y0;!has&&ty<=y1;ty++)for(let tx=x0;tx<=x1;tx++)if(text[ty*cells.cols+tx]){has=true;break;}
+            if(has)continue;
+          }
+          if(edgeText(data,width,height,r))continue;
+        }
+        if(kind===0&&drawnRegion(data,width,r,cells??=photoCells(data,width,height)))continue;
+        if(kind>=0)boxes.push({...r,palette:kind===1,parts:[r]});
       }
-      if(edgeText(data,width,height,r))continue;
-    }
-    if(kind===0&&drawnRegion(data,width,r,cells??=photoCells(data,width,height)))continue;
-    if(kind>=0)boxes.push({...r,palette:kind===1,parts:[r]});
-  }
-  for(let a=0;a<boxes.length;a++)for(let b=a+1;b<boxes.length;b++)if(meets(boxes[a],boxes[b])){
-    const p=boxes[a],q=boxes[b],x=Math.min(p.x,q.x),y=Math.min(p.y,q.y);
-    boxes[a]={x,y,width:Math.max(p.x+p.width,q.x+q.width)-x,height:Math.max(p.y+p.height,q.y+q.height)-y,palette:p.palette&&q.palette,parts:[...p.parts,...q.parts]};boxes.splice(b,1);a=-1;break;
-  }
-  return boxes;
-}
-const PRICED = new Uint8Array(0);
-function graphicWins(data,width,r,quality,effort,tools){
-  if(!(typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true))return null;
-  const pixels=crop(data,width,r);
-  if(r.palette===false){
-    const mod=lossyModularLength(pixels,r.width,r.height,quality,false);
-    return mod<encodeCaptureBytes(pixels,r.width,r.height,{effort:1,[CAPTURE_TOOLS]:tools}).length?PRICED:null;
-  }
-  const sections=lossyModularSections(pixels,r.width,r.height,quality,false);
-  return sections.reduce((n,s)=>n+s.length,0)<encodeCaptureBytes(pixels,r.width,r.height,{effort:1,[CAPTURE_TOOLS]:tools}).length?sections:null;
-}
+      for(let a=0;a<boxes.length;a++)for(let b=a+1;b<boxes.length;b++)if(meets(boxes[a],boxes[b])){
+        const p=boxes[a],q=boxes[b],x=Math.min(p.x,q.x),y=Math.min(p.y,q.y);
+        boxes[a]={x,y,width:Math.max(p.x+p.width,q.x+q.width)-x,height:Math.max(p.y+p.height,q.y+q.height)-y,palette:p.palette&&q.palette,parts:[...p.parts,...q.parts]};boxes.splice(b,1);a=-1;break;
+      }
+      return boxes;
+    };
+const PRICED = /* @__PURE__ */ new Uint8Array(0);
+const graphicWins = !(typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)
+  ? () => null
+  : function graphicWins(data,width,r,quality,effort,tools){
+      const pixels=crop(data,width,r);
+      if(r.palette===false){
+        const mod=lossyModularLength(pixels,r.width,r.height,quality,false);
+        return mod<encodeCaptureBytes(pixels,r.width,r.height,{effort:1,[CAPTURE_TOOLS]:tools}).length?PRICED:null;
+      }
+      const sections=lossyModularSections(pixels,r.width,r.height,quality,false);
+      return sections.reduce((n,s)=>n+s.length,0)<encodeCaptureBytes(pixels,r.width,r.height,{effort:1,[CAPTURE_TOOLS]:tools}).length?sections:null;
+    };
 function coveredArea(rects,width,height){
   const rs=[];
   for(const r of rects){
@@ -268,18 +277,40 @@ function flattenGutterBlocks(rgba,w,h,exact){
   if(c){r=r/c|0;g=g/c|0;b=b/c|0;}else r=g=b=128;
   flattenGutter(rgba,w,h,exact,r,g,b);
 }
+const regionLexer = carried => (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) &&
+  (globalThis.__RAPIER_JXL_REGION_LEXER === true || carried === true);
+let regionHook=null;
+export const setRegionFrameHook=fn=>{if(!UPLOAD)regionHook=fn;};
 export const regionFrameBytes=job=>photoFrameBytes(job);
-function photoFrameBytes({pixels:given,source,stride,cropRect,width,height,quality,areas,photoCrops,colorSpace,effort=7,placement,graphic,sections,exact,union}){
-  const pixels=given??crop(source,stride,cropRect);
+function photoFrameBytes({pixels:given,source,stride,cropRect,width,height,quality,floorQuality,areas,photoCrops,colorSpace,effort=7,placement,graphic,sections,exact,union,intent,regionLexer:jobRegionLexer}){
+  const raw=given??crop(source,stride,cropRect);
+  const useLexer=(typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true)&&regionLexer(jobRegionLexer);
+  const reference=!UPLOAD&&useLexer&&regionHook&&intent!==undefined&&!graphic&&effort>=4&&effort<=5&&quality<100?(exact?raw.slice():raw):null;
+  const pixels=raw;
   if(exact)fillHoles(pixels,width,height,exact);
   if(union)flattenGutterBlocks(pixels,width,height,exact);
-  if(graphic)return lossyModularFrame(pixels,width,height,quality,placement,sections);
+  if((typeof __RAPIER_JXL_PAGE_RECTS__ === 'undefined' || __RAPIER_JXL_PAGE_RECTS__ === true)&&graphic)return lossyModularFrame(pixels,width,height,quality,placement,sections);
+  if(!UPLOAD&&reference){
+    const planned=regionHook({pixels,reference,width,height,quality,areas,photoCrops,colorSpace,effort,placement,exact,intent,regionLexer:true});
+    if(planned)return planned;
+  }
+  const place=img=>placement===undefined?(useLexer?{...img,_regionLexer:true}:img):{...img,placement,...(useLexer&&{_regionLexer:true})};
   const image=complete(photoCoefficientSteps(pixels,width,height,quality,colorSpace,false,true,areas,{crops:photoCrops}));
-  return complete(coefficientAnsSteps(placement===undefined?image:{...image,placement},effort));
+  let bytes=complete(coefficientAnsSteps(place(image),effort));
+  if(!UPLOAD&&effort>=4&&effort<MEASURED_EFFORT){
+    const low=complete(coefficientAnsSteps(place(image),3));
+    if(low.length<bytes.length)bytes=low;
+    if(floorQuality!==undefined&&floorQuality>=quality&&floorQuality!==quality&&!areas){
+      const lowImg=complete(photoCoefficientSteps(pixels,width,height,floorQuality,colorSpace,false,true,undefined,{crops:photoCrops}));
+      const lowFrame=complete(coefficientAnsSteps(place(lowImg),3));
+      if(lowFrame.length<bytes.length)bytes=lowFrame;
+    }
+  }
+  return bytes;
 }
 const UPLOAD = typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true;
 function* photoBlockRegionSteps(job, photoBlocks, photoBlockEffort, readingIntent, signal, photoAdmission, readingLook, writerEffort, pageData, regionMemo) {
-  if (job.graphic) {
+  if ((typeof __RAPIER_JXL_PAGE_RECTS__ === 'undefined' || __RAPIER_JXL_PAGE_RECTS__ === true) && job.graphic) {
     const bytes = photoFrameBytes(job);
     return photoAdmission ? photoAdmission.record(bytes, false) : bytes;
   }
@@ -290,7 +321,11 @@ function* photoBlockRegionSteps(job, photoBlocks, photoBlockEffort, readingInten
     return photoAdmission.record(bytes, false);
   }
   const {pixels:given,source,stride,cropRect,width,height,quality,areas,photoCrops,colorSpace,placement,exact,union} = job;
-  const memoKey = pageData && regionMemo && job.photoCropsComplete !== false ? `${placement?.crop?.x},${placement?.crop?.y},${width}x${height}:${placement?.isLastFrame?1:0}:${placement?.mask?1:0}:${quality}:${areas?areas.map(a=>`${a.x},${a.y},${a.width},${a.height},${a.quality}`).join(';'):'-'}:${photoBlockEffort}:${writerEffort}:${readingIntent}:${readingLook}` : null;
+  const useLexer = (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && regionLexer();
+  const baseRungKey = pageData && regionMemo && job.photoCropsComplete !== false ? `${placement?.crop?.x},${placement?.crop?.y},${width}x${height}:${placement?.isLastFrame?1:0}:${placement?.mask?1:0}:${quality}:${areas?areas.map(a=>`${a.x},${a.y},${a.width},${a.height},${a.quality}`).join(';'):'-'}:${photoBlockEffort}` : null;
+  const memoKey = baseRungKey ? (useLexer ? `${baseRungKey}:${photoBlocks?.lexed?1:0}:${writerEffort}:${readingIntent}:${readingLook}` : `${baseRungKey}:${writerEffort}:${readingIntent}:${readingLook}`) : null;
+  const plainKey = useLexer && baseRungKey && photoBlocks?.lexed ? `${baseRungKey}:0:${writerEffort}:${readingIntent}:${readingLook}` : null;
+  const plainMemo = plainKey ? regionMemo.get(plainKey) : null, floorCached = plainMemo?.data === pageData ? plainMemo : null;
   const memoed = memoKey ? regionMemo.get(memoKey) : null, hit = memoed?.data === pageData ? memoed : null;
   if (hit) {
     check(signal);
@@ -304,7 +339,7 @@ function* photoBlockRegionSteps(job, photoBlocks, photoBlockEffort, readingInten
     ? complete(photoCoefficientSteps(pixels,width,height,quality,colorSpace,false,true,areas,{crops:photoCrops})) : null;
   const bytes = yield* photoBlocks(rows,width,height,{quality,areas,colorSpace,placement,effort:writerEffort??photoBlockEffort??job.effort,
     photoBlockEffort,readingIntent,readingLook,signal,photoCrops,photoAdmission,
-    ...(floorImage && {floorImage,floorBytes:writeImage(floorImage,job.effort,placement)}),
+    ...(floorImage && (useLexer ? {floorImage,floorCached,floorWriter:()=>writeImage(floorImage,job.effort,placement)} : {floorImage,floorBytes:writeImage(floorImage,job.effort,placement)})),
     referenceRows:(top,count)=>reference.subarray(top*width*4,(top+count)*width*4),
     exactRows:exact?((top,count)=>exact.subarray(top*width,(top+count)*width)):null,
     project:exact?((rgba,top)=>{for(let i=0;i<rgba.length/4;i++)if(exact[top*width+i])rgba.set(reference.subarray((top*width+i)*4,(top*width+i)*4+4),i*4);}):null});
@@ -324,7 +359,7 @@ function keepsPieces(kept,pieces,top=0){
 }
 
 export const composeCapturePhoto=(...args)=>complete(composeCapturePhotoSteps(...args));
-export function* composeCapturePhotoSteps(data,width,height,quality,colorSpace,regions,{signal,band,effort,baseEffort,baseMemo,regionMemo,tools,trace,asks={},exactRects=[],graphics=[],from=0,regionQuality,photos=[],unhintedBase=false,unionCap=UNION_CAP,photoBlocks=null,photoBlockEffort,readingIntent,readingLook,photoAdmission,reading,textComplete=false,[CAPTURE_PROTECTION]:protection}={}){
+export function* composeCapturePhotoSteps(data,width,height,quality,colorSpace,regions,{signal,band,effort,baseEffort,baseMemo,regionMemo,tools,trace,asks={},exactRects=[],graphics=[],from=0,regionQuality,floorRegionQuality,photos=[],unhintedBase=false,unionCap=UNION_CAP,photoBlocks=null,photoBlockEffort,readingIntent,readingLook,photoAdmission,reading,textComplete=false,[CAPTURE_PROTECTION]:protection}={}){
   if(regions.length&&!validPhotoRegions(data,width,height,regions)||!validPhotoRegions(data,width,height,[...regions,...graphics]))return null;
   check(signal);
   if(!textComplete){
@@ -372,7 +407,7 @@ export function* composeCapturePhotoSteps(data,width,height,quality,colorSpace,r
   const masks=regions.length?photoMasks(data,width,height,regions,exactRects,r=>photos.some(p=>meets(p,r))?256:4096):[],kept=[],blend=!band||band.shape.alpha;
   if(!reading)releasePhotoMasks(data);
   for(let i=0;i<regions.length;i++){const m=masks[i],masked=m&&m.photo<regions[i].width*regions[i].height;if(m&&(blend||!masked))kept.push({r:regions[i],...m,masked});}
-  if(blend)for(const r of graphics){
+  if((typeof __RAPIER_JXL_PAGE_RECTS__ === 'undefined' || __RAPIER_JXL_PAGE_RECTS__ === true)&&blend)for(const r of graphics){
     const exact=new Uint8Array(r.width*r.height);let photo=r.width*r.height;
     if(r.parts?.length>1){
       exact.fill(1);
@@ -443,7 +478,7 @@ export function* composeCapturePhotoSteps(data,width,height,quality,colorSpace,r
       const m=meet(f,r);return {source:f,crop:{...m,x:m.x-r.x,y:m.y-r.y}};
     });
   };
-  const own=(subjects,offGrid=false,r)=>{
+  const own=(subjects,offGrid=false,r,reader=regionQuality)=>{
     const photoCrops=subjects.map(s=>s.crop),boxes=new Set();
     for(const s of subjects){
       if(s.crop.width<=0||s.crop.height<=0)continue;
@@ -456,7 +491,7 @@ export function* composeCapturePhotoSteps(data,width,height,quality,colorSpace,r
       if(s.crop.width<=0||s.crop.height<=0)continue;
       const x0=s.crop.x&~7,y0=s.crop.y&~7,w=((s.crop.x+s.crop.width+7)&~7)-x0,h=((s.crop.y+s.crop.height+7)&~7)-y0;
       const cropOff=offGrid||Boolean(s.crop.x&7||s.crop.y&7);
-      const k=`${x0},${y0},${w},${h}`,q=regionQuality(data,width,s.source,cropOff,colorSpace,...frame),prev=byCrop.get(k);
+      const k=`${x0},${y0},${w},${h}`,q=reader(data,width,s.source,cropOff,colorSpace,...frame),prev=byCrop.get(k);
       if(!prev||q>prev.quality)byCrop.set(k,{x:x0,y:y0,width:w,height:h,quality:q});
     }
     const areas=[...byCrop.values()];
@@ -469,8 +504,9 @@ export function* composeCapturePhotoSteps(data,width,height,quality,colorSpace,r
     const modular=graphic&&r.palette;
     const placement={...(modular?{}:{isFirstFrame:false}),isLastFrame:last,saveAsReference:last?0:1,imageWidth:width,imageHeight:band?.imageHeight??height,crop:{...r,y:r.y+top},alphaChannel:alpha,mask:masked};
     const read=regionQuality?graphic?{quality:own(subjects,false,r).most}:own(subjects,!!offGrid,r):{quality};
-    return {source:data,stride:width,cropRect:r,width:r.width,height:r.height,quality:read.quality,...(read.areas&&{areas:read.areas}),
-      photoCrops:read.photoCrops??subjects.map(s=>s.crop),colorSpace,effort,placement,graphic:!!modular,...(modular&&!masked&&!alpha&&sections&&read.quality===quality&&{sections}),...(masked&&{exact}),...(union&&{union:true})};
+    const floorQuality=!UPLOAD&&!graphic&&!read.areas&&floorRegionQuality&&effort>=4&&effort<MEASURED_EFFORT?own(subjects,!!offGrid,r,floorRegionQuality).quality:undefined;
+    return {source:data,stride:width,cropRect:r,width:r.width,height:r.height,quality:read.quality,...(floorQuality!==undefined&&{floorQuality}),...(read.areas&&{areas:read.areas}),
+      photoCrops:read.photoCrops??subjects.map(s=>s.crop),colorSpace,effort,placement,graphic:!!modular,...(!UPLOAD&&(typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true)&&regionLexer()&&readingIntent!==undefined&&{intent:readingIntent,regionLexer:true}),...(modular&&!masked&&!alpha&&sections&&read.quality===quality&&{sections}),...(masked&&{exact}),...(union&&{union:true})};
   });
   const completeCrops=photoAdmission?jobs.map((j,i)=>j.photoCropsComplete=completePhotoCrops(photos,kept[i].r,width,band?.imageHeight??height,top)):null;
   const subjectLists=photoAdmission?.frame?kept.map(k=>cropSubjects(k.r)):null;
@@ -490,12 +526,16 @@ export function* composeCapturePhotoSteps(data,width,height,quality,colorSpace,r
     if(baseKey&&!asks.journal&&baseMemo)baseMemo.set(baseKey,{data,bytes:baseBytes});
   }
   const parts=[baseBytes];
+  const taught=(typeof __RAPIER_JXL_TEACH__==='undefined'||__RAPIER_JXL_TEACH__===true)&&typeof globalThis.__RAPIER_JXL_TEACH==='function'?globalThis.__RAPIER_JXL_TEACH:null;
   const given=handle?typeof handle.then==='function'?yield {await:handle,regions:true}:handle:null;
   for(let i=0;i<jobs.length;i++){
     check(signal);
+    const told=taught?{decision:'capture-frame',effort,rung:photoBlockEffort??null,x:kept[i].r.x,y:kept[i].r.y+top,width:kept[i].r.width,height:kept[i].r.height,
+      quality:jobs[i].quality,areas:jobs[i].areas?.length??0,photo:kept[i].photo,masked:!!kept[i].masked,union:!!kept[i].union,graphic:!!kept[i].graphic,base:baseBytes.length}:null;
     const got=Array.isArray(given)&&given[i] instanceof Uint8Array?given[i]:null;
     parts.push(!UPLOAD&&photoBlocks ? yield* within(photoBlockRegionSteps(jobs[i],photoBlocks,photoBlockEffort,readingIntent,signal,photoAdmission,readingLook,targetBaseEffort,asks.journal?null:data,regionMemo),from+span*(1+i)/(1+kept.length),span/(1+kept.length))
       : got??regionFrameBytes(jobs[i]));jobs[i]=null;
+    if(told)taught({...told,bytes:parts.at(-1).length});
     if(subjectLists){
       const r=kept[i].r,list=subjectLists[i];
       if(!kept[i].graphic&&completeCrops?.[i]!==false&&photoAdmission.crops)
@@ -553,13 +593,13 @@ function admitted(data,width,height,options,limits){
   return {colorSpace,quality,effort,tools,trace,asks,level:{effort,[CAPTURE_TOOLS]:tools,[CAPTURE_TRACE]:trace,...asks},exactRects:(typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)?options.exactRects??[]:[]};
 }
 function textBoxes(data,under,width,height){
-  const n=width*height,{diff,count}=captureTextDiff(data,under,n);
+  const n=width*height,{diff,count}=(typeof __RAPIER_JXL_PAGE_RECTS__ === 'undefined' || __RAPIER_JXL_PAGE_RECTS__ === true)?captureTextDiff(data,under,n):{diff:null,count:0};
   return count&&count*2<=n?maskComponents(diff,width,height).map(b=>({...b,solidText:true})):[];
 }
 function layeredMask(data,width,height,exactRects,withoutText){
   const under=withoutText?.data,found=protectedPageBoxes(under??data,width,height);
   if(!found)return null;
-  const differ=under?captureTextDiff(data,under,width*height).diff:null,mask=differ??new Uint8Array(width*height),released=withoutText?.rects??[];
+  const differ=(typeof __RAPIER_JXL_PAGE_RECTS__ === 'undefined' || __RAPIER_JXL_PAGE_RECTS__ === true)&&under?captureTextDiff(data,under,width*height).diff:null,mask=differ??new Uint8Array(width*height),released=withoutText?.rects??[];
   for(const b of found.boxes)for(let y=b.y;y<b.y+b.h;y++)mask.fill(1,y*width+b.x,y*width+b.x+b.w);
   const letters=under?null:findText(data,width,height)?.mask;
   if(letters)for(let i=0;i<letters.length;i++)mask[i]|=letters[i];
@@ -570,20 +610,22 @@ function layeredMask(data,width,height,exactRects,withoutText){
 function* photoSteps(data,width,height,options,band,large=false,reading=options.captureReading){
   const {colorSpace,quality,effort,tools,trace,asks,level:admittedLevel,exactRects:rects}=admitted(data,width,height,options,large?BANDED_LIMITS:undefined),{signal,photoAdmission}=options;
   const level=quality<100?{...admittedLevel,...captureCompareLevel(effort)}:admittedLevel;
-  const exactFile=(from,answer=false)=>within(band?captureBandSteps(data,width,height,{...band,...level,colorSpace,maxError:0,signal}):encodeCaptureSteps(data,width,height,{...level,...(answer&&{[CAPTURE_LEVEL]:undefined}),small:options.small,[CAPTURE_SMALL_FLOOR]:options[CAPTURE_SMALL_FLOOR],colorSpace,maxError:0,signal}),from,1-from);
+  const exactFile=(from,answer=false,exactEffort=level.effort)=>within(band?captureBandSteps(data,width,height,{...band,...level,effort:exactEffort,colorSpace,maxError:0,signal}):encodeCaptureSteps(data,width,height,{...level,effort:exactEffort,...(answer&&{[CAPTURE_LEVEL]:undefined}),small:options.small,[CAPTURE_SMALL_FLOOR]:options[CAPTURE_SMALL_FLOOR],colorSpace,maxError:0,signal}),from,1-from);
   if(quality===100)return yield* exactFile(0);
   const top=band?.y??0,given=rects.filter(e=>e.edge!==true).map(e=>({...e,y:e.y-top})).filter(e=>e.y<height&&e.y+e.height>0);
   const derived=(typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)&&options.withoutText&&!rects.length&&!options.withoutText.rects?(yield* unit('text-boxes',()=>textBoxes(data,options.withoutText.data.subarray(top*width*4,(top+height)*width*4),width,height))):[];
   const exactRects=derived.length?derived:given,withoutText=derived.length?{...options.withoutText,rects:derived}:options.withoutText;
-  const layeredInstead=function*(answer){
-    if(!(typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)||band||colorSpace!=='srgb'||!captureExact(answer)||!exactRects.length&&!withoutText)return answer;
-    const mask=layeredMask(data,width,height,exactRects,withoutText);
-    if(!mask)return answer;
-    const own=(options.wholeQuality??regionRead)?.(data,width,{x:0,y:0,width,height},false,colorSpace)??quality;
-    const layered=photoTextLayers(data,width,height,mask,own,effort,tools);
-    check(signal);
-    return layered&&layered.length<answer.length&&(!photoAdmission||photoAdmission.accepts(layered))?layered:answer;
-  };
+  const layeredInstead = !(typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)
+    ? function*(answer){return answer;}
+    : function*(answer){
+        if(band||colorSpace!=='srgb'||!captureExact(answer)||!exactRects.length&&!withoutText)return answer;
+        const mask=layeredMask(data,width,height,exactRects,withoutText);
+        if(!mask)return answer;
+        const own=(options.wholeQuality??regionRead)?.(data,width,{x:0,y:0,width,height},false,colorSpace)??quality;
+        const layered=photoTextLayers(data,width,height,mask,own,effort,tools);
+        check(signal);
+        return layered&&layered.length<answer.length&&(!photoAdmission||photoAdmission.accepts(layered))?layered:answer;
+      };
   const asked=(typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)?options.photoRects??[]:[],photos=asked.length>MERGE_HINTS?captureMergePhotoHints(asked):asked,subjects=options.photoSubjects??(photos===asked?asked:photos);
   const photoRects=top?photos.map(e=>({...e,y:e.y-top})):photos,askedRects=photos===asked?photoRects:top?asked.map(e=>({...e,y:e.y-top})):asked;
   const photoSubjects=subjects===photos?photoRects:top?subjects.map(e=>({...e,y:e.y-top})):subjects;
@@ -602,13 +644,21 @@ function* photoSteps(data,width,height,options,band,large=false,reading=options.
   const readings={*tapped(steps){const was=tap,taken=tap=[];try{return [yield* steps,taken];}finally{tap=was;}},
     taps(run){const was=tap,taken=tap=[];try{return [run(),taken];}finally{tap=was;}},
     seen(taken){for(const [r,q] of taken)readQuality.seen(r,q);}};
+  const lowAsked=(UPLOAD?undefined:options.wholePhotoRoute)?.effort??options.askedEffort??options.photoBlockEffort??effort??DEFAULT_EFFORT;
+  const pageLowSwitch=(typeof __RAPIER_JXL_TEACH__==='undefined'||__RAPIER_JXL_TEACH__===true)&&globalThis.__RAPIER_JXL_CAPTURE_PAGE_LOW===true;
+  const canWholeLow=typeof options.wholeLow==='function'&&!large&&!band&&!reading&&!exactRects.length&&!withoutText&&
+    options.textComplete!==true&&colorSpace==='srgb'&&options.readingIntent!==undefined&&lowAsked>=3&&lowAsked<MEASURED_EFFORT&&
+    !photoSubjects.some(r=>r.x>0||r.y>0||r.x+r.width<width||r.y+r.height<height)&&photoKernels().opaque(data,width,0,0,width,height);
   const small=width*height<SMALL,flat=yield* unit('flat',()=>flatSamples(data,width,height)<=32);
-  if(small&&flat)exact=yield* within(exactFile(0),0,0.4);
-  const classified=!large&&flat&&!(yield* unit('text-like',()=>textLike(data,width,height)))&&(exact?dense(exact.length,width*height):covers(regions,width,height)||(yield* denseStrips(data,width,height,{...level,colorSpace,maxError:0,signal},0)));
+  const covered=!large&&!flat&&!band&&covers(regions,width,height)&&(yield* unit('whole-opaque',()=>Boolean(photoKernels().opaque(data,width,0,0,width,height))&&!photoLetters(data,width,height)));
+  const fastWhole=canWholeLow&&(flat||covered)&&covers(regions,width,height)&&!(yield* unit('text-like',()=>textLike(data,width,height)));
+  if(small&&(flat||covered)&&!fastWhole)exact=yield* within(exactFile(0),0,0.4);
+  const classified=fastWhole||(!large&&(flat||covered)&&!(yield* unit('text-like',()=>textLike(data,width,height)))&&(exact?dense(exact.length,width*height):covers(regions,width,height)||(yield* denseStrips(data,width,height,{...level,colorSpace,maxError:0,signal},0))));
   const unlettered=!classified&&!large&&!band&&!exactRects.length&&smallPicture(width,height)&&
-    ((UPLOAD?undefined:options.wholePhotoRoute)?.effort??options.photoBlockEffort??effort??DEFAULT_EFFORT)<MEASURED_EFFORT&&!(yield* unit('letters',()=>lettersFound(data,width,height)));
-  if(unlettered)exact??=yield* within(exactFile(0),0,0.4);
-  const whole=classified||unlettered;
+    lowAsked<MEASURED_EFFORT&&!(yield* unit('flat-graphic',()=>sharedFlatSamples(data,width,height)>=CAPTURE_FLAT))&&
+    !(yield* unit('letters',()=>lettersFound(data,width,height)));
+  if(unlettered&&!canWholeLow)exact??=yield* within(exactFile(0),0,0.4);
+  let whole=classified||unlettered;
   if((typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)&&whole&&exactRects.length&&band&&!band.shape.alpha)return exact??(yield* exactFile(0));
   if(whole&&!exactRects.length&&!((typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)&&reading?.exactRects?.length)){
     const own=(options.wholeQuality??regionRead)?.(data,width,{x:0,y:0,width,height},false,colorSpace)??quality;
@@ -616,48 +666,71 @@ function* photoSteps(data,width,height,options,band,large=false,reading=options.
     const route=UPLOAD?null:options.wholePhotoRoute,measuredWhole=partial&&route&&route.effort>=MEASURED_EFFORT;
     const measuredCrops=!UPLOAD&&photoAdmission&&options.photoBlocks&&(options.photoBlockEffort??effort??DEFAULT_EFFORT)>=4&&partial&&!measuredWhole;
     if(!band&&!measuredCrops){
-      const retainFloor=route?function*(floor){if(!floor&&!exact)exact=yield* exactFile(0);}:null;
-      const asked=route?.effort??options.photoBlockEffort??effort??DEFAULT_EFFORT;
-      const whole=at=>(options.wholePhoto??lowWholePhotoSteps)(data,width,height,{quality:own,colorSpace,effort:at,
-        ...(route&&{firstEffort:4,retainFloor}),readingIntent:options.readingIntent,signal,
-        photoAdmission,photoSearch:options.photoSearch,...(measuredWhole&&{photoCrops:photoSubjects})});
-      let photo;
-      if(route&&asked>=8&&smallPicture(width,height)&&!measuredWhole){
-        const seven=yield* within(whole(7),exact?0.4:0,exact?0.5:0.5);
-        const mine=yield* within(whole(asked),exact?0.5:0.5,exact?0.6:1);
-        const ok=file=>file&&(!photoAdmission||photoAdmission.accepts(file));
-        photo=ok(seven)&&(!ok(mine)||seven.length<mine.length)?seven:mine;
-      }else photo=yield* within(whole(asked),exact?0.4:0,exact?0.6:1);
-      check(signal);
-      const result=!photo||exact&&(exact.length<=photo.length||photoAdmission&&!photoAdmission.accepts(photo))
-        ?exact??(yield* exactFile(0.9)):photo;
+      if(canWholeLow){
+        const lowBytes=yield* within(options.wholeLow(data,width,height,{effort:lowAsked,readingIntent:options.readingIntent,signal,
+          facts:options[CAPTURE_FACTS],lexer:options.lexer,onLexerEvaluated:options.onLexerEvaluated,exactSteps:()=>exactFile(0),capQuality:own}),exact?0.4:0,exact?0.6:1);
+        if(lowBytes){
+          check(signal);
+          if(unlettered){
+            exact??=yield* within(exactFile(0),0.6,0.4);
+            if(exact.length<=lowBytes.length){
+              if(options[CAPTURE_FACTS])delete options[CAPTURE_FACTS].wholeLow;
+              return exact;
+            }
+          }
+          if(!captureExact(lowBytes))options[CAPTURE_PROTECTION]?.empty(lowBytes,width,height);
+          return lowBytes;
+        }
+        if(fastWhole){
+          exact??=yield* within(exactFile(0),0,0.4);
+          whole=dense(exact.length,width*height)||unlettered;
+        }else if(unlettered)exact??=yield* within(exactFile(0),0,0.4);
+      }
+      if(whole){
+        const retainFloor=route?function*(floor){if(!floor&&!exact)exact=yield* exactFile(0);}:null;
+        const asked=route?.effort??options.photoBlockEffort??effort??DEFAULT_EFFORT;
+        const runWhole=at=>(options.wholePhoto??lowWholePhotoSteps)(data,width,height,{quality:own,colorSpace,effort:at,
+          ...(route&&{firstEffort:4,retainFloor}),...(route?.lexer&&(asked!==6||width*height>400000)&&{lexer:route.lexer}),...(route?.onLexerEvaluated&&(asked!==6||width*height>400000)&&{onLexerEvaluated:route.onLexerEvaluated}),
+          readingIntent:options.readingIntent,signal,photoAdmission,photoSearch:options.photoSearch,...(measuredWhole&&{photoCrops:photoSubjects})});
+        let photo;
+        if(route&&asked>=8&&smallPicture(width,height)&&!measuredWhole){
+          const seven=yield* within(runWhole(7),exact?0.4:0,exact?0.5:0.5);
+          const mine=yield* within(runWhole(asked),exact?0.5:0.5,exact?0.6:1);
+          const ok=file=>file&&(!photoAdmission||photoAdmission.accepts(file));
+          photo=ok(seven)&&(!ok(mine)||seven.length<mine.length)?seven:mine;
+        }else photo=yield* within(runWhole(asked),exact?0.4:0,exact?0.6:1);
+        check(signal);
+        const result=!photo||exact&&(exact.length<=photo.length||photoAdmission&&!photoAdmission.accepts(photo))
+          ?exact??(yield* exactFile(0.9)):photo;
+        if(reading&&result===photo){reading.wholePhoto=true;reading.exact&&=keepsPieces([{r:{x:0,y:0,width,height},masked:false}],reading.pieces,top);}
+        if(result===photo)options[CAPTURE_PROTECTION]?.empty(result,width,height);
+        if(route)route.complete=true;
+        return result;
+      }
+    }else{
+      let image;
+      image??=complete(photoCoefficientSteps(data,width,height,own,colorSpace,false,true));
+      const last=!band||top+height===band.imageHeight,placement=band?{isFirstFrame:!top,isLastFrame:last,saveAsReference:last?0:1,
+        imageWidth:width,imageHeight:band.imageHeight,crop:last&&!top?null:{x:0,y:top,width,height},alphaChannel:band.shape.alpha}:{alphaChannel:Boolean(image.alpha)};
+      let photo=writeImage(image,effort,placement);
+      if(!UPLOAD&&options.photoBlocks){
+        const rows=(y,count)=>data.subarray(y*width*4,(y+count)*width*4);
+        const frame={quality:own,colorSpace,placement,effort:options.photoBlockEffort??effort,readingIntent:options.readingIntent,readingLook:options.readingLook,signal,photoAdmission,
+          photoCrops:photoSubjects.length?[{x:0,y:0,width,height},...photoSubjects]:undefined};
+        if(photoAdmission)photo=yield* within(options.photoBlocks(rows,width,height,{...frame,
+          photoBlockEffort:4,floorImage:image,floorBytes:photo}),exact?0.4:0,0);
+        if(!photoAdmission||options.photoBlockEffort!==4){
+          const candidate=yield* within(options.photoBlocks(rows,width,height,{...frame,
+            photoBlockEffort:options.photoBlockEffort}),exact?0.4:0,exact?0.6:1);
+          if(photoAdmission?photoAdmission.accepts(candidate)&&(!photoAdmission.accepts(photo)||candidate.length<photo.length):candidate.length<photo.length)photo=candidate;
+        }
+        if(photoAdmission&&!completePhotoCrops(photoSubjects,{x:0,y:0,width,height},width,band?.imageHeight??height,top))photoAdmission.record(photo,false);
+      }
+      check(signal);const result=exact&&(exact.length<=photo.length||photoAdmission&&!photoAdmission.accepts(photo))?exact:photo;
       if(reading&&result===photo){reading.wholePhoto=true;reading.exact&&=keepsPieces([{r:{x:0,y:0,width,height},masked:false}],reading.pieces,top);}
       if(result===photo)options[CAPTURE_PROTECTION]?.empty(result,width,height);
-      if(route)route.complete=true;
       return result;
     }
-    let image;
-    image??=complete(photoCoefficientSteps(data,width,height,own,colorSpace,false,true));
-    const last=!band||top+height===band.imageHeight,placement=band?{isFirstFrame:!top,isLastFrame:last,saveAsReference:last?0:1,
-      imageWidth:width,imageHeight:band.imageHeight,crop:last&&!top?null:{x:0,y:top,width,height},alphaChannel:band.shape.alpha}:{alphaChannel:Boolean(image.alpha)};
-    let photo=writeImage(image,effort,placement);
-    if(!UPLOAD&&options.photoBlocks){
-      const rows=(y,count)=>data.subarray(y*width*4,(y+count)*width*4);
-      const frame={quality:own,colorSpace,placement,effort:options.photoBlockEffort??effort,readingIntent:options.readingIntent,readingLook:options.readingLook,signal,photoAdmission,
-        photoCrops:photoSubjects.length?[{x:0,y:0,width,height},...photoSubjects]:undefined};
-      if(photoAdmission)photo=yield* within(options.photoBlocks(rows,width,height,{...frame,
-        photoBlockEffort:4,floorImage:image,floorBytes:photo}),exact?0.4:0,0);
-      if(!photoAdmission||options.photoBlockEffort!==4){
-        const candidate=yield* within(options.photoBlocks(rows,width,height,{...frame,
-          photoBlockEffort:options.photoBlockEffort}),exact?0.4:0,exact?0.6:1);
-        if(photoAdmission?photoAdmission.accepts(candidate)&&(!photoAdmission.accepts(photo)||candidate.length<photo.length):candidate.length<photo.length)photo=candidate;
-      }
-      if(photoAdmission&&!completePhotoCrops(photoSubjects,{x:0,y:0,width,height},width,band?.imageHeight??height,top))photoAdmission.record(photo,false);
-    }
-    check(signal);const result=exact&&(exact.length<=photo.length||photoAdmission&&!photoAdmission.accepts(photo))?exact:photo;
-    if(reading&&result===photo){reading.wholePhoto=true;reading.exact&&=keepsPieces([{r:{x:0,y:0,width,height},masked:false}],reading.pieces,top);}
-    if(result===photo)options[CAPTURE_PROTECTION]?.empty(result,width,height);
-    return result;
   }
   if(whole)regions=[{x:0,y:0,width,height}];
   let graphics=yield* unit('graphic-regions',()=>captureGraphicRegions(data,width,height,photoRects,exactRects,(typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)&&options.textComplete===true));
@@ -679,40 +752,58 @@ function* photoSteps(data,width,height,options,band,large=false,reading=options.
     if(band||large||colorSpace!=='srgb'||exactRects.length||photoRects.length||regions.length||graphics.length||withoutText||options.readingIntent===undefined||options.textComplete===true||reading||options[CAPTURE_PROTECTION])return incumbent;
     const actualEffort=((UPLOAD?undefined:options.wholePhotoRoute)?.effort??options.photoBlockEffort??effort)??3;
     const measured=actualEffort>=MEASURED_EFFORT;
-    const layered=yield* unit('gradient-page',()=>gradientPageLayers(data,width,height,options.readingIntent,actualEffort,tools,signal,{measured,libjxl:!UPLOAD,memo:UPLOAD?undefined:options.baseMemo}));
+    const layered=yield* unit('gradient-page',()=>gradientPageLayers(data,width,height,options.readingIntent,actualEffort,tools,signal,{measured,memo:UPLOAD?undefined:options.baseMemo}));
     check(signal);
     if(!layered||!(layered.bytes.length<incumbent.length))return incumbent;
     if(!(actualEffort===1&&captureExact(incumbent))&&layered.bytes.length*4>=incumbent.length*3){
       const quick=markCaptureExact((yield* within(encodeCaptureSteps(data,width,height,{...level,effort:1,colorSpace,maxError:0,signal}),0.9,0)).slice());
       if(quick.length<=layered.bytes.length)return actualEffort===1?quick:captureExact(incumbent)?incumbent:(yield* exactFile(0.9));
     }
-    return photoAdmission?photoAdmission.record(layered.bytes.slice(),true,[{metric:'ssimulacra2',score:layered.score,floor:layered.floor,domain:'encoder-reconstruction'}]):layered.bytes.slice();
+    return photoAdmission?photoAdmission.record(layered.bytes.slice(),true,[{...lookMetadata(),score:layered.score,floor:layered.floor,domain:'encoder-reconstruction'}]):layered.bytes.slice();
   };
   if(effort>=3&&!band&&!large&&colorSpace==='srgb'&&!exactRects.length&&!photoRects.length&&!regions.length&&!graphics.length&&!withoutText&&options.readingIntent!==undefined&&options.textComplete!==true){
     const measured=((UPLOAD?undefined:options.wholePhotoRoute)?.effort??options.photoBlockEffort??effort)>=MEASURED_EFFORT;
+    const palEffort=((UPLOAD?undefined:options.wholePhotoRoute)?.effort??options.askedEffort??options.photoBlockEffort??effort)??3;
     if(measured||width*height<=2.5e6){
-      const memo=UPLOAD?null:options.baseMemo,key=`page-palette|${options.readingIntent}|${measured}|${effort}`;
+      const memo=UPLOAD?null:options.baseMemo,key=`page-palette|${options.readingIntent}|${measured}|${palEffort}`;
       const hit=memo?.get(key);
       let made=hit&&hit.data===data&&hit.width===width&&hit.height===height?hit.made:undefined;
       if(made===undefined){
         const paletted=yield* unit('page-palette',()=>pagePalette(data,width,height,options.readingIntent,signal,measured,!UPLOAD));
         made=null;
-        if(paletted){
-          const bytes=(yield* within(encodeCaptureSteps(paletted.pixels,width,height,{...level,colorSpace,maxError:0,signal}),0,0.9)).slice();
-          if(effort<=3){
-            const exactBytes=(yield* exactFile(0.9)).slice();
-            made=exactBytes.length<=bytes.length?{exact:exactBytes}:{bytes,score:paletted.score,floor:paletted.floor};
-          }else{
-            const quick=(yield* within(encodeCaptureSteps(data,width,height,{...level,effort:3,colorSpace,maxError:0,signal}),0.9,0)).slice();
-            made=quick.length<=bytes.length?false:{bytes,score:paletted.score,floor:paletted.floor};
+        const capLvl=Math.min(tools.top,7);
+        const tryMortonExact=UPLOAD?null:function*(){
+          const mortonBytes=(yield* within(encodeCaptureSteps(data,width,height,{...level,effort:capLvl,[CAPTURE_LEVEL]:{...LEVELS[capLvl],morton:true,routes:'one',floor:false},small:options.small,colorSpace,maxError:0,signal}),0,0.5)).slice();
+          const plainExact=(yield* exactFile(0.5)).slice();
+          return mortonBytes.length<plainExact.length?mortonBytes:plainExact;
+        };
+        if(!UPLOAD&&measured&&paletted?.exactOnly){
+          made={exact:yield* tryMortonExact()};
+        }else if(paletted&&!paletted.exactOnly){
+          const writeFast = pixels => encodeCaptureSteps(pixels, width, height, {...level, colorSpace, maxError: 0, signal});
+          const first = (yield* within(writeFast(paletted.originalPixels ?? paletted.pixels), 0, 0.9)).slice();
+          const bound = effort <= 3 ? (yield* exactFile(0.9)).slice() :
+            (yield* within(encodeCaptureSteps(data, width, height, {...level, effort: 3, colorSpace, maxError: 0, signal}), 0.9, 0)).slice();
+          made = {exact: bound};
+          if (first.length < bound.length) {
+            let bytes = paletted.originalPixels ? (yield* within(writeFast(paletted.pixels), 0.9, 0)).slice() : first;
+            if (!UPLOAD && measured && palEffort >= 6) {
+              const optLvl = {...LEVELS[capLvl], optLz: true, routes: 'one', floor: false};
+              const optBytes = (yield* within(encodeCaptureSteps(paletted.pixels, width, height, {...level, effort: capLvl, [CAPTURE_LEVEL]: optLvl, small: options.small, colorSpace, maxError: 0, signal}), 0.9, 0)).slice();
+              if (optBytes.length < bytes.length) bytes = optBytes;
+              const bestExact = width * height <= 500000 ? (yield* tryMortonExact()) : null;
+              if (bestExact && bestExact.length <= bytes.length) made = {exact: bestExact};
+              else if (bytes.length < bound.length) made = {bytes, score: paletted.score, floor: paletted.floor};
+            } else if (bytes.length < bound.length) {
+              made = {bytes, score: paletted.score, floor: paletted.floor};
+            }
           }
         }
         memo?.set(key,{data,width,height,made});
       }
-      if(made===false)return yield* gradientInstead(yield* exactFile(0.9));
-      if(made?.exact)return yield* gradientInstead(markCaptureExact(made.exact.slice()));
+      if(made?.exact){const out=yield* gradientInstead(markCaptureExact(made.exact.slice()));return effort>3&&captureExact(out)?markNoPhotoExact(out):out;}
       if(made){
-        const palBytes=photoAdmission?photoAdmission.record(made.bytes.slice(),true,[{metric:'ssimulacra2',score:made.score,floor:made.floor,domain:'encoder-reconstruction'}]):made.bytes.slice();
+        const palBytes=photoAdmission?photoAdmission.record(made.bytes.slice(),true,[{...lookMetadata(),score:made.score,floor:made.floor,domain:'encoder-reconstruction'}]):made.bytes.slice();
         return yield* gradientInstead(palBytes);
       }
     }
@@ -760,17 +851,20 @@ function* photoSteps(data,width,height,options,band,large=false,reading=options.
   if(large)return null;
   const sparse=[...regions,...graphics].reduce((s,r)=>s+r.width*r.height,0)*8<width*height;
   const mixedReading=reading&&{pieces:reading.pieces,exact:true,requirePieces:reading.requirePieces&&!exact&&!sparse};
-  const at=exact?0.4:0,mixed=regions.length||graphics.length?yield* composeCapturePhotoSteps(data,width,height,quality,colorSpace,regions,{signal,band,effort,baseEffort:((typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)&&!UPLOAD?options.baseEffort:undefined)??(UPLOAD?undefined:options.wholePhotoRoute)?.effort??effort,baseMemo:UPLOAD?undefined:options.baseMemo,regionMemo:UPLOAD?undefined:options.regionMemo,tools,trace,asks,exactRects:(typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)&&reading?.exactRects?.length?reading.exactRects:exactRects,graphics,from:at,regionQuality:readQuality?regionRead:undefined,photos:photoSubjects,...((typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)&&!UPLOAD&&!photoRects.length&&photoSubjects.length&&{unhintedBase:true}),reading:mixedReading,
+  const regionEffort=pageLowSwitch&&lowAsked===5?5:effort;
+  const at=exact?0.4:0,mixed=regions.length||graphics.length?yield* composeCapturePhotoSteps(data,width,height,quality,colorSpace,regions,{signal,band,effort:regionEffort,baseEffort:((typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)&&!UPLOAD?options.baseEffort:undefined)??(UPLOAD?undefined:options.wholePhotoRoute)?.effort??effort,baseMemo:UPLOAD?undefined:options.baseMemo,regionMemo:UPLOAD?undefined:options.regionMemo,tools,trace,asks,exactRects:(typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)&&reading?.exactRects?.length?reading.exactRects:exactRects,graphics,from:at,regionQuality:readQuality?regionRead:undefined,floorRegionQuality:options.floorRegionQuality,photos:photoSubjects,...((typeof __RAPIER_JXL_PAGE_RECTS__==='undefined'||__RAPIER_JXL_PAGE_RECTS__===true)&&!UPLOAD&&!photoRects.length&&photoSubjects.length&&{unhintedBase:true}),reading:mixedReading,
     photoBlocks:options.photoBlocks,photoBlockEffort:options.photoBlockEffort,readingIntent:options.readingIntent,readingLook:options.readingLook,photoAdmission,textComplete:options.textComplete===true||Boolean(withoutText)||reading?.textComplete===true,[CAPTURE_PROTECTION]:options[CAPTURE_PROTECTION],...(options.unionCap&&{unionCap:options.unionCap})}):null;
   if(mixedReading?.requirePieces&&mixedReading.exact===false){reading.exact=false;return null;}
   if(mixed&&!exact&&sparse){
     const {bytes,pixels}=yield* stripBytes(data,width,height,{...level,colorSpace,maxError:0,signal},1);
     if(!pixels||mixed.length*pixels>=bytes*width*height)exact=yield* exactFile(1);
   }
-  const result=!mixed||exact&&(exact.length<=mixed.length||photoAdmission&&!photoAdmission.accepts(mixed))?yield* layeredInstead(exact??(yield* exactFile(at,!regions.length&&!graphics.length))):mixed;
+  const noPhoto=!regions.length&&!graphics.length;
+  const result=!mixed||exact&&(exact.length<=mixed.length||photoAdmission&&!photoAdmission.accepts(mixed))?yield* layeredInstead(exact??(yield* exactFile(at,noPhoto,noPhoto&&effort>3?3:level.effort))):mixed;
   releasePhotoMasks(data);
   if(reading&&result===mixed)reading.exact&&=mixedReading.exact;
-  return yield* gradientInstead(result);
+  const out=yield* gradientInstead(result);
+  return noPhoto&&effort>3&&captureExact(out)?markNoPhotoExact(out):out;
 }
 export const encodeCapturePhotoSteps=(data,width,height,options={})=>photoSteps(data,width,height,options);
 export const encodeCapturePhotoBytes=(data,width,height,options={})=>complete(photoSteps(data,width,height,options));

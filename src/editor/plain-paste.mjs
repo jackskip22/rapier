@@ -132,7 +132,7 @@ function _rapierNormalizePlainTextPaste(markdown) {
 
 		for (let r = 0; r < run.length; r++) {
 			const line = run[r];
-			if (out.length && out[out.length - 1] !== '') {
+			if (out.length && out.at(-1) !== '') {
 				const previous = r > 0 ? run[r - 1] : '';
 				const explicitParagraph = !hardBreak.test(previous) && (independentLines || (
 					_rapierPasteEndsSentence(previous) &&

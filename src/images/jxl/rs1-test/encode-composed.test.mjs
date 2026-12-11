@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {encode} from '../v7/index.mjs';
+import {encode} from '../v7/max.mjs';
 import {drive, sha256, named} from './durable-host.mjs';
 
 const efforts = (process.env.ENCODE_EFFORTS ?? '1,3,5,7').split(',').map(Number);
@@ -35,7 +35,7 @@ for (const picture of await pictures()) for (const effort of efforts) for (const
     assert.deepEqual(withoutBytes(out.record), withoutBytes(await named(ordinary, picture)));
   });
 
-const {fit, variants} = await import('../v7/index.mjs');
+const {fit, variants} = await import('../v7/max.mjs');
 for (const picture of await pictures()) for (const [name, verb, options] of [
   ['fit 20000 e3', fit, {maxBytes: 20000, effort: 3}],
   ['fit 4000 e5', fit, {maxBytes: 4000, effort: 5}],

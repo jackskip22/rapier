@@ -28,6 +28,7 @@ export function createParallelEncoder({workers, spawn} = {}) {
     spawner = spawn ?? await spawnParallelWorker();
     if (count >= 2) { pool = workerPool(spawner, count); pool.warm(); }
   })();
+  ready.catch(() => {});
   return {
     encode(data, width, height, options, {signal} = {}) {
       const run = busy.then(async () => {

@@ -1,7 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {FONT_FILE_BYTES, FONT_BATCH_BYTES, unpackFonts, packWoff, packWoff2} from './font-format.mjs';
-import {fontCharacterMap, subsetSfnt} from './font-subset.mjs';
-import {zipEntries} from '../notes/zip-reader.mjs';
+import {FONT_FILE_BYTES, FONT_BATCH_BYTES, unpackFonts, packWoff, packWoff2, fontCharacterMap} from './font-format.mjs';
+async function loadFontSubsetter() {
+	if (globalThis.RapierExportFonts?.subsetSfnt) return globalThis.RapierExportFonts.subsetSfnt;
+	const parts = typeof RapierParts === 'object' && RapierParts ? RapierParts : globalThis.RapierParts;
+	if (typeof parts?.need === 'function' && (!parts.has || parts.has('share'))) {
+		await parts.need('share');
+		if (globalThis.RapierExportFonts?.subsetSfnt) return globalThis.RapierExportFonts.subsetSfnt;
+	}
+	return (await import('./font-subset.mjs')).subsetSfnt;
+}
+async function loadZipReader() {
+	if (globalThis.RapierZipReader?.zipEntries) return globalThis.RapierZipReader;
+	const parts = typeof RapierParts === 'object' && RapierParts ? RapierParts : globalThis.RapierParts;
+	if (typeof parts?.need === 'function') {
+		if (typeof parts.has === 'function' && !parts.has('archive')) {
+			fail('This app does not carry font archive unpacking.', 'drawing_font_invalid');
+		}
+		await parts.need('archive');
+		if (!globalThis.RapierZipReader?.zipEntries) fail('The archive part did not initialize ZIP reading.', 'drawing_font_invalid');
+		return globalThis.RapierZipReader;
+	}
+	return import('../notes/zip-reader.mjs');
+}
 export const FONT_LIMITS = Object.freeze({bytes: FONT_FILE_BYTES, total: FONT_BATCH_BYTES, count: 1024});
 const FONT_ID = /^f[0-9a-f]{24}$/;
 const parsed = new WeakMap();
@@ -145,8 +165,8 @@ function licenseMetadata(value = {}) {
 		if (!license || !['OFL-1.0', 'OFL-1.1', 'Apache-2.0', 'Ubuntu-font-1.0'].includes(license.id) || typeof license.text !== 'string' || !license.text.trim() ||
 			new TextEncoder().encode(license.text).length > 128 * 1024 || typeof license.sri !== 'string' || !/^sha384-[A-Za-z0-9+/]{64}$/.test(license.sri))
 			fail('The font license is invalid.');
-		let url; try { url = new URL(license.url); } catch (_) { fail('The font license is invalid.'); }
-		if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) fail('The font license is invalid.');
+		const url = URL.parse(license.url);
+		if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) fail('The font license is invalid.');
 		out.license = Object.freeze({id: license.id, text: license.text, url: url.href, sri: license.sri});
 	}
 	if (value.origin != null) {
@@ -208,8 +228,9 @@ export async function importFonts(files) {
 			if (!bytes || bytes.length > FONT_BATCH_BYTES) fail('Choose a font or archive below 128 MiB.', 'drawing_font_limit');
 			const signature = bytes.length >= 4 ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0) : 0;
 			if (signature === 0x504b0304 || signature === 0x504b0506) {
+				const reader = await loadZipReader();
 				let found = false;
-				for await (const entry of zipEntries(bytes, {maxBytes: FONT_BATCH_BYTES, maxEntries: 4096, maxEntryBytes: FONT_BATCH_BYTES})) {
+				for await (const entry of reader.zipEntries(bytes, {maxBytes: FONT_BATCH_BYTES, maxEntries: 4096, maxEntryBytes: FONT_BATCH_BYTES})) {
 					if (entry.name.endsWith('/') || !/\.(ttf|otf|woff2?|ttc|otc)$/i.test(entry.name) || /(^|\/)__MACOSX\/|(^|\/)\._/.test(entry.name)) continue;
 					found = true;
 					try { if (entry.oversize) fail('This font exceeds the archive member limit.', 'drawing_font_limit'); await add(name + '/' + entry.name, await entry.read()); }
@@ -229,13 +250,14 @@ export async function printFont(value, text, face = {}) {
 	for (const bytes of faces) {
 		const info = inspect(bytes, {print: true});
 		if (faces.length > 1 && !(face.postscriptName && info.postscriptName === face.postscriptName || face.fullName && info.name === face.fullName)) continue;
+		const subsetSfnt = await loadFontSubsetter();
 		const subset = subsetSfnt(bytes, String(text));
 		return {bytes: subset.bytes, axes: info.axes, style: info.style, postscriptName: info.postscriptName, subset: subset.stats.subset};
 	}
 	fail('The print font must identify one face.');
 }
 export async function subsetFont(font, text) {
-	font = checked(font); const result = subsetSfnt(parsed.get(font).bytes, String(text ?? ''));
+	font = checked(font); const subsetSfnt = await loadFontSubsetter(); const result = subsetSfnt(parsed.get(font).bytes, String(text ?? ''));
 	return record(result.bytes, null, {...result.stats, subset: result.stats.subset || font.subsetted === true}, {license: font.license});
 }
 function encodedAsset(format, bytes, original) {

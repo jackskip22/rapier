@@ -297,7 +297,7 @@ export function transformColor(frame,h,f,{colorSpace='original',icc,inPlace=fals
     requireDecode(frame.planes.length===3,'JPEG XL YCbCr needs three planes.');
     const count=original.space==='gray'?1:3;
     decoded=finish(frame,pixels(count,[{op:OP.ycbcr,a:count}]),original,h.icc);
-  } else if(!h.xyb)decoded=finish(frame,frame.planes,original,h.icc);
+  } else if(!h.xyb)decoded=finish(frame,frame.planes.length===h.colorChannels?frame.planes:frame.planes.slice(0,h.colorChannels),original,h.icc);
   else if(original.space==='xyb')decoded=finish(frame,pixels(3,[{op:OP.xybNative}]),original,h.icc);
   else {
     requireDecode(frame.planes.length===3,'JPEG XL XYB needs three planes.');

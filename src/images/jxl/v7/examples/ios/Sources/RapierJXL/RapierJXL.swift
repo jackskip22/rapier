@@ -19,10 +19,14 @@ public final class JXLCodec {
     private var web: WKWebView?
     private(set) var bridge: Bridge?
     private var ready: [UUID: CheckedContinuation<Void, Error>] = [:]
+    private var readyTask: Task<Void, Never>?
     private var starting = false
     private var active: (id: String, done: CheckedContinuation<Void, Error>, progress: ((Double) -> Void)?)?
     private var queue: [(id: UUID, go: CheckedContinuation<Void, Error>)] = []
     private var busy = false
+
+    /// Seconds before a loaded page that sends neither `ready` nor an error is refused.
+    var readyTimeout: Double = 15
 
     /// Called with a job's id when its worker has the input and starts. Tests wait on it before canceling.
     var onStart: ((String) -> Void)?
@@ -46,7 +50,7 @@ public final class JXLCodec {
         try await start()
     }
 
-    /// Lossy, `quality` 1 to 100 (SSIMULACRA 2 score) and `effort` 1 to 9.
+    /// Lossy, `quality` 1 to 100 (Rapier Meter scale) and `effort` 1 to 9.
     public func encode(_ data: Data, quality: Double = 80, effort: Int = 3) async throws -> Data {
         try await run("encode", data, mime: Self.mime(of: data), quality: quality, effort: effort)
     }
@@ -245,7 +249,7 @@ public final class JXLCodec {
             // The setup that can throw comes first: a refused setup leaves nothing half started, and the next call tries again.
             let bridge: Bridge
             do { bridge = try Bridge(web: webRoot) } catch {
-                throw JXLError(code: "JXL_BRIDGE", message: "The page's files could not be read: \(error.localizedDescription)")
+                throw JXLError(code: "JXL_BRIDGE", message: "headers.json could not be read: \(error.localizedDescription)")
             }
             starting = true
             let configuration = WKWebViewConfiguration()
@@ -267,6 +271,12 @@ public final class JXLCodec {
             self.web = web
             marks = [(name: "page created", at: Date())]
             web.load(URLRequest(url: Bridge.origin))
+            let timeout = readyTimeout
+            readyTask = Task { @MainActor [weak self, weak bridge] in
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                guard !Task.isCancelled, let self, let bridge, self.bridge === bridge, self.starting else { return }
+                self.teardown(JXLError(code: "JXL_BRIDGE", message: "encoder.html did not become ready."))
+            }
         }
         // A cancel while the page loads refuses this call only; the page goes on loading for the next one. The waiter
         // is removed before it is resumed, so ready, teardown and cancel resume it once.
@@ -283,6 +293,8 @@ public final class JXLCodec {
     private func receive(_ message: [String: Any]) {
         switch message["type"] as? String {
         case "ready":
+            readyTask?.cancel()
+            readyTask = nil
             if marks.count < 8 { marks.append((name: "worker ready", at: Date())) }
             starting = false
             let waiting = ready.values
@@ -310,6 +322,8 @@ public final class JXLCodec {
     /// The page did not load, its process stopped, or its worker stopped: refuse what waits, and build a new page for
     /// the next call.
     private func teardown(_ error: JXLError) {
+        readyTask?.cancel()
+        readyTask = nil
         let old = web
         web = nil
         bridge = nil

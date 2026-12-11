@@ -2,6 +2,7 @@
 import {s2CellMap} from './s2-cells.mjs';
 import {TRANSFORMS} from './vardct-strategies.mjs';
 import {stage} from './step-journal.mjs';
+import {chromaDzMode} from './photo-v6-settings.mjs';
 
 const check = signal => { if (signal?.aborted) throw signal.reason; };
 
@@ -12,7 +13,6 @@ const CFL_COARSE_SMALL = /* @__PURE__ */ Object.freeze([0, -20, -12, -7, -4, -2,
 const CFL_COARSE_HUGE = /* @__PURE__ */ Object.freeze([0, -12, -5, 5, 12, 999]);
 const CFL_FINE = /* @__PURE__ */ Object.freeze([0, -2, -1, 1, 2]);
 const HUGE_PIXELS = 2500000;
-const LIBJXL_OVER = 0.02;
 const RATE_STRENGTHS = /* @__PURE__ */ Object.freeze([0.84, 0.92, 1.08, 1.16]);
 
 function* rendered(make, q, config, reference, width, height, at, tag, held, cellSums) {
@@ -123,7 +123,7 @@ function* landStrengthSteps(probeAt, maxProbes, signal) {
   return pass;
 }
 
-function* landFineSteps(buildAt, qSeed, targetS2, libjxlFloor, evalProbe, maxProbes = 10, signal) {
+function* landFineSteps(buildAt, qSeed, targetS2, evalProbe, maxProbes = 10, signal) {
   const tried = new Map();
   const probe = function* (q) {
     check(signal);
@@ -141,10 +141,7 @@ function* landFineSteps(buildAt, qSeed, targetS2, libjxlFloor, evalProbe, maxPro
   for (let i = 0; i < 5 && (!bestPass || !highFail); i++) {
     let step;
     if (cur.pass) {
-      const room = Math.min(cur.s2 - targetS2, cur.libS2 - libjxlFloor);
-      step = -Math.max(0.18, (room + 0.025) / slope);
-    } else if (cur.s2 >= targetS2 && cur.libS2 < libjxlFloor) {
-      step = Math.max(0.2, (libjxlFloor + 0.015 - cur.libS2) / 0.45);
+      step = -Math.max(0.18, (cur.s2 - targetS2 + 0.025) / slope);
     } else {
       step = Math.max(0.18, (targetS2 + 0.015 - cur.s2) / slope);
     }
@@ -158,13 +155,12 @@ function* landFineSteps(buildAt, qSeed, targetS2, libjxlFloor, evalProbe, maxPro
   }
 
   while (tried.size < maxProbes && bestPass) {
-    const room = Math.min(bestPass.s2 - targetS2, bestPass.libS2 - libjxlFloor);
+    const room = bestPass.s2 - targetS2;
     if (room <= 0.004 && (!highFail || bestPass.q - highFail.q <= 0.01)) break;
     let nextQ;
     if (highFail && highFail.q < bestPass.q) {
       if (bestPass.q - highFail.q <= 0.005) break;
-      const libBinds = highFail.s2 >= targetS2 && highFail.libS2 < libjxlFloor;
-      if (!libBinds && bestPass.s2 - highFail.s2 > 1e-4 && highFail.s2 < targetS2) {
+      if (bestPass.s2 - highFail.s2 > 1e-4 && highFail.s2 < targetS2) {
         const sec = highFail.q + ((targetS2 + 0.003 - highFail.s2) / (bestPass.s2 - highFail.s2)) * (bestPass.q - highFail.q);
         nextQ = Math.max(highFail.q + 0.005, Math.min(bestPass.q - 0.005, sec));
       } else nextQ = (highFail.q + bestPass.q) / 2;
@@ -187,51 +183,48 @@ export function* photoEffortTenPass2Steps(args) {
   try { return yield* pass2Steps(args, held); } finally { held.cells.release?.(); held.rebuild.release?.(); }
 }
 function* pass2Steps({
-  provider, data, width, height, quality, nineBytes, nineScore, nineFloor, recipes,
-  pruneLayout, plainLayout, planeLayoutSteps, cellSums, scoreExact, scoreLibjxl, writeAtNine, writeAtTen, recipeAt, journal, banded, offloading, signal,
+  provider, data, width, height, quality, nineBytes, nineScore, nineFloor, recipes, s2Ref = null, boundSteps = null,
+  pruneLayout, plainLayout, planeLayoutSteps, cellSums, scoreExact, writeAtNine, writeAtTen, recipeAt, journal, banded, offloading, signal,
 }, held) {
   const targetS2 = Math.max(nineFloor ?? 0, nineScore);
-  const nineLibjxl = recipes[0]?.libjxl;
-  let libjxlFloor = Math.max((nineFloor ?? nineScore) - 0.9, Number.isFinite(nineLibjxl) ? nineLibjxl + LIBJXL_OVER : -Infinity);
   const pixels = width * height, huge = pixels > HUGE_PIXELS;
   let bestBytes = nineBytes, bestScore = nineScore, seq = 0;
-  const keepIfBetter = (candBytes, s2, libS2) => {
-    if (candBytes && candBytes.length < bestBytes.length && s2 >= targetS2 && libS2 >= libjxlFloor) {
+  const keepIfBetter = (candBytes, s2) => {
+    if (candBytes && candBytes.length < bestBytes.length && s2 >= targetS2) {
       bestBytes = candBytes;
       bestScore = s2;
     }
   };
 
   const gentleChromaDz = quality > 85;
-  const blocksOf = rec => ({...(rec.providerBlocks || !rec.options ? provider.blockOptions() : {}), ...(rec.options ?? {})});
+  const blocksOf = (rec, base) => ({...(rec.providerBlocks || !rec.options ? provider.blockOptions(base) : {}), ...(rec.options ?? {})});
   const evalProbe = (rq, buildAt) => stage(`e10-probe-${seq++}`, function* () {
     const img = yield* buildAt(rq);
     const s2 = yield* scoreExact(img);
-    const libS2 = s2 >= targetS2 ? yield* scoreLibjxl(img) : -Infinity;
-    return {q: rq, s2, libS2, pass: s2 >= targetS2 && libS2 >= libjxlFloor};
+    return {q: rq, s2, pass: s2 >= targetS2};
   });
 
   const primary = recipes[0];
   if (!primary) return {bytes: bestBytes, score: bestScore};
   const primeBase = yield* provider.baseSteps(primary.quality, {keepPlanes: true});
-  yield* provider.baseSteps(primary.quality > 85 ? 80 : 90, {keepPlanes: true});
+  if (journal) yield* provider.baseSteps(primary.quality > 85 ? 80 : 90, {keepPlanes: true});
   {
     const q9 = primary.quality, buildExact9 = recipeAt(primary, pruneLayout(primary.layout) ?? plainLayout(primeBase));
     const obs9 = yield* evalProbe(q9, buildExact9);
-    if (!Number.isFinite(nineLibjxl) && obs9.s2 === nineScore && Number.isFinite(obs9.libS2)) {
-      libjxlFloor = Math.max(libjxlFloor, obs9.libS2 + LIBJXL_OVER);
-      obs9.pass = obs9.s2 >= targetS2 && obs9.libS2 >= libjxlFloor;
-    }
-    const same = obs9.s2 === nineScore && (!Number.isFinite(nineLibjxl) || obs9.libS2 === nineLibjxl);
+    const same = obs9.s2 === nineScore;
     if (same || obs9.pass) {
       const e10Rewrite = yield* writeAtTen(yield* buildExact9(q9), `seed9`);
       if (same) { if (e10Rewrite && e10Rewrite.length < bestBytes.length) bestBytes = e10Rewrite; }
-      else keepIfBetter(e10Rewrite, obs9.s2, obs9.libS2);
+      else keepIfBetter(e10Rewrite, obs9.s2);
     }
   }
 
   const activeRecipes = huge ? recipes.slice(0, 1) : recipes.slice(0, 2);
-  const reference = {rgba: data};
+  const reference = s2Ref ?? {rgba: data};
+  const skip = function* (img, e, cap) {
+    if (journal || !(cap < Infinity)) return false;
+    return !!boundSteps && (yield* boundSteps(img, e, cap));
+  };
   let bestPass2 = null;
 
   for (let ri = 0; ri < activeRecipes.length; ri++) {
@@ -240,44 +233,56 @@ function* pass2Steps({
     const q0 = rec.quality, baseSample = yield* provider.baseSteps(q0, {keepPlanes: true});
     const layout = pruneLayout(rec.layout) ?? plainLayout(baseSample);
     const epfScale = rec.epfScale ?? 1.0;
-    const blocks = {...blocksOf(rec), ...(rec.transforms && {transforms: rec.transforms})};
+    const blocks = {...blocksOf(rec, baseSample), ...(rec.transforms && {transforms: rec.transforms})};
     delete blocks.deadzoneMap;
     delete blocks.rated;
-    const options = (deadzoneMap, extra) => ({...blocks, ...(gentleChromaDz && {gentleChromaDz: true}), ...(deadzoneMap && {deadzoneMap}), ...extra});
-    const base = function* (p, fieldScale, cfl) {
-      let made = yield* provider.baseSteps(p, {keepPlanes: true, ...(fieldScale && {fieldScale}), ...(cfl && {cfl})});
+    const options = (deadzoneMap, extra) => ({...blocks, ...(gentleChromaDz && {gentleChromaDz: chromaDzMode()}), ...(deadzoneMap && {deadzoneMap}), ...extra});
+    const recSharpness = rec.sharpness ?? null;
+    const base = function* (p, fieldScale, cfl, sharpness = recSharpness) {
+      let made = yield* provider.baseSteps(p, {keepPlanes: true, ...(fieldScale && {fieldScale}), ...(cfl && {cfl}), ...(sharpness && {sharpness}),
+        ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && rec.octileQf && {octileQf: true})});
       if (epfScale !== 1.0 && made.epf) made = {...made, epf: made.epf * epfScale};
       return made;
     };
-    const make = (p, {fieldScale = null, cfl = null, deadzoneMap = null}) => (function* () {
-      const b = yield* base(p, fieldScale, cfl), o = options(deadzoneMap, {rated: true});
-      return journal || (banded || offloading()) && b.rowsRecipe ? provider.lazy(b, layout, o, false) : yield* planeLayoutSteps(b, width, height, layout, o, signal);
+    const buildPic = (p, {fieldScale = null, cfl = null, deadzoneMap = null}, extra, keep) => (function* () {
+      const b = yield* base(p, fieldScale, cfl), o = options(deadzoneMap, extra);
+      return journal || (banded || offloading()) && b.rowsRecipe ? provider.lazy(b, layout, o, keep) : yield* planeLayoutSteps(b, width, height, layout, o, signal);
     })();
-    const makeCoding = ({fieldScale = null, cfl = null, deadzoneMap = null}, compact) => function* (p) {
-      const b = yield* base(p, fieldScale, cfl);
-      const o = options(deadzoneMap, compact ? {compactDct8: true, tableBands: 6, dct8Bands: 8} : {compactDct8: false});
-      return journal || (banded || offloading()) && b.rowsRecipe ? provider.lazy(b, layout, o, true) : yield* planeLayoutSteps(b, width, height, layout, o, signal);
-    };
+    const make = (p, cfg) => buildPic(p, cfg, {rated: true}, false);
+    const makeCoding = (cfg, compact) => p => buildPic(p, cfg, compact ? {compactDct8: true, tableBands: 6, dct8Bands: 8} : {compactDct8: false}, true);
 
     let config = {fieldScale: rec.field ?? null, cfl: null, deadzoneMap: rec.options?.deadzoneMap ?? null};
     let cur = yield* rendered(make, q0, config, reference, width, height, null, `e10-${tag}-at`, held, cellSums);
-    const at = {norms: cur.norms}, side = [], ones = new Float64Array(Math.ceil(width / 8) * Math.ceil(height / 8)).fill(1);
+    const nCells = Math.ceil(width / 8) * Math.ceil(height / 8), at = {norms: cur.norms}, side = [], ones = new Float64Array(nCells).fill(1);
     for (const st of RATE_STRENGTHS) side.push(yield* rendered(make, q0, {...config, deadzoneMap: Float64Array.from(config.deadzoneMap ?? ones, v => v * st)}, reference, width, height, at, `e10-${tag}-side${st}`, held, cellSums));
     const meanD = side.reduce((a, r) => a + r.D, 0) / side.length, meanR = side.reduce((a, r) => a + r.R, 0) / side.length;
     const mu = -side.reduce((a, r) => a + (r.D - meanD) * (r.R - meanR), 0) / side.reduce((a, r) => a + (r.R - meanR) ** 2, 0);
+    side.length = 0;
     const render = (cfg, label, q = q0) => rendered(make, q, cfg, reference, width, height, at, `e10-${tag}-${label}`, held, cellSums);
     const gateCompact = huge ? !!blocks.compactDct8 : true;
-    const landAt = function* (cfg, label, compact = gateCompact) {
-      const map = cfg.deadzoneMap ?? ones, at = st => makeCoding({...cfg, deadzoneMap: Float64Array.from(map, v => v * st)}, compact);
-      const landed = yield* landStrengthSteps(st => evalProbe(q0, () => at(st)(q0)), huge ? 7 : 9, signal);
-      if (!landed?.pass) return null;
-      const build = at(landed.s), buildAt = () => build(q0), file = yield* writeAtNine(yield* buildAt(), `${tag}-${label}`);
-      keepIfBetter(file, landed.s2, landed.libS2);
-      const out = {bytes9: file, landed: {...landed, q: q0}, buildAt};
-      if (!bestPass2 || file.length < bestPass2.bytes9.length) bestPass2 = out;
+    let kept = null;
+    const save9 = function* (buildAt, landed, label, capRef) {
+      const img = yield* buildAt(landed.q);
+      const cap = capRef ? Math.max(capRef.bytes9.length, bestBytes.length) : Infinity;
+      if (cap < Infinity && (yield* skip(img, 9, cap))) return null;
+      const file = yield* writeAtNine(img, label, cap);
+      if (!(file instanceof Uint8Array)) return null;
+      keepIfBetter(file, landed.s2);
+      const out = {bytes9: file, landed, buildAt, img: null};
+      if (!bestPass2 || file.length < bestPass2.bytes9.length) {
+        if (bestPass2) bestPass2.img = null;
+        out.img = img;
+        bestPass2 = out;
+      }
       return out;
     };
-    let kept = yield* landAt(config, 'base');
+    const landAt = function* (cfg, label, compact = gateCompact, capOverride = undefined) {
+      const map = cfg.deadzoneMap ?? ones, bySt = st => makeCoding({...cfg, deadzoneMap: Float64Array.from(map, v => v * st)}, compact);
+      const landed = yield* landStrengthSteps(st => evalProbe(q0, () => bySt(st)(q0)), huge ? 7 : 9, signal);
+      const capRef = capOverride !== undefined ? capOverride : (kept && bestPass2 ? kept : null);
+      return landed?.pass ? yield* save9(bySt(landed.s), {...landed, q: q0}, `${tag}-${label}`, capRef) : null;
+    };
+    kept = yield* landAt(config, 'base');
     const gate = function* (cfg, label) {
       const landed = yield* landAt(cfg, label);
       if (!landed || kept && landed.bytes9.length >= kept.bytes9.length) return false;
@@ -312,9 +317,10 @@ function* pass2Steps({
         const maps = [];
         for (let i = 0; i < AQ_SCALES.length; i++) {
           check(signal);
-          maps.push(yield* render({...config, fieldScale: new Float64Array(Math.ceil(width / 8) * Math.ceil(height / 8)).fill(AQ_SCALES[i])}, `aq-${i}`));
+          maps.push(yield* render({...config, fieldScale: new Float64Array(nCells).fill(AQ_SCALES[i])}, `aq-${i}`));
         }
         const field = viterbiField(maps, width, height, layout, mu);
+        maps.length = 0;
         if (field) yield* gate({...config, fieldScale: field}, 'aq-gate');
       }
       yield span(0.6);
@@ -322,36 +328,35 @@ function* pass2Steps({
       const scales = huge ? DZ_SCALES_HUGE : DZ_SCALES, maps = [];
       for (let i = 0; i < scales.length; i++) {
         check(signal);
-        maps.push(yield* render({...config, deadzoneMap: new Float64Array(Math.ceil(width / 8) * Math.ceil(height / 8)).fill(scales[i])}, `dz-${i}`));
+        maps.push(yield* render({...config, deadzoneMap: new Float64Array(nCells).fill(scales[i])}, `dz-${i}`));
       }
       const all = Array.from({length: scales.length}, (_, i) => i);
       const zoned = [deadzoneMapOf(maps, scales, all, width, height, layout, mu)];
       if (!huge) zoned.push(deadzoneMapOf(maps, scales, scales.length >= 9 ? [0, 2, 6] : [0, 2, 4], width, height, layout, mu));
+      maps.length = 0;
       const start = config;
       for (const [i, map] of zoned.entries()) yield* gate({...start, deadzoneMap: map}, `dz-gate-${i}`);
     }
     yield span(0.8);
 
-    const compactModes = huge ? [!!blocks.compactDct8] : [true, false];
     let qHint = q0;
-    for (const compact of compactModes) {
+    for (const compact of huge ? [!!blocks.compactDct8] : [true, false]) {
       const buildAt = makeCoding(config, compact);
-      const landings = [];
-      const onQuality = yield* landFineSteps(buildAt, qHint, targetS2, libjxlFloor, evalProbe, huge ? 8 : 10, signal);
-      if (onQuality?.pass) { qHint = onQuality.q; landings.push({landed: onQuality, buildAt, label: 'q'}); }
-      if (compact !== gateCompact) yield* landAt(config, 'other', compact);
-      for (const {landed, buildAt: at, label} of landings) {
-        const file9 = yield* writeAtNine(yield* at(landed.q), `${tag}c${compact ? 1 : 0}${label}`);
-        keepIfBetter(file9, landed.s2, landed.libS2);
-        if (!bestPass2 || file9.length < bestPass2.bytes9.length) bestPass2 = {bytes9: file9, landed, buildAt: at};
-      }
+      const onQuality = yield* landFineSteps(buildAt, qHint, targetS2, evalProbe, huge ? 8 : 10, signal);
+      if (onQuality?.pass) qHint = onQuality.q;
+      if (compact !== gateCompact) yield* landAt(config, 'other', compact, bestPass2);
+      if (onQuality?.pass) yield* save9(buildAt, onQuality, `${tag}c${compact ? 1 : 0}q`, bestPass2);
     }
     yield span(1);
   }
 
   if (bestPass2) {
-    const file10 = yield* writeAtTen(yield* bestPass2.buildAt(bestPass2.landed.q), 'winner');
-    keepIfBetter(file10, bestPass2.landed.s2, bestPass2.landed.libS2);
+    const img10 = bestPass2.img ?? (yield* bestPass2.buildAt(bestPass2.landed.q));
+    bestPass2.img = null;
+    if (!(yield* skip(img10, 10, bestBytes.length))) {
+      const wFile = yield* writeAtTen(img10, 'winner', bestBytes.length);
+      if (wFile instanceof Uint8Array) keepIfBetter(wFile, bestPass2.landed.s2);
+    }
   }
   yield 1;
 

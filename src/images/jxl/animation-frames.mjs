@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-import {LIMITS} from './limits.mjs';
 import {BitWriter, part} from './bits.mjs';
-import {fault, guard, admitOptions, admitPixels, admitSize} from './admit.mjs';
+import {LIMITS, FRAMES, fault, guard, admitOptions, admitPixels, admitSize, admitFrameCount} from './admit.mjs';
 import {admitSampleFormat} from './admit-samples.mjs';
+import {admitFiniteFloat} from './sample-domain.mjs';
 import {exactSignal} from './color-signal.mjs';
 import {admitEffort} from './effort-level.mjs';
 import {job} from './admit.mjs';
@@ -16,40 +16,41 @@ import {photoXYBSteps, preferXYB} from './photo-xyb.mjs';
 import {photoCoefficientSteps} from './photo-dct.mjs';
 import {coefficientAnsSteps} from './coefficient-ans.mjs';
 import {admitPhotoFilter} from './photo-job.mjs';
-import {V6} from './photo-v6.mjs';
-import {SMALL_V6, smallPicture} from './photo-v6-settings.mjs';
+import {V6, SMALL_V6, smallPicture} from './photo-v6-settings.mjs';
+import {animOpt} from './photo-quality-table.mjs';
 import {screenLike} from './screen.mjs';
 import {readStill, metadataKey, writeAnimatedImageHeader, writeAnimatedFrame, writeStillFrame, BLEND_MODES} from './framing.mjs';
 import {checkSignal} from './async-job.mjs';
 import {shown as markShown, watchShown, EXACT} from './photo-shown.mjs';
-import {VIDEO_RATES} from './animation-timeline.mjs';
-import {frameSpans, blockStats, alphaAny, unchangedShare, maskCrop, blendPaste, forgetFrame, xybPredictAndDelta, xybComposeAdd, xybAddRect, smearSpriteSheet, matchesCanvasRectWasm} from './animation-diff.mjs';
+import {VIDEO_RATES, displayedAnimationFrames} from './animation-timeline.mjs';
+import {frameSpans, blockStats, alphaAny, unchangedShare, alphaMaskShare, maskCrop, blendPaste, forgetFrame, xybPredictAndDelta, xybComposeAdd, xybAddRect, smearSpriteSheet, matchesCanvasRectWasm} from './animation-diff.mjs';
 import {captureComposeOver} from './capture-kernels.mjs';
 import {perceptualMaskField} from './aq.mjs';
 import {planAnimationPatches, predictedCanvas, frameViewGroups, encodeFrameView, sheetPixels, CANVAS, BACKGROUND, tallPixels, tallWindow, TALL_SLOT, MASK_SHARE, planAdditiveFrame, additiveDithered} from './animation-moves.mjs';
 
-export const ANIMATION_LIMITS = /* @__PURE__ */ Object.freeze({pixels: LIMITS.pixels, edge: LIMITS.edge, frames: Number.MAX_SAFE_INTEGER});
+export const ANIMATION_LIMITS = /* @__PURE__ */ Object.freeze({pixels: LIMITS.pixels, edge: LIMITS.edge, frames: FRAMES});
 const REFERENCE_ONLY = 2;
 export const ANIMATION_OBSERVER = /* @__PURE__ */ Symbol('animation frame observer');
 export const ANIMATION_FORM = /* @__PURE__ */ Symbol('animation form');
 export const ANIMATION_DIFFS = /* @__PURE__ */ Symbol('animation diffs');
 export const ANIMATION_PLAIN = /* @__PURE__ */ Symbol('animation plain');
 export const ANIMATION_FLOOR = /* @__PURE__ */ Symbol('animation floor');
+export const ANIMATION_SHEET_ONLY = /* @__PURE__ */ Symbol('animation sheet only');
 
 export function admitAnimation(animation, options) {
   if (animation === null || typeof animation !== 'object') throw fault('JXL_INPUT', 'animation: {width,height,loops,frames}');
   if (options === null || typeof options !== 'object') throw fault('JXL_INPUT', 'options: object');
   const {width, height, loops = 0, frames} = animation;
-  admitSize(width, height);
+  admitSize(width, height, options.maxPixels);
   if (!Number.isInteger(loops) || loops < 0 || loops > 0xFFFFFFFF) throw fault('JXL_INPUT', 'loops: integer 0-4294967295, 0 infinite');
   if (!Array.isArray(frames) || !frames.length) throw fault('JXL_INPUT', 'frames: nonempty array');
-  if (frames.length > ANIMATION_LIMITS.frames) throw fault('JXL_DIMENSIONS', 'frames: max ' + ANIMATION_LIMITS.frames);
+  admitFrameCount(frames.length, options.maxFrames ?? ANIMATION_LIMITS.frames);
   const kind = frames[0]?.data?.constructor;
   if (!READ_GIFS.has(animation)) for (const frame of frames) {
     if (frame === null || typeof frame !== 'object') throw fault('JXL_INPUT', 'frame: {data,duration}');
     if ((frame.width !== undefined && frame.width !== width) || (frame.height !== undefined && frame.height !== height))
       throw fault('JXL_INPUT', `frame dimensions: match ${width}x${height}`);
-    admitPixels(frame.data, width, height);
+    admitPixels(frame.data, width, height, options.maxPixels);
     if (frame.data.constructor !== kind) throw fault('JXL_INPUT', 'frames: matching sample type');
     if (typeof frame.duration !== 'number' || !Number.isFinite(frame.duration) || frame.duration < 0 || frame.duration > 0xFFFFFFFF)
       throw fault('JXL_INPUT', 'duration: milliseconds >=0');
@@ -58,15 +59,16 @@ export function admitAnimation(animation, options) {
   const {quality, colorSpace} = admitOptions(options.lossless ? {...options, quality: 100} : options);
   const effort = admitEffort(options), filter = admitPhotoFilter(options);
   const samples = admitSampleFormat(frames[0].data, options);
+  if (quality < 100) for (const frame of frames) admitFiniteFloat(frame.data, samples);
   if (options.photo !== undefined && typeof options.photo !== 'boolean') throw fault('JXL_INPUT', 'photo: boolean');
   checkSignal(options.signal);
-  const {progress, signal, lossless, photo, probe, [ANIMATION_OBSERVER]: observe, [ANIMATION_FORM]: form, [ANIMATION_DIFFS]: diffs, [ANIMATION_FLOOR]: keep, [ANIMATION_PLAIN]: plain, ...still} = options;
+  const {progress, signal, lossless, photo, probe, maxPixels: _maxPixels, maxFrames: _maxFrames, [ANIMATION_OBSERVER]: observe, [ANIMATION_FORM]: form, [ANIMATION_DIFFS]: diffs, [ANIMATION_FLOOR]: keep, [ANIMATION_PLAIN]: plain, [ANIMATION_SHEET_ONLY]: sheetOnly, ...still} = options;
   if (observe !== undefined && typeof observe !== 'function') throw fault('JXL_INTERNAL', 'animation:observer-factory');
   if (!(typeof __RAPIER_JXL_FORMAT__ !== 'undefined' && __RAPIER_JXL_FORMAT__ === true)) {
     const {xybSteps, xybRebuild, xybTargetPlanes, additivePlans, ...cleanStill} = still;
-    return {width, height, loops, frames, quality, colorSpace, effort, filter, samples, photo, signal, probe: probe === true, observe, form, diffs, keep, plain, xybSteps, xybRebuild, xybTargetPlanes, additivePlans, still: {...cleanStill, quality, effort, xybProbe: probe === true}};
+    return {width, height, loops, frames, quality, colorSpace, effort, filter, samples, photo, signal, probe: probe === true, observe, form, diffs, keep, plain, sheetOnly: sheetOnly === true, xybSteps, xybRebuild, xybTargetPlanes, additivePlans, still: {...cleanStill, quality, effort, xybProbe: probe === true}};
   }
-  return {width, height, loops, frames, quality, colorSpace, effort, filter, samples, photo, signal, probe: probe === true, observe, form, diffs, keep, plain, still: {...still, quality, effort}};
+  return {width, height, loops, frames, quality, colorSpace, effort, filter, samples, photo, signal, probe: probe === true, observe, form, diffs, keep, plain, sheetOnly: sheetOnly === true, still: {...still, quality, effort}};
 }
 
 export const exactFiles = /* @__PURE__ */ new WeakSet();
@@ -87,8 +89,18 @@ export function* animationSteps(a, shared = null, allowRegions = !(typeof __RAPI
   const modeChoice = a.form?.mode && quality < 100 ? a.form.mode : yield* frameMode(a, frames[first].data, frames);
   const chosen = typeof modeChoice === 'string' ? modeChoice : modeChoice.mode;
   const mode = a.form && quality < 100 && chosen === 'modular' ? 'xyb' : chosen;
+  const opt = (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && animOpt();
+  if (opt && a.sheetOnly) {
+    if (mode !== 'xyb') return new Uint8Array(0);
+    if (!a.form && modeChoice.closeExact) {
+      const shown = displayedAnimationFrames(a), background = shown[0].data, canvas = [0, 0, width, height];
+      if ([shown[shown.length >> 1], shown.at(-1)].every(f => unchangedShare(background, f.data, width, canvas) >= 0.5))
+        return new Uint8Array(0);
+    }
+  }
   const checkFewExact = !a.form && typeof modeChoice === 'object' && modeChoice.closeExact && !a.probe && !observer && !shared && quality < 100 && samples.native8 && a.photo !== false;
   if (!a.form && mode === 'modular' && quality < 100 && samples.native8 && a.photo !== false) {
+    if (opt && (a.probe || a.sheetOnly)) return new Uint8Array(0);
     const bytes = yield* animationSteps({...a, quality: 100, still: {...a.still, quality: 100}}, shared, allowRegions);
     if (bytes.length) exactFiles.add(bytes);
     return bytes;
@@ -138,11 +150,12 @@ export function* animationSteps(a, shared = null, allowRegions = !(typeof __RAPI
     shown = split; timing.durations = durations;
   }
 
-  const maskable = mode === 'modular' && samples.native8 && !floor.alpha && a.form?.alpha !== false;
+  const alphaMaskable = floor.alpha && quality === 100;
+  const maskable = mode === 'modular' && samples.native8 && (!floor.alpha || alphaMaskable) && a.form?.alpha !== false;
   const patchPlan = allowRegions && !shared && frames.length > 1 && samples.native8 && a.colorSpace === 'srgb' &&
     !a.still.icc && !a.still.colorEncoding && (a.still.transferFunction ?? 'srgb') === 'srgb' &&
     (mode === 'modular' && quality === 100 || mode === 'xyb' && quality >= 60)
-    ? yield* planAnimationPatches(shown, width, height, {tolerance, changes, lossyChanges, masks: maskable}) : null;
+    ? yield* planAnimationPatches(shown, width, height, {tolerance, changes, lossyChanges, masks: maskable ? (alphaMaskable ? 'alpha' : true) : false}) : null;
   const clipTime = {width, height, loops: a.loops ?? 0, numerator: timing.numerator, denominator: timing.denominator,
     durations: timing.durations.map(d => d * timing.denominator / timing.numerator)};
   let keeper = null;
@@ -199,6 +212,7 @@ export function* animationSteps(a, shared = null, allowRegions = !(typeof __RAPI
         frameBytes = step.value;
       } finally {
         stopImage();
+        if (planRec) { planRec.deltaPlanes = null; planRec.maskWeight = null; }
       }
       if (a.probe && k === 0 && shownFile !== frameBytes) return new Uint8Array(0);
       if (shownFile !== frameBytes || !shownImage) throw fault('JXL_INTERNAL', 'animation:additive-image');
@@ -214,17 +228,16 @@ export function* animationSteps(a, shared = null, allowRegions = !(typeof __RAPI
       const chosenDict = usedAdd ? dict : null;
       const saveSlot = last ? 0 : (k === 0 ? BACKGROUND : CANVAS);
 
+      const observed = observer?.settlePart({scope, file: frameBytes, rect: [0, 0, width, height]});
       let shownXyb = null;
-      if (k === 0) {
-        ref3 = shownXyb = a.xybRebuild(shownImage);
-        ref2 = ref3;
-      } else if (!last || observer && usedAdd) {
-        let rebuiltXYB = a.xybRebuild(shownImage);
-        shownXyb = !usedAdd ? rebuiltXYB : plan.hold ? xybComposeAdd(pred, rebuiltXYB, width, height) : xybAddRect(pred, width, rebuiltXYB, width, 0, 0, width, height, 0, 0, 2);
+      if (k === 0 || !last || observer && usedAdd) {
+        const rebuilt = observed?.xyb ?? a.xybRebuild(shownImage);
+        shownXyb = !usedAdd ? rebuilt : plan.hold ? xybComposeAdd(pred, rebuilt, width, height) : xybAddRect(pred, width, rebuilt, width, 0, 0, width, height, 0, 0, 2);
+        if (k === 0) ref3 = shownXyb;
         if (!last) ref2 = shownXyb;
-        rebuiltXYB = pred = null;
+        pred = null;
       }
-      observer?.settlePart({scope, file: frameBytes, rect: [0, 0, width, height]});
+      shownImage = null;
       observer?.finishFrame(k, groups, saveSlot, shownXyb);
       shownXyb = null;
       entries.push({frame: k, file: frameBytes, still, dict: chosenDict, groups});
@@ -258,7 +271,12 @@ export function* animationSteps(a, shared = null, allowRegions = !(typeof __RAPI
     (a.still.transferFunction ?? 'srgb') === 'srgb' &&
     !patchPlan && !a.keep
     ? buildXybSheetPlan(shown, width, height, tolerance, null, a.diffs) : null;
+  if (opt && a.sheetOnly && !xybSheet) return new Uint8Array(0);
   const patching = Boolean(patchPlan || xybSheet);
+  if (opt && !patching && tolerance) {
+    const mergeLimit = Math.max(SEPARATE, Math.min(32768, (width * height) >> 6));
+    for (let k = 1; k < shown.length; k++) if (shown[k].rects.length > 1) shown[k].rects = mergeStandaloneRects(shown[k].rects, width, height, mergeLimit);
+  }
   const parts = xybSheet ? xybSheet.chapters.map(ch => ({frame: ch.start, chapterEnd: ch.end, data: ch.sheet, sheetPixels: ch.sheet,
     previous: null, rect: [0, 0, ch.width, ch.height], slot: BACKGROUND, shows: false})) : shown.flatMap((frame, k) => {
     const plan = patching ? patchPlan.frames[k] : null;
@@ -293,7 +311,8 @@ export function* animationSteps(a, shared = null, allowRegions = !(typeof __RAPI
   };
   for (const part of parts) part.candidates = [false];
   if (maskable) {
-    const eligible = parts.filter(part => !part.sheet && previousOf(part) && (part.kept = unchangedShare(previousOf(part), part.data, width, part.rect)) >= MASK_SHARE);
+    const shareOf = alphaMaskable ? alphaMaskShare : unchangedShare;
+    const eligible = parts.filter(part => !part.sheet && previousOf(part) && (part.kept = shareOf(previousOf(part), part.data, width, part.rect)) >= MASK_SHARE);
     releasePrediction();
     const trial = eligible.reduce((best, part) => !best || part.kept * part.rect[2] * part.rect[3] > best.kept * best.rect[2] * best.rect[3] ? part : best, null);
     if (trial) {
@@ -303,12 +322,13 @@ export function* animationSteps(a, shared = null, allowRegions = !(typeof __RAPI
         let reply; try { while (!(step = steps.next(reply)).done) reply = typeof step.value === 'number' ? (yield 0, undefined) : yield step.value; } finally { if (!step?.done) steps.return?.(); }
         return step.value;
       };
-      const fill = inspectPixels(shown[0].data, width, height).palette ? 'zero' : 'up';
+      const fill = alphaMaskable || inspectPixels(shown[0].data, width, height).palette ? 'zero' : 'up';
       for (const part of eligible) part.fill = fill;
-      const masked = yield* code(true, true), plain = yield* code(false, false);
+      const masked = yield* code(true, true), plain = yield* code(false, floor.alpha);
       if (masked.length < 0.97 * plain.length) {
         floor.alpha = true;
-        for (const part of eligible) part.candidates = a.effort >= 2 ? [false, true] : [true];
+        const onlyMasked = a.effort < 2, skipPlain = opt && masked.length < 0.70 * plain.length;
+        for (const part of eligible) part.candidates = onlyMasked || skipPlain && part.rect[2] * part.rect[3] >= 256 ? [true] : [false, true];
         if (!shared) trial.tried = {masked: true, bytes: masked};
       } else if (!shared) trial.tried = {masked: false, bytes: plain};
       releasePrediction();
@@ -325,8 +345,9 @@ export function* animationSteps(a, shared = null, allowRegions = !(typeof __RAPI
     for (const job of own) { const next = at + (to - from) * job.rect[2] * job.rect[3] / area; job.span = [at, next]; at = next; }
     if (!xybSheet || own.length) from = to;
   }
-  const paletteSearch = !shared && quality === 100 && a.effort >= 8 && samples.native8 && a.colorSpace === 'srgb';
-  const coder = coderOf(a, mode, floor), progress = done => 0.02 + (paletteSearch ? 0.8 : 0.97) * done;
+  const paletteSearch = !shared && quality === 100 && samples.native8 && a.colorSpace === 'srgb' &&
+    (a.effort >= 8 || opt && a.effort >= 3 && !patchPlan?.tall);
+  const coder = coderOf(a, mode, floor, opt && typeof modeChoice === 'object'), progress = done => 0.02 + (paletteSearch ? 0.8 : 0.97) * done;
   const viewGroups = patching ? new Array(shown.length) : null;
   observer?.begin({...clipTime, patches: patching, alpha: floor.alpha});
   let pictured = a.probe ? new Set() : null, firstFile = null;
@@ -366,7 +387,8 @@ export function* animationSteps(a, shared = null, allowRegions = !(typeof __RAPI
                 job.bytes = hit.bytes;
                 yield progress(to);
               } else {
-                const steps = shared ? shared.partSteps(activeCoder, crop, w, h, job) : partSteps(job.part.coder ?? keeper?.coder ?? activeCoder, crop, w, h);
+                const baseCoder = job.part.coder ?? keeper?.coder ?? activeCoder;
+                const steps = shared ? shared.partSteps(activeCoder, crop, w, h, job) : partSteps(opt && job.part.sheetPixels ? {...baseCoder, sheet: true} : baseCoder, crop, w, h);
                 let step, reply;
                 try { while (!(step = advance(job.part, steps, reply)).done) reply = yield typeof step.value === 'number' ? progress(from + (to - from) * step.value) : step.value; }
                 finally { if (!step?.done) steps.return?.(); }
@@ -409,7 +431,99 @@ export function* animationSteps(a, shared = null, allowRegions = !(typeof __RAPI
     } finally { keeper?.destroy(); }
     return true;
   }
-  if (!(yield* encodePartsWith(fastSheetFirst ? {...coder, effort: 1, still: {...coder.still, effort: 1}} : coder)))
+  let fastPaletteDone = false;
+  if (opt && paletteSearch && !patching && !observer && !keeper && shown.length >= 4 && parts.length >= 4) {
+    const trial = parts.find(p => p.frame > 0 && !p.sheet && p.rect[2] <= 1024 && p.rect[3] <= 1024);
+    if (trial) {
+      const [, , tw, th] = trial.rect;
+      const useMasked = trial.candidates.includes(true);
+      const tCrop = pixels({part: trial, masked: useMasked});
+      if (!screenLike(tCrop, tw, th)) {
+        shapeFloors.set(tCrop, floor);
+        const tShape = inspectPixels(tCrop, tw, th);
+        if (tShape.palette) {
+          const capBytes = yield* quiet(partSteps(coder, tCrop, tw, th));
+          const palBytes = yield* quiet(SCREEN_LADDER.screen.paletteSteps(tCrop, tw, th, tShape, a.colorSpace, {ceiling: capBytes.length, effort: a.effort, singleGroup: true}));
+          let runBytes = null;
+          const canRunMask = a.effort >= 6 && a.form?.alpha !== false &&
+            (!floor.alpha || a.form?.alpha === true && !alphaAny(shown[0].data, width, height)) &&
+            previousOf(trial) && unchangedShare(previousOf(trial), trial.data, width, trial.rect) >= MASK_SHARE;
+          if (canRunMask) {
+            const rawCrop = cropOf(trial.data, width, ...trial.rect);
+            const rCrop = runMaskCrop(previousOf(trial), rawCrop, width, trial.rect, 16);
+            const rFloor = {...floor, alpha: true};
+            shapeFloors.set(rCrop, rFloor);
+            const rShape = inspectPixels(rCrop, tw, th);
+            if (rShape.palette) runBytes = yield* quiet(SCREEN_LADDER.screen.paletteSteps(rCrop, tw, th, rShape, a.colorSpace, {ceiling: Math.min(capBytes.length, palBytes ? palBytes.length : Infinity), effort: a.effort, singleGroup: true}));
+          }
+          const runWins = runBytes && runBytes.length < (palBytes ? palBytes.length : Infinity) * 0.99 && runBytes.length < capBytes.length * 0.96;
+          const palWins = !runWins && palBytes && palBytes.length < capBytes.length * 0.96;
+          if (runWins || palWins) {
+            if (runWins) floor.alpha = true;
+            const activeCoder = runWins ? coderOf(a, mode, floor) : coder;
+            let key0 = null;
+            for (let i = 0; i < parts.length; i++) {
+              const p = parts[i], [, , pw, ph] = p.rect;
+              let bestFile = null, bestMasked = false;
+              if (i === 0 || !previousOf(p)) {
+                const c0 = pixels({part: p, masked: false});
+                bestFile = yield* quiet(partSteps(activeCoder, c0, pw, ph));
+                if (!screenLike(c0, pw, ph)) {
+                  shapeFloors.set(c0, floor);
+                  const sh0 = inspectPixels(c0, pw, ph);
+                  if (sh0.palette) {
+                    const p0 = yield* quiet(SCREEN_LADDER.screen.paletteSteps(c0, pw, ph, sh0, a.colorSpace, {ceiling: bestFile.length, effort: a.effort, singleGroup: true}));
+                    if (p0 && p0.length < bestFile.length) bestFile = p0;
+                  }
+                }
+              } else if (runWins) {
+                const rawCrop = cropOf(p.data, width, ...p.rect);
+                shapeFloors.set(rawCrop, floor);
+                const shP = inspectPixels(rawCrop, pw, ph);
+                if (shP.palette) {
+                  bestFile = yield* quiet(SCREEN_LADDER.screen.paletteSteps(rawCrop, pw, ph, shP, a.colorSpace, {effort: a.effort, singleGroup: true}));
+                }
+                const rCrop = runMaskCrop(previousOf(p), rawCrop, width, p.rect, 16);
+                shapeFloors.set(rCrop, floor);
+                const shR = inspectPixels(rCrop, pw, ph);
+                if (shR.palette) {
+                  const rFile = yield* quiet(SCREEN_LADDER.screen.paletteSteps(rCrop, pw, ph, shR, a.colorSpace, {ceiling: bestFile ? bestFile.length : Infinity, effort: a.effort, singleGroup: true}));
+                  if (rFile && (!bestFile || rFile.length < bestFile.length)) { bestFile = rFile; bestMasked = true; }
+                }
+                if (!bestFile) bestFile = yield* quiet(partSteps(activeCoder, rawCrop, pw, ph));
+              } else {
+                const useM = p.candidates.includes(true);
+                const c = pixels({part: p, masked: useM});
+                shapeFloors.set(c, floor);
+                const sh = inspectPixels(c, pw, ph);
+                if (sh.palette) {
+                  bestFile = yield* quiet(SCREEN_LADDER.screen.paletteSteps(c, pw, ph, sh, a.colorSpace, {effort: a.effort, singleGroup: true}));
+                  bestMasked = useM;
+                }
+                if (!bestFile) { bestFile = yield* quiet(partSteps(activeCoder, c, pw, ph)); bestMasked = useM; }
+              }
+              let still = readStill(bestFile, frameRead);
+              if (i === 0) key0 = metadataKey(still);
+              else if (metadataKey(still) !== key0) {
+                const fbCrop = pixels({part: p, masked: false});
+                bestFile = yield* quiet(partSteps(activeCoder, fbCrop, pw, ph));
+                bestMasked = false;
+                still = readStill(bestFile, frameRead);
+              }
+              Object.assign(p, {file: bestFile, still, bytes: bestFile.length, masked: bestMasked});
+              releasePrediction();
+              yield 0.02 + 0.96 * (i + 1) / parts.length;
+            }
+            fastPaletteDone = true;
+          } else if (!trial.tried && trial.candidates.length === 1) {
+            trial.tried = {masked: useMasked, bytes: capBytes};
+          }
+        }
+      }
+      releasePrediction();
+    }
+  }
+  if (!fastPaletteDone && !(yield* encodePartsWith(fastSheetFirst ? {...coder, effort: 1, still: {...coder.still, effort: 1}} : coder)))
     return new Uint8Array(0);
   if (keeper?.exact) {
     const bytes = yield* animationSteps({...a, quality: 100, keep: undefined, still: {...a.still, quality: 100}}, shared, allowRegions);
@@ -633,7 +747,7 @@ export function* animationSteps(a, shared = null, allowRegions = !(typeof __RAPI
       if (splitBuilt && splitBuilt.cand.length < sheetBuilt.cand.length) sheetBuilt = splitBuilt;
     }
   }
-  if (fastSheetFirst) {
+  if (fastSheetFirst && !fastPaletteDone) {
     if (sheetBuilt && sheetBuilt.cand.length <= 0.5 * bytes.length) {
       return finished(exactWhole(markShown(sheetBuilt.cand, {timeline: {...clipTime, parts: sheetBuilt.parts, patches: sheetBuilt.groups}}), sheetBuilt.parts));
     }
@@ -643,18 +757,36 @@ export function* animationSteps(a, shared = null, allowRegions = !(typeof __RAPI
     bytes = exactWhole(markShown(write(parts), timeline(parts)), parts);
     if (fastBytes.length < bytes.length) bytes = fastBytes;
   }
+  let sheetWon = false;
   if (sheetBuilt && sheetBuilt.cand.length < bytes.length) {
+    sheetWon = true;
     bytes = exactWhole(markShown(sheetBuilt.cand, {timeline: {...clipTime, parts: sheetBuilt.parts, patches: sheetBuilt.groups}}), sheetBuilt.parts);
   }
-  if (checkFewExact || (!a.form && mode === 'modular' && quality < 100 && exactSignal(samples))) {
-    const exactEffort = exactSignal(samples) ? a.effort : Math.min(a.effort, 3);
-    const exactCand = yield* animationSteps({...a, quality: 100, effort: exactEffort, still: {...a.still, quality: 100, effort: exactEffort}}, shared, allowRegions);
-    if (exactCand.length && exactCand.length <= bytes.length) {
-      exactFiles.add(exactCand);
-      return finished(exactCand);
+  const paletteExact = opt && !a.form && !a.probe && !observer && !shared && quality < 100 && samples.native8 && a.photo !== false && typeof modeChoice === 'object';
+  const checkExactBpp = opt && !a.form && !a.probe && !observer && !shared && quality < 100 && samples.native8 && a.photo !== false &&
+    (floor.alpha || bytes.length * 8 >= 2.5 * width * height * shown.length);
+  if (checkFewExact || checkExactBpp || paletteExact || (!a.form && mode === 'modular' && quality < 100 && exactSignal(samples))) {
+    if (opt && !exactSignal(samples)) {
+      let exactCand = yield* animationSteps({...a, quality: 100, effort: 1, still: {...a.still, quality: 100, effort: 1}}, shared, allowRegions);
+      if (paletteExact && a.effort >= 3 && exactCand.length && exactCand.length <= bytes.length * 1.25) {
+        const deepEff = Math.min(a.effort, 5);
+        const ex2 = yield* animationSteps({...a, quality: 100, effort: deepEff, still: {...a.still, quality: 100, effort: deepEff}}, shared, allowRegions);
+        if (ex2.length && ex2.length < exactCand.length) exactCand = ex2;
+      }
+      if (exactCand.length && exactCand.length <= bytes.length) {
+        exactFiles.add(exactCand);
+        return finished(exactCand);
+      }
+    } else {
+      const exactEffort = exactSignal(samples) ? a.effort : Math.min(a.effort, 3);
+      const exactCand = yield* animationSteps({...a, quality: 100, effort: exactEffort, still: {...a.still, quality: 100, effort: exactEffort}}, shared, allowRegions);
+      if (exactCand.length && exactCand.length <= bytes.length) {
+        exactFiles.add(exactCand);
+        return finished(exactCand);
+      }
     }
   }
-  if (!paletteSearch) return finished(bytes);
+  if (!paletteSearch || fastPaletteDone || opt && sheetWon) return finished(bytes);
   let alternative = null;
   for (let i = 0; i < parts.length; i++) {
     const current = parts[i], [, , w, h] = current.rect, crop = pixels(current);
@@ -662,7 +794,7 @@ export function* animationSteps(a, shared = null, allowRegions = !(typeof __RAPI
     shapeFloors.set(crop, floor);
     const shape = inspectPixels(crop, w, h);
     if (!shape.palette) continue;
-    const steps = SCREEN_LADDER.screen.paletteSteps(crop, w, h, shape, a.colorSpace, {ceiling: current.bytes});
+    const steps = SCREEN_LADDER.screen.paletteSteps(crop, w, h, shape, a.colorSpace, {ceiling: current.bytes, effort: opt ? a.effort : 8, singleGroup: opt});
     let step, reply;
     try { while (!(step = steps.next(reply)).done) reply = yield 0.82 + 0.17 * (i + step.value) / parts.length; } finally { if (!step?.done) steps.return?.(); }
     if (!step.value) continue;
@@ -717,24 +849,26 @@ function* frameMode(a, first, frames) {
   const {width, height, quality, samples, photo, colorSpace} = a;
   if (quality >= 100 || !samples.native8 || photo === false) return 'modular';
   let rich = photo === true ? first : undefined;
-  if (photo !== true) for (let i = 0; i < frames.length; i++) {
+  const opt = (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && animOpt(), firstExact = opt ? a.diffs?.get(frames) : undefined;
+  if (photo !== true && firstExact === undefined) for (let i = 0; i < frames.length; i++) {
     if (i && i % 16 === 0) yield 0;
     const {data, duration} = frames[i];
     if ((duration > 0 || i === frames.length - 1) && !inspectPixels(data, width, height).palette) { rich = data; break; }
   }
-  const dct = colorSpace === 'srgb' && preferXYB(rich ?? first, width, height) ? 'xyb' : 'ycbcr';
+  const dct = colorSpace === 'srgb' && ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && animOpt() && smallPicture(width, height) || preferXYB(rich ?? first, width, height)) ? 'xyb' : 'ycbcr';
   if (rich) return dct;
   const alpha = alphaAny(first, width, height);
   const shrink = steps => (function* () { let step, reply; try { while (!(step = steps.next(reply)).done) reply = yield typeof step.value === 'number' ? 0.01 + 0.01 * step.value : step.value; } finally { if (!step?.done) steps.return?.(); } return step.value; })();
-  const exact = yield* shrink(part(frameEncodeSteps(first, width, height, {...a.still, quality: 100, effort: 1}, true), 0, 2));
-  const lossy = yield* shrink(part(frameSteps(a, dct, first, width, height, {alpha}), 1, 2));
-  return exact.length <= lossy.length ? 'modular' : {mode: dct, closeExact: frames.length > 1 && exact.length <= 1.55 * lossy.length};
+  const exact = firstExact ?? (yield* shrink(part(frameEncodeSteps(first, width, height, {...a.still, quality: 100, effort: 1}, true), 0, 2))).length;
+  if (opt && firstExact === undefined) a.diffs?.set(frames, exact);
+  const lossy = yield* shrink(part(frameSteps(opt ? {...a, palette: true} : a, dct, first, width, height, {alpha}), 1, 2));
+  return exact <= lossy.length ? 'modular' : {mode: dct, closeExact: frames.length > 1 && exact <= (opt ? 1.85 : 1.55) * lossy.length};
 }
 
-function coderOf({quality, filter, colorSpace, effort, still, width, height}, mode, floor) {
+function coderOf({quality, filter, colorSpace, effort, still, width, height}, mode, floor, palette = false) {
   if (!(typeof __RAPIER_JXL_FORMAT__ !== 'undefined' && __RAPIER_JXL_FORMAT__ === true)) {
     const {xybProbe, ...restStill} = still;
-    return {mode, quality, filter, colorSpace, effort, still: restStill, floor, small: smallPicture(width, height), probe: xybProbe, xybSteps: xybHook};
+    return {mode, quality, filter, colorSpace, effort, still: restStill, floor, small: smallPicture(width, height), probe: xybProbe, xybSteps: xybHook, ...(palette && {palette: true})};
   }
   return {mode, quality, filter, colorSpace, effort, still, floor, small: smallPicture(width, height)};
 }
@@ -751,6 +885,26 @@ function hashCropBytes(w, h, masked, data) {
   const step = Math.max(1, data.length >> 10);
   for (let i = 0; i < data.length; i += step) hash = Math.imul(hash ^ data[i], 16777619) >>> 0;
   return hash;
+}
+
+function runMaskCrop(previous, crop, width, [x0, y0, w, h], minRun = 16) {
+  const out = crop.slice();
+  for (let y = 0; y < h; y++) {
+    const pRow = ((y0 + y) * width + x0) * 4, cRow = y * w * 4;
+    for (let x = 0; x < w; ) {
+      const p = pRow + x * 4, c = cRow + x * 4;
+      if (previous[p] !== out[c] || previous[p + 1] !== out[c + 1] || previous[p + 2] !== out[c + 2] || previous[p + 3] !== out[c + 3]) { x++; continue; }
+      let e = x + 1;
+      while (e < w) {
+        const pe = pRow + e * 4, ce = cRow + e * 4;
+        if (previous[pe] !== out[ce] || previous[pe + 1] !== out[ce + 1] || previous[pe + 2] !== out[ce + 2] || previous[pe + 3] !== out[ce + 3]) break;
+        e++;
+      }
+      if (e - x >= minRun) out.fill(0, cRow + x * 4, cRow + e * 4);
+      x = e;
+    }
+  }
+  return out;
 }
 
 function equalCropBytes(a, b) { return a.byteLength === b.byteLength && matchesCanvasRectWasm(a, a.byteLength >> 2, 0, 0, a.byteLength >> 2, 1, b); }
@@ -1089,7 +1243,7 @@ function changes(before, after, width, height) {
   return regions(bounds, tilesX, tilesY, width, height, 1);
 }
 
-function regions(bounds, tilesX, tilesY, width, height, block) {
+function regions(bounds, tilesX, tilesY, width, height, block, wholeSmall = false) {
   const tiles = tilesX * tilesY;
   const label = new Uint8Array(tiles), rects = [], stack = [];
   for (let t = 0; t < tiles; t++) {
@@ -1109,7 +1263,7 @@ function regions(bounds, tilesX, tilesY, width, height, block) {
   }
   const size = r => (r[2] - r[0]) * (r[3] - r[1]);
   const union = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
-  const limit = !(typeof __RAPIER_JXL_FORMAT__ !== 'undefined' && __RAPIER_JXL_FORMAT__ === true) && block === 8 ? 384 : SEPARATE;
+  const limit = !(typeof __RAPIER_JXL_FORMAT__ !== 'undefined' && __RAPIER_JXL_FORMAT__ === true) && block === 8 && !wholeSmall ? 384 : SEPARATE;
   const extra = (a, b) => size(union(a, b)) - size(a) - size(b), waste = [], partner = [];
   const row = i => {
     let least = Infinity, at = -1;
@@ -1129,6 +1283,32 @@ function regions(bounds, tilesX, tilesY, width, height, block) {
       if (p > b) partner[i] = p - 1;
       if (i < a) { const e = extra(rects[i], rects[a]); if (e < waste[i] || e === waste[i] && a < partner[i]) { waste[i] = e; partner[i] = a; } }
     }
+  }
+  return rects.map(([x0, y0, x1, y1]) => [x0, y0, x1 - x0, y1 - y0]);
+}
+
+function mergeStandaloneRects(inRects, width, height, limit) {
+  const rects = inRects.map(([x, y, w, h]) => [x, y, x + w, y + h]);
+  const size = r => (r[2] - r[0]) * (r[3] - r[1]);
+  const union = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+  for (; rects.length > 1;) {
+    let bestA = -1, bestB = -1, least = Infinity;
+    for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+      const e = size(union(rects[i], rects[j])) - size(rects[i]) - size(rects[j]);
+      if (e < least) { least = e; bestA = i; bestB = j; }
+    }
+    if (bestA < 0 || least >= limit) break;
+    rects[bestA] = union(rects[bestA], rects[bestB]);
+    rects.splice(bestB, 1);
+  }
+  if (rects.length > 1) {
+    let x0 = width, y0 = height, x1 = 0, y1 = 0, sum = 0;
+    for (const r of rects) {
+      if (r[0] < x0) x0 = r[0]; if (r[1] < y0) y0 = r[1];
+      if (r[2] > x1) x1 = r[2]; if (r[3] > y1) y1 = r[3];
+      sum += size(r);
+    }
+    if (sum >= 0.75 * (x1 - x0) * (y1 - y0)) return [[x0, y0, x1 - x0, y1 - y0]];
   }
   return rects.map(([x0, y0, x1, y1]) => [x0, y0, x1 - x0, y1 - y0]);
 }
@@ -1158,7 +1338,7 @@ function changedBlocks(stats, width, height, {mean, most, maxBias}) {
     else { bounds[t] = Math.min(bounds[t], x0); bounds[t + 1] = Math.min(bounds[t + 1], y0); bounds[t + 2] = Math.max(bounds[t + 2], x1 - 1); bounds[t + 3] = Math.max(bounds[t + 3], y1 - 1); }
     any = true;
   }
-  return any ? regions(bounds, tilesX, tilesY, width, height, 8) : null;
+  return any ? regions(bounds, tilesX, tilesY, width, height, 8, (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && animOpt() && smallPicture(width, height)) : null;
 }
 
 const KEPT_SHARES = [0.125, 0.5, 1], RAISES = 4;

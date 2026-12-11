@@ -17,6 +17,9 @@ const SHELL_PARTS = __RAPIER_PARTS__;
 const PART_DIRECTORY = 'parts/';
 const SHELL_GENERATION = SHELL_CACHE_PREFIX + SHELL_RELEASE_SHA256.slice(0, 32);
 const SHELL_PAGE_URL = new URL('./rapier.html', self.location).href;
+const SHELL_MEMBER_URLS = new Set(SHELL_URLS.map(relative => new URL(relative, self.location).href));
+let shellConfirmedReady = false;
+let verifiedPageMemo = null;
 const SHELL_ROOT_URL = new URL('./', self.location).href;
 const STARTUP_STATE_URL = new URL('./.rapier-startup', self.location).href;
 const RETRY_FIRST_MS = 10 * 60 * 1000;
@@ -78,6 +81,46 @@ self.addEventListener('message', event => {
   }
 });
 
+self.addEventListener('push', event => {
+  let id = '';
+  try {
+    const data = event.data ? event.data.json() : null;
+    if (data && data.status === 'Signed' && typeof data.id === 'string') id = data.id;
+  } catch (_) {}
+  event.waitUntil((async () => {
+    const allClients = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+    for (const client of allClients) {
+      try { client.postMessage({type: 'rapier:signature-push', status: 'Signed', id}); } catch (_) {}
+    }
+    if (self.registration && typeof self.registration.showNotification === 'function') {
+      await self.registration.showNotification('Signed', {
+        body: 'Document signed.',
+        tag: id ? 'rapier-sig-' + id : 'rapier-sig',
+        data: {id},
+      });
+    }
+  })());
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const id = typeof event.notification?.data?.id === 'string' ? event.notification.data.id : '';
+  const targetUrl = new URL('./signature', self.location).href;
+  event.waitUntil((async () => {
+    const allClients = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+    for (const client of allClients) {
+      if (client.url.includes('/signature') && typeof client.focus === 'function') {
+        try { client.postMessage({type: 'rapier:signature-push-open', id}); } catch (_) {}
+        return client.focus();
+      }
+    }
+    if (typeof self.clients.openWindow === 'function') {
+      return self.clients.openWindow(targetUrl);
+    }
+  })());
+});
+
+
 self.addEventListener('fetch', event => {
   const req = event.request;
   const url = new URL(req.url);
@@ -131,7 +174,7 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  if (!SHELL_URLS.some(relative => new URL(relative, self.location).href === req.url)) return;
+  if (!SHELL_MEMBER_URLS.has(req.url)) return;
   event.respondWith(
     shellCache()
       .then(async cache => {
@@ -192,18 +235,30 @@ function matchesPage(url, digest) {
 const checkedPages = new WeakMap();
 async function cachedNavigationResponse(request, release = null) {
   if (!isShellDoor(request.url)) return null;
-  const cache = release ? await caches.open(release.cache) : await shellCache();
-  const copy = (await cache.match(request)) || await cache.match(SHELL_PAGE_URL);
-  if (!copy?.ok || !/^text\/html(?:;|$)/i.test((copy.headers.get('Content-Type') || '').trim())) return null;
   const canonical = new URL(request.url);
   if (canonical.pathname !== new URL(SHELL_ROOT_URL).pathname && canonical.pathname.endsWith('/')) {
     canonical.pathname = canonical.pathname.slice(0, -1);
     return Response.redirect(canonical.href, 308);
   }
-  const digest = toHex(await crypto.subtle.digest('SHA-256', await copy.clone().arrayBuffer()));
+  const now = Date.now();
+  if (!release && verifiedPageMemo && now - verifiedPageMemo.at < 15000) {
+    const fast = new Response(verifiedPageMemo.bytes, {
+      status: verifiedPageMemo.status, statusText: verifiedPageMemo.statusText, headers: verifiedPageMemo.headers,
+    });
+    checkedPages.set(fast, SHELL_PAGE_SHA256);
+    return fast;
+  }
+  const cache = release ? await caches.open(release.cache) : await shellCache();
+  const copy = (request.url === SHELL_PAGE_URL ? await cache.match(request) : null) || await cache.match(SHELL_PAGE_URL);
+  if (!copy?.ok || !/^text\/html(?:;|$)/i.test((copy.headers.get('Content-Type') || '').trim())) return null;
+  const bytes = await copy.arrayBuffer();
+  const digest = toHex(await crypto.subtle.digest('SHA-256', bytes));
   if (digest !== (release?.page || SHELL_PAGE_SHA256)) return null;
-  checkedPages.set(copy, digest);
-  return copy;
+  const headers = [...copy.headers.entries()];
+  if (!release) verifiedPageMemo = {bytes, status: copy.status, statusText: copy.statusText, headers, at: now};
+  const out = new Response(bytes, {status: copy.status, statusText: copy.statusText, headers});
+  checkedPages.set(out, digest);
+  return out;
 }
 
 const PART_FORMAT = 1;
@@ -221,9 +276,12 @@ async function keepParts() {
   });
   try {
     const keys = (await run('readonly', store => store.getAllKeys())).map(String);
+    const used = new Set(SHELL_PARTS.filter(pin => keys.some(key => key.startsWith('parts/rapier-' + pin.id + '-') ||
+      pin.id === 'diagramtheme' && key.startsWith('mermaid/'))).map(pin => pin.id));
+    for (let grew = true; grew;) { grew = false; for (const pin of SHELL_PARTS) if (used.has(pin.id)) for (const id of pin.needs || []) if (!used.has(id)) { used.add(id); grew = true; } }
     const fetched = await Promise.all(SHELL_PARTS.map(async pin => {
-      const stem = 'parts/rapier-' + pin.id + '-', used = key => key.startsWith(stem) || pin.id === 'diagramtheme' && key.startsWith('mermaid/');
-      if (keys.includes('parts/' + pin.file) || !keys.some(used)) return null;
+      const stem = 'parts/rapier-' + pin.id + '-';
+      if (keys.includes('parts/' + pin.file) || !used.has(pin.id)) return null;
       let response;
       try { response = await fetch(new Request(new URL(PART_DIRECTORY + pin.file, self.location), {cache: 'reload'})); }
       catch (_) { return null; }
@@ -300,6 +358,7 @@ function updateStartup(change) {
     if (!state) return null;
     const result = await change(state);
     if (result?.changed) await writeStartupState(cache, state);
+    if (result?.confirm) shellConfirmedReady = true;
     return result;
   });
   startupMutation = operation.catch(() => {});
@@ -317,6 +376,7 @@ function failStartup(state, client, attempt) {
 }
 
 async function inspectStartup(event) {
+  if (shellConfirmedReady) return {ready: true, rollback: false};
   const result = await updateStartup(async state => {
     let changed = false;
     if (state.rollback && !state.ready && !(Date.now() < state.retryAt)) {
@@ -335,20 +395,23 @@ async function inspectStartup(event) {
         }
       }
     }
-    return {changed, state};
+    return {changed, state, confirm: state.ready && !state.rollback};
   });
   return result?.state;
 }
 
 async function rememberNavigation(event, response) {
-  if (!event.resultingClientId || !isShellDoor(event.request.url) || !response.ok ||
+  if (shellConfirmedReady || !event.resultingClientId || !isShellDoor(event.request.url) || !response.ok ||
       !/^text\/html(?:;|$)/i.test((response.headers.get('Content-Type') || '').trim())) return response;
-  await updateStartup(async state => {
-    if (state.ready || state.rollback) return null;
-    const page = checkedPages.get(response) || toHex(await crypto.subtle.digest('SHA-256', await response.clone().arrayBuffer()));
+  const prechecked = checkedPages.get(response);
+  const cloned = prechecked ? null : response.clone();
+  event.waitUntil(updateStartup(async state => {
+    if (state.ready) return state.rollback ? null : {confirm: true};
+    if (state.rollback) return null;
+    const page = prechecked || toHex(await crypto.subtle.digest('SHA-256', await cloned.arrayBuffer()));
     state.clients[event.resultingClientId] = {url: event.request.url, page, attempt: '', result: ''};
     return {changed: true};
-  }).catch(() => {});
+  }).catch(() => {}));
   return response;
 }
 
@@ -381,7 +444,7 @@ async function receiveStartup(event) {
       state.retire = [];
       state.clients = {};
       state.failures = [];
-      return {changed: true, retire};
+      return {changed: true, retire, confirm: true};
     }
     failStartup(state, source.id, message.attempt);
     return {changed: true, fallback: state.rollback};
@@ -433,17 +496,7 @@ function shareCacheKey(token) {
 }
 
 function newShareToken() {
-  const random = globalThis.crypto;
-  if (!random || typeof random.getRandomValues !== 'function') {
-    throw new Error('secure random source is unavailable');
-  }
-  if (typeof random.randomUUID === 'function') return random.randomUUID();
-  const bytes = new Uint8Array(16);
-  random.getRandomValues(bytes);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  return crypto.randomUUID();
 }
 
 function shareRedirect(token) {

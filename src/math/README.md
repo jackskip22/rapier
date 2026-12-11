@@ -7,8 +7,10 @@ keep the host's Markdown parser in charge.
 ## Start with a formula
 
 ```sh
-npm install rapier-math
+npx rapier-math add
 ```
+
+Installs into npm, plain HTML, React, Vue, Svelte, Astro or Next projects, or run `npm install rapier-math`.
 
 ```js
 import {render} from 'rapier-math';

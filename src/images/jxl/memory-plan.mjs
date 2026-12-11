@@ -3,15 +3,15 @@ import {fault} from './fault.mjs';
 import {ssimulacra2Allocation} from './ssimulacra2-memory.mjs';
 import {retainsWhole, RETAINED_BYTES} from './memory-device.mjs';
 const MEMORY_BUDGET = 1_073_741_824;
-const PROCESS_BYTES = Object.freeze({
+const PROCESS_BYTES = /* @__PURE__ */ Object.freeze({
   predict: {fixed: 119_000_000, pixel: 12},
   banded: {fixed: 336_000_000, pixel: 72},
   whole: {fixed: 258_000_000, pixel: 232},
 });
-const WORKER_SCRATCH_BYTES = 3 * 32 * 32 * 64 * 7 + 3 * 32 * 32 * 4;
+const WORKER_SCRATCH_BYTES = 1388544;
 const MEMORY_BAND_ROWS = [128, 64, 32, 16, 8], UNKNOWN_WHOLE_PIXELS = 524288;
 export {MAX_RECON_MARGIN as MEMORY_RECON_MARGIN} from './band-geometry.mjs';
-const RECON_SCRATCH = 2 * 256 * 256 * 8;
+const RECON_SCRATCH = 1048576;
 
 export function reconstructionBytes(width, padded, blocks) {
   return memorySum(Math.max(mul(20, padded), memorySum(mul(12, padded), mul(45, width))), mul(8, blocks), RECON_SCRATCH);

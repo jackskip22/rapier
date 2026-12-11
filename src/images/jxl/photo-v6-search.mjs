@@ -2,7 +2,8 @@
 import {complete} from './bits.mjs';
 import {photoXYBSteps, XYB_TABLES} from './photo-xyb.mjs';
 import {transformDCT8, dct8Basis} from './photo-dct.mjs';
-import {V6, GABORISH, prepareV6, v6Image, v6Trace} from './photo-v6.mjs';
+import {prepareV6, v6Image} from './photo-v6-planes.mjs';
+import {V6, GABORISH, v6Trace} from './photo-v6-settings.mjs';
 import {v6For} from './photo-v6-settings.mjs';
 import {xybStrategies, materialize} from './varblocks.mjs';
 import {exactScores, bandedRGBA, subImage} from './exact-region.mjs';
@@ -43,7 +44,8 @@ export function runSync(steps, measure) {
   try {
     let step = steps.next();
     while (!step.done) {
-      const reply = step.value?.measure ? measure(step.value.measure, step.value.want) : undefined;
+      const reply = step.value?.measure ? measure(step.value.measure, step.value.want)
+        : step.value?.measureMany ? step.value.measureMany.map(image => measure(image, step.value.want)) : undefined;
       step = null; step = steps.next(reply);
     }
     completed = true; return step.value;
@@ -56,6 +58,7 @@ export async function runAsync(steps, measure, onProgress = () => {}) {
     while (!step.done) {
       let reply;
       if (step.value?.measure) reply = await measure(step.value.measure, step.value.want);
+      else if (step.value?.measureMany) { reply = []; for (const image of step.value.measureMany) reply.push(await measure(image, step.value.want)); }
       else if (step.value?.varblocks) reply = await measure.varblocks?.(step.value.varblocks);
       else if (step.value?.exact) reply = await measure.exact?.(step.value.exact);
       else onProgress(step.value);
@@ -82,10 +85,12 @@ function* measuredSteps(steps, measure, expected) {
   try {
     let step, reply, n = 0;
     while (!(step = steps.next(reply)).done) {
-      if (!step.value?.measure) { step = null; reply = undefined; continue; }
-      reply = measure(step.value.measure, step.value.want);
+      const many = step.value?.measureMany;
+      if (!step.value?.measure && !many) { step = null; reply = undefined; continue; }
+      reply = many ? many.map(image => measure(image, step.value.want)) : measure(step.value.measure, step.value.want);
+      n += many ? many.length : 1;
       step = null;
-      if (yield Math.min(0.95, ++n / expected)) return null;
+      if (yield Math.min(0.95, n / expected)) return null;
     }
     completed = true; return step.value;
   } finally {
@@ -205,14 +210,9 @@ function* s2Search(prepared, quality, effort, floor, device) {
     if (!Number.isFinite(s2)) throw fault('JXL_INPUT', 'score: finite number');
     return {img, bytes, s2, doubt: 0};
   }
-  const minScoreToBeat = (bytesLen, incumbent, c0) => {
-    const k = 1.03 / Math.max(6, 100 - c0.s2);
-    return incumbent.s2 + (Math.log(bytesLen) - Math.log(incumbent.bytes.length)) / k - 1e-9;
-  };
-  function choose(order, c0) {
-    const k = 1.03 / Math.max(6, 100 - c0.s2), J = c => Math.log(c.bytes.length) - k * (c.s2 - c0.s2);
-    return order.reduce((a, c) => J(c) < J(a) ? c : a);
-  }
+  const kOf = s => 1.03 / Math.max(6, 100 - s);
+  const minScoreToBeat = (bytesLen, incumbent, c0) => incumbent.s2 + (Math.log(bytesLen) - Math.log(incumbent.bytes.length)) / kOf(c0.s2) - 1e-9;
+  const choose = (order, c0) => { const k = kOf(c0.s2), J = c => Math.log(c.bytes.length) - k * (c.s2 - c0.s2); return order.reduce((a, c) => J(c) < J(a) ? c : a); };
   const smallest = (...files) => files.filter(Boolean).reduce((a, b) => b.length < a.length ? b : a);
   const reqFor = row => device ? {data: rgba, width, height, options: {...v6For(width, height), ...GABORISH, calibrationRow: row}, lib: {complete, photoXYBSteps, transformDCT8, dct8Basis, xyb: XYB_TABLES}} : null;
   const PERCEPTUAL = {deadzone: v6For(width, height).deadzone, sizeScale: 1.03, perceptual: true}, keep = width * height <= 2048 * 2048;

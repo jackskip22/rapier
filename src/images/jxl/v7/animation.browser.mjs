@@ -9,7 +9,7 @@ import {isVideo, videoHead} from './video.mjs';
 import {videoFrames} from './video-clip.mjs';
 import {frameBridge, admitWindow} from './frame-source.mjs';
 import {isFrameStream, iterableReader} from './frame-stream.mjs';
-import {fail, progressOf, isBlob, dimensions} from './primitives.mjs';
+import {fail, progressOf, isBlob, dimensions, plainCopy, arrayBufferBytes} from './primitives.mjs';
 import {measure} from './ownership.mjs';
 import {originalByteFacts} from './result-record.mjs';
 const rules = {texture: readTexture, plain: admitEncodePlain, jpeg: jpegSourceKeys, admit: (_n, opt) => admitEncodeDoor(opt).maxPixels, video: (input, options, maxPixels) => acquireVideo(input, options, maxPixels) ?? acquireStream(input, options, maxPixels)};
@@ -61,8 +61,13 @@ function acquireStream(input, options, maxPixels) {
       const reader = iterableReader(input);
       dimensions(reader.width, reader.height, maxPixels);
       admitWindow(reader.width, reader.height);
-      reserve(2 * reader.width * reader.height * 4);
-      bridge = frameBridge({width: reader.width, height: reader.height, loops: reader.loops, description: reader.description, next: reader.next, stop: reader.stop,
+      const icc = reader.description?.icc;
+      const copiedIcc = ArrayBuffer.isView(icc)
+        ? (icc instanceof DataView ? new DataView(icc.buffer.slice(icc.byteOffset, icc.byteOffset + icc.byteLength)) : plainCopy(icc))
+        : arrayBufferBytes(icc) !== null ? icc.slice(0) : icc;
+      const description = copiedIcc !== icc ? {...reader.description, icc: copiedIcc} : reader.description;
+      reserve(2 * reader.width * reader.height * 4 + (copiedIcc?.byteLength ?? 0));
+      bridge = frameBridge({width: reader.width, height: reader.height, loops: reader.loops, description, next: reader.next, stop: reader.stop,
         reopen: async () => { await reader.reopen(); return {next: reader.next, stop: reader.stop}; }});
       bridge.refused.catch(error => refusing?.(error));
       return bridge.record;

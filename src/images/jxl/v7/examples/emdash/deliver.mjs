@@ -1,5 +1,3 @@
-export const QUALITY = 85;
-
 export function deliveryWidths(width, widths, available = []) {
   if (!Number.isSafeInteger(width) || width < 1 || !Array.isArray(widths) || !Array.isArray(available) ||
       widths.some(w => !Number.isSafeInteger(w) || w < 1) || available.some(w => !Number.isSafeInteger(w) || w < 1))
@@ -9,7 +7,7 @@ export function deliveryWidths(width, widths, available = []) {
 }
 
 export async function deliveryCopies(source, {width, height}, widths, {variants},
-  {fidelity = {quality: QUALITY}, maxBytes, signal, onProgress} = {}) {
+  {fidelity, maxBytes, signal, onProgress} = {}) {
   signal?.throwIfAborted();
   if (!Number.isSafeInteger(height) || height < 1)
     throw new TypeError('picture: dimensions and positive widths');
@@ -19,7 +17,8 @@ export async function deliveryCopies(source, {width, height}, widths, {variants}
     signal?.throwIfAborted();
     return [];
   }
-  const outputs = sizes.map(w => ({width: w, height: Math.max(1, Math.round(height * w / width)), fidelity,
+  const outputs = sizes.map(w => ({width: w, height: Math.max(1, Math.round(height * w / width)),
+    ...(fidelity !== undefined && {fidelity}),
     ...(maxBytes !== undefined && {maxBytes})}));
   const copies = await variants(source, {outputs, signal, onProgress});
   signal?.throwIfAborted();

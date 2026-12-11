@@ -1,7 +1,7 @@
 - **What does this plug-in do?** It makes a JPEG XL copy of every image in your media library. Browsers that show JPEG XL get the copy. Incompatible browsers are served your original file.
-- **Which browsers show JPEG XL?** Chrome, Firefox and Safari all now support JXL by default.
+- **Which browsers show JPEG XL?** Every major browser supports JPEG XL by default.
 - **How much smaller will my images be?** File size depends on the picture and effort. "Exact" preserves every pixel. "Same look" aims at the selected quality.
-- **Will my images look worse?** "Same look" uses SSIMULACRA 2: efforts 6–9 measure the result. Efforts 1–5 measure only where it earns its time. "Exact" preserves every pixel.
+- **Will my images look worse?** "Same look" uses the Rapier Meter: efforts 5–9 measure the result and efforts 1–4 predict it. "Exact" preserves every pixel.
 - **What happens to my original files?** Nothing is ever lost. JPEGs are kept as JPEG XL, then converted back losslessly into the identical JPEG when needed. Other formats always keep the original file.
 - **What about link previews and downloads?** Everything that needs your original file receives it automatically, including downloads and social previews. Only the JPEG XL format can store a JPEG smaller, then rebuild the identical original file on demand.
 - **Do I need an account, key or a subscription?** No. Images are converted on your own server, or in your own browser where the server cannot handle it. Nothing is uploaded and there are no usage limits.

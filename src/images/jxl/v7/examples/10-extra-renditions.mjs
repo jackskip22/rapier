@@ -1,7 +1,7 @@
 import {feature, pixels, same, assert} from './helpers.mjs';
 
 export async function run({dist, observe}) {
-  const {variants} = await feature(dist);
+  const {variants} = await feature(dist, 'max');
   const original = pixels(32, 24), before = original.data.slice();
   const files = new Map([['original', before.slice()]]), media = {original: 'original', renditions: []};
   const results = await variants(original, {fidelity: 'exact', effort: 1, outputs: [{width: 16}, {width: 24}]});

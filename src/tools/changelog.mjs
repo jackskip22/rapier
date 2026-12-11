@@ -128,9 +128,9 @@ export function changelogShapeHits(text) {
 	const hits = [], lines = text.split('\n');
 	const hit = (line, match) => hits.push({line, match});
 	if (lines[0] !== '# Changelog') hit(1, 'the first line is "# Changelog"');
-	let previous = null, bullets = 0, heading = 0, how = 0, howBullets = 0;
+	let previous = null, bullets = 0, heading = 0, how = 0, howBullets = 0, link = false;
 	const close = () => {
-		if (heading && !bullets) hit(heading, 'a section needs at least one bullet');
+		if (heading && !bullets && !link) hit(heading, 'a section needs its compare link or at least one bullet');
 		if (how && !howBullets) hit(how, 'a Details part needs at least one bullet');
 	};
 	lines.forEach((line, index) => {
@@ -140,7 +140,7 @@ export function changelogShapeHits(text) {
 		if (person) hit(at, 'no first person ("' + person[1] + '"): say what the package does');
 		const match = HEADING.exec(line);
 		if (line.startsWith('## ')) {
-			close(); heading = at; bullets = 0; how = 0; howBullets = 0;
+			close(); heading = at; bullets = 0; how = 0; howBullets = 0; link = false;
 			if (!match) { hit(at, 'headings read "## <version> (<YYYY-MM-DD>)"'); return; }
 			const version = match.slice(1, 4).map(Number);
 			const order = previous && (version[0] - previous[0] || version[1] - previous[1] || version[2] - previous[2]);
@@ -156,6 +156,7 @@ export function changelogShapeHits(text) {
 			if (!heading) hit(at, 'the compare link belongs under a version');
 			else if (bullets || how) hit(at, 'the compare link comes first in a version');
 			else if (!new RegExp('\\.\\.\\.v' + lines[heading - 1].slice(3).split(' ')[0].replaceAll('.', '\\.') + '$').test(line)) hit(at, 'the compare link ends at this version');
+			link = true;
 		} else if (line.startsWith('- ') && how) {
 			howBullets++;
 		} else if (line.startsWith('- ')) {

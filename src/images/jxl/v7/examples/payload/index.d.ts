@@ -3,7 +3,7 @@ import type {Buffer} from 'node:buffer';
 import type {Config, Payload, PayloadRequest, SanitizedCollectionConfig} from 'payload';
 
 export interface JxlCollectionOptions {
-  /** Encoding effort from 1 (fastest) to 9 (smallest). */
+  /** Encoding effort from 1 (fastest) to 9 (smallest). Defaults to 7. Higher efforts take longer for smaller files. */
   effort?: number;
   /** Encoder fidelity for non-JPEG formats. When omitted, uses the encoder's default. */
   fidelity?: 'exact' | {quality: number};
@@ -95,7 +95,7 @@ export interface RestoreLocalOriginalsResult {
 }
 
 export interface JxlTransformerCollectionOptions {
-  /** Encoding effort from 1 (fastest) to 9 (smallest). */
+  /** Encoding effort from 1 (fastest) to 9 (smallest). Defaults to 7. Higher efforts take longer for smaller files. */
   effort?: number;
   /** Encoder fidelity for non-JPEG formats. When omitted, uses the encoder's default. */
   fidelity?: 'exact' | {quality: number};

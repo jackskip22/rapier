@@ -62,7 +62,7 @@ async function betterFits(media, command, candidate, result, signal, call) {
       ...(pixels.input.intensityTarget !== undefined && {intensityTarget: pixels.input.intensityTarget}),
       ...(pixels.icc && {icc: pixels.icc})}
     : new Blob([await sourceBytes(media, command, signal, call)], {type: 'image/png'});
-  const {fit, variants} = await import('rapier-jxl');
+  const {fit, variants} = await import('rapier-jxl/max');
   const proof = candidate.kind === 'variant' ? (await variants(input, {...options, outputs: [{width: candidate.width, ...target}]}))[0]
     : await fit(input, {...options, ...target});
   return proof?.meetsTarget === true;
@@ -73,7 +73,6 @@ export function verificationPixelLimit(host, configured, source) {
     Number.isSafeInteger(source?.height) && source.height > 0 ? source.width * source.height : null;
   const ceiling = configured === undefined ? sourcePixels : configured;
   if (!Number.isSafeInteger(ceiling) || ceiling < 1 || host?.platform !== 'node' || host.cpuLimitMs !== null) return null;
-  if (host.memoryBytes === undefined && host.memoryLimitBytes === null) return ceiling;
   const memory = host.memoryBytes ?? host.memoryLimitBytes;
   if (!Number.isSafeInteger(memory) || memory < 1) return null;
   const fits = pixels => {
@@ -95,7 +94,6 @@ export function verificationAdmission(host, result, maxPixels) {
       Number.isSafeInteger(result?.width) && result.width > 0 &&
       Number.isSafeInteger(result?.height) && result.height > 0 &&
       Number.isSafeInteger(outputPixels) && Number.isSafeInteger(maxPixels) && maxPixels > 0 && outputPixels <= maxPixels) {
-    if (host.memoryBytes === undefined && host.memoryLimitBytes === null) return null;
     const memory = host.memoryBytes ?? host.memoryLimitBytes;
     if (Number.isSafeInteger(memory) &&
         Math.ceil(nodeEstimate({operation: 'verify', options: {effort: 1}}, maxPixels) * 1.1) <= memory) return null;

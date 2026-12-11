@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: MIT
-import {kernelFlat, arenaHolder, takeArena, growArena} from '../kernel-runtime.mjs';
+import {kernelFlat, arenaHolder, takeArena, growArena, shrinkSharedKernels, ARENA_FLOOR, arenaTop} from '../kernel-runtime.mjs';
 import {kernelCaller, out, outUpTo, rect, room} from '../kernel-call.mjs';
 import {wasmRequired} from '../capture-wasm-error.mjs';
+import {inCall, onCallEnd} from '../call-scope.mjs';
+import {unread} from '../step-journal.mjs';
+let lettersMemo = /* @__PURE__ */ new WeakMap();
+onCallEnd(() => { lettersMemo = new WeakMap(); }, () => { lettersMemo = new WeakMap(); });
 
 const inkHolder = arenaHolder(() => {}), INK_BASE = 131072, INK_OVERLAP = 256, INK_BOXES = 256;
 const call = kernelCaller(lay => {
   const k = kernelFlat();
   takeArena(inkHolder);
-  const at = lay(INK_BASE);
+  const at = lay(arenaTop() > ARENA_FLOOR ? (arenaTop() + 15) & ~15 : INK_BASE);
   growArena(at.end);
   return {k, at};
 }, error => { throw error?.code ? error : wasmRequired(error); });
 const TILE_BYTES = 32 << 20, TILE_OVERLAP = 4 * 256 + 16, SAMPLE_BYTES = 13;
 function tiles(data, width, height, each) {
+  if (unread(data) && data[0] === undefined) return true;
   const rows = Math.min(height, 2 * INK_OVERLAP);
   const cols = width * rows * SAMPLE_BYTES <= TILE_BYTES ? width : Math.max(2 * TILE_OVERLAP, Math.floor(TILE_BYTES / (rows * SAMPLE_BYTES)));
   for (let y0 = 0; ; y0 += rows - INK_OVERLAP) {
@@ -31,7 +36,16 @@ const rgba = (data, width, height) => (data instanceof Uint8Array || data instan
 export function lettersFound(data, width, height) {
   if (!rgba(data, width, height)) return true;
   if (width < 3 || height < 3) return false;
-  return tiles(data, width, height, (bh, tw, head, cuts) => call(k => k.inkLines, [...head, room(INK_BOXES * 16), INK_BOXES, ...cuts])[0] !== 0);
+  const scan = () => tiles(data, width, height, (bh, tw, head, cuts) => call(k => k.inkLines, [...head, room(INK_BOXES * 16), INK_BOXES, ...cuts])[0] !== 0);
+  if (inCall()) {
+    const hit = lettersMemo.get(data);
+    if (hit && hit.width === width && hit.height === height) return hit.value;
+    let value;
+    try { value = scan(); } finally { shrinkSharedKernels(); }
+    lettersMemo.set(data, {width, height, value});
+    return value;
+  }
+  try { return scan(); } finally { shrinkSharedKernels(); }
 }
 
 export function findText(data, width, height) {

@@ -43,6 +43,47 @@
       "reason": "The container owns dismiss and optional action buttons; notices cannot cover another active surface."
     },
     {
+      "id": "toast-container-centered",
+      "file": "editor/styles/rapier-app.css",
+      "selector": ".toast-container[data-rapier-centered]",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "top",
+            "value": "calc(50% - var(--rapier-keyboard-occlusion, 0px) / 2)",
+            "important": false
+          },
+          {
+            "property": "bottom",
+            "value": "auto",
+            "important": false
+          },
+          {
+            "property": "left",
+            "value": "16px",
+            "important": false
+          },
+          {
+            "property": "right",
+            "value": "16px",
+            "important": false
+          },
+          {
+            "property": "transform",
+            "value": "translateY(-50%)",
+            "important": false
+          }
+        ]
+      },
+      "role": "transient",
+      "interactive": true,
+      "edge": "floating",
+      "reason": "In the Android app a notice stands in the middle of the screen over every sheet (his 02:14 words, 11 Dec), so the placer stands aside while one is up."
+    },
+    {
       "id": "paste-overlay",
       "file": "editor/styles/rapier-app.css",
       "selector": "html[data-pasting=\"on\"] body::after",
@@ -181,6 +222,27 @@
       "interactive": true,
       "edge": "all",
       "reason": "Draw owns the stage and its controls; a document toast cannot take taps from the drawing."
+    },
+    {
+      "id": "draw-stage-ios-native",
+      "file": "editor/styles/rapier-draw.css",
+      "selector": ".rapier-draw-surface--ios.rapier-draw-surface--native-chrome>.rapier-draw-stage",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "inset",
+            "value": "0",
+            "important": false
+          }
+        ]
+      },
+      "role": "overlay",
+      "interactive": true,
+      "edge": "all",
+      "reason": "In iOS Watercolor with native chrome, the painting fills the full-window Draw surface under the native safe-area controls. It inherits the stage's absolute positioning and interactive canvas ownership."
     },
     {
       "id": "draw-stage",
@@ -1626,12 +1688,12 @@
           },
           {
             "property": "top",
-            "value": "calc(var(--rapier-view-zoom-top, 0px) + var(--space-3))",
+            "value": "calc(anchor(bottom) + var(--space-3))",
             "important": false
           },
           {
             "property": "left",
-            "value": "var(--rapier-view-zoom-left, 0px)",
+            "value": "anchor(left)",
             "important": false
           }
         ]
@@ -1640,6 +1702,58 @@
       "interactive": true,
       "edge": "top",
       "reason": "The view zoom's restore icon stands under the top bar's settings icon while the document is zoomed; it never reaches the bottom band."
+    },
+    {
+      "id": "signature-view",
+      "file": "editor/styles/rapier-signature.css",
+      "selector": ".rapier-signature-view",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "position",
+            "value": "fixed",
+            "important": false
+          },
+          {
+            "property": "inset",
+            "value": "0",
+            "important": false
+          }
+        ]
+      },
+      "role": "overlay",
+      "interactive": true,
+      "edge": "all",
+      "reason": "Signing mode owns its whole page while it is open; document notices must wait instead of floating above it."
+    },
+    {
+      "id": "jxl-info-tip",
+      "file": "editor/styles/rapier-jxl.css",
+      "selector": ".rapier-jxl-view__tip",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "position",
+            "value": "fixed",
+            "important": false
+          },
+          {
+            "property": "inset",
+            "value": "auto",
+            "important": false
+          }
+        ]
+      },
+      "role": "transient",
+      "interactive": false,
+      "edge": "floating",
+      "reason": "A control's (i) popup in the converter app: a light-dismiss popover placed under its button, holding only words; it owns no page edge."
     }
   ],
   "localRules": [
@@ -2658,8 +2772,8 @@
     },
     {
       "id": "compare-overflow-fade",
-      "file": "editor/styles/rapier-source.css",
-      "selector": ".compare-row--overflow-right::after",
+      "file": "editor/styles/rapier-compare.css",
+      "selector": ".compare-row:has(.compare-row__text--long)::after",
       "rule": {
         "origin": "stylesheet",
         "at": [],
@@ -2682,7 +2796,7 @@
     },
     {
       "id": "compare-preview-fade",
-      "file": "editor/styles/rapier-source.css",
+      "file": "editor/styles/rapier-compare.css",
       "selector": ".compare-pro-gate::before",
       "rule": {
         "origin": "stylesheet",
@@ -3221,7 +3335,7 @@
     },
     {
       "id": "settings-info-hang-touch",
-      "file": "editor/styles/rapier-info.css",
+      "file": "editor/styles/rapier-app.css",
       "selector": ".settings-info-btn--hang::after",
       "rule": {
         "origin": "stylesheet",
@@ -3386,6 +3500,30 @@
       },
       "owner": ".rapier-diff-view__pick",
       "reason": "The file input fills its choice box so a tap anywhere on the box opens the picker; it is invisible and owns no edge of the page."
+    },
+    {
+      "id": "signature-pad-sheet",
+      "file": "editor/styles/rapier-signature.css",
+      "selector": ".rapier-signature-sheet-wrap",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "position",
+            "value": "absolute",
+            "important": false
+          },
+          {
+            "property": "inset",
+            "value": "0",
+            "important": false
+          }
+        ]
+      },
+      "owner": ".rapier-signature-view",
+      "reason": "The signing pad rises from the bottom inside signing mode, which already owns the whole page, so it adds no viewport surface."
     }
   ]
 }

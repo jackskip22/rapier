@@ -581,7 +581,7 @@ function _rapierPaintStartPainter(mode = _rapierPaintMode()) {
 	holder.ready = (async () => {
 		const client = await _rapierDrawPaintClient('human', mode);
 		if (!client) throw new Error('The painter could not start');
-		holder.remote = globalThis.RapierDrawPaintRemote.createPaintRemote(client, {frame: fn => requestAnimationFrame(fn), onFailure: error => _rapierPaintPainterLost(holder, error)});
+		holder.remote = globalThis.RapierDrawPaintRemote.createPaintRemote(client, {frame: fn => (holder.remote && holder.remote.inFlight > 0 && typeof requestAnimationFrame === 'function') ? requestAnimationFrame(fn) : Promise.resolve().then(fn), onFailure: error => _rapierPaintPainterLost(holder, error)});
 		return holder.remote;
 	})();
 	holder.ready.catch(() => { if (_rapierPaintPainters.get(mode) === holder) _rapierPaintPainters.delete(mode); });
@@ -800,13 +800,14 @@ function _rapierPaintDipWaterWord(water) {
 }
 function _rapierPaintDipWord(id) { const [load, water] = _rapierPaintDip(id); return _rapierPaintDipLoadWord(load) + ' · ' + _rapierPaintDipWaterWord(water); }
 function _rapierPaintDipStrength(load, water) { return load * (1 - 0.82 * water); }
+const _rapierPaintDipPaperCss = () => _rapierDrawState.paper ? '#fff' : _rapierDrawState.paperBlack ? '#000' : 'color-mix(in srgb,var(--color-bg) 86%,var(--color-text))';
 function _rapierPaintDipButtonArt(id, color) {
-	const [load, water] = _rapierPaintDip(id), a = _rapierPaintDipStrength(load, water);
-	const paper = _rapierPaintDipPaper(), ink = 'rgb(' + [0, 1, 2].map(k => Math.round(color[k] * 255 * a + paper[k] * (1 - a))).join(',') + ')';
+	const [load, water] = _rapierPaintDip(id), a = _rapierPaintDipStrength(load, water), paper = _rapierPaintDipPaperCss();
+	const ink = 'color-mix(in srgb,rgb(' + color.map(c => Math.round(c * 255)).join(',') + ') ' + (a * 100).toFixed(2) + '%,' + paper + ')';
 	const h = Math.max(1.5, load * 13);
 	const jar = 'M6 5h12v12.5a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 17.5z';
 	return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
-		'<path d="' + jar + '" fill="rgb(' + paper.join(',') + ')" stroke="none"></path>' +
+		'<path d="' + jar + '" fill="' + paper + '" stroke="none"></path>' +
 		'<rect x="6" y="' + (20 - h).toFixed(1) + '" width="12" height="' + h.toFixed(1) + '" fill="' + ink + '" stroke="none"></rect>' +
 		'<path d="' + jar + '"></path><path d="M4 5h16"></path></svg>';
 }
@@ -846,32 +847,12 @@ function _rapierPaintDipField(canvas, color) {
 	const W = RAPIER_PAINT_DIP_FIELD_W, H = RAPIER_PAINT_DIP_FIELD_H;
 	canvas.width = W; canvas.height = H;
 	const ctx = canvas.getContext('2d'), img = ctx.createImageData(W, H), px = img.data;
-	const paper = _rapierPaintDipPaper();
+	const r = Math.round(color[0] * 255), g = Math.round(color[1] * 255), b = Math.round(color[2] * 255);
 	for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
 		const a = _rapierPaintDipStrength((H - 1 - y) / (H - 1), x / (W - 1)), q = (y * W + x) * 4;
-		for (let k = 0; k < 3; k++) px[q + k] = Math.round((color[k] * 255) * a + paper[k] * (1 - a));
-		px[q + 3] = 255;
+		px[q] = r; px[q + 1] = g; px[q + 2] = b; px[q + 3] = Math.round(a * 255);
 	}
 	ctx.putImageData(img, 0, 0);
-}
-function _rapierPaintDipPaper() {
-	const state = _rapierDrawState, surface = state.surface, root = document.documentElement;
-	const key = [root.className, document.body?.className, root.dataset.theme, root.style.colorScheme, globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches, surface?.className,
-		...['.rapier-draw-canvas', '.rapier-draw-stage'].map(sel => { const el = surface?.querySelector(sel); return el ? el.className?.baseVal ?? el.className : '-'; }),
-		...['.rapier-draw-canvas', '.rapier-draw-stage'].map(sel => surface?.querySelector(sel)?.getAttribute('style') || '')].join('|');
-	if (state.paintDipPaperKey !== key || !state.paintDipPaper) { state.paintDipPaper = _rapierPaintDipPaperRead(); state.paintDipPaperKey = key; }
-	return state.paintDipPaper;
-}
-function _rapierPaintDipPaperRead() {
-	for (const sel of ['.rapier-draw-canvas', '.rapier-draw-stage']) {
-		try {
-			const el = _rapierDrawState.surface?.querySelector(sel);
-			if (!el) continue;
-			const m = getComputedStyle(el).backgroundColor.match(/[\d.]+/g);
-			if (m && m.length >= 3 && (m.length < 4 || Number(m[3]) > 0.5)) return [Number(m[0]), Number(m[1]), Number(m[2])];
-		} catch (_) {}
-	}
-	return [255, 255, 255];
 }
 function _rapierPaintSyncSet() {
 	const set = _rapierDrawState.surface?.querySelector('[data-draw-act="paintSet"]'), word = set?.querySelector('.rapier-draw-btn-name');
@@ -889,14 +870,15 @@ function _rapierPaintDipSyncPanel(repaintSample = true) {
 	const panel = _rapierPaintDipPanel();
 	if (!panel || panel.hidden) { _rapierPaintSyncSet(); return; }
 	const id = _rapierPaintBrushId(), color = _rapierPaintColor(), [load, water] = _rapierPaintDip(id);
-	const paper = _rapierPaintDipPaper();
+	const paper = _rapierPaintDipPaperCss();
 	_rapierPaintSyncSet();
-	const pad = panel.querySelector('.rapier-draw-dip-pad'), knob = panel.querySelector('.rapier-draw-dip-knob'), track = panel.querySelector('.rapier-draw-dip-track');
+	const pad = panel.querySelector('.rapier-draw-dip-pad'), knob = panel.querySelector('.rapier-draw-dip-knob'), track = panel.querySelector('.rapier-draw-dip-track'), field = panel.querySelector('.rapier-draw-dip-field');
+	field.style.background = paper;
 	const ink = color.join(',');
-	if (panel.dataset.dipInk !== ink) { panel.dataset.dipInk = ink; _rapierPaintDipField(panel.querySelector('.rapier-draw-dip-field'), color); }
+	if (panel.dataset.dipInk !== ink) { panel.dataset.dipInk = ink; _rapierPaintDipField(field, color); }
 	track.style.transform = 'translate(calc((100% - 26px) * ' + water.toFixed(4) + '), calc((100% - 26px) * ' + (1 - load).toFixed(4) + '))';
 	const a = _rapierPaintDipStrength(load, water);
-	knob.style.setProperty('--rapier-dip-ink', 'rgb(' + [0, 1, 2].map(k => Math.round(color[k] * 255 * a + paper[k] * (1 - a))).join(',') + ')');
+	knob.style.setProperty('--rapier-dip-ink', 'color-mix(in srgb,rgb(' + color.map(c => Math.round(c * 255)).join(',') + ') ' + (a * 100).toFixed(2) + '%,' + paper + ')');
 	const word = _rapierPaintDipWord(id);
 	const label = panel.querySelector('.rapier-draw-dip-word');
 	if (label.textContent !== word) label.textContent = word;
@@ -938,7 +920,7 @@ function _rapierPaintDipOpen(open) {
 		if (row) row.hidden = true;
 		_rapierDrawState.surface.querySelector('[data-draw-act="' + which + '"]')?.setAttribute('aria-expanded', 'false');
 	}
-	panel.querySelector('.rapier-draw-dip-sample').style.background = 'rgb(' + _rapierPaintDipPaper().join(',') + ')';
+	panel.querySelector('.rapier-draw-dip-sample').style.background = _rapierPaintDipPaperCss();
 	_rapierPaintDipSyncPanel();
 	_rapierPaintUpdateStrip();
 	if (!panel.dataset.dipBound) {
@@ -1067,9 +1049,7 @@ async function _rapierPaintLosslessPieces(encodeBox, box, budget, depth = 0, sin
 async function _rapierPaintRasterCanvas(dataUrl) {
 	const match = /^data:([^;,]+)(;base64)?,([\s\S]*)$/.exec(String(dataUrl || ''));
 	if (!match) throw new Error('not a picture data URL');
-	const raw = match[2] ? atob(match[3]) : decodeURIComponent(match[3]);
-	const bytes = new Uint8Array(raw.length);
-	for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+	const bytes = match[2] ? Uint8Array.fromBase64(match[3]) : Uint8Array.from(decodeURIComponent(match[3]), c => c.charCodeAt(0));
 	const bitmap = await createImageBitmap(new Blob([bytes], {type: match[1]}));
 	const canvas = document.createElement('canvas');
 	canvas.width = bitmap.width; canvas.height = bitmap.height;
@@ -1606,11 +1586,10 @@ function _rapierPaintWorker(layer) {
 }
 function _rapierPaintEncodeRevision(layer, keep = false, {retire = false, release = false, custody = false, compressor = true, peek = false} = {}) {
 	const state = _rapierDrawState, owner = compressor ? _rapierPaintWorker(layer) : null;
-	let resolve, reject;
 	layer.pngSerial = (layer.pngSerial || 0) + 1;
 	const job = {id: layer.pngSerial, keep, custody, retire, release, place: _rapierPaintPlace(layer), px: null, box: null, raster: null, shown: null, empty: false, revision: 0, read: null, replay: peek ? _rapierPaintPeekReplay(layer.surface) : layer.surface.takeReplay?.() ?? null,
 		stored: !!layer.nextFlip, stroke: layer.flipStroke, brushId: layer.brushId, worker: owner?.worker, url: owner?.url, session: state.session,
-		promise: new Promise((ok, no) => { resolve = ok; reject = no; }), resolve: () => resolve(), reject: error => reject(error)};
+		...Promise.withResolvers()};
 	job.promise.catch(() => {});
 	if (layer.mode !== 'water') job.surface = layer.surface;
 	const readout = layer.mode === 'water' ? globalThis.__rapierWaterStats : null;
@@ -2285,7 +2264,7 @@ function _rapierPaintReplaceDisplay(layer, meta) {
 function _rapierPaintDisplay(layer, reply) {
 	const canvas = layer.canvas, meta = reply.meta, patch = reply.patch;
 	if (!canvas || layer.surface?.gone) { reply.display?.bitmap?.close(); return; }
-	if (layer.gpuDisplay && layer.mode === 'water' && (reply.display?.bitmap || reply.display?.direct)) { _rapierPaintWaterFrame(layer, reply); return; }
+	if (layer.gpuDisplay && layer.mode === 'water' && (reply.display?.bitmap || reply.display?.direct)) { _rapierPaintWaterFrame(layer, reply); const timing = _rapierDrawState.paintTiming; if (timing && timing.seat && !timing.blit) timing.blit = performance.now(); return; }
 	if (layer.gpuDisplay) {
 		const display = reply.display;
 		if (display?.generation !== layer.surface.displayGeneration) return;
@@ -2317,6 +2296,8 @@ function _rapierPaintDisplay(layer, reply) {
 		else if (layer.adoptWait !== display.canvasGeneration) layer.surface.adoptDisplay(display.canvasGeneration);
 		if (layer.setPending) { layer.setPending = false; _rapierPaintAfterFrame(_rapierPaintSyncSet); }
 		if (meta.bounds && _rapierPaintFrameReadable === null) _rapierPaintLearnReadback(layer, layer.canvas, meta.bounds);
+		const timing = _rapierDrawState.paintTiming;
+		if (timing && timing.seat && !timing.blit) timing.blit = performance.now();
 		return;
 	}
 	if (canvas.width !== meta.width || canvas.height !== meta.height) {
@@ -3052,6 +3033,7 @@ async function _rapierPaintInitStroke(evt, gesture, settings, geom) {
 		if (checkpoint === 'gone' || gone()) return;
 	}
 	delete layer.warmView;
+	layer.mount?.removeAttribute?.('data-paint-warm');
 	layer.setPending = true;
 	if (gesture.trail && !('base' in gesture.trail)) { gesture.trail.base = _rapierDrawHistoryRecipe(); gesture.trail.top = state.undoStack.at(-1); }
 	const id = settings.brushId, brush = _rapierPaintBrushFor(layer, id, settings);
@@ -3373,6 +3355,7 @@ async function _rapierPaintWaterRun(gesture, work) {
 	}
 }
 function _rapierPaintBegin(evt, gesture) {
+	_rapierDrawState.paintLayer?.mount?.removeAttribute?.('data-paint-warm');
 	const timing = _rapierDrawState.paintTiming = { begin: performance.now(), layer: 0, brush: 0, seat: 0, blit: 0, opened: false };
 	if (typeof _rapierWatercolorDemoSettings === 'function') _rapierWatercolorDemoSettings();
 	const settings = _rapierPaintAdmitSettings(gesture.eraseInk, gesture.tool), geom = _rapierDrawPointerGeometry();
@@ -3972,16 +3955,12 @@ function _rapierPaintSyncPaper() {
 	const choice = state.recipe?.paper;
 	const paper = choice === 'white' ? true : choice === 'black' ? false : _rapierPaintWanted();
 	const black = !paper && choice === 'black';
-	surface.querySelector('.rapier-draw-stage').style.backgroundColor = 'color-mix(in srgb,var(--draw-paper) 86%,var(--draw-paper-ink))';
 	surface.style.setProperty('--draw-paper', paper ? '#fff' : black ? '#000' : 'var(--color-bg)');
-	surface.style.setProperty('--draw-paper-ink', paper ? '#000' : black ? '#fff' : 'var(--color-text)');
 	_rapierPaintWarmTarget();
 	const same = paper === !!state.paper && black === !!state.paperBlack;
 	state.paper = paper; state.paperBlack = black;
 	if (typeof _rapierDrawSyncCanvasMenu === 'function') _rapierDrawSyncCanvasMenu();
 	if (same) return;
-	surface.classList.toggle('rapier-draw-surface--paper', paper);
-	surface.classList.toggle('rapier-draw-surface--black', black);
 	_rapierDrawGlyphCache.clear();
 	_rapierDrawUpdateInkBtn(); _rapierDrawUpdateShapeRow(); _rapierPaintUpdateStrip();
 	_rapierDrawRenderAll();
@@ -4001,7 +3980,11 @@ function _rapierPaintWarmTarget() {
 	if (target) { _rapierPaintRehydrateFor(target); return; }
 	if (!state.paintLayer && !state.recipe.shapes.length && !state.recipe.strokes.length) {
 		const view = _rapierPaintWarmView();
-		try { _rapierPaintOpenLayer().warmView = view; } catch (_) { _rapierPaintCloseLayer(); }
+		try {
+			const warmed = _rapierPaintOpenLayer();
+			warmed.warmView = view;
+			warmed.mount?.setAttribute?.('data-paint-warm', '');
+		} catch (_) { _rapierPaintCloseLayer(); }
 	}
 }
 

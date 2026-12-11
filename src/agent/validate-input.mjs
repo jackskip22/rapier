@@ -36,17 +36,21 @@ function declaredItems(schema, name) {
     for (const key of ['anyOf', 'oneOf', 'allOf']) (node[key] || []).forEach(visit);
   };
   visit(schema);
-  return {anyOf: found};
+  return found;
 }
-const dropNull = (object, names) => Object.fromEntries(Object.entries(object).filter(([name, value]) => value !== null || names.get(name) !== true));
 export function withoutNulls(args, schema) {
   if (!isPlain(args) || !isPlain(schema)) return args;
-  const kept = dropNull(args, nullAbsent(schema));
-  if (Array.isArray(kept.changes)) {
-    const names = nullAbsent(declaredItems(schema, 'changes'));
-    kept.changes = kept.changes.map(change => isPlain(change) ? dropNull(change, names) : change);
+  const names = nullAbsent(schema);
+  const entries = [];
+  for (const [name, value] of Object.entries(args)) {
+    if (value === null && names.get(name) === true) continue;
+    if (Array.isArray(value)) {
+      const items = declaredItems(schema, name);
+      const itemSchema = items.length === 1 ? items[0] : items.length ? {anyOf: items} : null;
+      entries.push([name, itemSchema ? value.map(entry => isPlain(entry) ? withoutNulls(entry, itemSchema) : entry) : value]);
+    } else entries.push([name, value]);
   }
-  return kept;
+  return Object.fromEntries(entries);
 }
 
 export function validateInput(schema, value, path = 'arguments', agent = false) {
@@ -67,7 +71,7 @@ export function validateInput(schema, value, path = 'arguments', agent = false) 
       return {path: firstPath ?? name, message, abbreviated: name !== field || detail !== reason};
     };
     const fits = fault => resultBytes(inputErrorResult({path: fault.path,
-      message: [...faults, fault.message].join('; '), omitted: omissionReserve})) <= TOOL_RESULT_BYTES;
+      message: [...faults, fault.message].join('. '), omitted: omissionReserve})) <= TOOL_RESULT_BYTES;
     let high = Math.min(TOOL_RESULT_BYTES, Math.max(field.length, reason.length)), fault = at(high);
     if (!fits(fault)) {
       let low = 0;
@@ -90,7 +94,12 @@ export function validateInput(schema, value, path = 'arguments', agent = false) 
         return false;
       }
     };
-    const shapes = branches => branches.every(branch => branch.required?.length) ? '; use one of ' + branches.map(branch => '{' + branch.required.join(', ') + '}').join(', ') : '';
+    const branchLabel = branch => branch.required?.length ? '{' + branch.required.join(', ') + '}'
+      : branch.anyOf?.every(b => b.required?.length) ? branch.anyOf.map(b => '{' + b.required.join(', ') + '}').join(' or ') : '';
+    const shapes = branches => {
+      const labels = branches.map(branchLabel);
+      return labels.every(Boolean) ? '. Use one of ' + labels.join(', ') : '';
+    };
     if (schema.oneOf && schema.oneOf.filter(matches).length !== 1) invalid('expected exactly one supported variant' + shapes(schema.oneOf));
     if (schema.anyOf && !schema.anyOf.some(matches)) invalid('expected a supported variant');
     if (schema.not && matches(schema.not)) invalid('forbidden field combination');
@@ -107,7 +116,7 @@ export function validateInput(schema, value, path = 'arguments', agent = false) 
     if (Array.isArray(type)) {
       if (value === null && type.includes('null')) return value;
       const actual = Array.isArray(value) ? 'array' : Number.isSafeInteger(value) && type.includes('integer') ? 'integer' : typeof value;
-      if (!type.includes(actual)) { invalid('unexpected type'); return; }
+      if (!type.includes(actual)) { invalid('expected ' + type.join(' or ')); return; }
       type = actual;
     }
     if (type === 'object') {
@@ -127,7 +136,7 @@ export function validateInput(schema, value, path = 'arguments', agent = false) 
       for (const key of required) if (!Object.hasOwn(properties, key) && !Object.hasOwn(value, key)) invalid('missing ' + key);
       for (const key of keys) if (!Object.hasOwn(properties, key)) {
         name(key);
-        if (schema.additionalProperties === false) invalid('unknown field ' + key + '; accepted: ' + Object.keys(properties).join(', '), schema['x-rapier-strict'] || agent ? path + '.' + key : path);
+        if (schema.additionalProperties === false) invalid('unknown field ' + key + '. Accepted: ' + Object.keys(properties).join(', '), schema['x-rapier-strict'] || agent ? path + '.' + key : path);
         else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
           const field = visit(schema.additionalProperties, value[key], path + '.' + key, depth + 1, key);
           if (admitted !== value) Object.defineProperty(admitted, key, {value: field, enumerable: true, configurable: true, writable: true});
@@ -159,16 +168,18 @@ export function validateInput(schema, value, path = 'arguments', agent = false) 
       if (schema.pattern && !new RegExp(schema.pattern).test(value)) invalid('string does not match ' + schema.pattern);
       if (length > maximum) invalid('string longer than ' + schema.maxLength);
     } else if (type === 'number') {
-      if (typeof value !== 'number' || !Number.isFinite(value) || value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity) || value <= (schema.exclusiveMinimum ?? -Infinity) || value >= (schema.exclusiveMaximum ?? Infinity)) invalid('number outside bounds');
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity) || value <= (schema.exclusiveMinimum ?? -Infinity) || value >= (schema.exclusiveMaximum ?? Infinity))
+        invalid('number outside bounds (' + (schema.minimum ?? 'any') + ' to ' + (schema.maximum ?? 'any') + ')');
     } else if (type === 'integer') {
-      if (!Number.isSafeInteger(value) || value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity) || value <= (schema.exclusiveMinimum ?? -Infinity) || value >= (schema.exclusiveMaximum ?? Infinity)) invalid('integer outside bounds');
+      if (!Number.isSafeInteger(value) || value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity) || value <= (schema.exclusiveMinimum ?? -Infinity) || value >= (schema.exclusiveMaximum ?? Infinity))
+        invalid('integer outside bounds (' + (schema.minimum ?? 'any') + ' to ' + (schema.maximum ?? 'any') + ')');
     } else if (type === 'boolean' && typeof value !== 'boolean') invalid('expected a boolean');
     if (schema.enum && !schema.enum.includes(value)) invalid('unknown value. Use ' + schema.enum.join(', '));
-    if (Object.hasOwn(schema, 'const') && schema.const !== value) invalid('unexpected value');
+    if (Object.hasOwn(schema, 'const') && schema.const !== value) invalid('expected ' + JSON.stringify(schema.const));
     return value;
   };
   const admitted = visit(schema, value, path);
-  if (faults.length) throw Object.assign(new Error(faults.join('; ')), {code: 'invalid_arguments', path: firstPath,
+  if (faults.length) throw Object.assign(new Error(faults.join('. ')), {code: 'invalid_arguments', path: firstPath,
     ...(omittedErrors || omittedDetails ? {omitted: {errors: omittedErrors, ...(omittedDetails ? {details: true} : {})}} : {})});
   return admitted;
 }

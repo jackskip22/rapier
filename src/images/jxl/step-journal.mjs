@@ -23,33 +23,36 @@ const byteReader = (length, subarray) => {
     return part[at - start];
   };
 };
-export const journalFact = (value, key) => value !== null && typeof value === 'object' && value[UNREAD] !== true ? value[key] : undefined;
-export const journalRequest = value => value !== null && typeof value === 'object' &&
+const sourceFacts = /* @__PURE__ */ new WeakMap();
+export const journalFact = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? () => undefined : (value, key) => value !== null && typeof value === 'object'
+  ? value[UNREAD] !== true ? value[key] : key === FACTS ? sourceFacts.get(value) : undefined : undefined;
+export const journalRequest = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? () => false : value => value !== null && typeof value === 'object' &&
   (Object.hasOwn(value, 'unit') || Object.hasOwn(value, 'unitDone') || Object.hasOwn(value, 'unitFailed'));
 const ACTIVE = /* @__PURE__ */ Symbol.for('rapier-jxl.journal.active');
-export function journalNext(steps, reply, journal) {
+export const journalNext = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? (steps, reply) => steps.next(reply) : function journalNext(steps, reply, journal) {
   const outer = globalThis[ACTIVE];
   globalThis[ACTIVE] = journal;
   try { return steps.next(reply); } finally { globalThis[ACTIVE] = outer; }
 }
 export const journalJoin = pieces => globalThis[ACTIVE].join(pieces);
 export const journalTool = name => globalThis[ACTIVE].tools[name];
-export const journalDone = value => { globalThis[ACTIVE]?.done?.(value); };
-export const journaling = () => !!globalThis[ACTIVE] && !globalThis[ACTIVE].plain;
+export const journalDone = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? () => {} : value => { globalThis[ACTIVE]?.done?.(value); };
+export const journaling = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? () => false : () => !!globalThis[ACTIVE] && !globalThis[ACTIVE].plain;
+export const journalInputScope = () => journaling() ? globalThis[ACTIVE].inputScope?.() ?? null : null;
 export const plainJournal = signal => ({plain: true, *step(name, run, save, kind) {
   if (signal.aborted) throw signal.reason;
   return kind === 2 ? yield* run() : run();
 }});
-export function* unit(name, run, save, tail = false, cold = false) {
+export const unit = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? function* (_name, run) { return run(); } : function* unit(name, run, save, tail = false, cold = false) {
   if (!globalThis[ACTIVE]) return run();
   return yield* globalThis[ACTIVE].step(name, run, save, 0, tail, cold);
 }
 export const PASSED = /* @__PURE__ */ Symbol.for('rapier-jxl.journal.passed');
-export function* carried(name, run, save, tail = false, cold = false) {
+export const carried = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? function* (_name, run) { return run(); } : function* carried(name, run, save, tail = false, cold = false) {
   if (!globalThis[ACTIVE]) return run();
   return yield* globalThis[ACTIVE].step(name, run, save, 1, tail, cold);
 }
-export function* stage(name, steps, save, whole = false, cold = false) {
+export const stage = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? function* (_name, steps) { return yield* steps(); } : function* stage(name, steps, save, whole = false, cold = false) {
   if (!globalThis[ACTIVE]) return yield* steps();
   return yield* globalThis[ACTIVE].step(name, steps, save, 2, whole, cold);
 }
@@ -71,7 +74,7 @@ function* savedStep(name, run, save, kind, flag, cold) {
   return value;
 }
 
-export async function journaled(journal, name, run) {
+export const journaled = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? (_journal, _name, run) => run() : async function journaled(journal, name, run) {
   if (!journal) return run();
   const saved = await journal({unit: name});
   if (saved && Object.hasOwn(saved, SAVED)) return saved[SAVED];
@@ -92,8 +95,8 @@ const spanOf = value => value !== null && typeof value === 'object' ? value[SPAN
 const spanInfo = (type, ref, offset, length) => Object.freeze({type, ref: Object.freeze([...ref]), offset, length});
 export const Unread = /* @__PURE__ */ (() => { class Unread extends Error { get [UNREAD]() { return true; } } return Unread; })();
 const READ = JOIN;
-export const readAll = values => (readEach(values.map(value => () => value?.[READ])), values);
-export function readEach(runs) {
+export const readAll = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? values => values : values => (readEach(values.map(value => () => value?.[READ])), values);
+export const readEach = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? runs => runs.map(run => run()) : function readEach(runs) {
   let unread = null;
   const out = runs.map(run => { try { return run(); } catch (error) { if (error?.[UNREAD] !== true) throw error; unread ??= error; } });
   if (unread) throw unread;
@@ -118,7 +121,7 @@ function lazyArray(Type, ref, offset, length, miss, borrow = null) {
   return proxy;
 }
 
-export function lazySource(length, miss, ranges = [], offset = 0, sourceRange = null) {
+export function lazySource(length, miss, ranges = [], offset = 0, sourceRange = null, facts = undefined) {
   const known = {length, byteLength: length, byteOffset: 0, BYTES_PER_ELEMENT: 1, constructor: Uint8Array};
   const span = spanInfo(TYPED.indexOf('Uint8Array'), ['source', 0], offset, length);
   const fail = () => { miss(offset || sourceRange ? `source:${offset}:${offset + length}` : 'source'); throw new Unread('unread source'); };
@@ -147,6 +150,7 @@ export function lazySource(length, miss, ranges = [], offset = 0, sourceRange = 
         : byte && typeof key === 'string' && /^(0|[1-9]\d*)$/.test(key) ? byte(Number(key)) : fail(),
     set: fail, has: fail, ownKeys: fail, getOwnPropertyDescriptor: fail, defineProperty: fail, deleteProperty: fail,
     getPrototypeOf: () => Uint8Array.prototype});
+  if (facts) sourceFacts.set(proxy, facts);
   return proxy;
 }
 export function lazyValue(kind, miss) {
@@ -155,7 +159,7 @@ export function lazyValue(kind, miss) {
   return new Proxy(target, {get: (_, key) => key === UNREAD ? true : key === SPAN || key === SLICE || key === 'then' ? undefined : fail(), set: fail, has: fail, ownKeys: fail,
     getOwnPropertyDescriptor: fail, defineProperty: fail, deleteProperty: fail, getPrototypeOf: () => proto});
 }
-export const unread = value => value?.[UNREAD] === true;
+export const unread = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? () => false : value => value?.[UNREAD] === true;
 function piecedBytes(list, rowBytes, rows, touched, known, scale = 1) {
   const length = rowBytes * rows, now = new Set();
   let whole = null;
@@ -222,7 +226,7 @@ export function joinedBytes(pieces, touched = () => {}, facts = undefined) {
   return view;
 }
 
-export function sliceBytes(value, begin, end) {
+export const sliceBytes = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? (value, begin, end) => value.subarray(begin, end) : function sliceBytes(value, begin, end) {
   const slice = value[SLICE];
   return slice ? slice(begin, end) : value.subarray(begin, end);
 }
@@ -336,13 +340,16 @@ export function decodeValue(meta, bytes, resolve = null, self = null, miss = nul
       return joinedBytes(pieces, touched);
     }
     if (v.p !== undefined) { if (!Number.isSafeInteger(v.p) || v.p < 0 || v.p >= made.length) throw invalid('unit value'); return made[v.p]; }
-    if (v.a) { const a = []; made.push(a); for (const item of v.a) a.push(walk(item)); return a; }
-    if (v.m) { const m = new Map(); made.push(m); for (const [key, item] of v.m) m.set(walk(key), walk(item)); return m; }
-    if (v.s) { const set = new Set(); made.push(set); for (const item of v.s) set.add(walk(item)); return set; }
+    if (v.a) { if (!Array.isArray(v.a)) throw invalid('unit value'); const a = []; made.push(a); for (const item of v.a) a.push(walk(item)); return a; }
+    if (v.m) { if (!Array.isArray(v.m)) throw invalid('unit value'); const m = new Map(); made.push(m); for (const pair of v.m) { if (!Array.isArray(pair) || pair.length !== 2) throw invalid('unit value'); m.set(walk(pair[0]), walk(pair[1])); } return m; }
+    if (v.s) { if (!Array.isArray(v.s)) throw invalid('unit value'); const set = new Set(); made.push(set); for (const item of v.s) set.add(walk(item)); return set; }
     if (v.o) {
+      if (!Array.isArray(v.o)) throw invalid('unit value');
       const o = {};
       made.push(o);
-      for (const [key, item] of v.o) {
+      for (const pair of v.o) {
+        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string') throw invalid('unit value');
+        const [key, item] = pair;
         if (key === '__proto__') Object.defineProperty(o, key, {value: walk(item), enumerable: true, writable: true, configurable: true});
         else o[key] = walk(item);
       }

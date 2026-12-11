@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {FRAME_PIXELS, FRAMES, PIXELS} from './frames.mjs';
-export {mediaKind, readAnimation, readVideo, videoPlan, FRAME_PIXELS, SECONDS} from './frames.mjs';
+export {mediaKind, readAnimation, readVideo, androidVideoReader, videoPlan, FRAME_PIXELS, SECONDS} from './frames.mjs';
 
 export const DELAY = Object.freeze({min: 1, max: 600000, start: 100});
 export const LOOPS = Object.freeze({min: 0, max: 65535});
@@ -71,7 +71,7 @@ export async function animationOf(frames, {size, scale, fit, align, loops = 0}, 
 	let last = null;
 	for (const frame of shown(frames)) {
 		signal?.throwIfAborted();
-		if (last && last.picture === frame.picture) { out[out.length - 1].duration += frame.duration; continue; }
+		if (last && last.picture === frame.picture) { out.at(-1).duration += frame.duration; continue; }
 		const lay = async picture => { const place = placement(picture, canvas, {fit, align}); return place.exact ? blit(picture, canvas, place) : draw(picture, canvas, place); };
 		const data = frame.picture.mix ? mixed(await lay(frame.picture.mix.a), await lay(frame.picture.mix.b), frame.picture.mix.t) : await lay(frame.picture);
 		out.push({data, duration: frame.duration});
@@ -106,7 +106,7 @@ export function fade(frames, ids, {count = FADE.count, ms = FADE.ms} = {}) {
 	const run = frames.filter(frame => !frame.skip && !frame.picture.mix && (!ids.size || ids.has(frame.id)));
 	if (run.length < 2) return {frames, made: new Set()};
 	const pairs = new Map(run.slice(0, -1).map((frame, at) => [frame.id, run[at + 1]]));
-	if (around) pairs.set(run[run.length - 1].id, run[0]);
+	if (around) pairs.set(run.at(-1).id, run[0]);
 	const out = [], made = new Set();
 	const between = (a, b) => Array.from({length: count}, (_, k) => {
 		const frame = {id: ++serial, picture: {width: a.picture.width, height: a.picture.height, mix: {a: a.picture, b: b.picture, t: (k + 1) / (count + 1)}}, duration: delayOf(ms), skip: false};
@@ -147,7 +147,7 @@ export function nudge(frames, ids, step) {
 	const at = frames.map((frame, index) => ids.has(frame.id) ? index : -1).filter(index => index >= 0);
 	if (!at.length) return frames;
 	if (step < 0) return at[0] === 0 ? frames : move(frames, ids, at[0] - 1);
-	return at[at.length - 1] === frames.length - 1 ? frames : move(frames, ids, at[at.length - 1] + 2);
+	return at.at(-1) === frames.length - 1 ? frames : move(frames, ids, at.at(-1) + 2);
 }
 export function reverse(frames, ids) {
 	const places = frames.map((frame, index) => !ids.size || ids.has(frame.id) ? index : -1).filter(index => index >= 0);
@@ -159,7 +159,7 @@ export function boomerang(frames, ids) {
 	const run = frames.filter(frame => !ids.size || ids.has(frame.id));
 	if (run.length < 3) return frames;
 	const back = run.slice(1, -1).reverse().map(frame => ({...frame, id: ++serial}));
-	const last = frames.lastIndexOf(run[run.length - 1]);
+	const last = frames.lastIndexOf(run.at(-1));
 	return [...frames.slice(0, last + 1), ...back, ...frames.slice(last + 1)];
 }
 export function pick(frames, {from = 1, to = frames.length, every = 1} = {}) {

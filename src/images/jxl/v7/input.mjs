@@ -5,6 +5,7 @@ import {image as imageWith, nativeBitmap, requirePNGReader, pngChunks, blobProfi
 import {profileSpace, profileIntent} from '../jfif.mjs';
 import {inspectICC} from '../icc-profile.mjs';
 import {withCost} from './ownership.mjs';
+import {bitmapReadable} from './canvas-2d.mjs';
 export {pixels, jpegDimensions, jpegBlobDimensions, jpegInfo, jpegBlobInfo, admitJpeg} from './input-native.mjs';
 
 export const image = (input, options, hooks = {}) => imageWith(input, options, hooks, readBlob);
@@ -13,12 +14,14 @@ async function readBlob(input, options, hooks, head, png) {
     const depth = head[24], colourType = head[25];
     const stated = depth !== 16 && hooks.deep && options?.readAs !== undefined && await statedColor(input, hooks.signal);
     if (depth === 16 || stated || hooks.deep && options?.readAs === undefined && (colourType === 4 || colourType === 6 ||
-        typeof createImageBitmap !== 'function' || await ownReadingChunk(input, hooks.signal) !== false)) {
+        !bitmapReadable() || await ownReadingChunk(input, hooks.signal) !== false)) {
       if (!stated) requirePNGReader(options, hooks);
       const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
       admitSize(view.getUint32(16), view.getUint32(20), hooks.maxPixels);
       const {readSource, orient} = await hooks.deep();
-      const result = await readSource(await blobBytes(input, hooks.signal), {maxPixels: hooks.maxPixels});
+      const rawPng = await blobBytes(input, hooks.signal);
+      if (!stated) input = null;
+      const result = await readSource(rawPng, {maxPixels: hooks.maxPixels, owned: true});
       check(hooks.signal);
       const space = stated && ownSpace(result);
       if (stated && space === 'srgb' && options.readAs === 'srgb') return nativeBitmap(input, options, hooks, browserPolicy(input, options, head, hooks));
@@ -28,14 +31,14 @@ async function readBlob(input, options, hooks, head, png) {
       return picture;
     }
   }
-  if (!png && head[0] === 255 && head[1] === 216 && typeof createImageBitmap !== 'function' && hooks.jpegPixels && options?.readAs === undefined) {
+  if (!png && head[0] === 255 && head[1] === 216 && !bitmapReadable() && hooks.jpegPixels && options?.readAs === undefined) {
     const picture = await hooks.jpegPixels(await blobBytes(input, hooks.signal), {maxPixels: hooks.maxPixels, signal: hooks.signal});
     check(hooks.signal);
     if (picture.data) withCost(picture.data, picture.data.byteLength);
     if (picture.icc) withCost(picture.icc, picture.icc.byteLength);
     return picture;
   }
-  const own = hooks.deep && typeof createImageBitmap === 'function' ? await ownProfile(input, head, hooks.signal) : null;
+  const own = typeof createImageBitmap === 'function' ? await ownProfile(input, head, hooks.signal) : null;
   if (own?.unread) {
     if (options?.exact) throw fail('JXL_UNSUPPORTED', `ICC ${own.unread}: pass pixels with icc or use lossy`);
   } else if (own) {
@@ -54,7 +57,7 @@ async function statedColor(blob, signal) {
   const chunks = await pngChunks(blob, signal);
   return !chunks || ['iCCP', 'cICP', 'gAMA', 'cHRM'].some(name => chunks.names.has(name));
 }
-async function ownProfile(blob, head, signal) {
+export async function ownProfile(blob, head, signal) {
   const found = await blobProfile(blob, head, signal);
   check(signal);
   if (!found) return null;

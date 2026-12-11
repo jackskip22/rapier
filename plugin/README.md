@@ -16,6 +16,8 @@ Everything is plain Markdown. Pictures, drawings and paintings are embedded insi
 
 Open source. Works offline with no install. No account, no tracking, no ads.
 
+Feedback: https://rapier.website/feedback
+
 ## Install
 
 Add the plugin, open its **Connectors** tab, and add or connect **Rapier** at `https://mcp.rapier.website/door/mcp`. No Rapier account or login is needed. The skills alone do not connect the tools.

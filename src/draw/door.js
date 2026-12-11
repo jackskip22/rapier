@@ -9,7 +9,7 @@ const RAPIER_DRAW_DOOR_AT_BIRTH = (() => { try {
 	const path = /^\/(draw|watercolor|paint)\/?$/.exec(String(location.pathname || ''))?.[1];
 	if (path) return path;
 	if (_rapierBareLaunch() && window.RapierPlatform?.environment?.app === 'watercolor') return 'watercolor';
-	return _rapierBareLaunch() && RapierPreferences.read('startIn') === 'paint' ? 'paint' : null;
+	return _rapierBareLaunch() && RapierPreferences.read('lastMode') === 'paint' ? 'paint' : null;
 } catch (_) { return null; } })();
 const RAPIER_DRAW_START_IN_PAINT = (() => { try {
 	return (RAPIER_DRAW_DOOR_AT_BIRTH === 'paint' || RAPIER_DRAW_DOOR_AT_BIRTH === 'watercolor' && window.RapierPlatform?.environment?.app === 'watercolor') && _rapierBareLaunch();
@@ -17,7 +17,7 @@ const RAPIER_DRAW_START_IN_PAINT = (() => { try {
 function _rapierBareLaunch() {
 	try {
 		return window.self === window.top && !RAPIER_HASH_AT_BIRTH && !location.search &&
-			!/^\/(?:notes|draw|watercolor|privacy|commercial|agents|paint|jxl|diff|markdown-to-pdf|markdown-to-word|word-to-markdown|pdf-to-markdown|diagrams)\/?$/.test(String(location.pathname || '')) &&
+			!/^\/(?:notes|draw|watercolor|privacy|commercial|agents|paint|jxl|diff|markdown-to-pdf|markdown-to-word|word-to-markdown|pdf-to-markdown|diagrams|signature)\/?$/.test(String(location.pathname || '')) &&
 			!document.getElementById('rapier-document') && globalThis.RAPIER_APPS_HOST !== true &&
 			typeof globalThis.RAPIER_PAIRED_DOCUMENT !== 'string' && !window.RapierPlatform?.files?.hasPendingBoot?.();
 	} catch (_) { return false; }
@@ -38,17 +38,17 @@ function _rapierHostFilePending() {
 }
 function _rapierYieldStartToExternalFile() {
 	try {
-		if (_rapierExternalFileRoute(RapierPreferences.read('startIn'), _rapierHostFilePending()) !== 'editor') return;
+		if (_rapierExternalFileRoute(RapierPreferences.read('lastMode'), _rapierHostFilePending()) !== 'editor') return;
 	} catch (_) { return; }
 	globalThis._rapierExternalFileToEditor = true;
 	globalThis._rapierDrawDoorYielded = true;
 	_rapierDrawStartClass(false);
-	try { document.documentElement.classList.remove('rapier-notes-start'); } catch (_) {}
+	try { document.documentElement.classList.remove('rapier-notes-start', 'rapier-jxl-start', 'rapier-signature-start'); } catch (_) {}
 }
 function _rapierDrawStartClass(on) { try { document.documentElement.classList.toggle('rapier-draw-start', on === true); } catch (_) {} }
 if (typeof window !== 'undefined' && RAPIER_DRAW_DOOR_AT_BIRTH && _rapierPartAvailable('drawing')) {
 	_rapierDrawStartClass(true);
-	_rapierPartWait('drawing').catch(error => { _rapierDrawStartClass(false); showToast(_rapierErrorWords(error, 'Couldn’t open Draw.'), 'error'); });
+	(RAPIER_DRAW_DOOR_AT_BIRTH === 'paint' && typeof _rapierPartAvailable === 'function' && _rapierPartAvailable('notes') && typeof RapierParts !== 'undefined' && !RapierParts.ready('notes') ? (RapierParts.need('notes').catch(() => {}), _rapierPartWait('drawing')) : _rapierPartWait('drawing')).catch(error => { _rapierDrawStartClass(false); showToast(_rapierErrorWords(error, 'Couldn’t open Draw.'), 'error'); });
 }
 if (typeof window !== 'undefined' && !RAPIER_DRAW_DOOR_AT_BIRTH && _rapierPartAvailable('drawing') && globalThis.RapierBenchSession?.active !== true &&
 		RAPIER_STORAGE_FORBIDDEN !== true) {
@@ -160,4 +160,148 @@ async function _rapierDrawLiquidResume() {
 		}
 	} catch (error) { console.warn('[rapier] liquid light still', error); }
 	finally { running.busy = false; }
+}
+
+function _rapierInkPenDoorInstall() {
+	const host = _rapierInkHost();
+	if (!host || host._rapierInkPen?.installed || host._rapierInkPenDoor) return;
+	const door = host._rapierInkPenDoor = { down: false, tool: 'pen', queue: [], active: null, hover: null, swallowClick: false, loading: null, teardown: null };
+	const stylusOn = () => RapierPreferences.read('inkStylus') !== 'off';
+	const inks = event => door.down ? door.tool !== 'scroll' : (event.pointerType === 'pen' && stylusOn());
+	const syncControls = () => {
+		host.style.touchAction = door.down && door.tool !== 'scroll' ? 'none' : '';
+		if (door.down) host.setAttribute('data-rapier-pen', door.tool); else host.removeAttribute('data-rapier-pen');
+		for (const button of document.querySelectorAll('[data-action="ink-pen"]')) button.setAttribute('aria-pressed', String(door.down));
+	};
+	const reset = () => {
+		if (door.active) { try { host.releasePointerCapture(door.active.down.pointerId); } catch (_) {} door.active = null; }
+		door.down = false; door.tool = 'pen'; door.queue.length = 0; door.hover = null;
+		syncControls();
+	};
+	const ensure = () => {
+		if (!_rapierPartAvailable('pen')) return;
+		door.loading ||= _rapierPartWait('pen', 'Pen').catch(() => { door.loading = null; reset(); });
+	};
+	const onHeadStart = event => {
+		const button = event.target instanceof Element ? event.target.closest('[data-action="ink-pen"]') : null;
+		if (button && _rapierPartAvailable('pen') && !RapierParts.ready('pen')) RapierParts.need('pen').catch(() => {});
+	};
+	const onPenClick = () => {
+		if (!_rapierPartAvailable('pen')) { void _rapierPartReady('pen', 'Pen'); return; }
+		door.down = !door.down;
+		if (!door.down) door.tool = 'pen';
+		if (door.down && host.contains(document.activeElement)) document.activeElement.blur();
+		syncControls();
+		void _rapierPartReady('pen', 'Pen').then(ready => { if (!ready && host._rapierInkPenDoor === door) reset(); });
+	};
+	const onStripClick = event => {
+		const button = event.target instanceof Element ? event.target.closest('[data-action]') : null;
+		if (!button) return;
+		const action = button.getAttribute('data-action');
+		if (action === 'ink-draw') door.tool = 'pen';
+		else if (action === 'ink-eraser') door.tool = door.tool === 'eraser' ? 'pen' : 'eraser';
+		else if (action === 'ink-scroll') door.tool = 'scroll';
+		else if (action === 'ink-done') { door.down = false; door.tool = 'pen'; }
+		else return;
+		event.preventDefault();
+		syncControls();
+	};
+	const onKey = event => {
+		if (event.key !== 'Escape' || !door.down) return;
+		event.preventDefault(); event.stopPropagation();
+		door.down = false; door.tool = 'pen';
+		syncControls();
+	};
+	const onDown = event => {
+		if (door.active && door.active.down.pointerType === 'touch' && !event.isPrimary && event.pointerType === 'touch') {
+			try { host.releasePointerCapture(door.active.down.pointerId); } catch (_) {}
+			door.active.canceled = true; door.active = null;
+			return;
+		}
+		if (event.isPrimary && door.active && door.active.down.pointerId !== event.pointerId) { door.active.canceled = true; door.active = null; }
+		if (!inks(event) || !event.isPrimary || (event.button !== 0 && !(event.pointerType === 'pen' && event.button === 5)) || door.active || !_rapierPartAvailable('pen')) return;
+		if (!door.down && _rapierUserMutationBlocked()) return;
+		const target = event.target;
+		const refused = door.down ? '.rapier-ink-layer' : 'button, input, textarea, select, a[href], .rapier-image-tools, .rapier-ink-layer';
+		if (target && target.closest && target.closest(refused)) return;
+		const entry = {
+			down: { pointerId: event.pointerId, pointerType: event.pointerType, isPrimary: true, button: event.button, buttons: event.buttons, clientX: event.clientX, clientY: event.clientY, target },
+			moves: [], up: null, canceled: false, downAt: door.down, toolAt: door.tool,
+		};
+		door.active = entry;
+		door.hover = null;
+		door.queue.push(entry);
+		try { host.setPointerCapture(event.pointerId); } catch (_) {}
+		event.preventDefault();
+		event.stopPropagation();
+		ensure();
+	};
+	const onMove = event => {
+		if (!door.active || event.pointerId !== door.active.down.pointerId) {
+			if (event.pointerType === 'pen' && !door.active && (event.buttons & 1) === 0 && inks(event) && _rapierPartAvailable('pen') && !_rapierUserMutationBlocked()) {
+				door.hover = { pointerId: event.pointerId, pointerType: 'pen', isPrimary: event.isPrimary, button: event.button, buttons: event.buttons, clientX: event.clientX, clientY: event.clientY, target: event.target };
+				ensure();
+			}
+			return;
+		}
+		const list = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
+		const samples = (list.length ? list : [event]).map(e => ({ clientX: e.clientX, clientY: e.clientY }));
+		door.active.moves.push({ pointerId: event.pointerId, pointerType: event.pointerType, button: event.button, buttons: event.buttons, clientX: event.clientX, clientY: event.clientY, samples });
+		event.preventDefault();
+		event.stopPropagation();
+	};
+	const onUp = event => {
+		if (!door.active || event.pointerId !== door.active.down.pointerId) return;
+		const entry = door.active;
+		door.active = null;
+		try { host.releasePointerCapture(event.pointerId); } catch (_) {}
+		entry.up = { pointerId: event.pointerId, pointerType: event.pointerType, button: event.button, buttons: event.buttons, clientX: event.clientX, clientY: event.clientY };
+		event.preventDefault();
+		event.stopPropagation();
+		door.swallowClick = true;
+		setTimeout(() => { door.swallowClick = false; }, 700);
+	};
+	const onCancel = event => {
+		if (!door.active || event.pointerId !== door.active.down.pointerId) return;
+		door.active.canceled = true;
+		door.active = null;
+	};
+	const onLeave = () => { door.hover = null; };
+	const onTouchStart = event => { if (door.down && door.tool !== 'scroll' && event.cancelable) event.preventDefault(); };
+	const onTouchMove = event => { if (door.active && event.cancelable) event.preventDefault(); };
+	const onContextMenu = event => { if (door.down && door.tool !== 'scroll') event.preventDefault(); };
+	const onClick = event => { if (!door.swallowClick) return; door.swallowClick = false; event.preventDefault(); event.stopPropagation(); };
+	const buttons = Array.from(document.querySelectorAll('[data-action="ink-pen"]'));
+	const strip = document.getElementById('ink-strip');
+	addEventListener('pointerdown', onHeadStart, true);
+	for (const button of buttons) button.addEventListener('click', onPenClick);
+	if (strip) strip.addEventListener('click', onStripClick);
+	document.addEventListener('keydown', onKey, { capture: true });
+	host.addEventListener('pointerdown', onDown, { capture: true });
+	host.addEventListener('pointermove', onMove, { capture: true });
+	host.addEventListener('pointerup', onUp, { capture: true });
+	host.addEventListener('pointercancel', onCancel, { capture: true });
+	host.addEventListener('lostpointercapture', onCancel);
+	host.addEventListener('pointerleave', onLeave);
+	host.addEventListener('touchstart', onTouchStart, { capture: true, passive: false });
+	host.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
+	host.addEventListener('contextmenu', onContextMenu, { capture: true });
+	host.addEventListener('click', onClick, { capture: true });
+	door.teardown = () => {
+		removeEventListener('pointerdown', onHeadStart, true);
+		for (const button of buttons) button.removeEventListener('click', onPenClick);
+		if (strip) strip.removeEventListener('click', onStripClick);
+		document.removeEventListener('keydown', onKey, { capture: true });
+		host.removeEventListener('pointerdown', onDown, { capture: true });
+		host.removeEventListener('pointermove', onMove, { capture: true });
+		host.removeEventListener('pointerup', onUp, { capture: true });
+		host.removeEventListener('pointercancel', onCancel, { capture: true });
+		host.removeEventListener('lostpointercapture', onCancel);
+		host.removeEventListener('pointerleave', onLeave);
+		host.removeEventListener('touchstart', onTouchStart, { capture: true });
+		host.removeEventListener('touchmove', onTouchMove, { capture: true });
+		host.removeEventListener('contextmenu', onContextMenu, { capture: true });
+		host.removeEventListener('click', onClick, { capture: true });
+		if (host._rapierInkPenDoor === door) delete host._rapierInkPenDoor;
+	};
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {PaintSurface, PaintBrush, paintStroke, paintStrokeGpu} from './paint.mjs';
 import {oilTimedArgs} from './oil-material.mjs';
-import {PaintStrokeHistory, copyPaintState, snapshotPaintState} from './paint-history.mjs';
+import {PaintStrokeHistory, copyPaintState, snapshotPaintState} from './paint-checkpoint.mjs';
 import {AgentPaintRun, admitAgentStrokes, prepareAgentPainting, prepareAgentLayerPainting, encodeAgentPainting, agentPaintReplayRun, replayAgentPainting, setPaintReplayGpu, agentStrokesUseOil, paintReplayUsesOil, requireOilGpu, agentStrokesUseFlat, paintReplayUsesFlat, requireFlatGpu} from './agent-paint.mjs';
 import {sha256Yielding} from '../notes/integrity.mjs';
 import {createPaintRowPool, PAINT_SPLIT_PIXELS} from './paint-parallel.mjs';

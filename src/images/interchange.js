@@ -23,7 +23,7 @@ async function _rapierMathOfferAnswered(canonical, {loadMath = false, signal = n
 async function _rapierPrepareInterchangeContext(options, captured, progress = null) {
   const work = options?.work || captured?.work || null;
   let parsed;
-  const offlinePage = ['share', 'standalone', 'page'].includes(options?.kind) || ['html', 'html-standalone'].includes(options?.format);
+  const offlinePage = ['share', 'standalone', 'page'].includes(options?.kind) || options?.format === 'html';
   let snapshot = captured || {canonical: _rapierGetCanonicalText(), metadata: _rapierGetDocumentMetadata(), plain: _rapierPlainLayout()};
   if (snapshot.metadata.docKind === 'markdown' && !options?.comparison) snapshot = await _rapierInterchangeFonts(snapshot, offlinePage);
   work?.signal?.throwIfAborted();
@@ -259,6 +259,10 @@ async function _rapierAppendImportedImageAssets(source, pending, work) {
 }
 
 async function _rapierReadTextPackDocument(file, options = {}) {
+  if (!globalThis.RapierImageArchive && typeof RapierParts !== 'undefined') {
+    if (typeof _rapierPartReady === 'function') { if (!await _rapierPartReady('archive', 'Archive')) throw new DOMException('Import canceled', 'AbortError'); }
+    else await RapierParts.need('archive');
+  }
   const {profile} = options;
   const work = options.work || globalThis.RapierImageArchive.createImportWork(options);
   const bundle = await globalThis.RapierImageArchive.openTextBundle(file, {work});
@@ -309,6 +313,7 @@ async function _rapierReadTextPackDocument(file, options = {}) {
         const input = {...record, bytes: await bundle.readAsset(path)};
         const conversion = {input, title, signal: work.signal,
           progress: fraction => { work.check(); work.onProgress?.({fraction: .2 + .6 * (completed + fraction) / destinations.length}); }};
+        if ((mime === 'image/svg+xml' ? typeof _rapierNormaliseVector : typeof _rapierNormaliseRaster) !== 'function' && typeof RapierParts !== 'undefined' && RapierParts.has('imagetools')) await RapierParts.need('imagetools');
         const normalized = mime === 'image/svg+xml' ? await _rapierNormaliseVector(null, conversion) :
           await _rapierNormaliseRaster(null, profile, null, conversion);
         const {id, label, url, title: assetTitle} = normalized.asset;

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 import {wideLevels} from './color-bytes.mjs';
-import {kernelModule, compileKernels, kernelsSupported, kernelInstance, arenaHolder, growArena, tryGrowArena, takeArena, SHAPE_END} from './kernel-runtime.mjs';
+import {kernelModule, compileKernels, kernelsSupported, kernelInstance, arenaHolder, growArena, tryGrowArena, takeArena, ARENA_FLOOR, ARENA_LIMIT, arenaEnd, arenaTop, SHAPE_END} from './kernel-runtime.mjs';
 import {fault, outOfMemory} from './fault.mjs';
 import {BitWriter} from './bits.mjs';
 import {wasmRefused, wasmRequired} from './capture-wasm-error.mjs';
 import {weightedTables} from './weighted-policy.mjs';
 import {kernelHooks} from './kernel-hooks.mjs';
 import {RGB8_THRESHOLDS} from './rgb8-thresholds.mjs';
-import {inCall, onCallEnd} from './call-scope.mjs';
+import {inCall, onCallEnd, onTransientDrop} from './call-scope.mjs';
 import {U8, I8, U16, I16, U32, I32, F32, F64, U8C, align16, rows2d, rowsOut, lay, drainBits, kernelCaller, into, both, rect, out, outUpTo, room, made} from './kernel-call.mjs';
 
 const outside = () => { throw fault('JXL_INTERNAL', 'capture-kernels:outside-bounds'); };
@@ -19,7 +19,7 @@ const writerOk = w => !w || w instanceof BitWriter && w.write === BitWriter.prot
 export const WEIGHTED_BANDS = [-200, -100, -50, -25, -12, -6, -3, -1, 0, 2, 4, 7, 13, 26, 51, 101, 201];
 export const WEIGHTED_CONTEXT = /* @__PURE__ */ U8.from({length: 511}, (_, i) => WEIGHTED_BANDS.filter(cut => cut < i - 255).length);
 export const LOG_MANTISSA = /* @__PURE__ */ U8.of(0, 1, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 22, 23, 24, 25, 26, 27, 27, 28, 29, 30, 31, 31);
-export const SCAN_WORDS = 1 << 21;
+const SCAN_WORDS = 1 << 21;
 export const INTEGER_WORDS = [U8, U8C, I8, U16, I16, U32, I32];
 
 const MEMORY_BYTES = 640 * 65536;
@@ -27,7 +27,10 @@ const P = 65536, DIV = 16, WEIGHTS = 272, BANDS = 32768, CONTEXTS = 33280, LOG =
 export const kernelFail = cause => wasmRefused() ? wasmRequired(cause)
   : Object.assign(new Error('capture kernel: unavailable', {cause}), {code: 'JXL_WASM'});
 
-let compiled, engine, simd, resident, holder = null, base = P, held = null, pageIndices = null, aux = null, boxLinesCopy = 0;
+let compiled, engine, simd, resident, holder = null, base = P, lastWeightedBase = P, held = null, pageIndices = null, aux = null, boxLinesCopy = 0;
+const freeBase = () => arenaTop() > ARENA_FLOOR ? align16(arenaTop()) : P;
+const workBase = () => Math.max(base, freeBase());
+const workEnd = () => Math.min(ARENA_LIMIT, Math.max(freeBase(), held?.at ?? P) + MEMORY_BYTES - P);
 let buf, u8, i16, u16, i32, u32, f64;
 const LITTLE = new U8(new U32([1]).buffer)[0] === 1;
 const sync = () => {
@@ -57,7 +60,8 @@ function tables(memory) {
   for (let c = 0; c < 16; c++) b[CONTEXTS + 255 + c] = c;
   b.set(LOG_MANTISSA, LOG);
 }
-export function captureRelease() { resident = null; held = null; base = P; }
+onTransientDrop(() => { captureRelease(); engine = buf = u8 = i16 = u16 = i32 = u32 = f64 = null; });
+export function captureRelease() { resident = null; held = null; base = freeBase(); }
 export function captureLetGo() { pageIndices = null; aux = null; }
 export function releaseMaskArena() { aux = null; }
 
@@ -65,19 +69,20 @@ function ready() {
   if (!engine) {
     const {memory, exports} = kernelInstance();
     tables(memory);
-    holder ??= arenaHolder(captureRelease, null, () => tables(engine.memory), () => { engine = buf = null; });
+    holder ??= arenaHolder(captureRelease, null, () => tables(engine.memory), () => { engine = buf = u8 = i16 = u16 = i32 = u32 = f64 = null; });
     engine = {...exports, memory};
   }
   takeArena(holder);
+  if (!held) base = freeBase();
   sync();
 }
 function reserve(bytes) { resident = null; growArena(bytes); sync(); }
 const heldAt = words => held && words.buffer === held.b && words.byteOffset >= held.o && words.byteOffset + words.byteLength <= held.e
-  ? P + words.byteOffset - held.o : -1;
+  ? held.at + words.byteOffset - held.o : -1;
 
 const fail = e => { throw e?.code ? e : kernelFail(e); };
 function run(work) { requireCaptureKernels(); try { ready(); return work(); } catch (e) { fail(e); } }
-const shared = fn => { requireCaptureKernels(); ready(); const at = fn(base); reserve(at.end); return {k: engine, at}; };
+const shared = fn => { requireCaptureKernels(); ready(); const at = fn(workBase()); reserve(at.end); return {k: engine, at}; };
 
 function getAux(endBytes, maskErr) {
   requireCaptureKernels();
@@ -100,8 +105,8 @@ function getAux(endBytes, maskErr) {
 }
 function maskArena(fn) {
   requireCaptureKernels();
-  const s = fn(align16(base));
-  if (s.end <= MEMORY_BYTES) { ready(); reserve(s.end); return {k: engine, at: s}; }
+  const inBump = arenaTop() > ARENA_FLOOR, s = fn(align16(workBase()));
+  if (s.end <= (inBump ? 65536 * 65536 : MEMORY_BYTES)) { ready(); reserve(s.end); return {k: engine, at: s}; }
   const at = fn(P);
   return {k: getAux(at.end, 1), at};
 }
@@ -130,10 +135,12 @@ export function captureHold(words) {
   captureRelease();
   if (!(words instanceof U32) || words.length > SCAN_WORDS || !prepareCaptureKernels()) return false;
   try {
-    ready(); reserve(P + words.length * 4 + 16);
-    u32.set(words, P >> 2);
-    held = {b: words.buffer, o: words.byteOffset, e: words.byteOffset + words.byteLength};
-    base = P + (words.length * 4 + 16 & ~15);
+    ready();
+    const at = base;
+    reserve(arenaEnd(at, words.byteLength + 16));
+    u32.set(words, at >> 2);
+    held = {b: words.buffer, o: words.byteOffset, e: words.byteOffset + words.byteLength, at};
+    base = at + (words.byteLength + 16 & ~15);
     return true;
   } catch { captureRelease(); return false; }
 }
@@ -146,17 +153,18 @@ export function captureWeighted(w, _t, plane, width, height, offset, _c, residua
       !prepareCaptureKernels()) return false;
   try {
     ready();
-    if (y0 && !(y0 === 8 && resident?.b === plane.buffer && resident.o === plane.byteOffset && resident.w === width && resident.h === height && resident.base === base)) y0 = 0;
-    const cap = keep > 2 ? width * keep : n, res = base + cap * 4, prop = base + cap * 8, st = base + cap * 12,
+    const b0 = lastWeightedBase = workBase();
+    if (y0 && !(y0 === 8 && resident?.b === plane.buffer && resident.o === plane.byteOffset && resident.w === width && resident.h === height && resident.base === b0)) y0 = 0;
+    const cap = keep > 2 ? width * keep : n, res = b0 + cap * 4, prop = b0 + cap * 8, st = b0 + cap * 12,
       sPlane = st + (width + 2) * 40, sVal = align16(sPlane + n * 2), sCtx = align16(sVal + n * 2);
     reserve(keep > 1 ? sCtx + n + 16 : sPlane);
-    if (!y0) { set32(plane, base, n); i32.fill(0, st >> 2, (st >> 2) + (width + 2) * 10); }
-    else i32.set(plane.subarray(y0 * width, n), (base >> 2) + y0 * width);
-    if (y0 < height) engine.captureWeighted(base + y0 * width * 4, width, height, offset, res + y0 * width * 4, prop + y0 * width * 4, y0, 0, 0, DIV, WEIGHTS, st);
+    if (!y0) { set32(plane, b0, n); i32.fill(0, st >> 2, (st >> 2) + (width + 2) * 10); }
+    else i32.set(plane.subarray(y0 * width, n), (b0 >> 2) + y0 * width);
+    if (y0 < height) engine.captureWeighted(b0 + y0 * width * 4, width, height, offset, res + y0 * width * 4, prop + y0 * width * 4, y0, 0, 0, DIV, WEIGHTS, st);
     if (!(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && keep > 1) {
       i16.set(plane.subarray(0, n), sPlane >> 1);
       engine.smooth(sPlane, width, 0, height, sVal, sCtx);
-      if (keep > 2 && height === 8) resident = {b: plane.buffer, o: plane.byteOffset, w: width, h: keep, base};
+      if (keep > 2 && height === 8) resident = {b: plane.buffer, o: plane.byteOffset, w: width, h: keep, base: b0};
       return {residuals: new U32(buf, res, n), properties: new I32(buf, prop, n), values: new U16(buf, sVal, n), contexts: new U8(buf, sCtx, n)};
     }
     if (!keep) {
@@ -174,7 +182,7 @@ export function captureStripMargin(plane, width, height, keep = 2) {
   if (keep < 2) throw fault('JXL_INTERNAL', 'capture-kernels:smooth-residuals');
   return run(() => {
     const stripN = width * 8, countsOff = (keep > 2 ? width * keep : stripN) * 12 + (width + 2) * 40 + 2 * align16(stripN * 2) + stripN + 31 & ~15;
-    if (base + countsOff + 17424 > MEMORY_BYTES) captureRelease();
+    if (base + countsOff + 17424 > workEnd()) captureRelease();
     const sCnt = base + countsOff, wCnt = sCnt + 8192, totals = wCnt + 9216;
     reserve(totals + 16);
     u8.fill(0, sCnt, totals + 16);
@@ -197,7 +205,7 @@ export function captureResidualCopies2d(planes, width, height) {
   if (width < 8 || height < 8) return false;
   requireCaptureKernels(); ready();
   const n = width * 8;
-  if (base + n * 5 + 64 > MEMORY_BYTES) captureRelease();
+  if (base + n * 5 + 64 > workEnd()) captureRelease();
   return inSpace([room(n * 2), room(n * 2), room(n), room(8, 1)], (k, [samples, values, contexts, totals]) => {
     for (const p of planes) {
       i16.set(p.subarray(0, n), samples >> 1);
@@ -209,9 +217,38 @@ export function captureResidualCopies2d(planes, width, height) {
   });
 }
 
-export const capturePrices = (configs, {values, counts}, distance = false) =>
-  (!(values instanceof I32) || !(counts instanceof U32) || values.length !== counts.length || values.length > 1 << 20 ||
-    configs.length < 1 || configs.length > 64) ? outside() : call(k => k.prices, [values, counts, values.length, configRows(configs), configs.length, distance ? 1 : 0, room(131072), room(4096), LOG, out(F64, configs.length * 2)])[1];
+const priceCfgScratch = /* @__PURE__ */ new I32(256);
+function runPrices(cfgRows, m, values, counts, distance, copyResult) {
+  const n = values.length;
+  return run(() => {
+    const [vAt, cAt, cfgAt, freqs, used, outAt, end] = lay(base, [n * 4, n * 4, m * 16, 131072, 4096, m * 16]);
+    reserve(end);
+    if (n) { i32.set(values, vAt >> 2); u32.set(counts, cAt >> 2); }
+    i32.set(cfgRows.length === m * 4 ? cfgRows : cfgRows.subarray(0, m * 4), cfgAt >> 2);
+    engine.prices(vAt, cAt, n, cfgAt, m, distance ? 1 : 0, freqs, used, LOG, outAt);
+    return copyResult ? f64.slice(outAt >> 3, (outAt >> 3) + m * 2) : new F64(buf, outAt, m * 2);
+  });
+}
+export function capturePrices(configs, {values, counts}, distance = false) {
+  const m = configs.length;
+  if (!(values instanceof I32) || !(counts instanceof U32) || values.length !== counts.length || values.length > 1 << 20 ||
+      m < 1 || m > 64) outside();
+  for (let k = 0; k < m; k++) { const c = configs[k]; priceCfgScratch[k * 4] = c.split; priceCfgScratch[k * 4 + 1] = c.msb; priceCfgScratch[k * 4 + 2] = c.lsb; priceCfgScratch[k * 4 + 3] = c.splitToken; }
+  return runPrices(priceCfgScratch, m, values, counts, distance, true);
+}
+export function capturePricesView(configs, {values, counts}, distance = false) {
+  const m = configs.length;
+  if (!(values instanceof I32) || !(counts instanceof U32) || values.length !== counts.length || values.length > 1 << 20 ||
+      m < 1 || m > 64) outside();
+  for (let k = 0; k < m; k++) { const c = configs[k]; priceCfgScratch[k * 4] = c.split; priceCfgScratch[k * 4 + 1] = c.msb; priceCfgScratch[k * 4 + 2] = c.lsb; priceCfgScratch[k * 4 + 3] = c.splitToken; }
+  return runPrices(priceCfgScratch, m, values, counts, distance, false);
+}
+export function captureAnsPrices(cfgRows, {values, counts}, distance = false) {
+  const m = cfgRows.length >> 2;
+  if (!(cfgRows instanceof I32) || !(values instanceof I32) || !(counts instanceof U32) || values.length !== counts.length ||
+      values.length > 1 << 20 || m < 1 || m > 256) outside();
+  return runPrices(cfgRows, m, values, counts, distance, false);
+}
 
 const searches = [];
 onCallEnd(() => {}, () => { searches.length = 0; });
@@ -219,17 +256,17 @@ export function captureCopies(values, stride, origin, width, height, contexts, d
   try {
     requireCaptureKernels();
     const n = width * height, smooth = !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && values instanceof I16;
-    if (!(values instanceof U16 || smooth && stride === width && !origin && !contexts) ||
+    if (!(values instanceof U16 || !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && smooth && stride === width && !origin && !contexts) ||
         width < 1 || height < 1 || width > 16384 || n > 1 << 20 || stride < width || origin < 0 ||
         origin + (height - 1) * stride + width > values.length || contexts !== null && !(contexts instanceof U8 && contexts.length >= n) ||
         !(spatial instanceof U8) || spatial.length > width * 8 + 64 || depth < 0 || depth > 64 || minimum < 1 || scale < 1 || scale > 2 ||
         lazyUnder < 0 || lazyUnder > 1 << 30 || nice < 1 || nice > 1 << 30)
       outside();
-    const hasCtx = smooth || Boolean(contexts), words = n + 1 >> 1;
+    const hasCtx = (!(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && smooth) || Boolean(contexts), words = n + 1 >> 1;
     const key = hasCtx ? null : `${width},${height},${depth},${minimum},${scale},${lazyUnder},${nice},${spatial.length}`;
     return inSpace([spatial, room(SCRATCH), room(depth ? HEADS : 0), room(n * 2 + 19 & ~3), room(depth ? n * 4 : 0), room(n * 4), room(n * 4), room(n + 20 + words * 4)],
       (k, [flags, scratch, heads, at, chain, val, dist, ctx]) => {
-        if (smooth) { i16.set(values.subarray(0, n), val >> 1); k.smooth(val, width, 0, height, at, ctx); }
+        if (!(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && smooth) { i16.set(values.subarray(0, n), val >> 1); k.smooth(val, width, 0, height, at, ctx); }
         else { rows2d(u16, values, stride, origin, 0, width, height, 1, at >> 1); if (contexts) u8.set(contexts.subarray(0, n), ctx); }
         const same = key && inCall() && searches.find(s => s.key === key), kept = ctx + n + 19 & ~3;
         if (same && (u16[(at >> 1) + n] = 0, u16.set(same.values, kept >> 1), k.peelEqual(at, kept, words)))
@@ -297,8 +334,8 @@ export function capturePageGroupStats(words, stride, x, y, width, height, rowSte
   if (!(words instanceof U32) || ![stride, x, y, width, height, rowStep].every(Number.isInteger) ||
       x < 0 || y < 0 || width < 1 || height < 1 || width > 1024 || height > 1024 ||
       x + width > stride || (y + height - 1) * stride + x + width > words.length || rowStep < 1 || rowStep > 32) outside();
-  const at = heldAt(words), direct = at >= 0 && base + 32832 <= MEMORY_BYTES;
-  if (!direct && base + width * height * 4 + 32832 > MEMORY_BYTES) captureRelease();
+  const at = heldAt(words), direct = at >= 0 && base + 32832 <= workEnd();
+  if (!direct && base + width * height * 4 + 32832 > workEnd()) captureRelease();
   return call(k => k.pageGroupStats,
     [direct ? at + 4 * (y * stride + x) : made(U32, width * height, to => rows2d(to, words, stride, x, y, width, height)),
       direct ? stride : width, width, height, room(32768), out(U32, 12), rowStep])[1];
@@ -308,7 +345,7 @@ export function captureBlockHashes(words, width, height) {
   if (width < 8 || height < 8 || words.length < width * height) outside();
   requireCaptureKernels(); ready();
   const blocks = (width >> 3) * (height >> 3), at = heldAt(words);
-  return base + (at >= 0 ? 0 : width * height * 4) + blocks * 4 + 32 > MEMORY_BYTES ? null
+  return base + (at >= 0 ? 0 : width * height * 4) + blocks * 4 + 32 > workEnd() ? null
     : call(k => k.blockHashes, [at >= 0 ? at : into(U32, words, width * height), width, height, out(U32, blocks)])[1];
 }
 
@@ -320,8 +357,16 @@ export function captureKeyCounts(keys, hn) {
 }
 
 const ANS_WINDOW = 1 << 16;
+const ANS_RECIP = /* @__PURE__ */ (() => {
+  const r = new U32(8194);
+  for (let f = 1; f <= 4096; f++) {
+    const m = (17592186044415n + BigInt(f)) / BigInt(f);
+    r[f * 2] = Number(m & 0xffffffffn); r[f * 2 + 1] = Number(m >> 32n);
+  }
+  return r;
+})();
 const captureAnsRegion = (histograms, most, above = 0, raws = most) => {
-  const tabs = align16(base), tags = align16(Math.max(tabs + histograms * 9232, above)), bits = tags + most * 4;
+  const tabs = align16(workBase()), tags = align16(Math.max(tabs + histograms * 12288, above)), bits = tags + most * 4;
   return {tabs, tags, bits, end: align16(bits + raws * 4), most, histograms};
 };
 
@@ -338,15 +383,24 @@ export function captureAnsTokens(models, index, configs, copy, histograms, most)
       reserve(region.bits + 16);
       i32[cur >> 2] = region.bits;
       let at = 0;
-      for (const m of models) for (let from = 0; from < m.count; from += win) {
+      let distZeroed = 0;
+      for (const m of models) {
+        const zDist = isZeroDistances(m.pieceDistance);
+        if (zDist) {
+          const needZero = Math.min(m.count, win);
+          if (needZero > distZeroed) { i32.fill(0, (dists >> 2) + distZeroed, (dists >> 2) + needZero); distZeroed = needZero; }
+        } else distZeroed = 0;
+        for (let from = 0; from < m.count; from += win) {
         const to = Math.min(m.count, from + win);
         if (i32[cur >> 2] + (to - from) * 8 > buf.byteLength) reserve(i32[cur >> 2] + (to - from) * 8);
-        i32.set(m.pieceValue.subarray(from, to), vals >> 2); i32.set(m.pieceDistance.subarray(from, to), dists >> 2);
+        i32.set(m.pieceValue.subarray(from, to), vals >> 2);
+        if (!zDist) i32.set(m.pieceDistance.subarray(from, to), dists >> 2);
         u8.set(m.pieceContext.subarray(from, to), ctxs);
         const w = k.ansTokens(vals, dists, ctxs, to - from, hmap + m.base * 4, cfg, offset, copy ? Math.min(copy.minSymbol, 256) : 256, lengthConfig,
           dCfg, copy ? copy.minSymbol : 0, copy?.spatial ? 1 : 0, sLen, sCodes, region.tags + at * 4, cur, 0, freqs);
         if (w < 0) return null;
         if ((at += w) > most) outside();
+        }
       }
       const counts = u32s(freqs, hn * 256);
       return {n: at, region: {...region, end: align16(i32[cur >> 2])}, freqs: Array.from({length: hn}, (_, h) => counts.subarray(h * 256, (h + 1) * 256))};
@@ -430,6 +484,42 @@ export function captureNativeFill(planes, words, stride, x0, y0, w, h, fill) {
 }
 
 const DISTINCT_SLOTS = 1 << 18, DISTINCT_BAND = 1 << 20;
+export function captureRgbaShape(keys, width, height, stride, origin, grey, opaque) {
+  let flags = (opaque ? 1 : 0) | (grey ? 2 : 0);
+  if (!flags || width < 1 || height < 1) return {grey: !!(flags & 2), opaque: !!(flags & 1)};
+  return run(() => {
+    if (stride === width) {
+      const total = width * height, span = origin === 0 && keys.length === total ? keys : keys.subarray(origin, origin + total);
+      const at = heldAt(span);
+      if (at >= 0) flags = engine.rgbaShape(at, total, flags);
+      else {
+        reserve(base + Math.min(total, DISTINCT_BAND) * 4);
+        for (let s = 0; s < total && flags; s += DISTINCT_BAND) {
+          const m = Math.min(DISTINCT_BAND, total - s);
+          u32.set(span.subarray(s, s + m), base >> 2);
+          flags = engine.rgbaShape(base, m, flags);
+        }
+      }
+    } else {
+      const at = heldAt(keys);
+      if (at >= 0) {
+        for (let y = 0; y < height && flags; y++) flags = engine.rgbaShape(at + (origin + y * stride) * 4, width, flags);
+      } else {
+        const bandRows = Math.max(1, Math.min(height, DISTINCT_BAND / width | 0));
+        reserve(base + bandRows * width * 4);
+        for (let y = 0; y < height && flags; y += bandRows) {
+          const r = Math.min(bandRows, height - y);
+          for (let q = 0; q < r; q++) {
+            const from = origin + (y + q) * stride;
+            u32.set(keys.subarray(from, from + width), (base >> 2) + q * width);
+          }
+          flags = engine.rgbaShape(base, r * width, flags);
+        }
+      }
+    }
+    return {grey: !!(flags & 2), opaque: !!(flags & 1)};
+  });
+}
 export function captureNativeShape(words, opaqueValue, known, opaque, grey, qmode, drop) {
   let flags = (opaque ? 1 : 0) | (grey ? 2 : 0);
   for (let s = 0; s < words.length && (flags & 2 || !known && flags & 1); s += DISTINCT_BAND) {
@@ -450,14 +540,13 @@ export function captureWordsOr(words, n, colour, alpha, channels, float) {
   return {or: or.slice(0, channels), nonNegative};
 }
 
-export function captureModularAnsWrite(w, tags, extras, n, shapes, offset) {
+export function captureModularAnsWrite(w, tags, extras, n, shapes, offset, maxBits = Infinity) {
   if (n < 0 || tags.length < n || extras.length < n) return false;
   return run(() => {
     const region = captureAnsRegion(shapes.length, n, 0, w ? n : 0);
     reserve(region.end);
     set32(tags, region.tags, n);
-    if (w) for (let i = 0, at = region.bits >> 2; i < n; i++) if (tags[i] >>> 9 & 63) i32[at++] = extras[i];
-    return ansWrite(w, region, n, shapes, offset, n);
+    return ansWrite(w, region, n, shapes, offset, n, maxBits, extras);
   });
 }
 function wordsBound(freqs, shapes, n) {
@@ -469,22 +558,34 @@ function wordsBound(freqs, shapes, n) {
   return Math.min(n, Math.ceil(grown / 16) + 2);
 }
 export const captureAnsWrite = (w, {region, n, freqs}, shapes) => run(() => ansWrite(w, region, n, shapes, 0, wordsBound(freqs, shapes, n)));
-function ansWrite(w, region, n, shapes, offset, most) {
+function ansWrite(w, region, n, shapes, offset, most, maxBits = Infinity, extras = null) {
   if (!writerOk(w) || offset < 0 || offset > shapes.length || shapes.length > region.histograms || n > region.most) return false;
   const {tabs, tags, bits: raw, end: floor} = region;
   let top = align16(floor + most * 2), outAt = top + 16;
   reserve(w ? outAt + 64 : outAt);
   shapes.forEach((h, k) => {
-    const first = (tabs + k * 9232) >> 1;
-    u16.fill(0, first, first + 520); u16.set(h.counts, first); u16.set(h.starts, first + 256); u16.set(h.reverse, first + 520);
+    const row = tabs + k * 12288, w32 = row >> 2, w16 = row >> 1, counts = h.counts, starts = h.starts, len = counts.length;
+    for (let s = 0; s < len; s++) {
+      const f = counts[s];
+      u32[w32 + s * 4] = ANS_RECIP[f * 2];
+      u32[w32 + s * 4 + 1] = ANS_RECIP[f * 2 + 1];
+      u32[w32 + s * 4 + 2] = f | (starts[s] << 16);
+    }
+    if (len < 256) u32.fill(0, w32 + len * 4, w32 + 1024);
+    u16.set(h.reverse, w16 + 2048);
   });
-  let bits = engine.tokAnsBack(tags, n, tabs + offset * 9232, top, floor);
+  let bits = engine.tokAnsBack(tags, n, tabs + offset * 12288, top, floor);
   if (bits < 0) {
     top = align16(floor + n * 2); outAt = top + 16;
     reserve(w ? outAt + 64 : outAt);
-    bits = engine.tokAnsBack(tags, n, tabs + offset * 9232, top, floor);
+    bits = engine.tokAnsBack(tags, n, tabs + offset * 12288, top, floor);
   }
   if (!w) return bits;
+  if (!(bits < maxBits)) return null;
+  if (extras) {
+    const tagWords = u32;
+    for (let i = 0, tAt = tags >> 2, bAt = raw >> 2; i < n; i++) if (tagWords[tAt + i] >>> 9 & 63) i32[bAt++] = extras[i];
+  }
   reserve(outAt + (bits + w.pending >> 3) + 16);
   const written = engine.tokAnsWrite(tags, raw, n, u32[top >> 2], w.acc, w.pending, outAt), whole = written >> 3, rest = written & 7;
   drainBits(w, u8, outAt, whole, rest ? u8[outAt + whole] & (1 << rest) - 1 : 0, rest);
@@ -526,9 +627,9 @@ const runPieces = (val, dist, n, min, table, ctx) => {
 export function captureWeightedPieces(plane, width, height, minimum, y0 = 0) {
   if (!captureWeighted(null, null, plane, width, height, 0, undefined, null, null, true, y0)) throw kernelFail();
   try {
-    const n = width * height, ctx = base + n * 12 + (width + 2) * 40;
+    const b0 = lastWeightedBase, n = width * height, ctx = b0 + n * 12 + (width + 2) * 40;
     reserve(ctx + n);
-    return runPieces(base + n * 4, base + n * 8, n, minimum, BANDS, ctx);
+    return runPieces(b0 + n * 4, b0 + n * 8, n, minimum, BANDS, ctx);
   } catch (e) { throw e?.code === 'JXL_MEMORY' ? e : kernelFail(e); }
 }
 
@@ -536,9 +637,9 @@ export function captureWeightedLanes(planes, width, height, minimum, small, grad
   const n = width * height, lanes = planes.length;
   if (lanes < 1 || lanes > 4 || width < 1 || height < 1 || width > 16384 || n > 1 << 20 || planes.some(p => !(p instanceof I16) || p.length < n)) outside();
   return run(() => {
-    const written = lanes === 4 ? 4 : 3, st = base, pl = st + (width + 2) * 160, res = pl + n * 8,
+    const b0 = workBase(), written = lanes === 4 ? 4 : 3, st = b0, pl = st + (width + 2) * 160, res = pl + n * 8,
       prop = res + n * 4 * written, ctx = prop + n * 4 * written, end = (ctx + n + 19 & ~3) + (WEIGHTED_BANDS.length + 1) * (small + 1) * 4 + n * 4;
-    if (end > MEMORY_BYTES) return null;
+    if (end > (arenaTop() > ARENA_FLOOR ? 65536 * 65536 : MEMORY_BYTES)) return null;
     reserve(end);
     if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && answers) answers.forEach((a, c) => {
       u32.set(a.residuals.subarray(0, n), (res >> 2) + c * n);
@@ -686,14 +787,23 @@ export function captureLiterals(models, n, remap) {
   }, [made(U32, n, to => remap ? to.set(remap.subarray(0, n)) : to.fill(0), remap ? null : n), room(most * 4), room(most * 4)])[1];
 }
 
+let zeroDist = new I32(0);
+export function captureZeroDistances(n) {
+  if (zeroDist.length < n) zeroDist = new I32(n);
+  return zeroDist.subarray(0, n);
+}
+export function releaseZeroDistances() { zeroDist = new I32(0); }
+const isZeroDistances = a => zeroDist.length > 0 && a.buffer === zeroDist.buffer;
+
 export function capturePieceCounts({count, classes, pieceValue: pv, pieceDistance: pd, pieceContext: pc}, small, key) {
   if (count < 1 || count > 1 << 20 || classes < 1 || classes > 4096 || !(pv instanceof I32) || !(pd instanceof I32) || !(pc instanceof U8) ||
       pv.length < count || pd.length < count || pc.length < count || small < 1 || small > 4096 || classes * small > 1 << 21) outside();
+  const zDist = isZeroDistances(pd);
   let copies = 0;
-  for (let i = 0; i < count; i++) if (pd[i]) copies++;
+  if (!zDist) for (let i = 0; i < count; i++) if (pd[i]) copies++;
   const [, counts, larges, lengths, distances] = call(k => (vals, dists, ctxs, table, lg, len, ds, st) =>
-    (k.pieces(vals, dists, ctxs, count, small, table, table + classes * small * 4, table + classes * (small + 1) * 4, key, lg, len, ds, st), [i32[st >> 2], i32[(st >> 2) + 1]]),
-    [pv.subarray(0, count), pd.subarray(0, count), pc.subarray(0, count), out(U32, classes * (small + 2), 1),
+    (k.pieces(vals, zDist ? 0 : dists, ctxs, count, small, table, table + classes * small * 4, table + classes * (small + 1) * 4, key, lg, len, ds, st), [i32[st >> 2], i32[(st >> 2) + 1]]),
+    [pv.subarray(0, count), zDist ? 0 : pd.subarray(0, count), pc.subarray(0, count), out(U32, classes * (small + 2), 1),
       outUpTo(U32, count, n => n[0]), outUpTo(U32, copies, n => n[1]), outUpTo(U32, copies, n => n[1]), room(8)]);
   return {counts, literals: counts.subarray(classes * small, classes * (small + 1)), copies: counts.subarray(classes * (small + 1)), larges, lengths, distances};
 }
@@ -711,10 +821,14 @@ export function captureTokens(writer, models, index, codes, configs, fastBits, f
     copy && copy.code.lengths.subarray(0, dSyms), sLen && copy.sCodes.subarray(0, sLen), room(largest * 4), room(largest * 4), room(largest), room(TOKEN_OUT + 64)],
     (k, [st, hmap, symsAt, cfg, lCfg, dCfg, fast, fastL, cTab, cLen, dCod, dLen, sCod, vals, dists, ctxs, outAt]) => {
       stateIn(st, writer);
+      let distZeroed = 0;
       for (const m of models) {
-        const c = m.count;
+        const c = m.count, zDist = isZeroDistances(m.pieceDistance);
         for (let i = 0; i < m.classes; i++) i32[(hmap >> 2) + i] = index[m.base + i];
-        set32(m.pieceValue, vals, c); set32(m.pieceDistance, dists, c); u8.set(m.pieceContext.subarray(0, c), ctxs);
+        set32(m.pieceValue, vals, c);
+        if (zDist) { if (c > distZeroed) { i32.fill(0, (dists >> 2) + distZeroed, (dists >> 2) + c); distZeroed = c; } }
+        else { set32(m.pieceDistance, dists, c); distZeroed = 0; }
+        u8.set(m.pieceContext.subarray(0, c), ctxs);
         for (let q = 0; q < c;) {
           q = k.captureTokens(vals, dists, ctxs, q, c, hmap, fast, fastL, symsAt, cTab, cLen, cfg, lCfg, dCfg, dCod, dLen, copy ? copy.minSymbol : 0, copy?.spatial ? 1 : 0, sLen, sCod, outAt, outAt + TOKEN_OUT, st);
           drainBits(writer, u8, outAt, i32[(st >> 2) + 3] - outAt, undefined, 0, 16);
@@ -797,7 +911,7 @@ export function capturePeelTools(bg) {
     },
     templates(list) {
       const cap = pow2(list.length * 2), bytes = list.reduce((s, t) => s + t.ink.byteLength, 0);
-      const res = align16(scratch) + list.length * 32 + cap * 16 + bytes + 131104 <= MEMORY_BYTES;
+      const res = align16(scratch) + list.length * 32 + cap * 16 + bytes + 131104 <= workEnd();
       const [rec, tab, ink, end] = arena([list.length * 32, cap * 16, res ? bytes : Math.max(0, ...list.map(t => t.ink.byteLength))]);
       let at = ink;
       list.forEach((t, i) => {
@@ -826,7 +940,7 @@ export function capturePeelTools(bg) {
         let last = first + 1, cells = groups[first].cells.length, ink = groups[first].inkCount, lo = space(1, cells, ink);
         while (last < groups.length) {
           const g = groups[last], next = space(last - first + 1, cells + g.cells.length, ink + g.inkCount);
-          if (next.end > MEMORY_BYTES) break;
+          if (next.end > workEnd()) break;
           cells += g.cells.length; ink += g.inkCount; lo = next; last++;
         }
         const [rec, inp, tab, nodes, tgt, outAt] = arena([(last - first) * 16, cells * 4, lo.cap * 16, ink * 12, 65536, 16]);
@@ -868,6 +982,34 @@ export function capturePeelTools(bg) {
 
 export function captureResiduals(plane, width, height, residuals, properties) {
   if (!captureWeighted(null, null, plane, width, height, 0, undefined, residuals, properties)) throw kernelFail();
+}
+
+export function captureResidualsLanes(planes, width, height) {
+  const n = width * height, lanes = planes.length;
+  if (lanes < 1 || lanes > 4 || width < 1 || height < 1 || width > 16384 || n > 1 << 20 || planes.some(p => !(p instanceof I16) || p.length < n)) outside();
+  if (lanes === 1) {
+    const residuals = new U32(n), properties = new I32(n);
+    captureResiduals(planes[0], width, height, residuals, properties);
+    return [{residuals, properties}];
+  }
+  const written = lanes === 4 ? 4 : 3, kept = Math.max(lanes, 2);
+  const need = (width + 2) * 160 + n * 8 + n * 4 * kept + n * 4 * written + 32;
+  if (P + need > MEMORY_BYTES) {
+    return [...captureResidualsLanes(planes.slice(0, 3), width, height), ...captureResidualsLanes(planes.slice(3), width, height)];
+  }
+  return run(() => {
+    if (base + need > workEnd()) captureRelease();
+    const st = base, pl = st + (width + 2) * 160, res = pl + n * 8, prop = res + n * 4 * kept;
+    reserve(prop + n * 4 * written);
+    u8.fill(0, st, st + (width + 2) * 160);
+    for (let c = 0; c < lanes; c++) i16.set(planes[c].subarray(0, n), (res >> 1) + c * n);
+    engine.interleave4(res, n, (1 << lanes) - 1, pl);
+    engine.weighted4(pl, width, height, written, res, prop, DIV, WEIGHTS, st);
+    return planes.map((_, c) => ({
+      residuals: u32s(res + c * n * 4, n),
+      properties: i32s(prop + c * n * 4, n),
+    }));
+  });
 }
 
 export function capturePlaneHash(plane) {
@@ -920,12 +1062,12 @@ export function captureTreeSample(plane, width, height, positions, properties, p
     const room16 = Math.max(win, single ? Math.min(budget - s, Math.max(qBytes, qHead + Math.max(256, m * 4) * 5)) : 0);
     return {cap, rows, single, room16, end: s + room16};
   };
-  let plan = layout(MEMORY_BYTES);
+  let plan = layout(workEnd());
   if (!plan) throw fault('JXL_MEMORY', 'capture tree sample: row too wide');
   if (!tryGrowArena(plan.end)) { growArena(startOf(Math.min(m, 1)) + halo + perRow); sync(); plan = layout(buf.byteLength); }
   const {cap, rows, single, room16} = plan;
   const cols = single ? null : Array.from({length: P0}, (_, p) => ({property: properties[p], values: new I32(m)}));
-  const quant = single ? new Array(P0) : null, symsOut = Array.from({length: K}, () => new U8(m));
+  const quant = single ? new Array(P0) : null, symsOut = Array.from({length: K}, () => new U8(m)), symMax = new U8(K);
   inSpace([room(cap * 4), P0 ? properties : new I32(1), K ? predictors : new I32(1), room(Math.max(1, P0 * strideOf(cap) * 4)), room(Math.max(1, K * strideOf(cap))), room(room16)],
     (k, [posAt, propsAt, predsAt, valsAt, symsAt, winAt]) => {
       let loadedAll = false;
@@ -948,7 +1090,11 @@ export function captureTreeSample(plane, width, height, positions, properties, p
           k.treeSample(winAt + ab * width * 2, width, y0, posAt, s0, s1, cs, resAt, wpAt, refAt + rab * width * 2, span, propsAt, P0, predsAt, K, valsAt, symsAt);
           s0 = s1;
         }
-        for (let c = 0; c < K; c++) symsOut[c].set(u8.subarray(symsAt + c * cs, symsAt + c * cs + bm), b0);
+        for (let c = 0; c < K; c++) {
+          const mx = k.bytesMax(symsAt + c * cs, bm, 0);
+          if (mx > symMax[c]) symMax[c] = mx;
+          symsOut[c].set(u8.subarray(symsAt + c * cs, symsAt + c * cs + bm), b0);
+        }
         if (!single) for (let p = 0; p < P0; p++) cols[p].values.set(i32.subarray((valsAt >> 2) + p * cs, (valsAt >> 2) + p * cs + bm), b0);
       }
       if (single) {
@@ -956,8 +1102,8 @@ export function captureTreeSample(plane, width, height, positions, properties, p
         for (let p = 0; p < P0; p++) quant[p] = {property: properties[p], ...treeQuantiles(k, valsAt + p * strideOf(m) * 4, m, bins, cntAt, maxS, cntAt + maxS * 4, winAt, idxAt)};
       }
     });
-  if (bins > 0 && !single) return {quantized: cols.map(c => ({property: c.property, ...captureQuantize(c.values, bins)})), symbolSets: symsOut};
-  return single ? {quantized: quant, symbolSets: symsOut} : {columns: cols, symbolSets: symsOut};
+  if (bins > 0 && !single) return {quantized: cols.map(c => ({property: c.property, ...captureQuantize(c.values, bins)})), symbolSets: symsOut, symMax};
+  return single ? {quantized: quant, symbolSets: symsOut, symMax} : {columns: cols, symbolSets: symsOut, symMax};
 }
 
 const sixteen = a => a instanceof I16 || a.every(v => v >= -32768 && v <= 32767);
@@ -968,7 +1114,7 @@ function treeWalkCheck(plane, width, height, residuals, wp, references) {
   requireCaptureKernels(); ready();
 }
 function stageTreeBand(b, winAt, plane, width, y0, y1, residuals, wp, references) {
-  const s16 = new I16(b), s32 = new I32(b), su32 = new U32(b);
+  const s16 = b === buf ? i16 : new I16(b), s32 = b === buf ? i32 : new I32(b), su32 = b === buf ? u32 : new U32(b);
   const R = references.length, br = y1 - y0, m = br * width, ab = Math.min(y0, 2), rab = Math.min(y0, 1), span = (rab + br) * width;
   const refsAt = winAt + align16((ab + br) * width * 2), resAt = refsAt + align16(R * span * 2), propsAt = resAt + align16(m * 4), tail = propsAt + align16(m * 4);
   s16.set(plane.subarray((y0 - ab) * width, y1 * width), winAt >> 1);
@@ -982,7 +1128,7 @@ export function captureTreeWalk(nodes, plane, width, height, residuals, wp, refe
   treeWalkCheck(plane, width, height, residuals, wp, references);
   const n = width * height, R = references.length, start = base + align16(nodes.length * 4) + 64;
   const perRow = width * (15 + 2 * R), halo = width * (4 + 2 * R) + 16 * (R + 8);
-  const have = Math.min(MEMORY_BYTES, Math.max(buf.byteLength, start + halo + perRow * 128));
+  const have = Math.min(workEnd(), Math.max(buf.byteLength, start + halo + perRow * 128));
   const rows = Math.min(height, (have - start - halo) / perRow | 0);
   if (rows < 1) throw kernelFail();
   const values = new I32(n), contexts = new U8(n), maxM = rows * width;
@@ -1035,7 +1181,7 @@ export function captureCutHistogram(cuts, residuals, properties) {
   const n = residuals.length, c = cuts.length + 1;
   if (!(residuals instanceof U32) || !(properties instanceof I32) || properties.length !== n || c > 64) outside();
   requireCaptureKernels(); ready();
-  if (base + n * 8 + 256 + c * 200 > MEMORY_BYTES) outside();
+  if (base + n * 8 + 256 + c * 200 > workEnd()) outside();
   const [, hist, raw] = call(k => k.cutHistogram, [residuals, properties, n, into(I32, cuts), cuts.length, out(U32, c * 48), out(F64, c)], true);
   return {hist: F64.from(hist), raw: raw.slice()};
 }
@@ -1074,14 +1220,11 @@ export function captureMergePhotoHints(rects) {
   return ord.filter(Boolean);
 }
 
-export const captureMaskRuns = (px, w, h) => maskRunsOf(w, h, to => to.set(px));
-export const captureRectangleRuns = (words, width, r) => maskRunsOf(r.width, r.height, to => rows2d(to, words, width, r.x, r.y, r.width, r.height));
-function maskRunsOf(w, h, write) {
-  const n = w * h;
-  return spaceFit([made(I32, n, write), room(n, 1), room(n * 4), room((n >> 1) * 12 + 12), room(8)], (k, [words, mark, px, runs, outAt], b) => {
-    const cnt = k.maskRuns(words, w, h, mark, px, runs, outAt), list = copyOut(I32, b, runs, cnt * 3);
-    const last = cnt ? list[cnt * 3 - 3] + list[cnt * 3 - 2] : 0;
-    return {pixels: copyOut(I32, b, px, last), runs: list, transparent: new I32(b, outAt, 1)[0]};
+export function captureRectangleRuns(words, width, r) {
+  const {width: w, height: h} = r, n = w * h;
+  return spaceFit([made(I32, n, to => rows2d(to, words, width, r.x, r.y, w, h)), room(n, 1), room(n * 4), room((n >> 1) * 12 + 12), room(8)], (k, [src, mark, px, runs, outAt], b) => {
+    const cnt = k.maskRuns(src, w, h, mark, px, runs, outAt), list = copyOut(I32, b, runs, cnt * 3);
+    return {pixels: copyOut(I32, b, px, cnt ? list[cnt * 3 - 3] + list[cnt * 3 - 2] : 0), runs: list, transparent: new I32(b, outAt, 1)[0]};
   });
 }
 
@@ -1320,7 +1463,7 @@ export function captureFillHoles(rgba, w, h, exact) {
 
 export function captureFillClear(rgba, w, h) {
   if (!isRgba(rgba) || !prepareCaptureKernels()) return rgba;
-  const fit = Math.min(h, (MEMORY_BYTES - (base + 7 & ~7) - 16 - w * 4) / (w * 20) | 0), rows = fit >= h ? h : fit & ~7 || fit;
+  const b0 = workBase(), capBytes = arenaTop() > ARENA_FLOOR ? Math.max(MEMORY_BYTES, b0 + 33554432) : MEMORY_BYTES, fit = Math.min(h, (capBytes - (b0 + 7 & ~7) - 16 - w * 4) / (w * 20) | 0), rows = fit >= h ? h : fit & ~7 || fit;
   if (rows < 1) return rgba;
   return callOr(k => at => {
     let dst = null;
@@ -1336,7 +1479,7 @@ export function captureFillClear(rgba, w, h) {
 
 export function captureComposeOver(dst, src, w, h, bg) {
   if (!isRgba(dst) || !isRgba(src) || !prepareCaptureKernels()) return false;
-  const rows = Math.min(h, (MEMORY_BYTES - base - 32) / (w * 8) | 0);
+  const b0 = workBase(), capBytes = arenaTop() > ARENA_FLOOR ? Math.max(MEMORY_BYTES, b0 + 33554432) : MEMORY_BYTES, rows = Math.min(h, (capBytes - b0 - 32) / (w * 8) | 0);
   if (rows < 1) return false;
   return callOr(k => (at, under) => {
     for (let y = 0; y < h; y += rows) {
@@ -1357,9 +1500,9 @@ export const photoKernels = () => {
 function stageRct(words, stride, x, y, width, height, rankBytes) {
   const n = width * height, staging = align16(n * 4);
   let h = heldAt(words);
-  if (rankBytes && base + (h < 0 ? staging : 0) + rankBytes > MEMORY_BYTES) { captureRelease(); h = -1; }
+  if (rankBytes && base + (h < 0 ? staging : 0) + rankBytes > workEnd()) { captureRelease(); h = -1; }
   const wPtr = h < 0 ? base : h, after = base + (h < 0 ? staging : 0), pb = align16(n * 2 + 16), p2 = after + pb * 2;
-  if (p2 + pb > MEMORY_BYTES) throw kernelFail();
+  if (p2 + pb > workEnd()) throw kernelFail();
   reserve(Math.max(p2 + pb, rankBytes ? after + rankBytes : 0));
   if (h < 0) rows2d(u32, words, stride, x, y, width, height, 1, wPtr >> 2);
   return [wPtr, h < 0 ? width : stride, h < 0 ? 0 : x, h < 0 ? 0 : y, after, after + pb, p2];

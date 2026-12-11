@@ -1,0 +1,979 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+.rapier-signature-view {
+	position: fixed;
+	inset: 0;
+	z-index: 90;
+	display: flex;
+	flex-direction: column;
+	background: var(--color-bg);
+	color: var(--color-text);
+	font-family: var(--font-sans);
+	overflow: hidden;
+}
+.rapier-signature-view[hidden] {
+	display: none;
+}
+.rapier-signature-topbar {
+	position: relative;
+	z-index: 4;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	padding: calc(6px + env(safe-area-inset-top, 0px)) 6px 6px;
+	background: color-mix(in srgb, var(--color-bg) 88%, transparent);
+}
+.rapier-signature-topbar[hidden] {
+	display: none;
+}
+.rapier-signature-topbar-group {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.rapier-signature-nav-btn {
+	height: 44px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	box-shadow: none;
+	background: color-mix(in srgb, var(--color-text) 7%, var(--color-bg));
+	color: var(--color-text);
+	font-family: var(--font-mono);
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	cursor: pointer;
+}
+.rapier-signature-nav-btn[data-active="true"] {
+	background: var(--color-icon);
+	color: var(--color-bg);
+}
+.rapier-signature-head {
+	flex: none;
+	padding: calc(var(--space-3) + var(--native-inset-top, env(safe-area-inset-top, 0px))) var(--space-4) var(--space-2);
+}
+.rapier-signature-head__inner {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	justify-content: flex-start;
+	gap: var(--space-2);
+	width: min(720px, 100%);
+	margin: 0 auto;
+}
+.rapier-signature-beta {
+	align-self: center;
+	margin-bottom: 16px;
+	font-family: var(--font-mono);
+	font-weight: var(--fw-semibold);
+	font-size: 28px;
+	line-height: 1;
+	letter-spacing: 0.2em;
+	text-indent: 0.2em;
+	text-transform: uppercase;
+	color: var(--color-text-muted);
+}
+.rapier-signature-head .settings-mode-row {
+	flex: 1 1 320px;
+	min-width: 0;
+	margin: 0;
+}
+@media (max-width: 560px) {
+	.rapier-signature-head .settings-mode-row {
+		flex-basis: 100%;
+	}
+}
+.rapier-signature-stage {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-x: auto;
+	padding: 36px 20px 40px;
+	touch-action: pan-x pan-y;
+}
+.rapier-signature-stage[hidden] {
+	display: none;
+}
+.rapier-signature-empty {
+	flex: 1 1 auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+}
+.rapier-signature-empty[hidden] {
+	display: none;
+}
+.rapier-signature-choices {
+	width: min(400px, 100%);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.rapier-signature-choice,
+.rapier-signature-pick {
+	position: relative;
+	width: 100%;
+	min-height: 56px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	text-align: center;
+	cursor: pointer;
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	box-shadow: none;
+	font-family: var(--font-mono);
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+.rapier-signature-choice--primary {
+	background: var(--color-icon);
+	color: var(--color-bg);
+}
+.rapier-signature-choice.rapier-signature-apple {
+	background: #000000;
+	color: #ffffff;
+	gap: 8px;
+}
+.rapier-signature-pick input[type="file"] {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 1px;
+	height: 1px;
+	opacity: 0;
+	pointer-events: none;
+}
+.rapier-signature-pick[data-over],
+.rapier-signature-view[data-over] .rapier-signature-pick {
+	background: var(--color-icon);
+	color: var(--color-bg);
+}
+.rapier-signature-compose {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+	padding: 16px 16px calc(32px + env(safe-area-inset-bottom, 0px));
+}
+.rapier-signature-compose[hidden] {
+	display: none;
+}
+.rapier-signature-compose-inner {
+	width: min(680px, 100%);
+	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.rapier-signature-editor {
+	width: 100%;
+	min-height: 240px;
+	padding: 16px;
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	box-shadow: none;
+	resize: vertical;
+	background: color-mix(in srgb, var(--color-text) 6%, var(--color-bg));
+	color: var(--color-text);
+	font-family: var(--font-sans);
+	font-size: 16px;
+	line-height: 1.55;
+}
+.rapier-signature-editor:focus,
+.rapier-signature-editor:focus-visible,
+.rapier-signature-email-input:focus,
+.rapier-signature-email-input:focus-visible {
+	outline: 0;
+	border: 0;
+	box-shadow: none;
+	background: color-mix(in srgb, var(--color-text) 9%, var(--color-bg));
+}
+.rapier-signature-controls {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.rapier-signature-expiry {
+	width: 100%;
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 0;
+}
+.rapier-signature-expiry[data-cols="2"] {
+	grid-template-columns: repeat(2, 1fr);
+}
+.rapier-signature-expiry-btn[hidden] {
+	display: none;
+}
+.rapier-signature-expiry-btn {
+	height: 48px;
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	box-shadow: none;
+	background: color-mix(in srgb, var(--color-text) 7%, var(--color-bg));
+	color: var(--color-text);
+	font-family: var(--font-mono);
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	cursor: pointer;
+}
+.rapier-signature-expiry-btn[data-active] {
+	background: var(--color-icon);
+	color: var(--color-bg);
+}
+.rapier-signature-toggle {
+	width: 100%;
+	min-height: 48px;
+	padding: 0 14px;
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	text-align: left;
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	box-shadow: none;
+	background: color-mix(in srgb, var(--color-text) 7%, var(--color-bg));
+	color: var(--color-text);
+	font-family: var(--font-mono);
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	cursor: pointer;
+}
+.rapier-signature-toggle[data-on="true"] {
+	background: var(--color-icon);
+	color: var(--color-bg);
+}
+.rapier-signature-email-input {
+	width: 100%;
+	height: 48px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	box-shadow: none;
+	background: color-mix(in srgb, var(--color-text) 6%, var(--color-bg));
+	color: var(--color-text);
+	font-family: var(--font-sans);
+	font-size: 15px;
+}
+.rapier-signature-email-input[hidden] {
+	display: none;
+}
+.rapier-signature-primary {
+	width: 100%;
+	min-height: 52px;
+	padding: 0 16px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	text-align: center;
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	box-shadow: none;
+	background: var(--color-icon);
+	color: var(--color-bg);
+	font-family: var(--font-mono);
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	cursor: pointer;
+}
+.rapier-signature-primary:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+.rapier-signature-danger {
+	width: 100%;
+	min-height: 52px;
+	padding: 0 16px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	text-align: center;
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	box-shadow: none;
+	background: #b91c1c;
+	color: #ffffff;
+	font-family: var(--font-mono);
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	cursor: pointer;
+}
+.rapier-signature-note {
+	margin: 4px 0 0;
+	font-size: 14px;
+	line-height: 1.45;
+	color: var(--color-text);
+}
+.rapier-signature-alert {
+	margin: 0;
+	padding: 12px 14px;
+	background: color-mix(in srgb, var(--color-text) 10%, var(--color-bg));
+	color: var(--color-text);
+	font-size: 14px;
+	line-height: 1.45;
+}
+.rapier-signature-alert[hidden] {
+	display: none;
+}
+.rapier-signature-links {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-top: 4px;
+}
+.rapier-signature-links[hidden] {
+	display: none;
+}
+.rapier-signature-link-card {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 12px 14px;
+	background: color-mix(in srgb, var(--color-text) 6%, var(--color-bg));
+}
+.rapier-signature-link-title {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+.rapier-signature-link-url {
+	font-family: var(--font-mono);
+	font-size: 12px;
+	line-height: 1.4;
+	word-break: break-all;
+	max-height: calc(1.4em * 3);
+	overflow: hidden;
+}
+.rapier-signature-link-actions {
+	display: flex;
+	gap: 6px;
+}
+.rapier-signature-link-actions .rapier-signature-nav-btn {
+	background: color-mix(in srgb, var(--color-text) 12%, var(--color-bg));
+}
+.rapier-signature-p2-dock {
+	width: min(680px, 100%);
+	margin: 0 auto 20px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.rapier-signature-p2-dock[hidden] {
+	display: none;
+}
+.rapier-signature-status {
+	flex: 1 1 auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+}
+.rapier-signature-status[hidden] {
+	display: none;
+}
+.rapier-signature-status-card {
+	width: min(420px, 100%);
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.rapier-signature-status-state {
+	margin: 0;
+	font-size: 28px;
+	font-weight: 600;
+	line-height: 1.2;
+}
+.rapier-signature-status-time {
+	margin: 0;
+	font-family: var(--font-mono);
+	font-size: 13px;
+	letter-spacing: 0.04em;
+}
+.rapier-signature-status-time[hidden] {
+	display: none;
+}
+.rapier-signature-doc {
+	width: min(720px, 100%);
+	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	line-height: 1.6;
+	font-size: 16px;
+}
+.rapier-signature-doc[data-zoomed="true"] {
+	max-width: none;
+}
+.rapier-signature-doc h1 {
+	font-size: 2.2rem;
+	line-height: 1.2;
+	margin: 0.2em 0 0.1em;
+	font-weight: 600;
+}
+.rapier-signature-doc h2 {
+	font-size: 1.75rem;
+	line-height: 1.25;
+	margin: 0.25em 0 0.1em;
+	font-weight: 600;
+}
+.rapier-signature-doc h3 {
+	font-size: 1.25rem;
+	line-height: 1.3;
+	margin: 0.2em 0 0.1em;
+	font-weight: 600;
+}
+.rapier-signature-doc p,
+.rapier-signature-doc ul,
+.rapier-signature-doc ol,
+.rapier-signature-doc pre {
+	margin: 0;
+}
+.rapier-signature-doc table {
+	width: 100%;
+	border-collapse: collapse;
+}
+.rapier-signature-doc th,
+.rapier-signature-doc td {
+	text-align: left;
+	padding: 10px 12px;
+	background: color-mix(in srgb, var(--color-text) 4%, var(--color-bg));
+}
+.rapier-signature-doc tr:nth-child(even) td {
+	background: color-mix(in srgb, var(--color-text) 7%, var(--color-bg));
+}
+.rapier-signature-stage:has(.rapier-signature-pages) {
+	background: color-mix(in srgb, var(--color-text) 7%, var(--color-bg));
+}
+.rapier-signature-pages {
+	width: min(820px, 100%);
+	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 24px;
+}
+.rapier-signature-pages[data-zoomed="true"] {
+	max-width: none;
+}
+.rapier-signature-page {
+	position: relative;
+	width: 100%;
+	container-type: inline-size;
+	background: #ffffff;
+	user-select: none;
+}
+.rapier-signature-view[data-flow="sign-own"][data-tool="text"] .rapier-signature-page {
+	cursor: text;
+}
+.rapier-signature-view[data-flow="sign-own"][data-tool="sign"] .rapier-signature-page {
+	cursor: crosshair;
+}
+.rapier-signature-page canvas {
+	display: block;
+	width: 100%;
+	height: auto;
+}
+.rapier-signature-slot {
+	position: relative;
+	max-width: 100%;
+}
+.rapier-signature-box {
+	position: relative;
+	width: 100%;
+	min-height: 72px;
+	background: color-mix(in srgb, var(--color-text) 7%, var(--color-bg));
+	color: var(--color-text);
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	user-select: none;
+	-webkit-user-select: none;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+.rapier-signature-box[data-signed="true"] {
+	background: transparent;
+}
+.rapier-signature-box[data-active="true"] {
+	background: color-mix(in srgb, var(--color-text) 13%, var(--color-bg));
+}
+.rapier-signature-box:focus-visible .rapier-signature-cta {
+	text-decoration: none;
+}
+.rapier-signature-page .rapier-signature-box {
+	position: absolute;
+	min-height: 20px;
+	background: rgba(0, 0, 0, 0.07);
+	color: #000000;
+}
+.rapier-signature-page .rapier-signature-box[data-signed="true"] {
+	background: transparent;
+}
+.rapier-signature-page .rapier-signature-box[data-active="true"] {
+	background: rgba(0, 0, 0, 0.13);
+}
+.rapier-signature-cta {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100%;
+	display: flex;
+	align-items: center;
+	padding: 0 14px;
+	font-family: var(--font-mono);
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	pointer-events: none;
+}
+.rapier-signature-box[data-signed="true"] .rapier-signature-cta {
+	display: none;
+}
+.rapier-signature-rule {
+	position: absolute;
+	top: 78%;
+	left: 5%;
+	width: 90%;
+	height: 1px;
+	background: currentColor;
+	opacity: 0.24;
+	pointer-events: none;
+}
+.rapier-signature-box[data-signed="true"] .rapier-signature-rule {
+	opacity: 0.14;
+}
+.rapier-signature-label {
+	position: absolute;
+	top: calc(100% + 6px);
+	left: 0;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--font-mono);
+	font-size: 11px;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	opacity: 0.62;
+	pointer-events: none;
+}
+.rapier-signature-slot:has(.rapier-signature-label) {
+	margin-bottom: 22px;
+}
+.rapier-signature-pad {
+	display: block;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+.rapier-signature-doc .rapier-signature-pad {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 78%;
+}
+.rapier-signature-page .rapier-signature-pad {
+	position: absolute;
+	top: 0;
+	left: 0;
+}
+.rapier-signature-move {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 14px;
+	height: 14px;
+	z-index: 2;
+	cursor: move;
+}
+.rapier-signature-resize {
+	position: absolute;
+	top: calc(100% - 14px);
+	left: calc(100% - 14px);
+	width: 14px;
+	height: 14px;
+	z-index: 2;
+	cursor: nwse-resize;
+}
+.rapier-signature-view[data-client-link="true"] .rapier-signature-move,
+.rapier-signature-view[data-client-link="true"] .rapier-signature-resize {
+	display: none;
+}
+.rapier-signature-view[data-flow="sign-own"] .rapier-signature-move,
+.rapier-signature-view[data-flow="sign-own"] .rapier-signature-resize {
+	touch-action: none;
+}
+.rapier-signature-box-delete {
+	position: absolute;
+	top: -22px;
+	right: 0;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	display: none;
+	align-items: center;
+	justify-content: center;
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	box-shadow: none;
+	background: #b91c1c;
+	color: #ffffff;
+	cursor: pointer;
+	z-index: 3;
+}
+.rapier-signature-box-delete svg {
+	width: 12px;
+	height: 12px;
+	display: block;
+}
+.rapier-signature-box:hover .rapier-signature-box-delete,
+.rapier-signature-box[data-active="true"] .rapier-signature-box-delete {
+	display: flex;
+}
+.rapier-signature-view[data-pad="open"] .rapier-signature-box-delete {
+	display: none;
+}
+.rapier-signature-text {
+	position: absolute;
+	box-sizing: border-box;
+	background: transparent;
+	color: #000000;
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	box-shadow: none;
+	z-index: 2;
+}
+.rapier-signature-text[data-empty="true"],
+.rapier-signature-text[data-form-field="true"][data-empty="true"] {
+	background: rgba(0, 0, 0, 0.06);
+}
+.rapier-signature-text[data-form-field="true"][data-empty="false"],
+.rapier-signature-text[data-form-field="true"][data-dirty="true"] {
+	background: #ffffff;
+}
+.rapier-signature-text[data-active="true"] {
+	background: rgba(0, 0, 0, 0.09);
+	z-index: 4;
+}
+.rapier-signature-text[data-form-field="true"][data-active="true"] {
+	background: #f2f2f2;
+}
+.rapier-signature-text input.rapier-signature-text-input,
+.rapier-signature-text textarea.rapier-signature-text-input {
+	display: block;
+	width: 100%;
+	height: 100%;
+	min-height: 0;
+	max-height: none;
+	box-sizing: border-box;
+	margin: 0;
+	padding: calc(2 / var(--page-w-pt, 612) * 100cqi);
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	box-shadow: none;
+	resize: none;
+	overflow: hidden;
+	background: transparent;
+	color: #000000;
+	caret-color: #000000;
+	font-family: Helvetica, Arial, sans-serif;
+	font-size: calc(var(--txt-pt, 12) / var(--page-w-pt, 612) * 100cqi);
+	font-weight: 400;
+	line-height: 1.25;
+	letter-spacing: normal;
+}
+.rapier-signature-text[data-form-field="true"] input.rapier-signature-text-input {
+	padding: 0 calc(2 / var(--page-w-pt, 612) * 100cqi);
+}
+.rapier-signature-text input.rapier-signature-text-input:focus,
+.rapier-signature-text input.rapier-signature-text-input:focus-visible,
+.rapier-signature-text textarea.rapier-signature-text-input:focus,
+.rapier-signature-text textarea.rapier-signature-text-input:focus-visible {
+	background: transparent;
+	outline: 0;
+	border: 0;
+	box-shadow: none;
+}
+.rapier-signature-text-move,
+.rapier-signature-text-delete {
+	position: absolute;
+	top: -22px;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	display: none;
+	align-items: center;
+	justify-content: center;
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	box-shadow: none;
+	z-index: 5;
+}
+.rapier-signature-text[data-controls-below="true"] .rapier-signature-text-move,
+.rapier-signature-text[data-controls-below="true"] .rapier-signature-text-delete {
+	top: 100%;
+}
+.rapier-signature-text-move {
+	left: 0;
+	background: #121212;
+	color: #ffffff;
+	cursor: move;
+	touch-action: none;
+}
+.rapier-signature-text-delete {
+	right: 0;
+	background: #b91c1c;
+	color: #ffffff;
+	cursor: pointer;
+}
+.rapier-signature-text-move svg,
+.rapier-signature-text-delete svg {
+	width: 12px;
+	height: 12px;
+	display: block;
+}
+.rapier-signature-text-resize {
+	position: absolute;
+	top: calc(100% - 12px);
+	left: calc(100% - 12px);
+	width: 12px;
+	height: 12px;
+	display: none;
+	background: #121212;
+	cursor: nwse-resize;
+	touch-action: none;
+	z-index: 5;
+}
+.rapier-signature-text[data-active="true"] .rapier-signature-text-move,
+.rapier-signature-text[data-active="true"] .rapier-signature-text-delete,
+.rapier-signature-text[data-active="true"] .rapier-signature-text-resize {
+	display: flex;
+}
+.rapier-signature-bar {
+	position: relative;
+	z-index: 4;
+	display: flex;
+	justify-content: center;
+	gap: 6px;
+	padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+	background: color-mix(in srgb, var(--color-bg) 88%, transparent);
+}
+.rapier-signature-bar-btn[hidden],
+.rapier-signature-bar-next[hidden] {
+	display: none;
+}
+.rapier-signature-bar[hidden] {
+	display: none;
+}
+.rapier-signature-bar-btn,
+.rapier-signature-bar-next {
+	flex: 0 1 640px;
+	height: 56px;
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	background: color-mix(in srgb, var(--color-text) 7%, var(--color-bg));
+	color: var(--color-text);
+	font-family: var(--font-mono);
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	cursor: pointer;
+}
+.rapier-signature-bar-next {
+	order: -1;
+	flex: 0 1 220px;
+}
+.rapier-signature-bar-btn[data-state="done"] {
+	background: var(--color-icon);
+	color: var(--color-bg);
+}
+.rapier-signature-bar-btn:hover,
+.rapier-signature-bar-btn:focus-visible,
+.rapier-signature-bar-next:hover,
+.rapier-signature-bar-next:focus-visible,
+.rapier-signature-sheet-btn:hover,
+.rapier-signature-sheet-btn:focus-visible,
+.rapier-signature-nav-btn:hover,
+.rapier-signature-nav-btn:focus-visible,
+.rapier-signature-choice:hover,
+.rapier-signature-choice:focus-visible,
+.rapier-signature-expiry-btn:hover,
+.rapier-signature-expiry-btn:focus-visible,
+.rapier-signature-toggle:hover,
+.rapier-signature-toggle:focus-visible,
+.rapier-signature-primary:hover,
+.rapier-signature-primary:focus-visible,
+.rapier-signature-danger:hover,
+.rapier-signature-danger:focus-visible {
+	text-decoration: none;
+	outline: 0;
+}
+.rapier-signature-sheet-wrap {
+	position: absolute;
+	inset: 0;
+	z-index: 6;
+	display: flex;
+	align-items: flex-end;
+	justify-content: center;
+	background: rgba(0, 0, 0, 0.5);
+}
+.rapier-signature-sheet-wrap[hidden] {
+	display: none;
+}
+.rapier-signature-sheet {
+	width: min(640px, 100%);
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+	background: var(--color-bg);
+	animation: rapier-signature-rise 160ms ease-out;
+}
+@keyframes rapier-signature-rise {
+	from { transform: translateY(24px); opacity: 0; }
+	to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.rapier-signature-sheet {
+		animation: none;
+	}
+}
+.rapier-signature-sheet-pad {
+	display: block;
+	width: 100%;
+	aspect-ratio: 320 / 150;
+	background: color-mix(in srgb, var(--color-text) 6%, var(--color-bg));
+	color: var(--color-text);
+	touch-action: none;
+	cursor: crosshair;
+	outline: 0;
+}
+.rapier-signature-sheet-actions {
+	display: grid;
+	grid-template-columns: 1fr 1fr 1.6fr;
+	gap: 6px;
+}
+.rapier-signature-sheet-btn {
+	height: 56px;
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	background: color-mix(in srgb, var(--color-text) 7%, var(--color-bg));
+	color: var(--color-text);
+	font-family: var(--font-mono);
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	cursor: pointer;
+}
+.rapier-signature-sheet-sign {
+	background: var(--color-icon);
+	color: var(--color-bg);
+}
+.rapier-signature-sheet-btn:disabled {
+	opacity: 0.36;
+	cursor: default;
+	text-decoration: none;
+}
+@media (max-width: 600px) {
+	.rapier-signature-stage {
+		padding: 20px 14px 32px;
+	}
+	.rapier-signature-view[data-mode="pdf"] .rapier-signature-stage {
+		padding: 0 0 32px;
+	}
+	.rapier-signature-pages {
+		gap: 12px;
+	}
+	.rapier-signature-doc .rapier-signature-box {
+		min-height: 88px;
+	}
+	.rapier-signature-editor {
+		min-height: 200px;
+	}
+}
+
+.rapier-signature-send__title {
+	margin: 0 0 var(--space-2);
+	color: var(--color-text);
+	font-family: var(--font-mono);
+	font-size: 12px;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	text-align: center;
+}
+.rapier-signature-choice.rapier-signature-microsoft {
+	position: relative;
+	justify-content: center;
+	background: #fff;
+	color: #171717;
+	gap: var(--space-2);
+	text-decoration: none;
+	box-shadow: inset 0 0 0 1px #d4d4d4;
+}
+.rapier-signature-microsoft .rapier-microsoft__logo {
+	position: absolute;
+	left: var(--space-4);
+	top: 50%;
+	width: 16px;
+	height: 16px;
+	transform: translateY(-50%);
+}
+.rapier-signature-faded {
+	opacity: 0.35;
+	cursor: default;
+}
+
+@media (max-width: 440px) {
+	.rapier-signature-topbar {
+		gap: 4px;
+		padding-left: 4px;
+		padding-right: 4px;
+	}
+	.rapier-signature-topbar-group {
+		gap: 4px;
+		flex-wrap: nowrap;
+		min-width: 0;
+	}
+	.rapier-signature-nav-btn {
+		padding: 0 9px;
+		font-size: 11px;
+		letter-spacing: 0.03em;
+		white-space: nowrap;
+		min-width: 0;
+	}
+}

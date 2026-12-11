@@ -245,7 +245,7 @@ export function createWindowsSignIn({call, service, clientId, custody, random, t
 				const launched = await Promise.race([call('sync.authorize.open', {listener, url}), expiry]);
 				active(ticket); if (launched?.opened !== true) refuse('unavailable', 'Windows could not open the system browser');
 				const returned = await Promise.race([call('sync.authorize.wait', {listener}), expiry]); active(ticket);
-				let callback; try { callback = new URL(returned?.url); } catch { refuse('redirect', 'the native sign-in returned no callback'); }
+				const callback = URL.parse(returned?.url); if (!callback) refuse('redirect', 'the native sign-in returned no callback');
 				const expected = new URL(redirectUri);
 				if (callback.origin !== expected.origin || callback.pathname !== expected.pathname || callback.username || callback.password || callback.hash) refuse('redirect', 'the native sign-in returned to another address');
 				if (callback.searchParams.has('access_token') || callback.searchParams.has('id_token') || callback.searchParams.has('refresh_token')) refuse('redirect', 'the native sign-in returned an unrequested credential');

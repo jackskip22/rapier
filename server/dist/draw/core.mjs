@@ -1,27 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {drawingSVGMetadata, drawingTextAlternative as _rapierDrawTextAlternative} from '../images/assets.mjs';
-import {getStrokePoints} from './freehand.mjs';
-import {penPath, strokeHasPressure as _rapierDrawStrokeHasPressure} from './pen-path.mjs';
-import {DRAW_TEXT_MAX, GARDEN_COLOURS, admitText, layoutText, letterInputFont, restoreLetters} from './text.mjs';
-import {admitFonts, fontDefs, fontMetadata, restoreFonts} from './font.mjs';
-import {roughPaths} from './rough.mjs';
-import {COPIER_PRESETS, copierPreset, admitCopier, copierBounds, copierMarkup, copierPreviewEffect,
-	REFRACTION_PRESETS, refractionPreset, admitRefraction, LIQUID_PRESETS, LIQUID_PALETTES, liquidPreset, admitLiquid,
-	fillEffect, admitEffect, effectPreset, effectBounds, effectMarkup, refractionSourceReferences, remapRefractionSources, remapRefractionRecipeSources} from './effects.mjs';
-import {liquidStillPut, liquidStillHas, liquidStillsWanted, liquidStillsFromSVG, liquidStillKey, liquidStillSize, liquidStillSteps} from './liquid.mjs';
+import {drawingSVGMetadata, drawingTextAlternative as _rapierDrawTextAlternative} from "../images/assets.mjs";
+import {getStrokePoints} from "./freehand.mjs";
+import {penPath, strokeHasPressure as _rapierDrawStrokeHasPressure} from "./pen-path.mjs";
+import {DRAW_TEXT_MAX, GARDEN_COLOURS, admitText, layoutText, letterInputFont, restoreLetters} from "./text.mjs";
+import {admitFonts, fontDefs, fontMetadata, restoreFonts} from "./font.mjs";
+import {roughPaths} from "./rough.mjs";
+import {COPIER_PRESETS, copierPreset, admitCopier, copierBounds, copierMarkup, copierPreviewEffect, REFRACTION_PRESETS, refractionPreset, admitRefraction, LIQUID_PRESETS, LIQUID_PALETTES, liquidPreset, admitLiquid, fillEffect, admitEffect, effectPreset, effectBounds, effectMarkup, refractionSourceReferences, remapRefractionSources, remapRefractionRecipeSources} from "./effects.mjs";
+import {liquidStillPut, liquidStillHas, liquidStillsWanted, liquidStillsFromSVG, liquidStillKey} from "./liquid.mjs";
+import {_rapierColorForDarkPaper, _rapierContrastRatio} from "../editor/colour-math.mjs";
+import {normalizeBackground, paperShifted, backgroundSVG, BACKGROUND_PRESETS, BACKGROUND_KINDS, backgroundStart, fillBackground, sampleStops as _rapierDrawSampleStops, PAPER_CHOICES as RAPIER_DRAW_PAPERS, paperTileListen as _rapierDrawPaperListen, paperTileRequest as _rapierDrawPaperRequest} from "./backgrounds.mjs";
+import {admitPaintStrokeRecords, admitPaintReplay} from "./paint-history.mjs";
+import {admitWaterActions, waterPaperById} from "./water-data.mjs";
+import {sha256} from "../kit/ledger/hash.mjs";
+import {inspectJPEGXL} from "../images/header.mjs";
+import {inspectRaster} from "../images/raster.mjs";
+import {PICTURE_EDGE} from "../images/limits.mjs";
+import {ornamentPath} from "./ornaments.mjs";
+import {hasRefraction, refractionRecipeKey, admitRefractionRenditions, currentRefractionRenditions, stripRefractionRenditions, restoreRefractionRenditions} from "./refraction-rendition.mjs";
+import {layoutLayeredGraph, layoutIncrementalGraph, planFlowchartPorts, outsideHullLength, ROUTE_PRICE} from "./flowchart-layout.mjs";
 export {refractionSourceReferences, remapRefractionSources, remapRefractionRecipeSources};
-import {_rapierColorForDarkPaper, _rapierContrastRatio} from '../editor/colour-math.mjs';
-import {normalizeBackground, paperShifted, backgroundSVG, BACKGROUND_PRESETS, BACKGROUND_KINDS, backgroundStart, fillBackground, sampleStops as _rapierDrawSampleStops, PAPER_CHOICES as RAPIER_DRAW_PAPERS, paperTileListen as _rapierDrawPaperListen, paperTileRequest as _rapierDrawPaperRequest} from './backgrounds.mjs';
-import {admitPaintStrokeRecords, admitPaintReplay} from './paint-history.mjs';
-import {admitWaterActions, waterPaperById} from './water-data.mjs';
-import {sha256} from '../kit/ledger/hash.mjs';
-import {inspectJPEGXL} from '../images/header.mjs';
-import {inspectRaster} from '../images/raster.mjs';
-import {PICTURE_EDGE} from '../images/limits.mjs';
-import {ornamentPath} from './ornaments.mjs';
-import {hasRefraction, refractionRecipeKey, admitRefractionRenditions, currentRefractionRenditions, stripRefractionRenditions, restoreRefractionRenditions} from './refraction-rendition.mjs';
-import {layoutLayeredGraph, layoutIncrementalGraph, planFlowchartPorts, outsideHullLength, ROUTE_PRICE} from './flowchart-layout.mjs';
-
 const _rapierDrawAssetGenerations = [];
 export function _rapierDrawAssetGeneration(value) {
 	const at = _rapierDrawAssetGenerations.findIndex(row => row.value === value);
@@ -34,7 +31,6 @@ export function _rapierDrawAssetGeneration(value) {
 	}
 	return digest;
 }
-
 function _rapierDrawNextAssetName(records) {
 	const used = new Set();
 	for (const row of records) if (typeof row.title === 'string') used.add(row.title);
@@ -42,26 +38,16 @@ function _rapierDrawNextAssetName(records) {
 	while (used.has('draw-' + number + '.svg')) number++;
 	return 'draw-' + number + '.svg';
 }
-
 const RAPIER_DRAW_VERSION = 1;
-
 const RAPIER_DRAW_LABEL_MAX = DRAW_TEXT_MAX;
-
 const RAPIER_DRAW_POLYGONS = Object.freeze({ diamond: 4, pentagon: 5, hexagon: 6, octagon: 8, star: 10 });
 const RAPIER_DRAW_BOXES = new Set(['rect', 'cylinder', 'subroutine', 'asymmetric']);
-
 const RAPIER_DRAW_HEADS = Object.freeze(['none', 'arrow', 'triangle', 'dot', 'diamond', 'bar']);
-
-// RAPIER_DRAW_NIB_DEFAULT; _rapierDrawNibScale multiplies either one for a different nib.
 const RAPIER_DRAW_INK_WIDTH = 6.4;
 const RAPIER_DRAW_SHAPE_WIDTH = 2.6;
-
 const RAPIER_DRAW_INK_LOOK_BRUSHES = new Set(['spring', 'rope', 'tube', 'ray', 'light']);
-
 const RAPIER_DRAW_INK = '#121212';
-
 const RAPIER_DRAW_INK_NAMES = Object.freeze({ green: '#338758', red: '#c83845', blue: '#2c70d9', gold: '#99692d', purple: '#8a3eec' });
-
 const RAPIER_DRAW_DIAGRAM = Object.freeze({
 	ink: Object.freeze(['#121212', '#fafafa']), box: Object.freeze(['#f0f0f0', '#333333']), accent: Object.freeze(['#12a594', '#12a594']),
 	'on-accent': Object.freeze(['#000000', '#000000']), step: Object.freeze(['#666666', '#999999']),
@@ -120,11 +106,9 @@ function _rapierDrawDiagramDark(body, recipe) {
 	const rules = _rapierDrawDarkRules(_rapierDrawUsedColours(body), recipe, { currentColor: body.includes('currentColor'), paint });
 	return (rules.length ? '<style>@media (prefers-color-scheme:dark){' + rules.join('') + '}</style>' : '') + (paint ? '<defs>' + RAPIER_DRAW_PAINT_INK_FILTER + '</defs>' : '');
 }
-
 function _rapierDrawValidInk(ink) {
 	return typeof ink === 'string' && (Object.hasOwn(RAPIER_DRAW_INK_NAMES, ink) ? ink : /^#[\da-f]{6}$/i.test(ink) ? ink.toLowerCase() : null);
 }
-
 function _rapierDrawFigureTraits(raw, kind) {
 	const out = {};
 	if (raw.corner != null) { if (kind !== 'rect' || typeof raw.corner !== 'number' || !Number.isFinite(raw.corner) || raw.corner <= 0 || raw.corner > .5) return null; out.corner = raw.corner; }
@@ -141,7 +125,6 @@ function _rapierDrawFigureTraits(raw, kind) {
 	}
 	return out;
 }
-
 const RAPIER_DRAW_RASTER_MAX = 8 * 1024 * 1024, RAPIER_DRAW_RASTER_TOTAL = 24 * 1024 * 1024;
 const _RAPIER_DRAW_RASTER = /^data:image\/(?:png;base64,iVBORw0KGgo|jxl;base64,(?:\/w[o-r]|AAAADEpYTCA))[A-Za-z0-9+/]*={0,2}$/;
 function _rapierDrawAgentStrokes(raw) {
@@ -172,12 +155,10 @@ function _rapierDrawRasterInfo(value, max = RAPIER_DRAW_RASTER_MAX) {
 function _rapierDrawValidRaster(value, max = RAPIER_DRAW_RASTER_MAX) {
 	return _rapierDrawRasterInfo(value, max) ? value : null;
 }
-
 function _rapierDrawShapeInk(shape) {
 	const ink = _rapierDrawValidInk((shape?.style === 'solid' ? shape?.authorStyle?.fill : shape?.authorStyle?.stroke) || shape?.ink);
 	return RAPIER_DRAW_INK_NAMES[ink] || ink || RAPIER_DRAW_INK;
 }
-
 function _rapierDrawBrushesFor(kind, hasStroke = false) {
 	if (hasStroke && !['ink', 'line', 'arrow'].includes(kind)) return [...new Set([..._rapierDrawBrushesFor(kind), ...RAPIER_DRAW_INK_LOOK_BRUSHES])];
 	const sketch = ['sketch', 'hatched'];
@@ -189,37 +170,24 @@ function _rapierDrawBrushesFor(kind, hasStroke = false) {
 	if (kind === 'ink') return ['ink', 'brush', ...sketch, 'spring', 'rope', 'tube', 'ray', 'light'];
 	return ['ink'];
 }
-
 const RAPIER_DRAW_DEFAULT_LIGHT = -Math.PI * 3 / 4;
-
 function _rapierDrawLightAngle(recipe) { return typeof recipe.light === 'number' && isFinite(recipe.light) ? recipe.light : RAPIER_DRAW_DEFAULT_LIGHT; }
-
 const RAPIER_DRAW_ARROW_HEAD_LEN = 14;
-
 const RAPIER_DRAW_ARROW_HEAD_W = 10;
-
 const RAPIER_DRAW_ANGLE_R = 18;
-
 const RAPIER_DRAW_ARC_FULL_TURN = Math.PI * 2;
-
 const RAPIER_DRAW_SMOOTH_DEFAULT = 25;
-
 function _rapierDrawDist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1]); }
-
 function _rapierDrawClamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
-
 function _rapierDrawFmt(n) {
 	const r = Math.round(n * 100) / 100;
 	return r.toString();
 }
-
 function _rapierDrawSpatial(n) { return typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 65536; }
-
 function _rapierDrawWorkCount(count, limit = 65536) {
 	if (!Number.isFinite(count) || count < 0 || count > limit) throw Object.assign(new RangeError('Drawing is too complex'), {code: 'drawing_work_limit'});
 	return count;
 }
-
 function _rapierDrawRDP(points, eps) {
 	if (points.length < 3) return points.slice();
 	const keep = new Uint8Array(points.length), stack = [0, points.length - 1];
@@ -240,35 +208,6 @@ function _rapierDrawRDP(points, eps) {
 	}
 	return points.filter((point, index) => keep[index]);
 }
-
-function _rapierDrawRDPWeighted(points, eps, channels) {
-	if (points.length < 3) return points.slice();
-	const keep = new Uint8Array(points.length), stack = [0, points.length - 1];
-	let work = 0;
-	keep[0] = keep[points.length - 1] = 1;
-	while (stack.length) {
-		const end = stack.pop(), start = stack.pop();
-		if (end - start < 2) continue;
-		work = _rapierDrawWorkCount(work + end - start - 1, 4194304);
-		const p1 = points[start], p2 = points[end];
-		const dx = p2[0] - p1[0], dy = p2[1] - p1[1], len = Math.hypot(dx, dy) || 1e-6;
-		let maxD = -1, index = start;
-		for (let i = start + 1; i < end; i++) {
-			const p = points[i], t = (i - start) / (end - start);
-			let d = Math.abs(dy * p[0] - dx * p[1] + p2[0] * p1[1] - p2[1] * p1[0]) / len;
-			for (const [idx, weight] of channels || []) {
-				const v = p[idx], v1 = p1[idx], v2 = p2[idx];
-				if (typeof v !== 'number' || typeof v1 !== 'number' || typeof v2 !== 'number') continue;
-				const chanD = Math.abs(v - (v1 + (v2 - v1) * t)) * weight;
-				if (chanD > d) d = chanD;
-			}
-			if (d > maxD) { maxD = d; index = i; }
-		}
-		if (maxD > eps) { keep[index] = 1; stack.push(start, index, index, end); }
-	}
-	return points.filter((point, index) => keep[index]);
-}
-
 function _rapierDrawRDPClosed(loopPts, eps) {
 	if (loopPts.length < 4) return loopPts.slice();
 	let farIdx = 1, farD = -1;
@@ -279,20 +218,17 @@ function _rapierDrawRDPClosed(loopPts, eps) {
 	const simpA = _rapierDrawRDP(arcA, eps), simpB = _rapierDrawRDP(arcB, eps);
 	return simpA.slice(0, -1).concat(simpB.slice(0, -1));
 }
-
 function _rapierDrawPerimeter(points, closed) {
 	let sum = 0;
 	for (let i = 1; i < points.length; i++) sum += _rapierDrawDist(points[i - 1], points[i]);
-	if (closed && points.length > 1) sum += _rapierDrawDist(points[points.length - 1], points[0]);
+	if (closed && points.length > 1) sum += _rapierDrawDist(points.at(-1), points[0]);
 	return sum;
 }
-
 function _rapierDrawBBox(points) {
 	let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
 	for (const p of points) { if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0]; if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1]; }
 	return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY };
 }
-
 function _rapierDrawResamplePolyline(pts, n) {
 	const total = _rapierDrawPerimeter(pts, false);
 	if (total < 1e-6) return pts.map(p => [p[0], p[1]]);
@@ -307,14 +243,12 @@ function _rapierDrawResamplePolyline(pts, n) {
 	}
 	return out;
 }
-
 function _rapierDrawIsClosedStroke(pts) {
 	if (!pts || pts.length < 2) return false;
 	const bbox = _rapierDrawBBox(pts);
 	const diag = Math.hypot(bbox.w, bbox.h) || 1;
-	return diag > 14 && _rapierDrawDist(pts[0], pts[pts.length - 1]) <= Math.max(20, diag * 0.16);
+	return diag > 14 && _rapierDrawDist(pts[0], pts.at(-1)) <= Math.max(20, diag * 0.16);
 }
-
 function _rapierDrawEllipsePolygon(cx, cy, rx, ry, rot, n) {
 	const pts = [], cs = Math.cos(rot || 0), sn = Math.sin(rot || 0);
 	for (let i = 0; i < n; i++) {
@@ -323,12 +257,10 @@ function _rapierDrawEllipsePolygon(cx, cy, rx, ry, rot, n) {
 	}
 	return pts;
 }
-
 function _rapierDrawRectPolygon(cx, cy, w, h, rot) {
 	const hw = w / 2, hh = h / 2, cs = Math.cos(rot || 0), sn = Math.sin(rot || 0);
 	return [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([x, y]) => [cx + x * cs - y * sn, cy + x * sn + y * cs]);
 }
-
 function _rapierDrawBoxContours(shape) {
 	if (shape.recognized === 'rect' && !shape.corner) return null;
 	const g = shape.geom, frame = g.p || _rapierDrawRectPolygon(g.cx, g.cy, g.w, g.h, g.rot || 0);
@@ -355,7 +287,6 @@ function _rapierDrawBoxContours(shape) {
 	} else return null;
 	return {outline: map(outline).filter((p, i, all) => !i || _rapierDrawDist(p, all[i - 1]) > 1e-8), marks: marks.map(map), textFrame: textFrame && map(textFrame)};
 }
-
 function _rapierDrawShapePolygon(shape, recipe) {
 	const g = shape.geom;
 	if (!g) return null;
@@ -380,7 +311,6 @@ function _rapierDrawShapePolygon(shape, recipe) {
 	}
 	return null;
 }
-
 function _rapierDrawPointInPolygon(pt, poly) {
 	let inside = false;
 	for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -389,7 +319,6 @@ function _rapierDrawPointInPolygon(pt, poly) {
 	}
 	return inside;
 }
-
 function _rapierDrawClipSegment(a, b, poly) {
 	const dx = b[0] - a[0], dy = b[1] - a[1], cuts = [0, 1], runs = [];
 	for (let i = 0; i < poly.length; i++) {
@@ -406,7 +335,6 @@ function _rapierDrawClipSegment(a, b, poly) {
 	}
 	return runs;
 }
-
 function _rapierDrawHatchPath(poly) {
 	const frame = _rapierDrawObjectFrame(poly), local = poly.map(p => frame.toLocal(p[0], p[1]));
 	const bbox = _rapierDrawBBox(local), diag = Math.hypot(bbox.w, bbox.h) || 1;
@@ -424,13 +352,11 @@ function _rapierDrawHatchPath(poly) {
 	}
 	return d;
 }
-
 function _rapierDrawSeed(s) {
 	let h = 1779033703 ^ s.length;
 	for (let i = 0; i < s.length; i++) { h = Math.imul(h ^ s.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); }
 	return h >>> 0;
 }
-
 function _rapierDrawMulberry32(seed) {
 	let a = seed >>> 0;
 	return function () {
@@ -440,9 +366,7 @@ function _rapierDrawMulberry32(seed) {
 		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 	};
 }
-
 function _rapierDrawShapeSeedBase(shape) { return shape.seed != null ? String(shape.seed) : String(shape.id || 'g'); }
-
 function _rapierDrawObjectFrame(poly) {
 	let cx = 0, cy = 0;
 	for (const p of poly) { cx += p[0]; cy += p[1]; }
@@ -455,7 +379,6 @@ function _rapierDrawObjectFrame(poly) {
 		toWorld: (u, v) => [cx + u * ex - v * ey, cy + u * ey + v * ex],
 	};
 }
-
 function _rapierDrawStippleDots(shape, poly) {
 	const frame = _rapierDrawObjectFrame(poly), local = poly.map(p => frame.toLocal(p[0], p[1]));
 	const bbox = _rapierDrawBBox(local), area = Math.max(1, bbox.w * bbox.h);
@@ -470,17 +393,13 @@ function _rapierDrawStippleDots(shape, poly) {
 	}
 	return dots;
 }
-
 function _rapierDrawShapeStroke(shape, recipe) { return shape.stroke != null && recipe ? recipe.strokes[shape.stroke] : null; }
-
 function _rapierDrawShapePaintsInk(shape, recipe) { return !!((shape.asDrawn || shape.recognized === 'ink') && _rapierDrawShapeStroke(shape, recipe)); }
-
 function _rapierDrawEffectiveWidth(shape, thin) {
 	if (shape.cutWidth) return shape.cutWidth;
 	if (shape.stroke != null) return RAPIER_DRAW_INK_WIDTH;
 	return thin ? 2 : RAPIER_DRAW_SHAPE_WIDTH;
 }
-
 function _rapierDrawEllipseEdgePoint(cx, cy, rx, ry, rot, px, py) {
 	const cs = Math.cos(rot || 0), sn = Math.sin(rot || 0), dx = px - cx, dy = py - cy;
 	const x = dx * cs + dy * sn, y = -dx * sn + dy * cs, ax = Math.abs(x), ay = Math.abs(y);
@@ -500,14 +419,12 @@ function _rapierDrawEllipseEdgePoint(cx, cy, rx, ry, rot, px, py) {
 	const ex = rx * Math.cos(angle) * (x < 0 ? -1 : 1), ey = ry * Math.sin(angle) * (y < 0 ? -1 : 1);
 	return [cx + ex * cs - ey * sn, cy + ex * sn + ey * cs];
 }
-
 function _rapierDrawClosestOnSeg(p, a, b) {
 	const dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy;
 	let t = len2 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2 : 0;
 	t = _rapierDrawClamp(t, 0, 1);
 	return [a[0] + dx * t, a[1] + dy * t];
 }
-
 function _rapierDrawNearestOnPolygon(pt, poly) {
 	let best = null, bestD = Infinity;
 	for (let i = 0; i < poly.length; i++) {
@@ -517,7 +434,6 @@ function _rapierDrawNearestOnPolygon(pt, poly) {
 	}
 	return { point: best, dist: bestD };
 }
-
 function _rapierDrawEdgeSnapPoint(px, py, shape, recipe) {
 	const g = shape.geom;
 	if (shape.recognized === 'circle') { const p = _rapierDrawEllipseEdgePoint(g.cx, g.cy, g.r, g.r, 0, px, py); return { point: p, dist: _rapierDrawDist([px, py], p) }; }
@@ -528,7 +444,6 @@ function _rapierDrawEdgeSnapPoint(px, py, shape, recipe) {
 	}
 	return null;
 }
-
 function _rapierDrawAnchorFrame(shape, recipe) {
 	const g = shape.geom;
 	if (!g) return null;
@@ -544,14 +459,12 @@ function _rapierDrawAnchorFrame(shape, recipe) {
 	const rx = g.r ?? g.rx ?? g.w / 2, ry = g.r ?? g.ry ?? g.h / 2, c = Math.cos(g.rot || 0), s = Math.sin(g.rot || 0);
 	return { x: g.cx - rx * c + ry * s, y: g.cy - rx * s - ry * c, ux: 2 * rx * c, uy: 2 * rx * s, vx: -2 * ry * s, vy: 2 * ry * c };
 }
-
 function _rapierDrawResolveBindAnchor(anchor, recipe) {
 	const shape = anchor && recipe.shapes.find(s => s.id === anchor.to), f = shape && _rapierDrawAnchorFrame(shape, recipe);
 	if (!f || _rapierDrawShapePaintsInk(shape, recipe)) return null;
 	const x = f.x + f.ux * anchor.ax + f.vx * anchor.ay, y = f.y + f.uy * anchor.ax + f.vy * anchor.ay;
 	return _rapierDrawEdgeSnapPoint(x, y, shape, recipe)?.point || null;
 }
-
 function _rapierDrawSetLineGeometry(shape, next, recipe) {
 	if (!['x1', 'y1', 'x2', 'y2'].every(key => _rapierDrawSpatial(next[key]))) return false;
 	const old = shape.geom;
@@ -574,7 +487,6 @@ function _rapierDrawSetLineGeometry(shape, next, recipe) {
 	if (points) stroke.pts = points;
 	return true;
 }
-
 function _rapierDrawRerouteBoundArrows(recipe) {
 	for (const shape of recipe.shapes) {
 		if ((shape.recognized !== 'arrow' && shape.recognized !== 'line') || !shape.bind || !shape.geom) continue;
@@ -591,23 +503,19 @@ function _rapierDrawRerouteBoundArrows(recipe) {
 		if (!_rapierDrawSetLineGeometry(shape, next, recipe)) throw Object.assign(new RangeError('Drawing exceeds its coordinate range'), {code: 'drawing_geometry_limit'});
 	}
 }
-
 function _rapierDrawArcEndpoints(g) {
 	return [[g.cx + g.r * Math.cos(g.a0), g.cy + g.r * Math.sin(g.a0)], [g.cx + g.r * Math.cos(g.a1), g.cy + g.r * Math.sin(g.a1)]];
 }
-
 function _rapierDrawArcPolyline(g, n) {
 	const pts = [];
 	for (let i = 0; i <= n; i++) { const a = g.a0 + (g.a1 - g.a0) * (i / n); pts.push([g.cx + g.r * Math.cos(a), g.cy + g.r * Math.sin(a)]); }
 	return pts;
 }
-
 function _rapierDrawArcPathD(g) {
 	const [p0, p1] = _rapierDrawArcEndpoints(g);
 	const d = g.a1 - g.a0, sweepFlag = d >= 0 ? 1 : 0, largeArc = Math.abs(d) > Math.PI ? 1 : 0;
 	return 'M' + _rapierDrawFmt(p0[0]) + ' ' + _rapierDrawFmt(p0[1]) + 'A' + _rapierDrawFmt(g.r) + ' ' + _rapierDrawFmt(g.r) + ' 0 ' + largeArc + ' ' + sweepFlag + ' ' + _rapierDrawFmt(p1[0]) + ' ' + _rapierDrawFmt(p1[1]);
 }
-
 function _rapierDrawOutlineTag(shape) {
 	const g = shape.geom;
 	if (shape.recognized === 'circle') return '<circle cx="' + _rapierDrawFmt(g.cx) + '" cy="' + _rapierDrawFmt(g.cy) + '" r="' + _rapierDrawFmt(g.r) + '" fill="none" stroke="' + RAPIER_DRAW_INK + '" stroke-width="2.6"/>';
@@ -620,7 +528,6 @@ function _rapierDrawOutlineTag(shape) {
 	if (poly) return '<polygon points="' + poly.map(p => _rapierDrawFmt(p[0]) + ',' + _rapierDrawFmt(p[1])).join(' ') + '" fill="none" stroke="' + RAPIER_DRAW_INK + '" stroke-width="2.6"/>';
 	return '';
 }
-
 function _rapierDrawBrushSphere(shape, recipe) {
 	const g = shape.geom, isCircle = shape.recognized === 'circle';
 	const cx = g.cx, cy = g.cy, rx = isCircle ? g.r : g.rx, ry = isCircle ? g.r : g.ry;
@@ -651,7 +558,6 @@ function _rapierDrawBrushSphere(shape, recipe) {
 	}
 	return body;
 }
-
 function _rapierDrawBrushWheel(shape) {
 	const g = shape.geom, cx = g.cx, cy = g.cy, r = g.r, hub = Math.max(2.5, r * 0.16), spokes = 7;
 	let body = '<circle cx="' + _rapierDrawFmt(cx) + '" cy="' + _rapierDrawFmt(cy) + '" r="' + _rapierDrawFmt(r) + '" fill="none" stroke="' + RAPIER_DRAW_INK + '" stroke-width="2.6"/>';
@@ -664,7 +570,6 @@ function _rapierDrawBrushWheel(shape) {
 	}
 	return body;
 }
-
 function _rapierDrawBrushPulley(shape) {
 	const g = shape.geom, cx = g.cx, cy = g.cy, r = g.r, hub = Math.max(2.5, r * 0.17), rimOut = r * 0.90, rimIn = r * 0.74;
 	let body = '<circle cx="' + _rapierDrawFmt(cx) + '" cy="' + _rapierDrawFmt(cy) + '" r="' + _rapierDrawFmt(r) + '" fill="none" stroke="' + RAPIER_DRAW_INK + '" stroke-width="2.6"/>';
@@ -678,7 +583,6 @@ function _rapierDrawBrushPulley(shape) {
 	body += '<circle cx="' + _rapierDrawFmt(cx) + '" cy="' + _rapierDrawFmt(cy) + '" r="' + _rapierDrawFmt(hub) + '" fill="none" stroke="' + RAPIER_DRAW_INK + '" stroke-width="2"/>';
 	return body;
 }
-
 function _rapierDrawBrushWood(shape) {
 	const poly = _rapierDrawShapePolygon(shape);
 	if (!poly) return null;
@@ -703,7 +607,6 @@ function _rapierDrawBrushWood(shape) {
 	}
 	return body;
 }
-
 function _rapierDrawBrushLens(shape) {
 	const g = shape.geom, cx = g.cx, cy = g.cy, rx = g.rx, ry = g.ry, bulge = rx * 1.15;
 	const top = [cx, cy - ry], bot = [cx, cy + ry];
@@ -714,7 +617,6 @@ function _rapierDrawBrushLens(shape) {
 	body += '<path d="M' + _rapierDrawFmt(cx) + ' ' + _rapierDrawFmt(top[1]) + 'L' + _rapierDrawFmt(cx) + ' ' + _rapierDrawFmt(bot[1]) + '" stroke="' + RAPIER_DRAW_INK + '" stroke-width="0.8" stroke-dasharray="1 3" opacity="0.6"/>';
 	return body;
 }
-
 function _rapierDrawTwistPath(samples, amp, turnLen, strands) {
 	let out = '';
 	for (let s = 0; s < strands; s++) {
@@ -729,7 +631,6 @@ function _rapierDrawTwistPath(samples, amp, turnLen, strands) {
 	}
 	return out;
 }
-
 function _rapierDrawLineSamples(x1, y1, x2, y2, step) {
 	const len = _rapierDrawDist([x1, y1], [x2, y2]), ang = Math.atan2(y2 - y1, x2 - x1);
 	const tx = Math.cos(ang), ty = Math.sin(ang), nx = -ty, ny = tx, n = _rapierDrawWorkCount(Math.max(2, Math.round(len / step)));
@@ -737,20 +638,17 @@ function _rapierDrawLineSamples(x1, y1, x2, y2, step) {
 	for (let i = 0; i <= n; i++) { const s = (i / n) * len; out.push({ x: x1 + tx * s, y: y1 + ty * s, nx, ny, s }); }
 	return out;
 }
-
 function _rapierDrawBrushSpring(shape) {
 	const g = shape.geom, len = _rapierDrawDist([g.x1, g.y1], [g.x2, g.y2]);
 	const turns = _rapierDrawClamp(Math.round(len / 20), 3, 16), amp = _rapierDrawClamp(len / (turns * 2.6), 3.5, 13);
 	const turnLen = len / turns;
 	return _rapierDrawTwistPath(_rapierDrawLineSamples(g.x1, g.y1, g.x2, g.y2, 2.2), amp, turnLen, 1);
 }
-
 function _rapierDrawBrushRope(shape) {
 	const g = shape.geom, len = _rapierDrawDist([g.x1, g.y1], [g.x2, g.y2]);
 	const turnLen = _rapierDrawClamp(len / Math.max(4, Math.round(len / 13)), 8, 20);
 	return _rapierDrawTwistPath(_rapierDrawLineSamples(g.x1, g.y1, g.x2, g.y2, 2), 3, turnLen, 2);
 }
-
 function _rapierDrawStrokeSamples(pts, step) {
 	const total = _rapierDrawPerimeter(pts, false);
 	const n = _rapierDrawWorkCount(Math.max(2, Math.round(total / step)));
@@ -763,11 +661,9 @@ function _rapierDrawStrokeSamples(pts, step) {
 	}
 	return out;
 }
-
 function _rapierDrawPenPathD(pts, smooth, last, size, ends) {
 	return penPath(pts, {size, last: !!last, cutStart: !!ends?.cutStart, cutEnd: !!ends?.cutEnd});
 }
-
 function _rapierDrawBrushPenPath(shape, recipe) {
 	let pts = _rapierDrawShapePaintsInk(shape, recipe) ? _rapierDrawShapeStroke(shape, recipe).pts : null;
 	if (!pts) {
@@ -779,7 +675,6 @@ function _rapierDrawBrushPenPath(shape, recipe) {
 
 	return d ? '<path d="' + d + '" fill="' + _rapierDrawShapeInk(shape) + '"/>' : null;
 }
-
 function _rapierDrawBrushSpringPath(shape, recipe) {
 	const stroke = _rapierDrawShapeStroke(shape, recipe);
 	if (!stroke || stroke.pts.length < 2) return null;
@@ -787,7 +682,6 @@ function _rapierDrawBrushSpringPath(shape, recipe) {
 	const turns = _rapierDrawClamp(Math.round(len / 20), 3, 16), amp = _rapierDrawClamp(len / (turns * 2.6), 3.5, 13);
 	return _rapierDrawTwistPath(_rapierDrawStrokeSamples(stroke.pts, 2.2), amp, len / turns, 1);
 }
-
 function _rapierDrawBrushRopePath(shape, recipe) {
 	const stroke = _rapierDrawShapeStroke(shape, recipe);
 	if (!stroke || stroke.pts.length < 2) return null;
@@ -795,7 +689,6 @@ function _rapierDrawBrushRopePath(shape, recipe) {
 	const turnLen = _rapierDrawClamp(len / Math.max(4, Math.round(len / 13)), 8, 20);
 	return _rapierDrawTwistPath(_rapierDrawStrokeSamples(stroke.pts, 2), 3, turnLen, 2);
 }
-
 function _rapierDrawBrushTubePath(shape, recipe) {
 	const stroke = _rapierDrawShapeStroke(shape, recipe);
 	if (!stroke || stroke.pts.length < 2) return null;
@@ -806,13 +699,12 @@ function _rapierDrawBrushTubePath(shape, recipe) {
 	for (const p of samples) d += (d ? 'L' : 'M') + _rapierDrawFmt(p.x + p.nx * r) + ' ' + _rapierDrawFmt(p.y + p.ny * r) + ' ';
 	for (let i = samples.length - 1; i >= 0; i--) { const p = samples[i]; d += 'L' + _rapierDrawFmt(p.x - p.nx * r) + ' ' + _rapierDrawFmt(p.y - p.ny * r) + ' '; }
 	let body = '<path d="' + d + 'Z" fill="none" stroke="' + RAPIER_DRAW_INK + '" stroke-width="2"/>';
-	for (const p of [samples[0], samples[samples.length - 1]]) {
+	for (const p of [samples[0], samples.at(-1)]) {
 		body += '<ellipse cx="' + _rapierDrawFmt(p.x) + '" cy="' + _rapierDrawFmt(p.y) + '" rx="' + _rapierDrawFmt(r * 0.34) + '" ry="' + _rapierDrawFmt(r) +
 			'" transform="rotate(' + _rapierDrawFmt(p.ang * 180 / Math.PI) + ' ' + _rapierDrawFmt(p.x) + ' ' + _rapierDrawFmt(p.y) + ')" fill="none" stroke="' + RAPIER_DRAW_INK + '" stroke-width="1.3"/>';
 	}
 	return body;
 }
-
 function _rapierDrawBrushTube(shape) {
 	const g = shape.geom, x1 = g.x1, y1 = g.y1, x2 = g.x2, y2 = g.y2;
 	const len = _rapierDrawDist([x1, y1], [x2, y2]), ang = Math.atan2(y2 - y1, x2 - x1);
@@ -830,7 +722,6 @@ function _rapierDrawBrushTube(shape) {
 	}
 	return body;
 }
-
 function _rapierDrawRayLensBend(x1, y1, x2, y2, g) {
 	const cx = g.cx, cy = g.cy, rx = Math.max(4, g.rx || g.r || 10), ry = Math.max(4, g.ry || g.r || 10);
 	const ux1 = (x1 - cx) / rx, uy1 = (y1 - cy) / ry, ux2 = (x2 - cx) / rx, uy2 = (y2 - cy) / ry;
@@ -848,7 +739,6 @@ function _rapierDrawRayLensBend(x1, y1, x2, y2, g) {
 	const bentEntry = [entry[0], entry[1] + (cy - entry[1]) * bend], bentExit = [exit[0], exit[1] + (cy - exit[1]) * bend];
 	return [[x1, y1], entry, bentEntry, bentExit, exit, [x2, y2]];
 }
-
 function _rapierDrawBrushRay(shape, recipe) {
 	const g = shape.geom;
 	const lens = recipe.shapes.find(s => s !== shape && s.brush === 'lens' && s.geom && (s.recognized === 'ellipse' || s.recognized === 'circle'));
@@ -857,7 +747,7 @@ function _rapierDrawBrushRay(shape, recipe) {
 	let d = '';
 	for (let i = 0; i < pts.length; i++) d += (i === 0 ? 'M' : 'L') + _rapierDrawFmt(pts[i][0]) + ' ' + _rapierDrawFmt(pts[i][1]) + ' ';
 	let body = '<path d="' + d + '" fill="none" stroke="' + RAPIER_DRAW_INK + '" stroke-width="1.5" stroke-linecap="round"/>';
-	const last = pts[pts.length - 1], prev = pts[pts.length - 2], ang = Math.atan2(last[1] - prev[1], last[0] - prev[0]);
+	const last = pts.at(-1), prev = pts[pts.length - 2], ang = Math.atan2(last[1] - prev[1], last[0] - prev[0]);
 	for (const a of [ang + Math.PI - 0.4, ang + Math.PI + 0.4]) body += '<path d="M' + _rapierDrawFmt(last[0]) + ' ' + _rapierDrawFmt(last[1]) + 'L' + _rapierDrawFmt(last[0] + Math.cos(a) * 8) + ' ' + _rapierDrawFmt(last[1] + Math.sin(a) * 8) + '" stroke="' + RAPIER_DRAW_INK + '" stroke-width="1.4"/>';
 	const total = _rapierDrawDist([g.x1, g.y1], [g.x2, g.y2]), ang0 = Math.atan2(g.y2 - g.y1, g.x2 - g.x1), nx = -Math.sin(ang0), ny = Math.cos(ang0);
 	_rapierDrawWorkCount(Math.ceil(total / 14));
@@ -867,7 +757,6 @@ function _rapierDrawBrushRay(shape, recipe) {
 	}
 	return body;
 }
-
 function _rapierDrawBrushLight(shape) {
 	const g = shape.geom, R = 6;
 	let body = '<path d="M' + _rapierDrawFmt(g.x1) + ' ' + _rapierDrawFmt(g.y1) + 'L' + _rapierDrawFmt(g.x2) + ' ' + _rapierDrawFmt(g.y2) + '" fill="none" stroke="' + RAPIER_DRAW_INK + '" stroke-width="1.4" stroke-dasharray="1.5 4" stroke-linecap="round"/>';
@@ -878,13 +767,12 @@ function _rapierDrawBrushLight(shape) {
 	}
 	return body;
 }
-
 function _rapierDrawBrushRayPath(shape, recipe) {
 	const stroke = _rapierDrawShapeStroke(shape, recipe);
 	if (!stroke || stroke.pts.length < 2) return null;
 	const samples = _rapierDrawStrokeSamples(stroke.pts, 3);
 	if (samples.length < 2) return null;
-	const first = samples[0], last = samples[samples.length - 1];
+	const first = samples[0], last = samples.at(-1);
 	const lens = recipe.shapes.find(s => s !== shape && s.brush === 'lens' && s.geom && (s.recognized === 'ellipse' || s.recognized === 'circle'));
 	const bent = lens ? _rapierDrawRayLensBend(first.x, first.y, last.x, last.y, lens.geom) : null;
 	if (bent) return _rapierDrawBrushRay({ ...shape, recognized: 'line', geom: { x1: first.x, y1: first.y, x2: last.x, y2: last.y } }, recipe);
@@ -901,7 +789,6 @@ function _rapierDrawBrushRayPath(shape, recipe) {
 	}
 	return body;
 }
-
 function _rapierDrawBrushLightPath(shape, recipe) {
 	const stroke = _rapierDrawShapeStroke(shape, recipe);
 	if (!stroke || stroke.pts.length < 2) return null;
@@ -920,7 +807,6 @@ function _rapierDrawBrushLightPath(shape, recipe) {
 	}
 	return body;
 }
-
 function _rapierDrawBrushKnot(shape) {
 	const poly = _rapierDrawShapePolygon(shape);
 	if (!poly) return null;
@@ -931,7 +817,7 @@ function _rapierDrawBrushKnot(shape) {
 		const a = poly[i], b = poly[(i + 1) % poly.length], segLen = _rapierDrawDist(a, b) || 1e-6;
 		const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), tx = Math.cos(ang), ty = Math.sin(ang), nx = -ty, ny = tx;
 		const steps = Math.max(1, Math.round(segLen / 2.4));
-		for (let k = 0; k < steps; k++) { const t = k / steps; samples.push({ x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, nx, ny, s: (samples.length ? samples[samples.length - 1].s + segLen / steps : 0) }); }
+		for (let k = 0; k < steps; k++) { const t = k / steps; samples.push({ x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, nx, ny, s: (samples.length ? samples.at(-1).s + segLen / steps : 0) }); }
 	}
 	samples.push({ ...samples[0], s: perim });
 	const turnLen = _rapierDrawClamp(perim / Math.max(6, Math.round(perim / 15)), 9, 20);
@@ -943,7 +829,6 @@ function _rapierDrawBrushKnot(shape) {
 	}
 	return body;
 }
-
 function _rapierDrawBrushMarkup(shape, recipe) {
 	if (shape.recognized === 'ellipse' && shape.geom.rot && (shape.brush === 'sphere' || shape.brush === 'lens')) {
 		const g = shape.geom;
@@ -971,7 +856,6 @@ function _rapierDrawBrushMarkup(shape, recipe) {
 	if (shape.brush === 'sketch' || shape.brush === 'hatched') return _rapierDrawBrushSketch(shape, recipe);
 	return null;
 }
-
 function _rapierDrawBrushSketch(shape, recipe) {
 	const hatched = shape.brush === 'hatched';
 	let pts = null, closed = false;
@@ -1002,7 +886,6 @@ function _rapierDrawBrushSketch(shape, recipe) {
 	if (outline) body += '<path d="' + outline + '" fill="none" stroke="' + ink + '" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>';
 	return body || null;
 }
-
 function _rapierDrawArrowHeadGeom(from, tip, kind, scale, available) {
 	if (kind === 'none') return null;
 	const span = _rapierDrawDist(from, tip), length = Math.min(RAPIER_DRAW_ARROW_HEAD_LEN * Math.sqrt(scale), available, span * .8);
@@ -1018,7 +901,6 @@ function _rapierDrawArrowHeadGeom(from, tip, kind, scale, available) {
 	else { poly = [at(length, half), tip, at(length, -half)]; if (kind === 'arrow') trim = 0; }
 	return { kind, poly, tip, base: at(trim, 0), length, trim, ...(kind === 'dot' ? { circle: { cx: at(length / 2, 0)[0], cy: at(length / 2, 0)[1], r: length / 2 } } : {}) };
 }
-
 const _RAPIER_DRAW_ARROW_GEOMETRY = new WeakMap();
 function _rapierDrawArrowGeometry(shape, recipe, points) {
 	const g = shape.geom, pts = points || (shape.recognized === 'arrow' || shape.route === 'auto' ? _rapierDrawArrowRoutePoints(shape, recipe) : [[g.x1, g.y1], [g.x2, g.y2]]);
@@ -1029,7 +911,6 @@ function _rapierDrawArrowGeometry(shape, recipe, points) {
 	if (key) _RAPIER_DRAW_ARROW_GEOMETRY.set(pts, {key, geometry});
 	return geometry;
 }
-
 function _rapierDrawArrowGeometryOf(shape, recipe, pts) {
 	const segments = _rapierDrawRouteSegments(pts, shape.route === 'curved', shape.route === 'elbow' ? 6 : 0);
 	const length = segments.reduce((sum, p) => sum + _rapierDrawSegmentLength(p), 0), scale = _rapierDrawNibScale(shape, recipe) * (shape.route === 'auto' ? _rapierDrawEffectiveWidth(shape, true) / 2 : 1);
@@ -1042,7 +923,6 @@ function _rapierDrawArrowGeometryOf(shape, recipe, pts) {
 	return { pts, segments, length, samples: _rapierDrawSegmentsPolyline(segments),
 		headStart: _rapierDrawArrowHeadGeom(fromStart, pts[0], start, scale, limit), headEnd: _rapierDrawArrowHeadGeom(fromEnd, pts.at(-1), end, scale, limit) };
 }
-
 function _rapierDrawArrowParts(shape, recipe) {
 	const geometry = _rapierDrawArrowGeometry(shape, recipe), { headStart, headEnd } = geometry;
 	const shaft = _rapierDrawTrimSegments(geometry.segments, Math.max(headStart?.trim || 0, shape.trimStart || 0), Math.max(headEnd?.trim || 0, shape.trimEnd || 0));
@@ -1050,13 +930,11 @@ function _rapierDrawArrowParts(shape, recipe) {
 	const runs = _rapierDrawCutSegments(shaft, label?.cutout).map(segments => ({ segments, d: _rapierDrawSegmentsPathD(segments), length: segments.reduce((sum, p) => sum + _rapierDrawSegmentLength(p), 0) }));
 	return { ...geometry, shaft: _rapierDrawSegmentsPolyline(shaft), runs, contours: runs.map(run => _rapierDrawSegmentsPolyline(run.segments)), label };
 }
-
 function _rapierDrawArrowHeadMarkup(head, ink) {
 	if (head.kind === 'arrow') return '<path d="' + _rapierDrawPolylinePathD(head.poly) + '" fill="none" stroke="' + ink + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>';
 	if (head.circle) return '<circle cx="' + _rapierDrawFmt(head.circle.cx) + '" cy="' + _rapierDrawFmt(head.circle.cy) + '" r="' + _rapierDrawFmt(head.circle.r) + '" fill="' + ink + '" stroke="none"/>';
 	return '<polygon points="' + head.poly.map(p => p.map(_rapierDrawFmt).join(',')).join(' ') + '" fill="' + ink + '" stroke="none"/>';
 }
-
 function _rapierDrawPolylinePathD(points, radius = 0) {
 	if (!points.length) return '';
 	let d = 'M' + points[0].slice(0, 2).map(_rapierDrawFmt).join(' ');
@@ -1071,7 +949,6 @@ function _rapierDrawPolylinePathD(points, radius = 0) {
 	}
 	return d;
 }
-
 function _rapierDrawDashActive(shape) {
 	if (shape.recognized === 'arc' || shape.recognized === 'parabola') return true;
 	if (shape.recognized === 'line' || shape.recognized === 'arrow') return !shape.brush || shape.brush === 'ink';
@@ -1079,12 +956,10 @@ function _rapierDrawDashActive(shape) {
 	if (shape.recognized === 'text' || shape.recognized === 'paint' || shape.recognized === 'ornament') return false;
 	return (!shape.brush || shape.brush === 'ink') && shape.style !== 'solid';
 }
-
 function _rapierDrawBorderActive(shape) {
 	return shape.style === 'solid' && !shape.asDrawn && (!shape.brush || shape.brush === 'ink') &&
 		(['circle', 'ellipse', 'triangle'].includes(shape.recognized) || RAPIER_DRAW_BOXES.has(shape.recognized) || Object.hasOwn(RAPIER_DRAW_POLYGONS, shape.recognized));
 }
-
 function _rapierDrawDashAttrs(length, width, kind, closed = false) {
 	if (!kind || length < width * 2) return '';
 	const dot = kind === 'dotted', nominal = width * (dot ? 2.8 : 5);
@@ -1093,7 +968,6 @@ function _rapierDrawDashAttrs(length, width, kind, closed = false) {
 	const gap = closed ? length / count - mark : count > 1 ? (length - count * mark) / (count - 1) : length;
 	return ' stroke-dasharray="' + _rapierDrawFmt(mark) + ' ' + _rapierDrawFmt(gap) + '"' + (closed ? ' stroke-dashoffset="' + _rapierDrawFmt(mark / 2) + '"' : '');
 }
-
 function _rapierDrawDashedOutline(shape, recipe) {
 	const g = shape.geom, width = 2.6 * _rapierDrawNibScale(shape, recipe), ink = _rapierDrawShapeInk(shape);
 	const tag = (body, len, loop) => '<path d="' + body + '" fill="none" stroke="' + ink + '" stroke-width="2.6" stroke-linecap="round"' + _rapierDrawDashAttrs(len, width, shape.dash, loop) + '/>';
@@ -1107,7 +981,6 @@ function _rapierDrawDashedOutline(shape, recipe) {
 	const poly = _rapierDrawShapePolygon(shape);
 	return poly ? poly.map((p, i) => { const q = poly[(i + 1) % poly.length]; return tag(_rapierDrawPolylinePathD([p, q]), _rapierDrawDist(p, q), true); }).join('') : '';
 }
-
 function _rapierDrawAngleArc(cx, cy, ang0, ang1, r) {
 	let d = ang1 - ang0;
 	while (d > Math.PI) d -= 2 * Math.PI;
@@ -1121,13 +994,11 @@ function _rapierDrawAngleArc(cx, cy, ang0, ang1, r) {
 		labelX: cx + lr * Math.cos(mid), labelY: cy + lr * Math.sin(mid), deg: Math.round(Math.abs(d) * 180 / Math.PI),
 	};
 }
-
 function _rapierDrawAngleTag(cx, cy, ang0, ang1) {
 	const a = _rapierDrawAngleArc(cx, cy, ang0, ang1, RAPIER_DRAW_ANGLE_R);
 	return '<path d="' + a.path + '" fill="none" stroke="' + RAPIER_DRAW_INK + '" stroke-width="1.2"/>' +
 		'<text x="' + _rapierDrawFmt(a.labelX) + '" y="' + _rapierDrawFmt(a.labelY) + '" font-family="system-ui, sans-serif" font-size="12" fill="currentColor" text-anchor="middle" dominant-baseline="middle">' + a.deg + '°</text>';
 }
-
 function _rapierDrawAngleMarkup(shape) {
 	const g = shape.geom;
 	if (shape.recognized === 'triangle') {
@@ -1140,7 +1011,6 @@ function _rapierDrawAngleMarkup(shape) {
 	}
 	return _rapierDrawAngleTag(g.x1, g.y1, 0, Math.atan2(g.y2 - g.y1, g.x2 - g.x1));
 }
-
 function _rapierDrawStylesFor(kind) {
 	if (kind === 'line' || kind === 'arrow') return ['plain', 'arrow', 'dimension'];
 	if (kind === 'arc' || kind === 'parabola' || kind === 'ink' || kind === 'text' || kind === 'paint' || kind === 'ornament') return [];
@@ -1152,21 +1022,17 @@ function _rapierDrawDefaultStyle(kind) {
 	if (kind === 'circle' || kind === 'ellipse' || RAPIER_DRAW_BOXES.has(kind) || kind === 'triangle' || Object.hasOwn(RAPIER_DRAW_POLYGONS, kind)) return 'outline';
 	return null;
 }
-
 const RAPIER_DRAW_CORNER_COS = Math.cos(65 * Math.PI / 180);
-
 function _rapierDrawSmoothLevel(level) {
 	const n = Math.round(Number(level));
 	return Number.isFinite(n) ? _rapierDrawClamp(n, 0, 100) : RAPIER_DRAW_SMOOTH_DEFAULT;
 }
-
 function _rapierDrawSmoothPlan(level) {
 	const n = _rapierDrawSmoothLevel(level);
 	if (n === 0) return { settle: 0, streamline: 0, rdp: 0, curve: false, fit: null };
 	const t = n / 100;
 	return { settle: n <= 12 ? 1 : n <= 35 ? 2 : 3, streamline: 0.18 + t * 0.62, rdp: 1 + t * 7, curve: true, fit: 1.2 + t * 16.8 };
 }
-
 function _rapierDrawStreamlineStroke(pts, amount) {
 	if (!pts || pts.length < 3 || !(amount > 0)) return _rapierDrawDedupeStroke(pts);
 	let out;
@@ -1175,16 +1041,14 @@ function _rapierDrawStreamlineStroke(pts, amount) {
 	if (!out || out.length < 3) return _rapierDrawDedupeStroke(pts);
 	return out.map(sp => [sp.point[0], sp.point[1], 0]);
 }
-
 function _rapierDrawDedupeStroke(pts) {
 	if (!pts || pts.length < 2) return pts ? pts.slice() : [];
 	const out = [pts[0]];
-	for (let i = 1; i < pts.length; i++) if (_rapierDrawDist(out[out.length - 1], pts[i]) > 0.05) out.push(pts[i]);
+	for (let i = 1; i < pts.length; i++) if (_rapierDrawDist(out.at(-1), pts[i]) > 0.05) out.push(pts[i]);
 	return out;
 }
-
 function _rapierDrawStrokeFrame(pts) {
-  const chord = [pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]];
+  const chord = [pts.at(-1)[0] - pts[0][0], pts.at(-1)[1] - pts[0][1]];
   const chordLen = Math.hypot(chord[0], chord[1]);
   let extent = 0;
   for (const p of pts) extent = Math.max(extent, Math.hypot(p[0] - pts[0][0], p[1] - pts[0][1]));
@@ -1204,11 +1068,8 @@ function _rapierDrawStrokeFrame(pts) {
   if (chordLen > extent * 0.35) { ex = chord[0] / chordLen; ey = chord[1] / chordLen; }
   return { mx, my, ex, ey, l1, l2: t - d };
 }
-
 const _rapierDrawToFrame = (p, f) => [ (p[0]-f.mx)*f.ex + (p[1]-f.my)*f.ey, -(p[0]-f.mx)*f.ey + (p[1]-f.my)*f.ex ];
-
 const _rapierDrawFromFrame = (u, v, f) => [ f.mx + u*f.ex - v*f.ey, f.my + u*f.ey + v*f.ex ];
-
 function _rapierDrawSolveLinear(A, b) {
   const n = b.length, M = A.map((r, i) => r.concat([b[i]]));
   for (let c = 0; c < n; c++) {
@@ -1219,7 +1080,6 @@ function _rapierDrawSolveLinear(A, b) {
   }
   return M.map((r, i) => r[n] / r[i]);
 }
-
 function _rapierDrawLeastSquares(us, vs, basis, terms) {
   const A = Array.from({length: terms}, () => new Array(terms).fill(0)), b = new Array(terms).fill(0);
   for (let i = 0; i < us.length; i++) {
@@ -1232,7 +1092,6 @@ function _rapierDrawLeastSquares(us, vs, basis, terms) {
   for (let i = 0; i < us.length; i++) { const f = basis(us[i]); let y = 0; for (let k = 0; k < terms; k++) y += coef[k] * f[k]; ss += (y - vs[i]) ** 2; }
   return { coef, residual: Math.sqrt(ss / us.length) };
 }
-
 function _rapierDrawFitPolynomial(pts, degree) {
   const f = _rapierDrawStrokeFrame(pts);
   const us = [], vs = [];
@@ -1248,7 +1107,6 @@ function _rapierDrawFitPolynomial(pts, degree) {
     sample(n) { const out = []; for (let i = 0; i <= n; i++) { const u = u0 + (u1 - u0) * i / n; const bs = basis(u);
       let v = 0; for (let k = 0; k < terms; k++) v += fit.coef[k] * bs[k]; out.push(_rapierDrawFromFrame(u, v, f)); } return out; } };
 }
-
 function _rapierDrawFitWave(pts) {
   const f = _rapierDrawStrokeFrame(pts);
   const us = [], vs = [];
@@ -1279,7 +1137,6 @@ function _rapierDrawFitWave(pts) {
     sample(n) { const out = []; for (let i = 0; i <= n; i++) { const u = u0 + (u1 - u0) * i / n; const bs = best.basis(u);
       let v = 0; for (let k = 0; k < 3; k++) v += best.fit.coef[k] * bs[k]; out.push(_rapierDrawFromFrame(u, v, f)); } return out; } };
 }
-
 function _rapierDrawIdealise(pts, tolerance) {
   const line = _rapierDrawFitPolynomial(pts, 1);
   const candidates = [line, _rapierDrawFitPolynomial(pts, 2), _rapierDrawFitPolynomial(pts, 3), line?.residual <= 0.35 ? null : _rapierDrawFitWave(pts)].filter(Boolean);
@@ -1289,7 +1146,6 @@ function _rapierDrawIdealise(pts, tolerance) {
   const winner = candidates.find(c => c.residual <= competitive) || candidates.reduce((a, b) => a.residual <= b.residual ? a : b);
   return winner.residual <= tolerance ? winner : null;
 }
-
 function _rapierDrawFitStroke(pts, plan) {
 	if (plan.fit == null || !pts || _rapierDrawIsClosedStroke(pts)) return null;
 	const deduped = _rapierDrawDedupeStroke(pts);
@@ -1297,7 +1153,6 @@ function _rapierDrawFitStroke(pts, plan) {
 	if (fitInput.length <= 5 || _rapierDrawHasCorner(fitInput)) return null;
 	return _rapierDrawIdealise(fitInput, plan.fit);
 }
-
 function _rapierDrawHasCorner(pts, w = 5) {
 	for (let i = w; i < pts.length - w; i++) {
 		const ax = pts[i][0] - pts[i - w][0], ay = pts[i][1] - pts[i - w][1];
@@ -1307,7 +1162,6 @@ function _rapierDrawHasCorner(pts, w = 5) {
 	}
 	return false;
 }
-
 function _rapierDrawRelaxStroke(pts, passes = 2) {
 	if (!pts || pts.length < 3 || passes < 1) return pts;
 
@@ -1328,12 +1182,11 @@ function _rapierDrawRelaxStroke(pts, passes = 2) {
 			next.push([(cur[i - 1][0] + 2 * cur[i][0] + cur[i + 1][0]) / 4,
 				(cur[i - 1][1] + 2 * cur[i][1] + cur[i + 1][1]) / 4, cur[i][2]]);
 		}
-		next.push(cur[cur.length - 1]);
+		next.push(cur.at(-1));
 		cur = next;
 	}
 	return cur;
 }
-
 function _rapierDrawTangents(pts, closed) {
 	const n = pts.length, at = i => pts[(i + n) % n], m = [];
 	for (let i = 0; i < n; i++) {
@@ -1352,13 +1205,11 @@ function _rapierDrawTangents(pts, closed) {
 	}
 	return m;
 }
-
 function _rapierDrawCurveTo(a, b, ma, mb) {
 	return 'C' + _rapierDrawFmt(a[0] + ma[0]) + ' ' + _rapierDrawFmt(a[1] + ma[1]) + ' ' +
 		_rapierDrawFmt(b[0] - mb[0]) + ' ' + _rapierDrawFmt(b[1] - mb[1]) + ' ' +
 		_rapierDrawFmt(b[0]) + ' ' + _rapierDrawFmt(b[1]) + ' ';
 }
-
 function _rapierDrawSmoothPathD(pts, closed, curve = true) {
 	if (!pts || !pts.length) return '';
 	if (pts.length === 1) return 'M' + _rapierDrawFmt(pts[0][0]) + ' ' + _rapierDrawFmt(pts[0][1]) + ' L' + _rapierDrawFmt(pts[0][0]) + ' ' + _rapierDrawFmt(pts[0][1]) + ' ';
@@ -1368,13 +1219,9 @@ function _rapierDrawSmoothPathD(pts, closed, curve = true) {
 	for (let i = 1; i < pts.length; i++) d += _rapierDrawCurveTo(pts[i - 1], pts[i], m[i - 1], m[i]);
 	return d;
 }
-
 function _rapierDrawEscapeXML(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-
 function _rapierDrawEscapeAttr(s) { return _rapierDrawEscapeXML(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
-
 const _RAPIER_DRAW_ID = /^[A-Za-z0-9_-]{1,64}$/;
-
 function _rapierDrawShapeBBoxIn(shape, recipe) {
 	if (shape.recognized === 'text') return _rapierDrawTextLayout(shape, recipe).bounds;
 	if (!_rapierDrawShapePaintsInk(shape, recipe) && shape.geom) {
@@ -1404,11 +1251,9 @@ function _rapierDrawShapeBBoxIn(shape, recipe) {
 	return box;
 }
 const PAINTED_BOUNDS = new WeakMap();
-
 const _RAPIER_DRAW_AUTO_ROUTES = new WeakMap();
 const _RAPIER_DRAW_ROUTE_SPENT = {work: 0};
 const _RAPIER_DRAW_ROUTE_SCENES = [];
-
 function _rapierDrawPortNormal(target, point, recipe) {
 	const g = target.geom;
 	if (target.recognized === 'ellipse' || target.recognized === 'circle') {
@@ -1426,11 +1271,9 @@ function _rapierDrawPortNormal(target, point, recipe) {
 	const x = normals.reduce((n, p) => n + p[0], 0), y = normals.reduce((n, p) => n + p[1], 0), length = Math.hypot(x, y);
 	return length ? [Math.abs(x / length) < 1e-8 ? 0 : x / length, Math.abs(y / length) < 1e-8 ? 0 : y / length] : [1, 0];
 }
-
 function _rapierDrawRouteRelated(a, b) {
 	return ['start', 'end'].some(x => ['start', 'end'].some(y => a.bind?.[x]?.to && a.bind[x].to === b.bind?.[y]?.to));
 }
-
 function _rapierDrawRouteCost(a, b, occupied, room = [0, 0], crossings = true, apart = null) {
 	let cost = 0;
 	const ux = b[0] - a[0], uy = b[1] - a[1], length = Math.hypot(ux, uy);
@@ -1448,18 +1291,15 @@ function _rapierDrawRouteCost(a, b, occupied, room = [0, 0], crossings = true, a
 	}
 	return cost;
 }
-
 function _rapierDrawObstacleBox(target, recipe) {
 	const b = _rapierDrawShapeBBoxIn(target, recipe), rule = target.recognized === 'text' && target.group && recipe.shapes.find(s => s.recognized === 'line' && s.group === target.group && !s.bind && s.geom?.y1 === s.geom.y2 && b.minY >= s.geom.y1 && b.minY - s.geom.y1 <= 16);
 	return rule ? _rapierDrawBBox([[b.minX, b.minY], [b.maxX, b.maxY], [rule.geom.x1, rule.geom.y1], [rule.geom.x2, rule.geom.y2]]) : b;
 }
-
 function _rapierDrawRouteRoom(shape) {
 	if (!shape.label) return [16, 16];
 	const b = layoutText({...shape, recognized: 'text', geom: {cx: 0, cy: 0, w: shape.labelWidth || 160}}).bounds;
 	return [b.w / 2 + 16, b.h / 2 + 16];
 }
-
 function _rapierDrawRouteCrossings(points, others) {
 	let count = 0;
 	if (others.length > 6 && points.length) {
@@ -1497,7 +1337,6 @@ function _rapierDrawRouteCrossings(points, others) {
 	}
 	return count;
 }
-
 function _rapierDrawRouteOverlap(points, others) {
 	let total = 0;
 	if (others.length > 6 && points.length) {
@@ -1519,7 +1358,6 @@ function _rapierDrawRouteOverlap(points, others) {
 	}
 	return total;
 }
-
 function* _rapierDrawRouteDetours(shape, recipe, points, extent, consider) {
 	const targets = (recipe.shapes || []).filter(s => s !== shape && !_rapierDrawShapePaintsInk(s, recipe) && _rapierDrawAnchorFrame(s, recipe));
 	const boxes = targets.map(s => _rapierDrawObstacleBox(s, recipe)), tracks = [0, 1].map(axis => {
@@ -1579,18 +1417,14 @@ function* _rapierDrawRouteDetours(shape, recipe, points, extent, consider) {
 		yield route;
 	}
 }
-
-// one, a label placement RAPIER_DRAW_ROUTE_PLACE and a detour looked at RAPIER_DRAW_ROUTE_DETOUR. When it is spent the
 const RAPIER_DRAW_BESIDE = 12, RAPIER_DRAW_LAYOUT_WORK = 600000;
 const RAPIER_DRAW_SEARCH_WORK = 32768, RAPIER_DRAW_ROUTE_WORK = 40000, RAPIER_DRAW_ROUTE_PLACE = 200, RAPIER_DRAW_ROUTE_DETOUR = 8;
-
 function _rapierDrawRouteKey(recipe) {
 	return JSON.stringify([recipe?.nib, (recipe?.shapes || []).map(({raster, paint, labelPos, labelBeside, ...value}) => {
 		value.stroke ??= null; value.asDrawn = !!value.asDrawn; value.brush ||= 'ink'; value.style ||= _rapierDrawDefaultStyle(value.recognized);
 		return Object.keys(value).sort().map(name => [name, value[name]]);
 	})]);
 }
-
 function _rapierDrawOrthogonalRoute(shape, recipe) {
 	if (!recipe) return _rapierDrawFindOrthogonalRoute(shape, recipe, []);
 	const key = _rapierDrawRouteKey(recipe);
@@ -1783,7 +1617,6 @@ function _rapierDrawOrthogonalRoute(shape, recipe) {
 	_RAPIER_DRAW_ROUTE_SCENES.push(saved); if (_RAPIER_DRAW_ROUTE_SCENES.length > 4) _RAPIER_DRAW_ROUTE_SCENES.shift();
 	return paths.get(shape) || _rapierDrawFindOrthogonalRoute(shape, recipe, []);
 }
-
 function _rapierDrawRouteChanges(recipe, ids, live = false) {
 	const edges = recipe.shapes.filter(s => s.route === 'auto' && ['line', 'arrow'].includes(s.recognized) && !_rapierDrawShapePaintsInk(s, recipe));
 	if (!edges.length) return [];
@@ -1828,8 +1661,6 @@ function _rapierDrawRouteChanges(recipe, ids, live = false) {
 		return edges.map(edge => edge.id);
 	}
 }
-
-// One connector's short jogs removed. A jog is a leg no longer than RAPIER_DRAW_ROUTE_JOG between two parallel legs
 const RAPIER_DRAW_ROUTE_JOG = 16;
 function _rapierDrawRouteStraighten(shape, points, others, scene) {
 	if (!points || points.length < 5) return points;
@@ -1865,9 +1696,7 @@ function _rapierDrawRouteStraighten(shape, points, others, scene) {
 	}
 	return path.length === points.length && path.every((p, k) => p[0] === points[k][0] && p[1] === points[k][1]) ? points : path;
 }
-
 function _rapierDrawRouteBlocked() { throw Object.assign(new RangeError('There is no clear route between these endpoints'), { code: 'drawing_route_blocked' }); }
-
 function _rapierDrawRouteUnstick(shape, points, others, scene) {
 	if (!points || points.length < 3) return points;
 	const path = points.map(p => p.slice());
@@ -1907,13 +1736,11 @@ function _rapierDrawRouteUnstick(shape, points, others, scene) {
 	}
 	return changed ? path : points;
 }
-
 function _rapierDrawRouteTargets(recipe) {
 	const targets = [];
 	for (const target of recipe?.shapes || []) if (!_rapierDrawShapePaintsInk(target, recipe) && _rapierDrawAnchorFrame(target, recipe)) targets.push({target, box: _rapierDrawObstacleBox(target, recipe), half: _rapierDrawStrokeHalf(target, recipe)});
 	return targets;
 }
-
 const _RAPIER_DRAW_GRID = {size: 0, blocks: 0};
 function _rapierDrawGridScratch(count, phases, blocked) {
 	const size = count * 2 * phases, grid = _RAPIER_DRAW_GRID;
@@ -1921,7 +1748,6 @@ function _rapierDrawGridScratch(count, phases, blocked) {
 	if (grid.blocks < blocked) Object.assign(grid, {blocks: blocked, horizontal: new Int16Array(blocked), vertical: new Int16Array(blocked)});
 	return grid;
 }
-
 function _rapierDrawFindOrthogonalRoute(shape, recipe, occupied, rail, scene, optional) {
 	const g = shape.geom, start = [g.x1, g.y1], end = [g.x2, g.y2];
 	const apart = new Set(occupied.filter(path => { const owner = scene?.owner.get(path); return owner && !_rapierDrawRouteRelated(shape, owner); }));
@@ -2194,7 +2020,6 @@ function _rapierDrawFindOrthogonalRoute(shape, recipe, occupied, rail, scene, op
 	if (points.length === 1) points.push(points[0].slice());
 	return points;
 }
-
 const _RAPIER_DRAW_TURNED_SCENES = new WeakMap();
 function _rapierDrawTurnedShape(shape, turn, delta) {
 	const g = shape.geom;
@@ -2224,7 +2049,6 @@ function _rapierDrawTurnedRoute(shape, recipe) {
 	const entry = scene.index.get(shape.id), mine = entry && (entry.value === JSON.stringify(shape)) ? entry.local : null;
 	return mine ? _rapierDrawOrthogonalRoute(mine, scene.local).map(scene.forward) : _rapierDrawOrthogonalRoute(shape, recipe);
 }
-
 function _rapierDrawArrowRoutePoints(shape, recipe) {
 	const g = shape.geom;
 	if (!g) return null;
@@ -2260,14 +2084,12 @@ function _rapierDrawArrowRoutePoints(shape, recipe) {
 	}
 	return [[g.x1, g.y1], [g.x2, g.y2]];
 }
-
 function _rapierDrawQuadraticAt(p, t) {
 	const u = 1 - t;
 	return [u * u * p[0][0] + 2 * u * t * p[1][0] + t * t * p[2][0], u * u * p[0][1] + 2 * u * t * p[1][1] + t * t * p[2][1]];
 }
-
 function _rapierDrawRouteBBoxFromPoints(pts, curved) {
-	const exact = [pts[0], pts[pts.length - 1]];
+	const exact = [pts[0], pts.at(-1)];
 	if (curved && pts.length === 3) for (const axis of [0, 1]) {
 		const den = pts[0][axis] - 2 * pts[1][axis] + pts[2][axis];
 		const t = den ? (pts[0][axis] - pts[1][axis]) / den : -1;
@@ -2275,7 +2097,6 @@ function _rapierDrawRouteBBoxFromPoints(pts, curved) {
 	} else exact.push(...pts);
 	return _rapierDrawBBox(exact);
 }
-
 function _rapierDrawSegmentLength(p, end = 1) {
 	if (p.length === 2) return _rapierDrawDist(p[0], p[1]) * end;
 	const ax = p[0][0] - 2 * p[1][0] + p[2][0], ay = p[0][1] - 2 * p[1][1] + p[2][1];
@@ -2293,14 +2114,12 @@ function _rapierDrawSegmentLength(p, end = 1) {
 	};
 	return Math.max(0, root * (primitive(end) - primitive(0)));
 }
-
 function _rapierDrawSegmentPart(p, lo, hi) {
 	if (p.length === 2) return [_rapierDrawInterpolatePoint(p[0], p[1], lo), _rapierDrawInterpolatePoint(p[0], p[1], hi)];
 	const a = _rapierDrawQuadraticAt(p, lo), b = _rapierDrawQuadraticAt(p, hi), span = hi - lo;
 	return [a, [a[0] + ((1 - lo) * (p[1][0] - p[0][0]) + lo * (p[2][0] - p[1][0])) * span,
 		a[1] + ((1 - lo) * (p[1][1] - p[0][1]) + lo * (p[2][1] - p[1][1])) * span], b];
 }
-
 function _rapierDrawRouteSegments(points, curved, radius) {
 	if (curved && points.length === 3) return [points];
 	const out = [];
@@ -2317,7 +2136,6 @@ function _rapierDrawRouteSegments(points, curved, radius) {
 	}
 	return out.length ? out : [[points[0], points.at(-1)]];
 }
-
 function _rapierDrawSegmentsPolyline(segments) {
 	const out = segments.length ? [segments[0][0].slice()] : [];
 	for (const p of segments) {
@@ -2327,7 +2145,6 @@ function _rapierDrawSegmentsPolyline(segments) {
 	}
 	return out;
 }
-
 function _rapierDrawTrimSegments(segments, start, end) {
 	let offset = 0;
 	const total = segments.reduce((sum, p) => sum + _rapierDrawSegmentLength(p), 0), out = [];
@@ -2347,7 +2164,6 @@ function _rapierDrawTrimSegments(segments, start, end) {
 	}
 	return out;
 }
-
 function _rapierDrawCutSegments(segments, box) {
 	if (!box) return segments.length ? [segments] : [];
 	const runs = [];
@@ -2374,19 +2190,16 @@ function _rapierDrawCutSegments(segments, box) {
 	}
 	return runs;
 }
-
 function _rapierDrawSegmentsPathD(segments) {
 	if (!segments.length) return '';
 	let out = 'M' + segments[0][0].map(_rapierDrawFmt).join(' ');
 	for (const p of segments) out += p.length === 3 ? 'Q' + p[1].map(_rapierDrawFmt).join(' ') + ' ' + p[2].map(_rapierDrawFmt).join(' ') : 'L' + p[1].map(_rapierDrawFmt).join(' ');
 	return out;
 }
-
 function _rapierDrawArrowHitPolyline(shape, recipe) {
 	const pts = _rapierDrawArrowRoutePoints(shape, recipe);
 	return pts && _rapierDrawSegmentsPolyline(_rapierDrawRouteSegments(pts, shape.route === 'curved', shape.route === 'elbow' ? 6 : 0));
 }
-
 function _rapierDrawShapeMarkup(shape, recipe, renderOptions) {
 	let body = '';
 
@@ -2496,7 +2309,6 @@ function _rapierDrawShapeMarkup(shape, recipe, renderOptions) {
 	const multiply = shape.recognized === 'paint' && shape.paint?.mode === 'water' && recipe?.background?.kind === 'paper';
 	return '<g data-shape-id="' + _rapierDrawEscapeAttr(shape.id) + '" data-brush="' + _rapierDrawEscapeAttr(shape.brush) + (shape.opacity != null ? '" opacity="' + _rapierDrawFmt(shape.opacity) : '') + (multiply ? '" style="mix-blend-mode:multiply' : '') + '">' + body + '</g>';
 }
-
 function _rapierDrawPaintMarkup(shape, recipe) {
 	const frame = _rapierDrawShapePolygon(shape, recipe), px = shape.paint?.px;
 	if (!frame || !shape.raster) return '';
@@ -2505,7 +2317,6 @@ function _rapierDrawPaintMarkup(shape, recipe) {
 	const matrix = [a, b, c, d, frame[0][0], frame[0][1]].map(n => (Math.round(n * 100000) / 100000).toString()).join(' ');
 	return '<image data-rapier-paint="' + _rapierDrawEscapeAttr(shape.id) + '" x="0" y="0" width="' + w + '" height="' + h + '" preserveAspectRatio="none" transform="matrix(' + matrix + ')" href="' + shape.raster + '"/>';
 }
-
 function _rapierDrawOrnamentMarkup(shape, recipe, ink) {
 	const frame = _rapierDrawShapePolygon(shape, recipe), piece = shape.ornament;
 	if (!frame || !piece) return '';
@@ -2514,7 +2325,6 @@ function _rapierDrawOrnamentMarkup(shape, recipe, ink) {
 	return '<g transform="matrix(' + matrix + ')" fill="' + ink + '" fill-rule="evenodd" stroke="none">' + (piece.layers || []).map(layer =>
 		'<path fill-opacity="' + _rapierDrawFmt(layer.opacity / 255) + '" d="' + layer.d + '"/>').join('') + '<path d="' + piece.d + '"/></g>';
 }
-
 function _rapierDrawStripRasters(recipe) {
 	recipe = stripRefractionRenditions(recipe);
 	return recipe.shapes.some(shape => shape.raster) ? { ...recipe, shapes: recipe.shapes.map(shape => shape.raster ? { ...shape, raster: undefined } : shape) } : recipe;
@@ -2533,9 +2343,7 @@ function _rapierDrawRestorePaint(recipe, svg) {
 	}
 	return { ...recipe, shapes: recipe.shapes.map(shape => shape && shape.recognized === 'paint' ? { ...shape, raster: rasters.get(shape.id) } : shape) };
 }
-
 const RAPIER_DRAW_VIEW_PAD = 8;
-
 function _rapierDrawGrowPolygon(poly, pad) {
 	if (!(pad > 0) || poly.length < 3) return poly;
 	let area = 0;
@@ -2551,16 +2359,13 @@ function _rapierDrawGrowPolygon(poly, pad) {
 		return [p[0] + x * factor, p[1] + y * factor];
 	});
 }
-
 function _rapierDrawPaintPad(shape, recipe) {
 	const extra = { spring: 13, rope: 4, tube: 18, ray: 10, light: 10, knot: 7, wood: 6, sketch: 8, hatched: 8 }[shape.brush] || 0;
 	return Math.max(_rapierDrawStrokeHalf(shape, recipe), extra + 1.3 * _rapierDrawNibScale(shape, recipe));
 }
-
 function _rapierDrawShapeFilledOnly(shape) {
 	return shape.recognized === 'text' && typeof shape.textFont === 'string' && shape.textFont.startsWith('letters:') && !shape.border && !shape.effect && !shape.textEffect && !shape.authorStyle?.stroke;
 }
-
 function _rapierDrawShapePaintedBBoxIn(shape, recipe) {
 	const box = _rapierDrawShapeBBoxIn(shape, recipe);
 	if (_rapierDrawShapeFilledOnly(shape)) return { minX: box.minX, minY: box.minY, maxX: box.maxX, maxY: box.maxY };
@@ -2581,7 +2386,6 @@ function _rapierDrawShapePaintedBBoxIn(shape, recipe) {
 	const bounds = { minX, minY, maxX, maxY };
 	return shape.effect ? effectBounds(shape.effect, bounds) : bounds;
 }
-
 function _rapierDrawEffectFrame(recipe) {
 	const ink = _rapierDrawUnionView({ ...recipe, effect: undefined });
 	return { minX: Math.min(0, ink?.minX ?? 0), minY: Math.min(0, ink?.minY ?? 0), maxX: Math.max(recipe.canvas.w, ink?.maxX ?? 0), maxY: Math.max(recipe.canvas.h, ink?.maxY ?? 0) };
@@ -2605,7 +2409,6 @@ function _rapierDrawKeptPaintedBox(shape, recipe) {
 	PAINTED_BOXES.set(shape, {pts, nib: recipe.nib, smooth: recipe.smooth, box: Object.freeze({...box})});
 	return box;
 }
-
 function _rapierDrawInkView(recipe, measured) {
 	if (recipe.frame) return { x: recipe.frame.x, y: recipe.frame.y, w: recipe.frame.w, h: recipe.frame.h };
 	if (recipe.effect?.strength || recipe.shapes.some(shape => shape.effect?.strength)) measured = null;
@@ -2623,12 +2426,10 @@ function _rapierDrawInkView(recipe, measured) {
 	const x = Math.floor(box.minX - pad), y = Math.floor(box.minY - pad);
 	return { x, y, w: Math.ceil(box.maxX + pad) - x, h: Math.ceil(box.maxY + pad) - y };
 }
-
 function _rapierDrawBuildSVG(input, measure, keepRasters = false, renderOptions) {
 	const recipe = _rapierDrawAdmitRecipe(input, keepRasters);
 	return recipe ? _rapierDrawSerializeSVG(recipe, measure, keepRasters, renderOptions) : '';
 }
-
 function _rapierDrawSceneWork(recipe) {
 	let work = 0, text = 0, obstacles = 0, automatic = 0;
 	for (const shape of recipe.shapes) {
@@ -2645,12 +2446,12 @@ function _rapierDrawSceneWork(recipe) {
 	if (automatic) _rapierDrawWorkCount(obstacles, 96);
 	_rapierDrawWorkCount(work + text * 8 + automatic * (obstacles * 2 + 8) ** 2 * 8, 4194304);
 }
-
 export function requiredRefractionScopes(recipe) {
 	const active = e => e?.type === 'refraction' && e.strength && e.amount && e.bump && (e.amountX || e.amountY) && (e.red || e.blue);
 	const scopes = [];
 	for (let i = 0; i < recipe.shapes.length; i++) {
 		const shape = recipe.shapes[i]; let count = 1;
+		if (shape.hidden) continue;
 		if (shape.recognized === 'paint' && shape.paint?.group && shape.effect) {
 			while (i + 1 < recipe.shapes.length) {
 				const next = recipe.shapes[i + 1];
@@ -2663,7 +2464,6 @@ export function requiredRefractionScopes(recipe) {
 	if (active(recipe.effect)) scopes.push('canvas');
 	return scopes;
 }
-
 const RAPIER_DRAW_SCENE_BYTES = 16 * 1024 * 1024;
 function _rapierDrawSceneMarkup(recipe, includeFonts = true, keepRasters = false, renderOptions = {}) {
 	_rapierDrawSceneWork(recipe);
@@ -2673,6 +2473,7 @@ function _rapierDrawSceneMarkup(recipe, includeFonts = true, keepRasters = false
 	_rapierDrawWorkCount(work, RAPIER_DRAW_SCENE_BYTES);
 	for (let i = 0; i < recipe.shapes.length; i++) {
 		const shape = recipe.shapes[i], pieces = [shape];
+		if (shape.hidden) continue;
 		if (shape.recognized === 'paint' && shape.paint?.group && shape.effect) {
 			while (i + 1 < recipe.shapes.length) {
 				const next = recipe.shapes[i + 1];
@@ -2693,7 +2494,6 @@ function _rapierDrawSceneMarkup(recipe, includeFonts = true, keepRasters = false
 	}
 	return recipe.effect ? effectMarkup(recipe.effect, body, _rapierDrawEffectFrame(recipe), 'canvas', true, {...renderOptions, rendition: renderOptions.renditions.find(row => row.scope === 'canvas')}) : body;
 }
-
 function _rapierDrawBackgroundKey(recipe) {
 	let h = 2166136261;
 	for (const ch of JSON.stringify(recipe.background) + JSON.stringify(recipe.canvas)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
@@ -2718,18 +2518,15 @@ function _rapierDrawSerializeSVG(recipe, measure, keepRasters = false, renderOpt
 			+ '<g class="' + bgId + '-d">' + backgroundSVG(recipe.background, paper, bgId + '-d', true) + '</g>';
 	return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + [view.x, view.y, view.w, view.h].map(_rapierDrawFmt).join(' ') + '" width="' + _rapierDrawFmt(view.w) + '" height="' + _rapierDrawFmt(view.h) + '" color="' + RAPIER_DRAW_INK + '" role="img"><title>' + _rapierDrawEscapeXML(_rapierDrawTextAlternative(recipe)) + '</title><metadata id="rapier-draw">' + _rapierDrawEscapeXML(JSON.stringify(_rapierDrawStoredRecipe(_rapierDrawStripRasters(recipe.fonts?.length ? { ...recipe, fonts: fontMetadata(recipe.fonts) } : recipe)))) + '</metadata>' + _rapierDrawDiagramDark(body, recipe) + background + body + '</svg>';
 }
-
 function _rapierDrawStoredRecipe(recipe) {
 	return { ...recipe, shapes: recipe.shapes.map(shape => {
 		const { stroke, asDrawn, brush, style, ...rest } = shape;
 		return { ...(stroke !== null ? { stroke } : {}), ...(asDrawn !== false ? { asDrawn } : {}), ...(brush !== 'ink' ? { brush } : {}), ...(style !== _rapierDrawDefaultStyle(shape.recognized) ? { style } : {}), ...rest };
 	}) };
 }
-
 function _rapierDrawInterpolatePoint(a, b, t) {
 	return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => (a[i] ?? (i === 3 ? .5 : 0)) + ((b[i] ?? (i === 3 ? .5 : 0)) - (a[i] ?? (i === 3 ? .5 : 0))) * t);
 }
-
 function _rapierDrawStrokeHalf(shape, recipe) {
 	if (shape.recognized === 'paint' || shape.recognized === 'ornament') return 0;
 	const nib = _rapierDrawShapeNib(shape, recipe);
@@ -2737,7 +2534,6 @@ function _rapierDrawStrokeHalf(shape, recipe) {
 	// paints (RAPIER_DRAW_SHAPE_WIDTH's own half, 1.3, falls out of this unchanged for a Shape-tool
 	return shape.brush === 'brush' ? nib * .82 : _rapierDrawShapePaintsInk(shape, recipe) && !shape.cut ? nib * .72 : (_rapierDrawEffectiveWidth(shape) / 2) * nib / RAPIER_DRAW_NIB_DEFAULT;
 }
-
 function _rapierDrawShapePolyline(shape, recipe) {
 	if (_rapierDrawShapePaintsInk(shape, recipe)) {
 		const stroke = _rapierDrawShapeStroke(shape, recipe), pts = stroke.pts;
@@ -2772,39 +2568,30 @@ function _rapierDrawShapePolyline(shape, recipe) {
 	const poly = _rapierDrawShapePolygon(shape, recipe);
 	return poly ? poly.concat([poly[0]]).map(p => p.concat(0)) : null;
 }
-
 const RAPIER_DRAW_NIB_MIN = 2, RAPIER_DRAW_NIB_MAX = 24, RAPIER_DRAW_NIB_DEFAULT = 9;
-
 function _rapierDrawNibLevel(value) {
 	const n = Math.round(Number(value));
 	return Number.isFinite(n) ? _rapierDrawClamp(n, RAPIER_DRAW_NIB_MIN, RAPIER_DRAW_NIB_MAX) : RAPIER_DRAW_NIB_DEFAULT;
 }
-
 function _rapierDrawShapeNib(shape, recipe) { return _rapierDrawNibLevel(shape?.nib ?? recipe?.nib ?? RAPIER_DRAW_NIB_DEFAULT); }
-
 function _rapierDrawNibScale(shape, recipe) { return _rapierDrawShapeNib(shape, recipe) / RAPIER_DRAW_NIB_DEFAULT; }
-
 const _RAPIER_DRAW_GEOM_FIELDS = {
 	circle: ['cx', 'cy', 'r'], ellipse: ['cx', 'cy', 'rx', 'ry'], rect: ['cx', 'cy', 'w', 'h'], paint: ['cx', 'cy', 'w', 'h'],
 	line: ['x1', 'y1', 'x2', 'y2'], arrow: ['x1', 'y1', 'x2', 'y2'],
 
 	arc: ['cx', 'cy', 'r', 'a0', 'a1'],
 };
-
 function _rapierDrawClampArcSweep(kind, geom) {
 	if (kind !== 'arc' || !geom || typeof geom.a0 !== 'number' || typeof geom.a1 !== 'number' || !isFinite(geom.a0) || !isFinite(geom.a1)) return { kind, geom };
 	if (Math.abs(geom.a1 - geom.a0) < RAPIER_DRAW_ARC_FULL_TURN) return { kind, geom };
 	return { kind: 'circle', geom: { cx: geom.cx, cy: geom.cy, r: geom.r } };
 }
-
 function _rapierDrawFigurePoint(value) {
 	if (Array.isArray(value) && value.length === 2 && value.every(_rapierDrawSpatial)) return [value[0], value[1]];
 	if (value && typeof value === 'object' && _rapierDrawSpatial(value.x) && _rapierDrawSpatial(value.y)) return [value.x, value.y];
 	return null;
 }
-
 function _rapierDrawFigureSeed(figure, index) { return _rapierDrawSeed(index + ':' + JSON.stringify(figure)); }
-
 function _rapierDrawLayeredLegacy(nodes, edges, across, gap, sibling = gap, compact = false, options = null) {
 	if (options?.prior) return layoutIncrementalGraph(nodes, edges, options.prior, { across, gap, sibling, compact, groups: options.groups });
 	const byId = new Map(nodes.map(node => [node.id, node])), next = new Map(nodes.map(node => [node.id, []]));
@@ -2877,20 +2664,17 @@ function _rapierDrawLayeredLegacy(nodes, edges, across, gap, sibling = gap, comp
 	const span = nodes.length ? most - least : 0;
 	return {w: across ? Math.max(0, cursor - gap) : span, h: across ? span : Math.max(0, cursor - gap), backward};
 }
-
 function _rapierDrawLayered(nodes, edges, across, gap, sibling = gap, compact = false, options = null) {
 	if (options?.flowchart !== true) return _rapierDrawLayeredLegacy(nodes, edges, across, gap, sibling, compact, options);
 	const settings = {across, gap, sibling, compact, groups: options?.groups, flowchart: options?.flowchart === true, written: options?.written};
 	return options?.prior ? layoutIncrementalGraph(nodes, edges, options.prior, settings) : layoutLayeredGraph(nodes, edges, settings);
 }
-
 function _rapierDrawFigureGeometry(shape, x, y, w, h) {
 	const cx = x + w / 2, cy = y + h / 2;
 	shape.geom = shape.recognized === 'circle' ? {cx, cy, r: w / 2} : shape.recognized === 'ellipse' ? {cx, cy, rx: w / 2, ry: h / 2}
 		: shape.recognized === 'triangle' ? {p: [[cx, y], [x, y + h], [x + w, y + h]]}
 		: shape.recognized === 'text' ? {cx, cy, w: Math.max(16, w - 8)} : {cx, cy, w, h};
 }
-
 function _rapierDrawMeasureFigure(shape) {
 	shape.textWrap = 'balance'; shape.textSize ||= 14;
 	const natural = layoutText({...shape, recognized: 'text', geom: {cx: 0, cy: 0}});
@@ -2910,7 +2694,6 @@ function _rapierDrawMeasureFigure(shape) {
 	if (shape.recognized === 'circle') w = h = Math.max(w, h);
 	return {id: shape.id, shape, w, h};
 }
-
 function _rapierDrawPlaceConnectorLabels(edges, scene, frames, paths, result, apply = true, memo = null) {
 	const measured = shape => {
 		const points = paths?.get(shape);
@@ -3003,14 +2786,12 @@ function _rapierDrawPlaceConnectorLabels(edges, scene, frames, paths, result, ap
 	}
 	return true;
 }
-
 function _rapierDrawFigurePort(shape, scene, ax, ay) {
 	if (shape.recognized !== 'triangle') return {ax, ay};
 	const box = _rapierDrawShapeBBoxIn(shape, scene), point = _rapierDrawEdgeSnapPoint(box.minX + ax * box.w, box.minY + ay * box.h, shape, scene).point;
 	const f = _rapierDrawAnchorFrame(shape, scene), x = point[0] - f.x, y = point[1] - f.y, det = f.ux * f.vy - f.uy * f.vx;
 	return {ax: _rapierDrawClamp((x * f.vy - y * f.vx) / det, 0, 1), ay: _rapierDrawClamp((y * f.ux - x * f.uy) / det, 0, 1)};
 }
-
 function _rapierDrawFaceFigureBindings(edges, scene) {
 	const targets = new Map(scene.shapes.map(shape => [shape.id, shape])), groups = new Map(), pending = new Set(edges);
 	for (const edge of edges) for (const end of ['start', 'end']) {
@@ -3042,7 +2823,6 @@ function _rapierDrawFaceFigureBindings(edges, scene) {
 		}
 	}
 }
-
 function _rapierDrawChooseReturnSides(edges, alternatives, scene, hull = null) {
 	const current = new Map(edges.map(shape => [shape, _rapierDrawArrowRoutePoints(shape, scene)]));
 	const price = (route, others) => _rapierDrawRouteCrossings(route, others) * (hull ? ROUTE_PRICE.crossing : 1) + (hull ? outsideHullLength(route, hull) * ROUTE_PRICE.outside : 0);
@@ -3059,11 +2839,8 @@ function _rapierDrawChooseReturnSides(edges, alternatives, scene, hull = null) {
 		else { ports.forEach(({bind}, i) => Object.assign(bind, before[i])); _rapierDrawRerouteBoundArrows(scene); }
 	}
 }
-
-// search in that scene. The solve stops when RAPIER_DRAW_ROUTE_WORK visits are spent,
 function _rapierDrawChooseFlowchartPorts(edges, candidates, recipe, hull, placement = null) {
 }
-
 function _rapierDrawLayoutFigures(shapes, automatic, groups, existing, direction, captionSize, compact, options = null) {
 	const across = direction === 'across' || direction === 'back', reverse = direction === 'up' || direction === 'back', nodes = automatic.map(_rapierDrawMeasureFigure), nodeMap = new Map(nodes.map(node => [node.id, node]));
 	const edges = shapes.filter(shape => shape.recognized === 'arrow' || shape.recognized === 'line')
@@ -3261,7 +3038,6 @@ function _rapierDrawLayoutFigures(shapes, automatic, groups, existing, direction
 	}
 	_rapierDrawRouteBlocked();
 }
-
 function _rapierDrawDiagramDress(shapes, automatic, groups, captionSize) {
 	const nodes = automatic.filter(shape => shape.recognized !== 'text'), ids = new Set(nodes.map(shape => shape.id));
 	const connectors = shapes.filter(shape => (shape.recognized === 'arrow' || shape.recognized === 'line') && (ids.has(shape.bind?.start?.to) || ids.has(shape.bind?.end?.to)));
@@ -3285,14 +3061,12 @@ function _rapierDrawDiagramDress(shapes, automatic, groups, captionSize) {
 	for (const node of steps) { node.step = 1; if (node.recognized === 'rect') node.labelAlign = 'start'; }
 	return steps;
 }
-
 function _rapierDrawDiagramSet(shapes, steps, direction, unmoved = null) {
 	const across = direction === 'across' || direction === 'back', reverse = direction === 'up' || direction === 'back', scene = {shapes, strokes: []};
 	const at = shape => { const b = unmoved?.get(shape) || _rapierDrawShapeBBoxIn(shape, scene); return across ? [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2] : [(b.minY + b.maxY) / 2, (b.minX + b.maxX) / 2]; };
 	steps.slice().sort((a, b) => { const p = at(a), q = at(b); return Math.abs(p[0] - q[0]) > 1 ? (p[0] - q[0]) * (reverse ? -1 : 1) : p[1] - q[1]; }).forEach((shape, index) => { shape.step = index + 1; });
 	return shapes;
 }
-
 function _rapierDrawLowerFiguresOrFault(figures, existing = [], direction = 'down', captionSize = 10, compact = false, options = null) {
 	const INK = 'an ink name (green, red, blue, gold, purple) or #rrggbb';
 	const fault = (figure, field, want) => ({ fault: { figure, field, want } });
@@ -3436,14 +3210,12 @@ function _rapierDrawLowerFiguresOrFault(figures, existing = [], direction = 'dow
 }
 function _rapierDrawLowerFigures(figures, existing = [], direction = 'down', captionSize = 10, compact = false, options = null) { return _rapierDrawLowerFiguresOrFault(figures, existing, direction, captionSize, compact, options).shapes || null; }
 function _rapierDrawFigureFault(figures, existing = [], direction = 'down') { return _rapierDrawLowerFiguresOrFault(figures, existing, direction).fault || null; }
-
 function _rapierDrawRestoreSVGRecipe(raw, svg, restored) {
 	const recipe = _rapierDrawAdmitRecipe(restoreRefractionRenditions(_rapierDrawRestorePaint(restoreFonts(restoreLetters(raw, svg, restored?.letter), svg), svg), svg));
 	if (!recipe) throw new Error('Invalid drawing recipe');
 	liquidStillsFromSVG(svg, restored?.still);
 	return recipe;
 }
-
 function _rapierDrawReadRecipeFromSVGText(svg, restored) {
 	const text = drawingSVGMetadata(svg);
 	if (text == null) return null;
@@ -3452,7 +3224,6 @@ function _rapierDrawReadRecipeFromSVGText(svg, restored) {
 		throw Object.assign(new Error('Drawing could not be read: ' + String(error.message || error)), { code: 'drawing_restore_failed' });
 	}
 }
-
 function _rapierDrawAgentCandidate(input, options = null) {
 	if (input?.shapes?.some?.(shape => shape?.labelBeside != null)) return null;
 	if (!input || typeof input !== 'object') return null;
@@ -3463,7 +3234,6 @@ function _rapierDrawAgentCandidate(input, options = null) {
 	if (rest.effect !== undefined) rest.effect = fillEffect(rest.effect);
 	return { ...rest, shapes: shapes.map(shape => shape?.effect === undefined ? shape : {...shape, effect: fillEffect(shape.effect)}), version, canvas: rest.canvas || { w: 4096, h: 4096 }, strokes: rest.strokes || [] };
 }
-
 function _rapierDrawNormalizeAgentRecipe(input, options = null) {
 	const candidate = _rapierDrawAgentCandidate(input, options);
 	const recipe = candidate && _rapierDrawAdmitRecipe(candidate);
@@ -3475,7 +3245,6 @@ function _rapierDrawNormalizeAgentRecipe(input, options = null) {
 	}
 	return recipe;
 }
-
 function _rapierDrawApplyShapesPatch(recipe, patch, direction = 'down') {
 	if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
 	if (!recipe || !Array.isArray(recipe.shapes)) return null;
@@ -3543,7 +3312,6 @@ function _rapierDrawApplyShapesPatch(recipe, patch, direction = 'down') {
 	}
 	return candidate;
 }
-
 const RAPIER_DRAW_PATCH_DIALS = Object.freeze(['background', 'paper', 'effect', 'canvas', 'frame', 'light', 'smooth', 'nib']);
 const RAPIER_DRAW_PATCH_CARRIED = Object.freeze(['strokes', 'fonts', 'angle', 'tool', 'view', 'renditions', 'backgrounds']);
 function _rapierDrawSetDials(recipe, set) {
@@ -3566,10 +3334,9 @@ function _rapierDrawChangeBackground(recipe, sent) {
 	if (Object.keys(kept).length) recipe.backgrounds = kept; else delete recipe.backgrounds;
 	return recipe;
 }
-
 export function _rapierDrawRecipeDelta(before, after) {
 	const same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
-	const copy = value => value === undefined ? null : JSON.parse(JSON.stringify(value));
+	const copy = value => value === undefined ? null : structuredClone(value);
 	if (!before || !after || !Array.isArray(before.shapes) || !Array.isArray(after.shapes)) return null;
 	const prior = new Map(before.shapes.map(shape => [shape.id, shape])), next = new Map(after.shapes.map(shape => [shape.id, shape]));
 	const add = after.shapes.filter(shape => !prior.has(shape.id));
@@ -3588,7 +3355,6 @@ export function _rapierDrawRecipeDelta(before, after) {
 	}
 	return patch;
 }
-
 function _rapierDrawBadKey(sent, start, admits) {
 	if (!sent || typeof sent !== 'object' || Array.isArray(sent) || !start) return '';
 	const probe = { ...start };
@@ -3627,7 +3393,6 @@ function _rapierDrawRecipeFault(input) {
 	const key = Object.keys(shape).find(name => !['id', 'recognized', 'geom'].includes(name) && admits({ ...built, shapes: before.concat(Object.fromEntries(Object.entries(shape).filter(([other]) => other !== name))) }));
 	return { field: path + '.' + (key || (!_rapierDrawKnownKind(shape.recognized) ? 'recognized' : shape.recognized === 'ink' ? 'stroke' : shape.recognized === 'paint' ? 'raster' : 'geom')) };
 }
-
 export function _rapierDrawMergeAgentRecipe(live, before, after, options = null) {
 	const same = (a, b) => {
 		if (a === b) return true;
@@ -3757,11 +3522,9 @@ export function _rapierDrawMergeAgentRecipe(live, before, after, options = null)
 	}
 	return _rapierDrawAdmitRecipe(out);
 }
-
 export function _rapierDrawUndoRecipe(live, before, after, later = []) {
 	return _rapierDrawMergeAgentRecipe(live, after, before, {undo: true, later});
 }
-
 const ADMITTED_POINTS = new WeakSet(), KEPT_POINTS = new WeakSet(), BUILT_POINTS = new WeakSet();
 function _rapierDrawFreezePoints(pts, admitted = true) {
 	for (const p of pts) Object.freeze(p);
@@ -4085,6 +3848,8 @@ function _rapierDrawAdmitRecipe(input, keepRasters = false, keep = false) {
 		if (raw.group != null) { if (typeof raw.group !== 'string' || !_RAPIER_DRAW_ID.test(raw.group)) return null; shape.group = raw.group; }
 		if (raw.locked != null && typeof raw.locked !== 'boolean') return null;
 		if (raw.locked) shape.locked = true;
+		if (raw.hidden != null && typeof raw.hidden !== 'boolean') return null;
+		if (raw.hidden) shape.hidden = true;
 		if (raw.labelGrow != null) {
 			const m = raw.labelGrow;
 			if (line || kind === 'arc' || kind === 'parabola' || kind === 'ink' || kind === 'text' || kind === 'paint' || kind === 'ornament' || !Array.isArray(m) || m.length !== 6 || !m.every(n => finite(n) && Math.abs(n) <= 1e12)) return null;
@@ -4175,7 +3940,6 @@ function _rapierDrawAdmitRecipe(input, keepRasters = false, keep = false) {
 	return out;
 }
 export function _rapierDrawProvedShape(shape) { return ADMITTED_SHAPES.has(shape); }
-
 function _rapierDrawTextFrame(shape, recipe) {
 	if (shape.recognized === 'text') return null;
 	if (['cylinder', 'subroutine', 'asymmetric'].includes(shape.recognized)) return _rapierDrawTextFrame({recognized: 'rect', geom: {p: _rapierDrawBoxContours(shape).textFrame}}, recipe);
@@ -4201,7 +3965,6 @@ function _rapierDrawTextFrame(shape, recipe) {
 	}
 	return { cx, cy, w, h, rot, ux: cs, uy: sn, vx: -sn, vy: cs, fitScaleX: Math.max(0, scale), fitScaleY: Math.max(0, scale) };
 }
-
 function _rapierDrawTextLayout(shape, recipe, arrowGeometry) {
 	const fill = shape.labelIn && shape.style === 'solid' && shape.recognized !== 'text' && (!shape.brush || shape.brush === 'ink') ? _rapierDrawShapeInk(shape) : null;
 	const g = shape.geom || {}, context = { fonts: recipe?.fonts, color: shape.authorStyle?.color || (fill ? _rapierDrawOnInk(fill) : _rapierDrawShapeInk(shape)),
@@ -4229,7 +3992,6 @@ function _rapierDrawTextLayout(shape, recipe, arrowGeometry) {
 	}
 	return { ...laid, shapeFrame, fitScaleX, fitScaleY };
 }
-
 function _rapierDrawBesideLayout(shape, context, route) {
 	const path = route.samples, lengths = [0];
 	for (let i = 1; i < path.length; i++) lengths.push(lengths[i - 1] + _rapierDrawDist(path[i - 1], path[i]));
@@ -4247,25 +4009,11 @@ function _rapierDrawBesideLayout(shape, context, route) {
 	const shift = upright ? [RAPIER_DRAW_BESIDE + first.center.x - first.bounds.minX, 0] : [0, -RAPIER_DRAW_BESIDE - first.bounds.maxY + first.center.y];
 	return {...layoutText(at, {...plain, path: line([anchor[0] + shift[0], anchor[1] + shift[1]])}), cutout: null};
 }
-
-function _rapierDrawLabelFraction(shape, recipe, point) {
-	const path = _rapierDrawArrowHitPolyline(shape, recipe);
-	if (!path || path.length < 2) return .5;
-	let total = 0, best = Infinity, distance = 0;
-	for (let i = 1; i < path.length; i++) {
-		const a = path[i - 1], b = path[i], q = _rapierDrawClosestOnSeg(point, a, b), error = _rapierDrawDist(point, q), length = _rapierDrawDist(a, b);
-		if (error < best) { best = error; distance = total + _rapierDrawDist(a, q); }
-		total += length;
-	}
-	const range = _rapierDrawTextLayout(shape, recipe).labelRange;
-	return _rapierDrawClamp(total ? distance / total : .5, range[0], range[1]);
-}
-
 function _rapierDrawShapeContours(shape, recipe) {
 	if ((shape.recognized === 'arrow' || shape.recognized === 'line') && !_rapierDrawShapePaintsInk(shape, recipe)) return _rapierDrawArrowParts(shape, recipe).contours.map(points => points.map(p => p.concat(0)));
 	const path = _rapierDrawShapePolyline(shape, recipe);
 	const marks = !_rapierDrawShapePaintsInk(shape, recipe) && ['cylinder', 'subroutine'].includes(shape.recognized) ? _rapierDrawBoxContours(shape).marks : [];
 	return path?.length ? [path, ...marks.map(points => points.map(p => p.concat(0)))] : [];
 }
-
-export {RAPIER_DRAW_PAPERS,_rapierDrawPaperListen,_rapierDrawPaperRequest,_rapierDrawShapeFilledOnly,normalizeBackground as _rapierDrawNormalizeBackground,paperShifted as _rapierDrawPaperShifted,backgroundSVG as _rapierDrawBackgroundSVG,BACKGROUND_PRESETS as RAPIER_DRAW_BACKGROUND_PRESETS,_rapierDrawSampleStops,letterInputFont,GARDEN_COLOURS,COPIER_PRESETS,copierPreset,admitCopier,copierPreviewEffect,copierBounds,copierMarkup,REFRACTION_PRESETS,refractionPreset,admitRefraction,LIQUID_PRESETS,LIQUID_PALETTES,liquidPreset,admitLiquid,liquidStillPut,liquidStillHas,liquidStillsWanted,liquidStillsFromSVG,liquidStillKey,liquidStillSize,liquidStillSteps,fillEffect,admitEffect,effectPreset,effectBounds,effectMarkup,RAPIER_DRAW_DIAGRAM,RAPIER_DRAW_PAINT_INK_FILTER,_rapierDrawUnionView,_rapierDrawDarkRules,_rapierDrawUsedColours,_rapierDrawRouteChanges,_rapierDrawBorderActive,_rapierDrawGrowPolygon,_rapierDrawSpatial,RAPIER_DRAW_POLYGONS,RAPIER_DRAW_HEADS,_rapierDrawRestoreSVGRecipe,_rapierDrawStripRasters,_rapierDrawValidRaster,RAPIER_DRAW_RASTER_MAX,RAPIER_DRAW_RASTER_TOTAL,_rapierDrawNormalizeAgentRecipe,_rapierDrawRecipeFault,backgroundStart as _rapierDrawBackgroundStart,_rapierDrawReadRecipeFromSVGText,_rapierDrawLowerFigures,_rapierDrawFigureFault,_rapierDrawApplyShapesPatch,_rapierDrawTextFrame,_rapierDrawTextLayout,_rapierDrawLabelFraction,_rapierDrawShapeContours,_rapierDrawArrowHitPolyline,RAPIER_DRAW_LABEL_MAX,_rapierDrawSetLineGeometry,_rapierDrawSceneMarkup,_rapierDrawChangeBackground,RAPIER_DRAW_NIB_DEFAULT,RAPIER_DRAW_NIB_MAX,RAPIER_DRAW_NIB_MIN,RAPIER_DRAW_SMOOTH_DEFAULT,RAPIER_DRAW_VERSION,_rapierDrawAdmitRecipe,_rapierDrawAnchorFrame,_rapierDrawArcEndpoints,_rapierDrawArrowParts,_rapierDrawArrowRoutePoints,_rapierDrawBBox,_rapierDrawBrushMarkup,_rapierDrawBrushesFor,_rapierDrawBuildSVG,_rapierDrawTextAlternative,_rapierDrawClamp,_rapierDrawClosestOnSeg,_rapierDrawDefaultStyle,_rapierDrawDist,_rapierDrawEdgeSnapPoint,_rapierDrawEllipseEdgePoint,_rapierDrawFmt,_rapierDrawInterpolatePoint,_rapierDrawIsClosedStroke,_rapierDrawNextAssetName,_rapierDrawNibLevel,_rapierDrawPaintPad,_rapierDrawPenPathD,_rapierDrawPerimeter,_rapierDrawPointInPolygon,_rapierDrawRDP,_rapierDrawRDPClosed,_rapierDrawRectPolygon,_rapierDrawRelaxStroke,_rapierDrawRerouteBoundArrows,_rapierDrawResamplePolyline,_rapierDrawResolveBindAnchor,_rapierDrawRouteBBoxFromPoints,_rapierDrawShapeBBoxIn,_rapierDrawShapePaintedBBoxIn,_rapierDrawShapeInk,_rapierDrawShapeMarkup,_rapierDrawShapeNib,_rapierDrawShapePaintsInk,_rapierDrawShapePolygon,_rapierDrawShapePolyline,_rapierDrawShapeStroke,_rapierDrawSmoothLevel,_rapierDrawSmoothPathD,_rapierDrawSmoothPlan,_rapierDrawStreamlineStroke,_rapierDrawStrokeHalf,_rapierDrawStrokeHasPressure,_rapierDrawStrokeSamples,_rapierDrawEscapeAttr,_rapierDrawInkView,_rapierDrawStylesFor,_rapierDrawValidInk,_rapierDrawDashActive,_rapierDrawRDPWeighted,_rapierDrawEffectiveWidth,RAPIER_DRAW_INK_WIDTH,RAPIER_DRAW_SHAPE_WIDTH,_rapierDrawObjectFrame,_rapierDrawStippleDots};
+export {RAPIER_DRAW_PAPERS, _rapierDrawPaperListen, _rapierDrawPaperRequest, _rapierDrawShapeFilledOnly, normalizeBackground as _rapierDrawNormalizeBackground, paperShifted as _rapierDrawPaperShifted, backgroundSVG as _rapierDrawBackgroundSVG, BACKGROUND_PRESETS as RAPIER_DRAW_BACKGROUND_PRESETS, _rapierDrawSampleStops, letterInputFont, GARDEN_COLOURS, COPIER_PRESETS, copierPreset, admitCopier, copierPreviewEffect, copierBounds, copierMarkup, REFRACTION_PRESETS, refractionPreset, admitRefraction, LIQUID_PRESETS, LIQUID_PALETTES, liquidPreset, admitLiquid, liquidStillPut, liquidStillHas, liquidStillsWanted, liquidStillsFromSVG, liquidStillKey, fillEffect, admitEffect, effectPreset, effectBounds, effectMarkup, RAPIER_DRAW_DIAGRAM, RAPIER_DRAW_PAINT_INK_FILTER, _rapierDrawUnionView, _rapierDrawDarkRules, _rapierDrawUsedColours, _rapierDrawRouteChanges, _rapierDrawBorderActive, _rapierDrawGrowPolygon, _rapierDrawSpatial, RAPIER_DRAW_POLYGONS, RAPIER_DRAW_HEADS, _rapierDrawRestoreSVGRecipe, _rapierDrawStripRasters, _rapierDrawValidRaster, RAPIER_DRAW_RASTER_MAX, RAPIER_DRAW_RASTER_TOTAL, _rapierDrawNormalizeAgentRecipe, _rapierDrawRecipeFault, backgroundStart as _rapierDrawBackgroundStart, _rapierDrawReadRecipeFromSVGText, _rapierDrawLowerFigures, _rapierDrawFigureFault, _rapierDrawApplyShapesPatch, _rapierDrawTextFrame, _rapierDrawTextLayout, _rapierDrawShapeContours, _rapierDrawArrowHitPolyline, RAPIER_DRAW_LABEL_MAX, _rapierDrawSetLineGeometry, _rapierDrawSceneMarkup, _rapierDrawChangeBackground, RAPIER_DRAW_NIB_DEFAULT, RAPIER_DRAW_NIB_MAX, RAPIER_DRAW_NIB_MIN, RAPIER_DRAW_SMOOTH_DEFAULT, RAPIER_DRAW_VERSION, _rapierDrawAdmitRecipe, _rapierDrawAnchorFrame, _rapierDrawArcEndpoints, _rapierDrawArrowParts, _rapierDrawArrowRoutePoints, _rapierDrawBBox, _rapierDrawBrushMarkup, _rapierDrawBrushesFor, _rapierDrawBuildSVG, _rapierDrawTextAlternative, _rapierDrawClamp, _rapierDrawClosestOnSeg, _rapierDrawDefaultStyle, _rapierDrawDist, _rapierDrawEdgeSnapPoint, _rapierDrawEllipseEdgePoint, _rapierDrawFmt, _rapierDrawInterpolatePoint, _rapierDrawIsClosedStroke, _rapierDrawNextAssetName, _rapierDrawNibLevel, _rapierDrawPaintPad, _rapierDrawPenPathD, _rapierDrawPerimeter, _rapierDrawPointInPolygon, _rapierDrawRDP, _rapierDrawRDPClosed, _rapierDrawRectPolygon, _rapierDrawRelaxStroke, _rapierDrawRerouteBoundArrows, _rapierDrawResamplePolyline, _rapierDrawResolveBindAnchor, _rapierDrawRouteBBoxFromPoints, _rapierDrawShapeBBoxIn, _rapierDrawShapePaintedBBoxIn, _rapierDrawShapeInk, _rapierDrawShapeMarkup, _rapierDrawShapeNib, _rapierDrawShapePaintsInk, _rapierDrawShapePolygon, _rapierDrawShapePolyline, _rapierDrawShapeStroke, _rapierDrawSmoothLevel, _rapierDrawSmoothPathD, _rapierDrawSmoothPlan, _rapierDrawStreamlineStroke, _rapierDrawStrokeHalf, _rapierDrawStrokeHasPressure, _rapierDrawStrokeSamples, _rapierDrawEscapeAttr, _rapierDrawInkView, _rapierDrawStylesFor, _rapierDrawValidInk, _rapierDrawDashActive, _rapierDrawEffectiveWidth, RAPIER_DRAW_INK_WIDTH, RAPIER_DRAW_SHAPE_WIDTH, _rapierDrawObjectFrame, _rapierDrawStippleDots};
+export {_rapierDrawWorkCount};

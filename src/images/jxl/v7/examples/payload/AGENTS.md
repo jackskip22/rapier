@@ -17,7 +17,7 @@ What `add payload` writes:
 Add `jxlTransformer({...})` to `upload.transformers` standalone or after `sharpTransformer(...)`:
 
 - `slug`: unique transformer slug, defaults to `'jxl'`.
-- `effort`: `1` to `9`.
+- `effort`: `1` to `9` (defaults to `7`, higher takes longer for smaller files).
 - `fidelity`: `'exact'` or `{quality: 1..100}` for non-JPEG formats. JPEGs always recompress losslessly.
 - `collections`: array of upload collection slugs or per-slug options map.
 - `onUpload`: defaults to `true`. Set `false` on Cloudflare Workers and R2 when the editor's browser encodes before upload.
@@ -32,7 +32,7 @@ Copy `examples/payload/browser.mjs` (zero Node imports, imports `jpegxl/upload` 
 
 Options on `jxl({...})`:
 
-- `effort`: `1` to `9`.
+- `effort`: `1` to `9` (defaults to `7`, higher takes longer for smaller files).
 - `fidelity`: `'exact'` or `{quality: 1..100}` for non-JPEG formats. JPEGs always recompress losslessly and restore the original JPEG exactly.
 - `spaceSaver`: `true` queues a `jxl-space-saver` job in Payload's job queue (enabling `payload-jobs` if needed) after verifying the written `.jxl`. Running Payload's jobs (`await payload.jobs.run()`) after commit verifies the stored original and `.jxl` against the recorded upload SHA-256 and length, removes the main JPEG, and sets `doc.jxl.spaceSaved = true`. Any failure keeps the original and sets `doc.jxl.spaceSaverError`. Non-JPEG uploads and `imageSizes` renditions keep their originals in this version. Undo it at any time with `await restoreOriginals(payload)` (requires `handleUploadIfAbsent` on cloud adapters) or `await restoreLocalOriginals(staticDir)` for a local folder.
 - `collections`: array of upload collection slugs or per-slug options map.

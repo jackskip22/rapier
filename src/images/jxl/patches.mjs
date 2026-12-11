@@ -14,12 +14,12 @@ export {PATCH_BLEND_MODES, encodePatchComposition, encodePatchCompositionSteps};
 
 function admitPatches(data, width, height, options = {}) {
   const {quality, colorSpace} = admitOptions(options), effort = admitEffort(options);
-  admitPixels(data, width, height);
+  admitPixels(data, width, height, options.maxPixels);
   if (quality !== 100 || !admitSampleFormat(data, options).native8)
     throw fault('JXL_INPUT', 'patches: straight RGBA8 (sRGB or Display P3) at quality 100; use baseError for lossy base');
   const atlas = options.atlas;
   if (!atlas || typeof atlas !== 'object') throw fault('JXL_INPUT', 'atlas: {data, width, height}');
-  admitPixels(atlas.data, atlas.width, atlas.height);
+  admitPixels(atlas.data, atlas.width, atlas.height, options.maxPixels);
   if (!(atlas.data instanceof Uint8Array) && !(atlas.data instanceof Uint8ClampedArray))
     throw fault('JXL_INPUT', 'atlas: sample or color mismatch');
   const baseError = patchWhole(options.baseError ?? 0, 127, 'baseError');

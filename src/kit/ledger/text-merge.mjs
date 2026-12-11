@@ -3,6 +3,7 @@ import {parseWill, stripOneTerminator} from '../../agent/will.mjs';
 import {diff} from '../../packages/rapier-diff/index.mjs';
 import {transposeRecord} from './transport.mjs';
 import {parseComments, commentSplices, derivedCommentEdits} from '../../spec/md-comments.mjs';
+import {frontMatterFrame, frontMatterLine} from '../../spec/frontmatter.mjs';
 
 export function willMergeConflict(base, ours, theirs) {
 	const snapshot = text => {
@@ -48,34 +49,47 @@ const textFence = line => /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
 const textRule = line => /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(line);
 const textHeading = line => /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line);
 const textDefinition = line => /^ {0,3}\[(?:\\.|[^\]\\\r\n])+\]:/.test(line);
+const textTableRow = line => /^ {0,3}\|.*\|[ \t]*$/.test(line);
+const textTableDelim = line => /^ {0,3}\|[ \t:|-]+\|[ \t]*$/.test(line) && line.includes('-');
 const textStart = line => textHeading(line) || textRule(line) || textFence(line) || /^ {0,3}(?:[-+*]|1[.)])[ \t]+/.test(line) || /^ {0,3}(?:>|<!--|<(?:script|style|pre|textarea)(?:\s|>))/i.test(line);
 
+const BAD_ENVELOPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const hasBadEnvelopeKeys = v => v && typeof v === 'object' && (Array.isArray(v) ? v.some(hasBadEnvelopeKeys) : Object.keys(v).some(k => BAD_ENVELOPE_KEYS.has(k) || hasBadEnvelopeKeys(v[k])));
 function textEnvelopeAt(text, start = 0) {
 	if (!text.startsWith(TEXT_CONFLICT, start)) return null;
 	const headerEnd = text.indexOf(' -->\n\n', start), variants = [];
 	if (headerEnd < 0) return null;
+	const rawHeader = text.slice(start + TEXT_CONFLICT.length, headerEnd);
 	let header;
-	try { header = JSON.parse(text.slice(start + TEXT_CONFLICT.length, headerEnd)); } catch { return null; }
-	if (!header || typeof header.id !== 'string' || !Array.isArray(header.variants) || header.variants.length < 2) return null;
-	let at = headerEnd + 6;
+	try { header = JSON.parse(rawHeader); } catch { return null; }
+	if (!header || Array.isArray(header) || typeof header !== 'object' || hasBadEnvelopeKeys(header) ||
+		typeof header.id !== 'string' || !Array.isArray(header.variants) || header.variants.length < 2 || JSON.stringify(header) !== rawHeader) return null;
+	let at = headerEnd + 6, usedFence = null;
 	for (const item of header.variants) {
-		if (!item || typeof item.device !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(item.device) || !Number.isSafeInteger(item.length) || item.length < 0) return null;
+		if (!item || Array.isArray(item) || typeof item !== 'object' ||
+			typeof item.device !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(item.device) || !Number.isSafeInteger(item.length) || item.length < 0) return null;
 		const label = '**Version from ' + item.device + '**\n\n';
 		if (!text.startsWith(label, at)) return null;
 		at += label.length;
 		const fence = /^(`{3,})markdown\n/.exec(text.slice(at));
-		if (!fence) return null;
+		if (!fence || usedFence && fence[1] !== usedFence) return null;
+		usedFence = fence[1];
 		at += fence[0].length;
 		const value = text.slice(at, at + item.length); at += item.length;
 		const tail = (value.endsWith('\n') ? '' : '\n') + fence[1] + '\n\n';
 		if (!text.startsWith(tail, at)) return null;
-		at += tail.length; variants.push({device: item.device, text: value});
+		const extra = Object.fromEntries(Object.entries(item).filter(([k]) => k !== 'device' && k !== 'length'));
+		const keys = Object.keys(item), customOrder = keys[0] !== 'device' || keys[1] !== 'length';
+		at += tail.length;
+		variants.push({device: item.device, text: value, ...(Object.keys(extra).length ? {extra} : {}), ...(customOrder ? {keys} : {})});
 	}
 	const tail = '<!-- /note-conflict:v1 -->\n';
 	if (!text.startsWith(tail, at)) return null;
 	const end = at + tail.length, block = text.slice(start, end);
-	if (textEnvelope(header.id, variants) !== block) return null;
-	return {kind: 'text', id: header.id, start, end, block, variants};
+	const extra = Object.fromEntries(Object.entries(header).filter(([k]) => k !== 'id' && k !== 'variants'));
+	const keys = Object.keys(header), customOrder = keys[0] !== 'id' || keys[1] !== 'variants';
+	if (textEnvelope(header.id, variants, Object.keys(extra).length ? extra : null, customOrder ? keys : null) !== block) return null;
+	return {kind: 'text', id: header.id, start, end, block, variants, ...(Object.keys(extra).length ? {extra} : {}), ...(customOrder ? {keys} : {})};
 }
 
 export function inspectTextConflicts(text, {nested = false} = {}) {
@@ -96,8 +110,8 @@ export function mapTextConflictVariants(text, mapper) {
 	const conflicts = inspectTextConflicts(text); let out = '', at = 0;
 	for (const block of conflicts) {
 		out += text.slice(at, block.start) + textEnvelope(block.id, block.variants.map(variant => ({
-			device: variant.device, text: canonicalNote(mapper(mapTextConflictVariants(variant.text, mapper), variant.device)),
-		})));
+			...variant, text: canonicalNote(mapper(mapTextConflictVariants(variant.text, mapper), variant.device)),
+		})), block.extra || null, block.keys || null);
 		at = block.end;
 	}
 	return out + text.slice(at);
@@ -105,8 +119,21 @@ export function mapTextConflictVariants(text, mapper) {
 
 function textUnits(text) {
 	const lines = text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) || [], out = [], offsets = [0];
-	for (const line of lines) offsets.push(offsets[offsets.length - 1] + line.length);
+	for (const line of lines) offsets.push(offsets.at(-1) + line.length);
+	let fmEnd = -1;
+	if (lines.length >= 2 && /^---[ \t]*$/.test(textLine(lines[0]).replace(/^\ufeff/, ''))) {
+		for (let k = 1; k < lines.length; k++) {
+			if (textBlank(lines[k])) break;
+			if (/^(?:---|\.\.\.)[ \t]*$/.test(textLine(lines[k]))) { fmEnd = k; break; }
+		}
+	}
 	for (let i = 0; i < lines.length;) {
+		if (fmEnd > 0 && i <= fmEnd) {
+			if (i === 0 || i === fmEnd) { out.push(lines[i++]); continue; }
+			const start = i++;
+			while (i < fmEnd && /^[ \t]+\S/.test(lines[i])) i++;
+			out.push(lines.slice(start, i).join('')); continue;
+		}
 		const start = i, first = textLine(lines[i]).replace(/^\ufeff/, ''), list = textList(first), fence = textFence(first);
 		const envelope = first.startsWith(TEXT_CONFLICT) ? textEnvelopeAt(text, offsets[i]) : null;
 		if (envelope) {
@@ -153,11 +180,16 @@ function textUnits(text) {
 			const tag = /^ {0,3}<([a-z]+)/i.exec(first)[1]; i++;
 			if (!new RegExp('</' + tag + '\\s*>', 'i').test(first)) while (i < lines.length && !new RegExp('</' + tag + '\\s*>', 'i').test(lines[i++])) {}
 		} else if (textHeading(first) || textRule(first)) i++;
-		else {
+		else if (textTableRow(first) && i + 1 < lines.length && textTableDelim(textLine(lines[i + 1]))) {
+			out.push(lines[i++], lines[i++]);
+			while (i < lines.length && textTableRow(textLine(lines[i]))) out.push(lines[i++]);
+			continue;
+		} else {
 			i++;
 			while (i < lines.length && !textBlank(lines[i])) {
 				if (/^ {0,3}(?:=+|-+)[ \t]*$/.test(textLine(lines[i]))) { i++; break; }
 				if (textStart(textLine(lines[i]))) break;
+				if (textTableRow(textLine(lines[i])) && i + 1 < lines.length && textTableDelim(textLine(lines[i + 1]))) break;
 				i++;
 			}
 			if (textDefinition(first) || /^(?: {4}|\t)/.test(first)) {
@@ -204,8 +236,12 @@ function textWindowMatches(base, side, b0, b1, s0, s1, out, budget) {
 	return true;
 }
 
-function textMatches(base, side, b0, b1, s0, s1, out, budget) {
-	if ((b1 - b0 + 1) * (s1 - s0 + 1) <= TEXT_WINDOW_CELLS) return textWindowMatches(base, side, b0, b1, s0, s1, out, budget);
+function textMatches(base, side, b0, b1, s0, s1, out, budget, anchored = false) {
+	const small = (b1 - b0 + 1) * (s1 - s0 + 1) <= TEXT_WINDOW_CELLS;
+	if (small) {
+		if (textWindowMatches(base, side, b0, b1, s0, s1, out, budget)) return true;
+		if (budget.cells < 0) return false;
+	}
 	const once = (units, from, to) => {
 		const found = new Map();
 		for (let k = from; k < to; k++) if (!textSpace(units[k])) found.set(units[k], found.has(units[k]) ? -1 : k);
@@ -213,24 +249,31 @@ function textMatches(base, side, b0, b1, s0, s1, out, budget) {
 	};
 	const inBase = once(base, b0, b1), pairs = [];
 	for (const [unit, j] of once(side, s0, s1)) { const i = inBase.get(unit); if (j >= 0 && i >= 0) pairs.push([i, j]); }
-	const tails = [], prev = new Int32Array(pairs.length);
-	for (let k = 0; k < pairs.length; k++) {
-		let lo = 0, hi = tails.length;
-		while (lo < hi) { const mid = (lo + hi) >>> 1; if (pairs[tails[mid]][0] < pairs[k][0]) lo = mid + 1; else hi = mid; }
-		prev[k] = lo ? tails[lo - 1] : -1; tails[lo] = k;
+	let chain;
+	if (small) {
+		chain = pairs.filter(([bi, sj]) => !pairs.some(([x, y]) => (x < bi) !== (y < sj))).sort((a, b) => a[0] - b[0]);
+		if (!chain.length) return anchored;
+	} else {
+		const tails = [], prev = new Int32Array(pairs.length);
+		for (let k = 0; k < pairs.length; k++) {
+			let lo = 0, hi = tails.length;
+			while (lo < hi) { const mid = (lo + hi) >>> 1; if (pairs[tails[mid]][0] < pairs[k][0]) lo = mid + 1; else hi = mid; }
+			prev[k] = lo ? tails[lo - 1] : -1; tails[lo] = k;
+		}
+		if (!tails.length) return false;
+		chain = [];
+		for (let k = tails.at(-1); k >= 0; k = prev[k]) chain.push(pairs[k]);
+		chain.reverse();
 	}
-	if (!tails.length) return false;
-	const chain = [];
-	for (let k = tails[tails.length - 1]; k >= 0; k = prev[k]) chain.push(pairs[k]);
 	let i = b0, j = s0;
-	for (const [bi, sj] of chain.reverse()) {
-		if (!textMatches(base, side, i, bi, j, sj, out, budget)) return false;
+	for (const [bi, sj] of chain) {
+		if (!textMatches(base, side, i, bi, j, sj, out, budget, true)) return false;
 		out.push([bi, sj]); i = bi + 1; j = sj + 1;
 	}
-	return textMatches(base, side, i, b1, j, s1, out, budget);
+	return textMatches(base, side, i, b1, j, s1, out, budget, true);
 }
 
-function textEdits(base, side) {
+function textEdits(base, side, held = false) {
 	const n = base.length, m = side.length, meaningful = [];
 	if (!textMatches(base, side, 0, n, 0, m, meaningful, {cells: TEXT_CELLS})) return null;
 	const pairs = [];
@@ -242,8 +285,20 @@ function textEdits(base, side) {
 		if (i < ni && j < nj && textSpace(base[i]) && base[i] === side[j]) pairs.push([i++, j++]);
 	}
 	const edits = []; i = 0; j = 0;
+	const add = (start, end, from, to) => {
+		if (start !== end || from !== to) edits.push({start, end, text: side.slice(from, to).join('')});
+	};
 	for (const [bi, sj] of [...pairs, [n, m]]) {
-		if (i !== bi || j !== sj) edits.push({start: i, end: bi, text: side.slice(j, sj).join('')});
+		const anchor = held && i < bi && j < sj && envelopeAnchor(base, side, i, bi, j, sj);
+		if (anchor) {
+			const [start, end, at] = anchor;
+			let left = start, from = at, right = end, to = at + 1;
+			while (left > i && from > j && base[left - 1] === side[from - 1]) { left--; from--; }
+			while (right < bi && to < sj && base[right] === side[to]) { right++; to++; }
+			add(i, left, j, from);
+			add(start, end, at, at + 1);
+			add(right, bi, to, sj);
+		} else add(i, bi, j, sj);
 		i = bi + 1; j = sj + 1;
 	}
 	return edits;
@@ -264,8 +319,8 @@ function textTick(base, a, b) {
 		if (at.length !== 1) return null;
 		return many.map((unit, i) => i === at[0] ? one : unit).join('');
 	}
-	const x = box(a), y = box(b); if (!x || !y) return null;
-	const body = x.body === y.body ? x.body : x.body === c.body ? y.body : y.body === c.body ? x.body : null;
+	const x = box(a), y = box(b); if (!x || !y || x.body !== y.body) return null;
+	const body = x.body;
 	if (body === null) return null;
 	const marked = x.tick !== ' ' && y.tick !== ' ' ? [x.tick, y.tick].sort()[0] : x.tick === c.tick ? y.tick : y.tick === c.tick ? x.tick : null;
 	const at = box(body).at;
@@ -280,11 +335,22 @@ function textDeviceOptions(options) {
 	return [oursId, theirsId];
 }
 
-function textEnvelope(id, variants) {
+function orderedEnvelopeObject(base, extra, keys) {
+	if (!extra) return base;
+	if (!keys) return {...base, ...extra};
+	const out = {};
+	for (const k of keys) if (Object.hasOwn(base, k)) out[k] = base[k]; else if (Object.hasOwn(extra, k)) out[k] = extra[k];
+	for (const [k, v] of Object.entries(base)) if (!Object.hasOwn(out, k)) out[k] = v;
+	for (const [k, v] of Object.entries(extra)) if (!Object.hasOwn(out, k)) out[k] = v;
+	return out;
+}
+
+function textEnvelope(id, variants, extra = null, headerKeys = null) {
 	let longest = 2;
 	for (const v of variants) for (const run of v.text.match(/`+/g) || []) longest = Math.max(longest, run.length);
 	const fence = '`'.repeat(longest + 1);
-	let out = TEXT_CONFLICT + JSON.stringify({id, variants: variants.map(v => ({device: v.device, length: v.text.length}))}) + ' -->\n\n';
+	const rows = variants.map(v => orderedEnvelopeObject({device: v.device, length: v.text.length}, v.extra, v.keys));
+	let out = TEXT_CONFLICT + JSON.stringify(orderedEnvelopeObject({id, variants: rows}, extra, headerKeys)) + ' -->\n\n';
 	for (const v of variants) {
 		out += '**Version from ' + v.device + '**\n\n' + fence + 'markdown\n' + v.text + (v.text.endsWith('\n') ? '' : '\n') + fence + '\n\n';
 	}
@@ -299,16 +365,14 @@ function textDeclarations(units) {
 	return [...definitions, ...continuations, ...(text.match(/<!--[\s\S]*?(?:-->|$)/g) || [])].join('\0');
 }
 
-function* textGroups(units, a, b) {
+function* textGroups(units, a, b, adjacent = false) {
 	const changes = [...a.map(e => ({...e, side: 0})), ...b.map(e => ({...e, side: 1}))].sort((x, y) => x.start - y.start || x.end - y.end || x.side - y.side);
 	for (let i = 0; i < changes.length;) {
 		const group = [changes[i++]], start = group[0].start; let end = group[0].end;
 		while (i < changes.length && (changes[i].start < end || group.some(e => {
 			const next = changes[i];
-			const afterBlock = (edit, insert) => insert.start === insert.end && insert.start === edit.end && edit.start < edit.end && units.slice(edit.start, edit.end).every(unit => textEnvelopeAt(unit));
-			if (afterBlock(e, next) || afterBlock(next, e)) return false;
-			if (e.start === e.end && next.start <= e.start && e.start <= next.end) return true;
-			if (next.start === next.end && e.start <= next.start && next.start <= e.end) return true;
+			if (adjacent && e.start === e.end && next.start <= e.start && e.start <= next.end) return true;
+			if (adjacent && next.start === next.end && e.start <= next.start && next.start <= e.end) return true;
 			return next.start >= e.end && units.slice(e.start, e.end).every(textSpace) &&
 				units.slice(e.end, next.start).every(textSpace) && units.slice(next.start, next.end).every(textSpace);
 		}))) {
@@ -320,7 +384,7 @@ function* textGroups(units, a, b) {
 			for (const e of group.filter(e => e.side === side)) { value += units.slice(at, e.start).join('') + e.text; at = e.end; }
 			return value + units.slice(at, end).join('');
 		};
-		yield {start, end, before, av: version(0), bv: version(1)};
+		yield {start, end, before, av: version(0), bv: version(1), edits: group, units};
 	}
 }
 
@@ -331,11 +395,21 @@ function textMoves(groups) {
 		if (g.resolved !== undefined || blank(g.before)) continue;
 		for (const gone of [0, 1]) {
 			const removed = side(g, gone), other = side(g, 1 - gone);
-			if (!blank(removed) || other === g.before) continue;
-			if (other.split(g.before).length === 2) { g.resolved = other.replace(g.before, ''); break; }
+			if (!blank(removed) || blank(other) || other === g.before) continue;
+			const otherEdits = (g.edits || []).filter(e => e.side === 1 - gone);
+			if (otherEdits.length && otherEdits.every(e => g.units.slice(e.start, e.end).every(textSpace))) {
+				let kept = '', at = g.start;
+				for (const e of otherEdits) {
+					for (let k = at; k < e.start; k++) if (textSpace(g.units[k])) kept += g.units[k];
+					kept += e.text; at = e.end;
+				}
+				for (let k = at; k < g.end; k++) if (textSpace(g.units[k])) kept += g.units[k];
+				if (g.end === g.units.length && !removed) kept = kept.replace(/(?:[ \t]*(?:\r\n|\r|\n))+$/, m => m.match(/\r\n|\r|\n/)[0]);
+				g.resolved = kept; break;
+			}
 			const homes = groups.filter(h => h !== g && h.resolved === undefined && blank(h.before) && blank(side(h, 1 - gone)) && side(h, gone).trim() === g.before.trim());
 			if (homes.length === 1) {
-				const trailing = side(homes[0], gone).match(/\s*$/)[0], edited = other.replace(/\s*$/, '');
+				const trailing = side(homes[0], gone).match(/\s*$/)[0], edited = other.trim();
 				g.resolved = ''; homes[0].resolved = side(homes[0], gone).match(/^\s*/)[0] + edited + trailing; break;
 			}
 		}
@@ -344,12 +418,33 @@ function textMoves(groups) {
 }
 
 const textLines = text => text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) || [];
+const hasEnvelope = text => text.includes(TEXT_CONFLICT) && inspectTextConflicts(text).length > 0;
+const envelopeLines = text => textUnits(text).flatMap(unit =>
+	textStart(unit.split(/[\r\n]/, 1)[0]) || /^(?: {4}|\t)/.test(unit) ? [unit] : textLines(unit));
+function envelopeAnchor(base, side, first, last, from, to) {
+	let match = null;
+	for (let at = from; at < to; at++) {
+		const block = textEnvelopeAt(side[at]);
+		for (const variant of block?.variants || []) {
+			if (!variant.text.trim()) continue;
+			const lines = envelopeLines(variant.text);
+			for (let i = base.indexOf(lines[0], first); i >= 0 && i + lines.length <= last; i = base.indexOf(lines[0], i + 1)) {
+				if (!lines.every((line, k) => base[i + k] === line)) continue;
+				if (match) return null;
+				match = [i, i + lines.length, at];
+			}
+		}
+	}
+	return match;
+}
 const textWords = text => text.match(/\s+|\S+/g) || [];
 const TEXT_ITEM = /^( {0,3})(?:[-+*]|\d{1,9}[.)])[ \t]+\S/;
+const TEXT_ROW = /^ {0,3}\|.*\|[ \t]*(?:\r\n|\r|\n|$)/;
+const TEXT_FM_KEY = /^([A-Za-z0-9_.-]+):[ \t]*\S[^\r\n]*(?:\r\n|\r|\n|$)/;
 const TEXT_TAGS = /^(tags|aliases):[ \t]*\[([^\[\]\r\n]*)\][ \t]*(\r\n|\r|\n|$)/;
 function textCounts(text) {
 	const counts = new Map();
-	for (const word of text.match(/[\p{L}\p{N}_]+/gu) || []) counts.set(word, (counts.get(word) || 0) + 1);
+	for (const word of text.match(/[\p{L}\p{M}\p{N}_]+/gu) || []) counts.set(word, (counts.get(word) || 0) + 1);
 	return counts;
 }
 function textConserved(before, av, bv, merged) {
@@ -361,7 +456,17 @@ function textConserved(before, av, bv, merged) {
 	}
 	return true;
 }
+function textMovedOutside(units, start, end, before, av, bv) {
+	const local = new Set(textLines(before).map(textLine).filter(Boolean));
+	const changed = new Set([...textLines(av), ...textLines(bv)].map(textLine).filter(Boolean));
+	for (let k = 0; k < units.length; k++) {
+		if (k >= start && k < end || textSpace(units[k])) continue;
+		for (const l of textLines(units[k]).map(textLine)) if (l && !local.has(l) && changed.has(l)) return true;
+	}
+	return false;
+}
 function textRefine(before, av, bv, options, level = 'line') {
+	if (level === 'line' && (!av.trim() || !bv.trim()) && textUnits(before).length === 1 && textUnits(av.trim() ? av : bv).length === 1) return null;
 	const merged = textRefineLevel(before, av, bv, options, level);
 	return merged !== null && textConserved(before, av, bv, merged) ? merged : null;
 }
@@ -373,13 +478,20 @@ function textRefineLevel(before, av, bv, options, level) {
 	const a = textEdits(units, oursUnits), b = textEdits(units, theirsUnits);
 	if (!a || !b) return null;
 	let out = '', pos = 0;
-	for (const g of textGroups(units, a, b)) {
+	if (level === 'word') {
+		const hasWord = s => /[\p{L}\p{M}\p{N}_]/u.test(s);
+		if (units.some(hasWord)) {
+			const keptWord = edits => units.some((u, idx) => hasWord(u) && !edits.some(e => e.start <= idx && idx < e.end));
+			if (!keptWord(a) || !keptWord(b)) return null;
+		}
+	}
+	for (const g of textGroups(units, a, b, level === 'word')) {
 		out += units.slice(pos, g.start).join('');
 		if (g.av === g.bv) out += g.av;
 		else if (g.av === g.before) out += g.bv;
 		else if (g.bv === g.before) out += g.av;
 		else {
-			const fine = level === 'line' ? textRefineGroup(g, options) : null;
+			const fine = level === 'line' && !textMovedOutside(units, g.start, g.end, g.before, g.av, g.bv) ? textRefineGroup(g, options) : null;
 			if (fine === null) return null;
 			out += fine;
 		}
@@ -404,7 +516,7 @@ function textPermuted(units, ours, theirs) {
 			if (!e.text.trim()) continue;
 			let k = -1; for (let i = e.start - 1; i >= 0; i--) if (!textSpace(units[i])) { k = known.get(units[i]); break; }
 			const gap = e.start > 0 && textSpace(units[e.start - 1]);
-			after.set(k, [...(after.get(k) || []), {text: e.text, gap}]);
+			after.set(k, [...(after.get(k) || []), {text: e.text, gap, sep: gap ? units[e.start - 1] : ''}]);
 		} else if (inner.length === 1) {
 			if (!e.text.trim()) replace.set(known.get(units[inner[0]]), units.slice(e.start, e.end).some(textSpace) ? ' ' : '');
 			else if (units.slice(e.start, e.end).some(textSpace)) return null;
@@ -413,31 +525,55 @@ function textPermuted(units, ours, theirs) {
 	}
 	const out = [], place = (k, from) => {
 		const rows = after.get(k) || [];
-		return rows.filter(row => row.gap === from).map(row => row.text);
+		return rows.filter(row => row.gap === from);
 	};
-	out.push(...place(-1, false));
+	out.push(...place(-1, false).map(row => row.text));
 	for (let i = 0; i < moved.length; i++) {
 		const unit = moved[i];
 		if (textSpace(unit)) { out.push(unit); continue; }
 		const k = known.get(unit);
 		if (replace.get(k) === '' || replace.get(k) === ' ') {
-			if (replace.get(k) === ' ') { if (i + 1 < moved.length && textSpace(moved[i + 1])) i++; else if (out.length && textSpace(out[out.length - 1])) out.pop(); }
+			if (replace.get(k) === ' ') { if (i + 1 < moved.length && textSpace(moved[i + 1])) i++; else if (out.length && textSpace(out.at(-1))) out.pop(); }
 		} else out.push(replace.has(k) ? replace.get(k) : unit);
-		out.push(...place(k, false));
-		if (after.get(k)?.some(row => row.gap)) { if (i + 1 < moved.length && textSpace(moved[i + 1])) out.push(moved[++i]); out.push(...place(k, true)); }
+		out.push(...place(k, false).map(row => row.text));
+		const gapped = place(k, true);
+		if (gapped.length) {
+			if (i + 1 < moved.length && textSpace(moved[i + 1])) {
+				out.push(moved[++i], ...gapped.map(row => row.text));
+			} else {
+				for (const row of gapped) out.push(row.sep && row.text.endsWith(row.sep) ? row.sep + row.text.slice(0, -row.sep.length) : row.text);
+			}
+		}
 	}
 	return out.join('');
 }
 
 function textRefineGroup({before, av, bv}, options) {
 	const [first, second] = textDeviceOptions(options), ids = first < second ? [0, 1] : [1, 0];
-	const added = (side, base) => side.startsWith(base) ? side.slice(base.length) : null;
+	const eol = (before + av + bv).includes('\r\n') ? '\r\n' : '\n';
+	const added = (side, base) => {
+		if (!side.startsWith(base)) return null;
+		const rest = side.slice(base.length);
+		if (!base || /[\r\n]$/.test(base)) return rest || null;
+		const m = /^(?:\r\n|\r|\n)/.exec(rest);
+		return m && rest.slice(m[0].length) ? rest.slice(m[0].length) : null;
+	};
 	const oursAdded = added(av, before), theirsAdded = added(bv, before);
-	if (oursAdded !== null && theirsAdded !== null && textLines(oursAdded + theirsAdded).every(line => TEXT_ITEM.test(line))) {
-		const tail = value => value && !/[\r\n]$/.test(value) ? value + (before.includes('\r\n') ? '\r\n' : '\n') : value;
-		const parts = [tail(oursAdded), tail(theirsAdded)];
-		const last = tail(before) === before ? '' : (before.includes('\r\n') ? '\r\n' : '\n');
-		return before + last + parts[ids[0]] + parts[ids[1]];
+	if (oursAdded !== null && theirsAdded !== null) {
+		const ol = textLines(oursAdded), tl = textLines(theirsAdded);
+		const bothItems = ol.some(l => TEXT_ITEM.test(l)) && tl.some(l => TEXT_ITEM.test(l)) &&
+			ol.every(l => TEXT_ITEM.test(l) || textBlank(l)) && tl.every(l => TEXT_ITEM.test(l) || textBlank(l));
+		const isDataRow = l => TEXT_ROW.test(l) && !textTableDelim(textLine(l));
+		const bothRows = ol.length > 0 && tl.length > 0 && ol.every(isDataRow) && tl.every(isDataRow);
+		const fmKeys = ls => ls.every(l => TEXT_FM_KEY.test(l)) ? ls.map(l => TEXT_FM_KEY.exec(l)[1]) : null;
+		const ok = fmKeys(ol), tk = fmKeys(tl);
+		const bothFm = ok && tk && new Set([...ok, ...tk]).size === ok.length + tk.length;
+		if (bothItems || bothRows || bothFm) {
+			const tail = value => value && !/[\r\n]$/.test(value) ? value + eol : value;
+			const parts = [tail(oursAdded), tail(theirsAdded)];
+			const last = !before || /[\r\n]$/.test(before) ? '' : eol;
+			return before + last + parts[ids[0]] + parts[ids[1]];
+		}
 	}
 	const lines = textLines(before);
 	if (lines.length === 1) {
@@ -451,7 +587,18 @@ function textRefineGroup({before, av, bv}, options) {
 			return tags[1] + ': [' + joined.join(', ') + ']' + tags[3];
 		}
 	}
-	return textRefineLevel(before, av, bv, options, 'word');
+	const singleLine = [before, av, bv].every(s => s.trim() && textLines(s).length === 1);
+	const baseOrder = textLines(before).map(textLine);
+	const keepsLineOrder = s => {
+		const shared = textLines(s).map(textLine).filter(l => l && baseOrder.indexOf(l) === baseOrder.lastIndexOf(l) && baseOrder.includes(l));
+		return shared.every((l, k) => k === 0 || baseOrder.indexOf(l) > baseOrder.indexOf(shared[k - 1]));
+	};
+	const singleProse = !singleLine && keepsLineOrder(av) && keepsLineOrder(bv) && [before, av, bv].every(s => {
+		if (!s.trim()) return false;
+		const ls = textLines(s);
+		return ls.every(l => !textBlank(l) && !textStart(textLine(l)) && !/^ {0,3}\|/.test(l));
+	});
+	return singleLine || singleProse ? textRefineLevel(before, av, bv, options, 'word') : null;
 }
 function mergeDerivedComments(base, ours, theirs, options) {
   if (!base.includes('<!-- md-comments:')) return null;
@@ -479,8 +626,146 @@ function mergeDerivedComments(base, ours, theirs, options) {
   } catch (_) { return null; }
 }
 
+function parseYamlFields(text) {
+	const {opening, closing} = frontMatterFrame(text);
+	if (!closing || opening.start !== 0) return null;
+	const lines = [];
+	for (let at = opening.next; at < closing.start;) {
+		const line = frontMatterLine(text, at); lines.push(line); at = line.next;
+	}
+	const fields = new Map(), order = [];
+	let prefix = '', multiline = false;
+	for (let i = 0; i < lines.length;) {
+		if (/^ *(?:#.*)?$/.test(lines[i].text) && !order.length) { prefix += text.slice(lines[i].start, lines[i].next); i++; continue; }
+		const m = /^(?:"((?:\\.|[^"\\])*)"|'((?:''|[^'])*)'|([^ \t#:\[\]{}&*!|>%@`'"?,\r\n][^:\r\n\t]*)):(?:[ \t]|$)/.exec(lines[i].text);
+		if (!m) return null;
+		const key = m[1] ?? m[2]?.replace(/''/g, "'") ?? m[3].trimEnd();
+		if (!key || fields.has(key)) return null;
+		let end = i + 1;
+		while (end < lines.length && (/^ *(?:#.*)?$/.test(lines[end].text) || /^[ \t]/.test(lines[end].text) || /^ *-(?:[ \t]|$)/.test(lines[end].text))) end++;
+		if (end > i + 1) multiline = true;
+		let raw = text.slice(lines[i].start, lines[end - 1].next);
+		if (!raw.endsWith('\n')) raw += '\n';
+		fields.set(key, raw); order.push(key); i = end;
+	}
+	if (!order.length) return null;
+	return {open: text.slice(0, opening.next), close: text.slice(closing.start, closing.next), raw: text.slice(0, closing.next), prefix, fields, order, multiline, body: text.slice(closing.next)};
+}
+function mergeYamlFrontMatter(base, ours, theirs, options) {
+	const bf = parseYamlFields(base), of = parseYamlFields(ours), tf = parseYamlFields(theirs);
+	if (!bf && Boolean(of) !== Boolean(tf)) {
+		const added = of || tf, plain = of ? theirs : ours;
+		if (plain.trimStart().startsWith('---')) return null;
+		const pad = !base.startsWith('\n') ? (/^\n+/.exec(added.body)?.[0] || '') : '';
+		const bodyRes = mergeCore(base, of ? added.body.slice(pad.length) : ours, tf ? added.body.slice(pad.length) : theirs, options);
+		let fmText = (added.raw.endsWith('\n') ? added.raw : added.raw + '\n') + pad;
+		if (!bodyRes.clean && bodyRes.text.startsWith(TEXT_CONFLICT) && !fmText.endsWith('---\n') && !fmText.endsWith('\n\n')) fmText += '\n';
+		const conflicts = bodyRes.conflicts.map(c => c.advisory ? c : {...c, start: c.start + fmText.length, end: c.end + fmText.length});
+		return {text: fmText + bodyRes.text, clean: bodyRes.clean, conflicts};
+	}
+	if (!bf || !of || !tf) return null;
+	const isReordered = side => {
+		const s = side.order.filter(k => bf.fields.has(k)), b = bf.order.filter(k => side.fields.has(k));
+		return s.some((k, i) => k !== b[i]);
+	};
+	const oReord = isReordered(of), tReord = isReordered(tf);
+	if (!oReord && !tReord && !bf.multiline && !of.multiline && !tf.multiline) return null;
+	const [oursId, theirsId] = textDeviceOptions(options);
+	const [first, second] = oReord && !tReord ? [of, tf] : tReord && !oReord ? [tf, of] : oursId < theirsId ? [of, tf] : [tf, of];
+	const order = [...first.order, ...second.order.filter(k => !first.fields.has(k))];
+	const rows = []; let fmConflict = of.prefix !== bf.prefix && tf.prefix !== bf.prefix && of.prefix !== tf.prefix;
+	for (const k of order) {
+		const bVal = bf.fields.get(k), oVal = of.fields.get(k), tVal = tf.fields.get(k);
+		if (oVal === tVal) { if (oVal !== undefined) rows.push(oVal); }
+		else if (oVal === bVal) { if (tVal !== undefined) rows.push(tVal); }
+		else if (tVal === bVal) { if (oVal !== undefined) rows.push(oVal); }
+		else {
+			const fine = bVal !== undefined ? textRefine(bVal, oVal ?? '', tVal ?? '', options) : null;
+			if (fine !== null) rows.push(fine.endsWith('\n') ? fine : fine + '\n');
+			else { fmConflict = true; break; }
+		}
+	}
+	const bodyRes = mergeCore(bf.body, of.body, tf.body, options);
+	if (!fmConflict) {
+		const close = of.close !== bf.close ? of.close : tf.close;
+		let fmText = bf.open + (of.prefix !== bf.prefix ? of.prefix : tf.prefix) + rows.join('') + (close.endsWith('\n') || !bodyRes.text ? close : close + '\n');
+		if (!bodyRes.clean && bodyRes.text.startsWith(TEXT_CONFLICT) && !fmText.endsWith('---\n')) fmText += '\n';
+		const conflicts = bodyRes.conflicts.map(c => c.advisory ? c : {...c, start: c.start + fmText.length, end: c.end + fmText.length});
+		return {text: fmText + bodyRes.text, clean: bodyRes.clean, conflicts};
+	}
+	const fmRes = mergeCore(null, of.raw, tf.raw, options);
+	const headConflicts = fmRes.conflicts.map(c => c.advisory ? c : {...c, kind: 'text', base: bf.raw});
+	const tailText = bodyRes.text.startsWith('\n') || !bodyRes.text ? bodyRes.text : '\n' + bodyRes.text;
+	const shift = fmRes.text.length + (tailText.length - bodyRes.text.length);
+	const tailConflicts = bodyRes.conflicts.map(c => c.advisory ? c : {...c, start: c.start + shift, end: c.end + shift});
+	return {text: fmRes.text + tailText, clean: false, conflicts: [...headConflicts, ...tailConflicts]};
+}
+function detectEol(text) {
+	const crlf = /\r\n/.test(text), lf = /(?<!\r)\n/.test(text), cr = /\r(?!\n)/.test(text);
+	return Number(crlf) + Number(lf) + Number(cr) === 1 ? (crlf ? '\r\n' : lf ? '\n' : '\r') : null;
+}
+function applyFormatting(res, wantBom, targetEol) {
+	let text = res.text;
+	if (targetEol && targetEol !== '\n') {
+		const blocks = text.includes(TEXT_CONFLICT) ? inspectTextConflicts(text) : [];
+		if (!blocks.length) text = text.replace(/\n/g, targetEol);
+		else {
+			let out = '', at = 0;
+			for (const block of blocks) {
+				out += text.slice(at, block.start).replace(/\n/g, targetEol);
+				out += mapTextConflictVariants(block.block, v => v.replace(/\n/g, targetEol));
+				at = block.end;
+			}
+			text = out + text.slice(at).replace(/\n/g, targetEol);
+		}
+	}
+	if (wantBom && !text.startsWith(TEXT_CONFLICT)) text = '\ufeff' + text;
+	const blocks = res.conflicts.some(c => !c.advisory) ? inspectTextConflicts(text) : [];
+	let idx = 0;
+	const conflicts = res.conflicts.map(c => {
+		if (c.advisory) return c;
+		const b = blocks[idx++];
+		return b ? {...c, variants: b.variants, start: b.start, end: b.end, block: b.block, ...(b.extra ? {extra: b.extra} : {}), ...(b.keys ? {keys: b.keys} : {})} : c;
+	});
+	return {text, clean: conflicts.length === 0 && !text.includes(TEXT_CONFLICT), conflicts};
+}
 export function mergeText(base, ours, theirs, options = {}) {
 	canonicalNote(ours); canonicalNote(theirs); if (base !== null) canonicalNote(base);
+	if (ours === theirs) return mergeCore(base, ours, theirs, options);
+	if (willMergeConflict(base, ours, theirs) || base === ours || base === theirs) return mergeCore(base, ours, theirs, options);
+	const bom = s => s.startsWith('\ufeff'), unbom = s => bom(s) ? s.slice(1) : s;
+	const bBom = base !== null && bom(base), oBom = bom(ours), tBom = bom(theirs);
+	const wantBom = oBom === tBom ? oBom : base === null ? true : !bBom;
+	let b0 = base === null ? null : unbom(base), o0 = unbom(ours), t0 = unbom(theirs), targetEol = null;
+	const hasCr = o0.includes('\r') || t0.includes('\r') || Boolean(b0?.includes('\r'));
+	const bEol = b0 !== null ? detectEol(b0) : null, oEol = detectEol(o0), tEol = detectEol(t0);
+	const uniformSame = hasCr && (b0 !== null ? bEol && oEol === bEol && tEol === bEol : oEol && oEol === tEol);
+	if (hasCr && !uniformSame) {
+		targetEol = oEol && tEol && oEol !== tEol
+			? (b0 !== null && bEol ? (oEol !== bEol ? oEol : tEol !== bEol ? tEol : '\n') : '\n')
+			: (oEol || tEol || bEol || '\n');
+		const toLf = s => s.replace(/\r\n|\r/g, '\n');
+		b0 = b0 === null ? null : toLf(b0); o0 = toLf(o0); t0 = toLf(t0);
+	}
+	const nl = uniformSame ? oEol : '\n';
+	const endsNl = s => s.endsWith(nl), singleNl = s => endsNl(s) && !s.endsWith(nl + nl) && !s.endsWith('<!-- /note-conflict:v1 -->\n');
+	let stripTrailing = false;
+	if (b0 !== null && o0 !== t0 && o0 !== b0 && t0 !== b0 && b0.length && o0.length && t0.length) {
+		const bEnd = endsNl(b0), oEnd = endsNl(o0), tEnd = endsNl(t0);
+		if (oEnd !== tEnd) {
+			if (!bEnd && (oEnd ? singleNl(o0) : singleNl(t0))) {
+				b0 += nl; if (!oEnd) o0 += nl; if (!tEnd) t0 += nl;
+			} else if (singleNl(b0) && (oEnd ? singleNl(o0) : singleNl(t0))) {
+				if (!oEnd) o0 += nl; if (!tEnd) t0 += nl; stripTrailing = true;
+			}
+		}
+	}
+	let res = mergeCore(b0, o0, t0, options);
+	if (stripTrailing && res.clean && res.text.endsWith(nl) && !res.text.endsWith(nl + nl)) res = {...res, text: res.text.slice(0, -nl.length)};
+	if ((targetEol && targetEol !== '\n') || wantBom) res = applyFormatting(res, wantBom, targetEol);
+	return res;
+}
+function mergeCore(base, ours, theirs, options = {}) {
 	const unchanged = value => ({text: value, clean: !value.includes(TEXT_CONFLICT), conflicts: value.includes(TEXT_CONFLICT) ? [{kind: 'existing-conflict', advisory: true}] : []});
 	if (ours === theirs) return unchanged(ours);
 	const willConflict = willMergeConflict(base, ours, theirs);
@@ -489,6 +774,10 @@ export function mergeText(base, ours, theirs, options = {}) {
 	if (!willConflict && base !== null) {
 		const commented = mergeDerivedComments(base, ours, theirs, options);
 		if (commented) return commented;
+	}
+	if (!willConflict && base !== null) {
+		const yaml = mergeYamlFrontMatter(base, ours, theirs, options);
+		if (yaml) return yaml;
 	}
 	const conflicts = []; let text = '', a, b;
 	const conflict = (before, a, b, kind) => {
@@ -514,26 +803,63 @@ export function mergeText(base, ours, theirs, options = {}) {
 			return;
 		}
 		const ids = textDeviceOptions(options), candidates = [{device: ids[0], text: a}, {device: ids[1], text: b}];
-		const variants = [...new Map(candidates.flatMap(v => {
+		const envelopes = candidates.map(v => {
 			const block = textEnvelopeAt(v.text);
-			return block && block.end === v.text.length ? block.variants : [v];
-		}).map(v => [JSON.stringify(v), v])).values()].sort((x, y) => x.device < y.device ? -1 : x.device > y.device ? 1 : x.text < y.text ? -1 : x.text > y.text ? 1 : 0);
+			return block && block.end === v.text.length ? block : null;
+		});
+		const sameMeta = (x, y) => JSON.stringify([x?.extra || null, x?.keys || null]) === JSON.stringify([y?.extra || null, y?.keys || null]);
+		const beforeBlock = before ? textEnvelopeAt(before) : null, priorBlock = beforeBlock && beforeBlock.end === before.length ? beforeBlock : null;
+		const present = envelopes.filter(Boolean);
+		let blockMeta = null;
+		if (present.length === 1) blockMeta = present[0];
+		else if (present.length === 2) {
+			if (sameMeta(present[0], present[1])) blockMeta = present[0];
+			else if (!present[0].extra && !priorBlock?.extra) blockMeta = present[1];
+			else if (!present[1].extra && !priorBlock?.extra) blockMeta = present[0];
+			else throw textFault('conflict', 'Competing unknown conflict metadata');
+		}
+		const held = envelopes.flatMap(block => block?.variants || []);
+		for (const v of held) {
+			if (held.some(w => w !== v && w.text === v.text && !sameMeta(v, w))) {
+				throw textFault('conflict', 'Competing unknown conflict variant metadata');
+			}
+		}
+		const variants = [...[...held, ...candidates.filter((v, i) => !envelopes[i] && !held.some(w => w.text === v.text))].reduce((kept, v) => {
+			if (!kept.has(v.text) || kept.get(v.text).device < v.device) kept.set(v.text, v);
+			return kept;
+		}, new Map()).values()].sort((x, y) => x.device < y.device ? -1 : x.device > y.device ? 1 : x.text < y.text ? -1 : x.text > y.text ? 1 : 0);
+		if (variants.length === 1) {
+			if (blockMeta?.extra || variants[0].extra) throw textFault('conflict', 'Unknown conflict metadata cannot collapse');
+			text += variants[0].text; return;
+		}
 		if (text && !/[\r\n]$/.test(text)) text += '\n\n';
-		const start = text.length, block = textEnvelope(String(conflicts.length), variants);
-		conflicts.push({kind, base: before, variants, start, end: start + block.length, block});
+		const keptId = new Set(envelopes.filter(Boolean).map(block => block.id));
+		const start = text.length, block = textEnvelope(keptId.size === 1 ? [...keptId][0] : String(conflicts.length), variants, blockMeta?.extra || null, blockMeta?.keys || null);
+		conflicts.push({kind, base: before, variants, start, end: start + block.length, block, ...(blockMeta?.extra ? {extra: blockMeta.extra} : {}), ...(blockMeta?.keys ? {keys: blockMeta.keys} : {})});
 		text += block;
 	};
-	const [units, oursUnits, theirsUnits] = base === null ? [] : [base, ours, theirs].map(textUnits);
-	const declared = base !== null && textDeclarations(units);
+	const [rawUnits, rawOursUnits, rawTheirsUnits] = base === null ? [] : [base, ours, theirs].map(textUnits);
+	const declared = base !== null && textDeclarations(rawUnits);
 	if (base === null) conflict(null, ours, theirs, 'no-ancestor');
 	else if (willConflict) conflict(base, ours, theirs, 'will');
-	else if (textDeclarations(oursUnits) !== declared || textDeclarations(theirsUnits) !== declared) conflict(base, ours, theirs, 'document-bindings');
+	else if (textDeclarations(rawOursUnits) !== declared || textDeclarations(rawTheirsUnits) !== declared) conflict(base, ours, theirs, 'document-bindings');
 	else {
+		const eol = (base + ours + theirs).includes('\r\n') ? '\r\n' : '\n';
+		const padEof = base.length > 0 && ours.length > 0 && theirs.length > 0 &&
+			![base, ours, theirs].some(s => s.includes(TEXT_CONFLICT)) &&
+			![base, ours, theirs].every(s => /[\r\n]$/.test(s));
+		const pb = padEof && !/[\r\n]$/.test(base), po = padEof && !/[\r\n]$/.test(ours), pt = padEof && !/[\r\n]$/.test(theirs);
+		const wantEofEol = !padEof || (po === pt ? !po : po === pb ? !pt : !po);
+		const [bText, oText, tText] = [pb ? base + eol : base, po ? ours + eol : ours, pt ? theirs + eol : theirs];
+		const [units, oursUnits, theirsUnits] = padEof ? [bText, oText, tText].map(textUnits) : [rawUnits, rawOursUnits, rawTheirsUnits];
+		const stripPad = (val, padded) => padded && val.endsWith(eol) ? val.slice(0, -eol.length) : val;
 		const reordered = textPermuted(units, oursUnits, theirsUnits);
-		if (reordered !== null && textConserved(base, ours, theirs, reordered)) text += reordered;
-		else if (!(a = textEdits(units, oursUnits)) || !(b = textEdits(units, theirsUnits))) conflict(base, ours, theirs, 'ambiguous-alignment-or-budget');
+		if (reordered !== null && textConserved(bText, oText, tText, reordered)) {
+			text += wantEofEol ? reordered : reordered.replace(/(?:\r\n|\r|\n)$/, '');
+		} else if (!(a = textEdits(units, oursUnits)) || !(b = textEdits(units, theirsUnits))) conflict(base, ours, theirs, 'ambiguous-alignment-or-budget');
 		else {
-			let pos = 0;
+			let pos = 0, eofConflict = false;
+
 			for (const {start, end, before, av, bv, resolved} of textMoves([...textGroups(units, a, b)])) {
 				text += units.slice(pos, start).join('');
 				if (resolved !== undefined) text += resolved;
@@ -541,13 +867,97 @@ export function mergeText(base, ours, theirs, options = {}) {
 				else if (av === before) text += bv;
 				else if (bv === before) text += av;
 				else {
+					const held = [before, av, bv].some(hasEnvelope);
 					const tick = end === start + 1 ? textTick(before, av, bv) : null;
-					const fine = tick === null ? textRefine(before, av, bv, options) : null;
-					if (tick !== null) text += tick; else if (fine !== null) text += fine; else conflict(before, av, bv, 'text');
+					const fine = !held && tick === null && !textMovedOutside(units, start, end, before, av, bv)
+						? textRefine(before, av, bv, options) : null;
+					if (tick !== null) text += tick;
+					else if (fine !== null) text += fine;
+					else {
+						const split = held ? envelopeLines : textLines;
+						const [uL, aL, bL] = [before, av, bv].map(split);
+						const ea = uL.length ? textEdits(uL, aL, held) : null, eb = ea ? textEdits(uL, bL, held) : null;
+						const rawSub = ea && eb ? textMoves([...textGroups(uL, ea, eb, held)]) : null;
+						const opaqueSpans = lines => {
+							const spans = []; let i = 0;
+							for (const u of textUnits(lines.join(''))) {
+								const len = textLines(u).length, first = textLine(lines[i] || '').replace(/^\ufeff/, '');
+								if (textFence(first) || /^ {0,3}(?:<!--|<(?:script|style|pre|textarea)(?:\s|>))/i.test(first)) spans.push([i, i + len]);
+								i += len;
+							}
+							return spans;
+						};
+						const settleSub = lg => {
+							if (lg.resolved !== undefined) return lg.resolved;
+							if (lg.av === lg.bv) return lg.av;
+							if (lg.av === lg.before) return lg.bv;
+							if (lg.bv === lg.before) return lg.av;
+							if (held && [lg.before, lg.av, lg.bv].some(hasEnvelope)) return null;
+							const ltick = lg.end === lg.start + 1 ? textTick(lg.before, lg.av, lg.bv) : null;
+							if (ltick !== null) return ltick;
+							const rawFine = !textMovedOutside(units, start, end, lg.before, lg.av, lg.bv) && !textMovedOutside(uL, lg.start, lg.end, lg.before, lg.av, lg.bv)
+								? textRefineGroup(lg, options) : null;
+							return rawFine !== null && textConserved(lg.before, lg.av, lg.bv, rawFine) ? rawFine : null;
+						};
+						let canSplit = rawSub && !((!av.trim() || !bv.trim()) && textUnits(before).length === 1 && textUnits(av.trim() ? av : bv).length === 1) && (rawSub.length > 1 || rawSub[0]?.start > 0 || rawSub[0]?.end < uL.length);
+						let sub = rawSub;
+						if (canSplit && held) sub = rawSub.map(lg => ({...lg, cleanVal: settleSub(lg)}));
+						else if (canSplit) {
+							const uSpans = opaqueSpans(uL);
+							const mapAt = (edits, pos) => {
+								let delta = 0;
+								for (const e of edits) {
+									if (e.end <= pos) delta += textLines(e.text).length - (e.end - e.start);
+									else if (e.start < pos) return null;
+								}
+								return pos + delta;
+							};
+							const mergedSub = [];
+							for (let si = 0; si < sub.length; si++) {
+								const lg = sub[si], cleanVal = settleSub(lg);
+								if (cleanVal !== null) { mergedSub.push({...lg, cleanVal}); continue; }
+								const hit = uSpans.find(([s0, s1]) => lg.start < s1 && lg.end > s0 || lg.start === lg.end && s0 < lg.start && lg.start < s1);
+								if (!hit) {
+									if (opaqueSpans(textLines(lg.av)).length || opaqueSpans(textLines(lg.bv)).length) {
+										const closed = txt => inspectTextConflicts(textEnvelope('0', [{device: 'a', text: txt}, {device: 'b', text: ''}]) + 'x\n').length === 1;
+										if (!closed(lg.av) || !closed(lg.bv)) { canSplit = false; break; }
+									}
+									mergedSub.push({...lg, cleanVal: null}); continue;
+								}
+								const [s0, s1] = hit;
+								const a0 = mapAt(ea, s0), a1 = mapAt(ea, s1), b0 = mapAt(eb, s0), b1 = mapAt(eb, s1);
+								if (a0 === null || a1 === null || b0 === null || b1 === null) { canSplit = false; break; }
+								while (mergedSub.length && mergedSub[mergedSub.length - 1].end > s0) mergedSub.pop();
+								while (si + 1 < sub.length && sub[si + 1].start < s1) si++;
+								if (s0 === 0 && s1 === uL.length) { canSplit = false; break; }
+								mergedSub.push({start: s0, end: s1, before: uL.slice(s0, s1).join(''), av: aL.slice(a0, a1).join(''), bv: bL.slice(b0, b1).join(''), cleanVal: null});
+							}
+							sub = mergedSub;
+						}
+						if (canSplit) {
+							let lpos = 0;
+							for (const lg of sub) {
+								text += uL.slice(lpos, lg.start).join('');
+								if (lg.cleanVal !== null) text += lg.cleanVal;
+								else if (end === units.length && lg.end === uL.length) {
+									eofConflict = true;
+									conflict(stripPad(lg.before, pb), stripPad(lg.av, po), stripPad(lg.bv, pt), 'text');
+								} else conflict(lg.before, lg.av, lg.bv, 'text');
+								lpos = lg.end;
+							}
+							text += uL.slice(lpos).join('');
+						} else if (end === units.length) {
+							eofConflict = true;
+							conflict(stripPad(before, pb), stripPad(av, po), stripPad(bv, pt), 'text');
+						} else conflict(before, av, bv, 'text');
+					}
 				}
 				pos = end;
 			}
 			text += units.slice(pos).join('');
+			if (!eofConflict && !wantEofEol && !text.endsWith('<!-- /note-conflict:v1 -->\n')) {
+				text = text.replace(/(?:\r\n|\r|\n)$/, '');
+			}
 		}
 	}
 	return {text, clean: conflicts.length === 0 && !text.includes(TEXT_CONFLICT), conflicts};
@@ -564,4 +974,3 @@ export function resolveTextConflict(text, conflict, device) {
 	canonicalNote(version.text);
 	return text.slice(0, conflict.start) + version.text + text.slice(conflict.end);
 }
-

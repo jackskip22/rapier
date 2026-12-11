@@ -1,4 +1,5 @@
-import {gzipSync, gunzipSync, brotliCompress, brotliDecompressSync, constants as brotliOptions} from 'node:zlib';
+import {gzipSync, gunzipSync, brotliDecompressSync, constants as brotliOptions} from 'node:zlib';
+import {encodeBrotliNoDict} from './brotli-no-dict.mjs';
 // The build's compressors: Zopfli (tools/vendor/zopfli, Apache-2.0), which plain gzip DecompressionStream decodes, and
 import {readFile} from 'node:fs/promises';
 import {availableParallelism} from 'node:os';
@@ -13,7 +14,7 @@ const VENDOR = fileURLToPath(new URL('./vendor/zopfli/index.js', import.meta.url
 // RAPIER_PACK=fast packs with zlib for iteration (seconds, not minutes); never a release: the
 export const FAST_PACK = process.env.RAPIER_PACK === 'fast';
 const OPTIONS = {numiterations: 15, blocksplittingmax: 0};
-const BROTLI = {quality: FAST_PACK ? 5 : 11, mode: 'text', lgwin: 22};
+const BROTLI = {quality: FAST_PACK ? 5 : 11, mode: 'text', lgwin: 22, dictionary: false};
 let identity = null, sources = null, changed = null;
 async function compressorSources() {
   const vendor = await treeDigest(fileURLToPath(new URL('./vendor/zopfli/', import.meta.url)));
@@ -98,12 +99,10 @@ export async function zopfliGzip(bytes) {
 export const BROTLI_SETTINGS = Object.freeze(BROTLI);
 export async function brotliPack(bytes) {
   const input = Buffer.from(bytes);
-  const params = {[brotliOptions.BROTLI_PARAM_QUALITY]: BROTLI.quality, [brotliOptions.BROTLI_PARAM_MODE]: brotliOptions.BROTLI_MODE_TEXT,
-    [brotliOptions.BROTLI_PARAM_LGWIN]: BROTLI.lgwin};
-  const key = cache && !FAST_PACK ? sha256(JSON.stringify({brotli: BROTLI, runtime: await runtimeIdentity(), input: sha256(input)})) : null;
+  const key = cache && !FAST_PACK ? sha256(JSON.stringify({brotli: BROTLI, pass: 'window-no-dict', runtime: await runtimeIdentity(), input: sha256(input)})) : null;
   const decodes = packed => brotliDecompressSync(packed, {maxOutputLength: Math.max(1, input.length)}).equals(input);
   if (key) { const hit = await cached(key, decodes); if (hit) return hit; }
-  const packed = await new Promise((resolve, reject) => brotliCompress(input, {params}, (error, out) => error ? reject(error) : resolve(out)));
+  const packed = Buffer.from(encodeBrotliNoDict(input, {quality: BROTLI.quality, mode: brotliOptions.BROTLI_MODE_TEXT, lgwin: BROTLI.lgwin}));
   if (key) await keep(key, packed);
   return packed;
 }

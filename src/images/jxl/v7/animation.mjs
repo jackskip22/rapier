@@ -1,4 +1,5 @@
 import './engines.mjs';
+import {serveMeter} from '../photo-look-strip-serve.mjs';
 import {resultOperation, resultReference, resultFacts, RAW_OPERATION} from './result-operation.mjs';
 import {encodeAnimationJob} from '../animation-steps.mjs';
 import {useMeasuredSearch, animationTiming} from '../animation-frames.mjs';
@@ -7,9 +8,9 @@ import {searchV6} from '../photo-v6-search.mjs';
 import {described, isDecoded, fromDecoded} from './describe.mjs';
 import {isPlainRecord} from './records.mjs';
 import {surface, admitFrames} from './surface.mjs';
-import {check, dimensions, fail, declared, callers, progressOf, admitSignal, blobBytes, isBlob, PIXELS} from './primitives.mjs';
+import {check, dimensions, fail, declared, callers, progressOf, admitSignal, blobBytes, isBlob, PIXELS, admitGifStructure, isGifMime} from './primitives.mjs';
 import {drain, encodeOptions, callOptions} from './common.mjs';
-import {own, withCost, RETAIN_INPUT} from './ownership.mjs';
+import {own, withCost, RETAIN_INPUT, MAX_PENDING_BYTES} from './ownership.mjs';
 import {withArenaLease} from '../call-scope.mjs';
 import {acceleration} from './acceleration.mjs';
 import {requireWebGPU} from './webgpu.mjs';
@@ -34,17 +35,39 @@ const admitted = input => { try { return {input: read(input)}; } catch (error) {
 const GIF = [71, 73, 70];
 async function gifFrames(blob, options, signal) {
   check(signal);
-  if (blob.size < 13) return null;
   const head = await blobBytes(blob, signal, 0, 32);
+  if (isGifMime(blob.type) && (head.length < 6 || !GIF.every((b, i) => head[i] === b)))
+    throw fail('JXL_INPUT', 'GIF header: invalid, pass a GIF87a or GIF89a file');
+  if (blob.size < 13) {
+    if (head.length >= 3 && GIF.every((b, i) => head[i] === b)) throw fail('JXL_INPUT', 'GIF header: incomplete, pass a GIF87a or GIF89a file');
+    return null;
+  }
   if (videoHead(blob.type, head)) throw fail('JXL_PLATFORM', "video: browser page or decoded frames {width, height, frames}");
   if (!GIF.every((b, i) => head[i] === b)) {
     const reader = options?.readAs === undefined && await decoderReader(blob, head, options?.maxPixels ?? PIXELS, signal);
     return reader ? readerSource(reader) : null;
   }
+  if (head[3] === 56 && (head[4] === 55 || head[4] === 57) && head[5] === 97) {
+    const gw = head[6] | (head[7] << 8), gh = head[8] | (head[9] << 8);
+    if (gw && gh) dimensions(gw, gh, options?.maxPixels);
+  }
   const bytes = await blobBytes(blob, signal);
-  const stream = options?.readAs === undefined && await gifReader(bytes, options?.maxPixels);
+  admitGifStructure(bytes, options?.maxPixels);
+  const maxPending = options?.[MAX_PENDING_BYTES], retain = options?.[RETAIN_INPUT];
+  const stream = options?.readAs === undefined && await gifReader(bytes, options?.maxPixels, maxPending, retain);
   if (stream) return readerSource(stream);
-  const read = await readGifTape(bytes, 'input.gif', options?.maxPixels, undefined, options?.[RETAIN_INPUT]);
+  let read;
+  try {
+    const tapeLimit = !retain && Number.isSafeInteger(maxPending) && maxPending >= 1 ? maxPending : undefined;
+    read = await readGifTape(bytes, 'input.gif', options?.maxPixels, tapeLimit, retain);
+  } catch (error) {
+    const gw = bytes[6] | (bytes[7] << 8), gh = bytes[8] | (bytes[9] << 8);
+    if (options?.readAs === undefined && error?.code === 'JXL_MEMORY' && Number.isFinite(maxPending) && gw * gh * 4 > 0 && maxPending >= 3 * gw * gh * 4) {
+      const fallback = await gifReader(bytes, options?.maxPixels, maxPending, retain, 0);
+      if (fallback) return readerSource(fallback);
+    }
+    throw error;
+  }
   if (read.kind !== 'animation') { if (options?.readAs !== undefined) return null; withCost(read.picture.data, read.picture.data.byteLength); return {still: read.picture}; }
   if (options?.readAs !== undefined) throw fail('JXL_OPTIONS', "readAs: not with GIF");
   return read.animation;
@@ -136,6 +159,7 @@ import {serveBlockSplit} from '../block-split.mjs';
 import {serveParallel} from '../parallel-serve.mjs';
 const NAME = 'rapier-jxl/animation', raw = {encode, prepare};
 serveRole(NAME, {
+  meter: serveMeter,
   worker: () => install(workerPort(), [], moduleRuntime(raw, {name: NAME, gpu: requireWebGPU, helpers: async () => pool, helper: ownFile(roleName(NAME, 'helper'))})),
   helper: () => {
     const runtime = moduleRuntime(raw, {name: NAME, gpu: requireWebGPU});
@@ -143,7 +167,7 @@ serveRole(NAME, {
   }});
 
 import {inPlace} from './module-roles.mjs';
-const here = inPlace(NAME, raw, {gpu: requireWebGPU, pool, url: () => new URL(import.meta.url), prepareOp: 'encode'});
+const here = inPlace(NAME, raw, {gpu: requireWebGPU, pool, url: () => new URL(import.meta.url), prepareOp: 'encode', requiresCaller: isFrameStream});
 const encodeIn = here.wrap('encode'), prepareIn = here.wrap('prepare');
 export {encodeIn as encode, prepareIn as prepare};
 export const {configure, close} = here;

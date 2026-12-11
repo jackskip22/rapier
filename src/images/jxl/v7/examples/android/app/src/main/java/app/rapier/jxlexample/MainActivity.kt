@@ -14,6 +14,8 @@ import java.io.*
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /** One activity with native controls. A hidden offline WebView runs the encoder in a worker. */
 @Suppress("DEPRECATION")
@@ -21,10 +23,11 @@ class MainActivity : Activity() {
     private data class Job(val id: String, val mode: BridgeProtocol.Mode, val mime: String, val name: String, val bytes: ByteArray, val sha: ByteArray)
     private data class ResultFile(val file: File, val name: String, val summary: String)
 
-    private val io = Executors.newSingleThreadExecutor()
+    private val io = Executors.newSingleThreadScheduledExecutor()
     private val protocol = BridgeProtocol()
     private var webView: WebView? = null
     private var port: WebMessagePortCompat? = null
+    private var readyTimer: ScheduledFuture<*>? = null
     private var queued: Job? = null
     private var result: ResultFile? = null
     private var savedUri: Uri? = null
@@ -78,8 +81,11 @@ class MainActivity : Activity() {
     private fun startWebView() {
         val needed = arrayOf(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER, WebViewFeature.CREATE_WEB_MESSAGE_CHANNEL, WebViewFeature.POST_WEB_MESSAGE)
         if (needed.any { !WebViewFeature.isFeatureSupported(it) }) return failBridge("JXL_WEBVIEW_BINARY_UNAVAILABLE", "Needs WebView 116+ with binary web messages")
+        val rawHeaders = try { assets.open("headers.json").bufferedReader().use { it.readText() } }
+        catch (e: Exception) { return onEvent(protocol.assetFailed("headers.json", e.message)) }
+        val json = try { JSONObject(rawHeaders) }
+        catch (e: Exception) { return onEvent(protocol.assetFailed("headers.json", e.message)) }
         try {
-            val json = JSONObject(assets.open("headers.json").bufferedReader().use { it.readText() })
             val headers = json.keys().asSequence().associateWith { json.getString(it) }
             val loader = WebViewAssetLoader.Builder().setHttpAllowed(false).addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
             val view = WebView(this).also { webView = it }
@@ -96,21 +102,23 @@ class MainActivity : Activity() {
                         u.path?.startsWith("/assets/") == true && req.method == "GET" && (!req.isForMainFrame || u.toString() == PAGE)
                     val res = (if (ok) loader.shouldInterceptRequest(u) else null)
                         ?: return WebResourceResponse("text/plain", "UTF-8", 403, "Local asset only", headers, "JXL_ASSET_REFUSED".byteInputStream())
-                    if (u.path?.endsWith(".mjs") == true || u.path?.endsWith(".js") == true) res.mimeType = "application/javascript"
+                    BridgeProtocol.assetMimeType(u.path, res.mimeType)?.let { res.mimeType = it }
                     return res.apply { responseHeaders = headers }
                 }
                 override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest) = true
                 override fun onPageFinished(v: WebView, url: String?) { if (!closed && !broken && url == PAGE && port == null) connectPort(v) }
                 override fun onReceivedError(v: WebView, req: WebResourceRequest, err: WebResourceError) =
-                    runOnUiThread { if (!closed) failBridge("JXL_ASSET_LOAD", err.description.toString()) }
+                    runOnUiThread { if (!closed && !broken) onEvent(protocol.assetFailed(req.url.path, err.description.toString())) }
                 override fun onReceivedHttpError(v: WebView, req: WebResourceRequest, res: WebResourceResponse) =
-                    runOnUiThread { if (!closed) failBridge("JXL_ASSET_LOAD", "Could not load ${req.url.path}") }
+                    runOnUiThread { if (!closed && !broken) onEvent(protocol.assetFailed(req.url.path)) }
                 override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean {
-                    failBridge("JXL_WEBVIEW_RENDERER", "Encoder process stopped. Reopen the app."); webView = null; v.destroy(); return true
+                    failBridge("JXL_BRIDGE", "encoder.html process stopped. Reopen the app."); webView = null; v.destroy(); return true
                 }
             }
             view.loadUrl(PAGE)
-        } catch (e: Exception) { failBridge("JXL_WEBVIEW_START", e.message ?: "Could not start encoder") }
+            readyTimer?.cancel(false)
+            readyTimer = io.schedule({ runOnUiThread { if (!closed && !broken) onEvent(protocol.readyTimedOut()) } }, READY_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (e: Exception) { failBridge("JXL_BRIDGE", "encoder.html: ${e.message ?: "Could not start encoder"}") }
     }
 
     private fun connectPort(view: WebView) = try {
@@ -128,7 +136,7 @@ class MainActivity : Activity() {
             }
         })
         WebViewCompat.postWebMessage(view, WebMessageCompat("connect", arrayOf(pair[1])), Uri.parse(ORIGIN))
-    } catch (e: Exception) { failBridge("JXL_BRIDGE_CONNECT", e.message ?: "Could not connect encoder") }
+    } catch (e: Exception) { failBridge("JXL_BRIDGE", "encoder.html: ${e.message ?: "Could not connect encoder"}") }
 
     private fun parseFrame(text: String?): BridgeProtocol.Frame = try {
         val j = JSONObject(text ?: error("Missing text"))
@@ -147,7 +155,11 @@ class MainActivity : Activity() {
 
     private fun onEvent(event: BridgeProtocol.Event) {
         when (event) {
-            BridgeProtocol.Event.Ready -> { if (!busy && result == null) status.text = "Choose a photo or share one from another app."; dispatch() }
+            BridgeProtocol.Event.Ready -> {
+                readyTimer?.cancel(false); readyTimer = null
+                if (!busy && result == null) status.text = "Choose a photo or share one from another app."
+                dispatch()
+            }
             BridgeProtocol.Event.None -> Unit
             is BridgeProtocol.Event.Progress -> { status.text = event.stage; bar.progress = (event.progress * 1000).toInt() }
             is BridgeProtocol.Event.Verify -> {
@@ -185,7 +197,7 @@ class MainActivity : Activity() {
     }
 
     private fun handleShare(intent: Intent) {
-        if (intent.action != Intent.ACTION_SEND) return
+        if (intent.action != Intent.ACTION_SEND || broken) return
         if (busy) { status.text = "JXL_BUSY: Finish the current action first"; return }
         val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
         val video = intent.type?.startsWith("video/") == true
@@ -220,7 +232,7 @@ class MainActivity : Activity() {
             ch.postMessage(WebMessageCompat(JSONObject().put("type", job.mode.wireName).put("id", job.id).put("mime", job.mime).toString()))
             ch.postMessage(WebMessageCompat(job.bytes))
             status.text = "Encoding…"
-        } catch (e: Exception) { failBridge("JXL_BRIDGE_SEND", e.message ?: "Could not send file") }
+        } catch (e: Exception) { failBridge("JXL_BRIDGE", e.message ?: "Could not send file") }
     }
 
     private fun save() {
@@ -269,7 +281,11 @@ class MainActivity : Activity() {
     }
 
     private fun failJob(code: String, message: String) { runId++; queued = null; busy = false; status.text = "$code: $message"; updateUi() }
-    private fun failBridge(code: String, message: String) { broken = true; protocol.reset(); try { port?.close() } catch (_: Exception) {}; port = null; failJob(code, message) }
+    private fun failBridge(code: String, message: String) {
+        if (broken) return
+        readyTimer?.cancel(false); readyTimer = null
+        broken = true; protocol.reset(); try { port?.close() } catch (_: Exception) {}; port = null; failJob(code, message)
+    }
     private fun updateUi() {
         val ok = !busy && protocol.ready
         btns[0].isEnabled = ok; btns[1].isEnabled = ok; btns[2].isEnabled = ok; btns[3].isEnabled = !busy && result != null; btns[4].isEnabled = !busy && savedUri != null
@@ -292,7 +308,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        closed = true; runId++; queued = null; protocol.reset()
+        closed = true; readyTimer?.cancel(false); readyTimer = null; runId++; queued = null; protocol.reset()
         try { port?.close() } catch (_: Exception) {}; port = null; webView?.destroy(); webView = null; io.shutdownNow()
         super.onDestroy()
     }
@@ -301,6 +317,7 @@ class MainActivity : Activity() {
         private const val HOST = "appassets.androidplatform.net"
         private const val ORIGIN = "https://$HOST"
         private const val PAGE = "$ORIGIN/assets/encoder.html"
+        private const val READY_TIMEOUT_MS = 15_000L
         private const val PICK = 1; private const val SAVE = 2
     }
 }
@@ -337,6 +354,13 @@ internal class BridgeProtocol {
         pending = Pending(id, mode, originalSha256.copyOf())
     }
     fun reset() { ready = false; pending = null }
+    fun assetFailed(path: String?, detail: String? = null): Event.Failed {
+        reset()
+        val suffix = detail?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
+        return Event.Failed("JXL_BRIDGE", "Could not load ${assetName(path)}$suffix", true)
+    }
+    fun readyTimedOut(file: String = "encoder.html"): Event =
+        if (ready) Event.None else { reset(); Event.Failed("JXL_BRIDGE", "$file did not become ready", true) }
 
     fun receive(frame: Frame): Event {
         if (frame is Frame.Malformed) return broken(frame.message)
@@ -383,5 +407,13 @@ internal class BridgeProtocol {
     companion object {
         fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
         fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
+        fun assetName(path: String?): String =
+            path?.substringBefore('?')?.removePrefix("/assets/")?.trimStart('/')?.ifEmpty { null } ?: "encoder.html"
+        fun assetMimeType(path: String?, fallback: String? = null): String? = when (path?.substringBefore('?')?.substringAfterLast('.', "")?.lowercase()) {
+            "mjs", "js" -> "application/javascript"
+            "html" -> "text/html"
+            "wasm" -> "application/wasm"
+            else -> fallback
+        }
     }
 }

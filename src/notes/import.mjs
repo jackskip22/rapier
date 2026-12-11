@@ -2,7 +2,7 @@ import {JsonDepthGuard} from '../kit/json-depth.mjs';
 import {inheritJSON} from './json-custody.mjs';
 import {zipEntries, readZipEntries, zipOversizeSkip, ZIP_MAX_ENTRIES, ZIP_READ_MAX_BYTES, ZIP_WRITE_METADATA_BYTES} from './zip.mjs';
 import {walkZipEntries} from './zip-walk.mjs';
-import {noteFileName, orderAfter, isCodeFile, codeFileName} from './model.mjs';
+import {noteFileName, noteNameKey, orderAfter, isCodeFile, codeFileName} from './model.mjs';
 import {importAttachments, ownedRecordingStarts} from './import-attachments.mjs';
 import {attachmentHref} from './attachments.mjs';
 import {recordingHref} from './audio.mjs';
@@ -62,6 +62,32 @@ export async function openBackupSetForImport(files) {
 }
 
 export const IMPORT_SOURCES = Object.freeze(['rapier', 'keep', 'markdown', 'notion', 'evernote', 'html', 'zoho', 'joplin', 'simplenote', 'standardnotes', 'textbundle', 'dayone', 'roam', 'logseq', 'paper', 'code']);
+export const NOTES_IMPORT_CHOICES = Object.freeze([
+	Object.freeze(["keep", "google keep", "choose your Google Takeout zip, or all the files in its Keep folder"]),
+	Object.freeze(["rapier", "add a rapier backup", "adds its notes beside yours"]),
+	Object.freeze(["restore", "restore an empty folder", "one backup zip, or all its numbered parts"]),
+	Object.freeze(["obsidian", "obsidian", "your vault as a zip, or its .md files and pictures"]),
+	Object.freeze(["logseq", "logseq", "your graph folder as a zip, or its pages"]),
+	Object.freeze(["roam", "roam research", "the json export"]),
+	Object.freeze(["bear", "bear", "the markdown or textbundle export"]),
+	Object.freeze(["textbundle", "textbundle / textpack", "a .textpack, or the bundle's files"]),
+	Object.freeze(["joplin", "joplin", "a .jex export, or the raw export's files"]),
+	Object.freeze(["notion", "notion", "the markdown & csv export zip"]),
+	Object.freeze(["evernote", "evernote", "an .enex notebook export"]),
+	Object.freeze(["simplenote", "simplenote", "the export zip"]),
+	Object.freeze(["standardnotes", "standard notes", "a decrypted backup zip"]),
+	Object.freeze(["dayone", "day one", "the json export zip"]),
+	Object.freeze(["zoho", "zoho notebook", "the html export"]),
+	Object.freeze(["craft", "craft", "the markdown or textbundle export"]),
+	Object.freeze(["upnote", "upnote", "the markdown or html export"]),
+	Object.freeze(["amplenote", "amplenote", "the markdown export"]),
+	Object.freeze(["nextcloud", "nextcloud notes", "the notes folder as a zip; its folders become sections"]),
+	Object.freeze(["apple", "apple notes", "notes exported as markdown from the share sheet"]),
+	Object.freeze(["paper", "dropbox paper", "docs exported as markdown"]),
+	Object.freeze(["onenote", "onenote", "a page saved as a single file web page (.mht) or a word file"]),
+	Object.freeze(["samsung", "samsung notes", "notes saved as text or word files"]),
+	Object.freeze(["any", "markdown, text, html or word files", "from any other app, or a zip of them"]),
+]);
 export const IMPORT_MAX_ENTRIES = ZIP_MAX_ENTRIES;
 export const IMPORT_MAX_BYTES = ZIP_READ_MAX_BYTES;
 export const IMPORT_JSON_MAX_BYTES = 25 * 1024 * 1024;
@@ -73,9 +99,9 @@ export function parseImportJson(text) {
 export function importNames(pool) {
 	const taken = new Set(), suffixes = new Map(); let at = 0;
 	return text => {
-		for (; at < pool.length; at++) taken.add(pool[at].toLowerCase());
+		for (; at < pool.length; at++) taken.add(noteNameKey(pool[at]));
 		const file = noteFileName(text, [], {taken, suffixes});
-		pool.push(file); taken.add(file.toLowerCase()); at++;
+		pool.push(file); taken.add(noteNameKey(file)); at++;
 		return file;
 	};
 }
@@ -330,7 +356,7 @@ export function sourceOf(entry, flavour = entry?.flavour) {
 		const normal = text.replace(/\r\n?/g, '\n');
 		const id = /\nid: ([0-9a-f]{32})\n/i.exec(normal + '\n')?.[1];
 		if (id && baseOf(name).replace(/\.[^.]+$/, '').toLowerCase() === id.toLowerCase()
-			&& /\n(?:id|parent_id|type_): [^\n]*\n(?:[a-z_]+: [^\n]*\n)*$/.test(normal.replace(/\n*$/, '\n')) && /\ntype_: \d+\n/.test(normal + '\n')) return 'joplin';
+			&& /\n(?:id|parent_id|type_):(?: [^\n]*)?\n(?:[a-z_]+:(?: [^\n]*)?\n)*$/.test(normal.replace(/\n*$/, '\n')) && /\ntype_: \d+\n/.test(normal + '\n')) return 'joplin';
 		if (flavour === 'logseq') return 'logseq';
 		if (flavour === 'paper') return 'paper';
 		return /[0-9a-f]{32}$/i.test(baseOf(name).replace(/\.[^.]+$/, '')) ? 'notion' : 'markdown';
@@ -714,18 +740,18 @@ export async function importAny(entries, options = {}, importers = {}) {
 }
 export function finalizeImport(notes, {existing = [], ascii = false} = {}) {
 	const pool = [...existing], occupied = new Set(pool);
-	const noteNames = new Set(pool.map(file => file.toLowerCase()));
+	const noteNames = new Set(pool.map(noteNameKey));
 	const codeNames = new Set(pool.map(file => String(file).normalize('NFC').toLowerCase())), suffixes = new Map();
 	const planned = (notes || []).map(note => {
 		const sourceName = note.sourceName || note.sourcePath || note.file;
 		const title = typeof note.title === 'string' && note.title ? '# ' + note.title : note.text;
 		const code = isCodeFile(note.file);
 		let file = note.exactBackup ? note.file : code ? codeFileName(note.file, [], {ascii}) : noteFileName(title, [], {ascii});
-		if (!note.exactBackup && file && (code ? codeNames.has(file.normalize('NFC').toLowerCase()) : noteNames.has(file.toLowerCase())))
+		if (!note.exactBackup && file && (code ? codeNames.has(file.normalize('NFC').toLowerCase()) : noteNames.has(noteNameKey(file))))
 			file = code ? codeFileName(note.file, pool, {ascii}) : noteFileName(title, pool, {ascii, taken: noteNames, suffixes});
 		if (!file) throw new Error('import filename cannot keep its code type: ' + note.file);
 		if (occupied.has(file)) throw new Error('import would replace occupied file: ' + file);
-		pool.push(file); occupied.add(file); noteNames.add(file.toLowerCase()); codeNames.add(file.normalize('NFC').toLowerCase());
+		pool.push(file); occupied.add(file); noteNames.add(noteNameKey(file)); codeNames.add(file.normalize('NFC').toLowerCase());
 		return {...note, entry: inheritJSON({...note.entry}, note.entry), file, sourceName, rootId: String(note.rootId || '')};
 	});
 	const fileMap = planned.map(n => ({rootId: n.rootId, sourceName: n.sourceName, file: n.file, sourceAliases: [...(n.sourceAliases || [])],

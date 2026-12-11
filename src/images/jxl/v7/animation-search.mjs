@@ -7,15 +7,9 @@ import {check, fail} from './primitives.mjs';
 import {measuredFileSearch} from './measured-search.mjs';
 import {photoOutputMeasurements} from '../photo-output-policy.mjs';
 import {exactFiles, quickFiles} from '../animation-frames.mjs';
-import {LIBJXL_BOUND} from '../photo-whole-search.mjs';
-import {displayedFrameIndices} from '../animation-timeline.mjs';
+import {animOpt} from '../photo-quality-table.mjs';
 
 const FINAL_TRIES = 4;
-const TOOL_GAP = [{pixels: 2.1e6, gaps: [0.68, 1.37, 1.37]}, {pixels: 8.3e6, gaps: [1.77, 3.4, 6.7]}];
-const toolNeeded = (bound, pixels) => {
-  const row = TOOL_GAP.find(r => pixels <= r.pixels);
-  return meter => !row || meter - row.gaps[meter < 80 ? 0 : meter < 86 ? 1 : 2] < bound;
-};
 
 const SRGB_TO_P3 = [0.8224619687, 0.1775380313, 0, 0.0331941988, 0.9668058012, 0, 0.0170826307, 0.0723974407, 0.9105199286];
 const oetfByte = v => {
@@ -38,23 +32,22 @@ function p3RGBA(picture, linear) {
   return out;
 }
 
-export function rebuildInSpace(picture, isP3) {
+export function rebuildInSpace(picture, isP3, needXYB = true) {
   if (!rebuildable(picture)) return null;
   const gamma = !!picture.ycbcr, {width, height} = picture;
-  const made = rebuildPicture(picture, {rgba: !isP3 || gamma, linear: !gamma, gamma, xyb: !gamma && !isP3});
+  const made = rebuildPicture(picture, {rgba: !isP3 || gamma, linear: !gamma, gamma, xyb: needXYB && !gamma && !isP3});
   return {width, height, kind: gamma ? 'gamma' : 'linear', planes: gamma ? made.gamma : made.linear,
     ...(made.xyb && {xyb: made.xyb}),
     rgba: isP3 && !gamma ? p3RGBA(picture, made.linear) : made.rgba};
 }
 
-export async function measuredAnimation(animation, target, encodeAt, {start = 90, probes = 8, signal, onProgress, maxPixels, toolBound = LIBJXL_BOUND} = {}) {
+export async function measuredAnimation(animation, target, encodeAt, {start = 90, probes = 8, signal, onProgress, maxPixels} = {}) {
   check(signal);
   await preparePictureMeasure(); check(signal);
   const metric = photoAnimationMeasure(animation, {signal, maxPixels});
   if (!metric) return null;
   const isP3 = animation.colorSpace === 'display-p3';
-  const want = {ssimulacra2: target.ssimulacra2 !== undefined, butteraugli: false},
-    bound = target.ssimulacra2 - toolBound, check2 = {...want, libjxl: toolNeeded(bound, animation.width * animation.height)};
+  const want = {ssimulacra2: target.ssimulacra2 !== undefined, butteraugli: false};
   const probe = async (quality, progress) => {
     const watch = watched(metric, want, isP3);
     try {
@@ -69,46 +62,65 @@ export async function measuredAnimation(animation, target, encodeAt, {start = 90
       onProgress: onProgress ? f => onProgress(f * 0.92) : undefined,
       exact: progress => encodeAt(100, progress)});
     if (!selected || selected.exact) return selected;
-    const quick = quickFiles.has(selected.bytes);
-    let toolShort = false, short = [];
-    for (let step = 0; step < FINAL_TRIES; step++) {
-      const qTry = Math.min(99.99, selected.quality + 1.2 * step), watch = watched(metric, check2, isP3);
+    const quick = quickFiles.has(selected.bytes), opt = animOpt();
+    const lifts = opt ? [0, 0.25, 0.65, 1.4, 2.6, 4.0] : Array.from({length: FINAL_TRIES}, (_, s) => 1.2 * s);
+    for (let step = 0; step < lifts.length; step++) {
+      const qTry = Math.min(99.99, selected.quality + lifts[step]), watch = watched(metric, want, isP3);
       try {
         const fullBytes = await encodeAt(qTry, undefined, false, watch.prepare);
         check(signal);
         if (!(fullBytes instanceof Uint8Array)) continue;
         if (exactFiles.has(fullBytes)) return {bytes: fullBytes, quality: 100, exact: true, measurements: []};
         const scores = watch.scores(fullBytes);
-        if (!scores || target.ssimulacra2 !== undefined && scores.ssimulacra2 < target.ssimulacra2) { if (step && !toolShort) break; continue; }
-        if (target.ssimulacra2 !== undefined && !(scores.libjxl >= bound)) { toolShort = true; short = shortFrames(scores, bound); continue; }
-        if (quick && !toolShort && fullBytes.length > selected.bytes.length) continue;
-        return {...selected, quality: qTry, bytes: fullBytes, measurements: photoOutputMeasurements(target, scores, 'decoded-output')};
+        if (!scores || target.ssimulacra2 !== undefined && scores.ssimulacra2 < target.ssimulacra2) { if (lifts[step] >= 1.2) break; continue; }
+        if (quick && fullBytes.length > selected.bytes.length) continue;
+        let bestQ = qTry, bestBytes = fullBytes, bestScores = scores;
+        if (opt && step === 0 && target.ssimulacra2 !== undefined) {
+          let failQ = null, failM = null;
+          for (let down = 0; down < 3; down++) {
+            const bestM = bestScores.ssimulacra2 - target.ssimulacra2;
+            if (!(bestM >= 0.05) || bestQ <= 1) break;
+            let qDown;
+            if (failQ !== null && failM < 0) {
+              qDown = failQ + (0.005 - failM) * (bestQ - failQ) / (bestM - failM);
+              qDown = Math.min(bestQ - 0.01, Math.max(failQ + 0.01, qDown));
+            } else {
+              qDown = bestQ - Math.min(2.5, Math.max(0.04, bestM * 1.15));
+            }
+            qDown = Math.max(1, Math.round(qDown * 100) / 100);
+            if (qDown >= bestQ || qDown === failQ) break;
+            const dw = watched(metric, want, isP3);
+            try {
+              const db = await encodeAt(qDown, undefined, false, dw.prepare); check(signal);
+              if (!(db instanceof Uint8Array) || exactFiles.has(db)) break;
+              const ds = dw.scores(db);
+              if (!ds) break;
+              const m = ds.ssimulacra2 - target.ssimulacra2;
+              if (m >= 0 && db.length < bestBytes.length) { bestQ = qDown; bestBytes = db; bestScores = ds; }
+              else if (m < 0) { failQ = qDown; failM = m; }
+              else break;
+            } finally { dw.destroy(); }
+          }
+        }
+        return {...selected, quality: bestQ, bytes: bestBytes, measurements: photoOutputMeasurements(target, bestScores, 'decoded-output')};
       } finally { watch.destroy(); }
       if (qTry >= 99.99) break;
     }
-    if (!toolShort) return selected;
-    const inputs = displayedFrameIndices(animation);
-    const watch = watched(metric, check2, isP3);
-    try {
-      const top = await encodeAt(99.99, undefined, false, watch.prepare); check(signal);
-      const scores = top instanceof Uint8Array ? watch.scores(top) : null;
-      if (scores && scores.ssimulacra2 >= target.ssimulacra2 && scores.libjxl >= bound)
-        return {...selected, quality: 99.99, bytes: top, measurements: photoOutputMeasurements(target, scores, 'decoded-output'),
-          unproved: short.map(frame => ({frame: inputs[frame], done: 'raised'}))};
-    } finally { watch.destroy(); }
-    const bytes = await encodeAt(100); check(signal);
-    return {bytes, quality: 100, exact: true, measurements: [], unproved: short.map(frame => ({frame: inputs[frame], done: 'exact file'}))};
+    return selected;
   } finally { metric.destroy(); }
 }
-
-const shortFrames = (scores, bound) => [...new Set((scores.tool ?? []).filter(([, tool]) => !(tool >= bound)).map(([frame]) => frame))].sort((a, b) => a - b);
 
 function watched(metric, want, isP3) {
   let result = null, observer = null;
   return {
     prepare: () => {
       result = null;
-      observer = metric.observe(picture => rebuildInSpace(picture, isP3), {want, native: !isP3});
+      observer = metric.observe((picture, additive) => {
+        if (!additive) return rebuildInSpace(picture, isP3, false);
+        if (!picture?.xyb || !rebuildable(picture)) return null;
+        const {width, height} = picture, {xyb} = rebuildPicture(picture, {rgba: false, xyb: true});
+        return {width, height, xyb};
+      }, {want, native: !isP3});
       const finish = observer.finish;
       observer.finish = bytes => { const completed = finish(bytes); if (completed) result = completed; return completed; };
       return observer;
@@ -127,12 +139,11 @@ export async function checkedFile(animation, target, encodeOnce, {signal, maxPix
   await preparePictureMeasure(); check(signal);
   const metric = photoAnimationMeasure(animation, {signal, maxPixels});
   if (!metric) return null;
-  const watch = watched(metric, {ssimulacra2: true, butteraugli: false, libjxl: toolNeeded(target.ssimulacra2 - LIBJXL_BOUND, animation.width * animation.height)},
-    animation.colorSpace === 'display-p3');
+  const watch = watched(metric, {ssimulacra2: true, butteraugli: false}, animation.colorSpace === 'display-p3');
   try {
     const bytes = await encodeOnce(watch.prepare); check(signal);
     const scores = bytes instanceof Uint8Array ? watch.scores(bytes) : null;
-    return scores && scores.ssimulacra2 >= target.ssimulacra2 && scores.libjxl >= target.ssimulacra2 - LIBJXL_BOUND
+    return scores && scores.ssimulacra2 >= target.ssimulacra2
       ? {bytes, measurements: photoOutputMeasurements(target, scores, 'decoded-output')} : null;
   } finally { watch.destroy(); metric.destroy(); }
 }

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-const {refractionSourceReferences, refractionSourceShapes, remapRefractionSources, remapRefractionRecipeSources} = globalThis.RapierDrawCore;
-const {_rapierDrawMergeAgentRecipe,_rapierDrawAssetGeneration,_rapierDrawReadRecipeFromSVGText,GARDEN_COLOURS,_rapierDrawShapePaintedBBoxIn,_rapierDrawInkView,_rapierDrawRouteChanges,_rapierDrawUnionView,_rapierDrawDarkRules,_rapierDrawUsedColours,RAPIER_DRAW_PAINT_INK_FILTER,_rapierDrawTextLayout,_rapierDrawShapeContours,RAPIER_DRAW_LABEL_MAX,_rapierDrawSetLineGeometry,_rapierDrawSceneMarkup,_rapierDrawEscapeAttr,RAPIER_DRAW_NIB_DEFAULT,RAPIER_DRAW_NIB_MAX,RAPIER_DRAW_NIB_MIN,RAPIER_DRAW_SMOOTH_DEFAULT,RAPIER_DRAW_VERSION,_rapierDrawAdmitRecipe,_rapierDrawApplyShapesPatch,_rapierDrawAnchorFrame,_rapierDrawArcEndpoints,_rapierDrawArrowParts,_rapierDrawArrowRoutePoints,_rapierDrawBBox,RAPIER_DRAW_RASTER_MAX,_rapierDrawBrushMarkup,_rapierDrawBrushesFor,_rapierDrawBuildSVG,_rapierDrawTextAlternative,_rapierDrawClamp,_rapierDrawClosestOnSeg,_rapierDrawDefaultStyle,_rapierDrawDist,_rapierDrawEdgeSnapPoint,_rapierDrawEllipseEdgePoint,_rapierDrawFmt,_rapierDrawInterpolatePoint,_rapierDrawIsClosedStroke,_rapierDrawNextAssetName,_rapierDrawNibLevel,_rapierDrawPaintPad,_rapierDrawPenPathD,_rapierDrawPerimeter,_rapierDrawPointInPolygon,_rapierDrawRDP,_rapierDrawRDPClosed,_rapierDrawRectPolygon,_rapierDrawRelaxStroke,_rapierDrawRerouteBoundArrows,_rapierDrawResamplePolyline,_rapierDrawShapeBBoxIn,_rapierDrawShapeInk,_rapierDrawShapeMarkup,_rapierDrawShapeNib,_rapierDrawShapePaintsInk,_rapierDrawShapePolygon,_rapierDrawShapePolyline,_rapierDrawShapeStroke,_rapierDrawSmoothLevel,_rapierDrawSmoothPathD,_rapierDrawSmoothPlan,_rapierDrawStreamlineStroke,_rapierDrawStrokeHalf,_rapierDrawStrokeHasPressure,_rapierDrawStrokeSamples,_rapierDrawDashActive,_rapierDrawBorderActive,_rapierDrawGrowPolygon,_rapierDrawRDPWeighted,_rapierDrawEffectiveWidth,RAPIER_DRAW_INK_WIDTH} = globalThis.RapierDrawCore;
-const {_rapierDrawTranslateGeom,_rapierDrawTranslateShape,_rapierDrawReleaseBindings,_rapierDrawRotatePt,_rapierDrawResizeShape,_rapierDrawResizeShapeLocal,_rapierDrawRotateShape,_rapierDrawBindAnchorFor,_rapierDrawPruneUnusedStrokes,anchorResize:_rapierDrawAnchorResize,anchorResizeLocal:_rapierDrawAnchorResizeLocal,selectionFrame:_rapierDrawSelectionFrame,editDrawing:_rapierDrawEdit,selectionIds:_rapierDrawGroupSelection,snapMove:_rapierDrawSnapMove,snapResize:_rapierDrawSnapResize} = globalThis.RapierDrawEdit;
+const {_rapierDrawReadRecipeFromSVGText,_rapierDrawShapePaintedBBoxIn,_rapierDrawInkView,_rapierDrawTextLayout,_rapierDrawShapeContours,_rapierDrawArrowParts,_rapierDrawBBox,_rapierDrawBrushMarkup,_rapierDrawBuildSVG,_rapierDrawTextAlternative,_rapierDrawClamp,_rapierDrawDist,_rapierDrawIsClosedStroke,_rapierDrawPaintPad,_rapierDrawPointInPolygon,_rapierDrawShapeBBoxIn,_rapierDrawShapeMarkup,_rapierDrawShapePaintsInk,_rapierDrawShapePolygon,_rapierDrawGrowPolygon} = globalThis.RapierDrawCore;
 function _rapierDrawReadSVGRecipe(text) {
 	return _rapierDrawReadRecipeFromSVGText(text);
 }
@@ -215,7 +213,7 @@ function _rapierDrawMergeRuns(lists, gap = .5) {
 	runs.sort((one, two) => one[0] - two[0]);
 	const merged = [[runs[0][0], runs[0][1]]];
 	for (let i = 1; i < runs.length; i++) {
-		const last = merged[merged.length - 1];
+		const last = merged.at(-1);
 		if (runs[i][0] <= last[1] + gap) last[1] = Math.max(last[1], runs[i][1]);
 		else merged.push(runs[i].slice());
 	}
@@ -259,7 +257,7 @@ function _rapierDrawRunsAtY(covers, y) {
 	runs.sort((one, two) => one[0] - two[0]);
 	const merged = [[runs[0][0], runs[0][1]]];
 	for (let i = 1; i < runs.length; i++) {
-		const last = merged[merged.length - 1];
+		const last = merged.at(-1);
 		if (runs[i][0] <= last[1] + .5) { if (runs[i][1] > last[1]) last[1] = runs[i][1]; }
 		else merged.push([runs[i][0], runs[i][1]]);
 	}
@@ -267,7 +265,7 @@ function _rapierDrawRunsAtY(covers, y) {
 }
 function _rapierDrawBandProfile(bands) {
 	const at = t => bands[_rapierDrawClamp(Math.floor(t * bands.length), 0, bands.length - 1)];
-	return { spanAt(t) { const runs = at(t); return runs?.length ? [runs[0][0], runs[runs.length - 1][1]] : null; }, runsAt: t => at(t) || null };
+	return { spanAt(t) { const runs = at(t); return runs?.length ? [runs[0][0], runs.at(-1)[1]] : null; }, runsAt: t => at(t) || null };
 }
 function _rapierDrawShapeProfileFor(recipe, glyphs) {
 	const w = recipe?.canvas?.w, h = recipe?.canvas?.h;
@@ -347,4 +345,97 @@ function _rapierDrawShapeProfile(imageEl) {
 	const recipe = _rapierDrawRecipeFromImage(imageEl);
 	const glyphs = recipe?.shapes.some(shape => shape.recognized === 'text' || shape.recognized === 'paint' || shape.label) ? globalThis.RapierImageLayout.alphaProfile(imageEl) : null;
 	return _rapierDrawShapeProfileFor(recipe, glyphs);
+}
+
+
+{
+	const _fcBlocked = () => (typeof _rapierUserMutationBlocked === 'function' && _rapierUserMutationBlocked()) || typeof _rapierPartAvailable !== 'function' || !_rapierPartAvailable('drawing');
+	const _rapierFlowchartEditorShim = Object.freeze({
+		bind(diagram, source, recipe, labels) {
+			const prevParts = diagram._rapierFlowchart?.parts;
+			diagram._rapierFlowchart = {source, recipe, labels, ...(prevParts ? {parts: prevParts} : {})};
+			for (const group of diagram.querySelectorAll('[data-shape-id]')) if (labels?.[group.dataset.shapeId]) {
+				group.setAttribute('tabindex', '0');
+				group.setAttribute('role', 'button');
+				group.setAttribute('aria-label', 'Edit ' + (recipe?.shapes?.find(s => s.id === group.dataset.shapeId)?.label || 'label'));
+				group.addEventListener('keydown', event => {
+					if (globalThis.RapierFlowchartEditor !== _rapierFlowchartEditorShim) return;
+					if (event.key !== 'Enter' && event.key !== ' ') return;
+					event.preventDefault(); event.stopPropagation();
+					void globalThis.RapierFlowchartEditor.open(diagram, group);
+				});
+			}
+		},
+		async open(diagram, pressed, pending = null) {
+			if (_fcBlocked()) return false;
+			const shapeId = pressed?.closest?.('[data-shape-id]')?.dataset.shapeId;
+			if (!await _rapierPartReady('drawing') || !diagram.isConnected) return false;
+			const target = pressed?.isConnected ? pressed : (shapeId ? diagram.querySelector('[data-shape-id="' + shapeId + '"]') : null);
+			return target ? globalThis.RapierFlowchartEditor.open(diagram, target, pending) : false;
+		},
+		flush: () => true,
+		close: () => true,
+		editing: () => false,
+	});
+	const _rapierFlowchartTouchShim = Object.freeze({
+		bind(diagram, source, recipe, labels, parts) {
+			diagram._rapierFlowchartParts = parts;
+			if (diagram._rapierFlowchart) diagram._rapierFlowchart.parts = parts;
+			for (const group of diagram.querySelectorAll('[data-shape-id]')) {
+				const part = parts?.[group.dataset.shapeId];
+				if (part?.kind === 'edge') {
+					for (const line of [...group.querySelectorAll('path, line, polyline')]) {
+						if (line.getAttribute('stroke') && line.getAttribute('stroke') !== 'none' && !line.hasAttribute('data-hit')) {
+							const hit = line.cloneNode(false);
+							hit.removeAttribute('style'); hit.removeAttribute('class'); hit.setAttribute('data-hit', '');
+							hit.setAttribute('stroke', 'rgba(0,0,0,0)'); hit.setAttribute('stroke-width', '28');
+							hit.setAttribute('fill', 'none'); hit.removeAttribute('stroke-dasharray');
+							hit.removeAttribute('marker-end'); hit.removeAttribute('marker-start');
+							hit.setAttribute('pointer-events', 'stroke');
+							group.append(hit);
+						}
+					}
+					group.setAttribute('role', 'button');
+					group.setAttribute('tabindex', '0');
+					group.setAttribute('aria-label', 'Line');
+				} else if (part?.kind === 'node') {
+					group.setAttribute('tabindex', '0');
+					group.setAttribute('role', 'button');
+					group.addEventListener('pointerdown', event => {
+						if (globalThis.RapierFlowchartTouch !== _rapierFlowchartTouchShim) return;
+						if (event.pointerType === 'mouse' && !_fcBlocked()) void _rapierPartReady('drawing');
+					});
+					group.addEventListener('focus', () => {
+						if (globalThis.RapierFlowchartTouch !== _rapierFlowchartTouchShim || !group.matches(':focus-visible') || _fcBlocked()) return;
+						const wrapper = diagram.closest('.block-wrapper'), block = wrapper && _rapierBoundBlock(wrapper);
+						if (block) void _rapierPartReady('drawing').then(ready => ready && globalThis.RapierFlowchartTouch.select({blockId: block.id, kind: 'node', id: part.id}));
+					});
+				}
+			}
+		},
+		tap(diagram, pressed, pointerType) {
+			if (!diagram._rapierFlowchart || _fcBlocked()) return false;
+			const shapeId = pressed?.closest?.('[data-shape-id]')?.dataset.shapeId;
+			void _rapierPartReady('drawing').then(ready => {
+				if (!ready || !diagram.isConnected) return;
+				const target = pressed?.isConnected ? pressed : (shapeId ? diagram.querySelector('[data-shape-id="' + shapeId + '"]') : diagram);
+				if (target && !globalThis.RapierFlowchartTouch.tap(diagram, target, pointerType)) void globalThis.RapierFlowchartEditor.open(diagram, target);
+			});
+			return true;
+		},
+		deselect: () => {},
+		selection: () => null,
+	});
+	if (!globalThis.RapierFlowchartEditor) globalThis.RapierFlowchartEditor = _rapierFlowchartEditorShim;
+	if (!globalThis.RapierFlowchartTouch) globalThis.RapierFlowchartTouch = _rapierFlowchartTouchShim;
+	if (!globalThis.RapierDrawRefraction) globalThis.RapierDrawRefraction = {
+		async prepare(input, options) {
+			await RapierParts.need('drawing');
+			return globalThis.RapierDrawRefractionPart.prepare(input, options);
+		},
+		async renderSVG(svg, recipe, options) {
+			await RapierParts.need('drawing');
+			return globalThis.RapierDrawRefractionPart.renderSVG(svg, recipe, options);
+		},
+	};
 }

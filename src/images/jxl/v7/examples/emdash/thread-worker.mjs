@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {parentPort, workerData} from 'node:worker_threads';
-import {encode, fit} from 'rapier-jxl';
+import {encode, fit} from 'rapier-jxl/max';
 import {recompress, restore} from 'rapier-jxl/jpeg';
 import {verify, configureDecoder} from 'rapier-jxl/verify';
 import {decode} from 'rapier-jxl/decode';

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
-import {configureModules} from './wasm-modules.mjs';
+import {seedModules} from './wasm-modules.mjs';
 import {ensureKernels, disableEntropyKernels, lendEntropy} from './kernels.mjs';
 import {holdEntropy, releaseEntropy} from './kernel-hooks.mjs';
 
 
 const helperPort = () => {
   try { const port = globalThis.process?.getBuiltinModule?.('node:worker_threads')?.parentPort; if (port) return port; } catch {}
-  return typeof WorkerGlobalScope === 'function' && globalThis instanceof WorkerGlobalScope ? globalThis : null;
+  const own = globalThis;
+  return typeof WorkerGlobalScope === 'function' && own instanceof WorkerGlobalScope ||
+    typeof own.postMessage === 'function' && typeof own.addEventListener === 'function' && typeof own.document === 'undefined' ? own : null;
 };
 const described = error => ({name: String(error?.name ?? 'Error'), ...(typeof error?.code === 'string' ? {code: error.code} : {}), message: String(error?.message ?? error)});
 
@@ -33,8 +35,18 @@ export function serveHelper(load, port = helperPort()) {
   const relayOf = id => request => new Promise(resolve => { const ask = ++asks; asked.set(ask, resolve); port.postMessage({id, gpu: request, ask}); });
   const serve = data => {
     if (data?.gpuAnswer !== undefined) { const resolve = asked.get(data.ask); asked.delete(data.ask); resolve?.(data.gpuAnswer); return; }
+    if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && (data?.kernels !== undefined || data?.task !== undefined || data?.split !== undefined)) {
+      if (data.smallPics === false) globalThis.__RAPIER_JXL_SMALL_PICTURES = false;
+      else if (globalThis.__RAPIER_JXL_SMALL_PICTURES !== undefined) delete globalThis.__RAPIER_JXL_SMALL_PICTURES;
+      if (data.jpegRecomp === false) globalThis.__RAPIER_JXL_JPEG_RECOMPRESS = false;
+      else if (globalThis.__RAPIER_JXL_JPEG_RECOMPRESS !== undefined) delete globalThis.__RAPIER_JXL_JPEG_RECOMPRESS;
+      if (data.CHROMA_SCALE === false) globalThis.__RAPIER_JXL_CHROMA_SCALE = false;
+      else if (globalThis.__RAPIER_JXL_CHROMA_SCALE !== undefined) delete globalThis.__RAPIER_JXL_CHROMA_SCALE;
+      if (data.CHROMA_DZ === false) globalThis.__RAPIER_JXL_CHROMA_DZ = false;
+      else if (globalThis.__RAPIER_JXL_CHROMA_DZ !== undefined) delete globalThis.__RAPIER_JXL_CHROMA_DZ;
+    }
     if (data?.kernels !== undefined && data.input === undefined && data.task === undefined) {
-      next(() => { if (data.wasmModules) configureModules(data.wasmModules); ensureKernels(); });
+      next(() => { if (data.wasmModules) seedModules(data.wasmModules); ensureKernels(); });
       return;
     }
     if (data?.task?.kind === 'whole') { order.then(async () => { if (await ok) await whole(data, await loaded); }).catch(fatal); return; }

@@ -18,7 +18,9 @@ async function _rapierCommitSourceProjection(splices, operation, selection = nul
   const selectionBefore = mode === 'source' && textarea ? {
     start: _rapierAbsPos(textarea.selectionStart), end: _rapierAbsPos(textarea.selectionEnd),
   } : null;
-  let candidate, retired;
+  const deriving = rapier.document.docKind === 'markdown' && commit?.derive !== false &&
+    !commit?.sourceTransactionId && commit?.navigation !== false;
+  let candidate, retired = [], comments = [], ink = [];
   try {
     const preview = rapier.document.source.preview();
     for (const row of splices) preview.splice(row.pos, row.removed, row.inserted);
@@ -29,6 +31,28 @@ async function _rapierCommitSourceProjection(splices, operation, selection = nul
     if (retired.length) {
       splices = splices.concat(retired); candidate = preview.read();
       selection = _rapierAfterImageRetirement(selection, retired);
+    }
+    if (deriving && before.includes('md-comments:') && globalThis.RapierComments) {
+      comments = globalThis.RapierComments.commentSplices(
+        globalThis.RapierComments.commentSourcePrepared?.(rapier.document.source) ? rapier.document.source : before,
+        splices);
+      for (const row of comments) preview.splice(row.pos, row.removed, row.inserted);
+      if (comments.length) {
+        splices = splices.concat(comments); candidate = preview.read();
+        selection = _rapierAfterImageRetirement(selection, comments);
+      }
+    }
+    if (deriving && before.includes('<!--') && typeof _rapierSpliceNearComment === 'function' &&
+        _rapierSpliceNearComment(splices) && globalThis.RapierMarkdownSpec?.mayRetireInk?.(rapier.document.source, splices) &&
+        globalThis.RapierMarkdownSpec.hasInkMarker(before)) {
+      ink = globalThis.RapierKernel.inkDeletionSplices(before, candidate, splices,
+        _rapierNormalizeTransactionContext(commit?.context || _rapierTransactionRuntime.context).actor.kind,
+        {get before() { return _rapierInkSourceMarkers(before); }, get after() { return _rapierInkSourceMarkers(candidate); }});
+      for (const row of ink) preview.splice(row.pos, row.removed, row.inserted);
+      if (ink.length) {
+        splices = splices.concat(ink); candidate = preview.read();
+        selection = _rapierAfterImageRetirement(selection, ink);
+      }
     }
   } catch (error) {
     showToast(error?.code === 'target_changed' ? 'Document changed. Try again.' :
@@ -58,8 +82,10 @@ async function _rapierCommitSourceProjection(splices, operation, selection = nul
         if (prepared !== candidate || !_rapierMutationStampIsCurrent(stamp) ||
             rapier.access.readOnly || before !== _rapierSourceText() || !admitted()) return false;
         committed = !!_rapierCommitSplices(splices, {...commit, operation, selectionBefore, selectionAfter: selection,
-          retiredImages: retired, retireProjection: false});
+          retiredImages: retired, retireProjection: false, derive: false});
         if (committed) {
+          if (comments.length) globalThis.RapierCommentsUI?.project(comments);
+          if (ink.length && typeof _rapierRetireInkProjection === 'function') _rapierRetireInkProjection(ink);
           try { _bumpDocGeneration(); }
           catch (error) { console.warn('[rapier] source projection generation presentation', error); }
           _rapierArmAutosave();

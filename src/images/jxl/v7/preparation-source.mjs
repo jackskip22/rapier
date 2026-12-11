@@ -2,6 +2,7 @@
 import {image, pixels} from './input.mjs';
 import {own, DEFAULT_INPUT_BYTES} from './ownership.mjs';
 import {isTexture} from './texture.mjs';
+import {FULL_MODULE_WORDS} from './options-table.mjs';
 import {isDecoded, fromDecoded} from './describe.mjs';
 import {admitPixels} from '../admit.mjs';
 import {EDGE} from '../limits.mjs';
@@ -27,11 +28,11 @@ export async function acquireSource(input, options, hooks = {}) {
   let picture, sized;
   if (isTexture(input)) {
     if (readAs !== undefined) throw fail('JXL_OPTIONS', 'readAs: not with texture');
-    if (!hooks.readTexture) throw fail('JXL_UNSUPPORTED', 'texture: use jpegxl');
+    if (!hooks.readTexture) throw fail('JXL_UNSUPPORTED', 'texture: use ' + FULL_MODULE_WORDS);
     picture = await abortable(hooks.readTexture(input, maxPixels), signal);
   } else if (hooks.journal !== undefined && input?.[JOURNAL_FILE] !== undefined) {
     const file = input[JOURNAL_FILE];
-    picture = await withArenaLease(signal, async () => await journalPNG(file, readAs, maxPixels, hooks.journal) ?? image(new Blob([file.subarray(0, file.length)]), {readAs}, {signal, maxPixels, deep: hooks.deep, phone: hooks.phone, jpegPixels: hooks.jpegPixels}));
+    picture = await withArenaLease(signal, async () => await journalPNG(file, readAs, maxPixels, hooks.journal) ?? image(new Blob([file.subarray(0, file.length)]), {readAs}, {signal, maxPixels, ...(typeof __RAPIER_JXL_RAPIER__ === 'undefined' && hooks.noJpeg ? {noJpeg: true} : {}), deep: hooks.deep, phone: hooks.phone, jpegPixels: hooks.jpegPixels}));
   } else if (isBlob(input)) {
     const jpegPixels = hooks.sizes && hooks.jpegPixels && ((bytes, read) => hooks.jpegPixels(bytes, {...read, bands: ({width, height, orientation, ...color}) => {
       const targets = orientation === 1 && hooks.sizes({width, height});
@@ -40,7 +41,7 @@ export async function acquireSource(input, options, hooks = {}) {
       return (y, rows, view) => sized.feed(y, rows, view);
     }}));
     if (jpegPixels && (!await prepareKernels() || !ensureKernels())) throw wasmRequired();
-    picture = await withArenaLease(signal, () => image(input, {readAs}, {signal, maxPixels, deep: hooks.deep, phone: hooks.phone, jpegPixels: jpegPixels || hooks.jpegPixels}));
+    picture = await withArenaLease(signal, () => image(input, {readAs}, {signal, maxPixels, ...((typeof __RAPIER_JXL_SMALL_HOST__ === 'undefined' || __RAPIER_JXL_SMALL_HOST__ === true) && hooks.admitDimensions && {admitDimensions: hooks.admitDimensions}), ...(typeof __RAPIER_JXL_RAPIER__ === 'undefined' && hooks.noJpeg ? {noJpeg: true} : {}), deep: hooks.deep, phone: hooks.phone, jpegPixels: jpegPixels || hooks.jpegPixels}));
   } else if (hooks.journal !== undefined) {
     const {data, width, height, colorSpace, colorEncoding, icc} = input;
     dimensions(width, height, maxPixels);
@@ -48,12 +49,14 @@ export async function acquireSource(input, options, hooks = {}) {
   } else {
     const source = isDecoded(input) ? fromDecoded(input) : input;
     if (source?.frames) throw fail('JXL_UNSUPPORTED', 'source: single still image required');
-    picture = own(pixels(source, {readAs}, maxPixels, true), maxPixels, budget);
+    const px = pixels(source, {readAs}, maxPixels, true);
+    picture = own(px, maxPixels, budget, undefined, (typeof __RAPIER_JXL_SMALL_HOST__ === 'undefined' || __RAPIER_JXL_SMALL_HOST__ === true) && hooks.admitDimensions && (() => hooks.admitDimensions(px.width, px.height)));
   }
   check(signal);
   if (sized && !picture.data) return sizedSource(picture, sized.finish(), maxPixels);
   if (picture?.frames) throw fail('JXL_UNSUPPORTED', 'source: single still image required');
   dimensions(picture?.width, picture?.height, maxPixels);
+  if (typeof __RAPIER_JXL_SMALL_HOST__ === 'undefined' || __RAPIER_JXL_SMALL_HOST__ === true) hooks.admitDimensions?.(picture.width, picture.height);
   admitPixels(picture.data, picture.width, picture.height, {edge: EDGE, pixels: maxPixels});
   admitSampleFormat(picture.data, picture);
   let intent;

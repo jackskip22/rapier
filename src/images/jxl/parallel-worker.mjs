@@ -1,6 +1,6 @@
-import {configureModules} from './wasm-modules.mjs';
+import {seedModules} from './wasm-modules.mjs';
 // SPDX-License-Identifier: MIT
-const port = typeof WorkerGlobalScope === 'function' ? self : globalThis.process.getBuiltinModule('node:worker_threads').parentPort;
+const port = (() => { try { const p = globalThis.process?.getBuiltinModule?.('node:worker_threads')?.parentPort; if (p) return p; } catch {} return typeof self !== 'undefined' && typeof self.postMessage === 'function' ? self : globalThis; })();
 const fatal = error => setTimeout(() => { throw error; });
 const described = error => ({name: String(error?.name ?? 'Error'), ...(typeof error?.code === 'string' ? {code: error.code} : {}), message: String(error?.message ?? error)});
 const post = (reply, transfer, answer) => {
@@ -50,7 +50,17 @@ async function whole({id, task}) {
   finally { releaseEntropy(); }
 }
 const serve = data => {
-  if (data?.kernels !== undefined && data.input === undefined && data.task === undefined) { next(async () => { if (data.wasmModules) configureModules(data.wasmModules); (await kernels).ensureKernels(); }); return; }
+  if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && (data?.kernels !== undefined || data?.task !== undefined || data?.split !== undefined)) {
+    if (data.smallPics === false) globalThis.__RAPIER_JXL_SMALL_PICTURES = false;
+    else if (globalThis.__RAPIER_JXL_SMALL_PICTURES !== undefined) delete globalThis.__RAPIER_JXL_SMALL_PICTURES;
+    if (data.jpegRecomp === false) globalThis.__RAPIER_JXL_JPEG_RECOMPRESS = false;
+    else if (globalThis.__RAPIER_JXL_JPEG_RECOMPRESS !== undefined) delete globalThis.__RAPIER_JXL_JPEG_RECOMPRESS;
+    if (data.CHROMA_SCALE === false) globalThis.__RAPIER_JXL_CHROMA_SCALE = false;
+    else if (globalThis.__RAPIER_JXL_CHROMA_SCALE !== undefined) delete globalThis.__RAPIER_JXL_CHROMA_SCALE;
+    if (data.CHROMA_DZ === false) globalThis.__RAPIER_JXL_CHROMA_DZ = false;
+    else if (globalThis.__RAPIER_JXL_CHROMA_DZ !== undefined) delete globalThis.__RAPIER_JXL_CHROMA_DZ;
+  }
+  if (data?.kernels !== undefined && data.input === undefined && data.task === undefined) { next(async () => { if (data.wasmModules) seedModules(data.wasmModules); (await kernels).ensureKernels(); }); return; }
   if (data?.task?.kind === 'whole') { order.then(async () => { if (await ok) await whole(data); }).catch(fatal); return; }
   if (data?.split !== undefined) {
     const answer = error => ({split: data.split, key: data.key, ticket: data.ticket, error: described(error)});
@@ -67,7 +77,11 @@ const serve = data => {
     try { module = await (serving ||= import('./parallel-serve.mjs')); }
     catch (error) { serving = null; throw error; }
     let reply;
-    try { reply = module.serveParallel(data); }
+    try {
+      reply = module.serveParallel(data);
+      if ((typeof __RAPIER_JXL_UNIFIED_METER__ === 'undefined' || __RAPIER_JXL_UNIFIED_METER__ === true) && reply?.then)
+        reply = await reply;
+    }
     catch (error) { reply = [{id: data?.id, error: described(error)}, []]; }
     if (reply) post(reply[0], reply[1], error => ({id: data?.id, error: described(error)}));
   });

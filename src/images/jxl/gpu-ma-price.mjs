@@ -2,7 +2,7 @@
 import {INT_WGSL} from './int-ops.mjs';
 import {gpuWait, gpuKernel, gpuAlloc, gpuUpload, gpuUni, gpuStep, gpuStage, gpuDestroy, gpuScoped, gpuSize, gpuAbort} from './gpu-kit.mjs';
 
-const U32 = 0xffffffff, TWO32 = 4294967296, NONE = U32, BAD = U32 - 1;
+const U32 = 0xffffffff, TWO32 = 4294967296, NONE = U32, BAD = 0xfffffffe;
 const shape = (ok, message) => { if (!ok) throw Object.assign(new Error(message), {code: 'MA_PRICE_SHAPE'}); };
 const limit = (ok, message) => { if (!ok) throw Object.assign(new Error(message), {code: 'MA_PRICE_LIMIT'}); };
 const aborted = signal => { if (signal?.aborted) throw signal.reason; };
@@ -15,50 +15,9 @@ const wordPairs = values => {
   return words;
 };
 
-const parameters =  `
-struct Params {
-  nodes: u32, kinds: u32, alphabet: u32, firstColumn: u32,
-  columns: u32, countFirstCell: u32, countNodeCells: u32, priceFirstWord: u32,
-  priceNodeWords: u32, seedColumn: u32, reserved0: u32, reserved1: u32,
-}
-@group(0) @binding(0) var<uniform> p: Params;
-`;
+const parameters =  `struct Params{nodes:u32,kinds:u32,alphabet:u32,firstColumn:u32,columns:u32,countFirstCell:u32,countNodeCells:u32,priceFirstWord:u32,priceNodeWords:u32,seedColumn:u32,reserved0:u32,reserved1:u32,}@group(0)@binding(0)var<uniform> p:Params;`;
 
-export const MA_WINNER_WGSL =  `fn winner(a: Record, b: Record) -> Record {
-  // Invalid resident counts poison the group; they never become a priced row.
-  if (a.column == 0xfffffffeu) { return a; }
-  if (b.column == 0xfffffffeu) { return b; }
-  if (a.column == 0xffffffffu) { return b; }
-  if (b.column == 0xffffffffu) { return a; }
-  let ac = add64(a.loBits, a.hiBits); let bc = add64(b.loBits, b.hiBits);
-  if (less64(bc, ac)) { return b; }
-  if (all(ac == bc) && (b.column < a.column || (b.column == a.column && b.bin < a.bin))) { return b; }
-  return a;
-}
-`;
-
-export const MA_RECORDS_WGSL =  `
-struct Record {
-  column: u32, bin: u32, loSelected: u32, hiSelected: u32,
-  loBits: vec2u, hiBits: vec2u,
-}
-fn absent() -> Record { return Record(0xffffffffu, 0u, 0u, 0u, vec2u(0u), vec2u(0u)); }
-fn invalid() -> Record { return Record(0xfffffffeu, 0u, 0u, 0u, vec2u(0u), vec2u(0u)); }
-fn less64(a: vec2u, b: vec2u) -> bool {
-  let ah = bitcast<i32>(a.y); let bh = bitcast<i32>(b.y);
-  return ah < bh || (ah == bh && a.x < b.x);
-}
-fn winner(a: Record, b: Record) -> Record {
-  if (a.column == 0xfffffffeu) { return a; }
-  if (b.column == 0xfffffffeu) { return b; }
-  if (a.column == 0xffffffffu) { return b; }
-  if (b.column == 0xffffffffu) { return a; }
-  let ac = add64(a.loBits, a.hiBits); let bc = add64(b.loBits, b.hiBits);
-  if (less64(bc, ac)) { return b; }
-  if (all(ac == bc) && (b.column < a.column || (b.column == a.column && b.bin < a.bin))) { return b; }
-  return a;
-}
-`;
+export const MA_RECORDS_WGSL =  `struct Record{column:u32,bin:u32,loSelected:u32,hiSelected:u32,loBits:vec2u,hiBits:vec2u,}fn absent()->Record{return Record(0xffffffffu,0u,0u,0u,vec2u(0u),vec2u(0u));}fn invalid()->Record{return Record(0xfffffffeu,0u,0u,0u,vec2u(0u),vec2u(0u));}fn less64(a:vec2u,b:vec2u)->bool{let ah=bitcast<i32>(a.y);let bh=bitcast<i32>(b.y);return ah < bh||(ah==bh&&a.x < b.x);}fn winner(a:Record,b:Record)->Record{if(a.column==0xfffffffeu){return a;}if(b.column==0xfffffffeu){return b;}if(a.column==0xffffffffu){return b;}if(b.column==0xffffffffu){return a;}let ac=add64(a.loBits,a.hiBits);let bc=add64(b.loBits,b.hiBits);if(less64(bc,ac)){return b;}if(all(ac==bc)&&(b.column < a.column||(b.column==a.column&&b.bin < a.bin))){return b;}return a;}`;
 
 export function packMAPrices(prices, count, alphabet, checkShape) {
   checkShape(prices?.table instanceof Float64Array && prices.table.length >= count + 1 &&
@@ -78,155 +37,13 @@ export function packMAPrices(prices, count, alphabet, checkShape) {
   return {packedTable: wordPairs(table), packedRaw: Uint32Array.from(raw)};
 }
 
-const seedShader = workgroup => parameters +  `
-@group(0) @binding(1) var<storage, read> counts: array<u32>;
-@group(0) @binding(2) var<storage, read> columns: array<vec4u>;
-@group(0) @binding(3) var<storage, read> totals: array<u32>;
-@group(0) @binding(4) var<storage, read_write> reference: array<u32>;
-@compute @workgroup_size(${workgroup})
-fn main(@builtin(global_invocation_id) at: vec3u) {
-  let cells = p.kinds * p.alphabet;
-  if (at.x >= cells || at.y >= p.nodes) { return; }
-  let n = totals[at.y]; let column = columns[p.seedColumn];
-  let kind = at.x / p.alphabet; let symbol = at.x % p.alphabet;
-  let base = at.y * p.countNodeCells + column.x - p.countFirstCell;
-  var hist = 0u; var bad = false;
-  for (var b = 0u; b < column.y; b = b + 1u) {
-    let v = counts[base + (kind * column.y + b) * p.alphabet + symbol];
-    if (v > n || hist > n - min(v, n)) { bad = true; }
-    if (!bad) { hist = hist + v; }
-  }
-  reference[at.y * cells + at.x] = select(hist, 0xffffffffu, bad);
-}
-`;
+const seedShader = workgroup => parameters +  `@group(0)@binding(1)var<storage,read> counts:array<u32>;@group(0)@binding(2)var<storage,read> columns:array<vec4u>;@group(0)@binding(3)var<storage,read> totals:array<u32>;@group(0)@binding(4)var<storage,read_write> reference:array<u32>;@compute @workgroup_size(${workgroup})fn main(@builtin(global_invocation_id)at:vec3u){let cells=p.kinds*p.alphabet;if(at.x >=cells||at.y >=p.nodes){return;}let n=totals[at.y];let column=columns[p.seedColumn];let kind=at.x/p.alphabet;let symbol=at.x%p.alphabet;let base=at.y*p.countNodeCells + column.x - p.countFirstCell;var hist=0u;var bad=false;for(var b=0u;b < column.y;b=b + 1u){let v=counts[base +(kind*column.y + b)*p.alphabet + symbol];if(v > n||hist > n - min(v,n)){bad=true;}if(!bad){hist=hist + v;}}reference[at.y*cells + at.x]=select(hist,0xffffffffu,bad);}`;
 
-const contributionShader = workgroup => INT_WGSL + parameters +  `
-@group(0) @binding(1) var<storage, read> counts: array<u32>;
-@group(0) @binding(2) var<storage, read> columns: array<vec4u>;
-@group(0) @binding(3) var<storage, read> table: array<vec2u>;
-@group(0) @binding(4) var<storage, read> raw: array<u32>;
-@group(0) @binding(5) var<storage, read> totals: array<u32>;
-@group(0) @binding(6) var<storage, read> reference: array<u32>;
-@group(0) @binding(7) var<storage, read_write> scratch: array<atomic<u32>>;
-// No reader observes a pair until this dispatch has ended. Each low-word add
-// has one returned carry; high-word adds commute, including negative deltas.
-fn accumulate(at: u32, value: vec2u) {
-  let before = atomicAdd(&scratch[at], value.x);
-  let after = before + value.x;
-  atomicAdd(&scratch[at + 1u], value.y + select(0u, 1u, after < before));
-}
-@compute @workgroup_size(${workgroup})
-fn main(@builtin(global_invocation_id) at: vec3u) {
-  let cells = p.kinds * p.alphabet;
-  if (at.x >= p.columns * cells || at.y >= p.nodes) { return; }
-  let n = totals[at.y]; if (n < 64u) { return; }
-  let c = at.x / cells; let item = at.x % cells;
-  let kind = item / p.alphabet; let symbol = item % p.alphabet;
-  let column = columns[p.firstColumn + c]; if (column.y == 0u) { return; }
-  let cuts = column.y - 1u;
-  let source = at.y * p.countNodeCells + column.x - p.countFirstCell;
-  // Global price offsets may wrap u32; this difference is proved to fit the
-  // current scratch segment, so modular subtraction recovers the exact offset.
-  let dest = at.y * p.priceNodeWords + column.z - p.priceFirstWord;
-  let totalsAt = dest + 5u * p.kinds * cuts;
-  let errorAt = totalsAt + 2u * p.kinds;
-  var hist = 0u; var bad = false;
-  for (var b = 0u; b < column.y; b = b + 1u) {
-    let v = counts[source + (kind * column.y + b) * p.alphabet + symbol];
-    if (v > n || hist > n - min(v, n)) { bad = true; }
-    if (!bad) { hist = hist + v; }
-  }
-  if (bad || hist != reference[at.y * cells + item]) {
-    atomicOr(&scratch[errorAt], 1u); return;
-  }
-  accumulate(totalsAt + 2u * kind, vec2u(hist, 0u));
-  var low = 0u;
-  for (var b = 0u; b < cuts; b = b + 1u) {
-    low = low + counts[source + (kind * column.y + b) * p.alphabet + symbol];
-    let high = hist - low; let priceAt = dest + (kind * cuts + b) * 5u;
-    accumulate(priceAt, add64(mul64(low, raw[symbol]), neg64(table[low])));
-    accumulate(priceAt + 2u, add64(mul64(high, raw[symbol]), neg64(table[high])));
-    atomicAdd(&scratch[priceAt + 4u], low);
-  }
-}
-`;
+const contributionShader = workgroup => INT_WGSL + parameters +  `@group(0)@binding(1)var<storage,read> counts:array<u32>;@group(0)@binding(2)var<storage,read> columns:array<vec4u>;@group(0)@binding(3)var<storage,read> table:array<vec2u>;@group(0)@binding(4)var<storage,read> raw:array<u32>;@group(0)@binding(5)var<storage,read> totals:array<u32>;@group(0)@binding(6)var<storage,read> reference:array<u32>;@group(0)@binding(7)var<storage,read_write> scratch:array<atomic<u32>>;fn accumulate(at:u32,value:vec2u){let before=atomicAdd(&scratch[at],value.x);let after=before + value.x;atomicAdd(&scratch[at + 1u],value.y + select(0u,1u,after < before));}@compute @workgroup_size(${workgroup})fn main(@builtin(global_invocation_id)at:vec3u){let cells=p.kinds*p.alphabet;if(at.x >=p.columns*cells||at.y >=p.nodes){return;}let n=totals[at.y];if(n < 64u){return;}let c=at.x/cells;let item=at.x%cells;let kind=item/p.alphabet;let symbol=item%p.alphabet;let column=columns[p.firstColumn + c];if(column.y==0u){return;}let cuts=column.y - 1u;let source=at.y*p.countNodeCells + column.x - p.countFirstCell;let dest=at.y*p.priceNodeWords + column.z - p.priceFirstWord;let totalsAt=dest + 5u*p.kinds*cuts;let errorAt=totalsAt + 2u*p.kinds;var hist=0u;var bad=false;for(var b=0u;b < column.y;b=b + 1u){let v=counts[source +(kind*column.y + b)*p.alphabet + symbol];if(v > n||hist > n - min(v,n)){bad=true;}if(!bad){hist=hist + v;}}if(bad||hist !=reference[at.y*cells + item]){atomicOr(&scratch[errorAt],1u);return;}accumulate(totalsAt + 2u*kind,vec2u(hist,0u));var low=0u;for(var b=0u;b < cuts;b=b + 1u){low=low + counts[source +(kind*column.y + b)*p.alphabet + symbol];let high=hist - low;let priceAt=dest +(kind*cuts + b)*5u;accumulate(priceAt,add64(mul64(low,raw[symbol]),neg64(table[low])));accumulate(priceAt + 2u,add64(mul64(high,raw[symbol]),neg64(table[high])));atomicAdd(&scratch[priceAt + 4u],low);}}`;
 
-const columnShader = workgroup => INT_WGSL + parameters + MA_RECORDS_WGSL +  `
-@group(0) @binding(1) var<storage, read> columns: array<vec4u>;
-@group(0) @binding(2) var<storage, read> table: array<vec2u>;
-@group(0) @binding(3) var<storage, read> totals: array<u32>;
-@group(0) @binding(4) var<storage, read_write> scratch: array<atomic<u32>>;
-@group(0) @binding(5) var<storage, read_write> result: array<Record>;
-var<workgroup> choices: array<Record, ${workgroup}>;
-fn pairAt(at: u32) -> vec2u { return vec2u(atomicLoad(&scratch[at]), atomicLoad(&scratch[at + 1u])); }
-@compute @workgroup_size(${workgroup})
-fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: vec3u) {
-  if (group.x >= p.columns || group.y >= p.nodes) { return; }
-  let columnId = p.firstColumn + group.x; let column = columns[columnId];
-  let n = totals[group.y]; var chosen = absent();
-  if (n >= 64u && column.y != 0u) {
-    let cuts = column.y - 1u;
-    let base = group.y * p.priceNodeWords + column.z - p.priceFirstWord;
-    let totalsAt = base + 5u * p.kinds * cuts;
-    var bad = atomicLoad(&scratch[totalsAt + 2u * p.kinds]) != 0u;
-    for (var k = 0u; k < p.kinds; k = k + 1u) {
-      let t = pairAt(totalsAt + 2u * k); if (t.x != n || t.y != 0u) { bad = true; }
-    }
-    if (bad) { chosen = invalid(); }
-    else {
-      for (var b = local.x; b < cuts; b = b + ${workgroup}u) {
-        let low = atomicLoad(&scratch[base + b * 5u + 4u]);
-        var previous = 0u;
-        if (b != 0u) { previous = atomicLoad(&scratch[base + (b - 1u) * 5u + 4u]); }
-        var consistent = low <= n && previous <= low;
-        for (var k = 1u; k < p.kinds; k = k + 1u) {
-          if (atomicLoad(&scratch[base + (k * cuts + b) * 5u + 4u]) != low) { consistent = false; }
-        }
-        if (!consistent) { chosen = invalid(); continue; }
-        // The last physical bin is not a cut. An empty moved bin is ineligible.
-        if (low == previous || low < 24u || n - low < 24u) { continue; }
-        var candidate = Record(columnId, b, 0u, 0u, vec2u(0u), vec2u(0u));
-        for (var k = 0u; k < p.kinds; k = k + 1u) {
-          let at = base + (k * cuts + b) * 5u;
-          let lo = add64(table[low], pairAt(at));
-          let hi = add64(table[n - low], pairAt(at + 2u));
-          // Each side has its own strict comparison; indices are candidate
-          // positions, not predictor numbers. Candidate zero initializes it.
-          if (k == 0u || less64(lo, candidate.loBits)) { candidate.loBits = lo; candidate.loSelected = k; }
-          if (k == 0u || less64(hi, candidate.hiBits)) { candidate.hiBits = hi; candidate.hiSelected = k; }
-        }
-        chosen = winner(chosen, candidate);
-      }
-    }
-  }
-  choices[local.x] = chosen; workgroupBarrier();
-  for (var stride = ${workgroup / 2}u; stride != 0u; stride = stride >> 1u) {
-    if (local.x < stride) { choices[local.x] = winner(choices[local.x], choices[local.x + stride]); }
-    workgroupBarrier();
-  }
-  if (local.x == 0u) { result[group.y * p.columns + group.x] = choices[0]; }
-}
-`;
+const columnShader = workgroup => INT_WGSL + parameters + MA_RECORDS_WGSL +  `@group(0)@binding(1)var<storage,read> columns:array<vec4u>;@group(0)@binding(2)var<storage,read> table:array<vec2u>;@group(0)@binding(3)var<storage,read> totals:array<u32>;@group(0)@binding(4)var<storage,read_write> scratch:array<atomic<u32>>;@group(0)@binding(5)var<storage,read_write> result:array<Record>;var<workgroup> choices:array<Record,${workgroup}>;fn pairAt(at:u32)->vec2u{return vec2u(atomicLoad(&scratch[at]),atomicLoad(&scratch[at + 1u]));}@compute @workgroup_size(${workgroup})fn main(@builtin(workgroup_id)group:vec3u,@builtin(local_invocation_id)local:vec3u){if(group.x >=p.columns||group.y >=p.nodes){return;}let columnId=p.firstColumn + group.x;let column=columns[columnId];let n=totals[group.y];var chosen=absent();if(n >=64u&&column.y !=0u){let cuts=column.y - 1u;let base=group.y*p.priceNodeWords + column.z - p.priceFirstWord;let totalsAt=base + 5u*p.kinds*cuts;var bad=atomicLoad(&scratch[totalsAt + 2u*p.kinds])!=0u;for(var k=0u;k < p.kinds;k=k + 1u){let t=pairAt(totalsAt + 2u*k);if(t.x !=n||t.y !=0u){bad=true;}}if(bad){chosen=invalid();}else{for(var b=local.x;b < cuts;b=b +${workgroup}u){let low=atomicLoad(&scratch[base + b*5u + 4u]);var previous=0u;if(b !=0u){previous=atomicLoad(&scratch[base +(b - 1u)*5u + 4u]);}var consistent=low <=n&&previous <=low;for(var k=1u;k < p.kinds;k=k + 1u){if(atomicLoad(&scratch[base +(k*cuts + b)*5u + 4u])!=low){consistent=false;}}if(!consistent){chosen=invalid();continue;}if(low==previous||low < 24u||n - low < 24u){continue;}var candidate=Record(columnId,b,0u,0u,vec2u(0u),vec2u(0u));for(var k=0u;k < p.kinds;k=k + 1u){let at=base +(k*cuts + b)*5u;let lo=add64(table[low],pairAt(at));let hi=add64(table[n - low],pairAt(at + 2u));if(k==0u||less64(lo,candidate.loBits)){candidate.loBits=lo;candidate.loSelected=k;}if(k==0u||less64(hi,candidate.hiBits)){candidate.hiBits=hi;candidate.hiSelected=k;}}chosen=winner(chosen,candidate);}}}choices[local.x]=chosen;workgroupBarrier();for(var stride=${workgroup / 2}u;stride !=0u;stride=stride >> 1u){if(local.x < stride){choices[local.x]=winner(choices[local.x],choices[local.x + stride]);}workgroupBarrier();}if(local.x==0u){result[group.y*p.columns + group.x]=choices[0];}}`;
 
-const mergeShader = workgroup => INT_WGSL + parameters + MA_RECORDS_WGSL +  `
-@group(0) @binding(1) var<storage, read> columns: array<Record>;
-@group(0) @binding(2) var<storage, read_write> best: array<Record>;
-var<workgroup> choices: array<Record, ${workgroup}>;
-@compute @workgroup_size(${workgroup})
-fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: vec3u) {
-  if (group.x >= p.nodes) { return; }
-  var chosen = absent();
-  for (var c = local.x; c < p.columns; c = c + ${workgroup}u) {
-    chosen = winner(chosen, columns[group.x * p.columns + c]);
-  }
-  choices[local.x] = chosen; workgroupBarrier();
-  for (var stride = ${workgroup / 2}u; stride != 0u; stride = stride >> 1u) {
-    if (local.x < stride) { choices[local.x] = winner(choices[local.x], choices[local.x + stride]); }
-    workgroupBarrier();
-  }
-  if (local.x == 0u) { best[group.x] = winner(best[group.x], choices[0]); }
-}
-`;
+const mergeShader = workgroup => INT_WGSL + parameters + MA_RECORDS_WGSL +  `@group(0)@binding(1)var<storage,read> columns:array<Record>;@group(0)@binding(2)var<storage,read_write> best:array<Record>;var<workgroup> choices:array<Record,${workgroup}>;@compute @workgroup_size(${workgroup})fn main(@builtin(workgroup_id)group:vec3u,@builtin(local_invocation_id)local:vec3u){if(group.x >=p.nodes){return;}var chosen=absent();for(var c=local.x;c < p.columns;c=c +${workgroup}u){chosen=winner(chosen,columns[group.x*p.columns + c]);}choices[local.x]=chosen;workgroupBarrier();for(var stride=${workgroup / 2}u;stride !=0u;stride=stride >> 1u){if(local.x < stride){choices[local.x]=winner(choices[local.x],choices[local.x + stride]);}workgroupBarrier();}if(local.x==0u){best[group.x]=winner(best[group.x],choices[0]);}}`;
 
 export async function createMAPricer(device, suppliedLayout, prices, {signal} = {}) {
   const started = performance.now(), made = []; let destroyed = false, activeGroup = null;

@@ -3,7 +3,7 @@ import {encodeWithField} from './search.mjs';
 import {SETTINGS} from './settings.mjs';
 import {encodeToScore} from './encode-to-score.mjs';
 import {gpuMeasure, browserDecoder} from './gpu-measure.mjs';
-import {GpuNativeSsimulacra2} from '../gpu-ssimulacra2-native.mjs';
+import {GpuNativeSsimulacra2} from './gpu-ssimulacra2-native.mjs';
 import {GpuButteraugli} from './gpu-butteraugli.mjs';
 import {ssimulacra2} from './ssimulacra2.mjs';
 import {butteraugli, butteraugliReference} from './butteraugli.mjs';

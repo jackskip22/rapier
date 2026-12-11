@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: MIT
-import {s2CellSums} from './s2-cells.mjs';
-import {bandedRGBA} from './photo-reconstruct-bands.mjs';
+import {s2CellSums, s2CellStream} from './s2-cells.mjs';
+import {bandedRGBA, bandedRGBAStream} from './photo-reconstruct-bands.mjs';
 import {rebuildPicture} from './photo-rebuild.mjs';
-import {rebuildKernels} from './rebuild-kernels.mjs';
+import {rebuildKernels, releaseRebuildKernels} from './rebuild-kernels.mjs';
 import {xybKernelConstants} from './vardct-render-base.mjs';
 import {DEFAULT_OPSIN} from './opsin.mjs';
 import {nativeTables, nativeByte} from './photo-output.mjs';
-import {trialDue, tryStage, leftDevice, phoneLumaSkip} from './device-trial.mjs';
+import {trialDue, tryStage, leftDevice, phoneLumaSkip, currentDeviceGeneration} from './device-trial.mjs';
+import {retainsWhole, ONE_PLANE_BYTES, smallHost} from './memory-device.mjs';
+import {shrinkSharedKernels} from './kernel-runtime.mjs';
+import {dropTransientPools} from './call-scope.mjs';
+import {phoneGpuOn, ipRebuildCells} from './int-phone.mjs';
 
 export function* pictureCellSums(picture, reference, width, height, yOnly, held, fuse = false) {
   const pixels = width * height, refBytes = reference?.rgba;
   const canGpuCells = !!(refBytes && (refBytes instanceof Uint8Array || refBytes instanceof Uint8ClampedArray) && width >= 8 && height >= 8);
+  if (phoneGpuOn() && picture?._ipPacked && canGpuCells) {
+    const gpuSums = yield {gpu: {kind: 'phone-rebuild-cells', image: picture, reference: refBytes, yOnly, held: held.cells}};
+    return gpuSums ?? ipRebuildCells(picture, reference, yOnly);
+  }
   let rgba = null;
   if (canGpuCells && !leftDevice('photo-rebuild', pixels) && !trialDue('photo-rebuild', pixels)) {
     held.constants ??= xybKernelConstants(DEFAULT_OPSIN.inverseMatrix.map(Math.fround), DEFAULT_OPSIN.opsinBiases, 255);
@@ -25,6 +33,19 @@ export function* pictureCellSums(picture, reference, width, height, yOnly, held,
     const streamed = yield* picture.zoneSteps(yOnly);
     if (streamed?.scales) return streamed;
     rgba = streamed;
+  }
+  if (!rgba && canGpuCells && smallHost() && !retainsWhole(pixels, ONE_PLANE_BYTES) && pixels > 1048576 &&
+      (currentDeviceGeneration() === 0 || leftDevice('s2-cells', pixels) || phoneLumaSkip(pixels, yOnly))) {
+    const stream = s2CellStream(reference, width, height, yOnly, false, true, undefined, true);
+    for (let s0 = 0; s0 < height; s0 += 64) {
+      bandedRGBAStream(picture, 64, (y, rows, band) => stream.push(y, rows, band), s0, Math.min(height, s0 + 64));
+      if ((s0 & 255) === 0) yield 0;
+    }
+    picture = null;
+    releaseRebuildKernels();
+    dropTransientPools();
+    shrinkSharedKernels();
+    return stream.finish(null);
   }
   rgba ??= bandedRGBA(picture);
   picture = null;

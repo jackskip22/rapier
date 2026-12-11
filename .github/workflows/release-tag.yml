@@ -33,13 +33,15 @@ jobs:
             git push origin "refs/tags/$tag"
             echo "tagged $tag at $GITHUB_SHA"
           fi
-          # The plug-ins repository also tags cdn-v<version>: a commit off main holding only the files a page fetches from the CDN
-          # (the prefixes in cdn-paths.txt, at the paths main has them). jsDelivr serves one ref only under 50 MiB, and every route
-          # names this tag. An existing cdn tag is never moved: it must hold the tree this commit yields.
-          if git cat-file -e "$GITHUB_SHA:cdn-paths.txt" 2>/dev/null; then
-            cdn="cdn-$tag"
+          # The plug-ins repository also tags cdn-v<version> and cdn-g-v<version> (the Gallery): each a commit off main holding only the
+          # files a page fetches from the CDN under the prefixes its list names (cdn-paths.txt, cdn-gallery-paths.txt), at the paths main
+          # has them. jsDelivr serves one ref only under 50 MB, and every route names the tag that holds its file. An existing cdn tag is
+          # never moved: it must hold the tree this commit yields.
+          for pair in "cdn-paths.txt cdn-$tag" "cdn-gallery-paths.txt cdn-g-$tag"; do
+            list=${pair%% *}; cdn=${pair#* }
+            if ! git cat-file -e "$GITHUB_SHA:$list" 2>/dev/null; then continue; fi
             index=$(mktemp -u)
-            git show "$GITHUB_SHA:cdn-paths.txt" > "$index.paths"
+            git show "$GITHUB_SHA:$list" > "$index.paths"
             git ls-tree -r -z "$GITHUB_SHA" | python3 -I -c 'import sys; keep=open(sys.argv[1]).read().split(); out=sys.stdout.buffer; [out.write(m[0].split()[0]+b" "+m[0].split()[2]+b"\t"+m[1]+b"\0") for m in (r.split(b"\t",1) for r in sys.stdin.buffer.read().split(b"\0") if r) if any(m[1].decode().startswith(p) for p in keep)]' "$index.paths" | GIT_INDEX_FILE="$index" git update-index -z --index-info
             tree=$(GIT_INDEX_FILE="$index" git write-tree)
             rm -f "$index" "$index.paths"
@@ -49,12 +51,12 @@ jobs:
               if [ "$(git rev-parse FETCH_HEAD^{tree})" != "$tree" ]; then echo "::error::$cdn already holds another tree than $GITHUB_SHA yields"; exit 1; fi
               echo "$cdn already holds the tree of $GITHUB_SHA"
             else
-              commit=$(GIT_AUTHOR_NAME=rapier.website GIT_AUTHOR_EMAIL=noreply@rapier.website GIT_COMMITTER_NAME=rapier.website GIT_COMMITTER_EMAIL=noreply@rapier.website git commit-tree "$tree" -p "$GITHUB_SHA" -m "Rapier $version: the files a page fetches from the CDN")
+              commit=$(GIT_AUTHOR_NAME=rapier.website GIT_AUTHOR_EMAIL=noreply@rapier.website GIT_COMMITTER_NAME=rapier.website GIT_COMMITTER_EMAIL=noreply@rapier.website git commit-tree "$tree" -p "$GITHUB_SHA" -m "Rapier $version: the files a page fetches from the CDN ($list)")
               git tag "$cdn" "$commit"
               git push origin "refs/tags/$cdn"
               echo "tagged $cdn at $commit"
             fi
-          fi
+          done
           # The release lists rapier-linux as recorded, and the newest release is always "latest".
           if [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GH_TOKEN:-}" ]; then
             set --

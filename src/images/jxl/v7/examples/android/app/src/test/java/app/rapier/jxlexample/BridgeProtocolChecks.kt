@@ -137,6 +137,45 @@ internal fun runBridgeProtocolChecks(): Int {
         check(!protocol.ready)
         check(protocol.receive(BridgeProtocol.Frame.Binary(jxl)) == BridgeProtocol.Event.None)
     }
+    scenario {
+        val protocol = BridgeProtocol()
+        val workerFail = protocol.receive(BridgeProtocol.Frame.Error("", "JXL_BRIDGE", "encoder.mjs could not load."))
+        check(workerFail is BridgeProtocol.Event.Failed && workerFail.code == "JXL_BRIDGE" && workerFail.fatal && workerFail.message.contains("encoder.mjs") && !protocol.ready)
+        val pageFail = protocol.receive(BridgeProtocol.Frame.Error("", "JXL_BRIDGE", "encoder.html could not load: SyntaxError"))
+        check(pageFail is BridgeProtocol.Event.Failed && pageFail.code == "JXL_BRIDGE" && pageFail.fatal && pageFail.message.contains("encoder.html") && !protocol.ready)
+    }
+    scenario {
+        val protocol = session()
+        val result = protocol.receive(BridgeProtocol.Frame.Error("current", "JXL_BRIDGE", "jpegxl/animation.mjs could not load."))
+        check(result is BridgeProtocol.Event.Failed && result.code == "JXL_BRIDGE" && !result.fatal && result.message.contains("jpegxl/animation.mjs") && protocol.ready)
+        protocol.begin("next", BridgeProtocol.Mode.JPEG, originalHash)
+    }
+    scenario {
+        val protocol = BridgeProtocol()
+        val htmlFail = protocol.assetFailed("/assets/encoder.html")
+        check(htmlFail.code == "JXL_BRIDGE" && htmlFail.fatal && htmlFail.message.contains("encoder.html") && !protocol.ready)
+        val workerFail = protocol.assetFailed("/assets/encoder.mjs", "ERR_FILE_NOT_FOUND")
+        check(workerFail.code == "JXL_BRIDGE" && workerFail.fatal && workerFail.message.contains("encoder.mjs") && workerFail.message.contains("ERR_FILE_NOT_FOUND"))
+        val headersFail = protocol.assetFailed("headers.json", "missing")
+        check(headersFail.code == "JXL_BRIDGE" && headersFail.fatal && headersFail.message.contains("headers.json"))
+        val emptyFail = protocol.assetFailed("/assets/")
+        check(emptyFail.code == "JXL_BRIDGE" && emptyFail.message.contains("encoder.html"))
+    }
+    scenario {
+        check(BridgeProtocol.assetMimeType("/assets/encoder.mjs", "text/plain") == "application/javascript")
+        check(BridgeProtocol.assetMimeType("/assets/jpegxl/animation.MJS?v=1", "text/plain") == "application/javascript")
+        check(BridgeProtocol.assetMimeType("/assets/helper.js", "text/plain") == "application/javascript")
+        check(BridgeProtocol.assetMimeType("/assets/encoder.html", "text/plain") == "text/html")
+        check(BridgeProtocol.assetMimeType("/assets/jpegxl/decode.wasm", "application/octet-stream") == "application/wasm")
+        check(BridgeProtocol.assetMimeType("/assets/headers.json", "application/json") == "application/json")
+    }
+    scenario {
+        val cold = BridgeProtocol()
+        val timedOut = cold.readyTimedOut()
+        check(timedOut is BridgeProtocol.Event.Failed && timedOut.code == "JXL_BRIDGE" && timedOut.fatal && timedOut.message.contains("encoder.html") && !cold.ready)
+        val readyProtocol = session()
+        check(readyProtocol.readyTimedOut() == BridgeProtocol.Event.None && readyProtocol.ready)
+    }
     return checks
 }
 

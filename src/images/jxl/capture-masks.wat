@@ -1388,7 +1388,6 @@
   (local.set $e (f64.mul (f64.const 255) (f64.min (f64.const 1) (f64.max (f64.const 0) (local.get $e)))))
   (local.set $t (f64.floor (local.get $e)))
   (i32.trunc_f64_s (select (f64.add (local.get $t) (f64.const 1)) (local.get $t) (f64.ge (f64.sub (local.get $e) (local.get $t)) (f64.const 0.5)))))
-(func (export "rgbaLevel") (param $v f64) (result i32) (call $levelExact (local.get $v)))
 (func $levelOf (param $v f64) (param $T i32) (param $S i32) (param $wide i32) (result i32)
   (local $lo i32) (local $hi i32) (local $mid i32) (local $k i32) (local $a f64) (local $b f64)
   (if (i32.eqz (local.get $wide)) (then
@@ -1471,3 +1470,37 @@
     (local.set $y (i32.add (local.get $y) (i32.const 1)))
     (br $ys)))
   )
+
+;; capture-smooth.mjs in-place bit-flag gap close, border flood and hole fill over a padded stride-s grid.
+(func $sOpen (param $sp i32) (param $p i32) (result i32)
+  (if (i32.eqz (i32.load8_u (local.get $p))) (then
+    (i32.store8 (local.get $p) (i32.const 4))
+    (i32.store (local.get $sp) (local.get $p))
+    (local.set $sp (i32.add (local.get $sp) (i32.const 4)))))
+  (local.get $sp))
+(func (export "smoothClose") (param $g i32) (param $s i32) (param $m i32) (param $q i32)
+  (local $p i32) (local $e i32) (local $d i32)
+  (memory.fill (local.get $g) (i32.const 4) (local.get $s))
+  (memory.fill (i32.sub (local.tee $e (i32.add (local.get $g) (local.get $m))) (local.get $s)) (i32.const 4) (local.get $s))
+  (local.set $p (i32.add (local.get $g) (local.tee $d (i32.shl (local.get $s) (i32.const 1)))))
+  (local.set $m (i32.sub (local.get $e) (local.get $d)))
+  (loop $gap
+    (if (i32.and (i32.const 1) (i32.or
+          (i32.and (i32.load8_u (i32.sub (local.get $p) (i32.const 1)))
+            (i32.or (i32.load8_u offset=1 (local.get $p)) (i32.load8_u offset=2 (local.get $p))))
+          (i32.and (i32.load8_u (i32.sub (local.get $p) (local.get $s)))
+            (i32.or (i32.load8_u (i32.add (local.get $p) (local.get $s)))
+              (i32.load8_u (i32.add (local.get $p) (local.get $d)))))))
+      (then (i32.store8 (local.get $p) (i32.or (i32.load8_u (local.get $p)) (i32.const 2)))))
+    (br_if $gap (i32.lt_u (local.tee $p (i32.add (local.get $p) (i32.const 1))) (local.get $m))))
+  (local.set $m (call $sOpen (local.get $q) (i32.add (local.get $g) (local.get $s))))
+  (loop $bfs
+    (local.set $p (i32.load (local.tee $m (i32.sub (local.get $m) (i32.const 4)))))
+    (local.set $m (call $sOpen (call $sOpen (call $sOpen (call $sOpen (local.get $m)
+      (i32.sub (local.get $p) (i32.const 1))) (i32.add (local.get $p) (i32.const 1)))
+      (i32.sub (local.get $p) (local.get $s))) (i32.add (local.get $p) (local.get $s))))
+    (br_if $bfs (i32.gt_u (local.get $m) (local.get $q))))
+  (local.set $p (local.get $g))
+  (loop $inv
+    (i32.store8 (local.get $p) (i32.lt_u (i32.load8_u (local.get $p)) (i32.const 4)))
+    (br_if $inv (i32.lt_u (local.tee $p (i32.add (local.get $p) (i32.const 1))) (local.get $e)))))

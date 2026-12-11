@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 import {shown} from './photo-shown.mjs';
+import {WRITE_BOUND} from './vardct.mjs';
+import {offloading} from './offload.mjs';
+import {progressiveWritten} from './progressive-mode.mjs';
 import {closedLoopFieldSteps} from './aq.mjs';
 import {closedLoopStrategySteps} from './varblock-measured.mjs';
 import {meets, qualitySteps} from './photo-quality-search.mjs';
@@ -50,7 +53,7 @@ export function* candidateImageSteps(provider, name, quality, decisions) {
 }
 
 
-export function* scoreSteps(provider, target, {candidates = CANDIDATES, effort = 7, start = 85, aq = AQ, ids = VARBLOCK_IDS, lambda = 1, field = true, targetDoubt = null, initial = null, reuseDecisions = true, pooled = false, exactSize = false, measureSteps = null, libjxlOf = null, seen = null, knownField: knownFieldIn = null, lowerBound = null} = {}) {
+export function* scoreSteps(provider, target, {candidates = CANDIDATES, effort = 7, start = 85, aq = AQ, ids = VARBLOCK_IDS, lambda = 1, field = true, targetDoubt = null, initial = null, reuseDecisions = true, pooled = false, exactSize = false, measureSteps = null, seen = null, knownField: knownFieldIn = null, lowerBound = null, incumbent = Infinity} = {}) {
   const knownField = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : knownFieldIn;
   if (provider.width < 8 || provider.height < 8)
     candidates = candidates.filter(name => candidateApplies(name, provider.width, provider.height));
@@ -83,24 +86,39 @@ export function* scoreSteps(provider, target, {candidates = CANDIDATES, effort =
       gaborishQuality = best.quality;
       const {output, ...probe} = best; gaborish = {...probe, imageAt};
     }
-    const candidate = {candidate: name, quality: best.quality, imageAt, ...(!CAPTURE_PHOTO && {decisions}), ...best.scores, pass: meets(best.scores, target),
+    const candidate = {candidate: name, quality: best.quality, imageAt, ...(!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && {decisions}), ...best.scores, pass: meets(best.scores, target),
       bestObserved: {candidate: name, ...best.bestObserved}};
     if (measureSteps) {
+      const setField = () => { if (!knownField.ready) Object.assign(knownField, {ready: true, start: gaborishQuality, recipe: recipeKey(gaborishQuality), field: decisions.field, quality: best.quality, scores: best.scores, bestObserved: best.bestObserved, outputs: new Map()}); };
       const unwritten = !best.output || !best.output.bytes && best.output.effort === effort || best.output.bytes && best.output.effort !== effort;
-      let made = null;
-      if (unwritten && lowerBound && outputWinner && !journaling() && (outputWinner.pass && !candidate.pass
-        || outputWinner.pass === candidate.pass && (yield* lowerBound(made = yield* imageAt(best.quality), effort, outputWinner.size)))) {
-        found.push(candidate);
-        continue;
+      let made = null, writeCap = Infinity;
+      if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && unwritten && lowerBound && !journaling()) {
+        writeCap = candidate.pass ? (outputWinner?.pass ? Math.min(incumbent, outputWinner.size) : incumbent) : outputWinner && !outputWinner.pass ? outputWinner.size : Infinity;
+        if (outputWinner?.pass && !candidate.pass || writeCap < Infinity && (yield* lowerBound(made = yield* imageAt(best.quality), effort, writeCap))) {
+          if (name === 'field' && knownField) setField();
+          found.push(candidate);
+          continue;
+        }
       }
       if (unwritten) {
-        const write = function* () { const image = made ?? (yield* imageAt(best.quality)); made = null; return shown(yield* provider.write(image, effort, {pass: true}), image); };
-        best.output = {...best.output, effort, bytes: journaling() ? yield* stage('candidate-file', write) : yield* write()};
+        const write = function* () {
+          let image = made ?? (yield* imageAt(best.quality)); made = null;
+          const useCap = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && writeCap < Infinity && lowerBound && !journaling() && !progressiveWritten() && !offloading('score-band') && !(name === 'field' && knownField);
+          if (useCap && image) image = {...image, [WRITE_BOUND]: writeCap};
+          const out = yield* provider.write(image, effort, {pass: true});
+          return out instanceof Uint8Array ? shown(out, image) : out;
+        };
+        const writtenOut = journaling() ? yield* stage('candidate-file', write) : yield* write();
+        if (!(writtenOut instanceof Uint8Array)) {
+          found.push(candidate);
+          continue;
+        }
+        best.output = {...best.output, effort, bytes: writtenOut};
       }
       if (!(best.output?.bytes instanceof Uint8Array) || best.output.effort !== effort)
         throw fault('JXL_INTERNAL', 'photo-search:candidate');
       if (name === 'field' && knownField && !journaling()) {
-        if (!knownField.ready) Object.assign(knownField, {ready: true, start: gaborishQuality, recipe: recipeKey(gaborishQuality), field: decisions.field, quality: best.quality, scores: best.scores, bestObserved: best.bestObserved, outputs: new Map()});
+        setField();
         if (knownField.start === gaborishQuality && knownField.recipe === recipeKey(gaborishQuality)) knownField.outputs.set(effort, best.output.bytes);
       }
       candidate.size = best.output.bytes.length;
@@ -128,7 +146,7 @@ export function* scoreSteps(provider, target, {candidates = CANDIDATES, effort =
     return journaling() && !pooled ? yield* stage('candidate-file', write) : yield* write();
   };
   let chosen, bytes;
-  if (measureSteps) { chosen = outputWinner; bytes = chosen.output.bytes; }
+  if (measureSteps) { if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && !outputWinner) return null; chosen = outputWinner; bytes = chosen.output.bytes; if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && lowerBound && !journaling() && chosen.pass && bytes.length >= incumbent) return null; }
   else if (completeFiles) for (const f of pool) {
     const encoded = yield* encode(f); f.size = encoded.length;
     if (!bytes || encoded.length < bytes.length) { chosen = f; bytes = encoded; }
@@ -139,10 +157,9 @@ export function* scoreSteps(provider, target, {candidates = CANDIDATES, effort =
   }
   const {output, ...selected} = chosen;
   const sameField = chosen.candidate === 'field' && knownField?.ready && knownField.quality === chosen.quality && knownField.start === gaborishQuality && knownField.recipe === recipeKey(gaborishQuality);
-  const useKnownLibjxl = sameField && knownField.libjxlScore !== undefined && !journaling();
-  const libjxlScore = useKnownLibjxl ? knownField.libjxlScore : (libjxlOf && chosen.imageAt ? yield* libjxlOf(yield* chosen.imageAt(chosen.quality), bytes) : undefined);
-  if (sameField && libjxlScore !== undefined && !journaling()) knownField.libjxlScore = libjxlScore;
-  return {...selected, bytes, size: bytes.length, ...(libjxlScore !== undefined && {libjxlScore}), imageAt: undefined, cells: undefined, blocks: undefined,
+  const held = sameField && knownField.held && !journaling() || !!chosen.imageAt;
+  if (sameField && held && !journaling()) knownField.held = true;
+  return {...selected, bytes, size: bytes.length, ...(held && {held}), imageAt: undefined, cells: undefined, blocks: undefined,
     tried: found.map(({imageAt, cells, blocks, output, decisions, ...rest}) => rest)};
 }
 

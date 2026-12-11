@@ -11,17 +11,20 @@ export const settledAll = promises => Promise.allSettled(promises).then(results 
 });
 
 function start(file) {
+  const threads = file.url && file.role && (typeof Worker !== 'function' || typeof document === 'undefined' && typeof WorkerGlobalScope === 'undefined') ? nodeThreads() : undefined;
+  if (threads?.Worker) {
+    const flags = Array.isArray(globalThis.process?.execArgv) ? globalThis.process.execArgv : [];
+    const execArgv = flags.some(flag => flag.startsWith('--input-type')) ? flags.filter(flag => !flag.startsWith('--input-type')) : undefined;
+    const worker = new threads.Worker(file.url(), {execArgv, workerData: file.role});
+    return {post: (message, transfer) => worker.postMessage(message, transfer), end: () => worker.terminate(), hold: on => on ? worker.ref?.() : worker.unref?.(),
+      listen: (receive, fail) => { worker.on('message', receive); worker.on('error', fail); worker.on('exit', fail); }};
+  }
   if (typeof Worker === 'function') {
     const worker = startWorker(file);
     return {post: (message, transfer) => worker.postMessage(message, transfer), end: () => worker.terminate(), hold() {},
       listen: (receive, fail) => { worker.onmessage = event => receive(event.data); worker.onerror = event => { event?.preventDefault?.(); fail(); }; }};
   }
-  const threads = nodeThreads();
-  if (!threads) return null;
-  const flags = globalThis.process.execArgv, execArgv = flags.some(flag => flag.startsWith('--input-type')) ? flags.filter(flag => !flag.startsWith('--input-type')) : undefined;
-  const worker = new threads.Worker(file.url(), {execArgv, workerData: file.role});
-  return {post: (message, transfer) => worker.postMessage(message, transfer), end: () => worker.terminate(), hold: on => on ? worker.ref() : worker.unref(),
-    listen: (receive, fail) => { worker.on('message', receive); worker.on('error', fail); worker.on('exit', fail); }};
+  return null;
 }
 
 export function groupHelpers(file) {
@@ -46,7 +49,7 @@ export function groupHelpers(file) {
       } finally { clearTimeout(timer); }
       return member.host.end();
     })();
-    retired.catch(() => {});
+    retired.then(() => { const at = pool.retiring.indexOf(retired); if (at >= 0) pool.retiring.splice(at, 1); }, () => {});
     pool.retiring.push(retired);
     pool.members.splice(pool.members.indexOf(member), 1);
     member.ready(false);

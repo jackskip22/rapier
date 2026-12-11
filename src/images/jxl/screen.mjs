@@ -8,7 +8,7 @@ import {ALPHABET, leaf, writeTree, writeModularHeader, writeChannelHistograms} f
 import {writeCaptureStream} from './capture-modular-stream.mjs';
 import {planeFill} from './lossless.mjs';
 
-export {CAPTURE_FLAT, flatSamples, sharedFlatSamples, flatSampleAt, flatSampleX, flatSampleY, FLAT, screenLike, flatSurround, tilesFit} from './screen-samples.mjs';
+export {CAPTURE_FLAT, flatSamples, sharedFlatSamples, flatSampleAt, flatSampleX, flatSampleY, FLAT, screenLike, flatSurround, tilesFit, screenFlatShortCircuit, screenCardPeel} from './screen-samples.mjs';
 
 const screenValueAt = (rgba, i, c, shape) => rgba[i + (shape.colour === 1 && c === 1 ? 3 : c)];
 const screenPacked = (rgba, i) => (rgba[i] + rgba[i + 1] * 256 + rgba[i + 2] * 65536 + rgba[i + 3] * 16777216) >>> 0;

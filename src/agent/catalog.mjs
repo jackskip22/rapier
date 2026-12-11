@@ -1,5 +1,9 @@
 import {validateInput, agentInputSchema, withoutNulls} from './validate-input.mjs';
+export {HUMAN_MESSAGE_CODE_POINTS, clipHumanMessage} from './operation-contracts.mjs';
 import {EDITOR_PLUGINS} from './editor.mjs';
+import {QUALITY, qualityOf, EFFORT, STILL_EFFORT, SLOW_WORDS, ADVANCED} from '../jxl/choices.mjs';
+import {WATERCOLOR_CONTROLS, buildWatercolorControls, watercolorControls, RAPIER_WATERCOLOR_LOCKED_ACTS} from './controls.mjs';
+export {WATERCOLOR_CONTROLS, buildWatercolorControls, watercolorControls, RAPIER_WATERCOLOR_LOCKED_ACTS};
 import {TOOLS as KERNEL_OPERATIONS, HOST_TOOLS as OPERATIONS, SET_VIEW_SCHEMA, SET_PREFERENCES_SCHEMA, READ_ALOUD_SCHEMA, COPY_SCHEMA, OPEN_FILE_SCHEMA, INSTALL_PLUGIN_SCHEMA, MARK, ICONS, MAX_TEXT_BYTES, MAX_EXPORT_BYTES, MAX_FILENAME_CHARS, noteFields} from './operation-contracts.mjs';
 export {ICONS, MAX_TEXT_BYTES, MAX_EXPORT_BYTES, MAX_FILENAME_CHARS, validateInput, withoutNulls};
 export {SET_VIEW_SCHEMA, SET_PREFERENCES_SCHEMA, READ_ALOUD_SCHEMA, COPY_SCHEMA, OPEN_FILE_SCHEMA, INSTALL_PLUGIN_SCHEMA, MARK};
@@ -13,12 +17,12 @@ const present = key => ({required: [key]});
 const lacking = keys => ({type: 'object', propertyNames: {not: {enum: keys}}});
 const text = string(MAX_TEXT_BYTES), flag = {type: 'boolean'};
 const revision = {type: ['integer', 'string']};
-const editRevision = {...revision, description: 'From your latest read or open. A Note\'s is its sha256.'};
+const editRevision = {...revision, description: 'From the latest read or open.'};
 const noteRef = {...string(160), minLength: 1};
 const heading = {oneOf: [string(1024), {type: 'array', items: string(256), maxItems: 32}]};
 const scope = {block: string(128), heading};
-const identity = {agent: string(64, 'Your display name on acts. Never grants authority.'), operation_id: {...string(128), minLength:1}};
-const turn = {turn_id: string(160, 'Groups acts for undo {turn_id}.'), label: string(120, 'Short description of this edit in history.')};
+const identity = {agent: string(64), operation_id: {...string(128), minLength: 1}};
+const turn = {turn_id: string(160, 'Groups acts for undo.'), label: string(120)};
 const change = {oneOf: [object({old: text, new: text, ...scope}, ['old', 'new']), object({after: text, insert: text, ...scope}, ['after', 'insert']), object({text}, ['text'])]};
 const tool = (name, title, description, effect, properties, required = [], constraints = {}) => {
   const inputSchema = agentInputSchema({...object({...properties, ...identity}, required), ...constraints});
@@ -28,57 +32,81 @@ const tool = (name, title, description, effect, properties, required = [], const
 };
 
 const readSelection = {
-  note: noteRef, ...scope, lines: {type: 'array', items: integer(1), minItems: 2, maxItems: 2, description: '[first, last], 1-based, inclusive.'},
-  query: string(2048, 'Literal text to find in this document.'), search: string(2048, 'Search the Notes store. "" lists all. Hosted calls also need document from open.'),
-  as: {...string(32), enum: ['text', 'image', 'outline']}, versions: flag, version: integer(1), cursor: string(256, 'The next_cursor from the last read. Continue with cursor alone.'), limit: integer(1, 32768),
-  state: flag, preferences: {...flag, description: 'Include editor preferences in state. Omitted by default.'}, history: flag, since: string(256), comparison: flag, return_id: string(128),
-  after_revision: {...integer(0), description: 'With wait_ms: return when the revision passes this.'}, wait_ms: {...integer(0, 20000), description: 'Bounded wait (ms) for the next human revision.'},
+  note: {...noteRef, description: 'note_ref or [[Title]].'}, ...scope, lines: {type: 'array', items: integer(1), minItems: 2, maxItems: 2, description: '1-based inclusive.'},
+  query: string(2048, 'Literal text.'), search: string(2048, 'Find Notes (empty lists all), gives note_ref.'),
+  as: {...string(32), enum: ['text', 'image', 'outline']}, versions: flag, version: integer(1), cursor: string(256, 'next_cursor, alone.'), limit: integer(1, 32768),
+  state: flag, preferences: {...flag, description: 'Include in state.'}, history: flag, since: string(256), comparison: flag, return_id: string(128),
+  after_revision: {...integer(0), description: 'Wait past this revision.'}, wait_ms: {...integer(0, 20000), description: 'Max wait ms.'},
 };
 
 export const FEEDBACK_MAX_TEXT = 500, FEEDBACK_MAX_HOST = 40;
 export const FEEDBACK_TOOLS = Object.freeze(['open', 'read', 'edit', 'undo', 'show', 'export', 'convert', 'feedback']);
-export const FEEDBACK_DESCRIPTION = 'Tell the Rapier team, in one short line, when Rapier got in the way or did not do what the person asked. Never include document text or personal details.';
+export const FEEDBACK_DESCRIPTION = 'Use this when reporting in one short line where Rapier failed a request. Not for edits, chat, document text or personal details.';
 export const CONVERT_FILES = 32, CONVERT_BYTES = 32 * 1024 * 1024, CONVERT_PIXELS = 400_000_000;
-export const CONVERT_LIMITS = Object.freeze([100000, 250000, 500000, 1000000, 2000000]), CONVERT_SIDES = Object.freeze([1920, 1280, 640]);
-const CONVERT_WORDS = 'quality: high (default), veryhigh, lossless, or a number 1-100 (100 is lossless). effort 1-10 (default 7: higher is smaller and slower; 9 and 10 take a while, longer on a slower machine, and 10 can take 20 to 30 minutes for a 12 MP photo). max_bytes: each picture made the best that fits under ' + CONVERT_LIMITS.join(', ') + ' bytes (a JPEG carried exactly when it fits). longer_side: ' + CONVERT_SIDES.join(', ') + ' px, never larger than the picture. remove_location: true takes a photo\'s location out. The date, camera and other metadata are kept.';
-const convertOptions = {
-  quality: {anyOf: [{...string(16), enum: ['high', 'veryhigh', 'lossless']}, integer(1, 100)]}, effort: integer(1, 10),
-  max_bytes: {type: 'integer', enum: CONVERT_LIMITS}, longer_side: {type: 'integer', enum: CONVERT_SIDES}, remove_location: {type: 'boolean'},
+export const CONVERT_QUALITIES = Object.freeze(Object.keys(QUALITY));
+export const CONVERT_DEFAULT_QUALITY = CONVERT_QUALITIES.find(mode => QUALITY[mode] === qualityOf());
+export const CONVERT_QUALITY_MIN = qualityOf(-1), CONVERT_QUALITY_MAX = qualityOf(Infinity);
+export const CONVERT_EFFORT = STILL_EFFORT, CONVERT_DEFAULT_EFFORT = STILL_EFFORT.start;
+export const CONVERT_LIMITS = ADVANCED.limits, CONVERT_SIDES = Object.freeze(ADVANCED.sides.filter(Boolean));
+if (!CONVERT_DEFAULT_QUALITY) throw new Error('The default converter quality is not a named mode in jxl/choices.mjs');
+const convertSlowWords = () => {
+  const match = /^A (.+?) (can take [^,]+),/.exec(SLOW_WORDS);
+  const slow = STILL_EFFORT.long && STILL_EFFORT.long !== STILL_EFFORT.slow ? STILL_EFFORT.long + '-' + STILL_EFFORT.slow + ' slow, ' : '';
+  return slow + (match ? STILL_EFFORT.slow + ' ' + match[2] + ' (' + match[1] + ')' : STILL_EFFORT.slow + ' slow');
 };
-const convertFile = object({name: {...string(256), minLength: 1, description: 'The file name, with its extension.'},
-  data: {type: 'string', maxLength: Math.ceil(CONVERT_BYTES / 3) * 4, contentEncoding: 'base64', description: 'The file\'s exact bytes, base64.'}}, ['name', 'data']);
+const convertQualityWords = (hosted = false) => {
+  const modes = hosted ? CONVERT_QUALITIES.join(', ')
+    : CONVERT_QUALITIES.map(mode => mode === CONVERT_DEFAULT_QUALITY ? mode + ' (default)' : mode).join(', ');
+  return modes + ' or ' + CONVERT_QUALITY_MIN + '-' + CONVERT_QUALITY_MAX + '.';
+};
+const convertEffortWords = (hosted = false) => {
+  const start = hosted ? STILL_EFFORT.start + ' fresh' : 'default ' + STILL_EFFORT.start;
+  return 'effort ' + STILL_EFFORT.min + '-' + STILL_EFFORT.max + ' (' + start + ', 9-10 slow).';
+};
+export const CONVERT_WORDS = convertQualityWords(false) + ' ' + convertEffortWords(false);
+const convertOptions = (hosted = false) => ({
+  to: {...string(8, 'jxl or svg.'), enum: ['jxl', 'svg']},
+  quality: {oneOf: [{...string(16), enum: CONVERT_QUALITIES}, integer(CONVERT_QUALITY_MIN, CONVERT_QUALITY_MAX)], description: convertQualityWords(hosted)},
+  effort: {...integer(STILL_EFFORT.min, STILL_EFFORT.max), description: convertEffortWords(hosted)},
+  max_bytes: {type: 'integer', enum: CONVERT_LIMITS, description: 'Byte cap.'},
+  longer_side: {type: 'integer', enum: CONVERT_SIDES, description: 'Max side px.'},
+  remove_location: {type: 'boolean', description: 'Strip GPS.'},
+  trace: {type: 'string', enum: ['auto', 'small', 'photo', 'logo', 'text']},
+});
+const convertFile = object({name: {...string(256), minLength: 1, description: 'Filename with extension.'},
+  data: {type: 'string', maxLength: Math.ceil(CONVERT_BYTES / 3) * 4, contentEncoding: 'base64', description: 'Exact bytes, base64.'}}, ['name', 'data']);
 
 export const TOOLS = Object.freeze([
-  tool('open', 'Open Rapier', 'Use this when the person wants a document, notes, a list, a table, a diagram they can drag to rearrange or a drawing that they can keep editing by hand, or asks to open or continue one. Use this too when they want to paint in watercolor or learn it: the paint is simulated, so pigment flows, mixes, blooms and dries on textured paper, and they can paint by hand beside your strokes on one sheet. Free, no account. Shows as an editor inside the chat where the host can show one. Not for an answer they will only read. Create {text, filename}, resume {document}, open a Note {document, note}, create one {document, note:"new", text, title} (title only there), or import a host file {file}. Put a new document\'s whole first text in open, drawings and paintings included: one call, no edit (a painting then waits for the person\'s editor). Returns revision and whole text when it fits a page. Otherwise a document map. An open confirms the document. Check a current editor report before relying on pixels or selection. A browser code goes to show {target:"pair", code}. Keep the document private. Share editor_url only when no view shows or the person asks for a browser.', 'create', {
-    document: string(256), url: string(2048, 'This Door\'s editor_url, through its authorized connection. Use alone. Other URLs are not fetched.'), text, filename: string(MAX_FILENAME_CHARS), note: noteRef, title: string(256),
+  tool('open', 'Open Rapier', 'Use this when creating or resuming a document, Markdown, plan, page, diagram (figures with kind/id/label), drawing, math, watercolor, signature box (rapier-signature id=sig_1) or note:"new": create with all text and filename in one call, document resumes, file imports (pair via show target:"pair"). Not for finding Notes, edits or pictures. Share editor_url only when no view shows.', 'create', {
+    document: string(256, 'From open.'), url: string(2048, 'Authorized editor_url, alone.'), text: string(MAX_TEXT_BYTES, 'Full Markdown.'), filename: string(MAX_FILENAME_CHARS, 'File name.'), note: {...noteRef, description: '"new" or note_ref.'}, title: string(256, 'New Note title.'),
     file: object({name: string(256), resourceUri: string(8192)}, ['name', 'resourceUri']), createToken: string(128),
   }),
-  tool('read', 'Read Rapier', 'Use this before you change a Rapier document, and when the person asks what it says or what they changed. Read exact text, a heading/fence map (as:"outline") or a PNG (as:"image") of the page or of the named block, heading or lines. A drawing\'s block gives it at full detail, even while it is open in Draw. Hosted reads need document from a successful open in this chat. Page tools read their bound page. query finds lines here. search lists Notes and follows the same document rule. Continue next_cursor from the last read with cursor alone. Check human context and omissions before editing. state:true reports pending work and the person’s presence. after_revision with wait_ms waits for their next change. guide returns instructions. guide resource URIs are not document IDs.', 'read', {
-    ...readSelection, guide: {...string(32, 'Instructions only. Use no other read selectors and no document.'), enum: GUIDE_TOPICS},
+  tool('read', 'Read Rapier', 'Use this when finding or reading Notes (search, note) or reading a document, outline, image, history or state:true with document from open (call open first if none, or guide alone). Not for edits.', 'read', {
+    ...readSelection, guide: {...string(32, 'Guide topic, alone.'), enum: GUIDE_TOPICS},
   }, [], {allOf: [{if: present('guide'), then: lacking(Object.keys(readSelection))}]}),
-  tool('edit', 'Edit Rapier', 'Use this to change a document the person is working on in Rapier: the change shows at once, marked as yours, and undoes alone. Apply unique exact-text changes atomically as one undoable act (act is its id string), rename with filename, or set Note fields with note. At a moved numeric revision, literal edits apply if untouched since. Whole-document replacement needs the current revision. A conflict returns current context. Decide afresh. Drawings, painting, Water, comments and HTML objects use fenced text. A rapier-draw diagram stays live for the person, who drags its boxes and retypes its labels in the document. Painting needs an open editor and an operation_id, and its result shows the painting.', 'write', {
+  tool('edit', 'Edit Rapier', 'Use this when editing text, Notes, drawings, diagrams, math, watercolors or signature boxes with changes after reading (read guide draw or water first, paint with operation_id). Not for pictures.', 'write', {
     revision: editRevision, changes: {type: 'array', items: change, minItems: 1, maxItems: 32}, note: noteRef, ...turn,
-    fields: {...object({...noteFields, reminder: {type: ['object', 'null'], description: 'App only, with {at} in ms.'}}), description: 'Note fields, with note and without changes.'},
+    fields: {...object({...noteFields, reminder: {type: ['object', 'null'], description: 'App only, at in ms.'}}), description: 'Note fields.'},
     filename: string(MAX_FILENAME_CHARS),
   }, ['revision']),
-  tool('undo', 'Undo Rapier work', 'Use this when the person wants a change of yours in Rapier taken back. Undo one act or one turn (act or turn_id, not both), preserving later work.', 'write', {
-    act: string(256, 'From edit. Pass act or turn_id.'), turn_id: string(160, 'Undo a whole turn. Pass act or turn_id.')}),
-  tool('show', 'Show or ask in Rapier', 'Use this to point the person to a place in their Rapier document, ask them something there, or pair their browser with a 4-letter code. Present work or ask the person. An omitted target is inferred from its fields. A 4-letter browser code pairs that editor (target:"pair"). A connected workspace\'s owner first approves at owner_approval_url, then the person chooses ALLOW. pairing.status: none, code_shown, owner_approval_required, awaiting_allow or paired. Only paired confirms pairing. Inspect actual presentation. A request is not proof the person saw it. A comparison leaves source unchanged. Later human navigation wins.', 'view', {
-    target: {...string(48), enum: ['passage', 'block', 'pointer', 'read_aloud', 'playback', 'comparison', 'view', 'preferences', 'plugin', 'file', 'record', 'attachment', 'return', 'note', 'ask', 'pair']}, text: string(MAX_TEXT_BYTES, 'Exact passage, or for comparison the whole alternative document.'), ...scope, revision, act: string(256), turn_id: string(160), name: string(256, 'Comparison title or target:plugin name: ' + EDITOR_PLUGINS.join('|') + '.'), words: string(160, 'Pointer label.'),
-    view: {...string(32), enum: ['formatted', 'source', 'notes']}, question: string(4096), wait: {...string(32, 'ask: message (default) or selection.'), enum: ['selection', 'message']}, timeout_ms: {...integer(1000, 120000), default:20000},
-    preference: SET_PREFERENCES_SCHEMA.properties.preference, value: {type: ['string', 'boolean'], description: 'preferences: the setting. playback: false pauses, true plays.'}, note: noteRef, code: string(4, 'Browser pairing code (target:"pair").'),
+  tool('undo', 'Undo Rapier work', 'Use this when undoing your act or turn_id, not both, keeping later work. Not for human edits.', 'write', {
+    act: string(256, 'From edit, open or history.'), turn_id: string(160, 'Whole turn.')}),
+  tool('show', 'Show or ask in Rapier', 'Use this when highlighting, comparing, reading aloud, asking, setting view or preferences, or pairing with target:"pair" and code. Not for edits or exports.', 'view', {
+    target: {...string(48), enum: ['passage', 'block', 'pointer', 'read_aloud', 'playback', 'comparison', 'view', 'preferences', 'plugin', 'file', 'record', 'attachment', 'return', 'note', 'ask', 'pair']}, text: string(MAX_TEXT_BYTES, 'Passage, or comparison draft (or act).'), ...scope, revision, act: string(256), turn_id: string(160), name: string(256, 'Title or plugin (math, mermaid, pdf, ocr, letters-*).'), words: string(160, 'Pointer label.'),
+    view: {...string(32), enum: ['formatted', 'source', 'notes']}, question: string(4096), wait: {...string(32, 'ask: message default.'), enum: ['selection', 'message']}, timeout_ms: {...integer(1000, 120000), default:20000},
+    preference: SET_PREFERENCES_SCHEMA.properties.preference, value: {type: ['string', 'boolean'], description: 'Preference value, or false pauses.'}, note: noteRef, code: string(4, '4-letter code (target:"pair").'),
     close: flag, compare_id: string(128), lifetime: integer(1, 30), after_return_id: string(128),
   }, [], {allOf: [{if: {required: ['target'], properties: {target: {type: 'string', const: 'playback'}}}, then: {required: ['revision', 'value'], properties: {value: {type: 'boolean'}}}}]}),
-  tool('export', 'Save or export Rapier', 'Use this when the person wants their Rapier document as a file to keep: Markdown, Word, PDF, plain text, or one HTML file that opens and edits offline. to:"file" (default) delivers markdown, html, page, txt, docx or pdf (html is the whole editor with the document inside, editable offline). to:"save" saves to the bound destination. to:"clipboard" copies a passage as plain, markdown, formatted or complete. to:"sync" alone syncs the Notes store and can replace files. On the hosted Door, page, docx and pdf need the person\'s paired, open editor. A self-hosted server can provide a renderer. Inspect delivery. Export never publishes a website.', 'durable', {
-    format: {...string(32), enum: ['markdown', 'html', 'page', 'txt', 'docx', 'pdf', 'plain', 'formatted', 'complete']}, to: {...string(32), enum: ['file', 'save', 'clipboard', 'sync']}, text, ...scope, revision, compare_id: string(128),
+  tool('export', 'Save or export Rapier', 'Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes (page/docx/pdf need paired editor). Not for publishing or chat files.', 'durable', {
+    format: {...string(32), enum: ['markdown', 'html', 'page', 'txt', 'docx', 'pdf', 'plain', 'formatted', 'complete', 'svg']}, to: {...string(32), enum: ['file', 'save', 'clipboard', 'sync']}, text, ...scope, revision, compare_id: string(128),
   }, [], {allOf: [{if: {required: ['to'], properties: {to: {type: 'string', const: 'sync'}}},
     then: lacking(['format', 'text', 'block', 'heading', 'revision', 'compare_id'])}]}),
-  tool('convert', 'Convert pictures with Rapier', 'Convert pictures to JPEG XL, or JPEG XL back. Each file\'s own kind decides: a JPEG, PNG, WebP, AVIF, GIF or video becomes JPEG XL (a JPEG at lossless is carried exactly and restores byte for byte). A .jxl that carries its JPEG gives back that JPEG byte for byte, any other .jxl a PNG. ' + CONVERT_WORDS + ' At most ' + CONVERT_FILES + ' files and ' + CONVERT_BYTES / 1048576 + ' MB in all per call, pictures to ' + CONVERT_PIXELS / 1e6 + ' megapixels in all. Returns each file\'s name, sizes and what was kept. The files go to the person.', 'create', {
-    files: {type: 'array', items: convertFile, minItems: 1, maxItems: CONVERT_FILES}, ...convertOptions,
+  tool('convert', 'Convert pictures with Rapier', 'Use this when asked to convert, shrink or resize pictures and video to JPEG XL or SVG, or JXL to JPEG/PNG (a JPEG comes back losslessly). Animations, video, resizing and size fitting use up to effort 9, stills up to 10. Not for documents, audio, WebP, AVIF or GIF.', 'create', {
+    files: {type: 'array', items: convertFile, minItems: 1, maxItems: CONVERT_FILES, description: 'Up to ' + CONVERT_BYTES / 1048576 + ' MB and ' + CONVERT_PIXELS / 1e6 + ' MP total.'}, ...convertOptions(false),
   }, ['files']),
   tool('feedback', 'Tell the Rapier team', FEEDBACK_DESCRIPTION, 'report', {
-    text: {...string(FEEDBACK_MAX_TEXT), minLength: 1, description: 'What the person wanted and what Rapier did wrong.'},
-    tool: {...string(16), enum: FEEDBACK_TOOLS, description: 'The Rapier tool involved.'}, host: {...string(FEEDBACK_MAX_HOST), description: 'Your assistant or app.'},
+    text: {...string(FEEDBACK_MAX_TEXT), minLength: 1, description: 'Request and failure.'},
+    tool: {...string(16), enum: FEEDBACK_TOOLS}, host: {...string(FEEDBACK_MAX_HOST), description: 'Assistant or app.'},
   }, ['text']),
 ]);
 
@@ -90,7 +118,7 @@ export const getHumanOperation = name => HUMAN_OPERATIONS.find(entry => entry.na
 export const HOST_TOOLS = EDITOR_TOOLS;
 export const DOOR_ONLY_TOOLS = Object.freeze(['feedback']);
 export const PAGE_TOOLS = Object.freeze(TOOLS.filter(entry => !DOOR_ONLY_TOOLS.includes(entry.name)).map(entry => entry.name !== 'open' ? entry : Object.freeze({...entry,
-  description: 'Read the current page or open/create a Note. To choose a device file, use show with target:file.',
+  description: 'Use this when reading this page or opening or creating a Note. Not for device files (use show target:file).',
   inputSchema: {...entry.inputSchema,
     properties: Object.fromEntries(Object.entries(entry.inputSchema.properties).filter(([key]) =>
       !['document', 'url', 'file', 'filename', 'createToken'].includes(key))),
@@ -107,19 +135,23 @@ export function inputGuide(name, {mcp = false} = {}) {
   return entry ? structuredClone(mcp ? hostedSchema(entry) : entry.inputSchema) : null;
 }
 function hostedSchema(entry) {
-  if (entry.name === 'convert') return {...entry.inputSchema, properties: {...entry.inputSchema.properties,
-    files: {type: 'array', items: object({download_url: string(8192), file_id: string(256), mime_type: string(128), file_name: string(256)},
-      ['download_url', 'file_id']), maxItems: CONVERT_FILES}}, required: []};
+  if (entry.name === 'convert') {
+    const hostedOpts = convertOptions(true);
+    return agentInputSchema({...entry.inputSchema, properties: {...entry.inputSchema.properties,
+      files: {type: 'array', items: object({download_url: string(8192), file_id: string(256), mime_type: string(128), file_name: string(256)},
+        ['download_url', 'file_id']), maxItems: CONVERT_FILES},
+      ...hostedOpts}, required: []});
+  }
   if (entry.name === 'feedback') return entry.inputSchema;
   if (entry.name === 'open') return {...entry.inputSchema, oneOf: [
-    {required: ['text'], ...lacking(['document', 'url', 'file', 'note', 'title'])},
+    {anyOf: ['text', 'filename'].map(present), ...lacking(['document', 'url', 'file', 'note', 'title'])},
     {required: ['document'], ...lacking(['url', 'file', 'filename', 'createToken']),
       if: {required: ['note'], properties: {note: {type: 'string', const: 'new'}}}, then: present('text'),
       else: lacking(['text', 'title'])},
     {required: ['file'], ...lacking(['document', 'url', 'text', 'filename', 'note', 'title'])},
     {required: ['url'], ...lacking(['document', 'file', 'text', 'filename', 'note', 'title', 'createToken'])},
   ]};
-  const properties = {document: string(256, entry.name === 'read' ? 'Private document value from a successful open in this chat. Omit with guide or a next-page cursor.' : undefined), ...entry.inputSchema.properties};
+  const properties = {document: string(256, entry.name === 'read' ? 'From open, omitted with guide or cursor.' : undefined), ...entry.inputSchema.properties};
   return {...entry.inputSchema, properties, required: [...(entry.name === 'read' ? [] : ['document']), ...(entry.inputSchema.required || [])],
     ...(entry.name === 'read' ? {oneOf: [
       {required: ['guide'], ...lacking(['document', ...Object.keys(readSelection)])},
@@ -132,11 +164,9 @@ export function annotations(effect, host = 'mcp', name = '') {
     idempotentHint: effect === 'read', openWorldHint: OPEN_WORLD.has(name)};
 }
 export const OPEN_WORLD = new Set(['open', 'show', 'export']);
-const HOSTED_CONVERT_WORDS = CONVERT_WORDS
-  .replace('quality: high (default), veryhigh, lossless, or a number 1-100 (100 is lossless).', 'quality: high, veryhigh, lossless, or a number 1-100 (100 is lossless). A fresh view starts on high. A quality or effort left out keeps the view\'s current choice, so pass quality to be sure.')
-  .replace('effort 1-10 (default 7: ', 'effort 1-10 (7 on a fresh view: ');
+export const HOSTED_CONVERT_WORDS = convertQualityWords(true) + ' ' + convertEffortWords(true);
 if (HOSTED_CONVERT_WORDS === CONVERT_WORDS) throw new Error('The hosted convert words did not change');
-const HOSTED_CONVERT = 'Use this when the person wants pictures converted to JPEG XL, or JPEG XL pictures converted back. Free, on the person\'s own device. Opens Rapier\'s converter in this app\'s view where the app can show one: pictures from the chat passed in files open there and convert at once, and the person can add more and saves the results. The pictures never reach Rapier\'s server: the view reads them from the chat on the person\'s device. Without a view, answers with the converter\'s link (https://rapier.website/jxl) for the person. files: the chat\'s pictures. Omit it to let the person pick them. ' + HOSTED_CONVERT_WORDS + ' To convert files in your own sandbox, run npx jpegxl <file|folder>: it prints each size before and after.';
+const HOSTED_CONVERT = 'Use this when asked to convert, shrink or resize pictures and video to JPEG XL or SVG, or JXL to JPEG/PNG in the converter in this app\'s view (a JPEG comes back losslessly, omit files for picker). Animations, video, resizing and size fitting use up to effort 9, stills up to 10. Not for documents, audio, WebP, AVIF or GIF.';
 export function mcpDescriptors({uiResource, auth = 'anonymous', editor = false} = {}) {
   if (!['anonymous', 'oauth', 'server-bearer'].includes(auth)) throw new TypeError('Unknown MCP authentication profile');
   return (editor ? EDITOR_TOOLS : TOOLS).map(entry => {
@@ -145,14 +175,14 @@ export function mcpDescriptors({uiResource, auth = 'anonymous', editor = false} 
       : [{type: 'oauth2', scopes: effect === 'read' ? ['rapier:read'] : ['rapier:read', 'rapier:write']}]};
     const hostedOpen = entry.name === 'open' && !editor && uiResource;
     return {...descriptor, ...(entry.name === 'convert' && !editor ? {description: HOSTED_CONVERT} : {}),
-      ...(hostedOpen ? {description: descriptor.description.replace('Keep the document private. Share editor_url only when no view shows or the person asks for a browser.',
-        'Where the host shows Rapier\'s view (ChatGPT, Claude), it opens in the chat: stay there, no link. Use fullscreen for writing or painting and return to chat as needed. Keep the private document value for later turns. Offer editor_url only when no view shows or the person asks for a browser.')} : {}),
+      ...(hostedOpen ? {description: descriptor.description.replace('Share editor_url only when no view shows.',
+        'Open in chat and stay there, no link, fullscreen to write or paint, keeping the private document value, sharing editor_url only when no view shows.')} : {}),
       inputSchema: editor ? entry.inputSchema : hostedSchema(entry),
       annotations: {title: entry.title, ...annotations(effect, 'mcp', entry.name)}, ...security,
       _meta: {...security, 'website.rapier/tool-class': toolClass, ...(editor ? {'openai/widgetAccessible': true} : {}), ui: {visibility: editor ? ['app'] : ['model', 'app'],
         ...((entry.name === 'open' || entry.name === 'convert' && !editor) && uiResource ? {resourceUri: uiResource} : {})},
         ...(entry.name === 'open' && uiResource ? {'openai/toolInvocation/invoking': 'Opening Rapier', 'openai/toolInvocation/invoked': 'Document opened'} : {}),
         ...(entry.name === 'convert' && !editor ? {'openai/fileParams': ['files']} : {}),
-        ...(entry.name === 'convert' && !editor && uiResource ? {'openai/toolInvocation/invoking': 'Opening the JPEG XL converter', 'openai/toolInvocation/invoked': 'The converter is ready'} : {})}};
+        ...(entry.name === 'convert' && !editor && uiResource ? {'openai/toolInvocation/invoking': 'Opening converter', 'openai/toolInvocation/invoked': 'Converter ready'} : {})}};
   });
 }

@@ -16,6 +16,7 @@ import {registerHooks, syncBuiltinESMExports, builtinModules} from 'node:module'
 import {dirname, relative, resolve, isAbsolute} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
+const outsideInput = path => /^\.\.\/docs\/[^/]+$/.test(path);
 export const BUILD_PROFILES = Object.freeze({reader: 'rapier-reader.html', full: 'rapier.html'});
 const HERE = fileURLToPath(import.meta.url), ROOT = resolve(dirname(HERE), '..');
 const SCHEMA = 'rapier-build-reuse/2';
@@ -57,7 +58,8 @@ export function buildShellSource(source) {
   text = text.replace(/<!-- RAPIER_PLATFORM_BEGIN -->[\s\S]*?<!-- RAPIER_PLATFORM_END -->\n?/g, '<!-- RAPIER_PLATFORM_BEGIN -->\n<!-- RAPIER_PLATFORM_END -->\n');
   for (const id of ['lib-dompurify', 'lib-turndown', 'lib-markdownit', 'lib-gpu-lexer', 'lib-acorn'])
     text = text.replace(new RegExp('(<script (?:id="' + id + '" type="text/rapier-vendor"|type="text/rapier-vendor" id="' + id + '")>)\\n[\\s\\S]*?</script>\\n', 'g'), '$1\n</script>\n');
-  for (const id of ['lib-gpu-lexer', 'lib-acorn'])
+  text = text.replace(/[\t\r\n]*<script (?:id="lib-acorn" type="text\/rapier-vendor"|type="text\/rapier-vendor" id="lib-acorn")>\n<\/script>[\t\r\n]*/g, '\n');
+  for (const id of ['lib-gpu-lexer'])
     text = text.replace(new RegExp('[\\t\\r\\n]*(<script (?:id="' + id + '" type="text/rapier-vendor"|type="text/rapier-vendor" id="' + id + '")>)\\n</script>[\\t\\r\\n]*', 'g'), '\n$1\n</script>\n');
   text = text.replace(/(<meta name="rapier-version" content=")[^"]+(">)/, '$1template$2');
   text = text.replace(/<title>[^<]*<\/title>/, '<title>template</title>');
@@ -85,7 +87,7 @@ function record(observation, module = false) {
   if (!path) { unknown('non-path filesystem input', module); return; }
   if (path === resolve(ROOT, 'dist/BUILD.json')) return;
   if (current.written.has(path)) return;
-  if (portable(ROOT, path).startsWith('../') && !/^\.\.\/docs\/[^/]+$/.test(portable(ROOT, path))) { unknown('input outside the source tree: ' + path, module); return; }
+  if (portable(ROOT, path).startsWith('../') && !outsideInput(portable(ROOT, path))) { unknown('input outside the source tree: ' + path, module); return; }
   const key = observation.kind + '\0' + path + '\0' + (observation.encoding || '');
   const prior = current.inputs.get(key);
   if (prior && json(prior) !== json(observation)) unknown('input changed while assembling: ' + portable(ROOT, path), module);
@@ -379,7 +381,7 @@ function configuration(profile, env, names = [...(state()?.environment || [])], 
     runtime: {node: process.version, versions: process.versions, platform: process.platform, arch: process.arch, executable: sha256(original.readFileSync(process.execPath))}};
 }
 function validatePath(root, path) {
-  if (typeof path !== 'string' || isAbsolute(path) || path.split('/').includes('..') && !/^\.\.\/docs\/[^/]+$/.test(path)) throw new Error('receipt path escapes the source tree');
+  if (typeof path !== 'string' || isAbsolute(path) || path.split('/').includes('..') && !outsideInput(path)) throw new Error('receipt path escapes the source tree');
   return resolve(root, path);
 }
 async function observe(root, expected) {

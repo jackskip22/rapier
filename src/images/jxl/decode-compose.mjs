@@ -224,7 +224,8 @@ export function packComponents(frame,format) {
   const planes=cmyk?[frame.planes[0],frame.planes[1],frame.planes[2],black.data]:frame.planes.length===1?[frame.planes[0]]:frame.planes.slice(0,3);
   const ch=planes.length,data=format==='float32'?new Float32Array(count*ch):format==='uint16'?new Uint16Array(count*ch):new Uint8Array(count*ch);
   if(format==='float32') {
-    for(let i=0,o=0;i<count;i++)for(let c=0;c<ch;c++)data[o++]=planes[c][i];
+    const dst=new Int32Array(data.buffer,data.byteOffset,data.length),srcs=planes.map(p=>new Int32Array(p.buffer,p.byteOffset,count));
+    for(let i=0,o=0;i<count;i++)for(let c=0;c<ch;c++)dst[o++]=srcs[c][i];
     return {data,components:ch};
   }
   const scale=format==='uint16'?65535:255;

@@ -7,7 +7,12 @@ export function renameSiblings(text, rows, mapping, href) {
 	for (const row of rows.sort((a, b) => b.destStart - a.destStart)) {
 		const name = mapping instanceof Map ? mapping.get(row.name) : mapping?.[row.name];
 		if (!name || seen.has(row.destStart)) continue;
-		seen.add(row.destStart); const to = href(name);
+		seen.add(row.destStart);
+		const isWiki = row.kind === 'wikilink' || row.kind === 'embed';
+		const slash = name.lastIndexOf('/');
+		const leaf = slash >= 0 ? name.slice(slash + 1) : name;
+		const dir = slash >= 0 ? name.slice(0, slash + 1) : href(name).slice(0, href(name).indexOf('/') + 1);
+		const to = isWiki ? (/(?:^|\/)(?:attachments|audio)\//i.test(row.dest) ? dir + leaf : leaf) : href(name);
 		out = out.slice(0, row.destStart) + (row.kind === 'html' ? escapeLinkAttribute(to) : to) + out.slice(row.destEnd);
 	}
 	return out;

@@ -5,8 +5,10 @@ import {exactBytes, sha256} from './integrity.mjs';
 import {manifestName, parseManifest, materialize, canonicalSources, readCanonical} from './history.mjs';
 import {attachmentsOf} from './attachments.mjs';
 import {recordingsOf} from './audio.mjs';
+import {readSyncStateBytes} from './sync-state.mjs';
+import {lockReplicaCheckpoint, replicaMediaCopies} from './sync-replica.mjs';
 
-export async function prepareLockedNote({store, index, file, id, digest}) {
+export async function prepareLockedNote({store, index, file, id, digest, blobs = []}) {
 	for (const leaf of await store.list('imports')) {
 		const bytes = await store.read('imports/' + leaf);
 		if (bytes == null) continue;
@@ -46,6 +48,19 @@ export async function prepareLockedNote({store, index, file, id, digest}) {
 	for (const name of media) {
 		const bytes = await store.read(name);
 		if (bytes == null) throw new Error('A file in this note is missing.');
+		files.set(name, exactBytes(bytes));
+	}
+	const {state} = await readSyncStateBytes(store);
+	for (const copy of await replicaMediaCopies(state.plain?.replica, [...media])) {
+		if (!media.has(copy.source)) continue;
+		const bytes = await store.read(copy.name);
+		if (bytes == null || await sha256(bytes) !== copy.hash) continue;
+		media.add(copy.name); files.set(copy.name, exactBytes(bytes));
+	}
+	const custody = await lockReplicaCheckpoint(state.plain?.replica, [file, ...media]);
+	for (const hash of new Set([...custody.hashes, ...blobs])) {
+		const name = 'history/blobs/' + hash, bytes = await store.read(name);
+		if (bytes == null || await sha256(bytes) !== hash) throw new Error('The retained sync original could not be verified.');
 		files.set(name, exactBytes(bytes));
 	}
 	const privateIndex = {...emptyIndex(), folderDeviceId: index.folderDeviceId, noteCounters: index.noteCounters,

@@ -4,28 +4,7 @@ import {admitExtraChannels, channelPowers} from './planar-input.mjs';
 import {prepareExtraChannels} from './format-fields.mjs';
 import {channelPiece, writePlanarPlanes} from './planar-planes.mjs';
 import {writeModularHeader} from './modular.mjs';
-import {encodeChannelsSteps} from './channels.mjs';
 import {opaquePixels} from './lossless.mjs';
-
-export function exactPhotoExtraSteps(data, width, height, options, samples) {
-  if (!Array.isArray(options.extraChannels)) throw fault('JXL_INPUT', 'extraChannels: array');
-  const source = data instanceof Float32Array ? new Uint32Array(data.buffer, data.byteOffset, data.length) : data;
-  const count = width * height, colorCount = samples.colorChannels ?? 3;
-  const color = Array.from({length: colorCount}, (_, c) => source.constructor.from({length: count}, (_, i) => source[i * 4 + c]));
-  const opaque = samples.exponentBits ? samples.bitDepth === 32 ? 0x3f800000 : 0x3c00 : channelPowers[samples.bitDepth] - 1;
-  let alpha = false;
-  for (let i = 3; i < source.length; i += 4) if (source[i] !== opaque) { alpha = true; break; }
-  const extraChannels = options.extraChannels.slice();
-  if (alpha) extraChannels.unshift({...Object.fromEntries([['type', 'alpha']]), data: source.constructor.from({length: count}, (_, i) => source[i * 4 + 3]),
-    bitDepth: samples.bitDepth, sampleFormat: samples.sampleFormat, exponentBits: samples.exponentBits,
-    alphaPremultiplied: samples.alphaPremultiplied});
-  return encodeChannelsSteps({width, height, color, extraChannels}, {quality: 100,
-    bitDepth: samples.bitDepth, sampleFormat: samples.sampleFormat, exponentBits: samples.exponentBits,
-    colorSpace: options.icc === undefined ? samples.colorSpace : undefined,
-    transferFunction: options.icc === undefined ? samples.transferFunction : undefined,
-    intensityTarget: samples.intensityTarget, icc: options.icc, iccCompression: options.iccCompression,
-    level: options.level, orientation: options.orientation});
-}
 
 export function admitPhotoExtras(data, layout, options) {
   if (options.extraChannels === undefined) return null;
@@ -36,7 +15,8 @@ export function admitPhotoExtras(data, layout, options) {
   const alpha = !opaquePixels(data);
   if (alpha) {
     if (channels.length === 256) throw fault('JXL_INPUT', 'extraChannels: max 256');
-    const plane = Uint8Array.from({length: data.length / 4}, (_, i) => data[i * 4 + 3]);
+    const plane = new Uint8Array(data.length / 4);
+    for (let i = 0, j = 3; i < plane.length; i++, j += 4) plane[i] = data[j];
     channels.unshift(...admitExtraChannels([{...Object.fromEntries([['type', 'alpha']]), data: plane, upsampling: layout.factor}], layout.width, layout.height, layout.factor));
   }
   if (options.lfFrames !== undefined && options.lfFrames !== false && channels.some(channel => channel.factor !== 1))
@@ -79,13 +59,13 @@ function photoExtraGroupPieces(channels, firstGrouped, x, y, extent, minimum, ma
   return channels.slice(firstGrouped).filter(channel => channel.shift >= minimum && channel.shift <= maximum)
     .map(channel => channelPiece(channel, x, y, extent)).filter(item => item.width && item.height);
 }
-function photoExtraStreams(channels) {
+function photoExtraStreams(channels, effort) {
   const firstGrouped = firstGroupedPhotoExtra(channels);
   const write = (writer, pieces) => {
     if (!pieces.length) return;
     writeModularHeader(writer, {useGlobalTree: false});
     writePlanarPlanes(writer, pieces, -1, undefined, undefined, Math.min(1048576,
-      1024 + pieces.reduce((sum, item) => sum + item.width * item.height, 0)));
+      1024 + pieces.reduce((sum, item) => sum + item.width * item.height, 0)), effort);
   };
   return {
     count: channels.length, factors: channels.map(channel => channel.factor), channels,
@@ -103,14 +83,14 @@ function photoExtraStreams(channels) {
           data[y * w + x] = channel.data[Math.min(channel.height - 1, y * 8) * channel.width + Math.min(channel.width - 1, x * 8)];
         return {...channel, data, width: w, height: h};
       });
-      return photoExtraStreams(next);
+      return photoExtraStreams(next, effort);
     },
   };
 }
 
-export function applyPhotoExtras(image, config, layout) {
+export function applyPhotoExtras(image, config, layout, effort) {
   if (!config) return;
-  image.auxiliary = photoExtraStreams(paddedPhotoExtras(config.channels, image.width, image.height, layout.factor));
+  image.auxiliary = photoExtraStreams(paddedPhotoExtras(config.channels, image.width, image.height, layout.factor), effort);
   image.profile = {...image.profile, extraChannelData: config.metadata};
   image.modular16bit = image.modular16bit !== false && config.modular16bit;
   image.level = Math.max(image.level ?? 5, config.level);

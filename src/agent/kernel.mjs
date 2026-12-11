@@ -1,5 +1,5 @@
 import {cloneSource} from './clone-source.mjs';
-import {htmlFence, htmlRemoved, retiredPosterSplices} from '../spec/html-blocks.mjs';
+import {htmlFence, htmlRemoved} from '../spec/html-blocks.mjs';
 import {sha256, sha256Parts} from '../kit/ledger/hash.mjs';
 import {sourceFacts as textFacts} from '../kit/ledger/source.mjs';
 import {dataOmissions} from '../spec/md-assets.mjs';
@@ -8,44 +8,43 @@ import {readBase} from '../kit/ledger/carried.mjs';
 import {agentActorId} from '../kit/ledger/format.mjs';
 import {transportInterval, transportTouchedInterval} from '../kit/ledger/merge.mjs';
 import {authoredSourceReader} from '../kit/ledger/transport.mjs';
-// Rapier shared document kernel. SPDX-License-Identifier: AGPL-3.0-only.
-import { parseWill, willTransition, willOffsetBefore as markerOffsetBefore, willMarkerOf, willRegionsIn, willTouchesMarker, willGovern, willIntentOf, stripOneTerminator } from './will.mjs';
+import {parseWill, willOffsetBefore as markerOffsetBefore, willMarkerOf, willGovern, willIntentOf} from './will.mjs';
 import { diff } from '../packages/rapier-diff/index.mjs';
 import { summary as summarize } from '../packages/rapier-diff/summary.mjs';
 import { outlineMarkdown, structureMarkdown } from './markdown.mjs';
-import { changedReferenceRegion, changedWillFraming } from './references.mjs';
-import { retireDeletedImageDefinitions, documentAssets, markdownParser, normalizeLabel, createAsset, appendAsset, appendAssetText, escapeImageAlt, decodeDataImage, inspectSVG, editSVGNodes } from '../images/assets.mjs';
+import {documentAssets, markdownParser, normalizeLabel, createAsset, appendAsset, appendAssetText, escapeImageAlt, decodeDataImage, inspectSVG, editSVGNodes} from '../images/assets.mjs';
 import { RAPIER_DRAW_PAPERS, RAPIER_DRAW_NIB_DEFAULT, RAPIER_DRAW_SMOOTH_DEFAULT, _rapierDrawNormalizeAgentRecipe, _rapierDrawRecipeFault, _rapierDrawAdmitRecipe, _rapierDrawAssetGeneration, _rapierDrawMergeAgentRecipe, _rapierDrawUndoRecipe, _rapierDrawRecipeDelta, _rapierDrawBuildSVG, _rapierDrawTextAlternative, _rapierDrawNextAssetName, _rapierDrawApplyShapesPatch, _rapierDrawReadRecipeFromSVGText, _rapierDrawFigureFault } from '../draw/core.mjs';
 import { applyOperations } from '../draw/edit.mjs';
 import {hasRefraction} from '../draw/refraction-rendition.mjs';
 import {requiredRefractionScopes} from '../draw/core.mjs';
 import { parseLayout } from '../layout/markdown.mjs';
-import { getTool as getSurfaceTool, PAGE_TOOLS, validateInput, MAX_EXPORT_BYTES, MAX_FILENAME_CHARS, CONVERT_BYTES } from './catalog.mjs';
+import { buildSignatureSVG, readSignatureSVG, normalizeSignatureFence , markdownHasEmptySignatureBox} from '../signature/box.mjs';
+import { getTool as getSurfaceTool, PAGE_TOOLS, validateInput, MAX_EXPORT_BYTES, MAX_FILENAME_CHARS, CONVERT_BYTES, CONVERT_DEFAULT_QUALITY, CONVERT_DEFAULT_EFFORT } from './catalog.mjs';
 import {getTool as getOperation} from './operation-contracts.mjs';
 import {guideResult} from './guide.mjs';
 import {textHead, textBytes, textTargets, textScope, exactMatches, textContext, excerptRow, planTextChanges, fencedBlocks, blockText, projectSegments, sourcePosition, expandedChanges, keptRangesAfterSplice} from './text-surface.mjs';
-const getTool = name => getSurfaceTool(name) || getOperation(name);
 import { FIND_KINDS } from './structure-request.mjs';
 import { _rapierTransformSplices as transformSplices, _rapierMetadataDelta as metadataDelta, _rapierTransformMetadata as transformMetadata, _rapierHasHistoryEffect as hasHistoryEffect, _rapierHistoryEffects as historyEffects, _rapierValidMetadata as validMetadata } from '../kit/ledger/journal-records.mjs';
-import { pairMarkers, pairInkSpans, scanInkMarkers, hasInkMarker } from '../spec/md-marks.mjs';
-import { markdownSourcePositions } from '../spec/md-source.mjs';
+import {pairMarkers, hasInkMarker} from '../spec/md-marks.mjs';
 import {parseComments, commentThreads, commentAnchor, commentSourceRange, commentSplices, writeComments, commentSummary, commentChanges, commentSpliceParts, commentUndoSplice, commentRestoreSplice, imageCommentTarget} from './comments.mjs';
 import {visualRequest, visualResult} from './visual.mjs';
 import {paintUndoPlan, paintUndoChanges} from './paint-undo.mjs';
 import {readPainting} from './paint-summary.mjs';
-export {paintUndoChanges};
 import {historyProjection, sourceBefore, selectiveUndo} from '../kit/ledger/history.mjs';
 import {EDITOR_TOOL_ACTIONS, editorRequest, editorResult, editorContext as projectEditorContext} from './editor.mjs';
 import {TOOL_RESULT_BYTES, PAGE_RESULT_BYTES, resultBytes, boundedResult, modelReply} from './page-result.mjs';
 import {editPassage} from './edit-passage.mjs';
-export {PAGE_RESULT_BYTES, resultBytes, boundedResult, modelReply};
 import {materialRequest, materialDescription, materialMatches, admitMaterialResult} from './material.mjs';
 import {waterActionsFault, waterPaperById, waterProFeature} from '../draw/water-data.mjs';
 import {journalOperations} from '../kit/ledger/journal-records.mjs';
+import {imageDeletionSplices, enforceWill, minimalSplice, markerDeletionSplices, safeBoundary, safeInt, semanticMarkers, markerTextOffsets} from './kernel-core.mjs';
+export {imageDeletionSplices, inkDeletionSplices, enforceWillReferences, enforceWill, minimalSplice} from './kernel-core.mjs';
+export {paintUndoChanges};
 
+const getTool = name => getSurfaceTool(name) || getOperation(name);
+export {PAGE_RESULT_BYTES, resultBytes, boundedResult, modelReply};
 export { transformSplices };
 export { materialMatches, admitMaterialResult };
-
 export const showTarget = input => input === null || typeof input !== 'object' ? 'passage' : input.target || (input.view ? 'view' : input.question ? 'ask' : input.preference !== undefined ? 'preferences'
   : input.close || input.compare_id ? 'comparison' : input.code !== undefined ? 'pair' : input.note ? 'note' : input.words !== undefined ? 'pointer'
   : input.act || input.turn_id || input.name !== undefined && input.text !== undefined ? 'comparison' : 'passage');
@@ -59,9 +58,12 @@ export function convertAdmission(input) {
     total += Math.floor(file.data.length * 3 / 4) - (file.data.endsWith('==') ? 2 : file.data.endsWith('=') ? 1 : 0);
   }
   if (total > CONVERT_BYTES) return failure('convert_too_large', 'refused', {bytes: total, limitBytes: CONVERT_BYTES, hint: 'Send fewer files per call, or open https://rapier.website/jxl for large batches.'});
-  return {files, quality: input.quality || 'high', effort: input.effort || 7};
+  return {files, ...(input.to !== undefined ? {to: input.to} : {}), quality: input.quality || CONVERT_DEFAULT_QUALITY, effort: input.effort || CONVERT_DEFAULT_EFFORT,
+    ...(input.max_bytes !== undefined ? {max_bytes: input.max_bytes} : {}),
+    ...(input.longer_side !== undefined ? {longer_side: input.longer_side} : {}),
+    ...(input.remove_location !== undefined ? {remove_location: input.remove_location} : {}),
+    ...(input.trace !== undefined ? {trace: input.trace} : {})};
 }
-
 export function revisionNumber(value) {
   if (Number.isSafeInteger(value) && value >= 0) return value;
   const match = typeof value === 'string' && /^(0|[1-9]\d{0,15})(?::[0-9a-f]{64})?$/.exec(value);
@@ -75,9 +77,8 @@ export function exportFilename(filename, format) {
   const stem = carried ? filename.slice(0, carried.index) || 'document' : format === 'html' ? filename.replace(/\.(md|markdown|txt)$/i, '') : filename.replace(/\.[a-z0-9]+$/i, '') || 'document';
   return [...stem].slice(0, MAX_FILENAME_CHARS - suffix.length).join('') + suffix;
 }
-
 export function exportFidelity(format, docKind = 'markdown') {
-  const representation = {markdown: 'source', html: 'offline-editor', txt: 'plain-text', page: 'rendered-page', docx: 'word', pdf: 'pdf'}[format];
+  const representation = {markdown: 'source', html: 'offline-editor', txt: 'plain-text', page: 'rendered-page', docx: 'word', pdf: 'pdf', svg: 'traced-svg'}[format];
   return {representation, sourceEmbedded: ['html', 'page', 'docx', 'pdf'].includes(format),
     ...(format === 'txt' ? docKind === 'markdown' ? {projection: 'copy-as-text', images: 'descriptions-and-urls', formatting: 'text-markers', addsFinalNewline: true}
       : {projection: 'source', addsFinalNewline: false} : {}),
@@ -85,7 +86,6 @@ export function exportFidelity(format, docKind = 'markdown') {
       equations: 'rendered-svg', mermaid: 'rendered-svg', layout: 'responsive', scripts: 'document-runtime'} : {}),
     ...(format === 'pdf' ? {textLayer: 'searchable-unicode'} : {})};
 }
-
 export function admitExportArtifact(request, fact) {
   if (!fact || fact.documentId !== request.documentId || fact.revision !== request.revision || fact.format !== request.format ||
       (request.part?.sha256 ?? null) !== ((typeof fact.part === 'string' ? fact.part : fact.part?.sha256) ?? null))
@@ -117,7 +117,6 @@ export function admitExportArtifact(request, fact) {
       ...(typeof row.severity === 'string' ? {severity: row.severity.slice(0, 32)} : {}), ...(Number.isSafeInteger(row.count) && row.count >= 0 ? {count: row.count} : {}),
       ...(typeof row.message === 'string' ? {message: row.message.slice(0, 512)} : {})}))} : {})};
 }
-
 export const LIMITS = Object.freeze({
   documentBytes: 64 * 1024 * 1024, editChars: 262144, drawingWorkChars: 786432, edits: 16,
   readChars: 4096, resultBytes: TOOL_RESULT_BYTES, handles: 64, refs: 128, cursors: 64,
@@ -129,7 +128,7 @@ export const LIMITS = Object.freeze({
 const encoder = new TextEncoder();
 const clone = cloneSource;
 const bytes = value => encoder.encode(value).byteLength;
-const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const own = (object, key) => Object.hasOwn(object, key);
 export const HINTS = {
   query_invalid: 'Use at most 512 Unicode characters. Source word/code searches need words. Empty comparison or Markdown-kind queries list items.',
   case_sensitive_not_applicable: 'case_sensitive applies only to source word searches. Omit it with kind or comparison scope.',
@@ -174,12 +173,12 @@ export const HINTS = {
   draw_create_patch_conflict: 'Create with figures and alt first. shapes patches need target kind edit and recipe_handle from a complete drawing read.',
   comment_anchor_missing: 'The on words are not in the document. Quote exact words from a fresh read, or omit on to comment on the whole document.',
   comment_anchor_ambiguous: 'The on words occur more than once. Quote more of the passage so they occur once.',
-  act_and_turn_conflict: 'Pass act or turn_id, not both.',
-  act_or_turn_required: 'Pass act (from edit) or turn_id.',
+  act_and_turn_conflict: 'Call undo {document, act} or undo {document, turn_id} (not both) using act from edit or read {document, history:true}.',
+  act_or_turn_required: 'Call undo {document, act} or undo {document, turn_id} (not both) using act from edit or read {document, history:true}.',
   note_fields_and_changes: 'With note, send fields or changes, not both.',
   draw_session_open: 'The person has a drawing open in Draw. Ask them to finish it with Done, then try again.',
   revision_unknown: 'This document has not reached that revision. Pass revision exactly as your latest read or open returned it.',
-  paint_strokes_invalid: 'Read the paint guide. A paint figure uses kind, id and seed with strokes, or mode water with paper and actions. Geometry belongs in path points, not figure x/y/w/h.',
+  paint_strokes_invalid: 'Read the water guide with read {guide:"water"}. A paint figure uses kind, id and seed with strokes, or mode water with paper and actions. Geometry belongs in path points, not figure x/y/w/h.',
   paint_kept_recipe_changed: 'Read the current block and keep its native material markers. To continue a layer, use shapes.replace with its id and new strokes or Water actions. shapes.add starts a new layer.',
   material_busy: 'Another painting in this document still waits for its editor. Check read {state:true}. Paint again once it is committed or has expired.',
   material_request_expired: 'The material request expired without commitment. Once a visible editor is available, reread the target and use a new operation_id. Water also needs WebGPU.',
@@ -198,8 +197,14 @@ export const HINTS = {
   WATER_GPU_FAILED: 'The graphics device refused this Water operation. The drawing is unchanged. Reopen the editor before retrying.',
   WATER_DEVICE_LOST: 'The Water graphics device is no longer available. The drawing is unchanged. Reopen the editor before retrying.',
   paint_replay_unavailable: 'This turn cannot be replayed separately from the retained material. The current drawing is unchanged.',
-  figures_invalid: 'Each figure names a kind from kinds and the fields the tool description lists for it.',
-  recipe_invalid: 'Send figures, or a recipe exactly as read returned it.',
+  figures_invalid: 'Read the draw guide with read {guide:"draw"}. Each figure uses kind from kinds (such as rect, diamond or arrow), id and label or from/to.',
+  recipe_invalid: 'Send figures (see read {guide:"draw"}), or keep the recipe as read returned it.',
+  changes_required: 'Pass 1 to 32 changes ({old, new}, {after, insert} or {text}), filename to rename, or note with fields.',
+  text_required: 'Pass text as a string.',
+  act_not_agent_authored: 'Agents undo only agent acts. Pass an act or turn_id from your edit or read {history:true}.',
+  query_required: 'Pass a nonempty literal query, or omit query to read the document.',
+  filename_invalid: 'Use a plain filename without path separators or control characters.',
+  filename_extension_change_requires_conversion: 'Rename keeps the current file extension. Export to save in another format.',
   target_over_edit_budget: 'Read the block, then edit it with shapes or operations instead of a whole recipe.',
   document_law: 'The Will protects the source range named by start and end. Keep it and edit another passage.',
   human_edit_in_progress: 'The person is editing. Wait for their input to settle, then read and retry.',
@@ -212,7 +217,20 @@ export const HINTS = {
   presentation_already_pending: 'A reveal is already pending. Check its view status with read before another.',
   wait_already_pending: 'One wait at a time. The earlier wait must finish first.',
   notes_folder_unreadable: 'Notes could not answer just now. Try again later.',
+  notes_open_unavailable: 'This Door does not switch an editor page to a Note. Read it with read {note} and edit it with edit {note, revision, changes}.',
+  notes_sync_unavailable: 'Notes on this host write directly to the store. No separate sync is needed.',
   notes_not_read: 'Read the whole note first, then write against its current source.',
+  notes_read_required: 'Read the whole current Note with read {note} first, then edit or undo with its revision.',
+  notes_reference_invalid: 'Pass a current note_ref from read {search}, not a filename or title.',
+  notes_reference_required: 'Pass note with a note_ref from read {search}.',
+  notes_target_missing: 'This Note is missing or in Trash. List available Notes with read {search:""}.',
+  notes_not_found: 'This Note was not found. List available Notes with read {search:""}.',
+  notes_text_required: 'Pass nonempty Markdown text for the Note.',
+  note_required: 'fields edits a Note. Pass note with a note_ref from read {search}, or omit fields to edit this document.',
+  notes_act_unavailable: 'This Note act is unavailable. Pass the act string returned by edit or open on that Note.',
+  notes_act_not_owned: 'Only the agent connection that wrote this Note act can undo it.',
+  notes_undo_unavailable: 'Note Undo is unavailable on this host.',
+  notes_reminder_app_only: 'Reminders can only be set or undone in the Rapier app, not through the Door.',
   notes_changed: 'The note changed after your read. Read it again before writing.',
   notes_open: 'The live note is unavailable to this call. Read its current source before writing.',
   notes_history_unavailable: 'The note\'s History could not retain the current words. The note is unchanged.',
@@ -226,10 +244,39 @@ export const HINTS = {
   comment_text_invalid: 'Send a nonempty comment of at most 4096 UTF-8 bytes.',
   comment_anchor_invalid: 'Read the exact passage or drawing again, then use that handle and an existing object id.',
   comments_appendix_unavailable: 'Finish the unclosed Markdown block at the end of the document before adding a comment.',
+  text_ambiguous: 'The text matched more than once (see matches). Quote more surrounding words so it occurs once, or add heading or block to narrow the scope.',
+  revision_changed: 'The document moved to a newer revision. Check the current revision and context returned here, or read again, then resend with that revision.',
+  scope_conflict: 'Scope a read or edit by block or heading, not both.',
+  heading_ambiguous: 'More than one heading has that title. Pass heading as a path array such as ["Parent", "Child"], or read {as:"outline"}.',
+  signature_invalid: 'Use a rapier-signature fence with id=NAME on the opening line and optional JSON {"label":"Signature","width":320,"height":110}.',
+  block_body_invalid: 'Put one JSON object inside the fence body. Read the block format with read {guide:"blocks"}.',
+  cursor_options_conflict: 'Continue pagination by passing cursor alone without repeating heading, block, lines or other selectors.',
+  guide_changed: 'The guide text updated. Read the guide again with read {guide} and no cursor.',
+  representation_unknown: 'Set as to "text", "outline" or "image".',
+  lines_invalid: 'Pass lines as [first, last] (1-based integers with first <= last), without heading or block.',
+  note_fields_invalid: 'Pass allowed Note fields: pinned, colour, section, tags, archived or trashed.',
+  notes_controls_unavailable: 'This plain Note store holds Markdown files only, without card pin, color, section or archive metadata.',
+  notes_search_incomplete: 'Narrow the Notes search query or list all Notes with search:"".',
+  show_arguments_invalid: 'Match arguments to target: view takes view ("formatted", "source" or "notes"), preferences takes preference and value, and playback takes block, revision and boolean value.',
+  show_target_unknown: 'Choose a supported show target from the schema, such as "passage", "block", "comparison", "view", "ask", "return" or "pair".',
+  export_target_unknown: 'Set to to "file", "save", "clipboard" or "sync", or omit to for a file export.',
+  export_page_unavailable: 'The offline HTML editor template is unavailable on this host. Export format:"markdown" instead.',
+  export_format_invalid: 'Choose format from "markdown", "html", "page", "txt", "docx", "pdf" or "svg".',
+  export_too_large: 'The exported file exceeds the 16 MiB export limit. Export format:"markdown" or scope to a heading or block.',
+  compare_export_format_invalid: 'An open comparison exports only with format:"html".',
+  compare_changed: 'The open comparison changed or closed. Open it again with show {target:"comparison"} before reading or exporting it.',
+  compare_not_owned: 'Another caller owns the open comparison. Wait for it to close or export the document directly.',
+  change_interleaved: 'Later edits overlap this act, so it cannot be undone or compared alone. Read current text and apply a direct edit.',
+  human_comment_preserved: 'Keep every human comment message and author unchanged when editing rapier-comment blocks.',
+  asset_marker_unknown: 'Do not invent <!-- rapier-asset:... --> comments. Keep existing markers from read or use a rapier-draw fence.',
+  block_too_large: 'This block exceeds the single-block edit budget. Keep it intact or replace it with a smaller figure recipe.',
+  block_placement_changed: 'The drawing moved during the edit. Read the current block again before editing it.',
+  svg_node_structure_kept: 'Keep the disclosed rapier-svg node list in order (same ids and elements) and edit attributes only.',
+  svg_create_requires_image: 'rapier-svg edits an existing SVG picture. To create a new diagram or drawing, use a rapier-draw fence (read {guide:"draw"}).',
 };
 const FIGURE_KINDS = Object.freeze(['rect', 'ellipse', 'circle', 'triangle', 'diamond', 'hexagon', 'cylinder', 'subroutine', 'asymmetric', 'text', 'line', 'arrow', 'group', 'paint']);
 const failure = (reason, outcome = 'refused', detail = {}) => ({ outcome, reason, ...(HINTS[reason] && !Object.hasOwn(detail, 'hint') ? { hint: HINTS[reason] } : {}), ...detail });
-const recipeInvalid = fault => failure('recipe_invalid', 'invalid', fault ? { field: fault.field, hint: 'The recipe was refused at ' + fault.field + ': send it as document.read returned it, or with the values the tool description lists for it.' } : {});
+const recipeInvalid = fault => failure('recipe_invalid', 'invalid', fault ? { field: fault.field, hint: 'The recipe was refused at ' + fault.field + ': keep it as read returned it, or send figures as shown in read {guide:"draw"}.' } : {});
 const accepted = value => ({ outcome: 'ok', ...value });
 function paragraphBreakAround(source, position) {
   const before = source.slice(0, position), after = source.slice(position);
@@ -267,7 +314,6 @@ function needsParagraphBreakAfter(source, end) {
   if (/^(?:`{3,}|~{3,})/.test(trimmed)) return atFenceBlockEnd(source, end);
   return false;
 }
-const safeInt = value => Number.isSafeInteger(value) && value >= 0;
 const bounded = (value, fallback, min, max) => value == null ? fallback : Math.max(min, Math.min(max, Math.floor(Number(value) || min)));
 export const waitTimeout = (value, bound = 120000) => bounded(value, Math.min(20000, bound), 1000, bound);
 const clip = (value, length) => {
@@ -281,41 +327,26 @@ function agentLabel(value) {
   if (typeof value !== 'string') return '';
   return clip(value.trim(), 64);
 }
-
 export function documentKind(filename) {
   if (/\.rapier\.html$/i.test(String(filename || ''))) return 'markdown';
   const ext = String(filename || '').split('.').pop().toLowerCase();
   if (['md', 'markdown', 'mdown', 'mkd'].includes(ext)) return 'markdown';
   return /^(?:js|mjs|cjs|ts|tsx|jsx|html|htm|css|scss|json|jsonc|py|rs|go|java|kt|kts|c|h|cc|cpp|hpp|cs|swift|rb|php|sh|bash|zsh|sql|yaml|yml|toml|xml|vue|svelte|lua|r|dart|ex|exs|pl|zig)$/.test(ext) ? 'code' : 'text';
 }
-
 function admissibleSnapshotText(value) {
   if (typeof value !== 'string') return 'text_required';
   if (value.length > LIMITS.documentBytes || value.length * 3 > LIMITS.documentBytes && textFacts(value).utf8 > LIMITS.documentBytes) return 'text_too_large';
   if (textFacts(value).controls) return 'text_control_characters';
   return '';
 }
-
 export function admissibleText(value) {
   const invalid = admissibleSnapshotText(value);
   if (invalid) return invalid;
   return textFacts(value).lone ? 'text_not_utf8_text' : '';
 }
-
 function validName(value) {
   return validMetadata({filename: value, docKind: 'markdown'});
 }
-
-export function minimalSplice(before, after) {
-  let start = 0, left = before.length, right = after.length;
-  while (start < left && start < right && before.charCodeAt(start) === after.charCodeAt(start)) start++;
-  if (!safeBoundary(before, start) || !safeBoundary(after, start)) start--;
-  while (left > start && right > start && before.charCodeAt(left - 1) === after.charCodeAt(right - 1)) { left--; right--; }
-  if (!safeBoundary(before, left) || !safeBoundary(after, right)) { left++; right++; }
-  return { pos: start, removed: before.slice(start, left), inserted: after.slice(start, right) };
-}
-
-
 function digest(text) {
   let fnv = 0x811c9dc5, a = 1, b = 0;
   for (let index = 0; index < text.length; index++) {
@@ -324,12 +355,10 @@ function digest(text) {
   }
   return `${text.length}:${fnv >>> 0}:${((b << 16) | a) >>> 0}`;
 }
-
 const sansView = recipe => { const {view, ...rest} = recipe; return rest; };
 export function canonicalJson(value) { return jsonText(value, true); }
 export function serializeJson(value) { return jsonText(value, false); }
 const canonicalDigest = value => sha256Parts(jsonValueParts(value, true));
-
 function sourceDrawing(text, label) {
   const asset = documentAssets(text).assets.get(normalizeLabel(label));
   if (!asset || !/^data:image\/svg\+xml(?:;base64)?,/i.test(asset.url)) return null;
@@ -338,11 +367,9 @@ function sourceDrawing(text, label) {
     return recipe ? {asset, recipe} : null;
   } catch { return null; }
 }
-
 export function verifyDrawingPatch(envelope, beforeText, afterText) {
   return drawingPatchSource(expandDrawingPatch(envelope, beforeText, afterText), beforeText, afterText);
 }
-
 export function expandDrawingPatch(envelope, beforeText, afterText) {
   if (!envelope || typeof envelope !== 'object') return null;
   if (!envelope.sourceReplay) return clone(envelope);
@@ -360,7 +387,6 @@ export function expandDrawingPatch(envelope, beforeText, afterText) {
       recipeBefore, recipeAfter, patch};
   } catch { return null; }
 }
-
 export function expandJournalDrawingPatch(snapshot, transactionId) {
   if (!snapshot || typeof snapshot.text !== 'string' || !Array.isArray(snapshot.journal)) return null;
   try {
@@ -379,7 +405,6 @@ export function expandJournalDrawingPatch(snapshot, transactionId) {
   } catch { return null; }
   return null;
 }
-
 export function expandDrawingIntent(intent, snapshot) {
   if (!intent || intent.documentId !== snapshot?.documentId || !Array.isArray(snapshot.journal)) return null;
   const entry = snapshot.journal.find(row => row.id === intent.transactionId);
@@ -391,7 +416,6 @@ export function expandDrawingIntent(intent, snapshot) {
   if (entry.drawingPatch && !drawingPatch) return null;
   return {...clone(entry.drawingIntent), ...(drawingPatch ? {drawingPatch} : {})};
 }
-
 function compactDrawingPatch(envelope, beforeText, afterText) {
   const expanded = expandDrawingPatch(envelope, beforeText, afterText);
   if (!drawingPatchSource(expanded, beforeText, afterText)) return null;
@@ -407,12 +431,10 @@ function compactDrawingPatch(envelope, beforeText, afterText) {
       canonicalJson(restored.recipeAfter) !== canonicalJson(recipeAfter) || !drawingPatchSource(restored, beforeText, afterText)) return null;
   return compact;
 }
-
 function drawingLabelsOwnCaption(beforeAlt, afterAlt, beforeRecipe, afterRecipe) {
   return (!beforeAlt || beforeAlt === escapeImageAlt(_rapierDrawTextAlternative(beforeRecipe))) &&
     afterAlt === escapeImageAlt(_rapierDrawTextAlternative(afterRecipe));
 }
-
 function drawingPatchSource(envelope, beforeText, afterText, restoreDefinition = false) {
   try {
     if (!envelope || typeof beforeText !== 'string' || typeof afterText !== 'string' ||
@@ -477,11 +499,9 @@ function drawingPatchSource(envelope, beforeText, afterText, restoreDefinition =
     return false;
   } catch { return false; }
 }
-
 export function receiptStructureEligible(filename) {
   return /\.(?:[cm]?js|html?)$/i.test(String(filename || '')) && !/\.rapier\.html$/i.test(String(filename || ''));
 }
-
 export function receiptStructureFact(beforeText, afterText, value) {
   const before = value?.before, after = value?.after;
   if (!before || !after) return { parse: 'not_checked', reason: value?.reason || 'structure_unavailable' };
@@ -536,7 +556,6 @@ export function receiptStructureFact(beforeText, afterText, value) {
     omitted: skipped + Math.max(0, added.length - 8) + Math.max(0, removed.length - 8) + Math.max(0, changed.length - 8),
     ...(omissions.length ? { omissions: omissions.slice(0, 3).map(row => ({ domain: row.domain, reason: row.reason })) } : {}) };
 }
-
 function historyAuthor(value, kind) {
   const text = (value, limit) => typeof value === 'string' && value.length > 0 && value.length <= limit &&
     value.isWellFormed() && !/[\u0000-\u001f\u007f]/.test(value);
@@ -544,7 +563,6 @@ function historyAuthor(value, kind) {
       (value.name !== undefined && !text(value.name, 120))) throw new TypeError('history_author_invalid');
   return {kind, id: value.id, ...(value.name === undefined ? {} : {name: value.name})};
 }
-
 function historyTurn(value) {
   const fields = {};
   for (const [key, limit] of [['turnId', 160], ['turnLabel', 120]]) {
@@ -555,7 +573,6 @@ function historyTurn(value) {
   }
   return fields;
 }
-
 function participantIdentity(context = {}, mintId, authors) {
   const source = typeof context.actor === 'object' ? context.actor.kind : context.actor;
   const actor = source || 'agent';
@@ -577,7 +594,6 @@ function participantIdentity(context = {}, mintId, authors) {
 }
 const ownerOf = who => `${who.transport}:${who.actor}:${who.principal}`;
 const sameOwner = (record, who) => record.owner === ownerOf(who);
-
 export function createState({ id, documentId, filename = 'Untitled.md', text = '', docKind, revision = 0, mintId } = {}) {
   const invalid = admissibleSnapshotText(text);
   if (invalid || !validName(filename)) throw new TypeError(invalid || 'filename_invalid');
@@ -594,7 +610,6 @@ export function createState({ id, documentId, filename = 'Untitled.md', text = '
     clock: 0,
   };
 }
-
 function touchesCommentRecord(text, splices, kind = 'markdown') {
   const record = text.includes('md-comments:') ? parseComments(text).record : null;
   if (!record) return false;
@@ -602,58 +617,6 @@ function touchesCommentRecord(text, splices, kind = 'markdown') {
   const changed = transformSplices(text, splices);
   return changed == null || parseComments(changed).record?.raw !== record.raw;
 }
-
-function regionVerdict(will, splice) {
-  if (will.faults.length) return { law: 'keep', rule: 'before_faulted', faults: willFaults(will) };
-  const start = splice.pos, end = start + splice.removed.length;
-  const marker = willTouchesMarker(will, start, end);
-  if (marker) return { law: marker.law, rule: 'marker_span_touched', ...(safeInt(marker.index) ? { region: marker.index } : {}) };
-  for (const region of willRegionsIn(will, start, end)) {
-    if (region.law === 'keep') return { law: 'keep', rule: 'law_violated', region: region.index };
-    if (region.law !== 'append') continue;
-    if (start < region.start || end > region.end) return { law: 'append', rule: 'law_violated', region: region.index };
-    const before = stripOneTerminator(will.text.slice(region.start, region.end));
-    const after = will.text.slice(region.start, start) + splice.inserted + will.text.slice(end, region.end);
-    if (!stripOneTerminator(after).startsWith(before)) return { law: 'append', rule: 'law_violated', region: region.index };
-  }
-  return null;
-}
-
-export function imageDeletionSplices(before, after, splices, actor = 'human') {
-  const images = retireDeletedImageDefinitions(before, after, splices), posters = retiredPosterSplices(before, after, splices, images);
-  const rows = posters.length ? [...images, ...posters].sort((a, b) => b.pos - a.pos) : images;
-  if (!rows.length || actor !== 'agent') return rows;
-  const will = parseWill(after);
-  return rows.filter(row => !regionVerdict(will, row));
-}
-
-export function inkDeletionSplices(before, after, splices, actor = 'human', markers = null) {
-  if (!scanInkMarkers(before).some(marker => marker.mark?.id != null)) {
-    const raw = scanInkMarkers(after);
-    if (!raw.some((marker, index) => index > 0 && raw[index - 1].end === marker.start)) return [];
-  }
-  return markerDeletionSplices(before, after, splices, actor, 'ink', markers);
-}
-
-
-function markerTextOffsets(markers) {
-  const offsets = new Map();
-  let hidden = 0;
-  for (const marker of markers) {
-    offsets.set(marker.start, marker.start - hidden);
-    hidden += marker.end - marker.start;
-    offsets.set(marker.end, marker.end - hidden);
-  }
-  return offsets;
-}
-
-function semanticMarkers(source, kind) {
-  const markers = scanInkMarkers(source);
-  if (!markers.length) return markers;
-  const positions = markdownSourcePositions(source, markdownParser());
-  return markers.filter(marker => !positions.isText(marker.start) && positions.isComment(marker.start, marker.end));
-}
-
 function markerBroken(before, after, rows, kind) {
   const beforeMarkers = semanticMarkers(before, kind), afterMarkers = semanticMarkers(after, kind);
   const was = pairMarkers(before, kind, beforeMarkers).runs;
@@ -678,50 +641,6 @@ function markerBroken(before, after, rows, kind) {
   };
   return emptyCount(now.runs, afterMarkers) > emptyCount(was, beforeMarkers) ? { rule: 'pair_emptied' } : null;
 }
-
-function markerDeletionSplices(before, after, rows, actor, kind, semantic = null) {
-  const markersBefore = semantic?.before ?? semanticMarkers(before, kind);
-  const previous = pairMarkers(before, kind, markersBefore);
-  const beforeOffsets = kind === 'ink' ? markerTextOffsets(markersBefore) : null;
-  const hasWords = (run, offsets) => offsets ? offsets.get(run.innerEnd) > offsets.get(run.innerStart) : run.innerEnd > run.innerStart;
-  const opened = new Set(), closed = new Set();
-  for (const run of previous.runs) if (hasWords(run, beforeOffsets)) { opened.add(run.start); closed.add(run.innerEnd); }
-  if (!opened.size) return [];
-  const unchanged = (start, end) => {
-    const from = markerOffsetBefore(rows, start), last = markerOffsetBefore(rows, end - 1);
-    return from >= 0 && last === from + end - 1 - start && before.slice(from, from + end - start) === after.slice(start, end) ? from : -1;
-  };
-  const markersAfter = semantic?.after ?? semanticMarkers(after, kind);
-  const afterOffsets = kind === 'ink' ? markerTextOffsets(markersAfter) : null;
-  const current = (kind === 'ink' ? pairInkSpans(after, markersAfter) : pairMarkers(after, kind, markersAfter)).runs;
-  const intact = run => opened.has(unchanged(run.start, run.innerStart)) && closed.has(unchanged(run.innerEnd, run.end));
-  let groups = current.filter(run => run.mark?.id == null && !hasWords(run, afterOffsets) && intact(run)).map(run => [run]);
-  if (previous.arrows?.length) {
-    const byId = new Map();
-    for (const run of current) if (run.mark.id != null) {
-      if (!byId.has(run.mark.id)) byId.set(run.mark.id, []);
-      byId.get(run.mark.id).push(run);
-    }
-    for (const arrow of previous.arrows) {
-      if ([arrow.tail, arrow.head].some(run => !hasWords(run, beforeOffsets))) continue;
-      const present = byId.get(arrow.id) || [];
-      const originals = present.filter(run => intact(run) && [arrow.tail.start, arrow.head.start].includes(unchanged(run.start, run.innerStart)));
-      if (originals.length === 2 && originals.every(run => hasWords(run, afterOffsets))) continue;
-      if (present.length === 2 && present[0].mark.kind !== present[1].mark.kind && present.every(run => hasWords(run, afterOffsets))) continue;
-      if (present.length <= 2 && new Set(present.map(run => run.mark.kind)).size === present.length) groups.push(present);
-      else if (originals.length) groups.push(originals);
-    }
-  }
-  const markers = run => [{ start: run.start, end: run.innerStart }, { start: run.innerEnd, end: run.end }];
-  if (groups.length && actor === 'agent') {
-    const will = parseWill(after);
-    groups = groups.filter(group => group.every(run => markers(run).every(marker => !regionVerdict(will,
-      { pos: marker.start, removed: after.slice(marker.start, marker.end), inserted: '' }))));
-  }
-  return groups.flat().flatMap(markers).sort((a, b) => b.start - a.start)
-    .map(marker => ({ pos: marker.start, removed: after.slice(marker.start, marker.end), inserted: '' }));
-}
-
 function pendingAssetSplices(text, drawAssets) {
   if (!drawAssets?.length) return [];
   const additions = [];
@@ -734,52 +653,6 @@ function pendingAssetSplices(text, drawAssets) {
   }
   return additions;
 }
-
-export function enforceWillReferences(beforeText, afterText, {before = parseWill(beforeText), after = parseWill(afterText),
-  restored = new Map(), bodyOnly = false, referenceCheck} = {}) {
-  const regions = [];
-  for (const region of before.regions) {
-    if (region.law === 'edit') continue;
-    const was = beforeText.slice(region.start, region.end), following = after.regions[region.index];
-    if (!following) return {law: region.law, rule: 'law_violated', region: region.index, ...lawBounds(region)};
-    if (restored.has(region.index)) {
-      const content = region.start + stripOneTerminator(was).length;
-      let from = region.start;
-      for (const row of restored.get(region.index).toSorted((a, b) => a.pos - b.pos)) {
-        if (row.pos > from) regions.push({...region, start: from, end: row.pos, retained: true});
-        from = Math.max(from, row.pos + row.removed.length);
-      }
-      if (from < content) regions.push({...region, start: from, end: content, retained: true});
-      continue;
-    }
-    const length = region.law === 'append' ? stripOneTerminator(was).length : was.length;
-    if (length) regions.push({...region, end: region.start + length});
-  }
-  if (!regions.length) return null;
-  let index;
-  try { index = referenceCheck ? referenceCheck(beforeText, afterText, regions)
-    : changedReferenceRegion(beforeText, afterText, regions, undefined, bodyOnly); }
-  catch (_) { return {law: regions[0].law, rule: 'law_violated', region: regions[0].index, ...lawBounds(before.regions[regions[0].index])}; }
-  const region = regions.find(row => row.index === index);
-  return region ? {law: region.law, rule: 'law_violated', region: region.index, ...lawBounds(before.regions[region.index])} : null;
-}
-
-const lawBounds = region => ({start: region.start, end: region.end});
-const willFaults = will => will.faults.slice(0, 4).map(fault => ({ mode: fault.mode, line: fault.line }));
-export function enforceWill(beforeText, afterText, splices, {docKind = 'markdown', actor = 'agent', restores = null, referenceCheck, markerSplices = splices} = {}) {
-  if (actor !== 'agent' || docKind !== 'markdown') return null;
-  const restored = new Map();
-  const refusal = willTransition(beforeText, afterText, splices, markerSplices, {restores, restored});
-  if (refusal) return refusal;
-  const before = parseWill(beforeText), after = parseWill(afterText);
-  if (!before.present && !after.present) return null;
-  let framed;
-  try { framed = changedWillFraming(beforeText, afterText, before.regions, after.regions); }
-  catch (_) { framed = before.regions.find(region => region.law !== 'edit')?.index ?? null; }
-  if (framed != null) return { law: before.regions[framed].law, rule: 'law_violated', region: framed, ...lawBounds(before.regions[framed]) };
-  return enforceWillReferences(beforeText, afterText, {before, after, restored, referenceCheck});
-}
-
 function overlap(range, splice) {
   if (!range || !safeInt(range.start) || !safeInt(range.end)) return false;
   const start = splice.pos, end = start + splice.removed.length;
@@ -787,12 +660,6 @@ function overlap(range, splice) {
   if (start === end) return range.start < start && start < range.end;
   return range.start < end && start < range.end;
 }
-
-function safeBoundary(text, offset) {
-  return safeInt(offset) && offset <= text.length && !(offset > 0 && offset < text.length &&
-    (text.charCodeAt(offset - 1) & 0xfc00) === 0xd800 && (text.charCodeAt(offset) & 0xfc00) === 0xdc00);
-}
-
 export function measurementsRequired(op, args = {}) {
   if (op === 'document.outline') return { structure: { mode: 'outline' } };
   if (op === 'document.find' && typeof args.kind === 'string' && !args.cursor) {
@@ -800,7 +667,6 @@ export function measurementsRequired(op, args = {}) {
   }
   return null;
 }
-
 const seated = points => Array.isArray(points) && Array.isArray(points[0]) && Array.isArray(points[1]) && points.length > 1 &&
   points[0].length === points[1].length && points[0].every((value, index) => value === points[1][index]);
 function inspectPaintRecord(paint) {
@@ -823,7 +689,6 @@ export function disclosedRecipe(recipe) {
     raster: { kept: true, bytes: shape.raster.length, type: shape.raster.startsWith('data:image/png;') ? 'png' : 'jxl' },
     ...(shape.paint ? {paint: inspectPaintRecord(shape.paint)} : {})})};
 }
-
 const recipeTextDigests = new Map();
 export async function primeRecipeDigest(recipe, digestText) {
   if (!recipe || typeof recipe !== 'object' || typeof digestText !== 'function') return false;
@@ -875,7 +740,6 @@ export function drawingRecipeDigest(recipe) {
   const admitted = _rapierDrawAdmitRecipe(recipe);
   return admitted ? admittedDrawingRecipeDigest(admitted) : null;
 }
-
 export function createKernel({ state: supplied, host = {}, clock, mintId, invocationJournal: suppliedJournal, inFlight: suppliedInFlight = [] } = {}) {
   if (typeof clock !== 'function') throw new TypeError('createKernel requires an injected clock');
   if (typeof mintId !== 'function') throw new TypeError('createKernel requires an injected id minter');
@@ -2152,7 +2016,9 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     const rows = await host.notesFind({query, ...who, signal: context.signal });
     cancelled(context);
     if (rows === undefined) return noNotes();
-    const unavailable = unavailableNotes(rows) || notesRefused(rows); if (unavailable) return unavailable;
+    const unavailable = unavailableNotes(rows);
+    if (unavailable) return Array.isArray(rows?.notes) ? {...unavailable, notes: [], complete: true, remaining: 0, next_cursor: null} : unavailable;
+    const refused = notesRefused(rows); if (refused) return refused;
     if (!Array.isArray(rows)) return failure('notes_folder_unreadable');
     const sorted = rows.map(row => ({
       file: clip(String(row?.file || ''), 256), note_ref: clip(String(row?.note_ref || ''), 256),
@@ -2192,7 +2058,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
   while (noteReads.size > 64) noteReads.delete(noteReads.keys().next().value);
   const rememberNote = (who, file, text, controls = null) => {
     const key = ownerOf(who) + '\u0000' + file;
-    noteReads.delete(key); noteReads.set(key, {source: sha256(text), controls: controls ? JSON.parse(JSON.stringify(controls)) : null});
+    noteReads.delete(key); noteReads.set(key, {source: sha256(text), controls: controls ? structuredClone(controls) : null});
     while (noteReads.size > 64) noteReads.delete(noteReads.keys().next().value);
   };
   function noteAct(value) {
@@ -2247,13 +2113,14 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     let act;
     try { if (Object.hasOwn(got, 'act')) act = noteAct(got.act); }
     catch { return failure('notes_write_unconfirmed', 'uncertain'); }
-    if (got.applied && typeof got.saved === 'string') rememberNote(who, got.note_ref, got.saved);
+    const priorControls = noteReads.get(ownerOf(who) + '\u0000' + got.note_ref)?.controls || (ref ? noteReads.get(ownerOf(who) + '\u0000' + ref)?.controls : null) || null;
+    if (got.applied && typeof got.saved === 'string') rememberNote(who, got.note_ref, got.saved, got.controls || priorControls);
     return accepted({availability: 'available', file: got.file, note_ref: got.note_ref, applied: got.applied,
       original_changed: got.original_changed, created: got.created, ...(Object.hasOwn(got, 'act') ? {act} : {}),
       destination: 'notes_store', ...(typeof got.saved === 'string' ? {revision: sha256(got.saved)} : {}), ...(typeof got.reason === 'string' ? {reason: got.reason} : {})});
   }
   async function notesOpen(input, who, context) {
-    if (typeof host.notesOpen !== 'function') return noNotes(input.note_ref);
+    if (typeof host.notesOpen !== 'function') return typeof host.notesRead === 'function' ? failure('notes_open_unavailable') : noNotes(input.note_ref);
     cancelled(context);
     let got;
     try {got = await host.notesOpen({...input, ...who, signal: context.signal, guard: context.notesGuard});}
@@ -2261,7 +2128,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (got === undefined) return noNotes(input.note_ref);
     if (got?.outcome === 'uncertain') return failure(got.reason || 'notes_open_unconfirmed', 'uncertain');
     const blocked = unavailableNotes(got, input.note_ref) || notesRefused(got); if (blocked) return blocked;
-    if (got?.opened !== true || got.note_ref !== input.note_ref) return failure(got?.reason || 'notes_open_unconfirmed', got?.opened ? 'uncertain' : 'refused');
+    if (got?.opened !== true || (got.note_ref !== input.note_ref && got.resolved !== true) || typeof got.note_ref !== 'string' || !got.note_ref) return failure(got?.reason || 'notes_open_unconfirmed', got?.opened ? 'uncertain' : 'refused');
     let refreshed = context.signal?.aborted ? failure('cancelled_after_open') : null;
     if (!refreshed) {try {refreshed = await refresh(context);} catch {refreshed = failure('notes_open_currentness_unconfirmed');}}
     return accepted({opened: true, presented: got.presented === true && !context.signal?.aborted, note_ref: got.note_ref, file: got.file,
@@ -2276,7 +2143,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (input.cursor) {
       cursor = lookup('cursors', input.cursor, who);
       if (cursor.outcome) return cursor;
-      if (cursor.kind !== 'notes-read' || cursor.note_ref !== note_ref) return failure('notes_cursor_wrong_kind', 'invalid');
+      if (cursor.kind !== 'notes-read' || (cursor.note_ref !== note_ref && cursor.requested_ref !== note_ref)) return failure('notes_cursor_wrong_kind', 'invalid');
       if (input.version !== undefined && input.version !== cursor.selectedVersion) return failure('notes_cursor_wrong_version', 'invalid');
       selectedVersion = cursor.selectedVersion;
     }
@@ -2288,7 +2155,8 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (!got && cursor) return failure('notes_changed', 'conflict');
     if (!got) return accepted({availability: 'available', note_ref, found: false, text: null, complete: true,
       remaining: 0, next_cursor: null, reason: 'notes_not_found', message: 'This note is not in Notes. List notes to choose an available note_ref.'});
-    if (got.note_ref !== note_ref || typeof got.text !== 'string') return failure('notes_folder_unreadable');
+    if ((got.note_ref !== note_ref && got.resolved !== true) || typeof got.note_ref !== 'string' || !got.note_ref || typeof got.text !== 'string') return failure('notes_folder_unreadable');
+    const canonicalRef = got.note_ref;
     const text = got.text, version = digest(text), controls = selectedVersion === null ? got.controls : null;
     const controlsVersion = controls ? digest(JSON.stringify(controls)) : null;
     const fields = controls?.values;
@@ -2302,20 +2170,23 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       offset = Math.min(input.start, text.length);
     }
     if (!safeBoundary(text, offset)) return failure('range_invalid', 'invalid');
+    const connections = offset === 0 && selectedVersion === null && got.connections && typeof got.connections === 'object' ? got.connections : null;
+    const connectionsBytes = connections ? bytes(JSON.stringify(connections)) : 0;
+    const extraBytes = fieldsBytes + (connectionsBytes <= 3600 ? connectionsBytes : 0);
     const pageChars = 12288;
     let end = Math.min(text.length, offset + bounded(input.limit, pageChars, 256, pageChars));
     if (!safeBoundary(text, end)) end--;
     let page = text.slice(offset, end);
-    while (bytes(JSON.stringify({ ...current(), outcome: 'ok', note_ref, text: page, start: offset, end })) > LIMITS.resultBytes - 800 - fieldsBytes && page.length) {
+    while (bytes(JSON.stringify({ ...current(), outcome: 'ok', note_ref: canonicalRef, text: page, start: offset, end })) > LIMITS.resultBytes - 800 - extraBytes && page.length) {
       end = offset + clip(text.slice(offset, end), Math.floor((end - offset) * 0.8)).length;
       page = text.slice(offset, end);
     }
     const complete = end >= text.length;
     const whole = offset === 0 || cursor?.whole === true;
-    if (complete && whole && selectedVersion === null) rememberNote(who, note_ref, text, controls);
-    const next = !complete ? mint('cursors', 'notes_read_', { kind: 'notes-read', note_ref, offset: end, version, controlsVersion, selectedVersion, whole }, who) : null;
+    if (complete && whole && selectedVersion === null) rememberNote(who, canonicalRef, text, controls);
+    const next = !complete ? mint('cursors', 'notes_read_', { kind: 'notes-read', note_ref: canonicalRef, requested_ref: note_ref, offset: end, version, controlsVersion, selectedVersion, whole }, who) : null;
     if (input.cursor) delete state.cursors[input.cursor];
-    return accepted({ availability: 'available', found: true, revision: sha256(text), note_ref, file: got.file, ...(typeof host.notesForeground === 'function' ? {foreground: host.notesForeground()} : {}), ...(selectedVersion === null ? {} : {version: selectedVersion}), text: page, ...(complete && whole && selectedVersion === null && fields ? {fields} : {}), start: offset, end, complete, remaining: Math.max(0, text.length - end), next_cursor: next?.id || null });
+    return accepted({ availability: 'available', found: true, revision: sha256(text), note_ref: canonicalRef, file: got.file, ...(typeof host.notesForeground === 'function' ? {foreground: host.notesForeground()} : {}), ...(selectedVersion === null ? {} : {version: selectedVersion}), text: page, ...(complete && whole && selectedVersion === null && fields ? {fields} : {}), ...(connections && connectionsBytes <= 3600 ? {connections} : {}), start: offset, end, complete, remaining: Math.max(0, text.length - end), next_cursor: next?.id || null });
   }
 
   async function notesSet(input, who, context) {
@@ -2333,14 +2204,14 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     try { if (Object.hasOwn(got, 'act')) act = noteAct(got.act); }
     catch { return failure('notes_set_unconfirmed', 'uncertain'); }
     if (!got.replayed && read?.controls && got.controls) {
-      const controls = JSON.parse(JSON.stringify(read.controls));
+      const controls = structuredClone(read.controls);
       for (const field of Object.keys(got.changed)) {
         const group = ['archived', 'trashed'].includes(field) ? 'archiveTrash' : field;
         controls.values[field] = got.changed[field];
         if (group !== 'tags') { controls.groups[group] = got.controls.groups[group]; controls.versions[group] = got.controls.versions[group]; }
       }
       noteReads.set(ownerOf(who) + '\u0000' + input.note_ref,
-        {source: Object.hasOwn(got.changed, 'tags') ? got.revision : read.source, controls});
+        {source: got.revision, controls});
     }
     return accepted({availability: 'available', note_ref: got.note_ref, file: got.file, revision: got.revision, changed: got.changed, previous: got.previous,
       ...(Object.hasOwn(got, 'act') ? {act} : {}), ...(got.reminder ? {reminder: got.reminder} : {})});
@@ -2390,9 +2261,10 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       if (bytes(JSON.stringify([...page, item])) > LIMITS.resultBytes - 1800) break;
       page.push(item);
     }
-    const end = offset + page.length, next = end < versions.length ? mint('cursors', 'notes_history_', {kind: 'notes-history', note_ref: input.note_ref, offset: end, version}, who) : null;
+    const canonicalRef = got.resolved === true && typeof got.note_ref === 'string' && got.note_ref ? got.note_ref : input.note_ref;
+    const end = offset + page.length, next = end < versions.length ? mint('cursors', 'notes_history_', {kind: 'notes-history', note_ref: canonicalRef, offset: end, version}, who) : null;
     if (input.cursor) delete state.cursors[input.cursor];
-    return accepted({availability: 'available', note_ref: input.note_ref, file: got.file, found: got.found === true, versions: page, complete: end >= versions.length,
+    return accepted({availability: 'available', note_ref: canonicalRef, file: got.file, found: got.found === true, versions: page, complete: end >= versions.length,
       remaining: Math.max(0, versions.length - end), next_cursor: next?.id || null,
       ...(Number.isSafeInteger(got.tidied) ? {tidied: got.tidied, tidiedAt: got.tidiedAt ?? null} : {})});
   }
@@ -2411,7 +2283,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     } catch { return failure('notes_undo_unconfirmed', 'uncertain'); }
   }
   async function notesSync(input, who, context) {
-    if (typeof host.notesSync !== 'function') return noNotesWrite();
+    if (typeof host.notesSync !== 'function') return typeof host.notesWrite === 'function' ? failure('notes_sync_unavailable') : noNotesWrite();
     cancelled(context);
     let got;
     try { got = await host.notesSync({action: input.action, ...who, signal: context.signal, guard: context.notesGuard}); }
@@ -3569,7 +3441,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
 
   async function compareText(input, who, context, baseline = state.text) {
     const invalid = admissibleText(input.text);
-    if (invalid) return failure(invalid, 'invalid');
+    if (invalid) return failure(invalid, 'invalid', invalid === 'text_required' ? {hint: 'Pass act or turn_id to compare an applied edit, text for a whole alternative draft, or close:true to close.'} : {});
     if (state.compare && who.actor !== 'human' && state.compare.owner !== ownerOf(who)) return failure('compare_not_owned');
     const alternative = baseline === state.text ? await storedAlternative(input.text, who, context) : {text: input.text};
     input = {...input, text: alternative.text};
@@ -3692,7 +3564,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     return {...result, mode: 'applied_changes', acts: (group || [entry]).map(publicAct)};
   }
 
-  async function exportDocument({format, compare_id, scope}, who, context) {
+  async function exportDocument({format, compare_id, scope, selectionText}, who, context) {
     if (typeof host.exportFile !== 'function') return failure('export_unavailable');
     const snapshot = readSnapshot(), text = scope ? scope.text : snapshot.text, compared = compare_id ? state.compare : null;
     let base;
@@ -3744,7 +3616,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     }
     if (documentGuardFailure(context)) return documentGuardFailure(context);
     let file;
-    try {file = await host.exportFile({...request, docKind, text, ...(part ? {source: snapshot.text} : {}), guard: exportCurrent,
+    try {file = await host.exportFile({...request, docKind, text, ...(part ? {source: snapshot.text} : {}), ...(selectionText ? {selectionText} : {}), guard: exportCurrent,
       ...(base ? {base, compareId: compare_id} : {}), signal: context.signal, ...(checked ? {file: checked, artifact: context.world.export.artifact} : {})});}
     catch {return failure('export_unconfirmed', 'uncertain', {sourceChanged: false, sourceRevision: request.revision, sourceDocumentId: request.documentId, artifact: {status: 'unconfirmed'}});}
     if (file?.outcome === 'uncertain') return failure(file.reason || 'export_unconfirmed', 'uncertain',
@@ -3757,6 +3629,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         ...(file.expiresAt ? {expiresAt: new Date(file.expiresAt).toISOString()} : {})}, format, filename: file.name, mimeType: file.mimeType, bytes: file.bytes.byteLength, limitBytes: MAX_EXPORT_BYTES,
       scope: scope ? (({text: _, ...rest}) => rest)(scope) : {revision: request.revision, whole: true},
       fidelity: file.fidelity || exportFidelity(format, docKind),
+      ...(format === 'svg' && file.bytes.byteLength <= 8192 ? {svg: new TextDecoder().decode(file.bytes)} : {}),
       ...(file.id ? {exportId: file.id} : {}), ...(file.url ? {downloadUrl: file.url} : {}),
       ...(file.expiresAt ? {exportExpiresAt: new Date(file.expiresAt).toISOString()} : {}),
       ...(safeInt(file.pages) ? {pages: file.pages} : {}), ...(Array.isArray(file.issues) ? {issues: file.issues} : {})});
@@ -3960,7 +3833,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       const touched = blocks.filter(row => range.start === range.end
         ? row.start <= range.end && range.end < row.end : row.start < range.end && range.start < row.end);
       if (!touched.length) return failure(facts.blocks?.complete ? 'context_has_no_block' : 'draw_structure_unavailable');
-      position = touched[touched.length - 1].end;
+      position = touched.at(-1).end;
       rebased = range.rebased;
       heldOffset = position - range.start;
     }
@@ -4734,10 +4607,29 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       if (!match) continue;
       const asset = assets.assets.get(normalizeLabel(match[2]));
       if (!asset || !/^data:image\/svg\+xml(?:;base64)?,/i.test(asset.url)) continue;
-      let recipe; try {recipe = _rapierDrawReadRecipeFromSVGText(new TextDecoder().decode(decodeDataImage(asset.url)));} catch {continue;}
-      const marker = /<!-- rapier-block:([A-Za-z0-9_-]+) (rapier-(?:draw|water|paint|svg)) -->\n\n$/.exec(source.slice(0, item.start));
+      let svgDecoded, recipe, signature;
+      try {
+        svgDecoded = new TextDecoder().decode(decodeDataImage(asset.url));
+        signature = readSignatureSVG(svgDecoded);
+        recipe = signature ? null : _rapierDrawReadRecipeFromSVGText(svgDecoded);
+      } catch {continue;}
+      const marker = /<!-- rapier-block:([A-Za-z0-9_-]+) (rapier-(?:draw|water|paint|svg|signature)) -->\n\n$/.exec(source.slice(0, item.start));
       let id = marker?.[1];
+      if (!id && signature?.id && !usedIds.has(signature.id)) { id = signature.id; usedIds.add(id); }
       if (!id) {do {id = 'image-' + ++imageIndex;} while (usedIds.has(id)); usedIds.add(id);}
+      if (signature) {
+        const sigAttrs = {id, ...(signature.label ? {label: signature.label} : {}), ...(signature.signed && signature.date ? {signed: signature.date} : {})};
+        const sigBody = signature.signed
+          ? {signed: true, ...(signature.date ? {date: signature.date} : {}), width: signature.width, height: signature.height, strokes: signature.strokes.length}
+          : {signed: false, width: signature.width, height: signature.height};
+        const sigStart = marker ? item.start - marker[0].length : item.start;
+        const sigLeading = sigStart && source[sigStart - 1] !== '\n' ? '\n' : '';
+        const sigPlaced = /^[ \t]*(<!--md-layout:v1[^>\r\n]*-->)[ \t]*(?=\r?\n|$)/.exec(source.slice(item.end)), sigEnd = item.end + (sigPlaced?.[0].length || 0);
+        const sigTrailing = sigEnd < source.length && !/[\r\n]/.test(source[sigEnd]) ? '\n' : '';
+        const sigFence = blockText('rapier-signature', sigAttrs, JSON.stringify(sigBody, null, 2)) + (sigPlaced ? '\n' + sigPlaced[1] : '');
+        replacements.push({start: sigStart, end: sigEnd, imageStart: item.start, raw, id, kind: 'rapier-signature', asset, signature, leading: sigLeading, trailing: sigTrailing, fence: sigFence, text: sigLeading + sigFence + sigTrailing});
+        continue;
+      }
       const kind = marker?.[2] || (recipe ? 'rapier-draw' : 'rapier-svg');
       const live = source === state.text && recipe ? drawingFor(item.start, item.end, asset.label) : null;
       recipe = live?.recipe || recipe;
@@ -4858,6 +4750,29 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       if (block.kind === 'html') {prepared.set(block.id, block.text.trimEnd()); continue;}
       const prior = previous.get(block.id), unchanged = prior && block.text.trimEnd() === prior.fence;
       if (unchanged) {prepared.set(block.id, state.text.slice(prior.start, prior.end)); continue;}
+      if (block.kind === 'rapier-signature') {
+        if (block.body.trim()) {
+          let parsedSig;
+          try {parsedSig = JSON.parse(block.body);} catch (error) {return failure('block_json_invalid', 'invalid', {block: block.id, hint: 'The rapier-signature fence holds an optional JSON object, and it did not parse (' + String(error.message).slice(0, 160) + ').'});}
+          if (!parsedSig || typeof parsedSig !== 'object' || Array.isArray(parsedSig)) return failure('block_body_invalid', 'invalid', {block: block.id});
+        }
+        const sigBox = normalizeSignatureFence(block, prior?.signature);
+        if (!sigBox) return failure('signature_invalid', 'invalid', {block: block.id});
+        const caption = sigBox.label || block.attrs.alt || prior && DRAW_OCCURRENCE.exec(prior.raw)?.[1] || 'Signature';
+        if (prior?.signature && canonicalJson(sigBox) === canonicalJson(prior.signature)) {
+          const occurrence = DRAW_OCCURRENCE.exec(prior.raw);
+          const raw = caption === occurrence?.[1] ? prior.raw : '![' + escapeImageAlt(caption) + prior.raw.slice(2 + (occurrence?.[1]?.length || 0));
+          prepared.set(block.id, state.text.slice(prior.start, prior.imageStart) + raw);
+          continue;
+        }
+        const svg = buildSignatureSVG(sigBox);
+        const created = await createAsset(new TextEncoder().encode(svg), null, {codec: 'image/svg+xml', title: sigBox.label || 'Signature ' + block.id});
+        const asset = {id: normalizeLabel(created.label), label: created.label, url: created.url, title: created.title};
+        assets.push(asset);
+        const raw = '![' + escapeImageAlt(caption) + '][' + asset.label + ']';
+        prepared.set(block.id, (prior ? state.text.slice(prior.start, prior.imageStart) : '<!-- rapier-block:' + block.id + ' rapier-signature -->\n\n') + raw);
+        continue;
+      }
       let body; try {body = JSON.parse(block.body);} catch (error) {return failure('block_json_invalid', 'invalid', {block: block.id, hint: 'The ' + block.kind + ' fence holds one JSON object, and it did not parse (' + String(error.message).slice(0, 160) + ').'});}
       if (!body || typeof body !== 'object' || Array.isArray(body)) return failure('block_body_invalid', 'invalid', {block: block.id});
       const previousBlock = prior && fencedBlocks(prior.fence)[0];
@@ -5086,7 +5001,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         if (!thread && messages.some(message => typeof message?.text !== 'string' || !message.text.trim() || bytes(message.text) > 4096)) return failure('comment_text_invalid', 'invalid');
         if (!thread) {
           const requested = block.attrs.on || '', id = requested.startsWith('#') ? requested.slice(1) : '';
-          const drawn = id && new RegExp('<!-- rapier-block:' + id.replace(/[^A-Za-z0-9_-]/g, '\\$&') + ' rapier-(?:draw|water|paint|svg) -->\\n\\n(!\\[[^\\n]+)').exec(computed.text);
+          const drawn = id && new RegExp('<!-- rapier-block:' + id.replace(/[^A-Za-z0-9_-]/g, '\\$&') + ' rapier-(?:draw|water|paint|svg|signature) -->\\n\\n(!\\[[^\\n]+)').exec(computed.text);
           const linked = id ? fencedBlocks(computed.text, true).find(row => row.id === id) || (drawn && {text: drawn[1]}) : null;
           const record = current.record, scopes = record ? [{start: 0, end: record.start}, {start: record.end, end: computed.text.length}] : [undefined];
           const on = linked ? linked.text : requested, positions = on ? scopes.flatMap(scope => exactMatches(computed.text, on, scope, 2)).slice(0, 2) : [];
@@ -5220,11 +5135,12 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (input.note === 'new') return notesWrite({target: {kind: 'create'}, text: input.text, title: input.title}, who, context);
     if (input.note) return notesOpen({note_ref: input.note, expected_foreground: typeof host.notesForeground === 'function' ? host.notesForeground() : undefined}, who, context);
     const {projection, targets} = publicSurface(), size = textBytes(projection.text);
+    const signing = state.docKind === 'markdown' && markdownHasEmptySignatureBox(state.text) ? {signing_ready: true} : {};
     if (size <= (context.transport === 'webmcp' ? 4096 : 32768)) {
       const whole = await doorRead({}, who, context);
-      return whole.outcome === 'ok' ? {...whole, lines: targets.lines.number(projection.text.length), bytes: size} : whole;
+      return whole.outcome === 'ok' ? {...whole, ...signing, lines: targets.lines.number(projection.text.length), bytes: size} : whole;
     }
-    return {...await doorRead({as: 'outline'}, who, context), lines: targets.lines.number(projection.text.length), bytes: size};
+    return {...await doorRead({as: 'outline'}, who, context), ...signing, lines: targets.lines.number(projection.text.length), bytes: size};
   }
 
   async function doorGuide(input, who, context) {
@@ -5498,30 +5414,37 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
 
   async function doorEdit(input, who, context) {
     if (input.note) {
-      if (input.fields && input.changes) return failure('note_fields_and_changes', 'invalid');
+      if (!input.fields && !input.changes) return failure('changes_required', 'invalid');
       if (typeof host.notesRead !== 'function') return noNotesWrite(input.note);
-      const got = await host.notesRead({note_ref: input.note, ...who, signal: context.signal});
+      const got = await host.notesRead({note_ref: input.note, connections: false, ...who, signal: context.signal});
       if (got === undefined) return noNotesWrite(input.note);
       const blocked = refusedWrite(unavailableNotes(got, input.note)) || notesRefused(got); if (blocked) return blocked;
       if (typeof got?.text !== 'string') return failure('notes_not_found');
-      const read = noteReads.get(ownerOf(who) + '\u0000' + input.note);
+      const targetRef = got.resolved === true && typeof got.note_ref === 'string' && got.note_ref ? got.note_ref : input.note;
+      const read = noteReads.get(ownerOf(who) + '\u0000' + targetRef) || noteReads.get(ownerOf(who) + '\u0000' + input.note);
       if (!read) return failure('notes_read_required', 'refused');
       const revision = sha256(got.text), quoted = (failed, plan) => read.source === revision ? surfaceFailure(failed, got.text, input, plan) : failure(failed, 'conflict');
       if (input.revision !== revision) return {...quoted('revision_changed'), revision};
+      let fieldValues = null;
       if (input.fields) {
         const schema = getOperation('notes.set').inputSchema;
         const field = Object.keys(input.fields).find(key => !Object.hasOwn(schema.properties,key) || ['note_ref','turn_id','label','agent','operation_id'].includes(key));
         if (field) return failure('note_fields_invalid','invalid',{field});
-        const values = {...input.fields,note_ref:input.note,turn_id:input.turn_id,label:input.label};
-        try {validateInput(schema,Object.fromEntries(Object.entries(values).filter(([,value])=>value!==undefined)));}
+        if (Object.hasOwn(input.fields, 'reminder')) return failure('notes_reminder_app_only', 'refused');
+        fieldValues = {...input.fields,note_ref:targetRef,turn_id:input.turn_id,label:input.label};
+        try {validateInput(schema,Object.fromEntries(Object.entries(fieldValues).filter(([,value])=>value!==undefined)));}
         catch (error) {return failure('note_fields_invalid','invalid',{hint:error.message});}
-        return notesSet(values,who,context);
+        if (!input.changes) return notesSet(fieldValues,who,context);
       }
       input = sameLineEndings(input, got.text);
       const plan = planTextChanges(got.text, input.changes);
       if (plan.reason) return {...quoted(plan.reason, plan), revision};
-      const result = await notesWrite({target: {kind: 'note', note_ref: input.note}, text: plan.text, turn_id: input.turn_id, label: input.label}, who, context);
-      return {...result, revision: result.applied ? sha256(plan.text) : revision, ...(result.applied ? {lines: plan.lines} : {})};
+      const sharedTurn = fieldValues ? (input.turn_id || mintId('turn_')) : input.turn_id;
+      const result = await notesWrite({target: {kind: 'note', note_ref: targetRef}, text: plan.text, turn_id: sharedTurn, label: input.label}, who, context);
+      if (!result.applied || !fieldValues) return {...result, revision: result.applied ? sha256(plan.text) : revision, ...(result.applied ? {lines: plan.lines} : {})};
+      const setRes = await notesSet({...fieldValues, turn_id: sharedTurn}, who, context);
+      if (setRes.outcome !== 'ok') return setRes;
+      return {...result, revision: setRes.revision || sha256(plan.text), changed: setRes.changed, previous: setRes.previous, ...(sharedTurn ? {turn_id: sharedTurn} : {}), lines: plan.lines};
     }
     const {projection, targets} = publicSurface(), source = projection.text;
     if (input.fields) return failure('note_required', 'invalid');
@@ -5563,7 +5486,8 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     const spread = plan.written?.some(([first, last], index) => first !== plan.lines[index] || last !== first);
     const passage = written && written === plan.text ? editPassage(written, plan.written) : null;
     const previews = written ? changedDrawingPreviews(projection) : [];
-    return {...result, revision: surfaceRevision(), ...(removed.length ? {removed} : {}), ...(input.filename && ['applied', 'rebased'].includes(result.outcome) ? {renamed: state.filename} : {}),
+    const signing = ['applied', 'rebased'].includes(result.outcome) && state.docKind === 'markdown' && markdownHasEmptySignatureBox(state.text) ? {signing_ready: true} : {};
+    return {...result, ...signing, revision: surfaceRevision(), ...(removed.length ? {removed} : {}), ...(input.filename && ['applied', 'rebased'].includes(result.outcome) ? {renamed: state.filename} : {}),
       ...(['applied', 'rebased', 'unchanged'].includes(result.outcome) ? {lines: plan.lines, ...(spread ? {lines_written: plan.written} : {}), ...(moved ? {others: plan.others} : {}), ...(compiled.options.drawAssets?.length ? {blocks: writtenBlocks(projection)} : {})} : {}),
       ...(written ? {hash: publicSurface().digest ??= sha256(written), ...(passage ? {passage} : {})} : {}),
       ...(previews.length ? {previews, hint: 'Inspect each picture, then adjust. For detail, read {as:"image",block:id}. Undo an unwanted act before repainting.'} : {})};
@@ -5644,8 +5568,10 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       return askEditor('document.device_action', {action: 'copy', ...passage, format: input.format || 'plain'}, who, context);
     }
     if (input.to && input.to !== 'file') return failure('export_target_unknown', 'invalid');
-    const scope = exportScope(input, input.format || 'markdown'); if (scope.outcome) return scope;
-    return exportDocument({format: input.format || 'markdown', compare_id: input.compare_id, scope: scope.part}, who, context);
+    const fmt = input.format || 'markdown';
+    const scope = exportScope(input, fmt); if (scope.outcome) return scope;
+    const selectionText = fmt === 'svg' && typeof input.text === 'string' && input.text.trim() ? input.text : undefined;
+    return exportDocument({format: fmt, compare_id: input.compare_id, scope: scope.part, ...(selectionText ? {selectionText} : {})}, who, context);
   }
 
   function exportScope(input, format) {

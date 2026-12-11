@@ -22,7 +22,7 @@ function _rapierRenderedDiffTokens(text) {
 	const parts = text.match(_RAPIER_RENDERED_DIFF_TOKEN) || [];
 	if (parts.length > _RAPIER_RENDERED_DIFF_TOKEN_LIMIT) return null;
 	const starts = [0];
-	for (const part of parts) starts.push(starts[starts.length - 1] + part.length);
+	for (const part of parts) starts.push(starts.at(-1) + part.length);
 	return {parts, starts};
 }
 
@@ -47,7 +47,7 @@ function _rapierRenderedDiffSpans(beforeMid, afterMid) {
 	};
 	const groups = [];
 	for (const change of edits) {
-		const a = extent(before, change.before), b = extent(after, change.after), prior = groups[groups.length - 1];
+		const a = extent(before, change.before), b = extent(after, change.after), prior = groups.at(-1);
 		if (prior && (a[0] <= prior.a[1] || b[0] <= prior.b[1])) {
 			prior.before[1] = change.before[1]; prior.after[1] = change.after[1];
 			prior.a[1] = Math.max(prior.a[1], a[1]); prior.b[1] = Math.max(prior.b[1], b[1]);
@@ -61,7 +61,7 @@ function _rapierRenderedDiffSpans(beforeMid, afterMid) {
 		if (a[0] < 0 || b[0] < 0 || a[1] > beforeMid.length || b[1] > afterMid.length) return null;
 		const x = extent(before, a), y = extent(after, b);
 		if (a.some((at, edge) => before.starts[x[edge]] !== at) || b.some((at, edge) => after.starts[y[edge]] !== at)) return null;
-		const prior = windows[windows.length - 1];
+		const prior = windows.at(-1);
 		if (prior && (x[0] <= prior.a[1] || y[0] <= prior.b[1])) {
 			prior.a[1] = Math.max(prior.a[1], x[1]); prior.b[1] = Math.max(prior.b[1], y[1]);
 		} else windows.push({a: x, b: y});
@@ -88,7 +88,7 @@ function _rapierCoalesceRenderedSpans(before, spans, limit) {
 	const merged = [];
 	for (let index = 0; index < spans.length; index++) {
 		const span = spans[index];
-		const previous = merged[merged.length - 1];
+		const previous = merged.at(-1);
 		if (previous && bridged.has(index)) {
 			previous.insert += before.slice(previous.end, span.start) + span.insert;
 			previous.end = span.end;
@@ -136,7 +136,7 @@ function _rapierNarrowRenderedEdit(before, after) {
 			insert: span.insert.slice(edges.head, span.insert.length - edges.tail),
 		});
 		if (start === end && !insert) continue;
-		const previous = narrowed[narrowed.length - 1];
+		const previous = narrowed.at(-1);
 
 		if (previous && previous.end > start) return whole();
 		if (previous && previous.end === start) {

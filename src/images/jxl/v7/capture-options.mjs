@@ -1,24 +1,22 @@
+import {CAPTURE_TABLE, CAPTURE_RECTS_TABLE, admitTable} from './options-table.mjs';
+import {CAPTURE_DEFAULTS} from './defaults.mjs';
 import {shownEntry} from './entry-name.mjs';
-import {fail, unknownOption, pixelLimit, PIXELS, webgpuSetting} from './primitives.mjs';
+import {fail, unknownOption, webgpuSetting} from './primitives.mjs';
 import {captureFidelity} from './fidelity.mjs';
 import {GPU_FROM} from './capture-levels.mjs';
 import {refuseDescription} from './describe.mjs';
 
-const allowed = /* @__PURE__ */ new Set(['fidelity', 'effort', 'readAs', 'maxPixels', 'signal', 'onProgress', 'features']);
 export function admitCapture(options = {}, carried = null) {
   refuseDescription(options);
-  for (const key of Object.keys(options)) if (!allowed.has(key) && key !== 'exactRects' && key !== 'photoRects' && !(key === 'webgpu' && (carried?.gpu ?? true))) throw unknownOption(key, options);
-  if (options.readAs !== undefined && options.readAs !== 'srgb' && options.readAs !== 'display-p3') throw fail('JXL_OPTIONS', 'readAs: srgb or display-p3');
-  if (options.maxPixels !== undefined) pixelLimit(options.maxPixels);
-  if (options.effort !== undefined && (!Number.isInteger(options.effort) || options.effort < 1 || options.effort > 9)) throw fail('JXL_OPTIONS', options.effort === 10 ? "effort 10: import {encode} from 'jpegxl/max'" : 'effort: integer 1-9');
+  for (const key of Object.keys(options)) if (!Object.hasOwn(CAPTURE_TABLE, key) && key !== 'exactRects' && key !== 'photoRects' && !(key === 'webgpu' && (carried?.gpu ?? true))) throw unknownOption(key, options);
+  admitTable(options, CAPTURE_TABLE, null);
   if (carried && options.effort > carried.top) throw fail('JXL_UNSUPPORTED', `${shownEntry(carried.module)} effort: 1-${carried.top}, or use ${carried.next}`);
   webgpuSetting(options.webgpu);
-  if (options.webgpu === 'required' && (options.effort ?? 3) < GPU_FROM)
+  if (options.webgpu === 'required' && (options.effort ?? CAPTURE_DEFAULTS.effort) < GPU_FROM)
     throw fail('JXL_WEBGPU', `capture efforts ${GPU_FROM}-9, or omit webgpu`);
   if (options.features !== undefined && (!options.features || typeof options.features !== 'object' || Array.isArray(options.features) || Object.keys(options.features).some(key => key !== 'firstRegion')))
     throw fail('JXL_OPTIONS', 'features: {firstRegion}');
   const maxError = captureFidelity(options.fidelity);
-  for (const name of ['exactRects', 'photoRects']) if (options[name] !== undefined)
-    throw fail('JXL_UNSUPPORTED', `${name}: use jpegxl/capture-complete`);
+  admitTable(options, CAPTURE_RECTS_TABLE, null);
   return maxError;
 }

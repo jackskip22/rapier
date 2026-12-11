@@ -39,10 +39,11 @@ export function recordingFromHref(href) {
 	try { name = decodeURIComponent(href.replace(/^\.\//, '').slice(6)); } catch (_) { return null; }
 	return validRecordingName(name) ? name : null;
 }
+let _durationFmt;
 export function durationWords(duration) {
 	if (typeof duration !== 'number' || !Number.isFinite(duration) || duration < 0) return '--:--';
-	const seconds = Math.floor(duration);
-	return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+	const total = Math.floor(duration), hours = Math.floor(total / 3600), minutes = Math.floor((total % 3600) / 60), seconds = total % 60;
+	return (_durationFmt ||= new Intl.DurationFormat(undefined, {style: 'digital', hoursDisplay: 'auto'})).format({hours, minutes, seconds});
 }
 export function recordingLine(entry) {
 	if (entry.duration != null && (typeof entry.duration !== 'number' || !Number.isFinite(entry.duration) || entry.duration < 0)) throw new Error('Recording duration is not known');
@@ -56,8 +57,8 @@ export function recordingsOf(text, links = null) {
 		if (!['inline', 'reference', 'html'].includes(link.kind) || link.image || link.unresolvedDecode || link.anchor) continue;
 		const name = recordingFromHref(link.dest); if (!name) continue;
 		while (offset < link.start) { if (s[offset++] === '\n') line++; }
-		const match = /(?:^|\s)(\d+):([0-5]\d)$/.exec(link.text);
-		const value = match ? Number(match[1]) * 60 + Number(match[2]) : null;
+		const match = /(?:^|\s)(?:(\d+):)?(\d+):([0-5]\d)$/.exec(link.text);
+		const value = match ? Number(match[1] || 0) * 3600 + Number(match[2]) * 60 + Number(match[3]) : null;
 		const duration = Number.isSafeInteger(value) ? value : null;
 		const end = linkRemovalEnd(s, link) ?? link.end;
 		out.push({...link, end, line, name, duration, label: link.text || name, href: recordingHref(name), raw: s.slice(link.start, end)});

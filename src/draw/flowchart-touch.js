@@ -1,4 +1,7 @@
 (function () {
+  if (globalThis.RapierFlowchartEdit && globalThis.RapierFlowchart && !globalThis.RapierFlowchart.flowchartEdits) {
+    globalThis.RapierFlowchart = Object.freeze({...globalThis.RapierFlowchart, ...globalThis.RapierFlowchartEdit});
+  }
   const TICK_MS = 4, GLIDE_MS = 180, DRAG_PX = 8;
   const SHAPES = [['rect', 'Box', '<rect x="3" y="7" width="18" height="10"/>'], ['round', 'Rounded box', '<rect x="3" y="7" width="18" height="10" rx="2"/>'],
     ['stadium', 'Pill', '<rect x="2" y="7" width="20" height="10" rx="5"/>'], ['circle', 'Circle', '<circle cx="12" cy="12" r="8"/>'],
@@ -679,4 +682,10 @@
   }, true);
 
   globalThis.RapierFlowchartTouch = Object.freeze({bind, tap, add, select, deselect, selection: () => sel && {...sel}});
+  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+    for (const d of document.querySelectorAll('.diagram-block')) {
+      const f = d._rapierFlowchart, p = d._rapierFlowchartParts;
+      if (f && p) bind(d, f.source, f.recipe, f.labels, p);
+    }
+  }
 })();

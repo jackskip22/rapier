@@ -110,8 +110,8 @@ export class PageRelay {
       if (head.ownerKey !== input.ownerKey || head.capabilityHash !== input.capabilityHash || head.expiresAt <= Date.now()) return null;
     }
     if (this.recalling) return await this.recalling ? null : this.bind.envelope(input.operation, unavailable, head);
-    const workspaceNotes = this.owner.env.ACCESS_PROFILE === true && (input.args?.note !== undefined ||
-      input.args?.search !== undefined || input.args?.cursor?.startsWith('notes') || /^notes-(?:controls|source):/.test(input.args?.act || ''));
+    const workspaceNotes = (this.owner.env.ACCESS_PROFILE === true || typeof this.owner.notesHost === 'function') && (input.args?.note !== undefined ||
+      input.args?.search !== undefined || input.args?.to === 'sync' || input.args?.cursor?.startsWith('notes') || /^notes-(?:controls|source):/.test(input.args?.act || ''));
     if (workspaceNotes || !relayable(input, head)) {
       if (await this.recall()) return null;
       if (STATE_FREE.has(input.operation)) return null;
@@ -193,8 +193,7 @@ export class PageRelay {
     const {signal: _signal, ...wireCaller} = caller;
     if (!this.send(socket, {type: 'turn', turn: id, operation: input.operation, args: input.args, caller: wireCaller,
       inFlight: this.bind.inFlight(input, head, caller), facts: this.bind.facts(head, input.operation)})) {
-      this.turns.delete(id);
-      return {unsent: true};
+      this.settle(id, {unsent: true});
     }
     return answered;
   }

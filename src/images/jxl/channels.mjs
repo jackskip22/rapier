@@ -22,7 +22,7 @@ export {EXTRA_CHANNEL_TYPES, LIMITS};
 function admitPicture(input, options) {
   requireChannelObject(input, 'Planar image'); requireChannelObject(options, 'Channel options');
   const {width, height, color, extraChannels = []} = input;
-  admitSize(width, height);
+  admitSize(width, height, options.maxPixels);
   if (options.quality !== undefined && options.quality !== 100) throw fault('JXL_INPUT', 'quality: 100 with channels');
   if (!Array.isArray(color) || color.length !== 1 && color.length !== 3) throw fault('JXL_INPUT', 'color: 1 gray or 3 RGB planes');
   const upsampling = channelUpsampling(options.upsampling ?? 1, 'upsampling');
@@ -44,11 +44,31 @@ function admitPicture(input, options) {
     predictor = 'weighted';
   }
   if (predictor !== 'auto' && !predictors.has(predictor)) throw fault('JXL_INPUT', 'predictor: auto/zero/left/top/average/gradient/weighted');
+  const hasTolerance = extras.some(channel => channel.tolerance > 0);
+  if (hasTolerance && (predictor === 'average' || predictor === 'weighted'))
+    throw fault('JXL_INPUT', 'tolerance: average and weighted predictors leave step multiples');
   const weighted = predictor === 'weighted' ? admitWeightedPredictor(options.weightedPredictor) : null;
   const progression = modularPasses(options.progressive);
   const transformPlan = admitPlanarTransforms(new Map(Object.entries(options)).get('transforms'), color.length, options.maxTransformBytes);
   const squeezeValue = options.squeeze === undefined && progression ? 'default' : options.squeeze;
   const squeezePlan = transformPlan ? null : admitPlanarSqueeze(squeezeValue, channels, groupSize, options.maxTransformBytes);
+  if (hasTolerance && (transformPlan || squeezePlan || Array.isArray(squeezeValue))) {
+    const tolerated = channels.map(channel => channel.tolerance > 0);
+    if (transformPlan) for (const recipe of transformPlan.recipes) {
+      if (tolerated.slice(recipe.beginC, recipe.beginC + recipe.numC).some(Boolean))
+        throw fault('JXL_INPUT', 'tolerance: transforms cannot include quantized channels');
+      if (recipe.type === 'palette') { tolerated.splice(recipe.beginC, recipe.numC, false); tolerated.unshift(false); }
+    }
+    const activeSqueeze = squeezePlan ?? (transformPlan ? admitPlanarSqueeze(squeezeValue,
+      Array.from({length: tolerated.length}, (_, i) => ({width: codedWidth, height: codedHeight, shift: 0, data: channels[Math.min(i, channels.length - 1)].data})),
+      groupSize, options.maxTransformBytes) : null);
+    if (activeSqueeze) for (const step of activeSqueeze.steps) {
+      if (tolerated.slice(step.beginC, step.beginC + step.numC).some(Boolean))
+        throw fault('JXL_INPUT', 'tolerance: squeeze cannot include quantized channels');
+      const offset = step.inPlace ? step.beginC + step.numC : tolerated.length;
+      for (let c = 0; c < step.numC; c++) tolerated.splice(offset + c, 0, false);
+    }
+  }
   const squeezeSource = Array.isArray(squeezeValue) ? squeezeValue.map(step => ({...step})) : squeezeValue;
   const requiredLevel = extras.length > 4 || extras.some(c => c.kind === 4) || channels.some(c => c.bitDepth > 12 || c.exponentBits) ||
     squeezePlan?.count > 256 || squeezePlan?.transforms.length > 8 ? 10 : 5;
@@ -92,7 +112,7 @@ function* planarFrameSteps(config, byteCeiling = Infinity) {
   while (firstGrouped < channels.length && channels[firstGrouped].width <= dim && channels[firstGrouped].height <= dim) firstGrouped++;
   if (firstGrouped) {
     writePlanarPlanes(global, channels.slice(0, firstGrouped).map(channel => ({channel, left: 0, top: 0, width: channel.width, height: channel.height})), predictor,
-      () => header(global), weighted, Math.min(4194304, 1024 + Math.floor(width * height * (config.colorCount + config.extras.length) / 16)));
+      target => header(target), weighted, Math.min(4194304, 1024 + Math.floor(width * height * (config.colorCount + config.extras.length) / 16)), config.effort);
   } else {
     const model = leaf(0), counts = new Uint32Array(ALPHABET); counts[0] = 1;
     const ordered = writeTree(global, model); writeChannelHistograms(global, ordered, [counts]);
@@ -119,7 +139,7 @@ function* planarFrameSteps(config, byteCeiling = Infinity) {
         if (pieces.length) {
           header(section, true);
           writePlanarPlanes(section, pieces, predictor, undefined, weighted,
-            Math.min(1048576, 1024 + pieces.reduce((sum, item) => sum + item.width * item.height, 0)));
+            Math.min(1048576, 1024 + pieces.reduce((sum, item) => sum + item.width * item.height, 0)), config.effort);
         }
         const bytes = section.finish(); size += bytes.length;
         if (size > byteCeiling) return null;

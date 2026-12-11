@@ -1,10 +1,12 @@
 // Input validation, limits, errors, and incremental jobs. MIT (images/jxl/LICENSE).
 import {isSignal} from './color-signal.mjs';
-import {LIMITS} from './limits.mjs';
+import {EDGE, PIXELS, LIMITS} from './limits.mjs';
 
 import {fault, outOfMemory, hostWords} from './fault.mjs';
 
-export {fault};
+export {fault, EDGE, PIXELS, LIMITS};
+export const FRAMES = Number.MAX_SAFE_INTEGER;
+export const INPUT_BYTES = Number.MAX_SAFE_INTEGER;
 
 export const checkInteger = (value, min, max, name) => {
   if (!Number.isInteger(value) || value < min || value > max) throw fault('JXL_INPUT', name + ': integer ' + min + '-' + max);
@@ -20,11 +22,36 @@ export function admitOptions(options = {}, quality = 100) {
   return {quality, colorSpace};
 }
 
-export function admitSize(width, height, limits = LIMITS) {
-  if (typeof limits === 'number') limits = {edge: LIMITS.edge, pixels: limits};
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) throw fault('JXL_INPUT', 'width, height: positive integers');
-  if (width > limits.edge || height > limits.edge) throw fault('JXL_DIMENSIONS', 'side: max ' + limits.edge);
-  if (width * height > limits.pixels) throw fault('JXL_DIMENSIONS', 'pixels: max ' + limits.pixels.toLocaleString('en-US') + ' (maxPixels)');
+const shownCount = n => n.toLocaleString('en-US');
+
+export function admitEdge(side, edge = EDGE, invalidCode = 'JXL_DIMENSIONS') {
+  if (!Number.isSafeInteger(side) || side < 1) throw fault(invalidCode, 'side: integer 1-' + edge);
+  if (side > edge) throw fault('JXL_DIMENSIONS', 'side: integer 1-' + edge);
+}
+
+export function admitSize(width, height, limits = LIMITS, invalidCode = 'JXL_INPUT', what) {
+  if (typeof limits === 'number') limits = {edge: EDGE, pixels: limits};
+  const edge = limits?.edge ?? EDGE, pixels = limits?.pixels ?? PIXELS;
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1)
+    throw fault(invalidCode, `sides: integer 1-${edge}${edge === EDGE ? ', JPEG XL size field' : ''}`);
+  if (width > edge || height > edge)
+    throw fault('JXL_DIMENSIONS', what ? `${what} ${shownCount(width)} x ${shownCount(height)}: over maxDimension ${shownCount(edge)}`
+      : `sides: integer 1-${edge}${edge === EDGE ? ', JPEG XL size field' : ''}`);
+  if (pixels !== Infinity && width > Math.floor(pixels / height))
+    throw fault('JXL_DIMENSIONS', what ? `${what} ${shownCount(width)} x ${shownCount(height)}: over maxPixels ${shownCount(pixels)}`
+      : `${width * height} pixels: maxPixels ${pixels} exceeded`);
+}
+
+export function admitStillFrames(input) {
+  if (Array.isArray(input?.frames)) throw fault('JXL_UNSUPPORTED', 'animated input: use jpegxl/animation');
+}
+
+export function admitFrameCount(count, maxFrames = FRAMES) {
+  if (count > maxFrames) throw fault('JXL_LIMIT', 'frames: over maxFrames');
+}
+
+export function admitInputBytes(byteLength, maxInputBytes = INPUT_BYTES) {
+  if (byteLength > maxInputBytes) throw fault('JXL_LIMIT', 'maxInputBytes: exceeded');
 }
 
 export function admitPixels(data, width, height, limits) {
@@ -62,4 +89,11 @@ export function job(steps, captures = false) {
   })();
   it.bytes = null; it.hurry = false;
   return it;
+}
+
+export function admitPhotoFilter(options) {
+  if (options?.photo !== undefined && typeof options.photo !== 'boolean') throw fault('JXL_INPUT', 'photo: boolean');
+  const filter = options?.filter;
+  if (filter !== undefined && filter !== 'auto' && filter !== 'off') throw fault('JXL_INPUT', 'filter: auto or off');
+  return filter;
 }

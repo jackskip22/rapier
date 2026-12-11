@@ -26,6 +26,9 @@ export interface ExtraChannel extends ChannelPrecision {
   spotColor?: readonly [number, number, number, number];
   /** CFA channels: index from 0 to 274. */
   cfaChannel?: number;
+  /** Integer sample error bound from 0 to 1073741823. Quantizes integer planes to multiples of 2*tolerance + 1.
+   * Default 0 keeps every sample exact. Selection, CFA and label or index channels stay exact. */
+  tolerance?: number;
 }
 export interface PlanarImage {
   width: number;
@@ -82,6 +85,8 @@ export interface PlanarPalette {
 export type PlanarTransform = PlanarRCT | PlanarPalette;
 export interface ChannelOptions extends ChannelPrecision {
   quality?: 100;
+  /** 1 (fastest) to 9 (smallest file). Default 7. */
+  effort?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
   groupSize?: 128 | 256 | 512 | 1024;
   predictor?: 'auto' | 'zero' | 'left' | 'top' | 'average' | 'gradient' | 'weighted';
   /** Ordered reversible RCT/palette recipes before Squeeze. Each palette prepends a global table, so later

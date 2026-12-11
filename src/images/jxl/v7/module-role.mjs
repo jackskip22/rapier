@@ -5,8 +5,14 @@ function workerRole() {
   if (typeof WorkerGlobalScope === 'function' && globalThis instanceof WorkerGlobalScope) return typeof globalThis.name === 'string' ? globalThis.name : '';
   let threads;
   try { threads = globalThis.process?.getBuiltinModule?.('node:worker_threads'); } catch {}
-  if (!threads || threads.isMainThread) return '';
-  return typeof threads.workerData === 'string' ? threads.workerData : typeof threads.threadName === 'string' ? threads.threadName : '';
+  if (threads) {
+    if (threads.isMainThread) return '';
+    if (typeof threads.workerData === 'string' && threads.workerData) return threads.workerData;
+    if (typeof threads.threadName === 'string' && threads.threadName) return threads.threadName;
+  }
+  if (typeof globalThis.postMessage === 'function' && typeof globalThis.addEventListener === 'function' && typeof globalThis.document === 'undefined')
+    return typeof globalThis.name === 'string' ? globalThis.name : '';
+  return '';
 }
 
 const classic = () => { try { globalThis.importScripts('about:blank'); return true; } catch (error) { return !(error instanceof TypeError); } };

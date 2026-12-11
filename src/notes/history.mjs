@@ -9,6 +9,7 @@ import {exportLedger, prepareLedgerAsync, readLedger, ledgerWithStart, textRoot,
 import {utf8Length} from '../kit/ledger/data.mjs';
 import {_rapierMetadataDelta, _rapierTransformMetadata, _rapierTransformSplices} from '../kit/ledger/journal-records.mjs';
 import {selectiveUndo} from '../kit/ledger/history.mjs';
+import {preservesActs} from './canonical-merge.mjs';
 import {DEFAULT_POLICY} from './retention.mjs';
 
 export const HISTORY_VERSION = 2;
@@ -198,7 +199,7 @@ function inspectManifest(raw, state) {
 	const ids = new Map(), referenced = new Set(), seen = new Set();
 	let previous = 0;
 	for (const v of m.versions) {
-		requireThat(record(v) && integer(v.id) && v.id > previous && v.id < m.next && validHash(v.hash) && REASONS.includes(v.reason) && integer(v.size) && typeof v.title === 'string' && (v.act === undefined || typeof v.act === 'string'), 'Invalid history event');
+		requireThat(record(v) && integer(v.id) && v.id > previous && v.id < m.next && validHash(v.hash) && REASONS.includes(v.reason) && integer(v.size) && typeof v.title === 'string' && (v.act === undefined || typeof v.act === 'string') && (v.device === undefined || typeof v.device === 'string' && v.device.length > 0 && v.device.length <= 48 && !/[\u0000-\u001f\u007f;]/.test(v.device)), 'Invalid history event');
 		time(v.time); entryCopy(v.file, v.entry, m.noteId);
 		if (v.controls !== undefined) validateControls(v.controls, v.id);
 		requireThat(own(m.objects, v.hash), 'A history event has no content object');
@@ -300,7 +301,7 @@ export function rekeyManifest(value, {from, to, now} = {}) {
 	const checked = validateManifest(m);
 	return {manifest: checked, writes: [manifestWrite(checked)], moved: true, was: manifestName(from)};
 }
-async function recordVersionIn(state, manifest, {file, text, entry, reason, now, restoredFrom, controls} = {}) {
+async function recordVersionIn(state, manifest, {file, text, entry, reason, now, restoredFrom, controls, device} = {}) {
 	const admitted = inspectManifest(manifest, state), m = draft(admitted.manifest, state);
 	time(now); requireThat(REASONS.includes(reason), 'Unknown history reason', 'reason');
 	const snapshot = entryCopy(file, entry, m.noteId);
@@ -331,6 +332,7 @@ async function recordVersionIn(state, manifest, {file, text, entry, reason, now,
 	if (admitted.canonical?.text === exact) version.act = admitted.canonical.ledger.records.at(-1)?.transaction.id ?? '';
 	if (state) { m.versions = [...m.versions]; m.protected = [...m.protected]; }
 	if (reason === 'restore') { version.restoredFrom = restoredFrom; if (!m.protected.includes(restoredFrom)) m.protected.push(restoredFrom); m.protected.sort((a, b) => a - b); }
+	if (device !== undefined) { requireThat(typeof device === 'string' && device.length > 0 && device.length <= 48 && !/[\u0000-\u001f\u007f;]/.test(device), 'Invalid history device label', 'device'); version.device = device; }
 	if (controls !== undefined) { validateControls(controls, version.id); version.controls = clone(controls); }
 	m.versions.push(version); m.current = version.id; m.file = file;
 	keepAdmission(state, m, admitted.canonical);
@@ -359,12 +361,63 @@ export function controlsAct(noteId, version) {
 		...(receipt.label !== undefined ? {label: receipt.label} : {}), ...(receipt.reverses ? {reverses: [receipt.reverses]} : {})};
 }
 export async function recordVersion(manifest, options) { return recordVersionIn(null, manifest, options); }
-export function versionsOf(manifest, file = manifest.file) {
+const REMOTE_VERSIONS = new WeakMap();
+export function attachRemoteVersions(manifest, file, remoteRows = [], localDevice = '') {
 	const m = validateManifest(manifest);
-	if (file !== m.file && !m.versions.some(v => v.file === file)) return [];
-	return m.versions.map(v => ({id: v.id, file: v.file, time: v.time, reason: v.reason, hash: v.hash, size: v.size, title: v.title, ...(v.restoredFrom === undefined ? {} : {restoredFrom: v.restoredFrom})}));
+	const pullActs = new Set((m.canonical?.records || []).filter(r => r.transaction?.operation === 'notes.sync.pull').map(r => r.transaction.id));
+	const remoteDeviceByHash = new Map(), seenRemote = new Set(m.versions.map(v => v.hash)), extras = [];
+	if (Array.isArray(remoteRows)) {
+		for (const r of remoteRows) {
+			if (!record(r) || !validHash(r.hash)) continue;
+			if (typeof r.device === 'string' && r.device && !/[\u0000-\u001f\u007f;]/.test(r.device)) remoteDeviceByHash.set(r.hash, r.device);
+			if (seenRemote.has(r.hash) || !integer(r.time) || !integer(r.size)) continue;
+			if (typeof r.text !== 'string' && !(r.bytes instanceof Uint8Array)) continue;
+			let text;
+			try { text = typeof r.text === 'string' ? canonicalNote(r.text) : canonicalNote(decode(r.bytes)); } catch { continue; }
+			const bytes = r.bytes instanceof Uint8Array ? r.bytes.slice() : ENC.encode(text);
+			if (bytes.length !== r.size) continue;
+			seenRemote.add(r.hash);
+			const dev = typeof r.device === 'string' && r.device && !/[\u0000-\u001f\u007f;]/.test(r.device) ? r.device : '';
+			extras.push({
+				id: -(extras.length + 1),
+				file: validFile(r.file) ? r.file : file,
+				time: r.time,
+				reason: REASONS.includes(r.reason) ? r.reason : 'save',
+				hash: r.hash,
+				size: r.size,
+				title: typeof r.title === 'string' && r.title ? r.title : projectCard(file, text).title,
+				...(dev ? {device: dev} : {}),
+				text,
+				bytes,
+				media: Array.isArray(r.media) ? r.media : [],
+			});
+		}
+	}
+	const cleanLocal = typeof localDevice === 'string' && localDevice && !/[\u0000-\u001f\u007f;]/.test(localDevice) ? localDevice : '';
+	REMOTE_VERSIONS.set(m, {extras, remoteDeviceByHash, pullActs, localDevice: cleanLocal});
+	return m;
+}
+export function versionsOf(manifest, file = manifest.file) {
+	const attached = REMOTE_VERSIONS.get(manifest);
+	const m = validateManifest(manifest);
+	const hasLocal = m.versions.length > 0 && (file === m.file || m.versions.some(v => v.file === file));
+	if (!hasLocal && !attached?.extras.length) return [];
+	const localList = hasLocal ? m.versions.map(v => {
+		const dev = v.device || attached?.remoteDeviceByHash.get(v.hash) || (attached?.localDevice && !(v.act && attached.pullActs.has(v.act)) ? attached.localDevice : undefined);
+		return {id: v.id, file: v.file, time: v.time, reason: v.reason, hash: v.hash, size: v.size, title: v.title, ...(dev ? {device: dev} : {}), ...(v.restoredFrom === undefined ? {} : {restoredFrom: v.restoredFrom})};
+	}) : [];
+	if (!attached?.extras.length) return localList;
+	const remoteList = attached.extras.map(v => ({id: v.id, file: v.file, time: v.time, reason: v.reason, hash: v.hash, size: v.size, title: v.title, ...(v.device ? {device: v.device} : {})}));
+	return [...localList, ...remoteList].sort((a, b) => ((a.id === m.current) - (b.id === m.current)) || (a.time - b.time) || (a.id - b.id));
 }
 async function materializeIn(state, manifest, id, readObject) {
+	if (Number.isSafeInteger(id) && id < 0) {
+		const attached = REMOTE_VERSIONS.get(manifest), remote = attached?.extras.find(v => v.id === id);
+		requireThat(remote, 'That history event does not exist', 'missing');
+		const bytes = remote.bytes instanceof Uint8Array ? remote.bytes.slice() : ENC.encode(canonicalNote(remote.text));
+		requireThat(bytes.length === remote.size && await sha256(bytes) === remote.hash, 'Materialized note failed verification', 'integrity');
+		return {text: decode(bytes), bytes, entry: {id: manifest.noteId}, file: remote.file, hash: remote.hash, remoteMedia: remote.media || []};
+	}
 	const m = inspectManifest(manifest, state).manifest, v = m.versions.find(v => v.id === id);
 	requireThat(v, 'That history event does not exist', 'missing');
 	requireThat(typeof readObject === 'function', 'Pass an object reader', 'reader');
@@ -424,11 +477,12 @@ export async function rewriteHistoryReferences(manifest, rewrite, readObject) {
 	return {manifest: checked, writes: [...writes.values(), manifestWrite(checked)], changed: true};
 }
 export async function restorePlan(manifest, id, current, readObject, media) {
-	const m = validateManifest(manifest);
+	const attached = REMOTE_VERSIONS.get(manifest), m = validateManifest(manifest);
+	if (attached) REMOTE_VERSIONS.set(m, attached);
 	requireThat(record(current), 'Pass the current note snapshot', 'current');
 	const entry = entryCopy(current.file, current.entry, m.noteId), hash = await sha256(ENC.encode(canonicalNote(current.text)));
 	const target = await materialize(m, id, readObject);
-	if (media) await checkVersionMedia(m, id, target.text, media);
+	if (media && id > 0) await checkVersionMedia(m, id, target.text, media);
 	return {...target, file: current.file, historicalFile: target.file, restoredFrom: id,
 		recordFirst: !m.versions.some(v => v.hash === hash && v.file === current.file && equal(v.entry, entry)),
 		expected: {file: current.file, hash, entry}, reason: 'restore'};
@@ -653,6 +707,13 @@ function carryCanonicalIn(state, manifest, ledger, text) {
  return canonicalResult(state, m, after, {act: after.revision === before.revision ? null : canonicalAct(after.ledger.records.at(-1)), unchanged: after.ledger.sha256 === held.ledger.sha256, supersededInput: !before.proof});
 }
 export function carryCanonical(manifest, ledger, text) { return carryCanonicalIn(null, manifest, ledger, text); }
+export function ledgerSettledBy(proved, ledger, text, admitted) {
+	let read;
+	try { read = readLedger(ledger, text); } catch { return false; }
+	if (read.complete === false || !admitted.includes(read.ledger.head.sha256) || read.ledger.head.sha256 === proved.ledger.head.sha256 || !preservesActs(read.ledger, proved.ledger)) return false;
+	const head = read.ledger.records.at(-1)?.transaction.id ?? null;
+	return head !== null && proved.ledger.records.some(row => row.transaction.operation === 'notes.sync.merge' && row.transaction.parent === head);
+}
 function appendCanonicalIn(state, manifest, {text, metadata, author, transport = 'platform', requestId = null, requestScope = null,
  requestDigest = null, turn_id, label, operation = 'notes.write', now, undo, input = false, id = null, spans = null} = {}) {
  const admitted = inspectManifest(manifest, state), m = draft(admitted.manifest, state), held = canonicalFrom(admitted);

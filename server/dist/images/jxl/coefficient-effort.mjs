@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {fault} from './fault.mjs';
 import {stage} from './step-journal.mjs';
+import {timedSteps} from './stage-trace.mjs';
 import {varDCTSteps, SCAN} from './vardct.mjs';
 import {complete, part, scaled} from './bits.mjs';
 import {offloading} from './offload.mjs';
@@ -22,7 +23,10 @@ function worthFastOrder(lumaCounts, lumaOrder, blocks) {
   return sum > 0 && inv >= sum * 0.38;
 }
 
-export function* coefficientOrderSteps(components, bucket = 8, adaptiveFast = false) {
+export function coefficientOrderSteps(components, bucket = 8, adaptiveFast = false) {
+  return timedSteps('jpeg:ac-context', coefficientOrderInnerSteps(components, bucket, adaptiveFast));
+}
+function* coefficientOrderInnerSteps(components, bucket = 8, adaptiveFast = false) {
   if (!adaptiveFast && components.every(c => c.natural)) { yield 1; return ordersFromCounts(components.map(c => Uint32Array.from({length: 64}, (_, k) => k ? c.natural[SCAN[k]] : 0)), bucket); }
   const histograms = components.map(() => new Uint32Array(64)), total = components.reduce((n, c) => n + c.coeffs.length, 0);
   let done = 0;
@@ -57,14 +61,15 @@ export function ordersFromCounts(histograms, bucket = 8, adaptiveFast = false, b
 
 export function* candidateSteps(image, plan, shared) {
   const bytes = yield* stage('candidate', function* () {
-    if (!plan.pooled && (!CAPTURE_PHOTO && (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && offloading()))) {
+    if (!plan.pooled && (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && offloading()))) {
       const bytes = yield {offload: 'run', task: {kind: 'vardct', image, plan}, at: done => done};
       if (bytes) return bytes;
     }
     return yield* varDCTSteps(image, plan, shared);
   });
-  return progressiveRequested() ? shown(bytes, image, plan) : bytes;
+  return shownCandidate(bytes, image, plan);
 }
+export const shownCandidate = (bytes, image, plan) => ((typeof __RAPIER_JXL_PROGRESSIVE__ === 'undefined' || __RAPIER_JXL_PROGRESSIVE__ === true) && progressiveRequested()) ? shown(bytes, image, plan) : bytes;
 export const prefetch = (image, plans) => ({offload: 'prefetch', tasks: plans.map(plan => ({kind: 'vardct', image, plan})), at: done => done});
 const CLUSTERED = Object.freeze({maxClusters: 32, newClusterCost: 160});
 const FAST = /* @__PURE__ */ Object.freeze({fast: true, clusters: /* @__PURE__ */ Object.freeze({fixed: true})});
@@ -79,7 +84,7 @@ export function* coefficientEffortSteps(jpeg, effort, fallback, retain, shared =
     return bytes;
   }
   let best = fallback, active, settled = false, suspended = false, hurry = false, interrupted = false;
-  if (!pooled && (!CAPTURE_PHOTO && (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && offloading()))) yield prefetch(jpeg, prefixPlans(effort, fallback, retain));
+  if (!pooled && (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && offloading()))) yield prefetch(jpeg, prefixPlans(effort, fallback, retain));
   function* write(plan, fraction, cache = shared) {
     active = candidateSteps(jpeg, pooled ? {...plan, pooled: true, abortable: !!best} : plan, cache);
     let step, reply;

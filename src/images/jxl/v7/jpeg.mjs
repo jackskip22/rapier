@@ -1,11 +1,13 @@
+import {checkField, BOOL_RULE} from './options-table.mjs';
 import './engines.mjs';
 import {decodeJpegPixels, JPEG_PIXELS_SYMBOL} from '../jpeg-scaled-decode.mjs';
-import {resultOperation, resultReference, resultFacts} from './result-operation.mjs';
+import {resultOperationWith, resultReference, resultFacts} from './result-operation.mjs';
+import {exactResult} from './result-record.mjs';
 import {ansTranscodeSteps} from '../jpeg-ans-effort.mjs';
 import {restoreJPEG} from '../jpeg-reconstruction.mjs';
 import {longTail} from '../jpeg-tail.mjs';
 import {promotedGainMap} from '../gain-map-xmp.mjs';
-import {brotliDictionary} from '../brotli-dictionary.mjs';
+import {brotliDictionary, prepareBrotliDictionary} from '../brotli-dictionary.mjs';
 import {ensureKernels, prepareKernels} from '../kernels.mjs';
 import {kernelHooks} from '../kernel-hooks.mjs';
 import {wasmRequired} from '../capture-wasm-error.mjs';
@@ -23,7 +25,13 @@ const settle = run => run.catch(error => { throw declared(error); });
 async function kernels() {
   if (!await prepareKernels() || !ensureKernels() || !kernelHooks.acGroup) throw wasmRequired();
 }
-const prepare = preparedAlone(async () => { try { await kernels(); } catch (error) { throw declared(error); } });
+const prepare = preparedAlone(async () => {
+  try {
+    await kernels();
+    const dict = prepareBrotliDictionary();
+    if (dict) await dict;
+  } catch (error) { throw declared(error); }
+});
 export async function supported(feature) {
   if (feature === 'webgpu') return false;
   if (feature !== undefined) throw fail('JXL_OPTIONS', "supported(): no argument or 'webgpu'");
@@ -53,14 +61,13 @@ async function owned(input, signal, admit, maxPixels) {
   return copyBytes(input);
 }
 
-const recompress = resultOperation((input, options) => settle(recompressHere(input, options)), {fidelity: 'exact', kept: 'jpeg-bytes'});
+const recompress = resultOperationWith(exactResult, (input, options) => settle(recompressHere(input, options)), {fidelity: 'exact', kept: 'jpeg-bytes'});
 Object.defineProperty(recompress, STEPS, {value: recompressSteps(kernels)});
 function recompressHere(input, options) {
   try {
     const settings = snapshotOptions(options);
     admitKeys(settings, ['effort', 'maxPixels', 'gainMap', 'signal', 'onProgress']);
-    if (settings.gainMap !== undefined && typeof settings.gainMap !== 'boolean')
-      throw fail('JXL_OPTIONS', 'gainMap: boolean');
+    checkField('gainMap', settings.gainMap, BOOL_RULE);
     const {signal} = settings, run = callHooks(settings), effort = jpegSettings(settings), maxPixels = pixelBound(settings.maxPixels);
     let otherDecoders;
     const coding = {effort, maxPixels, ...(settings.gainMap !== false && {gainMap: promotedGainMap}), tails: longTail, outside: missing => { otherDecoders = {missing, reason: 'past-jbrd'}; }};
@@ -81,7 +88,7 @@ function recompressHere(input, options) {
   } catch (error) { return Promise.reject(error); }
 }
 
-const restore = resultOperation((input, options) => settle(restoreHere(input, options)), {format: 'jpeg', fidelity: 'exact', kept: 'jpeg-bytes'});
+const restore = resultOperationWith(exactResult, (input, options) => settle(restoreHere(input, options)), {format: 'jpeg', fidelity: 'exact', kept: 'jpeg-bytes'});
 Object.defineProperty(restore, STEPS, {value: restoreSteps});
 Object.defineProperty(restore, Symbol.for('rapier-jxl.verify.source'), {value: recompress[STEPS]});
 Object.defineProperty(recompress, JPEG_PIXELS_SYMBOL, {value: decodeJpegPixels});
@@ -97,6 +104,8 @@ async function restoreHere(input, options) {
     if (view[0] === 255 && view[1] === 10) throw fail('JXL_RECONSTRUCTION', NO_JPEG);
   });
   resultReference(settings, input);
+  const dict = prepareBrotliDictionary();
+  if (dict) { await dict; check(signal); }
   const result = await withArenaLease(signal, () => restoreJPEG(input, brotliDictionary, {maxPixels}));
   if (!result) throw fail('JXL_RECONSTRUCTION', NO_JPEG);
   check(signal); run.progress(1); await run.progress.finish?.(); check(signal);

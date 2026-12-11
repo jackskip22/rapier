@@ -11,7 +11,7 @@ const encoder = new TextEncoder();
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const size = value => encoder.encode(JSON.stringify(value)).byteLength;
 const refused = reason => ({outcome: 'refused', reason});
-const clone = value => JSON.parse(JSON.stringify(value));
+const clone = value => structuredClone(value);
 
 export function materialRequest(state, task, payload, drawing = null) {
   if (!['paint', 'replay', 'sample', 'refraction'].includes(task) || !object(payload) ||

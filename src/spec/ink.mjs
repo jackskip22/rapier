@@ -45,7 +45,7 @@ const inkGeometry = () => {
 		const ends = arrowEndpoints(tails, heads);
 		if (!ends) return [];
 		const [a, b] = ends, dx = b.x - a.x, dy = b.y - a.y;
-		const path = mark.path || [], first = path[0], last = path[path.length - 1];
+		const path = mark.path || [], first = path[0], last = path.at(-1);
 		const sx = first && last ? last[0] - first[0] : 0, sy = first && last ? last[1] - first[1] : 0;
 		const squared = sx * sx + sy * sy;
 		const shaft = squared ? path.map(([x, y]) => {
@@ -127,7 +127,7 @@ export function arrowStroke(points, words, em) {
 			return { tail, head, points: points.slice(0, tip + 1) };
 		}
 	}
-	const head = wordAt(points[points.length - 1]);
+	const head = wordAt(points.at(-1));
 	return head && head !== tail ? { tail, head, points } : null;
 }
 
@@ -186,7 +186,7 @@ export function classifyStroke(points, fragments, em) {
 	if (!Array.isArray(points) || points.length < 2) return 'free';
 	const b = bounds(points);
 	if (strokeLength(points) < INK_EM.dot * em) return 'free';
-	const first = points[0], last = points[points.length - 1];
+	const first = points[0], last = points.at(-1);
 	const gap = Math.hypot(last.x - first.x, last.y - first.y);
 	const closed = points.length >= 8 && gap <= Math.max(INK_EM.closeGap * em, 0.2 * (b.width + b.height));
 	if (closed && b.width >= 0.8 * em && b.height >= 0.5 * em && fragments.some(f => overlaps(b, f))) return 'ring';
@@ -283,7 +283,7 @@ export function simplifyStroke(points, tolerance) {
 export function resampleStroke(points, count) {
 	if (points.length <= count || count < 2) return points.slice();
 	const total = strokeLength(points);
-	if (!total) return [points[0], points[points.length - 1]];
+	if (!total) return [points[0], points.at(-1)];
 	const out = [points[0]];
 	let i = 1, walked = 0;
 	for (let k = 1; k < count - 1; k++) {
@@ -295,7 +295,7 @@ export function resampleStroke(points, count) {
 		const t = seg ? (target - walked) / seg : 0;
 		out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
 	}
-	out.push(points[points.length - 1]);
+	out.push(points.at(-1));
 	return out;
 }
 

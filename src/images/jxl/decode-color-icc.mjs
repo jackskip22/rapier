@@ -190,10 +190,13 @@ export function readICCColor(icc,{intent,maxSamples=DEFAULT_ICC_SAMPLES,maxStage
     const columns=['rXYZ','gXYZ','bXYZ'].map(name=>{const t=tags.get(name);return t&&t.length>=20&&text(icc,t.offset)==='XYZ '?[0,1,2].map(c=>view.getInt32(t.offset+8+4*c)/65536):null;});
     const curves=['rTRC','gTRC','bTRC'].map(readCurve);
     if(columns.every(Boolean)&&curves.every(Boolean)) {
-      const matrix=[0,1,2].flatMap(row=>columns.map(col=>col[row])),inv=inverse3(matrix);
+      const matrix=[0,1,2].flatMap(row=>columns.map(col=>col[row]));
+      let inv=null;
+      try { inv=inverse3(matrix); }
+      catch(error) { if(!toPCS||error?.code!=='JXL_DECODE')throw error; }
       const formula=curves.every(c=>c.formula);
       if(!toPCS){toPCS=[...curves.map((c,i)=>({op:OP.curve,a:i,curve:c.read})),{op:OP.vector3,data:Float64Array.from(matrix)}];if(formula)toModel={matrix,curves:curves.map(c=>c.read),keys:curves.map(c=>c.formula)};}
-      if(!fromPCS&&curves.every(c=>c.inverse)){fromPCS=[{op:OP.vector3,data:Float64Array.from(inv)},...curves.map((c,i)=>({op:OP.curve,a:i,curve:c.inverse}))];if(formula)fromModel={matrix:inv,curves:curves.map(c=>c.inverse),keys:curves.map(c=>'inverse '+c.formula)};}
+      if(!fromPCS&&inv&&curves.every(c=>c.inverse)){fromPCS=[{op:OP.vector3,data:Float64Array.from(inv)},...curves.map((c,i)=>({op:OP.curve,a:i,curve:c.inverse}))];if(formula)fromModel={matrix:inv,curves:curves.map(c=>c.inverse),keys:curves.map(c=>'inverse '+c.formula)};}
     }
   } else if(space==='GRAY'&&(!toPCS||!fromPCS)) {
     const c=readCurve('kTRC');

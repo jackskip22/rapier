@@ -20,7 +20,9 @@ export function packStyleWhitespace(source) {
     node.raws.before = '';
     if ('after' in node.raws) node.raws.after = '';
     if ('between' in node.raws) node.raws.between = node.type === 'decl' ? ':' : '';
-    if (node.type === 'rule' && !node.selector.includes('\\') && !node.selector.includes('/*')) node.selector = node.selectors.join(',');
+    if (node.type === 'rule' && !node.selector.includes('\\') && !node.selector.includes('/*')) {
+      node.selector = node.selectors.map(s => s.startsWith('&') && !s.includes('[') ? s.replace(/\s*([>+~])\s*/g, '$1') : s).join(',');
+    }
     if (node.nodes) node.raws.semicolon = false;
   });
   tree.raws.after = '';

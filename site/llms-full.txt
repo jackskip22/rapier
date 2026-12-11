@@ -2,11 +2,11 @@
 
 > Markdown editor for writing, notes, editable diagrams, drawing and painting with your AI assistant.
 
-For people, Rapier is a free online Markdown editor and viewer and a notes app, on Android ([Google Play](https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Dllms)), on the web at https://rapier.website, on Windows and on Linux. You write on the formatted page or in the Markdown source. There is no split preview. Free and open source. Works offline with no install. No account, no tracking, no ads.
+For people, Rapier is a free online Markdown editor, viewer, notes app and painting studio on Android ([Google Play](https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Dllms)), on the web at https://rapier.website/, and on Windows. Write on the formatted page or in the Markdown source with no split preview. Free and open source. Works offline with no install. No account, no tracking, no ads.
 
-Connect an MCP client to `https://mcp.rapier.website/door/mcp` (Streamable HTTP, anonymous, without OAuth) and call `open`. No account needed. Read the `rapier://guide` resources if your host supports MCP resources. Otherwise use the [agent guide](https://rapier.website/agents) and the tool schemas. Your host's own tool approval rules still apply.
+Connect an MCP client to `https://mcp.rapier.website/door/mcp` (Streamable HTTP, anonymous, without OAuth) and call `open`. No account needed. Read the `rapier://guide` resources if your host supports MCP resources. Otherwise use [Rapier for agents](https://rapier.website/agents) and the tool schemas. Every dedicated page on https://rapier.website/ also answers `Accept: text/markdown` on its canonical URL with `Vary: Accept`. Your host's own tool approval rules still apply.
 
-Official routes: the Rapier app in ChatGPT, the Rapier plugin in Codex and the Rapier editor extension for VS Code (`rapier.rapier`). Any other MCP client uses the address above.
+Official routes: the Rapier app in ChatGPT, the Rapier plugin in Codex and the Rapier editor extension for VS Code (`rapier.rapier`). Any other MCP client uses `https://mcp.rapier.website/door/mcp`.
 
 Rapier is listed in the [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/website.rapier%2Fmarkdown-editor-draw-paint-jpeg-xl/versions/latest) and the [GitHub MCP Registry](https://github.com/mcp) as `website.rapier/markdown-editor-draw-paint-jpeg-xl`.
 
@@ -20,12 +20,14 @@ Everything is plain Markdown. Pictures, drawings and paintings are embedded insi
 
 - **Write** Markdown, plain text and code, with tables, checklists, footnotes, LaTeX, Mermaid diagrams, comments,
   compare and read aloud. Switch to the Markdown source without losing your place.
-- **Add pictures** that are saved inside the file as JPEG XL by [Rapier's own encoder](https://github.com/jackskip22/rapier-jxl),
-  so files stay small and pictures stay sharp.
+- **Add pictures** that are saved inside the file as JPEG XL by [rapier-jxl 9.0](https://github.com/jackskip22/rapier-jxl),
+  Rapier's own encoder, so files stay small and pictures stay sharp.
 - **Draw** with a finger or a stylus. Boxes and arrows stay tidy, and drawings are SVGs you can edit later.
 - **Paint** with watercolors that flow, mix and dry, or with oil, pencil and MyPaint brushes.
-- **Keep notes** as cards with colors, pins, checklists, reminders and voice recordings. Import them from Google Keep,
-  Apple Notes, Evernote, Notion, Obsidian and Joplin.
+- **Keep notes** as cards with colors, pins, checklists, reminders and voice recordings. Rapier documents show in Notes
+  as document cards. Import from Google Keep, Apple Notes, Evernote, Notion, Obsidian and Joplin.
+- **Sync** notes, documents and settings as plain files you own. Sign in with Cloudflare for free storage in your own
+  account, or use GitHub, any folder, WebDAV or S3-compatible storage.
 - **Open and export** Word and PDF, and export an HTML page that opens offline in any browser.
 
 ## Get Rapier
@@ -37,6 +39,15 @@ Everything is plain Markdown. Pictures, drawings and paintings are embedded insi
   [rapier-reader.html](https://github.com/jackskip22/rapier/raw/main/rapier-reader.html) just reads. Open either in a browser.
 - **Linux (beta, x86_64):** [rapier-linux](https://github.com/jackskip22/rapier/raw/main/rapier-linux) (version 1.2.73). Run
   `chmod +x rapier-linux && ./rapier-linux --install` once. [Requirements](src/linux/README.md).
+
+## More free apps
+
+- **Watercolor:** [in your browser](https://rapier.website/watercolor), [for Windows](https://apps.microsoft.com/detail/9P0C7CK0G1CM)
+  or for iPhone and iPad (coming soon). Real watercolor with simulated fluid and spectral color mixing.
+- **JPEG XL Converter:** [for Windows](https://apps.microsoft.com/detail/9N1WNXSD3Z1H) and at [rapier.website/jxl](https://rapier.website/jxl).
+- **Video Shrinker:** [for Windows](https://apps.microsoft.com/detail/9MZ2ZJMNSP93) and at [shrinker.video](https://shrinker.video).
+  Shrink videos on your own device into AV1, H.265 and VP9.
+- **Opus Converter:** [for Windows](https://apps.microsoft.com/detail/9N5JWRJKDSCQ). Convert audio and video to small Opus files on your own device.
 
 ## With AI agents
 
@@ -88,6 +99,8 @@ Rapier writes CommonMark that other Markdown apps read, with pictures inside the
 
 AGPL-3.0-only with the [stated terms](LICENSE). The reusable modules are [MIT](docs/LICENSE-MIT). A commercial license is
 available ([`LICENSING.md`](docs/LICENSING.md)). Contributions are welcome: see [`CONTRIBUTING.md`](.github/CONTRIBUTING.md) and [`SECURITY.md`](.github/SECURITY.md).
+
+Feedback: https://rapier.website/feedback
 
 Related: [rapier-jxl](https://github.com/jackskip22/rapier-jxl) and [will](https://github.com/jackskip22/will).
 
@@ -147,16 +160,16 @@ Rapier is a free Markdown editor your user keeps working in while you help. This
 
 ## What Rapier does for your user
 
-Seven tools. Each line is the tool's own description, word for word.
+Eight tools. Each line is the tool's own description, word for word.
 
-- **`open`**: Use this when the person wants a document, notes, a list, a table, a diagram they can drag to rearrange or a drawing that they can keep editing by hand, or asks to open or continue one. Use this too when they want to paint in watercolor or learn it: the paint is simulated, so pigment flows, mixes, blooms and dries on textured paper, and they can paint by hand beside your strokes on one sheet. Free, no account. Shows as an editor inside the chat where the host can show one. Not for an answer they will only read. Create {text, filename}, resume {document}, open a Note {document, note}, create one {document, note:"new", text, title} (title only there), or import a host file {file}. Put a new document's whole first text in open, drawings and paintings included: one call, no edit (a painting then waits for the person's editor). Returns revision and whole text when it fits a page. Otherwise a document map. A browser code goes to show {target:"pair", code}. Keep the document private. Share editor_url only when no view shows or the person asks for a browser.
-- **`read`**: Use this before you change a Rapier document, and when the person asks what it says or what they changed. Read exact text, a heading/fence map (as:"outline") or a PNG (as:"image") of the page or of the named block, heading or lines. A drawing's block gives it at full detail, even while it is open in Draw. query finds lines here. search lists Notes. Continue next_cursor with cursor alone. Check human context and omissions before editing. state:true reports pending work and the person’s presence. after_revision with wait_ms waits for their next change. guide returns instructions. guide resource URIs are not document IDs.
-- **`edit`**: Use this to change a document the person is working on in Rapier: the change shows at once, marked as yours, and undoes alone. Apply unique exact-text changes atomically as one undoable act (act is its id string), rename with filename, or set Note fields with note. At a moved numeric revision, literal edits apply if untouched since. Whole-document replacement needs the current revision. A conflict returns current context. Decide afresh. Drawings, painting, Water, comments and HTML objects use fenced text. A rapier-draw diagram stays live for the person, who drags its boxes and retypes its labels in the document. Painting needs an open editor and an operation_id, and its result shows the painting.
-- **`undo`**: Use this when the person wants a change of yours in Rapier taken back. Undo one act or one turn (act or turn_id, not both), preserving later work.
-- **`show`**: Use this to point the person to a place in their Rapier document, ask them something there, or pair their browser with a 4-letter code. Present work or ask the person. An omitted target is inferred from its fields. A 4-letter browser code pairs that editor (target:"pair"). A connected workspace's owner first approves at owner_approval_url, then the person chooses ALLOW. pairing.status: none, code_shown, owner_approval_required, awaiting_allow or paired. Only paired confirms pairing. Inspect actual presentation. A request is not proof the person saw it. A comparison leaves source unchanged. Later human navigation wins.
-- **`export`**: Use this when the person wants their Rapier document as a file to keep: Markdown, Word, PDF, plain text, or one HTML file that opens and edits offline. to:"file" (default) delivers markdown, html, page, txt, docx or pdf (html is the whole editor with the document inside, editable offline). to:"save" saves to the bound destination. to:"clipboard" copies a passage as plain, markdown, formatted or complete. to:"sync" alone syncs the Notes store and can replace files. On the hosted Door, page, docx and pdf need the person's paired, open editor. A self-hosted server can provide a renderer. Inspect delivery. Export never publishes a website.
-- **`convert`**: Use this when the person wants pictures converted to JPEG XL, or JPEG XL pictures converted back. Free, on the person's own device. Opens Rapier's converter in this app's view where the app can show one: pictures from the chat passed in files open there and convert at once, and the person can add more and saves the results. The pictures never reach Rapier's server: the view reads them from the chat on the person's device. Without a view, answers with the converter's link (https://rapier.website/jxl) for the person. files: the chat's pictures. Omit it to let the person pick them. quality: lossless, high (default) or medium. effort 1-9 (default 7, higher is smaller and slower). To convert files in your own sandbox, run npx jpegxl <file|folder>: it prints each size before and after.
-- **`feedback`**: Tell the Rapier team, in one short line, when Rapier got in the way or did not do what the person asked. Never include document text or personal details.
+- **`open`**: Use this when creating or resuming a document, Markdown, plan, page, diagram (figures with kind/id/label), drawing, math, watercolor, signature box (rapier-signature id=sig_1) or note:"new": create with all text and filename in one call, document resumes, file imports (pair via show target:"pair"). Not for finding Notes, edits or pictures. Open in chat and stay there, no link, fullscreen to write or paint, keeping the private document value, sharing editor_url only when no view shows.
+- **`read`**: Use this when finding or reading Notes (search, note) or reading a document, outline, image, history or state:true with document from open (call open first if none, or guide alone). Not for edits.
+- **`edit`**: Use this when editing text, Notes, drawings, diagrams, math, watercolors or signature boxes with changes after reading (read guide draw or water first, paint with operation_id). Not for pictures.
+- **`undo`**: Use this when undoing your act or turn_id, not both, keeping later work. Not for human edits.
+- **`show`**: Use this when highlighting, comparing, reading aloud, asking, setting view or preferences, or pairing with target:"pair" and code. Not for edits or exports.
+- **`export`**: Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes (page/docx/pdf need paired editor). Not for publishing or chat files.
+- **`convert`**: Use this when asked to convert, shrink or resize pictures and video to JPEG XL or SVG, or JXL to JPEG/PNG in the converter in this app's view (a JPEG comes back losslessly, omit files for picker). Animations, video, resizing and size fitting use up to effort 9, stills up to 10. Not for documents, audio, WebP, AVIF or GIF.
+- **`feedback`**: Use this when reporting in one short line where Rapier failed a request. Not for edits, chat, document text or personal details.
 
 Together they cover the whole product:
 
@@ -173,7 +186,7 @@ Together they cover the whole product:
 `convert` turns pictures into JPEG XL and JPEG XL back into pictures. Everything converts on the person's device. Nothing reaches Rapier's server.
 
 - **Both directions.** The file's kind decides. A JPEG, PNG, WebP, AVIF, GIF or video becomes JPEG XL. A video becomes an animated JPEG XL. A JPEG at `lossless` can be restored exactly. A `.jxl` that carries its JPEG gives that JPEG back. Any other `.jxl` gives a PNG.
-- **Settings.** `quality`: `lossless`, `high` (default) or `medium`. `effort`: 1 to 9 (default 7). Higher is smaller and slower.
+- **Settings.** `quality`: `high` (default), `veryhigh` or `lossless`, or a number from 1 to 100. `effort`: 1 to 10 (default 7). Higher is smaller and slower. 9 and 10 take a while, longer on a slower machine.
 - **Hosted server** (`https://mcp.rapier.website/door/mcp`): `convert` opens the converter in the app's view. Pass the chat's pictures as `files` and they convert at once, or omit `files` and the person picks them. Without a view it answers with the converter's link, https://rapier.website/jxl. The call returns once the converter is open. The converted files stay with the person.
 - **Page tools** (WebMCP, `window.RapierAgentBrowser`, an MCP App's view): pass `files` as `{name, data}`, `data` the exact bytes in base64. Up to 32 files, 32 MB and 400 megapixels in all per call. It returns each file's name, sizes and what was kept. The files go to the person.
 - **Animation and video** need JPEG XL complete, a one-time download. After that they convert offline.
@@ -212,7 +225,7 @@ Rapier is also a free [Android app](https://play.google.com/store/apps/details?i
 
 ## Connect
 
-- `https://mcp.rapier.website/door/mcp`: Streamable HTTP MCP, with or without OAuth. Supports MCP Apps when the host does.
+- `https://mcp.rapier.website/door/mcp`: Streamable HTTP MCP, without OAuth. Supports MCP Apps when the host does.
 - WebMCP: The page registers tools on `document.modelContext` (`navigator.modelContext` where only the older name exists). Embeds need `agent: true`. Inside an MCP App the page registers every tool but `open` for the host, so an agent there can use them directly.
 - In-page: `window.RapierAgentBrowser.invoke(name, input)`.
 
@@ -1265,7 +1278,8 @@ With a letter capital the paragraph opens on three lines. <!--md-layout:v1 align
 
 - `align=justify` alone stays native. `lang` sets the language, otherwise the device's language applies.
 - Prose only. No characters are added. A paragraph open for editing stays native.
-- Fit, for an admitted read-only paragraph, prefers whole words. Spaces run 60–180% of natural. At most two
+- Fit, by Rapier Justifier (MIT), for an admitted read-only paragraph, prefers whole words. A Latin, Greek or Cyrillic
+  line moves its letters by at most a sixtieth of an em before its spaces. Spaces run 60–180% of natural. At most two
   discretionary endings come in a row. The last line's first word is whole and the last line is unstretched.
 - Hyphenation: three graphemes each side, one split per word. `en` and `en-US` use the bundled American patterns.
   Other languages use native offline dictionaries, else native. The hyphen is the face's hyphen-minus. An authored
@@ -2816,7 +2830,7 @@ Honor no-upload or no-host instructions. The workflow choices below are alternat
 Embed Rapier's Markdown editor or lightweight reader in your web app. Each build is one offline HTML file. The helper is an ES module: `import {Rapier} from 'rapier-embed'` or `<script type="module">`. There is no classic script or UMD build. Your
 app owns the document and storage. Its agent edits live through WebMCP. The person sees the agent's presence and
 change marks, taps a change to see the before and undoes anything. Honor the person's Will/1 regions.
-The reader is one file of about 430 kB, `rapier.html` about 4.0 MB, with optional fonts and plug-ins. The helper is MIT with no dependencies. The two builds it frames are AGPL-3.0-only: use them under the AGPL, or
+The reader is one file of about 440 kB, `rapier.html` about 4.0 MB, with optional fonts and plug-ins. The helper is MIT with no dependencies. The two builds it frames are AGPL-3.0-only: use them under the AGPL, or
 buy a commercial license for other terms (`LICENSING.md` in the Rapier repository).
 
 Choose one of two builds:
@@ -2860,7 +2874,7 @@ sends Markdown only when saving. Change notifications contain no source.
 Rapier is a phone-first Markdown editor for notes, diagrams, drawing and watercolor painting. It runs offline
 as one HTML file on Android, Web, Windows and Linux.
 Collaborate over MCP and WebMCP, use optional plain-file sync to your own cloud storage, or embed the
-editor and lightweight reader (about 430 kB). The agent edits live. The person sees its presence and
+editor and lightweight reader (about 440 kB). The agent edits live. The person sees its presence and
 changes, taps a change to see the before and undoes anything. Use `show {target:"comparison"}` to show a diff deliberately.
 
 1. **Work together live.** Connect to `https://mcp.rapier.website/door/mcp`, then call `open` to share one document with the person.
@@ -2955,8 +2969,8 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 <!-- PLUGIN_TABLE_BEGIN (tools/embed-plugin-table.mjs writes this table) -->
 | Plug-in | Adds | Size | Pages |
 | --- | --- | --- | --- |
-| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.37 MB | The reader |
-| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 0.95 MB | The reader |
+| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.39 MB | The reader |
+| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 0.88 MB | The reader |
 | `math` | Typesets TeX math ($...$ and $$...$$) as SVG. | 0.74 MB | Both |
 | `diagrams` | Draws every other Mermaid diagram: sequence, class, state, ER, Gantt, pie and more. | 1.14 MB (2 files) | Both |
 | `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.17 MB (198 files) | Both |
@@ -2967,7 +2981,7 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 16.2 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.82 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.38 MB (30.0 MB with `ocr`). `rapier.html`, 56.2 MB. Release 1.2.81.
+Totals: the reader, 9.33 MB (29.9 MB with `ocr`). `rapier.html`, 56.2 MB. Release 1.3.1.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import
@@ -3719,12 +3733,13 @@ The existing comment expresses the paragraph's intent without storing font-depen
 Words stay in their original source. <!--md-layout:v1 align=justify hyphens=auto hanging=on-->
 ```
 
-`align=justify` alone keeps native justification. With `hyphens=auto`, the browser adapter chooses a paragraph-wide
-plan using the same pinned Pretext analysis, shaping and actual-font authority as picture wrapping. It prefers
-whole words, bounds ordinary spaces to 60–180% of their natural advance, permits at most two consecutive
-discretionary endings, and starts the final line with a whole word. A short final line costs more. The final line
-is never stretched. Authored compound hyphens are ordinary break opportunities, distinct from discretionary ones.
-In very narrow measures, bounded spaces can leave some ragged edges. There is no paragraph-length switch.
+`align=justify` alone keeps native justification. With `hyphens=auto`, Rapier Justifier (MIT, part of this kit)
+chooses a paragraph-wide plan using the same pinned Pretext analysis, shaping and actual-font authority as picture
+wrapping. It prefers whole words, bounds ordinary spaces to 60–180% of their natural advance, permits at most two
+consecutive discretionary endings, and starts the final line with a whole word. A short final line costs more.
+The final line is never stretched. Authored compound hyphens are ordinary break opportunities, distinct from
+discretionary ones. In very narrow measures, bounded spaces can leave some ragged edges. There is no paragraph-length
+switch.
 
 Automatic cuts keep at least three graphemes on each side, with at most one automatic split per word. ASCII words
 under `en` and `en-US` use the included Kuiken/Plain TeX pattern data and exceptions. Other English regions,
@@ -3735,8 +3750,9 @@ not a promise of identical opportunities in every browser. No language or font d
 
 The projection displays a hyphen-minus from the affected text face, measured by Pretext as part of the whole
 prefix. It never adds a source hyphen. Explicit authored `hyphenate-character` stays native. With `hanging=on`,
-measured punctuation extends only into available unclipped margins, by at most half an em. Refinement adds no
-letter tracking. Authored supported letter spacing remains part of its shaping contract.
+measured punctuation extends only into available unclipped margins, by at most half an em. A justified Latin, Greek or
+Cyrillic line moves its letters by at most a sixtieth of an em, tighter or looser, before its spaces. Authored letter
+spacing stays as written, and such a paragraph takes none.
 
 Here `root` is your rendered document element in a browser. Keep the event handlers and scheduled work with that element’s lifetime.
 
@@ -4259,8 +4275,8 @@ each outgoing file. Authorship is also optional. Neither part verifies identitie
 
 Put Rapier's Markdown editor or reader in your web app, each one offline HTML file.
 
-Try the editor at [rapier.website](https://rapier.website).
-Install: `npm install rapier-embed`.
+Try the embedded editor at [rapier.website/embed](https://rapier.website/embed).
+Install: `npm install rapier-embed@1.2.74`.
 
 ## Start here
 
@@ -4281,7 +4297,7 @@ Honor no-upload or no-host instructions. The workflow choices below are alternat
 Embed Rapier's Markdown editor or lightweight reader in your web app. Each build is one offline HTML file. The helper is an ES module: `import {Rapier} from 'rapier-embed'` or `<script type="module">`. There is no classic script or UMD build. Your
 app owns the document and storage. Its agent edits live through WebMCP. The person sees the agent's presence and
 change marks, taps a change to see the before and undoes anything. Honor the person's Will/1 regions.
-The reader is one file of about 430 kB, `rapier.html` about 4.0 MB, with optional fonts and plug-ins. The helper is MIT with no dependencies. The two builds it frames are AGPL-3.0-only: use them under the AGPL, or
+The reader is one file of about 440 kB, `rapier.html` about 4.0 MB, with optional fonts and plug-ins. The helper is MIT with no dependencies. The two builds it frames are AGPL-3.0-only: use them under the AGPL, or
 buy a commercial license for other terms (`LICENSING.md` in the Rapier repository).
 
 Choose one of two builds:
@@ -4325,7 +4341,7 @@ sends Markdown only when saving. Change notifications contain no source.
 Rapier is a phone-first Markdown editor for notes, diagrams, drawing and watercolor painting. It runs offline
 as one HTML file on Android, Web, Windows and Linux.
 Collaborate over MCP and WebMCP, use optional plain-file sync to your own cloud storage, or embed the
-editor and lightweight reader (about 430 kB). The agent edits live. The person sees its presence and
+editor and lightweight reader (about 440 kB). The agent edits live. The person sees its presence and
 changes, taps a change to see the before and undoes anything. Use `show {target:"comparison"}` to show a diff deliberately.
 
 1. **Work together live.** Connect to `https://mcp.rapier.website/door/mcp`, then call `open` to share one document with the person.
@@ -4420,8 +4436,8 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 <!-- PLUGIN_TABLE_BEGIN (tools/embed-plugin-table.mjs writes this table) -->
 | Plug-in | Adds | Size | Pages |
 | --- | --- | --- | --- |
-| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.37 MB | The reader |
-| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 0.95 MB | The reader |
+| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.39 MB | The reader |
+| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 0.88 MB | The reader |
 | `math` | Typesets TeX math ($...$ and $$...$$) as SVG. | 0.74 MB | Both |
 | `diagrams` | Draws every other Mermaid diagram: sequence, class, state, ER, Gantt, pie and more. | 1.14 MB (2 files) | Both |
 | `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.17 MB (198 files) | Both |
@@ -4432,7 +4448,7 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 16.2 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.82 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.38 MB (30.0 MB with `ocr`). `rapier.html`, 56.2 MB. Release 1.2.81.
+Totals: the reader, 9.33 MB (29.9 MB with `ocr`). `rapier.html`, 56.2 MB. Release 1.3.1.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import
@@ -4841,7 +4857,7 @@ document as one offline file.
 [![license](https://img.shields.io/npm/l/jpegxl)](https://github.com/jackskip22/rapier-jxl/blob/main/LICENSE)
 [![types](https://img.shields.io/npm/types/jpegxl)](https://www.npmjs.com/package/jpegxl)
 
-JPEG XL in WebAssembly + JS with optional WebGPU & parallel workers. Brotli: ~63 KB exact capture, ~317 KB complete capture, ~352 KB upload, ~551 KB full encoder. HDR, metadata, lossless JPEG, video/GIF to animation, resumable edge encoding, serve, polyfill, decode. Auto quality, exact text. CLI & npx jpegxl add: 22 platforms. No dependencies. MIT.
+JPEG XL in WebAssembly + JS with optional WebGPU & parallel workers. Brotli: ~60 KB exact capture, ~347 KB complete capture, ~378 KB upload, ~546 KB full Rapier image encoder. HDR, metadata, lossless JPEG, video/GIF to animation, resumable edge encode, serve, polyfill, decode. Auto quality, exact text. CLI & npx jpegxl add: 22 platforms. No dependencies. MIT.
 
 rapier-jxl is the encoder inside [rapier.website](https://rapier.website), the free Markdown editor, drawing and painting app. Rapier is also a free [Android app](https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Djxl-readme) that opens and converts JPEG XL pictures.
 
@@ -4851,27 +4867,29 @@ It is also used by [SnapDOM's official JPEG XL plugin](https://snapdom.dev/plugi
 npm install jpegxl
 ```
 
-ESM, Node 22.3+. From CommonJS: `await import('jpegxl')`.
+ESM, Node 22.3+. From CommonJS: `await import('jpegxl/rapier')`.
 
 ## Modules
 
 | Module | For | Brotli |
 | --- | --- | --- |
-| `jpegxl` | Still image encoder, efforts 1–9 | about 551 KB |
-| `jpegxl/max` | Effort 10, very slow for smallest files | 586 KB |
-| `jpegxl/upload` | Fast uploads in the browser, efforts 1–3 | 352 KB |
-| `jpegxl/capture` | Exact screenshots | 63 KB |
-| `jpegxl/capture-complete` | Screenshots with lossy photos and automatically exact text | 317 KB |
-| `jpegxl/animation` | Videos, GIFs and frames to animated JPEG XL | 575 KB |
-| `jpegxl/format` | Codestream features | 590 KB |
-| `jpegxl/jpeg` | JPEG recompression that restores exactly | 184 KB |
-| `jpegxl/decode` | Pixels and animation frames | 121 KB |
-| `jpegxl/verify` | A file checked against its source | 78 KB |
-| `jpegxl/serve` | JPEG XL served by `Accept` | 75 KB |
-| `jpegxl/resumable` | Encodes across short edge requests | 63 KB |
-| `jpegxl/metadata` | Headers, Exif, XMP and smaller sizes from a progressive file | 41 KB |
-| `jpegxl/polyfill` | JPEG XL and animated JPEG XL in every browser | 25 KB |
+| `jpegxl/rapier` | Photos and screenshots, efforts 6–9 (exact 2–9), the encoder inside Rapier | about 546 KB |
+| `jpegxl/max` | Every still image feature, efforts 1–10 | 711 KB |
+| `jpegxl/upload` | Fast uploads in the browser, efforts 1–3 | 378 KB |
+| `jpegxl/capture` | Exact screenshots | 60 KB |
+| `jpegxl/capture-complete` | Screenshots with lossy photos and automatically exact text | 347 KB |
+| `jpegxl/animation` | Videos, GIFs and frames to animated JPEG XL | 685 KB |
+| `jpegxl/format` | Codestream features | 698 KB |
+| `jpegxl/jpeg` | JPEG recompression that restores exactly | 200 KB |
+| `jpegxl/decode` | Pixels, animation frames, regions and extra channels | 137 KB |
+| `jpegxl/verify` | A file checked against its source | 91 KB |
+| `jpegxl/serve` | JPEG XL served by `Accept` | 76 KB |
+| `jpegxl/resumable` | Encodes across short edge requests | 65 KB |
+| `jpegxl/metadata` | Headers, Exif, XMP and smaller sizes from a progressive file | 77 KB |
+| `jpegxl/polyfill` | JPEG XL and animated JPEG XL in every browser | 32 KB |
 | `jpegxl/hdr` | OpenEXR and Radiance files | 14 KB |
+
+`jpegxl` is now `jpegxl/rapier`, and its files moved from `dist/index.*` to `dist/rapier.mjs`, `dist/rapier.browser.mjs`, `dist/rapier.workerd.mjs`, `dist/rapier.edge-light.mjs`, `dist/rapier.precompiled.mjs` and `types/rapier.d.mts`. `jpegxl/max` keeps `dist/max.mjs`, `dist/max.browser.mjs`, `dist/max.workerd.mjs`, `dist/max.edge-light.mjs`, `dist/max.precompiled.mjs` and `types/max.d.mts`. Node reads `jpegxl/metadata` from `dist/metadata.node.mjs`.
 
 ## Efforts
 
@@ -4882,14 +4900,16 @@ ESM, Node 22.3+. From CommonJS: `await import('jpegxl')`.
 | 4–5 | Quick batch jobs, landing on the look you ask for, with the built-in visual lexer |
 | 6 | Fast photos with variable block sizes |
 | 7 (default) | Photos and screenshots, the best balance of size and time, GPU accelerated where possible |
-| 8–9 | Smaller files from a build step or server |
+| 8–9 | Smaller files from a build step or server (effort 8 keeps effort 7's file where it saves under 1%) |
 | 10 | The smallest possible files, made very slowly, best on a computer (`jpegxl/max`) |
 
-For lossless photos, effort 10 writes files about 1% smaller than libjxl's effort 11, about 15 times faster on the same computer, with a fifth of the memory. It doesn't need a GPU.
+At the same look, rapier-jxl writes smaller files than libjxl 0.13.0 in the same time, from quality 90 to 98, on SSIMULACRA 2, Butteraugli and ColorVideoVDP alike. Effort 10 writes smaller files than libjxl's effort 11 on every photo, by more on large ones, many times faster on the same computer with a fraction of the memory. It doesn't need a GPU. [Measurements](https://github.com/jackskip22/rapier-jxl/blob/v9.0.0/bench/README.md#still-photos-at-a-matched-look)
 
-## Visual lexer
+## Visual lexers and the Rapier Meter
 
-A small model trained on many photos reads the image and predicts how Effort 9's slow search would encode it. Efforts 4 to 6 use this built-in lexer to get a similar look with no slow search.
+Small models trained on many photos read the image and predict how Effort 9's slow search would encode it. Efforts 4 to 6 use these built-in lexers to get a similar look with no slow search.
+
+The Rapier Meter measures how a picture looks to a person. It is a small model of the eye for still pictures, built on ColorVideoVDP's published contrast sensitivity and masking, and scaled to read like SSIMULACRA 2. Every effort lands the quality you ask for by it, with efforts 5 and up measuring the picture and efforts 1 to 4 predicting it, and with the same answer on the CPU and the GPU.
 
 ## Command line
 
@@ -4902,7 +4922,7 @@ npx jpegxl scan.jxl --out back/        # back/scan.jpg, original JPEG
 npx jpegxl site dist/                  # static site: .jxl files and <picture> in HTML
 ```
 
-Options: `--quality 1–100` (default 90, and a JPEG without it stays exact), `--effort 1–10` (default 7), `--max-bytes`, `--out`, `--keep-extension`, `--exact`, `--jpeg-pixels`, `--jobs`, `--verify`, `--json`. `--keep-extension` writes names such as `photo.jpg.jxl`. Effort 10 searches still pixels and cannot be combined with `--max-bytes`. Exact JPEG recompression uses at most effort 9. A different file is never replaced. WebP and AVIF need a runtime with `createImageBitmap` and `OffscreenCanvas`. Elsewhere, convert them to PNG first.
+Options: `--quality 1–100` (default 90, and a JPEG without it stays exact), `--effort 1–10` (default 7), `--max-bytes`, `--out`, `--keep-extension`, `--exact`, `--jpeg-pixels`, `--jobs`, `--verify`, `--json`. `--keep-extension` writes names such as `photo.jpg.jxl`. Effort 10 cannot be combined with `--max-bytes`. Exact JPEG recompression runs up to effort 10 in the CLI and `jpegxl/max` (1–9 in `jpegxl/jpeg`). Folder runs skip verified outputs and pick up where they stopped. The number of files processed at once depends on available memory. A different file is never replaced. WebP and AVIF need a runtime with `createImageBitmap` and `OffscreenCanvas`. Elsewhere, convert them to PNG first.
 
 ## Add it to your project
 
@@ -4910,7 +4930,7 @@ Options: `--quality 1–100` (default 90, and a JPEG without it stays exact), `-
 npx jpegxl add <place>
 ```
 
-Places: `emdash`, `wordpress`, `payload`, `astro`, `vite`, `void`, `webpack`, `next`, `netlify`, `workers`, `r2`, `agents`, `apache`, `nginx`, `caddy`, `android`, `ios`, `flutter`, `expo`, `capacitor`, `electron`, `tauri`. It works from the installed package (EmDash and Astro install what they lack), `--dry-run` shows what it would change, and `npx jpegxl remove <place>` undoes it.
+Places: `emdash`, `wordpress`, `payload`, `astro`, `vite`, `void`, `webpack`, `next`, `netlify`, `workers`, `r2`, `agents`, `apache`, `nginx`, `caddy`, `android`, `ios`, `flutter`, `expo`, `capacitor`, `electron`, `tauri`. It works from the installed package (EmDash, Payload and Astro install what they lack), `--dry-run` shows what it would change, and `npx jpegxl remove <place>` undoes it.
 
 ## No code required
 
@@ -4946,7 +4966,7 @@ The [Android example](https://github.com/jackskip22/rapier-jxl/tree/main/example
 npx jpegxl add ios
 ```
 
-The same files run on macOS or iOS with no native code. A Swift package runs the encoder in a hidden WKWebView offline, with cancellable async calls. Nothing to compile, no libjxl, no binary frameworks.
+The same files run on macOS or iOS with no native code. A Swift package runs the encoder in a hidden WKWebView offline, with cancelable async calls. Nothing to compile, no libjxl, no binary frameworks.
 
 The [iOS example](https://github.com/jackskip22/rapier-jxl/tree/main/examples/ios) encodes photos, recompresses JPEGs losslessly and turns videos into animated JPEG XL.
 
@@ -4978,21 +4998,21 @@ Efforts 1 to 3 (default 3). `variants` makes multiple sizes from one picture and
 
 ```ts
 import {writeFile} from 'node:fs/promises';
-import {encode} from 'jpegxl';
+import {encode} from 'jpegxl/rapier';
 
 const picture = {data: new Uint8Array([240, 120, 40, 255]), width: 1, height: 1};
 const {bytes} = await encode(picture, {fidelity: {quality: 90}});
 await writeFile('picture.jxl', bytes);
 ```
 
-Takes RGBA `{data, width, height}`, `ImageData`, a canvas, an `ImageBitmap`, a `VideoFrame`, a `Blob` or a GPU texture as `{texture, device}`, in 8 or 16 bits, `Float16Array` or `Float32Array` (HDR).
+Takes RGBA `{data, width, height}`, `ImageData`, a canvas, an `ImageBitmap`, a `VideoFrame` or a `Blob`, in 8 or 16 bits, `Float16Array` or `Float32Array` (HDR). `jpegxl/rapier` and `jpegxl/max` both export `encode`, `prepare`, `supported`, `configureDecoder`, `configure` and `close`. `jpegxl/max` also takes JPEG files, `fit`, `variants`, rows and a GPU texture as `{texture, device}`, `firstRegion`, a `{ssimulacra2}` target and resumable still encoding.
 
 - `fidelity`: `{quality: 1–100}`, default 90, or `'exact'`.
-- `effort`: 1–9, default 7 (`jpegxl/max` adds effort 10, its default, for a longer search on still pictures). Efforts 4 and up measure the look.
-- `webgpu`: lossy efforts 7–9 (`jpegxl/max` also lossy and 8-bit lossless effort 10) use WebGPU where it can. Phones use the CPU unless `'required'`. `'required'` refuses without a supported device path. `false` turns it off.
-- `progressive: true`: the first bytes show the whole picture, which sharpens as more of the file arrives (about 2 to 5% larger files).
-- The host's memory is the limit.
-- A JPEG stays JPEG and restores exactly with `fidelity: 'exact'` or at a quality level when that can be smaller (efforts 6–9, and 10 in `jpegxl/max`). `jpeg: 'pixels'` encodes its pixels.
+- `effort`: 6–9, default 7, and 2–9 for `'exact'` (`jpegxl/max` takes efforts 1–10, default 7, with effort 10 for a longer search on still pictures). Efforts 5 and up measure the look, and efforts 1 to 4 predict it.
+- `webgpu`: lossy efforts 7–9 (`jpegxl/max` also lossy and 8-bit lossless effort 10) use WebGPU where it is faster. Phones use the CPU unless `'required'`. `'required'` refuses without a supported device path. `false` turns it off.
+- `progressive: true` (`jpegxl/max`): the first bytes show the whole picture, which sharpens as more of the file arrives (about 2 to 5% larger files).
+- The host's memory is the limit. On Cloudflare Workers and in Node with a heap of 256 MiB or less, a picture too large for its effort is refused with `JXL_MEMORY` before coding.
+- In `jpegxl/max` a JPEG stays JPEG and restores exactly with `fidelity: 'exact'` or at a quality level when that can be smaller (efforts 6–10). `jpeg: 'pixels'` encodes its pixels.
 - `jpegxl/animation` takes frames, an animated GIF or browser video, `jpegxl/hdr` reads OpenEXR and Radiance files, and `jpegxl/verify` checks a file against its source.
 
 ## Screenshots
@@ -5003,12 +5023,14 @@ import {capture as capturePage} from 'jpegxl/capture-complete';
 import {pageRects} from 'jpegxl/page-rects';
 
 const lossless = (canvas: HTMLCanvasElement) => capture(canvas);
+// Every 8-bit sample stays within two levels of the input.
+const bounded = (canvas: HTMLCanvasElement) => capture(canvas, {fidelity: {maxError: 2}});
 // Lossy photos, exact text. `element` is what a library drew to the canvas.
 const screenshot = (element: HTMLElement, canvas: HTMLCanvasElement) =>
   capturePage(canvas, {...pageRects(element, canvas), fidelity: {quality: 92}});
 ```
 
-`pageRects` finds the text and photos in an element. `exactRects` and `photoRects` take the boxes by hand. Text is exact at every effort.
+`pageRects` finds the text and photos in an element. `exactRects` and `photoRects` take the boxes by hand. Text is exact at every effort. `fidelity: {maxError: N}` keeps every 8-bit sample within N levels of the input, from 0 (exact) to 8.
 
 ## SnapDOM
 
@@ -5021,6 +5043,8 @@ await result.download({format: 'jxl', filename: 'card'});
 ```
 
 [SnapDOM's official JPEG XL plugin](https://snapdom.dev/plugins/jxl/) captures any element as one file. It compresses images inside screenshots while automatically keeping text exact.
+
+Default Effort 3 is fast but does not make the smallest files. A higher effort like Rapier's default Effort 7 takes longer to make significantly smaller files.
 
 ## Animation
 
@@ -5051,9 +5075,9 @@ const pixels = async (file: Uint8Array) => (await decode(file)).data; // RGBA
 const size = (file: Uint8Array) => header(file); // synchronous
 ```
 
-`decode(file, {onFrame})` hands over each frame of an animation as it is decoded, so memory stays flat for any length.
+`decode(file, {onFrame})` hands over each frame of an animation as it is decoded, so memory stays flat for any length. `decode(file, {extraChannels: true})` gives each extra channel, such as a depth map or a material's roughness or normal map, as a named plane, and `decode(file, {region})` reads only the part of the file a region shows.
 
-`recompress(jpeg)` stores a phone photo's HDR gain map as a JPEG XL gain map in `jhgm`, a little smaller, so viewers show the HDR glow. `restore` returns the exact JPEG, though libjxl restores it without the gain map. `{gainMap: false}` keeps the gain map inside `jbrd` only, so every decoder restores the whole JPEG. `jpegxl/resumable` and `jpegxl/max` do the same. `sourceMetadata(file)` from `jpegxl/metadata` reads a JPEG, PNG or WebP file's Exif and XMP, with Exif orientation set to normal, for `edit(bytes, await sourceMetadata(file))`. `slice` and `placeholder` from `jpegxl/metadata` cut a smaller size (1:2, 1:4 or 1:8) from a progressive file in milliseconds, without decoding.
+`recompress(jpeg)` stores a phone photo's HDR gain map as a JPEG XL gain map in `jhgm`, so the glow shows, and `restore` returns the original JPEG with its map. `{gainMap: false}` keeps the map only inside the JPEG, so libjxl restores it too. `sourceMetadata(file)` from `jpegxl/metadata` reads a JPEG, PNG or WebP file's Exif and XMP, with Exif orientation set to normal, for `edit(bytes, await sourceMetadata(file))`. `slice` and `placeholder` from `jpegxl/metadata` cut a smaller size (1:2, 1:4 or 1:8) from a progressive file in milliseconds, without decoding.
 
 `jpegxl/svg-jxl` converts the pictures inside an SVG and keeps shapes and text sharp.
 
@@ -5115,13 +5139,13 @@ async function run(original: Uint8Array, sha256: string) {
 }
 ```
 
-`capture`, `encode`, `fit`, `variants`, `recompress`, `restore` and `verify` all resume. An advance runs about 30 ms (`budget: {ms}`) and at least one step, which can take longer. `workerAdmission({operation: encode, width, height})` says whether a job fits a Workers isolate. Accept checkpoints only from your own service.
+`capture`, `encode`, `fit`, `variants`, `recompress`, `restore` and `verify` all resume (full still encoding resumes in `jpegxl/max`). An advance runs about 30 ms (`budget: {ms}`) and at least one step, which can take longer. `workerAdmission({operation: encode, width, height})` says whether a job fits a Workers isolate. Accept checkpoints only from your own service.
 
 ## Browsers
 
 ```html
 <script type="module">
-  import {encode} from 'https://cdn.jsdelivr.net/npm/jpegxl@8/dist/index.browser.mjs';
+  import {encode} from 'https://cdn.jsdelivr.net/npm/jpegxl@8.5.0/dist/rapier.browser.mjs';
   const canvas = document.querySelector('canvas');
   if (canvas) await encode(canvas);
 </script>
@@ -5129,8 +5153,8 @@ async function run(original: Uint8Array, sha256: string) {
 
 - The Content Security Policy needs `'wasm-unsafe-eval'`, and from a CDN `blob:` in `worker-src`.
 - WebAssembly with SIMD is needed.
-- Without native JPEG XL, `install()` from `jpegxl/polyfill` shows `.jxl` and `data:image/jxl` images, and `verify` needs `configureDecoder(decode, restore)` first.
-- Each module's file is its own worker. With esbuild, Rollup or Angular, copy it beside the bundle.
+- Without native JPEG XL, `install()` from `jpegxl/polyfill` (or importing `jpegxl/polyfill/auto` with a bundler) shows `.jxl` and `data:image/jxl` images, and `verify` needs `configureDecoder(decode, restore)` first.
+- Each module's file is its own worker. With esbuild, Rollup or Angular, copy it beside the bundle. Apps that serve `.wasm` files separately can use `jpegxl/precompiled/<module>` with `jpegxl/wasm-modules`.
 
 ## EmDash
 
@@ -5146,7 +5170,7 @@ Originals stay in the site's storage. Browsers that accept JPEG XL get verified 
 npx jpegxl add wordpress
 ```
 
-Run it in the folder with `wp-config.php`, or add `--path <dir>`. Activate **JPEG XL Images** in **Plugins**. You can also upload the plugin ZIP from the [latest release](https://github.com/jackskip22/rapier-jxl/releases/latest) in **Plugins → Add New → Upload**.
+Run it in the folder with `wp-config.php`, or add `--path <dir>`. Activate **JPEG XL Storage** in **Plugins**. You can also upload the plugin ZIP from the [latest release](https://github.com/jackskip22/rapier-jxl/releases/latest) in **Plugins → Add New → Upload**.
 
 Each upload gets a JPEG XL copy. Browsers without JPEG XL get the original. **Space saver** keeps only JPEG XL. JPEGs restore exactly, and PNG and WebP come back as a JPEG, or a PNG where they need transparency or every pixel kept. **Restore originals** writes every removed file back from its JPEG XL.
 
@@ -5175,6 +5199,8 @@ Then `<Picture src={photo} formats={['jxl', 'webp']} alt="" />`: a browser witho
 npx jpegxl add vite
 ```
 
+For an existing config: `import {jxl} from 'jpegxl/vite'`, then add `jxl()` to `plugins`. TypeScript image imports use `/// <reference types="jpegxl/vite/client" />` in a declaration file.
+
 Then `import hero from './hero.jpg?jxl'`. Add `?w=640&jxl` for one width or `?w=480;960;1440&jxl` for a `srcset`. Widths re-encode the picture at the selected quality. Vite 6, 7, 8 and Vite+.
 
 - [Photos 39% smaller than WebP and 11% smaller than AVIF at the same look.](https://github.com/jackskip22/rapier-jxl/blob/main/bench/README.md#vite)
@@ -5187,6 +5213,8 @@ npx jpegxl add webpack
 ```
 
 Then `import hero from './hero.jpg?jxl'`. webpack 5 and Rspack.
+
+Use `import {jxl} from 'jpegxl/webpack'` and add `jxl()` to `plugins` in an existing ES module config.
 
 ## Next.js
 

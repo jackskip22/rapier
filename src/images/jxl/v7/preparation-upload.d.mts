@@ -5,7 +5,7 @@ import type {UploadInput, UploadOptions, FitOptions, FitFidelity, PixelFidelity,
 export type UploadPreparationInput = Exclude<PreparationInput, TextureInput>;
 /** fit's options with upload's efforts 1-3, and no firstRegion. */
 export type UploadFitOptions = Omit<FitOptions, 'effort' | 'firstRegion' | 'webgpu'> & {
-  /** 1 (fastest) to 3 (smallest file). Default 3. */
+  /** 1 (fastest) to 3 (smallest file in jpegxl/upload). Default 3: fast uploads, not the smallest files. Use jpegxl/max at effort 7 or higher for smaller files. */
   effort?: 1 | 2 | 3;
   firstRegion?: never;
   /** Not accepted by jpegxl/upload. Passing webgpu refuses JXL_OPTIONS. */

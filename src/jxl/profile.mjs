@@ -39,31 +39,66 @@ function webpProfile(bytes) {
 function* boxes(bytes, at, end) {
 	while (at + 8 <= end) {
 		let size = u32(bytes, at), head = 8;
-		if (size === 1) { if (u32(bytes, at + 8)) return; size = u32(bytes, at + 12); head = 16; } else if (size === 0) size = end - at;
+		if (size === 1) { if (at + 16 > end || u32(bytes, at + 8)) return; size = u32(bytes, at + 12); head = 16; } else if (size === 0) size = end - at;
 		if (size < head || at + size > end) return;
 		yield [String.fromCharCode(...bytes.subarray(at + 4, at + 8)), at + head, at + size];
 		at += size;
 	}
 }
 
+function primaryColr(bytes) {
+	if (bytes.length < 12 || !ascii(bytes, 4, 'ftyp')) return [];
+	const all = [], primary = [];
+	for (const [type, from, to] of boxes(bytes, 0, bytes.length)) {
+		if (type !== 'meta' || from + 4 > to) continue;
+		let primaryId = null;
+		const props = [], ipmas = [];
+		for (const [inner, iFrom, iTo] of boxes(bytes, from + 4, to)) {
+			if (inner === 'pitm' && iFrom + 6 <= iTo) {
+				const ver = bytes[iFrom];
+				if (ver === 0) primaryId = bytes[iFrom + 4] << 8 | bytes[iFrom + 5];
+				else if (iFrom + 8 <= iTo) primaryId = u32(bytes, iFrom + 4);
+			} else if (inner === 'iprp') {
+				for (const [leaf, lFrom, lTo] of boxes(bytes, iFrom, iTo)) {
+					if (leaf === 'ipco') for (const prop of boxes(bytes, lFrom, lTo)) props.push(prop);
+					else if (leaf === 'ipma') ipmas.push([lFrom, lTo]);
+				}
+			}
+		}
+		for (const [prop, pFrom, pTo] of props) if (prop === 'colr') all.push([pFrom, pTo]);
+		if (primaryId !== null && props.length) {
+			for (const [mFrom, mTo] of ipmas) {
+				if (mFrom + 8 > mTo) continue;
+				const ver = bytes[mFrom], wide = !!(bytes[mFrom + 3] & 1), count = u32(bytes, mFrom + 4);
+				let at = mFrom + 8;
+				for (let i = 0; i < count && at < mTo; i++) {
+					const idLen = ver < 1 ? 2 : 4;
+					if (at + idLen + 1 > mTo) break;
+					const id = ver < 1 ? bytes[at] << 8 | bytes[at + 1] : u32(bytes, at);
+					at += idLen;
+					const assocs = bytes[at++], step = wide ? 2 : 1;
+					if (at + assocs * step > mTo) break;
+					for (let j = 0; j < assocs; j++, at += step) {
+						if (id !== primaryId) continue;
+						const idx = wide ? (bytes[at] << 8 | bytes[at + 1]) & 0x7fff : bytes[at] & 0x7f;
+						const hit = idx >= 1 && idx <= props.length ? props[idx - 1] : null;
+						if (hit && hit[0] === 'colr') primary.push([hit[1], hit[2]]);
+					}
+				}
+			}
+		}
+		break;
+	}
+	return primary.length ? primary : all;
+}
+
 function avifProfile(bytes) {
-	if (!ascii(bytes, 4, 'ftyp')) return null;
-	const found = [];
-	for (const [type, from, to] of boxes(bytes, 0, bytes.length)) if (type === 'meta')
-		for (const [inner, innerFrom, innerTo] of boxes(bytes, from + 4, to)) if (inner === 'iprp')
-			for (const [leaf, leafFrom, leafTo] of boxes(bytes, innerFrom, innerTo)) if (leaf === 'ipco')
-				for (const [prop, propFrom, propTo] of boxes(bytes, leafFrom, leafTo)) if (prop === 'colr') found.push([propFrom, propTo]);
-	const profiles = found.filter(([from]) => ascii(bytes, from, 'prof') || ascii(bytes, from, 'rICC'));
+	const profiles = primaryColr(bytes).filter(([from, to]) => to - from > 4 && (ascii(bytes, from, 'prof') || ascii(bytes, from, 'rICC')));
 	return profiles.length === 1 ? bytes.slice(profiles[0][0] + 4, profiles[0][1]) : null;
 }
 
 export function avifColors(bytes) {
-	if (!ascii(bytes, 4, 'ftyp')) return null;
-	const found = [];
-	for (const [type, from, to] of boxes(bytes, 0, bytes.length)) if (type === 'meta')
-		for (const [inner, innerFrom, innerTo] of boxes(bytes, from + 4, to)) if (inner === 'iprp')
-			for (const [leaf, leafFrom, leafTo] of boxes(bytes, innerFrom, innerTo)) if (leaf === 'ipco')
-				for (const [prop, propFrom, propTo] of boxes(bytes, leafFrom, leafTo)) if (prop === 'colr' && ascii(bytes, propFrom, 'nclx') && propTo - propFrom >= 11) found.push(propFrom + 4);
+	const found = primaryColr(bytes).filter(([from, to]) => ascii(bytes, from, 'nclx') && to - from >= 11).map(([from]) => from + 4);
 	if (found.length !== 1) return null;
 	const primaries = bytes[found[0]] << 8 | bytes[found[0] + 1], transfer = bytes[found[0] + 2] << 8 | bytes[found[0] + 3];
 	if ((primaries === 12 || primaries === 11) && transfer === 13) return {colorSpace: 'display-p3', transferFunction: 'srgb'};
@@ -71,6 +106,7 @@ export function avifColors(bytes) {
 }
 
 function curveOf(icc, offset, length) {
+	if (offset < 0 || length < 12 || offset + length > icc.length) return null;
 	const view = new DataView(icc.buffer, icc.byteOffset + offset, length), type = String.fromCharCode(...icc.subarray(offset, offset + 4));
 	if (type === 'curv') {
 		const count = view.getUint32(8);

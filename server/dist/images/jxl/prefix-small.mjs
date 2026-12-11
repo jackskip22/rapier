@@ -1,21 +1,8 @@
 // SPDX-License-Identifier: MIT
 import {BitWriter, ceilLog2} from './bits.mjs';
-import {writeCodedContextMap, setSmallMap} from './prefix.mjs';
+import {writeCodedContextMap, setSmallMap, moveToFront as moveMapToFront} from './prefix.mjs';
 
-const MTF_SCRATCH = /* @__PURE__ */ new Uint8Array(256);
-function moveMapToFront(map) {
-  const list = MTF_SCRATCH, out = new Uint8Array(map.length);
-  for (let i = 0; i < 256; i++) list[i] = i;
-  for (let i = 0; i < map.length; i++) {
-    const v = map[i];
-    let at = 0;
-    while (list[at] !== v) at++;
-    out[i] = at;
-    for (let k = at; k > 0; k--) list[k] = list[k - 1];
-    list[0] = v;
-  }
-  return out;
-}
+
 const coded = (w, map, widest, mtf, runs, minLength) => {
   if (!mtf) return writeCodedContextMap(w, map, widest, false, runs, minLength);
   const moved = moveMapToFront(map);

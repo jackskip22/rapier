@@ -54,8 +54,7 @@ function url(value, relative = false) {
 	string(value, 'URL', 2048);
 	if (relative && /^families\/[a-z0-9][a-z0-9-]{0,95}\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && !value.includes('..')) return value;
 	if (value.includes('\\')) fail('URL');
-	let parsed;
-	try { parsed = new URL(value); } catch (_) { fail('URL'); }
+	const parsed = URL.parse(value); if (!parsed) fail('URL');
 	if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash || /(?:^|\/)menu(?:\/|\.)/i.test(parsed.pathname)) fail('full-file HTTPS URL');
 	return parsed.href;
 }

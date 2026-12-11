@@ -136,7 +136,7 @@ function* splineEntropySteps(plan) {
 
 function* splineImageSteps(data, width, height, quality, effort, filter, orientation, plan) {
   const splineBits = yield* part(splineEntropySteps(plan), 0, 3);
-  const image = yield* part(photoXYBSteps(data, width, height, quality, {filter}), 1, 3);
+  const image = yield* part(photoXYBSteps(data, width, height, quality, {filter: quality > 90 ? 'off' : filter}), 1, 3);
   image.splineBits = splineBits; image.orientation = orientation; image.level = plan.level;
   return yield* part(coefficientAnsSteps(image, effort), 2, 3);
 }

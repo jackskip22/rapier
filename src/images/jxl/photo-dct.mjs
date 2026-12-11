@@ -7,7 +7,8 @@ import {quantFieldValue, quantFieldBase} from './vardct-planes.mjs';
 import {grayTiles} from './screen-photo-kernels.mjs';
 import {bandScratch} from './band-scratch.mjs';
 
-export const bandCoefficients = (options, c, length) => options?.bandScratch ? bandScratch(Int16Array, 'band-coeffs' + c, length).fill(0) : new Int16Array(length);
+const EMPTY_I16 = new Int16Array(0);
+export const bandCoefficients = (options, c, length) => options?.noLevels ? EMPTY_I16 : options?.bandScratch ? bandScratch(Int16Array, 'band-coeffs' + c, length).fill(0) : new Int16Array(length);
 
 const COSINES = /* @__PURE__ */ Float64Array.of(0.3535533905932738, 0.3535533905932738, 0.3535533905932738, 0.3535533905932738,
   0.3535533905932738, 0.3535533905932738, 0.3535533905932738, 0.3535533905932738, 0.4903926402016152,
@@ -266,7 +267,7 @@ export function* rgbCoefficientSteps(data, width, height, quality, colorSpace, a
   return result();
 }
 
-import {kernelInstance, arenaHolder, takeArena, growArena} from './kernel-runtime.mjs';
+import {kernelInstance, arenaHolder, takeArena, growArena, shrinkSharedKernels, ARENA_FLOOR, arenaTop} from './kernel-runtime.mjs';
 import {fitRawSteps} from './vardct-planes.mjs';
 import {evalCoeffLookFromAcc} from './quantization-math.mjs';
 
@@ -300,7 +301,9 @@ const CL_GAB_DEF = [0.115169525, 0.061248592];
 const CL_GAB_90 = [0.075, 0.028];
 const CL_COS8 = /* @__PURE__ */ Float64Array.of(1, 0.9238795325112867, 0.7071067811865476, 0.38268343236508984, 0, -0.3826834323650898, -0.7071067811865475, -0.9238795325112867);
 
-let clHolder = null, clTablesReady = false;
+let clTablesReady = false;
+const makeClHolder = () => arenaHolder(() => { clTablesReady = false; });
+let clHolder = null;
 function clQuantSpec(q, pictureOpts) {
   const F = Math.fround, qc = Math.min(q, 99.9);
   const distance = Math.max(0.0248, calibration(qc, pictureOpts.calibrationRow ?? false) *
@@ -332,15 +335,15 @@ function clQuantSpec(q, pictureOpts) {
       thr[c * 64 + k] = F(k ? dead[c * 2 + (high ? 1 : 0)] : 0.5);
     }
   }
-  const epf = ((qc <= 90 || pictureOpts.filterAlways) && pictureOpts.filter !== 'off' ? 20 * distance : 0) * (pictureOpts.epfScale ?? 1);
+  const epf = (pictureOpts.filter !== 'off' ? 20 * distance : 0) * (pictureOpts.epfScale ?? 1);
   const is90 = !!(pictureOpts.gaborish?.weights);
   return { q, steps, invSteps, thr, epf, is90 };
 }
 
-export function coeffLookBatch(data, width, height, candidates, makePictureOpts, flat, samplePixels = 1048576) {
+export function coeffLookBatch(data, width, height, candidates, makePictureOpts, flat, samplePixels = 1048576, onAcc = null, origPixels = 0) {
   const {memory, exports} = kernelInstance();
   if (!exports.coeffLookTile || !exports.coeffGatherTile || !exports.coeffLookPow) return null;
-  clHolder ||= arenaHolder(() => { clTablesReady = false; });
+  clHolder ||= makeClHolder();
   takeArena(clHolder);
 
   const F = Math.fround, P = candidates.length;
@@ -351,7 +354,7 @@ export function coeffLookBatch(data, width, height, candidates, makePictureOpts,
   const stride = Math.ceil(width / 8), rows = Math.ceil(height / 8);
   const tileCols = Math.ceil(stride / 8), tileRows = Math.ceil(rows / 8);
   let rowStep = 1, colStep = 1;
-  if (samplePixels < 1048576) {
+  if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && samplePixels < 1048576) {
     rowStep = tileRows > 4 ? Math.max(1, Math.floor(tileRows / 4)) : 1;
     const sampledRows = Math.ceil(tileRows / rowStep);
     colStep = Math.max(1, Math.round(tileCols / Math.max(4, samplePixels / (sampledRows * 4096))));
@@ -359,7 +362,7 @@ export function coeffLookBatch(data, width, height, candidates, makePictureOpts,
     rowStep = Math.max(1, Math.floor(tileRows / Math.max(4, Math.floor(1048576 / (width * 64)))));
   }
 
-  const BASE = 65536;
+  const BASE = arenaTop() > ARENA_FLOOR ? (arenaTop() + 15) & ~15 : 65536;
   const LIN = BASE, MIX = LIN + 1024, SCALE = MIX + 64, BMAP = SCALE + 256, CFL_OUT = BMAP + 64;
   const TABLES_AT = CFL_OUT + 16;
   const ACC_AT = TABLES_AT + P * 2304;
@@ -448,11 +451,15 @@ export function coeffLookBatch(data, width, height, candidates, makePictureOpts,
     }
   }
 
-  return specs.map((sp, p) => {
+  const out = specs.map((sp, p) => {
     const aBase = (ACC_AT + p * 3152) >> 3;
-    const score = evalCoeffLookFromAcc(f64.subarray(aBase, aBase + 393), width, height, flat, sp.is90, sp.epf, exports.coeffLookPow);
+    const acc = f64.subarray(aBase, aBase + 393);
+    const score = evalCoeffLookFromAcc(acc, origPixels || width, origPixels ? 1 : height, flat, sp.is90, sp.epf, exports.coeffLookPow);
+    if (onAcc) onAcc(acc, score, p);
     return { q: sp.q, score };
   });
+  shrinkSharedKernels();
+  return out;
 }
 
 export function coeffLookSettle(data, width, height, aim, startQ, makePictureOpts, flat, samplePixels = 1048576) {
@@ -464,12 +471,13 @@ export function coeffLookSettle(data, width, height, aim, startQ, makePictureOpt
 
   const q0 = pts[0].q, q1 = pts[1].q, q2 = pts[2].q;
   const s0 = pts[0].score, s1 = Math.max(s0 + 0.02, pts[1].score), s2 = Math.max(s1 + 0.02, pts[2].score);
-  const localSlope = Math.max(0.35, Math.min(2.2, (s2 - s0) / Math.max(0.5, q2 - q0)));
+  let localSlope = Math.max(0.35, Math.min(2.2, (s2 - s0) / Math.max(0.5, q2 - q0)));
 
   let settled;
   if (aim <= s0) {
     const slope0 = Math.max(0.35, (s1 - s0) / Math.max(0.5, q1 - q0));
     settled = Math.max(36, q0 - Math.min(14, (s0 - aim) / slope0));
+    if (!flat && q0 >= 85 && settled < 85) settled = 85;
   } else if (aim <= s1) {
     const t = (aim - s0) / Math.max(0.02, s1 - s0);
     settled = q0 + t * (q1 - q0);
@@ -480,7 +488,6 @@ export function coeffLookSettle(data, width, height, aim, startQ, makePictureOpt
     const slope2 = Math.max(0.30, (s2 - s1) / Math.max(0.5, q2 - q1));
     settled = Math.min(99.3, q2 + Math.min(6.5, (aim - s2) / slope2));
   }
-  if (!flat && q0 >= 85 && settled < 85) settled = 85;
   settled = Math.max(36, Math.min(99.3, Math.round(settled * 100) / 100));
   return { quality: settled, slope: localSlope, nodes: [[q0, s0], [q1, s1], [q2, s2]] };
 }

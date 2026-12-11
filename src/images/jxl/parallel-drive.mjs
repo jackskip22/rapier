@@ -9,6 +9,7 @@ import {describePlan} from './parallel-serve.mjs';
 import {captureGroupBytes, captureSingleCandidateBytes} from './capture-codec.mjs';
 import {CAPTURE_TOOLS_COMPLETE} from './capture-ans.mjs';
 import {scoreBandTransfers, scoreBandReply} from './photo-band-storage.mjs';
+import {stripWireTask, stripTransfers, stripReplyValid} from './unified-meter-strip-transport.mjs';
 import {zoneCellsReply} from './photo-zone-cells.mjs';
 import {nodeMemoryBudget} from './memory-device.mjs';
 import {gpuQueue} from './gpu-queue.mjs';
@@ -20,18 +21,24 @@ export function captureCoders(limit, device = hostBytes()) {
   return limit >= 2 && device >= CAPTURE_DEVICE_BYTES ? {helpers: 2, caller: false} : {helpers: 0, caller: true};
 }
 function taskKey(task, idOf) {
+  if (((typeof __RAPIER_JXL_UNIFIED_METER__ === 'undefined' || __RAPIER_JXL_UNIFIED_METER__ === true)) && !CAPTURE_OR_UPLOAD && (task.kind === 'unified-meter-strip' || task.kind === 'unified-rebuild-strip')) return `${task.kind}|${idOf(task)}`;
+  if (task.kind === 'packed-opt-orders') return `packed-opt-orders|${idOf(task.packedPayload)}|${task.from}|${task.to}`;
+  if (task.kind === 'packed-lf') return `packed-lf|${idOf(task.packedPayload)}|${task.plan.lf}|${task.g}`;
+  if (task.kind === 'packed-count') return `packed-count|${idOf(task.packedPayload)}|${idOf(task.orderPasses)}|${task.richContexts}|${task.from}|${task.to}`;
+  if (task.kind === 'packed-write') return `packed-write|${idOf(task.packedPayload)}|${idOf(task.orderPasses)}|${task.from}|${task.to}|${idOf(task)}`;
   if (task.kind === 'score-band') return `score-band|${idOf(task.look)}|${task.y0}|${task.y1}`;
-  if (!CAPTURE_OR_UPLOAD && (task.kind === 'shape-band' || task.kind === 'mask-band')) return `${task.kind}|${idOf(task.look)}|${task.by0}|${task.by1}`;
+  if (!CAPTURE_OR_UPLOAD && (task.kind === 'shape-band' || task.kind === 'mask-band')) return `${task.kind}|${idOf(task.look)}|${task.bx0 ?? 0}|${task.bx1 ?? 0}|${task.by0}|${task.by1}`;
+  if (!CAPTURE_OR_UPLOAD && task.kind === 'prep-band') return `prep-band|${idOf(task.look)}|${task.y}`;
   if (!CAPTURE_OR_UPLOAD && task.kind === 'pack-band') return `pack-band|${idOf(task.look)}|${task.gy}`;
   if (task.kind === 'zone-cells' || task.kind === 'lf-code') return `${task.kind}|${idOf(task)}`;
-  if (task.kind === 'fast-band') return `fast-band|${idOf(task.data)}|${task.width}|${task.quality}|${task.y}|${task.h}|${!!task.small}`;
+  if (task.kind === 'fast-band') return `fast-band|${idOf(task.data)}|${task.width}|${task.quality}|${task.y}|${task.h}|${!!task.small}${task.smallDc ? '|d' : ''}${task.smoothDc ? '|s' : ''}`;
   if (task.kind.startsWith('effort-ten')) { const {kind, data, pixels, payload, shape: s, ...rest} = task; return `${kind}|${idOf(data ?? pixels)}|${JSON.stringify(rest)}|${s ? [s.colour, +s.alpha, s.channels] : ''}`; }
-  if (task.kind === 'band') return `band|${idOf(task.data)}|${idOf(task.color)}|${task.width}|${task.quality}|${task.y}|${task.h}|${task.from}|${task.to}|${!!task.fast}|${!!task.uploadFlat}|${!!task.uploadProfile}|${!!task.uploadGrain}|${!!task.small}`;
+  if (task.kind === 'band') return `band|${idOf(task.data)}|${idOf(task.color)}|${task.width}|${task.quality}|${task.y}|${task.h}|${task.from}|${task.to}|${!!task.fast}|${!!task.uploadFlat}|${task.uploadProfile === 2 ? 2 : !!task.uploadProfile}|${task.uploadGrain === 2 || task.uploadGrain === 4 ? task.uploadGrain : !!task.uploadGrain}|${!!task.small}${task.smallDc ? '|d' : ''}${task.smoothDc ? '|s' : ''}`;
   const plan = describePlan(task.plan);
   if (task.kind === 'lf') return plan && `lf|${idOf(task.image)}|${plan.lf}|${plan.modularAns}|${plan.cflGroups ?? 64}|${task.g}`;
   return plan && `vardct|${idOf(task.image)}|${JSON.stringify({...plan, orders: plan.orders?.join() ?? null})}`;
 }
-const BIG = {'effort-ten': ['data'], 'effort-ten-tree': ['data'], 'score-band': [], 'shape-band': [], 'mask-band': [], 'pack-band': [], 'zone-cells': [], 'lf-code': [], orders: ['image'], band: ['data', 'target'], 'fast-band': ['data', 'target'], vardct: ['image'], lf: ['image'], count: ['image'], write: ['image']};
+const BIG = {'unified-rebuild-strip': ['reference', 'masks'], 'packed-opt-orders': ['packedPayload'], 'packed-lf': ['packedPayload'], 'packed-count': ['packedPayload'], 'packed-write': ['packedPayload', 'counted', 'blockCounts'], 'effort-ten': ['data'], 'effort-ten-tree': ['data'], 'score-band': [], 'shape-band': [], 'mask-band': [], 'prep-band': [], 'pack-band': [], 'zone-cells': [], 'lf-code': [], orders: ['image'], band: ['data', 'target'], 'fast-band': ['data', 'target'], vardct: ['image'], lf: ['image'], count: ['image'], write: ['image']};
 function rectangle(kind, pixels, stride, {x, y, width, height}, rest) {
   const own = new pixels.constructor(width * height * 4);
   for (let row = 0; row < height; row++) own.set(pixels.subarray(((y + row) * stride + x) * 4, ((y + row) * stride + x + width) * 4), row * width * 4);
@@ -65,14 +72,15 @@ function driver(owner, gpu = null, dispatch) {
   let ended = false;
   const pool = Object.create(owner);
   pool.run = (task, big, transfer, validate, onGpu) => ended ? Promise.resolve(undefined) : owner.run(task, big, transfer, validate, onGpu);
-  const ids = new WeakMap(), memo = new Map();
+  const ids = new WeakMap(), memo = new Map(), settled = new WeakMap();
+  const track = promise => { promise.then(v => { settled.set(promise, v); }, () => {}); return promise; };
   let next = 0;
   const idOf = value => { if (value === null || typeof value !== 'object') return String(value); let id = ids.get(value); if (id === undefined) ids.set(value, id = ++next); return id; };
-  const message = task => task.kind.startsWith('effort-ten') ? {...task}
-    : (task.kind === 'score-band' || task.kind === 'shape-band' || task.kind === 'mask-band' || task.kind === 'pack-band') ? {...task, look: null} : task.kind === 'zone-cells' || task.kind === 'lf-code' ? task : task.kind === 'lf' ? {kind: 'lf', image: task.image, plan: describePlan(task.plan), g: task.g}
-    : task.kind === 'fast-band' ? {kind: 'fast-band', data: task.data, target: task.target, width: task.width, h: task.h, quality: task.quality, y: task.y, small: task.small}
+  const message = task => ((typeof __RAPIER_JXL_UNIFIED_METER__ === 'undefined' || __RAPIER_JXL_UNIFIED_METER__ === true)) && !CAPTURE_OR_UPLOAD && task.kind === 'unified-meter-strip' ? stripWireTask(task) : task.kind === 'unified-rebuild-strip' ? {...task} : (task.kind === 'packed-opt-orders' || task.kind === 'packed-lf' || task.kind === 'packed-count' || task.kind === 'packed-write') ? {...task} : task.kind.startsWith('effort-ten') ? {...task}
+    : (task.kind === 'score-band' || task.kind === 'shape-band' || task.kind === 'mask-band' || task.kind === 'prep-band' || task.kind === 'pack-band') ? {...task, look: null} : task.kind === 'zone-cells' || task.kind === 'lf-code' ? task : task.kind === 'lf' ? {kind: 'lf', image: task.image, plan: describePlan(task.plan), g: task.g}
+    : task.kind === 'fast-band' ? {kind: 'fast-band', data: task.data, target: task.target, width: task.width, h: task.h, quality: task.quality, y: task.y, small: task.small, ...(task.smallDc && {smallDc: true}), ...(task.smoothDc && {smoothDc: true})}
     : task.kind === 'vardct' ? {kind: 'vardct', image: task.image, plan: describePlan(task.plan)}
-    : {kind: 'band', data: task.data, target: task.target, width: task.width, h: task.h, quality: task.quality, color: task.color, fast: task.fast, uploadFlat: task.uploadFlat, uploadProfile: task.uploadProfile, uploadGrain: task.uploadGrain, from: task.from, to: task.to, y: task.y, small: task.small};
+    : {kind: 'band', data: task.data, target: task.target, width: task.width, h: task.h, quality: task.quality, color: task.color, fast: task.fast, uploadFlat: task.uploadFlat, uploadProfile: task.uploadProfile, uploadGrain: task.uploadGrain, from: task.from, to: task.to, y: task.y, small: task.small, ...(task.smallDc && {smallDc: true}), ...(task.smoothDc && {smoothDc: true})};
   const gates = new WeakMap(), bandRuns = new Map();
   const gated = (image, y0, y1, run) => {
     const gate = gates.get(image);
@@ -94,17 +102,18 @@ function driver(owner, gpu = null, dispatch) {
     const task = {kind: 'count', image, plan: {fast: plan.fast, ...(plan.cflGroups > 64 && {cflGroups: plan.cflGroups}), clusters: null, orders: plan.orders, ans: false, modularAns: false, lf: 0}};
     const parts = ranges(Math.ceil(image.width / 256) * Math.ceil(image.height / 256)).map(([from, to]) => gated(image, 0, Infinity, () => pool.run({...task, from, to}, BIG.count)));
     promise = Promise.all(parts).then(results => {
-      if (!results.every(Boolean)) return undefined;
+      if (!results.length || !results.every(Boolean)) return undefined;
       const [first, ...rest] = results;
       Object.setPrototypeOf(first.counts, TokenCounts.prototype);
       for (const part of rest) {
+        Object.setPrototypeOf(part.counts, TokenCounts.prototype);
         first.counts.merge(part.counts);
         part.blockCounts.forEach((from, c) => { const into = first.blockCounts[c]; if (from) for (let i = 0; i < from.length; i++) if (from[i] > into[i]) into[i] = from[i]; });
       }
       return first;
     });
     promise.deps = parts;
-    memo.set(key, kept(promise));
+    memo.set(key, kept(track(promise)));
     return promise;
   };
   const learnedWait = new WeakMap();
@@ -112,7 +121,11 @@ function driver(owner, gpu = null, dispatch) {
     let promise = memo.get(key);
     if (promise) return promise;
     const msg = message(task);
-    if (task.kind === 'vardct') {
+    if (((typeof __RAPIER_JXL_UNIFIED_METER__ === 'undefined' || __RAPIER_JXL_UNIFIED_METER__ === true)) && !CAPTURE_OR_UPLOAD && task.kind === 'unified-meter-strip') {
+      promise = pool.run(msg, [], stripTransfers(msg), result => stripReplyValid(task, result));
+    } else if (((typeof __RAPIER_JXL_UNIFIED_METER__ === 'undefined' || __RAPIER_JXL_UNIFIED_METER__ === true)) && !CAPTURE_OR_UPLOAD && task.kind === 'unified-rebuild-strip') {
+      promise = pool.run(msg, BIG['unified-rebuild-strip'], msg.refRows ? [msg.refRows.buffer] : [], result => stripReplyValid(task, result));
+    } else if (task.kind === 'vardct') {
       const counts = countsFor(task.image, msg.plan), lf = msg.plan.lf && msg.plan.modularAns ? lfGroups(task.image, msg.plan) : [];
       promise = Promise.all([counts, ...lf]).then(([counted, ...groups]) =>
         pool.run({...msg, ...(counted && {counts: counted}), ...(lf.length && groups.every(Boolean) && {lf: groups})}, BIG.vardct));
@@ -122,6 +135,7 @@ function driver(owner, gpu = null, dispatch) {
     else if (task.kind === 'zone-cells') promise = pool.run(msg, [], [msg.rows.buffer, ...msg.lin?.map(p => p.buffer) ?? []], result => zoneCellsReply(msg, result));
     else if (!CAPTURE_OR_UPLOAD && task.kind === 'shape-band') promise = pool.run(msg, [], [msg.input], result => result?.chosen instanceof Int32Array && result.input instanceof ArrayBuffer && result.input.byteLength === msg.inputBytes);
     else if (!CAPTURE_OR_UPLOAD && task.kind === 'mask-band') promise = pool.run(msg, [], [msg.input], result => result?.hf instanceof Float64Array && result.input instanceof ArrayBuffer && result.input.byteLength === msg.inputBytes);
+    else if (!CAPTURE_OR_UPLOAD && task.kind === 'prep-band') promise = pool.run(msg, [], [msg.input], result => result?.hf instanceof Float64Array && result.cflX instanceof Int8Array && result.cflB instanceof Int8Array && result.input instanceof ArrayBuffer && result.input.byteLength === msg.inputBytes);
     else if (!CAPTURE_OR_UPLOAD && task.kind === 'pack-band') promise = pool.run(msg, [], [msg.input], result => Array.isArray(result?.packed?.groups) && result.input instanceof ArrayBuffer && result.input.byteLength === msg.inputBytes);
     else if (task.kind === 'lf') promise = lfGroup(task.image, msg.plan, task.g);
     else if (task.kind === 'effort-ten' && gpu) {
@@ -129,7 +143,7 @@ function driver(owner, gpu = null, dispatch) {
       promise = pool.run({...msg, device: gpu.mode ?? 'auto'}, BIG[task.kind], [], null, relay).then(bytes => { if (relay.failure) throw relay.failure; return bytes; });
     }
     else promise = pool.run(msg, BIG[task.kind], msg.pixels ? [msg.pixels.buffer] : []);
-    memo.set(key, kept(promise));
+    memo.set(key, kept(track(promise)));
     return promise;
   };
   return {
@@ -213,7 +227,8 @@ function driver(owner, gpu = null, dispatch) {
     },
     placed(image) { gates.get(image)?.resolve(); },
     async run(task) {
-      if (task.kind === 'm') return task.u ? owner.unlease(task.u) : ended ? [] : (owner.warm(), await owner.loaded(), owner.lease());
+      if (task.kind === 'drop-inputs') { owner.dropInputs?.(task.values); return true; }
+      if (task.kind === 'm') return task.u ? owner.unlease(task.u) : ended ? [] : (owner.warm(), await owner.loaded(), owner.lease(task.n));
       if (task.kind === 'count') return this.count(task);
       if (task.kind === 'vardct') await learnedWait.get(task.image);
       const key = taskKey(task, idOf);
@@ -224,11 +239,30 @@ function driver(owner, gpu = null, dispatch) {
       memo.delete(key);
       return result;
     },
+    race(tasks, poll = false) {
+      const entries = [];
+      for (let idx = 0; idx < tasks.length; idx++) {
+        const task = tasks[idx], key = taskKey(task, idOf);
+        if (!key) continue;
+        const promise = submit(task, key);
+        if (settled.has(promise)) {
+          const result = settled.get(promise);
+          memo.delete(key);
+          return {idx, result};
+        }
+        entries.push({idx, key, promise});
+      }
+      if (poll || !entries.length) return null;
+      return Promise.race(entries.map(({idx, key, promise}) => promise.then(result => ({idx, key, result})))).then(won => {
+        memo.delete(won.key);
+        return {idx: won.idx, result: won.result};
+      });
+    },
   };
 }
 
 function offloaded(pool, stage = null, gpu = null, dispatch) {
-  if (!pool) return undefined;
+  if (!pool || !(pool.limit > 0)) return undefined;
   return Object.assign(driver(pool, gpu, dispatch), {step(steps, reply) {
     if (pool.failure) throw pool.failure;
     return stepOffloaded(steps, reply, pool.limit, stage);

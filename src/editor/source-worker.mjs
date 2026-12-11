@@ -12,7 +12,7 @@ import {visibleSourceProjectionWork, _rapierVisibleMarkText, _rapierFindFlexible
 import {textRoot} from '../kit/ledger/hash.mjs';
 import {_splitByTokenStream} from './source-facts.mjs';
 import {_rapierNormalizePlainTextPaste} from './plain-paste.mjs';
-import {_rapierScanSourceHeadings} from '../agent/markdown.mjs';
+import {_rapierScanSourceHeadings} from '../agent/markdown-headings.mjs';
 
 const spec = {RAPIER_MARKDOWN_SPEC, RAPIER_HIGHLIGHT_COLORS, applyMarkdownSpec, installMarkdownMath,
   sourceCharEscaped, splitOpeningFrontmatter, parseInkBody, normalizeFontFamily, fontFamilyCss};

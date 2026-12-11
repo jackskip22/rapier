@@ -3,7 +3,7 @@ import {createHash, randomBytes} from 'node:crypto';
 import {mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
-import {encode, variants, configureDecoder} from 'rapier-jxl';
+import {encode, variants, configureDecoder} from 'rapier-jxl/max';
 import {recompress} from 'rapier-jxl/jpeg';
 
 export const IMAGE = /\.(jpe?g|png)$/i;

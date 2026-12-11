@@ -7,6 +7,7 @@ const _rapierJxlDoor = (() => {
 		if (document.getElementById('rapier-document')?.dataset.view === 'jxl') born = true;
 		else if (fragment) { history.replaceState(history.state, '', location.pathname + location.search); born = true; tab = fragment[1] || ''; }
 		else if ((born = /^\/jxl\/?$/.test(String(location.pathname || ''))) && /^#(animated|xr|glitch)$/.test(location.hash)) tab = location.hash.slice(1);
+		else if (!born && typeof _rapierBareLaunch === 'function' && _rapierBareLaunch() && (RapierPreferences.read('lastMode') === 'jxl' || ((typeof localStorage === 'object' && localStorage?.getItem('rapier:jxl:open') === '1') || (typeof sessionStorage === 'object' && sessionStorage?.getItem('rapier:jxl:open') === '1')))) born = true;
 	} catch (_) {}
 	if (born) {
 		try { document.documentElement.classList.add('rapier-jxl-start'); } catch (_) {}

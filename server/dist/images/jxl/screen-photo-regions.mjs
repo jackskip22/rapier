@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {textTiles, supportTiles} from './screen-photo-kernels.mjs';
+import {textTiles, supportTiles, drawnTiles} from './screen-photo-kernels.mjs';
 import {photoKernels} from './capture-kernels.mjs';
 import {gradientRegions} from './screen-gradient-regions.mjs';
 
@@ -41,32 +41,24 @@ function cacheCells(arr, fn, cells, minX, minY, maxX, maxY) {
     return;
   }
   for (let ty = by0; ty <= by1; ty++) {
-    const row = ty * cols;
-    let first0 = -1, first1 = -1, runs = 0;
+    const row = ty * cols, r = [];
     for (let tx = bx0; tx <= bx1; tx++) if (arr[row + tx] < 0) {
       const s = tx;
       while (tx < bx1 && arr[row + tx + 1] < 0) tx++;
-      if (++runs === 1) { first0 = s; first1 = tx; }
+      r.push(s, tx);
     }
-    if (!runs) continue;
-    if (runs === 1) {
+    if (r.length === 2) {
       let yEnd = ty;
       while (yEnd < by1) {
         const nextRow = (yEnd + 1) * cols;
         let ok = true;
-        for (let tx = bx0; tx <= bx1; tx++) if ((arr[nextRow + tx] < 0) !== (tx >= first0 && tx <= first1)) { ok = false; break; }
+        for (let tx = bx0; tx <= bx1; tx++) if ((arr[nextRow + tx] < 0) !== (tx >= r[0] && tx <= r[1])) { ok = false; break; }
         if (!ok) break;
         yEnd++;
       }
-      fn(data, width, first0, ty, first1, yEnd, arr.subarray(ty * cols + first0), cols);
+      fn(data, width, r[0], ty, r[1], yEnd, arr.subarray(row + r[0]), cols);
       ty = yEnd;
-      continue;
-    }
-    for (let tx = bx0; tx <= bx1; tx++) if (arr[row + tx] < 0) {
-      const s = tx;
-      while (tx < bx1 && arr[row + tx + 1] < 0) tx++;
-      fn(data, width, s, ty, tx, ty, arr.subarray(row + s), cols);
-    }
+    } else for (let i = 0; i < r.length; i += 2) fn(data, width, r[i], ty, r[i + 1], ty, arr.subarray(row + r[i]), cols);
   }
 }
 
@@ -110,90 +102,110 @@ export function screenPhotoTiles(data, width, height, {x, y, width: w, height: h
   return text * 16 <= count ? found / count : 0;
 }
 
-function drawn(data, width, cols, support, minX, minY, maxX, maxY) {
-  const inner = maxX - minX > 1 && maxY - minY > 1, x0 = minX + inner, x1 = maxX - inner, y0 = minY + inner, y1 = maxY - inner;
-  let found = 0;
-  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) found += support[ty * cols + tx] > 0;
-  const counts = new Map(), step = Math.ceil(found / 16);
-  let n = 0, k = 0;
-  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
-    if (!support[ty * cols + tx] || k++ % step) continue;
-    for (let y = 0, row = (ty * TILE * width + tx * TILE) * 4; y < TILE; y++, row += width * 4)
-      for (let p = row, last = row + TILE * 4; p < last; p += 4) {
-        const key = (data[p] << 24 | data[p + 1] << 16 | data[p + 2] << 8 | data[p + 3]) >>> 0;
-        counts.set(key, (counts.get(key) ?? 0) + 1);
-      }
-    n += TILE * TILE;
-  }
-  let a = 0, b = 0, c = 0;
-  for (const v of counts.values()) if (v > a) { c = b; b = a; a = v; } else if (v > b) { c = b; b = v; } else if (v > c) c = v;
-  const top = (a + b + c) * 256, colours = counts.size * 256;
-  return n > 0 && (colours <= n * 24 && top >= n * 40 || colours <= n * 52 && top >= n * 52);
-}
-
 export function drawnRegion(data, width, {x, y, width: w, height: h}, cells) {
   const x0 = Math.ceil(x / TILE), y0 = Math.ceil(y / TILE), x1 = Math.floor((x + w) / TILE) - 1, y1 = Math.floor((y + h) / TILE) - 1;
   if (x1 < x0 || y1 < y0) return false;
   cacheKind(cells, x0, y0, x1, y1);
-  return drawn(data, width, cells.cols, cells.kind, x0, y0, x1, y1);
+  return drawnTiles(data, width, cells.cols, cells.kind, x0, y0, x1, y1);
 }
 
 function mergeTouching(boxes) {
-  let list = boxes;
-  while (list.length > 1) {
-    const sorted = list.slice().sort((a, b) => a.x - b.x || a.y - b.y);
-    const next = [];
-    let merged = false;
+  let list = boxes, merged = list.length > 1;
+  while (merged && list.length > 1) {
+    const sorted = list.slice().sort((a, b) => a.x - b.x || a.y - b.y), next = [];
+    merged = false;
     for (let i = 0; i < sorted.length; i++) {
-      let cur = sorted[i];
+      let cur = sorted[i], q;
       if (!cur) continue;
-      let right = cur.x + cur.width;
-      for (let j = i + 1; j < sorted.length; j++) {
-        const q = sorted[j];
-        if (!q) continue;
-        if (q.x >= right) break;
-        if (cur.y < q.y + q.height && q.y < cur.y + cur.height) {
+      for (let j = i + 1; j < sorted.length && (!(q = sorted[j]) || q.x < cur.x + cur.width); j++)
+        if (q && cur.y < q.y + q.height && q.y < cur.y + cur.height) {
           const x = Math.min(cur.x, q.x), y = Math.min(cur.y, q.y);
           cur = {x, y, width: Math.max(cur.x + cur.width, q.x + q.width) - x, height: Math.max(cur.y + cur.height, q.y + q.height) - y};
-          right = cur.x + cur.width;
           sorted[j] = null; merged = true;
         }
-      }
       next.push(cur);
     }
     list = next;
-    if (!merged) break;
   }
   return list;
 }
 
+function partitionComponent(cells, queue, rect) {
+  const {cols, rows, kind, text, width = cols * 32, height = rows * 32} = cells;
+  const x0 = rect.x / 32, y0 = rect.y / 32, w = rect.width / 32, h = rect.height / 32;
+  const moat = 2, member = new Uint8Array(cols * rows), free = new Uint8Array(w * h).fill(1);
+  for (const at of queue) member[at] = 1;
+  for (let y = Math.max(0, y0 - moat); y < Math.min(rows, y0 + h + moat); y++)
+    for (let x = Math.max(0, x0 - moat); x < Math.min(cols, x0 + w + moat); x++) if (text[y * cols + x])
+      for (let yy = Math.max(y0, y - moat); yy < Math.min(y0 + h, y + moat + 1); yy++)
+        free.fill(0, (yy - y0) * w + Math.max(x0, x - moat) - x0, (yy - y0) * w + Math.min(x0 + w, x + moat + 1) - x0);
+  if (width % 32 && x0 + w === cols) for (let y = 0; y < h; y++) free[y * w + w - 1] = 0;
+  if (height % 32 && y0 + h === rows) free.fill(0, (h - 1) * w);
+  const stride = w + 1, supports = new Int32Array(stride * (h + 1)), strongs = new Int32Array(supports.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const at = (y + 1) * stride + x + 1, cell = (y0 + y) * cols + x0 + x, m = member[cell];
+    supports[at] = m + supports[at - 1] + supports[at - stride] - supports[at - stride - 1];
+    strongs[at] = (m && kind[cell] > 1) + strongs[at - 1] + strongs[at - stride] - strongs[at - stride - 1];
+  }
+  const count = (p, x, y, rw, rh) => p[(y + rh) * stride + x + rw] - p[y * stride + x + rw]
+    - p[(y + rh) * stride + x] + p[y * stride + x];
+  const rectangles = [], heights = new Int32Array(w), stack = new Int32Array(w + 1);
+  while (rectangles.length < MAX_RECTS) {
+    let best = null, area = 0;
+    heights.fill(0);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) heights[x] = free[y * w + x] ? heights[x] + 1 : 0;
+      let top = 0;
+      for (let x = 0; x <= w; x++) {
+        const current = x === w ? 0 : heights[x];
+        while (top && heights[stack[top - 1]] > current) {
+          const rh = heights[stack[--top]], left = top ? stack[top - 1] + 1 : 0, rw = x - left, y1 = y + 1 - rh;
+          if (rw >= 2 && rh >= 2 && rw * rh > area && count(strongs, left, y1, rw, rh) >= Math.max(2, Math.min(20, rw * rh >> 3)) && count(supports, left, y1, rw, rh) * 4 >= rw * rh) {
+            best = {x: left, y: y1, width: rw, height: rh};
+            area = rw * rh;
+          }
+        }
+        stack[top++] = x;
+      }
+    }
+    if (!best) break;
+    for (let y = best.y; y < best.y + best.height; y++)
+      free.fill(0, y * w + best.x, y * w + best.x + best.width);
+    rectangles.push({x: (x0 + best.x) * 32, y: (y0 + best.y) * 32,
+      width: best.width * 32, height: best.height * 32});
+  }
+  return rectangles;
+}
+
 export function screenPhotoRegions(data, width, height, masked = false, extra = [], cells = null, hints = [], gradient = false) {
   const pixels = width * height;
+  const recover = (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) &&
+    globalThis.__RAPIER_JXL_SCREEN_PHOTOS === true && masked;
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || data.length !== pixels * 4) return [...extra];
   const cols = Math.floor(width / TILE), rows = Math.floor(height / TILE), tiles = cols >= 2 && rows >= 2 ? cols * rows : 0;
-  const seeds = new Uint8Array(tiles), support = new Uint8Array(tiles);
   cells ??= photoCells(data, width, height);
   if (tiles) cacheKind(cells, 0, 0, cols - 1, rows - 1);
-  for (let i = 0; i < tiles; i++) seeds[i] = (support[i] = cells.kind[i]) > 1;
-  const textOf = (x0, y0, x1, y1) => textIn(cells, x0, y0, x1, y1);
+  const support = cells.kind, textOf = (x0, y0, x1, y1) => textIn(cells, x0, y0, x1, y1);
 
   const seen = new Uint8Array(tiles), queue = new Int32Array(tiles), regions = [];
+  const recovered = (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && recover ? [] : null;
   for (let start = 0; start < tiles; start++) {
-    if (!seeds[start] || seen[start]) continue;
+    if (support[start] < 2 || seen[start]) continue;
     let front = 0, end = 1, strong = 0, minX = start % cols, maxX = minX;
     let minY = Math.floor(start / cols), maxY = minY;
     queue[0] = start; seen[start] = 1;
     while (front < end) {
       const tile = queue[front++], tx = tile % cols, ty = Math.floor(tile / cols);
-      strong += seeds[tile];
+      strong += support[tile] > 1;
       minX = Math.min(minX, tx); maxX = Math.max(maxX, tx);
       minY = Math.min(minY, ty); maxY = Math.max(maxY, ty);
       for (let y = Math.max(0, ty - 1); y <= Math.min(rows - 1, ty + 1); y++)
         for (let x = Math.max(0, tx - 1); x <= Math.min(cols - 1, tx + 1); x++) {
           const next = y * cols + x;
-          if (support[next] && !seen[next]) { seen[next] = 1; queue[end++] = next; }
+          if (support[next] > 0 && !seen[next]) { seen[next] = 1; queue[end++] = next; }
         }
     }
+    const componentEnd = end;
     let tw = maxX - minX + 1, th = maxY - minY + 1, area = tw * th;
     if (strong >= 20 && tw >= 4 && th >= 4 && textOf(minX + 1, minY + 1, maxX - 1, maxY - 1) * 16 > (tw - 2) * (th - 2)) {
       let y0 = minY, y1 = maxY;
@@ -207,7 +219,7 @@ export function screenPhotoRegions(data, width, height, masked = false, extra = 
         let keptStrong = 0, keptSupport = 0;
         for (let i = 0; i < end; i++) {
           const tile = queue[i], ty = Math.floor(tile / cols);
-          if (ty >= y0 && ty <= y1) { keptSupport++; keptStrong += seeds[tile]; }
+          if (ty >= y0 && ty <= y1) { keptSupport++; keptStrong += support[tile] > 1; }
         }
         minY = y0; maxY = y1; th = maxY - minY + 1; area = tw * th; strong = keptStrong; end = keptSupport;
       }
@@ -221,12 +233,19 @@ export function screenPhotoRegions(data, width, height, masked = false, extra = 
       }
       return n;
     };
-    if (!(tw >= 4 && th >= 3) && !(tw >= 3 && th >= 5) && !(tw >= 2 && th >= 2 && tw <= 3 && th <= 3) || strong < Math.min(20, area >> 3) || end * 4 < area ||
+    const wideBanner = masked && tw >= 8 && th <= 2 && strong >= 8 && strong * 4 >= area * 3 && end * 8 >= area * 7 && !componentText();
+    if (!wideBanner && !(tw >= 4 && th >= 3) && !(tw >= 3 && th >= 5) && !(tw >= 2 && th >= 2 && tw <= 3 && th <= 3) || strong < Math.min(20, area >> 3) ||
+        end * 4 < area && !(recover && textOf(minX + 1, minY + 1, maxX - 1, maxY - 1) * 16 > Math.max(0, (tw - 2) * (th - 2))) ||
         area < 32 && (strong * 2 < area && !(end === area && strong >= 2) || (masked ? componentText() || textOf(minX + 1, minY + 1, maxX - 1, maxY - 1) : textOf(minX, minY, maxX, maxY))) ||
-        textOf(minX + 1, minY + 1, maxX - 1, maxY - 1) * 16 > Math.max(0, (tw - 2) * (th - 2)) ||
+        !recover && textOf(minX + 1, minY + 1, maxX - 1, maxY - 1) * 16 > Math.max(0, (tw - 2) * (th - 2)) ||
         !masked && !opaque(data, width, minX, minY, tw, th) ||
         hints.length && !hints.some(h => meet(h, {x: minX * TILE, y: minY * TILE, width: tw * TILE, height: th * TILE})) ||
-        drawn(data, width, cols, support, minX, minY, maxX, maxY)) continue;
+        drawnTiles(data, width, cols, support, minX, minY, maxX, maxY)) continue;
+    if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && recover && textOf(minX + 1, minY + 1, maxX - 1, maxY - 1) * 16 > Math.max(0, (tw - 2) * (th - 2))) {
+      cacheText(cells, Math.max(0, minX - 2), Math.max(0, minY - 2), Math.min(cols - 1, maxX + 2), Math.min(rows - 1, maxY + 2));
+      recovered.push(...partitionComponent(cells, queue.subarray(0, componentEnd), {x: minX * TILE, y: minY * TILE, width: tw * TILE, height: th * TILE}));
+      continue;
+    }
     regions.push({x: minX * TILE, y: minY * TILE, width: tw * TILE, height: th * TILE});
   }
   if (masked && gradient) regions.push(...gradientRegions(data, width, height));
@@ -235,5 +254,8 @@ export function screenPhotoRegions(data, width, height, masked = false, extra = 
   const candidates = masked ? mergeTouching(regions) : regions;
   for (const region of candidates.sort((a, b) => b.width * b.height - a.width * a.height))
     if (kept.length < MAX_RECTS && !kept.some(r => meet(r, region))) kept.push(region);
+  if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && recover)
+    for (const region of recovered.sort((a, b) => b.width * b.height - a.width * a.height))
+    if (kept.length < MAX_RECTS && !candidates.some(r => meet(r, region)) && !kept.some(r => meet(r, region))) kept.push(region);
   return kept.sort((a, b) => a.y - b.y || a.x - b.x);
 }

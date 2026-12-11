@@ -30,6 +30,16 @@ const _rapierProgressOpen = (() => {
 	const restoreFocus = () => _rapierModalReturnFocus(returnFocus);
 	function paint() {
 		const row = [...rows].at(-1);
+		if (globalThis.RapierPlatform?.environment?.chrome === 'native' && typeof globalThis.RapierControls?.setNativeProgress === 'function') {
+			if (element) { element.remove(); element = null; }
+			if (!row) globalThis.RapierControls.setNativeProgress(null);
+			else globalThis.RapierControls.setNativeProgress({
+				label: row.label,
+				fraction: typeof row.fraction === 'number' ? row.fraction : null,
+				cancel: row.cancel ? () => { try { row.cancel(); } finally { row.end(); } } : null,
+			});
+			return;
+		}
 		if (!row) {
 			const ownedFocus = element?.contains(document.activeElement);
 			element?.remove(); element = null;
@@ -193,22 +203,25 @@ function _rapierProgressTask({label = '', current = null, after = 500, size = 0,
 }
 
 const _rapierAdultGateRuntime = {passedAt: 0, asking: null};
-const RAPIER_NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const RAPIER_NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 async function _rapierAdultGateAsk() {
-	for (let round = 0; round < 2; round++) {
-		const pick = (low, high) => low + Math.floor(Math.random() * (high - low + 1));
-		const a = pick(6, 12), b = pick(6, 12), right = a * b;
-		const wrong = right + (Math.random() < .5 ? -1 : 1) * pick(1, 2) * (Math.random() < .5 ? a : 10);
-		const rightFirst = Math.random() < .5;
-		const answer = await rapierConfirm({
-			plain: true,
-			title: 'for grown-ups',
-			message: 'What is ' + RAPIER_NUMBER_WORDS[a] + ' times ' + RAPIER_NUMBER_WORDS[b] + '?',
-			confirmLabel: String(rightFirst ? right : wrong),
-			secondaryLabel: String(rightFirst ? wrong : right),
-		});
-		if (answer === false || (answer === true) !== rightFirst) return false;
-	}
+	const pick = (low, high) => low + Math.floor(Math.random() * (high - low + 1));
+	const a = pick(2, 6), b = pick(2, 6), right = a + b;
+	const near = [right - 2, right - 1, right + 1, right + 2].filter(n => n > 0);
+	const wrong = near.sort(() => Math.random() - .5).slice(0, 2);
+	const answers = [right, ...wrong].sort(() => Math.random() - .5);
+	const at = answers.indexOf(right);
+	const answer = await rapierConfirm({
+		plain: true,
+		title: 'for grown-ups',
+		message: 'What is ' + RAPIER_NUMBER_WORDS[a] + ' plus ' + RAPIER_NUMBER_WORDS[b] + '?',
+		confirmLabel: String(answers[0]),
+		secondaryLabel: String(answers[1]),
+		thirdLabel: String(answers[2]),
+		note: 'Kids use ' + (globalThis.RapierPlatform?.environment?.app === 'watercolor' ? 'Watercolor' : 'Rapier') + ', so a grown-up answers before links and purchases.',
+	});
+	const chosen = answer === true ? 0 : answer === 'secondary' ? 1 : answer === 'third' ? 2 : -1;
+	if (chosen !== at) return false;
 	_rapierAdultGateRuntime.passedAt = _rapierNow();
 	return true;
 }

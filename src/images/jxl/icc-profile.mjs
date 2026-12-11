@@ -87,18 +87,10 @@ export function iccInverse(requireValue, limit) {
     requireValue(commandSize <= bytes.length - preamble.at, 'ICC command size');
     const state = {size, at: 0, commandAt: preamble.at, commandEnd: preamble.at + commandSize,
       dataAt: preamble.at + commandSize, phase: 'count', done: false};
-    const data = new IccCursor(bytes, requireValue, state.dataAt, bytes.length, read), out = new Uint8Array(Math.min(size, 128)), prediction = new Uint8Array(128);
-    prediction[0] = size >>> 24; prediction[1] = size >>> 16; prediction[2] = size >>> 8; prediction[3] = size;
-    prediction[8] = 4;
-    prediction.set(Uint8Array.from('mntrRGB XYZ ', c => c.charCodeAt(0)), 12);
-    prediction.set(Uint8Array.from('acsp', c => c.charCodeAt(0)), 36);
-    prediction.set([0, 0, 246, 214, 0, 1, 0, 0, 0, 0, 211, 45], 68);
+    const data = new IccCursor(bytes, requireValue, state.dataAt, bytes.length, read), out = new Uint8Array(Math.min(size, 128)), prediction = initICCHeader(size);
     for (; state.at < out.length; state.at++) {
-      const at = state.at;
-      if (at === 8) prediction.set(out.subarray(4, 8), 80);
-      if (at === 41 && (out[40] === 65 || out[40] === 77)) prediction.set(out[40] === 65 ? [80, 80, 76] : [83, 70, 84], 41);
-      if (at === 42 && out[40] === 83 && (out[41] === 71 || out[41] === 85)) prediction.set(out[41] === 71 ? [73, 32] : [78, 87], 42);
-      out[at] = data.byte() + prediction[at];
+      stepICCHeader(prediction, state.at, k => out[k]);
+      out[state.at] = data.byte() + prediction[state.at];
     }
     state.dataAt = data.at;
     if (size <= 128) end(state, bytes.length);
@@ -278,16 +270,9 @@ function iccLutSpans(read, at, end, width) {
 }
 
 export function predictICCPlan(profile, structured = true, tables = false) {
-  const size = profile.length, read = windowBytes(profile), prediction = new Uint8Array(128), header = new Uint8Array(Math.min(size, 128));
-  prediction[0] = size >>> 24; prediction[1] = size >>> 16; prediction[2] = size >>> 8; prediction[3] = size;
-  prediction[8] = 4;
-  prediction.set(Uint8Array.from('mntrRGB XYZ ', c => c.charCodeAt(0)), 12);
-  prediction.set(Uint8Array.from('acsp', c => c.charCodeAt(0)), 36);
-  prediction.set([0, 0, 246, 214, 0, 1, 0, 0, 0, 0, 211, 45], 68);
+  const size = profile.length, read = windowBytes(profile), prediction = initICCHeader(size), header = new Uint8Array(Math.min(size, 128));
   for (let at = 0; at < header.length; at++) {
-    if (at === 8) for (let b = 0; b < 4; b++) prediction[80 + b] = read(4 + b);
-    if (at === 41 && (read(40) === 65 || read(40) === 77)) prediction.set(read(40) === 65 ? [80, 80, 76] : [83, 70, 84], 41);
-    if (at === 42 && read(40) === 83 && (read(41) === 71 || read(41) === 85)) prediction.set(read(41) === 71 ? [73, 32] : [78, 87], 42);
+    stepICCHeader(prediction, at, read);
     header[at] = (read(at) - prediction[at]) & 255;
   }
   const raw = () => rawICCPlan(size, header);
@@ -407,4 +392,21 @@ export function predictICC(profile, tables = false) {
   let at = 0;
   for (const part of predictICCParts(profile, plan)) { out.set(part, at); at += part.length; }
   return out;
+}
+
+const iccK1 = b => (b >= 97 && b <= 122) || (b >= 65 && b <= 90) ? 0 : (b >= 48 && b <= 57) || b === 46 || b === 44 ? 1 : b < 2 ? 2 + b : b < 16 ? 4 : b === 255 ? 6 : b > 240 ? 5 : 7;
+const iccK2 = b => (b >= 97 && b <= 122) || (b >= 65 && b <= 90) ? 0 : (b >= 48 && b <= 57) || b === 46 || b === 44 ? 1 : b < 16 ? 2 : b > 240 ? 3 : 4;
+export const iccContextOf = (i, prev, older) => i <= 128 ? 0 : 1 + iccK1(prev) + iccK2(older) * 8;
+function initICCHeader(size) {
+  const p = new Uint8Array(128);
+  p[0] = size >>> 24; p[1] = size >>> 16; p[2] = size >>> 8; p[3] = size; p[8] = 4;
+  p.set([109, 110, 116, 114, 82, 71, 66, 32, 88, 89, 90, 32], 12);
+  p.set([97, 99, 115, 112], 36);
+  p.set([0, 0, 246, 214, 0, 1, 0, 0, 0, 0, 211, 45], 68);
+  return p;
+}
+function stepICCHeader(p, at, read) {
+  if (at === 8) for (let b = 0; b < 4; b++) p[80 + b] = read(4 + b);
+  else if (at === 41 && (read(40) === 65 || read(40) === 77)) p.set(read(40) === 65 ? [80, 80, 76] : [83, 70, 84], 41);
+  else if (at === 42 && read(40) === 83 && (read(41) === 71 || read(41) === 85)) p.set(read(41) === 71 ? [73, 32] : [78, 87], 42);
 }

@@ -3,7 +3,7 @@ import {createHash, randomBytes} from 'node:crypto';
 import {mkdir, readFile, realpath, link, rm, stat, lstat, open, unlink, writeFile} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
-import {encode} from 'rapier-jxl';
+import {encode} from 'rapier-jxl/max';
 import {recompress, restore} from 'rapier-jxl/jpeg';
 import {acceptsJxl} from '../files/accept.mjs';
 

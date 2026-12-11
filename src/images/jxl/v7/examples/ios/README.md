@@ -33,7 +33,7 @@ let shown = UIImage(data: jxl)                                      // iOS 17 an
 AVFoundation reads a video's frames (every frame, each with its own time, without playback pacing), so any
 video the system reads works (`animate(video: Data, type: "video/mp4")` takes bytes). The page encodes them.
 `animate` reports progress from 0 to 1 through its `progress` closure. Each call runs one at a time. Cancel a call by canceling its `Task`. The next call runs normally. A refusal throws
-`JXLError` with the package's own `JXL_` code. A page that stops (iOS can end its process) refuses the call with `JXL_BRIDGE`, and the next call starts a new page.
+`JXLError` with the package's own `JXL_` code. A page that stops (iOS can end its process) refuses the call with `JXL_BRIDGE`, and the next call starts a new page. A missing web or codec file throws `JXLError` with code `JXL_BRIDGE` naming that file.
 
 ## Files
 

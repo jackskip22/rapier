@@ -5,88 +5,20 @@ import {journaling, journalTool, sliceBytes} from './step-journal.mjs';
 import {readFrames, frameStarts, codestreamLevel} from './framing.mjs';
 import {prepareColorEncoding} from './color-info.mjs';
 import {prepareICC} from './icc-write.mjs';
+import {invalid, fourcc, record, uint, limit, boxLimit, bounded, byteArray, joinBytes, containerStart, containerNext, containerSignature, scanContainer, readContainer, readContainerSteps} from './container-read.mjs';
+export {readContainer, readContainerSteps};
 
 const INDEX = 0x6a786c69, GAIN = 0x6a68676d, U63 = 9223372036854775807n;
-const invalid = message => fault('JXL_INPUT', message);
-const fourcc = value => String.fromCharCode(value >>> 24, value >>> 16 & 255, value >>> 8 & 255, value & 255);
-
-function record(value, name) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid(name + ': object');
-}
-function uint(value, maximum, name, minimum = 0) {
-  if (!Number.isSafeInteger(value) || value < minimum || value > maximum) throw invalid(name + ': integer ' + minimum + '-' + maximum);
-  return value;
-}
-function limit(options) { record(options, 'Container options'); return uint(options.maxBytes ?? Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 'maxBytes', 1); }
-function boxLimit(options) { return uint(options.maxBoxes ?? Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 'maxBoxes', 1); }
-function bounded(length, maximum) {
-  if (!Number.isSafeInteger(length) || length > maximum) throw fault('JXL_SIZE', 'container: exceeds maxBytes');
-  return length;
-}
-function byteArray(value, name) { if (!(value instanceof Uint8Array)) throw invalid(name + ': Uint8Array'); return value; }
-function joinBytes(parts, maximum) {
-  const length = parts.reduce((sum, part) => bounded(sum + part.length, maximum), 0), result = new Uint8Array(length);
-  let cursor = 0;
-  for (const part of parts) { result.set(part, cursor); cursor += part.length; }
-  return result;
-}
+const sourceLevel = source => source.entries.length ? source.level : codestreamLevel(source.codestream);
 function typeCode(name) {
   if (typeof name !== 'string' || name.length !== 4 || Array.from(name).some(c => c.charCodeAt(0) > 255))
     throw invalid('boxType: 4 byte characters');
   let value = 0; for (const c of name) value = value * 256 + c.charCodeAt(0); return value;
 }
-
 export function containerBoxHeader(boxType, bodyByteLength, {extended = false} = {}) {
   if (typeof extended !== 'boolean') throw invalid('extended: boolean');
   return boxHeader(typeCode(boxType), bodyByteLength, extended);
 }
-
-function containerStart(bytes, maximum) {
-  byteArray(bytes, 'JPEG XL input'); bounded(bytes.length, maximum);
-  const prefix = bytes.subarray(0, Math.min(bytes.length, SIGNATURE.length));
-  if (prefix[0] === 255 && prefix[1] === 10) return {raw: true};
-  if (!SIGNATURE.every((byte, i) => prefix[i] === byte)) throw invalid('signature');
-  return {...boxCursor(), full: null};
-}
-function containerNext(bytes, maxBoxes, state, words, span, byIndex) {
-  const row = nextBox(bytes, maxBoxes, state, words);
-  if (!row) return null;
-  const {entry: box, sequence, last, unbounded} = row, {at, body, end, type} = box;
-  const data = span(body, end), headerLength = body - at, entry = {...box, data, headerLength, unbounded};
-  let fragment;
-  if (type === CODESTREAM) state.full = data;
-  else if (type === PARTIAL) {
-    fragment = {sequence, last, byteOffset: body + 4, byteLength: end - body - 4, headerLength};
-    byIndex.set(sequence, span(body + 4, end));
-  }
-  return {entry, fragment};
-}
-function containerSignature(codestream) {
-  const signature = codestream.subarray(0, 2);
-  if (signature[0] !== 255 || signature[1] !== 10) throw invalid('codestream: invalid JPEG XL signature');
-}
-const rawContainer = bytes => ({codestream: bytes, level: 5, minorVersion: 0, entries: [], fragments: []});
-const sourceLevel = source => source.entries.length ? source.level : codestreamLevel(source.codestream);
-function scanContainer(bytes, maximum, maxBoxes = Number.MAX_SAFE_INTEGER) {
-  const state = containerStart(bytes, maximum);
-  if (state.raw) return rawContainer(bytes);
-  const words = boxWords(bytes), entries = [], fragments = [], byIndex = new Map();
-  const span = (from, to) => sliceBytes(bytes, from, to);
-  while (state.at < bytes.length) {
-    const row = containerNext(bytes, maxBoxes, state, words, span, byIndex);
-    if (row) { entries.push(row.entry); if (row.fragment) fragments.push(row.fragment); }
-  }
-  containerEnd(state);
-  let codestream = state.full;
-  if (!codestream) {
-    const parts = [];
-    for (let i = 0; i < fragments.length; i++) { if (!byIndex.has(i)) throw invalid('codestream fragment: missing'); parts.push(byIndex.get(i)); }
-    codestream = joinBytes(parts, maximum);
-  }
-  containerSignature(codestream);
-  return {codestream, level: state.level, minorVersion: state.minorVersion, entries, fragments};
-}
-
 export function inspectContainer(bytes, options = {}) {
   const source = scanContainer(bytes, limit(options), boxLimit(options));
   return {codestream: source.codestream.slice(), level: source.level, minorVersion: source.minorVersion,
@@ -94,21 +26,6 @@ export function inspectContainer(bytes, options = {}) {
     auxiliary: source.entries.filter(row => ![FTYP, LEVEL, CODESTREAM, PARTIAL].includes(row.type)).map(row =>
       ({boxType: fourcc(row.type), data: row.data.slice(), extended: row.headerLength === 16}))};
 }
-
-export function readContainer(bytes, options = {}) {
-  const maximum = limit(options), maxBoxes = boxLimit(options);
-  const source = scanContainer(bytes, maximum, maxBoxes);
-  return {codestream: source.codestream, level: source.level, minorVersion: source.minorVersion,
-    auxiliary: source.entries.filter(row => ![FTYP, LEVEL, CODESTREAM, PARTIAL].includes(row.type)).map(row =>
-      ({boxType: fourcc(row.type), data: row.data, extended: row.headerLength === 16}))};
-}
-
-export function* readContainerSteps(bytes, options = {}) {
-  if (!journaling()) return readContainer(bytes, options);
-  return yield* journalTool('containerRead')(bytes, options, {limit, boxLimit, containerStart, containerNext, containerEnd,
-    containerSignature, boxWords, fourcc, invalid, ignored: [FTYP, LEVEL, CODESTREAM, PARTIAL]});
-}
-
 function validateOrder(order, chunks, stream, options) {
   const METADATA_ONLY = typeof __RAPIER_JXL_METADATA__ !== 'undefined' && __RAPIER_JXL_METADATA__ === true;
   if (!Array.isArray(order) || order.length !== chunks.length) throw invalid('fragmentOrder: each fragment once');

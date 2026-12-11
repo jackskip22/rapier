@@ -17,7 +17,7 @@ function _rapierOverlayHighlightRuns(existing, start, end, color) {
 	const normalized = [];
 	runs.forEach(run => {
 		if (run.end <= run.start) return;
-		const previous = normalized[normalized.length - 1];
+		const previous = normalized.at(-1);
 		if (!previous) { normalized.push({ ...run }); return; }
 		if (run.start <= previous.end && run.color === previous.color) {
 			previous.end = Math.max(previous.end, run.end);
@@ -430,116 +430,6 @@ function _rapierPlanExactSourceColor(raw, selectedText, hex, targetStart, target
 	if (!probe || probe.text.slice(targetStart, targetEnd) !== String(selectedText || '').replace(/\u2060/g, '\n')) return null;
 	return _rapierPlanTypography(raw, {color: hex === 'none' ? null : hex}, targetStart, targetEnd, options);
 }
-function _rapierPlanExactSourceInk(raw, selectedText, opener, targetStart, targetEnd) {
-	const source = String(raw || ''), spec = globalThis.RapierMarkdownSpec;
-	let selected = String(selectedText || '').replace(/\u2060/g, '\n');
-	const leading = /^\n+/.exec(selected);
-	if (leading) { selected = selected.slice(leading[0].length); targetStart += leading[0].length; }
-	const trailing = /\n+$/.exec(selected);
-	if (trailing) { selected = selected.slice(0, -trailing[0].length); targetEnd -= trailing[0].length; }
-	if (!selected || targetEnd <= targetStart || !spec.parseInkOpen(opener)) return null;
-	if (spec.hasInkMarker(selected)) return null;
-	const markers = spec.scanInkMarkers(source);
-	const map = [];
-	let stripped = '', cursor = 0;
-	const take = (from, to) => { for (let index = from; index < to; index++) { map.push(index); stripped += source[index]; } };
-	for (const marker of markers) { if (marker.start < cursor) continue; take(cursor, marker.start); cursor = marker.end; }
-	take(cursor, source.length);
-	map.push(source.length);
-	const runs = spec.pairInkSpans(source).runs;
-	const before = _rapierRenderedInkProbe(source);
-	const semantics = _rapierOtherSemanticsFingerprint(source, 'ink');
-	if (!before || before.text.slice(targetStart, targetEnd) !== selected || semantics == null) return null;
-	const fingerprint = rows => JSON.stringify(rows.map(run => [run.start, run.end, run.body]).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2].localeCompare(b[2])));
-	const wanted = fingerprint([...before.runs, {start: targetStart, end: targetEnd, body: spec.inkOpenBody(opener)}]);
-	const visibleAt = at => {
-		let low = 0, high = map.length;
-		while (low < high) { const mid = (low + high) >> 1; if (map[mid] < at) low = mid + 1; else high = mid; }
-		return low;
-	};
-	const valid = [];
-	for (const index of _rapierAllIndicesOf(stripped, selected)) {
-		const end = index + selected.length;
-		let sourceStart = map[index], sourceEnd = map[end - 1] + 1, crossing = false;
-		for (const run of runs) {
-			const a = visibleAt(run.innerStart), b = visibleAt(run.innerEnd);
-			if (end <= a || index >= b || index >= a && end <= b) continue;
-			if (index <= a && end >= b) { sourceStart = Math.min(sourceStart, run.start); sourceEnd = Math.max(sourceEnd, run.end); }
-			else { crossing = true; break; }
-		}
-		if (crossing) continue;
-		const next = source.slice(0, sourceStart) + opener + source.slice(sourceStart, sourceEnd) + spec.INK_CLOSE + source.slice(sourceEnd);
-		const after = _rapierRenderedInkProbe(next);
-		if (!after || after.text !== before.text || fingerprint(after.runs) !== wanted ||
-			_rapierOtherSemanticsFingerprint(next, 'ink') !== semantics) continue;
-		valid.push(next);
-	}
-	return valid.length === 1 ? valid[0] : null;
-}
-function _rapierPlanExactSourceInkRemoval(raw, jobs, hits) {
-	const source = String(raw || ''), spec = globalThis.RapierMarkdownSpec;
-	const before = _rapierRenderedMarkProbe(source, 'bold'), semantics = _rapierCutSemantics(source);
-	if (!spec || !before || !semantics) return null;
-	const map = _rapierCutSourceMap(source, before.text, semantics.formulas) || _rapierCutSourceMap(source, before.text, semantics.formulas, true);
-	if (!map) return null;
-	const rendered = _rapierInkRuns(before.root), paint = rendered.paint, kept = [], splices = [];
-	const indexAt = (positions, at, after) => {
-		let low = 0, high = positions.length;
-		while (low < high) { const mid = (low + high) >> 1; if (after ? positions[mid] <= at : positions[mid] < at) low = mid + 1; else high = mid; }
-		return low;
-	};
-	const sourceRuns = spec.pairInkSpans(source, _rapierInkSourceMarkers(source)).runs.map(run => ({...run,
-		from: indexAt(map.from, run.innerStart, false), to: indexAt(map.to, run.innerEnd, true),
-		body: spec.inkOpenBody(source.slice(run.start, run.innerStart)),
-	}));
-	const fingerprint = runs => JSON.stringify(runs.map(run => [run.start, run.end, run.body]).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2].localeCompare(b[2])));
-	if (fingerprint(sourceRuns.map(run => ({start: run.from, end: run.to, body: run.body}))) !== fingerprint(rendered.runs)) return null;
-	const selected = new Set(jobs.map(job => job.start));
-	const wanted = sourceRuns.filter(run => !selected.has(run.start)).map(run => ({start: run.from, end: run.to, body: run.body}));
-	const erased = new Array(before.text.length).fill(false);
-	for (const word of before.text.matchAll(/\S+/g)) {
-		const end = word.index + word[0].length;
-		if (!hits.some(hit => map.from[word.index] < hit.end && map.to[end - 1] > hit.start)) continue;
-		for (let i = word.index; i < end; i++) erased[i] = true;
-	}
-	let changed = false;
-	for (const job of jobs) {
-		const opener = source.slice(job.start, job.innerStart);
-		splices.push({ pos: job.start, removed: opener, inserted: '' },
-			{ pos: job.innerEnd, removed: source.slice(job.innerEnd, job.end), inserted: '' });
-		let start = -1;
-		for (let i = 0; i <= before.text.length; i++) {
-			const inside = i < before.text.length && map.from[i] >= job.innerStart && map.to[i] <= job.innerEnd;
-			const keep = inside && !job.whole && !erased[i];
-			if (inside && !keep && paint[i] && /\S/.test(before.text[i])) changed = true;
-			if (keep && start < 0) start = i;
-			else if (!keep && start >= 0) { kept.push({ start, end: i, opener }); start = -1; }
-		}
-	}
-	if (!changed) return null;
-	const boundaries = new Set();
-	for (const runs of Object.values(semantics.runs)) for (const run of runs) { boundaries.add(run.start); boundaries.add(run.end); }
-	for (const run of wanted) { boundaries.add(run.start); boundaries.add(run.end); }
-	for (const run of kept) {
-		const cuts = [run.start, ...Array.from(boundaries).filter(at => at > run.start && at < run.end).sort((a, b) => a - b), run.end];
-		for (let i = 1; i < cuts.length; i++) {
-			let start = cuts[i - 1], end = cuts[i];
-			while (start < end && /\s/.test(before.text[start])) start++;
-			while (end > start && /\s/.test(before.text[end - 1])) end--;
-			if (start >= end) continue;
-			wanted.push({start, end, body: spec.inkOpenBody(run.opener)});
-			splices.push({ pos: map.from[start], removed: '', inserted: run.opener },
-				{ pos: map.to[end - 1], removed: '', inserted: spec.INK_CLOSE });
-		}
-	}
-	splices.sort((a, b) => b.pos - a.pos || b.removed.length - a.removed.length);
-	const next = _rapierTransformSplices(source, splices);
-	if (next == null || next === source) return null;
-	const after = _rapierRenderedMarkProbe(next, 'bold');
-	if (!after || after.text !== before.text || JSON.stringify(_rapierCutSemantics(next)) !== JSON.stringify(semantics)) return null;
-	if (fingerprint(_rapierInkRuns(after.root).runs) !== fingerprint(wanted)) return null;
-	return { raw: next, splices };
-}
 const RAPIER_LINK_WRAP_UNSAFE_SELECTOR =
 	'a,img,svg,math,[data-math-src],.rapier-source-token,.footnote-ref,' +
 	'[contenteditable="false"],br';
@@ -877,13 +767,13 @@ function _rapierPlanExactCut(raw, text, start, end, pictures = 0, options = null
 		for (let p = s; p < e; p++) {
 			if (visible.has(p)) continue;
 			if (!tokens.length || map.bounds.has(p) || visible.has(p - 1)) tokens.push({ at: p, text: '' });
-			tokens[tokens.length - 1].text += source[p];
+			tokens.at(-1).text += source[p];
 		}
 		const open = [];
 		for (const item of tokens) {
 			if (/^(?:!\[|<!--)/.test(item.text) || /\/>$/.test(item.text)) { item.drop = true; continue; }
 			const closer = item.text[0] === ']' ? '[' : /^<\//.test(item.text) ? item.text.replace(/^<\/([A-Za-z0-9-]+).*$/, '<$1') : null;
-			const top = open[open.length - 1];
+			const top = open.at(-1);
 			if (top && (closer ? top.text === closer || top.text.startsWith(closer + ' ') || top.text.startsWith(closer + '>') : top.text === item.text)) {
 				top.drop = item.drop = true; open.pop();
 			} else if (!closer) open.push(item);

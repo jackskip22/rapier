@@ -6,18 +6,47 @@ import {signalFields} from './color-signal.mjs';
 export const GROUP_DIM = 256, DC_GROUP_DIM = 2048;
 export const GROUP_TOKENS = 3 * 32 * 32 * 64;
 
+const HEADER_RATIOS = [null, [1, 1], [12, 10], [4, 3], [3, 2], [16, 9], [5, 4], [2, 1]];
 function writeSize(w, size) {
   w.writeU32([[9, 1], [13, 1], [18, 1], [30, 1]], size);
 }
-
-export function writeHeaderFields(w, width, height, colour, alpha, {xyb = false, orientation = 1, colorSpace, bitDepth = 8, exponentBits = 0, transferFunction = 'srgb', intensityTarget = 255, alphaPremultiplied = false, modular16bit = bitDepth <= 12 && !exponentBits, colorData, toneData, iccData, imageFields, extraChannelData, transformData} = {}, profileHeader) {
-  if (typeof colorSpace === 'string' && colorSpace.includes(';')) ({colorSpace, transferFunction, intensityTarget, alphaPremultiplied} = signalFields(colorSpace));
-  if (colorSpace && typeof colorSpace === 'object') ({colorData, iccData} = profileHeader(colorSpace, xyb));
-  w.write(16, 0x0AFF);
+export function writeSizeHeader(w, width, height) {
+  if ((!((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false)) && width <= 256 && height <= 256) {
+    let ratio = 0;
+    for (let r = 1; r < 8; r++) if (Math.floor(height * HEADER_RATIOS[r][0] / HEADER_RATIOS[r][1]) === width) { ratio = r; break; }
+    const div8 = (height & 7) === 0 && (ratio !== 0 || (width & 7) === 0);
+    if (div8 || ratio !== 0) {
+      w.write(1, div8 ? 1 : 0);
+      if (div8) w.write(5, (height >> 3) - 1); else writeSize(w, height);
+      w.write(3, ratio);
+      if (!ratio) w.write(5, (width >> 3) - 1);
+      return;
+    }
+  }
   w.write(1, 0);
   writeSize(w, height);
   w.write(3, 0);
   writeSize(w, width);
+}
+
+export function writeHeaderFields(w, width, height, colour, alpha, {xyb = false, orientation = 1, colorSpace, bitDepth = 8, exponentBits = 0, transferFunction = 'srgb', intensityTarget = 255, alphaPremultiplied = false, modular16bit = bitDepth <= 12 && !exponentBits, colorData, toneData, iccData, imageFields, extraChannelData, transformData} = {}, profileHeader) {
+  if (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) {
+    w.write(16, 0x0AFF); writeSizeHeader(w, width, height);
+    w.write(2, 0);
+    w.write(3, 0);
+    w.write(1, modular16bit ? 1 : 0);
+    if (alpha) w.write(3, 0b1_01); else w.write(2, 0);
+    w.write(1, xyb ? 1 : 0);
+    if (colour === 3 && colorSpace === 'display-p3') w.write(21, 0b01_1011_10_0_1001_10_01_00_0_0);
+    else if (colour === 3) w.write(1, 1);
+    else w.write(15, 0b01_1011_10_0_01_01_0_0);
+    w.write(2, 0); w.write(1, 1); w.zeroPadToByte();
+    return;
+  }
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && typeof colorSpace === 'string' && colorSpace.includes(';')) ({colorSpace, transferFunction, intensityTarget, alphaPremultiplied} = signalFields(colorSpace));
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && colorSpace && typeof colorSpace === 'object') ({colorData, iccData} = profileHeader(colorSpace, xyb));
+  w.write(16, 0x0AFF);
+  writeSizeHeader(w, width, height);
   w.write(1, 0);
   const extra = orientation !== 1 || intensityTarget !== 255 || !!toneData || !!imageFields;
   w.write(1, extra ? 1 : 0);

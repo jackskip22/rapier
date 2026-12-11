@@ -107,7 +107,7 @@ export function smallTransform(pixels, id, out = new Float64Array(64)) {
   };
   if (id === 1 || id === 3) {
     for (let by = 0; by < 2; by++) for (let bx = 0; bx < 2; bx++) {
-      if ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || id === 3) {
+      if (((typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) || id === 3) {
         const coeffs = smallDCT(pixels, bx * 4, by * 4, 4, 4, SMALL_PIECE);
         for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) out[(by + y * 2) * 8 + bx + x * 2] = coeffs[y * 4 + x];
       } else {
@@ -120,7 +120,7 @@ export function smallTransform(pixels, id, out = new Float64Array(64)) {
       }
     }
     combineFour();
-  } else if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && id === 2) {
+  } else if (!((typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) && id === 2) {
     out.set(pixels);
     for (const size of [8, 4, 2]) {
       const temp = new Float64Array(64), half = size / 2;
@@ -133,7 +133,7 @@ export function smallTransform(pixels, id, out = new Float64Array(64)) {
       }
       for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) out[y * 8 + x] = temp[y * 8 + x];
     }
-  } else if ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || id === 12 || id === 13) {
+  } else if (((typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) || id === 12 || id === 13) {
     for (let half = 0; half < 2; half++) {
       const w = id === 12 ? 8 : 4, h = id === 12 ? 4 : 8;
       const coeffs = smallDCT(pixels, id === 13 ? half * 4 : 0, id === 12 ? half * 4 : 0, w, h, SMALL_PIECE);
@@ -179,10 +179,10 @@ export function inverseSmallTransform(coefficients, id, out = new Float64Array(6
       for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) work[y * 8 + x] = scratch[y * size + x];
     };
     combine(2);
-    if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && id === 2) { combine(4); combine(8); out.set(work); return out; }
+    if (!((typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) && id === 2) { combine(4); combine(8); out.set(work); return out; }
     for (let by = 0; by < 2; by++) for (let bx = 0; bx < 2; bx++) {
       for (let k = 0; k < 16; k++) part[k] = work[(by + (k >> 2) * 2) * 8 + bx + (k & 3) * 2];
-      if ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || id === 3) copyBlock(inverseScaledDCT(part.subarray(0, 16), 4, 4), bx * 4, by * 4, 4, 4);
+      if (((typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) || id === 3) copyBlock(inverseScaledDCT(part.subarray(0, 16), 4, 4), bx * 4, by * 4, 4, 4);
       else {
         let residual = 0;
         for (let k = 1; k < 16; k++) residual += part[k];
@@ -194,7 +194,7 @@ export function inverseSmallTransform(coefficients, id, out = new Float64Array(6
     }
     return out;
   }
-  if ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || id === 12 || id === 13) {
+  if (((typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) || id === 12 || id === 13) {
     work[0] = coefficients[0] + coefficients[8]; work[8] = coefficients[0] - coefficients[8];
     for (let half = 0; half < 2; half++) {
       for (let k = 0; k < 32; k++) part[k] = work[((k >> 3) * 2 + half) * 8 + (k & 7)];

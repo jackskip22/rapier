@@ -2,32 +2,32 @@
 
 > Markdown editor for writing, notes, editable diagrams, drawing and painting with your AI assistant.
 
-For people, Rapier is a free online Markdown editor and viewer and a notes app, on Android ([Google Play](https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Dllms)), on the web at https://rapier.website, on Windows and on Linux. You write on the formatted page or in the Markdown source. There is no split preview. Free and open source. Works offline with no install. No account, no tracking, no ads.
+For people, Rapier is a free online Markdown editor, viewer, notes app and painting studio on Android ([Google Play](https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Dllms)), on the web at https://rapier.website/, and on Windows. Write on the formatted page or in the Markdown source with no split preview. Free and open source. Works offline with no install. No account, no tracking, no ads.
 
-Connect an MCP client to `https://mcp.rapier.website/door/mcp` (Streamable HTTP, anonymous, without OAuth) and call `open`. No account needed. Read the `rapier://guide` resources if your host supports MCP resources. Otherwise use the [agent guide](https://rapier.website/agents) and the tool schemas. Your host's own tool approval rules still apply.
+Connect an MCP client to `https://mcp.rapier.website/door/mcp` (Streamable HTTP, anonymous, without OAuth) and call `open`. No account needed. Read the `rapier://guide` resources if your host supports MCP resources. Otherwise use [Rapier for agents](https://rapier.website/agents) and the tool schemas. Every dedicated page on https://rapier.website/ also answers `Accept: text/markdown` on its canonical URL with `Vary: Accept`. Your host's own tool approval rules still apply.
 
-Official routes: the Rapier app in ChatGPT, the Rapier plugin in Codex and the Rapier editor extension for VS Code (`rapier.rapier`). Any other MCP client uses the address above.
+Official routes: the Rapier app in ChatGPT, the Rapier plugin in Codex and the Rapier editor extension for VS Code (`rapier.rapier`). Any other MCP client uses `https://mcp.rapier.website/door/mcp`.
 
 Rapier is listed in the [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/website.rapier%2Fmarkdown-editor-draw-paint-jpeg-xl/versions/latest) and the [GitHub MCP Registry](https://github.com/mcp) as `website.rapier/markdown-editor-draw-paint-jpeg-xl`.
 
 ## What you can do
 
-- [1. Work with a person in one live document](https://rapier.website/agents): connect to `https://mcp.rapier.website/door/mcp`, then `open`. It returns the revision, the whole text or a document map, and `editor_url`. `read` exact text by heading, block id, lines or query. `edit` unique exact text as one undoable act and keep its `act` id. `undo` keeps later work. `show {target:"comparison"}` shows a diff. The person's typing wins overlapping changes.
-- [2. Draw and paint](https://rapier.website/agents): drawings, paintings and watercolors are fenced text with stable ids, edited with `edit`. Read `rapier://guide/draw`, `rapier://guide/water` and `rapier://guide/blocks` first. The person can move the shapes. Painting needs an open full editor, and watercolor needs WebGPU. A painting job that is pending is not done: check `read {state:true}`. Mermaid stays a fenced code block.
-- [3. Hand someone one offline HTML file](https://www.npmjs.com/package/rapier-html): `npx rapier-html notes.md` writes `notes.rapier.html`, the editor with the document inside. From code: `await writePage(text, 'notes.md')`. `--compare original.md` opens it on the diff. `--return <url> --return-expires-at <time>`, from `show {target:"return"}`, adds a one-use Send back. When you hand a person a draft, give them this file with Send back: they edit offline and their copy comes back to you once (`read {return_id}`).
+- [1. Work with a person in one live document](https://rapier.website/agents): connect to `https://mcp.rapier.website/door/mcp`, then `open`. It returns the revision, the whole text or a document map, and `editor_url`. `read` exact text by heading, block id, lines or query. `edit` unique exact text as one undoable act and keep its `act` id. `undo` keeps later work. `show {target:"comparison"}` shows a comparison. The person's typing wins overlapping changes.
+- [2. Draw and paint](https://rapier.website/draw): drawings, paintings and watercolors are fenced text with stable ids, edited with `edit`. Read `rapier://guide/draw`, `rapier://guide/water` and `rapier://guide/blocks` first. The person can move the shapes. Painting needs an open full editor, and watercolor needs WebGPU. A painting job that is pending is not done: check `read {state:true}`. Mermaid stays a fenced code block.
+- [3. Hand someone one offline HTML file](https://www.npmjs.com/package/rapier-html): `npx rapier-html notes.md` writes `notes.rapier.html`, the editor with the document inside. From code: `await writePage(text, 'notes.md')`. `--compare original.md` opens it on the comparison. `--return <url> --return-expires-at <time>`, from `show {target:"return"}`, adds a one-use Send back. When you hand a person a draft, give them this file with Send back so their copy comes back to you once (`read {return_id}`).
 - [4. Put the editor or reader in your app](https://www.npmjs.com/package/rapier-embed): install `rapier-embed` and call `Rapier.mount`. Your app owns storage and revisions. `agent: true` gives your own agent the same tools over WebMCP. The reader has no agent tools.
 - [5. Keep pictures, drawings and layout in one Markdown file](https://www.npmjs.com/package/rapier-markdown-kit): `rapier-markdown-kit` reads, writes and renders Self-contained Markdown. Anything beyond CommonMark and GFM is an HTML comment or a reference definition that other apps ignore. In markdown-it, `md.use(rapierMarkdown)` from `rapier-markdown-kit/markdown-it` renders it. `openLedger`, `replaceLedgerText` and `merge` from `rapier-markdown-kit/rapier-ledger` keep its history with authorship.
 - [6. Respect Will/1](https://github.com/jackskip22/rapier/blob/main/docs/will.md): `<!-- will/1 keep -->` … `<!-- /will -->` marks text an agent must leave alone. `append` allows additions at its end. `edit` allows changes within the task. Rapier enforces it on every agent edit. Will can narrow your task, never widen it.
-- [7. Export a file](https://rapier.website/agents): `export` writes `markdown` (exact source), `html` (the offline editor), `txt`, `page` (a web page), `docx` or `pdf` (with the source attached). `page`, `docx` and `pdf` need the person's open editor. A self-hosted `rapier-server` renders them with its own Chromium. Hosted exports are at most 16 MiB. Give the person the `resource_link.uri` download URL.
-- [8. Encode JPEG XL](https://github.com/jackskip22/rapier-jxl): `rapier-jxl` encodes pixels, photos and existing JPEGs, offline, anywhere JavaScript runs.
+- [7. Export a file](https://rapier.website/convert): `export` writes `markdown` (exact source), `html` (the offline editor), `txt`, `page` (a web page), `docx` or `pdf` (with the source attached). `page`, `docx` and `pdf` need the person's open editor. A self-hosted `rapier-server` renders them with its own Chromium. Hosted exports are at most 16 MiB. Give the person the `resource_link.uri` download URL.
+- [8. Encode JPEG XL](https://github.com/jackskip22/rapier-jxl): `rapier-jxl` (`jpegxl` on npm) encodes pixels, photos and existing JPEGs, offline, anywhere JavaScript runs.
 - [9. Run the door on your own storage](https://github.com/jackskip22/rapier/tree/main/server): `rapier-server` serves the same tools over your own folder or S3-compatible bucket.
 
 ## Choose a build
 
 - [rapier.html](https://github.com/jackskip22/rapier/raw/main/rapier.html): the complete app. On the website, Notes and Draw load beside the page. A self-contained copy carries them inline.
-- [rapier-reader.html](https://github.com/jackskip22/rapier/raw/main/rapier-reader.html): read only. Search, text in pictures, headings, reading settings, read aloud, copy, share and print. The link is the file to save, not a page to open: read in the browser at https://rapier.website/embed/rapier-reader.html (a copy you host opens a file on its own address with `#src=/path.md`).
+- [rapier-reader.html](https://github.com/jackskip22/rapier/raw/main/rapier-reader.html): read only. Search, text in pictures, headings, reading settings, read aloud, copy, share and print. The link is the file to save, not a page to open: read in the browser at `https://rapier.website/embed/rapier-reader.html` (a copy you host opens a file on its own address with `#src=/path.md`).
 - [Embed without hosting anything](https://www.npmjs.com/package/rapier-embed): `Rapier.mount(element, {build: 'reader', load: {content, filename: 'brief.md', revision: 1}})` frames the hosted reader and its plug-ins, so the versions always agree. The frame fills `element`: give `element` a height.
-- [Host the files yourself](https://www.npmjs.com/package/rapier-embed): keep the helper, page and plug-in manifest on one version. Install `rapier-embed@<version>` (`npm view rapier-embed version`) and create the directory with `mkdir -p public/rapier`. Then (1) `curl --fail -L -o public/rapier/rapier-reader.html https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v<version>/embed/rapier-reader.html` (the page, which the plug-in command does not fetch), (2) `npx rapier-embed@<version> plugins ./public/rapier --build reader`. Import `Rapier` from `rapier-embed` and mount with `Rapier.mount(element, {build: 'reader', src: '/rapier/rapier-reader.html', plugins: '/rapier/', load: {content, filename: 'brief.md', revision: 1}})`. Serve the files over HTTPS, or HTTP on localhost, and give `element` a height. Update all three pieces together.
+- [Host the files yourself](https://www.npmjs.com/package/rapier-embed): keep the helper, page and plug-in manifest on one version. Install `rapier-embed@<version>` (`npm view rapier-embed version`) and create the directory with `mkdir -p public/rapier`. Then (1) `curl --fail -L -o public/rapier/rapier-reader.html https://rapier.website/embed/rapier-reader.html` (the page, which the plug-in command does not fetch, always the newest version), (2) `npx rapier-embed@<version> plugins ./public/rapier --build reader`. Import `Rapier` from `rapier-embed` and mount with `Rapier.mount(element, {build: 'reader', src: '/rapier/rapier-reader.html', plugins: '/rapier/', load: {content, filename: 'brief.md', revision: 1}})`. Serve the files over HTTPS, or HTTP on localhost, and give `element` a height. Update all three pieces together.
 
 ```js
 import {Rapier} from 'rapier-embed';
@@ -40,34 +40,53 @@ const editor = Rapier.mount(element, {
 // Read only: Rapier.mount(element, {build: 'reader', load: {content, filename: 'brief.md', revision: 1}});
 ```
 
-## Example requests
+## Pages and tools
 
-- "Write my blog post in Rapier with the images embedded so I can keep editing it, then export it as HTML."
-- "Make a Mermaid diagram of how our company's data flows, put our report underneath for me to check, then give me a PDF to print for the meeting."
-- "Make my document more concise and better structured, and show me each change so I can compare it and undo any one of them."
-- "Draw a flowchart of our new plan with boxes I can move around."
-- "Paint the first layer of a watercolor garden, then we'll take turns."
-- "Turn this Markdown report into a Rapier HTML file my friend can read and edit offline, with no Markdown app installed."
+- [Rapier - Free Online Markdown Editor & Art](https://rapier.website/): Free online Markdown editor and viewer. Write on the formatted page or in Markdown source, offline, with no account.
+- [Rapier for agents](https://rapier.website/agents): Connect Claude, ChatGPT, Gemini or Cursor to Rapier over MCP. Edit Markdown documents, notes, drawings and watercolor live with a person. Free, no account.
+- [Notes](https://rapier.website/notes): Private Markdown notes with colors, pins, checklists, pictures, voice recordings and history. Import from Google Keep and 15+ apps. No account.
+- [Draw](https://rapier.website/draw): Draw freehand with a finger, mouse or pen, build diagrams with arrows that stay attached, and paint. Free in your browser, no download or account.
+- [Watercolor](https://rapier.website/watercolor): Paint real watercolor in your browser with simulated fluid and painting studio. Free, no account, no ads. Use real pigments and watercolor techniques with spectral color mixing. Choose your canvas texture and export paintings with transparent backgrounds in multiple formats.
+- [Paint](https://rapier.website/paint): Paint online with watercolor that flows: pigment spreads and dries on textured paper. Oil, pencil and pen too. Free on a phone or computer, no account.
+- [JPEG XL converter](https://rapier.website/jxl): Convert PNG, JPG, GIF and video to JPEG XL (JXL), make animated JXL, or open .jxl files as PNG and JPG. Free in your browser, offline, nothing uploaded.
+- [Compare documents](https://rapier.website/diff): A free diff checker: compare two texts, Word documents or PDFs and see every change, word by word. Moved paragraphs show as moves. Nothing uploaded.
+- [Document converter](https://rapier.website/convert): Convert PDF, Word and HTML to Markdown ready for AI, pictures kept, or Markdown to Word, PDF and HTML. Free, offline, nothing uploaded.
+- [Markdown to PDF](https://rapier.website/markdown-to-pdf): Convert Markdown (.md) to printable PDF with clickable links, page numbers, tables, code and math. Free in your browser, no signup, nothing uploaded.
+- [Markdown to Word](https://rapier.website/markdown-to-word): Convert Markdown files to editable Word documents: headings, lists, tables, code and pictures. Free, in your browser, no upload or account.
+- [Word to Markdown](https://rapier.website/word-to-markdown): Convert Word documents to Markdown, pictures included. Download the .md file. Free, in your browser, nothing uploaded.
+- [PDF to Markdown](https://rapier.website/pdf-to-markdown): Convert PDF to Markdown for AI and LLMs, text and pictures included. Free, in your browser, offline. Nothing is uploaded.
+- [LaTeX equation editor](https://rapier.website/math): Type LaTeX and see the equation as you type. Copy it into Word or Google Docs, or save it as SVG or PNG. Free, offline, nothing uploaded.
+- [Diagrams](https://rapier.website/diagrams): Write Mermaid and see it drawn: flowcharts, sequence, class, state, ER and Gantt diagrams. Export SVG or PNG. Free, offline, no sign-up, nothing uploaded.
+- [Signature](https://rapier.website/signature): Sign a PDF free online in your browser. Private, no account, nothing uploaded. Draw your signature with a finger, mouse or pen and save the PDF.
+- [Gallery](https://rapier.website/gallery): Thousands of free ornaments, page borders and decorative capital letters, traced from old books. Open any piece in Rapier or download it as SVG.
+- [Image to SVG](https://rapier.website/svg): Image to SVG converter: turn PNG to SVG, JPG to SVG, WebP, GIF, AVIF or JPEG XL in your browser. Convert to SVG free, no upload. Pick a style and save.
 
-For a painting, the person needs a visible full editor with WebGPU: open `editor_url` and pair the browser when it asks for a code.
+## Docs and libraries
 
-## Docs
-
-- [Agent guide](https://rapier.website/agents): every tool, workflow and limit.
 - [Tool catalog](https://rapier.website/AGENT-TOOLS.json): each tool's schema and effect. The connected server's `tools/list` is what your connection offers.
-- [Embedding](https://www.npmjs.com/package/rapier-embed): the editor and reader builds, `Rapier.mount`, styling and plugins. The [embed contract](https://github.com/jackskip22/rapier/blob/main/docs/embed-contract.md) is the wire protocol.
+- [Embedding](https://www.npmjs.com/package/rapier-embed): the editor and reader builds, `Rapier.mount`, styling and plug-ins. The [embed contract](https://github.com/jackskip22/rapier/blob/main/docs/embed-contract.md) is the wire protocol.
 - [Self-contained Markdown](https://github.com/jackskip22/rapier/blob/main/docs/markdown-standard.md): the file format.
 - [Will/1](https://github.com/jackskip22/rapier/blob/main/docs/will.md): the region standard, with a reference reader and a GitHub check.
 - [rapier-markdown-kit](https://www.npmjs.com/package/rapier-markdown-kit): the format without the editor (MIT).
-- [rapier-jxl](https://github.com/jackskip22/rapier-jxl): the JPEG XL encoder (MIT).
+- [rapier-jxl](https://github.com/jackskip22/rapier-jxl): MIT JavaScript library ([npm package](https://www.npmjs.com/package/jpegxl)).
+- [rapier-diff](https://github.com/jackskip22/rapier-diff): MIT JavaScript library ([npm package](https://www.npmjs.com/package/rapier-diff)).
+- [rapier-math](https://github.com/jackskip22/rapier-math): MIT JavaScript library ([npm package](https://www.npmjs.com/package/rapier-math)).
 - [Source](https://github.com/jackskip22/rapier): the builds and their source (AGPL-3.0-only).
 - [Everything in one file](https://rapier.website/llms-full.txt): all public docs in full.
+- [Privacy and terms](https://rapier.website/privacy): Rapier privacy and terms: local editing, optional services, data storage and deletion.
+- [Commercial license](https://rapier.website/commercial): Commercial licenses for embedding Rapier in proprietary products. The editor is free under AGPL-3.0-only.
 
-## Optional
+## Example requests
 
-- [Notes](https://rapier.website/notes): `read {search:"words"}` finds notes in the configured store. Pass the returned `note_ref` as `note` to `read` and `edit`. An edit needs the revision from a current read. `open {note}` opens a note, `open {note:"new",title,text}` creates one, and `export {to:"sync"}` runs the existing sync. On MCP each of these calls also passes `document` from `open`. A locked store is not an empty library.
-- [Draw](https://rapier.website/draw) and [Watercolor](https://rapier.website/watercolor): the canvas on its own.
-- [Gallery](https://rapier.website/gallery): free ornaments, page borders and decorative letters, each opened in Rapier or downloaded as SVG.
-- [JPEG XL converter](https://rapier.website/jxl): free. JPG, PNG, WebP and AVIF to JPEG XL, and GIF, APNG and video to animated JPEG XL, on the device, offline. Quality is High, Very high or Lossless, and Effort runs from Faster to Smallest file. A JPEG restores exactly. Download each file or a zip.
-- [Compare documents](https://rapier.website/diff): free. Compare two texts, or Markdown, code, Word or PDF files, word by word on the device. A moved paragraph shows as a move. Nothing is uploaded.
+- "Write my blog post in Rapier with the images embedded so I can keep editing it, then export it as HTML."
+- "Make a Mermaid diagram of how the service data flows, put the report underneath to check, then give me a PDF to print for the meeting."
+- "Make my document more concise and better structured, and show me each change so I can compare it and undo any one of them."
+- "Draw a flowchart of the new plan with boxes I can move around."
+- "Paint the first layer of a watercolor garden, then take turns on the next washes."
+- "Turn this Markdown report into a Rapier HTML file my friend can read and edit offline, with no Markdown app installed."
+
+For a painting, the person needs a visible full editor with WebGPU. Open `editor_url` and pair the browser when it asks for a code.
+
+## Workspace retention
+
 - Hosted workspaces expire after 30 idle days. Export links last up to 24 hours, within the workspace's lifetime. OAuth links need the connected owner. Downloaded files are yours to keep.

@@ -1,6 +1,6 @@
 import {feature, pixels, same, assert} from './helpers.mjs';
 export async function run({dist, observe}) {
-  const {encode} = await feature(dist), {decode} = await feature(dist, 'decode'), {inspect} = await feature(dist, 'metadata');
+  const {encode} = await feature(dist, 'max'), {decode} = await feature(dist, 'decode'), {inspect} = await feature(dist, 'metadata');
   const input = pixels(), result = await encode(input, {fidelity: 'exact', effort: 1}), bytes = result.bytes;
   const header = await inspect(bytes);
   assert.equal(header.width, input.width); assert.equal(header.height, input.height);

@@ -1,5 +1,6 @@
 // Visual observations carry no source handles or edit authority. SPDX-License-Identifier: AGPL-3.0-only.
-export const VISUAL_LIMITS = Object.freeze({pixels: 4 * 1024 * 1024, edge: 4096, imageBytes: 2 * 1024 * 1024});
+import {VISUAL_LIMITS, visualDimensions} from './visual-limits.mjs';
+export {VISUAL_LIMITS, visualDimensions};
 export const DRAWING_PREVIEW_EDGE = 512;
 export const DRAWING_PREVIEW_CHARS = 24 * 1024;
 export const DRAWING_PREVIEW_TOTAL_CHARS = 96 * 1024;
@@ -67,11 +68,6 @@ export function visualRequest(state, args = {}) {
     previewChars: Number.isSafeInteger(args.previewChars) && args.previewChars > 0
       ? Math.min(args.previewChars, DRAWING_PREVIEW_CHARS) : DRAWING_PREVIEW_CHARS} : {})});
   return {outcome: 'ok', request};
-}
-
-export function visualDimensions(width, height) {
-  return Number.isSafeInteger(width) && width > 0 && width <= VISUAL_LIMITS.edge &&
-    Number.isSafeInteger(height) && height > 0 && height <= VISUAL_LIMITS.edge && width * height <= VISUAL_LIMITS.pixels;
 }
 
 export function visualAcknowledgement(args) {

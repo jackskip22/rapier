@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {fault} from './fault.mjs';
+import {HELPER_PIXELS} from './e8-allcores.mjs';
 import {scoreBandFits} from './band-geometry.mjs';
 import {canShare, coreWorkerPool, helperPools, ownerPool, closeHelpers, idle, HELPER_RUNTIME, helperBytes, nodeBuiltin, spawnHelper, helperJob as baseHelperJob, splitOnIdle as baseSplitOnIdle, warmHelpers as baseWarmHelpers} from './helper-pool-base.mjs';
 
@@ -27,13 +28,14 @@ export function portable(value, copies) {
 
 export function workerPool(spawn, count) {
   const inputIds = new Map();
+  let nextInputId = 0;
   let copies = new WeakMap();
   const inputId = value => {
     let id = inputIds.get(value);
     if (id === undefined) {
       const shared = portable(value, copies);
       if (shared === undefined) return undefined;
-      inputIds.set(value, id = {n: inputIds.size, shared});
+      inputIds.set(value, id = {n: nextInputId++, shared});
     }
     return id;
   };
@@ -56,6 +58,15 @@ export function workerPool(spawn, count) {
       return promise;
     };
     api.trim = n => { for (const member of members.filter(m => !m.busy).slice(0, Math.max(0, members.length - n))) drop(member); return api.retired(); };
+    api.dropInputs = values => {
+      if (!Array.isArray(values)) return;
+      for (const v of values) {
+        const id = inputIds.get(v);
+        if (!id) continue;
+        inputIds.delete(v);
+        for (const member of members) if (member.sent.delete(id.n)) try { member.worker.postMessage({pool: 'parallel', drop: id.n}); } catch {}
+      }
+    };
     api.promote = function promote(promise) {
       for (const dep of promise.deps ?? []) this.promote(dep);
       const at = queue.indexOf(promise.job);
@@ -68,7 +79,8 @@ export function workerPool(spawn, count) {
         end(member.worker);
         finish(member.busy, undefined); member.busy = null;
       }
-      api.dropped = Promise.all(members.map(member => new Promise(resolve => {
+      api.dropped = Promise.all(members.filter(member => member.parallelHeld).map(member => new Promise(resolve => {
+        member.parallelHeld = false;
         member.dropAck = () => { member.dropAck = null; resolve(); };
         try { member.worker.postMessage({pool: 'parallel', drop: null}); } catch { member.dropAck(); }
       })));
@@ -78,8 +90,9 @@ export function workerPool(spawn, count) {
     };
     return [
       (member, job) => {
+        if (!job.whole) member.parallelHeld = true;
         for (const input of job.inputs) if (!member.sent.has(input.n)) { member.worker.postMessage({pool: 'parallel', input: input.n, value: input.shared}); member.sent.add(input.n); }
-        member.worker.postMessage({pool: 'parallel', id: job.id, task: job.task}, job.transfer);
+        member.worker.postMessage({pool: 'parallel', id: job.id, task: job.task, ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false && {smallPics: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false && {jpegRecomp: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_SCALE === false && {CHROMA_SCALE: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_DZ === false && {CHROMA_DZ: false})}, job.transfer);
       },
       (member, job, reply) => {
         if (reply.gpu === undefined) return false;
@@ -109,12 +122,15 @@ export const warmHelpers = (owner, reservation, helper) => baseWarmHelpers(owner
 export async function retireBandHelpers(owner, geometry) {
   const pool = helperPools.get(owner);
   if (pool?.failure) throw pool.failure;
-  if (pool?.bandBytes === undefined || geometry !== undefined && scoreBandFits(pool.bandGeometry, geometry)) return;
-  if (pool.busy || pool.jobs) throw fault('JXL_INTERNAL', 'helper-pool:busy');
-  await pool.trim(0);
+  if (pool?.bandBytes === undefined || pool.busy || pool.jobs || geometry !== undefined && scoreBandFits(pool.bandGeometry, geometry)) return;
+  while (pool.trimming) await pool.trimming;
+  if (pool.bandBytes === undefined || pool.busy || pool.jobs) return;
   pool.bandBytes = undefined;
   pool.bandGeometry = undefined;
   pool.used = false;
+  const p = pool.trim(0);
+  pool.trimming = p;
+  try { await p; } finally { if (pool.trimming === p) pool.trimming = null; }
 }
 export async function helperPool(owner, reservation, pixels, helper, jobBytes, geometry, floor) {
   if (jobBytes !== undefined && (typeof geometry !== 'string' || !geometry)) throw fault('JXL_INTERNAL', 'helper-pool:geometry');
@@ -142,9 +158,26 @@ export async function helperPool(owner, reservation, pixels, helper, jobBytes, g
 
 const HELPER_HEAP = 112 * 1048576;
 const helpersWithin = (budget, pixels) => Math.floor((budget - 16 * pixels) / helperBytes(pixels));
-const HELPER_PIXELS = 524288;
-export const reservedHelpers = (reservation, pixels, jobBytes, floor = HELPER_PIXELS) => reservation && pixels >= floor ? Math.max(0, Math.min(reservation.count,
-  jobBytes === undefined ? helpersWithin(reservation.memoryBytes, pixels) : Math.floor(reservation.memoryBytes / (HELPER_RUNTIME + HELPER_HEAP + jobBytes)))) : 0;
+function e8HostCap(pixels, perHelper) {
+  if (pixels < 4194304 || !(perHelper > 0)) return Infinity;
+  let isNode = false;
+  if (typeof EdgeRuntime !== 'string') try { isNode = !!globalThis.process?.versions?.node; } catch {}
+  if (!isNode) {
+    const devGiB = Number.isFinite(globalThis.navigator?.deviceMemory) && globalThis.navigator.deviceMemory > 0 ? globalThis.navigator.deviceMemory : 8;
+    const cageBudget = Math.min(devGiB * 0.26, 2.0) * 1073741824;
+    return Math.max(1, Math.floor(cageBudget / perHelper));
+  }
+  let total = 0;
+  try { total = nodeBuiltin('node:os')?.totalmem?.() || 0; } catch {}
+  if (!(total > 0)) return Infinity;
+  return Math.max(1, Math.floor(Math.min(total * 0.35, 2.75 * 1073741824) / perHelper));
+}
+export const reservedHelpers = (reservation, pixels, jobBytes, floor = HELPER_PIXELS) => {
+  if (!reservation || pixels < floor) return 0;
+  const perHelper = jobBytes === undefined ? 0 : HELPER_RUNTIME + HELPER_HEAP + jobBytes;
+  const byRes = jobBytes === undefined ? helpersWithin(reservation.memoryBytes, pixels) : Math.floor(reservation.memoryBytes / perHelper);
+  return Math.max(0, Math.min(reservation.count, byRes, e8HostCap(pixels, perHelper)));
+};
 
 export async function memoryWorkers(pixels) {
   let budget;

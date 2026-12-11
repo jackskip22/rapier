@@ -11,6 +11,7 @@
 		const buttons = entries.map(([value, words], at) => {
 			const button = make('button', 'theme-switcher__btn onoff-btn', words);
 			button.type = 'button'; button.dataset.value = value; button.setAttribute('role', 'radio'); button.setAttribute('aria-checked', String(!at));
+			button.tabIndex = at ? -1 : 0;
 			button.toggleAttribute('data-active', !at);
 			return button;
 		});
@@ -18,7 +19,7 @@
 		const state = {group, value: entries[0][0]};
 		const choose = button => {
 			state.value = button.dataset.value;
-			for (const each of buttons) { const on = each === button; each.toggleAttribute('data-active', on); each.setAttribute('aria-checked', String(on)); }
+			for (const each of buttons) { const on = each === button; each.toggleAttribute('data-active', on); each.setAttribute('aria-checked', String(on)); each.tabIndex = on ? 0 : -1; }
 			_rapierSwitchSlide(group);
 		};
 		group.addEventListener('click', event => { const button = event.target.closest('button'); if (button && button.dataset.value !== state.value) choose(button); });
@@ -33,6 +34,7 @@
 
 	function mount(section, stage, keep) {
 		const canvas = make('canvas', 'rapier-jxl-scene__canvas');
+		canvas.setAttribute('role', 'img');
 		canvas.setAttribute('aria-label', '3D scene');
 		const side = Math.max(256, Math.min(2048, Math.round(stage.clientWidth * (devicePixelRatio || 1))));
 		canvas.width = canvas.height = side;
@@ -50,12 +52,13 @@
 		const start = performance.now(), frames = [], urls = [];
 		const targets = {};
 		let shown = true, frame = 0, drawnAt = 0, last = null, closed = false, offersVr = false, activeXR = null, openingXR = false;
+		const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 		const loop = now => {
 			frame = 0;
 			if (closed || view.lost()) return;
 			drawnAt = (now - start) / 1000; view.draw(drawnAt);
 			frames.push(now); if (frames.length > 600) frames.shift();
-			if (shown) frame = requestAnimationFrame(loop);
+			if (shown && !reducedMotion()) frame = requestAnimationFrame(loop);
 		};
 		const seen = new IntersectionObserver(([entry]) => { shown = entry.isIntersecting; if (shown && !frame) frame = requestAnimationFrame(loop); });
 		seen.observe(canvas);
@@ -70,8 +73,8 @@
 		}
 		function actions(node, url, name, blob) {
 			const box = make('div', 'rapier-jxl-view__row-actions');
-			for (const [label, act] of [['Open', () => { if (window.RapierPlatform?.host?.canShare) void _rapierShareFile({blob, filename: name, mime: 'image/jxl'}); else window.open(url, '_blank', 'noopener'); }], ['Download', () => void keep(blob, name)]]) {
-				const button = make('button', 'settings-action-btn', label); button.type = 'button'; button.addEventListener('click', act); box.append(button);
+			for (const [label, act] of [['Open', () => { if (window.RapierPlatform?.host?.canShare) void (typeof RapierParts !== 'undefined' && RapierParts.has('share') && !RapierParts.ready('share') ? RapierParts.need('share') : Promise.resolve()).then(() => _rapierShareFile({blob, filename: name, mime: 'image/jxl'})); else window.open(url, '_blank', 'noopener'); }], ['Download', () => void keep(blob, name)]]) {
+				const button = make('button', 'settings-action-btn', label); button.type = 'button'; button.setAttribute('aria-label', label + ' ' + name); button.addEventListener('click', act); box.append(button);
 			}
 			node.append(box);
 		}
@@ -110,7 +113,10 @@
 				working.line.textContent = size(bytes.length) + ' · ' + seconds + ' · ' + frameWords;
 				actions(working.node, url, name, blob);
 				const words = await reopened(bytes, target);
-				if (!closed) working.line.textContent = size(bytes.length) + ' · ' + seconds + ' · ' + frameWords + ' · ' + words;
+				if (!closed) {
+					working.line.textContent = size(bytes.length) + ' · ' + seconds + ' · ' + frameWords + ' · ' + words;
+					document.getElementById?.('sr-live')?.replaceChildren?.(document.createTextNode('Converted ' + name));
+				}
 				vr.hidden = !(last && offersVr);
 			} catch (error) {
 				working.node.querySelector('.rapier-jxl-view__row-name').textContent = 'Not saved';

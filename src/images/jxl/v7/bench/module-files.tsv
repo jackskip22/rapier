@@ -1,0 +1,41 @@
+Import or command	Contents	File	Brotli 11 bytes
+jpegxl/rapier	Photos and screenshots, efforts 6–9 (exact 2–9)	dist/rapier.mjs	__BROTLI_BYTES__
+jpegxl/max	Every still-image feature and effort	dist/max.mjs	__BROTLI_BYTES__
+jpegxl/upload	Fast still images and screenshots	dist/upload.mjs	__BROTLI_BYTES__
+jpegxl/capture	Exact and bounded-error screenshots	dist/capture.mjs	__BROTLI_BYTES__
+jpegxl/capture-complete	Screenshots with exact text and lossy photos	dist/capture-complete.mjs	__BROTLI_BYTES__
+jpegxl/animation	Videos, GIFs and animation frames	dist/animation.mjs	__BROTLI_BYTES__
+jpegxl/format	Still images and authored codestream features	dist/format.mjs	__BROTLI_BYTES__
+jpegxl/decode	Pixels, frames, regions and extra channels	dist/decode.mjs	__BROTLI_BYTES__
+jpegxl/jpeg	Recompress and restore JPEGs	dist/jpeg.mjs	__BROTLI_BYTES__
+jpegxl/metadata	Read or edit metadata and extract progressive sizes	dist/metadata.mjs	__BROTLI_BYTES__
+jpegxl/hdr	Read OpenEXR and Radiance images	dist/hdr.mjs	__BROTLI_BYTES__
+jpegxl/polyfill	Display JPEG XL in browsers	dist/polyfill.mjs	__BROTLI_BYTES__
+jpegxl/serve	Serve images by HTTP Accept	dist/serve.mjs	__BROTLI_BYTES__
+jpegxl/verify	Compare an encoded file with its source	dist/verify.mjs	__BROTLI_BYTES__
+jpegxl/resumable	Checkpoint and resume short encoding requests	dist/resumable.mjs	__BROTLI_BYTES__
+jpegxl/wasm/kernels.wasm	WebAssembly binary for kernels	dist/kernels.wasm	__BROTLI_BYTES__
+jpegxl/wasm/jpeg.wasm	WebAssembly binary for jpeg	dist/jpeg.wasm	__BROTLI_BYTES__
+jpegxl/wasm/decode.wasm	WebAssembly binary for decode	dist/decode.wasm	__BROTLI_BYTES__
+jpegxl/wasm/rebuild.wasm	WebAssembly binary for rebuild	dist/rebuild.wasm	__BROTLI_BYTES__
+jpegxl/wasm/general.wasm	WebAssembly binary for general	dist/general.wasm	__BROTLI_BYTES__
+jpegxl/wasm/unified.wasm	WebAssembly binary for unified	dist/unified.wasm	__BROTLI_BYTES__
+jpegxl/wasm-modules	Supply precompiled WebAssembly modules	dist/wasm-modules.mjs	__BROTLI_BYTES__
+jpegxl/precompiled/rapier	Still photos with host-supplied WebAssembly	dist/rapier.precompiled.mjs	__BROTLI_BYTES__
+jpegxl/precompiled/max	Every still-image feature with host-supplied WebAssembly	dist/max.precompiled.mjs	__BROTLI_BYTES__
+jpegxl/precompiled/upload	Fast still images and screenshots with host-supplied WebAssembly	dist/upload.precompiled.mjs	__BROTLI_BYTES__
+jpegxl/precompiled/capture	Exact and bounded-error screenshots with host-supplied WebAssembly	dist/capture.precompiled.mjs	__BROTLI_BYTES__
+jpegxl/precompiled/capture-complete	Screenshots with exact text and lossy photos with host-supplied WebAssembly	dist/capture-complete.precompiled.mjs	__BROTLI_BYTES__
+jpegxl/precompiled/animation	Videos, GIFs and animation frames with host-supplied WebAssembly	dist/animation.precompiled.mjs	__BROTLI_BYTES__
+jpegxl/precompiled/format	Still images and authored codestream features with host-supplied WebAssembly	dist/format.precompiled.mjs	__BROTLI_BYTES__
+jpegxl/precompiled/decode	Pixels, frames, regions and extra channels with host-supplied WebAssembly	dist/decode.precompiled.mjs	__BROTLI_BYTES__
+jpegxl/precompiled/jpeg	Recompress and restore JPEGs with host-supplied WebAssembly	dist/jpeg.precompiled.mjs	__BROTLI_BYTES__
+jpegxl/precompiled/verify	Compare an encoded file with its source with host-supplied WebAssembly	dist/verify.precompiled.mjs	__BROTLI_BYTES__
+jpegxl/precompiled/resumable	Checkpoint and resume short encoding requests with host-supplied WebAssembly	dist/resumable.node.precompiled.mjs	__BROTLI_BYTES__
+jpegxl/polyfill/auto	Install the browser polyfill	dist/polyfill-auto.mjs	__BROTLI_BYTES__
+jpegxl/page-rects	Find text and photo regions on a page	examples/page-rects.js	__BROTLI_BYTES__
+jpegxl/svg-jxl	Convert embedded images in SVG	examples/svg-jxl.js	__BROTLI_BYTES__
+jpegxl/vite	Vite image plug-in	examples/vite/index.mjs	__BROTLI_BYTES__
+jpegxl/webpack	webpack image loader	examples/webpack/index.mjs	__BROTLI_BYTES__
+jpegxl/emdash	EmDash image plug-in	examples/emdash/index.mjs	__BROTLI_BYTES__
+npx jpegxl	Command-line converter	dist/cli.mjs	__BROTLI_BYTES__

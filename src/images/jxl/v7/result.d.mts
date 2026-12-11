@@ -45,11 +45,16 @@ export type ResultMeasurement = ({
   readonly view?: 'pu21' | 'without-noise';
   readonly region?: {readonly x: number; readonly y: number; readonly width: number; readonly height: number};
 } & (
-  {readonly metric: 'ssimulacra2'; readonly floor?: number; readonly limit?: never} |
+  {readonly metric: 'ssimulacra2' | 'unified-jod'; readonly floor?: number; readonly limit?: never} |
+  /** Unified JOD mapped to the named immutable look scale. The score and floor use that scale's units. */
+  {readonly metric: 'unified-look'; readonly scale: string; readonly floor?: number; readonly limit?: never} |
   {readonly metric: 'max-error'; readonly limit?: number; readonly floor?: never}
 )) |
-  /** The SSIMULACRA 2 target estimate, without a measured score ('pu21' for HDR). */
-  {readonly metric: 'ssimulacra2'; readonly domain: 'predicted'; readonly floor: number; readonly view?: 'pu21' | 'without-noise'; readonly score?: never; readonly limit?: never; readonly region?: never};
+  /** A target estimate in S2 units or on the named unified look scale, without a measured score. */
+  ({readonly domain: 'predicted'; readonly floor: number; readonly view?: 'pu21' | 'without-noise'; readonly score?: never; readonly limit?: never; readonly region?: never} & (
+    {readonly metric: 'ssimulacra2'; readonly scale?: never} |
+    {readonly metric: 'unified-look'; readonly scale: string}
+  ));
 interface ResultDescription<F = ResultFidelity> {
   readonly width: number;
   readonly height: number;
@@ -76,7 +81,7 @@ interface ResultDescription<F = ResultFidelity> {
   /** An animation: the frames (each its first input frame) that needed a final quality-floor repair, and what was done:
    * 'raised' (coded at the top lossy quality and read over it) or 'exact file' (the animation's exact file returned). */
   readonly unproved?: readonly {readonly frame: number; readonly done: 'raised' | 'exact file'}[];
-  /** From the entries that can run stages on WebGPU (jpegxl's encode, fit and variants, animation, format's encode,
+  /** From the entries that can run stages on WebGPU (jpegxl/rapier's encode, jpegxl/max's encode, fit and variants, animation, format's encode,
    * capture-complete): true when a stage of this call ran on the device. The file is the same either way. */
   readonly usedWebGPU?: boolean;
 }

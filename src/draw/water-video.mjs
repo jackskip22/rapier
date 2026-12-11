@@ -44,13 +44,14 @@ export function waterVideoPlan(raw,{framing='square',duration=15}={}){
 }
 
 const FRAMES={square:[[1080,1080,'avc1.420028',8e6],[720,720,'avc1.42001f',6e6]],portrait:[[1080,1920,'avc1.420028',8e6],[540,960,'avc1.42001f',6e6]]};
+const _iosVideoHost=()=>typeof globalThis!=='undefined'&&(globalThis.RapierPlatform?.environment?.id==='ios'||globalThis.__RAPIER_NATIVE_PLATFORM_ID==='ios');
 async function videoConfig(framing,fps=30){
- if(typeof VideoEncoder!=='function'||typeof VideoFrame!=='function'||typeof OffscreenCanvas!=='function')throw failure('water_video_unavailable','This Android WebView cannot encode a video. Update Android System WebView and try again.');
+ if(typeof VideoEncoder!=='function'||typeof VideoFrame!=='function'||typeof OffscreenCanvas!=='function')throw failure('water_video_unavailable',_iosVideoHost()?'Video export is unavailable in this environment.':'This Android WebView cannot encode a video. Update Android System WebView and try again.');
  for(const [width,height,codec,bitrate] of FRAMES[framing]??[]){
   const config={codec,width,height,framerate:fps,bitrate,bitrateMode:'variable',latencyMode:'quality',avc:{format:'avc'},alpha:'discard'};
   for(const hardwareAcceleration of ['prefer-hardware','no-preference'])if((await VideoEncoder.isConfigSupported({...config,hardwareAcceleration})).supported)return {...config,hardwareAcceleration};
  }
- throw failure('water_video_unavailable','This Android WebView cannot encode H.264 video. Update Android System WebView and try again.');
+ throw failure('water_video_unavailable',_iosVideoHost()?'Video export is unavailable in this environment.':'This Android WebView cannot encode H.264 video. Update Android System WebView and try again.');
 }
 export async function waterVideoFrame(framing){const {width,height}=await videoConfig(framing);return {width,height};}
 

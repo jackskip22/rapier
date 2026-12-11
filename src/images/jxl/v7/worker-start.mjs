@@ -4,6 +4,10 @@ export const elsewhere = url => typeof location !== 'undefined' && !!url.origin 
 export const program = href => 'const q=[],k=e=>q.push(e);addEventListener("message",k);import(' + JSON.stringify(href) +
   ').then(()=>{removeEventListener("message",k);for(const e of q)dispatchEvent(new MessageEvent("message",e))},e=>setTimeout(()=>{throw e}))';
 
+const enders = new Set();
+export const endOnClose = end => { enders.add(end); };
+export const endClosedThreads = () => Promise.all([...enders].map(end => end()));
+
 export function startWorker(file) {
   const url = file.url?.();
   if (!url || !elsewhere(url)) return file.worker();
@@ -17,14 +21,14 @@ export function startWorker(file) {
   return worker;
 }
 
-const DEPS = /\/deps\/[^/]+$/, folders = new Map(), NAME = 'jpegxl';
-const VITE_EXCLUDE = "Vite's dev server did not serve the JPEG XL worker file: set optimizeDeps: {exclude: ['jpegxl']} in the Vite config.";
+export const DEPS = /\/deps\/[^/]+$/, VITE_EXCLUDE = "Vite's dev server did not serve the JPEG XL worker file: set optimizeDeps: {exclude: ['jpegxl']} in the Vite config.";
+const folders = new Map(), NAME = 'jpegxl';
 const workerSource = (id, src) => {
   if (!(id === NAME || id.startsWith(NAME + '/')) || typeof src !== 'string') return null;
   return /(^|\/)dist\/[^/]+$/.test(src) ? src : null;
 };
 const VERSION = typeof __RAPIER_JXL_VERSION__ !== 'undefined' ? __RAPIER_JXL_VERSION__ : null;
-function packageFolder(url, {fetcher = globalThis.fetch, base = '', version = VERSION} = {}) {
+export function packageFolder(url, {fetcher = globalThis.fetch, base = '', version = VERSION} = {}) {
   const folder = new URL('./', url).href, caller = new URL(base, folder).pathname.split('/').pop(), key = folder + '\n' + caller + '\n' + version;
   let lookup = folders.get(key);
   if (lookup) return lookup;
@@ -81,14 +85,4 @@ export function relocatable(start, url, {fetcher, base = import.meta.url, versio
     postMessage(...args) { if (worker) worker.postMessage(...args); else if (held) held.push(args); },
     terminate() { ended = true; held = null; return worker?.terminate(); },
   });
-}
-
-export async function importFile(url, {fetcher, base = import.meta.url, version} = {}) {
-  let href = url.href;
-  if (DEPS.test(url.pathname) && /[?&]v=/.test(base)) {
-    const folder = await packageFolder(url, {fetcher, base, ...version !== undefined && {version}});
-    if (!folder) throw Object.assign(new Error(VITE_EXCLUDE), {code: 'JXL_WORKER'});
-    href = new URL(url.pathname.slice(url.pathname.lastIndexOf('/') + 1), folder).href;
-  }
-  return import(/* webpackIgnore: true */ /* @vite-ignore */ href);
 }

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
-import {pixelLimit, PIXELS, fail, object, admitSignal, unknownOption, optionSymbol} from './primitives.mjs';
+import {ENCODE_TABLE, ENCODE_FEATURES_TABLE, FULL_MODULE_WORDS, admitTable, admitUnknown} from './options-table.mjs';
+import {ENCODE_DEFAULTS, TEN_DEFAULTS} from './defaults.mjs';
+import {PIXELS, fail, object, unknownOption, optionSymbol} from './primitives.mjs';
 import {encodeFidelity, encodeEffort, progressiveSetting} from './fidelity.mjs';
 import {refuseDescription} from './describe.mjs';
 import {featureless} from './first-region-option.mjs';
 import {RESULT_REFERENCE, DEVICE_RAN} from './result-reference.mjs';
-import {RETAIN_INPUT} from './ownership.mjs';
-const rawKeys = /* @__PURE__ */ new Set(['fidelity','effort','progressive','features','readAs','jpeg','gainMap','webgpu','maxPixels','signal','onProgress']);
+import {RETAIN_INPUT, MAX_PENDING_BYTES} from './ownership.mjs';
 export const ENCODE_FEATURES = /* @__PURE__ */ optionSymbol('encode features');
 export function publicVocabulary(options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) return options;
@@ -16,35 +17,33 @@ export function publicVocabulary(options) {
   const features = inner !== undefined ? {...inner, ...(region !== undefined && {firstRegion: region})} : region !== undefined ? {firstRegion: region} : undefined;
   return features === undefined ? rest : {...rest, features};
 }
-export function encodeOptions(value, ten = false, full = false) {
+export function encodeOptions(value, ten = false, full = false, rapier = false) {
+  const isRapier = !ten && (rapier || (typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true));
   const options = featureless(object(value));
   refuseDescription(options);
-  for (const key of Object.keys(options)) if (!rawKeys.has(key)) throw unknownOption(key, options);
-  if (options.onProgress !== undefined && typeof options.onProgress !== 'function') throw fail('JXL_OPTIONS', "onProgress: function");
-  admitSignal(options.signal);
-  const {effort: requestedEffort = ten ? 10 : 7} = options;
-  const fidelity = encodeFidelity(options.fidelity), effort = encodeEffort(requestedEffort, fidelity, ten);
-  if (options.readAs !== undefined && options.readAs !== 'srgb' && options.readAs !== 'display-p3')
-    throw fail('JXL_OPTIONS', "readAs: srgb or display-p3");
-  if (options.gainMap !== undefined && typeof options.gainMap !== 'boolean') throw fail('JXL_OPTIONS', "gainMap: boolean");
-  if (options.jpeg !== undefined && options.jpeg !== 'pixels')
-    throw fail('JXL_OPTIONS', "jpeg: 'pixels' or omitted");
-  progressiveSetting(options.progressive, fidelity);
-  if (options.webgpu !== undefined && options.webgpu !== 'required' && options.webgpu !== false)
-    throw fail('JXL_OPTIONS', "webgpu: 'required', false or omitted");
-  if (options.maxPixels !== undefined) pixelLimit(options.maxPixels);
+  let fidelity, effort;
+  admitTable(options, ENCODE_TABLE, key => unknownOption(key, options), '', {
+    fidelity: value => { fidelity = encodeFidelity(value, isRapier); },
+    effort: value => { effort = encodeEffort(value === undefined ? (ten ? TEN_DEFAULTS.effort : ENCODE_DEFAULTS.effort) : value, fidelity, ten, isRapier); },
+    progressive: value => progressiveSetting(value, fidelity),
+  });
+  if ((typeof __RAPIER_JXL_RAPIER__ === 'undefined' ? !ten && rapier : __RAPIER_JXL_RAPIER__ === true)) {
+    if (options.jpeg !== undefined) throw fail('JXL_UNSUPPORTED', 'jpeg: use jpegxl/jpeg or ' + FULL_MODULE_WORDS);
+    if (options.gainMap !== undefined) throw fail('JXL_UNSUPPORTED', 'gainMap: use jpegxl/jpeg or ' + FULL_MODULE_WORDS);
+    if (fidelity.quality < 100 && effort < 6) throw fail('JXL_UNSUPPORTED', effort < 4 ? 'lossy efforts 2-3: use jpegxl/upload or ' + FULL_MODULE_WORDS : 'lossy efforts 4-5: use ' + FULL_MODULE_WORDS);
+    if (options.progressive === true) throw fail('JXL_UNSUPPORTED', 'progressive: use ' + FULL_MODULE_WORDS);
+  }
+  if (isRapier && options.features?.firstRegion !== undefined) throw fail('JXL_UNSUPPORTED', 'firstRegion: use ' + FULL_MODULE_WORDS);
   if (options.features !== undefined) {
     const named = Object.keys(options.features ?? {});
     if (fidelity.target !== undefined && (named.length !== 1 || named[0] !== 'firstRegion')) throw fail('JXL_OPTIONS', "features: only firstRegion with target");
     object(options.features, 'features');
     refuseDescription(options.features, 'features');
-    const allowed = new Set(['level','upsampling','upsamplingWeights','transforms','quantization','coefficientOrders',
-      'progressive','noise','lfFrames','firstRegion']);
-    for (const key of Object.keys(options.features)) if (!allowed.has(key)) throw fail('JXL_OPTIONS', `unknown features option: ${key}`);
+    admitUnknown(options.features, ENCODE_FEATURES_TABLE, key => fail('JXL_OPTIONS', `unknown features option: ${key}`));
     if (options.features.upsampling !== undefined && fidelity.quality === 100)
       throw fail('JXL_OPTIONS', "upsampling: not with exact");
   }
-  const {[RESULT_REFERENCE]: _reference, [RETAIN_INPUT]: _retain, [DEVICE_RAN]: _ran, fidelity: _fidelity, signal, onProgress, features, readAs, jpeg, gainMap, webgpu, maxPixels, lexer: _lexer, ...codec} = options;
+  const {[RESULT_REFERENCE]: _reference, [RETAIN_INPUT]: _retain, [MAX_PENDING_BYTES]: _pending, [DEVICE_RAN]: _ran, fidelity: _fidelity, signal, onProgress, features, readAs, jpeg, gainMap, webgpu, maxPixels, lexer: _lexer, ...codec} = options;
   return {...codec, ...fidelity, effort, webgpu, maxPixels};
 }
 

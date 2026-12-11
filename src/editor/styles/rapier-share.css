@@ -1,0 +1,40 @@
+:is(#share-overlay, #export-overlay) .export-choice__label {
+	font: 550 20px/1.3 var(--font-mono);
+	letter-spacing: var(--track-caps);
+	text-transform: uppercase;
+}
+:is(#share-overlay, #export-overlay) .export-choice__ext {
+	font: var(--fw-regular) 14px var(--font-mono);
+	text-transform: lowercase;
+}
+#export-overlay .export-choice-list { gap: var(--space-5); }
+#export-overlay .export-group { display: grid; gap: var(--space-3); }
+#export-overlay .export-choice-card { display: flex; flex-direction: column; align-items: stretch; background: var(--color-surface-hover); color: var(--color-text); }
+#export-overlay .export-choice-card .export-choice,
+#export-overlay .export-choice-card .export-choice-toggle { background: transparent; }
+#export-overlay .export-choice-toggle { justify-content: flex-start; }
+#export-overlay .export-choice-toggle__label { font: var(--fw-regular) 14px var(--font-mono); letter-spacing: var(--track-caps); text-transform: uppercase; }
+#export-overlay .export-choice-toggle__state { font: inherit; letter-spacing: inherit; color: inherit; }
+#export-overlay .export-choice-toggle[aria-pressed="true"] .export-choice-toggle__state { color: var(--color-accent); }
+#export-overlay .export-group__title {
+	margin: 0;
+	font: var(--fw-regular) 14px var(--font-mono);
+	letter-spacing: var(--track-caps);
+	text-transform: uppercase;
+	color: var(--color-text-secondary);
+}
+#share-overlay .export-choice-toggle { justify-content: flex-start; }
+#share-overlay .export-choice-toggle__label {
+	font: var(--fw-regular) 14px var(--font-mono);
+	letter-spacing: var(--track-caps);
+	text-transform: uppercase;
+}
+#share-overlay .export-choice-toggle__state { font: inherit; letter-spacing: inherit; color: inherit; }
+#share-overlay .export-choice-toggle[aria-pressed="true"] .export-choice-toggle__state { color: var(--color-accent); }
+#export-overlay .export-choice[aria-disabled="true"],
+#export-overlay .export-choice[aria-disabled="true"]:focus-visible { background: color-mix(in srgb, var(--color-surface-2) 42%, var(--color-surface)); cursor: default; }
+#export-overlay .export-choice[aria-disabled="true"] > * { opacity: .42; }
+@media (hover:hover) and (pointer:fine){ #export-overlay .export-choice[aria-disabled="true"]:hover { background: color-mix(in srgb, var(--color-surface-2) 42%, var(--color-surface)); } }
+:is(#share-overlay, #export-overlay) .navigator-title-row { align-items: center; margin-bottom: var(--space-3); }
+:is(#share-overlay, #export-overlay) .navigator-title-row .settings-info-btn { margin-right: auto; }
+:is(#share-overlay, #export-overlay) .navigator-title-row .settings-info-btn--hang{margin-right:0;}

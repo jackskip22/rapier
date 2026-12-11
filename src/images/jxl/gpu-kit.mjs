@@ -67,7 +67,7 @@ export function gpuCached(store, device, key, start) {
   if (!held) store.set(device, held = new Map());
   let pending = held.get(key);
   if (!pending) {
-    pending = start();
+    try { pending = start(); } catch (cause) { pending = Promise.reject(cause); }
     held.set(key, pending);
     pending.catch(() => { if (held.get(key) === pending) held.delete(key); });
   }

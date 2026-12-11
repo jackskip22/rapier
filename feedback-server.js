@@ -1,3 +1,4 @@
+import {scheduleFeedbackMail} from './feedback-mail.js';
 // No-account feedback endpoint. Rapier's offline apps do not call it; the browser does.
 const kinds = new Set(['bug', 'idea', 'other']);
 const headers = {'content-type':'application/json; charset=utf-8','cache-control':'no-store',
@@ -87,6 +88,10 @@ export async function receiveFeedback(request,env,ctx) {
     const stored = lookup.results?.[0];
     if (!stored) return answer({error:'rate limited'},429);
     if (!matches(stored)) return answer({error:'report id already used'},409);
+    // Only the winning INSERT schedules mail; a concurrent matching retry has zero changes.
+    if (write.meta?.changes === 1) scheduleFeedbackMail(env, {
+      id: receipt, kind: data.kind, source, version, message, utc: new Date().toISOString()
+    }, ctx);
     // Pruning is optional, runs after the response, and never decides a receipt.
     try {
       ctx?.waitUntil?.(Promise.resolve()

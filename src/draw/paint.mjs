@@ -381,7 +381,7 @@ export class PaintBrush {
 	}
 	load(def) {
 		this.wet = def.wet ? {...def.wet} : null;
-		this.wetInputs = def.wetInputs ? JSON.parse(JSON.stringify(def.wetInputs)) : null;
+		this.wetInputs = def.wetInputs ? structuredClone(def.wetInputs) : null;
 		this.wetMappings = null;
 		if (this.wet) {
 			this.wetMappings = {};
@@ -3456,7 +3456,7 @@ function* paintStrokeSteps(surface, brush, points, { color = [0.07, 0.07, 0.07],
 			brush.strokeTo(surface, p[0], p[1], p[2] ?? 0.5, p[4] ?? 0, p[5] ?? 0, dt, viewzoom, 0, 0, linear);
 			dabs++;
 		}
-		if (points.length) { const last = points[points.length - 1]; brush.strokeTo(surface, last[0], last[1], 0, last[4] ?? 0, last[5] ?? 0, 0.016, viewzoom, 0, 0, linear); }
+		if (points.length) { const last = points.at(-1); brush.strokeTo(surface, last[0], last[1], 0, last[4] ?? 0, last[5] ?? 0, 0.016, viewzoom, 0, 0, linear); }
 		return dabs;
 	} finally {
 		if (radiusOffset) brush.setBaseValue('radius_logarithmic', brush.getBaseValue('radius_logarithmic') - radiusOffset);

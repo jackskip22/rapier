@@ -13,11 +13,13 @@ import {pixelResult, rowResult, referenceFromOriginal, searchedWithoutNoise} fro
 import {isImageResult} from './result-shape.mjs';
 import {protectedScope} from './verify-protection.mjs';
 import {restoreFile, restoredByJbrd, jpegReader, jpegPixelReader, unreadBytes, isJPEG, displaySize} from './verify-decode.mjs';
-import {comparison, comparisonContext, pictureICC, conversionProfile, sameBytes as sameProfileBytes, pixelEvidence, metricSamples, measurementTarget, opaque, composedOver} from './verify-compare.mjs';
+import {comparison, comparisonContext, pictureICC, conversionProfile, sameBytes, pixelEvidence, metricSamples, measurementTarget, opaque, composedOver, verifyLook, scoreMetric} from './verify-compare.mjs';
+import {lookMetadata} from '../look-table.mjs';
 import {nativeGammaRGBA} from '../photo-output.mjs';
 import {protectionDomain, protectionEvidence, noiseUnread} from './verify-pixels.mjs';
 import {describedIdentity, sampleBytes} from './result-identity.mjs';
-import {nativeBitmap, requirePNGReader} from './input-native.mjs';
+import {nativeBitmap, requirePNGReader, riffDimensions} from './input-native.mjs';
+import {ownProfile} from './input.mjs';
 import {nativePictureWith, NATIVE_PICTURE_OPTIONS} from '../native-picture.mjs';
 import {profileTransformSteps} from '../icc-transform.mjs';
 import {scaleBand, bandState, downsample, referenceArena, useReferenceArena, releaseReferenceArena} from '../ssimulacra2-arithmetic.mjs';
@@ -29,8 +31,8 @@ import {wasmRequired} from '../capture-wasm-error.mjs';
 import {sampleResizeConfig, sampleResizeStep} from '../sample-transforms.mjs';
 export {setDecoder as configureDecoder} from '../decoder-setting.mjs';
 
-const CLAIM_SLACK = 0.1, MAX_ERROR_SLACK = 1;
-const sameBytes = (a, b) => !!a && !!b && a.length === b.length && a.every((value, i) => value === b[i]);
+const LOOK_CLAIM_SLACK = 0.25, S2_CLAIM_SLACK = 0.1, MAX_ERROR_SLACK = 1;
+const claimSlack = metric => metric === 'unified-look' ? LOOK_CLAIM_SLACK : S2_CLAIM_SLACK;
 const sameIdentity = (a, b) => a.kind === b.kind && a.digest === b.digest;
 const METADATA = new Map([[EXIF, 'Exif'], [XML, 'XMP'], [JUMBF, 'JUMBF']]);
 const STRUCTURE = new Set([FTYP, LEVEL, CODESTREAM, PARTIAL, 0x6a786c69]);
@@ -79,6 +81,10 @@ function protectionOf(given, result) {
   }
   return protectedScope({width: result.width, height: result.height, rectangles: fields.exactRects?.value, mask: fields.mask?.value});
 }
+const recordMeter = (measurements, otherwise = lookMetadata().metric) => {
+  const named = measurements.find(m => scoreMetric(m.metric) && m.region === undefined)?.metric;
+  return {metric: named ?? otherwise};
+};
 function targetOf(fidelity, measurements = [], width, height) {
   if (fidelity && typeof fidelity === 'object' && Object.keys(fidelity).length === 1 && Object.hasOwn(fidelity, 'maxError')) {
     if (!Number.isFinite(fidelity.maxError) || fidelity.maxError < 0) throw fail('JXL_OPTIONS', "maxError: finite nonnegative");
@@ -88,12 +94,12 @@ function targetOf(fidelity, measurements = [], width, height) {
   if (admitted.quality === 100) return {fidelity: 'exact', targetOrigin: 'explicit'};
   if (fidelity?.quality !== undefined) {
     const scale = measuredLook(fidelity.quality / 100);
-    const measured = measurements.some(m => m.metric === 'ssimulacra2' && m.domain !== 'predicted' && m.region === undefined);
-    const aimed = measurements.some(m => m.metric === 'ssimulacra2' && m.domain === 'predicted' && m.region === undefined && m.floor === scale);
+    const measured = measurements.some(m => scoreMetric(m.metric) && m.domain !== 'predicted' && m.region === undefined);
+    const aimed = measurements.some(m => scoreMetric(m.metric) && m.domain === 'predicted' && m.region === undefined && m.floor === scale);
     const small = Number.isFinite(width) && Number.isFinite(height) && smallPicture(width, height);
-    return {fidelity, floor: measured && !small || aimed ? scale : qualityTarget(fidelity.quality), targetOrigin: 'quality-prediction'};
+    return {fidelity, floor: measured && !small || aimed ? scale : qualityTarget(fidelity.quality), targetOrigin: 'quality-prediction', ...recordMeter(measurements)};
   }
-  return {fidelity, targetOrigin: 'explicit'};
+  return {fidelity, targetOrigin: 'explicit', ...recordMeter(measurements, typeof fidelity?.ssimulacra2 === 'number' ? 'ssimulacra2' : undefined)};
 }
 function refused(code, message, receipt) {
   const reason = {code, message};
@@ -117,8 +123,8 @@ export function verify(original, output, options) {
   } catch (error) { return Promise.reject(declared(error)); }
 }
 Object.defineProperty(verify,Symbol.for('rapier-jxl.steps'),{value:Object.freeze({kind:'verify'})});
-const VERIFY_TOOLS = Object.freeze({comparison, comparisonContext, pictureICC, conversionProfile, sameBytes: sameProfileBytes, pixelEvidence, metricSamples, measurementTarget, opaque, composedOver, nativeGammaRGBA,
-  protectionDomain, protectionEvidence, noiseUnread, describedIdentity, sampleBytes, nativeBitmap, requirePNGReader, nativePictureWith,
+const VERIFY_TOOLS = Object.freeze({comparison, comparisonContext, pictureICC, conversionProfile, sameBytes, pixelEvidence, metricSamples, measurementTarget, opaque, composedOver, verifyLook, nativeGammaRGBA,
+  protectionDomain, protectionEvidence, noiseUnread, describedIdentity, sampleBytes, nativeBitmap, requirePNGReader, riffDimensions, ownProfile, nativePictureWith,
   NATIVE_PICTURE_OPTIONS, profileTransformSteps, scaleBand, bandState, downsample, referenceArena, useReferenceArena, releaseReferenceArena,
   GAUSS32, scaleNorm, scoreNorms, s2Pad, compileKernels, prepareKernels, ensureKernels, orientBlock, sampleBands,
   wasmRequired, sampleResizeConfig, sampleResizeStep});
@@ -183,10 +189,10 @@ async function complete(pending, result, options, context) {
       const needsJpegPixelFallback = candidate => {
         if (!candidate.proof.verified) return true;
         if (result.kept === 'pixels' && candidate.kept !== 'pixels') return true;
-        if (candidate.proof.metric === 'ssimulacra2' && Number.isFinite(candidate.proof.score)) {
-          const claim = result.measurements.reduce((most, m) => m.metric === 'ssimulacra2' && m.domain !== 'predicted' && m.region === undefined &&
+        if (scoreMetric(candidate.proof.metric) && Number.isFinite(candidate.proof.score)) {
+          const claim = result.measurements.reduce((most, m) => m.metric === candidate.proof.metric && m.domain !== 'predicted' && m.region === undefined &&
             !(candidate.proof.notChecked === 'noise' && m.view === 'without-noise') ? Math.max(most, m.score) : most, -Infinity);
-          if (claim > candidate.proof.score + CLAIM_SLACK) return true;
+          if (claim > candidate.proof.score + claimSlack(candidate.proof.metric)) return true;
         }
         if (candidate.proof.metric === 'max-error' && Number.isFinite(candidate.proof.score)) {
           const claim = result.measurements.reduce((least, m) => m.metric === 'max-error' && m.region === undefined ? Math.min(least, m.score) : least, Infinity);
@@ -242,10 +248,10 @@ async function complete(pending, result, options, context) {
       if (result.source && !sameIdentity(receipt.source, result.source)) throw refused('JXL_INPUT', "original: source mismatch", receipt);
       if (actual.width !== result.width || actual.height !== result.height) throw refused('JXL_DIMENSIONS', 'dimensions: result mismatch', receipt);
       if (!actual.proof.verified) throw refused(actual.reason?.code ?? 'JXL_TARGET', actual.reason?.message ?? 'fidelity: target missed; reencode', receipt);
-      if (receipt.metric === 'ssimulacra2' && Number.isFinite(receipt.score)) {
-        const claim = result.measurements.reduce((most, m) => m.metric === 'ssimulacra2' && m.domain !== 'predicted' && m.region === undefined &&
+      if (scoreMetric(receipt.metric) && Number.isFinite(receipt.score)) {
+        const claim = result.measurements.reduce((most, m) => m.metric === receipt.metric && m.domain !== 'predicted' && m.region === undefined &&
           !(receipt.notChecked === 'noise' && m.view === 'without-noise') ? Math.max(most, m.score) : most, -Infinity);
-        if (claim > receipt.score + CLAIM_SLACK)
+        if (claim > receipt.score + claimSlack(receipt.metric))
           throw refused('JXL_TARGET', `claimed: ${claim}; measured: ${receipt.score}`, receipt);
       }
       if (receipt.metric === 'max-error' && Number.isFinite(receipt.score)) {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {fail, check} from './primitives.mjs';
+import {fail, check, dimensions, PIXELS} from './primitives.mjs';
 import {measure} from './ownership.mjs';
 import {videoFrame} from './video.mjs';
 import {WINDOW_BYTES} from './frame-source.mjs';
@@ -30,7 +30,7 @@ export async function readVideo(source, signal, read, maxPixels) {
   return {width: reader.width, height: reader.height, loops: 0, frames};
 }
 
-export async function videoFrames(source, signal, read, maxPixels = Infinity, reserve) {
+export async function videoFrames(source, signal, read, maxPixels = PIXELS, reserve) {
   if (typeof document === 'undefined') throw fail('JXL_PLATFORM', "video: browser page or decoded frames {width, height, frames}");
   const offered = [], halt = new AbortController();
   let taken = null, waiting = null, ended = false, failure = null, sized, resumePlay = null, given = 0, video;
@@ -115,7 +115,7 @@ export async function videoFrames(source, signal, read, maxPixels = Infinity, re
           const fw = frame ? frame.visibleRect.width : video.videoWidth, fh = frame ? frame.visibleRect.height : video.videoHeight;
           if (!context) {
             width = fw; height = fh;
-            if (width * height > maxPixels) throw fail('JXL_DIMENSIONS', `video ${width}x${height} px: exceeds maxPixels; resize or raise maxPixels`);
+            dimensions(width, height, maxPixels);
             room();
             context = new OffscreenCanvas(width, height).getContext('2d', {willReadFrequently: true});
             context.globalCompositeOperation = 'copy';

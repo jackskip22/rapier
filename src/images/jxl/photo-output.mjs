@@ -30,10 +30,12 @@
  */
 
 import {kernelCall, room} from './kernel-call.mjs';
+import {kernelBuffer, markArena, allocArenaTo, releaseArena} from './kernel-runtime.mjs';
 import {fault} from './fault.mjs';
 
 const f = Math.fround;
-const DITHER = /* @__PURE__ */ Float32Array.from(/* @__PURE__ */ atob("PNS2d2Sr7wN9L8AkeT6HmjZ/vPBCry1jIsNOM+lnnAGpI1DdNiZLlNwU+0df8hNT59coigfGVOW1DniuFITA/32V6gaK+sNwXKaIzAm6pmges1qlaP0YkHA68F/KRCtYEr1DYbCdDj/stjZulN4vzneSEeI3gaBGzd+jBZfcc+Q1bfLHHVZ7zioXVOkhfk7rO/lHynW52QtaJ4pN9R+3jtCkKIHZMuSjj2XYm0KyBIsZvpsAUSIx9ny/GmywPGMK+VMVk2e4SwH0gr4R/WHEpFdtLN3tsZJjqOI1yH/VnUmFruJBDP52xSBFrDDLcyTv2oCrXolu0hZAmFL7ECzowwRgc8qaqFk43V5wClGEmDRED/YbOEkIu+pyA6qNWXcgOdgv7hwrh7OV7dGi9uEW0mm3zZTFo/1YhiXaZe5Cupf0tIxIv23nCBl8KY47uUqniwdVdCXgfDDNtTrEohjOaRGhWgZ+2k/JQrtWHWoCeln8LeY/sBOaahuQTAuBKeBOeSPU+Kw2m/tnp/DbrcbqIcCeg9ViUOxDqvfjc1f/rYnpvD5qFWAjjRMzhUiZMGLZO20Y848BvtoNX58xxpMCNMlSmIXP7LV208IJcfgUgpIMqkq4MspxiCt90h+wY0RvGd8JLaVFAOFNXeUkzEG2T/XRXXsioT3xVLxG9BLW7p5dsnb0v1iVKoGgso9Xpd51KsIG4P5nFbGWBmyKOni5J/pHkRw3b8jxPRr/OGsD7hyciTmok0bV4yXIp+iZVQiIM9Fk54PXDqxpvQzXfy69XkVu6FQPg1p1NPhcGizM46kNxKASt0wjjN54SJfrr4vN+xfHLtCtwAmOTYDdvmZAfVJxJj/8p2L1VSzRYSBPPQ2ierNk7yA/6py3PQR0ox/xsYncW5V6MQOetBDBpHTk2SdNjwKZfmvXFGXPrP5LlNYBMOu7DNPB5UOE7Tf5BYVouPM+3jT6T6Uu8SKLMhPBYfedSWwdPJBwyxdokVbHL5tbEMJyXbwLh8V4UeBc6YM7dxfIrYbyWCamTHzfG7JG1B6Az58aqybnQ5cPu2+gJM9mkeMpUNu2Ev7VuCmhcuaM/K4tR+KN025f96k+zAuuVboIOH6hBWaaNWAAQfNiCjlTbATveTlOswAf1n8qS/zYRO1g0PlFxnmI6MKWgssVpL/YllnHEf2ZxDeOZfCWhx2omCGvchbfKEypHlYytOx7JUGGtSFphCjrduFTBcU1cdyAwVcxkLn1Ds51+NtJkVvhEPYz5qa9XEiqFrqi5F4PLkr3CuZAW5xqOo0HZhkrb6vJnXRQDds8B9BrJ0B6sfKMaxify4Ie07RS5Z+v1MP/AkpkG9KTe/OehvqS1hxRyQ=="), c => Math.round((2 * c.charCodeAt(0) - 255) * 13125 / 68) / 1e5);
+let DITHER;
+const ditherTable = () => DITHER ??= /* @__PURE__ */ Float32Array.from(/* @__PURE__ */ atob("PNS2d2Sr7wN9L8AkeT6HmjZ/vPBCry1jIsNOM+lnnAGpI1DdNiZLlNwU+0df8hNT59coigfGVOW1DniuFITA/32V6gaK+sNwXKaIzAm6pmges1qlaP0YkHA68F/KRCtYEr1DYbCdDj/stjZulN4vzneSEeI3gaBGzd+jBZfcc+Q1bfLHHVZ7zioXVOkhfk7rO/lHynW52QtaJ4pN9R+3jtCkKIHZMuSjj2XYm0KyBIsZvpsAUSIx9ny/GmywPGMK+VMVk2e4SwH0gr4R/WHEpFdtLN3tsZJjqOI1yH/VnUmFruJBDP52xSBFrDDLcyTv2oCrXolu0hZAmFL7ECzowwRgc8qaqFk43V5wClGEmDRED/YbOEkIu+pyA6qNWXcgOdgv7hwrh7OV7dGi9uEW0mm3zZTFo/1YhiXaZe5Cupf0tIxIv23nCBl8KY47uUqniwdVdCXgfDDNtTrEohjOaRGhWgZ+2k/JQrtWHWoCeln8LeY/sBOaahuQTAuBKeBOeSPU+Kw2m/tnp/DbrcbqIcCeg9ViUOxDqvfjc1f/rYnpvD5qFWAjjRMzhUiZMGLZO20Y848BvtoNX58xxpMCNMlSmIXP7LV208IJcfgUgpIMqkq4MspxiCt90h+wY0RvGd8JLaVFAOFNXeUkzEG2T/XRXXsioT3xVLxG9BLW7p5dsnb0v1iVKoGgso9Xpd51KsIG4P5nFbGWBmyKOni5J/pHkRw3b8jxPRr/OGsD7hyciTmok0bV4yXIp+iZVQiIM9Fk54PXDqxpvQzXfy69XkVu6FQPg1p1NPhcGizM46kNxKASt0wjjN54SJfrr4vN+xfHLtCtwAmOTYDdvmZAfVJxJj/8p2L1VSzRYSBPPQ2ierNk7yA/6py3PQR0ox/xsYncW5V6MQOetBDBpHTk2SdNjwKZfmvXFGXPrP5LlNYBMOu7DNPB5UOE7Tf5BYVouPM+3jT6T6Uu8SKLMhPBYfedSWwdPJBwyxdokVbHL5tbEMJyXbwLh8V4UeBc6YM7dxfIrYbyWCamTHzfG7JG1B6Az58aqybnQ5cPu2+gJM9mkeMpUNu2Ev7VuCmhcuaM/K4tR+KN025f96k+zAuuVboIOH6hBWaaNWAAQfNiCjlTbATveTlOswAf1n8qS/zYRO1g0PlFxnmI6MKWgssVpL/YllnHEf2ZxDeOZfCWhx2omCGvchbfKEypHlYytOx7JUGGtSFphCjrduFTBcU1cdyAwVcxkLn1Ds51+NtJkVvhEPYz5qa9XEiqFrqi5F4PLkr3CuZAW5xqOo0HZhkrb6vJnXRQDds8B9BrJ0B6sfKMaxify4Ie07RS5Z+v1MP/AkpkG9KTe/OehvqS1hxRyQ=="), c => Math.round((2 * c.charCodeAt(0) - 255) * 13125 / 68) / 1e5);
 const LOW = /* @__PURE__ */ f(0.0031308), SLOPE = /* @__PURE__ */ f(12.92);
 const P0 = /* @__PURE__ */ f(-5.135152395e-4), P1 = /* @__PURE__ */ f(5.287254571e-3), P2 = /* @__PURE__ */ f(3.903842876e-1), P3 = /* @__PURE__ */ f(1.474205315), P4 = /* @__PURE__ */ f(7.352629620e-1);
 const Q0 = /* @__PURE__ */ f(1.004519624e-2), Q1 = /* @__PURE__ */ f(3.036675394e-1), Q2 = /* @__PURE__ */ f(1.340816930), Q3 = /* @__PURE__ */ f(9.258482155e-1), Q4 = /* @__PURE__ */ f(2.424867759e-2);
@@ -54,16 +56,20 @@ function fastTable() {
 
 function tablePack() {
   if (tableBytes) return tableBytes;
-  const {low, V, R, S} = fast ?? fastTable(), count = V.length;
-  const buf = new ArrayBuffer(96 + 4096 + 24 * count);
+  const {low, V, R, S} = fast ?? fastTable(), count = V.length, dither = ditherTable();
+  const buf = new ArrayBuffer(4704 + 8 * count);
   new Float64Array(buf, 0, 12).set([P0, P1, P2, P3, P4, Q0, Q1, Q2, Q3, Q4, LOW, SLOPE]);
-  new Float32Array(buf, 96, 1024).set(DITHER);
-  const knots = new Float64Array(buf, 4192, 3 * count);
-  knots.set(V, 0); knots.set(R, count); knots.set(S, 2 * count);
+  const pad = new Float32Array(buf, 96, 1152);
+  for (let r = 0; r < 32; r++) {
+    pad.set(dither.subarray(r * 32, r * 32 + 32), r * 36);
+    pad.set(dither.subarray(r * 32, r * 32 + 4), r * 36 + 32);
+  }
+  const knots = new Float32Array(buf, 4704, 2 * count);
+  for (let k = 0; k < count; k++) { knots[2 * k] = f(255 * R[k]); knots[2 * k + 1] = f(255 * S[k]); }
   return tableBytes = {bytes: new Uint8Array(buf), low, count};
 }
 
-export const nativeTables = () => ({dither: DITHER, fast: fast ?? fastTable(), margin: FAST_MARGIN, shift: FAST_SHIFT, low: LOW});
+export const nativeTables = () => ({dither: ditherTable(), fast: fast ?? fastTable(), margin: FAST_MARGIN, shift: FAST_SHIFT, low: LOW});
 export const nativeByte = (v, d) => {
   const {bytes, low, count} = tablePack();
   return kernelCall(k => (tAt, inAt, outAt) => {
@@ -84,27 +90,40 @@ function outputSetup(planes, width, height, {x = 0, y = 0, alpha = null} = {}, i
     throw fault('JXL_INTERNAL', 'photo-output:planes');
   if (alpha !== null && (!(alpha instanceof Uint8Array || alpha instanceof Uint8ClampedArray) || alpha.length < pixels))
     throw fault('JXL_INTERNAL', 'photo-output:alpha');
+  const overlaps = (a, b) => a && b && a.buffer === b.buffer && a.byteOffset < b.byteOffset + b.byteLength && b.byteOffset < a.byteOffset + a.byteLength;
   if (into !== null && (!(into instanceof Uint8Array) || into.length !== pixels * 4 ||
-      planes.some(p => p.buffer === into.buffer) || alpha?.buffer === into.buffer))
+      planes.some(p => overlaps(p, into)) || overlaps(alpha, into)))
     throw fault('JXL_INTERNAL', 'photo-output:into');
   return {alpha, rgba: into ?? new Uint8Array(pixels * 4), ox: (x % 32 + 32) % 32, oy: (y % 32 + 32) % 32};
 }
 
 function runNativeRows(planes, width, height, options, into, gamma) {
+  if (Array.isArray(planes)) planes = planes.map(p => p?.arenaHandle ? p.view() : p);
   const {alpha, rgba, ox, oy} = outputSetup(planes, width, height, options, into);
-  const {bytes, low, count} = tablePack(), stepRows = Math.min(height, Math.max(1, Math.floor(262144 / width))), maxM = stepRows * width;
-  kernelCall(k => (tAt, inAt, aAt, outAt) => {
-    const buf = k.memory.buffer, f32 = new Float32Array(buf), u8 = new Uint8Array(buf);
-    for (let y = 0; y < height; y += stepRows) {
-      const h = Math.min(stepRows, height - y), m = h * width;
-      for (let c = 0; c < 3; c++) f32.set(planes[c].subarray(y * width, y * width + m), (inAt >> 2) + c * m);
-      if (alpha) u8.set(alpha.subarray(y * width, y * width + m), aAt);
-      k.nativeRows(inAt, width, h, ox, oy + y, tAt, low, count, outAt, alpha ? aAt : 0, gamma);
-      rgba.set(u8.subarray(outAt, outAt + m * 4), y * width * 4);
-    }
-  }, [bytes, room(maxM * 12), room(alpha ? maxM : 0), room(maxM * 4)]);
+  const {bytes, low, count} = tablePack(), pixels = width * height, mem = kernelBuffer(), [p0, p1, p2] = planes;
+  const inMem = mem && p0 instanceof Float32Array && p0.buffer === mem && p1.buffer === mem && p2.buffer === mem, outMem = mem && rgba.buffer === mem;
+  const high = Math.max(inMem ? Math.max(p0.byteOffset + p0.byteLength, p1.byteOffset + p1.byteLength, p2.byteOffset + p2.byteLength) : 0, outMem ? rgba.byteOffset + rgba.byteLength : 0);
+  const mark = markArena(), pOffs = inMem && [p0.byteOffset, p1.byteOffset, p2.byteOffset], outOff = outMem ? rgba.byteOffset : -1;
+  if (high) allocArenaTo(high);
+  try {
+    const direct = pOffs && pixels <= 1048576 && pOffs[1] - pOffs[0] === pixels * 4 && pOffs[2] - pOffs[1] === pixels * 4;
+    const step = direct ? height : Math.min(height, Math.max(1, 262144 / width | 0)), maxM = step * width;
+    kernelCall(k => (tAt, inAt, aAt, outAt) => {
+      const buf = k.memory.buffer, f32 = new Float32Array(buf), u8 = new Uint8Array(buf);
+      for (let y = 0; y < height; y += step) {
+        const h = Math.min(step, height - y), m = h * width;
+        if (!direct) for (let c = 0; c < 3; c++) pOffs ? u8.copyWithin(inAt + c * m * 4, pOffs[c] + y * width * 4, pOffs[c] + (y + h) * width * 4) : f32.set(planes[c].subarray(y * width, y * width + m), (inAt >> 2) + c * m);
+        if (alpha) u8.set(alpha.subarray(y * width, y * width + m), aAt);
+        k.nativeRows(direct ? pOffs[0] : inAt, width, h, ox, oy + y, tAt, low, count, outOff >= 0 ? outOff + y * width * 4 : outAt, alpha ? aAt : 0, gamma);
+        if (outOff < 0) rgba.set(u8.subarray(outAt, outAt + m * 4), y * width * 4);
+      }
+    }, [bytes, room(direct ? 0 : maxM * 12), room(alpha ? maxM : 0), room(outOff >= 0 ? 0 : maxM * 4)]);
+  } finally { releaseArena(mark); }
   return rgba;
 }
 
 export const nativeRGBA = (planes, width, height, options, into = null) => runNativeRows(planes, width, height, options, into, 0);
 export const nativeGammaRGBA = (planes, width, height, options) => runNativeRows(planes, width, height, options, null, 1);
+export const nativeBandOf = (width, origin = 0) => (linear, from, count, out, at, y = at / width) => nativeRGBA(
+  linear.map(p => p.subarray(from, from + count)), width, count / width, {y: y + origin},
+  new Uint8Array(out.buffer, out.byteOffset + at * 4, count * 4));

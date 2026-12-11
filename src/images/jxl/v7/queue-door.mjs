@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT
+import {CODEC_CONFIG_TABLE, checkField} from './options-table.mjs';
+import {HELPER_PIXELS} from '../e8-allcores.mjs';
 import {shownEntry} from './entry-name.mjs';
 import {hostPendingBytes, record, measure, snapshot} from './ownership.mjs';
 import {fail, declared, callers, isCaller, PIXELS, abortError, progressOf, abortable, pixelLimit, dimensions, object, snapshotOptions, admitSignal, check, isBlob} from './primitives.mjs';
-import {open2d, read2d} from './canvas-2d.mjs';
+import {open2d, read2d, copy2d, isHalf2d, isHalfForeign} from './canvas-2d.mjs';
 import {isPlainRecord} from './records.mjs';
 import {setDecoder} from '../decoder-setting.mjs';
 import {WORKER_PROTOCOL} from './protocol.mjs';
 import {BUILD_VERSION} from '../build-version.mjs';
 import {INTERFACES} from '../wasm-interfaces.mjs';
 import {elsewhere, program, relocatable} from './worker-start.mjs';
-import {simd} from './simd-probe.mjs';
+import {simdUsable} from './simd-probe.mjs';
 
 const S_KEYS = ['helpers', 'webgpu', 'maxPixels', 'maxPendingBytes', 'maxPendingJobs', 'workerFactory', 'workerStartupTimeout'];
 const SETTINGS = /* @__PURE__ */ new Set(S_KEYS);
@@ -52,8 +54,7 @@ function listen(t, type, cb) {
 
 function positive(v, def, name) {
   const n = v === undefined ? def : v;
-  if (!isInt(n) || n < 1) throw optErr(`${name}: positive safe integer`);
-  return n;
+  return checkField(name, n, CODEC_CONFIG_TABLE[name]);
 }
 
 const aborted = sig => {
@@ -103,18 +104,18 @@ function checkKeys(cfg, allowed, suffix = '') {
 
 const checkSupported = async (f, gpu, needW) => f === 'webgpu' ? (gpu ? gpu() : false)
   : f !== undefined ? Promise.reject(optErr("feature: use supported()|supported('webgpu')"))
-  : simd() && (!needW || isFn(globalThis.Worker));
+  : (!needW || isFn(globalThis.Worker)) && await simdUsable();
 
 function validateSettings(cfg, caps, inPlace = false) {
   checkKeys(cfg, inPlace ? IN_PLACE : SETTINGS, inPlace ? ' in a worker the module runs in place:' : '');
   const {workerFactory: wf, helpers: rawH, webgpu: gpu} = cfg;
-  if (wf !== undefined && !isFn(wf)) throw optErr("workerFactory: function");
+  checkField('workerFactory', wf, CODEC_CONFIG_TABLE.workerFactory);
   let helpers;
   const hg = () => {
     if (rawH !== undefined && !caps.helpers) throw optErr("helpers: unsupported module");
     helpers = rawH !== undefined ? caps.helpers(rawH) : undefined;
     if (gpu !== undefined && !caps.gpu) throw optErr("webgpu: unsupported module");
-    if (gpu !== undefined && gpu !== 'required' && gpu !== false) throw optErr("webgpu: required|false|omit");
+    checkField('webgpu', gpu, CODEC_CONFIG_TABLE.webgpu);
   };
   if (!inPlace) hg();
   const maxBytes = positive(cfg.maxPendingBytes, inPlace ? 1 : hostPendingBytes(), 'maxPendingBytes');
@@ -125,7 +126,6 @@ function validateSettings(cfg, caps, inPlace = false) {
   }
   const maxJobs = positive(cfg.maxPendingJobs, 32, 'maxPendingJobs');
   const startupMs = positive(cfg.workerStartupTimeout, 15000, 'workerStartupTimeout');
-  if (startupMs > 2147483647) throw optErr("workerStartupTimeout: <=2147483647 ms");
   if (inPlace) { hg(); maxPixels = pixelLimit(cfg.maxPixels); }
   else if (!wf && !isFn(globalThis.Worker)) throw workErr("workers: page/worker or workerFactory");
   return [wf, helpers, gpu, maxBytes, maxPixels, maxJobs, startupMs];
@@ -149,17 +149,21 @@ function holdArgs(args, budget, maxPixels, half, reserve, made) {
     if (isCanvas(arg)) {
       dimensions(arg.width, arg.height, maxPixels);
       const context = isFn(arg.getContext) && open2d(arg);
-      const bytes = arg.width * arg.height * (half && context?.getContextAttributes?.().colorType === 'float16' ? 8 : 4);
+      const canvasHalf = half && (context ? isHalf2d(context) : isHalfForeign(arg));
+      const bytes = arg.width * arg.height * (canvasHalf ? 8 : 4);
       charge(bytes);
-      if (context) {
+      if (context || canvasHalf) {
         read = true;
         return () => {
           const {width, height} = arg;
           dimensions(width, height, maxPixels);
-          const isHalf = half && context.getContextAttributes?.().colorType === 'float16';
+          const isHalf = half && (context ? isHalf2d(context) : isHalfForeign(arg));
           if (width * height * (isHalf ? 8 : 4) > bytes) throw memErr("image: raise maxPendingBytes");
           if (readAs !== undefined && readAs !== 'srgb' && readAs !== 'display-p3') throw optErr("readAs: srgb or display-p3");
-          return read2d(context, width, height, readAs, isHalf);
+          if (context) return read2d(context, width, height, readAs, isHalf);
+          let copied;
+          try { return read2d(copy2d(arg, width, height, readAs ?? 'srgb', c => { copied = c; }, isHalf).drawn, width, height, readAs, isHalf); }
+          finally { if (copied) copied.width = copied.height = 0; }
         };
       }
       return () => {
@@ -279,7 +283,8 @@ export function helperLanes(defaultEffort = 7) {
         const prep = j.o === 'fit' || j.o === 'variants';
         const {effort = defaultEffort, fidelity} = j.o === 'encode' && j.p || {};
         const exact = fidelity === 'exact' || isObj(fidelity) && fidelity.quality === 100;
-        const alone = !rSize && (prep || qLen === 1) && (prep || j.o === 'encode' && j.a >= 500000 && effort >= 7 && !exact);
+        const floor = HELPER_PIXELS;
+        const alone = !rSize && (prep || qLen === 1) && (prep || j.o === 'encode' && j.a >= floor && effort >= 7 && !exact);
         if (where === 0) here = j;
         if (alone) wide = j;
         return alone;
@@ -421,7 +426,7 @@ function makeQueue([userFactory, helpers, webgpu, maxBytes, maxPixels, maxJobs, 
   function send(cur, j) {
     if (!cur.r() || !j.t || j.m || j.d || thread !== cur || running.get(j.i) !== j) return;
     try {
-      cur.w.postMessage({id: j.i, operation: j.o, input: j.x, options: j.p, ...(isBitmap(j.x) && {bitmap: true}), ...(j.F && {frames: true}), maxPixels, helpers, webgpu, lane: j.L, alone: j.A}, [...transfers([j.x, j.p])]);
+      cur.w.postMessage({id: j.i, operation: j.o, input: j.x, options: j.p, ...(isBitmap(j.x) && {bitmap: true}), ...(j.F && {frames: true}), maxPixels, maxPendingBytes: Math.max(0, maxBytes - retained), helpers, webgpu, lane: j.L, alone: j.A, ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false && {smallPics: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false && {jpegRecomp: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_SCALE === false && {CHROMA_SCALE: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_DZ === false && {CHROMA_DZ: false})}, [...transfers([j.x, j.p])]);
       j.m = true; j.x = j.p = null;
     } catch (r) { try { complete(j, false, r); } finally { stopThread(); } }
   }
@@ -442,7 +447,7 @@ function makeQueue([userFactory, helpers, webgpu, maxBytes, maxPixels, maxJobs, 
         const n = ++attempt;
         const pr = new Promise((yes, no) => {
           waiters.set(n, [yes, no]);
-          try { w.postMessage({prepare: op, attempt: n, webgpu, helpers}); } catch (r) { crash(cur, r); }
+          try { w.postMessage({prepare: op, attempt: n, webgpu, helpers, ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false && {smallPics: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false && {jpegRecomp: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_SCALE === false && {CHROMA_SCALE: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_DZ === false && {CHROMA_DZ: false})}); } catch (r) { crash(cur, r); }
         });
         preps.set(op, pr);
         pr.catch(() => { if (preps.get(op) === pr) preps.delete(op); });
@@ -613,8 +618,12 @@ function makeQueue([userFactory, helpers, webgpu, maxBytes, maxPixels, maxJobs, 
   };
 }
 
+const inWorkerRealm = () => isFn(globalThis.WorkerGlobalScope) && globalThis instanceof WorkerGlobalScope ||
+  (() => { try { return globalThis.process?.getBuiltinModule?.('node:worker_threads')?.isMainThread === false; } catch { return false; } })() ||
+  isFn(globalThis.postMessage) && isFn(globalThis.addEventListener) && typeof globalThis.document === 'undefined';
+
 export function queueDoor(spec, caps = {}) {
-  if (isFn(globalThis.WorkerGlobalScope) && globalThis instanceof WorkerGlobalScope) return inPlaceDoor(spec, caps);
+  if (inWorkerRealm()) return inPlaceDoor(spec, caps);
   let parsed = null, q = null, closing = null;
   const active = () => {
     if (closing) throw fail('JXL_CLOSED', "closing");

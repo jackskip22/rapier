@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT
 import {fault} from './fault.mjs';
 import {BitWriter, complete} from './bits.mjs';
+import {inCall, onCallEnd} from './call-scope.mjs';
 import {unit, stage, journaling, readAll} from './step-journal.mjs';
 import {lfPlanFor, monotonicLfPlanFor} from './lf-plans.mjs';
 import {planeModel, planeModelOf, planeTreeSteps, weightedTrees} from './capture-trees.mjs';
 import {writeCaptureStream, writeCaptureStreamExtra, runModels} from './capture-modular-stream.mjs';
 import {CAPTURE_ANS, writeCrossChannelAns} from './capture-ans.mjs';
 import {RUNGS} from './lf-options.mjs';
+import {smallPictures} from './photo-quality-table.mjs';
 export {RUNGS} from './lf-options.mjs';
 import {kernelHooks} from './kernel-hooks.mjs';
 import {losslessCoding} from './lossless-coding.mjs';
 import {offloading, offloadWorkers} from './offload.mjs';
+import {createQuickOrFixedLfCoder} from './lf-quick.mjs';
 
 const fits16 = data => {
   if (data instanceof Int16Array) return data;
@@ -18,9 +21,13 @@ const fits16 = data => {
   return Int16Array.from(data);
 };
 
-const LEARNED = [], LEARNED_KEEP = 128;
+const LEARNED = [], LEARNED_TREES = [], LEARNED_KEEP = 256;
+let lfHooked = false;
+const hookLfEnd = () => { if (!lfHooked) { lfHooked = true; onCallEnd(() => {}, () => { LEARNED.length = 0; LEARNED_TREES.length = 0; }); } };
 const sameSamples = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
 const sameStream = (a, b) => a.at === b.at && a.pending === b.pending && a.acc === b.acc && sameSamples(a.bytes.subarray(0, a.at), b.bytes.subarray(0, b.at));
+const lfTreeSig = t => !t ? 'N' : t.left ? `(${t.property}:${t.splitval},${lfTreeSig(t.left)},${lfTreeSig(t.right)})` : `L${t.predictor}`;
+let activeCrossStreams = null;
 const lfDataHash = (planes, data) => {
   let h = 2166136261;
   for (let i = 0; i < planes.length; i++) {
@@ -38,8 +45,19 @@ function learnedLfStream(planes, data, options, fallback, together) {
     planes.every((p, i) => p.w === e.shapes[i][0] && p.h === e.shapes[i][1] && sameSamples(data[i], e.data[i])) && sameStream(fallback, e.fallback))?.chosen;
 }
 function retainLearnedLfStream(planes, data, options, fallback, together, chosen) {
+  hookLfEnd();
   LEARNED.unshift({hash: lfDataHash(planes, data), options, together, shapes: planes.map(p => [p.w, p.h]), data: data.map(d => d.slice()), fallback, chosen});
   if (LEARNED.length > LEARNED_KEEP) LEARNED.pop();
+}
+function learnedLfByTrees(planes, data, treeKey, fallback, together) {
+  const hash = lfDataHash(planes, data);
+  return LEARNED_TREES.find(e => e.hash === hash && e.treeKey === treeKey && e.together === together && e.data.length === data.length &&
+    planes.every((p, i) => p.w === e.shapes[i][0] && p.h === e.shapes[i][1] && sameSamples(data[i], e.data[i])) && sameStream(fallback, e.fallback))?.chosen;
+}
+function retainLearnedLfByTrees(planes, data, treeKey, fallback, together, chosen) {
+  hookLfEnd();
+  LEARNED_TREES.unshift({hash: lfDataHash(planes, data), treeKey, together, shapes: planes.map(p => [p.w, p.h]), data: data.map(d => d.slice()), fallback, chosen});
+  if (LEARNED_TREES.length > LEARNED_KEEP) LEARNED_TREES.pop();
 }
 
 const STEP_SAMPLES = 16384, ran = function* (name, run) { return run(); };
@@ -64,18 +82,45 @@ const learnedSteps = (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_J
   const models = [];
   for (let i = 0; i < planes.length; i++) models.push(step === unit ? yield* stage('lf-tree', () => planeTreeSteps(data[i], planes[i].w, planes[i].h, learn, references(i)))
     : planeModel(data[i], planes[i].w, planes[i].h, learn, references(i)));
+  let treeSig = null, treeKey = null;
+  if (step === ran) {
+    treeSig = models.map(m => lfTreeSig(m?.tree)).join(';');
+    const smallPref = smallPictures() && learn.ans && planes.reduce((n, p) => n + p.w * p.h, 0) <= 3072;
+    const mode = (learn.ans ? 1 : 0) | (learn.crossAns && ANS_CROSS ? 2 : 0) | ((typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true) && learn.ansExtra ? 4 : 0) | (smallPref ? 8 : 0);
+    treeKey = `${mode}|${treeSig}`;
+    const tHit = learnedLfByTrees(planes, data, treeKey, fallback, together);
+    if (tHit) {
+      retainLearnedLfStream(planes, data, learn, fallback, together, tHit);
+      if (activeCrossStreams && mode === 3) activeCrossStreams.set(treeSig, tHit);
+      w.append(tHit);
+      return;
+    }
+    if (activeCrossStreams && mode === 1) {
+      const dom = activeCrossStreams.get(treeSig);
+      if (dom) { w.append(dom); return; }
+    }
+  }
   const written = (name, form) => step(name, () => {
     const chosen = form(readAll(models).map((model, i) => model?.pieceValue ? model : planeModelOf(data[i], planes[i].w, planes[i].h, model, references(i))));
     if (!chosen) return null;
     const c = new BitWriter(256);
     if ((typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true) && learn.ansExtra) writeCaptureStreamExtra(writeCrossChannelAns, c, chosen, learn.ans ? ANS : null);
     else writeCaptureStream(c, chosen, learn.ans ? (learn.crossAns && ANS_CROSS ? ANS_CROSS : ANS) : null);
+    if (smallPictures() && learn.ans && planes.reduce((n, p) => n + p.w * p.h, 0) <= 3072) {
+      const p = new BitWriter(256);
+      writeCaptureStream(p, chosen, null);
+      if (p.bitLength < c.bitLength) return {...p, bytes: p.bytes.slice(0, p.at + 1)};
+    }
     return {...c, bytes: c.bytes.slice(0, c.at + 1)};
   });
   const plainStream = Object.assign(new BitWriter(0), yield* written('lf-stream', chosen => chosen)), runs = yield* written('lf-runs', runModels);
   const runsStream = runs && Object.assign(new BitWriter(0), runs), candidate = runsStream && runsStream.bitLength < plainStream.bitLength ? runsStream : plainStream;
   const chosen = candidate.bitLength < fallback.bitLength ? candidate : fallback;
-  if (step === ran) retainLearnedLfStream(planes, data, learn, fallback, together, chosen);
+  if (step === ran) {
+    retainLearnedLfStream(planes, data, learn, fallback, together, chosen);
+    if (treeKey) retainLearnedLfByTrees(planes, data, treeKey, fallback, together, chosen);
+    if (activeCrossStreams && learn.ans && learn.crossAns && ANS_CROSS && !(smallPictures() && planes.reduce((n, p) => n + p.w * p.h, 0) <= 3072)) activeCrossStreams.set(treeSig, chosen);
+  }
   w.append(chosen);
 };
 const learned = (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) ? null : (w, planes, options, plain, together, kernels) => complete(learnedSteps(w, planes, options, plain, together, kernels));
@@ -83,7 +128,7 @@ const learned = (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UP
 const LEAST_SAMPLES = 8192;
 const LF_CHARGE = 8;
 const ANS = CAPTURE_ANS, ANS_CROSS = (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) ? null
-  : Object.freeze({...CAPTURE_ANS, extra: writeCrossChannelAns});
+  : /* @__PURE__ */ Object.freeze({...CAPTURE_ANS, extra: writeCrossChannelAns});
 const learners = new Map();
 function learnOptions(options) {
   let learn = learners.get(options);
@@ -114,7 +159,7 @@ export function lfCoder(rung = 'fast') {
   return coders.get(rung);
 }
 
-const FIXED_BINS = [[0, 0, 0]], FIXED_WRITE = Object.freeze({ans: true, hybrid: true, sharing: Object.freeze([])});
+const FIXED_BINS = [[0, 0, 0]], FIXED_WRITE = /* @__PURE__ */ Object.freeze({ans: true, hybrid: true, sharing: /* @__PURE__ */ Object.freeze([])});
 function* fixedDcSteps(w, planes, plain, kernels, write = FIXED_WRITE) {
   const data = planes.map(p => fits16(p.data));
   if (data.includes(null) || planes.some(p => !p.w || !p.h)) { plain(w); return; }
@@ -124,7 +169,13 @@ function* fixedDcSteps(w, planes, plain, kernels, write = FIXED_WRITE) {
   for (let k = 0; k < FIXED_BINS.length; k++) {
     const written = yield* unit('lf-stream', () => {
       const candidate = new BitWriter(256);
-      writeCaptureStream(candidate, readAll(models).map(m => m[k]), write.ans ? ANS : null);
+      const chosen = readAll(models).map(m => m[k]);
+      writeCaptureStream(candidate, chosen, write.ans ? ANS : null);
+      if (smallPictures() && write.ans && planes.reduce((n, p) => n + p.w * p.h, 0) <= 3072) {
+        const p = new BitWriter(256);
+        writeCaptureStream(p, chosen, null);
+        if (p.bitLength < candidate.bitLength) return {bytes: p.bytes, at: p.at, pending: p.pending, acc: p.acc};
+      }
       return {bytes: candidate.bytes, at: candidate.at, pending: candidate.pending, acc: candidate.acc};
     }, c => ({...c, bytes: c.bytes.slice(0, c.at + 1)}));
     const candidate = Object.assign(new BitWriter(0), written);
@@ -133,11 +184,12 @@ function* fixedDcSteps(w, planes, plain, kernels, write = FIXED_WRITE) {
   w.append(best);
 }
 const fixedDc = (w, planes, plain, kernels, write) => complete(fixedDcSteps(w, planes, plain, kernels, write));
-const PROJECTED_WRITE = Object.freeze({...FIXED_WRITE, projected: true});
-export const fixedLfCoder = Object.freeze({dc: fixedDc, dcSteps: fixedDcSteps, metadata: (w, planes, plain) => plain(w), plainMetadata: true});
+const PROJECTED_WRITE = /* @__PURE__ */ Object.freeze({...FIXED_WRITE, projected: true});
+export const fixedLfCoder = /* @__PURE__ */ Object.freeze({dc: fixedDc, dcSteps: fixedDcSteps, metadata: (w, planes, plain) => plain(w), plainMetadata: true});
 
 function* plainOrFixedDcSteps(w, planes, plain, kernels) {
-  if (!planes.length || planes[0].w * planes[0].h < 256) { plain(w); return; }
+  const smallSingle = smallPictures() && planes.length > 0 && planes[0].w * planes[0].h <= 1024;
+  if (!planes.length || (!smallSingle && planes[0].w * planes[0].h < 256)) { plain(w); return; }
   const fixed = new BitWriter(256);
   yield* fixedDcSteps(fixed, planes, plain, kernels, PROJECTED_WRITE);
   const bound = yield* unit('lf-bound', () => plainBound(planes));
@@ -166,35 +218,7 @@ export function plainBound(planes) {
   return lower - 1e-9 * Math.max(prefix, ans) - 4;
 }
 
-const quick = /* @__PURE__ */ lfCoder('quick'), kept = [], KEPT_BYTES = 8 << 20;
-const planesHash = planes => {
-  let h = 2166136261;
-  for (const {w, h: ph, data} of planes) { h = Math.imul(h ^ w, 16777619); h = Math.imul(h ^ ph, 16777619); for (let i = 0; i < data.length; i++) h = Math.imul(h ^ data[i], 16777619); }
-  return h >>> 0;
-};
-const samePlanes = (a, b) => a.length === b.length && a.every((p, i) => {
-  const q = b[i];
-  if (p.w !== q.w || p.h !== q.h || p.data.constructor !== q.data.constructor || p.data.length !== q.data.length) return false;
-  for (let j = 0; j < p.data.length; j++) if (p.data[j] !== q.data[j]) return false;
-  return true;
-});
-export const quickOrFixedLfCoder = /* @__PURE__ */ Object.freeze({
-  *dcSteps(w, planes, plain, kernels) {
-    const keep = !stepped(planes), hash = keep && planesHash(planes), hit = keep && kept.find(k => k.hash === hash && k.kernels === kernels && samePlanes(k.planes, planes));
-    if (hit) { w.append(hit.bits); return; }
-    const learnt = new BitWriter(256), fixed = new BitWriter(256);
-    yield* own(planes, quick.dcSteps(learnt, planes, plain, kernels)); yield* own(planes, fixedDcSteps(fixed, planes, plain, kernels));
-    const bits = learnt.bitLength <= fixed.bitLength ? learnt : fixed;
-    w.append(bits);
-    if (!keep) return;
-    const copy = planes.map(({w, h, data}) => ({w, h, data: data.slice()}));
-    kept.push({hash, kernels, planes: copy, bits, bytes: copy.reduce((s, p) => s + p.data.byteLength, 0)});
-    for (let total = kept.reduce((s, k) => s + k.bytes, 0); total > KEPT_BYTES; ) total -= kept.shift().bytes;
-  },
-  dc: (w, planes, plain, kernels) => complete(quickOrFixedLfCoder.dcSteps(w, planes, plain, kernels)),
-  metadata: quick.metadata,
-  metadataSteps: quick.metadataSteps,
-});
+export const quickOrFixedLfCoder = /* @__PURE__ */ createQuickOrFixedLfCoder(/* @__PURE__ */ lfCoder('quick'), fixedDcSteps, stepped, own);
 const stepsOf = (coder, stream) => coder[stream + 'Steps'] ?? function* (w, planes, plain, kernels) { coder[stream](w, planes, plain, kernels); };
 
 const plainOnce = plain => {
@@ -202,7 +226,7 @@ const plainOnce = plain => {
   const made = () => { if (!kept) { kept = new BitWriter(256); plain(kept); } return kept; };
   return Object.assign(target => target.append(made()), {made});
 };
-const helpedLf = planes => !journaling() && !stepped(planes) && offloading('score-band') && offloadWorkers() >= 1;
+const helpedLf = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? () => false : planes => !journaling() && !stepped(planes) && offloading('score-band') && offloadWorkers() >= 1;
 const leavesOf = (coder, out = []) => { if (coder.pair) { leavesOf(coder.pair[0], out); leavesOf(coder.pair[1], out); } else out.push(coder); return out; };
 const writerData = w => ({bytes: w.bytes.slice(0, w.at + 1), at: w.at, pending: w.pending, acc: w.acc});
 function* treeSteps(coder, stream, w, planes, once, kernels, remote, local) {
@@ -219,10 +243,12 @@ function* treeSteps(coder, stream, w, planes, once, kernels, remote, local) {
 }
 function* smallerSteps(higher, lower, stream, w, planes, plain, kernels) {
   const a = new BitWriter(256), b = new BitWriter(256), once = plainOnce(plain);
-  if (helpedLf(planes)) {
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && helpedLf(planes)) {
     const root = {pair: [higher, lower]}, leaves = leavesOf(root), remote = new Map(), local = new Map();
     const shown = planes.map(({w, h, data}) => ({w, h, data}));
-    for (const leaf of leaves) if (leaf.rung && remote.size < offloadWorkers() && !remote.has(leaf))
+    const rungLeaves = leaves.filter(leaf => leaf.rung), workers = offloadWorkers();
+    const remoteCap = rungLeaves.length > 1 ? Math.min(rungLeaves.length - 1, Math.max(1, Math.floor(rungLeaves.length * workers / (workers + 1)))) : 0;
+    for (const leaf of rungLeaves) if (remote.size < remoteCap && !remote.has(leaf))
       remote.set(leaf, {kind: 'lf-code', rung: leaf.rung, stream, planes: shown, plain: writerData(once.made())});
     if (remote.size) {
       yield {offload: 'prefetch', tasks: [...remote.values()]};
@@ -234,7 +260,13 @@ function* smallerSteps(higher, lower, stream, w, planes, plain, kernels) {
       return yield* treeSteps(root, stream, w, planes, once, kernels, remote, local);
     }
   }
-  yield* own(planes, stepsOf(higher, stream)(a, planes, once, kernels)); yield* own(planes, stepsOf(lower, stream)(b, planes, once, kernels));
+  const ownCross = !activeCrossStreams && !journaling();
+  if (ownCross) activeCrossStreams = new Map();
+  try {
+    yield* own(planes, stepsOf(higher, stream)(a, planes, once, kernels)); yield* own(planes, stepsOf(lower, stream)(b, planes, once, kernels));
+  } finally {
+    if (ownCross) activeCrossStreams = null;
+  }
   w.append(a.bitLength <= b.bitLength ? a : b);
 }
 export function lfCodeOf({rung, stream, planes, plain}) {
@@ -257,9 +289,9 @@ const fastLfCoder = /* @__PURE__ */ smallerLf(/* @__PURE__ */ lfCoder('fast'), r
 const photoFastLfCoder = /* @__PURE__ */ smallerLf(fastPair, photoRichLfCoder);
 const broadLfCoder = /* @__PURE__ */ smallerLf(/* @__PURE__ */ smallerLf(/* @__PURE__ */ lfCoder('jpegBroad'), broadPair), photoFastLfCoder);
 const tenLfCoder = (typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true) ? /* @__PURE__ */ smallerLf(/* @__PURE__ */ lfCoder('ten'), broadLfCoder) : null;
-const jpegRichLfCoder = /* @__PURE__ */ smallerLf(/* @__PURE__ */ lfCoder('jpegRich'), richLfCoder);
-export const jpegFastLfCoder = /* @__PURE__ */ smallerLf(/* @__PURE__ */ lfCoder('jpegFast'), /* @__PURE__ */ smallerLf(jpegRichLfCoder, fastLfCoder));
-export const jpegBroadOrFastLfCoder = /* @__PURE__ */ smallerLf(/* @__PURE__ */ smallerLf(/* @__PURE__ */ lfCoder('jpegFine'), /* @__PURE__ */ lfCoder('jpegAll')), /* @__PURE__ */ smallerLf(/* @__PURE__ */ lfCoder('broad'), jpegFastLfCoder));
+export const jpegRichLfCoder = (typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) ? /* @__PURE__ */ smallerLf(/* @__PURE__ */ lfCoder('jpegRich'), richLfCoder) : null;
+export const jpegFastLfCoder = (typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) ? /* @__PURE__ */ smallerLf(/* @__PURE__ */ lfCoder('jpegFast'), /* @__PURE__ */ smallerLf(jpegRichLfCoder, /* @__PURE__ */ lfCoder('fast'))) : null;
+export const jpegBroadOrFastLfCoder = (typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) ? /* @__PURE__ */ smallerLf(/* @__PURE__ */ smallerLf(/* @__PURE__ */ lfCoder('jpegFine'), /* @__PURE__ */ lfCoder('jpegAll')), /* @__PURE__ */ smallerLf(/* @__PURE__ */ lfCoder('broad'), jpegFastLfCoder)) : null;
 export const jpegTenLfCoder = (typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true) &&
   (typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true)
   ? /* @__PURE__ */ smallerLf(/* @__PURE__ */ lfCoder('jpegTen'), jpegBroadOrFastLfCoder) : null;
@@ -274,19 +306,23 @@ const photoSeven = /* @__PURE__ */ coalescing(photoRichLfCoder), photoEight = /*
 const monotonicEight = /* @__PURE__ */ coalescing(photoFast), monotonicNine = /* @__PURE__ */ coalescing(/* @__PURE__ */ smallerLf(/* @__PURE__ */ smallerLf(/* @__PURE__ */ lfCoder('jpegBroad'), photoBroadPair), photoFast));
 const photoTen = (typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true) ? /* @__PURE__ */ coalescing(tenLfCoder) : null;
 
-export function lfCoderForPlan(name) {
-  switch (name) {
-    case 'plain-or-fixed': return plainOrFixedLfCoder;
-    case 'quick-or-fixed': return quickOrFixedLfCoder;
-    case 'effort-7': return photoSeven;
-    case 'effort-8': return photoEight;
-    case 'effort-9': return photoNine;
-    case 'monotonic-8': return monotonicEight;
-    case 'monotonic-9': return monotonicNine;
-    case null: case undefined: return undefined;
-    case 'effort-10': case 'monotonic-10': if ((typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true)) return photoTen;
-    default: throw fault('JXL_INTERNAL', 'lf-coding:policy');
-  }
-}
+export const lfCoderForPlan = (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true)
+  ? name => { if (name === 'plain-or-fixed') return plainOrFixedLfCoder; if (name == null) return undefined; throw fault('JXL_INTERNAL', 'lf-coding:policy'); }
+  : function lfCoderForPlan(name) {
+      switch (name) {
+        case 'plain-or-fixed': return plainOrFixedLfCoder;
+        case 'quick-or-fixed': return quickOrFixedLfCoder;
+        case 'effort-7': return photoSeven;
+        case 'effort-8': return photoEight;
+        case 'effort-9': return photoNine;
+        case 'monotonic-8': return monotonicEight;
+        case 'monotonic-9': return monotonicNine;
+        case null: case undefined: return undefined;
+        case 'effort-10': case 'monotonic-10': if ((typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true)) return photoTen;
+        default: throw fault('JXL_INTERNAL', 'lf-coding:policy');
+      }
+    };
 export const monotonicLfCoderFor = effort => lfCoderForPlan(monotonicLfPlanFor(effort));
-export const lfCoderFor = effort => lfCoderForPlan(lfPlanFor(effort));
+export const lfCoderFor = effort => (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true)
+  ? (effort >= 3 ? plainOrFixedLfCoder : undefined)
+  : lfCoderForPlan(lfPlanFor(effort));

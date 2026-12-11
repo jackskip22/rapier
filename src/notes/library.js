@@ -644,10 +644,33 @@ function _rapierNotesLibraryTitle(file) {
 	if (kept == null && !M) return plain;
 	const title = kept == null ? M.projectCard(file, state.texts.get(file) || '').title || '' : kept;
 	const text = state.texts?.get(file);
-	return title.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim() || (text != null && M ? M.noteTitle(text) : '') || plain;
+	return title.replace(/!?\[\[([^\]|\n]+)(?:\|([^\]\n]*))?\]\]/g, (_, target, alias) => alias || target)
+		.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim() || (text != null && M ? M.noteTitle(text) : '') || plain;
+}
+async function _rapierNotesLibraryPrepareConnections(file) {
+	const state = _rapierNotes, lib = _rapierNotesLib, S = _rapierNotesSearchModule(), index = _rapierNotesLibraryLinkIndex();
+	lib.connectionTexts = null;
+	if (!index || typeof _rapierNotesTexts !== 'function') return;
+	const needed = new Set();
+	for (const rec of index.in.get(file) || []) if (rec.from && rec.from !== file && !state.index?.notes[rec.from]?.trashed && !state.texts.has(rec.from)) needed.add(rec.from);
+	const title = _rapierNotesLibraryTitle(file);
+	if (title && title.length >= RAPIER_NOTES_LIB_MENTION_MIN) {
+		const sidx = _rapierNotesLibrarySearchIndex(), total = Object.keys(state.index?.notes || {}).length;
+		let candidates = null;
+		if (S && sidx && !sidx.partial) {
+			try {
+				const ans = S.search(sidx, '"' + title.replace(/"/g, ' ') + '"', {limit: total, candidateOrder: true, includeArchivedTrash: true});
+				candidates = [...(ans.results || []).map(r => r.file), ...(ans.confirm || [])];
+			} catch (_) { candidates = null; }
+		}
+		for (const f of candidates || Object.keys(state.index?.notes || {})) {
+			if (f !== file && !state.index?.notes[f]?.trashed && !state.texts.has(f)) needed.add(f);
+		}
+	}
+	if (needed.size) lib.connectionTexts = await _rapierNotesTexts([...needed], {hold: false});
 }
 function _rapierNotesLibraryConnections(file) {
-	const L = _rapierNotesLinksModule(), index = _rapierNotesLibraryLinkIndex();
+	const L = _rapierNotesLinksModule(), index = _rapierNotesLibraryLinkIndex(), extra = _rapierNotesLib.connectionTexts;
 	if (!L || !index) return null;
 	const out = [], seen = new Set();
 	for (const link of index.out.get(file) || []) {
@@ -662,17 +685,20 @@ function _rapierNotesLibraryConnections(file) {
 	}
 	let mentions = [];
 	try { if (_rapierNotesLibraryLinksReady()) {
-		const title = _rapierNotesLibraryTitle(file);
-		mentions = L.unlinkedMentions(index, _rapierNotes.texts, file, {titles: [title], minLength: RAPIER_NOTES_LIB_MENTION_MIN})
+		const title = _rapierNotesLibraryTitle(file), liveTexts = new Map();
+		for (const [k, v] of _rapierNotes.texts || []) if (!_rapierNotes.index?.notes[k]?.trashed) liveTexts.set(k, v);
+		for (const [k, v] of extra || []) if (!liveTexts.has(k) && !_rapierNotes.index?.notes[k]?.trashed) liveTexts.set(k, v);
+		mentions = L.unlinkedMentions(index, liveTexts, file, {titles: [title], minLength: RAPIER_NOTES_LIB_MENTION_MIN})
 			.slice(0, 20).map(hit => { const row = _rapierNotesReadRow(hit.file); return {...hit, was: title, revision: row.revision, bytes: row.bytes, generation: _rapierNotes.loadGen}; });
 	} }
 	catch (_) { mentions = []; }
 	return {file, out, back, spans, mentions: mentions.slice(0, 20), incomplete: !!_rapierNotesLib.runner?.linksPending || !!_rapierNotesLib.build?.pending.size};
 }
 function _rapierNotesLibraryContext(file, start, end, linked) {
-	const text = _rapierNotes.texts?.get(file);
+	const text = _rapierNotes.texts?.get(file) ?? _rapierNotesLib.connectionTexts?.get(file);
 	if (text == null || !(end > start)) return null;
-	const words = s => s.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`~]+/g, '').replace(/\s+/g, ' ');
+	const words = s => s.replace(/!?\[\[([^\]|\n]+)(?:\|([^\]\n]*))?\]\]/g, (_, target, alias) => alias || target)
+		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`~]+/g, '').replace(/\s+/g, ' ');
 	const a = text.lastIndexOf('\n', start - 1) + 1, b = (n => n < 0 ? text.length : n)(text.indexOf('\n', end));
 	let before = words(text.slice(a, start).replace(/^\s*(?:#{1,6}\s+|[-*+>]\s+|\d+[.)]\s+)*(?:\[[ xX]\]\s+)?/, '')).trimStart(), after = words(text.slice(end, b)).trimEnd();
 	if (before.length > 40) before = '\u2026' + before.slice(-40).replace(/^\S*\s/, '');
@@ -713,6 +739,71 @@ function _rapierNotesLibraryConnectionsFace(sheet, file) {
 		}
 	}
 }
+function _rapierNotesAsciiHeadingSlug(text) {
+	return String(text == null ? '' : text).trim().toLowerCase()
+		.replace(/[^\w\s-]/g, '').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'heading';
+}
+function _rapierNotesJumpToAnchor(anchor) {
+	if (!anchor || typeof _rapierJumpToHash !== 'function') return false;
+	let decoded = String(anchor);
+	try { decoded = decodeURIComponent(decoded); } catch (_) {}
+	const host = typeof document !== 'undefined' ? document.getElementById('editor-blocks') : null;
+	if (decoded.startsWith('^')) {
+		const id = decoded.slice(1).trim();
+		if (!id) return false;
+		if (host) {
+			const escapedRe = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+			const reInline = new RegExp('(?:^|\\s)\\^' + escapedRe + '\\s*$');
+			const reStandalone = new RegExp('^\\s*\\^' + escapedRe + '\\s*$');
+			const candidates = [...host.querySelectorAll('.block-wrapper li, .block-wrapper')];
+			const cssId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape('^' + id) : '^' + id;
+			let target = host.querySelector('[id="' + cssId + '"]');
+			if (!target) {
+				for (let i = 0; i < candidates.length; i++) {
+					const el = candidates[i], txt = String(el.textContent || '').trim();
+					if (reStandalone.test(txt) && el.classList?.contains('block-wrapper') && i > 0) { target = candidates[i - 1]; break; }
+					if (reInline.test(txt)) { target = el; break; }
+				}
+			}
+			if (target && !target.id) target.id = '^' + id;
+		}
+		return !!_rapierJumpToHash('#' + encodeURIComponent('^' + id));
+	}
+	if (!decoded.includes('#')) {
+		if (_rapierJumpToHash('#' + encodeURIComponent(decoded))) return true;
+		const L = _rapierNotesLinksModule();
+		const slug = typeof L?.headingSlug === 'function' ? L.headingSlug(decoded) : '';
+		if (slug && slug !== decoded && _rapierJumpToHash('#' + slug)) return true;
+		const ascii = _rapierNotesAsciiHeadingSlug(decoded);
+		if (ascii && ascii !== slug && _rapierJumpToHash('#' + ascii)) return true;
+	}
+	if (host) {
+		const L = _rapierNotesLinksModule();
+		const parts = decoded.split('#').map(p => p.trim()).filter(Boolean);
+		const heads = [...host.querySelectorAll('h1, h2, h3, h4, h5, h6')];
+		let idx = -1, minLevel = 0;
+		for (const part of parts) {
+			const want = part.normalize('NFC').toLowerCase();
+			const wantSlug = typeof L?.headingSlug === 'function' ? L.headingSlug(part) : '';
+			const wantAscii = _rapierNotesAsciiHeadingSlug(part);
+			const nextIdx = heads.findIndex((h, k) => {
+				const level = Number(h.tagName.slice(1)) || 6;
+				if (k <= idx || (minLevel > 0 && level <= minLevel)) return false;
+				const text = String(h.textContent || '').trim().normalize('NFC').toLowerCase();
+				return text === want || (wantSlug && (h.id === wantSlug || L.headingSlug(text) === wantSlug)) || (wantAscii && h.id === wantAscii);
+			});
+			if (nextIdx < 0) return false;
+			idx = nextIdx;
+			minLevel = Number(heads[idx].tagName.slice(1)) || 6;
+		}
+		if (idx >= 0) {
+			const target = heads[idx];
+			if (!target.id) target.id = _rapierNotesAsciiHeadingSlug(target.textContent);
+			return !!_rapierJumpToHash('#' + encodeURIComponent(target.id));
+		}
+	}
+	return false;
+}
 function _rapierNotesFollowLink(href) {
 	if (globalThis.RapierPlatform?.files.relativeCandidate(href)) {
 		void globalThis.RapierOriginalFolder.follow(href).catch(error => window.dispatchEvent(new CustomEvent('rapier:original-file-result',
@@ -722,35 +813,118 @@ function _rapierNotesFollowLink(href) {
 	if (typeof _rapierRecorderPlayAt === 'function' && _rapierRecorderPlayAt(href)) return true;
 	const state = _rapierNotes, L = _rapierNotesLinksModule(), current = _rapierNotesCurrentFile();
 	if (!L || !current) return false;
-	const link = L.scanLinks('[x](' + String(href).replace(/[()\s<>]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')) + ')')[0];
-	_rapierNotesLibraryFresh();
-	const files = Object.keys(state.index?.notes || {});
-	const found = link ? L.resolveLink(link, {from: current, files: new Set(files), aliases: _rapierNotesLib.lidx?.aliases}) : null;
-	if (!found || !found.file) return false;
-	if (state.index.notes[found.file]?.trashed) { showToast('That note is in the recycle bin.', 'info'); return true; }
-	if (found.file === current) return true;
-	const trail = state.noteTrail || [], places = (state.notePlaces || []).slice(0, trail.length);
-	let place = null; try { place = {view: _rapierCaptureViewContinuity(), text: _rapierSourceText()}; } catch (_) {}
-	state.noteTrail = [...trail, current]; state.notePlaces = [...places, place]; state.trailKeep = true;
-	void _rapierNotesOpenNote(found.file).then(opened => { if (opened !== true && state.current === current) state.noteTrail = trail; }, () => { state.noteTrail = trail; });
+	const rawHref = String(href || ''), isWiki = rawHref.startsWith('?rapier-wiki=');
+	let link = null;
+	if (isWiki) {
+		const body = rawHref.slice('?rapier-wiki='.length), hash = body.indexOf('#');
+		let dest = hash < 0 ? body : body.slice(0, hash), anchor = hash < 0 ? '' : body.slice(hash + 1);
+		try { dest = decodeURIComponent(dest); } catch (_) {}
+		try { anchor = decodeURIComponent(anchor); } catch (_) {}
+		link = {kind: 'wikilink', dest: dest.trim(), anchor};
+	} else {
+		link = L.scanLinks('[x](' + rawHref.replace(/[()\s<>]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')) + ')')[0];
+	}
+	if (!link) return false;
+	const index = _rapierNotesLibraryLinkIndex();
+	const allFiles = Object.keys(state.index?.notes || {});
+	const liveFiles = allFiles.filter(f => !state.index.notes[f]?.trashed);
+	const resolve = files => L.resolveLink(link, {from: current, files: new Set(files), aliases: index?.aliases});
+	let found = resolve(liveFiles);
+	if (!found?.file && found?.unresolved !== 'ambiguous') {
+		const any = resolve(allFiles);
+		if (any?.file) found = any;
+	}
+	const followOpen = (file, anchor) => {
+		const trail = state.noteTrail || [], places = (state.notePlaces || []).slice(0, trail.length);
+		let place = null; try { place = {view: _rapierCaptureViewContinuity(), text: _rapierSourceText()}; } catch (_) {}
+		state.noteTrail = [...trail, current]; state.notePlaces = [...places, place]; state.trailKeep = true;
+		void _rapierNotesOpenNote(file).then(opened => {
+			if (opened === true) { if (anchor) _rapierNotesJumpToAnchor(anchor); }
+			else if (state.current === current) state.noteTrail = trail;
+		}, () => { state.noteTrail = trail; });
+	};
+	if (found?.file) {
+		if (state.index.notes[found.file]?.trashed) { showToast('That note is in the recycle bin.', 'info'); return true; }
+		if (found.file === current) { if (found.anchor) _rapierNotesJumpToAnchor(found.anchor); return true; }
+		followOpen(found.file, found.anchor);
+		return true;
+	}
+	if (!isWiki) return false;
+	if (found?.unresolved === 'ambiguous') { showToast('More than one note has that name.', 'info'); return true; }
+	const attachment = link.dest.replace(/^(?:(?:\.\.?\/)+)?(?:attachments\/|audio\/)?/i, '');
+	if (found?.unresolved === 'notNote' && typeof _rapierAttachmentsOpen === 'function' && _rapierNotesModel()?.isAttachmentName?.(attachment)) {
+		void _rapierAttachmentsOpen(attachment);
+		return true;
+	}
+	const cleanDest = link.dest.replace(/\\/g, '/').replace(/\.md$/i, '').trim();
+	const parts = cleanDest ? cleanDest.split('/') : [];
+	if (found?.unresolved !== 'missing' || !parts.length || parts.length > 16 ||
+		parts.some(p => !p || p === '.' || p === '..' || p.startsWith('.')) ||
+		(parts.length > 1 && /^(?:audio|attachments|thumbs|imports|history)$/i.test(parts[0]))) return true;
+	if (rapier.access?.readOnly || state.readOnly) { showToast('This folder is read-only.', 'info'); return true; }
+	if (_rapierNotesLib.wikiCreating) return true;
+	_rapierNotesLib.wikiCreating = true;
+	const folderPrefix = parts.length > 1 ? parts.slice(0, -1).join('/') : '';
+	const wantedTitle = parts[parts.length - 1];
+	const text = '# ' + wantedTitle + '\n';
+	const siblingFiles = folderPrefix
+		? allFiles.filter(f => f.startsWith(folderPrefix + '/')).map(f => f.slice(folderPrefix.length + 1))
+		: allFiles.filter(f => !f.includes('/'));
+	const leafFile = _rapierNotesModel().noteFileName(text, siblingFiles, {ascii: !!_rapierNotesStore.bytes?.ascii});
+	const wantedFile = folderPrefix ? folderPrefix + '/' + leafFile : leafFile;
+	const place = folderPrefix ? {..._rapierNotesPlaceFirst(), category: folderPrefix} : _rapierNotesPlaceFirst();
+	void _rapierNotesWriteNew(text, wantedFile, place).then(file => {
+		_rapierNotesAdmit(file, text);
+		if (state.current === current) followOpen(file, link.anchor);
+	}, error => {
+		showToast('Couldn’t create the note.', 'error', null, error);
+	}).finally(() => { _rapierNotesLib.wikiCreating = false; });
 	return true;
 }
 async function _rapierNotesLibraryLinkMention(target, hit) {
 	const state = _rapierNotes, L = _rapierNotesLinksModule();
-	if (!L || typeof L.markdownLink !== 'function') return;
-	const text = state.texts.get(hit.file);
+	if (!L || typeof L.markdownLink !== 'function' || state.index?.notes[hit.file]?.trashed) return;
+	const text = state.texts.get(hit.file) ?? (typeof _rapierNotesTexts === 'function' ? (await _rapierNotesTexts([hit.file], {hold: false})).get(hit.file) : null);
 	if (text == null) return;
 	const row = _rapierNotesReadRow(hit.file);
 	if (!_rapierNotesLibraryLinksReady() || state.loadGen !== hit.generation || row.revision !== hit.revision || row.bytes !== hit.bytes || text.slice(hit.start, hit.end) !== hit.was) return;
 	const was = hit.was;
-	const now = L.markdownLink(was, target);
+	const liveFiles = Object.keys((state.index && state.index.notes) || {}).filter(f => !state.index.notes[f]?.trashed);
+	const now = (typeof L.wikiLink === 'function' && L.wikiLink(target, was, '', {files: liveFiles})) || L.markdownLink(was, target);
 	const next = _rapierNotesLibraryRefit(text, [{start: hit.start, end: hit.end, was, now}]);
 	if (next == null) { if (typeof showToast === 'function') showToast('Mention changed. Nothing written.', 'info'); return; }
 	if (hit.file === state.current) { if (typeof showToast === 'function') showToast('Close that note to link it.', 'info'); return; }
+	const folder = typeof _rapierNotesStore === 'object' ? _rapierNotesStore?.folder : null;
+	const entry = state.index && state.index.notes[hit.file];
+	if (folder && typeof folder.readCanonical === 'function' && typeof folder.save === 'function' && entry?.id) {
+		try {
+			const opened = await folder.readCanonical({file: hit.file, id: entry.id});
+			if (opened.file !== hit.file || opened.text !== text || opened.text.slice(hit.start, hit.end) !== hit.was) {
+				if (typeof _rapierNotesFolderChanged === 'function') await _rapierNotesFolderChanged();
+				if (typeof showToast === 'function') showToast('Mention changed. Nothing written.', 'info');
+				return;
+			}
+			const saved = await folder.save({file: hit.file, id: entry.id, expectedDigest: opened.digest, expectedLedger: opened.ledger.sha256, text: next},
+				{reason: 'save', canonical: {author: {kind: 'human', id: opened.index?.folderDeviceId || 'notes'}, operation: 'notes.links.mention', principal: 'notes', transport: 'page'}});
+			state.texts.set(saved.file, saved.text);
+			if (state.index?.notes && saved.index?.notes?.[saved.file]) state.index.notes[saved.file] = saved.index.notes[saved.file];
+			_rapierNotesLibraryTouch(saved.file);
+			if (typeof _rapierNotesFolderChanged === 'function') await _rapierNotesFolderChanged();
+		} catch (error) {
+			if (error?.code === 'notes_changed') {
+				if (typeof _rapierNotesFolderChanged === 'function') await _rapierNotesFolderChanged();
+				if (typeof showToast === 'function') showToast('Mention changed. Nothing written.', 'info');
+				return;
+			}
+			if (typeof showToast === 'function') showToast('Couldn’t save the link.', 'error', null, error);
+			return;
+		}
+		_rapierNotesOpenSheet(null, 'connections');
+		return;
+	}
 	try { await _rapierNotesStore.write(hit.file, next); }
 	catch (error) { if (typeof showToast === 'function') showToast('Couldn’t save the link.', 'error', null, error); return; }
 	state.texts.set(hit.file, next);
-	const entry = state.index && state.index.notes[hit.file];
 	if (entry) entry.modified = Date.now();
 	_rapierNotesLibraryTouch(hit.file);
 	try { await _rapierNotesWriteIndex(); } catch (_) {}
@@ -766,11 +940,12 @@ function _rapierNotesPickerCaret() {
 	const host = node.parentElement && node.parentElement.closest ? node.parentElement.closest('.block-edit') : null;
 	if (!host || !host.isContentEditable) return null;
 	const before = String(node.nodeValue || '').slice(0, sel.focusOffset);
-	const m = /\[\[([^[\]\n]*)\]{0,2}$/.exec(before);
-	const tag = !m && /(?:^|\s)#([\p{L}\p{N}_/-]+)$/u.exec(before);
+	const m = /\[\[([^[\]|#\n]*)$/.exec(before);
+	const wiki = m && before[m.index - 1] !== '!' ? m : null;
+	const tag = !wiki && /(?:^|\s)#([\p{L}\p{N}_/-]+)$/u.exec(before);
 	if (tag) return {node, offset: sel.focusOffset, query: tag[1], span: tag[1].length + 1, tag: true};
-	if (!m) return null;
-	return {node, offset: sel.focusOffset, query: m[1], span: m[0].length};
+	if (!wiki) return null;
+	return {node, offset: sel.focusOffset, query: wiki[1], span: wiki[0].length};
 }
 function _rapierNotesTagChoices(query, max = RAPIER_NOTES_PICKER_MAX) {
 	const sidx = _rapierNotesLibrarySearchIndex(), counts = new Map(), q = String(query).toLowerCase();
@@ -804,8 +979,9 @@ function _rapierNotesPickerEl() {
 	const lib = _rapierNotesLib;
 	if (lib.picker && lib.picker.el.isConnected) return lib.picker;
 	const el = _rapierNotesEl('div', 'rapier-notes-picker');
-	el.id = 'rapier-notes-picker'; el.hidden = true;
+	el.id = 'rapier-notes-picker'; el.popover = 'auto'; el.setAttribute('popover', 'auto');
 	el.setAttribute('role', 'listbox'); el.setAttribute('aria-label', 'link a note');
+	el.addEventListener('toggle', evt => { if (evt.newState === 'closed' && lib.picker?.host) _rapierNotesPickerClose(); });
 	document.body.appendChild(el);
 	const status = _rapierNotesEl('div', 'sr-only');
 	status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite'); status.setAttribute('aria-atomic', 'true');
@@ -824,7 +1000,7 @@ function _rapierNotesPickerClose() {
 	if (!lib.picker) return;
 	const {host, el} = lib.picker, focused = el.contains(document.activeElement);
 	_rapierNotesPickerReleaseHost(lib.picker);
-	lib.picker.el.hidden = true;
+	if (el.matches?.(':popover-open')) try { el.hidePopover?.(); } catch (_) {}
 	lib.picker.status.textContent = '';
 	lib.picker.el.replaceChildren();
 	lib.picker.rows = []; lib.picker.caret = null;
@@ -866,7 +1042,7 @@ function _rapierNotesPickerOpen() {
 			b.onclick = evt => { evt.preventDefault(); _rapierNotesPickerChoose(i); };
 			return b;
 		}));
-		picker.el.hidden = false;
+		if (!picker.el.matches?.(':popover-open')) try { picker.el.showPopover?.(); } catch (_) {}
 		_rapierNotesPickerPlace(picker);
 		_rapierNotesPickerAnnounce(picker);
 		return;
@@ -881,18 +1057,27 @@ function _rapierNotesPickerOpen() {
 	if (!rows.length) {
 		const empty = _rapierNotesEl('div', 'rapier-notes-picker-empty', candidates.length ? 'No note by that name' : 'No other note to link yet');
 		empty.setAttribute('role', 'option'); empty.setAttribute('aria-disabled', 'true'); picker.el.appendChild(empty);
-	} else rows.forEach((row, i) => {
-		const b = _rapierNotesEl('button', 'rapier-notes-btn', row ? '' : 'New note “' + picker.create + '”'); b.type = 'button';
-		b.id = 'rapier-notes-pick-' + i; b.tabIndex = -1;
-		if (row) b.dataset.notesPick = row.file;
-		b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(i === 0));
-		if (row) b.appendChild(_rapierNotesEl('span', '', _rapierNotesLibraryTitle(row.file)));
-		if (row?.alias) b.appendChild(_rapierNotesEl('span', 'rapier-notes-picker-alias', row.alias));
-		b.onmousedown = evt => evt.preventDefault();
-		b.onclick = evt => { evt.preventDefault(); _rapierNotesPickerChoose(i); };
-		picker.el.appendChild(b);
-	});
-	picker.el.hidden = false;
+	} else {
+		const titleCounts = new Map();
+		for (const c of candidates) {
+			const key = _rapierNotesLibraryTitle(c.file).normalize('NFC').toLowerCase();
+			titleCounts.set(key, (titleCounts.get(key) || 0) + 1);
+		}
+		rows.forEach((row, i) => {
+			const b = _rapierNotesEl('button', 'rapier-notes-btn', row ? '' : 'New note “' + picker.create + '”'); b.type = 'button';
+			b.id = 'rapier-notes-pick-' + i; b.tabIndex = -1;
+			if (row) b.dataset.notesPick = row.file;
+			b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(i === 0));
+			const rowTitle = row ? _rapierNotesLibraryTitle(row.file) : '';
+			if (row) b.appendChild(_rapierNotesEl('span', '', rowTitle));
+			const sub = row?.alias || (row && row.file.includes('/') && (titleCounts.get(rowTitle.normalize('NFC').toLowerCase()) || 0) > 1 ? row.file.slice(0, row.file.lastIndexOf('/')) : '');
+			if (sub) b.appendChild(_rapierNotesEl('span', 'rapier-notes-picker-alias', sub));
+			b.onmousedown = evt => evt.preventDefault();
+			b.onclick = evt => { evt.preventDefault(); _rapierNotesPickerChoose(i); };
+			picker.el.appendChild(b);
+		});
+	}
+	if (!picker.el.matches?.(':popover-open')) try { picker.el.showPopover?.(); } catch (_) {}
 	_rapierNotesPickerPlace(picker);
 	_rapierNotesPickerAnnounce(picker);
 }
@@ -973,11 +1158,23 @@ async function _rapierNotesPickerChoose(index) {
 		const sel = window.getSelection();
 		sel.removeAllRanges(); sel.addRange(range);
 		_rapierNotesPickerClose();
-		const title = alias || _rapierNotesLibraryTitle(file);
+		const title = String(alias || _rapierNotesLibraryTitle(file) || '').trim();
+		const target = String(file || '').replace(/\.md$/i, '').trim();
+		const shown = title || target;
+		const liveFiles = Object.keys((_rapierNotes.index && _rapierNotes.index.notes) || {}).filter(f => !_rapierNotes.index.notes[f]?.trashed);
+		const wiki = typeof L.wikiLink === 'function' ? L.wikiLink(file, shown, '', {files: liveFiles.length ? liveFiles : null}) : null;
+		const wikiTarget = wiki ? wiki.slice(2, -2).split('|')[0].split('#')[0] : target;
 		const dest = typeof L.linkDest === 'function' ? L.linkDest(file) : file;
 		const escape = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-		if (typeof _rangeInsertHTML === 'function' && !caret.node.parentElement?.closest('.block-wrapper--source-edit')) _rangeInsertHTML('<a href="' + escape(dest) + '">' + escape(title) + '</a>');
-		else document.execCommand('insertText', false, L.markdownLink(title, file));
+		if (typeof _rangeInsertHTML === 'function' && !caret.node.parentElement?.closest('.block-wrapper--source-edit')) {
+			if (wiki) {
+				_rangeInsertHTML('<span class="rapier-source-token rapier-source-token--wiki" contenteditable="false" spellcheck="false" data-rapier-source="' +
+					escape(encodeURIComponent(wiki)) + '" data-rapier-visible="' + escape(encodeURIComponent(shown)) +
+					'"><a href="?rapier-wiki=' + escape(encodeURIComponent(wikiTarget)) + '">' + escape(shown) + '</a></span>');
+			} else {
+				_rangeInsertHTML('<a href="' + escape(dest) + '">' + escape(shown) + '</a>');
+			}
+		} else document.execCommand('insertText', false, wiki || L.markdownLink(shown, file));
 	});
 }
 function _rapierNotesPickerKey(evt) {
@@ -986,7 +1183,6 @@ function _rapierNotesPickerKey(evt) {
 	if (!lib.picker || lib.picker.el.hidden) return;
 	if (evt.target !== lib.picker.host && !lib.picker.el.contains(evt.target)) { _rapierNotesPickerClose(); return; }
 	if (evt.ctrlKey || evt.metaKey || evt.altKey) return;
-	if (evt.key === 'Escape') { evt.preventDefault(); evt.stopPropagation(); _rapierNotesPickerClose(); return; }
 	if (!lib.picker.rows.length) { if (evt.key === 'Enter') _rapierNotesPickerClose(); return; }
 	if (evt.key === 'ArrowDown' || evt.key === 'ArrowUp') { evt.preventDefault(); evt.stopPropagation(); _rapierNotesPickerMove(evt.key === 'ArrowDown' ? 1 : -1); return; }
 	if (evt.key === 'Enter' || evt.key === 'Tab') { evt.preventDefault(); evt.stopPropagation(); _rapierNotesPickerChoose(); }
@@ -999,10 +1195,9 @@ function _rapierNotesPickerInstall() {
 	document.addEventListener('compositionend', () => { composing = false; queueMicrotask(refresh); }, true);
 	document.addEventListener('input', evt => { if (evt.isComposing) _rapierNotesPickerClose(); else refresh(); }, true);
 	window.addEventListener('keydown', _rapierNotesPickerKey, true);
-	document.addEventListener('pointerdown', evt => { if (!evt.target.closest || !evt.target.closest('.rapier-notes-picker')) _rapierNotesPickerClose(); }, true);
-	document.addEventListener('focusin', evt => { const picker = _rapierNotesLib.picker; if (picker && !picker.el.hidden && evt.target !== picker.host && !picker.el.contains(evt.target)) _rapierNotesPickerClose(); }, true);
-	document.addEventListener('focusout', evt => { const picker = _rapierNotesLib.picker; if (picker && !picker.el.hidden && evt.target === picker.host && !picker.el.contains(evt.relatedTarget)) _rapierNotesPickerClose(); }, true);
-	window.addEventListener('resize', () => { if (_rapierNotesLib.picker && !_rapierNotesLib.picker.el.hidden) _rapierNotesPickerOpen(); });
+	document.addEventListener('focusin', evt => { const picker = _rapierNotesLib.picker; if (picker?.host && evt.target !== picker.host && !picker.el.contains(evt.target)) _rapierNotesPickerClose(); }, true);
+	document.addEventListener('focusout', evt => { const picker = _rapierNotesLib.picker; if (picker?.host && evt.target === picker.host && !picker.el.contains(evt.relatedTarget)) _rapierNotesPickerClose(); }, true);
+	window.addEventListener('resize', () => { if (_rapierNotesLib.picker?.host) _rapierNotesPickerOpen(); });
 }
 
 function _rapierNotesLibraryFacts() {
@@ -1021,18 +1216,69 @@ function _rapierNotesLibraryFacts() {
 		picker: lib.picker && !lib.picker.el.hidden ? lib.picker.rows : null,
 	};
 }
-_rapierBootFactsPublished.then(_rapierNotesPickerInstall);
+async function _rapierNotesHydrateWikiEmbeds() {
+	const current = _rapierNotesCurrentFile(), L = _rapierNotesLinksModule();
+	const host = typeof document !== 'undefined' ? document.getElementById('editor-blocks') : null;
+	if (!current || !L?.extractWikiEmbed || !host) return;
+	const spans = [...host.querySelectorAll('.rapier-source-token--wiki-embed:not([data-notes-embedded])')];
+	if (!spans.length) return;
+	const state = _rapierNotes, index = _rapierNotesLibraryLinkIndex();
+	const liveFiles = Object.keys(state.index?.notes || {}).filter(f => !state.index.notes[f]?.trashed);
+	for (const span of spans) {
+		if (span.closest('.block-wrapper--editing')) continue;
+		const a = span.querySelector('a[href^="?rapier-wiki="]');
+		if (!a) continue;
+		const rawHref = a.getAttribute('href') || '', body = rawHref.slice('?rapier-wiki='.length), hash = body.indexOf('#');
+		let dest = hash < 0 ? body : body.slice(0, hash), anchor = hash < 0 ? '' : body.slice(hash + 1);
+		try { dest = decodeURIComponent(dest); } catch (_) {}
+		try { anchor = decodeURIComponent(anchor); } catch (_) {}
+		const found = L.resolveLink({kind: 'embed', dest: dest.trim(), anchor, image: true}, {from: current, files: new Set(liveFiles), aliases: index?.aliases});
+		if (!found?.file || found.file === current && !anchor) continue;
+		let targetText = state.texts.get(found.file);
+		if (targetText == null && typeof _rapierNotesTexts === 'function') {
+			try { await _rapierNotesTexts([found.file]); targetText = state.texts.get(found.file); } catch (_) {}
+		}
+		if (targetText == null || !span.isConnected) continue;
+		const excerpt = L.extractWikiEmbed(targetText, found.anchor);
+		if (excerpt == null) continue;
+		span.setAttribute('data-notes-embedded', found.file);
+		const wrap = _rapierNotesEl('a', 'rapier-wiki-embed-card');
+		wrap.href = rawHref;
+		if (typeof _rapierRenderSemanticRoot === 'function') {
+			try { wrap.appendChild(_rapierRenderSemanticRoot(excerpt, {wikiEmbedding: true})); }
+			catch (_) { wrap.textContent = excerpt.trim(); }
+		} else wrap.textContent = excerpt.trim();
+		span.replaceChildren(wrap);
+		span.setAttribute('data-rapier-visible', encodeURIComponent(span.textContent || ''));
+	}
+}
+function _rapierNotesWikiEmbedsInstall() {
+	const host = typeof document !== 'undefined' ? document.getElementById('editor-blocks') : null;
+	if (!host || typeof MutationObserver !== 'function') return;
+	let scheduled = false;
+	const obs = new MutationObserver(() => {
+		if (scheduled || !_rapierNotesCurrentFile()) return;
+		scheduled = true;
+		queueMicrotask(() => { scheduled = false; void _rapierNotesHydrateWikiEmbeds(); });
+	});
+	obs.observe(host, {childList: true, subtree: true});
+	void _rapierNotesHydrateWikiEmbeds();
+}
+_rapierBootFactsPublished.then(() => { _rapierNotesPickerInstall(); _rapierNotesWikiEmbedsInstall(); });
 
-const _rapierOriginalFolderView = {folder: null, cancel: null, choosing: 0};
+const _rapierOriginalFolderView = {folder: null, handle: null, cancel: null, choosing: 0, remembered: null};
 globalThis.RapierOriginalFolder = Object.freeze({
-  async choose() {
+  async choose({resume = false} = {}) {
     const turn = ++_rapierOriginalFolderView.choosing;
-    const result = await globalThis.RapierOriginalFolderCore.choose();
+    const core = globalThis.RapierOriginalFolderCore;
+    const result = resume ? await core.resume() : await core.choose();
     if (turn !== _rapierOriginalFolderView.choosing) { await result.folder?.revoke(); return {status: 'cancelled'}; }
     if (result.status === 'selected') {
       globalThis.RapierOriginalFolder.leaveView();
       await _rapierOriginalFolderView.folder?.revoke();
       _rapierOriginalFolderView.folder = result.folder;
+      _rapierOriginalFolderView.handle = result.handle || null;
+      void _rapierOriginalFolderRemember();
     }
     return result;
   },
@@ -1076,7 +1322,7 @@ globalThis.RapierOriginalFolder = Object.freeze({
     let opened = false;
     try {
       opened = await rapierOpenPlatformPayload(prepared.payload, {signal, expectedMutationStamp});
-      if (opened && href.includes('#')) _rapierJumpToHash(href.slice(href.indexOf('#')));
+      if (opened && href.includes('#')) _rapierNotesJumpToAnchor(href.slice(href.indexOf('#') + 1));
       return opened;
     } finally { if (!opened) await prepared.release(); }
   },
@@ -1134,13 +1380,26 @@ for (const event of ['rapier:original-file-ready', 'rapier:original-file-closed'
 function _rapierOriginalFolderAvailable() {
 	return typeof globalThis.showDirectoryPicker === 'function' && globalThis.RapierPlatform?.environment?.id === 'web' || !!globalThis.RapierPlatform?.host?.originalFolder;
 }
-async function _rapierOriginalFolderOpen() {
+async function _rapierOriginalFolderOpen({resume = false} = {}) {
 	let result;
-	try { result = await globalThis.RapierOriginalFolder.choose(); }
-	catch (_) { showToast('Couldn’t open that folder.', 'error'); return; }
+	try { result = await globalThis.RapierOriginalFolder.choose({resume}); }
+	catch (_) {
+		if (resume) { await _rapierOriginalFolderOpen(); return; }
+		showToast('Couldn’t open that folder.', 'error'); return;
+	}
 	if (result?.status === 'unavailable') { showToast('Folders open in Chrome or Edge on a computer.', 'info'); return; }
-	if (result?.status === 'selected') await _rapierOriginalFolderShow(null, []);
+	if (resume && (result?.status === 'denied' || result?.status === 'none')) { await _rapierOriginalFolderOpen(); return; }
+	if (result?.status === 'selected') {
+		if (result.handle && typeof _rapierNotesMountDirectory === 'function') { await _rapierNotesMountDirectory(result.handle); return; }
+		await _rapierOriginalFolderShow(null, []);
+	}
 }
+async function _rapierOriginalFolderRemember() {
+	try { _rapierOriginalFolderView.remembered = await globalThis.RapierOriginalFolderCore?.remembered?.() || null; }
+	catch (_) { _rapierOriginalFolderView.remembered = null; }
+}
+const _rapierOriginalFolderRemembered = () => _rapierOriginalFolderView.remembered;
+if (globalThis.RapierPlatform?.environment?.id === 'web' || typeof globalThis.showDirectoryPicker === 'function') void _rapierOriginalFolderRemember();
 function _rapierOriginalFolderRow(name, meta, act) {
 	const row = _rapierNotesEl('span', 'rapier-attachment-row'), details = _rapierNotesEl('span', 'rapier-attachment-details');
 	details.append(_rapierNotesEl('strong', 'rapier-attachment-name', name), _rapierNotesEl('span', 'rapier-attachment-meta', meta));

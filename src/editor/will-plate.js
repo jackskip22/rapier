@@ -102,7 +102,7 @@ function _rapierWillPlateDecorate(root) {
 		if (rapier.document.docKind !== 'markdown') return;
 		const plates = root.querySelectorAll('.will-plate');
 		if (!plates.length) return;
-		const will = _rapierDocumentWill();
+		const will = typeof _rapierDocumentWill === 'function' ? _rapierDocumentWill() : _rapierWillParse(_rapierSourceText().slice(String(rapier.document.frontmatter || '').length));
 		fault = will.present ? String(will.fault || '') : '';
 		plates.forEach(plate => _rapierWillPlateState(plate, fault));
 	} catch (_) {}

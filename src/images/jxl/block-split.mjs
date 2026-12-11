@@ -11,15 +11,17 @@ import {varDCTSteps, vdLfGroupCount, seedLfSections, acContexts, strategyGroup, 
 import {arenaKernels, releaseArena} from './kernels.mjs';
 import {ARENA_BYTES} from './arena.mjs';
 import {TokenCounts} from './entropy.mjs';
-import {lfCoderFor} from './lf-coding.mjs';
+import {lfCoderFor, monotonicLfCoderFor} from './lf-coding.mjs';
 import {writeModularAnsHistograms, buildAnsCoding, ansCodingParts} from './ans.mjs';
 import {fault} from './fault.mjs';
+import {strategyTeachingOptions} from './strategy-teach.mjs';
+import {mergedQuantField} from './quant-field-block.mjs';
 
-function searchBand({key, orderCounts, stride, by0, by1, W, quant, cfl, quantFields, quantFieldBase, mask, search}) {
+function searchBand({key, orderCounts, stride, by0, by1, W, quant, cfl, quantFields, quantFieldBase, sharpness, mask, search}) {
   const rows = by1 - by0, band = bandsHeld.get(key);
   if (!band) throw fault('JXL_INTERNAL', 'block-split:band');
   const planes = band.planes; band.planes = null;
-  const base = {components: quant.map(q => ({stride, rows, quant: q})), planes, cfl, ...(quantFields ? {quantFields, quantFieldBase} : {})};
+  const base = {components: quant.map(q => ({stride, rows, quant: q})), planes, cfl, ...(quantFields ? {quantFields, quantFieldBase} : {}), ...(sharpness ? {sharpness} : {})};
   const {chosen} = xybStrategies(base, W, rows * 8, {...search, maskWeight: mask, priceOnly: true, keepChosen: true, band: true});
   let total = 0;
   for (const b of chosen) total += 3 * (b.size + b.area);
@@ -53,7 +55,7 @@ const blockSteps = {
     const blocks = [];
     for (let i = 0; i < places.length; i += 3) blocks.push({id: places[i], bx: places[i + 1], by: places[i + 2]});
     const picture = {...image, strategyData: {blocks}}, sections = groups.map(g => {
-      const {bytes, at, pending, acc, wide} = complete(varDCTSteps(picture, {...lfPlan(effort), lfGroup: g}));
+      const {bytes, at, pending, acc, wide} = complete(varDCTSteps(picture, {...lfPlan(effort, picture), lfGroup: g}));
       return {g, bytes, at, pending, acc, wide};
     });
     return [{split: 'lf', sections}, sections.map(s => s.bytes.buffer)];
@@ -87,6 +89,7 @@ function unpack({head, levels}, into) {
 }
 
 export const pictureBlocksSplit = async function pictureBlocksSplit(data, width, height, quality, row, search, helpers, {signal, arena = false} = {}, write = null) {
+  search = strategyTeachingOptions(search);
   if (data.constructor !== Uint8Array) data = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   const stride = Math.ceil(width / 8), rows = Math.ceil(height / 8), W = stride * 8;
   const bands = splitBands(rows, helpers.length + 1, 8).map(({top, height}) => ({by0: top, by1: top + height}));
@@ -119,6 +122,7 @@ export const pictureBlocksSplit = async function pictureBlocksSplit(data, width,
     const searchOf = ({by0, by1}, k) => ask(k, {split: 'blocks', orderCounts: true, stride, by0, by1, W, quant,
       cfl: {width: cfl.width, x: part(cfl.x, by0 / 8 * cfl.width, Math.ceil(by1 / 8) * cfl.width), b: part(cfl.b, by0 / 8 * cfl.width, Math.ceil(by1 / 8) * cfl.width)},
       quantFields: image.quantFields ? image.quantFields.slice(by0 * stride, by1 * stride) : null, quantFieldBase: image.quantFieldBase,
+      sharpness: image.sharpness ? image.sharpness.slice(by0 * stride, by1 * stride) : null,
       mask: mask.slice(by0 * stride, by1 * stride), search: options});
     const searched = [];
     for (let k = bands.length - 1; k >= 0; k--) searched[k] = searchOf(bands[k], k);
@@ -129,7 +133,7 @@ export const pictureBlocksSplit = async function pictureBlocksSplit(data, width,
     const families = new Map();
     for (const b of chosen) families.set(TRANSFORMS[b.id].table, (families.get(TRANSFORMS[b.id].table) ?? 0) + 1);
     const varImage = [5, 4, 6].some(f => families.get(f) > 0 && families.get(f) < 8) ? null
-      : strategyImage(image, chosen, strategyTables(image, [0, ...new Set(chosen.map(b => b.id))], search), !!search.perceptual).image;
+      : strategyImage(image, chosen, strategyTables(image, [0, ...new Set(chosen.map(b => b.id))], search), !!search.perceptual, false, mergedQuantField(search, image)).image;
     if (varImage) {
       const byBucket = [];
       for (const list of lists) for (const {id, c3} of list.counted) {
@@ -194,7 +198,7 @@ function groupRows({key, rowsList, model, groupsX, stride, rows, buckets, lumaW}
   return [{split: 'group-rows', sections}, sections.map(s => s.bytes.buffer)];
 }
 
-const lfPlan = effort => ({modularAns: writeModularAnsHistograms, lfCoder: lfCoderFor(Math.max(5, effort))});
+const lfPlan = (effort, image) => ({modularAns: writeModularAnsHistograms, lfCoder: !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && effort === 7 && image && image.width * image.height >= 2000000 ? monotonicLfCoderFor(8) : lfCoderFor(Math.max(5, effort))});
 function askLfGroups(image, effort, bands, ask) {
   const n = vdLfGroupCount(image), workers = bands.length - 1;
   if (!workers || effort > 7 || image.alpha || image.auxiliary || !image.strategyData) return [];
@@ -207,7 +211,7 @@ function askLfGroups(image, effort, bands, ask) {
     asked.push(ask(h + 1, {split: 'lf', image: slim, places, effort, groups}).then(a => {
       const sections = [];
       for (const {g, ...section} of a.sections) sections[g] = section;
-      seedLfSections(image, lfPlan(effort), sections);
+      seedLfSections(image, lfPlan(effort, image), sections);
     }));
   }
   return asked;

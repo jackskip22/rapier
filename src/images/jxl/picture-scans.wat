@@ -148,3 +148,117 @@
     (i32.store offset=8 (local.get $stats) (local.get $low))
     (i32.store offset=12 (local.get $stats) (local.get $high))
     (i32.store offset=16 (local.get $stats) (local.get $active)))
+
+  ;; tilesFitStrip (screen-samples.mjs tilesFit): scans one strip of $rows rows ($width RGBA pixels per row at $pixels)
+  ;; across 256x256 tiles using a generation-stamped 8192-slot open-addressed table at $scratch (32 KB stamps, 32 KB keys,
+  ;; 4-byte stamp at offset 65536). Returns 1 once 5*fit >= 4*tiles, -1 once 5*(fit + tiles - checked) < 4*tiles, else fit<<1.
+  (func (export "tilesFitStrip")
+    (param $pixels i32) (param $width i32) (param $rows i32) (param $fit i32) (param $checked i32) (param $tiles i32) (param $scratch i32) (result i32)
+    (local $stride i32) (local $tx i32) (local $w i32) (local $limit i32) (local $fits i32)
+    (local $stamp i32) (local $count i32) (local $hasPrev i32) (local $prev i32)
+    (local $y i32) (local $p i32) (local $end i32) (local $k i32) (local $s i32) (local $slot i32)
+    (local.set $stride (i32.shl (local.get $width) (i32.const 2)))
+    (block $stripDone (loop $tileLoop
+      (br_if $stripDone (i32.ge_u (local.get $tx) (local.get $width)))
+      (local.set $w (i32.sub (local.get $width) (local.get $tx)))
+      (if (i32.gt_u (local.get $w) (i32.const 256)) (then (local.set $w (i32.const 256))))
+      (local.set $limit (i32.div_u (i32.mul (local.get $w) (local.get $rows)) (i32.const 20)))
+      (if (i32.eqz (local.get $limit))
+        (then (local.set $fits (i32.const 0)))
+        (else
+          (local.set $fits (i32.const 1))
+          (local.set $stamp (i32.add (i32.load offset=65536 (local.get $scratch)) (i32.const 1)))
+          (if (i32.eqz (local.get $stamp)) (then
+            (memory.fill (local.get $scratch) (i32.const 0) (i32.const 32768))
+            (local.set $stamp (i32.const 1))))
+          (i32.store offset=65536 (local.get $scratch) (local.get $stamp))
+          (local.set $count (i32.const 0))
+          (local.set $hasPrev (i32.const 0))
+          (local.set $y (i32.const 0))
+          (block $tileDone (loop $rowLoop
+            (br_if $tileDone (i32.ge_u (local.get $y) (local.get $rows)))
+            (local.set $p (i32.add (local.get $pixels) (i32.add (i32.mul (local.get $y) (local.get $stride)) (i32.shl (local.get $tx) (i32.const 2)))))
+            (local.set $end (i32.add (local.get $p) (i32.shl (local.get $w) (i32.const 2))))
+            (loop $pixLoop
+              (if (i32.lt_u (local.get $p) (local.get $end)) (then
+                (local.set $k (i32.load (local.get $p)))
+                (if (i32.eqz (i32.and (local.get $hasPrev) (i32.eq (local.get $k) (local.get $prev)))) (then
+                  (local.set $prev (local.get $k))
+                  (local.set $hasPrev (i32.const 1))
+                  (local.set $s (i32.shr_u (i32.mul (i32.xor (local.get $k) (i32.shr_u (local.get $k) (i32.const 16))) (i32.const 0x7feb352d)) (i32.const 19)))
+                  (block $probed (loop $probe
+                    (local.set $slot (i32.add (local.get $scratch) (i32.shl (local.get $s) (i32.const 2))))
+                    (if (i32.ne (i32.load (local.get $slot)) (local.get $stamp)) (then
+                      (local.set $count (i32.add (local.get $count) (i32.const 1)))
+                      (if (i32.gt_u (local.get $count) (local.get $limit)) (then (local.set $fits (i32.const 0)) (br $tileDone)))
+                      (i32.store (local.get $slot) (local.get $stamp))
+                      (i32.store offset=32768 (local.get $slot) (local.get $k))
+                      (br $probed)))
+                    (br_if $probed (i32.eq (i32.load offset=32768 (local.get $slot)) (local.get $k)))
+                    (local.set $s (i32.and (i32.add (local.get $s) (i32.const 1)) (i32.const 8191)))
+                    (br $probe)))))
+                (local.set $p (i32.add (local.get $p) (i32.const 4)))
+                (br $pixLoop))))
+            (local.set $y (i32.add (local.get $y) (i32.const 1)))
+            (br $rowLoop)))))
+      (local.set $fit (i32.add (local.get $fit) (local.get $fits)))
+      (local.set $checked (i32.add (local.get $checked) (i32.const 1)))
+      (if (i32.ge_u (i32.mul (local.get $fit) (i32.const 5)) (i32.mul (local.get $tiles) (i32.const 4)))
+        (then (return (i32.const 1))))
+      (if (i32.lt_u (i32.mul (i32.add (local.get $fit) (i32.sub (local.get $tiles) (local.get $checked))) (i32.const 5))
+                    (i32.mul (local.get $tiles) (i32.const 4)))
+        (then (return (i32.const -1))))
+      (local.set $tx (i32.add (local.get $tx) (i32.const 256)))
+      (br $tileLoop)))
+    (i32.shl (local.get $fit) (i32.const 1)))
+
+  ;; rgbaShape (capture-codec.mjs shapeOf): scans $count packed RGBA u32 words at $words, updating $flags
+  ;; (bit 0: opaque alpha == 255, bit 1: grey R == G == B) and stopping as soon as $flags reaches 0.
+  (func (export "rgbaShape") (param $words i32) (param $count i32) (param $flags i32) (result i32)
+    (local $end i32) (local $k i32) (local $v v128) (local $aMask v128) (local $gMask v128)
+    (if (i32.or (i32.eqz (local.get $flags)) (i32.le_s (local.get $count) (i32.const 0)))
+      (then (return (local.get $flags))))
+    (local.set $end (i32.add (local.get $words) (i32.shl (local.get $count) (i32.const 2))))
+    (local.set $aMask (i32x4.splat (i32.const -16777216)))
+    (local.set $gMask (i32x4.splat (i32.const 65535)))
+    (block $done
+      (loop $outer
+        (block $afterFast16
+          (br_if $afterFast16 (i32.ne (local.get $flags) (i32.const 1)))
+          (loop $fast16
+            (br_if $afterFast16 (i32.lt_u (i32.sub (local.get $end) (local.get $words)) (i32.const 64)))
+            (local.set $v (v128.and
+              (v128.and (v128.load (local.get $words)) (v128.load offset=16 (local.get $words)))
+              (v128.and (v128.load offset=32 (local.get $words)) (v128.load offset=48 (local.get $words)))))
+            (if (i32.eqz (i32x4.all_true (i32x4.eq (v128.and (local.get $v) (local.get $aMask)) (local.get $aMask))))
+              (then (return (i32.const 0))))
+            (local.set $words (i32.add (local.get $words) (i32.const 64)))
+            (br $fast16)))
+        (block $afterVec4
+          (loop $vec4
+            (br_if $done (i32.eqz (local.get $flags)))
+            (br_if $afterVec4 (i32.lt_u (i32.sub (local.get $end) (local.get $words)) (i32.const 16)))
+            (local.set $v (v128.load (local.get $words)))
+            (if (i32.and (local.get $flags) (i32.const 1)) (then
+              (if (i32.eqz (i32x4.all_true (i32x4.eq (v128.and (local.get $v) (local.get $aMask)) (local.get $aMask))))
+                (then (local.set $flags (i32.and (local.get $flags) (i32.const 2)))))))
+            (if (i32.and (local.get $flags) (i32.const 2)) (then
+              (if (v128.any_true (v128.and (v128.xor (local.get $v) (i32x4.shr_u (local.get $v) (i32.const 8))) (local.get $gMask)))
+                (then
+                  (local.set $flags (i32.and (local.get $flags) (i32.const 1)))
+                  (local.set $words (i32.add (local.get $words) (i32.const 16)))
+                  (br_if $outer (i32.eq (local.get $flags) (i32.const 1)))
+                  (br $done)))))
+            (local.set $words (i32.add (local.get $words) (i32.const 16)))
+            (br $vec4)))
+        (loop $tail
+          (br_if $done (i32.eqz (local.get $flags)))
+          (br_if $done (i32.ge_u (local.get $words) (local.get $end)))
+          (local.set $k (i32.load (local.get $words)))
+          (if (i32.ne (i32.shr_u (local.get $k) (i32.const 24)) (i32.const 255))
+            (then (local.set $flags (i32.and (local.get $flags) (i32.const 2)))))
+          (if (i32.and (i32.xor (local.get $k) (i32.shr_u (local.get $k) (i32.const 8))) (i32.const 65535))
+            (then (local.set $flags (i32.and (local.get $flags) (i32.const 1)))))
+          (local.set $words (i32.add (local.get $words) (i32.const 4)))
+          (br $tail))))
+    (local.get $flags))

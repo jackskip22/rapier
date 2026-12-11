@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import {INPLACE_QUEUE_TABLE, checkField} from './options-table.mjs';
 import {moduleRuntime} from './module-runtime.mjs';
 import {helperReservation} from './helper-reservation.mjs';
 import {fail, object, snapshotOptions, pixelLimit, webgpuSetting, blobHead, abortable, callers, admitSignal, check, isBlob} from './primitives.mjs';
@@ -48,12 +49,7 @@ const jpegBlob = blob => {
   if (typeof type !== 'string') throw fail('JXL_INPUT', 'blob.type: string');
   return type ? /^image\/p?jpe?g$/i.test(type) : blobHead(blob).then(head => head[0] === 255 && head[1] === 216, () => false);
 };
-const QUEUED = /* @__PURE__ */ new Set(['workerFactory', 'workerStartupTimeout', 'maxPendingBytes', 'maxPendingJobs']);
-const queued = (key, value) => {
-  if (key === 'workerFactory' ? typeof value !== 'function' : !(Number.isSafeInteger(value) && value > 0 && (key !== 'workerStartupTimeout' || value <= 2147483647)))
-    throw fail('JXL_OPTIONS', `Invalid ${key}; ${key === 'workerFactory' ? 'pass a function' : 'use a positive whole number'}.`);
-};
-export function inPlace(name, raw, {gpu = false, webgpu = !!gpu, pool, url, prepareOp, runtime: own} = {}) {
+export function inPlace(name, raw, {gpu = false, webgpu = !!gpu, pool, url, prepareOp, runtime: own, requiresCaller} = {}) {
   let settings = null, reservation, owner = {}, running = 0, lanes = 0, runtime = null, closing = null, retirement = null, maxJobs = Infinity, pending = 0;
   const admissions = new Set();
   const helps = !((typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_NO_HELPERS__ !== 'undefined' && __RAPIER_JXL_NO_HELPERS__ === true)) && !!(pool || own), keys = [...(webgpu ? ['webgpu'] : []), 'maxPixels', ...(helps ? ['helpers'] : [])];
@@ -75,13 +71,13 @@ export function inPlace(name, raw, {gpu = false, webgpu = !!gpu, pool, url, prep
   const configure = given => {
     const config = snapshotOptions(given, 'options');
     for (const key of Object.keys(config)) {
-      if (QUEUED.has(key)) { if (config[key] !== undefined) queued(key, config[key]); continue; }
+      if (Object.hasOwn(INPLACE_QUEUE_TABLE, key)) { checkField(key, config[key], INPLACE_QUEUE_TABLE[key]); continue; }
       if (!keys.includes(key)) throw fail('JXL_OPTIONS', `unknown option: ${key} (allowed: ${keys.join(', ')})`);
     }
     if (closing) throw fail('JXL_OPTIONS', 'closing: wait for close()');
     if (running || pending) throw fail('JXL_OPTIONS', 'configure: call active');
     const jobs = config.maxPendingJobs ?? Infinity;
-    for (const key of QUEUED) delete config[key];
+    for (const key of Object.keys(INPLACE_QUEUE_TABLE)) delete config[key];
     pixelLimit(config.maxPixels); webgpuSetting(config.webgpu);
     const helpers = !((typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_NO_HELPERS__ !== 'undefined' && __RAPIER_JXL_NO_HELPERS__ === true)) && helps ? helperReservation(config.helpers) : undefined;
     const changed = !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && reservation && (helpers?.count !== reservation.count || helpers?.memoryBytes !== reservation.memoryBytes);
@@ -120,6 +116,7 @@ export function inPlace(name, raw, {gpu = false, webgpu = !!gpu, pool, url, prep
       return run.apply(this, arguments);
     };
     const run = function (input, options) {
+      const takeInput = () => { const v = input; input = null; return v; };
       const configured = !!settings, config = settings ?? {}, helpers = reservation, heldOwner = owner,
         ending = !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) ? retirement?.promise : undefined, first = running++ === 0;
       let lane = false, canceled, interrupt, finish;
@@ -142,13 +139,13 @@ export function inPlace(name, raw, {gpu = false, webgpu = !!gpu, pool, url, prep
           admissions.delete(admission);
           const alone = running === 1;
           if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true)) {
-            lane = op !== 'prepare' && helps && !!helpers && !first && !alone && lanes < helpers.count && !hostRead;
+            lane = op !== 'prepare' && helps && !!helpers && !first && !alone && lanes < helpers.count && !hostRead && !requiresCaller?.(input);
             if (lane) lanes++;
           }
           const hooks = {signal: options.signal, onProgress: options.onProgress, onEncoded: options.onEncoded,
             maxPixels: config.maxPixels, webgpu: config.webgpu, helpers, owner: heldOwner, owned: false, lane, alone};
-          const result = await (!configured ? fn.call(this, input, options) : op !== 'prepare' ? live().run(op, input, options, hooks) : !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (helps && helpers || gpu && config.webgpu === 'required')
-            ? live().prepare(input ?? prepareOp, {webgpu: config.webgpu, owner: heldOwner, helpers}) : fn.call(this, input));
+          const result = await (!configured ? fn.call(this, takeInput(), options) : op !== 'prepare' ? live().run(op, takeInput(), options, hooks) : !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (helps && helpers || gpu && config.webgpu === 'required')
+            ? live().prepare(takeInput() ?? prepareOp, {webgpu: config.webgpu, owner: heldOwner, helpers}) : fn.call(this, takeInput()));
           if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && ending) await abortable(ending, options.signal);
           check(options.signal);
           return result;

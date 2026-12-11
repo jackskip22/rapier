@@ -586,7 +586,7 @@ function willQuotedWhere(stack) {
 }
 
 function willLeaf(stack) {
-	const kind = stack[stack.length - 1]?.kind;
+	const kind = stack.at(-1)?.kind;
 	return kind === 'fence' || kind === 'pre' || kind === 'html' || kind === 'raw';
 }
 
@@ -608,7 +608,7 @@ export function quotedWillSpan(source, spans) {
 		const blank = /^[ \t]*$/.test(line.text);
 		let closedHere = false;
 		while (stack.length) {
-			const top = stack[stack.length - 1];
+			const top = stack.at(-1);
 			if (top.kind === 'html' && blank) { stack.pop(); continue; }
 			if (top.kind === 'fence' && willFenceCloses(line.text, top)) { stack.pop(); closedHere = true; continue; }
 			break;
@@ -624,7 +624,7 @@ export function quotedWillSpan(source, spans) {
 			const where = willQuotedWhere(stack);
 			if (where) places.set(line.start, where);
 		}
-		const top = stack[stack.length - 1];
+		const top = stack.at(-1);
 		if (top?.kind === 'pre' && willRawCloses({tag: 'pre'}, line.text)) stack.pop();
 		else if (top?.kind === 'raw' && willRawCloses(top, line.text)) stack.pop();
 		else if (top?.kind === 'html' && !blank) willUpdateTags(top, line.text);
@@ -632,7 +632,7 @@ export function quotedWillSpan(source, spans) {
 			const inner = willQuoteInner(line.text);
 			const body = inner == null ? line.text : inner;
 			const inQuote = inner != null;
-			if (inQuote && stack[stack.length - 1]?.kind !== 'quote') stack.push({kind: 'quote'});
+			if (inQuote && stack.at(-1)?.kind !== 'quote') stack.push({kind: 'quote'});
 			const fence = willFenceOpen(body);
 			if (fence) stack.push({kind: 'fence', ...fence, inQuote});
 			else {
@@ -640,8 +640,8 @@ export function quotedWillSpan(source, spans) {
 				if (html) stack.push({...html, inQuote});
 				else if (!inQuote) {
 					const item = willListItem(line.text);
-					if (item && stack[stack.length - 1]?.kind !== 'list') stack.push({kind: 'list', content: item.content});
-					else if (item && stack[stack.length - 1]?.kind === 'list' && item.content > stack[stack.length - 1].content) stack.push({kind: 'list', content: item.content});
+					if (item && stack.at(-1)?.kind !== 'list') stack.push({kind: 'list', content: item.content});
+					else if (item && stack.at(-1)?.kind === 'list' && item.content > stack.at(-1).content) stack.push({kind: 'list', content: item.content});
 				}
 			}
 		}

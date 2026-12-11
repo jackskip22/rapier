@@ -4,6 +4,7 @@
 
 <div class="settings-edge-swipe" id="settings-edge-swipe" aria-hidden="true"></div>
 
+<!-- RAPIER_EMBED_BEGIN -->
 <div class="embed-status" id="embed-status" role="status" aria-live="polite" hidden>
 	<strong id="embed-status-title"></strong>
 	<span id="embed-status-detail"></span>
@@ -13,6 +14,7 @@
 	<strong>Rapier can’t open in this frame.</strong>
 	<span id="embed-refused-message">A site that hosts Rapier frames rapier.html?embed=1 and connects to it.</span>
 </template></div>
+<!-- RAPIER_EMBED_END -->
 
 <!-- ════════ -->
 <header class="top-bar">
@@ -123,6 +125,7 @@
 	</div>
 </header>
 
+<!-- RAPIER_FIND_BEGIN -->
 <!-- ── Find bar (hidden until search is opened). -->
 <div class="find-bar" id="find-bar" role="search" aria-label="find in page" hidden>
 	<input type="text" class="find-input" id="find-input" aria-label="find text"
@@ -148,6 +151,7 @@
 	<button type="button" class="replace-all-btn" data-action="replace-all">replace all</button>
 </div>
 <!-- RAPIER_EDITOR_ONLY_END -->
+<!-- RAPIER_FIND_END -->
 
 <!-- RAPIER_EDITOR_ONLY_BEGIN -->
 <!-- ── Editing toolbar ────────-->
@@ -262,12 +266,12 @@
 </div>
 
 <!-- The native font menu lends focus to the selection's attached strip. -->
-<div class="font-picker" id="font-picker" role="group" aria-label="font">
+<div class="font-picker" id="font-picker" popover="auto" role="group" aria-label="font">
 	<select id="font-picker-select" aria-label="Font for selected text" tabindex="-1"></select>
 </div>
 
 <!-- ── Text style derivative strip ────────-->
-<div class="heading-picker" id="heading-picker" role="menu" aria-label="text style">
+<div class="heading-picker" id="heading-picker" popover="auto" role="menu" aria-label="text style">
 	<button type="button" tabindex="-1" role="menuitem" class="fmt-btn fmt-btn--sm" data-cmd="p" data-action="pick-style" data-command="format.paragraph" data-tip="paragraph" aria-label="paragraph">P</button>
 	<button type="button" tabindex="-1" role="menuitem" class="fmt-btn fmt-btn--sm" data-cmd="h1" data-action="pick-style" data-command="format.heading-1" data-tip="heading 1" aria-label="heading 1">H1</button>
 	<button type="button" tabindex="-1" role="menuitem" class="fmt-btn fmt-btn--sm" data-cmd="h2" data-action="pick-style" data-command="format.heading-2" data-tip="heading 2" aria-label="heading 2">H2</button>
@@ -278,7 +282,7 @@
 </div>
 
 <!-- ── Text colour derivative strip. The stored value is always the literal hex; a name here is only a label. -->
-<div class="color-picker" id="color-picker" role="menu" aria-label="text color">
+<div class="color-picker" id="color-picker" popover="auto" role="menu" aria-label="text color">
 	<button type="button" tabindex="-1" role="menuitemradio" aria-checked="false" class="fmt-btn" data-cmd="color-red" data-action="pick-color" data-value="#b32034" data-tip="red" aria-label="red text color"><span class="color-swatch color-swatch--red" aria-hidden="true"></span></button>
 	<button type="button" tabindex="-1" role="menuitemradio" aria-checked="false" class="fmt-btn" data-cmd="color-orange" data-action="pick-color" data-value="#c2410c" data-tip="orange" aria-label="orange text color"><span class="color-swatch color-swatch--orange" aria-hidden="true"></span></button>
 	<button type="button" tabindex="-1" role="menuitemradio" aria-checked="false" class="fmt-btn" data-cmd="color-gold" data-action="pick-color" data-value="#865818" data-tip="gold" aria-label="gold text color"><span class="color-swatch color-swatch--gold" aria-hidden="true"></span></button>
@@ -296,7 +300,7 @@
 </div>
 
 <!-- ── Highlight strip. A colour writes `<mark style="background-color:…">`; plain highlight writes `==`. -->
-<div class="highlight-picker" id="highlight-picker" role="menu" aria-label="highlight color" aria-orientation="horizontal">
+<div class="highlight-picker" id="highlight-picker" popover="auto" role="menu" aria-label="highlight color" aria-orientation="horizontal">
 	<button type="button" tabindex="-1" role="menuitemradio" aria-checked="false" class="fmt-btn" data-cmd="highlight-default" data-action="pick-highlight" data-value="default" data-tip="default highlight" aria-label="default highlight"><span class="highlight-swatch highlight-swatch--default" aria-hidden="true"></span></button>
 	<button type="button" tabindex="-1" role="menuitemradio" aria-checked="false" class="fmt-btn" data-cmd="highlight-green" data-action="pick-highlight" data-value="green" data-tip="green highlight" aria-label="green highlight"><span class="highlight-swatch highlight-swatch--green" aria-hidden="true"></span></button>
 	<button type="button" tabindex="-1" role="menuitemradio" aria-checked="false" class="fmt-btn" data-cmd="highlight-red" data-action="pick-highlight" data-value="red" data-tip="red highlight" aria-label="red highlight"><span class="highlight-swatch highlight-swatch--red" aria-hidden="true"></span></button>
@@ -336,7 +340,7 @@
 </div>
 
 <!-- ── Divider style derivative strip ────────-->
-<div class="hr-style-picker" id="hr-style-picker" role="menu" aria-label="divider style">
+<div class="hr-style-picker" id="hr-style-picker" popover="auto" role="menu" aria-label="divider style">
 	<button type="button" tabindex="-1" role="menuitem" class="fmt-btn" data-action="pick-divider" data-value="divider-dash" data-tip="solid line (---)" aria-label="solid line divider">
 		<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="12" x2="21" y2="12"/></svg>
 	</button>
@@ -385,6 +389,7 @@
 </section>
 
 <!-- RAPIER_EDITOR_ONLY_BEGIN -->
+<!-- RAPIER_COMPARE_BEGIN -->
 <!-- Read-only one-column comparison surface. -->
 <section class="compare-mode" id="compare-mode" aria-label="file comparison">
 	<div class="compare-summary" id="compare-summary">
@@ -403,17 +408,14 @@
 	<div class="compare-state" id="compare-state" data-visible="false"></div>
 	<div class="compare-content" id="compare-content"></div>
 </section>
+<!-- RAPIER_COMPARE_END -->
 <!-- RAPIER_EDITOR_ONLY_END -->
 
 <!-- ── Fast-scroll indicator. -->
 <button type="button" class="scroll-fab" id="scroll-fab" aria-label="headings, declarations or line, and fast scroll"><span class="scroll-fab__mark" id="scroll-fab-mark" aria-hidden="true"></span><span class="scroll-fab__acorn" id="scroll-fab-acorn" hidden aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-acorn"></use></svg></span></button>
 <div class="scroll-fab-label" id="scroll-fab-label" aria-hidden="true"></div>
-<!-- The agent's line beside the circle: who, then one sentence; tapped to open the panel it belongs to, with Undo when the
-		 agent has finished. It stands in the DOM from boot so what it says is announced where it already was, and it is
-		 `hidden` with nothing to say. -->
-<div class="agent-note" id="agent-note" hidden role="status" aria-live="polite" aria-atomic="true"><button type="button" class="agent-note__open" id="agent-note-open"><span class="agent-note__who"></span><span class="agent-note__said"></span></button><button type="button" class="agent-note__undo" id="agent-note-paint" hidden>paint</button><button type="button" class="agent-note__undo" id="agent-note-undo" hidden>undo</button><button type="button" class="agent-note__undo" id="agent-note-go" hidden>see it</button></div>
 <!-- ════════ -->
-<div class="settings-overlay" id="settings-overlay" inert aria-hidden="true">
+<dialog class="settings-overlay" id="settings-overlay" inert aria-hidden="true" role="dialog" aria-labelledby="settings-panel-title">
 
 	<div class="settings-panel" id="settings-panel"
 			 role="dialog" aria-modal="true" aria-labelledby="settings-panel-title" tabindex="-1">
@@ -497,10 +499,13 @@
 				</div>
 				<!-- RAPIER_EDITOR_ONLY_END -->
 
+				<!-- SHARE (this document through the system share, and the copies) and EXPORT (every file Rapier writes), with no
+				     export title. -->
 				<div class="settings-action-pair">
-					<button type="button" class="settings-action-btn" id="settings-share-btn" hidden
+					<button type="button" class="settings-action-btn" id="settings-share-btn"
 									data-action="open-share-menu">share</button>
-					<button type="button" class="settings-action-btn" data-action="open-copy-menu">copy</button>
+					<button type="button" class="settings-action-btn" id="settings-export-btn"
+									data-action="open-export-menu">export</button>
 				</div>
 
 				<!-- RAPIER_EDITOR_ONLY_BEGIN -->
@@ -509,86 +514,8 @@
 				<!-- RAPIER_EDITOR_ONLY_END -->
 			</div>
 
-			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
-			<!-- The row under compare: the JPEG XL converter's picture under the left column, on the axis of
-			     new, save and share, and Draw's brush under the right, on the axis of open, save as and copy, each at the stroke of
-			     the view icons above with equal air above and below. JPEG XL opens the converter /jxl shows; Draw opens a fresh
-			     canvas exactly as /draw does, and the address stays where it is. -->
-			<div class="settings-door-row" id="settings-door-row">
-				<button type="button" class="settings-draw-btn settings-jxl-btn" id="settings-jxl-btn" data-action="open-jxl" aria-label="JPEG XL" data-tip="JPEG XL">
-					<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-				</button>
-				<button type="button" class="settings-draw-btn" id="settings-draw-btn" data-action="open-draw" aria-label="draw a picture" data-tip="draw">
-					<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21v-4a4 4 0 1 1 4 4h-4"/><path d="M21 3a16 16 0 0 0-12.8 10.2"/><path d="M21 3a16 16 0 0 1-10.2 12.8"/><path d="M10.6 9a9 9 0 0 1 4.4 4.4"/></svg>
-				</button>
-			</div>
-
-			<div id="settings-upload-section" hidden>
-				<div class="settings-section__title">upload</div>
-				<div class="settings-action-row">
-					<button type="button" class="settings-action-btn" data-action="upload-document">upload</button>
-				</div>
-			</div>
-			<!-- RAPIER_EDITOR_ONLY_END -->
-
-			<!-- Export -->
-			<div class="settings-section__title">export</div>
-			<div class="settings-action-row">
-				<!-- RAPIER_EDITOR_ONLY_BEGIN -->
-				<button type="button" class="settings-action-btn" data-action="export-html">.html</button>
-				<!-- RAPIER_EDITOR_ONLY_END -->
-				<button type="button" class="settings-action-btn" data-action="export-pdf">.pdf</button>
-				<!-- RAPIER_EDITOR_ONLY_BEGIN -->
-				<button type="button" class="settings-action-btn" id="settings-export-docx-btn"
-								data-action="export-docx">.docx</button>
-				<!-- RAPIER_EDITOR_ONLY_END -->
-				<button type="button" class="settings-action-btn" data-action="export-txt">.txt</button>
-			</div>
-
-			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
-			<!-- Read only — a persisted preference; the engine owns enforcement. -->
-			<div class="settings-section__title">read only</div>
-			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-read-only" data-switch="readOnly" role="group" aria-label="read only" style="width:100%;margin-bottom:var(--space-4)">
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="off" style="flex:1;width:auto">OFF</button>
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="on" style="flex:1;width:auto">ON</button>
-			</div>
-			<!-- RAPIER_EDITOR_ONLY_END -->
-
-
-
-			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
-			<div class="settings-section__title">feedback</div>
-			<div class="settings-action-row">
-				<button type="button" class="settings-action-btn" id="feedback-report-open">report</button>
-			</div>
-			<!-- RAPIER_EDITOR_ONLY_END -->
-
-			<!-- RAPIER_NOTES_BEGIN -->
-			<div id="settings-notes-section">
-				<div class="navigator-title-row" style="margin-bottom:var(--space-2)">
-					<div class="settings-section__title" style="margin:0;padding:0">notes</div>
-					<button type="button" class="settings-info-btn settings-info-btn--hang" id="notes-info" data-action="information" data-value="notes" aria-label="about notes" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button>
-				</div>
-				<div class="settings-action-row">
-					<button type="button" class="settings-action-btn" id="notes-open-btn" data-action="notes-open" hidden>open</button>
-					<button type="button" class="settings-action-btn" id="notes-beside-btn" data-action="notes-beside" aria-pressed="false" hidden>beside</button>
-				</div>
-				<button type="button" class="settings-action-btn rapier-notes-sync rapier-cloudflare" id="notes-sync-btn" data-action="notes-sync" hidden>SIGN IN WITH CLOUDFLARE</button>
-				<button type="button" class="settings-action-btn rapier-notes-sync-other" id="notes-sync-other-btn" data-action="notes-sync-other" hidden>other sync options</button>
-			</div>
-			<div id="settings-start-section" hidden>
-				<div class="settings-section__title">start in</div>
-				<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-start-in" data-switch="startIn" role="group" aria-label="start in" style="width:100%;margin-bottom:var(--space-4)">
-					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="editor" style="flex:1;width:auto">EDITOR</button>
-					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="notes" style="flex:1;width:auto">NOTES</button>
-					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="paint" style="flex:1;width:auto">PAINT</button>
-				</div>
-			</div>
-			<!-- RAPIER_NOTES_END -->
-
-			<!-- Theme -->
-			<div class="settings-section__title">theme</div>
-			<div class="theme-switcher" id="switch-theme" data-switch="theme" role="group" aria-label="theme" style="width:100%;margin-bottom:var(--space-4)">
+			<!-- Theme: no title, 48 px under COMPARE, 48 px above the mode switch. -->
+			<div class="theme-switcher" id="switch-theme" data-switch="theme" role="group" aria-label="theme" style="display:flex;width:100%;margin-top:calc(var(--space-8) + var(--space-4));margin-bottom:calc(var(--space-8) + var(--space-4) - var(--space-3))">
 				<button type="button" class="theme-switcher__btn" data-theme-val="system"
 								data-action="switch" data-value="system"
 								title="system" aria-label="system theme" style="flex:1">
@@ -620,6 +547,88 @@
 				</button>
 			</div>
 
+			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
+			<!-- Five-part mode switch under the theme switcher: tap switches mode. Rapier opens in the mode it was last in. -->
+			<div class="settings-mode-row" id="settings-mode-row">
+				<div class="mode-switch" role="radiogroup" aria-label="mode">
+					<button type="button" class="mode-switch__btn" id="settings-docs-btn"
+									role="radio" aria-checked="true" data-active tabindex="0"
+									data-action="open-docs" data-mode="docs">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2.5" width="14" height="19" rx="1"/><path d="M8.5 8h7M8.5 12h7M8.5 16h5"/></svg>
+						<span>docs</span>
+					</button>
+					<button type="button" class="mode-switch__btn" id="settings-notes-btn"
+									role="radio" aria-checked="false" tabindex="-1"
+									data-action="notes-open" data-mode="notes">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="10"/><rect x="3" y="15.5" width="7.5" height="5.5"/><rect x="13.5" y="3" width="7.5" height="5.5"/><rect x="13.5" y="11" width="7.5" height="10"/></svg>
+						<span>notes</span>
+					</button>
+					<button type="button" class="mode-switch__btn" id="settings-draw-btn"
+									role="radio" aria-checked="false" tabindex="-1"
+									data-action="open-draw" data-mode="draw">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21v-4a4 4 0 1 1 4 4h-4"/><path d="M21 3a16 16 0 0 0-12.8 10.2"/><path d="M21 3a16 16 0 0 1-10.2 12.8"/><path d="M10.6 9a9 9 0 0 1 4.4 4.4"/></svg>
+						<span>draw</span>
+					</button>
+					<button type="button" class="mode-switch__btn" id="settings-sign-btn"
+									role="radio" aria-checked="false" tabindex="-1"
+									data-action="open-sign" data-mode="sign">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 15.5c1.6-.4 2.6-7.2 4.2-8.4 1.3-1 .6 7.4 2.4 6.8 1.3-.4 1.7-4.4 3-4.4 1 0 .9 3.6 2.1 3.6 1.2 0 2-2.3 3.4-2.6"/><path d="M4 19.5h16"/></svg>
+						<span>sign</span>
+					</button>
+					<button type="button" class="mode-switch__btn" id="settings-jxl-btn"
+									role="radio" aria-checked="false" tabindex="-1"
+									data-action="open-jxl" data-mode="jxl">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+						<span>JPEG XL</span>
+					</button>
+				</div>
+			</div>
+
+			<!-- RAPIER_EDITOR_ONLY_END -->
+
+			<!-- RAPIER_NOTES_BEGIN -->
+			<!-- Sync buttons under the mode switch: Apple, Microsoft, Cloudflare, other sync options. -->
+			<div id="settings-notes-section">
+				<button type="button" class="settings-action-btn rapier-apple" id="notes-sync-apple-btn" data-action="notes-sync-apple" hidden><svg class="rapier-apple__logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>SIGN IN WITH APPLE</button>
+				<button type="button" class="settings-action-btn rapier-microsoft" id="notes-sync-microsoft-btn" data-action="notes-sync-microsoft" hidden><svg class="rapier-microsoft__logo" viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>SIGN IN WITH MICROSOFT</button>
+				<button type="button" class="settings-action-btn rapier-notes-sync rapier-cloudflare" id="notes-sync-btn" data-action="notes-sync" hidden>SIGN IN WITH CLOUDFLARE</button>
+				<button type="button" class="settings-action-btn rapier-notes-sync-other" id="notes-sync-other-btn" data-action="notes-sync-other" hidden>other sync options</button>
+			</div>
+			<!-- RAPIER_NOTES_END -->
+
+			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
+			<div id="settings-upload-section" hidden>
+				<div class="settings-section__title">upload</div>
+				<div class="settings-action-row">
+					<button type="button" class="settings-action-btn" data-action="upload-document">upload</button>
+				</div>
+			</div>
+			<!-- RAPIER_EDITOR_ONLY_END -->
+
+			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
+			<!-- Read only — a persisted preference; the engine owns enforcement. -->
+			<div class="settings-section__title">read only</div>
+			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-read-only" data-switch="readOnly" role="group" aria-label="read only" style="width:100%;margin-bottom:var(--space-4)">
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="off" style="flex:1;width:auto">OFF</button>
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="on" style="flex:1;width:auto">ON</button>
+			</div>
+			<!-- RAPIER_EDITOR_ONLY_END -->
+
+
+
+			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
+			<div class="settings-section__title">feedback</div>
+			<div class="settings-action-row">
+				<button type="button" class="settings-action-btn" id="feedback-report-open">report</button>
+			</div>
+			<!-- RAPIER_EDITOR_ONLY_END -->
+
+			<!-- RAPIER_NOTES_BEGIN -->
+			<div class="settings-action-row" id="settings-notes-beside-row">
+				<button type="button" class="settings-action-btn" id="notes-beside-btn" data-action="notes-beside" aria-pressed="false" hidden>beside</button>
+			</div>
+			<!-- RAPIER_NOTES_END -->
+
 			<!-- Accent colour — one button per preset, stamped at mount. -->
 			<div class="settings-section__title">accent</div>
 			<div class="swatches" id="accent-swatches" data-switch="accent" role="group" aria-label="accent color" style="margin-bottom:var(--space-4)"></div>
@@ -646,6 +655,16 @@
 				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="collapsed" style="flex:1;width:auto">COLLAPSE</button>
 				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="expanded" style="flex:1;width:auto">EXPAND</button>
 			</div>
+
+			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
+			<!-- Markdown shortcuts: typed `*a*`, `**a**`, `# `, `- ` and `> ` become their formatting in the rich view while this is on (the default),
+			     a title over OFF and ON as read aloud's. -->
+			<div class="settings-section__title">markdown shortcuts</div>
+			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-markdown-shortcuts" data-switch="markdownShortcuts" role="group" aria-label="markdown shortcuts" style="width:100%;margin-bottom:var(--space-4)">
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="false" style="flex:1;width:auto">OFF</button>
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true" style="flex:1;width:auto">ON</button>
+			</div>
+			<!-- RAPIER_EDITOR_ONLY_END -->
 
 			<!-- Layout — Rapier's own live layout, or Plain (rung 0: no width/place/turn/align applied). Folded like code,
 			     closed until opened. -->
@@ -960,14 +979,14 @@
 
 		</div><!-- /.settings-panel__body -->
 	</div><!-- /.settings-panel -->
-</div><!-- /.settings-overlay -->
+</dialog><!-- /.settings-overlay -->
 
 <!-- ════════ -->
 <!-- The privacy policy and the terms, one page of few words, inside the page itself: rapier.website/privacy is a
      door like /notes (_redirects rewrites it to this page; the boot opens this sheet), the About section's PRIVACY
      button opens it too, and the plugin's PRIVACY.md is written from these words (tools/stage-plugin.mjs). -->
-<div class="settings-overlay restore-modal-overlay" id="privacy-overlay" inert aria-hidden="true"
-		 role="dialog" aria-modal="true" aria-labelledby="privacy-title">
+<dialog class="settings-overlay restore-modal-overlay" id="privacy-overlay" inert aria-hidden="true"
+		 role="dialog" aria-labelledby="privacy-title">
 	<div class="settings-panel licenses-panel privacy-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -1001,6 +1020,7 @@
 				<p>Hosted exports keep an unchanged file copy. A download link lasts up to 24 hours within the workspace's
 					lifetime, and is revoked when you delete the workspace or disconnect agents. Expired copies are cleared on
 					the next workspace update or deletion.</p>
+				<p>A signing link stores only the locked signature on rapier.website for the chosen time, and nobody, Rapier included, can read it.</p>
 				<p>Cloudflare serves the page and door and sees what web requests show.</p>
 				<h3 class="licenses-given">terms</h3>
 				<p>Rapier is free software. The editor is AGPL-3.0-only. The Markdown standard and embed helper are MIT.
@@ -1009,7 +1029,7 @@
 			</div></template>
 		</div>
 	</div>
-</div>
+</dialog>
 
 <!-- ════════ -->
 <!-- The commercial licence page, inside the page itself: rapier.website/commercial is a door like /privacy (_redirects
@@ -1017,9 +1037,10 @@
      licences sheet's "commercial licensing" line. The three slots are filled at build time from commercial-checkout.json
      (tools/commercial-page.mjs); a checkout is one plain https link, never a script, frame or form. The document profile
      drops the sheet, and the ChatGPT copy is packed without it: no purchase link rides there. -->
+<!-- RAPIER_DEFERRED_UI_BEGIN -->
 <!-- RAPIER_COMMERCIAL_BEGIN -->
-<div class="settings-overlay restore-modal-overlay" id="commercial-overlay" inert aria-hidden="true"
-		 role="dialog" aria-modal="true" aria-labelledby="commercial-title">
+<dialog class="settings-overlay restore-modal-overlay" id="commercial-overlay" inert aria-hidden="true"
+		 role="dialog" aria-labelledby="commercial-title">
 	<div class="settings-panel licenses-panel commercial-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -1041,7 +1062,10 @@
 				<p class="licenses-subtitle">US$5,000 once</p>
 				<p>The same, with no credit.</p>
 				<!-- WHITELABEL_CHECKOUT -->
-				<p>Each license covers one organization and all its products. No royalties, seats or renewals. Future releases are included; support is not.</p>
+				<h3 class="licenses-given">Non-profits and schools</h3>
+				<p class="licenses-subtitle">Free</p>
+				<p>The Commercial license at no cost for verified non-profits, charities and schools, with the same credit. Email hello@rapier.website from your organization's domain with its legal name, website and registration or accreditation.</p>
+				<p>Each license covers one organization and all its products. No royalties, seats or renewals. Future releases are included. Support is not.</p>
 				<!-- AGREEMENT_LINK -->
 				<div class="licenses-links">
 					<a class="licenses-link" href="mailto:hello@rapier.website">hello@rapier.website</a>
@@ -1049,11 +1073,12 @@
 			</div></template>
 		</div>
 	</div>
-</div>
+</dialog>
 <!-- RAPIER_COMMERCIAL_END -->
+<!-- RAPIER_DEFERRED_UI_END -->
 
-<div class="settings-overlay restore-modal-overlay" id="licenses-overlay" inert aria-hidden="true"
-		 role="dialog" aria-modal="true" aria-labelledby="licenses-title">
+<dialog class="settings-overlay restore-modal-overlay" id="licenses-overlay" inert aria-hidden="true"
+		 role="dialog" aria-labelledby="licenses-title">
 	<div class="settings-panel licenses-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -2135,7 +2160,7 @@ SOFTWARE.</pre>
 			<p class="licenses-note">Open a row for its full license. The optional ones are not in this file: they load, pinned, only when a document or a person asks for them.</p>
 		</div>
 	</div>
-</div>
+</dialog>
 
 <!-- Hidden file inputs for picker fallback and Android WebView chooser -->
 <input type="file" id="file-input" aria-label="open document" style="display:none">
@@ -2200,168 +2225,158 @@ SOFTWARE.</pre>
 
 <!-- ════════ -->
 <!-- RAPIER_EDITOR_ONLY_BEGIN -->
-<div class="settings-overlay pro-sheet-overlay" id="pro-sheet-overlay" inert aria-hidden="true">
-	<div class="pro-sheet" role="dialog" aria-modal="true" aria-labelledby="pro-sheet-title">
+<!-- PRO_CHECKOUT -->
+<!-- RAPIER_DEFERRED_UI_BEGIN -->
+<dialog class="settings-overlay pro-sheet-overlay" id="pro-sheet-overlay" inert aria-hidden="true" role="dialog" aria-labelledby="pro-sheet-title">
+	<div class="pro-sheet">
 		<div class="pro-sheet__body">
 			<p id="pro-sheet-title" class="pro-sheet__feature">Rapier Pro</p>
 			<p class="pro-sheet__copy" id="pro-sheet-copy"></p>
 			<ul class="pro-sheet__list" id="pro-sheet-list"></ul>
 			<button type="button" class="pro-sheet__buy" id="pro-sheet-buy" data-action="pro-buy">get Rapier Pro</button>
+			<div class="pro-sheet__apps" id="pro-sheet-watercolor" hidden></div>
+			<div class="pro-sheet__restore" id="pro-sheet-restore-row" hidden>
+				<input class="navigator-outline-filter" id="pro-sheet-input" type="text" maxlength="512" autocomplete="email"
+					autocapitalize="off" spellcheck="false" aria-label="email or license key" placeholder="email or license key">
+				<input class="navigator-outline-filter" id="pro-sheet-receipt" type="text" maxlength="40" autocomplete="off"
+					autocapitalize="characters" spellcheck="false" aria-label="receipt number" placeholder="receipt number">
+			</div>
 			<button type="button" class="pro-sheet__secondary" id="pro-sheet-restore" data-action="pro-restore">restore purchase</button>
 			<button type="button" class="pro-sheet__secondary" data-action="pro-close">not now</button>
 			<p class="pro-sheet__status" id="pro-sheet-status" role="status" aria-live="polite"></p>
 		</div>
 	</div>
-</div>
+</dialog>
 <!-- RAPIER_EDITOR_ONLY_END -->
 
 <!-- ════════ -->
-<!-- RAPIER_EDITOR_ONLY_BEGIN -->
-<div class="settings-overlay restore-modal-overlay" id="export-overlay" inert aria-hidden="true"
-		 role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+<!-- EXPORT: every way Rapier exports a document, in plain groups. The packed editor builds
+     this sheet in editor/share-part.js; the reader keeps text and PDF. -->
+<dialog class="settings-overlay restore-modal-overlay" id="export-overlay" inert aria-hidden="true"
+		 role="dialog" aria-labelledby="export-modal-title">
 	<div class="settings-panel export-choice-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
-				<h2 id="export-modal-title" class="settings-section__title">html</h2>
-				<button type="button" class="settings-info-btn settings-info-btn--hang" id="export-info" data-action="information" data-value="export-html" aria-label="about html export" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button>
-				<button type="button" class="navigator-close" data-action="close-export" aria-label="close HTML export">
+				<h2 id="export-modal-title" class="settings-section__title">export</h2>
+				<button type="button" class="settings-info-btn settings-info-btn--hang" id="export-info" data-action="information" data-value="export" aria-label="about exporting" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button>
+				<button type="button" class="navigator-close" data-action="close-export" aria-label="close export choices">
 					<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
 				</button>
 			</div>
 			<div class="export-choice-list">
-				<button type="button" class="export-choice" data-action="export-choice" data-value="html-publishing">
-					<span class="export-choice__label">publishing html</span>
-				</button>
-				<button type="button" class="export-choice" data-action="export-choice" data-value="html-standalone">
-					<span class="export-choice__label">standalone web page</span>
-				</button>
+				<div class="export-group" id="export-group-documents">
+					<h3 class="export-group__title">documents</h3>
+					<button type="button" class="export-choice" data-action="export-choice" data-value="md">
+						<span class="export-choice__label">Markdown <span class="export-choice__ext">(.md)</span></span>
+						<span class="export-choice__description">Opens in any Markdown app.</span>
+					</button>
+					<button type="button" class="export-choice" data-action="export-choice" data-value="docx">
+						<span class="export-choice__label">Word <span class="export-choice__ext">(.docx)</span></span>
+					</button>
+					<button type="button" class="export-choice" data-action="export-choice" data-value="pdf">
+						<span class="export-choice__label">PDF <span class="export-choice__ext">(.pdf)</span></span>
+					</button>
+					<button type="button" class="export-choice" data-action="export-choice" data-value="txt">
+						<span class="export-choice__label">Text <span class="export-choice__ext">(.txt)</span></span>
+					</button>
+				</div>
+				<div class="export-group" id="export-group-web">
+					<h3 class="export-group__title">web</h3>
+					<div class="export-choice-card" id="export-web-card">
+						<button type="button" class="export-choice" id="export-web-page" data-action="export-choice" data-value="html-page">
+							<span class="export-choice__label">HTML page <span class="export-choice__ext">(.html)</span></span>
+							<span class="export-choice__description">Opens in any browser offline.</span>
+						</button>
+						<button type="button" class="export-choice-toggle" data-ledger-choice="authorship" aria-pressed="false">
+							<span class="export-choice-toggle__label">Authors: <span class="export-choice-toggle__state">OFF</span></span>
+						</button>
+						<button type="button" class="export-choice-toggle" data-ledger-choice="history" aria-pressed="false">
+							<span class="export-choice-toggle__label">History: <span class="export-choice-toggle__state">OFF</span></span>
+						</button>
+						<p id="share-ledger-authors" class="export-choice__description"></p>
+						<button type="button" class="export-choice-toggle" id="share-image-compat-toggle" aria-pressed="false">
+							<span class="export-choice-toggle__text">
+								<span class="export-choice-toggle__label">Image compatibility mode: <span class="export-choice-toggle__state">OFF</span></span>
+								<span class="export-choice-toggle__hint">(much larger files)</span>
+							</span>
+						</button>
+					</div>
+					<button type="button" class="export-choice" data-action="export-choice" data-value="html-editor">
+						<span class="export-choice__label">Portable editor <span class="export-choice__ext">(.rapier.html)</span></span>
+						<span class="export-choice__description">Rapier with your document inside, in one file. Opens in any browser offline.</span>
+					</button>
+					<button type="button" class="export-choice" data-action="export-choice" data-value="html-publishing">
+						<span class="export-choice__label">Publishing HTML <span class="export-choice__ext">(.html)</span></span>
+					</button>
+				</div>
+				<div class="export-group" id="export-group-copy">
+					<h3 class="export-group__title">copy</h3>
+					<button type="button" class="export-choice" data-action="copy-choice" data-value="markdown">
+						<span class="export-choice__label">Copy Markdown</span>
+					</button>
+					<button type="button" class="export-choice" data-action="copy-choice" data-value="plain">
+						<span class="export-choice__label">Copy plain text</span>
+					</button>
+					<button type="button" class="export-choice-toggle export-choice-toggle--quiet" id="copy-markdown-pandoc-toggle"
+									data-action="toggle-pandoc-dialect" aria-pressed="false">
+						<span class="export-choice-toggle__text">
+							<span class="export-choice-toggle__label">for pandoc and quarto</span>
+						</span>
+						<span class="export-choice-toggle__state">OFF</span>
+					</button>
+				</div>
+				<div class="export-group" id="export-group-more">
+					<h3 class="export-group__title">more</h3>
+					<button type="button" class="export-choice" id="share-live-document">
+						<span class="export-choice__label">Collaborate live</span>
+						<span class="export-choice__description">Write or draw together with a private link.</span>
+					</button>
+					<button type="button" class="export-choice" id="share-quote-card" aria-disabled="true" data-action="share-choice" data-value="card">
+						<span class="export-choice__label">Quote card <span class="export-choice__ext">(.png)</span></span>
+						<span class="export-choice__description">Turns selected text into a picture.</span>
+					</button>
+					<button type="button" class="export-choice" id="share-agent" data-action="share-choice" data-value="agent">
+						<span class="export-choice__label">Your agent</span>
+						<span class="export-choice__description">Share document with your AI assistant.</span>
+					</button>
+					<button type="button" class="export-choice" id="share-send-back" data-action="share-choice" data-value="return" hidden>
+						<span class="export-choice__label">Send back</span>
+						<span class="export-choice__description" id="share-send-back-status" aria-live="polite"></span>
+					</button>
+				</div>
 			</div>
 		</div>
 	</div>
-</div>
-<!-- RAPIER_EDITOR_ONLY_END -->
+</dialog>
 
 <!-- ════════ -->
-<div class="settings-overlay restore-modal-overlay" id="copy-overlay" inert aria-hidden="true"
-		 role="dialog" aria-modal="true" aria-labelledby="copy-menu-title">
-	<div class="settings-panel export-choice-panel">
-		<div class="settings-panel__body">
-			<div class="navigator-title-row">
-				<h2 id="copy-menu-title" class="settings-section__title">copy</h2>
-				<!-- The choices carry their names alone; what each one does is behind the circle. -->
-				<button type="button" class="settings-info-btn settings-info-btn--hang" id="copy-info" data-action="information" data-value="copy" aria-label="about copying" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button>
-				<button type="button" class="navigator-close" data-action="close-copy" aria-label="close copy choices">
-					<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-				</button>
-			</div>
-			<div class="export-choice-list">
-				<button type="button" class="export-choice" data-action="copy-choice" data-value="formatted">
-					<span class="export-choice__label">copy formatted</span>
-				</button>
-				<button type="button" class="export-choice" data-action="copy-choice" data-value="markdown">
-					<span class="export-choice__label">copy markdown</span>
-				</button>
-				<button type="button" class="export-choice" data-action="copy-choice" data-value="plain">
-					<span class="export-choice__label">copy plain text</span>
-				</button>
-				<!-- The Pandoc/Quarto dialect switch: last, quiet, one line, at the bottom. What it changes is said in
-				     the circle's text, not here. -->
-				<button type="button" class="export-choice-toggle export-choice-toggle--quiet" id="copy-markdown-pandoc-toggle"
-								data-action="toggle-pandoc-dialect" aria-pressed="false">
-					<span class="export-choice-toggle__text">
-						<span class="export-choice-toggle__label">for pandoc and quarto</span>
-					</span>
-					<span class="export-choice-toggle__state">OFF</span>
-				</button>
-			</div>
-		</div>
-	</div>
-</div>
-
-<!-- ════════ -->
-<!-- RAPIER_NOTES_BEGIN -->
-<!-- Sync is shipped even while registration is pending. The sheet, not a toast, names its gate. -->
-<div class="settings-overlay restore-modal-overlay" id="notes-sync-overlay" inert aria-hidden="true"
-     role="dialog" aria-modal="true" aria-labelledby="notes-sync-title">
-	<div class="settings-panel export-choice-panel">
-		<div class="settings-panel__body">
-			<div class="navigator-title-row">
-				<h2 id="notes-sync-title" class="settings-section__title">sync</h2>
-				<button type="button" class="settings-info-btn settings-info-btn--hang" data-action="information" data-value="sync" aria-label="about sync" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button>
-				<button type="button" class="navigator-close notes-sync-close" aria-label="close sync choices">
-					<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-				</button>
-			</div>
-			<div class="export-choice-list notes-sync-body"></div>
-		</div>
-	</div>
-</div>
-<!-- RAPIER_NOTES_END -->
-
-<div class="settings-overlay restore-modal-overlay" id="share-overlay" inert aria-hidden="true"
-		 role="dialog" aria-modal="true" aria-labelledby="share-menu-title">
+<!-- SHARE: this document through the system share, then the copies. -->
+<dialog class="settings-overlay restore-modal-overlay" id="share-overlay" inert aria-hidden="true"
+		 role="dialog" aria-labelledby="share-menu-title">
 	<div class="settings-panel export-choice-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
 				<h2 id="share-menu-title" class="settings-section__title">share</h2>
-				<button type="button" class="settings-info-btn settings-info-btn--hang" data-action="information" data-value="share" aria-label="about sharing" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button>
+				<button type="button" class="settings-info-btn settings-info-btn--hang" id="share-info" data-action="information" data-value="share" aria-label="about sharing" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button>
 				<button type="button" class="navigator-close" data-action="close-share" aria-label="close share choices">
 					<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
 				</button>
 			</div>
 			<div class="export-choice-list">
-				<div class="export-choice-card">
-					<button type="button" class="export-choice" data-action="share-choice" data-value="web">
-						<span class="export-choice__label">HTML page <span class="export-choice__ext">(.html)</span></span>
-						<span class="export-choice__description">Opens in any browser offline.</span>
+					<button type="button" class="export-choice" id="share-document" data-action="share-choice" data-value="source">
+						<span class="export-choice__label">Share document</span>
 					</button>
-					<button type="button" class="export-choice-toggle" data-action="share-image-compat" data-ledger-choice="authorship" aria-pressed="false">
-						<span class="export-choice-toggle__label">Authors: <span class="export-choice-toggle__state">OFF</span></span>
+					<button type="button" class="export-choice" id="share-copy-document" data-action="copy-choice" data-value="formatted">
+						<span class="export-choice__label">Copy document</span>
 					</button>
-					<button type="button" class="export-choice-toggle" data-action="share-image-compat" data-ledger-choice="history" aria-pressed="false">
-						<span class="export-choice-toggle__label">History: <span class="export-choice-toggle__state">OFF</span></span>
-					</button>
-					<p id="share-ledger-authors" class="export-choice__description"></p>
-					<button type="button" class="export-choice-toggle" id="share-image-compat-toggle"
-									data-action="share-image-compat" aria-pressed="false">
-						<span class="export-choice-toggle__text">
-							<span class="export-choice-toggle__label">Image compatibility mode: <span class="export-choice-toggle__state">OFF</span></span>
-							<span class="export-choice-toggle__hint">(much larger files)</span>
-						</span>
-					</button>
-				</div>
-				<button type="button" class="export-choice" data-action="share-choice" data-value="source">
-					<span class="export-choice__label">Markdown <span class="export-choice__ext">(.md)</span></span>
-					<span class="export-choice__description">Opens in any Markdown app.</span>
-				</button>
-				<button type="button" class="export-choice" data-action="share-choice" data-value="editor">
-					<span class="export-choice__label">Portable editor <span class="export-choice__ext">(.rapier.html)</span></span>
-					<span class="export-choice__description">Rapier with your document inside, in one file. Opens in any browser offline.</span>
-				</button>
-				<button type="button" class="export-choice" id="share-live-document">
-					<span class="export-choice__label">Collaborate live</span>
-					<span class="export-choice__description" id="share-live-description">Write or draw together with a private link.</span>
-				</button>
-				<button type="button" class="export-choice" id="share-quote-card" data-action="share-choice" data-value="card" aria-disabled="true">
-					<span class="export-choice__label">Quote card <span class="export-choice__ext">(.png)</span></span>
-					<span class="export-choice__description">Turns selected text into a picture.</span>
-				</button>
-				<button type="button" class="export-choice" id="share-agent" data-action="share-choice" data-value="agent">
-					<span class="export-choice__label">Your agent</span>
-					<span class="export-choice__description">Share document with your AI assistant.</span>
-				</button>
-				<button type="button" class="export-choice" id="share-send-back" data-action="share-choice" data-value="return" hidden>
-					<span class="export-choice__label">Send back</span>
-					<span class="export-choice__description" id="share-send-back-status" aria-live="polite"></span>
-				</button>
 			</div>
 		</div>
 	</div>
-</div>
+</dialog>
 
 <!-- HTML editor: what this document uses beyond the base editor, each on or off with its size; one action writes the file. -->
-<div class="settings-overlay restore-modal-overlay" id="editor-file-overlay" inert aria-hidden="true"
-		 role="dialog" aria-modal="true" aria-labelledby="editor-file-title">
+<dialog class="settings-overlay restore-modal-overlay" id="editor-file-overlay" inert aria-hidden="true"
+		 role="dialog" aria-labelledby="editor-file-title">
 	<div class="settings-panel export-choice-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -2379,83 +2394,13 @@ SOFTWARE.</pre>
 			</div>
 		</div>
 	</div>
-</div>
+</dialog>
+<!-- RAPIER_DEFERRED_UI_END -->
 
-<!-- RAPIER_NOTES_BEGIN -->
-<!-- IMPORT opens this sheet, one row per app whose export can be read; the files decide which
-     importer reads them (notes/import.mjs). The one place in Rapier that names Google Keep. -->
-<div class="settings-overlay restore-modal-overlay" id="notes-import-overlay" inert aria-hidden="true"
-		 role="dialog" aria-modal="true" aria-labelledby="notes-import-title">
-	<div class="settings-panel export-choice-panel">
-		<div class="settings-panel__body">
-			<div class="navigator-title-row">
-				<h2 id="notes-import-title" class="settings-section__title">import</h2>
-				<!-- The navigator's own close glyph, taken as the sheet opens (notes/notes.js _rapierNotesMarkupGlyphs). -->
-				<button type="button" class="navigator-close" data-action="notes-import-close" aria-label="close import"></button>
-			</div>
-			<template data-rapier-later><p class="export-choice__description" id="notes-import-lead" style="margin:0 0 var(--space-3)">pick the app, then the files it exported. your notes stay.</p>
-			<div class="export-choice-list export-choice-list--compact" id="notes-import-choices">
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="keep"><span class="export-choice__label">google keep</span><span class="export-choice__description">choose your Google Takeout zip, or all the files in its Keep folder</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="rapier"><span class="export-choice__label">add a rapier backup</span><span class="export-choice__description">adds its notes beside yours</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="restore"><span class="export-choice__label">restore an empty folder</span><span class="export-choice__description">one backup zip, or all its numbered parts</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="obsidian"><span class="export-choice__label">obsidian</span><span class="export-choice__description">your vault as a zip, or its .md files and pictures</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="logseq"><span class="export-choice__label">logseq</span><span class="export-choice__description">your graph folder as a zip, or its pages</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="roam"><span class="export-choice__label">roam research</span><span class="export-choice__description">the json export</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="bear"><span class="export-choice__label">bear</span><span class="export-choice__description">the markdown or textbundle export</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="textbundle"><span class="export-choice__label">textbundle / textpack</span><span class="export-choice__description">a .textpack, or the bundle's files</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="joplin"><span class="export-choice__label">joplin</span><span class="export-choice__description">a .jex export, or the raw export's files</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="notion"><span class="export-choice__label">notion</span><span class="export-choice__description">the markdown & csv export zip</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="evernote"><span class="export-choice__label">evernote</span><span class="export-choice__description">an .enex notebook export</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="simplenote"><span class="export-choice__label">simplenote</span><span class="export-choice__description">the export zip</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="standardnotes"><span class="export-choice__label">standard notes</span><span class="export-choice__description">a decrypted backup zip</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="dayone"><span class="export-choice__label">day one</span><span class="export-choice__description">the json export zip</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="zoho"><span class="export-choice__label">zoho notebook</span><span class="export-choice__description">the html export</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="craft"><span class="export-choice__label">craft</span><span class="export-choice__description">the markdown or textbundle export</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="upnote"><span class="export-choice__label">upnote</span><span class="export-choice__description">the markdown or html export</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="amplenote"><span class="export-choice__label">amplenote</span><span class="export-choice__description">the markdown export</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="nextcloud"><span class="export-choice__label">nextcloud notes</span><span class="export-choice__description">the notes folder as a zip; its folders become sections</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="apple"><span class="export-choice__label">apple notes</span><span class="export-choice__description">notes exported as markdown from the share sheet</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="paper"><span class="export-choice__label">dropbox paper</span><span class="export-choice__description">docs exported as markdown</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="onenote"><span class="export-choice__label">onenote</span><span class="export-choice__description">a page saved as a single file web page (.mht) or a word file</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="samsung"><span class="export-choice__label">samsung notes</span><span class="export-choice__description">notes saved as text or word files</span></button>
-				<button type="button" class="export-choice export-choice--compact" data-action="notes-import-pick" data-value="any"><span class="export-choice__label">markdown, text, html or word files</span><span class="export-choice__description">from any other app, or a zip of them</span></button>
-			</div>
-			<p class="export-choice__description" id="notes-import-foot" style="margin:var(--space-3) 0 0">• needs an export to markdown, text, html, word or zip.<br>• nothing leaves your device.</p></template>
-		</div>
-	</div>
-</div>
-<!-- RAPIER_NOTES_END -->
-
-<!-- Feedback is composed locally. Only the person's Send action transfers these words. -->
-<div class="settings-overlay restore-modal-overlay" id="feedback-overlay" inert aria-hidden="true"
-     role="dialog" aria-modal="true" aria-labelledby="feedback-title">
-  <div class="settings-panel export-choice-panel feedback-panel">
-    <div class="settings-panel__body">
-      <div class="navigator-title-row">
-        <h2 id="feedback-title" class="settings-section__title">feedback</h2>
-        <button type="button" class="navigator-close" id="feedback-close" aria-label="close feedback">
-          <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-        </button>
-      </div>
-      <div class="feedback-kinds" role="radiogroup" aria-label="feedback type">
-        <label><input type="radio" name="feedback-kind" value="bug" checked><span>bug</span></label>
-        <label><input type="radio" name="feedback-kind" value="idea"><span>idea</span></label>
-        <label><input type="radio" name="feedback-kind" value="other"><span>other</span></label>
-      </div>
-      <label class="feedback-label" for="feedback-message">what would you like us to know?</label>
-      <textarea id="feedback-message" rows="5" maxlength="1600" placeholder="Tell us what happened or what could be better."></textarea>
-      <p class="feedback-help" id="feedback-explain">No account needed. Send opens your browser. Your report is recorded to help improve Rapier. Please avoid sensitive information.</p>
-      <p class="feedback-help" id="feedback-status" role="status" aria-live="polite"></p>
-      <div class="settings-action-row">
-        <button type="button" class="settings-action-btn" id="feedback-submit" disabled>send</button>
-      </div>
-    </div>
-  </div>
-</div>
 
 <!-- ════════ -->
-<div class="settings-overlay restore-modal-overlay" id="confirm-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+<dialog class="settings-overlay restore-modal-overlay" id="confirm-overlay" inert aria-hidden="true"
+		 role="alertdialog" aria-labelledby="confirm-title">
 	<div class="settings-panel rapier-pop" style="max-width:420px; margin:auto;">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -2467,16 +2412,19 @@ SOFTWARE.</pre>
 								data-action="confirm-accept">continue</button>
 				<button type="button" class="settings-action-btn" id="confirm-secondary" data-pop="affirm" hidden
 								data-action="confirm-secondary">discard</button>
+				<button type="button" class="settings-action-btn" id="confirm-third" data-pop="affirm" hidden>third</button>
 				<button type="button" class="settings-action-btn" id="confirm-cancel" data-pop="cancel"
 								data-action="confirm-cancel">cancel</button>
 			</div>
+			<p class="licenses-note" id="confirm-note" hidden></p>
 		</div>
 	</div>
-</div>
+</dialog>
 
+<!-- RAPIER_EMBED_BEGIN -->
 <!-- ════════ -->
-<div class="settings-overlay restore-modal-overlay" id="embed-failure-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-modal="true" aria-labelledby="embed-failure-title">
+<dialog class="settings-overlay restore-modal-overlay" id="embed-failure-overlay" inert aria-hidden="true"
+		 role="alertdialog" aria-labelledby="embed-failure-title">
 	<div class="settings-panel rapier-pop" style="max-width:420px; margin:auto;">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -2500,11 +2448,12 @@ SOFTWARE.</pre>
 			</div>
 		</div>
 	</div>
-</div>
+</dialog>
+<!-- RAPIER_EMBED_END -->
 
 <!-- ════════ -->
-<div class="settings-overlay restore-modal-overlay" id="restore-modal-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-modal="true" aria-labelledby="restore-modal-title">
+<dialog class="settings-overlay restore-modal-overlay" id="restore-modal-overlay" inert aria-hidden="true"
+		 role="alertdialog" aria-labelledby="restore-modal-title">
 	<div class="settings-panel rapier-pop" style="max-width:420px; margin:auto;">
 		<div class="settings-panel__body">
 			<div id="restore-modal-title" class="settings-section__title" style="font-size:16px; margin-bottom:var(--space-3)">
@@ -2517,11 +2466,12 @@ SOFTWARE.</pre>
 			</div>
 		</div>
 	</div>
-</div>
+</dialog>
 
+<!-- RAPIER_NAVIGATOR_BEGIN -->
 <!-- ════════ DOCUMENT NAVIGATOR — fast-scroll circle tap Markdown shows a heading outline; text/code shows go to line. -->
-<div class="settings-overlay restore-modal-overlay" id="navigator-overlay" inert aria-hidden="true"
-		 role="dialog" aria-modal="true" aria-labelledby="navigator-title">
+<dialog class="settings-overlay restore-modal-overlay" id="navigator-overlay" inert aria-hidden="true"
+		 role="dialog" aria-labelledby="navigator-title">
 	<div class="settings-panel navigator-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -2564,7 +2514,7 @@ SOFTWARE.</pre>
 				<p class="agent-row__said" id="agent-row-said" hidden></p>
 				<button type="button" class="settings-action-btn agent-row__follow" id="agent-row-follow" aria-pressed="false">follow agent</button>
 				<form class="agent-row__note" id="agent-row-note">
-					<input class="navigator-outline-filter agent-row__note-input" id="agent-row-note-input" type="text" maxlength="500"
+					<input class="navigator-outline-filter agent-row__note-input" id="agent-row-note-input" type="text"
 								 autocomplete="off" autocapitalize="sentences" enterkeyhint="send"
 								 placeholder="message"
 								 aria-label="note to your agent">
@@ -2593,11 +2543,13 @@ SOFTWARE.</pre>
 			<p class="goto-line-range" id="goto-line-range" hidden></p>
 		</div>
 	</div>
-</div>
+</dialog>
+<!-- RAPIER_NAVIGATOR_END -->
 
 <!-- ════════ Math plug-in install prompt. -->
-<div class="settings-overlay restore-modal-overlay" id="math-plugin-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-modal="true" aria-labelledby="math-plugin-title">
+<!-- RAPIER_DEFERRED_UI_BEGIN -->
+<dialog class="settings-overlay restore-modal-overlay" id="math-plugin-overlay" inert aria-hidden="true"
+		 role="alertdialog" aria-labelledby="math-plugin-title">
 	<div class="settings-panel rapier-pop" style="max-width:440px; margin:auto;">
 		<div class="settings-panel__body">
 			<div id="math-plugin-title" class="settings-section__title" style="font-size:16px; margin-bottom:var(--space-3)">
@@ -2615,11 +2567,11 @@ SOFTWARE.</pre>
 			</div>
 		</div>
 	</div>
-</div>
+</dialog>
 
 <!-- ════════ Diagram plug-in install prompt. -->
-<div class="settings-overlay restore-modal-overlay" id="mermaid-plugin-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-modal="true" aria-labelledby="mermaid-plugin-title">
+<dialog class="settings-overlay restore-modal-overlay" id="mermaid-plugin-overlay" inert aria-hidden="true"
+		 role="alertdialog" aria-labelledby="mermaid-plugin-title">
 	<div class="settings-panel rapier-pop" style="max-width:440px; margin:auto;">
 		<div class="settings-panel__body">
 			<div id="mermaid-plugin-title" class="settings-section__title" style="font-size:16px; margin-bottom:var(--space-3)">
@@ -2637,11 +2589,11 @@ SOFTWARE.</pre>
 			</div>
 		</div>
 	</div>
-</div>
+</dialog>
 
 <!-- ════════ Text in pictures plug-in install prompt (the math prompt's shape). -->
-<div class="settings-overlay restore-modal-overlay" id="ocr-plugin-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-modal="true" aria-labelledby="ocr-plugin-title">
+<dialog class="settings-overlay restore-modal-overlay" id="ocr-plugin-overlay" inert aria-hidden="true"
+		 role="alertdialog" aria-labelledby="ocr-plugin-title">
 	<div class="settings-panel rapier-pop" style="max-width:440px; margin:auto;">
 		<div class="settings-panel__body">
 			<div id="ocr-plugin-title" class="settings-section__title" style="font-size:16px; margin-bottom:var(--space-3)">
@@ -2659,12 +2611,12 @@ SOFTWARE.</pre>
 			</div>
 		</div>
 	</div>
-</div>
+</dialog>
 
 <!-- RAPIER_NOTES_BEGIN -->
 <!-- ════════ A letter set's download (draw/draw.js, the plug-in door): the math prompt's shape, over Draw. -->
-<div class="settings-overlay restore-modal-overlay" id="letters-plugin-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-modal="true" aria-labelledby="letters-plugin-title">
+<dialog class="settings-overlay restore-modal-overlay" id="letters-plugin-overlay" inert aria-hidden="true"
+		 role="alertdialog" aria-labelledby="letters-plugin-title">
 	<div class="settings-panel rapier-pop" style="max-width:440px; margin:auto;">
 		<div class="settings-panel__body">
 			<div id="letters-plugin-title" class="settings-section__title" style="font-size:16px; margin-bottom:var(--space-3)"></div>
@@ -2680,12 +2632,12 @@ SOFTWARE.</pre>
 			</div>
 		</div>
 	</div>
-</div>
+</dialog>
 <!-- RAPIER_NOTES_END -->
 
 <!-- ════════ A plug-in's delete (editor/plugins.js): a tap on an INSTALLED row asks here, in the plug-in prompt's shape. -->
-<div class="settings-overlay restore-modal-overlay" id="plugin-delete-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-modal="true" aria-labelledby="plugin-delete-title">
+<dialog class="settings-overlay restore-modal-overlay" id="plugin-delete-overlay" inert aria-hidden="true"
+		 role="alertdialog" aria-labelledby="plugin-delete-title">
 	<div class="settings-panel rapier-pop" style="max-width:440px; margin:auto;">
 		<div class="settings-panel__body">
 			<div id="plugin-delete-title" class="settings-section__title" style="font-size:16px; margin-bottom:var(--space-3)"></div>
@@ -2699,12 +2651,12 @@ SOFTWARE.</pre>
 			</div>
 		</div>
 	</div>
-</div>
+</dialog>
 
 <!-- RAPIER_EDITOR_ONLY_BEGIN -->
 <!-- ════════ DOCX export portability prompt. -->
-<div class="settings-overlay restore-modal-overlay" id="docx-plugin-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-modal="true" aria-labelledby="docx-plugin-title"
+<dialog class="settings-overlay restore-modal-overlay" id="docx-plugin-overlay" inert aria-hidden="true"
+		 role="alertdialog" aria-labelledby="docx-plugin-title"
 		 aria-describedby="docx-plugin-description">
 	<div class="settings-panel rapier-pop" style="max-width:440px; margin:auto;">
 		<div class="settings-panel__body">
@@ -2721,22 +2673,23 @@ SOFTWARE.</pre>
 			</div>
 		</div>
 	</div>
-</div>
+</dialog>
 <!-- RAPIER_EDITOR_ONLY_END -->
 
 <!-- ════════ -->
 
 <!-- The app icon's colours (Pro, the Android host alone): the information sheet's shape, the swatches as its body.
      The worn colour is pressed; pressing it again goes back to the plain icon. -->
-<section class="settings-overlay info-action-overlay" id="icon-colour-overlay" inert aria-hidden="true" aria-label="App icon color">
-  <div class="info-action-sheet" role="dialog" aria-modal="true" aria-labelledby="icon-colour-title" tabindex="-1">
+<dialog class="settings-overlay info-action-overlay" id="icon-colour-overlay" inert aria-hidden="true" role="dialog" aria-label="App icon color">
+  <div class="info-action-sheet" tabindex="-1">
     <header class="track-action-head"><div class="track-action-copy"><div class="track-action-title" id="icon-colour-title">app icon color</div></div><button type="button" class="icon-button close-button" data-icon-colour-close aria-label="Close app icon color"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></header>
     <div class="info-action-body"><div class="swatches" id="icon-swatches" role="group" aria-label="app icon color"></div></div>
   </div>
-</section>
-<section class="settings-overlay info-action-overlay" id="info-overlay" inert aria-hidden="true" aria-label="Information">
-  <div class="info-action-sheet" role="dialog" aria-modal="true" aria-labelledby="info-sheet-title" tabindex="-1">
+</dialog>
+<dialog class="settings-overlay info-action-overlay" id="info-overlay" inert aria-hidden="true" role="dialog" aria-label="Information">
+  <div class="info-action-sheet" tabindex="-1">
     <header class="track-action-head"><div class="track-action-copy"><div class="track-action-title" id="info-sheet-title"></div></div><button type="button" class="icon-button close-button" data-info-close aria-label="Close information"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></header>
     <div class="info-action-body"></div>
   </div>
-</section>
+</dialog>
+<!-- RAPIER_DEFERRED_UI_END -->

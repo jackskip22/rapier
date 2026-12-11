@@ -4,6 +4,7 @@ import {runCapture, prepareCapture} from './run-capture.mjs';
 import {captureDomain} from '../capture-domain.mjs';
 import {admitCapture} from './capture-options.mjs';
 import {CAPTURE_LEAN, carriedBy} from './capture-levels.mjs';
+import {admitSize, admitStillFrames} from '../admit.mjs';
 import {check, fail, callers, pixelLimit, dimensions, admitSignal, PIXELS, progressOf, plainCopy, blobBytes, isBlob, abortable, snapshotOptions, snapshotArray, filePassed, unreadInput} from './primitives.mjs';
 import {arrayBufferBytes} from './bytes.mjs';
 import {surface} from './surface.mjs';
@@ -53,7 +54,7 @@ async function captureHere(input, options = {}, readTexture, driver) {
   const maxPixels = pixelLimit(rest.maxPixels);
   if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && rest.withoutText !== undefined) {
     const {data, width, height} = rest.withoutText;
-    if (width > Math.floor(maxPixels / height)) throw fail('JXL_DIMENSIONS', "withoutText: over maxPixels");
+    admitSize(width, height, maxPixels, 'JXL_DIMENSIONS');
     if (arrayBufferBytes(data.buffer) === null)
       throw fail('JXL_INPUT', data.buffer?.detached ? "ArrayBuffer: live and sized" : "shared buffer: copy to ArrayBuffer");
     try { rest.withoutText = {...rest.withoutText, data: plainCopy(data)}; }
@@ -67,7 +68,7 @@ async function captureHere(input, options = {}, readTexture, driver) {
       normalizedRects = {width, height, normalize: driver.rectangles, exactRects: rest.exactRects, photoRects: rest.photoRects};
     } : undefined;
   if (isPlainRecord(input) && input.texture !== undefined && input.device !== undefined) {
-    if ((typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) || !readTexture) throw fail('JXL_UNSUPPORTED', "texture: use jpegxl/capture-complete or jpegxl");
+    if ((typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) || !readTexture) throw fail('JXL_UNSUPPORTED', "texture: use jpegxl/capture-complete or jpegxl/max");
     input = await abortable(readTexture(input, maxPixels, rectangles && (take => { rectangles(input.texture); return take(); })), signal);
   }
   const blob = isBlob(input);
@@ -89,7 +90,7 @@ async function captureHere(input, options = {}, readTexture, driver) {
 }
 
 const INTENTS = ['perceptual', 'relative', 'saturation', 'absolute'];
-const elsewhere = what => fail('JXL_UNSUPPORTED', `PNG ${what}: use jpegxl/upload or jpegxl`);
+const elsewhere = what => fail('JXL_UNSUPPORTED', `PNG ${what}: use jpegxl/upload or jpegxl/rapier`);
 async function statedColor(blob, signal, maxPixels) {
   const head = await blobBytes(blob, signal, 0, 32);
   if (!pngHeader(head, maxPixels)) return {};
@@ -122,6 +123,7 @@ function journalPicture({data, width, height, colorSpace}, maxPixels, rectangles
 
 function ownPixels(input, picture, maxPixels, rectangles) {
   if (picture === input) throw fail('JXL_INPUT', filePassed(input) ?? unreadInput(input));
+  admitStillFrames(picture);
   const data = picture?.data, caller = input?.data;
   if (!ArrayBuffer.isView(data) || data instanceof DataView || !ArrayBuffer.isView(caller) || data.buffer !== caller.buffer) return picture;
   dimensions(picture.width, picture.height, maxPixels);

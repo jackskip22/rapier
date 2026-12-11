@@ -328,7 +328,7 @@ function _rapierStructureAnalyze(request) {
 							(numeric >= 0xd800 && numeric <= 0xdfff)) return '\ufffd';
 					try { return String.fromCodePoint(numeric); } catch (_) { return '\ufffd'; }
 				}
-				if (Object.prototype.hasOwnProperty.call(ATTRIBUTE_ENTITIES, body)) {
+				if (Object.hasOwn(ATTRIBUTE_ENTITIES, body)) {
 					if (!/;$/.test(token) && !ATTRIBUTE_LEGACY_NO_SEMI[body]) {
 						uncertain = true;
 						return token;
@@ -583,7 +583,7 @@ function _rapierStructureAnalyze(request) {
 			if (!tag.emitted) continue;
 			if (tag.closing) {
 				if ((tag.name === 'svg' || tag.name === 'math') &&
-						foreignStack[foreignStack.length - 1] === tag.name) foreignStack.pop();
+						foreignStack.at(-1) === tag.name) foreignStack.pop();
 				if (!foreignStack.length && tag.name === 'template' && templateDepth > 0) templateDepth -= 1;
 				continue;
 			}
@@ -1306,14 +1306,14 @@ function _rapierStructureAnalyze(request) {
 	for (var sy = 0; sy < symbols.length; sy++) {
 		var symbol = symbols[sy];
 		while (symbolStack.length) {
-			var candidate = symbols[symbolStack[symbolStack.length - 1]];
+			var candidate = symbols[symbolStack.at(-1)];
 			var strict = candidate.completeSpan.start <= symbol.completeSpan.start &&
 				candidate.completeSpan.end >= symbol.completeSpan.end &&
 				(candidate.completeSpan.start < symbol.completeSpan.start || candidate.completeSpan.end > symbol.completeSpan.end);
 			if (strict) break;
 			symbolStack.pop();
 		}
-		symbol.parent = symbolStack.length ? symbolStack[symbolStack.length - 1] : null;
+		symbol.parent = symbolStack.length ? symbolStack.at(-1) : null;
 		symbol.depth = symbol.parent == null ? 0 : symbols[symbol.parent].depth + 1;
 		var parentName = symbol.parent == null ? '' : symbols[symbol.parent].qualifiedName;
 		if (!symbol.qualifiedName) symbol.qualifiedName = wireText(parentName ? parentName + '.' + symbol.name : symbol.name, 'symbol_strings');
@@ -1637,7 +1637,7 @@ function _rapierStructureAnalyze(request) {
 		chain.sort(function (a, b) { return (a.end - a.start) - (b.end - b.start) || a.start - b.start; });
 		var uniqueChain = [];
 		for (var uc = 0; uc < chain.length && uniqueChain.length < 32; uc++) {
-			var prior = uniqueChain[uniqueChain.length - 1];
+			var prior = uniqueChain.at(-1);
 			if (!prior || prior.start !== chain[uc].start || prior.end !== chain[uc].end) uniqueChain.push(chain[uc]);
 		}
 		chain = uniqueChain;

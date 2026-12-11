@@ -1,10 +1,11 @@
 import {fail as error, unreadInput, isBlob} from './primitives.mjs';
-import {EDGE, PIXELS} from '../limits.mjs';
+import {EDGE, PIXELS, INPUT_BYTES, admitEdge, admitSize} from '../admit.mjs';
 import {arrayBufferBytes, liveView, typedName} from './bytes.mjs';
 import {plain} from './records.mjs';
-export const DEFAULT_INPUT_BYTES = Number.MAX_SAFE_INTEGER;
+export const DEFAULT_INPUT_BYTES = INPUT_BYTES;
 export const hostPendingBytes = (host = globalThis) => {
-  if (host?.process?.versions?.node || host?.Deno || host?.Bun) return DEFAULT_INPUT_BYTES;
+  if (typeof EdgeRuntime === 'string' || typeof host?.EdgeRuntime === 'string' || host?.Deno || host?.Bun) return DEFAULT_INPUT_BYTES;
+  try { if (host?.process?.versions?.node) return DEFAULT_INPUT_BYTES; } catch { return DEFAULT_INPUT_BYTES; }
   let nav;
   try { nav = host?.navigator; if (nav?.userAgent === 'Cloudflare-Workers') return DEFAULT_INPUT_BYTES; } catch {}
   if (host?.document === undefined && host?.WorkerGlobalScope === undefined) return DEFAULT_INPUT_BYTES;
@@ -15,6 +16,7 @@ export const hostPendingBytes = (host = globalThis) => {
   return Number.isFinite(bytes) ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(1, bytes)) : Number.MAX_SAFE_INTEGER;
 };
 export const RETAIN_INPUT = Symbol.for('rapier-jxl.retain-input');
+export const MAX_PENDING_BYTES = Symbol.for('rapier-jxl.max-pending-bytes');
 export const SNAPSHOTS = new WeakMap();
 export const withCost = (value, cost) => { SNAPSHOTS.set(value, cost); return value; };
 export const HANDED = new WeakSet();
@@ -60,18 +62,12 @@ export function dimensions(value, maxPixels, fields) {
   const given = d => !!d && 'value' in d && d.value !== undefined;
   const absent = name => { const d = Object.getOwnPropertyDescriptor(value, name); return !d || 'value' in d && d.value === undefined; };
   if (given(w) !== given(h) && absent(given(w) ? 'height' : 'width')) {
-    const side = (given(w) ? w : h).value;
-    if (!Number.isSafeInteger(side) || side < 1 || side > EDGE)
-      throw error('JXL_DIMENSIONS', 'side: integer 1-1073741824');
+    admitEdge((given(w) ? w : h).value, EDGE, 'JXL_DIMENSIONS');
     return;
   }
   if (!w || !h) throw error('JXL_INPUT', "dimensions: numeric width, height");
   if (!('value' in w) || !('value' in h)) throw error('JXL_INPUT', "dimensions: numeric width, height");
-  const width = w.value, height = h.value;
-  if (!Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1)
-    throw error('JXL_DIMENSIONS', "dimensions: positive safe integers");
-  if (width > EDGE || height > EDGE || width > Math.floor(maxPixels / height))
-    throw error('JXL_DIMENSIONS', 'dimensions: over maxPixels or 2^30 px per side; raise maxPixels');
+  admitSize(w.value, h.value, maxPixels, 'JXL_DIMENSIONS');
 }
 export function measure(value, maxPixels, plans = new Map(), limit = Infinity) {
   try { return walk(value, maxPixels, plans, limit); }
@@ -160,8 +156,9 @@ export function snapshot(value, plans, seen, moved = new Map()) {
   return result;
 }
 export const MiB = bytes => (bytes / 2 ** 20).toFixed(bytes < 2 ** 20 ? 2 : 0);
-export function own(value, maxPixels = PIXELS, maxBytes = DEFAULT_INPUT_BYTES, refusal) {
+export function own(value, maxPixels = PIXELS, maxBytes = DEFAULT_INPUT_BYTES, refusal, beforeSnapshot) {
   const plans = new Map(), need = measure(value, maxPixels, plans, maxBytes);
   if (need > maxBytes) throw error('JXL_MEMORY', refusal && need !== Infinity ? refusal(need, maxBytes) : `input: ${need === Infinity ? 'more than ' + MiB(maxBytes) : MiB(need)} MiB > ${MiB(maxBytes)} MiB, raise maxPendingBytes`);
+  beforeSnapshot?.();
   return snapshot(value, plans);
 }

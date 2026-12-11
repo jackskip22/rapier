@@ -5,7 +5,6 @@ export const satelliteSlots = [
   ['CODE_TOKENS', 'editor/code-tokens.mjs'],
   ['PLAIN_PASTE', 'editor/plain-paste.mjs'],
   ['INK_LAYER', 'editor/ink-layer.mjs'],
-  ['INK_PEN', 'editor/ink-pen.mjs'],
   ['BODY_SEGMENT_SPANS', 'editor/segment-matches.mjs', ['_rapierBodySegmentSpans']],
   ['SEGMENT_MATCHES', 'editor/segment-matches.mjs', ['_rapierStableBlockIdentityKey', '_rapierProvenSegmentMatches', '_rapierSplicedSegmentMatches']],
   ['INLINE_SOURCE', 'editor/inline-source.mjs'],

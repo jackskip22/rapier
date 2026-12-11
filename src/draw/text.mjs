@@ -80,8 +80,8 @@ function clusters(text) {
 		const cp = c.codePointAt(0), mark = /\p{Mark}/u.test(c) || cp >= 0xfe00 && cp <= 0xfe0f || cp >= 0xe0100 && cp <= 0xe01ef || cp >= 0x1f3fb && cp <= 0x1f3ff;
 		const flag = cp >= 0x1f1e6 && cp <= 0x1f1ff;
 		if (out.length && (mark || join || cp === 0x200d || flag && regional)) {
-			out[out.length - 1].text += c;
-			out[out.length - 1].end += c.length;
+			out.at(-1).text += c;
+			out.at(-1).end += c.length;
 		} else out.push({ text: c, start: i, end: i + c.length });
 		join = cp === 0x200d;
 		regional = flag && !regional;
@@ -171,7 +171,7 @@ function wrapText(text, width, measure, balance = 0, lineHeight = 0) {
 function pathData(points) {
 	const lengths = [0];
 	for (let i = 1; i < points.length; i++) lengths.push(lengths[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
-	return { points, lengths, total: lengths[lengths.length - 1] || 0 };
+	return { points, lengths, total: lengths.at(-1) || 0 };
 }
 
 function along(data, fraction) {
@@ -181,7 +181,7 @@ function along(data, fraction) {
 		const a = data.points[i - 1], b = data.points[i], t = (d - data.lengths[i - 1]) / (data.lengths[i] - data.lengths[i - 1] || 1);
 		return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 	}
-	return data.points[data.points.length - 1];
+	return data.points.at(-1);
 }
 
 function endClearance(points, width, height, inset) {

@@ -1,5 +1,7 @@
+import {attachmentSizeWords} from './size-words.mjs';
 const te = new TextEncoder(), td = new TextDecoder('utf-8', {fatal:true});
 const fail = () => Object.assign(new Error('this device could not safely keep sync credentials.'), {code:'device'});
+const originOf = binding => { try { const origin = JSON.parse(binding)?.origin; return typeof origin === 'string' ? origin : ''; } catch { return ''; } };
 const revision = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join('');
 export function createDeviceStorage({scope = '', factory = globalThis.indexedDB} = {}) {
  let database;
@@ -28,10 +30,10 @@ export function createDeviceStorage({scope = '', factory = globalThis.indexedDB}
 }
 export function createRememberedDevice({storage} = {}) {
  if (!storage || typeof storage.update !== 'function') throw fail();
- let observed = null, enabled = true;
+ let observed = null, enabled = true, inspected = false;
  async function readRecord() {
   const record=await storage.update(()=>undefined);
-  observed=record?.revision || null;enabled=record?.enabled !== false;return record;
+  observed=record?.revision || null;enabled=record?.enabled !== false;inspected=true;return record;
  }
  async function commit(next,before=observed) {
   const id=revision();
@@ -58,11 +60,14 @@ export function createRememberedDevice({storage} = {}) {
    const pending={revocationPending:record?.revocationPending===true,revocationUnresolved:record?.revocationUnresolved===true,revision:observed};
    if (!enabled || !record?.payload) return {enabled,data:null,...pending,revocationRecoverable:false};
    try {
-    if (typeof record.binding!=='string' || record.key?.type!=='secret' || record.key.extractable!==false || record.key.algorithm?.name!=='AES-GCM' || record.nonce?.length!==12) throw fail();
+    if (typeof record.binding!=='string' || record.key?.type!=='secret' || record.key.extractable!==false || record.key.algorithm?.name!=='AES-GCM' ||
+     record.key.algorithm.length!==256 || !['encrypt','decrypt'].every(use => record.key.usages?.includes(use)) || record.nonce?.length!==12) throw fail();
+    const stored=originOf(record.binding), asked=originOf(binding);
+    if (stored && asked && stored!==asked) throw fail();
     const bytes=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:record.nonce,additionalData:te.encode(record.binding)},record.key,record.payload));
     try {
      const data=JSON.parse(td.decode(bytes));
-     if (pending.revocationPending) return {enabled,data:null,retired:{grant:null,credentials:data.credentials},binding:record.binding,...pending,revocationRecoverable:true};
+     if (pending.revocationPending) return {enabled,data:null,retired:{grant:null,credentials:data.credentials,reauthorization:data.reauthorization},binding:record.binding,...pending,revocationRecoverable:true};
      if (record.binding===binding) return {enabled,data,binding:record.binding};
      if (Array.isArray(data.key)) data.key.fill(0);
      return {enabled,data:null,retired:{grant:data.grant,credentials:data.credentials},binding:record.binding};
@@ -73,12 +78,37 @@ export function createRememberedDevice({storage} = {}) {
    if (!enabled) return;
    await seal(binding,data);
   },
-  async keepRevocation(binding,credentials,{persistCredentials=false,unresolved=false}={}) {
+  async keepRevocation(binding,credentials,{persistCredentials=false,unresolved=false,reauthorization}={}) {
    if (storage.available===false) return {persisted:false,revision:null};
    const extra={revocationPending:true,...(unresolved ? {revocationUnresolved:true} : {})};
    const persisted=enabled && persistCredentials;
-   const id=persisted ? await seal(binding,{grant:null,credentials},extra) : await commit({enabled,...extra});
+   if (reauthorization !== undefined && (!persisted || unresolved || !/^[a-f0-9]{64}$/.test(reauthorization) || !credentials.length)) throw fail();
+   const id=persisted ? await seal(binding,{grant:null,credentials,...(reauthorization ? {reauthorization} : {})},extra) : await commit({enabled,...extra});
    return {persisted,revision:id};
+  },
+  async erase(binding) {
+   if (storage.available === false) return {erased:false};
+   const id=revision();let erased=false;
+   const kept=await storage.update(current=>{
+    if (!current?.payload || current.revocationPending || current.binding!==binding) return undefined;
+    erased=true;return {enabled:current.enabled!==false,revision:id};
+   });
+   if (erased) {observed=kept?.revision || null;enabled=kept?.enabled!==false;}
+   return {erased};
+  },
+  async remember(binding,value) {
+   if (storage.available === false) throw fail();
+   const id=revision(),before=observed,seen=inspected;let kept=false;
+   const next=await storage.update(current=>{
+    if (seen && (current?.revision || null)!==before) throw Object.assign(fail(),{code:'device_stale'});
+    const debt=current?.revocationPending===true || current?.revocationUnresolved===true;
+    const custody=!!(current?.payload || current?.key || current?.binding);
+    if (debt || (custody && (binding===null || current.binding!==binding))) throw Object.assign(fail(),{code:'device_other'});
+    if (value && current?.payload) {kept=true;return {...current,enabled:true,revision:id};}
+    return {enabled:value,revision:id};
+   });
+   observed=next.revision;enabled=next.enabled!==false;inspected=true;
+   return {kept};
   },
   async forget(value,{revocationPending=false,unresolved=false}={}) {
    if (storage.available === false) return;
@@ -89,4 +119,81 @@ export function createRememberedDevice({storage} = {}) {
    return {revision:id};
   },
  });
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DEVICE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+export function deviceLabel(env = {}) {
+ const hasExplicit = env && (Object.hasOwn(env, 'userAgent') || Object.hasOwn(env, 'platform') || Object.hasOwn(env, 'android') || Object.hasOwn(env, 'native'));
+ const ua = String(env?.userAgent ?? (hasExplicit ? '' : globalThis.navigator?.userAgent) ?? '');
+ const plat = String(env?.platform ?? (hasExplicit ? '' : (globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform)) ?? '');
+ const isAndroidApp = env?.android ?? (!hasExplicit && globalThis.RapierPlatform?.environment?.android === true);
+ const isNative = env?.native ?? (!hasExplicit && globalThis.RapierPlatform?.environment?.native === true);
+ if (!isAndroidApp && !isNative && /\b(?:jsdom|Node\.js)\b/i.test(ua)) return '';
+ let os = '';
+ if (isAndroidApp || /Android/i.test(ua)) {
+  const tablet = /Tablet|Pad/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua));
+  os = tablet ? 'Android tablet' : 'Android phone';
+ } else if (/iPad/i.test(ua) || (/Macintosh/i.test(ua) && !hasExplicit && Number(globalThis.navigator?.maxTouchPoints) > 1)) os = 'iPad';
+ else if (/iPhone|iPod/i.test(ua)) os = 'iPhone';
+ else if (/^Win/i.test(plat) || /Windows/i.test(ua)) os = 'Windows';
+ else if (/^Mac/i.test(plat) || /Macintosh|Mac OS X/i.test(ua)) os = 'Mac';
+ else if (/CrOS/i.test(ua)) os = 'Chromebook';
+ else if (/Linux/i.test(plat) || /X11|Linux/i.test(ua)) os = 'Linux';
+ if (isNative || isAndroidApp || /^(?:Android|iPhone|iPad)/.test(os)) return os;
+ let browser = '';
+ if (/Edg\//i.test(ua)) browser = 'Edge';
+ else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera';
+ else if (/Firefox\/|FxiOS\//i.test(ua)) browser = 'Firefox';
+ else if (/CriOS\/|Chrome\/|Chromium\//i.test(ua)) browser = 'Chrome';
+ else if (/Safari\//i.test(ua)) browser = 'Safari';
+ return os && browser ? os + ', ' + browser : os || browser;
+}
+
+export function conflictWhenWords(at, now = Date.now()) {
+ if (!Number.isSafeInteger(at) || at <= 0) return '';
+ const d = new Date(at), cur = new Date(Number.isFinite(now) ? now : Date.now());
+ if (Number.isNaN(d.getTime())) return '';
+ const hhmm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+ const day = x => Math.floor(Date.UTC(x.getFullYear(), x.getMonth(), x.getDate()) / 86400000);
+ const diff = day(cur) - day(d);
+ if (diff === 0) return 'today ' + hhmm;
+ if (diff === 1) return 'yesterday ' + hhmm;
+ const date = d.getDate() + ' ' + MONTHS[d.getMonth()] + (d.getFullYear() === cur.getFullYear() ? '' : ' ' + d.getFullYear());
+ return date + ' ' + hhmm;
+}
+
+export function formatConflictSource(rawDevice, {file = '', cards = null, ownDevice = '', ownLabel = '', now = Date.now()} = {}) {
+ const devs = cards?.devices && typeof cards.devices === 'object' && !Array.isArray(cards.devices) ? cards.devices : null;
+ const id = typeof rawDevice === 'string' && DEVICE_ID_RE.test(rawDevice) && rawDevice !== 'files' ? rawDevice : '';
+ const mapped = id && typeof devs?.[id]?.label === 'string' ? devs[id].label.trim() : '';
+ const who = mapped || (id && ownDevice && id === ownDevice ? (ownLabel || deviceLabel() || 'this device') : 'another device');
+ const row = file && cards?.notes && typeof cards.notes === 'object' ? cards.notes[file] : null;
+ const stamp = (id && Number.isSafeInteger(row?.writers?.[id]) && row.writers[id] > 0 ? row.writers[id] : 0) ||
+  (id && row?.by === id && Number.isSafeInteger(row?.at) && row.at > 0 ? row.at : 0);
+ const when = conflictWhenWords(stamp, now);
+ return when ? who + ', ' + when : who;
+}
+
+export function pendingSyncWords(counts, formatBytes = attachmentSizeWords) {
+	if (!counts || !counts.total) return '';
+	const parts = [];
+	if (counts.notes > 0) parts.push(counts.notes === 1 ? '1 note' : counts.notes + ' notes');
+	if (counts.pictures > 0) parts.push(counts.pictures === 1 ? '1 picture' : counts.pictures + ' pictures');
+	if (counts.recordings > 0) parts.push(counts.recordings === 1 ? '1 recording' : counts.recordings + ' recordings');
+	if (counts.files > 0) parts.push(counts.files === 1 ? '1 file' : counts.files + ' files');
+	if (counts.removals > 0) parts.push(counts.removals === 1 ? '1 removal' : counts.removals + ' removals');
+	if (!parts.length) return '';
+	const size = Number.isFinite(counts.bytes) && counts.bytes > 0 ? ' (' + formatBytes(counts.bytes) + ')' : '';
+	return parts.join(', ') + size + ' waiting';
+}
+
+export function uploadProgressWords(info, formatBytes = attachmentSizeWords) {
+	if (!info || !Number.isSafeInteger(info.total) || info.total < 1) return 'Syncing notes';
+	const done = Math.min(info.total, Math.max(1, info.done || 1));
+	const noun = info.total === 1 ? ' file' : ' files';
+	const size = Number.isFinite(info.bytes) && info.bytes > 0 ? ' (' + formatBytes(info.bytes) + ')' : '';
+	const verb = info.phase === 'download' ? 'Receiving ' : 'Sending ';
+	return verb + done + ' of ' + info.total + noun + size;
 }

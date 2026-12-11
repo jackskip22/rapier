@@ -3,7 +3,7 @@ import {pictureMeasure} from './photo-picture-measure.mjs';
 import {displayedAnimationFrames, animationTimelinePairs, animationTimelineFailure} from './animation-timeline.mjs';
 import {watchShown} from './photo-shown.mjs';
 import {nativeRGBA, nativeGammaRGBA} from './photo-output.mjs';
-import {xybToShown} from './photo-rebuild.mjs';
+import {xybToShownPixels} from './photo-rebuild.mjs';
 import {xybAddRect, blendPaste} from './animation-diff.mjs';
 import {kernelHooks} from './kernel-hooks.mjs';
 import {wasmRequired} from './capture-wasm-error.mjs';
@@ -78,14 +78,6 @@ export function photoAnimationMeasure(source, {cacheBytes = 0, signal, maxPixels
             sourceIndex = pair.sourceIndex;
           }
           const scores = current.measure(picture, want);
-          if (want.libjxl) {
-            worst.libjxl ??= Infinity; worst.tool ??= [];
-            if (want.libjxl(scores.ssimulacra2)) {
-              const tool = current.measure({width: picture.width, height: picture.height, rgba: picture.native ?? picture.rgba},
-                {ssimulacra2: true, butteraugli: false, arithmetic: 'libjxl'}).ssimulacra2;
-              worst.libjxl = Math.min(worst.libjxl, tool); worst.tool.push([pair.sourceIndex, tool]);
-            }
-          }
           if (scores.ssimulacra2 !== undefined)
             worst.ssimulacra2 = worst.ssimulacra2 === undefined ? scores.ssimulacra2 : Math.min(worst.ssimulacra2, scores.ssimulacra2);
           step = pairs.next();
@@ -160,7 +152,7 @@ export function photoAnimationMeasure(source, {cacheBytes = 0, signal, maxPixels
           if (scope !== part) { lose(); scope = part; }
           const stop = watchShown((bytes, picture) => {
             let entry = rebuilt.get(picture);
-            if (entry === undefined) rebuilt.set(picture, entry = rebuild(picture));
+            if (entry === undefined) rebuilt.set(picture, entry = rebuild(picture, timeline.additive));
             if (entry) pending.set(bytes, entry);
           });
           try { return steps.next(reply); } finally { stop(); }
@@ -175,8 +167,8 @@ export function photoAnimationMeasure(source, {cacheBytes = 0, signal, maxPixels
             throw internal('photo-animation-measure:rect');
           if (timeline.additive) {
             if (!entry.xyb || rect[0] || rect[1] || rect[2] !== timeline.width || rect[3] !== timeline.height) return unavailable();
-            additivePart = entry; opened = true;
-            return true;
+            additivePart = entry.xyb; opened = true;
+            return entry;
           }
           if (saveSlot !== undefined && saveSlot !== null) {
             if (saveSlot !== 0 && saveSlot !== 3) throw internal('photo-animation-measure:slot');
@@ -203,14 +195,10 @@ export function photoAnimationMeasure(source, {cacheBytes = 0, signal, maxPixels
           if (timeline.additive) {
             if (!additivePart) return unavailable();
             const {width, height} = timeline, n = width * height;
-            let composed = additivePart;
-            additivePart = null; opened = false;
-            if (groups?.length && shown) {
-              const view = xybToShown(shown, width, height, true);
-              composed = {width, height, kind: 'linear', xyb: shown, planes: view.linear, rgba: view.rgba};
-            } else if (groups?.length) {
-              const xyb = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
-              xybAddRect(xyb, width, composed.xyb, width, 0, 0, width, height, 0, 0, 1);
+            let xyb = shown ?? additivePart;
+            if (groups?.length && !shown) {
+              xyb = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+              xybAddRect(xyb, width, additivePart, width, 0, 0, width, height, 0, 0, 1);
               for (const group of groups) {
                 const ref = slots[group.reference];
                 if (!ref?.xyb) return unavailable();
@@ -220,14 +208,12 @@ export function photoAnimationMeasure(source, {cacheBytes = 0, signal, maxPixels
                   xybAddRect(xyb, width, ref.xyb, ref.width, position.x, position.y, group.w, group.h, group.sx, group.sy, mode);
                 }
               }
-              const shown = xybToShown(xyb, width, height, true);
-              composed = {width, height, kind: 'linear', xyb, planes: shown.linear, rgba: shown.rgba};
             }
-            const own = native ? render(composed) : null;
-            read.frame(index, {width, height, rgba: composed.rgba, ...(own && {native: own})});
+            additivePart = null; opened = false;
+            read.frame(index, xybToShownPixels(xyb, width, height, native));
             if (saveSlot && !shown) {
               if (saveSlot !== 2 && saveSlot !== 3) throw internal('photo-animation-measure:slot');
-              slots[saveSlot] = {width, height, xyb: composed.xyb};
+              slots[saveSlot] = {width, height, xyb};
             }
             lose();
             return true;

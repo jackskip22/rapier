@@ -11,10 +11,36 @@ export function decodeSyncState(bytes) {
 	return state;
 }
 export function encodeSyncState(state) { return te.encode(JSON.stringify({...state, v: 1})); }
+const checkpointCache = new WeakMap();
+function freezeDeep(value) {
+	if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+		for (const child of Object.values(value)) freezeDeep(child);
+		Object.freeze(value);
+	}
+	return value;
+}
+function sameCheckpoint(a, b) {
+	if (!a || !b || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	return true;
+}
+export async function readSyncStateFrozen(store) {
+	const bytes = await store.read(SYNC_STATE_FILE);
+	if (bytes == null) return {};
+	const cached = checkpointCache.get(store);
+	if (cached && sameCheckpoint(bytes, cached.bytes)) return cached.frozen;
+	const frozen = freezeDeep(decodeSyncState(bytes));
+	checkpointCache.set(store, {bytes: bytes.slice(), frozen});
+	return frozen;
+}
 export async function readSyncStateBytes(store) {
 	const bytes = await store.read(SYNC_STATE_FILE);
 	if (bytes == null) return {state: {}, bytes: null};
-	return {state: decodeSyncState(bytes), bytes};
+	const cached = checkpointCache.get(store);
+	if (cached && sameCheckpoint(bytes, cached.bytes)) return {state: structuredClone(cached.frozen), bytes};
+	const parsed = decodeSyncState(bytes);
+	checkpointCache.set(store, {bytes: bytes.slice(), frozen: freezeDeep(structuredClone(parsed))});
+	return {state: parsed, bytes};
 }
 export async function syncStateWrite(state, previous) {
 	return {file: SYNC_STATE_FILE, bytes: encodeSyncState(state), expectedDigest: previous == null ? null : await sha256(previous)};
@@ -27,7 +53,6 @@ export async function readSyncState(folder) {
 export async function updateSyncState(folder, change, {guard} = {}) {
 	const lease = await folder.owner.acquire(folder.scope);
 	try {
-		await lease.read();
 		return await lease.transact(async ({index}) => {
 			const {state, bytes} = await readSyncStateBytes(folder.store), next = await change(state, index);
 			if (!next) return {index};
@@ -38,7 +63,7 @@ export async function updateSyncState(folder, change, {guard} = {}) {
 
 export async function lockedSyncBoundary(folder, parentGuard) {
 	if (folder.store.deviceOnly) throw Object.assign(new Error('Locked notes cannot sync.'), {code: 'notes_locked'});
-	const excluded = (await readSyncStateBytes(folder.store)).state.lockedFiles || [];
+	const excluded = (await readSyncStateFrozen(folder.store)).lockedFiles || [];
 	const serial = JSON.stringify(excluded), hashes = new Set(excluded), names = new Map();
 	return {
 		async allows(path) {
@@ -48,7 +73,7 @@ export async function lockedSyncBoundary(folder, parentGuard) {
 		},
 		async guard() {
 			await parentGuard();
-			if (JSON.stringify((await readSyncStateBytes(folder.store)).state.lockedFiles || []) !== serial)
+			if (JSON.stringify((await readSyncStateFrozen(folder.store)).lockedFiles || []) !== serial)
 				throw Object.assign(new Error('A note was locked. Run Sync again; locked notes stay on this phone.'), {code: 'notes_locked'});
 		},
 	};

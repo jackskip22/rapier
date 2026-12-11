@@ -4,7 +4,7 @@ import {unit, carried, stage, readEach, readAll, journaling, JOIN, PASSED} from 
 import {packLevels, unpackLevels, packedOnly} from './photo-levels.mjs';
 import {photoXYBSteps} from './photo-xyb.mjs';
 import {photoXYBBand, PHOTO_BAND_MARGIN} from './photo-bands.mjs';
-import {V6, SMALL_V6, smallPicture, GABORISH, uploadFlat, uploadGrain, uploadBandPicture, SMALL_PIXELS, SMALL_CLUSTERS, UPLOAD_CLUSTERS} from './photo-v6-settings.mjs';
+import {V6, SMALL_V6, SMALL_V6_FINE, SPLIT_SMALL_DC, v6For, smallPicture, singleGroup, smallPictures, GABORISH, HIGH_Q_PICTURE, uploadFlat, uploadGrain, grainOf, uploadBandPicture, SMALL_PIXELS, SMALL_CLUSTERS, UPLOAD_CLUSTERS} from './photo-v6-settings.mjs';
 import {screenLike} from './screen-samples.mjs';
 import {varDCTSteps, blockContexts, acContexts, DCT8_DENSITY, seedLfSections, vdLfGroupCount} from './vardct.mjs';
 import {lfCoder, lfCoderFor} from './lf-coding.mjs';
@@ -19,6 +19,92 @@ import {GROUP_DIM} from './frame.mjs';
 import {fault, outOfMemory, hostShort} from './fault.mjs';
 import {progressiveRequested} from './progressive-mode.mjs';
 import {keepsSplitTokens} from './memory-device.mjs';
+import {onCallEnd} from './call-scope.mjs';
+
+let floorStrips = /* @__PURE__ */ new WeakMap();
+if (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) onCallEnd(() => { floorStrips = new WeakMap(); }, () => { floorStrips = new WeakMap(); });
+export function clearFloorStrips(data) { if (data && typeof data === 'object') floorStrips.delete(data); else floorStrips = new WeakMap(); }
+export function saveFloorStrips(data, entry) { if (data && typeof data === 'object') floorStrips.set(data, entry); }
+export function moveFloorStrips(from, to) { const e = from && floorStrips.get(from); if (e && to && from !== to) { floorStrips.delete(from); floorStrips.set(to, e); } }
+export const packFloorStrip = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function packFloorStrip(strip, top) {
+  const stride = strip.components[0].stride, rows = strip.components[0].rows, groups = Math.ceil(stride / 32);
+  const channels = strip.components.map((comp, c) => {
+    const coeffs = comp.coeffs, counts = strip.nonZero[c].slice();
+    let total = 0;
+    for (let b = 0; b < counts.length; b++) total += counts[b];
+    const at = new Uint8Array(total), levels = new Int16Array(total), dc = new Int16Array(counts.length);
+    const starts = new Uint32Array(rows), groupStarts = new Uint32Array(rows * groups), natural = new Uint32Array(64);
+    const w32 = coeffs.byteOffset % 4 === 0 ? new Uint32Array(coeffs.buffer, coeffs.byteOffset, coeffs.length >> 1) : null;
+    for (let r = 0, n = 0; r < rows; r++) {
+      starts[r] = n;
+      for (let bx = 0; bx < stride; bx++) {
+        if ((bx & 31) === 0) groupStarts[r * groups + (bx >> 5)] = n;
+        const b = r * stride + bx, base = b << 6;
+        dc[b] = coeffs[base];
+        let left = counts[b];
+        if (!left) continue;
+        if (w32) {
+          const v1 = coeffs[base + 1];
+          if (v1) { at[n] = 1; levels[n++] = v1; natural[1]++; if (!--left) continue; }
+          for (let w = (base >> 1) + 1; left; w++) {
+            const pair = w32[w];
+            if (!pair) continue;
+            const k0 = (w << 1) - base, a0 = coeffs[base + k0];
+            if (a0) { at[n] = k0; levels[n++] = a0; natural[k0]++; if (!--left) break; }
+            const a1 = coeffs[base + k0 + 1];
+            if (a1) { at[n] = k0 + 1; levels[n++] = a1; natural[k0 + 1]++; --left; }
+          }
+        } else {
+          for (let k = 1; left; k++) {
+            const v = coeffs[base + k];
+            if (v) { at[n] = k; levels[n++] = v; natural[k]++; left--; }
+          }
+        }
+      }
+    }
+    return {at, levels, counts, dc, starts, groupStarts, natural, quant: comp.quant, h: comp.h, v: comp.v};
+  });
+  const {components: _c, nonZero: _nz, cfl, alpha, ...rest} = strip;
+  return {top, height: strip.height, rows, stride, groups, alpha: !!alpha, cfl: {width: cfl.width, x: cfl.x.slice(), b: cfl.b.slice()}, rest, channels};
+}
+const assembleFloorBand = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function assembleFloorBand(entry, data, bandTop, bandHeight) {
+  if (bandTop % 64 !== 0) return null;
+  const pieces = [];
+  for (let y = bandTop; y < bandTop + bandHeight; y += 64) {
+    const p = entry.strips.get(y);
+    if (!p || p.height !== Math.min(64, entry.height - y)) return null;
+    pieces.push(p);
+  }
+  if (!pieces.length) return null;
+  const first = pieces[0], stride = first.stride, groups = first.groups;
+  const totalRows = pieces.reduce((s, p) => s + p.rows, 0), cflRows = pieces.reduce((s, p) => s + p.cfl.x.length, 0);
+  const cflX = new Int8Array(cflRows), cflB = new Int8Array(cflRows);
+  let cflAt = 0;
+  for (const p of pieces) { cflX.set(p.cfl.x, cflAt); cflB.set(p.cfl.b, cflAt); cflAt += p.cfl.x.length; }
+  const components = [0, 1, 2].map(c => {
+    const totalLevels = pieces.reduce((s, p) => s + p.channels[c].at.length, 0);
+    const at = new Uint8Array(totalLevels), levels = new Int16Array(totalLevels);
+    const counts = new Uint8Array(totalRows * stride), dc = new Int16Array(totalRows * stride);
+    const starts = new Uint32Array(totalRows), groupStarts = new Uint32Array(totalRows * groups), natural = new Uint32Array(64);
+    let lvOff = 0, rowOff = 0;
+    for (const p of pieces) {
+      const ch = p.channels[c];
+      at.set(ch.at, lvOff); levels.set(ch.levels, lvOff);
+      counts.set(ch.counts, rowOff * stride); dc.set(ch.dc, rowOff * stride);
+      for (let r = 0; r < p.rows; r++) {
+        starts[rowOff + r] = ch.starts[r] + lvOff;
+        for (let g = 0; g < groups; g++) groupStarts[(rowOff + r) * groups + g] = ch.groupStarts[r * groups + g] + lvOff;
+      }
+      for (let k = 1; k < 64; k++) natural[k] += ch.natural[k];
+      lvOff += ch.at.length; rowOff += p.rows;
+    }
+    const ch0 = first.channels[c];
+    return {h: ch0.h, v: ch0.v, stride, rows: totalRows, quant: ch0.quant, coeffs: null,
+      packed: {at, levels, counts, starts, groupStarts, segment: stride, dc, natural, length: totalRows * stride * 64}};
+  });
+  return {...first.rest, width: entry.width, height: bandHeight, components, nonZero: components.map(c => c.packed.counts),
+    cfl: {width: first.cfl.width, x: cflX, b: cflB}, alpha: pieces.some(p => p.alpha) ? data : null};
+}
 import {timed, timedSteps} from './stage-trace.mjs';
 import {shown, hasShownWatchers} from './photo-shown.mjs';
 
@@ -41,11 +127,14 @@ let splitScratch = [];
 
 function bandStep(message) {
   const {key, width, height, quality, data, screen, gaborish, offset, color} = message;
-  const v6 = message.small ? SMALL_V6 : V6;
-  const basePicture = message.full && !message.upload ? {...v6, ...GABORISH} : uploadBandPicture(!!message.uploadFlat, !!message.grain, quality);
-  const picture = gaborish && color ? {...v6, ...GABORISH, tune: basePicture.tune, calibrationRow: basePicture.calibrationRow, ...color} : basePicture;
-  const image = timed('colour-transform', () => message.image?.() ?? (gaborish ? photoXYBBand(data, width, height, quality, message.pack ? {...picture, packed: true} : picture, offset)
-    : complete(photoXYBSteps(data, width, height, quality, color ? {...v6, fast: true, ...color} : screen ? {...v6, fast: true, calibrationRow: 'screen'} : {...v6, fast: true, fastBand: true, packed: !!message.pack}))));
+  const v6 = message.small ? (smallPictures() ? SMALL_V6_FINE : SMALL_V6) : V6;
+  const sdc = message.smoothDc || message.smallDc ? {...(message.smoothDc && {smoothDc: true}), ...(message.smallDc && {smallDc: true, adaptiveLF: true})} : null;
+  const basePicture = message.full && !message.upload ? {...v6, ...GABORISH} : uploadBandPicture(!!message.uploadFlat, grainOf(message.grain), quality);
+  const tunedPicture = message.highQ && !message.uploadFlat ? HIGH_Q_PICTURE : basePicture;
+  const rawPic = gaborish && color ? {...v6, ...GABORISH, tune: tunedPicture.tune, calibrationRow: tunedPicture.calibrationRow, ...color} : tunedPicture;
+  const picture = sdc ? {...rawPic, ...sdc} : rawPic;
+  const image = timed('colour-transform', () => message.prepacked ?? message.image?.() ?? (gaborish ? photoXYBBand(data, width, height, quality, message.pack ? {...picture, packed: true} : picture, offset)
+    : complete(photoXYBSteps(data, width, height, quality, color ? {...v6, fast: true, ...color, ...sdc} : screen ? {...v6, fast: true, calibrationRow: 'screen', ...sdc} : {...v6, fast: true, fastBand: true, packed: !!message.pack, ...sdc}))));
   const orderCounts = image.components.map(() => new Uint32Array(64));
   const dc = image.components.map(c => c.packed ? c.packed.dc : new Int16Array(c.coeffs.length / 64));
   const natural = new Uint32Array(64);
@@ -64,7 +153,7 @@ function bandStep(message) {
   held.set(key, {image: message.pack && !image.components[0].packed ? packLevels(image) : image, width, height, lumaDc: message.full ? Int32Array.from(dc[1]) : null});
   delete meta.nonZero; delete meta.cfl;
   for (const component of image.components) if (component.packed) component.packed.dc = null;
-  const back = message.giveBack && gaborish && data.byteOffset === 0 && data.buffer instanceof ArrayBuffer ? data.buffer : null;
+  const back = message.giveBack && gaborish && data && data.byteOffset === 0 && data.buffer instanceof ArrayBuffer ? data.buffer : null;
   return [{split: 'band', key, orderCounts, dc, cfl: image.cfl, meta, ...(back ? {pixels: back} : {})},
     [...orderCounts.map(a => a.buffer), ...dc.map(a => a.buffer), image.cfl.x.buffer, image.cfl.b.buffer, ...(back ? [back] : [])]];
 }
@@ -104,9 +193,13 @@ function countStep(message, into = null) {
   if (into) return null;
   const large = [], used = [];
   for (let ctx = 0; ctx < counts.contexts; ctx++) if (counts.totals[ctx]) used.push(ctx);
-  const small = new Uint32Array(used.length * 64), totals = new Float64Array(used.length);
-  used.forEach((ctx, i) => { small.set(counts.small.subarray(ctx * 64, ctx * 64 + 64), i * 64); totals[i] = counts.totals[ctx]; });
-  counts.large.forEach((map, ctx) => { if (map) large.push(ctx, [...map.keys()], [...map.values()]); });
+  const small = new Uint32Array(used.length * 64), totals = new Float64Array(used.length), slab = counts.rowSlab();
+  used.forEach((ctx, i) => {
+    const off = counts.rowAt(ctx);
+    if (off >= 0) small.set(slab.subarray(off, off + 64), i * 64);
+    totals[i] = counts.totals[ctx];
+  });
+  counts.forEachLarge((map, ctx) => { large.push(ctx, [...map.keys()], [...map.values()]); });
   const list = Int32Array.from(used);
   return [{split: 'count', key, contexts: list, small, totals, large}, [list.buffer, small.buffer, totals.buffer]];
 }
@@ -193,7 +286,6 @@ export const raisedPlanLf = () => raisedLf ??= selectedDcCoder(6, 'rich');
 function* dcSteps({key, image, groups, lf = 3, ans = true, lfGroup = -1}) {
   const count = vdLfGroupCount(image), mine = groups ?? Array.from({length: count}, (_, g) => g);
   const enabled = !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) &&
-    !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) &&
     (lf === 3 || lf === null);
   const picked = enabled && Array.isArray(lfGroup) ? mine.filter(g => lfGroup.includes(g)) : null;
   const chosen = enabled && (picked ? picked.length > 0 : lfGroup >= 0 && mine.includes(lfGroup));
@@ -260,14 +352,14 @@ function serveOne(message) {
 }
 
 export function addCounts(counts, {contexts, small, totals, large}) {
-  const into = counts.small, sums = counts.totals;
+  const sums = counts.totals;
   for (let i = 0; i < contexts.length; i++) {
-    const ctx = contexts[i], at = ctx * 64, from = i * 64;
+    const ctx = contexts[i], at = counts.ensureRow(ctx), into = counts.rowSlab(), from = i * 64;
     sums[ctx] += totals[i];
     for (let v = 0; v < 64; v++) into[at + v] += small[from + v];
   }
   for (let i = 0; i < large.length; i += 3) {
-    const ctx = large[i], keys = large[i + 1], values = large[i + 2], map = counts.large[ctx] || (counts.large[ctx] = new Map());
+    const ctx = large[i], keys = large[i + 1], values = large[i + 2], map = counts.ensureLarge(ctx);
     for (let j = 0; j < keys.length; j++) map.set(keys[j], (map.get(keys[j]) || 0) + values[j]);
   }
 }
@@ -292,17 +384,18 @@ export function splitImage(done, width, height, data, adaptive = true) {
   return {image: {...meta, height, components, cfl, alpha: done.some(reply => reply.meta.alpha) ? data : null}, orders};
 }
 const SPLIT_CLUSTERS = UPLOAD_CLUSTERS;
-export const splitShape = (width, height) => width * height < SMALL_PIXELS ? {lf: null, clusters: SMALL_CLUSTERS} : {lf: 3, clusters: SPLIT_CLUSTERS};
+export const splitShape = (width, height) =>
+  width * height < SMALL_PIXELS ? {lf: null, clusters: SMALL_CLUSTERS} : {lf: 3, clusters: SPLIT_CLUSTERS};
 const planOf = shape => ({lf, ...clusters}) => ({...shape, ...(lf !== undefined && {lf}), clusters});
 const sameClusters = (a, b) => {
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && Object.is(a[key], b[key]));
 };
 const furtherAc = (plans, at) => plans.some((plan, i) => i > at && !sameClusters(plans[at].clusters, plan.clusters));
-const splitOptions = ({clusters}) => ({smallestMap: true, ...clusters, kernels: kernelHooks.entropy?.()});
-const splitCoding = (counts, plan) => buildAnsCoding(counts, splitOptions(plan));
+const splitOptions = ({clusters}, uncached = false, counts = null) => ({smallestMap: true, ...(uncached && {uncached: true}), ...clusters, ...(smallPictures() && counts && counts.totals.reduce((a, b) => a + b, 0) <= 256 && {prefix: true}), kernels: kernelHooks.entropy?.()});
+const splitCoding = (counts, plan, uncached = false) => buildAnsCoding(counts, splitOptions(plan, uncached, counts));
 function* mapCodingSteps(counts, plan, fallback) {
-  const steps = buildAnsCoding.steps(counts, splitOptions(plan));
+  const steps = buildAnsCoding.steps(counts, splitOptions(plan, false, counts));
   let reply, failed = false;
   try {
     for (;;) {
@@ -314,7 +407,7 @@ function* mapCodingSteps(counts, plan, fallback) {
     }
   } catch (error) { failed = true; throw error; }
   finally { try { steps.return?.(); } catch (error) { if (!failed) throw error; } }
-  return yield* buildAnsCoding.steps(counts, splitOptions(fallback));
+  return yield* buildAnsCoding.steps(counts, splitOptions(fallback, false, counts));
 }
 function splitFrame(image, orders, counts, coding, dcGroups, {lf, clusters}) {
   const lfCoder = lf ? lfCoderFor(lf) : undefined;
@@ -327,8 +420,8 @@ function splitFrame(image, orders, counts, coding, dcGroups, {lf, clusters}) {
 }
 
 const SPLIT_BAND_BYTES = 8 << 20, SPLIT_KEEP_PIXELS = 5 << 20;
-export function* photoSplitSteps(data, width, height, quality, {gaborish = false, uploadFlat: flat, grain, color, screen} = {}) {
-  const split = splitStart(width, height, flat, grain);
+export function* photoSplitSteps(data, width, height, quality, {gaborish = false, uploadFlat: flat, grain, color, screen, smoothDc = false, grainEffort} = {}) {
+  const split = splitStart(width, height, flat, grain, false, undefined, smoothDc, grainEffort);
   split.color = color;
   if (screen !== undefined) split.screen = screen;
   try {
@@ -336,8 +429,8 @@ export function* photoSplitSteps(data, width, height, quality, {gaborish = false
     return yield* splitRest(split, data);
   } finally { splitEnd(split); }
 }
-export function photoSplitBands(data, width, height, quality, {gaborish = false, uploadFlat: flat, grain} = {}) {
-  const split = splitStart(width, height, flat, grain);
+export function photoSplitBands(data, width, height, quality, {gaborish = false, highQ = false, effort, uploadFlat: flat, grain, smoothDc = false, grainEffort = effort} = {}) {
+  const split = splitStart(width, height, flat, grain, highQ, effort, smoothDc, grainEffort);
   try { for (let k = 0; k < split.bands.length; k++) splitBand(split, data, quality, gaborish, k); }
   catch (error) { splitEnd(split); throw error; }
   return split;
@@ -347,19 +440,29 @@ export function* splitSteps(split) {
   try { return yield* splitRest(split, null); }
   finally { splitEnd(split); }
 }
-function splitStart(width, height, flat, grain) {
+function splitStart(width, height, flat, grain, highQ = false, effort, smoothDc = false, grainEffort = effort) {
   const perRow = Math.ceil(width / 8) * (GROUP_DIM / 8) * 64 * 2 * 3, take = Math.max(1, Math.floor((journaling() ? SPLIT_BAND_BYTES / 2 : SPLIT_BAND_BYTES) / perRow));
   const bands = splitBands(height, Math.ceil(Math.ceil(height / GROUP_DIM) / take)), id = ++serial;
-  return {width, height, bands, keys: bands.map((_, k) => id + ':' + k), parts: 3 * bands.length + 1, done: [], screen: null, uploadFlat: flat, grain};
+  return {width, height, bands, keys: bands.map((_, k) => id + ':' + k), parts: 3 * bands.length + 1, done: [], screen: null, uploadFlat: flat, grain, highQ: highQ || false, effort, grainEffort, smoothDc: !!smoothDc};
 }
 function splitBand(split, data, quality, gaborish, k, image) {
   const {width, height, bands} = split, band = bands[k], margin = gaborish ? PHOTO_BAND_MARGIN : 0;
   split.screen ??= !split.color && screenLike(data, width, height);
   split.uploadFlat ??= gaborish && uploadFlat(data, width, height);
-  split.grain ??= gaborish && !split.uploadFlat && uploadGrain(data, width, height);
+  split.grain ??= gaborish && !split.uploadFlat && uploadGrain(data, width, height, split.grainEffort);
+  if (gaborish && !image && !split.highQ && !split.color && !split.screen && !smallPicture(width, height)) {
+    const cached = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : floorStrips.get(data);
+    if (cached) {
+      if (cached.width === width && cached.height === height && cached.quality === quality && cached.uploadFlat === !!split.uploadFlat && cached.grain === grainOf(split.grain) && !!cached.smoothDc === !!split.smoothDc) {
+        const assembled = assembleFloorBand(cached, data, band.top, band.height);
+        if (assembled) image = () => assembled;
+      } else floorStrips.delete(data);
+      if (k + 1 === bands.length) floorStrips.delete(data);
+    }
+  }
   const from = Math.max(0, band.top - margin), to = Math.min(height, band.top + band.height + margin);
   split.done.push(bandStep({key: split.keys[k], width, height: band.height, quality, data: image ? null : data.subarray(from * width * 4, to * width * 4),
-    offset: band.top - from, screen: split.screen, gaborish, uploadFlat: split.uploadFlat, grain: split.grain, pack: true, color: split.color, image, small: smallPicture(width, height)})[0]);
+    offset: band.top - from, screen: split.screen, gaborish, highQ: split.highQ, uploadFlat: split.uploadFlat, grain: split.grain, smoothDc: split.smoothDc, ...(smallPictures() && singleGroup(width, height) && quality >= SPLIT_SMALL_DC && {smallDc: true}), pack: true, color: split.color, image, small: !!v6For(width, height).smallFloor})[0]);
 }
 function* splitRest(split, data) {
   const {width, height, bands, keys, parts} = split;
@@ -371,7 +474,7 @@ function* splitRest(split, data) {
   const counts = new TokenCounts(blockContexts(new Int32Array(0), 0, false).contexts);
   const keep = !journaling() && keepsSplitTokens(width * height, 0, SPLIT_KEEP_PIXELS);
   for (let k = 0; k < bands.length; k++) { timed('coefficient-search', () => countStep({key: keys[k], orders, keep}, counts)); trace('split: count ' + k); yield (bands.length + k + 1) / parts; }
-  const shape = splitShape(width, height), coding = timed('coefficient-search', () => splitCoding(counts, shape));
+  const shape = splitShape(width, height), coding = timed('coefficient-search', () => splitCoding(counts, shape, true));
   trace('split: coding');
   const reply = timed('writer', () => dcStep({image, lf: shape.lf}));
   trace('split: dc');
@@ -394,8 +497,8 @@ function* splitRest(split, data) {
 }
 export function splitEnd(split) { for (const key of split.keys) held.delete(key); if (!held.size) kernelHooks.keptScope?.('rewind'); split.done = []; splitScratch = []; }
 
-export function* photoSplitCandidates(data, width, height, quality, clusters, {gaborish = false, uploadFlat: flat, grain, observe = null, screen, color, lfGroup} = {}) {
-  const split = splitStart(width, height, flat, grain), plans = clusters.map(plan => ({...plan}));
+export function* photoSplitCandidates(data, width, height, quality, clusters, {gaborish = false, highQ = false, effort, uploadFlat: flat, grain, observe = null, screen, color, lfGroup, smoothDc = false, grainEffort = effort} = {}) {
+  const split = splitStart(width, height, flat, grain, highQ, effort, smoothDc, grainEffort), plans = clusters.map(plan => ({...plan}));
   split.color = color;
   split.parts += plans.length * split.bands.length;
   let hurry = false;
@@ -403,7 +506,7 @@ export function* photoSplitCandidates(data, width, height, quality, clusters, {g
     if (screen === undefined || gaborish && (split.uploadFlat === undefined || split.grain === undefined))
       [split.screen, split.uploadFlat, split.grain] = yield* unit('split-facts', () => {
         const flat = split.uploadFlat ?? (gaborish && uploadFlat(data, width, height));
-        return [screen ?? screenLike(data, width, height), flat, split.grain ?? (gaborish && !flat && uploadGrain(data, width, height))];
+        return [screen ?? screenLike(data, width, height), flat, split.grain ?? (gaborish && !flat && uploadGrain(data, width, height, grainEffort))];
       });
     else [split.screen, split.uploadFlat, split.grain] = [screen, split.uploadFlat ?? false, split.grain ?? false];
     for (let k = 0; k < split.bands.length; k++) {
@@ -425,7 +528,7 @@ const tileRows = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIE
   for (let top = band.top; top < band.top + band.height; top += TILE_ROWS) {
     const to = Math.min(height, top + TILE_ROWS, band.top + band.height);
     pieces.push(yield* stage('band-tiles', function* () {
-      const image = complete(photoXYBSteps(data.subarray(top * width * 4, to * width * 4), width, to - top, quality, {...(smallPicture(width, height) ? SMALL_V6 : V6), fast: true, ...split.color}));
+      const image = complete(photoXYBSteps(data.subarray(top * width * 4, to * width * 4), width, to - top, quality, {...v6For(width, height), fast: true, ...split.color, ...(split.smoothDc && {smoothDc: true})}));
       const dc = image.components.map(({coeffs}) => Int16Array.from({length: coeffs.length / 64}, (_, b) => coeffs[b * 64]));
       return {...packLevels({...image, alpha: !!image.alpha, colorSpace: null}), dc};
     }, undefined, false, true));
@@ -509,28 +612,41 @@ function* splitCandidateRest(split, data, clusters, hurry = false, observe = nul
   split.done = [];
   let counts = new TokenCounts(blockContexts(new Int32Array(0), 0, false).contexts);
   const keepTokens = !journaling() && keepsSplitTokens(width * height, 0, SPLIT_KEEP_PIXELS);
-  const saved = yield* stage('split-counts', function* () {
-    let last = null;
+  if (!journaling()) {
     for (let k = 0; k < bands.length; k++) {
-      const row = yield* carried('count', () => { if (last) { counts = tokenCountsFrom(last); last = null; } timed('coefficient-search', () => countStep({key: keys[k], orders, keep: keepTokens}, counts)); return null; },
-        () => tokenCountsData(counts));
-      if (row !== null && row !== PASSED) last = row;
+      timed('coefficient-search', () => countStep({key: keys[k], orders, keep: keepTokens}, counts));
       const reply = yield (bands.length + k + 1) / parts; hurry ||= !!reply;
     }
-    if (last) counts = tokenCountsFrom(last);
-    return null;
-  }, () => tokenCountsData(counts));
-  if (saved) counts = tokenCountsFrom(saved);
+  } else {
+    const saved = yield* stage('split-counts', function* () {
+      let last = null;
+      for (let k = 0; k < bands.length; k++) {
+        const row = yield* carried('count', () => { if (last) { counts = tokenCountsFrom(last); last = null; } timed('coefficient-search', () => countStep({key: keys[k], orders, keep: keepTokens}, counts)); return null; },
+          () => tokenCountsData(counts));
+        if (row !== null && row !== PASSED) last = row;
+        const reply = yield (bands.length + k + 1) / parts; hurry ||= !!reply;
+      }
+      if (last) counts = tokenCountsFrom(last);
+      return null;
+    }, () => tokenCountsData(counts));
+    if (saved) counts = tokenCountsFrom(saved);
+  }
   let shape = splitShape(width, height);
   let mapFallback = null;
   if (!hurry && clusters.length === 1 && shape.clusters.mapLz === false && clusters[0].mapLz === true && sameClusters(shape.clusters, {...clusters[0], mapLz: false})) {
     mapFallback = shape; shape = {...shape, clusters: {...shape.clusters, mapLz: true}}; clusters = [];
   }
   const dcGroups = {sections: [], modular16bit: true};
-  for (let g = 0, count = vdLfGroupCount(image); g < count; g++) {
-    const reply = yield* stage('split-dc', () => timedSteps('writer', dcSteps({image: {...image, components: image.components.map(c => ({...c}))}, groups: [g], lf: shape.lf, lfGroup})));
-    dcGroups.modular16bit &&= reply.modular16bit;
+  if (!journaling() && lfGroup === undefined) {
+    const reply = timed('writer', () => dcStep({image, lf: shape.lf}));
+    dcGroups.modular16bit = reply.modular16bit;
     for (const {g: at, ...section} of reply.sections) dcGroups.sections[at] = section;
+  } else {
+    for (let g = 0, count = vdLfGroupCount(image); g < count; g++) {
+      const reply = yield* stage('split-dc', () => timedSteps('writer', dcSteps({image: {...image, components: image.components.map(c => ({...c}))}, groups: [g], lf: shape.lf, lfGroup})));
+      dcGroups.modular16bit &&= reply.modular16bit;
+      for (const {g: at, ...section} of reply.sections) dcGroups.sections[at] = section;
+    }
   }
   const plans = [shape, ...clusters.map(planOf(shape))];
   let best = null, dcLf3 = shape.lf === 3 ? dcGroups : null, ac = null;
@@ -547,7 +663,7 @@ function* splitCandidateRest(split, data, clusters, hurry = false, observe = nul
       }
       const dc = plans[p].lf === 3 ? dcLf3 : dcGroups;
       const reused = ac; ac = null;
-      const coding = reused ? reused.coding : yield* timedSteps('coefficient-search', mapFallback ? mapCodingSteps(counts, plans[p], mapFallback) : buildAnsCoding.steps(counts, splitOptions(plans[p]))), written = reused ? reused.written : [];
+      const coding = reused ? reused.coding : yield* timedSteps('coefficient-search', mapFallback ? mapCodingSteps(counts, plans[p], mapFallback) : buildAnsCoding.steps(counts, splitOptions(plans[p], plans.length === 1 && !journaling()))), written = reused ? reused.written : [];
       for (let k = 0; !reused && k < bands.length; k++) {
         written.push(yield* unit('write', () => timed('writer', () => writeStep({key: keys[k], model: coding.model, keep: furtherAc(plans, p), orders})[0].sections), undefined, false, true));
         atYield = true;
@@ -557,7 +673,7 @@ function* splitCandidateRest(split, data, clusters, hurry = false, observe = nul
       const reuseNext = p + 1 < plans.length && sameClusters(plans[p].clusters, plans[p + 1].clusters);
       const bytes = yield* unit('frame-file', () => {
         const results = readAll(written).flat();
-        readEach([...results, ...dc.sections].map(section => () => section.bytes[JOIN]).concat(image.components.map(c => () => c.dc[JOIN]), () => image.cfl?.x[JOIN]));
+        if (!(typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true)) readEach([...results, ...dc.sections].map(section => () => section.bytes[JOIN]).concat(image.components.map(c => () => c.dc[JOIN]), () => image.cfl?.x[JOIN]));
         return splitComplete(image, orders, counts, coding, dc, plans[p], results, reuseNext);
       }, undefined, false, true);
       if (!best || bytes.length < best.length) best = bytes;
@@ -574,8 +690,8 @@ const candidateSizeFailure = error => (error?.code === 'JXL_SIZE' || error?.code
 
 let serial = 0, tickets = 0;
 const SAMPLE_ROWS = 32;
-export const plainSampleSmaller = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : (data, width, height, quality, filteredQuality) => {
-  const flat = uploadFlat(data, width, height), grain = !flat && uploadGrain(data, width, height), stride = Math.ceil(width / 8);
+export const plainSampleSmaller = (data, width, height, quality, filteredQuality, smoothDc = false, effort) => {
+  const flat = uploadFlat(data, width, height), grain = !flat && uploadGrain(data, width, height, effort), stride = Math.ceil(width / 8);
   const zig = v => v < 0 ? -2 * v - 1 : 2 * v;
   const price = (q, gaborish) => {
     const margin = gaborish ? PHOTO_BAND_MARGIN : 0, keys = [], done = [], sums = [0, 1, 2].map(() => new Uint32Array(64));
@@ -585,7 +701,7 @@ export const plainSampleSmaller = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'unde
         const from = Math.max(0, top - margin), to = Math.min(height, top + SAMPLE_ROWS + margin), key = ++serial + ':s';
         keys.push(key);
         const r = bandStep({key, width, height: SAMPLE_ROWS, quality: q, data: data.subarray(from * width * 4, to * width * 4),
-          offset: top - from, screen: false, gaborish, uploadFlat: flat, grain, pack: true, small: false})[0];
+          offset: top - from, screen: false, gaborish, uploadFlat: flat, grain, smoothDc, pack: true, small: false})[0];
         done.push(r);
         sums.forEach((s, c) => { for (let k = 1; k < 64; k++) s[k] += r.orderCounts[c][k]; });
       }
@@ -635,21 +751,22 @@ function bandReturned(reply) {
 }
 export function encodeSplit(data, width, height, quality, helpers, options = {}) {
   if (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) return null;
-  if (data.constructor !== Uint8Array) data = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  if (data.constructor !== Uint8Array) { const view = new Uint8Array(data.buffer, data.byteOffset, data.byteLength); moveFloorStrips(data, view); data = view; }
   return encodeSplitUsing(data, width, height, quality, helpers, options);
 }
 export function encodeSplitCandidates(data, width, height, quality, helpers, clusters, options = {}) {
   if ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) return null;
   else {
     const pixels = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    moveFloorStrips(data, pixels);
     return encodeSplitUsing(pixels, width, height, quality, helpers, options, clusters.map(plan => ({...plan})));
   }
 }
-async function encodeSplitUsing(data, width, height, quality, helpers, {signal, gaborish = false, color, screen: known, uploadFlat: knownFlat, grain: knownGrain, opaque = false, arena = false, lfGroup} = {}, extraClusters = []) {
+async function encodeSplitUsing(data, width, height, quality, helpers, {signal, gaborish = false, highQ = false, effort, color, screen: known, uploadFlat: knownFlat, grain: knownGrain, opaque = false, arena = false, lfGroup, smoothDc = false, grainEffort = effort} = {}, extraClusters = []) {
   const bands = splitBands(height, helpers.length + 1), id = ++serial;
   const screen = known ?? screenLike(data, width, height);
   const flat = gaborish && (knownFlat ?? uploadFlat(data, width, height));
-  const grain = gaborish && !flat && (knownGrain ?? uploadGrain(data, width, height));
+  const grain = gaborish && !flat && (knownGrain ?? uploadGrain(data, width, height, grainEffort));
   const shared = typeof SharedArrayBuffer === 'function' && data.buffer instanceof SharedArrayBuffer;
   const issued = [], call = splitAsker(helpers, serveSplit, issued), ask = (k, message, transfer) => call(k, message, id + ':' + k, transfer);
   const margin = gaborish ? PHOTO_BAND_MARGIN : 0;
@@ -662,16 +779,38 @@ async function encodeSplitUsing(data, width, height, quality, helpers, {signal, 
   let best = null;
   try {
     mark('start');
+    let cachedFloor = null;
+    if (gaborish && !highQ && !color && !screen && !smallPicture(width, height)) {
+      const cached = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : floorStrips.get(data);
+      if (cached) {
+        if (cached.width === width && cached.height === height && cached.quality === quality && cached.uploadFlat === !!flat && cached.grain === grainOf(grain) && !!cached.smoothDc === !!smoothDc)
+          cachedFloor = cached;
+        floorStrips.delete(data);
+      }
+    }
     const first = bands.map((band, k) => {
       if (!k) return null;
+      const prepacked = cachedFloor && assembleFloorBand(cachedFloor, null, band.top, band.height);
+      if (prepacked && !prepacked.alpha) {
+        const xfer = [prepacked.cfl.x.buffer, prepacked.cfl.b.buffer];
+        for (const c of prepacked.components) {
+          const pk = c.packed;
+          xfer.push(pk.at.buffer, pk.levels.buffer, pk.counts.buffer, pk.starts.buffer, pk.groupStarts.buffer, pk.dc.buffer, pk.natural.buffer);
+        }
+        const reply = ask(k, {split: 'band', width, height: band.height, quality, data: null, offset: 0, screen, gaborish, highQ: !!highQ, color, uploadFlat: flat, grain, ...(smallPictures() && singleGroup(width, height) && quality >= SPLIT_SMALL_DC && {smallDc: true}), pack: true, prepacked, small: !!v6For(width, height).smallFloor}, xfer);
+        reply.catch(() => {});
+        return reply;
+      }
       const {pixels: view, offset} = rows(band), pixels = shared ? view : bandCopy(view);
-      const reply = ask(k, {split: 'band', width, height: band.height, quality, data: pixels, offset, screen, gaborish, color, uploadFlat: flat, grain, pack: true, giveBack: !shared, small: smallPicture(width, height)}, shared ? [] : [pixels.buffer])
+      const reply = ask(k, {split: 'band', width, height: band.height, quality, data: pixels, offset, screen, gaborish, highQ: highQ || false, color, uploadFlat: flat, grain, smoothDc: !!smoothDc, ...(smallPictures() && singleGroup(width, height) && quality >= SPLIT_SMALL_DC && {smallDc: true}), pack: true, giveBack: !shared, small: !!v6For(width, height).smallFloor}, shared ? [] : [pixels.buffer])
         .then(answer => { bandReturned(answer); return answer; });
       reply.catch(() => {});
       return reply;
     });
-    const own = rows(bands[0]);
-    first[0] = ask(0, {split: 'band', width, height: bands[0].height, quality, data: own.pixels, offset: own.offset, screen, gaborish, color, uploadFlat: flat, grain, pack: true, small: smallPicture(width, height)});
+    const ownAssembled = cachedFloor && assembleFloorBand(cachedFloor, data, bands[0].top, bands[0].height);
+    const ownImage = ownAssembled ? () => ownAssembled : undefined;
+    const own = ownImage ? {pixels: null, offset: 0} : rows(bands[0]);
+    first[0] = ask(0, {split: 'band', width, height: bands[0].height, quality, data: own.pixels, offset: own.offset, screen, gaborish, highQ: highQ || false, color, uploadFlat: flat, grain, smoothDc: !!smoothDc, ...(smallPictures() && singleGroup(width, height) && quality >= SPLIT_SMALL_DC && {smallDc: true}), pack: true, image: ownImage, small: !!v6For(width, height).smallFloor});
     mark('own band');
     const done = await Promise.all(first);
     mark('bands');
@@ -690,15 +829,15 @@ async function encodeSplitUsing(data, width, height, quality, helpers, {signal, 
     const dcWriters = bands.length > 1
       ? Array.from({length: writers}, (_, h) => dcOf(h)).flatMap((groups, h) => groups.length ? [ask(h + 1, {split: 'dc', image: dcImage, groups, lf: shape.lf, arena, lfGroup})] : [])
       : [Promise.resolve(dcStep({image, lf: shape.lf, lfGroup}))];
-    second[0] = ask(0, {split: 'count', orders, keep: keepTokens});
+    const counts = new TokenCounts(blockContexts(new Int32Array(0), 0, false).contexts);
+    countStep({key: keys[0], orders, keep: keepTokens}, counts);
     mark('own count');
     const counted = await Promise.all(second);
     mark('counts');
     signal?.throwIfAborted();
-    const counts = new TokenCounts(blockContexts(new Int32Array(0), 0, false).contexts);
-    for (const reply of counted) addCounts(counts, reply);
+    for (let k = 1; k < counted.length; k++) addCounts(counts, counted[k]);
     mark('merge');
-    const coding = mapFallback ? complete(mapCodingSteps(counts, shape, mapFallback)) : splitCoding(counts, shape);
+    const coding = mapFallback ? complete(mapCodingSteps(counts, shape, mapFallback)) : splitCoding(counts, shape, plans.length === 1);
     mark('coding');
     const keep = furtherAc(plans, 0);
     const third = bands.map((_, k) => k ? ask(k, {split: 'write', model: coding.model, keep}) : null);

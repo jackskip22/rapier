@@ -41,9 +41,15 @@ export function createPicture(update) {
 		let url = null;
 		try {
 			const images = globalThis.RapierEmbeddedImages;
-			let blob = job.input;
-			if (blob.type === 'image/jxl' && !await images.whenJxlDisplayKnown())
-				blob = await images.previewBlob(new Uint8Array(await blob.arrayBuffer()), {signal});
+			let blob = job.input, jxl = blob.type === 'image/jxl';
+			if (!jxl && (!blob.type || blob.type === 'application/octet-stream')) {
+				const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+				jxl = head[0] === 0xff && head[1] === 0x0a || [0, 0, 0, 12, 74, 88, 76, 32, 13, 10, 135, 10].every((v, i) => head[i] === v);
+			}
+			if (jxl) {
+				if (!await images.whenJxlDisplayKnown()) blob = await images.previewBlob(new Uint8Array(await blob.arrayBuffer()), {signal, maxPixels: 268435456});
+				else if (blob.type !== 'image/jxl') blob = new Blob([blob], {type: 'image/jxl'});
+			}
 			signal.throwIfAborted();
 			url = URL.createObjectURL(blob);
 			if (job.video) {

@@ -23,8 +23,8 @@ function _rapierWaterOwn() {
 function _rapierWaterState() {
 	if (_rapierDrawState.waterSettings) return _rapierDrawState.waterSettings;
 	let raw = {}; try { raw = JSON.parse(localStorage.getItem(RAPIER_WATER_KEY) || '{}') || {}; } catch (_) {}
-	const engine = _rapierWaterEngine(), own = _rapierWaterOwn().find(row => row.id === raw.brush && _rapierWaterProBrushAvailable(row)), brush = engine.WATER_BRUSHES.find(row => row.id === raw.brush && _rapierWaterProFree('brush', row.id)) || own?.water || engine.waterBrushById(RAPIER_WATER_DEFAULT_BRUSH);
-	return _rapierDrawState.waterSettings = {brush: own?.id || brush.id, tool: 'brush', pigment: engine.admitWaterPigment(raw.pigment) && (!engine.isWaterSpecialtyPigment(raw.pigment) || _rapierWaterProAvailable()) && _rapierWaterProFree('pigment', raw.pigment) ? structuredClone(raw.pigment) : RAPIER_WATER_DEFAULT_PIGMENT,
+	const engine = _rapierWaterEngine(), own = _rapierWaterOwn().find(row => row.id === raw.brush && _rapierWaterProBrushAvailable(row)), brush = engine.WATER_BRUSHES.find(row => row.id === raw.brush && (typeof _rapierWaterCarried !== 'function' || _rapierWaterCarried('brush', row.id)) && _rapierWaterProFree('brush', row.id)) || own?.water || engine.waterBrushById(RAPIER_WATER_DEFAULT_BRUSH);
+	return _rapierDrawState.waterSettings = {brush: own?.id || brush.id, tool: 'brush', pigment: engine.admitWaterPigment(raw.pigment) && (!engine.isWaterSpecialtyPigment(raw.pigment) || _rapierWaterProAvailable()) && (typeof _rapierWaterCarried !== 'function' || _rapierWaterCarried('pigment', raw.pigment)) && _rapierWaterProFree('pigment', raw.pigment) ? structuredClone(raw.pigment) : RAPIER_WATER_DEFAULT_PIGMENT,
 		paper: engine.waterPaperById(raw.paper) && (!engine.waterPaperById(raw.paper).pro || _rapierWaterProAvailable()) ? raw.paper : 'cold-press', size: Number.isFinite(raw.size) ? engine.waterHandSize(raw.size) : brush.size,
 		water: Number.isFinite(raw.water) ? _rapierDrawClamp(raw.water, 0, 1) : brush.water, load: Number.isFinite(raw.load) ? _rapierDrawClamp(raw.load, 0, 1) : brush.load,
 		flow: Number.isFinite(raw.flow) ? _rapierDrawClamp(raw.flow, 0, 1) : .45, bleed: Number.isFinite(raw.bleed) ? _rapierDrawClamp(raw.bleed, 0, 1) : .5,
@@ -48,6 +48,7 @@ function _rapierWaterSave() {
 	try { localStorage.setItem(RAPIER_WATER_KEY, JSON.stringify(kept)); } catch (_) {}
 }
 function _rapierWaterSet(key, value) {
+	if ((key === 'pigment' || key === 'brush') && typeof _rapierWaterCarried === 'function' && !_rapierWaterCarried(key, value)) { _rapierWaterMoreInRapier(); return; }
 	const settings = _rapierWaterState();
 	if (key === 'size') value = _rapierWaterEngine().waterHandSize(value);
 	settings[key] = value;
@@ -95,7 +96,9 @@ function _rapierWaterDefinition(settings = _rapierWaterState()) {
 }
 function _rapierWaterInteractiveSettings(settings = _rapierWaterState()) {
 	const water = structuredClone(settings), controls = _rapierWaterEngine().WATER_CONTROLS;
-	for (const key of ['flow','bleed','edge','granulation','dry']) water[key] = controls[key].default;
+	if (typeof _rapierDrawNativeChrome !== 'function' || !_rapierDrawNativeChrome()) {
+		for (const key of ['flow','bleed','edge','granulation','dry']) water[key] = controls[key].default;
+	}
 	return water;
 }
 function _rapierWaterAdmitSettings(erasing = false) {
@@ -121,7 +124,33 @@ function _rapierWaterPanelsHTML() {
 		'<div class="rapier-draw-dip-firmness"><span>Strength</span><div class="rapier-draw-dip-firmness-choices" role="radiogroup" aria-label="Strength">' + _rapierWaterEngine().WATER_STRENGTHS.map(stop =>
 			'<button type="button" class="rapier-draw-chip" role="radio" data-water-mix="' + stop.id + '" aria-checked="false" tabindex="-1">' + stop.name + '</button>').join('') + '</div></div>' +
 		'</div>' +
-		'<input type="file" data-water-tip-input accept="image/png,image/jpeg,image/webp,application/json,.json" hidden>';
+		'<input type="file" data-water-tip-input accept="image/png,image/jpeg,image/webp,application/json,.json" hidden>' +
+		'<div class="rapier-draw-water-lock" data-water-lock role="status" hidden>' + RAPIER_DRAW_ICONS.lock + '<span data-water-lock-name></span>' +
+		'<button type="button" class="rapier-draw-water-lock-offer" data-water-lock-offer></button></div>';
+}
+function _rapierWaterLockName(key, id) {
+	const engine = _rapierWaterEngine();
+	if (key === 'pigment') return engine.waterPigmentById(id)?.name || (typeof _rapierWaterAllPigments === 'function' ? _rapierWaterAllPigments().find(row => row.id === id)?.name : '') || '';
+	const brushes = typeof _rapierWaterAllBrushes === 'function' ? _rapierWaterAllBrushes() : engine.WATER_BRUSHES;
+	return (brushes.find(row => row.id === id) || _rapierWaterOwn().find(row => row.id === id))?.name || '';
+}
+function _rapierWaterLockShow(key, id, panel) { _rapierDrawState.waterLock = {key, id, panel}; _rapierWaterLockSync(); }
+function _rapierWaterLockHide() { if (_rapierDrawState.waterLock) { _rapierDrawState.waterLock = null; _rapierWaterLockSync(); } }
+function _rapierWaterLockSync() {
+	const state = _rapierDrawState, strip = state.surface?.querySelector('[data-water-lock]');
+	if (!strip) return;
+	const lock = state.waterLock, row = lock && state.surface.querySelector('[data-draw-panel="' + lock.panel + '"]');
+	if (lock && (!row || row.hidden || state.waterPanel !== lock.panel || _rapierDrawTool() !== 'water' || !_rapierWaterChoiceLocked(lock.key, lock.id))) state.waterLock = null;
+	if (!state.waterLock) { strip.hidden = true; return; }
+	strip.querySelector('[data-water-lock-name]').textContent = _rapierWaterLockName(lock.key, lock.id);
+	strip.querySelector('[data-water-lock-offer]').textContent = 'Unlock with ' + (_rapierWatercolorApp() ? 'Watercolor' : 'Rapier') + ' Pro';
+	strip.hidden = false;
+}
+function _rapierWaterLockOffer() {
+	const lock = _rapierDrawState.waterLock;
+	if (!lock || _rapierDrawState.finishing) return;
+	if (_rapierWatercolorDemo()) _rapierWatercolorProOffer();
+	else _rapierWaterProLocked(lock.key === 'pigment' ? 'watercolorColors' : 'watercolorBrushes');
 }
 function _rapierWaterOpen(panel, force = null) {
 	const state = _rapierDrawState, row = state.surface?.querySelector('[data-draw-panel="' + panel + '"]');
@@ -152,7 +181,8 @@ function _rapierWaterUpdate() {
 	const focusValue = focusKey ? focused.getAttribute(focusKey) : '';
 	if (typeof _rapierDrawBackgroundSync === 'function') _rapierDrawBackgroundSync();
 	surface?.classList.toggle('rapier-draw-values', !!state.waterValues && _rapierDrawTool() === 'water' && _rapierWaterProAvailable());
-	if (!surface || _rapierDrawTool() !== 'water') return;
+	globalThis.RapierControls?.notify?.();
+	if (!surface || _rapierDrawTool() !== 'water') { _rapierWaterLockSync(); return; }
 	_rapierPaintSyncSet();
 	const settings = _rapierWaterState(), engine = _rapierWaterEngine(), panel = state.waterPanel;
 	const toolButton = surface.querySelector('[data-draw-act="waterTools"]');
@@ -166,13 +196,13 @@ function _rapierWaterUpdate() {
 		const row = surface.querySelector('[data-draw-panel="' + name + '"]'); if (row) row.hidden = panel !== name;
 		surface.querySelector('[data-draw-act="' + name + '"]')?.setAttribute('aria-expanded', String(panel === name));
 	}
-	const chip = (key, value, word, icon, chosen) => '<button type="button" class="rapier-draw-chip ' + (key === 'act' ? 'rapier-draw-chip--icon' : 'rapier-draw-chip--glyph rapier-draw-chip--paint') + (chosen ? ' rapier-draw-chip--active' : '') + '" data-water-' + key + '="' + _rapierDrawEscapeAttr(value) + '"' + (key === 'act' ? '' : ' aria-pressed="' + chosen + '"') + ' aria-label="' + _rapierDrawEscapeAttr(word) + '">' + icon + '<span class="rapier-draw-chip-name">' + _rapierDrawEscapeAttr(word) + '</span></button>';
+	const chip = (key, value, word, icon, chosen, locked = false) => '<button type="button" class="rapier-draw-chip ' + (key === 'act' ? 'rapier-draw-chip--icon' : 'rapier-draw-chip--glyph rapier-draw-chip--paint') + (chosen ? ' rapier-draw-chip--active' : '') + (locked ? ' rapier-draw-chip--locked' : '') + '" data-water-' + key + '="' + _rapierDrawEscapeAttr(value) + '"' + (key === 'act' ? '' : ' aria-pressed="' + chosen + '"') + ' aria-label="' + _rapierDrawEscapeAttr(word) + '">' + icon + '<span class="rapier-draw-chip-name">' + _rapierDrawEscapeAttr(word) + '</span></button>';
 	if (panel === 'waterBrushes') {
 		const row = surface.querySelector('.rapier-draw-water-brushes'), scroll = row.scrollLeft, firm = settings.strength !== 'light';
 		row.innerHTML = '<button type="button" class="rapier-draw-chip rapier-draw-chip--icon" data-water-firmness aria-pressed="' + !firm + '" aria-label="Brush firmness: ' + (firm ? 'Firm' : 'Light') + '">' +
-			(firm ? RAPIER_PAINT_ICON_GAUGE_FIRM : RAPIER_PAINT_ICON_GAUGE_LIGHT) + '<span class="rapier-draw-chip-name">' + (firm ? 'Firm' : 'Light') + '</span></button>' + _rapierPaintHeadChipHTML() + engine.WATER_BRUSHES.map(brush => {
+			(firm ? RAPIER_PAINT_ICON_GAUGE_FIRM : RAPIER_PAINT_ICON_GAUGE_LIGHT) + '<span class="rapier-draw-chip-name">' + (firm ? 'Firm' : 'Light') + '</span></button>' + _rapierPaintHeadChipHTML() + globalThis.RapierWatercolorOrder.watercolorBrushesOrdered(typeof _rapierWaterAllBrushes === 'function' ? _rapierWaterAllBrushes() : engine.WATER_BRUSHES).map(brush => {
 			const src = _rapierWaterGlyph(brush.id), art = src ? '<img class="rapier-draw-glyph rapier-draw-glyph--paint" alt="" src="' + src + '">' : '<span class="rapier-draw-glyph"></span>';
-			return chip('brush',brush.id,brush.name,art,settings.tool === 'brush' && settings.brush === brush.id && !settings.tip);
+			return chip('brush',brush.id,brush.name,art,settings.tool === 'brush' && settings.brush === brush.id && !settings.tip,_rapierWaterChoiceLocked('brush',brush.id));
 		}).join('') + _rapierWaterOwn().filter(_rapierWaterProBrushAvailable).map(own => chip('brush',own.id,own.name,(src => src ? '<img class="rapier-draw-glyph rapier-draw-glyph--paint" alt="" src="' + src + '">' : RAPIER_DRAW_ICONS.image)(_rapierWaterGlyph(own.id,true)),settings.tool === 'brush' && settings.brush === own.id)).join('') +
 			chip('act','paper','Paper',RAPIER_DRAW_ICONS.canvas,false) + chip('act','add','Add',RAPIER_DRAW_ICONS.upload,false) + chip('act','save','Save',RAPIER_DRAW_ICONS.download,false) + (settings.tip ? chip('act','remove','Remove',RAPIER_DRAW_ICONS.trash,false) : '');
 		row.scrollLeft = scroll;
@@ -183,7 +213,7 @@ function _rapierWaterUpdate() {
 	} else if (panel === 'waterPigments') {
 		const selected = engine.waterPigmentById(settings.pigment), row = surface.querySelector('.rapier-draw-water-pigments');
 		if (state.waterPalettePanel && _rapierWaterProAvailable()) _rapierWaterProPalettesRender(row);
-		else row.innerHTML = '<div class="rapier-draw-water-pigment-name"><span>' + _rapierDrawEscapeAttr(selected?.name || 'Mixed pigment') + '</span><button type="button" class="rapier-draw-swatch rapier-draw-swatch--dropper" data-water-act="sample" aria-label="Pick pigment from the painting" aria-pressed="' + settings.sampling + '">' + RAPIER_DRAW_ICONS.dropper + '</button></div><div class="rapier-draw-palette">' + _rapierWaterPigmentsOrdered(engine.WATER_PIGMENTS).map(pigment => '<button type="button" class="rapier-draw-swatch" data-water-pigment="' + pigment.id + '" aria-label="' + _rapierDrawEscapeAttr(pigment.name) + '" data-tip="' + _rapierDrawEscapeAttr(pigment.name) + '" aria-pressed="' + (settings.pigment === pigment.id) + '"><span style="background:' + pigment.colour + '"></span></button>').join('') + '</div>' + _rapierWaterProPigmentsHTML();
+		else row.innerHTML = '<div class="rapier-draw-water-pigment-name"><span>' + _rapierDrawEscapeAttr(selected?.name || 'Mixed pigment') + '</span><button type="button" class="rapier-draw-swatch rapier-draw-swatch--dropper" data-water-act="sample" aria-label="Pick pigment from the painting" aria-pressed="' + settings.sampling + '">' + RAPIER_DRAW_ICONS.dropper + '</button></div><div class="rapier-draw-palette">' + _rapierWaterPigmentsOrdered(typeof _rapierWaterAllPigments === 'function' ? _rapierWaterAllPigments() : engine.WATER_PIGMENTS).map(pigment => '<button type="button" class="rapier-draw-swatch' + (_rapierWaterChoiceLocked('pigment',pigment.id) ? ' rapier-draw-swatch--locked' : '') + '" data-water-pigment="' + pigment.id + '" aria-label="' + _rapierDrawEscapeAttr(pigment.name) + '" data-tip="' + _rapierDrawEscapeAttr(pigment.name) + '" aria-pressed="' + (settings.pigment === pigment.id) + '"><span style="background:' + pigment.colour + '"></span></button>').join('') + '</div>' + _rapierWaterProPigmentsHTML();
 	}
 	const stop = engine.waterStrengthOf(settings.load, settings.water), stops = [...surface.querySelectorAll('[data-water-mix]')];
 	for (const button of stops) { const on = button.dataset.waterMix === stop?.id; button.setAttribute('aria-checked', String(on)); button.tabIndex = on || (!stop && button === stops[0]) ? 0 : -1; }
@@ -193,12 +223,14 @@ function _rapierWaterUpdate() {
 		const trigger = surface.querySelector('[data-draw-act="' + (focusPanel.dataset.drawPanel === 'waterPaper' ? 'waterBrushes' : focusPanel.dataset.drawPanel) + '"]');
 		(choice && _rapierDrawChoiceAvailable(choice) ? choice : trigger || state.svgRoot).focus({preventScroll: true});
 	}
+	_rapierWaterLockSync();
 }
 function _rapierWaterGlyphDefinition(id, custom, settings = _rapierWaterState()) {
 	const preset = _rapierWaterEngine().WATER_BRUSHES.find(row => row.id === id), own = custom && _rapierWaterOwn().find(row => row.id === id);
 	return _rapierWaterDefinition(_rapierWaterInteractiveSettings({...settings,...(own ? own.water : preset),pigment:settings.pigment,paper:settings.paper,brush:id,tool:'brush',tip:own ? own.water.tip : null}));
 }
 function _rapierWaterGlyph(id, custom = false) {
+	if (!custom && !_rapierWaterEngine().waterBrushById(id)) return globalThis.RapierWatercolorControls?.waterBrushPreview?.(id) || '';
 	const definition = _rapierWaterGlyphDefinition(id,custom), key = JSON.stringify(definition.water);
 	const cached = _rapierWaterGlyphs.get(id);
 	if (cached?.key === key) return cached.url;
@@ -231,6 +263,14 @@ function _rapierWaterBind(surface) {
 		_rapierDrawBindTap(row, async event => {
 			if (_rapierDrawState.finishing) return;
 			const button = event.target.closest('button'); if (!button) return;
+			const lockKey = button.dataset.waterPigment != null ? 'pigment' : button.dataset.waterBrush != null ? 'brush' : '';
+			if (lockKey && !_rapierWaterCarried(lockKey, button.dataset[lockKey === 'pigment' ? 'waterPigment' : 'waterBrush'])) {
+				_rapierWaterLockHide(); _rapierWaterMoreInRapier(); return;
+			}
+			if (lockKey && _rapierWaterChoiceLocked(lockKey, button.dataset[lockKey === 'pigment' ? 'waterPigment' : 'waterBrush'])) {
+				_rapierWaterLockShow(lockKey, button.dataset[lockKey === 'pigment' ? 'waterPigment' : 'waterBrush'], row.dataset.drawPanel); return;
+			}
+			_rapierWaterLockHide();
 			if (_rapierWatercolorDemo() && !_rapierWatercolorFreeChoice(button)) { _rapierWatercolorProOffer(); return; }
 			if (button.hasAttribute('data-draw-paint-head')) { _rapierPaintAngleOpen(true); return; }
 			if (button.hasAttribute('data-water-firmness')) { _rapierWaterToggleFirmness(); return; }
@@ -254,12 +294,18 @@ function _rapierWaterBind(surface) {
 				const rows = _rapierWaterOwn().filter(row=>row.id!==_rapierWaterState().brush); _rapierDrawState.waterBrushes=rows;
 				try { localStorage.setItem(RAPIER_WATER_KEY+'.brushes',JSON.stringify(rows)); } catch (_) {}
 				_rapierWaterSet('brush',RAPIER_WATER_DEFAULT_BRUSH);
+				globalThis.RapierControls?.notify?.();
 			}
 		});
 	}
+	_rapierDrawBindTap(surface.querySelector('[data-water-lock]'), event => { if (event.target.closest('[data-water-lock-offer]')) _rapierWaterLockOffer(); });
 	surface.querySelector('[data-water-tip-input]').addEventListener('change', event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void _rapierWaterAddBrush(file); });
 }
 function _rapierWaterTextDialog() {
+	if (typeof _rapierDrawNativeChrome === 'function' && _rapierDrawNativeChrome()) {
+		globalThis.RapierControls?.requestNativeBrushText?.();
+		return;
+	}
 	const settings = _rapierWaterState();
 	_openFieldDialog({title:'Brush text',fields:[{label:'Words',value:settings.text},{label:'Size',value:String(settings.textSize)}],okLabel:'Place',prepare:([text,size]) => {
 		const n = Number(size); if (!text || !Number.isFinite(n) || n < 4 || n > 512) throw new Error('Enter words and a size from 4 to 512.');
@@ -312,7 +358,7 @@ async function _rapierWaterActionAt(event, gesture) {
 		else {
 			let captured;
 			if (settings.tool === 'trace') { const shape = _rapierDrawShapeById(gesture.downId || _rapierDrawHitShape(point,_rapierDrawHitSlop())); if (!shape) throw new Error('Tap a shape to trace it.'); captured = globalThis.RapierDrawWaterPaths.waterTracePaths(shape,_rapierDrawState.recipe); }
-			else captured = globalThis.RapierDrawWaterPaths.waterTextPaths(settings.text,{x:point[0],y:point[1],size:settings.textSize,set:settings.letterSet});
+			else { if (!settings.text) { _rapierWaterTextDialog(); return; } captured = globalThis.RapierDrawWaterPaths.waterTextPaths(settings.text,{x:point[0],y:point[1],size:settings.textSize,set:settings.letterSet}); }
 			Object.assign(action,{kind:'stroke',tool:'brush',brush:settings.brush,source:settings.tool,paths:captured.paths});
 		}
 		await _rapierWaterRunAction(action,true,settings.tip ? {brush:settings.brush,tip:settings.tip} : null);
@@ -328,7 +374,7 @@ function _rapierWaterRunAction(action, world = false, tip = null) {
 		if (!state.open || state.session !== session) return false;
 		const layer = await _rapierWaterLayer(admitted.kind !== 'stroke'); if (!state.open || state.session !== session) return false;
 		if (await _rapierPaintStrokeCheckpoint(gesture,layer) !== undefined) return false;
-		delete layer.warmView; layer.setPending = true;
+		delete layer.warmView; layer.mount?.removeAttribute?.('data-paint-warm'); layer.setPending = true;
 		if (world && admitted.at) { const p = _rapierWaterToLayer(admitted.at,layer); _rapierPaintGrowToHold(layer,null,{x:p[0],y:p[1]}); }
 		if (world && admitted.paths) {
 			const radius = _rapierWaterEngine().waterRadius(admitted.controls.size), bounds = [Infinity,Infinity,-Infinity,-Infinity];
@@ -354,10 +400,16 @@ async function _rapierWaterAddBrush(file) {
 	try {
 		let tip, imported = null, name = file.name.replace(/\.[^.]+$/,'');
 		if (/\.json$/i.test(file.name)) {
-			const raw = JSON.parse(await file.text()); imported = _rapierWaterEngine().admitWaterBrush(raw.definition);
+			const raw = JSON.parse(await file.text()), engine = _rapierWaterEngine(); imported = engine.admitWaterBrush(raw.definition);
 			if (!imported) throw new Error('Not a watercolor brush.');
-			if (_rapierWaterEngine().isWaterSpecialtyPigment(imported.pigment)) await _rapierWaterProAuthorize('pigments');
-			if (_rapierWaterEngine().waterPaperById(imported.paper)?.pro) await _rapierWaterProAuthorize('papers');
+			const proPaper = !!engine.waterPaperById(imported.paper)?.pro;
+			if (!_rapierWaterCarried('brush', imported.brush) || !_rapierWaterCarried('pigment', imported.pigment) || (_rapierWaterCarriedHost() && proPaper)) { _rapierWaterMoreInRapier(); return; }
+			if (typeof _rapierWatercolorDemo === 'function' && _rapierWatercolorDemo()) { _rapierWatercolorProOffer(); return; }
+			if (!_rapierWaterProFree('brush', imported.brush) && _rapierWaterProLocked('watercolorBrushes')) return;
+			if (!_rapierWaterProFree('pigment', imported.pigment) && _rapierWaterProLocked('watercolorColors')) return;
+			if (proPaper && _rapierWaterProLocked('watercolorBrushes')) return;
+			if (engine.isWaterSpecialtyPigment(imported.pigment)) await _rapierWaterProAuthorize('pigments');
+			if (proPaper) await _rapierWaterProAuthorize('papers');
 			tip = imported.tip || null; name = typeof raw.name === 'string' ? raw.name : name;
 		}
 		else {
@@ -380,10 +432,18 @@ async function _rapierWaterAddBrush(file) {
 			const water=_rapierWaterDefinition(settings).water, rows=_rapierWaterOwn().filter(row=>row.id!==settings.brush); rows.push({id:settings.brush,name,water}); state.waterBrushes=rows;
 			try { localStorage.setItem(RAPIER_WATER_KEY + '.brushes',JSON.stringify(rows)); } catch (_) { showToast('Brush ready. Save it to keep a copy.', 'info'); }
 		}
-		_rapierWaterSave(); _rapierWaterOpen('waterBrushes',true);
+		_rapierWaterSave(); _rapierWaterOpen('waterBrushes',true); globalThis.RapierControls?.notify?.();
 	} catch(error) { if(state.session===session) showToast('Couldn’t add the brush.','error',null,error); }
 }
-function _rapierWaterSaveBrush() {
+async function _rapierWaterSaveBrush() {
 	const settings=_rapierWaterState(), text=JSON.stringify({name:settings.tipName || _rapierWaterEngine().WATER_BRUSHES.find(row=>row.id===settings.brush)?.name,definition:_rapierWaterDefinition(),tip:settings.tip});
-	const url=URL.createObjectURL(new Blob([text],{type:'application/json'})), link=document.createElement('a'); link.href=url; link.download=(settings.tipName||settings.brush.split('/').at(-1)) + '.water.json'; link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+	const name=(settings.tipName||settings.brush.split('/').at(-1)) + '.water.json', blob=new Blob([text],{type:'application/json'});
+	const reserve=globalThis.RapierPlatform?.files?.prepareExportArtifact;
+	if (typeof reserve==='function') {
+		const reserved=await reserve(name);
+		if (reserved===null) return false;
+		if (typeof reserved==='function') { await reserved(blob,{}); return true; }
+	}
+	const url=URL.createObjectURL(blob), link=document.createElement('a'); link.href=url; link.download=name; link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+	return true;
 }

@@ -154,7 +154,6 @@ export function fold(s) {
 }
 let wordSegmenter;
 function wordSegments(s) {
-	if (typeof globalThis.Intl?.Segmenter !== 'function') throw new Error('Search needs a newer browser. Update your browser and try again.');
 	wordSegmenter ||= new Intl.Segmenter(undefined, {granularity: 'word'});
 	return wordSegmenter.segment(String(s ?? ''));
 }
@@ -215,7 +214,7 @@ function bodyTags(text, mask, from = 0) {
 			const inner = text.slice(p + 1, j).trim();
 			if (!inner) continue;
 			tags.push(closed && inner.includes(' ') ? inner : inner.split(/\s/)[0]);
-			p = closed ? j : p + tags[tags.length - 1].length;
+			p = closed ? j : p + tags.at(-1).length;
 		}
 		i = end + 1; h = text.indexOf('#', i);
 	}
@@ -240,7 +239,7 @@ function maskKind(s, i) {
 function stripFence(block) {
 	const lines = block.split(/\r\n|\r|\n/);
 	if (lines.length && /^ {0,3}(?:`{3,}|~{3,})/.test(lines[0].replace(/\r$/, ''))) lines.shift();
-	if (lines.length && /^ {0,3}(?:`{3,}|~{3,})\s*$/.test(lines[lines.length - 1].replace(/\r$/, ''))) lines.pop();
+	if (lines.length && /^ {0,3}(?:`{3,}|~{3,})\s*$/.test(lines.at(-1).replace(/\r$/, ''))) lines.pop();
 	return lines.join('\n');
 }
 
@@ -392,7 +391,7 @@ export function packSearchProjection(note) {
 export function unpackSearchProjection(value) {
 	const uint = n => Number.isSafeInteger(n) && n >= 0;
 	if (!Array.isArray(value) || (value.length !== 10 && value.length !== 11)) return null;
-	const excerpt = value[value.length - 1];
+	const excerpt = value.at(-1);
 	if (typeof excerpt !== 'string' || excerpt.length > SEARCH_EXCERPT_CHARS) return null;
 	const row = value.slice(0, -1);
 	const [title, heads, tags, tasks, hasPicture, hasDrawing, hasLink, bags, media, seen] = row;

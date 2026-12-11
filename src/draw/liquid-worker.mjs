@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { liquidStillSteps } from './liquid.mjs';
+import {liquidStillSteps} from './liquid-sim.mjs';
 
 export function installLiquidWorker(scope = globalThis) {
 	if (typeof scope.document !== 'undefined') throw new Error('Liquid light stills need a dedicated worker');

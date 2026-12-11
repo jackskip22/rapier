@@ -1,6 +1,7 @@
 import type {EncodeOptions as CoreOptions, ColorSpace} from '../index.mjs';
 import type {AdvancedPhotoOptions} from '../photo-advanced.mjs';
-import type {DecodedImage as CoreDecodedImage, DecodeOptions as CoreDecodeOptions} from '../decode.mjs';
+import type {DecodedImage as CoreDecodedImage, DecodeOptions as CoreDecodeOptions, DecodedExtraChannel, DecodedExtraChannelPlane, DecodedExtraChannelType} from '../decode.mjs';
+export type {DecodedExtraChannel, DecodedExtraChannelPlane, DecodedExtraChannelType};
 import type {Metadata, BrotliCodec as CoreBrotliCodec} from '../metadata.mjs';
 import type {ContainerInspection, ReframeOptions} from '../container-advanced.mjs';
 import type {Animation as CoreAnimation} from '../animation.mjs';
@@ -19,7 +20,7 @@ export type Bytes = Uint8Array<ArrayBuffer>;
 export type EncodedInput = ArrayBuffer | ArrayBufferView;
 /** Metadata callbacks receive owned bytes and may return bytes immediately or through any thenable. */
 type BrotliCodec = (bytes: Bytes, options: Parameters<CoreBrotliCodec>[1]) => Uint8Array | PromiseLike<Uint8Array>;
-/** 1 (fastest) to 9 (smallest file). */
+/** 1 (fastest) to 9 (smallest file). Higher efforts spend more time searching for smaller files. */
 export type Effort = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 /** Pixels describe themselves: what the samples are travels with them (SampleDescription). */
 /** A picture is width x height pixels of straight RGBA samples. Float pictures (a Float32Array, a Float16Array, or a Uint16Array
@@ -43,7 +44,7 @@ export interface FrameSurface { readonly displayWidth: number; readonly displayH
 export interface VideoSurface { readonly videoWidth: number; readonly videoHeight: number; readonly readyState: number; }
 /** What an encode, fit or variants call reads: pixels, a decode result, a canvas, bitmap, video frame, Blob, rows or a GPU texture. */
 export type ImageInput = Pixels | DecodedImage | CanvasSurface | BitmapSurface | FrameSurface | VideoSurface | Blob | RowSource | TextureInput;
-/** Upload keeps the universal image inputs except GPU textures, which the full encoder reads. */
+/** Upload keeps the universal image inputs except GPU textures, which jpegxl/max reads. */
 export type UploadInput = Exclude<ImageInput, TextureInput>;
 /** A capture takes straight RGBA8, not the deeper sample descriptions accepted by encode. */
 export interface CapturePixels extends Pixels {
@@ -76,7 +77,7 @@ export interface GPUTextureLike {readonly width: number; readonly height: number
 /** An extra channel read from a texture of the input's device (a depth buffer: depth16unorm, depth32float, r16uint,
  * r16float or r32float), from the input's layer, at the picture's size or its 2^dimShift reduction. */
 export type TextureChannel = Omit<NonNullable<AdvancedPhotoOptions['extraChannels']>[number], 'data' | 'bitDepth' | 'sampleFormat' | 'exponentBits'> & {texture: GPUTextureLike; data?: never};
-/** A GPU texture read from its own device, at the encoder's size. Jpegxl and capture-complete take it. */
+/** A GPU texture read from its own device, at the encoder's size. jpegxl/max and jpegxl/capture-complete take it. */
 export interface TextureInput extends Omit<SampleDescription, 'extraChannels'> {
   texture: GPUTextureLike;
   /** Required to contain failed texture copies, including destroyed or invalid source textures. */
@@ -144,25 +145,25 @@ export interface JobOptions {
 
 /**
  * The one fidelity choice. Its shape is exclusive. For a pixel encode, 'exact' reproduces the input samples in their
- * tagged color space. {quality}: 1 to 100, fractions allowed. 100 is 'exact'. The number aims at a measured SSIMULACRA 2
- * look, and the file is the smallest this version finds with that look (a prediction calibrated on measured photos, not a
- * per-picture guarantee). Samples are read in their own domain (deeper integers by their depth, floats as numbers,
- * linear through sRGB's curve). {ssimulacra2}: the smallest file its search finds reaching that score under this
- * version's own metric, for 8-bit straight sRGB RGBA.
+ * tagged color space. {quality}: 1 to 100, fractions allowed. 100 is 'exact'. The number aims at a look on the Rapier
+ * Meter (scaled to SSIMULACRA 2), measured from effort 5 up and predicted at efforts 1-4, and the file is the smallest
+ * this version finds with that look. Samples are read in their own domain (deeper integers by their depth, floats as
+ * numbers, linear through sRGB's curve). {ssimulacra2}: in jpegxl/max, the smallest file its search finds reaching that
+ * score under this version's own SSIMULACRA 2 metric, for 8-bit straight sRGB RGBA.
  * Default {quality: 90}.
  */
 export type PixelFidelity = 'exact' | Sole<'quality'>;
 export type MeasuredFidelity = Sole<'ssimulacra2'>;
 export type Fidelity = PixelFidelity | MeasuredFidelity;
-/** A capture's fidelity: 'exact' (the default), or every sample within maxError of the input. 0 is 'exact'. */
+/** The integer bound on each 8-bit capture sample, from 0 to 8. Zero is exact. */
 export type MaxError = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
-/** Within each sample of the input by maxError (0-8), or exact. */
+/** A capture's fidelity: 'exact' (the default), or every sample within maxError of the input. Choose one measure. */
 export type CaptureFidelity = 'exact' | Sole<'maxError', MaxError>;
 /** One measure and no other, as the runtime refuses an object naming two. */
 type FidelityKey = 'quality' | 'ssimulacra2' | 'maxError';
 type Sole<K extends FidelityKey, V = number> = {[P in K]: V} & {[P in Exclude<FidelityKey, K>]?: never};
 /**
- * What the samples are, on the image itself (8.0: the image says what it is, the options what to make of it). A
+ * What the samples are, on the image itself (the image says what it is, the options what to make of it). A
  * description key in the options is refused with JXL_OPTIONS. Defaults: sRGB, its own transfer curve, the depth of the
  * array (Uint8Array 8, Uint16Array 16, Float32Array float), straight alpha. An ICC profile is the one authority when
  * given. orientation (the Exif value): a lossy file carries it, an exact file is written as shown, its samples turned.
@@ -195,11 +196,11 @@ export interface Region { x: number; y: number; width: number; height: number; }
  * The browser reads them: one that cannot (Firefox has no Display P3 canvas) gives sRGB, written and named sRGB in the record. */
 export type ReadAs = 'srgb' | 'display-p3';
 /**
- * What the encoder should do. Still encode takes efforts 1-9, default 7. jpegxl/max adds effort 10 and defaults to it.
- * Fit and variants take 1-9, default 7, in both modules. Time for bytes at the same fidelity, the same
+ * What the encoder should do. Still encode takes lossy efforts 6-9 and exact efforts 2-9 in jpegxl/rapier, and efforts 1-10 in jpegxl/max, defaulting to 7 in both.
+ * Fit and variants take efforts 1-9, default 7, in jpegxl/max (and 1-3, default 3, in jpegxl/upload). Time for bytes at the same fidelity, the same
  * file on every host and device running this version. A later version may write different bytes for the same fidelity.
  * A lossy still at efforts 7-10 runs on WebGPU where the realm has a usable device and on WebAssembly otherwise
- * (CodecConfig.webgpu). A profile on the image is written in its smaller coding.
+ * (CodecConfig.webgpu). Phones use the CPU by default unless webgpu is 'required'. A profile on the image is written in its smaller coding.
  * readAs: the space a canvas, bitmap or Blob is read in. A measured fidelity runs its own search over 8-bit straight
  * sRGB RGBA (the image's description must say so), with firstRegion and progressive but no profile or other codestream features.
  */
@@ -213,16 +214,16 @@ type MeasuredEncoding = {
   /** The score to reach: {ssimulacra2}. The search seeks the smallest qualifying candidate it finds. Check the result's meetsTarget. */
   fidelity: MeasuredFidelity};
 type EncodingExecution = JobOptions & Described & Handed & {
-  /** Encode a JPEG's decoded pixels without reconstruction data. Omitted, an unchanged JPEG is preserved for
-   * 'exact'. A look request at efforts 6-10 compares reversible recompression with the pixel result. */
+  /** In jpegxl/max and jpegxl/upload, encode a JPEG's decoded pixels without reconstruction data. Omitted, an unchanged JPEG is preserved for
+   * 'exact'. A look request at efforts 6-10 in jpegxl/max compares reversible recompression with the pixel result. Refused JXL_UNSUPPORTED in jpegxl/rapier. */
   jpeg?: 'pixels';
-  /** An Ultra HDR JPEG's gain map: kept as a jhgm box by default, as in recompress. Pass false to keep it inside jbrd only. */
+  /** In jpegxl/max, an Ultra HDR JPEG's gain map: kept as a jhgm box by default, as in recompress. Pass false to keep it inside jbrd only. Refused JXL_UNSUPPORTED in jpegxl/rapier. */
   gainMap?: boolean;
-  /** 1 (fastest) to 9 (smallest file). Default 7. Same fidelity, same file on every host. */
+  /** 1 (fastest) to 9 (smallest file). Default 7. Higher efforts take longer for smaller files at the same fidelity, writing the same file on every host. */
   effort?: Effort;
-  /** Lossy pictures in three passes over the 1:8 image (1:4, 1:2, then the rest): a browser loading the file sharpens
+  /** In jpegxl/max and jpegxl/upload, lossy pictures in three passes over the 1:8 image (1:4, 1:2, then the rest): a browser loading the file sharpens
    * it in steps, and jpegxl/metadata slice() cuts each size from it. The same picture in a file a few percent
-   * larger. A picture the encoder codes as graphics (Modular) keeps one pass. Exact fidelity refuses JXL_OPTIONS. */
+   * larger. A picture the encoder codes as graphics (Modular) keeps one pass. Exact fidelity refuses JXL_OPTIONS, and jpegxl/rapier refuses progressive: true with JXL_UNSUPPORTED. */
   progressive?: boolean;
   /** Space a canvas, bitmap or Blob is read in: 'srgb' or 'display-p3'. If omitted, sRGB or the source's own. Pixels you pass say their own. */
   readAs?: ReadAs;
@@ -253,14 +254,14 @@ export type VariantsOptions = StillEncoding & {
   /** One entry per file wanted: its size, and its own effort, fidelity, JPEG policy or maxBytes. */
   outputs: readonly VariantRequest[]};
 /** jpegxl/upload's options: efforts 1-3 (default 3), 'exact' or a quality, with the full encoder's meanings. Lossy
- * float (HDR) samples, a GPU texture and firstRegion are jpegxl's: refused JXL_UNSUPPORTED. Upload runs on
+ * float (HDR) samples belong to jpegxl/rapier (efforts 6-9) or jpegxl/max, and GPU textures and firstRegion belong to jpegxl/max: refused JXL_UNSUPPORTED. Upload runs on
  * WebAssembly: it takes no webgpu. */
 export type UploadOptions = JobOptions & Described & Handed & {
   /** Encode a JPEG's decoded pixels without reconstruction data. Omitted, an unchanged 'exact' JPEG preserves the original file. */
   jpeg?: 'pixels';
   /** 'exact', or {quality} from 1 to 100 (100 is exact). Default {quality: 90}. */
   fidelity?: PixelFidelity;
-  /** 1 (fastest) to 3 (smallest file). Default 3. */
+  /** 1 (fastest) to 3 (smallest file in jpegxl/upload). Default 3: fast uploads, not the smallest files. Use jpegxl/rapier or jpegxl/max at effort 7 or higher for smaller files. */
   effort?: 1 | 2 | 3;
   /** As encode's progressive. */
   progressive?: boolean;
@@ -279,12 +280,12 @@ export type AnimationInput = Animation & Omit<SampleDescription, 'orientation' |
 export type AnimationOptions = JobOptions & Described & Handed & {
   /** 'exact', or {quality} from 1 to 100 for every frame. Default {quality: 90}. */
   fidelity?: PixelFidelity;
-  /** 1 (fastest) to 9 (smallest file). Default 7. */
+  /** 1 (fastest) to 9 (smallest file). Default 7. Higher efforts take longer for smaller files. */
   effort?: Effort;
   /** Animation frames run on WebAssembly. 'required' refuses with JXL_WEBGPU at every effort. */
   webgpu?: 'required' | false};
-/** A capture's effort in jpegxl/capture (1-5). Jpegxl/upload takes 1-3, and
- * jpegxl/capture-complete takes every Effort, 1-9. The root still encoder has no capture() export. */
+/** A capture's effort in jpegxl/capture (1-5). jpegxl/upload takes 1-3, and
+ * jpegxl/capture-complete takes every Effort, 1-9. jpegxl/rapier and jpegxl/max have no capture() export. */
 export type CaptureEffort = 1 | 2 | 3 | 4 | 5;
 /** A capture runs on WebAssembly. The pixels say their colorSpace, readAs reads a canvas, bitmap or Blob in a chosen one.
  * effort: 3 by default. Higher is slower and smaller, with the same pixels at the same quality, and each effort writes its
@@ -294,13 +295,13 @@ export type CaptureEffort = 1 | 2 | 3 | 4 | 5;
 export type CaptureOptions = JobOptions & Described & Handed & {
   /** 'exact' (default), or {maxError} 0 to 8: every sample within that many levels of the input. */
   fidelity?: CaptureFidelity;
-  /** 1 (fastest) to 5 (smallest file). Default 3. */
+  /** 1 (fastest) to 5 (smallest file in jpegxl/capture). Default 3: fast, not the smallest file. Higher efforts take longer for smaller files (use jpegxl/capture-complete for efforts 6-9). */
   effort?: CaptureEffort;
   /** Space a canvas, bitmap or Blob is read in: 'srgb' or 'display-p3'. If omitted, sRGB or the source's own. Pixels you pass say their own. */
   readAs?: ReadAs};
 /** Photographic capture's options (jpegxl/capture-complete, efforts 1-9, jpegxl/upload's are UploadCaptureOptions). */
 /** Exact by default. A maxError is integer 0–8. Quality 1–100 offers photographic capture, with 100 normalized to exact:
- * each photo gets its own coding, aimed at the measured SSIMULACRA 2 look that number names.
+ * each photo gets its own coding, aimed at the look on the Rapier Meter that number names.
  * Fidelity is one exclusive choice. The picture itself continues to describe its samples. */
 export type CapturePhotoFidelity = CaptureFidelity | PixelFidelity;
 /** A rectangle in whole canvas pixels. width and height are positive safe integers. Parts outside the canvas are ignored. */
@@ -318,7 +319,8 @@ type PhotoRect = CaptureRect & {solidText?: never; edge?: never};
 export type CapturePhotoOptions = Omit<CaptureOptions, 'fidelity' | 'effort'> & {
   /** 'exact' (default), {maxError} 0 to 8, or {quality} from 1 to 100 to code photos lossy. */
   fidelity?: CapturePhotoFidelity;
-  /** 1 (fastest) to 9 (smallest file). Default 3. Efforts 1-5 predict the look, 6-9 measure it. */
+  /** 1 (fastest) to 9 (smallest file). Default 3: fast, not the smallest file. A higher effort such as 7 takes longer and
+   * often writes a significantly smaller one where the page holds photos. Efforts 1-5 predict the look, 6-9 measure it. */
   effort?: Effort;
   /** Left out: use WebGPU where it helps. Efforts 7-9 are a capture's GPU efforts: 'required' refuses with JXL_WEBGPU
    * at efforts 1-6 and wherever an effort 7-9 job would run on WebAssembly. false never asks for a device. The
@@ -337,11 +339,11 @@ export type CapturePhotoOptions = Omit<CaptureOptions, 'fidelity' | 'effort'> & 
 };
 /** jpegxl/upload's capture: efforts 1-3, as its encode. */
 export type UploadCaptureOptions = Omit<CapturePhotoOptions, 'effort' | 'webgpu'> & {
-  /** 1 (fastest) to 3 (smallest file). */
+  /** 1 (fastest) to 3 (smallest file in jpegxl/upload). Default 3: fast, not the smallest file. Use jpegxl/capture-complete at a higher effort such as 7 for smaller files where the page holds photos. */
   effort?: 1 | 2 | 3};
 /** JPEG recompression runs on WebAssembly. */
 export interface JPEGOptions extends JobOptions {
-  /** 1 (fastest) to 9 (smallest file). Default 7, as encode's. */
+  /** 1 (fastest) to 9 (smallest file). Default 7, as encode's. Higher efforts take longer for smaller files. */
   effort?: Effort;
 }
 /** The decoder's work counters stay internal at their defaults. A lowered maxTotalSamples also caps the samples held at once. */
@@ -424,19 +426,19 @@ type Clamped<T> = Omit<T, 'data' | 'colorEncoding' | 'rgbaColorEncoding'> & {dat
 /** `header` is the whole file's image header, as decode parsed it: header()'s fields for the same file, plus `icc`, the
  * file's own profile (header() reads no profile and may read only the file's first bytes). `metadata` (Exif, XMP,
  * JUMBF) is inspect's detail, as everywhere. */
-export type DecodedImage = Omit<CoreDecodedImage, 'data' | 'frames' | 'preview' | 'metadata' | 'colorEncoding' | 'rgbaColorEncoding'> & {data: DecodedSamples;
+export type DecodedImage<E extends boolean = false> = Omit<CoreDecodedImage<E>, 'data' | 'frames' | 'preview' | 'metadata' | 'colorEncoding' | 'rgbaColorEncoding'> & {data: DecodedSamples;
   colorEncoding: ColorEncoding; rgbaColorEncoding: ColorEncoding; header: ImageHeader;
-  frames: Clamped<CoreDecodedImage['frames'][number]>[]; preview: Clamped<NonNullable<CoreDecodedImage['preview']>> | null;
+  frames: Clamped<CoreDecodedImage<E>['frames'][number]>[]; preview: Clamped<NonNullable<CoreDecodedImage<E>['preview']>> | null;
   bitDepth: 8 | 16 | 32; sampleFormat: 'uint' | 'float32'; colorSpace?: ColorSpace; transferFunction?: CoreOptions['transferFunction']};
-type FormattedFrame<F, Data> = Omit<DecodedImage['frames'][number], 'format' | 'data'> & {format: F; data: Data};
-type FormattedImage<F, Data> = Omit<DecodedImage, 'format' | 'data' | 'frames' | 'preview'> & {
-  format: F; data: Data; frames: FormattedFrame<F, Data>[]; preview: FormattedFrame<F, Data> | null;
+type FormattedFrame<F, Data, E extends boolean = false> = Omit<DecodedImage<E>['frames'][number], 'format' | 'data'> & {format: F; data: Data};
+type FormattedImage<F, Data, E extends boolean = false> = Omit<DecodedImage<E>, 'format' | 'data' | 'frames' | 'preview'> & {
+  format: F; data: Data; frames: FormattedFrame<F, Data, E>[]; preview: FormattedFrame<F, Data, E> | null;
 };
-/** decode()'s result, frames and preview for the format asked: 'uint8' gives a Uint8ClampedArray, 'uint16' a Uint16Array,
- * 'float32' a Float32Array. 'auto' or no format, any of the three. */
-export type DecodedImageOf<F> = F extends 'uint8' ? FormattedImage<'uint8', Uint8ClampedArray<ArrayBuffer>>
-  : F extends 'uint16' ? FormattedImage<'uint16', Uint16Array<ArrayBuffer>>
-  : F extends 'float32' ? FormattedImage<'float32', Float32Array<ArrayBuffer>> : DecodedImage;
+/** decode()'s result, frames and preview for the format and extraChannels options asked: 'uint8' gives a Uint8ClampedArray,
+ * 'uint16' a Uint16Array, 'float32' a Float32Array, and extraChannels: true types extraChannels as DecodedExtraChannelPlane[]. */
+export type DecodedImageOf<F, E extends boolean = false> = F extends 'uint8' ? FormattedImage<'uint8', Uint8ClampedArray<ArrayBuffer>, E>
+  : F extends 'uint16' ? FormattedImage<'uint16', Uint16Array<ArrayBuffer>, E>
+  : F extends 'float32' ? FormattedImage<'float32', Float32Array<ArrayBuffer>, E> : DecodedImage<E>;
 /**
  * Codes identify refusals raised by rapier-jxl, while caller callback errors and abort reasons pass through unchanged. The call: JXL_OPTIONS (an option is unknown or its value is
  * not allowed). The input: JXL_INPUT (the picture or bytes are missing, empty, not what the call takes, or a file that changed while it was read), JXL_DIMENSIONS
@@ -453,7 +455,7 @@ export type DecodedImageOf<F> = F extends 'uint8' ? FormattedImage<'uint8', Uint
  * closed). A job canceled through its signal rejects with that signal's reason, an AbortError DOMException unless you
  * passed one. Not done by this version: JXL_UNSUPPORTED, a valid request or file asking for
  * something this version does not do. The setup commands: JXL_SETUP (`add` or `remove` cannot change a project's files
- * safely. Its message names the step to do by hand). JXL_INTERNAL means a fault in jpegxl itself. A code keeps its meaning through 8.x. New codes arrive only as additions.
+ * safely. Its message names the step to do by hand). JXL_INTERNAL means a fault in jpegxl itself. A code keeps its meaning through 9.x. New codes arrive only as additions.
  */
 export type ErrorCode =
   | 'JXL_OPTIONS' | 'JXL_INPUT' | 'JXL_DIMENSIONS' | 'JXL_JPEG' | 'JXL_DECODE' | 'JXL_RECONSTRUCTION' | 'JXL_TARGET' | 'JXL_PLATFORM'
@@ -512,7 +514,7 @@ export interface CodecConfig {
   helpers?: true | { count: 0; memoryBytes?: number } | { count: number; memoryBytes: number };
   /**
    * Left out: use it where it helps. Lossy stills at efforts 7-9, and jpegxl/max's lossy or exact 8-bit stills at effort 10, can use
-   * WebGPU from the size this version measured it faster. Otherwise they use WebAssembly and write the same file.
+   * WebGPU from the size this version measured it faster. Phones use the CPU by default unless 'required'. Otherwise they use WebAssembly and write the same file.
    * Exact effort 10 accepts profiles and named color spaces on WebGPU. The result's usedWebGPU says whether a stage
    * ran on the device.
    * 'required': the GPU, at any size, or a refusal (JXL_WEBGPU) if no usable device is available, a device fails the
@@ -520,7 +522,7 @@ export interface CodecConfig {
    * measured fidelity, codestream features, an ICC profile, deeper or HDR samples, premultiplied alpha and color
    * spaces other than sRGB. Exact efforts 1-9, deeper exact samples and preserved JPEG reconstruction also run on
    * WebAssembly. Which coding a picture's content selects (a screen, a palette) never refuses.
-   * prepare('encode') refuses without an adapter.
+   * On jpegxl/rapier, jpegxl/max and jpegxl/format, prepare() refuses without an adapter.
    * false: never ask for a device.
    */
   webgpu?: 'required' | false;
@@ -535,7 +537,8 @@ type CapturePicture = {data: Uint8Array | Uint8ClampedArray | Float32Array, widt
 export type CaptureDecoder = (bytes: Bytes, options: {colorSpace: 'srgb' | 'display-p3', format: 'uint8' | 'float32', signal?: AbortSignal}) =>
   CapturePicture | PromiseLike<CapturePicture>;
 /** A full decoded description. configureDecoder accepts jpegxl/decode's decode as it is. */
-export type PackageDecode = (input: Bytes, options: DecodeOptions) => DecodedImage | PromiseLike<DecodedImage>;
+export type PackageDecode = (input: Bytes, options: DecodeOptions & {extraChannels?: false}) =>
+  DecodedImageOf<NonNullable<DecodeOptions['format']>, boolean> | PromiseLike<DecodedImageOf<NonNullable<DecodeOptions['format']>, boolean>>;
 /** jpegxl/jpeg's restore: the JPEG a recompressed file holds. */
 type RestoredJPEG = {bytes: Uint8Array} | import('./result.mjs').ImageResult;
 export type JpegRestore = (file: Bytes, options: {maxPixels?: number, signal?: AbortSignal}) => RestoredJPEG | PromiseLike<RestoredJPEG>;

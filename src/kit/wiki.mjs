@@ -24,7 +24,8 @@ export function installWikiParser(md, render) {
     if (!silent) {
       const token = state.push('rapier_wiki', '', 0);
       token.content = state.src.slice(start, end + 2);
-      token.meta = {target, label: pipe < 0 ? target : body.slice(pipe + 1), embed};
+      const rawLabel = pipe < 0 ? target : body.slice(pipe + 1);
+      token.meta = {target, label: rawLabel || target, hasAlias: pipe >= 0, embed};
     }
     state.pos = end + 2;
     return true;

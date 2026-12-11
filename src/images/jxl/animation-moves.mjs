@@ -2,14 +2,14 @@
 import {authoredPatchEntropy} from './patch-code.mjs';
 import {LIMITS} from './limits.mjs';
 import {fault} from './fault.mjs';
-import {frameSpans, blockStats, voteShifts2D, forgetFrame, unchangedShare, xybShiftL1} from './animation-diff.mjs';
+import {frameSpans, blockStats, voteShifts2D, forgetFrame, unchangedShare, alphaMaskShare, xybShiftL1} from './animation-diff.mjs';
 
 const TILE = 16, MAX_COPIES = 64, PATCH_REPLACE = 1, PATCH_ADD = 2, PATCH_BLEND_ABOVE = 4;
 export const CANVAS = 2, BACKGROUND = 3;
 const KEPT_COST = 256;
 export const MASK_SHARE = 0.25;
 const codedPixels = (rects, before, after, width, masks) => rects.reduce((sum, rect) => {
-  const kept = masks ? unchangedShare(before, after, width, rect) : 0;
+  const kept = masks === 'alpha' ? alphaMaskShare(before, after, width, rect) : masks ? unchangedShare(before, after, width, rect) : 0;
   return sum + area(rect) * (kept >= MASK_SHARE ? 1 - kept : 1);
 }, 0);
 const area = rect => rect[2] * rect[3];
@@ -547,7 +547,7 @@ export function* planAnimationPatches(shown, width, height, {tolerance, changes,
     const maySearch = plainAreas[k] >= usefulArea && misses < 2;
     const residualOf = moves => {
       const predicted = predictedCanvas(canvas, moves, width, background), remaining = tolerance
-        ? lossyChanges(predicted, after, width, height, movingTolerance) : moves.length ? movedResidual(predicted, after, width, height) : rects;
+        ? lossyChanges(predicted, after, width, height, movingTolerance) : moves.length || masks === 'alpha' ? movedResidual(predicted, after, width, height) : rects;
       const part = residualPart(remaining || [], Boolean(tolerance));
       return {predicted, copies: moves, ...part, area: part.rects.reduce((sum, rect) => sum + area(rect), 0)};
     };

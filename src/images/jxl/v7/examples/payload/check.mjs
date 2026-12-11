@@ -11,7 +11,7 @@ import {deflateSync} from 'node:zlib';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = resolve(process.env.JXL_PACKAGE || resolve(here, '../..'));
-const distDir = (await stat(join(pkgRoot, 'dist/index.mjs')).then(() => true, () => false))
+const distDir = (await stat(join(pkgRoot, 'dist/rapier.mjs')).then(() => true, () => false))
   ? join(pkgRoot, 'dist')
   : pkgRoot;
 const distUrl = pathToFileURL(distDir + '/').href;
@@ -21,9 +21,6 @@ const projectRequire = createRequire(join(projectDir, 'package.json'));
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === 'rapier-jxl' || specifier === 'jpegxl') {
-      return {url: new URL('index.mjs', distUrl).href, shortCircuit: true};
-    }
     if (specifier.startsWith('rapier-jxl/') || specifier.startsWith('jpegxl/')) {
       const sub = specifier.slice(specifier.indexOf('/') + 1);
       return {url: new URL(`${sub}.mjs`, distUrl).href, shortCircuit: true};
@@ -118,7 +115,7 @@ const {jxl, jxlTransformer, restoreOriginals} = await import(new URL('index.mjs'
 const {pictureHtml, pictureProps} = await import(new URL('picture.mjs', examplesUrl).href);
 const {appendPreparedUpload, prepareUploadFile} = await import(new URL('browser.mjs', examplesUrl).href);
 const {close: closeJpeg} = await import(new URL('jpeg.mjs', distUrl).href);
-const {close: closeIndex} = await import(new URL('index.mjs', distUrl).href);
+const {close: closeIndex} = await import(new URL('rapier.mjs', distUrl).href);
 const {close: closeUpload} = await import(new URL('upload.mjs', distUrl).href);
 
 const samplePng = makePng(96, 72);

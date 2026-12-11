@@ -3,10 +3,13 @@ import {traced, tracing} from './stage-trace.mjs';
 const decided = new Map(), lost = new Set();
 const LOSES = 2;
 const PHONE_OFF = new Set(['core', 'blocks16', 'blocks', 'blocks-levels', 'blocks16-levels', 'photo-block-costs', 'photo-block-levels', 'photo-rebuild']);
-let trying = false, current = null, generation = 0, up = false, phone = false, callGeneration = 0, phoneReq = false, phoneReqEffort = 0;
+let trying = false, current = null, generation = 0, up = false, phone = false, callGeneration = 0, phoneReq = false, phoneReqEffort = 0, activeDevice = false;
 const sizeOf = pixels => pixels <= 1 << 19 ? 0 : pixels <= 1 << 21 ? 1 : pixels <= 1 << 23 ? 2 : 3;
 const key = (kind, pixels) => kind + ' ' + sizeOf(pixels);
-export function deviceTrials(on, of = 0, reqPhone = 0) { trying = on === true; callGeneration = of; phoneReq = !!reqPhone; phoneReqEffort = typeof reqPhone === 'number' ? reqPhone : (reqPhone ? 7 : 0); }
+export function deviceTrials(on, of = 0, reqPhone = 0, hasGpu = (on === true || of > 0 || !!reqPhone)) {
+  trying = on === true; callGeneration = of; phoneReq = !!reqPhone; phoneReqEffort = typeof reqPhone === 'number' ? reqPhone : (reqPhone ? 7 : 0); activeDevice = hasGpu === true;
+}
+export const hasActiveDevice = () => activeDevice;
 export function deviceFor(device) { if (device !== current) { current = device; generation++; decided.clear(); lost.clear(); up = false; phone = false; } return generation; }
 export function deviceLost(device) { if (device && device === current) { current = null; generation++; decided.clear(); lost.clear(); up = false; phone = false; } }
 const CELLS_BYTES_PER_PIXEL = 3.7, CELLS_CPU_MS_PER_MP = 625, CLASS_PIXELS = [0.25e6, 1.2e6, 4e6, 12e6];

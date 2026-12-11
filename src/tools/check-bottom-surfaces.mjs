@@ -30,10 +30,21 @@ function decoded(value) {
 export function scanCSS(source, file = 'fixture.css', origin = 'stylesheet') {
 	const tree = parseCSS(source, {from: file}), records = [], seen = new Map();
 	tree.walkAtRules(rule => { if (decoded(rule.name) === 'import') throw new Error(file + ': @import escapes the declared local stylesheets'); });
+	const expandSelectors = rule => {
+		let list = rule.selectors;
+		for (let parent = rule.parent; parent && parent.type !== 'root'; parent = parent.parent) {
+			if (parent.type !== 'rule') continue;
+			const next = [];
+			for (const ps of parent.selectors) {
+				for (const cs of list) next.push(cs.includes('&') ? cs.replaceAll('&', ps) : ps + ' ' + cs);
+			}
+			list = next;
+		}
+		return list;
+	};
 	tree.walkRules(rule => {
 		const at = [];
 		for (let parent = rule.parent; parent && parent.type !== 'root'; parent = parent.parent) {
-			if (parent.type === 'rule') throw new Error(file + ': nested selector needs an explicit expansion before inventory');
 			if (parent.type === 'atrule') at.unshift({name: decoded(parent.name), params: parent.params.trim()});
 		}
 		const declarations = [];
@@ -43,7 +54,7 @@ export function scanCSS(source, file = 'fixture.css', origin = 'stylesheet') {
 		const candidate = declarations.some(d => EDGES.has(d.property) || d.property === 'position' && !['static', 'relative', 'absolute', 'initial', 'inherit', 'unset', 'revert', 'revert-layer'].includes(decoded(d.value)));
 		if (!candidate) return;
 		if (at.some(a => a.name.endsWith('keyframes'))) throw new Error(file + ': positioned keyframes need an explicit surface owner');
-		for (const selector of rule.selectors) {
+		for (const selector of expandSelectors(rule)) {
 			const key = JSON.stringify([origin, at, selector]);
 			const occurrence = (seen.get(key) || 0) + 1; seen.set(key, occurrence);
 			records.push({file, selector, rule: {origin, at, occurrence, declarations}, line: rule.source.start.line});

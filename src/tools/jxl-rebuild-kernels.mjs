@@ -69,9 +69,10 @@ export async function checkRGB8Thresholds(decode, source) {
   const {RGB8_THRESHOLDS} = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   if (!(RGB8_THRESHOLDS instanceof Float32Array) || RGB8_THRESHOLDS.length !== 256)
     throw new Error('rgb8-thresholds.mjs must produce 256 binary32 values');
-  const {exports} = new WebAssembly.Instance(new WebAssembly.Module(decode));
+  const memory = new WebAssembly.Memory({initial: 64}), {exports} = new WebAssembly.Instance(new WebAssembly.Module(decode), {env: {memory}});
+  exports.setBase?.(0);
   if (exports.srgb8Build(0)) throw new Error('The decoder refused to build its RGB8 thresholds');
-  const expected = new Uint32Array(exports.memory.buffer, 32768, 256);
+  const expected = new Uint32Array(memory.buffer, 32768, 256);
   const actual = new Uint32Array(RGB8_THRESHOLDS.buffer, RGB8_THRESHOLDS.byteOffset, 256);
   for (let i = 0; i < expected.length; i++) if (actual[i] !== expected[i])
     throw new Error('rgb8-thresholds.mjs differs from decode-kernels.wat at level ' + i);

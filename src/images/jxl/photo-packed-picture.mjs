@@ -1,49 +1,42 @@
 // SPDX-License-Identifier: MIT
 import {TRANSFORMS, naturalOrder} from './vardct-strategies.mjs';
+import {onCallEnd, dropTransientPools} from './call-scope.mjs';
 import {COEFFICIENT_ORDER_BUCKETS} from './coefficient-orders.mjs';
 import {seedLearnedOrderCounts} from './varblock-write.mjs';
-import {offloading, offloadWorkers} from './offload.mjs';
+import {offloading, offloadWorkers, callerIsSlow, noteCallerPace} from './offload.mjs';
 import {journaling} from './step-journal.mjs';
 import {scoreBandCapacity} from './photo-band-storage.mjs';
+import {U8, I32, out, kernelCall} from './kernel-call.mjs';
+import {turn} from './turn.mjs';
 
-let scratch = /* @__PURE__ */ new Uint8Array(1 << 16), compactGrid = /* @__PURE__ */ new Int32Array(0), compactList = /* @__PURE__ */ new Int32Array(1024);
-function packPlane(bytes, at, plane, off, size, put) {
-  const mark = at++;
-  let n = 0;
-  for (let k = 0, last = 0; k < size; k++) {
-    const v = plane[off + k];
-    if (v === 0) continue;
-    const gap = k - last; last = k + 1;
-    const u = (v << 1 ^ v >> 31) >>> 0;
-    if (gap < 0x80 && u < 0x80) { bytes[at] = gap; bytes[at + 1] = u; at += 2; }
-    else { at = put(at, gap); at = put(at, u); }
-    n++;
-  }
-  if (n < 0x80) bytes[mark] = n;
-  else {
-    let width = 1;
-    for (let v = n; v >= 0x80; v >>>= 7) width++;
-    bytes.copyWithin(mark + width, mark + 1, at); at += width - 1;
-    for (let i = mark, v = n; i < mark + width; i++, v >>>= 7) bytes[i] = i < mark + width - 1 ? v & 0x7f | 0x80 : v;
-  }
-  return at;
-}
+let scratch = /* @__PURE__ */ new U8(65536), compactGrid = /* @__PURE__ */ new I32(0), compactList = /* @__PURE__ */ new I32(1024);
 const putVarint = bytes => (at, v) => {
-  if (v < 0x80) { bytes[at++] = v; return at; }
   while (v >= 0x80) { bytes[at++] = v & 0x7f | 0x80; v >>>= 7; }
   bytes[at++] = v;
   return at;
 };
+const vbPack = (lv, sz, n, elems) => kernelCall(k => k.vbPack, [lv, sz, n, out(U8, elems * 10), out(I32, n)], true);
 function packGroup(blocks, rowOffset = 0) {
-  let need = 8, total = 0;
-  for (const {size} of blocks) { need += 18 + 3 * size * 10; total += 3 * size; }
-  if (scratch.length < need) scratch = new Uint8Array(need);
+  const n = blocks.length;
+  let total = 0;
+  for (const {size} of blocks) total += 3 * size;
+  const [, body, ends] = n ? vbPack([I32, total, to => {
+    let o = 0;
+    for (const b of blocks) {
+      const s = b.size;
+      if (b.levels) to.set(b.levels, o);
+      else for (let c = 0; c < 3; c++) to.set(b.coeffs[c], o + c * s);
+      o += 3 * s;
+    }
+  }], [I32, n, to => { for (let i = 0; i < n; i++) to[i] = blocks[i].size; }], n, total) : [];
+  const need = 8 + n * 18 + total * 10;
+  if (scratch.length < need) scratch = new U8(need);
   const bytes = scratch, put = putVarint(bytes);
-  let at = 0;
-  at = put(at, blocks.length); at = put(at, total);
-  for (const {id, bx, by, size, coeffs} of blocks) {
-    at = put(at, id); at = put(at, bx); at = put(at, by + rowOffset);
-    for (let c = 0; c < 3; c++) at = packPlane(bytes, at, coeffs[c], 0, size, put);
+  let at = put(put(0, n), total), prev = 0;
+  for (let i = 0; i < n; i++) {
+    const b = blocks[i], end = ends[i];
+    at = put(put(put(at, b.id), b.bx), b.by + rowOffset);
+    bytes.set(body.subarray(prev, end), at); at += end - prev; prev = end;
   }
   return bytes.slice(0, at);
 }
@@ -51,7 +44,7 @@ function packGroup(blocks, rowOffset = 0) {
 function packCompactRow(band, gy, rowOffset = 0) {
   const comps = band.components, stride = comps[0].stride, rows = comps[0].rows, groupsX = Math.ceil(stride / 32), sd = band.strategyData;
   const {meta, levels, by0, packed = null} = sd.compact, y0 = gy * 32, y1 = Math.min(rows, y0 + 32), span = y1 - y0;
-  if (compactGrid.length < span * stride) compactGrid = new Int32Array(span * stride);
+  if (compactGrid.length < span * stride) compactGrid = new I32(span * stride);
   compactGrid.fill(-1, 0, span * stride);
   for (let p = 0; p < meta.length; p += 6) {
     const by = by0 + meta[p + 2];
@@ -66,24 +59,20 @@ function packCompactRow(band, gy, rowOffset = 0) {
       for (let bx = x0; bx < x1; bx++) {
         const p = compactGrid[rOff + bx];
         if (p < 0) continue;
-        if (count >= compactList.length) { const next = new Int32Array(compactList.length * 2); next.set(compactList); compactList = next; }
+        if (count >= compactList.length) { const next = new I32(compactList.length * 2); next.set(compactList); compactList = next; }
         compactList[count++] = p;
         total += 3 * meta[p + 3] * meta[p + 4] * 64;
       }
     }
     const need = 8 + count * 18 + total * 10;
-    if (scratch.length < need) scratch = new Uint8Array(need);
+    if (scratch.length < need) scratch = new U8(need);
     const bytes = scratch, put = putVarint(bytes);
-    let at = 0;
-    at = put(at, count); at = put(at, total);
+    let at = put(put(0, count), total);
     for (let i = 0; i < count; i++) {
-      const p = compactList[i], id = meta[p], bx = meta[p + 1], by = rowOffset + by0 + meta[p + 2], size = meta[p + 3] * meta[p + 4] * 64, lOff = meta[p + 5];
-      at = put(at, id); at = put(at, bx); at = put(at, by);
-      const from = packed ? packed.start[p / 6] : -1;
-      if (from >= 0) { const len = packed.len[p / 6]; bytes.set(packed.bytes.subarray(from, from + len), at); at += len; continue; }
-      at = packPlane(bytes, at, levels, lOff, size, put);
-      at = packPlane(bytes, at, levels, lOff + size, size, put);
-      at = packPlane(bytes, at, levels, lOff + 2 * size, size, put);
+      const p = compactList[i], size = meta[p + 3] * meta[p + 4] * 64, lOff = meta[p + 5], from = packed ? packed.start[p / 6] : -1;
+      at = put(put(put(at, meta[p]), meta[p + 1]), rowOffset + by0 + meta[p + 2]);
+      if (from >= 0) { const len = packed.len[p / 6]; bytes.set(packed.bytes.subarray(from, from + len), at); at += len; }
+      else { const [len, body] = vbPack(levels.subarray(lOff, lOff + 3 * size), I32.of(size), 1, 3 * size); bytes.set(body.subarray(0, len), at); at += len; }
     }
     groups[gx] = bytes.slice(0, at);
   }
@@ -93,12 +82,29 @@ function packCompactRow(band, gy, rowOffset = 0) {
 }
 
 const NATURAL_ORDERS = /* @__PURE__ */ TRANSFORMS.map(t => naturalOrder(t.width >> 3, t.height >> 3));
-const makeBlock = () => ({id: -1, bx: 0, by: 0, bw: 0, bh: 0, area: 0, size: 0, order: null, levels: null, _buf: null, _from: -1, _coeffs: null,
+const makeBlock = () => ({id: -1, bx: 0, by: 0, bw: 0, bh: 0, area: 0, size: 0, order: null, _buf: null, _from: -1, _levels: null, _coeffs: null,
+  get levels() { return this._levels ??= this._buf.subarray(this._from, this._from + 3 * this.size); },
   get coeffs() {
     return this._coeffs ??= [this._buf.subarray(this._from, this._from + this.size),
       this._buf.subarray(this._from + this.size, this._from + 2 * this.size),
       this._buf.subarray(this._from + 2 * this.size, this._from + 3 * this.size)];
   }});
+const AP = Array.prototype;
+function makeGroupArray(count) {
+  const arr = new Array(count);
+  Object.defineProperties(arr, {
+    _fill: {value: null, writable: true},
+    [Symbol.iterator]: {value() { this._fill?.(); return AP[Symbol.iterator].call(this); }},
+    map: {value(fn, arg) { this._fill?.(); return AP.map.call(this, fn, arg); }},
+    flat: {value(d) { this._fill?.(); return AP.flat.call(this, d); }},
+    forEach: {value(fn, arg) { this._fill?.(); return AP.forEach.call(this, fn, arg); }},
+    filter: {value(fn, arg) { this._fill?.(); return AP.filter.call(this, fn, arg); }},
+    some: {value(fn, arg) { this._fill?.(); return AP.some.call(this, fn, arg); }},
+    every: {value(fn, arg) { this._fill?.(); return AP.every.call(this, fn, arg); }},
+  });
+  return arr;
+}
+let unpackDims = null;
 function unpackGroup(bytes, slot = null) {
   let at = 0;
   const get = () => {
@@ -114,10 +120,10 @@ function unpackGroup(bytes, slot = null) {
   let levels, blocks;
   if (slot) {
     if (slot.levels.length < total) slot.levels = new Int32Array(Math.max(total, 3 * 65536));
-    else slot.levels.fill(0, 0, total);
+    else if (!count && total) slot.levels.fill(0, 0, total);
     levels = slot.levels;
     blocks = slot.arrays.get(count);
-    if (!blocks) slot.arrays.set(count, blocks = new Array(count));
+    if (!blocks) slot.arrays.set(count, blocks = makeGroupArray(count));
   } else {
     levels = new Int32Array(total);
     blocks = new Array(count);
@@ -125,33 +131,35 @@ function unpackGroup(bytes, slot = null) {
   const pool = slot?.pool;
   let meta = slot?.meta;
   if (!meta || meta.length < count * 7) { meta = new Int32Array(Math.max(count * 7, 7 * 1024)); if (slot) slot.meta = meta; }
-  for (let i = 0, from = 0; i < count; i++) {
-    const id = get(), bx = get(), by = get(), t = TRANSFORMS[id], bw = t.width >> 3, bh = t.height >> 3, area = bw * bh, size = area * 64;
-    const m = i * 7;
-    meta[m] = id; meta[m + 1] = bx; meta[m + 2] = by; meta[m + 3] = bw; meta[m + 4] = bh; meta[m + 5] = area; meta[m + 6] = size;
-    for (let c = 0; c < 3; c++) {
-      let k = from + c * size;
-      for (let n = get(); n > 0; n--) {
-        const g0 = bytes[at++];
-        k += g0 < 0x80 ? g0 : (at--, get());
-        const u0 = bytes[at++], u = u0 < 0x80 ? u0 : (at--, get());
-        levels[k++] = u >>> 1 ^ -(u & 1);
+  if (count) {
+    unpackDims ??= Uint8Array.from({length: TRANSFORMS.length * 2}, (_, i) => {
+      const t = TRANSFORMS[i >> 1];
+      return i & 1 ? t.height >> 3 : t.width >> 3;
+    });
+    kernelCall(k => k.vbUnpack, [bytes.subarray(at), count, unpackDims, out(I32, meta, 0, count * 7), out(I32, levels, 0, total), total]);
+  }
+  if (pool) {
+    blocks._fill = count ? () => {
+      blocks._fill = null;
+      for (let i = 0, from = 0; i < count; i++) {
+        const m = i * 7, id = meta[m], bx = meta[m + 1], by = meta[m + 2], bw = meta[m + 3], bh = meta[m + 4], area = meta[m + 5], size = meta[m + 6];
+        let b = pool[i];
+        if (!b) b = pool[i] = makeBlock();
+        if (b._buf !== levels || b._from !== from || b.size !== size) {
+          b._buf = levels; b._from = from; b._levels = null; b._coeffs = null;
+        }
+        b.id = id; b.bx = bx; b.by = by; b.bw = bw; b.bh = bh; b.area = area; b.size = size; b.order = NATURAL_ORDERS[id];
+        blocks[i] = b;
+        from += 3 * size;
       }
-    }
-    if (pool) {
-      let b = pool[i];
-      if (!b) b = pool[i] = makeBlock();
-      if (b._buf !== levels || b._from !== from || b.size !== size) {
-        b.levels = levels.subarray(from, from + 3 * size);
-        b._buf = levels; b._from = from; b._coeffs = null;
-      }
-      b.id = id; b.bx = bx; b.by = by; b.bw = bw; b.bh = bh; b.area = area; b.size = size; b.order = NATURAL_ORDERS[id];
-      blocks[i] = b;
-    } else {
+    } : null;
+  } else {
+    for (let i = 0, from = 0; i < count; i++) {
+      const m = i * 7, id = meta[m], bx = meta[m + 1], by = meta[m + 2], bw = meta[m + 3], bh = meta[m + 4], area = meta[m + 5], size = meta[m + 6];
       blocks[i] = {id, bx, by, bw, bh, area, size, order: NATURAL_ORDERS[id], levels: levels.subarray(from, from + 3 * size),
         coeffs: [levels.subarray(from, from + size), levels.subarray(from + size, from + 2 * size), levels.subarray(from + 2 * size, from + 3 * size)]};
+      from += 3 * size;
     }
-    from += 3 * size;
   }
   blocks._meta = meta.subarray(0, count * 7); blocks._slab = levels.subarray(0, total); blocks._orders = NATURAL_ORDERS;
   return blocks;
@@ -180,14 +188,14 @@ export function* packedPictureSteps(image, bandRecipe) {
   if (lazyKey && PACKED_OF.has(lazyKey)) return PACKED_OF.get(lazyKey);
   const comps = image.components, rows = comps[0].rows, groupsY = Math.ceil(rows / 32);
   const srcRgba = image.recipe?.base?.sourceRgba, shared = typeof SharedArrayBuffer === 'function' && image.recipe?.base?.planes?.[0]?.buffer instanceof SharedArrayBuffer;
-  if (!journaling() && offloading('score-band') && offloadWorkers() >= 2 && groupsY >= 2 && image.recipe && !image.recipe.base?.alpha && !image.recipe.gaborish?.transform && (srcRgba || shared)) {
+  if (!journaling() && offloading('score-band') && offloadWorkers() >= 1 && groupsY >= 2 && image.recipe && !image.recipe.base?.alpha && !image.recipe.gaborish?.transform && (srcRgba || shared)) {
     const held = image.lazyStrategy.packed ?? (image.lazyStrategy.packed = []);
     const missing = [];
     for (let gy = 0; gy < groupsY; gy++) if (!held[gy]) missing.push(gy);
     if (missing.length >= 2) {
       const {width, height} = image, {sourceBytes, inputBytes} = scoreBandCapacity(width, height, false);
-      const ahead = Math.min(missing.length, offloadWorkers()), free = Array.from({length: ahead}, () => new ArrayBuffer(inputBytes));
-      const tasks = new Map(), look = {};
+      const W = offloadWorkers(), ahead = Math.min(missing.length, W + 1), free = Array.from({length: ahead}, () => new ArrayBuffer(inputBytes));
+      const look = {};
       const makeTask = idx => {
         const gy = missing[idx], y0 = gy * 256, y1 = Math.min(height, y0 + 256), input = free.pop();
         let at = shared ? 0 : sourceBytes;
@@ -202,37 +210,123 @@ export function* packedPictureSteps(image, bandRecipe) {
         const needRows = !built.sharedPlanes;
         const rowsBuf = new Uint8Array(input, 0, needRows ? (end - top) * width * 4 : 0);
         if (needRows) rowsBuf.set(srcRgba.subarray(top * width * 4, end * width * 4));
-        const task = {kind: 'pack-band', look, input, inputBytes, rows: rowsBuf, recipe: built, top, width, height, gy};
-        tasks.set(idx, task);
-        return task;
+        return {kind: 'pack-band', look, input, inputBytes, rows: rowsBuf, recipe: built, top, width, height, gy};
       };
       const {planeRows: _r, devicePlanes: _d, planes: _p, dctPack: _dp, ...baseFields} = image;
       const baseComps = comps.map(({dc: _dc, dcRow0: _dr, ...c}) => ({...c, rows}));
-      try {
-        yield {offload: 'prefetch', tasks: Array.from({length: ahead}, (_, i) => makeTask(i))};
-        for (let i = 0; i < missing.length; i++) {
-          const task = tasks.get(i) ?? makeTask(i);
-          tasks.delete(i);
-          const reply = yield {offload: 'run', task};
-          if (reply?.packed?.groups && reply.input instanceof ArrayBuffer && reply.input.byteLength === inputBytes) {
-            free.push(reply.input);
-            held[task.gy] = {...reply.packed, fields: {...baseFields, ...(reply.packed.perceptual && {perceptual: true})}, components: baseComps};
-          } else {
-            free.push(task.input.byteLength === inputBytes ? task.input : new ArrayBuffer(inputBytes));
-          }
-          if (reply && i + ahead < missing.length) yield {offload: 'prefetch', tasks: [makeTask(i + ahead)]};
+      const inFlight = [];
+      let nextIdx = 0, callerAllowed = !callerIsSlow(), callerSum = 0, callerN = 0, helperSum = 0, helperN = 0;
+      const refill = () => {
+        const added = [];
+        while (inFlight.length < ahead && nextIdx < missing.length) {
+          const task = makeTask(nextIdx++);
+          inFlight.push(task);
+          added.push(task);
         }
-      } finally { free.length = 0; tasks.clear(); }
+        return added;
+      };
+      const finishOne = (idx, reply) => {
+        const task = inFlight.splice(idx, 1)[0];
+        if (reply?.packed?.groups && reply.input instanceof ArrayBuffer && reply.input.byteLength === inputBytes) {
+          free.push(reply.input);
+          held[task.gy] = {...reply.packed, fields: {...baseFields, ...(reply.packed.perceptual && {perceptual: true})}, components: baseComps};
+          if (reply.workMs > 0) { helperSum += reply.workMs; helperN++; }
+        } else {
+          free.push(task.input.byteLength === inputBytes ? task.input : new ArrayBuffer(inputBytes));
+        }
+        const more = refill();
+        return more.length ? more : null;
+      };
+      function* drainReady() {
+        while (inFlight.length > 0) {
+          const hit = yield {offload: 'race', tasks: inFlight, poll: true};
+          if (!hit) break;
+          const more = finishOne(hit.idx, hit.result);
+          if (more) yield {offload: 'prefetch', tasks: more};
+        }
+      }
+      function* waitOne() {
+        const hit = yield {offload: 'race', tasks: inFlight};
+        let idx = 0, result;
+        if (hit && typeof hit.idx === 'number') { idx = hit.idx; result = hit.result; }
+        else result = yield {offload: 'run', task: inFlight[0]};
+        const more = finishOne(idx, result);
+        if (more) yield {offload: 'prefetch', tasks: more};
+      }
+      try {
+        const init = refill();
+        if (init.length) yield {offload: 'prefetch', tasks: init};
+        while (inFlight.length > 0 || nextIdx < missing.length) {
+          yield* drainReady();
+          if (callerAllowed && nextIdx < missing.length && inFlight.length >= W) {
+            yield {await: turn()};
+            yield* drainReady();
+            if (callerAllowed && nextIdx < missing.length && inFlight.length >= W) {
+              const gy = missing[nextIdx++], t0 = performance.now();
+              const band = image.lazyStrategy.rows(gy * 32, gy * 32 + 32, true);
+              held[gy] = held[gy] ?? packRow(band, gy);
+              callerSum += performance.now() - t0; callerN++;
+              if (helperN >= W && noteCallerPace(callerSum / callerN, helperSum / helperN)) callerAllowed = false;
+            }
+            yield {await: turn()};
+            yield* drainReady();
+          } else if (inFlight.length > 0) {
+            yield* waitOne();
+            if (callerAllowed && callerN >= 1 && helperN >= W && noteCallerPace(callerSum / callerN, helperSum / helperN)) callerAllowed = false;
+          } else {
+            const more = refill();
+            if (more.length) yield {offload: 'prefetch', tasks: more};
+            else break;
+          }
+        }
+      } finally { free.length = 0; inFlight.length = 0; if (callerN > 0) dropTransientPools(); }
     }
   }
   return packedPicture(image);
 }
+let sharedUnpackSlots = null, sharedUnpackOwner = null;
+const resetPackedScratch = () => {
+  sharedUnpackSlots = sharedUnpackOwner = null;
+  if (scratch.length > 65536) scratch = new U8(65536);
+  if (compactGrid.length) compactGrid = new I32(0);
+};
+onCallEnd(resetPackedScratch, resetPackedScratch);
+
+function makeRecordView(recWords, totalBlocks) {
+  const decodeAt = idx => {
+    const w0 = recWords[idx * 3], id = w0 & 255, bx = recWords[idx * 3 + 1], by = recWords[idx * 3 + 2];
+    const t = TRANSFORMS[id], bw = t.width >> 3, bh = t.height >> 3, area = bw * bh;
+    return {id, bx, by, bw, bh, area, size: area * 64, lumaAC: (w0 & 256) !== 0};
+  };
+  const methods = {
+    length: totalBlocks,
+    *[Symbol.iterator]() { for (let i = 0; i < totalBlocks; i++) yield decodeAt(i); },
+    filter(fn) { const out = []; for (let i = 0; i < totalBlocks; i++) { const b = decodeAt(i); if (fn(b, i)) out.push(b); } return out; },
+    map(fn) { const out = new Array(totalBlocks); for (let i = 0; i < totalBlocks; i++) out[i] = fn(decodeAt(i), i); return out; },
+    every(fn) { for (let i = 0; i < totalBlocks; i++) if (!fn(decodeAt(i), i)) return false; return true; },
+    some(fn) { for (let i = 0; i < totalBlocks; i++) if (fn(decodeAt(i), i)) return true; return false; },
+    forEach(fn) { for (let i = 0; i < totalBlocks; i++) fn(decodeAt(i), i); },
+  };
+  return new Proxy(methods, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      if (typeof prop === 'string') {
+        const n = Number(prop);
+        if (Number.isInteger(n) && n >= 0 && n < totalBlocks) return decodeAt(n);
+      }
+      return undefined;
+    },
+  });
+}
+
 export function packedPicture(image) {
   const lazyKey = image?.lazyStrategy;
   if (lazyKey && PACKED_OF.has(lazyKey)) return PACKED_OF.get(lazyKey);
   const comps = image.components, stride = comps[0].stride, rows = comps[0].rows, groupsY = Math.ceil(rows / 32);
   const dc = comps.map(() => new Int32Array(stride * rows)), at = new Int32Array(stride * rows).fill(-1), held = image.lazyStrategy.packed;
-  const packed = [], records = [], tables = new Array(17).fill(null), counts = new Array(COEFFICIENT_ORDER_BUCKETS.length);
+  const packed = [], tables = new Array(17).fill(null), counts = new Array(COEFFICIENT_ORDER_BUCKETS.length);
+  let recWords = new Uint32Array(Math.min(stride * rows, 65536) * 3), recCount = 0;
+  const groupStart = [];
   let top = null, wide = false;
   for (let gy = 0; gy < groupsY; gy++) {
     let row = held?.[gy];
@@ -242,22 +336,28 @@ export function packedPicture(image) {
     for (let c = 0; c < dc.length; c++) dc[c].set(row.dc[c], gy * 32 * stride);
     row.tables.forEach((table, family) => { if (table && !tables[family]) tables[family] = table; });
     for (const bytes of row.groups) {
+      groupStart.push(recCount);
       packed.push(bytes);
       let k = 0;
       const get = () => { let b = bytes[k++]; if (b < 0x80) return b; let v = b & 0x7f, shift = 7; do { b = bytes[k++]; v += (b & 0x7f) * 2 ** shift; shift += 7; } while (b & 0x80); return v; };
       const count = get();
       get();
+      if ((recCount + count) * 3 > recWords.length) {
+        const grown = new Uint32Array(Math.max((recCount + count) * 3, recWords.length * 2));
+        grown.set(recWords.subarray(0, recCount * 3));
+        recWords = grown;
+      }
       for (let n = count; n > 0; n--) {
         const id = get(), bx = get(), by = get(), t = TRANSFORMS[id], bw = t.width >> 3, bh = t.height >> 3, area = bw * bh, size = area * 64;
         for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) at[(by + y) * stride + bx + x] = -2;
-        at[by * stride + bx] = records.length;
-        const record = {id, bx, by, bw, bh, area, size, lumaAC: false};
-        records.push(record);
+        const idx = recCount++;
+        at[by * stride + bx] = idx;
+        let lumaAC = false;
         const bucket = BUCKET[id], ranks = RANKS[id], counted = bucket && bucket.id !== 1;
         let c3 = counted ? counts[bucket.id] : null;
         if (counted && !c3) counts[bucket.id] = c3 = [new Uint32Array(size), new Uint32Array(size), new Uint32Array(size)];
         for (let c = 0; c < 3; c++) for (let m = get(), place = 0; m > 0; m--) {
-          if (c === 1) record.lumaAC = true;
+          if (c === 1) lumaAC = true;
           const g0 = bytes[k++];
           place += g0 < 0x80 ? g0 : (k--, get());
           const u0 = bytes[k++];
@@ -265,16 +365,39 @@ export function packedPicture(image) {
           if (c3) { const rank = ranks[place]; if (rank >= area) c3[c][rank]++; }
           place++;
         }
+        recWords[idx * 3] = id | (lumaAC ? 256 : 0);
+        recWords[idx * 3 + 1] = bx;
+        recWords[idx * 3 + 2] = by;
       }
     }
   }
-  const slots = Array.from({length: 4}, () => ({levels: new Int32Array(0), pool: [], arrays: new Map()}));
-  const kept = new Map(), group = g => {
+  if (held) held.length = 0;
+  dropTransientPools();
+  recWords = recWords.slice(0, recCount * 3);
+  const groupsX = Math.ceil(stride / 32), groupEnd = groupStart.map((_, g) => g + 1 < groupStart.length ? groupStart[g + 1] : recCount);
+  const regionBlocks = (x0, y0, rw, rh) => {
+    const out = [], gx0 = Math.max(0, x0 >> 5), gx1 = Math.min(groupsX, Math.ceil((x0 + rw) / 32));
+    const gy0 = Math.max(0, y0 >> 5), gy1 = Math.min(groupsY, Math.ceil((y0 + rh) / 32));
+    for (let gy = gy0; gy < gy1; gy++) for (let gx = gx0; gx < gx1; gx++) {
+      const g = gy * groupsX + gx;
+      for (let idx = groupStart[g], end = groupEnd[g]; idx < end; idx++) {
+        const bx = recWords[idx * 3 + 1], by = recWords[idx * 3 + 2];
+        if (bx >= x0 && bx < x0 + rw && by >= y0 && by < y0 + rh) {
+          const w0 = recWords[idx * 3], id = w0 & 255, t = TRANSFORMS[id], bw = t.width >> 3, bh = t.height >> 3, area = bw * bh;
+          out.push({id, bx, by, bw, bh, area, size: area * 64, lumaAC: (w0 & 256) !== 0});
+        }
+      }
+    }
+    return out;
+  };
+  const owner = {}, kept = new Map(), group = g => {
+    if (sharedUnpackOwner !== owner) { kept.clear(); sharedUnpackOwner = owner; }
     let entry = kept.get(g);
     if (!entry) {
+      sharedUnpackSlots ??= Array.from({length: 2}, () => ({levels: new Int32Array(0), pool: [], arrays: new Map()}));
       let slot;
-      if (kept.size >= 4) { const first = kept.keys().next().value; slot = kept.get(first).slot; kept.delete(first); }
-      else slot = slots[kept.size];
+      if (kept.size >= 2) { const first = kept.keys().next().value; slot = kept.get(first).slot; kept.delete(first); }
+      else slot = sharedUnpackSlots[kept.size];
       entry = {blocks: unpackGroup(packed[g], slot), slot};
       kept.set(g, entry);
     }
@@ -283,8 +406,53 @@ export function packedPicture(image) {
   const groups = new Array(packed.length);
   for (let g = 0; g < packed.length; g++) Object.defineProperty(groups, g, {get: () => group(g), enumerable: true});
   const picture = {...top.fields, components: top.components.map((c, i) => ({...c, dc: dc[i]})), wideCoefficients: wide,
-    strategyData: {groups, blocks: records, at, tables, stride, packed: true}};
+    strategyData: {groups, blocks: makeRecordView(recWords, recCount), regionBlocks, at, tables, stride, packed: true}};
+  Object.defineProperty(picture, '_packedRaw', {
+    value: {packed, dc, at, blockRecords: picture.strategyData.blocks, tables, fields: top.fields, components: top.components, wide, counts, stride},
+    enumerable: false,
+  });
   seedLearnedOrderCounts(picture, counts);
   if (lazyKey) PACKED_OF.set(lazyKey, picture);
+  return picture;
+}
+
+const HYDRATED_CACHE = new WeakMap();
+let sharedHydrateSlots = null, sharedHydrateOwner = null;
+const sharedHydrateKept = new Map();
+export function dropHydrateSlots() {
+  sharedHydrateSlots = sharedHydrateOwner = null;
+  sharedHydrateKept.clear();
+}
+export function hydratePackedPicture(payload) {
+  if (!payload) return null;
+  const hit = HYDRATED_CACHE.get(payload);
+  if (hit) return hit;
+  const {packed, dc, at, blockMeta, tables, fields, components, wide, counts, stride} = payload;
+  const n = blockMeta.length / 4, records = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const id = blockMeta[i * 4], t = TRANSFORMS[id], bw = t.width >> 3, bh = t.height >> 3, area = bw * bh;
+    records[i] = {id, bx: blockMeta[i * 4 + 1], by: blockMeta[i * 4 + 2], bw, bh, area, size: area * 64, lumaAC: blockMeta[i * 4 + 3] === 1};
+  }
+  const owner = {};
+  const group = g => {
+    if (sharedHydrateOwner !== owner) { sharedHydrateOwner = owner; sharedHydrateKept.clear(); }
+    let entry = sharedHydrateKept.get(g);
+    if (!entry) {
+      const slots = sharedHydrateSlots ??= Array.from({length: 4}, () => ({levels: new Int32Array(0), pool: [], arrays: new Map()}));
+      let slot;
+      if (sharedHydrateKept.size >= 4) { const first = sharedHydrateKept.keys().next().value; slot = sharedHydrateKept.get(first).slot; sharedHydrateKept.delete(first); }
+      else slot = slots[sharedHydrateKept.size];
+      entry = {blocks: unpackGroup(packed[g], slot), slot};
+      sharedHydrateKept.set(g, entry);
+    }
+    return entry.blocks;
+  };
+  const groups = new Array(packed.length);
+  for (let g = 0; g < packed.length; g++) Object.defineProperty(groups, g, {get: () => group(g), enumerable: true});
+  const empty = new Int16Array(0);
+  const picture = {...fields, components: components.map((c, i) => ({...c, coeffs: empty, dc: dc[i]})), wideCoefficients: wide,
+    strategyData: {groups, blocks: records, at, tables, stride, packed: true}};
+  seedLearnedOrderCounts(picture, counts);
+  HYDRATED_CACHE.set(payload, picture);
   return picture;
 }

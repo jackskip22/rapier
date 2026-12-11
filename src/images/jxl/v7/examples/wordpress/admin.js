@@ -13,7 +13,7 @@ function currentNonce() {
 }
 
 const WORKER_SOURCE = `
-import {encode, configureDecoder as configureEncodeDecoder} from '${CDN}/index.mjs';
+import {encode, configureDecoder as configureEncodeDecoder} from '${CDN}/rapier.mjs';
 import {recompress, restore} from '${CDN}/jpeg.mjs';
 import {decode} from '${CDN}/decode.mjs';
 import {verify, configureDecoder as configureVerifyDecoder} from '${CDN}/verify.mjs';
@@ -67,7 +67,8 @@ async function encodeItem({url, mime, expectedSha256, makeFallback}) {
 
   try {
     if (mime === 'image/jpeg') {
-      const packed = await recompress(raw);
+      // WordPress's entry in rapier-jxl's defaults (products.wordpress; product-defaults.test.mjs keeps these equal).
+      const packed = await recompress(raw, {effort: 7});
       if (!packed.meetsTarget || !packed.bytes?.byteLength) {
         throw new Error(packed.reason?.message || 'JPEG recompression missed target');
       }
@@ -92,7 +93,7 @@ async function encodeItem({url, mime, expectedSha256, makeFallback}) {
     }
 
     const blob = new Blob([raw], {type: mime});
-    const encoded = await encode(blob);
+    const encoded = await encode(blob, {effort: 7});
     if (!encoded.meetsTarget || !encoded.bytes?.byteLength) {
       throw new Error(encoded.reason?.message || 'Image encoding missed target');
     }
@@ -664,11 +665,51 @@ function setupDeactivateWarning() {
   });
 }
 
+function feedbackLink(kind, message, version) {
+  const text = String(message || '').trim();
+  if (!text) throw new Error('Write a few words first.');
+  const bytes = new TextEncoder().encode(JSON.stringify({kind, message: text, id: uuidV4(), version, source: 'jxl-wordpress'}));
+  if (text.length > 1600 || new TextEncoder().encode(text).length > 3000) throw new Error('This report is too long. Please shorten it.');
+  let binary = '';
+  for (const value of bytes) binary += String.fromCharCode(value);
+  return 'https://rapier.website/feedback#r=' + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function uuidV4() {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 15) | 64;
+  b[8] = (b[8] & 63) | 128;
+  const h = Array.from(b, v => v.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+function setupFeedback() {
+  const button = document.getElementById('rapier-jxl-feedback-report');
+  if (!button) return;
+  const status = document.getElementById('rapier-jxl-feedback-status');
+  button.addEventListener('click', () => {
+    status.textContent = '';
+    try {
+      const url = feedbackLink(document.getElementById('rapier-jxl-feedback-kind').value, document.getElementById('rapier-jxl-feedback-message').value, button.dataset.version || '');
+      const link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (error) {
+      status.textContent = error instanceof Error ? error.message : String(error);
+    }
+  });
+}
+
 window.rapierJxl = {drainPending, restoreAttachmentById, notifyUploadActivity: () => scheduleDrain(150)};
 
 function initAdmin() {
   bindUploadHooks();
   setupSettingsPage();
+  setupFeedback();
   setupDeactivateWarning();
   drainPending();
 }

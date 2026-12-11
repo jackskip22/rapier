@@ -6,7 +6,7 @@ component changes.
 rapier-jxl is the encoder inside rapier.website, the free Markdown editor and painting app.
 
 ```sh
-npm install --save-dev rapier-jxl
+npm install --save-dev jpegxl
 npx rapier-jxl add next
 ```
 

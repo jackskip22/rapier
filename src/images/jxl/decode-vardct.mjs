@@ -6,8 +6,8 @@ import {ceilLog2, COEFF_NUM_NONZERO_CONTEXT, COEFF_FREQ_CONTEXT, QUANT_FIELD_MAX
 import {TRANSFORMS, prepareQuantParams} from './decode-strategies.mjs';
 import {naturalOrder, ORDER_STRATEGY_BUCKETS as ORDER_IDS} from './coefficient-layout.mjs';
 import {decodeKernels} from './decode-kernels.mjs';
-import {renderVarBlock, renderBlock8, blockTables, prepareLF, epfSigma} from './vardct-render.mjs';
-import {scaledBasis, restoreRows, restorationStages, restorePlanes} from './vardct-inverse.mjs';
+import {renderVarBlock, cflMaps, blockTables, prepareLF, loadQuant, varBlockMeta} from './vardct-render.mjs';
+import {scaledBasis, ensureAFV, restoreRows, restorationStages, restorePlanes} from './vardct-inverse.mjs';
 
 const WIRE_ORDER = [1, 0, 2];
 const FAMILY_IDS = [0, 1, 2, 3, 4, 5, 7, 9, 11, 12, 14, 18, 20, 21, 23, 24, 26];
@@ -17,6 +17,7 @@ const DEFAULT_MATRICES = /* @__PURE__ */ FAMILY_IDS.map((id, family) => {
   const t = TRANSFORMS[id];
   return {width: Math.max(t.width, t.height), height: Math.min(t.width, t.height), input: {mode: 'library'}, family, matrices: null};
 });
+const OVERLAP = 16, SUB_ROWS = 32;
 
 export function varDCTArenaCapacity(blocksH, blocksW = 32) {
   check(Number.isSafeInteger(blocksH) && blocksH > 0 && Number.isSafeInteger(blocksW) && blocksW > 0, 'Invalid JPEG XL block dimensions.');
@@ -95,7 +96,7 @@ function expandMatrix(descriptor) {
   return descriptor.matrices;
 }
 
-export function createVarDCT({width, height, header, global, lfDequant, bitDepth = 8, globalTree = null, imageHeader = {}, maxModularWork = 536870912, modularWork = {remaining: maxModularWork}, band = null, lfOnly = false, maxSection = 0}) {
+export function createVarDCT({width, height, header, global, lfDequant, bitDepth = 8, globalTree = null, imageHeader = {}, maxModularWork = 536870912, modularWork = {remaining: maxModularWork}, band = null, lfOnly = false, eager: allowEager = false, maxSection = 0}) {
   check(Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0, 'Invalid JPEG XL VarDCT dimensions.');
   const sample = header.jpegUpsampling || [0, 0, 0];
   const hs = sample.map(v => v === 1 || v === 2 ? 1 : 0), vs = sample.map(v => v === 1 || v === 3 ? 1 : 0);
@@ -105,15 +106,18 @@ export function createVarDCT({width, height, header, global, lfDequant, bitDepth
   const lfGroupsX = Math.ceil(width / 2048), lfGroupsY = Math.ceil(height / 2048), numLFGroups = lfGroupsX * lfGroupsY;
   const left = band?.left ?? 0, right = band?.right ?? groupsX, ox = left * 32, BW = Math.min(blocksW, right * 32) - ox, W = Math.min(width, right * 256) - ox * 8;
   const dcWidth = hshift.map(s => BW >> s), dcHeight = vshift.map(s => blocksH >> s);
+  const dcLen = [dcWidth[0] * dcHeight[0], dcWidth[1] * dcHeight[1], dcWidth[2] * dcHeight[2]];
   const groupArenaLength = varDCTArenaCapacity(blocksH, BW);
-  const dc = [new Int32Array(dcWidth[0] * dcHeight[0]), new Int32Array(dcWidth[1] * dcHeight[1]), new Int32Array(dcWidth[2] * dcHeight[2])];
-  const low = [new Float32Array(dc[0].length), new Float32Array(dc[1].length), new Float32Array(dc[2].length)];
-  const metadata = new Array(numLFGroups), blockGroups = Array.from({length: numGroups}, () => []);
+  let dc = [new Int32Array(dcLen[0]), new Int32Array(dcLen[1]), new Int32Array(dcLen[2])];
+  let low = [new Float32Array(dcLen[0]), new Float32Array(dcLen[1]), new Float32Array(dcLen[2])];
+  const metadata = new Array(numLFGroups), blockGroups = Array.from({length: numGroups}, () => ({data: null, ac: null, count: 0}));
   const decodedLF = new Uint8Array(numLFGroups), decodedPass = [];
-  const sigma = new Float32Array(BW * blocksH);
+  let sigma = new Float32Array(BW * blocksH);
   const state = {width, height, header, global, lfDequant, bitDepth, globalTree, maxModularWork, modularWork, numGroups, numLFGroups, groupsX, groupsY, lfGroupsX, lfGroupsY};
   let matrices = null, passes = null, numPresets = 0;
   const arenas = new Array(numGroups), freeArenas = [];
+  const scratchCoeffs = [null, null, null];
+  const scratchBlock = {id: 0, x: 0, y: 0, bw: 0, bh: 0, area: 0, multiplier: 0, lfGroup: 0, arena: null, coefficients: scratchCoeffs};
 
   function readLF(r, group, {decodeExtraLF} = {}) {
     check(Number.isInteger(group) && group >= 0 && group < numLFGroups && !decodedLF[group], 'Invalid or repeated JPEG XL LF group.');
@@ -123,20 +127,19 @@ export function createVarDCT({width, height, header, global, lfDequant, bitDepth
       const precision = r.read(2), order = [1, 0, 2];
       const channels = decodeModularStream(r, order.map(c => ({width: bw >> hshift[c], height: bh >> vshift[c]})), {
         globalTree: state.globalTree, bitDepth, streamIndex: 1 + group, groupDim: 0,
-        maxModularWork: state.maxModularWork, modularWork: state.modularWork,
+        maxModularWork: state.maxModularWork, modularWork: state.modularWork, borrowOutput: true,
       });
       const kernels = decodeKernels();
       for (let channel = 0; channel < 3; channel++) {
         const c = order[channel], data = channels[channel].data, cw = bw >> hshift[c], ch = bh >> vshift[c];
         const scale = Math.fround(lfDequant[c] * (1 << (9 - precision)) / (global.globalScale * global.quantLF));
-        const [at] = kernels.reserve([data.length * 4]), scaled = new Float32Array(kernels.buffer, at, data.length);
-        new Int32Array(kernels.buffer, at, data.length).set(data);
-        kernels.lfScale(data.length, at, scale);
+        const inW = data.buffer === kernels.buffer, at = inW ? data.byteOffset : kernels.reserve([data.length * 4], kernels.end)[0];
         const from = Math.max(bx, ox) >> hshift[c], to = Math.min(bx + bw, ox + BW) >> hshift[c], start = from - (bx >> hshift[c]), span = to - from;
-        if (span > 0) for (let y = 0; y < ch; y++) {
-          const dest = ((by >> vshift[c]) + y) * dcWidth[c] + from - (ox >> hshift[c]);
-          dc[c].set(data.subarray(y * cw + start, y * cw + start + span), dest); low[c].set(scaled.subarray(y * cw + start, y * cw + start + span), dest);
-        }
+        if (span > 0) for (let y = 0; y < ch; y++) dc[c].set(data.subarray(y * cw + start, y * cw + start + span), ((by >> vshift[c]) + y) * dcWidth[c] + from - (ox >> hshift[c]));
+        if (!inW) new Int32Array(kernels.buffer, at, data.length).set(data);
+        kernels.lfScale(data.length, at, scale);
+        const scaled = new Float32Array(kernels.buffer, at, data.length);
+        if (span > 0) for (let y = 0; y < ch; y++) low[c].set(scaled.subarray(y * cw + start, y * cw + start + span), ((by >> vshift[c]) + y) * dcWidth[c] + from - (ox >> hshift[c]));
       }
     }
     decodeExtraLF?.(r, group);
@@ -148,35 +151,70 @@ export function createVarDCT({width, height, header, global, lfDequant, bitDepth
       maxModularWork: state.maxModularWork, modularWork: state.modularWork,
     });
     const xFromY = values[0].data, bFromY = values[1].data, info = values[2].data, sharpness = values[3].data;
-    for (const map of [xFromY, bFromY]) for (let i = 0; i < map.length; i++) map[i] = Math.max(-128, Math.min(127, map[i]));
-    const occupied = new Int32Array(bw * bh).fill(-1), starts = new Uint8Array(bw * bh), blocks = [];
+    for (let mIdx = 0; mIdx < 2; mIdx++) {
+      const map = mIdx ? bFromY : xFromY;
+      for (let i = 0, n = map.length; i < n; i++) {
+        const v = map[i];
+        if ((v + 128) >>> 8) map[i] = v < -128 ? -128 : 127;
+      }
+    }
+    const occupied = new Uint8Array(bw * bh), starts = is444 ? null : new Uint8Array(bw * bh);
+    const epf = header.filter?.epf, epfIters = epf?.iters, epfBase = epfIters ? (epf.quantMul ?? .46) * 65536 / global.globalScale : 0;
+    const epfLut = epf?.sharpLut || [0, 1 / 7, 2 / 7, 3 / 7, 4 / 7, 5 / 7, 6 / 7, 1];
+    const bandFirst = band ? band.first : 0, bandEnd = band ? band.end : groupsY, oxEnd = ox + BW;
     let index = 0;
-    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
-      if (occupied[y * bw + x] !== -1) continue;
-      check(index < count, 'JPEG XL transform map does not cover its LF group.');
-      const id = info[index], multiplier = 1 + Math.max(0, Math.min(QUANT_FIELD_MAX - 1, info[count + index])), transform = TRANSFORMS[id];
-      check(transform, 'Invalid JPEG XL transform.');
-      const w = transform.width / 8, h = transform.height / 8;
-      check(x + w <= bw && y + h <= bh && (x & 31) + w <= 32 && (y & 31) + h <= 32, 'JPEG XL transform crosses its group.');
-      const gx = bx + x, gy = by + y;
-      const epf = header.filter?.epf;
-      for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
-        const pos = (y + dy) * bw + x + dx;
-        check(occupied[pos] === -1, 'Overlapping JPEG XL transforms.'); occupied[pos] = index;
-        if (epf?.iters) {
-          const sharp = sharpness[pos]; check(sharp >= 0 && sharp < 8, 'Invalid JPEG XL filter sharpness.');
-          if (gx + dx >= ox && gx + dx < ox + BW) sigma[(gy + dy) * BW + gx + dx - ox] = epfSigma(epf, global.globalScale, multiplier, sharp);
+    for (let y = 0; y < bh; y++) {
+      const rowBase = y * bw, gy = by + y, gyGroup = gy >> 5, rowActive = !lfOnly && gyGroup >= bandFirst && gyGroup < bandEnd;
+      const gyRowBase = gyGroup * groupsX, sigRowBase = gy * BW - ox;
+      for (let x = 0; x < bw; x++) {
+        const basePos = rowBase + x;
+        if (occupied[basePos]) continue;
+        check(index < count, 'JPEG XL transform map does not cover its LF group.');
+        const id = info[index], rawMul = info[count + index];
+        const multiplier = 1 + (rawMul < 0 ? 0 : rawMul >= QUANT_FIELD_MAX ? QUANT_FIELD_MAX - 1 : rawMul);
+        const gx = bx + x;
+        if (id === 0) {
+          occupied[basePos] = 1;
+          if (epfIters) {
+            const sharp = sharpness[basePos];
+            if (sharp >>> 3) check(false, 'Invalid JPEG XL filter sharpness.');
+            if (gx >= ox && gx < oxEnd) sigma[sigRowBase + gx] = (epfBase / multiplier) * epfLut[sharp];
+          }
+        } else {
+          const transform = TRANSFORMS[id];
+          check(transform, 'Invalid JPEG XL transform.');
+          const w = transform.width >> 3, h = transform.height >> 3;
+          check(x + w <= bw && y + h <= bh && (x & 31) + w <= 32 && (y & 31) + h <= 32, 'JPEG XL transform crosses its group.');
+          const sigBase = epfIters ? epfBase / multiplier : 0;
+          for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+            const pos = (y + dy) * bw + x + dx;
+            check(!occupied[pos], 'Overlapping JPEG XL transforms.'); occupied[pos] = 1;
+            if (epfIters) {
+              const sharp = sharpness[pos];
+              if (sharp >>> 3) check(false, 'Invalid JPEG XL filter sharpness.');
+              if (gx + dx >= ox && gx + dx < oxEnd) sigma[(gy + dy) * BW + gx + dx - ox] = sigBase * epfLut[sharp];
+            }
+          }
         }
+        if (starts) starts[basePos] = 1;
+        if (rowActive) {
+          const gxGroup = gx >> 5;
+          if (!band || (gxGroup >= left && gxGroup < right)) {
+            const bg = blockGroups[gyRowBase + gxGroup];
+            let d = bg.data, off = bg.count * 7;
+            if (!d) {
+              const capW = Math.min(32, blocksW - gxGroup * 32), capH = Math.min(32, blocksH - gyGroup * 32);
+              d = bg.data = new Int32Array(capW * capH * 7);
+            } else if (off >= d.length) { const next = new Int32Array(d.length * 2); next.set(d); d = bg.data = next; }
+            d[off] = id; d[off + 1] = gx; d[off + 2] = gy; d[off + 3] = multiplier; d[off + 4] = -1; d[off + 5] = -1; d[off + 6] = -1;
+            bg.count++;
+          }
+        }
+        index++;
       }
-      starts[y * bw + x] = 1;
-      if (!lfOnly && (!band || (gy >> 5) >= band.first && (gy >> 5) < band.end && (gx >> 5) >= left && (gx >> 5) < right)) {
-        const block = {id, x: gx, y: gy, bw: w, bh: h, area: Math.imul(w, h), multiplier, coefficients: [null, null, null], arena: null, lfGroup: group};
-        blocks.push(block); blockGroups[(gy >> 5) * groupsX + (gx >> 5)].push(block);
-      }
-      index++;
     }
     check(index === count, 'Unused JPEG XL transform map entries.');
-    metadata[group] = {xFromY, bFromY, width: cw, bw, bh, starts, blocks, bx, by};
+    metadata[group] = {xFromY, bFromY, width: cw, bw, bh, starts, bx, by};
     decodedLF[group] = 1;
   }
 
@@ -203,118 +241,271 @@ export function createVarDCT({width, height, header, global, lfDequant, bitDepth
     reserveKernelMemory();
   }
 
-  let kernelRegions = null, entropyKernel = null, kernelWeights = null, kernelLF = null, kernelBlocks = null;
+  let kernelRegions = null, entropyKernel = null, kernelWeights = null, kernelLF = null, kernelBlocks = null, boundBuf = null, eagerFastGroup = -1;
   const GROUP_FAULTS = {10: 'Invalid subsampled JPEG XL transform.', 11: 'Invalid JPEG XL block context.', 12: 'Invalid JPEG XL nonzero predictor.',
     13: 'JPEG XL nonzero count exceeds transform.', 14: 'JPEG XL coefficient overflows its range.', 15: 'JPEG XL coefficient count is incomplete.'};
-  const ORDER_SIZE = ORDER_SHAPES.reduce((n, [w, h]) => n + 3 * w * h * 64, 0) * 4;
+
+  function bindRestorationViews(kernels) {
+    const {at, canvasRows, subRows, subHeld, scratchSets, needRgbaScratch} = kernelRegions;
+    const planes = (k, n) => [0, 1, 2].map(c => new Float32Array(kernels.buffer, at[k + c], n));
+    prepared.canvas = planes(0, canvasRows * W);
+    const pool = [];
+    for (let i = 0; i < scratchSets; i++) pool.push(planes(3 + 3 * i, subHeld * W));
+    for (let i = 0; i < kernelRegions.stages.length - 1; i++) prepared.restoration[i] = pool[i & 1];
+    let k = 3 + 3 * scratchSets;
+    const finalPlanes = planes(k, subRows * W);
+    k += 3;
+    const rgbaOff = needRgbaScratch ? at[k++] : (scratchSets ? pool[0][0].byteOffset : finalPlanes[0].byteOffset);
+    prepared.restoration.kernel = {
+      final: finalPlanes, ring: at[k], up: at[k + 1], down: at[k + 2], sigma: at[k + 3], args: at[k + 4],
+      rgba: rgbaOff, rgbaBytes: subRows * W * 4,
+    };
+    if (band) band.kernel = prepared.restoration.kernel;
+  }
+
+  function syncViews() {
+    const kernels = decodeKernels();
+    if (boundBuf === kernels.buffer) return kernels;
+    boundBuf = kernels.buffer;
+    for (const s of freeArenas) if (s) s.data = new Int32Array(boundBuf, s.off, s.len);
+    for (let g = 0; g < arenas.length; g++) if (arenas[g]) arenas[g].data = new Int32Array(boundBuf, arenas[g].off, arenas[g].len);
+    if (prepared) {
+      for (let c = 0; c < 3; c++) prepared.lf[c] = new Float32Array(boundBuf, prepared.lfOffsets[c], dcLen[c]);
+      if (kernelRegions) bindRestorationViews(kernels);
+    }
+    return kernels;
+  }
+
   function reserveKernelMemory() {
     const kernels = decodeKernels();
-    const stages = restorationStages(header.filter), slots = Math.max(1, stages.length), restoring = streams && (radius || band), rows = Math.min(height, 256 + 2 * radius), plane = rows * W * 4;
-    const colorScratch = Math.min(height, 256) * W * 4;
+    const stages = restorationStages(header.filter), restoring = streams && (radius || band);
+    const canvasRows = Math.min(height, 256 + OVERLAP), canvasPlane = canvasRows * W * 4;
+    const subRows = Math.min(height, SUB_ROWS), subHeld = Math.min(height, SUB_ROWS + 2 * radius);
+    const scratchSets = Math.min(2, Math.max(0, stages.length - 1));
+    const needRgbaScratch = !!(band && scratchSets === 0);
+    const rw = Math.min(136, W);
     const sigmaLength = Math.ceil(W / 8) * Math.ceil(height / 8);
-    const models = passes.map(p => p.entropy.model), arenaCount = passes.length === 1 ? right - left : band ? Math.min(numGroups, Math.max(1, band.end - band.first) * (right - left)) : numGroups;
+    state.eager = !!(allowEager && restoring && passes.length === 1);
+    const models = passes.map(p => p.entropy.model);
+    const multiPass = passes.length > 1;
+    const arenaCount = state.eager ? 1 : !multiPass ? right - left : 0;
+    let totalMultiWords = 0;
+    const multiGroupWords = multiPass ? new Int32Array(numGroups) : null;
+    if (multiPass) {
+      for (let g = 0; g < numGroups; g++) {
+        const bg = blockGroups[g], d = bg.data, n = bg.count * 7;
+        if (!n) continue;
+        let words = 0;
+        for (let p = 0; p < n; p += 7) { const t = TRANSFORMS[d[p]]; words += 3 * t.width * t.height; }
+        words = Math.min(words, groupArenaLength);
+        multiGroupWords[g] = words;
+        totalMultiWords += words;
+      }
+    }
+    const orderOffsets = new Int32Array(13).fill(-1);
+    let orderPassBytes = 0;
+    for (const bg of blockGroups) {
+      const d = bg.data, n = bg.count * 7;
+      for (let p = 0; p < n; p += 7) {
+        const id = ORDER_IDS[d[p]];
+        if (orderOffsets[id] < 0) { orderOffsets[id] = orderPassBytes; orderPassBytes += 3 * ORDER_SHAPES[id][0] * ORDER_SHAPES[id][1] * 256; }
+      }
+    }
     const thresholds = global.lfThresholds.flat().length + global.qfThresholds.length;
-    const reader = [STREAM_BLOCK_BYTES, maxSection + 16, ...models.flatMap(m => [...modelSizes(m), m.lz ? HISTORY_BYTES : 0]), passes.length * ORDER_SIZE, 1024,
-      512, 32 * 32 * 48, 3 * 32 * 4, global.map.length * 4, thresholds * 8 + 64, ...dc.map(d => d.length * 4), arenaCount * groupArenaLength * 4];
-    const sizes = [...(restoring ? [...Array(6 + 3 * slots).fill(plane), 21 * W * 8, W * 8, W * 8, sigmaLength * 4, 32, colorScratch] : []), ...reader,
+    const hfHistBytes = models.some(m => m.lz) ? Math.min(HISTORY_BYTES, (groupArenaLength + 3072) * 4) : 0;
+    const restSizes = restoring ? [
+      ...Array(3).fill(canvasPlane),
+      ...Array(3 * scratchSets).fill(subHeld * W * 4),
+      ...Array(3).fill(subRows * W * 4),
+      ...(needRgbaScratch ? [subRows * W * 4] : []),
+      21 * rw * 8, rw * 8, rw * 8, sigmaLength * 4, 32,
+    ] : [];
+    const reader = [STREAM_BLOCK_BYTES, maxSection + 16, hfHistBytes, ...models.flatMap(m => modelSizes(m)), passes.length * orderPassBytes, 1024,
+      512, 32 * 32 * 48, 3 * 32 * 4, global.map.length * 4, thresholds * 8 + 64, ...dcLen.map(n => n * 4),
+      (multiPass ? totalMultiWords : arenaCount * groupArenaLength) * 4];
+    const sizes = [...restSizes, ...reader,
       matrices.reduce((n, m) => n + m.width * m.height * 12, 0),
       65536 + 3 * 1024 * 8, numLFGroups * 8192, ...(!streams || !radius && !band ? [0, 1, 2].map(c => (256 >> vshift[c]) * Math.ceil(W / (1 << hshift[c])) * 4) : [0, 0, 0]),
-      ...Array(9).fill(BW * blocksH * 4)];
-    const at = kernels.reserve(sizes);
-    if (restoring) kernelRegions = {at, rows, stages};
+      ...Array(3).fill(BW * blocksH * 4), ...Array(6).fill(!header.useLFFrame && !header.skipAdaptiveLFSmoothing ? BW * blocksH * 4 : 0)];
+    const at = kernels.reserve(sizes, kernels.arena);
+    kernels.top = kernels.end;
+    boundBuf = kernels.buffer;
+    if (restoring) kernelRegions = {at, canvasRows, subRows, subHeld, scratchSets, needRgbaScratch, stages};
     kernelLF = at.slice(-9);
     kernelBlocks = {...blockTables(at.at(-14), at.at(-13)), rowPlanes: at.slice(-12, -9)};
     let weightsAt = at.at(-15);
     kernelWeights = {kernels, offsets: matrices.map(m => { const offset = weightsAt; weightsAt += m.width * m.height * 12; return offset; }), loaded: matrices.map(() => false)};
-    let k = restoring ? 12 + 3 * slots : 0;
+    let k = restSizes.length;
     const i32 = kernels.i32, f64 = kernels.f64, u16 = new Uint16Array(kernels.buffer);
-    const block = at[k++], bytes = at[k++];
-    const passStreams = models.map(m => ({model: writeModel(kernels, m, at.slice(k, k += 5)), history: at[k++]}));
+    const block = at[k++], bytes = at[k++], sharedHistory = at[k++];
+    const passStreams = models.map(m => ({model: writeModel(kernels, m, at.slice(k, k += 5)), history: sharedHistory}));
     const ordersAt = at[k++], contextsAt = at[k++], args = at[k++], blocks = at[k++], nonzero = at[k++], mapAt = at[k++], thresholdsAt = at[k++];
-    const dcAt = dc.map(() => at[k++]), arenasAt = at[k++];
-    u16.set(COEFF_NUM_NONZERO_CONTEXT, contextsAt / 2); u16.set(COEFF_FREQ_CONTEXT, (contextsAt + 512) / 2);
+    const dcAt = dcLen.map(() => at[k++]), arenasAt = at[k++];
+    for (let i = 0; i < 63; i++) {
+      u16[(contextsAt >> 1) + i] = COEFF_NUM_NONZERO_CONTEXT[i + 1] << 1;
+      u16[((contextsAt + 512) >> 1) + i] = COEFF_FREQ_CONTEXT[i + 1] << 1;
+    }
     i32.set(global.map, mapAt / 4);
     let t = thresholdsAt + 64;
     const lists = global.lfThresholds.flatMap(list => { const address = t; f64.set(list, t / 8); t += list.length * 8; return [list.length, address]; });
     i32.set(lists, thresholdsAt / 4); f64.set(global.qfThresholds, t / 8);
     dc.forEach((d, c) => i32.set(d, dcAt[c] / 4));
+    dc = null;
     i32.set([0, blocks, 0, 0, 0, 0, global.clusters, 0, global.lfThresholds.reduce((n, l) => n * (l.length + 1), 1), global.qfThresholds.length + 1, mapAt, global.map.length,
       header.useLFFrame ? 1 : 0, thresholdsAt, global.qfThresholds.length, t, args + 112, args + 124, args + 136, args + 148, args + 160, args + 172, args + 184, contextsAt, contextsAt + 512], args / 4);
     i32.set([...dcAt, ...dcWidth, ...hshift, ...vshift, nonzero, nonzero + 128, nonzero + 256], args / 4 + 28);
-    entropyKernel = {kernels, block, bytes, streams: passStreams, ordersAt, loaded: passes.map(() => new Uint8Array(39)), args, blocks, nonzero};
-    for (let g = 0; g < arenaCount; g++) freeArenas.push({data: new Int32Array(kernels.buffer, arenasAt + g * groupArenaLength * 4, groupArenaLength), dirty: groupArenaLength});
+    entropyKernel = {kernels, block, bytes, streams: passStreams, ordersAt, orderOffsets, orderPassBytes, loaded: passes.map(() => new Uint8Array(39)), orderAddrs: passes.map(() => new Int32Array(39)), args, blocks, nonzero};
+    if (multiPass) {
+      let off = arenasAt;
+      for (let g = 0; g < numGroups; g++) {
+        const len = multiGroupWords[g];
+        if (!len) continue;
+        arenas[g] = {off, len, data: new Int32Array(kernels.buffer, off, len), used: 0, dirty: len};
+        off += len * 4;
+      }
+    } else {
+      for (let g = 0; g < arenaCount; g++) {
+        const off = arenasAt + g * groupArenaLength * 4;
+        freeArenas.push({off, len: groupArenaLength, data: new Int32Array(kernels.buffer, off, groupArenaLength), dirty: 0});
+      }
+    }
   }
 
   function orderAt(pass, orderID, c) {
-    const K = entropyKernel, [w, h] = ORDER_SHAPES[orderID], at = K.ordersAt + pass * ORDER_SIZE + (ORDER_SHAPES.slice(0, orderID).reduce((n, [a, b]) => n + 3 * a * b * 64, 0) + c * w * h * 64) * 4;
-    if (!K.loaded[pass][orderID * 3 + c]) { new Uint32Array(K.kernels.buffer, at, w * h * 64).set(passes[pass].orders[orderID][c] ?? naturalOrder(w, h)); K.loaded[pass][orderID * 3 + c] = 1; }
+    const K = entropyKernel, slot = orderID * 3 + c;
+    if (K.loaded[pass][slot]) return K.orderAddrs[pass][slot];
+    const [w, h] = ORDER_SHAPES[orderID], at = K.ordersAt + pass * K.orderPassBytes + K.orderOffsets[orderID] + c * w * h * 256;
+    new Uint32Array(K.kernels.buffer, at, w * h * 64).set(passes[pass].orders[orderID][c] ?? naturalOrder(w, h));
+    K.loaded[pass][slot] = 1; K.orderAddrs[pass][slot] = at;
     return at;
   }
 
   function takeArena(group) {
-    if (arenas[group]) return arenas[group];
+    const cur = arenas[group];
+    if (cur) { if (cur.dirty) { cur.data.fill(0, 0, cur.dirty); cur.dirty = 0; } return cur; }
     const slot = freeArenas.pop();
+    if (!slot) return arenas[group] = {off: 0, len: 0, data: new Int32Array(0), used: 0};
     if (slot.dirty) slot.data.fill(0, 0, slot.dirty);
-    return arenas[group] = {data: slot.data, used: 0};
+    return arenas[group] = {off: slot.off, len: slot.len, data: slot.data, used: 0};
+  }
+
+  function allocBlock(d, p, groupX, groupY, meta, arena, size) {
+    if (is444) {
+      if (d[p + 4] < 0) {
+        check(arena.used + 3 * size <= arena.data.length, 'JPEG XL group coefficients exceed the group.');
+        d[p + 4] = arena.used; d[p + 5] = arena.used + size; d[p + 6] = arena.used + 2 * size; arena.used += 3 * size;
+      }
+      return 7;
+    }
+    let wires = 0;
+    const bx = d[p + 1], by = d[p + 2];
+    for (let wire = 0; wire < 3; wire++) {
+      const c = WIRE_ORDER[wire], sx = (bx - groupX) >> hshift[c], sy = (by - groupY) >> vshift[c];
+      if (sx * (1 << hshift[c]) !== bx - groupX || sy * (1 << vshift[c]) !== by - groupY) continue;
+      if ((hshift[c] || vshift[c]) && !meta.starts[((groupY & 255) + sy) * meta.bw + (groupX & 255) + sx]) continue;
+      wires |= 1 << wire;
+      if (d[p + 4 + c] < 0) {
+        check(arena.used + size <= arena.data.length, 'JPEG XL group coefficients exceed the group.');
+        d[p + 4 + c] = arena.used; arena.used += size;
+      }
+    }
+    return wires;
   }
 
   function readPassGroup(r, group, pass) {
     check(passes && Number.isInteger(group) && group >= 0 && group < numGroups && Number.isInteger(pass) && pass >= 0 && pass < passes.length && !decodedPass[pass][group], 'Invalid or repeated JPEG XL coefficient group.');
+    syncViews();
     const groupX = group % groupsX * 32, groupY = Math.floor(group / groupsX) * 32, gbw = Math.min(32, blocksW - groupX);
     const lfg = Math.floor(groupY / 256) * lfGroupsX + Math.floor(groupX / 256);
     check(decodedLF[lfg], 'JPEG XL LF metadata is absent.');
     const preset = r.read(ceilLog2(numPresets)); check(preset < numPresets, 'Invalid JPEG XL HF preset.');
     const code = passes[pass].entropy.start(r), prefix = preset * global.clusters * 495, K = entropyKernel, {kernels} = K, i32 = kernels.i32;
     const shift = header.passes?.shift?.[pass] || 0, meta = metadata[lfg];
-    const arena = takeArena(group), records = [];
-    for (const block of blockGroups[group]) {
-      const {id, area, multiplier} = block, {width: tw, height: th} = TRANSFORMS[id], size = tw * th, orderID = ORDER_IDS[id], addresses = [0, 0, 0];
-      if (is444 && block.coefficients[0] == null) {
-        check(arena.used + 3 * size <= arena.data.length, 'JPEG XL group coefficients exceed the group.');
-        block.arena = arena.data;
-        block.coefficients[0] = arena.used;
-        block.coefficients[1] = arena.used + size;
-        block.coefficients[2] = arena.used + 2 * size;
-        arena.used += 3 * size;
-      }
-      let wires = 0;
-      for (let wire = 0; wire < 3; wire++) {
-        const c = WIRE_ORDER[wire], sx = (block.x - groupX) >> hshift[c], sy = (block.y - groupY) >> vshift[c];
-        if (sx * (1 << hshift[c]) !== block.x - groupX || sy * (1 << vshift[c]) !== block.y - groupY) continue;
-        if ((hshift[c] || vshift[c]) && !meta.starts[((groupY & 255) + sy) * meta.bw + (groupX & 255) + sx]) continue;
-        wires |= 1 << wire;
-        if (block.coefficients[c] == null) {
-          check(arena.used + size <= arena.data.length, 'JPEG XL group coefficients exceed the group.');
-          block.arena = arena.data; block.coefficients[c] = arena.used; arena.used += size;
+    const singlePass = passes.length === 1;
+    const arena = takeArena(group), bg = blockGroups[group], d = bg.data, nBlocks = bg.count, arenaOff = arena.data.byteOffset, loaded = K.loaded[pass];
+    let rec = K.blocks >> 2, allDct8 = false;
+    eagerFastGroup = -1;
+    if (is444 && singlePass) {
+      allDct8 = state.eager && nBlocks > 0 && (groupX - ox + 32) <= (W >> 3) && (groupY + 32) <= (height >> 3);
+      if (nBlocks > 0 && !loaded[0] && K.orderOffsets[0] >= 0) { orderAt(0, 0, 0); orderAt(0, 0, 1); orderAt(0, 0, 2); }
+      let used = arena.used, aCur = arenaOff + used * 4;
+      const cap = arena.data.length;
+      for (let p = 0, n = nBlocks * 7; p < n; p += 7) {
+        const id = d[p];
+        if (id === 0) {
+          if (d[p + 4] < 0) {
+            check(used + 192 <= cap, 'JPEG XL group coefficients exceed the group.');
+            d[p + 4] = used; d[p + 5] = used + 64; d[p + 6] = used + 128; used += 192;
+            i32[rec + 9] = aCur; i32[rec + 10] = aCur + 256; i32[rec + 11] = aCur + 512; aCur += 768;
+          } else {
+            const b0 = arenaOff + d[p + 4] * 4;
+            i32[rec + 9] = b0; i32[rec + 10] = b0 + 256; i32[rec + 11] = b0 + 512;
+          }
+          i32[rec] = 0; i32[rec + 1] = d[p + 1] - ox; i32[rec + 2] = d[p + 2]; i32[rec + 3] = 1; i32[rec + 4] = 1; i32[rec + 5] = d[p + 3];
+          i32[rec + 6] = 7; i32[rec + 7] = 64; i32[rec + 8] = 0;
+        } else {
+          allDct8 = false;
+          const t = TRANSFORMS[id], size = t.width * t.height, orderID = ORDER_IDS[id];
+          if (!loaded[orderID * 3]) { orderAt(0, orderID, 0); orderAt(0, orderID, 1); orderAt(0, orderID, 2); }
+          if (d[p + 4] < 0) {
+            check(used + 3 * size <= cap, 'JPEG XL group coefficients exceed the group.');
+            d[p + 4] = used; d[p + 5] = used + size; d[p + 6] = used + 2 * size; used += 3 * size;
+            const stepB = size * 4;
+            i32[rec + 9] = aCur; i32[rec + 10] = aCur + stepB; i32[rec + 11] = aCur + 2 * stepB; aCur += 3 * stepB;
+          } else {
+            const b0 = arenaOff + d[p + 4] * 4, stepB = size * 4;
+            i32[rec + 9] = b0; i32[rec + 10] = b0 + stepB; i32[rec + 11] = b0 + 2 * stepB;
+          }
+          i32[rec] = 0; i32[rec + 1] = d[p + 1] - ox; i32[rec + 2] = d[p + 2]; i32[rec + 3] = t.width >> 3; i32[rec + 4] = size >> 6; i32[rec + 5] = d[p + 3];
+          i32[rec + 6] = 7; i32[rec + 7] = size; i32[rec + 8] = orderID;
         }
-        addresses[c] = block.arena.byteOffset + block.coefficients[c] * 4;
-        orderAt(pass, orderID, c);
+        rec += 12;
       }
-      records.push(0, block.x - ox, block.y, block.bw, area, multiplier, wires, size, orderID, ...addresses);
+      arena.used = used;
+    } else {
+      for (let p = 0, n = nBlocks * 7; p < n; p += 7) {
+        const id = d[p], t = TRANSFORMS[id], size = t.width * t.height, orderID = ORDER_IDS[id];
+        const wires = allocBlock(d, p, groupX, groupY, meta, arena, size);
+        for (let wire = 0; wire < 3; wire++) if (wires & (1 << wire)) {
+          const c = WIRE_ORDER[wire];
+          if (!loaded[orderID * 3 + c]) orderAt(pass, orderID, c);
+        }
+        i32[rec] = 0; i32[rec + 1] = d[p + 1] - ox; i32[rec + 2] = d[p + 2]; i32[rec + 3] = t.width >> 3; i32[rec + 4] = size >> 6; i32[rec + 5] = d[p + 3];
+        i32[rec + 6] = wires; i32[rec + 7] = size; i32[rec + 8] = orderID;
+        i32[rec + 9] = d[p + 4] >= 0 ? arenaOff + d[p + 4] * 4 : 0;
+        i32[rec + 10] = d[p + 5] >= 0 ? arenaOff + d[p + 5] * 4 : 0;
+        i32[rec + 11] = d[p + 6] >= 0 ? arenaOff + d[p + 6] * 4 : 0;
+        rec += 12;
+      }
     }
-    i32.set(records, K.blocks / 4);
-    for (let c = 0; c < 3; c++) i32.fill(0, K.nonzero / 4 + c * 32, K.nonzero / 4 + c * 32 + 32);
-    const stream = K.streams[pass], orders = [];
-    for (let id = 0; id < 13; id++) for (let c = 0; c < 3; c++) orders.push(K.loaded[pass][id * 3 + c] ? orderAt(pass, id, c) : 0);
+    i32.fill(0, K.nonzero >> 2, (K.nonzero >> 2) + 96);
+    const stream = K.streams[pass], ga = K.args >> 2;
     code.begin();
     const block = writeBlock(kernels, code, K.block, K.bytes, stream.model, stream.history);
-    i32.set([block, K.blocks, records.length / 12, groupX - ox, groupY, prefix], K.args / 4);
-    i32[K.args / 4 + 7] = 1 << shift;
-    i32.set([gbw >> hshift[0], gbw >> hshift[1], gbw >> hshift[2]], K.args / 4 + 43);
-    i32.set(orders, K.args / 4 + 46);
+    i32.set([block, K.blocks, nBlocks, groupX - ox, groupY, prefix], ga);
+    i32[ga + 7] = 1 << shift;
+    i32[ga + 25] = singlePass ? 1 : 0;
+    i32.set([gbw >> hshift[0], gbw >> hshift[1], gbw >> hshift[2]], ga + 43);
+    i32.set(K.orderAddrs[pass], ga + 46);
     const fault = kernels.passGroup(K.args);
     syncStream(kernels, code, block, fault < 10 ? fault : 0);
     if (fault) check(false, GROUP_FAULTS[fault]);
     code.finish(); decodedPass[pass][group] = 1;
+    if (allDct8) eagerFastGroup = group;
+    else if (singlePass && nBlocks) {
+      const ac = bg.ac = new Uint8Array(nBlocks), base = K.blocks >> 2;
+      for (let i = 0; i < nBlocks; i++) ac[i] = i32[base + i * 12];
+    }
   }
 
-  let prepared = null, rendered = 0, pending = null;
+  let prepared = null, rendered = 0, canvasLo = 0, nextOut = 0;
   const streams = !maxH && !maxV, radius = streams ? restorationStages(header.filter).reduce((n, s) => n + s.radius, 0) : 0;
   function smoothedLF() {
     const kernels = decodeKernels();
-    for (let c = 0; c < 3; c++) new Float32Array(kernels.buffer, kernelLF[c], low[c].length).set(low[c]);
+    for (let c = 0; c < 3; c++) new Float32Array(kernels.buffer, kernelLF[c], dcLen[c]).set(low[c]);
+    low = null;
     const smooth = !header.skipAdaptiveLFSmoothing && !hshift.some(s => (blocksW >> s) <= 2) && !dcHeight.some(h => h <= 2);
-    return prepareLF(kernels, kernelLF, low.map(p => p.length), {dcWidth, dcHeight, hshift, vshift, cflBlock: is444,
+    return prepareLF(kernels, kernelLF, dcLen, {dcWidth, dcHeight, hshift, vshift, cflBlock: is444,
       correlation: global.correlation, steps: lfDequant.map(m => 512 * m / (global.globalScale * global.quantLF)), smooth});
   }
   function lfImage() {
@@ -326,11 +517,12 @@ export function createVarDCT({width, height, header, global, lfDequant, bitDepth
     let lf;
     if (header.useLFFrame) {
       check(lfReference?.planes?.length === 3, 'JPEG XL LF reference is absent.');
+      low = null;
       lf = lfReference.planes.map((p, c) => {
         const sourceWidth = lfReference.widths?.[c] ?? lfReference.width ?? dcWidth[c];
         const sourceHeight = lfReference.heights?.[c] ?? lfReference.height ?? dcHeight[c];
         check(sourceWidth >= dcWidth[c] && sourceHeight >= dcHeight[c] && p.length >= sourceWidth * sourceHeight, 'JPEG XL LF reference is too small.');
-        const values = new Float32Array(decodeKernels().buffer, kernelLF[c], low[c].length);
+        const values = new Float32Array(decodeKernels().buffer, kernelLF[c], dcLen[c]);
         const at = ox >> hshift[c];
         for (let y = 0; y < dcHeight[c]; y++) values.set(p.subarray(y * sourceWidth + at, y * sourceWidth + at + dcWidth[c]), y * dcWidth[c]);
         return values;
@@ -339,82 +531,103 @@ export function createVarDCT({width, height, header, global, lfDequant, bitDepth
     const widths = hshift.map(s => Math.ceil(W / (1 << s))), heights = vshift.map(s => Math.ceil(height / (1 << s)));
     const cellsW = Math.ceil(W / 8), cellsH = Math.ceil(height / 8), tightSigma = BW === cellsW ? sigma : new Float32Array(cellsW * cellsH);
     if (tightSigma !== sigma) for (let y = 0; y < cellsH; y++) tightSigma.set(sigma.subarray(y * BW, y * BW + cellsW), y * cellsW);
-    prepared = {lf, widths, heights, tightSigma,
+    sigma = null;
+    prepared = {lf, lfOffsets: lf.map(p => p.byteOffset), widths, heights, tightSigma,
       planes: band ? null : widths.map((w, c) => new Float32Array(w * heights[c])),
       bias: imageHeader.opsinInverseMatrix?.quantBias || DEFAULT_BIAS, numerator: imageHeader.opsinInverseMatrix?.quantBiasNumerator ?? .145,
       qmScale: [header.xQmScale ?? 3, 2, header.bQmScale ?? 2].map(s => { let v = 1; for (let i = 2; i < s; i++) v *= .8; for (let i = s; i < 2; i++) v /= .8; return v; }),
-      scratch: decodeKernels().coefficients, restoration: [], stripes: null, blockPlanes: [null, null, null]};
-    if (streams && (radius || band)) {
-      const rows = Math.min(height, 256 + 2 * radius), stages = restorationStages(header.filter), kernels = decodeKernels();
-      if (kernelRegions) {
-        const {at} = kernelRegions;
-        const planes = from => [0, 1, 2].map(c => new Float32Array(kernels.buffer, at[from + c], rows * W));
-        prepared.stripes = [planes(0), planes(3)];
-        for (let i = 0; i < stages.length - 1; i++) prepared.restoration[i] = planes(6 + 3 * i);
-        const k = 6 + 3 * Math.max(1, stages.length);
-        prepared.restoration.kernel = {final: planes(k - 3), ring: at[k], up: at[k + 1], down: at[k + 2], sigma: at[k + 3], args: at[k + 4], rgba: at[k + 5],
-          rgbaBytes: Math.min(height, 256) * W * 4};
-        if (band) band.kernel = prepared.restoration.kernel;
-        new Float32Array(kernels.buffer, at[k + 3], prepared.tightSigma.length).set(prepared.tightSigma);
-      }
+      scratch: decodeKernels().coefficients, restoration: [], canvas: null, blockPlanes: [null, null, null]};
+    canvasLo = (band ? band.first : 0) * 256;
+    nextOut = band ? band.deferTop : 0;
+    if (streams && (radius || band) && kernelRegions) {
+      const kernels = decodeKernels();
+      bindRestorationViews(kernels);
+      new Float32Array(kernels.buffer, prepared.restoration.kernel.sigma, prepared.tightSigma.length).set(prepared.tightSigma);
     }
     return prepared;
   }
 
-  let renderContext = null;
+  let renderContext = null, varMetas = null;
   function ensureContext() {
     const P = prepared;
     return renderContext ??= {kernels: decodeKernels(), lf: P.lf, widths: P.widths, heights: P.heights, bias: P.bias, numerator: P.numerator,
       qmScale: P.qmScale, global, dcWidth, ox, hshift, vshift, cflBlock: is444, weights: kernelWeights, blocks: kernelBlocks,
       blockPlanes: P.blockPlanes, quant: table => expandMatrix(matrices[table]), group: lfGroup => metadata[lfGroup]};
   }
-  function renderBlocks(blocks, targets, tops) {
-    const ctx = ensureContext(), P = prepared;
-    if (is444 && P.qmScale[0] === 1 && P.qmScale[1] === 1 && P.qmScale[2] === 1 && tops[0] === tops[1] && tops[1] === tops[2]) {
-      const kernels = ctx.kernels, w = P.widths[0], h = P.heights[0], rowBytes = w * 4, top0 = tops[0];
-      const t0 = targets[0].byteOffset, t1 = targets[1].byteOffset, t2 = targets[2].byteOffset;
-      const lf0Off = P.lf[0].byteOffset, lf1Off = P.lf[1].byteOffset, lf2Off = P.lf[2].byteOffset;
-      const b0 = P.bias[0], b1 = P.bias[1], b2 = P.bias[2], num = P.numerator, dcW = dcWidth[0];
-      const baseX = global.correlation.baseX, baseB = global.correlation.baseB, corrFactor = global.correlation.factor, gScale = global.globalScale;
-      let quant0 = -1, basis8 = 0;
-      for (let i = 0; i < blocks.length; i++) {
-        const block = blocks[i], bx = block.x - ox, by = block.y, x0 = bx * 8, y0 = by * 8;
-        if (block.id === 0 && x0 + 8 <= w && y0 + 8 <= h && block.arena && block.coefficients[0] != null &&
-            block.coefficients[1] === block.coefficients[0] + 64 && block.coefficients[2] === block.coefficients[0] + 128) {
-          if (quant0 < 0) {
-            quant0 = kernelWeights.offsets[0];
-            if (!kernelWeights.loaded[0]) {
-              const q = expandMatrix(matrices[0]);
-              for (let c = 0; c < 3; c++) new Float32Array(kernels.buffer, quant0 + c * 256, 64).set(q[c]);
-              kernelWeights.loaded[0] = true;
-            }
-            basis8 = kernels.basis(8, () => scaledBasis(8));
-          }
-          const arena = block.arena, c0 = block.coefficients[0], mult = block.multiplier, lfg = block.lfGroup, tileX = block.x >> 3;
-          let run = 1;
-          while (i + run < blocks.length) {
-            const nb = blocks[i + run];
-            if (nb.id !== 0 || nb.y !== by || nb.x !== block.x + run || (nb.x >> 3) !== tileX ||
-                nb.multiplier !== mult || nb.lfGroup !== lfg || nb.arena !== arena ||
-                nb.coefficients[0] !== c0 + run * 192 || (nb.x - ox) * 8 + 8 > w) break;
-            nb.coefficients = nb.arena = null;
-            run++;
-          }
-          const group = metadata[lfg], tile = ((by >> 3) - (group.by >> 3)) * group.width + tileX - (group.bx >> 3);
-          const atCell = (by * dcW + bx) * 4, dstOff = ((y0 - top0) * w + x0) * 4;
-          kernels.blocks8(run, arena.byteOffset + c0 * 4, quant0, 65536 / (gScale * mult), b0, b1, b2, num,
-            baseX + group.xFromY[tile] / corrFactor, baseB + group.bFromY[tile] / corrFactor,
-            lf0Off + atCell, lf1Off + atCell, lf2Off + atCell,
-            t0 + dstOff, t1 + dstOff, t2 + dstOff, rowBytes, basis8);
-          block.coefficients = block.arena = null;
-          i += run - 1;
-          continue;
+  function renderBlocks(g, targets, tops) {
+    const bg = blockGroups[g];
+    if (!bg.count) return;
+    const ctx = ensureContext(), P = prepared, d = bg.data, ac = bg.ac, n = bg.count * 7, arena = arenas[g]?.data ?? null;
+    const groupX = (g % groupsX) * 32, groupY = Math.floor(g / groupsX) * 32, lfg = (groupY >> 8) * lfGroupsX + (groupX >> 8);
+    const renderOne = (p, bi) => {
+      const id = d[p], t = TRANSFORMS[id], size = t.width * t.height, c0 = d[p + 4], c1 = d[p + 5], c2 = d[p + 6];
+      if (ac && arena) {
+        const m = ac[bi];
+        if (!(m & 1) && c0 >= 0) arena.fill(0, c0, c0 + size);
+        if (!(m & 2) && c1 >= 0) arena.fill(0, c1, c1 + size);
+        if (!(m & 4) && c2 >= 0) arena.fill(0, c2, c2 + size);
+      }
+      scratchCoeffs[0] = c0 >= 0 ? c0 : null; scratchCoeffs[1] = c1 >= 0 ? c1 : null; scratchCoeffs[2] = c2 >= 0 ? c2 : null;
+      scratchBlock.id = id; scratchBlock.x = d[p + 1]; scratchBlock.y = d[p + 2]; scratchBlock.bw = t.width >> 3; scratchBlock.bh = t.height >> 3;
+      scratchBlock.area = size >> 6; scratchBlock.multiplier = d[p + 3]; scratchBlock.lfGroup = lfg; scratchBlock.arena = arena; scratchBlock.coefficients = scratchCoeffs;
+      renderVarBlock(ctx, scratchBlock, targets, tops);
+    };
+    if (is444 && arena && tops[0] === tops[1] && tops[1] === tops[2]) {
+      const kernels = ctx.kernels, i32 = kernels.i32, top0 = tops[0], dcW = dcWidth[0], arenaOff = arena.byteOffset;
+      const group = metadata[lfg], gbx = group.bx >> 3, gby = group.by >> 3, gw = group.width, listBase = entropyKernel.blocks;
+      const q0 = loadQuant(ctx, 0, 64);
+      if (g === eagerFastGroup) {
+        eagerFastGroup = -1;
+        const ga = kernels.args >> 2;
+        i32[ga + 20] = dcW; i32[ga + 23] = top0; i32[ga + 24] = ox; i32[ga + 25] = gbx; i32[ga + 26] = gby; i32[ga + 27] = gw; i32[ga + 28] = q0;
+        kernels.blocks8List(-bg.count, listBase, kernels.args, global.globalScale, P.qmScale[0], P.qmScale[1], P.qmScale[2], P.bias[0], P.bias[1], P.bias[2], P.numerator,
+          global.correlation.baseX, global.correlation.baseB, global.correlation.factor, cflMaps(ctx, lfg),
+          P.lf[0].byteOffset, P.lf[1].byteOffset, P.lf[2].byteOffset,
+          targets[0].byteOffset, targets[1].byteOffset, targets[2].byteOffset, W * 4, kernels.basis(8, () => scaledBasis(8)));
+        return;
+      }
+      const maxBx8 = (W - 8) >> 3, maxBy8 = (height - 8) >> 3;
+      varMetas ??= new Int32Array(27);
+      let list = listBase >> 2, nb = 0, b4 = 0;
+      for (let p = 0, bi = 0; p < n; p += 7, bi++) {
+        const id = d[p], gx = d[p + 1], by = d[p + 2], bx = gx - ox, c0 = d[p + 4];
+        const m = ac ? ac[bi] : 255;
+        if (id === 0 && bx <= maxBx8 && by <= maxBy8 && c0 >= 0 && d[p + 5] === c0 + 64 && d[p + 6] === c0 + 128) {
+          i32[list] = arenaOff + c0 * 4; i32[list + 1] = (((by << 3) - top0) * W + (bx << 3)) * 4; i32[list + 2] = d[p + 3];
+          i32[list + 3] = ((by >> 3) - gby) * gw + (gx >> 3) - gbx; i32[list + 4] = q0; i32[list + 5] = m << 8;
+          i32[list + 6] = (by * dcW + bx) * 4;
+          list += 10; nb++; continue;
         }
-        if (!renderBlock8(ctx, block, targets, tops)) renderVarBlock(ctx, block, targets, tops);
+        const t = TRANSFORMS[id], size = t.width * t.height, x0 = bx * 8, y0 = by * 8;
+        if (c0 < 0 || d[p + 5] !== c0 + size || d[p + 6] !== c0 + 2 * size) { renderOne(p, bi); continue; }
+        let qm, tag;
+        if (size === 64) {
+          if (x0 + 8 > W || y0 + 8 > height) { renderOne(p, bi); continue; }
+          if (id) { b4 ||= kernels.basis(4, () => scaledBasis(4)); if (id >= 14) ensureAFV(kernels); }
+          qm = loadQuant(ctx, t.table, 64); tag = id | (m << 8);
+          i32[list + 6] = (by * dcW + bx) * 4;
+        } else if ((gx >> 3) === ((gx + (t.width >> 3) - 1) >> 3) && (by >> 3) === ((by + (t.height >> 3) - 1) >> 3)) {
+          const xs = Math.min(t.width, W - x0), ys = Math.min(t.height, height - y0);
+          if (xs <= 0 || ys <= 0) continue;
+          qm = varMetas[id] ||= varBlockMeta(ctx, id); tag = ~(m & 7);
+          i32[list + 6] = bx; i32[list + 7] = by; i32[list + 8] = xs; i32[list + 9] = ys;
+        } else { renderOne(p, bi); continue; }
+        i32[list] = arenaOff + c0 * 4; i32[list + 1] = ((y0 - top0) * W + x0) * 4; i32[list + 2] = d[p + 3];
+        i32[list + 3] = ((by >> 3) - gby) * gw + (gx >> 3) - gbx; i32[list + 4] = qm; i32[list + 5] = tag;
+        list += 10; nb++;
+      }
+      if (nb) {
+        const ga = kernels.args >> 2;
+        i32[ga + 20] = dcW; i32[ga + 21] = kernelBlocks.tables + 65536;
+        if (b4) i32[((kernels.base ?? 0) + 3530844) >> 2] = b4;
+        kernels.blocks8List(nb, listBase, kernels.args, global.globalScale, P.qmScale[0], P.qmScale[1], P.qmScale[2], P.bias[0], P.bias[1], P.bias[2], P.numerator,
+          global.correlation.baseX, global.correlation.baseB, global.correlation.factor, cflMaps(ctx, lfg),
+          P.lf[0].byteOffset, P.lf[1].byteOffset, P.lf[2].byteOffset,
+          targets[0].byteOffset, targets[1].byteOffset, targets[2].byteOffset, W * 4, kernels.basis(8, () => scaledBasis(8)));
       }
       return;
     }
-    for (const block of blocks) if (!renderBlock8(ctx, block, targets, tops)) renderVarBlock(ctx, block, targets, tops);
+    for (let p = 0, bi = 0; p < n; p += 7, bi++) renderOne(p, bi);
   }
 
   if (band) {
@@ -425,26 +638,40 @@ export function createVarDCT({width, height, header, global, lfDequant, bitDepth
     band.deferBottom = band.end < groupsY ? Math.max(band.deferTop, band.bottom - radius) : band.bottom;
     band.kept = [];
   }
-  function restoreStripe(stripe, a, b) {
+  function restoreSubStripe(sourcePlanes, lo, a, b) {
     if (a >= b) return;
-    if (!band) return restoreRows(stripe.planes, stripe.lo, W, height, header.filter, prepared.tightSigma, prepared.planes, 0, a, b, prepared.restoration, decodeKernels());
-    const output = band.kernel ? band.kernel.final.map(p => p.subarray(0, (b - a) * W)) : band.target(a, b);
-    restoreRows(stripe.planes, stripe.lo, W, height, header.filter, prepared.tightSigma, output, a, a, b, prepared.restoration, decodeKernels());
+    const K = prepared.restoration.kernel, kernels = decodeKernels();
+    if (!band) return restoreRows(sourcePlanes, lo, W, height, header.filter, prepared.tightSigma, prepared.planes, 0, a, b, prepared.restoration, kernels);
+    const output = band.kernel ? K.final.map(p => p.subarray(0, (b - a) * W)) : band.target(a, b);
+    restoreRows(sourcePlanes, lo, W, height, header.filter, prepared.tightSigma, output, a, a, b, prepared.restoration, kernels);
     band.restored(a, b, output);
   }
-  function keepRows(stripe, a, b) {
-    if (a < b) band.kept.push({top: a, planes: stripe.planes.map(p => p.slice((a - stripe.lo) * W, (b - stripe.lo) * W))});
+  function keepRows(sourcePlanes, lo, a, b) {
+    if (a < b) band.kept.push({top: a, planes: sourcePlanes.map(p => p.slice((a - lo) * W, (b - lo) * W))});
+  }
+  function releaseArena(g) {
+    const a = arenas[g];
+    if (!a) return;
+    if (passes.length === 1) freeArenas.push({off: a.off, len: a.len, data: a.data, dirty: 0});
+    arenas[g] = null;
+  }
+  function renderGroup(g, lfReference) {
+    syncViews();
+    const P = prepared ?? prepare(lfReference);
+    renderBlocks(g, P.canvas, [canvasLo, canvasLo, canvasLo]);
+    releaseArena(g);
+    blockGroups[g].data = blockGroups[g].ac = null;
   }
   function renderRow(k, lfReference) {
     check(k === rendered && k < (band ? band.end : groupsY), 'JPEG XL group rows render in order.');
-    const P = prepared ?? prepare(lfReference), blocks = [];
-    for (let g = k * groupsX; g < (k + 1) * groupsX; g++) blocks.push(...blockGroups[g]);
+    syncViews();
+    const P = prepared ?? prepare(lfReference);
     rendered++;
-    const release = () => { for (let g = k * groupsX; g < (k + 1) * groupsX; g++) if (arenas[g]) { freeArenas.push({data: arenas[g].data, dirty: arenas[g].used}); arenas[g] = null; } };
+    const release = () => { for (let g = k * groupsX; g < (k + 1) * groupsX; g++) { releaseArena(g); blockGroups[g].data = blockGroups[g].ac = null; } };
     if (!streams || !radius && !band) {
       const buffer = decodeKernels().buffer, tops = [0, 1, 2].map(c => (k * 256) >> vshift[c]);
       const rowPlanes = [0, 1, 2].map(c => new Float32Array(buffer, kernelBlocks.rowPlanes[c], (256 >> vshift[c]) * P.widths[c]));
-      renderBlocks(blocks, rowPlanes, tops);
+      for (let g = k * groupsX; g < (k + 1) * groupsX; g++) renderBlocks(g, rowPlanes, tops);
       release();
       if (band?.subsampled) {
         band.subsampled(k * 256, rowPlanes.map((plane, c) => plane.subarray(0, Math.max(0, Math.min(P.heights[c] - tops[c], 256 >> vshift[c])) * P.widths[c])));
@@ -456,23 +683,28 @@ export function createVarDCT({width, height, header, global, lfDequant, bitDepth
       }
       return;
     }
-    const top = k * 256, bottom = Math.min(height, top + 256), lo = Math.max(0, top - radius), hi = Math.min(height, bottom + radius);
-    const stripe = {top, bottom, lo, hi, planes: P.stripes[k & 1]};
-    renderBlocks(blocks, stripe.planes, [lo, lo, lo]);
-    release();
+    const top = k * 256, bottom = Math.min(height, top + 256);
+    if (!state.eager) {
+      for (let g = k * groupsX; g < (k + 1) * groupsX; g++) renderBlocks(g, P.canvas, [canvasLo, canvasLo, canvasLo]);
+      release();
+    }
     const last = rendered === (band ? band.end : groupsY);
     if (band) {
-      if (k === band.first) keepRows(stripe, top, Math.min(bottom, top + 2 * radius));
-      if (last) keepRows(stripe, Math.max(top, bottom - 2 * radius), bottom);
+      if (k === band.first && band.first > 0) keepRows(P.canvas, canvasLo, top, Math.min(bottom, top + 2 * radius));
+      if (last && band.end < groupsY) keepRows(P.canvas, canvasLo, Math.max(top, bottom - 2 * radius), bottom);
     }
-    const from = band ? band.deferTop : 0, to = band ? band.deferBottom : height;
-    if (pending) {
-      const copyRows = (from, to, a, b) => { for (let c = 0; c < 3; c++) to.planes[c].set(from.planes[c].subarray((a - from.lo) * W, (b - from.lo) * W), (a - to.lo) * W); };
-      copyRows(stripe, pending, top, pending.hi); copyRows(pending, stripe, lo, top);
-      restoreStripe(pending, Math.max(from, pending.top), Math.min(to, pending.bottom));
+    const to = band ? band.deferBottom : height;
+    const b0 = last ? to : Math.min(to, Math.max(nextOut, bottom - 8));
+    for (let a = nextOut; a < b0; a += SUB_ROWS) restoreSubStripe(P.canvas, canvasLo, a, Math.min(b0, a + SUB_ROWS));
+    nextOut = Math.max(nextOut, b0);
+    if (!last) {
+      const keepFrom = Math.max(0, bottom - OVERLAP);
+      for (let c = 0; c < 3; c++) P.canvas[c].copyWithin(0, (keepFrom - canvasLo) * W, (bottom - canvasLo) * W);
+      canvasLo = keepFrom;
+    } else if (!band || band.first === 0 && band.end === groupsY) {
+      const kernels = decodeKernels();
+      kernels.top = kernels.arena;
     }
-    pending = stripe;
-    if (last) { restoreStripe(stripe, Math.max(from, top), Math.min(to, bottom)); pending = null; }
   }
 
   function bandEdges() {
@@ -486,6 +718,7 @@ export function createVarDCT({width, height, header, global, lfDequant, bitDepth
   }
   function finishBand(above, below) {
     check(rendered === band.end, 'Incomplete JPEG XL band.');
+    syncViews();
     const ranges = [];
     if (band.deferTop > band.top) ranges.push([band.top, band.deferTop]);
     if (band.bottom > band.deferBottom) ranges.push([band.deferBottom, band.bottom]);
@@ -494,49 +727,39 @@ export function createVarDCT({width, height, header, global, lfDequant, bitDepth
     if (above) sources.push({top: band.top - above[0].length / W, planes: above});
     if (below) sources.push({top: band.bottom, planes: below});
     for (const [a, b] of ranges) {
-      const lo = Math.max(0, a - radius), hi = Math.min(height, b + radius), stripe = {lo, planes: prepared.stripes[0].map(p => p.subarray(0, (hi - lo) * W))};
+      const lo = Math.max(0, a - radius), hi = Math.min(height, b + radius), dst = prepared.canvas.map(p => p.subarray(0, (hi - lo) * W));
       for (const source of sources) for (let c = 0; c < 3; c++) {
         const rows = source.planes[c].length / W;
         for (let y = Math.max(lo, source.top); y < Math.min(hi, source.top + rows); y++)
-          stripe.planes[c].set(source.planes[c].subarray((y - source.top) * W, (y - source.top + 1) * W), (y - lo) * W);
+          dst[c].set(source.planes[c].subarray((y - source.top) * W, (y - source.top + 1) * W), (y - lo) * W);
       }
-      restoreStripe(stripe, a, b);
+      for (let sa = a; sa < b; sa += SUB_ROWS) restoreSubStripe(dst, lo, sa, Math.min(b, sa + SUB_ROWS));
     }
     band.kept = null;
+    const kernels = decodeKernels();
+    kernels.top = kernels.arena;
   }
 
   function render({lfReference, partial = false} = {}) {
     check(decodedLF.every(Boolean) && passes && (partial || decodedPass.every(p => p.every(Boolean))), 'Incomplete JPEG XL VarDCT frame.');
+    syncViews();
     if (partial) {
       for (let g = 0; g < numGroups; g++) {
-        const lfg = Math.floor(Math.floor(g / groupsX) * 32 / 256) * lfGroupsX + Math.floor((g % groupsX) * 32 / 256);
-        const meta = metadata[lfg], groupX = (g % groupsX) * 32, groupY = Math.floor(g / groupsX) * 32;
-        const arena = takeArena(g);
-        for (const block of blockGroups[g]) {
-          const {width: tw, height: th} = TRANSFORMS[block.id], size = tw * th;
-          if (is444 && block.coefficients[0] == null) {
-            block.arena = arena.data;
-            block.coefficients[0] = arena.used;
-            block.coefficients[1] = arena.used + size;
-            block.coefficients[2] = arena.used + 2 * size;
-            arena.used += 3 * size;
-          }
-          for (let wire = 0; wire < 3; wire++) {
-            const c = WIRE_ORDER[wire], sx = (block.x - groupX) >> hshift[c], sy = (block.y - groupY) >> vshift[c];
-            if (sx * (1 << hshift[c]) !== block.x - groupX || sy * (1 << vshift[c]) !== block.y - groupY) continue;
-            if ((hshift[c] || vshift[c]) && !meta.starts[((groupY & 255) + sy) * meta.bw + (groupX & 255) + sx]) continue;
-            if (block.coefficients[c] == null) {
-              block.arena = arena.data; block.coefficients[c] = arena.used; arena.used += size;
-            }
-          }
-        }
+        const bg = blockGroups[g], d = bg.data, n = bg.count * 7;
+        if (!n) continue;
+        const groupX = (g % groupsX) * 32, groupY = Math.floor(g / groupsX) * 32;
+        const meta = metadata[(groupY >> 8) * lfGroupsX + (groupX >> 8)], hadArena = !!arenas[g], arena = takeArena(g);
+        for (let p = 0; p < n; p += 7) { const t = TRANSFORMS[d[p]]; allocBlock(d, p, groupX, groupY, meta, arena, t.width * t.height); }
+        if (!hadArena && passes.length === 1 && arena.used) arena.data.fill(0, 0, arena.used);
       }
     }
     while (rendered < groupsY) renderRow(rendered, lfReference);
+    const kernels = decodeKernels();
+    kernels.top = kernels.arena;
     const {planes, widths, heights, tightSigma} = prepared;
     return {planes, widths, heights, hshift, vshift, filterSigma: tightSigma, filtersApplied: streams};
   }
-  return Object.assign(state, {readLF, readHFGlobal, readPassGroup, renderRow, render, bandEdges, finishBand, lfImage, band});
+  return Object.assign(state, {readLF, readHFGlobal, readPassGroup, renderGroup, renderRow, render, bandEdges, finishBand, lfImage, band, sigma: () => prepared?.tightSigma ?? null});
 }
 
 export const restoreFilters = (planes, width, height, filter, sigma = null) => restorePlanes(decodeKernels(), planes, width, height, filter, sigma);

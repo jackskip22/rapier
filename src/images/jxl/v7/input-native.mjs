@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {check, dimensions, fail, blobBytes, unreadInput, isBlob, filePassed, abortable} from './primitives.mjs';
+import {check, dimensions, fail, blobBytes, unreadInput, isBlob, filePassed, abortable, isGifMime} from './primitives.mjs';
 import {surface} from './surface.mjs';
 import {jpegYCbCr} from '../jpeg-color.mjs';
 
@@ -8,48 +8,54 @@ export async function image(input, options, hooks = {}, readBlob = nativeBlob) {
   if (isBlob(input)) {
     const head = await blobBytes(input, hooks.signal, 0, 32);
     check(hooks.signal);
-    const png = pngHeader(head, hooks.maxPixels);
+    const png = pngHeader(head, hooks.maxPixels, (typeof __RAPIER_JXL_SMALL_HOST__ === 'undefined' || __RAPIER_JXL_SMALL_HOST__ === true) ? hooks.admitDimensions : undefined);
     if (png) {
       const chunks = await pngChunks(input, hooks.signal) ?? await pngChunks(input, hooks.signal, Infinity);
       if (chunks.names.has('acTL') || chunks.names.has('fcTL')) throw animated('PNG');
     } else if (head.length >= 12 && String.fromCharCode(...head.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...head.subarray(8, 12)) === 'WEBP')
       riffDimensions(head, hooks.maxPixels);
-    else if (head[0] === 255 && head[1] === 216) await jpegBlobDimensions(input, hooks.maxPixels, hooks.signal);
-    else if (head[0] === 71 && head[1] === 73 && head[2] === 70) await gifBlobDimensions(input, head, hooks.maxPixels, hooks.signal);
+    else if (head[0] === 255 && head[1] === 216) await ((typeof __RAPIER_JXL_RAPIER__ === 'undefined' ? hooks.noJpeg : __RAPIER_JXL_RAPIER__ === true) ? Promise.reject(fail('JXL_UNSUPPORTED', 'JPEG input: use jpegxl/jpeg or jpegxl/max')) : jpegBlobDimensions(input, hooks.maxPixels, hooks.signal));
+    else if (isGifMime(input.type) || head[0] === 71 && head[1] === 73 && head[2] === 70) await gifBlobDimensions(input, head, hooks.maxPixels, hooks.signal);
     else if (head[0] === 66 && head[1] === 77) bmpDimensions(head, hooks.maxPixels);
-    return readBlob(input, options, hooks, head, png);
+    const v = input; input = null; return readBlob(v, options, hooks, head, png);
   }
   return pixels(input, options, hooks.maxPixels);
 }
 
-export function pngHeader(head, maxPixels) {
+export function pngHeader(head, maxPixels, admitDimensions) {
   if (![137, 80, 78, 71, 13, 10, 26, 10].every((byte, i) => head[i] === byte)) return false;
   if (head.length < 29 || head[12] !== 73 || head[13] !== 72 || head[14] !== 68 || head[15] !== 82)
     throw fail('JXL_INPUT', "PNG header: incomplete");
-  const view = new DataView(head.buffer);
-  dimensions(view.getUint32(16), view.getUint32(20), maxPixels);
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength), w = view.getUint32(16), h = view.getUint32(20);
+  dimensions(w, h, maxPixels);
+  if (typeof __RAPIER_JXL_SMALL_HOST__ === 'undefined' || __RAPIER_JXL_SMALL_HOST__ === true) admitDimensions?.(w, h);
   return true;
 }
 
 const animated = kind => fail('JXL_UNSUPPORTED', `animated ${kind}: use jpegxl/animation`);
-function riffDimensions(head, maxPixels) {
+export function riffDimensions(head, maxPixels) {
   if (head.length < 20) throw fail('JXL_INPUT', 'RIFF header: incomplete; pass a complete image file');
   const kind = String.fromCharCode(...head.subarray(12, 16)), u24 = i => head[i] | head[i + 1] << 8 | head[i + 2] << 16;
   const chunkSize = (head[16] | head[17] << 8 | head[18] << 16 | head[19] << 24) >>> 0;
   if (kind === 'VP8X') {
     if (head.length >= 21 && head[20] & 2) throw animated('WebP');
     if (head.length < 30 || chunkSize !== 10) throw fail('JXL_INPUT', 'VP8X header: invalid; pass a complete image file');
-    dimensions(1 + u24(24), 1 + u24(27), maxPixels);
+    const width = 1 + u24(24), height = 1 + u24(27);
+    dimensions(width, height, maxPixels);
+    return {width, height};
   } else if (kind === 'VP8L') {
     if (head.length < 25 || chunkSize < 5 || head[20] !== 0x2f) throw fail('JXL_INPUT', 'VP8L header: invalid; pass a complete image file');
     const bits = head[21] | head[22] << 8 | head[23] << 16 | head[24] << 24;
-    dimensions(1 + (bits & 0x3fff), 1 + (bits >>> 14 & 0x3fff), maxPixels);
+    const width = 1 + (bits & 0x3fff), height = 1 + (bits >>> 14 & 0x3fff);
+    dimensions(width, height, maxPixels);
+    return {width, height};
   } else if (kind === 'VP8 ') {
     if (head.length < 30 || chunkSize < 10 || (head[20] & 1) || head[23] !== 0x9d || head[24] !== 0x01 || head[25] !== 0x2a)
       throw fail('JXL_INPUT', 'VP8 frame header: invalid; pass a complete image file');
     const width = head[26] | (head[27] & 0x3f) << 8, height = head[28] | (head[29] & 0x3f) << 8;
     if (!width || !height) throw fail('JXL_INPUT', 'VP8 dimensions: invalid; pass a non-empty image');
     dimensions(width, height, maxPixels);
+    return {width, height};
   } else throw fail('JXL_INPUT', 'RIFF image chunk: invalid; pass a valid image file');
 }
 
@@ -79,18 +85,26 @@ export const blobProfile = ((typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' 
   const tag = (b, i) => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
   if (head.length >= 30 && tag(head, 0) === 'RIFF' && tag(head, 8) === 'WEBP') {
     if (tag(head, 12) !== 'VP8X' || !(head[20] & 0x20)) return null;
-    if (u32le(head, 16) !== 10 || u32le(head, 4) + 8 > blob.size) return UNREAD;
-    const at = 30, chunk = await blobBytes(blob, signal, at, at + 8);
-    if (chunk.length < 8 || tag(chunk, 0) !== 'ICCP') return UNREAD;
-    const size = u32le(chunk, 4), end = at + 8 + size + (size & 1);
-    if (!size || end > u32le(head, 4) + 8 || size > ICC_BYTES) return UNREAD;
-    const icc = await blobBytes(blob, signal, at + 8, at + 8 + size);
-    const top = await blobBytes(blob, signal, 0, 30);
-    new DataView(top.buffer, top.byteOffset).setUint32(4, u32le(top, 4) - (end - at), true);
-    top[20] &= ~0x20;
-    return {icc, plain: new Blob([top, blob.slice(30, at), blob.slice(end)], {type: blob.type})};
+    const limit = u32le(head, 4) + 8;
+    if (u32le(head, 16) !== 10 || limit > blob.size) return UNREAD;
+    for (let at = 30, n = 0; at + 8 <= limit && n < 4096; n++) {
+      const chunk = await blobBytes(blob, signal, at, at + 8);
+      if (chunk.length < 8) return UNREAD;
+      const size = u32le(chunk, 4), end = at + 8 + size + (size & 1);
+      if (end > limit) return UNREAD;
+      if (tag(chunk, 0) === 'ICCP') {
+        if (!size || size > ICC_BYTES) return UNREAD;
+        const read = await blobBytes(blob, signal, at + 8, at + 8 + size), icc = declaredProfile(read);
+        const top = await blobBytes(blob, signal, 0, 30);
+        new DataView(top.buffer, top.byteOffset).setUint32(4, u32le(top, 4) - (end - at), true);
+        top[20] &= ~0x20;
+        return {icc, plain: new Blob([top, blob.slice(30, at), blob.slice(end)], {type: blob.type})};
+      }
+      at = end;
+    }
+    return UNREAD;
   }
-  if (head[0] !== 255 || head[1] !== 216) return null;
+  if ((typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true) || head[0] !== 255 || head[1] !== 216) return null;
   const parts = [], cuts = [];
   for (let at = 2, n = 0; at + 4 <= blob.size; n++) {
     if (n === 4096) return UNREAD;
@@ -112,18 +126,21 @@ export const blobProfile = ((typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' 
   if (parts.some((part, i) => part.seq !== i + 1 || part.count !== parts.length) ||
       parts.reduce((sum, part) => sum + part.end - part.start, 0) > ICC_BYTES) return UNREAD;
   const read = await blobBytes(new Blob(parts.map(part => blob.slice(part.start, part.end))), signal);
-  const declared = read.length >= 4 ? new DataView(read.buffer, read.byteOffset).getUint32(0) : 0;
-  const icc = declared >= 132 && declared < read.length ? read.subarray(0, declared) : read;
+  const icc = declaredProfile(read);
   const kept = [];
   let from = 0;
   for (const [start, end] of cuts) { kept.push(blob.slice(from, start)); from = end; }
   kept.push(blob.slice(from));
   return {icc, plain: new Blob(kept, {type: blob.type})};
 };
+const declaredProfile = read => {
+  const declared = read.length >= 4 ? new DataView(read.buffer, read.byteOffset).getUint32(0) : 0;
+  return declared >= 132 && declared < read.length ? read.subarray(0, declared) : read;
+};
 
 export function requirePNGReader(options, hooks) {
   if (options?.readAs !== undefined) throw fail('JXL_OPTIONS', "readAs: not with PNG16");
-  if (!hooks?.deep) throw fail('JXL_INPUT', '16-bit PNG: use jpegxl');
+  if (!hooks?.deep) throw fail('JXL_INPUT', '16-bit PNG: use jpegxl/rapier');
 }
 function nativeBlob(input, options, hooks, head, png) {
   if (png && head[24] === 16) requirePNGReader(options);
@@ -151,10 +168,11 @@ export async function nativeBitmap(input, options, hooks, policy) {
 }
 
 async function gifBlobDimensions(input, head, maxPixels, signal) {
-  if (head.length < 13 || head[3] !== 56 || (head[4] !== 55 && head[4] !== 57) || head[5] !== 97)
-    throw fail('JXL_INPUT', 'GIF header: invalid; pass a GIF87a or GIF89a file');
+  if (head.length < 13 || head[0] !== 71 || head[1] !== 73 || head[2] !== 70 || head[3] !== 56 || (head[4] !== 55 && head[4] !== 57) || head[5] !== 97)
+    throw fail('JXL_INPUT', 'GIF header: invalid, pass a GIF87a or GIF89a file');
   let width = head[6] | head[7] << 8, height = head[8] | head[9] << 8;
-  if (width && height) dimensions(width, height, maxPixels);
+  if (!width || !height) throw fail('JXL_INPUT', 'GIF dimensions: invalid, pass a non-empty GIF');
+  dimensions(width, height, maxPixels);
   let start = 0, win = new Uint8Array(0);
   const ensure = async (at, need) => {
     if (at >= start && at + Math.min(need, input.size - at) <= start + win.length) return;
@@ -163,42 +181,56 @@ async function gifBlobDimensions(input, head, maxPixels, signal) {
   };
   const byte = at => win[at - start];
   let p = 13 + (head[10] & 0x80 ? 3 << ((head[10] & 7) + 1) : 0), images = 0;
+  if (p > input.size) throw fail('JXL_INPUT', 'GIF color table: incomplete, pass a complete GIF');
   while (p < input.size) {
     await ensure(p, 11);
-    if (p >= start + win.length) break;
+    if (p >= start + win.length) throw fail('JXL_INPUT', 'GIF block: incomplete, pass a complete GIF');
     const tag = byte(p++);
     if (tag === 0x3B) break;
     if (tag === 0x21) {
+      if (p >= input.size) throw fail('JXL_INPUT', 'GIF extension: incomplete, pass a complete GIF');
       p++;
+      let terminated = false;
       while (p < input.size) {
         await ensure(p, 1);
         if (p >= start + win.length) break;
         const sz = byte(p++);
-        if (!sz) break;
+        if (!sz) { terminated = true; break; }
         p += sz;
+        if (p > input.size) throw fail('JXL_INPUT', 'GIF extension: incomplete, pass a complete GIF');
       }
+      if (!terminated) throw fail('JXL_INPUT', 'GIF extension: incomplete, pass a complete GIF');
       continue;
     }
-    if (tag !== 0x2C || p + 9 > input.size) break;
-    await ensure(p, 9);
-    if (p + 9 > start + win.length) break;
+    if (tag !== 0x2C) throw fail('JXL_INPUT', 'GIF block: invalid, pass a complete GIF');
+    if (p + 9 > input.size) throw fail('JXL_INPUT', 'GIF image header: incomplete, pass a complete GIF');
+    await ensure(p, 10);
+    if (p + 9 > start + win.length) throw fail('JXL_INPUT', 'GIF image header: incomplete, pass a complete GIF');
     if (images++) throw fail('JXL_UNSUPPORTED', "animated GIF: use jpegxl/animation");
-    const le16 = i => byte(i) | byte(i + 1) << 8;
-    width = Math.max(width, le16(p) + le16(p + 4));
-    height = Math.max(height, le16(p + 2) + le16(p + 6));
-    if (!width || !height) throw fail('JXL_INPUT', 'GIF dimensions: invalid; pass a non-empty GIF');
+    const le16 = i => byte(i) | byte(i + 1) << 8, fw = le16(p + 4), fh = le16(p + 6);
+    if (!fw || !fh) throw fail('JXL_INPUT', 'GIF dimensions: invalid, pass a non-empty GIF');
+    width = Math.max(width, le16(p) + fw);
+    height = Math.max(height, le16(p + 2) + fh);
     dimensions(width, height, maxPixels);
     const fpack = byte(p + 8);
-    p += 9 + (fpack & 0x80 ? 3 << ((fpack & 7) + 1) : 0) + 1;
+    p += 9 + (fpack & 0x80 ? 3 << ((fpack & 7) + 1) : 0);
+    if (p >= input.size) throw fail('JXL_INPUT', 'GIF image data: incomplete, pass a complete GIF');
+    await ensure(p, 1);
+    const minCode = byte(p++);
+    if (minCode < 2 || minCode > 8) throw fail('JXL_INPUT', 'GIF LZW code size: invalid, pass a complete GIF');
+    let dataBytes = 0, terminated = false;
     while (p < input.size) {
       await ensure(p, 1);
       if (p >= start + win.length) break;
       const sz = byte(p++);
-      if (!sz) break;
+      if (!sz) { terminated = true; break; }
+      dataBytes += sz;
       p += sz;
+      if (p > input.size) throw fail('JXL_INPUT', 'GIF image data: incomplete, pass a complete GIF');
     }
+    if (!terminated || !dataBytes) throw fail('JXL_INPUT', 'GIF image data: incomplete, pass a complete GIF');
   }
-  if (!width || !height) throw fail('JXL_INPUT', 'GIF dimensions: invalid; pass a non-empty GIF');
+  if (!images) throw fail('JXL_INPUT', 'GIF frames: missing, pass a non-empty GIF');
   dimensions(width, height, maxPixels);
 }
 const BMP_DIB_SIZES = new Set([12, 16, 40, 52, 56, 64, 108, 124]);
@@ -245,14 +277,14 @@ export async function jpegBlobDimensions(blob, maxPixels, signal, maxDimension) 
   await scanJpegBlob(blob, signal, sizeScan(blob.size, maxPixels, maxDimension));
 }
 
-export const jpegInfo = ((typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function jpegInfo(input, maxPixels) {
+export const jpegInfo = ((typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || (typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true)) ? null : function jpegInfo(input, maxPixels) {
   const scan = frameScan(input.length, maxPixels), get = at => input[at];
   let step = scan.next();
   while (!step.done) step = scan.next(get);
   return step.value;
 };
 
-export const jpegBlobInfo = ((typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : (blob, maxPixels, signal) => scanJpegBlob(blob, signal, frameScan(blob.size, maxPixels));
+export const jpegBlobInfo = ((typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || (typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true)) ? null : (blob, maxPixels, signal) => scanJpegBlob(blob, signal, frameScan(blob.size, maxPixels));
 
 async function scanJpegBlob(blob, signal, scan) {
   let start = 0, window = new Uint8Array(0);

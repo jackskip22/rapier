@@ -6,17 +6,23 @@ import {acceptsJxl} from '../files/accept.mjs';
 const varied = vary => !vary ? 'Accept' : /(?:^|,)\s*(?:\*|accept)\s*(?:,|$)/i.test(vary) ? vary : `${vary}, Accept`;
 function netlifyVaried(vary) {
   if (!vary?.trim()) return 'header=Accept';
-  const headers = vary.split(',').map(part => part.trim()).find(part => /^header=/i.test(part));
-  if (!headers) return `${vary}, header=Accept`;
-  return headers.slice(7).split('|').some(name => name.trim().toLowerCase() === 'accept') ? vary : null;
+  const parts = vary.split(',').map(part => part.trim()), at = parts.findIndex(part => /^header=/i.test(part));
+  if (at < 0) return `${vary}, header=Accept`;
+  const names = parts[at].slice(7).split('|').map(name => name.trim()).filter(Boolean);
+  if (!names.length) return null;
+  if (names.some(name => name.toLowerCase() === 'accept')) return vary;
+  parts[at] = `header=${names.join('|')}|Accept`;
+  return parts.join(', ');
 }
 
 export default async (request, context) => {
-  const {pathname} = new URL(request.url);
+  const alternate = new URL(request.url), {pathname} = alternate;
   if (!WITH_JXL.has(pathname) || !['GET', 'HEAD'].includes(request.method) || request.headers.has('range')) return;
   let response = null;
   if (acceptsJxl(request.headers.get('accept') ?? '', /\.png$/i.test(pathname) ? 'image/png' : 'image/jpeg')) {
-    response = await fetch(new URL(pathname.replace(/\.[^./]+$/, '.jxl'), request.url), {method: request.method});
+    alternate.pathname = pathname.replace(/\.[^./]+$/, '.jxl');
+    alternate.search = alternate.hash = '';
+    response = await fetch(alternate, {method: request.method, headers: request.headers, redirect: 'manual'});
     if (!response.ok || netlifyVaried(response.headers.get('netlify-vary')) === null) response = null;
   }
   const jxl = response !== null;

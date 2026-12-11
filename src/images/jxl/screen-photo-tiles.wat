@@ -542,3 +542,29 @@
           (br $loopTX)))
       (local.set $ty (i32.add (local.get $ty) (i32.const 1)))
       (br $loopTY))))
+
+;; Whether m 32x32 RGBA tiles at px read as a drawing, using tab as 8192 [count, key] slots.
+(func (export "photoDrawnTiles") (param $px i32) (param $m i32) (param $tab i32) (result i32)
+  (local $end i32) (local $k i32) (local $s i32) (local $at i32) (local $v i32)
+  (local $u i32) (local $a i32) (local $b i32) (local $c i32)
+  (memory.fill (local.get $tab) (i32.const 0) (i32.const 65536))
+  (local.set $end (i32.add (local.get $px) (i32.shl (local.get $m) (i32.const 12))))
+  (loop $pix
+    (local.set $s (i32.shr_u (i32.mul (local.tee $k (i32.load (local.get $px))) (i32.const 0x9e3779b1)) (i32.const 19)))
+    (loop $pr
+      (if (local.tee $v (i32.load (local.tee $at (i32.add (local.get $tab) (i32.shl (local.get $s) (i32.const 3)))))) (then
+        (if (i32.ne (i32.load offset=4 (local.get $at)) (local.get $k)) (then
+          (local.set $s (i32.and (i32.add (local.get $s) (i32.const 1)) (i32.const 8191)))
+          (br $pr))))))
+    (if (i32.eqz (local.get $v)) (then
+      (if (i32.gt_u (local.tee $u (i32.add (local.get $u) (i32.const 1))) (i32.mul (local.get $m) (i32.const 208)))
+        (then (return (i32.const 0))))
+      (i32.store offset=4 (local.get $at) (local.get $k))))
+    (i32.store (local.get $at) (local.tee $v (i32.add (local.get $v) (i32.const 1))))
+    (if (i32.gt_u (local.get $v) (local.get $a)) (then (local.set $a (local.get $v)))
+      (else (if (i32.gt_u (local.get $v) (local.get $b)) (then (local.set $b (local.get $v)))
+        (else (if (i32.gt_u (local.get $v) (local.get $c)) (then (local.set $c (local.get $v))))))))
+    (br_if $pix (i32.lt_u (local.tee $px (i32.add (local.get $px) (i32.const 4))) (local.get $end))))
+  (i32.ge_u (i32.add (local.get $a) (i32.add (local.get $b) (local.get $c)))
+    (i32.mul (local.get $m) (select (i32.const 160) (i32.const 208)
+      (i32.le_u (local.get $u) (i32.mul (local.get $m) (i32.const 96)))))))

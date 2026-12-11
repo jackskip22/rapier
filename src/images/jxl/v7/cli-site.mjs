@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import {CLI_DEFAULTS} from './defaults.mjs';
 import {readFile, readdir, stat, lstat, realpath, open} from 'node:fs/promises';
 import {dirname, extname, join, relative, resolve, sep} from 'node:path';
 import {atomicWrite, insideProject, refuseReadOnly} from './project-files.mjs';
@@ -21,12 +22,12 @@ or attribute text, and a second run changes nothing.
 Options:
       --dry-run            List what would change without writing files
       --json               Emit one JSON summary object
-  -q, --quality <1-100>    Target quality (default 90, and a JPEG without it stays exact)
-  -e, --effort <1-10>      Encoding effort, 1 fastest, 10 slowest (default: 7)
+  -q, --quality <1-100>    Target quality (default ${CLI_DEFAULTS.fidelity.quality}, and a JPEG without it stays exact)
+  -e, --effort <1-10>      Encoding effort, 1 fastest to 10 smallest file (default: ${CLI_DEFAULTS.effort})
       --max-bytes <size>   Fit output under byte budget (e.g. 80KB, 1.5MB)
       --exact              Every pixel kept (default for JPEG)
       --jpeg-pixels        Re-encode JPEG pixels, retaining no JPEG reconstruction
-  -j, --jobs <count>       Nonnegative helper count (default: 0)
+  -j, --jobs <count>       Worker count (default: all cores)
       --verify             Verify each output before writing it
   -h, --help               Show this help
 `;
@@ -45,8 +46,8 @@ function canDryRunConvert(bytes) {
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true;
   if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
       bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return true;
-  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
-      (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return true;
+  if (bytes.length >= 14 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
+      (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61 && (bytes[6] | bytes[7]) && (bytes[8] | bytes[9])) return true;
   if (bytes[0] === 0x76 && bytes[1] === 0x2f && bytes[2] === 0x31 && bytes[3] === 0x01) return true;
   const head = Buffer.from(bytes.subarray(0, 16)).toString('latin1');
   if (head.startsWith('#?RADIANCE') || head.startsWith('#?RGBE')) return true;

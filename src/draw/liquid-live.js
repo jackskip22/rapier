@@ -191,7 +191,7 @@ function _rapierDrawLiquidSteps(effect, rgba, width, height, work) {
 		_rapierLiquid.worker.postMessage({ id, effect, rgba, width, height }, [rgba.buffer]);
 	});
 	return (async () => {
-		const steps = globalThis.RapierDrawCore.liquidStillSteps(effect, rgba, width, height);
+		const steps = globalThis.RapierDrawLiquidSim.liquidStillSteps(effect, rgba, width, height);
 		let next = steps.next(), last = performance.now();
 		while (!next.done) {
 			work?.progress?.(next.value * .9);
@@ -202,7 +202,7 @@ function _rapierDrawLiquidSteps(effect, rgba, width, height, work) {
 	})();
 }
 async function _rapierDrawLiquidStill(job, work, defs) {
-	const core = globalThis.RapierDrawCore, { width, height } = core.liquidStillSize(job.box);
+	const core = globalThis.RapierDrawCore, { width, height } = globalThis.RapierDrawLiquidSim.liquidStillSize(job.box);
 	const frame = { x: job.box.minX, y: job.box.minY, w: job.box.maxX - job.box.minX, h: job.box.maxY - job.box.minY };
 	const rgba = new Uint8ClampedArray(await _rapierDrawLiquidRaster(_rapierDrawDisplayMarkup(job.body), frame, width, height, defs));
 	if (work?.signal?.aborted) throw Object.assign(new Error('Saving canceled'), { code: 'DRAW_KEEP_GIVEN_UP' });

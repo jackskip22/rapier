@@ -96,8 +96,11 @@ export async function syncPlainFiles({folder, store, base, device, other, listin
 		} catch { return null; }
 	}
 	const copyName = file => {
-		const dot = file.lastIndexOf('.');
-		return file.slice(0, dot) + ' (conflict ' + new Date(now()).toISOString().slice(0, 10) + ')' + file.slice(dot);
+		const dot = file.lastIndexOf('.'), ext = dot > 0 ? file.slice(dot) : '', chars = Array.from(dot > 0 ? file.slice(0, dot) : file);
+		const n = Number(now()), clamped = Number.isFinite(n) ? Math.min(253402300799999, Math.max(0, Math.trunc(n))) : 0;
+		const mid = ' (conflict ' + new Date(clamped).toISOString().slice(0, 10) + ')', budget = 255 - te.encode(mid + ext).length;
+		while (chars.length && te.encode(chars.join('')).length > budget) chars.pop();
+		return chars.join('') + mid + ext;
 	};
 	async function keepBoth(file, theirsText) {
 		await guard();
@@ -273,6 +276,7 @@ export function memoryPlainStore() {
 	const next = () => 'r' + (++counter);
 	const conflict = () => fail('conflict', 'the file changed since it was read');
 	const store = {
+		place: 'memory-plain:' + crypto.randomUUID(),
 		async list() { return [...files].map(([name, row]) => ({name, rev: row.rev, size: row.bytes.length})); },
 		async get(name) { const row = files.get(name); return row ? {bytes: row.bytes.slice(), rev: row.rev} : null; },
 		async put(name, bytes, condition = {}) {

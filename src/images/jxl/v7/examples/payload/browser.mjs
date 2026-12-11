@@ -76,10 +76,10 @@ export async function prepareUploadFile(file, options = {}) {
   const sourceIsJpeg = isJpeg(bytes, mimeType);
   let encoded;
   if (sourceIsJpeg) {
-    encoded = await recompress(bytes, options.effort !== undefined ? {effort: options.effort} : {});
+    encoded = await recompress(bytes, {effort: options.effort ?? 7});
   } else {
     const opts = {
-      ...(options.effort !== undefined ? {effort: options.effort} : {}),
+      effort: options.effort ?? 3,
       ...(options.fidelity !== undefined ? {fidelity: options.fidelity} : {}),
     };
     encoded = await encode(file, opts);

@@ -1,7 +1,7 @@
 const _rapierDocumentFonts = (() => {
 	const spec = globalThis.RapierMarkdownSpec, fonts = globalThis.RapierDrawFonts;
 	const previewFaces = new Map();
-	let documentFaces = [], documentFonts = [], authority = '', prepared = null, materialized = null, refreshSource = null, ticket = 0, choiceTicket = 0, libraryRevision = 0;
+	let documentFaces = [], documentFonts = [], documentAssets = [], authority = '', prepared = null, materialized = null, refreshSource = null, ticket = 0, choiceTicket = 0, libraryRevision = 0;
 	let libraryReady = !_rapierPersonalStore;
 	const preference = 'defaultDocumentFont', builtins = Object.freeze({serif: 'Serif', mono: 'Mono', hand: 'Hand'});
 	const shelf = () => _rapierPersonalStore ? Object.values(_rapierPersonalStore.values('font/')).filter(Boolean) : [];
@@ -96,6 +96,7 @@ const _rapierDocumentFonts = (() => {
 		try { await _rapierPersonalStore.set('preference/' + preference, value); }
 		catch (_) { throw new Error('Font kept here, but not synced. Try again.'); }
 		if (stateKey() !== appliedState) { preferenceChanged(); _rapierApplyDocumentSettings(); renderSettings(); }
+		globalThis._rapierNotesPart?.sync?.changed?.('settings');
 		return true;
 	}
 	async function add(files) {
@@ -113,7 +114,7 @@ const _rapierDocumentFonts = (() => {
 			} catch (error) { refused.push({name: font.name || font.family, reason: String(error.message || error)}); }
 		}
 		prunePreviews();
-		if (accepted.length) { libraryRevision++; preferenceChanged(); }
+		if (accepted.length) { libraryRevision++; preferenceChanged(); globalThis._rapierNotesPart?.sync?.changed?.('settings'); }
 		if (accepted.length && rapier.document.docKind === 'markdown') {
 			const source = _rapierSourceText(), assets = spec.readFontAssets(source, md).assets;
 			const used = new Set([...spec.documentFontUsage(source, md).keys()].map(family => family.toLowerCase()));
@@ -142,12 +143,59 @@ const _rapierDocumentFonts = (() => {
 		}
 		await _rapierPersonalStore.set('preference/' + preference, null);
 	}
-	async function remove(ids) {
+	async function removeFromDocument(ids) {
+		if (rapier.document.docKind !== 'markdown') return true;
+		const source = _rapierSourceText(), parsed = spec.readFontAssets(source, md);
+		if (parsed.refused.length || !parsed.assets.length) return true;
+		const idSet = new Set(ids);
+		const matchedKeys = new Set(documentAssets.filter(row => idSet.has(row.id)).map(row => row.key));
+		const matches = asset => idSet.has(asset.sourceId) || ids.some(id => asset.family === 'rapier-' + id) || matchedKeys.has(spec.fontAssetKey(asset));
+		const removed = parsed.assets.filter(matches);
+		if (!removed.length) return true;
+		if (_rapierUserMutationBlocked()) throw new Error('This document is read-only.');
+		const remaining = parsed.assets.filter(asset => !matches(asset));
+		const keptFamilies = new Set([
+			...remaining.map(asset => asset.family.toLowerCase()),
+			...shelf().filter(font => !idSet.has(font.id)).map(font => (font.family || font.name || '').toLowerCase()),
+		]);
+		const removedFamilies = new Set(removed.map(asset => asset.family.toLowerCase()).filter(fam => fam && !keptFamilies.has(fam)));
+		let next = source;
+		if (removedFamilies.size) {
+			const cuts = [];
+			for (const pair of spec.typographySourceRanges(next, md)) {
+				const fam = pair.style?.family?.name?.toLowerCase();
+				if (!fam || !removedFamilies.has(fam)) continue;
+				const rest = {};
+				if (pair.style.size) rest.size = pair.style.size;
+				if (pair.style.color) rest.color = pair.style.color;
+				if (Object.keys(rest).length) cuts.push({start: pair.start, end: pair.innerStart, text: spec.typography.open(rest)});
+				else cuts.push({start: pair.start, end: pair.innerStart, text: ''}, {start: pair.innerEnd, end: pair.end, text: ''});
+			}
+			for (const cut of cuts.sort((a, b) => b.start - a.start)) next = next.slice(0, cut.start) + cut.text + next.slice(cut.end);
+			const settings = spec.readDocumentSettings(next);
+			for (const key of ['mainfont', 'sansfont', 'monofont', 'defaultfont']) {
+				const fam = settings[key]?.family?.toLowerCase();
+				if (fam && removedFamilies.has(fam)) next = spec.writeDocumentFontSetting(next, key, null);
+			}
+		}
+		next = spec.writeFontAssets(next, remaining, md);
+		if (next === source) return true;
+		return await _rapierCommitSourceProjection([_rapierPrefixSuffixDiff(source, next)],
+			'document.remove-font', null, null, _rapierCaptureEditorViewport());
+	}
+	async function remove(ids, {document: removeDoc = false} = {}) {
 		await _rapierPersonalStore.ready;
 		try {
+			if (removeDoc && !await removeFromDocument(ids)) return false;
 			if (ids.includes(RapierPreferences.read(preference))) await resetDefault();
 			for (const id of ids) await _rapierPersonalStore.removeAsset('font/' + id);
-		} finally { prunePreviews(); libraryRevision++; preferenceChanged(); _rapierApplyDocumentSettings(); renderSettings(); }
+			if (ids.length) globalThis._rapierNotesPart?.sync?.changed?.('settings');
+		} finally {
+			prunePreviews(); libraryRevision++; preferenceChanged();
+			if (removeDoc) { refreshSource = null; await refresh(_rapierSourceText()); }
+			_rapierApplyDocumentSettings(); renderSettings();
+		}
+		return true;
 	}
 	async function refresh(source) {
 		if (globalThis.__rapierServerRenderHost === true) return;
@@ -155,7 +203,7 @@ const _rapierDocumentFonts = (() => {
 		if (authority !== key) {
 			authority = key; prepared = null; materialized = null; refreshSource = null; ticket++;
 			for (const face of documentFaces) document.fonts.delete(face);
-			documentFaces = []; documentFonts = [];
+			documentFaces = []; documentFonts = []; documentAssets = [];
 			prunePreviews();
 		}
 		const parsed = rapier.document.docKind === 'markdown' ? spec.readFontAssets(source, md) : {assets: [], refused: []};
@@ -171,7 +219,7 @@ const _rapierDocumentFonts = (() => {
 			await _rapierPersonalStore.ready;
 			if (!active()) return;
 			if (parsed.refused.length) throw new Error(parsed.refused.map(row => row.name + ': ' + row.reason).join('\n'));
-			const library = shelf(), records = [], selected = defaultChoice();
+			const library = shelf(), records = [], assetMap = [], selected = defaultChoice();
 			const inherited = spec.readDocumentSettings(source).defaultfont;
 			const inheritedId = /^rapier-(f[0-9a-f]{24})$/.exec(inherited?.family || '')?.[1];
 			for (const asset of assets) {
@@ -188,6 +236,7 @@ const _rapierDocumentFonts = (() => {
 				const font = original || embedded || await read(asset);
 				if (!active()) return;
 				records.push(font);
+				assetMap.push({key: spec.fontAssetKey(asset), id: font.id});
 				const face = await new FontFace(asset.family, fonts.fontBytes(font), descriptors(asset)).load();
 				if (!active()) return;
 				nextFaces.push(face);
@@ -201,7 +250,7 @@ const _rapierDocumentFonts = (() => {
 			if (!active()) return;
 			for (const face of nextFaces) document.fonts.add(face);
 			for (const face of documentFaces) document.fonts.delete(face);
-			documentFaces = nextFaces; documentFonts = records;
+			documentFaces = nextFaces; documentFonts = records; documentAssets = assetMap;
 			prunePreviews();
 		} catch (error) {
 			if (active()) { refreshSource = null; showToast(_rapierErrorWords(error, 'Couldn’t load the font.'), 'error'); }
@@ -217,10 +266,14 @@ const _rapierDocumentFonts = (() => {
 	}
 	async function materialize(source, {force = false, comparison = false} = {}) {
 		if (comparison) source = RapierLedgerCarried.readBase(source);
-		const writer = globalThis.RapierExportFonts[comparison ? 'materializeComparisonFonts' : 'materializeDocumentFonts'];
-		if (globalThis.__rapierServerRenderHost === true) return writer(source, {parser: md});
+		if (globalThis.__rapierServerRenderHost === true) {
+			if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
+			return globalThis.RapierExportFonts[comparison ? 'materializeComparisonFonts' : 'materializeDocumentFonts'](source, {parser: md});
+		}
 		await _rapierPersonalStore.ready;
 		if (!comparison && !force && isPrepared(source)) return source;
+		if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
+		const writer = globalThis.RapierExportFonts[comparison ? 'materializeComparisonFonts' : 'materializeDocumentFonts'];
 		const state = stateKey(), key = documentKey(), catalog = shelf();
 		const fields = ['id', 'format', 'data', 'family', 'name'];
 		const matches = (snapshot, values = catalog) => snapshot.length === values.length && snapshot.every((row, index) =>
@@ -242,7 +295,7 @@ const _rapierDocumentFonts = (() => {
 	async function prepare() {
 		if (rapier.document.docKind !== 'markdown') return true;
 		const requested = documentKey();
-		await _rapierPersonalStore.ready;
+		await _rapierPersonalStore?.ready;
 		if (documentKey() !== requested) return false;
 		const captured = await _rapierCaptureSettledExternalDocument();
 		if (!captured || documentKey() !== requested) return false;
@@ -254,8 +307,10 @@ const _rapierDocumentFonts = (() => {
 		if (next === captured.canonical) { prepared = {source: next, document: key, state}; return true; }
 		const done = await _rapierCommitSourceProjection([_rapierPrefixSuffixDiff(captured.canonical, next)],
 			'document.embed-fonts', null, null, _rapierCaptureEditorViewport(), null, current);
-		if (done && documentKey() === key && stateKey() === state && _rapierSourceText() === next)
-			prepared = {source: next, document: key, state};
+		const after = _rapierSourceText();
+		if (done && documentKey() === key && stateKey() === state &&
+				(after === next || Number(rapier.revision.settled) === captured.stamp.documentRevision + 1))
+			prepared = {source: after, document: key, state};
 		return done;
 	}
 	if (_rapierPersonalStore) {
@@ -450,12 +505,14 @@ const _rapierFontPicker = (() => {
 			const admitted = () => _rapierMutationStampIsCurrent(held.stamp) && _rapierSourceText() === held.before &&
 				fontState === _rapierDocumentFonts.stateKey() && !rapier.composition.block && !rapier.composition.source;
 			if (!await _rapierCommitSourceProjection([_rapierPrefixSuffixDiff(held.before, portable)], 'document.typography', null, null, held.viewport, null, admitted)) return false;
-			if (_rapierSourceText() === portable) _rapierDocumentFonts.prepared(portable);
+			const after = _rapierSourceText();
+			if (after === portable || Number(rapier.revision.settled) === held.stamp.documentRevision + 1) _rapierDocumentFonts.prepared(after);
 			_rapierRestoreEditorViewport(held.viewport);
 			return true;
 		} catch (error) { if (_rapierMutationStampSharesDocument(held.stamp)) showToast(_rapierErrorWords(error, 'Couldn’t change the font.'), 'error'); return false; }
 		finally { held.busy = false; if (session === held && held.closed) session = null; if (!session?.busy) { control.disabled = false; control.removeAttribute('aria-busy'); } }
 		try {
+			if (held.segments.some(segment => segment.cells) && typeof _rapierPlanTableCells !== 'function' && !await _rapierPartReady('tables', 'Tables')) return false;
 			const splices = [], spans = _rapierCurrentBodyBlockSpans();
 			for (let index = 0; index < held.segments.length; index++) {
 				const segment = held.segments[index], block = held.format.blocksBefore[index];
@@ -479,8 +536,9 @@ const _rapierFontPicker = (() => {
 			rapierFocusEditingHost();
 			_rapierRestoreSelectionBookmark(held.bookmark);
 			if (splices.length && !await _rapierCommitSourceProjection(splices, 'document.typography', null, null, held.viewport, null, admitted)) return false;
-			if (_rapierMutationStampSharesDocument(held.stamp) && _rapierSourceText() === portable && fontState === _rapierDocumentFonts.stateKey()) {
-				_rapierDocumentFonts.prepared(portable);
+			const after = _rapierSourceText();
+			if (_rapierMutationStampSharesDocument(held.stamp) && (after === portable || Number(rapier.revision.settled) === held.stamp.documentRevision + 1) && fontState === _rapierDocumentFonts.stateKey()) {
+				_rapierDocumentFonts.prepared(after);
 				_rapierRestoreSelectionBookmark(held.bookmark);
 				_rapierRestoreEditorViewport(held.viewport);
 			}
@@ -500,11 +558,11 @@ function _rapierFontCommand() {
 function _rapierFontSheetOpen(options = null) {
 	if (options?.default !== true) return _rapierFontPicker.open();
 	if (!_rapierRequireFeature('defaultDocumentFont', {source: 'default-document-font'})) return false;
-	const before = _rapierSourceText(), stamp = Object.freeze(_rapierMutationStamp());
+	let before = _rapierSourceText(), stamp = Object.freeze(_rapierMutationStamp());
 	let busy = false;
 	const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; };
-	const overlay = el('div', 'settings-overlay rapier-font-overlay open'), panel = el('section', 'settings-panel rapier-pop rapier-font-sheet');
-	panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-labelledby', 'rapier-font-title');
+	const overlay = el('dialog', 'settings-overlay rapier-font-overlay open'), panel = el('section', 'settings-panel rapier-pop rapier-font-sheet');
+	overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-labelledby', 'rapier-font-title');
 	const body = el('div', 'settings-panel__body'), title = el('h2', 'settings-panel__title', 'Default document font'); title.id = 'rapier-font-title';
 	const list = el('div', 'rapier-font-choices'), status = el('p', 'rapier-font-status');
 	status.setAttribute('role', 'status'); status.hidden = true;
@@ -533,6 +591,16 @@ function _rapierFontSheetOpen(options = null) {
 		} catch (error) { if (overlay.isConnected) note(_rapierErrorWords(error, 'Couldn’t add the font.')); else showToast(_rapierErrorWords(error, 'Couldn’t add the font.'), 'error'); }
 		finally { busy = false; panel.removeAttribute('aria-busy'); popup.end(); progress.release(); }
 	}
+	async function removeFont(font) {
+		if (busy) return;
+		busy = true; panel.setAttribute('aria-busy', 'true'); note('');
+		try {
+			const removed = await _rapierDocumentFonts.remove([font.id], {document: true});
+			if (removed) { before = _rapierSourceText(); stamp = Object.freeze(_rapierMutationStamp()); paint(); }
+			else note('Document changed. Open Fonts again.');
+		} catch (error) { if (overlay.isConnected) note(_rapierErrorWords(error, 'Couldn’t remove ' + (font.family || font.name) + '.')); }
+		finally { busy = false; panel.removeAttribute('aria-busy'); }
+	}
 	function paint() {
 		list.replaceChildren();
 		const selectedFont = RapierPreferences.read('defaultDocumentFont');
@@ -545,7 +613,14 @@ function _rapierFontSheetOpen(options = null) {
 				button.append(el('span', 'rapier-font-detail', (font.axes?.length ? 'Variable' : font.subfamily || String(font.weight || 400)) + ' · ' + font.id.slice(-6)));
 			}
 			button.setAttribute('aria-pressed', String(selectedFont === id));
-			button.addEventListener('click', () => void choose(id)); parent.append(button);
+			button.addEventListener('click', () => void choose(id));
+			if (!font) { parent.append(button); return; }
+			const wrap = el('div', 'rapier-font-row');
+			const drop = el('button', 'rapier-draw-chip rapier-font-remove', 'Remove');
+			drop.type = 'button'; drop.dataset.fontRemove = font.id; drop.setAttribute('aria-label', 'Remove ' + label);
+			drop.addEventListener('click', () => void removeFont(font));
+			wrap.append(button, drop);
+			parent.append(wrap);
 		};
 		const defaults = el('div', 'rapier-font-defaults');
 		for (const [id, label] of [['', 'Factory default'], ['serif', 'Serif'], ['mono', 'Mono'], ['hand', 'Hand']]) row(id, label, null, defaults);

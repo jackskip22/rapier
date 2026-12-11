@@ -71,7 +71,7 @@ function* hiddenSourceSteps(sourceText, parser = null) {
 	ranges.sort((a, b) => a.start - b.start || b.end - a.end);
 	const merged = [];
 	for (const range of ranges) {
-		const last = merged[merged.length - 1];
+		const last = merged.at(-1);
 		if (last && range.start < last.end) { if (range.end > last.end) last.end = range.end; continue; }
 		merged.push({ start: range.start, end: range.end, kind: range.kind });
 	}

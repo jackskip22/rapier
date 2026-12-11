@@ -36,10 +36,11 @@ const _rapierBgPaperStore = (() => {
 		try { return await new Promise((resolve, reject) => { const tx = db.transaction('tiles', mode), out = work(tx.objectStore('tiles')); tx.oncomplete = () => resolve(out?.result); tx.onerror = tx.onabort = () => reject(tx.error); }); }
 		finally { db.close(); }
 	};
+	const hasIdb = () => { try { return typeof indexedDB !== 'undefined' && !!indexedDB; } catch (_) { return false; } };
 	return {
-		get: key => typeof indexedDB === 'undefined' ? null : run('readonly', store => store.get(key)).catch(() => null),
+		get: key => !hasIdb() ? null : run('readonly', store => store.get(key)).catch(() => null),
 		set: async (key, value) => {
-			if (typeof indexedDB === 'undefined') return;
+			if (!hasIdb()) return;
 			await run('readwrite', store => {
 				store.put({...value, used: Date.now()}, key);
 				const cursor = store.openCursor();
@@ -219,7 +220,7 @@ function _rapierBgCommit(next) {
 	return true;
 }
 
-const _rapierBgCopy = bg => bg ? JSON.parse(JSON.stringify(bg)) : null;
+const _rapierBgCopy = bg => bg ? structuredClone(bg) : null;
 function _rapierBgAsKind(kind, from) {
 	if (kind === 'none') return null;
 	const kept = _rapierDrawState.recipe?.backgrounds?.[kind];

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import {ceilLog2} from './bits.mjs';
 import {fault} from './fault.mjs';
+import {blockQuantField} from './quant-field-block.mjs';
+import {WIDTHS, HEIGHTS} from './vardct-transforms.mjs';
 export const QUANT_FIELD_MAX = 256;
 export const quantFieldValue = scaled => Math.max(1, Math.min(QUANT_FIELD_MAX, Math.round(scaled)));
 export const quantFieldBase = (preferred, finest) => Math.max(1, Math.min(preferred, Math.ceil((QUANT_FIELD_MAX + 0.5) / finest) - 1));
@@ -48,10 +50,11 @@ export function copyVarDCTSharpness(own, stride, x0, y0, width, out, from = 0, t
 export function copyVarDCTStrategies(blocks, out, from = 0, to = blocks.length) {
   for (let i = from; i < to; i++) out[i] = blocks[i].id;
 }
-export function copyVarDCTStrategyFields(fields, stride, shift, blocks, out, from = 0, to = blocks.length) {
+export function copyVarDCTStrategyFields(fields, stride, shift, blocks, out, from = 0, to = blocks.length, pool = false) {
   for (let i = from; i < to; i++) {
     const block = blocks[i];
-    out[blocks.length + i] = varDCTField(fields[block.by * stride + block.bx], shift);
+    out[blocks.length + i] = varDCTField(blockQuantField(fields, stride, block.bx, block.by,
+      block.bw ?? WIDTHS[block.id], block.bh ?? HEIGHTS[block.id], pool), shift);
   }
 }
 export function copyVarDCTFieldRows(fields, stride, shift, x0, y0, width, height, out, from = 0, to = height) {

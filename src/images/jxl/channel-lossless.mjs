@@ -9,7 +9,7 @@ const deepFormat = ({bitDepth, exponentBits}) => exponentBits ? bitDepth === 32 
 export function channelLosslessCompatible(config) {
   const first = config.channels[0], deep = deepFormat(first);
   return config.groupSize === 256 && config.predictor < 0 && config.extras.length <= 1 &&
-    config.extras.every(channel => channel.kind === 0 && channel.dimShift === 0) &&
+    config.extras.every(channel => !channel.tolerance && channel.kind === 0 && channel.dimShift === 0) &&
     config.channels.every(channel => channel.shift === 0 && (deep
       ? channel.bitDepth === first.bitDepth && channel.exponentBits === first.exponentBits
       : channel.bitDepth === 8 && !channel.exponentBits));

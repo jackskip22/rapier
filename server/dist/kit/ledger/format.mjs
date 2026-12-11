@@ -2,7 +2,7 @@
 import {_rapierPrepareHistoryRecords, _rapierValidMetadata, _rapierTransformMetadata} from './journal-records.mjs';
 import {pictureHistorySplices} from './history.mjs';
 import {HistorySource} from './source.mjs';
-import {authoredHistory} from './transport.mjs';
+import {authoredHistory} from './transport-core.mjs';
 import {textRoot, rootAfter, sha256, sha256PartsAsync, createSHA256} from './hash.mjs';
 import {canonicalJSON, canonicalParts, canonicalRowsParts, ownRow, ownLedger, isOwnedLedger, plainData, documentText, utf8Length, exactKeys, nonnegative, fault} from './data.mjs';
 import {diff} from '../../packages/rapier-diff/diff.mjs';

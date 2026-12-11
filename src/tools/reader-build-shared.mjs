@@ -21,6 +21,17 @@ export async function squeezed(text, options) {
 	return code;
 }
 
+export const READER_UNREAD_EFFECTS = new Set([
+	'images/jxl/jpeg-kernels.mjs',
+	'images/jxl/step-journal.mjs',
+	'images/jxl/v7/inspect-edit.mjs',
+	'images/jxl/v7/source-metadata.mjs',
+	'images/jxl/container-stream.mjs',
+	'images/jxl/progressive-slice.mjs',
+	'images/jxl/v7/engines.mjs',
+	'images/jxl/color-signal.mjs',
+]);
+
 // The notice the editor writes into its MIT entries, cut to the components this file carries: each component is its lines up to its
 // copyright line.
 export async function mitNotice(root, keep = entry => !/gpu-lexer|acorn|Turndown|collapse-whitespace/.test(entry)) {

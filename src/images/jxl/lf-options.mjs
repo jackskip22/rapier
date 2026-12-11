@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-const BROAD = {samples: 65536, bins: 128, leaves: 64, depth: 12, properties: Object.freeze([15, 9, 10, 11, 12, 13, 14, 4, 5, 6, 7, 8, 2, 3]),
-  predictors: Object.freeze([5, 3, 6, 1, 2, 4, 13, 0]), weighted: true, references: true, referenceKinds: [0, 1, 2, 3], ans: true};
-const ALL_PREDICTORS = Object.freeze([5, 3, 6, 1, 2, 4, 13, 0, 7, 8, 9, 10, 11, 12]);
+const BROAD = {samples: 65536, bins: 128, leaves: 64, depth: 12, properties: /* @__PURE__ */ Object.freeze([15, 9, 10, 11, 12, 13, 14, 4, 5, 6, 7, 8, 2, 3]),
+  predictors: /* @__PURE__ */ Object.freeze([5, 3, 6, 1, 2, 4, 13, 0]), weighted: true, references: true, referenceKinds: [0, 1, 2, 3], ans: true};
+const ALL_PREDICTORS = /* @__PURE__ */ Object.freeze([5, 3, 6, 1, 2, 4, 13, 0, 7, 8, 9, 10, 11, 12]);
 const ALL_LF = {predictors: ALL_PREDICTORS, crossAns: true};
 const JPEG_LF = (typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) ? {predictors: ALL_PREDICTORS, subsampledReferences: true, crossAns: true} : null;
 const TEN = (typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true) ? {...BROAD, samples: 262144, bins: 255, leaves: 128, depth: 14, charge: 4, ansExtra: true} : null;

@@ -45,25 +45,25 @@ function missWords(fidelity) {
 export async function imageResultRecord(bytes, reference, options = {}, describe, fidelityOf) {
   const settings = settingsOf(options), {signal} = settings;
   check(signal);
-  const missed = !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__) &&
+  const missed = !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) &&
     (bytes === null || Number.isFinite(settings.maxBytes) && bytes.length > settings.maxBytes);
   const fidelity = fidelityOf(settings.fidelity, missed);
-  const format = typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ ? 'jxl' : settings.format ?? 'jxl';
-  if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__) && !['jxl', 'jpeg', 'png'].includes(format))
+  const format = (typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? 'jxl' : settings.format ?? 'jxl';
+  if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && !['jxl', 'jpeg', 'png'].includes(format))
     throw fail('JXL_INTERNAL', 'result-record:format');
-  const size = typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__
+  const size = (typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)
     ? {width: reference?.width, height: reference?.height} : dimensionsOf(bytes, reference, {...settings, format});
   if (!Number.isSafeInteger(size.width) || !Number.isSafeInteger(size.height) || size.width < 1 || size.height < 1)
     throw fail('JXL_INTERNAL', 'result-record:image-2');
-  const source = typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ ? null : sourceOf(options.source);
-  const originalBytes = typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ ? undefined : settings.originalBytes;
+  const source = (typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : sourceOf(options.source);
+  const originalBytes = (typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? undefined : settings.originalBytes;
   if (settings.lexer !== undefined && (typeof settings.lexer !== 'string' || !settings.lexer.length))
     throw fail('JXL_INTERNAL', 'result-record:lexer');
   const description = {...size, format, source, fidelity,
     ...originalByteFacts(originalBytes, missed ? null : bytes),
-    ...(!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__) && settings.transform && {transform: {...settings.transform}}),
+    ...(!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && settings.transform && {transform: {...settings.transform}}),
     ...(settings.readAs && {readAs: settings.readAs})};
-  if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__) && missed)
+  if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && missed)
     return {bytes: null, ...description, kept: null, meetsTarget: false, measurements: [], ...(typeof settings.usedWebGPU === 'boolean' && {usedWebGPU: settings.usedWebGPU}), reason: targetMiss(missWords(fidelity))};
   const output = options.owned ? bytes : copyBytes(bytes);
   if (!(output instanceof Uint8Array) || !output.length) throw fail('JXL_INTERNAL', 'result-record:empty');
@@ -88,6 +88,11 @@ function noMeasurements(settings) {
 }
 const captureResultFidelity = value => captureFidelity(value) === 0 ? 'exact' : value;
 export const unmeasuredResult = (bytes, reference, options) => imageResultRecord(bytes, reference, options, noMeasurements, captureResultFidelity);
+const exactResultFidelity = value => {
+  if (value === 'exact' || value?.maxError === 0 || value?.quality === 100) return 'exact';
+  throw fail('JXL_OPTIONS', "result fidelity: single target, missed quality only");
+};
+export const exactResult = (bytes, reference, options) => imageResultRecord(bytes, reference, options, noMeasurements, exactResultFidelity);
 
 function base64Bytes(bytes) {
   const chunks = [];

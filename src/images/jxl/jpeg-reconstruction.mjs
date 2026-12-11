@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 import {BitWriter, complete} from './bits.mjs';
 import {unit, stage, journaling, journalJoin, journalTool, sliceBytes, unread, readEach} from './step-journal.mjs';
+import {timed, timedSteps} from './stage-trace.mjs';
 import {kernelHooks} from './kernel-hooks.mjs';
 import {ZIGZAG, jpegError, admitScan, CERTIFIED_SCANS} from './jfif.mjs';
 import {JxlBits, readSize, requireJPEG, readEncodedICC, skipICC, readJPEGCoefficientsSteps} from './jpeg-coefficients.mjs';
 import {jpegReconstructionSteps, withJPEGReconstruction, boxes, boxHeader, CODESTREAM} from './container.mjs';
 import {guard, admitOutputSize} from './admit.mjs';
 import {fault} from './fault.mjs';
-import {compressBrotliSteps} from './brotli.mjs';
+import {compressBrotliSteps} from './brotli-compress.mjs';
 import {decompressBrotliSteps} from './brotli-read.mjs';
 import {iccInverse, inspectICC} from './icc-profile.mjs';
 
@@ -219,13 +220,27 @@ function payloadApps(parts, splitApps, previous = {curStart: 0, curOff: 0, lastK
     if (seg[0] === 226) return 6;
     return seg[0] === 235 ? 4 : 0;
   };
-  const heads = !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && splitApps ? readEach(parts.map(part => () => part.subarray(0, Math.min(36, part.length)))) : null;
+  const thumbOnly = splitApps === 'thumb';
+  const runKinds = !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && !!splitApps && !thumbOnly;
+  const findThumb = !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false) && !!splitApps;
+  const heads = (runKinds || findThumb) ? readEach(parts.map(part => () => part.subarray(0, Math.min(36, part.length)))) : null;
   for (let i = 0; i < parts.length; i++) {
     const seg = parts[i];
-    if (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && splitApps) {
+    if (heads) {
       const k = appKind(heads[i]);
-      if (state.lastKind !== -1 && k !== state.lastKind && state.curOff - state.curStart >= 1024 && seg.length >= 512) { cuts.push(state.curOff); state.curStart = state.curOff; }
-      if (seg.length >= 1024) state.lastKind = k;
+      if (runKinds) {
+        if (state.lastKind !== -1 && k !== state.lastKind && state.curOff - state.curStart >= 1024 && seg.length >= 512) { cuts.push(state.curOff); state.curStart = state.curOff; }
+        if (seg.length >= 1024) state.lastKind = k;
+      }
+      if (findThumb && k === 1 && seg.length >= 2048) {
+        let ts = {at: 0, phase: 'search', done: false};
+        while (!ts.done) {
+          const part = payloadTailWindow(seg, ts); ts = part.state;
+          for (const at of part.cuts) cuts.push(state.curOff + at);
+        }
+        if (cuts.length && cuts[cuts.length - 1] > state.curOff && cuts[cuts.length - 1] < state.curOff + seg.length)
+          cuts.push(state.curOff + seg.length);
+      }
     }
     state.curOff += seg.length;
   }
@@ -241,10 +256,16 @@ function payloadTailWindow(tail, previous) {
   };
   while (state.at < stop) {
     if (state.phase === 'search') {
-      const at = state.at;
-      if (at + 4 >= tail.length) { state.done = true; break; }
-      if (byte(at) !== 255 || byte(at + 1) !== 216 || byte(at + 2) !== 255 || byte(at + 3) < 192 || byte(at + 3) > 254) { state.at++; continue; }
-      state.at += 2; state.phase = 'marker';
+      if (state.at + 4 >= tail.length) { state.done = true; break; }
+      const limit = Math.min(stop, tail.length - 4), hit = window.indexOf(255, state.at - start);
+      if (hit < 0 || start + hit >= limit) {
+        state.at = limit;
+        if (state.at + 4 >= tail.length) state.done = true;
+        break;
+      }
+      const at = start + hit;
+      if (byte(at + 1) !== 216 || byte(at + 2) !== 255 || byte(at + 3) < 192 || byte(at + 3) > 254) { state.at = at + 1; continue; }
+      state.at = at + 2; state.phase = 'marker';
     }
     if (state.phase === 'marker') {
       if (state.at + 4 > tail.length || byte(state.at) !== 255) { state.phase = 'search'; continue; }
@@ -264,9 +285,9 @@ function payloadTailWindow(tail, previous) {
       continue;
     }
     if (state.phase === 'entropy') {
-      while (state.at < stop && byte(state.at) !== 255) state.at++;
-      if (state.at >= stop) break;
-      state.at++; state.phase = 'entropy-code';
+      const hit = window.indexOf(255, state.at - start);
+      if (hit < 0 || start + hit >= stop) { state.at = stop; break; }
+      state.at = start + hit + 1; state.phase = 'entropy-code';
     }
     if (state.phase === 'entropy-code') {
       if (state.at >= stop) break;
@@ -348,24 +369,59 @@ function* headerFields(data) {
 }
 
 function* writeData(data, effort, contextsFrom) {
-  const header = yield* stage('jpeg-syntax', () => writeDataHeader(data), undefined, false, true);
+  const header = yield* stage('jpeg-syntax', () => timedSteps('jpeg:write-jbrd', writeDataHeader(data)), undefined, false, true);
   const rawApps = data.appTypes ? data.apps.filter((_, i) => !data.appTypes[i]) : data.apps;
   const raw = journaling() ? journalJoin([...rawApps, ...data.comments, ...data.inter, data.tail])
     : concatenate([...rawApps, ...data.comments, ...data.inter, data.tail]);
-  let packed = yield* brotliStoreSteps(raw);
+  let packed = yield* timedSteps('jpeg:write-brotli', brotliStoreSteps(raw));
   if (raw.length > 32) {
+    const activeJbrd = !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false);
     const literalContexts = effort >= 7 || effort >= contextsFrom && raw.length <= CONTEXT_BYTES;
     const splitApps = !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 5;
     try {
-      const cuts = yield* stage('jpeg-payload-cuts', () => payloadCuts(data, splitApps));
-      const unsplit = splitApps && rawApps.length > 1 ? yield* stage('jpeg-payload-tail-cuts', () => payloadCuts(data, false)) : cuts;
-      const cutSets = cuts.length !== unsplit.length ? [cuts, unsplit] : [cuts];
-      for (const chosenCuts of cutSets) for (const contexts of literalContexts && effort >= 5 ? [true, false] : [literalContexts]) {
-        const settings = {literalContexts: contexts, thorough: splitApps, cuts: chosenCuts, kernels: kernelHooks.entropy?.()};
-        const compressed = yield* compressBrotliSteps(raw, settings, unit);
+      if (activeJbrd && !splitApps && effort >= 3 && raw.length <= 65536) {
+        const thumbCuts = yield* stage('jpeg-payload-cuts', () => payloadCuts(data, 'thumb'));
+        const hasThumb = thumbCuts.length > 0 && raw.length >= 4096;
+        const settings = {literalContexts, thorough: false, cuts: thumbCuts, kernels: kernelHooks.entropy?.(), jpegRecompress: true, ...(hasThumb && {fastModes: [1, 2]})};
+        const compressed = yield* timedSteps('jpeg:write-brotli', compressBrotliSteps(raw, settings, unit));
         if (compressed.length < packed.length) packed = compressed;
-        if (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 8) {
-          const optimal = yield* compressBrotliSteps(raw, {...settings, optimal: true}, unit);
+      } else {
+        const cuts = yield* stage('jpeg-payload-cuts', () => payloadCuts(data, splitApps));
+        const unsplit = splitApps && rawApps.length > 1 ? yield* stage('jpeg-payload-tail-cuts', () => payloadCuts(data, false)) : cuts;
+        const cutSets = cuts.length !== unsplit.length ? [cuts, unsplit] : [cuts];
+        const baseCutCount = cutSets.length;
+        if (activeJbrd && splitApps && raw.length <= 65536) {
+          const thumbCuts = yield* stage('jpeg-payload-thumb-cuts', () => payloadCuts(data, 'thumb'));
+          const sameAs = list => cutSets.some(c => c.length === list.length && c.every((v, i) => v === list[i]));
+          if (thumbCuts.length && !sameAs(thumbCuts)) cutSets.push(thumbCuts);
+          if (cuts.length > 1) {
+            for (let ci = 0; ci < cuts.length; ci++) if ((ci ? cuts[ci] - cuts[ci - 1] : cuts[0]) >= 4096) {
+              const one = [cuts[ci]];
+              if (!sameAs(one)) cutSets.push(one);
+            }
+          }
+        }
+        let bestSettings = null, bestFastLen = Infinity;
+        for (let idx = 0; idx < cutSets.length; idx++) {
+          const chosenCuts = cutSets[idx];
+          for (const contexts of literalContexts && effort >= 5 ? [true, false] : [literalContexts]) {
+            const settings = {literalContexts: contexts, thorough: splitApps && (!activeJbrd || raw.length <= 65536), cuts: chosenCuts, kernels: kernelHooks.entropy?.(), ...(activeJbrd && {jpegRecompress: true})};
+            const compressed = yield* timedSteps('jpeg:write-brotli', compressBrotliSteps(raw, settings, unit));
+            if (compressed.length < packed.length) packed = compressed;
+            if (compressed.length < bestFastLen) { bestFastLen = compressed.length; bestSettings = settings; }
+            if (activeJbrd && splitApps && raw.length <= 8192 && contexts) {
+              const light = yield* timedSteps('jpeg:write-brotli', compressBrotliSteps(raw, {...settings, thorough: false}, unit));
+              if (light.length < packed.length) packed = light;
+              if (light.length < bestFastLen) { bestFastLen = light.length; bestSettings = {...settings, thorough: false}; }
+            }
+            if (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 8 && (!activeJbrd || idx < baseCutCount)) {
+              const optimal = yield* timedSteps('jpeg:write-brotli', compressBrotliSteps(raw, {...settings, optimal: true}, unit));
+              if (optimal.length < packed.length) packed = optimal;
+            }
+          }
+        }
+        if (activeJbrd && bestSettings && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 8 && !cutSets.slice(0, baseCutCount).includes(bestSettings.cuts)) {
+          const optimal = yield* timedSteps('jpeg:write-brotli', compressBrotliSteps(raw, {...bestSettings, optimal: true}, unit));
           if (optimal.length < packed.length) packed = optimal;
         }
       }
@@ -520,6 +576,11 @@ export function admitTail(length) {
   if (length > 0xffffffff) throw jpegError('data after the JPEG past the 4 GiB its box can state');
 }
 export function withTail(file, kind, length, parts, gainMap = null) {
+  if ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && kind === null) {
+    const pieces = gainMap ? [file, boxHeader(GAIN_MAP, gainMap.length), gainMap] : [file];
+    admitOutputSize(pieces.reduce((n, part) => n + part.length, 0));
+    return journaling() ? journalJoin(pieces) : concatenate(pieces);
+  }
   admitTail(length);
   const size = parts.reduce((n, part) => n + part.length, 0), header = new Uint8Array(22);
   header.set(RAPIER_TAIL); header[16] = 1; header[17] = kind; new DataView(header.buffer).setUint32(18, length);
@@ -583,18 +644,38 @@ export function* headerSegments(jpeg) {
   }
 }
 export function jpegEnd(bytes, at) {
-  const byte = reader(bytes);
+  let from = -1, win = null;
+  const ensure = p => {
+    if (win === null || p < from || p >= from + win.length) { from = p; win = bytes.subarray(p, Math.min(bytes.length, p + WINDOW)); }
+  };
+  const byte = p => p < 0 || p >= bytes.length ? undefined : (ensure(p), win[p - from]);
+  const findFF = p => {
+    while (p + 1 < bytes.length) {
+      ensure(p);
+      const hit = win.indexOf(0xFF, p - from);
+      if (hit >= 0) return from + hit < bytes.length - 1 ? from + hit : bytes.length - 1;
+      p = from + win.length;
+    }
+    return p;
+  };
   if (byte(at) !== 0xFF || byte(at + 1) !== 0xD8) return -1;
   let i = at + 2, scanned = false;
   while (i + 1 < bytes.length) {
-    if (byte(i) !== 0xFF) { if (!scanned) return -1; i++; continue; }
+    if (byte(i) !== 0xFF) { if (!scanned) return -1; i = findFF(i + 1); continue; }
     const marker = byte(i + 1);
     if (marker === 0xFF) { i++; continue; }
     if (marker === 0xD9) return scanned ? i + 2 : -1;
     if (marker === 0 || marker >= 0xD0 && marker <= 0xD7) { i += 2; continue; }
     if (i + 4 > bytes.length) return -1;
     i += 2 + (byte(i + 2) << 8 | byte(i + 3));
-    if (marker === 0xDA) { scanned = true; while (i + 1 < bytes.length && !(byte(i) === 0xFF && byte(i + 1) && !(byte(i + 1) >= 0xD0 && byte(i + 1) <= 0xD7))) i++; }
+    if (marker === 0xDA) {
+      scanned = true;
+      while ((i = findFF(i)) + 1 < bytes.length) {
+        const next = byte(i + 1);
+        if (next && !(next >= 0xD0 && next <= 0xD7)) break;
+        i += 2;
+      }
+    }
   }
   return -1;
 }
@@ -797,15 +878,17 @@ function rewriteCodestreamICC(codestream, grey, iccBytes, effort, iccCoder, oldI
   if (extra) w.write(1, 1);
   w.write(2, 0); w.write(1, 1);
   w.append(iccData);
-  return {headBytes: w.finish(), frameStartByte};
+  return {headBytes: w.finish(), frameStartByte, iccLength: check.length};
 }
 export const carryJPEG = (bytes, jpeg, codestream, effort, contextsFrom, iccCoder) => complete(carryJPEGSteps(bytes, jpeg, codestream, effort, contextsFrom, iccCoder));
 export function* carryJPEGSteps(bytes, jpeg, codestream, effort = 1, contextsFrom = 7, iccCoder = null) {
   try {
-    const data = yield* stage('structure', () => structure(bytes, jpeg));
-    if (!(yield* stage('check', () => writeJPEGSteps(jpeg, data, bytes)))) throw jpegError('JPEG syntax cannot be reconstructed exactly');
-    const baseline = withJPEGReconstruction(codestream, yield* stage('data', () => writeData(data, effort, contextsFrom)));
-    if ((typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) && iccCoder && jpeg.profile && !jpeg.preserveICC && !jpeg.scalarMap && data.apps.length) {
+    const data = yield* stage('structure', () => timedSteps('jpeg:write-jbrd', structure(bytes, jpeg)));
+    yield* unit('syntax', () => { admitSyntax(jpeg, data); });
+    if (!(yield* stage('check', () => timedSteps('jpeg:write-jbrd', writeJPEGSteps(jpeg, data, bytes))))) throw jpegError('JPEG syntax cannot be reconstructed exactly');
+    const activeRecomp = !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false);
+    const allowNamedIcc = activeRecomp && jpeg.colorSpace !== 'display-p3';
+    if ((typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) && iccCoder && (jpeg.profile || allowNamedIcc) && !jpeg.preserveICC && !jpeg.scalarMap && data.apps.length) {
       const found = yield* unit('jpeg-icc-extract', () => extractReconstructibleICC(data.apps, jpeg.components.length));
       if (found) {
         const oldIccBits = jpeg.profile?.iccData?.bitLength ?? 0;
@@ -815,11 +898,13 @@ export function* carryJPEGSteps(bytes, jpeg, codestream, effort = 1, contextsFro
           const altCodestream = join([rebuilt.headBytes, sliceBytes(codestream, rebuilt.frameStartByte)]);
           const altData = yield* stage('data-icc', () => writeData({...data, appTypes: found.appTypes}, effort, contextsFrom));
           const candidate = withJPEGReconstruction(altCodestream, altData);
-          if (candidate.length < baseline.length) return candidate;
+          if (activeRecomp && effort <= 3 && rebuilt.iccLength * 4 < found.iccBytes.length * 3 && rebuilt.iccLength + 64 < found.iccBytes.length) return candidate;
+          const baseline = withJPEGReconstruction(codestream, yield* stage('data', () => writeData(data, effort, contextsFrom)));
+          return candidate.length < baseline.length ? candidate : baseline;
         }
       }
     }
-    return baseline;
+    return withJPEGReconstruction(codestream, yield* stage('data', () => writeData(data, effort, contextsFrom)));
   } catch (error) {
     if (error.code === 'JXL_RECONSTRUCTION') throw jpegError('JPEG syntax cannot be reconstructed exactly');
     throw error;
@@ -1152,7 +1237,7 @@ function admitSyntax(jpeg, data) {
     const marker = data.markers[i];
     if (marker === 255) {
       let n = 1; while (data.markers[i + n] === 255) n++;
-      sofs += admitInter(concatenate(data.inter.slice(chunk, chunk += n)), prev === 218, started, stale, jpeg, data); i += n - 1;
+      sofs += admitInter(concatenate(readEach(data.inter.slice(chunk, chunk += n).map(p => () => p.subarray(0)))), prev === 218, started, stale, jpeg, data); i += n - 1;
       continue;
     }
     if (marker >= 192 && marker <= 194) { requireJPEG(!started.size); sofs++; }

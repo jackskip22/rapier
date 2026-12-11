@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-import {readFile, writeFile} from 'node:fs/promises';
+import {open, writeFile, lstat, realpath} from 'node:fs/promises';
+import {constants} from 'node:fs';
 import os from 'node:os';
-import {resolve, join} from 'node:path';
+import {resolve, relative, isAbsolute, sep} from 'node:path';
 import {selftest} from './selftest.mjs';
 import {hostGPU} from '../gpu-gate.mjs';
 import {COMMAND} from './package-name.mjs';
@@ -69,16 +70,44 @@ export async function runSelftest(argv, {version, cwd = process.cwd(), stdout = 
   const pictureFix = options.pictures
     ? "check: --pictures file"
     : `--pictures: jobs/pictures ${version}`;
+  const inside = (root, file) => {
+    const path = relative(root, file);
+    return path !== '' && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
+  };
+  const pictureError = cause => typeof cause?.code === 'string' && cause.code.startsWith('JXL_') ? cause :
+    Object.assign(cliError('JXL_IO', options.pictures ? 'pictures: unreadable' : 'pictures: download failed', pictureFix), {cause});
+  const checkPictureFile = async file => {
+    if (!file || typeof file !== 'string' || file.includes('\0') || file.includes('\\') || isAbsolute(file))
+      throw cliError('JXL_INPUT', 'pictures: invalid file path', pictureFix);
+    const rootReal = await realpath(resolve(cwd, options.pictures));
+    const target = resolve(rootReal, file);
+    if (!inside(rootReal, target))
+      throw cliError('JXL_INPUT', 'pictures: path outside folder', pictureFix);
+    const st = await lstat(target, {bigint: true});
+    if (st.isSymbolicLink() || !st.isFile())
+      throw cliError('JXL_INPUT', 'pictures: regular file required', pictureFix);
+    const targetReal = await realpath(target);
+    if (!inside(rootReal, targetReal))
+      throw cliError('JXL_INPUT', 'pictures: path outside folder', pictureFix);
+    return {path: targetReal, st};
+  };
   const picture = async file => {
     try {
-      if (options.pictures) return await readFile(join(resolve(cwd, options.pictures), file));
+      if (options.pictures) {
+        const {path, st} = await checkPictureFile(file);
+        const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+        try {
+          const opened = await handle.stat({bigint: true});
+          if (!opened.isFile() || opened.dev !== st.dev || opened.ino !== st.ino)
+            throw cliError('JXL_INPUT', 'pictures: regular file changed', pictureFix);
+          return await handle.readFile();
+        } finally { await handle.close(); }
+      }
       const response = await fetch(base + file, {redirect: 'error'});
       if (!response.ok) throw cliError('JXL_IO', `picture "${file}": HTTP ${response.status}`, pictureFix);
       return new Uint8Array(await response.arrayBuffer());
     } catch (cause) {
-      if (typeof cause?.code === 'string' && cause.code.startsWith('JXL_')) throw cause;
-      throw Object.assign(cliError('JXL_IO', options.pictures ? 'pictures: unreadable'
-        : 'pictures: download failed', pictureFix), {cause});
+      throw pictureError(cause);
     }
   };
   let manifest;
@@ -95,6 +124,10 @@ export async function runSelftest(argv, {version, cwd = process.cwd(), stdout = 
   if (manifest.version !== version) throw cliError('JXL_INPUT',
     `pictures: ${manifest.version}, need ${version}`,
     `jobs/pictures: jpegxl ${version}`);
+  if (options.pictures) {
+    try { for (const item of manifest.pictures) await checkPictureFile(item.file); }
+    catch (cause) { throw pictureError(cause); }
+  }
   const [{encode}, {recompress, restore}, {decode}, verifier] = await Promise.all([modules.still(), modules.jpeg(), modules.decode(), modules.verify()]);
   verifier.configureDecoder?.(decode, restore);
   const facts = await machineFacts();

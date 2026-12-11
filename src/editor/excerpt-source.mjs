@@ -26,7 +26,7 @@ function _rapierExcerptDefinitionForUse(use, index) {
 	else if (use.kind === 'abbreviation-use') list = index.definitions.abbreviation.get(key);
 	else if (use.kind === 'link-reference-use' || use.kind === 'image-reference-use') list = index.definitions.link.get(key);
 	if (!list || !list.length) return null;
-	return use.kind === 'footnote-use' ? list[list.length - 1] : list[0];
+	return use.kind === 'footnote-use' ? list.at(-1) : list[0];
 }
 
 function _rapierPlanCompleteExcerpt(exact, facts, factIndex = null) {

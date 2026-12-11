@@ -135,13 +135,17 @@ function initMarkdownIt() {
 		'<span class="rapier-source-token ' + className + '" data-rapier-source="' +
 		encodeURIComponent(source) + '" data-rapier-visible="' + encodeURIComponent(visible) + '">' + md.utils.escapeHtml(visible) + '</span>';
 	installWikiParser(md, (token, env) => {
-		const {target, label, embed} = token.meta, href = wikiAddress(target), esc = md.utils.escapeHtml;
+		const {target, label, hasAlias, embed} = token.meta, href = wikiAddress(target), esc = md.utils.escapeHtml;
 		if (env.rapierWikiLinks === 'label') return esc(label);
-		if (embed && /\.(?:png|jpe?g|gif|webp|jxl)(?:#.*)?$/i.test(target)) {
-			if (!env.rapierWikiEmbedding && globalThis.RapierPlatform?.files.relativeCandidate?.(href) && globalThis.RapierEmbeddedImages?.imageHtml)
-				return globalThis.RapierEmbeddedImages.imageHtml(null, label, '', null, '', label, token.content, href, env.rapierImagePresentation !== false);
-			return '<span data-rapier-remote-src="' + esc(href) + '" data-rapier-remote-alt="' + esc(label) +
-				'" data-rapier-image-source="' + esc(encodeURIComponent(token.content)) + '">' + esc(label) + '</span>';
+		if (embed && /\.(?:png|jpe?g|gif|webp|jxl|svg|avif)(?:#.*)?$/i.test(target)) {
+			const sizeMatch = hasAlias && /^(.*?)(?:^|\|)(\d+)(?:x\d+)?$/.exec(label.trim());
+			const size = sizeMatch ? {alt: sizeMatch[1].trim(), width: Number(sizeMatch[2])} : null;
+			const alt = size ? (size.alt || target) : label;
+			const localPicture = globalThis.RapierPlatform?.files.relativeCandidate?.(href) || globalThis.RapierSiblingPictures?.has(href);
+			if (!env.rapierWikiEmbedding && !env.rapierPage && localPicture && globalThis.RapierEmbeddedImages?.imageHtml)
+				return globalThis.RapierEmbeddedImages.imageHtml(null, alt, '', size, '', alt, token.content, href, env.rapierImagePresentation !== false);
+			return '<span data-rapier-remote-src="' + esc(href) + '" data-rapier-remote-alt="' + esc(alt) +
+				'" data-rapier-image-source="' + esc(encodeURIComponent(token.content)) + '">' + esc(alt) + '</span>';
 		}
 		const note = embed && !env.rapierWikiEmbedding;
 		if (note && !env.rapierPassive) scheduleWikiEmbeds();
@@ -202,8 +206,7 @@ function initMarkdownIt() {
 			originalRelative ? null : reference, alt, title, size, layout, rawAlt, token.meta?.mdImage?.source, src, env.rapierImagePresentation !== false);
 		const drawingAlt = typeof rawAlt === 'string' && alt === '' && asset?.codec === 'image/svg+xml' ? globalThis.RapierImageAssets.drawingImageAlt(src) : null;
 		const shownAlt = drawingAlt ?? alt;
-		let loadable = false;
-		try { loadable = !!src.trim() && /^(?:https?|file|blob|data):$/.test(new URL(src, globalThis.document?.baseURI || globalThis.location?.href || 'https://rapier.invalid/').protocol); } catch (_) {}
+		const loadable = !!src.trim() && /^(?:https?|file|blob|data):$/.test(URL.parse(src, globalThis.document?.baseURI || globalThis.location?.href || 'https://rapier.invalid/')?.protocol || '');
 		if (!loadable) {
 			const escape = md.utils.escapeHtml;
 			return '<span data-rapier-markdown-image="" data-rapier-remote-src="' + escape(src) + '" data-rapier-remote-alt="' + escape(alt) + '"'
@@ -1096,8 +1099,7 @@ function _rapierApplyImageGeometry(image, geometry) {
     if (native) {
         const src = image.getAttribute('src'), current = image.currentSrc;
         if (!src || !current) return false;
-        try { if (src !== current && new URL(src, image.ownerDocument.baseURI).href !== current) return false; }
-        catch (_) { return false; }
+        if (!URL.canParse(src, image.ownerDocument.baseURI) || src !== current && URL.parse(src, image.ownerDocument.baseURI).href !== current) return false;
     }
     for (const [name, value] of attributes) image.setAttribute(name, value);
     for (const [name, value] of styles) image.style.setProperty(name, value);
@@ -1310,7 +1312,7 @@ function* _rapierDisambiguateRenderedAnchorsSteps(root) {
 		const footnoteRefs = elements.filter(element =>
 			element.closest && element.closest('.footnote-ref'));
 		const winner = explicitFootnotes.length
-			? explicitFootnotes[explicitFootnotes.length - 1]
+			? explicitFootnotes.at(-1)
 			: (footnoteRefs[0] || elements[0]);
 		const winnerId = used.has(original) ? allocate(original) : original;
 		if (!used.has(winnerId)) used.add(winnerId);

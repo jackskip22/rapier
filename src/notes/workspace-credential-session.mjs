@@ -6,6 +6,7 @@ import {createPlainSession} from './sync-plain-session.mjs';
 import {readSyncState, readSyncStateBytes} from './sync-state.mjs';
 import {sha256} from './integrity.mjs';
 import {untilAbort} from './provider-http.mjs';
+import {createDoorGrantClient} from './door-grant-client.mjs';
 
 const fail = (code, message) => Object.assign(new Error(message), {code});
 const tokenString = value => typeof value === 'string' && value.length > 0 && value.length <= 16384 && !/[\x00-\x20\x7f]/.test(value);
@@ -14,7 +15,7 @@ const sameConnection = (a, b) => !!a && !!b && ['provider', 'place', 'connection
 const publicConnection = value => value ? Object.freeze({provider: value.provider, place: value.place, connectionId: value.connectionId, destination: value.destination}) : null;
 const REQUEST_HEADERS = new Set(['authorization', 'content-type', 'if-match', 'if-none-match', 'x-rapier-notes-lease']);
 
-export function createWorkspaceSignInSession({folder = null, fetch: fetchFn, device,
+export function createWorkspaceSignInSession({folder = null, fetch: fetchFn, device, doorStorage = null,
 	environment = () => ({url: globalThis.location?.href, native: ['android', 'windows'].includes(globalThis.RapierPlatform?.environment?.id),
 		framed: typeof window !== 'undefined' && window.top !== window}), qualification = WORKSPACE_SIGNIN_QUALIFICATION, redirectUri = 'https://rapier.website/notes',
 	now = Date.now, random = size => crypto.getRandomValues(new Uint8Array(size)),
@@ -22,12 +23,13 @@ export function createWorkspaceSignInSession({folder = null, fetch: fetchFn, dev
 	if (typeof fetchFn !== 'function') throw fail('config', 'The workspace needs its bounded network owner.');
 	let selected = null, context = null, grant = null, pending = null, epoch = 0, stage = 'unselected', notice = '';
 	let inspected = false, paused = false, uncertain = false, needsRevoke = false, bound = null;
-	let work = null, stopping = null, revoking = null;
-	const credentials = new Map(), transports = new Set(), plains = new Set();
+	let work = null, stopping = null, revoking = null, refreshing = null, forgetting = null;
+	const doorClient = createDoorGrantClient({storage: doorStorage, fetch: fetchFn});
+	const credentials = new Map(), transports = new Set(), plains = new Set(), issuances = new Set();
 	const env = () => typeof environment === 'function' ? environment() : environment;
 	const gate = () => workspaceSignInAvailability({environment: env(), qualification});
 	const custodyAvailable = () => device && device.available !== false && ['read', 'keep', 'keepRevocation', 'forget'].every(key => typeof device[key] === 'function');
-	const busy = () => !!(work || stopping || revoking);
+	const busy = () => !!(work || stopping || revoking || forgetting || issuances.size);
 	const status = () => Object.freeze({stage, workspace: selected, issuer: context?.issuer || null,
 		authorized: !!grant && !paused && !needsRevoke && !uncertain && (grant.expiresAt > now() + 30000 || !!grant.refreshToken),
 		busy: busy(), paused, revocationPending: needsRevoke || uncertain, notice, gate: gate(),
@@ -46,8 +48,9 @@ export function createWorkspaceSignInSession({folder = null, fetch: fetchFn, dev
 		return facts;
 	};
 	const binding = () => {
-		let page; try { page = new URL(env().url).origin; } catch { throw fail('config', 'This page has no workspace sign-in origin.'); }
-		return JSON.stringify(['cloudflare-access', page, selected]);
+		const page = URL.parse(env()?.url);
+		if (!page) throw fail('config', 'This page has no workspace sign-in origin.');
+		return JSON.stringify(['cloudflare-access', page.origin, selected]);
 	};
 	const rowKey = row => JSON.stringify([identity(row.context), row.family, row.hint, row.token]);
 	function prune() {
@@ -144,7 +147,13 @@ export function createWorkspaceSignInSession({folder = null, fetch: fetchFn, dev
 		for (const plain of plains) plain.pause();
 		for (const store of transports) store.pause();
 	}
-	async function issue(ticket, operation) {
+	function issue(ticket, operation) {
+		const pending = Promise.resolve().then(() => issueOwned(ticket, operation)); issuances.add(pending);
+		const settled = () => issuances.delete(pending); pending.then(settled, settled);
+		return pending;
+	}
+	async function drainIssuances() { while (issuances.size) await Promise.allSettled([...issuances]); }
+	async function issueOwned(ticket, operation) {
 		active(ticket);
 		prune();
 		if (credentials.size > 126) throw fail('revoke', 'Sign out to confirm removal of earlier workspace grants before continuing.');
@@ -174,13 +183,16 @@ export function createWorkspaceSignInSession({folder = null, fetch: fetchFn, dev
 	function createFamily() {
 		return Array.from(random(16), byte => byte.toString(16).padStart(2, '0')).join('');
 	}
-	async function authority(ticket) {
-		active(ticket); ready();
+	async function authority(ticket, {forceRefresh = false} = {}) {
+		current(ticket); ready();
+		if (refreshing) { await refreshing; active(ticket); return grant.accessToken; }
+		active(ticket);
 		if (!grant) throw fail('auth', 'Sign in to the workspace first.');
-		if (grant.expiresAt <= now() + 30000) {
+		if (forceRefresh || grant.expiresAt <= now() + 30000) {
 			const previous = grant;
 			if (!previous.refreshToken) throw fail('auth', 'Workspace sign-in expired. Sign in again.');
-			await issue(ticket, (client, capture) => client.refresh(context, previous, capture));
+			const pending = refreshing = issue(ticket, (client, capture) => client.refresh(context, previous, capture));
+			try { await pending; } finally { if (refreshing === pending) refreshing = null; }
 		}
 		active(ticket); return grant.accessToken;
 	}
@@ -192,7 +204,7 @@ export function createWorkspaceSignInSession({folder = null, fetch: fetchFn, dev
 				try { const body = JSON.parse(options.body); release = body.action === 'release' && body.name === 'rapier-notes:notes' &&
 					typeof body.id === 'string' && body.id.length <= 256 && Object.keys(body).length === 3; } catch {}
 			}
-			if (!release) active(ticket);
+			if (!release) current(ticket);
 			if (target.origin !== selected || target.username || target.password || target.hash ||
 				!(target.pathname === '/workspace/files' && ['GET', 'HEAD', 'PUT', 'DELETE'].includes(method) ||
 					target.pathname === '/workspace/lease' && method === 'POST') ||
@@ -202,15 +214,24 @@ export function createWorkspaceSignInSession({folder = null, fetch: fetchFn, dev
 			if (!tokenString(accessToken)) throw fail('auth', 'Workspace access is no longer available.');
 			headers.set('Authorization', 'Bearer ' + accessToken);
 			if (!release) active(ticket);
-			const send = async () => {
+			const send = async requestHeaders => {
 				let response;
-				try { response = await fetchFn(target.href, {...options, method, headers, credentials: 'omit', redirect: 'error',
+				try { response = await fetchFn(target.href, {...options, method, headers: requestHeaders, credentials: 'omit', redirect: 'error',
 					cache: 'no-store', referrerPolicy: 'no-referrer'}); }
 				catch { throw Object.assign(fail('network', 'The workspace request failed; its outcome is unconfirmed.'), {unconfirmed: true}); }
 				if (options.signal?.aborted) { try { void response.body?.cancel().catch(() => {}); } catch {} }
 				return response;
 			};
-			const response = options.signal ? await untilAbort(options.signal, send) : await send();
+			let response = options.signal ? await untilAbort(options.signal, () => send(headers)) : await send(headers);
+			const replayable = options.body == null || typeof options.body === 'string' || options.body instanceof Uint8Array || options.body instanceof ArrayBuffer || ArrayBuffer.isView(options.body);
+			if (!release && response.status === 401 && grant?.refreshToken && replayable && !options.signal?.aborted) {
+				await response.body?.cancel().catch(() => {});
+				const refreshed = grant.accessToken === accessToken ? await authority(ticket, {forceRefresh: true}) : await authority(ticket);
+				if (!tokenString(refreshed)) throw fail('auth', 'Workspace access is no longer available.');
+				const retryHeaders = new Headers(options.headers);
+				retryHeaders.set('Authorization', 'Bearer ' + refreshed);
+				response = options.signal ? await untilAbort(options.signal, () => send(retryHeaders)) : await send(retryHeaders);
+			}
 			try { if (!release) active(ticket); if (response.redirected || response.type === 'opaqueredirect' || response.url && response.url !== target.href) throw fail('connection', 'The workspace redirected the file request.'); }
 			catch (error) { await response.body?.cancel().catch(() => {}); throw error; }
 			return response;
@@ -238,10 +259,51 @@ export function createWorkspaceSignInSession({folder = null, fetch: fetchFn, dev
 			announce('signed-in'); return result;
 		} finally { plain?.pause(); plains.delete(plain); store.pause(); transports.delete(store); }
 	}
+	function plainForget() {
+		if (forgetting) return forgetting;
+		if (revoking) throw fail('busy', 'Let the workspace operation finish, or pause it.');
+		if (!folder?.owner) throw fail('config', 'Choose a distinct local Notes folder first.');
+		if (!selected) throw fail('workspace-address', 'Choose the workspace address first.');
+		const target = selected, admitted = bound && {...bound};
+		if (folder.store?.workspaceIdentity?.namespace === 'notes/' && folder.store.workspaceIdentity.origin === target)
+			throw fail('same-destination', 'These notes already use this workspace.');
+		const observed = admitted ? Promise.resolve(admitted) : readSyncState(folder).then(state => state.plain || null);
+		const stopped = pause();
+		forgetting = (async () => {
+			const settled = await Promise.allSettled([observed, stopped]), failed = settled.find(row => row.status === 'rejected');
+			if (failed) throw failed.reason;
+			const expected = settled[0].value;
+			const current = () => { if (selected !== target) throw fail('connection', 'This folder is connected to another destination.'); };
+			current();
+			const destination = await sha256(JSON.stringify(['workspace', target])); current();
+			const kept = (await readSyncState(folder)).plain; current();
+			if (kept) {
+				if (!expected || kept.provider !== 'workspace' || kept.place !== target || kept.destination !== destination ||
+					typeof kept.connectionId !== 'string' || !kept.connectionId || !sameConnection(kept, expected) ||
+					kept.device !== expected.device || JSON.stringify(kept.binding) !== JSON.stringify(expected.binding))
+					throw fail('connection', 'This folder is connected to another destination.');
+				const guard = async () => {
+					current();
+					const saved = (await readSyncStateBytes(folder.store)).state.plain;
+					if (!sameConnection(saved, kept) || saved.device !== kept.device || JSON.stringify(saved.binding) !== JSON.stringify(kept.binding))
+						throw fail('connection', 'This folder is connected to another destination.');
+					current();
+				};
+				const plain = createPlainSession({folder, store: {place: target + '/notes'}, provider: kept.provider, place: kept.place,
+					device: kept.device, destination: kept.destination, binding: kept.binding, connectionId: kept.connectionId,
+					cards: false, now, guard});
+				await doorClient.revoke({connection: kept, quiet: true});
+				await plain.forget({connectionId: kept.connectionId}); current();
+			}
+			bound = null;
+			return null;
+		})().finally(() => { forgetting = null; onChange(status()); });
+		onChange(status()); return forgetting;
+	}
 	function pause() {
 		interrupt(); paused = true;
 		if (stopping) return stopping;
-		stopping = (async () => { try { await work; } catch {} if (!needsRevoke && !revoking) announce('paused'); return status(); })()
+		stopping = (async () => { try { await work; } catch {} await drainIssuances(); if (!needsRevoke && !revoking) announce('paused'); return status(); })()
 			.finally(() => { stopping = null; onChange(status()); });
 		return stopping;
 	}
@@ -253,6 +315,9 @@ export function createWorkspaceSignInSession({folder = null, fetch: fetchFn, dev
 		revoking = (async () => {
 			try { await work; } catch {}
 			try { await stopping; } catch {}
+			try { await forgetting; } catch {}
+			await drainIssuances();
+			await doorClient.revoke({connection: bound, quiet: true});
 			await inspect(); pending = null; grant = null; await save();
 			for (const [key, row] of [...credentials].sort((a, b) => (a[1].hint === 'refresh_token' ? -1 : 1) - (b[1].hint === 'refresh_token' ? -1 : 1))) {
 				const client = createWorkspaceOAuth({fetch: fetchFn, now});
@@ -305,10 +370,21 @@ export function createWorkspaceSignInSession({folder = null, fetch: fetchFn, dev
 			announce('signed-in'); return status();
 		}),
 		plainConnect: () => run(ticket => plainRun(ticket, async plain => { await plain.connect(); active(ticket); return plain.syncNow(); }, true)),
-		plainSyncNow: () => run(ticket => plainRun(ticket, plain => plain.syncNow())),
+		async plainPending() {
+			if (!folder) return {notes: 0, pictures: 0, recordings: 0, files: 0, removals: 0, bytes: 0, total: 0};
+			const value = (await readSyncState(folder)).plain;
+			if (!value || value.provider !== 'workspace') return {notes: 0, pictures: 0, recordings: 0, files: 0, removals: 0, bytes: 0, total: 0};
+			return createPlainSession({folder, store: {place: value.binding?.storePlace || value.place, pause: () => Promise.resolve()}, provider: value.provider, place: value.place, device: value.device, connectionId: value.connectionId, destination: value.destination, binding: value.binding}).pending();
+		},
+		plainSyncNow: ({onProgress = null} = {}) => run(ticket => plainRun(ticket, plain => plain.syncNow({onProgress}))),
+		syncHistory: (options = {}) => run(ticket => plainRun(ticket, plain => plain.syncHistory(options))),
+		readNoteHistory: (options = {}) => run(ticket => plainRun(ticket, plain => plain.readNoteHistory(options))),
+		restoreNoteHistoryMedia: (options = {}) => run(ticket => plainRun(ticket, plain => plain.restoreNoteHistoryMedia(options))),
+		removedNotes: (options = {}) => run(ticket => plainRun(ticket, plain => plain.removedNotes(options))),
+		restoreRemovedNote: target => run(ticket => plainRun(ticket, plain => plain.restoreRemovedNote(target))),
 		conflicts: () => run(ticket => plainRun(ticket, plain => plain.conflicts())),
 		resolve: choice => run(ticket => plainRun(ticket, plain => plain.resolve(choice))),
-		plainForget: () => run(ticket => plainRun(ticket, plain => plain.forget({connectionId: bound?.connectionId}))),
+		plainForget,
 		pause,
 		async resume() {
 			if (busy()) throw fail('busy', 'Let the paused operation finish.');
@@ -319,6 +395,35 @@ export function createWorkspaceSignInSession({folder = null, fetch: fetchFn, dev
 				else announce(pending ? 'authorizing' : selected ? 'selected' : 'unselected');
 				return status();
 			});
+		},
+		doorStatus({doorOrigin, refresh = false} = {}) {
+			return (async () => {
+				const kept = bound || (folder?.store ? (await readSyncStateBytes(folder.store)).state.plain : null);
+				if (!kept || kept.provider !== 'workspace') return {granted: false, code: null, ownerBound: false, paired: false};
+				return doorClient.status(kept, {doorOrigin, refresh});
+			})();
+		},
+		grantDoor({doorOrigin} = {}) {
+			return run(async ticket => {
+				const kept = bound || (await readSyncStateBytes(folder.store)).state.plain; active(ticket);
+				if (!kept || kept.provider !== 'workspace') throw fail('connection', 'Connect the local folder first.');
+				const tok = await authority(ticket); active(ticket);
+				const payload = {
+					provider: 'workspace',
+					place: kept.place || selected,
+					marker: null,
+					storePlace: kept.binding?.storePlace || null,
+					settings: {endpoint: selected, ...(kept.binding?.workspaceId ? {workspaceId: kept.binding.workspaceId} : {})},
+					token: {accessToken: tok, ...(grant?.refreshToken ? {refreshToken: grant.refreshToken} : {}), ...(Number.isFinite(grant?.expiresAt) ? {expiresAt: grant.expiresAt} : {}), ...(context ? {context} : {})},
+				};
+				return doorClient.grant({connection: kept, payload, doorOrigin});
+			});
+		},
+		revokeDoor({doorOrigin} = {}) {
+			return (async () => {
+				const kept = bound || (folder?.store ? (await readSyncStateBytes(folder.store)).state.plain : null);
+				return doorClient.revoke({connection: kept, doorOrigin});
+			})();
 		},
 		signOut,
 	});

@@ -45,6 +45,8 @@ export interface DecodeOptions extends Partial<DecodeLimits> {
   renderSpotColors?: boolean;
   /** Also return the float32 color planes beside RGBA. Default false: planes is []. */
   planes?: boolean;
+  /** Return extraChannels as typed planes (Uint8Array up to 8-bit uint, Uint16Array for 9-16-bit uint, Float32Array for float or wider uint) with named channel types. Default false. */
+  extraChannels?: boolean;
   /** Decode only this rectangle of the picture as returned (after orientation when applyOrientation): whole pixels inside
    * it. The result, every frame and its planes are the rectangle, equal to the same pixels of a whole decode. Groups outside the rectangle are skipped where the file's layout allows.
    * Some compositing features require a whole-frame decode before cropping. */
@@ -82,6 +84,19 @@ export interface DecodedColorEncoding {
   iccSpace?: string | null;
   [key: string]: unknown;
 }
+export type DecodedExtraChannelType = 'alpha' | 'depth' | 'spot' | 'selection' | 'black' | 'cfa' | 'thermal' | 'unknown' | 'optional';
+export interface DecodedExtraChannelPlane {
+  type: DecodedExtraChannelType;
+  name: string;
+  data: Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer> | Float32Array<ArrayBuffer>;
+  width: number;
+  height: number;
+  bitDepth: number;
+  sampleFormat: 'uint' | 'float32';
+  alphaPremultiplied?: boolean;
+  spotColor?: [number, number, number, number];
+  cfaChannel?: number;
+}
 export interface DecodedExtraChannel {
   /** JPEG XL extra-channel enum: alpha 0, depth 1, spot 2, selection 3, black 4, CFA 5, thermal 6, optional 15, nonoptional 16. */
   type: number;
@@ -96,7 +111,7 @@ export interface DecodedExtraChannel {
   /** Normalized full-resolution samples. Float inputs retain their floating range. */
   data: Float32Array;
 }
-export interface DecodedFrame {
+export interface DecodedFrame<E extends boolean = false> {
   width: number;
   height: number;
   /** Interleaved RGBA by default, or interleaved raw components (1 gray, 3 RGB/XYB, or 4 CMYK) when components is true. Integer outputs scale normalized channels to 255 or 65535 and clip. Float output is not clipped. */
@@ -106,7 +121,7 @@ export interface DecodedFrame {
   components?: 1 | 3 | 4;
   /** With planes: true, normalized color planes in the selected output space, before RGBA conversion, unassociation or spot rendering. Else []. */
   planes: Float32Array[];
-  extraChannels: DecodedExtraChannel[];
+  extraChannels: (E extends true ? DecodedExtraChannelPlane : DecodedExtraChannel)[];
   colorEncoding: DecodedColorEncoding;
   icc: Uint8Array | null;
   /** RGBA color meaning. Native XYB and non-RGB/gray ICC spaces are converted to sRGB for the RGBA array. */
@@ -123,9 +138,9 @@ export interface DecodedFrame {
 }
 export interface DecodedBox {type: string; data: Uint8Array; compressed: boolean}
 export interface DecodedAnimation {numerator: number; denominator: number; loops: number; timecodes: boolean}
-export interface DecodedImage extends DecodedFrame {
-  frames: DecodedFrame[];
-  preview: DecodedFrame | null;
+export interface DecodedImage<E extends boolean = false> extends DecodedFrame<E> {
+  frames: DecodedFrame<E>[];
+  preview: DecodedFrame<E> | null;
   /** Original EXIF-style orientation, 1 through 8. */
   orientation: number;
   orientationApplied: boolean;
@@ -150,4 +165,4 @@ export interface DecodedImage extends DecodedFrame {
   };
 }
 /** Decode a complete bare JPEG XL codestream or ISOBMFF container. Throws on malformed input or a configured resource limit. */
-export function decode(bytes: Uint8Array, options?: DecodeOptions): DecodedImage;
+export function decode<E extends boolean = false>(bytes: Uint8Array, options?: DecodeOptions & {extraChannels?: E}): DecodedImage<E>;

@@ -46,7 +46,7 @@ export function openFontLibrary({catalog, library, manifest: manifestPin, readJs
 	// Search reads the name, and a curated family's line and tags too: "code" finds the monospace faces made for it.
 	const words = new Map(families.map(family => [family.id, fold([family.name, family.curation?.description, ...(family.curation?.tags || [])].filter(Boolean).join(' '))]));
 	const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; };
-	const overlay = el('div', 'settings-overlay rapier-font-overlay open'), panel = el('section', 'settings-panel rapier-pop rapier-font-sheet rapier-font-library');
+	const overlay = el('dialog', 'settings-overlay rapier-font-overlay open'), panel = el('section', 'settings-panel rapier-pop rapier-font-sheet rapier-font-library');
 	panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-labelledby', 'rapier-font-library-title');
 	const body = el('div', 'settings-panel__body'), title = el('h2', 'settings-panel__title', 'Font library'); title.id = 'rapier-font-library-title';
 	const search = el('input', 'navigator-outline-filter rapier-font-search');

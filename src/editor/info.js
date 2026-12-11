@@ -5,20 +5,18 @@ function _rapierOpenInfoSheet(kind) {
   }
   const content = {
     share: ['share',
-      'HTML PAGE: printable, and editable in Rapier.',
-      'AUTHORS: shares who wrote what, with their names.',
-      'HISTORY: shares every version, including deleted text.',
-      'Authors and history start off for each new share.',
-      'IMAGE COMPATIBILITY MODE: pictures any browser can show. Much larger files.',
-      'Shared files are not encrypted.'],
-    copy: ['copy',
-      'FORMATTED — Keeps headings, lists, links and tables.',
-      'MARKDOWN — Original text and document details.',
-      'PLAIN TEXT — Just the words.',
-      'PANDOC AND QUARTO — Adjusts copied Markdown for these tools.'],
-    'export-html': ['html',
+      'SHARE DOCUMENT — Sends this document through your device’s share.',
+      'COPY DOCUMENT — Copies it as it reads, with its headings, lists, links and tables.'],
+    export: ['export',
+      'Each export writes a new file. Save keeps your document’s own file.',
+      'WORD, PDF, TEXT, MARKDOWN — For other apps, printing and plain text.',
+      'HTML PAGE — Printable, and editable in Rapier. AUTHORS shares who wrote what, with their names. HISTORY shares every version, including deleted text. Both start off each time. IMAGE COMPATIBILITY MODE: pictures any browser can show. Much larger files.',
       'PUBLISHING HTML — Website content, without Rapier’s styling.',
-      'STANDALONE WEB PAGE — Offline, printable; reopen in Rapier to edit.'],
+      'PORTABLE EDITOR — Rapier with your document inside, in one file. Opens in any browser offline.',
+      'QUOTE CARD — Turns selected text into a picture.',
+      'COPY MARKDOWN — Original text and document details. PANDOC AND QUARTO adjusts it for these tools.',
+      'COPY PLAIN TEXT — Just the words.',
+      'YOUR AGENT — Hands the document to your AI assistant.'],
     code: ['code',
       'STANDARD / ACCENT — Usual or accent colors.',
       'CHECKERBOARD — Shades alternate lines. DIM / 100% changes shading.',
@@ -26,7 +24,11 @@ function _rapierOpenInfoSheet(kind) {
       'WRAPPING — Fits long lines onscreen.',
       'TRUNCATE / RESIZE — Cuts or shrinks long line numbers.',
       'Your file stays unchanged.'],
-    pro: window.RapierPlatform?.environment?.id === 'windows' ? ['pro',
+    pro: window.RapierPlatform?.environment?.id === 'web' ? ['pro',
+      'Website: one lifetime purchase of ' + globalThis.RapierProducts.WEB_PRO_PRICE + '. No subscription.',
+      'Pro includes: ' + _rapierProFeaturesHere().map(feature => feature.name).join(', ') + '.',
+      'RESTORE PURCHASE — Your email and the receipt number from your receipt, or your license key.']
+    : window.RapierPlatform?.environment?.id === 'windows' ? ['pro',
       'Windows: one lifetime Microsoft Store purchase; no subscription.',
       'Pro includes: ' + _rapierProFeaturesHere().map(feature => feature.name).join(', ') + '.',
       'RESTORE PURCHASE — Use the Microsoft account you bought with.'] : ['pro',
@@ -93,25 +95,3 @@ function _rapierOpenInfoSheet(kind) {
     void _rapierNotesPart?.storageAnswer(false);
   }
 }
-function _rapierInfoSheetShow(title, lines) {
-  const overlay = _rapierUi.refs.infoOverlay, sheet = overlay.querySelector('.info-action-sheet');
-  overlay.querySelector('#info-sheet-title').textContent = title;
-  const body = overlay.querySelector('.info-action-body'), list = document.createElement('ul');
-  list.append(...lines.map(text => {
-    const item = document.createElement('li'); item.textContent = text; return item;
-  }));
-  body.replaceChildren(list);
-  sheet.scrollTop = 0;
-  openDialog(overlay, {panel: '.info-action-sheet', noautofocus: true});
-  sheet.focus({preventScroll: true});
-  return list;
-}
-
-const _rapierInfoOverlay = document.getElementById('info-overlay');
-_rapierInfoOverlay.addEventListener('click', event => {
-  if (event.target === _rapierInfoOverlay || event.target.closest('[data-info-close]')) closeDialog(_rapierInfoOverlay);
-});
-_rapierInfoOverlay.addEventListener('keydown', event => {
-  event.stopPropagation();
-  if (event.key === 'Escape') { event.preventDefault(); closeDialog(_rapierInfoOverlay); }
-});

@@ -1,38 +1,5 @@
-function _rapierSeenRecord(text, name, meta = null) {
-	if (text && typeof text === 'object' && typeof text.read === 'function') return Object.freeze({ ..._rapierReviewRoot(name, meta), view: text });
-	return Object.freeze({ ..._rapierReviewRoot(name, meta), text: String(text == null ? '' : text) });
-}
-
-function _rapierReviewText(root) {
-	if (!root) return null;
-	if (typeof root.text === 'string') return root.text;
-	if (root.view) return root.view.read();
-	if (root.stateId && root.stateId === _rapierHistoryStateId()) return _rapierSourceText();
-	const reconstructed = _rapierJournalTextAt(root.revision);
-	if (reconstructed != null) return reconstructed;
-	if (root.integrity) {
-		const current = _rapierSourceText();
-		const actual = _rapierTextIntegrity(current);
-		if (actual.chars === root.integrity.chars && actual.fnv === root.integrity.fnv &&
-				actual.adler === root.integrity.adler) return current;
-	}
-	return null;
-}
-
-const _RAPIER_SEEN_LOST_LINE = 'changes since your last look could not be recovered';
-function _rapierSeenRestoreNotice(notice, outcome, deltaAvailable, tier) {
-	let value = notice || null;
-	if (tier === 3) return value;
-	if (deltaAvailable) {
-		if (!value) value = { tier: 2, title: 'recovered document', subtitle: '' };
-		value.delta = { available: true };
-	}
-	if (outcome && outcome.lost && tier !== 3) {
-		if (value) value.baselineLost = true;
-		else value = { tier: 2, title: _RAPIER_SEEN_LOST_LINE, subtitle: '' };
-	}
-	return value;
-}
+// SPDX-License-Identifier: AGPL-3.0-only
+(() => {
 function _rapierScopeOwns(scope, actor, transport) {
 	return !!scope && !!actor && scope.kind === actor.kind && scope.id === actor.id &&
 		scope.transport === (transport === 'webmcp' ? 'webmcp' : 'platform');
@@ -53,7 +20,7 @@ function _rapierSinceOpenClear() {
 	document.querySelectorAll(':is(#editor-blocks, #editor-blocks > .block-sleep-group) > .block-wrapper[data-seen-unit]')
 		.forEach(node => { delete node.dataset.seenUnit; });
 }
-function _rapierSinceOpenClose() {
+function _rapierSinceOpenCloseImpl() {
 	if (_rapierSinceOpen.timer) clearTimeout(_rapierSinceOpen.timer);
 	_rapierSinceOpen.timer = null;
 	if (_rapierSinceOpen.refreshTimer) clearTimeout(_rapierSinceOpen.refreshTimer);
@@ -140,7 +107,7 @@ function _rapierSinceOpenRender(result) {
 async function _rapierSinceOpenProject() {
 	const baseline = rapier.review.seen;
 	const baselineText = _rapierReviewText(baseline);
-	if (baselineText == null) { _rapierSinceOpenClose(); return; }
+	if (baselineText == null) { _rapierSinceOpenCloseImpl(); return; }
 	const current = _rapierGetCanonicalText();
 	_rapierSinceOpen.units = null;
 	const jobId = ++_rapierSinceOpen.jobId;
@@ -165,6 +132,14 @@ async function _rapierSinceOpenProject() {
 		_rapierSinceOpen.worker = null;
 		finish(_rapierCompareWorkerMain(request));
 	};
+	if (String(baselineText == null ? '' : baselineText) === String(current == null ? '' : current)) {
+		finish({ status: 'same', oldCount: 0, newCount: 0, additions: 0, deletions: 0, diff: {edits: [], changes: []}, hunks: [], items: [] });
+		return;
+	}
+	if (typeof _rapierCompareWorkerMain !== 'function' && typeof RapierParts !== 'undefined' && RapierParts.has('compare')) {
+		await RapierParts.need('compare');
+		if (jobId !== _rapierSinceOpen.jobId) return;
+	}
 	const admission = _rapierCompareAdmission(baselineText, current);
 	const onPage = () => _rapierCompareOnPage(() => jobId === _rapierSinceOpen.jobId, request, finish);
 	if (admission.same) {
@@ -198,31 +173,20 @@ async function _rapierSinceOpenProject() {
 	};
 	worker.postMessage({ ...request, jobId: 'since:' + jobId });
 }
-function _rapierSinceOpenRefresh() {
+function _rapierSinceOpenRefreshImpl() {
 	if (!_rapierSinceOpenWanted()) return;
-	if (!_rapierSinceOpenAvailable()) { _rapierSinceOpenClose(); return; }
+	if (!_rapierSinceOpenAvailable()) { _rapierSinceOpenCloseImpl(); return; }
 	if (_rapierSinceOpen.refreshTimer) clearTimeout(_rapierSinceOpen.refreshTimer);
 	_rapierSinceOpen.refreshTimer = setTimeout(() => {
 		_rapierSinceOpen.refreshTimer = 0;
 		if (!_rapierSinceOpenWanted()) return;
-		if (!_rapierSinceOpenAvailable()) { _rapierSinceOpenClose(); return; }
+		if (!_rapierSinceOpenAvailable()) { _rapierSinceOpenCloseImpl(); return; }
 		if (_rapierMutationBarrierActive() || rapier.composition.block || rapier.composition.source ||
 				!_rapierHistoryIsComplete()) return;
 		_rapierSinceOpenProject();
 	}, _RAPIER_SINCE_OPEN_REFRESH_MS);
 }
 const _RAPIER_SEEN_DWELL_MS = 1000;
-const _RAPIER_SEEN_LEDGER_LIMIT = 4096;
-const _RAPIER_SEEN_UNNAMED = '';
-function _rapierSeenDigest(text) { return _rapierSpliceHash(String(text == null ? '' : text)); }
-function _rapierSeenBound(ledger) {
-	while (ledger.size > _RAPIER_SEEN_LEDGER_LIMIT) ledger.delete(ledger.keys().next().value);
-}
-function _rapierSeenSpend() {
-	rapier.review.moved.clear();
-	rapier.review.shown.clear();
-	rapier.review.decided = null;
-}
 function _rapierSeenWitnessBlocks(ids, digest) {
 	for (const id of ids) {
 		rapier.review.moved.delete(String(id));
@@ -244,7 +208,7 @@ function _rapierSeenHandSaw(ids) {
 		return _rapierSeenWhole([[shown.lo, shown.hi]], shown.height);
 	});
 }
-function _rapierSeenRecordTransaction(transaction) {
+function _rapierSeenRecordTransactionImpl(transaction) {
 	globalThis.RapierChanges?.schedule();
 	const ids = (transaction.affectedBlockIds || []).map(String);
 	const decided = rapier.review.decided;
@@ -273,10 +237,10 @@ function _rapierSeenRecordTransaction(transaction) {
 		rapier.review.moved.set(_RAPIER_SEEN_UNNAMED, owner);
 	}
 
-	_rapierSinceOpenRefresh();
+	_rapierSinceOpenRefreshImpl();
 	if (transaction.actor.kind === 'agent') srAnnounce('Agent changed the document.');
 }
-function _rapierSeenUndelivered(scope = null) {
+function _rapierSeenUndeliveredImpl(scope = null) {
 	if (!_rapierSinceOpenAvailable()) return null;
 	const units = _rapierSinceOpen.units;
 
@@ -302,9 +266,9 @@ function _rapierSeenUndelivered(scope = null) {
 	}
 	return count;
 }
-function _rapierSeenAwaiting() {
+function _rapierSeenAwaitingImpl() {
 	if (!rapier.review.moved.size) return false;
-	const count = _rapierSeenUndelivered();
+	const count = _rapierSeenUndeliveredImpl();
 	return count == null ? true : count > 0;
 }
 const _rapierSeenDelivery = Object.seal({
@@ -315,7 +279,7 @@ function _rapierSeenDrop() {
 	clearTimeout(_rapierSeenDelivery.timer);
 	_rapierSeenDelivery.timer = 0;
 }
-function _rapierSeenViewMovedByAgent() {
+function _rapierSeenViewMovedByAgentImpl() {
 	_rapierSeenDelivery.moved = true;
 	_rapierSeenDrop();
 }
@@ -335,7 +299,7 @@ function _rapierSeenWhole(spans, height) {
 function _rapierSeenHeld(cover, lo, hi) {
 	cover.held = cover.held.concat([[lo, hi]]).sort((a, b) => a[0] - b[0])
 		.reduce((held, span) => {
-			const last = held[held.length - 1];
+			const last = held.at(-1);
 			if (last && span[0] <= last[1] + _RAPIER_SEEN_EDGE_PX) last[1] = Math.max(last[1], span[1]);
 			else held.push(span.slice());
 			return held;
@@ -347,7 +311,7 @@ function _rapierSeenPending(unit) {
 	const witness = rapier.review.shown.get(unit);
 	return !witness || (witness.digest !== null && witness.digest !== units.get(unit));
 }
-function _rapierSeenSweep() {
+function _rapierSeenSweepImpl() {
 	const root = document.getElementById('editor-blocks');
 	if (!root) return;
 	clearTimeout(_rapierSeenDelivery.timer);
@@ -396,7 +360,7 @@ function _rapierSeenSweep() {
 		}
 	}
 	for (const [unit, covered] of whole) if (covered) _rapierSeenDeliver(unit);
-	if (wait > 0) _rapierSeenDelivery.timer = setTimeout(_rapierSeenSweep, wait);
+	if (wait > 0) _rapierSeenDelivery.timer = setTimeout(_rapierSeenSweepImpl, wait);
 }
 function _rapierSeenDeliver(unit) {
 	if (!_rapierSeenPending(unit)) return false;
@@ -404,7 +368,7 @@ function _rapierSeenDeliver(unit) {
 	rapier.review.shown.delete(unit);
 	rapier.review.shown.set(unit, { digest: _rapierSinceOpen.units.get(unit), at: _rapierNow() });
 	_rapierSeenBound(rapier.review.shown);
-	_rapierAgentBarRender();
+	if (typeof _rapierAgentBarRender === 'function') _rapierAgentBarRender();
 	globalThis.RapierAgentBrowser?.contextChanged('review');
 	return true;
 }
@@ -416,7 +380,7 @@ function _rapierSeenObserve() {
 		_rapierSeenDelivery.observer = null;
 	}
 	if (!_rapierSeenDelivery.observer) {
-		_rapierSeenDelivery.observer = new IntersectionObserver(_rapierSeenSweep,
+		_rapierSeenDelivery.observer = new IntersectionObserver(_rapierSeenSweepImpl,
 			{ root: host, threshold: [0, 0.5] });
 	}
 	if (!_rapierSeenDelivery.hands) {
@@ -424,7 +388,7 @@ function _rapierSeenObserve() {
 		const acted = event => {
 			if (event.isTrusted !== true) return;
 			_rapierSeenDelivery.moved = false;
-			_rapierSeenSweep();
+			_rapierSeenSweepImpl();
 		};
 		const options = { capture: true, passive: true };
 
@@ -443,7 +407,7 @@ function _rapierSeenObserve() {
 			{ digest: null, height: 0, held: [], lo: 0, hi: 0, since: 0 });
 		_rapierSeenDelivery.observer.observe(element);
 	}
-	_rapierSeenSweep();
+	_rapierSeenSweepImpl();
 }
 function _rapierSeenRelease() {
 	if (_rapierSeenDelivery.observer) _rapierSeenDelivery.observer.disconnect();
@@ -452,3 +416,14 @@ function _rapierSeenRelease() {
 	_rapierSeenDrop();
 	_rapierSeenDelivery.watched.clear();
 }
+	_rapierSeenPart = Object.freeze({
+		close: _rapierSinceOpenCloseImpl,
+		refresh: _rapierSinceOpenRefreshImpl,
+		recordTransaction: _rapierSeenRecordTransactionImpl,
+		undelivered: _rapierSeenUndeliveredImpl,
+		awaiting: _rapierSeenAwaitingImpl,
+		viewMovedByAgent: _rapierSeenViewMovedByAgentImpl,
+		sweep: _rapierSeenSweepImpl,
+	});
+	if (_rapierSinceOpenWanted()) _rapierSinceOpenProject();
+})();

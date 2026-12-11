@@ -26,7 +26,8 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKNavi
     init(web: URL) throws {
         self.web = web
         let json = try JSONSerialization.jsonObject(with: Data(contentsOf: web.appendingPathComponent("headers.json")))
-        headers = (json as? [String: String]) ?? [:]
+        guard let headers = json as? [String: String] else { throw CocoaError(.coderReadCorrupt) }
+        self.headers = headers
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -38,11 +39,11 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKNavi
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { onNavigated?() }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        onFailed?(JXLError(code: "JXL_BRIDGE", message: "The page did not load: \(error.localizedDescription)"))
+        onFailed?(JXLError(code: "JXL_BRIDGE", message: "encoder.html did not load: \(error.localizedDescription)"))
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        onFailed?(JXLError(code: "JXL_BRIDGE", message: "The page did not load: \(error.localizedDescription)"))
+        onFailed?(JXLError(code: "JXL_BRIDGE", message: "encoder.html did not load: \(error.localizedDescription)"))
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -61,9 +62,13 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKNavi
             return finish(task, url, 204, "text/plain", Data())
         }
         let name = parts.isEmpty ? "encoder.html" : parts.joined(separator: "/")
-        // A page that cannot be served fails its navigation, so the start is refused rather than left waiting.
-        if name == "encoder.html", served[name] == nil, !FileManager.default.fileExists(atPath: web.appendingPathComponent(name).path) {
-            return task.didFailWithError(URLError(.fileDoesNotExist))
+        // A page that cannot be read fails its navigation, so the start is refused rather than left waiting.
+        if name == "encoder.html" {
+            guard task.request.httpMethod == "GET",
+                  let data = try? Data(contentsOf: served[name] ?? web.appendingPathComponent(name)) else {
+                return task.didFailWithError(URLError(.fileDoesNotExist))
+            }
+            return finish(task, url, 200, Self.mime(name), data)
         }
         guard task.request.httpMethod == "GET", !parts.contains(".."), !parts.contains("."), !name.contains("\\"), name != "headers.json",
               let data = try? Data(contentsOf: served[name] ?? web.appendingPathComponent(name)) else {
@@ -85,9 +90,10 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKNavi
     }
 
     private static func mime(_ name: String) -> String {
-        switch (name as NSString).pathExtension {
+        switch (name as NSString).pathExtension.lowercased() {
         case "html": return "text/html; charset=utf-8"
         case "mjs", "js": return "text/javascript; charset=utf-8"
+        case "wasm": return "application/wasm"
         default: return "text/plain; charset=utf-8"
         }
     }

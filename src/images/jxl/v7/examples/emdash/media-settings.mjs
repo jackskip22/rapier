@@ -1,4 +1,7 @@
-export const DEFAULTS = {quality: 90, exact: false, effort: 7, maxKilobytes: 0,
+import codecPackage from 'rapier-jxl/package.json' with {type: 'json'};
+const {emdash} = codecPackage.jpegxlDefaults.products;
+export const VERSION = codecPackage.version;
+export const DEFAULTS = {quality: emdash.fidelity.quality, exact: false, effort: emdash.effort, maxKilobytes: 0,
   widths: [640, 750, 828, 960, 1080, 1280, 1600, 1920]};
 
 export function settings(value) {

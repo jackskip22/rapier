@@ -1,6 +1,6 @@
 import {feature, pixels, same, assert} from './helpers.mjs';
 export async function run({dist, observe}) {
-  const {encode} = await feature(dist), {decode} = await feature(dist, 'decode'), {format} = await feature(dist, 'format');
+  const {encode} = await feature(dist, 'max'), {decode} = await feature(dist, 'decode'), {format} = await feature(dist, 'format');
   const eight = pixels(7, 5), sixteen = {width: 7, height: 5, data: Uint16Array.from(eight.data, n => n * 257)};
   const integer = await encode({...sixteen, bitDepth: 16}, {fidelity: 'exact', effort: 1});
   same((await decode(integer.bytes)).data, sixteen.data);

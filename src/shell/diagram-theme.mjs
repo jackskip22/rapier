@@ -307,7 +307,7 @@ export function presentPele(svg, runtime, animated = new Map(), id = 'rapier-anc
 				const center = Number(box.getAttribute('x')) + Number(box.getAttribute('width')) / 2;
 				box.setAttribute('x', String(Math.round((center - widest / 2) * 100) / 100)); box.setAttribute('width', String(widest));
 			}
-			const view = (drawing.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number), right = shift + centers[centers.length - 1] + widest / 2 + 16;
+			const view = (drawing.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number), right = shift + centers.at(-1) + widest / 2 + 16;
 			if (view.length === 4 && right > view[0] + view[2]) {
 				view[2] = right - view[0]; drawing.setAttribute('viewBox', view.join(' '));
 				if (Number(drawing.getAttribute('width'))) drawing.setAttribute('width', String(view[2]));
@@ -409,7 +409,7 @@ export function presentPele(svg, runtime, animated = new Map(), id = 'rapier-anc
 	};
 	const ends = line => {
 		const numbers = (line.getAttribute('d') || '').match(/-?[\d.]+(?:e-?\d+)?/g)?.map(Number) || [];
-		return numbers.length >= 4 ? [numbers[0], numbers[1], numbers[numbers.length - 2], numbers[numbers.length - 1]] : null;
+		return numbers.length >= 4 ? [numbers[0], numbers[1], numbers[numbers.length - 2], numbers.at(-1)] : null;
 	};
 	const ribbon = new Map([...drawing.querySelectorAll('.pele-sankey-node')].map(node => [node.getAttribute('data-id'), node.getAttribute('fill')]));
 	for (const link of drawing.querySelectorAll('.pele-sankey-link')) {

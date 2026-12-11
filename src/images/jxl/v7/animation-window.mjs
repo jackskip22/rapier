@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {ANIMATION_FORM, ANIMATION_PLAIN, additiveBytes, codedModes} from '../animation-frames.mjs';
+import {animOpt} from '../photo-quality-table.mjs';
 import {windowJoin} from '../animation-join.mjs';
 import {readImageHeader} from '../framing.mjs';
 import {check, fail} from './primitives.mjs';
@@ -25,7 +26,18 @@ export async function codeWindows(source, codec, code, hooks) {
 }
 async function codeTwice(source, codec, code, hooks) {
   const first = await codeOnce(source, codec, code, hooks);
-  if (!first.unprovable) return first;
+  if (first.exactWhole) {
+    await source.restart();
+    return codeOnce(source, {...codec, quality: 100, qualityIntent: undefined}, code, hooks);
+  }
+  if (!first.unprovable) {
+    if (first.checkExact && !first.exact && animOpt()) {
+      await source.restart();
+      const exact = await codeOnce(source, {...codec, quality: 100, qualityIntent: undefined}, code, hooks);
+      if (exact.bytes.length <= first.bytes.length) return exact;
+    }
+    return first;
+  }
   await source.restart();
   const exact = await codeOnce(source, {...codec, quality: 100, qualityIntent: undefined}, code, hooks);
   return {...exact, unproved: first.unprovable};
@@ -49,7 +61,7 @@ async function codeOnce(source, codec, code, {signal, onProgress, ...hooks}) {
   const size = windowSize(source, codec);
   const join = windowJoin(loops), durations = [];
   let windows = 0;
-  let window = [], next = await source.next(), read = 0, exact = true, form, measurements = [], unproved = [], before = 0;
+  let window = [], next = await source.next(), read = 0, exact = true, form, measurements = [], unproved = [], before = 0, checkExact = false;
   if (!next) throw fail('JXL_INPUT', 'video frames: missing');
   admitFrame(next, width, height);
   const report = onProgress && ((from, to) => fraction => onProgress(Math.min(0.99, from + (to - from) * fraction)));
@@ -73,6 +85,8 @@ async function codeOnce(source, codec, code, {signal, onProgress, ...hooks}) {
     check(signal);
     if (!windows) {
       exact = answer.exact;
+      if (exact && codec.quality < 100 && animOpt()) return {exactWhole: true};
+      if (answer.checkExact) checkExact = true;
       form = {...form, alpha: readImageHeader(answer.bytes, {}).alpha, ...(!exact && {mode: codedModes.get(answer.bytes) ?? ((codec.colorSpace ?? 'srgb') === 'srgb' ? 'xyb' : 'ycbcr')})};
     } else if (!exact && answer.exact) {
       const frames = answer.unproved?.length ? answer.unproved.map(({frame}) => before + frame) : window.map((_, k) => before + k);
@@ -86,5 +100,5 @@ async function codeOnce(source, codec, code, {signal, onProgress, ...hooks}) {
     window = []; read = at;
     if (last) break;
   }
-  return {bytes: join.finish(), exact, measurements: exact ? [] : measurements, durations, ...(unproved.length && {unproved})};
+  return {bytes: join.finish(), exact, measurements: exact ? [] : measurements, durations, ...(unproved.length && {unproved}), ...(checkExact && {checkExact})};
 }

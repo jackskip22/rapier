@@ -29,7 +29,7 @@ const copyScore = saved => ({ssimulacra2: saved[0], nativeScores: {package: save
 
 function fixedDct8(image, width, height) {
   if (!image || image.width !== width || image.height !== height || image.ycbcr !== false || image.cflBase !== 1
-      || image.orientation !== 1 || image.quantScale !== 256 || image.alpha || image.epf !== undefined || image.epfIterations !== undefined
+      || image.orientation !== 1 || image.quantScale !== 256 || image.alpha || image.epf !== undefined || image.sharpness !== undefined || image.epfIterations !== undefined
       || image.gaborish !== undefined || image.lazyStrategy || !image.strategyData || image.components?.length !== 3) return false;
   const stride = Math.ceil(width / 8), rows = Math.ceil(height / 8), n = stride * rows;
   if (!(image.quantFields instanceof Uint16Array) || image.quantFields.length !== n

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MIT
+import {checkField, admitUnknown, POS_INT_RULE, BOOL_RULE, VARIANT_OUTPUT_TABLE} from './options-table.mjs';
+import {ENCODE_DEFAULTS} from './defaults.mjs';
 import {encodeOptions} from './encode-options.mjs';
 import {featureless} from './first-region-option.mjs';
-import {own} from './ownership.mjs';
-import {fail, snapshotOptions, snapshotArray, pixelLimit, unknownOption} from './primitives.mjs';
+import {own, dimensions, record} from './ownership.mjs';
+import {fail, snapshotOptions, snapshotArray, pixelLimit, rejectOptionSymbols, unknownOption} from './primitives.mjs';
 import {isPlainRecord} from './records.mjs';
 import {outputSides} from './preparation-sides.mjs';
 
 export function fitOptions(value, admitEncode = encodeOptions) {
-  const {maxBytes, fidelity = {quality: 90}, ...encode} = featureless(snapshotOptions(value));
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
-    throw fail('JXL_OPTIONS', 'maxBytes: positive integer');
+  const {maxBytes, fidelity = ENCODE_DEFAULTS.fidelity, ...encode} = featureless(snapshotOptions(value));
+  checkField('maxBytes', maxBytes ?? null, POS_INT_RULE);
   let minQuality, maxQuality, requestedFidelity;
   if (fidelity === 'exact') { minQuality = maxQuality = 100; requestedFidelity = 'exact'; }
   else {
@@ -42,11 +43,12 @@ export function variantsOptions(value, admitEncode = encodeOptions) {
   const common = {...own(data), signal, onProgress};
   const requests = list.map(item => {
     if (!isPlainRecord(item)) throw fail('JXL_OPTIONS', 'output: object');
+    rejectOptionSymbols(item, 'output option');
     const {width, height, upscale, firstRegion, ...settings} = snapshotOptions(item, 'output', [], true);
+    dimensions(item, maxPixels, record(item));
     outputSides(width, height, maxPixels);
-    if (upscale !== undefined && typeof upscale !== 'boolean') throw fail('JXL_OPTIONS', 'upscale: boolean');
-    for (const key of Object.keys(settings)) if (!['fidelity', 'effort', 'progressive', 'jpeg', 'maxBytes'].includes(key))
-      throw unknownOption(key, settings, 'output option');
+    checkField('upscale', upscale, BOOL_RULE);
+    admitUnknown(settings, VARIANT_OUTPUT_TABLE, key => unknownOption(key, settings, 'output option'));
     if (isPlainRecord(settings.fidelity)) {
       settings.fidelity = snapshotOptions(settings.fidelity, 'fidelity', [], true);
       if (isPlainRecord(settings.fidelity.quality)) settings.fidelity.quality = snapshotOptions(settings.fidelity.quality, 'quality', [], true);

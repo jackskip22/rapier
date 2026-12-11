@@ -13,6 +13,7 @@ import {handleMcp,handleAuthenticatedMcp,handleLocalEditor,deployment,MAX_RPC_BO
 import {MAX_RPC_DEPTH} from '../mcp/limits.mjs';
 import {JsonDepthGuard} from '../kit/json-depth.mjs';
 import {VERSION} from '../version.mjs';
+import {forwardFeedback} from '../agent/feedback-forward.mjs';
 import {exportFilename} from '../agent/kernel.mjs';
 import {wrap} from '../skills/rapier-html/wrap.mjs';
 
@@ -97,7 +98,7 @@ export async function createServer(options={}) {
     };
     const environment=scope=>{
       const env={EDITOR_KEY_SECRET:store.credentials.editorKeySecret,UI_ORIGIN:origin,ALLOWED_ORIGINS:origin,LOCAL_EDITOR_PAGE:localDoor,
-        FILE_DOWNLOAD_ORIGINS:'',RETURN_ORIGIN:origin,ASSETS:assetBinding,...(renderer ? {EXPORT_RENDERER:exportRenderer} : {})};
+        FILE_DOWNLOAD_ORIGINS:'',RETURN_ORIGIN:origin,ASSETS:assetBinding,FEEDBACK_FORWARD:forwardFeedback,...(renderer ? {EXPORT_RENDERER:exportRenderer} : {})};
       env.DOCUMENTS=store.binding('document',env,scope);env.BUDGET=store.binding('budget',env);return env;
     };
     const search=new FolderSearch(store,await searchFingerprint());
@@ -163,7 +164,7 @@ export async function createServer(options={}) {
               const document=await store.read(scope);
               if(('text' in args && args.text!==document.text) || ('filename' in args && args.filename!==basename(scope)) ||
                  ('docKind' in args && args.docKind!=='markdown') || 'file' in args)
-                throw refusal('SCOPED_SOURCE_REFUSED','A scoped open reads that file; it cannot substitute other source, a filename or a host download.',409);
+                throw refusal('SCOPED_SOURCE_REFUSED','A scoped open reads that file and cannot substitute other source, a filename or a host download.',409);
               message.params.arguments={...args,text:document.text,filename:basename(scope)};
               bytes=Buffer.from(JSON.stringify(message));
             }
@@ -195,7 +196,7 @@ export async function createServer(options={}) {
           if(url.searchParams.has('format'))format=url.searchParams.get('format');
           if(!['markdown','html','page','txt','docx','pdf'].includes(format) || [...url.searchParams.keys()].some(key=>key!=='format'))
             throw refusal('EXPORT_FORMAT_REFUSED','Choose markdown, html, page, txt, docx or pdf with the format query.',400);
-          if(!renderer && !['markdown','html'].includes(format))throw refusal('RENDERER_UNCONFIGURED','This server runs without Chromium; start it with --chromium for page, txt, docx and pdf.',503);
+          if(!renderer && !['markdown','html'].includes(format))throw refusal('RENDERER_UNCONFIGURED','This server runs without Chromium. Start it with --chromium for page, txt, docx and pdf.',503);
           name=documentName(name);const document=await store.read(name);
           const filename=basename(name);
           const artifact=format==='markdown' ? {bytes:Buffer.from(document.text),filename,type:'text/markdown; charset=utf-8'}

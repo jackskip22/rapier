@@ -6,8 +6,8 @@ function _rapierRenderModule(kind) {
 function _rapierBindRenderOwner(kind) {
   switch (kind) {
     case 'render': return globalThis.RapierRender.createRenderer({
-      materializeDocumentFonts: (source, options) => globalThis.RapierExportFonts.materializeDocumentFonts(source, options),
-      validateFont: (bytes, options) => globalThis.RapierExportFonts.validateFont(bytes, options),
+      materializeDocumentFonts: async (source, options) => { if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share'); return globalThis.RapierExportFonts.materializeDocumentFonts(source, options); },
+      validateFont: async (bytes, options) => { if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share'); return globalThis.RapierExportFonts.validateFont(bytes, options); },
       dataImageDestinationsAsync: (source, work) => _rapierExportParse(source, {kind: 'destinations', work}),
       RapierLedgerCarried: typeof RapierLedgerCarried === 'undefined' ? undefined : RapierLedgerCarried,
       RapierPageReturnAddress: typeof RapierPageReturnAddress === 'undefined' ? undefined : RapierPageReturnAddress,
@@ -21,13 +21,17 @@ function _rapierBindRenderOwner(kind) {
       _rapierLedgerParts: typeof _rapierLedgerParts === 'undefined' ? undefined : _rapierLedgerParts,
       _rapierDrawReadSVGRecipe: typeof _rapierDrawReadSVGRecipe === 'undefined' ? undefined : _rapierDrawReadSVGRecipe,
       _rapierDrawShapeProfileFor: typeof _rapierDrawShapeProfileFor === 'undefined' ? undefined : _rapierDrawShapeProfileFor,
-      _rapierExportFontCss: (root, options) => globalThis.RapierExportFonts.exportFontCss(root, {
+      _rapierExportFontCss: async (root, options) => {
+        if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
+        if (!globalThis.RapierDocxFonts && typeof RapierParts !== 'undefined') await RapierParts.need('word').catch(() => {});
+        return globalThis.RapierExportFonts.exportFontCss(root, {
         ...options,
         fontCss: _rapierStyleText('rapier-font-style') + (root.querySelector('svg[aria-roledescription="zenuml"]')
           ? (_rapierProviders?.mermaid?.exportFontCss?.() || '') : ''),
         subset: (bytes, characters) => globalThis.RapierFontSubsetPlugin.subset(bytes, characters),
         validateFont: (bytes, metadata) => globalThis.RapierExportFonts.validateFont(bytes, metadata),
-      }),
+        });
+      },
       _rapierFillDiagram: typeof _rapierFillDiagram === 'undefined' ? undefined : _rapierFillDiagram,
       _rapierFinalizeExportCode: async root => {
         const codes = [...root.querySelectorAll('pre > code')].filter(code =>
@@ -131,6 +135,7 @@ function _rapierBindRenderOwner(kind) {
 }
 
 async function _rapierExportParse(source, options = {}) {
+  if (typeof RapierParts !== 'undefined' && RapierParts.has('share') && !RapierParts.ready('share')) await RapierParts.need('share');
   const work = options.work || options;
   if (work.signal?.aborted) throw Object.assign(new Error('The operation was canceled.'), {name: 'AbortError', code: 'cancelled'});
   const tokens = [], text = [], prototype = new md.core.State('', md, {}).Token.prototype;
@@ -240,7 +245,10 @@ async function _rapierServerRenderDocument({source, filename = 'document.md', fo
   await _rapierServerRenderReady();
   const canonical = RapierTextCodec.normalizeDocument(source);
   const captured = {canonical, metadata: {filename, docKind, bom: source.charCodeAt(0) === 0xfeff}, plain: docKind !== 'markdown'};
-  if (format === 'html') return _rapierRenderModule('render').render(source, {filename, docKind});
+  if (format === 'html') {
+    if (typeof RapierParts !== 'undefined' && RapierParts.has('share') && !RapierParts.ready('share')) await RapierParts.need('share');
+    return _rapierRenderModule('render').render(source, {filename, docKind});
+  }
   if (format === 'txt') {
     const context = _rapierBuildInterchangeContext({format: 'txt'}, captured);
     return {text: _rapierRenderModule('render-markdown')._rapierPlainTextFile(context), filename: context.baseName + '.txt'};
@@ -251,6 +259,7 @@ async function _rapierServerRenderDocument({source, filename = 'document.md', fo
     return {html: artifact.html, filename: artifact.filename, fontRequests: artifact.fontRequests};
   }
   if (format === 'docx') {
+    if ((typeof _rapierBuildDocxHtml !== 'function' || !globalThis.RapierDocxImport || !globalThis.RapierDocxFonts) && typeof RapierParts !== 'undefined') await RapierParts.need('word');
     const context = await _rapierPrepareInterchangeContext({format: 'docx'}, captured);
     await _rapierRenderModule('render')._rapierRequireOfflinePageImages(context.semanticRoot);
     const prepared = await _rapierBuildDocxHtml(context);
@@ -262,6 +271,7 @@ async function _rapierServerRenderDocument({source, filename = 'document.md', fo
 }
 async function _rapierServerReadWord(base64) {
   await _rapierServerRenderReady();
+  if (!globalThis.RapierDocxImport && typeof RapierParts !== 'undefined') await RapierParts.need('word');
   const bytes = Uint8Array.fromBase64(base64);
   let index = 0; const pictures = new Map();
   const result = await globalThis.RapierDocxImport.readDocx(new Blob([bytes]), {embedImage: async image => {

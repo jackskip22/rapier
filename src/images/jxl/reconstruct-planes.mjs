@@ -2,10 +2,11 @@
 import {scaledDCT, TRANSFORMS} from './vardct-strategies.mjs';
 import {llfDivisors} from './vardct-bases.mjs';
 import {rgbPixels, colorPixels} from './color-band.mjs';
-import {half, inverseBasis, RECON_ONE, reconstructDCT8Planes} from './reconstruct-dct8.mjs';
+import {half, halfBits, xybDcBits, inverseBasis, RECON_ONE, reconstructDCT8Planes} from './reconstruct-dct8.mjs';
 export {half, inverseBasis} from './reconstruct-dct8.mjs';
 import {dct8Band, VAR_BASE} from './dct8-band.mjs';
 import {fault} from './fault.mjs';
+import {blockQuantField, mergedQuantField} from './quant-field-block.mjs';
 
 const BASES = /* @__PURE__ */ new Map();
 function basisOf(n) {
@@ -20,7 +21,8 @@ function rcXybPlanes(image, rgb = false, ycbcr = false) {
     return reconstructDCT8Planes(image, rgb, ycbcr, band);
   const comps = image.components, stride = comps[0].stride, rows = comps[0].rows, W = stride * 8, H = rows * 8, pixels = W * H;
   const QS = image.quantScale || 256, base = image.quantFieldBase || 1, fields = image.quantFields, cfl = image.cfl;
-  const dcStep = comps.map(c => half(c.quant[0] / (255 * 8 * QS) * 128) / 128 * 255 * 8);
+  const pool = mergedQuantField(null, image);
+  const dcStep = comps.map((c, i) => (image.xyb && image.smoothDc ? halfBits(xybDcBits(i, c.quant[0], QS, true)) : half(c.quant[0] / (255 * 8 * QS) * 128)) / 128 * 255 * 8);
   const strategy = image.strategyData;
   let maxSize = 64, maxSide = 8, maxArea = 1;
   for (const b of strategy.blocks) {
@@ -60,17 +62,18 @@ function rcXybPlanes(image, rgb = false, ycbcr = false) {
   const means = new Float64Array(maxArea);
   for (const block of strategy.blocks) {
     const {id, bx, by, bw, bh, area, size, order} = block, t = TRANSFORMS[id], w = t.width, h = t.height;
-    const steps = strategy.tables[t.table].planes;
+    const table = strategy.tables[t.table], steps = table ? table.planes : size;
     if (loadedSteps !== steps) {
-      for (let c = 0; c < 3; c++) f64.set(steps[c], (stepsAt >> 3) + c * size);
+      if (table) for (let c = 0; c < 3; c++) f64.set(steps[c], (stepsAt >> 3) + c * size);
+      else f64.fill(0, stepsAt >> 3, (stepsAt >> 3) + 3 * size);
       loadedSteps = steps;
     }
     if (loadedOrder !== order) { i32.set(order, orderAt >> 2); loadedOrder = order; }
     for (let c = 0; c < 3; c++) i32.set(block.coeffs[c], (qAt >> 2) + c * size);
-    const f = fields ? fields[by * stride + bx] / base : 1, ct = (by >> 3) * cfl.width + (bx >> 3);
+    const f = fields ? blockQuantField(fields, stride, bx, by, bw, bh, pool) / base : 1, ct = cfl ? (by >> 3) * cfl.width + (bx >> 3) : 0;
     f64[(argsAt + 80) >> 3] = 8 * QS * f;
-    f64[(argsAt + 88) >> 3] = (rgb ? 1 : 0) + cfl.x[ct] / 84;
-    f64[(argsAt + 96) >> 3] = (ycbcr ? 0 : 1) + cfl.b[ct] / 84;
+    f64[(argsAt + 88) >> 3] = (rgb ? 1 : 0) + (cfl ? cfl.x[ct] / 84 : 0);
+    f64[(argsAt + 96) >> 3] = (ycbcr ? 0 : 1) + (cfl ? cfl.b[ct] / 84 : 0);
     const baseB = !ycbcr;
     if (area === 1) {
       const pos = by * stride + bx, yDc = comps[1].dc[pos] * dcStep[1];

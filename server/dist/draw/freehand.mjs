@@ -414,7 +414,7 @@ function getStrokeOutlinePoints(
     return []
   }
 
-  const totalLength = points[points.length - 1].runningLength
+  const totalLength = points.at(-1).runningLength
 
   const taperStart = computeTaperDistance(start.taper, size, totalLength)
   const taperEnd = computeTaperDistance(end.taper, size, totalLength)
@@ -561,7 +561,7 @@ function getStrokeOutlinePoints(
 
   const lastPoint       =
     points.length > 1
-      ? [points[points.length - 1].point[0], points[points.length - 1].point[1]]
+      ? [points.at(-1).point[0], points.at(-1).point[1]]
       : add(points[0].point, [1, 1])
 
   const startCap         = []
@@ -584,7 +584,7 @@ function getStrokeOutlinePoints(
       startCap.push(...drawFlatStartCap(firstPoint, leftPts[0], rightPts[0]))
     }
 
-    const direction = per(neg(points[points.length - 1].vector))
+    const direction = per(neg(points.at(-1).vector))
 
     if (taperEnd) {
 

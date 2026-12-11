@@ -55,7 +55,7 @@ export function ssimulacra2Reference(reference, width, height, options = {}) {
   };
   return Object.freeze({[S2_REFERENCE]: state, reservedBytes: cacheBytes - left,
     get cacheBytes() { return state.cacheBytes; }, get inputBytes() { return state.inputBytes; },
-    get arenaBytes() { return state.arena?.memory?.buffer.byteLength ?? 0; },
+    get arenaBytes() { return state.arena?.memory ? Math.ceil((Math.max(state.arena.base, state.arena.dirtyEnd ?? 0) - state.arena.start + 65536) / 65536) * 65536 : 0; },
     release() {
       if (state.busy) throw fault('JXL_INTERNAL', 'ssimulacra2-reference:busy');
       releaseReferenceArena(state.arena);

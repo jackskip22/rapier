@@ -2,6 +2,7 @@
 import {outOfMemory} from './fault.mjs';
 import {admitSize, fault} from './admit.mjs';
 import {prepareColorEncoding} from './color-info.mjs';
+import {smallHost} from './memory-device.mjs';
 
 const refuse = message => { throw fault('JXL_INPUT', message); };
 const view = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -18,22 +19,30 @@ function colourFromChromaticities(values, tolerance, required = true) {
 }
 
 const DEFLATE_RATIO = 1032, FIRST_OUTPUT = 64 * 1024;
-export async function inflate(parts, expected, maxBytes) {
+async function readDeflate(parts, step) {
   let present = false;
   try { present = typeof DecompressionStream === 'function'; } catch {}
   if (!present) throw fault('JXL_PLATFORM', 'DecompressionStream: required; use pixels {data,width,height} or Node.js runtime');
   const ceiling = parts.reduce((n, part) => n + part.length, 0) * DEFLATE_RATIO;
-  const profile = expected === undefined;
-  const incomplete = profile ? 'ICC profile: incomplete' : 'source data: incomplete';
-  if (!profile && expected > ceiling) refuse(incomplete);
-  let output = new Uint8Array(profile ? 4 : Math.min(expected, FIRST_OUTPUT));
-  const stream = new ReadableStream({start(controller) {
+  const reader = new ReadableStream({start(controller) {
     for (const part of parts) controller.enqueue(part);
     controller.close();
-  }}).pipeThrough(new DecompressionStream('deflate'));
-  const reader = stream.getReader();
-  let offset = 0;
+  }}).pipeThrough(new DecompressionStream('deflate')).getReader();
   try {
+    return await step(reader, ceiling);
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    if (String(error?.code).startsWith('JXL_') || outOfMemory(error)) throw error;
+    refuse('deflate stream: malformed');
+  } finally { reader.releaseLock(); }
+}
+
+export function inflate(parts, expected, maxBytes) {
+  return readDeflate(parts, async (reader, ceiling) => {
+    const profile = expected === undefined;
+    const incomplete = profile ? 'ICC profile: incomplete' : 'source data: incomplete';
+    if (!profile && expected > ceiling) refuse(incomplete);
+    let output = new Uint8Array(profile ? 4 : Math.min(expected, FIRST_OUTPUT)), offset = 0;
     for (;;) {
       const {value, done} = await reader.read();
       if (done) break;
@@ -56,11 +65,86 @@ export async function inflate(parts, expected, maxBytes) {
     }
     if (expected === undefined || offset !== expected) refuse(incomplete);
     return output;
-  } catch (error) {
-    await reader.cancel().catch(() => {});
-    if (String(error?.code).startsWith('JXL_') || outOfMemory(error)) throw error;
-    refuse('deflate stream: malformed');
-  } finally { reader.releaseLock(); }
+  });
+}
+
+const nodeInflateSync = () => {
+  try { return typeof EdgeRuntime === 'string' ? null : globalThis.process?.getBuiltinModule?.('node:zlib')?.inflateSync ?? null; }
+  catch { return null; }
+};
+
+export async function inflateRows(parts, expected, onChunk) {
+  let present = false;
+  try { present = typeof DecompressionStream === 'function'; } catch {}
+  if (!present) throw fault('JXL_PLATFORM', 'DecompressionStream: required; use pixels {data,width,height} or Node.js runtime');
+  const totalIn = parts.reduce((n, part) => n + part.length, 0), ceiling = totalIn * DEFLATE_RATIO;
+  if (expected > ceiling) refuse('source data: incomplete');
+  const inflateSync = !smallHost() && expected <= (64 << 20) ? nodeInflateSync() : null;
+  if (typeof inflateSync === 'function') {
+    let raw, whole = true;
+    try {
+      let input;
+      if (parts.length === 1) input = parts[0];
+      else {
+        input = new Uint8Array(totalIn);
+        let pos = 0;
+        for (const part of parts) { input.set(part, pos); pos += part.length; }
+      }
+      const answer = Object.values(inflateSync(input, {maxOutputLength: expected, info: true}) ?? {});
+      const engine = answer.find(value => typeof value?.bytesWritten === 'number');
+      raw = answer.find(value => ArrayBuffer.isView(value));
+      if (!engine || !raw) whole = false;
+      else if (engine.bytesWritten !== totalIn) refuse('deflate stream: malformed');
+    } catch (error) {
+      if (String(error?.code).startsWith('JXL_')) throw error;
+      if (error?.code === 'ERR_BUFFER_TOO_LARGE') refuse('source data: exceeds declared dimensions');
+      if (outOfMemory(error)) throw error;
+      refuse('deflate stream: malformed');
+    }
+    if (whole) {
+      if (raw.byteLength !== expected) refuse('source data: incomplete');
+      onChunk(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength));
+      return;
+    }
+  }
+  let createInflate, Readable;
+  try {
+    if (typeof EdgeRuntime !== 'string') {
+      createInflate = globalThis.process?.getBuiltinModule?.('node:zlib')?.createInflate;
+      const nodeStream = globalThis.process?.getBuiltinModule?.('node:stream');
+      Readable = nodeStream ? Reflect.get(nodeStream, 'Readable') : null;
+    }
+  } catch {}
+  if (typeof createInflate === 'function' && typeof Readable?.from === 'function') {
+    const source = Readable.from(parts, {objectMode: false}), inflater = createInflate();
+    source.on?.('error', () => {});
+    inflater.on?.('error', () => {});
+    let offset = 0;
+    try {
+      for await (const value of source.pipe(inflater)) {
+        if (offset + value.length > expected) refuse('source data: exceeds declared dimensions');
+        onChunk(value);
+        offset += value.length;
+      }
+      if (inflater.bytesWritten !== totalIn) refuse('deflate stream: malformed');
+      if (offset !== expected) refuse('source data: incomplete');
+      return;
+    } catch (error) {
+      if (String(error?.code).startsWith('JXL_') || outOfMemory(error)) throw error;
+      refuse('deflate stream: malformed');
+    } finally { source.destroy(); inflater.destroy(); }
+  }
+  return readDeflate(parts, async reader => {
+    let offset = 0;
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      if (offset + value.length > expected) refuse('source data: exceeds declared dimensions');
+      onChunk(value);
+      offset += value.length;
+    }
+    if (offset !== expected) refuse('source data: incomplete');
+  });
 }
 
 const crcTable = Uint32Array.from({length: 256}, (_, value) => {

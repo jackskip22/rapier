@@ -62,7 +62,7 @@ export function canonicalCodes(lengths) {
   for (let length = 1, code = 0; length <= 16; length++) { code = (code + COUNTS17[length - 1]) << 1; NEXT17[length] = code; }
   for (let i = 0; i < lengths.length; i++) {
     const len = lengths[i];
-    if (len) { const v = NEXT17[len]++; codes[i] = ((REV8[v & 255] << 8) | REV8[v >>> 8]) >>> (16 - len); }
+    if (len) { const v = NEXT17[len]++; codes[i] = ((REV8[v & 255] << 8) | REV8[(v >>> 8) & 255]) >>> (16 - len); }
   }
   return codes;
 }

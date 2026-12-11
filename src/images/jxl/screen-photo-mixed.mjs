@@ -27,7 +27,7 @@ function* stage(steps, start, span) {
   return yield* part(steps, start / span, 1 / span);
 }
 
-export function* screenPhotoSteps({data, width, height, quality, regions: rawRegions, effort = 1, bound = Infinity}) {
+export function* screenPhotoSteps({data, width, height, quality, regions: rawRegions, effort = 1, bound = Infinity, colorSpace = 'srgb'}) {
   const regions = expandPhotoRegions(data, width, height, rawRegions), base = Uint8Array.from(data);
   for (const {x, y, width: w, height: h} of regions) {
     const corner = ((y ? y - 1 : y) * width + (x ? x - 1 : x)) * 4;
@@ -37,12 +37,12 @@ export function* screenPhotoSteps({data, width, height, quality, regions: rawReg
     }
   }
   const alpha = !opaquePixels(data);
-  const exact = encodeCaptureBytes(base, width, height, {colorSpace: 'srgb', [CAPTURE_BASE]: true});
+  const exact = encodeCaptureBytes(base, width, height, {colorSpace, [CAPTURE_BASE]: true});
   yield 0.2;
   const coded = [], layers = [{bytes: exact}];
   for (let i = 0; i < regions.length; i++) {
     const region = regions[i], pixels = crop(data, width, region), start = 0.2 + i * 0.3 / regions.length;
-    const image = yield* stage(photoCoefficientSteps(pixels, region.width, region.height, quality, 'srgb'),
+    const image = yield* stage(photoCoefficientSteps(pixels, region.width, region.height, quality, colorSpace),
       start, 0.15 / regions.length);
     if (alpha) image.alpha = pixels;
     const bytes = yield* stage(partsOf(coefficientAnsSteps(image, 1)), start + 0.15 / regions.length, 0.15 / regions.length);

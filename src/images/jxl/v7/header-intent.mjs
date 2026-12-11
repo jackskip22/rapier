@@ -73,7 +73,7 @@ function headerFields(bytes) {
   readSize(r);
   if (bool()) return null;
   const extra = bool();
-  if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== "undefined" && __RAPIER_JXL_CAPTURE_LEAN__ === true) && extra) {
+  if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== "undefined" && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && extra) {
     r.skip(3);
     if (bool()) { const small = bool(); if (small) r.skip(5); else r.u32([[9, 1], [13, 1], [18, 1], [30, 1]]); if (!r.read(3)) { if (small) r.skip(5); else r.u32([[9, 1], [13, 1], [18, 1], [30, 1]]); } }
     if (bool() || bool()) return null;
@@ -100,9 +100,9 @@ function headerFields(bytes) {
     r.u32(ENUM);
   }
   const to = r.bit;
-  if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== "undefined" && __RAPIER_JXL_CAPTURE_LEAN__ === true) && extra && !bool()) { f16(2); r.skip(1); f16(1); }
+  if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== "undefined" && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && extra && !bool()) { f16(2); r.skip(1); f16(1); }
   if (r.read(2)) return null;
-  if (!bool() && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== "undefined" && __RAPIER_JXL_CAPTURE_LEAN__ === true)) {
+  if (!bool() && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== "undefined" && __RAPIER_JXL_CAPTURE_LEAN__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) {
     if (xyb && !bool()) f16(16);
     const mask = r.read(3);
     for (const [bit, n] of [[1, 15], [2, 55], [4, 210]]) if (mask & bit) f16(n);

@@ -5,7 +5,7 @@ import {tools} from '../v7/resumable-tools.mjs';
 import {capture} from '../v7/capture.mjs';
 import {capture as captureComplete} from '../v7/capture-complete.mjs';
 import {recompress, restore} from '../v7/jpeg.mjs';
-import {encode, fit, variants} from '../v7/index.mjs';
+import {encode, fit, variants} from '../v7/max.mjs';
 import {configureModules} from '../wasm-modules.mjs';
 import {prepareCaptureKernels} from '../capture-kernels.mjs';
 import {prepareKernels} from '../kernels.mjs';

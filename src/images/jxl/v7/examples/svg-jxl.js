@@ -1,4 +1,4 @@
-let jpeg, capture, still;
+let jpeg, capture, still, max;
 const DECLARED = new Set(['JXL_OPTIONS', 'JXL_INPUT', 'JXL_DIMENSIONS', 'JXL_JPEG', 'JXL_DECODE', 'JXL_RECONSTRUCTION', 'JXL_TARGET',
   'JXL_PLATFORM', 'JXL_MEMORY', 'JXL_LIMIT', 'JXL_WASM', 'JXL_WEBGPU', 'JXL_WORKER', 'JXL_CLOSED', 'JXL_UNSUPPORTED', 'JXL_INTERNAL',
   'JXL_IO', 'JXL_SETUP']);
@@ -8,7 +8,7 @@ const ownCode = value => {
 };
 const MAX_PIXELS = 40_000_000;
 const jpegModule = () => jpeg ??= import('rapier-jxl/jpeg');
-const stillModule = () => still ??= import('rapier-jxl');
+const stillModule = effort => effort < 6 ? max ??= import('rapier-jxl/max') : still ??= import('rapier-jxl/rapier');
 
 const KEYS = ['fidelity', 'effort', 'webgpu', 'signal', 'onProgress', 'codec', 'cache'];
 export async function svgJxl(input, options = {}) {
@@ -63,7 +63,7 @@ export async function svgJxl(input, options = {}) {
       if (route === 'jpeg') return { out: await (await jpegModule()).recompress(p.bytes, job) };
       let reader;
       if (p.alpha || !decoder) {
-        try { return { out: await (await stillModule()).encode(blob, { ...job, fidelity: 'exact' }) }; }
+        try { return { out: await (await stillModule(effort)).encode(blob, { ...job, ...gpu, fidelity: 'exact' }) }; }
         catch (error) { if (callbackFault && Object.is(callbackFault.reason, error) || signal?.aborted || !decoder) throw error; reader = error?.code ?? error?.name ?? 'error'; }
       }
       return { out: await captureCall(blob, { ...job, fidelity: 'exact', ...gpu }), reader };

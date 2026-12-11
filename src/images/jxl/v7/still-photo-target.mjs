@@ -1,159 +1,155 @@
+import {timedSteps} from '../stage-trace.mjs';
+import {shrinkSharedKernels} from '../kernel-runtime.mjs';
+import {dropTransientPools} from '../call-scope.mjs';
 // SPDX-License-Identifier: MIT
-import {measuredLook, LAND_KEEP, settlesOnCoefficients} from '../photo-quality-table.mjs';
+import {PHOTO_LEVELS, measuredLook, LAND_KEEP, settlesOnCoefficients} from '../photo-quality-table.mjs';
 import {usesCoeffLookLanding} from './native-still-prediction.mjs';
 import {part} from '../bits.mjs';
 import {admitSampleFormat, statedSpace} from '../admit-samples.mjs';
-import {screenLike} from '../screen.mjs';
-import {smallPicture} from '../photo-v6-settings.mjs';
+import {screenLike, flatSamples, screenFlatShortCircuit} from '../screen.mjs';
+import {screenPhotoRegions} from '../screen-photo-regions.mjs';
+import {lettersFound} from './letters-found.mjs';
+import {softPicture} from './intent-quality.mjs';
+import {namedColour} from '../text-floor.mjs';
+import {capture} from '../call-memo.mjs';
+import {markCaptureExact} from '../capture-codec.mjs';
+import {smallPicture, subSixScale, smallLanding, smoothTileLayout} from '../photo-v6-settings.mjs';
+import {wholePhotoTarget} from '../photo-whole-policy.mjs';
 import {wholePhotoSteps, planGate, lowPlanPictureSteps} from '../photo-whole-search.mjs';
-import {prepareV6} from '../photo-v6.mjs';
+import {unifiedWholeRange} from '../photo-unified-options.mjs';
+import {prepareV6} from '../photo-v6-planes.mjs';
 import {stillPhotoProvider} from '../photo-v6-provider.mjs';
 import {plainLayout} from '../photo-plane-levels.mjs';
 import {fixedStrategyImage} from '../varblock-core.mjs';
 import {writeImageSteps} from '../photo-image-write.mjs';
 import {deadzoneMapSteps} from '../deadzone-map.mjs';
 import {wholeRebuildMeasure} from '../photo-whole-rebuild.mjs';
+import {lookMetadata} from '../look-table.mjs';
+import {over} from '../photo-look.mjs';
 import {alphaRebuildMeasure} from '../photo-alpha-measure.mjs';
 import {captureFillClear} from '../capture-kernels.mjs';
 import {fail} from './primitives.mjs';
-import {MEASURED_EFFORT} from '../effort-level.mjs';
+import {MEASURED_EFFORT, STILL_MEASURED_EFFORT} from '../effort-level.mjs';
 import {textFloorEligible, textFloorCapture} from '../text-floor.mjs';
-import {unit} from '../step-journal.mjs';
+import {unit, stage, journaling} from '../step-journal.mjs';
+const SMALL_LADDER = 512 * 512;
 import {inspectPixels} from '../lossless.mjs';
-import {lowPhotoSteps, lowPhotoRoute} from './low-photo.mjs';
+import {knownIntentFacts} from './low-intent-quality.mjs';
 import {seedLexer} from '../visual-lexer-plan.mjs';
+import {stillWholeLowTargetSteps, LOW_MEASURED_PIXELS} from './still-whole-low.mjs';
+export {LOW_MEASURED_PIXELS};
+import {smoothPhoto} from './low-photo.mjs';
 
+const markMeasured = steps => (steps && (steps.measured = true), steps);
 export function stillPhotoTargetSteps(data, width, height, settings, {intent, signal, exact, selected, maxPixels, fit, lexer, onLexerEvaluated, screen = false} = {}) {
-  const low = settings.effort < MEASURED_EFFORT;
-  if (intent === undefined || settings.lowIntent === undefined || (low && !(lexer && settings.effort >= 3)) || settings.quality >= 100 ||
+  const low = settings.effort < STILL_MEASURED_EFFORT;
+  const singleSmall = smallLanding(width, height, settings.effort);
+  const smoothSmall = singleSmall && (data instanceof Uint8Array || data instanceof Uint8ClampedArray) && smoothPhoto(data, width, height);
+  if (intent === undefined || (settings.lowIntent === undefined && !smoothSmall) || (low && !((lexer || singleSmall) && settings.effort >= 3)) || settings.quality >= 100 ||
       !(data instanceof Uint8Array || data instanceof Uint8ClampedArray) ||
       settings.orientation !== undefined || settings.extraChannels !== undefined) return null;
   const samples = admitSampleFormat(data, settings);
   const stated = statedSpace(samples);
   if (!samples.native8 && !stated || !(screen && !low) && screenLike(data, width, height)) return null;
   if (stated) settings = {...settings, colorSpace: stated};
-  if (low) {
-    if (settlesOnCoefficients(settings.effort) && usesCoeffLookLanding(intent)) return null;
-    if ((settings.colorSpace ?? 'srgb') !== 'srgb' || settings.quality >= 95 || smallPicture(width, height) || !opaque(data) ||
-      inspectPixels(data, width, height).palette || textFloorEligible(data, width, height, settings)) return null;
-    const route = lowPhotoRoute(data, width, height, settings);
-    if (!route) return null;
-    const {plan} = planGate(lexer, data, width, height, settings.quality, intent, settings.effort);
-    return plan ? lowMeasuredSteps(data, width, height, settings, {signal, selected, intent, route}, plan) : null;
-  }
-  const options = {intent, signal, exact, selected, maxPixels, fit, lexer, onLexerEvaluated};
-  const ladder = settings.effort >= 7 && !fit && smallPicture(width, height);
-  return ladder ? ladderSteps(data, width, height, settings, options) : measuredSteps(data, width, height, settings, options);
-}
-
-function* ladderSteps(data, width, height, settings, options) {
-  const efforts = [];
-  for (let effort = 6; effort <= settings.effort; effort++) efforts.push(effort);
-  let best = null, bestFacts = null;
-  for (const [i, effort] of efforts.entries()) {
-    let facts = null;
-    const bytes = yield* part(measuredSteps(data, width, height, {...settings, effort}, {...options, selected: f => { facts = f; }}), i, efforts.length);
-    if (bytes && (!best || bytes.length < best.length)) { best = bytes; bestFacts = facts; }
-  }
-  if (bestFacts) options.selected?.(bestFacts);
-  return best;
-}
-
-export const LOW_MEASURED_PIXELS = 400000;
-const lowDesigns = quality => quality >= 90 ? ['standard:0', 'dcBuckets:wanted'] : ['standard:0'];
-const opaque = data => { for (let at = 3; at < data.length; at += 4) if (data[at] !== 255) return false; return true; };
-
-function* lowMeasuredSteps(data, width, height, settings, {signal, selected, intent, route}, plan) {
-  let plainImage = null;
-  const answer = (bytes, look) => { if (bytes) selected?.({kept: 'lossy', measurements: Number.isFinite(look) ? [{metric: 'ssimulacra2', score: look, domain: 'encoder-reconstruction'}] : []}); return bytes; };
-  const own = yield* part(lowPhotoSteps(data, width, height, {...settings, observe: image => { plainImage = image; }}, route), 0, 3);
-  if (!own) throw fail('JXL_INTERNAL', 'still-photo-target:low-own');
-  if (!plainImage) return answer(own);
-  const made = yield* part(lowPlanSteps(data, width, height, settings, {signal}, plan), 1, 3);
-  try {
-    const meter = wholeRebuildMeasure(data, width, height, {space: 'srgb'}, signal, undefined), want = {ssimulacra2: true, butteraugli: false};
-    try {
-      const score = function* (image, minScore) { const v = meter.measure(image, minScore === undefined ? want : {...want, minScore}); return (typeof v?.next === 'function' ? yield* v : v).ssimulacra2; };
-      const ownLook = yield* score(plainImage);
-      const bar = intent !== undefined ? Math.min(ownLook, measuredLook(intent) + LAND_KEEP) : ownLook;
-      const planLook = yield* score(made.image, bar);
-      if (planLook < bar) return answer(own, ownLook);
-      let photo = yield* made.write(), kept = planLook;
-      if (photo && intent !== undefined) {
-        const T = measuredLook(intent);
-        if (planLook > T + 0.6) {
-          const slope = Math.max(0.5, 0.9 + 0.02 * (settings.quality - 70)), lowerQ = Math.round((settings.quality - (planLook - (T + 0.3)) / slope) * 100) / 100;
-          const again = yield* lowPlanSteps(data, width, height, {...settings, quality: lowerQ}, {signal}, plan);
-          try {
-            const lowerLook = yield* score(again.image);
-            if (lowerLook >= T + LAND_KEEP) { const smaller = yield* again.write(); if (smaller && smaller.length < photo.length) { photo = smaller; kept = lowerLook; } }
-          } finally { again.release(); }
-        }
+  if (low) return stillWholeLowTargetSteps(data, width, height, settings, {intent, signal, selected, lexer, onLexerEvaluated, fit});
+  if (!(typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true) && !fit && !screen &&
+      settings.effort === STILL_MEASURED_EFFORT && Number.isFinite(settings.measuredScore) && settings.measuredScore >= settings.measuredFloor) return null;
+  if (!fit && intent >= 0.9 && screenFlatShortCircuit() && (settings.colorSpace ?? 'srgb') === 'srgb' && namedColour(settings) &&
+      (screen || screenLike(data, width, height) || Math.min(width, height) < 32 && lettersFound(data, width, height)) &&
+      !softPicture(data, width, height) && !screenPhotoRegions(data, width, height).length) {
+    const shape = inspectPixels(data, width, height);
+    if (!shape.alpha || width * height <= 262144) {
+      if (shape.palette || width * height <= 262144 || flatSamples(data, width, height) >= 192) {
+        return markMeasured(flatScreenTargetSteps(data, width, height, settings, shape, exact, selected, () => {
+          const opts = {intent, signal, exact, selected, maxPixels, fit, lexer, onLexerEvaluated};
+          return measuredSteps(data, width, height, settings, opts);
+        }));
       }
-      if (photo && photo.length < own.length) return answer(photo, kept);
-      return answer(own, ownLook);
-    } finally { meter.destroy?.(); }
-  } finally { made.release(); }
+    }
+  }
+  return markMeasured(measuredSteps(data, width, height, settings, {intent, signal, exact, selected, maxPixels, fit, lexer, onLexerEvaluated}));
 }
 
-function* lowPlanSteps(data, width, height, settings, {signal}, plan) {
-  const quality = settings.quality, prepared = prepareV6(data, width, height, {}, {}, {banded: true, upload: true});
-  const banded = yield* lowPlanPictureSteps(prepared, plan, quality, signal);
-  let image;
-  if (banded) image = banded.image;
-  else {
-    const provider = stillPhotoProvider(prepared), {field, transforms, epfScale = 1.0} = plan;
-    let base = provider.base(quality, {keepPlanes: true, ...(field && {fieldScale: field})});
-    if (epfScale !== 1.0 && base.epf) base = {...base, epf: base.epf * epfScale};
-    const options = {...(plan.providerBlocks || !plan.options ? provider.blockOptions() : {}), ...(plan.options ?? {}), ...(quality > 85 && {gentleChromaDz: true}), ...(transforms && {transforms})};
-    image = fixedStrategyImage(base, width, height, {...options, layout: plainLayout(base)}).image;
-  }
-  signal?.throwIfAborted();
-  yield 0.5;
-  return {image, release: () => banded?.release(), write: () => part(writeImageSteps(image, settings.effort, undefined, lowDesigns(quality)), 1, 2)};
+export function floorLfGroup(data, width, height, settings, intent, lexer) {
+  if (inspectPixels(data, width, height).palette || textFloorEligible(data, width, height, settings)) return -1;
+  return (lexer?.seed ? lexer : seedLexer()).lfGroup(data, width, height, intent);
 }
+
 
 function* measuredSteps(data, width, height, settings, {intent, signal, exact, selected, maxPixels, fit, lexer, onLexerEvaluated}) {
-  let photoFacts = null, exactFloor = null, fitted = null;
+  let photoFacts = null, fitted = null;
+  const exactFloors = new Set(), exactByEffort = new Map();
   const admission = {record(bytes, passed, measurements) { photoFacts = {bytes, passed, measurements}; }};
-  const retainFloor = function* (bytes, effort) { if (!bytes) return exactFloor = yield* exact(effort); };
+  const retainFloor = function* (bytes, effort = 5, limit) {
+    if (bytes) return null;
+    if (palette && limit > 0 && width * height > 65536 && screenLike(data, width, height)) {
+      const cap = yield* capture({data, width, height, colorSpace: settings.colorSpace});
+      if (cap instanceof Uint8Array && cap.length > limit * 1.2) return null;
+    }
+    let file = exactByEffort.get(effort);
+    if (!file) {
+      file = yield* exact(effort, limit);
+      if (file && !(limit > 0 && file.length >= limit)) exactByEffort.set(effort, file);
+    }
+    if (file && !(limit > 0 && file.length >= limit)) exactFloors.add(file);
+    return file && limit > 0 && file.length >= limit ? null : file;
+  };
   let alpha = false;
   for (let at = 3; at < data.length; at += 4) if (data[at] !== 255) { alpha = true; break; }
   const pixels = alpha ? captureFillClear(data, width, height) : data;
+  const journalLadder = (typeof __RAPIER_JXL_UNIFIED_METER__ === 'undefined' || __RAPIER_JXL_UNIFIED_METER__ === true) && journaling()
+    && unifiedWholeRange(width, height, {...settings, readingIntent: intent, alpha, fit, _measureFive: true});
+  const smallHolds = !fit && (!journaling() || journalLadder) && width * height < SMALL_LADDER &&
+    !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) &&
+    !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)
+    ? PHOTO_LEVELS[settings.effort]?.smallHolds : undefined;
   let floorGroup;
   const chooseFloorGroup = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) &&
     !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && lexer && !fit && !alpha &&
-    settings.effort === MEASURED_EFFORT && intent !== undefined &&
-    (settings.colorSpace ?? 'srgb') === 'srgb' ? () => {
-      if (floorGroup === undefined) {
-        floorGroup = textFloorEligible(data, width, height, settings) ? -1 :
-          (lexer.seed ? lexer : seedLexer()).lfGroup(data, width, height, intent);
-      }
+    settings.effort === MEASURED_EFFORT && (settings.colorSpace ?? 'srgb') === 'srgb' ? () => {
+      if (floorGroup === undefined) floorGroup = floorLfGroup(data, width, height, settings, intent, lexer);
       return floorGroup;
     } : undefined;
+  const palette = !fit && (yield* unit('palette-floor', () => {
+    const known = knownIntentFacts(data, width, height);
+    return known ? known.paletteSlots !== null : Boolean(inspectPixels(data, width, height).palette);
+  }));
   const photo = yield* part(wholePhotoSteps(pixels, width, height, {
     quality: settings.quality, lowFilteredQuality: settings.lowFilteredQuality, effort: settings.effort, colorSpace: settings.colorSpace,
-    readingIntent: intent, firstEffort: MEASURED_EFFORT, retainFloor, signal, maxPixels, photoAdmission: admission, imageMeasure: alpha ? alphaRebuildMeasure : wholeRebuildMeasure, alpha,
-    deadzones: deadzoneMapSteps, chooseFloorGroup, ...(lexer && {lexer}), ...(onLexerEvaluated && {onLexerEvaluated}),
+    readingIntent: intent, firstEffort: Math.min(settings.effort, MEASURED_EFFORT), _measureFive: true, retainFloor, signal, maxPixels, photoAdmission: admission, imageMeasure: alpha ? alphaRebuildMeasure : wholeRebuildMeasure, alpha, palette,
+    deadzones: deadzoneMapSteps, chooseFloorGroup, ...(smallHolds !== undefined && {smallHolds}), ...(lexer && {lexer}), ...(onLexerEvaluated && {onLexerEvaluated}),
     ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && typeof globalThis.__RAPIER_JXL_TEACH === 'function'
       && {onRecipes: (file, recipe) => globalThis.__RAPIER_JXL_TEACH({decision: 'recipe', effort: settings.effort, bytes: file.length, recipe})}),
     ...(fit && {fit: {...fit, found: found => { fitted = found; }}}),
   }), 0, 1);
-  if (photo && photo === exactFloor) {
+  if (photo && exactFloors.has(photo)) {
     if (photoFacts && (photoFacts.bytes !== photo || photoFacts.passed !== true || !Array.isArray(photoFacts.measurements) || photoFacts.measurements.length))
       throw fail('JXL_INTERNAL', 'still-photo-target:measure-1');
     selected?.({kept: 'pixels', measurements: [], ...(fitted && {fitted})});
     return photo;
   }
-  if (!photo || photoFacts?.bytes !== photo || photoFacts.passed !== true || !Array.isArray(photoFacts.measurements))
+  if (!photo || photoFacts?.bytes !== photo || photoFacts.passed !== true || !Array.isArray(photoFacts.measurements) || !photoFacts.measurements.length)
     throw fail('JXL_INTERNAL', 'still-photo-target:measure-2');
-  if (!photoFacts.measurements.length) throw fail('JXL_INTERNAL', 'still-photo-target:measure-3');
-  if (!fit && (yield* unit('palette-floor', () => Boolean(inspectPixels(data, width, height).palette)))) {
-    const exactFile = exactFloor ?? (yield* exact(5, photo.length + 1));
-    if (exactFile instanceof Uint8Array && exactFile.length <= photo.length) { selected?.({kept: 'pixels', measurements: []}); return exactFile; }
-  }
   const captured = !fit && (yield* unit('text-floor', () => textFloorEligible(data, width, height, settings))) ? yield* textFloorCapture(photo, data, width, height, settings.colorSpace) : null;
   if (captured) { selected?.({kept: 'pixels', measurements: []}); return captured; }
   selected?.({kept: 'lossy', measurements: photoFacts.measurements, ...(fitted && {fitted})});
   return photo;
+}
+
+function* flatScreenTargetSteps(data, width, height, settings, shape, exact, selected, fallback) {
+  const cap = yield* capture({data, width, height, colorSpace: settings.colorSpace});
+  const pixels = width * height;
+  if (cap instanceof Uint8Array && (Boolean(shape.palette) || (pixels <= 262144 || flatSamples(data, width, height) >= 192) && cap.length * 8 <= 0.4 * pixels)) {
+    selected?.({kept: 'pixels', measurements: []});
+    return markCaptureExact(cap);
+  }
+  if (shape.palette && pixels <= 65536) {
+    const own = yield* exact(5);
+    if (own instanceof Uint8Array) {
+      selected?.({kept: 'pixels', measurements: []});
+      return markCaptureExact(own);
+    }
+  }
+  return yield* fallback();
 }

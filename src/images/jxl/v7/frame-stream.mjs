@@ -33,6 +33,18 @@ export function iterableReader(input, maxPixels = PIXELS) {
   if (!Number.isSafeInteger(loops) || loops < 0 || loops > 0xffffffff) throw fail('JXL_INPUT', 'loops: integer 0-4294967295');
   const description = described(input);
   if (!eightBit(description)) throw fail('JXL_INPUT', 'frames iterable: 8-bit RGBA samples');
+  if (description.icc !== undefined) {
+    const icc = description.icc;
+    if (ArrayBuffer.isView(icc)) {
+      const fields = liveView(icc);
+      if (!fields) throw fail('JXL_INPUT', 'ArrayBuffer: live and sized');
+      if (arrayBufferBytes(fields[0]) === null) throw fail('JXL_INPUT', 'shared buffer: copy to ArrayBuffer');
+      try { description.icc = icc instanceof DataView ? new DataView(fields[0].slice(fields[1], fields[1] + fields[2])) : plainCopy(icc); }
+      catch { throw fail('JXL_INPUT', 'ArrayBuffer: live and sized'); }
+    } else if (arrayBufferBytes(icc) !== null) {
+      try { description.icc = icc.slice(0); } catch { throw fail('JXL_INPUT', 'ArrayBuffer: live and sized'); }
+    }
+  }
   const size = width * height * 4;
   let current = iterate(frames), count = 0;
   const reader = {width, height, loops, description,
@@ -70,18 +82,27 @@ export function iterableReader(input, maxPixels = PIXELS) {
   return reader;
 }
 
-export async function gifReader(bytes, maxPixels) {
+export async function gifReader(bytes, maxPixels, maxPendingBytes = Infinity, retain, threshold = STREAM_BYTES) {
   const frames = gifFrameCount(bytes);
-  if (frames > 1 && bytes.length >= 13) {
-    const w = bytes[6] | (bytes[7] << 8), h = bytes[8] | (bytes[9] << 8);
-    if (w > 0 && h > 0 && w * h <= (maxPixels ?? PIXELS) && w * h * 4 * frames > STREAM_BYTES) admitWindow(w, h);
+  if (frames <= 1 || bytes.length < 13) return null;
+  const w = bytes[6] | (bytes[7] << 8), h = bytes[8] | (bytes[9] << 8);
+  const frameBytes = w * h * 4;
+  if (w > 0 && h > 0 && frameBytes * frames <= threshold) return null;
+  if (w > 0 && h > 0 && w * h <= (maxPixels ?? PIXELS)) admitWindow(w, h);
+  let window;
+  if (Number.isFinite(maxPendingBytes) && frameBytes > 0) {
+    window = Math.floor(maxPendingBytes / frameBytes) - 2;
+    if (window < 1) {
+      if (retain) await retain(3 * frameBytes);
+      throw fail('JXL_MEMORY', `maxPendingBytes ${maxPendingBytes}: needs ${3 * frameBytes} B`);
+    }
+    if (retain) await retain((Math.min(frames, window + 1) + 1) * frameBytes);
   }
   const open = () => readGifStream(bytes, 'input.gif', maxPixels);
-  const probe = frames > 1 ? open() : null;
+  const probe = open();
   if (!probe) return null;
-  if (probe.width * probe.height * 4 * frames <= STREAM_BYTES) { probe.stop(); return null; }
   let current = probe;
-  return {width: probe.width, height: probe.height, loops: probe.loops, next: async () => current.next(), stop: async () => current.stop(),
+  return {width: probe.width, height: probe.height, loops: probe.loops, ...(window && {window}), next: async () => current.next(), stop: async () => current.stop(),
     reopen: async () => { current.stop(); current = open(); }};
 }
 

@@ -2,7 +2,7 @@ function _rapierPackedReader() {
   /* RAPIER_PACKED_READER */
 const _RAPIER_STORED_SPAN_MARKER =
   /\/\* RAPIER_VENDOR_SPAN (\S+) offset=(\d+) bytes=(\d+) \*\//g;
-async function inflate(id, text, codecs) {
+async function inflate(id, text, codecs, bytesOnly = false) {
   if (!text) throw new Error(id, {cause: new Error('Packed resource is missing')});
   let combined, record;
   try {
@@ -17,7 +17,7 @@ async function inflate(id, text, codecs) {
       const limit = record.inflated ?? record.limit;
       if (!transform) combined = codecs.decodeBrotli(compressed, limit);
       else {
-        const reader = new Blob([compressed]).stream().pipeThrough(transform).getReader(), parts = [];
+        const reader = new ReadableStream({start(c) { c.enqueue(compressed); c.close(); }}).pipeThrough(transform).getReader(), parts = [];
         let used = 0;
         try {
           for (;;) {
@@ -47,9 +47,15 @@ async function inflate(id, text, codecs) {
     if (slice.byteLength !== Number(bytes)) throw new Error(name);
     covered += slice.byteLength;
     let source;
-    try { source = new TextDecoder('utf-8', {fatal: true}).decode(slice); }
+    try {
+      if (bytesOnly && name.endsWith('.js')) {
+        const decoder = new TextDecoder('utf-8', {fatal: true});
+        for (let at = 0; at < slice.byteLength; at += 65536)
+          decoder.decode(slice.subarray(at, at + 65536), {stream: at + 65536 < slice.byteLength});
+      } else source = new TextDecoder('utf-8', {fatal: true}).decode(slice);
+    }
     catch (error) { throw new Error(name, {cause: error}); }
-    sources.push({name, source, bytes: slice});
+    sources.push(source === undefined ? {name, bytes: slice} : {name, source, bytes: slice});
   }
   if (!sources.length || covered !== combined.byteLength) throw new Error(id);
   return sources;
@@ -57,11 +63,10 @@ async function inflate(id, text, codecs) {
   function install(scope, codecs) {
     scope.onmessage = async ({data}) => {
       try {
-        const spans = await inflate(data.name, data.text, codecs);
+        const spans = await inflate(data.name, data.text, codecs, data.bytesOnly === true);
         const fonts = data.name === 'rapier-styles-runtime'
           ? codecs.modules['shell/fonts/docx-fonts.mjs'].DOCX_FONTS.map(font => { try { return font.read(); } catch (_) { return null; } }) : [];
         if (fonts.length) spans[0].fonts = fonts;
-        if (data.bytesOnly) for (const span of spans) if (span.name.endsWith('.js')) delete span.source;
         scope.postMessage({id: data.id, spans}, [...new Set([...spans.map(span => span.bytes.buffer), ...fonts.filter(Boolean).map(bytes => bytes.buffer)])]);
       } catch (error) {
         scope.postMessage({id: data.id, error: error.cause?.message || error.message});
@@ -178,11 +183,16 @@ async function _rapierInflateVendor(id, text, bytesOnly = false) {
     };
   }
   const worker = _rapierUnpackWorker, request = ++_rapierUnpackSerial;
-  return new Promise((resolve, reject) => {
+  const spans = await new Promise((resolve, reject) => {
     _rapierUnpackRequests.set(request, {resolve, reject, name: id});
     try { worker.postMessage({id: request, name: id, text, bytesOnly}); }
     catch (error) { _rapierUnpackRequests.delete(request); reject(error); }
   });
+  if (id === 'rapier-jxl-worker' && spans.some(row => row.source?.startsWith('/* RAPIER_SHARED_WORKER_SOURCE */\n'))) {
+    if (!globalThis.RapierAndroidWorkerSources) throw new Error('Missing bundled JPEG worker reader');
+    return globalThis.RapierAndroidWorkerSources(spans);
+  }
+  return spans;
 }
 
 function _rapierExecuteVendorSource(name, source, mountInterface) {
@@ -263,7 +273,7 @@ function _rapierKeepPortableTemplate() {
 }
 
 function _rapierRetireSiteHeading() {
-  const mounted = document.querySelectorAll('#editor-blocks h1');
+  const mounted = document.querySelectorAll('#editor-blocks h1, .rapier-draw-hint h1');
   if (!mounted.length) return true;
   if (mounted.length === 1) for (const node of document.querySelectorAll('#rapier-seo > h1:not(.rapier-page-id), #rapier-seo > article')) node.remove();
   return false;
@@ -469,7 +479,7 @@ async function _rapierLoadPaintStyles(mountScreen = true, pending = null) {
     if (!screen) throw new Error('Editor first screen is missing');
     screen.innerHTML = styles[2].source;
   }
-  const fonts = Promise.allSettled(globalThis.RapierDocxFonts.DOCX_FONTS.map(async (font, index) => {
+  const fonts = Promise.allSettled(globalThis.RapierCodecs.modules['shell/fonts/docx-fonts.mjs'].DOCX_FONTS.map(async (font, index) => {
     if (!styles[0].fonts[index]) throw new Error('Bundled font unavailable');
     const face = new FontFace(font.family, styles[0].fonts[index], {weight: String(font.weight), display: 'swap'});
     document.fonts.add(face);
@@ -590,7 +600,7 @@ async function _rapierShowFirstPaint(fonts) {
   root.className = 'rapier-paint-root ' + root.className;
   body.className = 'rapier-paint-body ' + theme.body;
   const version = document.querySelector('meta[name="rapier-version"]')?.content || '';
-  body.innerHTML = pictures.version ? view.html.split(pictures.version).join(version) : view.html;
+  body.innerHTML = pictures.version ? view.html.replaceAll(pictures.version, version) : view.html;
   root.append(body);
   shadow.append(root);
   if (finished() || innerWidth !== width) return;
@@ -641,6 +651,9 @@ async function _rapierStartRuntime() {
     await Promise.race([fonts, new Promise(resolve => setTimeout(resolve, 1500))]);
     _rapierFirstEarlyClosed = true;
     await _rapierExecuteBootSource(editor[2], mountInterface);
+    if (globalThis.RAPIER_APPS_HOST === true || typeof globalThis.RAPIER_PAIRED_DOCUMENT === 'string') {
+      await RapierParts.need('agent');
+    }
     if (globalThis.RAPIER_APPS_HOST === true) {
       await _rapierWhenRuntime('rapier-apps-runtime');
       for (const span of await _rapierInflateVendor('rapier-apps-runtime')) await _rapierExecuteBootSource(span);

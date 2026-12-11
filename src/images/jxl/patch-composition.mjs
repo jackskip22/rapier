@@ -46,7 +46,7 @@ function patchFrameSource(source, options, reference) {
     extras = (source.image.extraChannels ?? []).map(channel => ({kind: extraChannelType(new Map(Object.entries(channel)).get('type')),
       dimShift: channel.dimShift ?? 0, factor: channel.upsampling ?? Math.max(1, upsampling / channelPowers[channel.dimShift ?? 0])}));
   }
-  admitSize(width, height);
+  admitSize(width, height, options.maxPixels);
   if (!reference && upsampling !== 1 && extras.some((channel, i) =>
     (still ? still.frames[0].extraUpsampling[i] : channel.factor) * channelPowers[channel.dimShift] !== upsampling))
     throw fault('JXL_INPUT', 'upsampled base: uniform sampling factor');

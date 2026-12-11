@@ -1,10 +1,8 @@
 // Bit writer. MIT (images/jxl/LICENSE).
 import {fault, outOfMemory} from './fault.mjs';
 
-const POWERS = [1];
-for (let count = 1; count <= 32; count++) POWERS.push(POWERS[count - 1] * 2);
-
-export const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
+const POWERS = /* @__PURE__ */ (() => { const p = [1]; for (let count = 1; count <= 32; count++) p.push(p[count - 1] * 2); return p; })();
+export const LITTLE_ENDIAN = /* @__PURE__ */ (() => new Uint8Array(Uint32Array.of(1).buffer)[0] === 1)();
 
 export class BitWriter {
   constructor(capacity = 4096, maxBytes = Infinity) {

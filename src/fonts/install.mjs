@@ -9,8 +9,7 @@ export function createFontLibrary({families, baseUrl, loader, fonts, progress, o
 	const catalog = new Map(), pending = new Map();
 	let tail = Promise.resolve();
 	function assetUrl(value) {
-		let url;
-		try { url = new URL(value, baseUrl); } catch (_) { throw new TypeError('A font asset needs its catalog URL.'); }
+		const url = URL.parse(value, baseUrl); if (!url) throw new TypeError('A font asset needs its catalog URL.');
 		if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw new TypeError('Font assets need an HTTPS URL.');
 		return url.href;
 	}

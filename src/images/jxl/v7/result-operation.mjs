@@ -53,13 +53,18 @@ export function resultOperationWith(record, raw, {format = 'jxl', fidelity: defa
     };
     if (device) options[DEVICE_RAN] = () => { facts.usedWebGPU = true; };
     const run = helpers && raw[DRIVE];
-    const bytes = await (run ? run(input, options, helpers) : raw(input, options));
+    let callInput = input; input = null;
+    const pending = run ? run(callInput, options, helpers) : raw(callInput, options);
+    callInput = null;
+    const bytes = await pending;
     const fidelity = own(options.fidelity ?? defaultFidelity);
     check(options.signal);
     if (!reference) throw fail('JXL_INTERNAL', 'result-operation:dimensions');
     if (capture) {
       facts.kept = completion.encoded?.exact ? 'pixels' : 'lossy';
       if (completion.encoded?.textMarks) facts.textMarks = completion.encoded.textMarks;
+      if (completion.encoded?.measurements && !facts.measurements) facts.measurements = completion.encoded.measurements;
+      if (completion.encoded?.lexer && !facts.lexer) facts.lexer = completion.encoded.lexer;
     }
     if (facts.kept !== undefined) facts.kept = keptOf(facts);
     delete facts[PROFILE_NAMED];
@@ -68,8 +73,9 @@ export function resultOperationWith(record, raw, {format = 'jxl', fidelity: defa
     return result;
   };
   const settle = (input, given, helpers) => {
-    let completion;
-    return withinCall(() => invoke(input, completion = completionOptions(given, capture), helpers))
+    let completion, held = input;
+    input = null;
+    return withinCall(() => { const v = held; held = null; return invoke(v, completion = completionOptions(given, capture), helpers); })
       .then(result => { check(completion.options.signal); return result; }, error => {
         let reason; try { reason = completion?.options?.signal?.reason; } catch {}
         throw error !== undefined && error === reason ? error : declared(error);

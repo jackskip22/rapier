@@ -5,12 +5,15 @@ import {admitEffort} from './effort-level.mjs';
 import {losslessSteps, nativeSteps, iccShape} from './lossless.mjs';
 import {spaceTransform} from './icc-transform.mjs';
 import {P3_TRANSFORM} from './color-transform.mjs';
-import {admitOptions, admitPixels, job, fault} from './admit.mjs';
+import {admitOptions, admitPixels, admitPhotoFilter, job, fault} from './admit.mjs';
 import {admitSampleFormat} from './admit-samples.mjs';
 import {photoCoefficientSteps} from './photo-dct.mjs';
 import {photoXYBSteps, preferXYB} from './photo-xyb.mjs';
-import {photoV6Steps, V6} from './photo-v6.mjs';
+import {photoV6Steps} from './photo-v6.mjs';
+import {V6} from './photo-v6-settings.mjs';
 import {screenLike} from './screen-samples.mjs';
+
+export {admitPhotoFilter};
 
 export function photoJob(data, width, height, options, coefficients, search) {
   return job(photoJobSteps(data, width, height, options, coefficients, search));
@@ -24,13 +27,6 @@ export function photoJobSteps(data, width, height, options, coefficients, search
   if (samples.iccSpace) return iccShape(data, samples.iccSpace, photoSteps(data, width, height, quality, samples.iccSpace, effort, coefficients, filter, search, undefined, options?.memory));
   if (!samples.native8) return nativeSteps(data, width, height, {quality, samples, effort});
   return photoSteps(data, width, height, quality, colorSpace, effort, coefficients, filter, search, gpu, options?.memory);
-}
-
-export function admitPhotoFilter(options) {
-  if (options?.photo !== undefined && typeof options.photo !== 'boolean') throw fault('JXL_INPUT', 'photo: boolean');
-  const filter = options?.filter;
-  if (filter !== undefined && filter !== 'auto' && filter !== 'off') throw fault('JXL_INPUT', 'filter: auto or off');
-  return filter;
 }
 
 export const v6Effort = effort => effort >= 6 ? effort + 1 : effort;
@@ -64,6 +60,7 @@ export function screenImageSteps(data, width, height, quality) {
 }
 
 export function photoProducer(data, width, height, quality, colorSpace, filter) {
+  filter = quality > 90 ? 'off' : filter;
   if ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || __RAPIER_JXL_CAPTURE_PHOTO__ !== true) && colorSpace && typeof colorSpace === 'object') {
     const transform = spaceTransform(colorSpace);
     if (colorSpace.colorChannels === 1) return photoCoefficientSteps(data, width, height, quality, colorSpace, true);

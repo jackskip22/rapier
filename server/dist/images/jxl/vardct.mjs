@@ -1,6 +1,9 @@
 // Rapier's JPEG XL encoder: a JPEG carried into a VarDCT frame. MIT (images/jxl/LICENSE).
+import {smallHostCounts} from './memory-device.mjs';
 import {shown} from './photo-shown.mjs';
+import {timed, timedSteps} from './stage-trace.mjs';
 import {varDCTField, varDCTDCSpec, copyVarDCTDCRows, copyVarDCTSharpness, copyVarDCTStrategies, copyVarDCTStrategyFields, copyVarDCTFieldRows, copyVarDCTCorrelation, copyVarDCTAlphaRows, copyVarDCTQuantRows, rawStepShift, varDCTLFGeometry, varDCTLFMetadataShape} from './vardct-planes.mjs';
+import {mergedQuantField} from './quant-field-block.mjs';
 import {varDCTLayout, writeVarDCTHeader, writeVarDCTDCFields, writeVarDCTOrders, varDCTContextBuckets} from './vardct-header.mjs';
 import {writeQuantParams, photoDCT8Table} from './quantization-params.mjs';
 import {ORDER_STRATEGY_BUCKETS as ORDER_OF} from './coefficient-layout.mjs';
@@ -10,11 +13,11 @@ export {blockContexts, acContexts} from './vardct-contexts.mjs';
 import {kernelHooks, ensured, missing, declined} from './kernel-hooks.mjs';
 import {BitWriter, float16Bits, ceilLog2, complete} from './bits.mjs';
 import {finishSections, assembleCodestream, writeTOC, codestreamFromParts, GROUP_DIM, GROUP_TOKENS, varDCTSectionCount} from './frame.mjs';
-import {writeImageHeader} from './icc-write.mjs';
+import {writeImageHeader as _writeImageHeader} from './icc-write.mjs';
 import {ZERO_PREDICTOR, GRADIENT_PREDICTOR, ALPHABET, MIN_RUN_SYMBOL, MIN_RUN_LENGTH, RUN_CONFIG, leaf, channelTree, writeTree, writeModularHeader, writeChannelHistograms} from './modular.mjs';
 import {codeMetadataPlane, writeModularStream as plainModularStream, writeSmallerModularStream} from './modular-channel.mjs';
 import {writeHistograms} from './prefix.mjs';
-import {TokenCounts, buildTokenCoding, tokenCountsData, tokenCountsFrom} from './entropy.mjs';
+import {TokenCounts, buildTokenCoding, tokenCountsData, tokenCountsFrom, populationBits, freezeCounts} from './entropy.mjs';
 import {NONZERO_BUCKETS, ZERO_DENSITY_CONTEXTS, ORDERS, COEFF_FREQ_CONTEXT, COEFF_NUM_NONZERO_CONTEXT, SCAN, zeroDensityContext, DCT8_DENSITY} from './dct8-contexts.mjs';
 export {COEFF_FREQ_CONTEXT, COEFF_NUM_NONZERO_CONTEXT, SCAN, zeroDensityContext, DCT8_DENSITY} from './dct8-contexts.mjs';
 import {admitOutputSize, fault} from './admit.mjs';
@@ -22,9 +25,11 @@ import {unit, carried, stage, PASSED, journaling, journalTool, journalJoin, slic
 import {losslessCoding} from './lossless-coding.mjs';
 import {offloading} from './offload.mjs';
 import {writeCapturePatches} from './capture-patches.mjs';
+import {ANS_STEP_SLACK} from './ans.mjs';
 
 
 const CAPTURE_PHOTO = typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true;
+const writeImageHeader = CAPTURE_PHOTO ? undefined : _writeImageHeader;
 
 const TYPED_ARRAY = /* @__PURE__ */ (() => Object.getPrototypeOf(Uint8Array.prototype))();
 const TYPED_LENGTH = /* @__PURE__ */ (() => Object.getOwnPropertyDescriptor(TYPED_ARRAY, 'length').get)();
@@ -35,7 +40,8 @@ const lfEntryOf = (jpeg, plan) => {
   const key = {modularAns: plan.modularAns, epf: jpeg.epf, strategyData: jpeg.strategyData, quantFields: jpeg.quantFields, cfl: jpeg.cfl,
     cflMaps: plan.cflMaps ?? null, cflGroups: plan.cflGroups > 64 ? plan.cflGroups : 64,
     auxiliary: jpeg.auxiliary, useDCFrame: jpeg.useDCFrame, sharpness: jpeg.sharpness, field: jpeg.quantFieldBase, alpha: jpeg.alpha, xyb: jpeg.xyb, ycbcr: jpeg.ycbcr,
-    reconstruction: jpeg.jpegReconstruction, cflBase: jpeg.cflBase};
+    reconstruction: jpeg.jpegReconstruction, cflBase: jpeg.cflBase, smoothDc: !!jpeg.smoothDc,
+    ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && {pooledField: mergedQuantField(null, jpeg)})};
   let byCoder = VD_LF_SECTIONS.get(jpeg.components);
   if (!byCoder) VD_LF_SECTIONS.set(jpeg.components, byCoder = new Map());
   const coderKey = plan.lfCoder ?? null, hit = byCoder.get(coderKey);
@@ -53,21 +59,51 @@ export function seedLfSections(jpeg, plan, groups) {
   const entry = lfEntryOf(jpeg, plan);
   groups.forEach((group, g) => { entry.sections[g] ||= Object.assign(new BitWriter(0), {bytes: group.bytes, at: group.at, pending: group.pending, acc: group.acc}); entry.wide ||= group.wide; });
 }
+export function cachedLfSections(jpeg, plan, count = vdLfGroupCount(jpeg)) {
+  const entry = lfEntryOf(jpeg, plan);
+  if (entry.sections.length < count) return null;
+  const out = new Array(count);
+  for (let g = 0; g < count; g++) {
+    const hit = entry.sections[g];
+    if (!hit) return null;
+    out[g] = {bytes: hit.bytes, at: hit.at, pending: hit.pending, acc: hit.acc, wide: entry.wide};
+  }
+  return out;
+}
 export {ORDER_STRATEGY_BUCKETS as ORDER_OF} from './coefficient-layout.mjs';
+export const WRITE_BOUND = Symbol('writeBound');
+const tocEntryBits = size => size < 1024 ? 12 : size < 17408 ? 16 : size < 4211712 ? 24 : 32;
+function rawValueEntropyBits(m) {
+  let h = 0, tok = 0;
+  const mHasRow = typeof m.rowAt === 'function', mSlab = mHasRow ? m.rowSlab() : m.small;
+  for (let x = 0; x < m.contexts; x++) {
+    const tot = m.totals[x];
+    if (!tot) continue;
+    tok += tot;
+    h += populationBits(tot);
+    const o = mHasRow ? m.rowAt(x) : x * 64;
+    if (o >= 0) for (let v = 0; v < 64; v++) h -= populationBits(mSlab[o + v]);
+    const lm = mHasRow ? m.largeAt(x) : m.large[x];
+    if (lm) for (const k of lm.values()) h -= populationBits(k);
+  }
+  return [h, tok];
+}
 const FAST_CONTEXTS_RGB = blockContexts(new Int32Array(0), 0, false);
 const FAST_CONTEXTS_GREY = blockContexts(new Int32Array(0), 0, true);
 const FAST_HEADER_RGB = (() => { const w = new BitWriter(64); writeBlockContexts(w, FAST_CONTEXTS_RGB); return w; })();
 const FAST_HEADER_GREY = (() => { const w = new BitWriter(64); writeBlockContexts(w, FAST_CONTEXTS_GREY); return w; })();
 
-function tokenStore() {
+const tokenStore = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function tokenStore() {
   const chunks = [];
   let index = 0, at = 0;
   return {
     reset() { index = 0; at = 0; },
     keep({ctxs, values}, n) {
-      let widest = 0;
-      for (let i = 0; i < n; i++) widest |= ctxs[i] | values[i];
-      if (widest >>> 0 > 65535) return null;
+      if (!(ctxs instanceof Uint16Array && values instanceof Uint16Array)) {
+        let widest = 0;
+        for (let i = 0; i < n; i++) widest |= ctxs[i] | values[i];
+        if (widest >>> 0 > 65535) return null;
+      }
       let size = GROUP_TOKENS << Math.min(index, 3);
       if (at + n > size) { index++; at = 0; size = GROUP_TOKENS << Math.min(index, 3); }
       const chunk = chunks[index] ||= {ctxs: new Uint16Array(size), values: new Uint16Array(size)};
@@ -125,15 +161,48 @@ const UNIT_GROUPS = 2;
 const savedWriter = w => ({...w, bytes: w.bytes.slice(0, w.at + 1)});
 const joinedSection = w => !w ? new Uint8Array(0) : w.pending ? journalJoin([sliceBytes(w.bytes, 0, w.at), Uint8Array.of(w.acc)]) : sliceBytes(w.bytes, 0, w.at);
 const MERGED_BY_COUNTS = new WeakMap();
+const sameIntArr = (a, b) => a === b || (!!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]));
 function mergedCountsCached(name, buckets, grey, countedMap, srcCounts, candidate, orders) {
   let byDesign = MERGED_BY_COUNTS.get(srcCounts);
   if (!byDesign) MERGED_BY_COUNTS.set(srcCounts, byDesign = new Map());
-  const key = `${name}:${(candidate.thresholds ?? []).join(',')}:${grey ? 1 : 0}:${orders}`;
+  const key = `${name}:${(candidate.thresholds ?? []).join(',')}:${(countedMap.thresholds ?? []).join(',')}:${countedMap.numCtxs}:${countedMap.numDc}:${grey ? 1 : 0}:${orders}`;
   const hit = byDesign.get(key);
-  if (hit && hit.countedMap === countedMap) return hit.merged;
-  const merged = mergedCounts(countedMap, srcCounts, candidate, orders);
+  if (hit && (hit.countedMap === countedMap || sameIntArr(hit.countedMap.map, countedMap.map))) return hit.merged;
+  const merged = freezeCounts(mergedCounts(countedMap, srcCounts, candidate, orders));
+  if (byDesign.size >= (smallHostCounts() ? 12 : 64)) byDesign.delete(byDesign.keys().next().value);
   byDesign.set(key, {countedMap, merged});
   return merged;
+}
+const SHANNON_LB = new WeakMap();
+function shannonLowerBits(counts, kernels) {
+  const cached = SHANNON_LB.get(counts);
+  if (cached !== undefined) return cached;
+  const {totals} = counts, slots = counts._slots ?? null, slab = slots ? counts._slab : (typeof counts.rowSlab === 'function' ? counts.rowSlab() : counts.small);
+  const largeMap = counts._large ?? null, denseLarge = counts._denseLarge ?? (typeof counts.largeAt === 'function' ? null : counts.large);
+  const hasLarge = largeMap ? largeMap.size > 0 : !!denseLarge;
+  if (!hasLarge) {
+    const fast = kernels?.shannonBits?.(counts);
+    if (fast !== null && fast !== undefined) { SHANNON_LB.set(counts, fast); return fast; }
+  }
+  let bits = 0;
+  for (let x = 0; x < totals.length; x++) {
+    const tot = totals[x];
+    if (tot <= 1) continue;
+    let sub = 0, rem = tot;
+    const s = slots ? slots[x] : x;
+    if (s >= 0) for (let o = s << 6, v = 0; v < 64 && rem > 0; v++) {
+      const c = slab[o + v];
+      if (c > 0) { rem -= c; sub += populationBits(c); }
+    }
+    if (rem > 0 && hasLarge) {
+      const lm = largeMap ? largeMap.get(x) : denseLarge[x];
+      if (lm) for (const c of lm.values()) { rem -= c; sub += populationBits(c); }
+    }
+    bits += populationBits(tot) - sub - (rem > 0 ? populationBits(rem) : 0);
+  }
+  const lb = bits * (1 - 1e-9);
+  SHANNON_LB.set(counts, lb);
+  return lb;
 }
 function* designPriceSteps(name, buckets, grey, lumaDc, countedMap, counts, buildCoding, options, thresholds = null, orders = ORDERS) {
   const shape = designShape(name, buckets, grey, lumaDc, thresholds);
@@ -156,22 +225,52 @@ function mergedCounts(source, counts, target, orders) {
   const into = new Int16Array(source.numCtxs).fill(-1);
   for (let row = 0; row < 3; row++) for (let ord = 0; ord < orders; ord++) for (let i = 0; i < source.numDc; i++)
     into[source.map[(row * ORDERS + ord) * source.numDc + i]] = target.map[(row * ORDERS + ord) * target.numDc + targetDcIndex(source, target, i)];
-  const result = new TokenCounts(target.contexts);
+  const srcSlots = counts._slots ?? null;
+  const result = new TokenCounts(target.contexts, srcSlots ? Math.min(target.contexts, counts._used) : 32);
+  const srcTotals = counts.totals, dstTotals = result.totals;
+  const srcSlab = srcSlots ? counts._slab : (typeof counts.rowSlab === 'function' ? counts.rowSlab() : counts.small);
+  const dstSlots = result._slots;
+  let dstSlab = dstSlots ? result._slab : result._denseSmall;
+  const srcLargeMap = counts._large ?? null, srcDenseLarge = counts._denseLarge ?? (typeof counts.largeAt === 'function' ? null : counts.large);
+  const hasAnyLarge = srcLargeMap ? srcLargeMap.size > 0 : !!srcDenseLarge;
   const add = (from, to) => {
-    if (!counts.totals[from]) return;
-    result.totals[to] += counts.totals[from];
-    for (let v = 0; v < 64; v++) result.small[to * 64 + v] += counts.small[from * 64 + v];
-    if (counts.large[from]) {
-      const map = result.large[to] || (result.large[to] = new Map());
-      for (const [value, count] of counts.large[from]) map.set(value, (map.get(value) || 0) + count);
+    const tot = srcTotals[from];
+    if (!tot) return;
+    dstTotals[to] += tot;
+    const ss = srcSlots ? srcSlots[from] : from;
+    if (ss >= 0) {
+      const fromOff = ss << 6;
+      let toOff;
+      if (dstSlots) {
+        let ds = dstSlots[to];
+        if (ds < 0) {
+          ds = result._used++;
+          dstSlots[to] = ds;
+          if ((ds + 1) * 64 > dstSlab.length) {
+            const next = new Uint32Array(Math.max((ds + 1) * 64, Math.min(result.contexts, Math.max(64, ds * 2)) * 64));
+            next.set(dstSlab);
+            dstSlab = result._slab = next;
+          }
+        }
+        toOff = ds << 6;
+      } else toOff = to << 6;
+      for (let v = 0; v < 64; v++) dstSlab[toOff + v] += srcSlab[fromOff + v];
+    }
+    if (hasAnyLarge) {
+      const lm = srcLargeMap ? srcLargeMap.get(from) : srcDenseLarge[from];
+      if (lm) {
+        const map = result.ensureLarge(to);
+        for (const [value, count] of lm) map.set(value, (map.get(value) || 0) + count);
+      }
     }
   };
+  const sNzBase = source.numCtxs * NONZERO_BUCKETS, tNzBase = target.numCtxs * NONZERO_BUCKETS;
   for (let from = 0; from < source.numCtxs; from++) {
     const to = into[from];
     if (to < 0) continue;
     for (let i = 0; i < NONZERO_BUCKETS; i++) add(i * source.numCtxs + from, i * target.numCtxs + to);
-    for (let i = 0; i < ZERO_DENSITY_CONTEXTS; i++) add(source.numCtxs * NONZERO_BUCKETS + from * ZERO_DENSITY_CONTEXTS + i,
-      target.numCtxs * NONZERO_BUCKETS + to * ZERO_DENSITY_CONTEXTS + i);
+    const sf = sNzBase + from * ZERO_DENSITY_CONTEXTS, tf = tNzBase + to * ZERO_DENSITY_CONTEXTS;
+    for (let i = 0; i < ZERO_DENSITY_CONTEXTS; i++) add(sf + i, tf + i);
   }
   return result;
 }
@@ -185,6 +284,7 @@ function planModularChannel(plane, width, height, predictor, freq) {
 }
 
 export function writeModularStream(w, planes, predictor, ans, kernels) {
+  if ((!((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false)) && planes.reduce((n, p) => n + p.w * p.h, 0) <= 64) ans = null;
   if (!ans) return plainModularStream(w, planes, predictor);
   const leaves = planes.map(() => leaf(predictor));
   const freqs = leaves.map(() => new Uint32Array(ALPHABET));
@@ -206,7 +306,7 @@ export function writeModularStream(w, planes, predictor, ans, kernels) {
     });
     const candidate = new BitWriter(256);
     const write = ans(candidate, ordered, models.map(model => model.freqs), l => leaves.indexOf(l), i => models[i].config, kernels);
-    if (candidate.bitLength + write.measure(plans) < prefixBits) { write(plans); w.append(candidate); return; }
+    if (candidate.bitLength < prefixBits && write(plans, prefixBits - candidate.bitLength) !== null) { w.append(candidate); return; }
     w.append(header);
   }
   planes.forEach((p, i) => codeMetadataPlane(w, histograms[i + 1].code, p, leaves[i]));
@@ -236,14 +336,18 @@ function writeCachedQuantMatrices(ac, comps, shift = 0) {
 }
 
 
-function fitCflRow(cs, bw, bh, gy, maps, row0) {
+function fitCflRow(cs, bw, bh, gy, maps, row0, rawCs = cs) {
   const rows = Math.min(32, bh - gy * 32), tw = bw + 7 >> 3, start = (gy * 32 - row0) * cs[1].stride * 64;
   const n = rows * cs[1].stride * 64, from = gy * 4 * tw, tiles = (rows + 7 >> 3) * tw;
-  const kernels = (kernelHooks.entropy ?? ensured().entropy ?? missing())() ?? missing(), known = maps[3] || maps[2][gy];
+  const known = maps[3] || maps[2][gy];
+  let kernels = null;
   for (let i = 0; i < 2; i++) {
-    const c = i * 2;
-    kernels.fitCfl(cs[1].coeffs.subarray(start, start + n), cs[c].coeffs.subarray(start, start + n),
-      cs[1].quant, cs[c].quant, bw, rows, cs[1].stride, maps[i].subarray(from, from + tiles), known);
+    const c = i * 2, subMap = maps[i].subarray(from, from + tiles);
+    const src = rawCs[c].coeffs.subarray(start, start + n), dst = cs[c].coeffs.subarray(start, start + n);
+    if (known && !subMap.some(Boolean)) { if (dst !== src) dst.set(src); continue; }
+    kernels ??= (kernelHooks.entropy ?? ensured().entropy ?? missing())() ?? missing();
+    kernels.fitCfl(cs[1].coeffs.subarray(start, start + n), src,
+      cs[1].quant, cs[c].quant, bw, rows, cs[1].stride, subMap, known, dst);
   }
   maps[2][gy] = 1;
 }
@@ -299,11 +403,12 @@ export function strategyGroup(state, g, pass, coding, w) {
   return written;
 }
 
-let sharedTokens = null;
+let sharedTokens = null, sharedRenamed = null;
 const tokenBuffer = () => sharedTokens ||= {ctxs: new Int32Array(GROUP_TOKENS), values: new Int32Array(GROUP_TOKENS)};
+const renamedBuffer = n => (sharedRenamed?.length >= n ? sharedRenamed : (sharedRenamed = new Uint16Array(Math.max(n, GROUP_TOKENS)))).subarray(0, n);
 export function* varDCTSteps(jpeg, plan = {}, shared) {
   const cflInput = plan.cflMaps ?? (plan.cflGroups > 64 ? plan.cflGroups : null);
-  if (shared && (shared.jpeg !== jpeg || (shared.cflInput ?? null) !== cflInput)) Object.assign(shared, {jpeg, cflInput, cflFit: undefined, cflMaps: null, dc3dSigs: null, dc3dMaps: null, dc3dCounted: null, dc3dTokens: null, lastBucketTag: null, blockCounts: null, countedByOrder: null, fineCountedByOrder: null, tokensByOrder: null, fineTokensByOrder: null, chosenDesigns: null, tokenStore: null, dcSections: null, ansDcSections: null, lfSections: null, acSections: null, modularAns: null, lfCoder: null, modular16bit: true});
+  if (shared && (shared.jpeg !== jpeg || (shared.cflInput ?? null) !== cflInput)) Object.assign(shared, {jpeg, cflInput, cflFit: undefined, cflMaps: null, dc3dSigs: null, dc3dMaps: null, dc3dCounted: null, dc3dTokens: null, lastBucketTag: null, blockCounts: null, countedByOrder: null, fineCountedByOrder: null, tokensByOrder: null, fineTokensByOrder: null, chosenDesigns: null, tokenStore: null, dcSections: null, ansDcSections: null, lfSections: null, acSections: null, singleFiles: null, modularAns: null, lfCoder: null, modular16bit: true});
   let modular16bit = (shared?.modular16bit ?? true) && jpeg.modular16bit !== false;
   const {width, height, components, alpha, auxiliary, xyb, strategyData, splineBits, useDCFrame, authoredOrderPasses} = jpeg, grey = components.length === 1;
   const progression = (typeof __RAPIER_JXL_PROGRESSIVE__ === 'undefined' || __RAPIER_JXL_PROGRESSIVE__ === true) ? jpeg.progression : null;
@@ -315,22 +420,22 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
   const {directRGB, numPasses, epf, quantScale, field, shift, ycbcr, map, comps: rawComps, hasOrders, orders,
     rawH, rawV, maxhs, maxvs, hshifts, vshifts, xsizeBlocks, ysizeBlocks, groupsX, groupsY, numGroups,
     dcGroupsX, dcGroupsY, numDcGroups, single, dcScale, dcLift} = layout;
-  const givenCfl = !CAPTURE_PHOTO && (typeof __RAPIER_JXL_RECOMPRESS__ === "undefined" || __RAPIER_JXL_RECOMPRESS__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== "undefined" && __RAPIER_JXL_UPLOAD__ === true) ? plan.cflMaps ?? null : null;
-  const cflGroups = !CAPTURE_PHOTO && (typeof __RAPIER_JXL_RECOMPRESS__ === "undefined" || __RAPIER_JXL_RECOMPRESS__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== "undefined" && __RAPIER_JXL_UPLOAD__ === true) && plan.cflGroups > 64 ? plan.cflGroups : 64;
-  const canCfl = !CAPTURE_PHOTO && !!(jpeg.jpegReconstruction && !grey && !maxhs && !maxvs && (!ycbcr || numGroups <= cflGroups || givenCfl) && !strategyData && !progression && !jpeg.cfl && (jpeg.band || rawComps.every(c => c.coeffs)));
+  const givenCfl = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (typeof __RAPIER_JXL_RECOMPRESS__ === "undefined" || __RAPIER_JXL_RECOMPRESS__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== "undefined" && __RAPIER_JXL_UPLOAD__ === true) ? plan.cflMaps ?? null : null;
+  const cflGroups = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (typeof __RAPIER_JXL_RECOMPRESS__ === "undefined" || __RAPIER_JXL_RECOMPRESS__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== "undefined" && __RAPIER_JXL_UPLOAD__ === true) && plan.cflGroups > 64 ? plan.cflGroups : 64;
+  const canCfl = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && !(typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true) && !!(jpeg.jpegReconstruction && !grey && !maxhs && !maxvs && (!ycbcr || numGroups <= cflGroups || givenCfl) && !strategyData && !progression && !jpeg.cfl && (jpeg.band || rawComps.every(c => c.coeffs)));
   let cflGy = -1;
-  const cflFit = !canCfl ? null : jpeg.band ? (() => {
+  const cflFit = ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || (typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true) || !canCfl) ? null : jpeg.band ? (() => {
     const tw = xsizeBlocks + 7 >> 3, th = ysizeBlocks + 7 >> 3, maps = givenCfl ? [givenCfl[0], givenCfl[1], new Uint8Array(groupsY), 1] : shared?.cflMaps || [new Int8Array(tw * th), new Int8Array(tw * th), new Uint8Array(groupsY)];
     if (shared && !givenCfl) shared.cflMaps = maps;
     const b0 = new Int16Array(32 * rawComps[0].stride * 64), b2 = new Int16Array(32 * rawComps[2].stride * 64);
     return {comps: [{...rawComps[0], coeffs: b0}, rawComps[1], {...rawComps[2], coeffs: b2}], maps, tw, b0, b2};
-  })() : (shared ? (shared.cflFit ||= fitJpegCfl(rawComps, xsizeBlocks, ysizeBlocks, groupsY, givenCfl)) : fitJpegCfl(rawComps, xsizeBlocks, ysizeBlocks, groupsY, givenCfl));
+  })() : (shared ? (shared.cflFit ||= timed('jpeg:dc-context', () => fitJpegCfl(rawComps, xsizeBlocks, ysizeBlocks, groupsY, givenCfl))) : timed('jpeg:dc-context', () => fitJpegCfl(rawComps, xsizeBlocks, ysizeBlocks, groupsY, givenCfl)));
   const comps = cflFit ? cflFit.comps : rawComps;
-  const bandOf = cflFit && jpeg.band ? gy => {
+  const bandOf = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && !(typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true) && cflFit && jpeg.band ? gy => {
     if (gy === cflGy) return;
-    jpeg.band(gy); cflFit.b0.set(rawComps[0].coeffs); cflFit.b2.set(rawComps[2].coeffs);
+    jpeg.band(gy);
     comps[0].row0 = rawComps[0].row0; comps[2].row0 = rawComps[2].row0; cflGy = gy;
-    fitCflRow(comps, xsizeBlocks, ysizeBlocks, gy, cflFit.maps, gy * 32);
+    timed('jpeg:dc-context', () => fitCflRow(comps, xsizeBlocks, ysizeBlocks, gy, cflFit.maps, gy * 32, rawComps));
   } : jpeg.band;
   const hshift = c => hshifts[c], vshift = c => vshifts[c];
   const sharpnessOf = (x0, y0, rw, rh) => {
@@ -360,7 +465,8 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
     auxiliary?.group(w, gx * 2048, gy * 2048, 2048, 3, Infinity);
     if (part === 0) return w;
     }
-    const regionBlocks = ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) && ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null).blocks.filter(block => block.bx >= x0 && block.bx < x0 + rw && block.by >= y0 && block.by < y0 + rh);
+    const sd = (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null;
+    const regionBlocks = sd && (sd.regionBlocks ? sd.regionBlocks(x0, y0, rw, rh) : sd.blocks.filter(block => block.bx >= x0 && block.bx < x0 + rw && block.by >= y0 && block.by < y0 + rh));
     if (regionBlocks) {
       let sorted = true;
       for (let i = 1; i < regionBlocks.length; i++) if (regionBlocks[i].by < regionBlocks[i - 1].by || (regionBlocks[i].by === regionBlocks[i - 1].by && regionBlocks[i].bx < regionBlocks[i - 1].bx)) { sorted = false; break; }
@@ -374,7 +480,7 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
     if (!uniformBlocks) {
       blocks = new Int32Array(count * 2).fill(field - 1, count);
       if (regionBlocks) copyVarDCTStrategies(regionBlocks, blocks);
-      if (jpeg.quantFields && regionBlocks) copyVarDCTStrategyFields(jpeg.quantFields, xsizeBlocks, shift, regionBlocks, blocks);
+      if (jpeg.quantFields && regionBlocks) copyVarDCTStrategyFields(jpeg.quantFields, xsizeBlocks, shift, regionBlocks, blocks, 0, regionBlocks.length, mergedQuantField(null, jpeg));
       else if (jpeg.quantFields) copyVarDCTFieldRows(jpeg.quantFields, xsizeBlocks, shift, x0, y0, rw, rh, blocks);
     }
     const colors = [new Int16Array(cw * ch), new Int16Array(cw * ch)];
@@ -404,8 +510,11 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
     return w;
   };
   const dcGroup = (g, part) => complete(dcGroupSteps(g, part));
-  if (!CAPTURE_PHOTO && plan.lfGroup !== undefined) {
-    const narrow = modular16bit, w = dcGroup(plan.lfGroup);
+  if (plan.lfGroup !== undefined) {
+    const entry = !((typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true)) &&
+      plan.lfCoder && plan.modularAns ? lfEntryOf(jpeg, plan) : null, hit = entry?.sections[plan.lfGroup];
+    if (hit) return {bytes: hit.bytes, at: hit.at, pending: hit.pending, acc: hit.acc, wide: entry.wide};
+    const narrow = modular16bit, w = yield* dcGroupSteps(plan.lfGroup);
     return {bytes: w.bytes.slice(0, w.at), at: w.at, pending: w.pending, acc: w.acc, wide: narrow && !modular16bit};
   }
   const lumaW = xsizeBlocks >> hshift(1), lumaH = ysizeBlocks >> vshift(1);
@@ -422,10 +531,10 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
   const designs = plan.countedMap ? ['dcBuckets'] : ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) ? (plan.richContexts ? ['dcBuckets', 'sizes', 'sizesShared', 'sizes3', 'sizes3Shared', 'sizesDc', ...standard] : ['dcBuckets', 'sizes', 'sizesShared', ...standard]) : (typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) && fineDc && !grey ? ['dcBuckets', 'dcShared', ...(wanted > 7 ? ['dcChroma1', 'dcChroma2'] : []), ...standard] : ['dcBuckets', ...standard];
   const fixedContexts = !((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) && wanted === 0, design = ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) ? DESIGNS.fine(grey) : undefined;
   const fixed = () => grey ? FAST_CONTEXTS_GREY : FAST_CONTEXTS_RGB;
-  const dc3dSpec = !CAPTURE_PHOTO && (typeof __RAPIER_JXL_RECOMPRESS__ === "undefined" || __RAPIER_JXL_RECOMPRESS__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== "undefined" && __RAPIER_JXL_UPLOAD__ === true) && Array.isArray(plan.dc3d) && jpeg.jpegReconstruction && !grey && !fast && !strategyData && !progression && hshifts[1] === 0 && vshifts[1] === 0 && (jpeg.band || comps.every(c => c.coeffs && c.row0 === undefined)) && layout.xsizeBlocks * layout.ysizeBlocks >= 256 ? plan.dc3d : null;
+  const dc3dSpec = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (typeof __RAPIER_JXL_RECOMPRESS__ === "undefined" || __RAPIER_JXL_RECOMPRESS__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== "undefined" && __RAPIER_JXL_UPLOAD__ === true) && Array.isArray(plan.dc3d) && jpeg.jpegReconstruction && !grey && !fast && !strategyData && !progression && hshifts[1] === 0 && vshifts[1] === 0 && (jpeg.band || comps.every(c => c.coeffs && c.row0 === undefined)) && layout.xsizeBlocks * layout.ysizeBlocks >= 256 ? plan.dc3d : null;
   const dc3dKey = dc3dSpec ? dc3dSpec.join("x") : null;
-  const counting = yield* unit('block-contexts', () => {
-    if (dc3dSpec) {
+  const counting = yield* unit('block-contexts', () => timed('jpeg:ac-context', () => {
+    if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && dc3dSpec) {
       const cached3d = !journaling() ? shared?.dc3dMaps?.get(dc3dKey) : null;
       if (cached3d) return cached3d;
       const allDcs = [0, 1, 2].map(c => c === 1 ? lumaDcOf() : copyVarDCTDCRows(varDCTDCSpec(jpeg, layout, c, 0, 0, xsizeBlocks >> hshift(c), ysizeBlocks >> vshift(c)), new Int32Array((xsizeBlocks >> hshift(c)) * (ysizeBlocks >> vshift(c)))));
@@ -448,11 +557,11 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
       for (let i = 0; i < luma.length; i++) lumaBuckets[i] = table[luma[i] - low];
     } else for (let i = 0; i < luma.length; i++) lumaBuckets[i] = bucketOf(luma[i]);
     return {thresholds: fixedContexts ? null : contexts.thresholds, lumaBuckets};
-  });
-  let contexts = counting.dcThresholds ? {thresholds: counting.thresholds, dcThresholds: counting.dcThresholds, numDc: counting.numDc, map: counting.map, numCtxs: counting.numCtxs, ...acContexts(counting.map, counting.numDc, counting.numCtxs)} : fixedContexts ? fixed() : contextsFromThresholds(counting.thresholds, grey, design);
+  }));
+  let contexts = (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && counting.dcThresholds) ? {thresholds: counting.thresholds, dcThresholds: counting.dcThresholds, numDc: counting.numDc, map: counting.map, numCtxs: counting.numCtxs, ...acContexts(counting.map, counting.numDc, counting.numCtxs)} : fixedContexts ? fixed() : contextsFromThresholds(counting.thresholds, grey, design);
   const {lumaBuckets} = counting;
   let activeBuckets = lumaBuckets, contextHeader = null;
-  if (counting.dcThresholds) { contextHeader = new BitWriter(256); write3DBlockContexts(contextHeader, counting.dcThresholds, counting.map); }
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && counting.dcThresholds) { contextHeader = new BitWriter(256); write3DBlockContexts(contextHeader, counting.dcThresholds, counting.map); }
 
   const nzeros = [0, 1, 2].map(() => new Int32Array(32 * 32));
   const fastBlockCounts = !progression && !grey && jpeg.nonZero ? map.map(i => jpeg.nonZero[i]) : null;
@@ -480,7 +589,7 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
   const groupInput = (g, pass = 0) => {
     const row = jpeg.band ? Math.floor(g / groupsX) : -1;
     const state = (typeof __RAPIER_JXL_PROGRESSIVE__ === 'undefined' || __RAPIER_JXL_PROGRESSIVE__ === true) && progression && !((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) ? {...tokenState(), progression: null, nonZero: null, comps: passComps(pass, row)} : tokenState();
-    if (!jpeg.band || ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null)) return {state, g};
+    if (!(typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) || !jpeg.band || ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null)) return {state, g};
     const by = row * 32, rows = Math.min(32, ysizeBlocks - by);
     return {g: g % groupsX, state: {...state, ysizeBlocks: rows,
       comps: state.comps.map(c => ({...c, row0: 0})),
@@ -506,14 +615,33 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
   const countTokens = (g, into, pass) => {
     bandOf?.((g / groupsX) | 0);
     const input = groupInput(g, pass);
-    if ((kernelHooks.acGroup ?? ensured().acGroup)?.(input.state, input.g, pass, {counts: into, coding: null, w: null}, DCT8_DENSITY)) return;
+    const keepGroup = !!(kept && !progression && !journaling() && !((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null));
+    const sink = {counts: into, coding: null, w: null, defer: !journaling(), keep: keepGroup ? 'view' : false};
+    if ((kernelHooks.acGroup ?? ensured().acGroup)?.(input.state, input.g, pass, sink, DCT8_DENSITY)) {
+      if (keepGroup && sink.kept) kept[g] = shared.tokenStore.keep(sink.kept, sink.kept.values.length);
+      return;
+    }
     jpeg.unpackBand?.();
     if (!buffer) throw declined('acGroup');
-    const [n, ctxs, values] = fill(g, pass);
-    if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && ctxs.buffer !== buffer.ctxs.buffer && kernels.countFilled(into, n)) {} else into.addTokens(ctxs, values, n);
-    if (kept && !kernels && !((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null)) kept[g] = shared.tokenStore.keep({ctxs, values}, n);
+    const filled = fill(g, pass), [n, ctxs, values] = filled;
+    const isKernelFill = ctxs.buffer !== buffer.ctxs.buffer;
+    if (keepGroup && !filled.wide) kept[g] = shared.tokenStore.keep({ctxs, values}, n);
+    if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && isKernelFill && kernels.countFilled(into, n)) {} else into.addTokens(kept?.[g]?.ctxs ?? ctxs, kept?.[g]?.values ?? values, n);
+  };
+  const keptSinkFor = g => {
+    const group = kept?.[g];
+    if (!group || renaming === false) return null;
+    if (!renaming) return group;
+    const n = group.ctxs.length, mapped = renamedBuffer(n);
+    for (let i = 0; i < n; i++) mapped[i] = renaming[group.ctxs[i]];
+    return {values: group.values, ctxs: mapped};
   };
   const writeTokens = (g, coding, w, pass) => {
+    const groupKept = pass === 0 && coding.model?.kind === 'ans' ? keptSinkFor(g) : null;
+    if (groupKept) {
+      const writtenKept = (kernelHooks.acGroup ?? ensured().acGroup)?.(tokenState(), g, pass, {counts: null, coding, w, kept: groupKept}, DCT8_DENSITY);
+      if (writtenKept) return writtenKept;
+    }
     bandOf?.((g / groupsX) | 0);
     let input = groupInput(g, pass);
     const written = (kernelHooks.acGroup ?? ensured().acGroup)?.(input.state, input.g, pass, {counts: null, coding, w}, DCT8_DENSITY);
@@ -522,14 +650,18 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
     if (((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null)) return strategyGroup(input.state, input.g, pass, coding, w);
     if ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) return;
     if (!buffer || !coding.writeTokens) throw declined('acGroup');
-    if (coding.writeFilled && !((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null)) {
-      const filled = kernels.fill(input.state, input.g, pass, DCT8_DENSITY);
-      if (filled) { if (filled.wide) coding.writeTokens(w, filled[1], filled[2], filled[0]); else coding.writeFilled(w, filled[0]); return; }
-    }
     const group = kept?.[g];
     if (!group || renaming === false) {
+      if (coding.writeFilled && !((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null)) {
+        const filled = kernels.fill(input.state, input.g, pass, DCT8_DENSITY);
+        if (filled) {
+          if (kept && !filled.wide && !renaming && !progression && !journaling()) kept[g] = shared.tokenStore.keep({ctxs: filled[1], values: filled[2]}, filled[0]);
+          if (filled.wide) coding.writeTokens(w, filled[1], filled[2], filled[0]); else coding.writeFilled(w, filled[0]);
+          return;
+        }
+      }
       const [n, ctxs, values] = fill(g, pass);
-      if (kept && !kernels && !((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) && !renaming && !progression) kept[g] = shared.tokenStore.keep({ctxs, values}, n);
+      if (kept && !((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) && !renaming && !progression && !journaling()) kept[g] = shared.tokenStore.keep({ctxs, values}, n);
       coding.writeTokens(w, ctxs, values, n);
       return;
     }
@@ -547,22 +679,31 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
     const key = counting.thresholds.join(',');
     if (shared.fineDcKey !== key) { shared.fineCountedByOrder?.clear(); shared.fineTokensByOrder?.clear(); shared.fineDcKey = key; }
   }
-  const bucketTag = dc3dKey || (fineDc ? "fine" : "plain");
-  const countedByOrder = shared && !progression ? (dc3dKey ? ((shared.dc3dCounted ||= new Map()).get(dc3dKey) || (() => { const m = new Map(); shared.dc3dCounted.set(dc3dKey, m); return m; })()) : fineDc ? (shared.fineCountedByOrder ||= new Map()) : (shared.countedByOrder ||= new Map())) : null;
+  const bucketTag = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? "plain" : (dc3dKey || (((typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) && fineDc) ? "fine" : "plain"));
+  const countedByOrder = shared && (!(typeof __RAPIER_JXL_PROGRESSIVE__ === 'undefined' || __RAPIER_JXL_PROGRESSIVE__ === true) || !progression) ? ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? (shared.countedByOrder ||= new Map()) : dc3dKey ? ((shared.dc3dCounted ||= new Map()).get(dc3dKey) || (() => { const m = new Map(); shared.dc3dCounted.set(dc3dKey, m); return m; })()) : ((typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) && fineDc) ? (shared.fineCountedByOrder ||= new Map()) : (shared.countedByOrder ||= new Map())) : null;
   const orderKey = authoredOrderPasses || (hasOrders ? plan.orders : null);
   const buildCoding = plan.coding || buildTokenCoding;
   const rawReuse = countedByOrder?.get(orderKey);
   const reuse = rawReuse && rawReuse.length === numPasses && rawReuse[0]?.contexts === contexts.contexts ? rawReuse : null;
   const counts = reuse || Array.from({length: numPasses}, () => new TokenCounts(contexts.contexts));
-  const tokensByOrder = !CAPTURE_PHOTO && buffer && countedByOrder && !jpeg.band ? (dc3dKey ? ((shared.dc3dTokens ||= new Map()).get(dc3dKey) || (() => { const m = new Map(); shared.dc3dTokens.set(dc3dKey, m); return m; })()) : fineDc ? (shared.fineTokensByOrder ||= new Map()) : (shared.tokensByOrder ||= new Map())) : null;
+  const keepTokens = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && buffer && countedByOrder && (!jpeg.band || xsizeBlocks * ysizeBlocks <= 524288) && !smallHostCounts() && !journaling() && !((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null);
+  const tokensByOrder = (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && keepTokens) ? (dc3dKey ? ((shared.dc3dTokens ||= new Map()).get(dc3dKey) || (() => { const m = new Map(); shared.dc3dTokens.set(dc3dKey, m); return m; })()) : fineDc ? (shared.fineTokensByOrder ||= new Map()) : (shared.tokensByOrder ||= new Map())) : null;
   kept = shared?.lastBucketTag === bucketTag ? tokensByOrder?.get(orderKey) || null : null;
-  if ((!reuse || !kept) && tokensByOrder) { shared.tokensByOrder?.clear(); shared.fineTokensByOrder?.clear(); shared.dc3dTokens?.forEach(cache => cache.clear()); shared.lastBucketTag = bucketTag; (shared.tokenStore ||= tokenStore()).reset(); kept = []; tokensByOrder.set(orderKey, kept); }
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (!reuse || !kept) && tokensByOrder) { shared.tokensByOrder?.clear(); shared.fineTokensByOrder?.clear(); shared.dc3dTokens?.forEach(cache => cache.clear()); shared.lastBucketTag = bucketTag; (shared.tokenStore ||= tokenStore()).reset(); kept = []; tokensByOrder.set(orderKey, kept); }
   if (!CAPTURE_PHOTO && plan.countGroups) {
     for (let g = plan.countGroups[0]; g < plan.countGroups[1]; g++) countTokens(g, counts[0], 0);
     return {counts: counts[0], blockCounts};
   }
-  const parts = (!CAPTURE_PHOTO && (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && offloading())) && !reuse && !progression && !plan.pooled && numGroups > 1 && (yield {offload: 'run', task: {kind: 'count', image: jpeg, plan, groups: numGroups}, at: () => done / total});
-  if (reuse && !journaling()) { done += numGroups * numPasses; yield done / total; }
+  const skipCount = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && !!(plan.chosenDesign && plan.writeGroups);
+  const skipPricedCount = skipCount || (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && !!(plan.chosenDesign && shared?.blockCounts && !progression));
+  const earlyLfCached = journaling() && !shared?.ownDc ? null
+    : plan.lfCoder && plan.modularAns ? lfEntryOf(jpeg, plan).sections
+    : shared?.[plan.lfCoder ? 'lfSections' : plan.modularAns ? 'ansDcSections' : 'dcSections'];
+  const earlyDcTasks = (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && offloading())) && !skipPricedCount && !plan.bound && !plan.estimate
+    ? Array.from({length: numDcGroups}, (_, g) => g).filter(g => !earlyLfCached?.[g]).map(g => ({kind: 'lf', image: jpeg, plan, g})) : [];
+  if (earlyDcTasks.length) yield {offload: 'prefetch', tasks: earlyDcTasks, at: () => done / total};
+  const parts = (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && offloading())) && !reuse && !skipPricedCount && !progression && !plan.pooled && numGroups > 1 && (yield {offload: 'run', task: {kind: 'count', image: jpeg, plan, groups: numGroups}, at: () => done / total});
+  if ((reuse || skipPricedCount) && !journaling()) { done += numGroups * numPasses; yield done / total; }
   else if (parts) {
     for (const part of parts) {
       counts[0].merge(part.counts);
@@ -583,7 +724,13 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
       if (reuse) { done += numGroups * numPasses; yield done / total; return null; }
       for (let p = 0; p < numPasses; p++) for (let g = 0; g < numGroups; g += UNIT_GROUPS) {
         const end = Math.min(numGroups, g + UNIT_GROUPS);
-        const saved = yield* carried('count', () => { restore(); for (let h = g; h < end; h++) countTokens(h, counts[p], p); return null; }, state);
+        const saved = yield* carried('count', () => { restore(); timed('jpeg:ac-context', () => {
+          for (let h = g; h < end; h++) {
+            if (h > g && jpeg.band && ((h / groupsX) | 0) !== (((h - 1) / groupsX) | 0)) (kernelHooks.acDeferred ?? ensured().acDeferred)?.();
+            countTokens(h, counts[p], p);
+          }
+          (kernelHooks.acDeferred ?? ensured().acDeferred)?.();
+        }); return null; }, state);
         if (saved !== PASSED && saved !== null) answered = saved;
         while (done < p * numGroups + end) yield ++done / total;
       }
@@ -602,63 +749,232 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
       }
     } else restore();
   }
-  if (countedByOrder) countedByOrder.set(orderKey, counts);
+  if (countedByOrder && !skipPricedCount) {
+    const sdLarge = ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) && xsizeBlocks * ysizeBlocks > 32768;
+    if (sdLarge && !reuse) { shared.countedByOrder?.clear(); shared.fineCountedByOrder?.clear(); shared.dc3dCounted?.clear(); }
+    else if (!reuse && countedByOrder.size >= (smallHostCounts() ? 4 : 8)) countedByOrder.delete(countedByOrder.keys().next().value);
+    countedByOrder.set(orderKey, counts);
+    for (let p = 0; p < counts.length; p++) freezeCounts(counts[p]);
+  }
   counted = !progression;
-  if (shared && !progression) shared.blockCounts = blockCounts;
+  if (shared && !progression && !skipPricedCount) shared.blockCounts = blockCounts;
   let codings = null;
   const countedMap = contexts;
   const list = [];
   const fineBuckets = (typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) && fineDc && counting.thresholds?.length ? [...new Set([0, 1, baseWanted, counting.thresholds.length].filter(b => b <= counting.thresholds.length))] : null;
   for (const name of designs) for (const buckets of name === 'standard' ? [0] : plan.fast ? [wanted] : fineBuckets && name.startsWith('dc') ? fineBuckets : wanted > 0 && name === 'dcBuckets' ? [0, wanted] : wanted > 0 && name === 'sizesDc' ? [wanted] : [0]) list.push([name, buckets]);
   if (plan.designs) { const only = list.filter(([name, buckets]) => plan.designs.includes(`${name}:${buckets === wanted && wanted > 0 ? 'wanted' : buckets}`) || (wanted === 0 && plan.designs.includes(`${name}:wanted`))); if (only.length) list.splice(0, list.length, ...only); }
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && plan.bound) {
+    let preTocBytes = shared?.preTocBytes;
+    if (preTocBytes === undefined) {
+      const hdr = new BitWriter(256);
+      writeVarDCTHeader(hdr, jpeg, layout, true, writeImageHeader);
+      hdr.write(1, 0);
+      preTocBytes = Math.ceil(hdr.bitLength / 8);
+      if (shared) shared.preTocBytes = preTocBytes;
+    }
+    let acQuantBits = shared?.acQuantBits;
+    if (acQuantBits === undefined) {
+      const qac = new BitWriter(256);
+      qac.write(1, 0);
+      for (let i = 0; i < 17; i++) {
+        const table = strategyData?.tables[i];
+        if (strategyData ? !table : i !== 0) { qac.write(3, 0); continue; }
+        if (table?.parameters) { writeQuantParams(qac, table.parameters.syntax, map); continue; }
+        const square = table && i === 0 && table.w === 8 && table.h === 8;
+        const compact = (!table || square) && photoDCT8Table(jpeg, table ? map.map(c => table.planes[c]) : comps.map(c => c.quant), field, quantScale, table ? null : comps);
+        if (compact) { writeQuantParams(qac, compact, [0, 1, 2]); continue; }
+        qac.write(19, 0);
+      }
+      if (numGroups > 1) qac.write(ceilLog2(numGroups), 0);
+      acQuantBits = qac.bitLength + 10;
+      if (shared) shared.acQuantBits = acQuantBits;
+    }
+    const numSec = varDCTSectionCount(numGroups, numDcGroups, numPasses);
+    const minTocBytes = Math.ceil((12 * numSec) / 8);
+    const dcFixedBits = (xyb ? 76 : 126) + (splineBits ? splineBits.bitLength : 0);
+    const ordCount = strategyData ? ORDERS : 1;
+    let best = Infinity;
+    for (const [name, b] of list) {
+      const s = designShape(name, b, grey, null, counting.thresholds ?? []);
+      if (!s) continue;
+      const same = s.candidate === contexts || (s.candidate.numCtxs === contexts.numCtxs && s.candidate.numDc === contexts.numDc && s.candidate.map.every((v, k) => v === contexts.map[k]));
+      const m = same ? counts[0] : mergedCountsCached(name, b, grey, contexts, counts[0], s.candidate, ordCount);
+      const [h, tok] = rawValueEntropyBits(m);
+      const acPayloadMin = Math.max(0, h - tok * ANS_STEP_SLACK + numGroups * 20);
+      const fixedBits = single
+        ? 8 * (preTocBytes + minTocBytes) + dcFixedBits + s.header.bitLength + acQuantBits
+        : 8 * (preTocBytes + minTocBytes + Math.ceil((dcFixedBits + s.header.bitLength) / 8) + Math.ceil(acQuantBits / 8));
+      best = Math.min(best, fixedBits + acPayloadMin);
+    }
+    return best;
+  }
   const remote = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (plan.splitGroups && ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) || plan.remoteDesigns) && list.length > 1 && counts.length === 1 && !plan.fast
     ? yield {kind: 'designs', list, counts: counts[0], lumaDc: lumaDcOf(), wanted, grey, fine: !!((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null), clusters: plan.clusters, coding: buildCoding} : null;
   const remoteTotals = Array.isArray(remote) ? remote : remote?.totals ?? null, remotePriced = remote?.priced ?? null;
-  const dcCache = !journaling() && !remoteTotals && !progression && counts.length === 1 && shared?.acCoding === buildCoding ? buildCoding?.designCache : null;
+  const dcCache = !journaling() && !remoteTotals && !progression && counts.length === 1 && (shared?.acCoding === buildCoding || plan.chosenDesign || plan.designOnly) ? buildCoding?.designCache : null;
   let dcOrderMap = null, dcKey = null, dcHit = null;
-  if (dcCache) {
+  if (dcCache && shared) {
     const byOrder = (shared.chosenDesigns ||= new Map());
     dcOrderMap = byOrder.get(orderKey);
     if (!dcOrderMap) byOrder.set(orderKey, dcOrderMap = new Map());
     dcKey = `${dc3dKey ? 'dc3d:' + dc3dKey + ':' : fineDc ? 'fine:' : ''}${designs.join(',')}${plan.designs ? '/' + list.map(l => l.join(':')).join(',') : ''}|${(counting.thresholds ?? []).join(',')}|${grey ? 1 : 0}|${((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) ? ORDERS : 1}|${dcCache.key({...plan.clusters, smallestMap: true, kernels})}`;
-    dcHit = dcOrderMap.get(dcKey) ?? null;
-  }
+    dcHit = (!CAPTURE_PHOTO && plan.chosenDesign) ? plan.chosenDesign : dcOrderMap.get(dcKey) ?? null;
+  } else if (dcCache && !CAPTURE_PHOTO && plan.chosenDesign) dcHit = plan.chosenDesign;
+  const isAnsCoding = c => c && (dcCache ? dcCache.parts(c)?.model?.kind === 'ans' : c.model?.kind === 'ans');
+  let chosenDesignName = null;
   if (dcHit) {
-    codings = dcHit.parts.map(p => dcCache.from(p, kernels));
-    contexts = dcHit.candidate;
+    codings = dcHit.parts.map(p => dcCache.from(p, kernels, !!plan.designOnly));
+    chosenDesignName = dcHit.designName ?? null;
+    const cand = dcHit.candidate;
+    contexts = cand.contextOf ? cand : {
+      ...cand,
+      bucketOf: value => { let b = 0; for (const t of cand.thresholds) if (value > t) b++; return b; },
+      ...acContexts(cand.map, cand.numDc, cand.numCtxs),
+    };
     contextHeader = Object.assign(new BitWriter(0), dcHit.header);
-  } else if (counting.dcThresholds) {
+  } else if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && counting.dcThresholds) {
     const opts3d = {...plan.clusters, smallestMap: true, kernels};
     codings = [];
     for (let p = 0; p < counts.length; p++) {
       const src = counts[p];
-      codings.push(buildCoding.steps ? yield* buildCoding.steps(() => src, opts3d) : buildCoding(src, opts3d));
+      codings.push(buildCoding.steps ? yield* timedSteps('jpeg:entropy-search', buildCoding.steps(() => src, opts3d)) : timed('jpeg:entropy-search', () => buildCoding(src, opts3d)));
     }
-    if (dcOrderMap && codings.every(c => c?.model?.kind === 'ans')) {
+    if (dcOrderMap && codings.every(isAnsCoding)) {
       dcOrderMap.set(dcKey, {parts: codings.map(dcCache.parts), candidate: contexts,
         header: {bytes: contextHeader.bytes.slice(0, contextHeader.at + 1), at: contextHeader.at, pending: contextHeader.pending, acc: contextHeader.acc}});
     }
   } else {
-    let best = Infinity, bestAt = -1;
-    for (let i = 0; i < list.length; i++) {
+    let best = Infinity, bestAt = -1, bestIdx = Infinity;
+    const ordCount = ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) ? ORDERS : 1;
+    const thr = counting.thresholds ?? [];
+    const extCutoff = !remoteTotals && !journaling() && counts.length === 1 && !!buildCoding?.designCache && plan.cutoffBits < Infinity ? plan.cutoffBits : Infinity;
+    const canPrune = !remoteTotals && !journaling() && counts.length === 1 && !!buildCoding?.designCache && (list.length > 1 || extCutoff < Infinity);
+    const opts = {...plan.clusters, smallestMap: true, kernels, ...(canPrune && {lazy: true})};
+    const rank = d => d === 'standard' ? 0 : d === 'dcBuckets' ? 1 : d === 'sizesShared' ? 2 : d === 'sizes' ? 3 : d === 'sizes3Shared' ? 4 : d === 'sizes3' ? 5 : 6;
+    const seenShapes = canPrune ? [] : null;
+    const dedupIndices = [];
+    for (let idx = 0; idx < list.length; idx++) {
+      if (seenShapes) {
+        const [nm, bk] = list[idx], sh = designShape(nm, bk, grey, null, thr);
+        if (!sh) continue;
+        const c = sh.candidate;
+        if (seenShapes.some(p => p.numCtxs === c.numCtxs && p.numDc === c.numDc && p.bits === sh.header.bitLength && sameIntArr(p.thresholds, c.thresholds) && sameIntArr(p.map, c.map))) continue;
+        seenShapes.push({numCtxs: c.numCtxs, numDc: c.numDc, bits: sh.header.bitLength, thresholds: c.thresholds, map: c.map});
+      }
+      dedupIndices.push(idx);
+    }
+    const seq = canPrune ? dedupIndices.sort((a, b) => rank(list[a][0]) - rank(list[b][0]) || a - b) : dedupIndices;
+    for (const i of seq) {
       const [name, buckets] = list[i];
       if (remoteTotals) { if (remoteTotals[i] != null && (bestAt < 0 || remoteTotals[i] < best)) { best = remoteTotals[i]; bestAt = i; } continue; }
-      const priced = yield* designPriceSteps(name, buckets, grey, null, countedMap, counts, buildCoding, {...plan.clusters, smallestMap: true, kernels}, counting.thresholds ?? [], ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) ? ORDERS : 1);
+      const limit = best < extCutoff ? best : extCutoff;
+      if (canPrune && limit < Infinity) {
+        const screened = timed('jpeg:entropy-search', () => {
+          const shape = designShape(name, buckets, grey, null, thr);
+          if (!shape) return null;
+          const {candidate} = shape, same = candidate === countedMap || (candidate.numCtxs === countedMap.numCtxs && candidate.numDc === countedMap.numDc && candidate.map.every((v, k) => v === countedMap.map[k]));
+          if (!same && (Array.isArray(buckets) || (thr.length && buckets > 0 && buckets < thr.length)) && !contextRenaming(countedMap, candidate, ordCount)) return null;
+          const m = same ? counts[0] : mergedCountsCached(name, buckets, grey, countedMap, counts[0], candidate, ordCount);
+          const lb = shape.header.bitLength + 41 + shannonLowerBits(m, kernels);
+          return lb > limit || (best < Infinity && lb === best && i > bestIdx) ? null : {shape, m};
+        });
+        if (!screened) continue;
+        const {shape, m} = screened;
+        const cOpts = {...opts, cutoffBits: limit - shape.header.bitLength};
+        const coding = buildCoding.steps ? yield* timedSteps('jpeg:entropy-search', buildCoding.steps(() => m, cOpts)) : timed('jpeg:entropy-search', () => buildCoding(m, cOpts));
+        if (!coding) continue;
+        const priced = designWith(shape, [coding]);
+        if (priced.total <= extCutoff && (priced.total < best || (priced.total === best && i < bestIdx))) {
+          best = priced.total; bestIdx = i; chosenDesignName = name; codings = priced.codings; contexts = priced.candidate; contextHeader = priced.header;
+        }
+        continue;
+      }
+      const priced = yield* timedSteps('jpeg:entropy-search', designPriceSteps(name, buckets, grey, null, countedMap, counts, buildCoding, opts, thr, ordCount));
       if (!priced) continue;
-      if (!codings || priced.total < codings.reduce((n, coding) => n + coding.bits, contextHeader.bitLength)) {
-        codings = priced.codings; contexts = priced.candidate; contextHeader = priced.header;
+      if (priced.total <= extCutoff && (!codings || priced.total < best || (priced.total === best && i < bestIdx))) {
+        best = priced.total; bestIdx = i; chosenDesignName = name; codings = priced.codings; contexts = priced.candidate; contextHeader = priced.header;
       }
     }
     if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && remoteTotals && bestAt >= 0) {
       const made = !remotePriced?.[bestAt] && remote.coding?.(bestAt), shape = made ? designShape(list[bestAt][0], list[bestAt][1], grey, lumaDcOf()) : null;
       if (typeof __RAPIER_JXL_PROBES__ === 'undefined' && (remotePriced?.[bestAt] || shape)) globalThis.__jxlTrace?.push(['the kept design built as ' + (shape ? 'a helper priced it' : 'priced here'), performance.now()]);
       const priced = remotePriced?.[bestAt] ?? (shape && designWith(shape, [made])) ?? designPrice(list[bestAt][0], list[bestAt][1], grey, lumaDcOf(), countedMap, counts, buildCoding, {...plan.clusters, smallestMap: true, kernels}, null, ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) ? ORDERS : 1);
-      codings = priced.codings; contexts = priced.candidate; contextHeader = priced.header;
+      chosenDesignName = list[bestAt][0]; codings = priced.codings; contexts = priced.candidate; contextHeader = priced.header;
     }
-    if (dcOrderMap && codings?.every(c => c?.model?.kind === 'ans')) {
-      dcOrderMap.set(dcKey, {parts: codings.map(dcCache.parts), candidate: contexts,
+    if (dcOrderMap && codings?.every(isAnsCoding)) {
+      dcOrderMap.set(dcKey, {parts: codings.map(dcCache.parts), candidate: contexts, designName: chosenDesignName,
         header: {bytes: contextHeader.bytes.slice(0, contextHeader.at + 1), at: contextHeader.at, pending: contextHeader.pending, acc: contextHeader.acc}});
     }
+  }
+  const writeAlpha = (w, planes) => {
+    if (mask) return plainModularStream(w, planes, GRADIENT_PREDICTOR, 255);
+    const plain = target => writeModularStream(target, planes, GRADIENT_PREDICTOR, plan.modularAns, kernels);
+    if (plan.lfCoder && plan.lfCoder.plainMetadata !== true) plan.lfCoder.metadata(w, planes, plain, kernels); else plain(w);
+  };
+  const writeAcQuantPrefix = ac => {
+    const sdActive = (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null;
+    const allLibrary = (!((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false)) && Math.max(width, height) <= 256 &&
+      !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && !jpeg.quantTable &&
+      (sdActive ? sdActive.tables.every(t => !t || t.parameters?.syntax.mode === 0) : photoDCT8Table(jpeg, comps.map(c => c.quant), field, quantScale, comps)?.library === true);
+    if (allLibrary) ac.write(1, 1);
+    else {
+      ac.write(1, 0);
+      for (let i = 0; i < 17; i++) {
+        const table = ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null)?.tables[i];
+        if (((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) ? !table : i !== 0) { ac.write(3, 0); continue; }
+        if (table?.parameters) { writeQuantParams(ac, table.parameters.syntax, map); continue; }
+        if (!table && jpeg.quantTable) {
+          ac.write(3, 6); ac.write(4, 5);
+          for (const c of map) for (const bits of jpeg.quantTable[c]) ac.write(16, bits);
+          continue;
+        }
+        const square = table && i === 0 && table.w === 8 && table.h === 8;
+        const compact = !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && (!table || square) && photoDCT8Table(jpeg, table ? map.map(c => table.planes[c]) : comps.map(c => c.quant), field, quantScale, table ? null : comps);
+        if (compact) { writeQuantParams(ac, compact, [0, 1, 2]); continue; }
+        const shift = rawStepShift(table ? map.map(c => table.planes[c]) : comps.map(c => c.quant));
+        ac.write(3, 7); ac.write(16, float16Bits(field / (8 * 255 * quantScale) * 2 ** shift));
+        if (!table) {
+          if (writeCachedQuantMatrices(ac, comps, shift)) modular16bit = false;
+          continue;
+        }
+        writeSmallerModularStream(ac, [0, 1, 2].map(c => {
+          const data = shift ? Int32Array.from(table.planes[map[c]], value => value / 2 ** shift) : table.planes[map[c]];
+          for (const value of data) if (value < -32768 || value > 32767) modular16bit = false;
+          return {w: table.h, h: table.w, data};
+        }), table.w !== table.h ? ZERO_PREDICTOR : GRADIENT_PREDICTOR);
+      }
+    }
+    if (numGroups > 1) ac.write(ceilLog2(numGroups), 0);
+  };
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && plan.designOnly) {
+    if (!dcCache || !codings?.every(isAnsCoding)) return null;
+    const chosenDesign = {
+      parts: codings.map(dcCache.parts),
+      candidate: {thresholds: contexts.thresholds, numDc: contexts.numDc, map: contexts.map, numCtxs: contexts.numCtxs, ...(contexts.dcThresholds && {dcThresholds: contexts.dcThresholds})},
+      header: {bytes: contextHeader.bytes.slice(0, contextHeader.at + 1), at: contextHeader.at, pending: contextHeader.pending, acc: contextHeader.acc},
+    };
+    if (!plan.priceInfo) return chosenDesign;
+    let fixedBits = null;
+    if (!single && plan.priceFixed) {
+      const dcTmp = new BitWriter(128);
+      if (patches) (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true ? null : writeCapturePatches)(dcTmp, patches, alphaChannel);
+      if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && splineBits) dcTmp.append(splineBits);
+      if ((typeof __RAPIER_JXL_FORMAT__ === 'undefined' || __RAPIER_JXL_FORMAT__ === true) && noiseLut) for (const value of noiseLut) dcTmp.write(10, Math.round(value * 1024));
+      writeVarDCTDCFields(dcTmp, jpeg, layout, new BitWriter(0));
+      if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && auxiliary) auxiliary.global(dcTmp);
+      else if (alphaChannel) writeAlpha(dcTmp, [{w: 0, h: 0, data: new Int32Array(0)}]);
+      const acTmp = new BitWriter(256);
+      writeAcQuantPrefix(acTmp);
+      fixedBits = {dcFixedBits: dcTmp.bitLength, acFixedBits: acTmp.bitLength};
+    }
+    const orderHdrBits = authoredOrderPasses ? authoredOrderPasses[0].header.bitLength : 2;
+    return {
+      chosenDesign, bits: codings[0].bits, payloadBits: codings[0].payloadBits, minAcBits: codings[0].minAcBits,
+      ctxHdrBits: contextHeader.bitLength, histHdrBits: codings[0].histogramHeader.bitLength,
+      orderHdrBits, numGroups, single, fixedBits,
+      plainDesign: chosenDesignName === 'dcBuckets' || chosenDesignName === 'sizes' || chosenDesignName === 'sizesShared' || chosenDesignName === 'standard',
+    };
   }
   const sameMap = contexts === countedMap || (contexts.numDc === countedMap.numDc && contexts.numCtxs === countedMap.numCtxs && contexts.map.every((v, i) => v === countedMap.map[i]));
   if ((typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) && contexts.thresholds.length > 0 && (contexts.thresholds.length !== (counting.thresholds?.length ?? 0) || contexts.thresholds.some((t, i) => t !== counting.thresholds[i]))) {
@@ -666,7 +982,7 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
     activeBuckets = new Uint8Array(lumaBuckets.length);
     for (let i = 0; i < lumaBuckets.length; i++) activeBuckets[i] = remap[lumaBuckets[i]];
   }
-  if (!CAPTURE_PHOTO && kept) renaming = sameMap ? null : contextRenaming(countedMap, contexts, ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) ? ORDERS : 1);
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && kept) renaming = sameMap ? null : contextRenaming(countedMap, contexts, ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) ? ORDERS : 1);
   if (!CAPTURE_PHOTO && plan.writeGroups) {
     const coding = codings[0], written = [];
     for (let g = plan.writeGroups[0]; g < plan.writeGroups[1]; g++) {
@@ -690,22 +1006,17 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
 
   const dc = section(0);
   if (patches) (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true ? null : writeCapturePatches)(dc, patches, alphaChannel);
-  if (splineBits) dc.append(splineBits);
-  if (noiseLut) for (const value of noiseLut) dc.write(10, Math.round(value * 1024));
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && splineBits) dc.append(splineBits);
+  if ((typeof __RAPIER_JXL_FORMAT__ === 'undefined' || __RAPIER_JXL_FORMAT__ === true) && noiseLut) for (const value of noiseLut) dc.write(10, Math.round(value * 1024));
 
   const alphaPlane = (gx, gy) => {
-    const x0 = gx * GROUP_DIM, y0 = gy * GROUP_DIM, w = Math.min(GROUP_DIM, width - x0), h = Math.min(GROUP_DIM, height - y0), data = jpeg.alphaWords ? new Int32Array(w * h) : new Int16Array(w * h);
+    const x0 = gx * GROUP_DIM, y0 = gy * GROUP_DIM, w = Math.min(GROUP_DIM, width - x0), h = Math.min(GROUP_DIM, height - y0), data = (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && jpeg.alphaWords) ? new Int32Array(w * h) : new Int16Array(w * h);
     const rows = jpeg.alphaRows?.(y0, h);
     copyVarDCTAlphaRows(alpha, rows, width, x0, y0, w, data, mask);
     return {w, h, data};
   };
-  const writeAlpha = (w, planes) => {
-    if (mask) return plainModularStream(w, planes, GRADIENT_PREDICTOR, 255);
-    const plain = target => writeModularStream(target, planes, GRADIENT_PREDICTOR, plan.modularAns, kernels);
-    if (plan.lfCoder && plan.lfCoder.plainMetadata !== true) plan.lfCoder.metadata(w, planes, plain, kernels); else plain(w);
-  };
   writeVarDCTDCFields(dc, jpeg, layout, contextHeader);
-  if (auxiliary) auxiliary.global(dc);
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && auxiliary) auxiliary.global(dc);
   else if (alphaChannel) writeAlpha(dc, [numGroups === 1 ? alphaPlane(0, 0) : {w: 0, h: 0, data: new Int32Array(0)}]);
   checkSection(0);
 
@@ -723,18 +1034,33 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
   }
   const narrowBefore = modular16bit;
   const cached = journaling() && !shared?.ownDc ? null : dcSections;
-  const dcTask = g => ({kind: 'lf', image: jpeg, plan, g}), missing = (!CAPTURE_PHOTO && (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && offloading())) ? Array.from({length: numDcGroups}, (_, g) => g).filter(g => !cached?.[g]) : [];
-  if (missing.length) yield {offload: 'prefetch', tasks: missing.map(dcTask), at: () => done / total};
+  const dcTask = g => ({kind: 'lf', image: jpeg, plan, g}), missing = (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && offloading())) ? Array.from({length: numDcGroups}, (_, g) => g).filter(g => !cached?.[g]) : [];
+  const remoteDc = new Map();
+  if (missing.length === 1) {
+    const t = dcTask(missing[0]);
+    yield {offload: 'prefetch', tasks: [t], at: () => done / total};
+    const r = yield {offload: 'run', task: t, at: () => done / total};
+    if (r) remoteDc.set(missing[0], r);
+  } else if (missing.length > 1) {
+    const pendingDc = missing.map(dcTask);
+    yield {offload: 'prefetch', tasks: pendingDc, at: () => done / total};
+    while (pendingDc.length) {
+      const won = yield {offload: 'race', tasks: pendingDc, at: () => done / total};
+      if (!won) break;
+      const [doneTask] = pendingDc.splice(won.idx, 1);
+      if (won.result) remoteDc.set(doneTask.g, won.result);
+    }
+  }
   for (let g = 0; g < numDcGroups; g++) {
     if (cached?.[g]) {
       section(1 + g).append(dcSections[g]); checkSection(1 + g); yield ++done / total; continue;
     }
-    const remote = missing.length && (yield {offload: 'run', task: dcTask(g), at: () => done / total});
+    const remote = remoteDc.get(g) ?? null;
     if (remote?.wide) modular16bit = false;
     let w;
     if (remote) w = Object.assign(new BitWriter(0), {bytes: remote.bytes, at: remote.at, pending: remote.pending, acc: remote.acc});
     else for (const part of [0, 1]) {
-      const local = yield* stage('dc', function* () { const narrow = modular16bit, w = yield* dcGroupSteps(g, part); return {w: writerData(w), wide: narrow && !modular16bit}; },
+      const local = yield* stage('dc', function* () { const narrow = modular16bit, w = yield* timedSteps('jpeg:dc-context', dcGroupSteps(g, part)); return {w: writerData(w), wide: narrow && !modular16bit}; },
         ({w, wide}) => ({w: savedWriter(w), wide}));
       if (local.wide) modular16bit = false;
       const written = Object.assign(new BitWriter(0), local.w);
@@ -750,53 +1076,58 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
   const ac = section(1 + numDcGroups);
   const sampleCosts = !CAPTURE_PHOTO && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && single && jpeg.seedSampleCosts;
   const sampleStart = sampleCosts ? ac.bitLength : 0;
-  ac.write(1, 0);
-  for (let i = 0; i < 17; i++) {
-    const table = ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null)?.tables[i];
-    if (((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) ? !table : i !== 0) { ac.write(3, 0); continue; }
-    if (table?.parameters) { writeQuantParams(ac, table.parameters.syntax, map); continue; }
-    if (!table && jpeg.quantTable) {
-      ac.write(3, 6); ac.write(4, 5);
-      for (const c of map) for (const bits of jpeg.quantTable[c]) ac.write(16, bits);
-      continue;
+  writeAcQuantPrefix(ac);
+  timed('jpeg:entropy-search', () => {
+    for (let pass = 0; pass < codings.length; pass++) {
+      const coding = codings[pass];
+      writeVarDCTOrders(ac, jpeg, layout, plan, pass);
+      if (coding.writeHistograms) coding.writeHistograms(ac);
+      else writeHistograms(ac, {contextMap: coding.contextMap, histograms: coding.histograms});
     }
-    const square = table && i === 0 && table.w === 8 && table.h === 8;
-    const compact = !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && (!table || square) && photoDCT8Table(jpeg, table ? map.map(c => table.planes[c]) : comps.map(c => c.quant), field, quantScale, table ? null : comps);
-    if (compact) { writeQuantParams(ac, compact, [0, 1, 2]); continue; }
-    const shift = rawStepShift(table ? map.map(c => table.planes[c]) : comps.map(c => c.quant));
-    ac.write(3, 7); ac.write(16, float16Bits(field / (8 * 255 * quantScale) * 2 ** shift));
-    if (!table) {
-      if (writeCachedQuantMatrices(ac, comps, shift)) modular16bit = false;
-      continue;
-    }
-    writeSmallerModularStream(ac, [0, 1, 2].map(c => {
-      const data = shift ? Int32Array.from(table.planes[map[c]], value => value / 2 ** shift) : table.planes[map[c]];
-      for (const value of data) if (value < -32768 || value > 32767) modular16bit = false;
-      return {w: table.h, h: table.w, data};
-    }), table.w !== table.h ? ZERO_PREDICTOR : GRADIENT_PREDICTOR);
-  }
-  if (numGroups > 1) ac.write(ceilLog2(numGroups), 0);
-  for (let pass = 0; pass < codings.length; pass++) {
-  const coding = codings[pass];
-  writeVarDCTOrders(ac, jpeg, layout, plan, pass);
-  if (coding.writeHistograms) coding.writeHistograms(ac);
-  else writeHistograms(ac, {contextMap: coding.contextMap, histograms: coding.histograms});
-  }
+  });
   checkSection(1 + numDcGroups);
   const sampleHeader = sampleCosts ? ac.bitLength - sampleStart - 1 : 0;
   if (shared) shared.modular16bit = modular16bit;
   if (plan.estimate && codings.every(coding => coding.payloadBits !== undefined))
     return Math.ceil(sectionBytes + codings.reduce((n, coding) => n + coding.payloadBits, 0) / 8 + 4 * numGroups * numPasses);
+  const maxOutBytes = plan[WRITE_BOUND];
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && maxOutBytes < Infinity && !single && !journaling() && !progression && !sampleCosts && !plan.pooled && !alphaChannel && !auxiliary && codings.every(c => c?.minAcBits !== undefined)) {
+    let preTocBytes = shared?.preTocBytes;
+    if (preTocBytes === undefined) {
+      const hdr = new BitWriter(256);
+      writeVarDCTHeader(hdr, jpeg, layout, modular16bit, writeImageHeader);
+      hdr.write(1, 0);
+      preTocBytes = Math.ceil(hdr.bitLength / 8);
+      if (shared) shared.preTocBytes = preTocBytes;
+    }
+    const levelNow = isFirstFrame && !jpeg.frameHeader ? Math.max(jpeg.level ?? 5, modular16bit ? 5 : 10) : 5;
+    let tocBits = 0;
+    for (let s = 0; s < 2 + numDcGroups; s++) tocBits += tocEntryBits(sectionSizes[s]);
+    tocBits += 12 * numGroups * numPasses;
+    let acMinBits = 20.2479 * numGroups * numPasses;
+    for (let p = 0; p < codings.length; p++) acMinBits += codings[p].minAcBits;
+    const minTotalBytes = (levelNow === 10 ? 49 : 0) + preTocBytes + Math.ceil(tocBits / 8) + sectionBytes + Math.max(0, Math.ceil(acMinBits / 8));
+    if (minTotalBytes >= maxOutBytes) return {length: minTotalBytes, [WRITE_BOUND]: true};
+  }
 
-  const reuseAC = shared?.acCoding === buildCoding && !single && !progression && !auxiliary && !plan.pooled && !plan.estimate;
+  const reuseSingle = shared?.acCoding === buildCoding && single && !progression && !auxiliary && !crop && isFirstFrame && isLastFrame && !plan.pooled && !plan.estimate && !sampleCosts && !journaling();
+  const reuseAC = shared?.acCoding === buildCoding && (!single || reuseSingle) && !progression && !auxiliary && !plan.pooled && !plan.estimate;
   const acKey = reuseAC ? {global: ac.finish(), globalBits: ac.bitLength, contexts: contextHeader.finish(), contextBits: contextHeader.bitLength,
-    coder: buildCoding, entropy: kernelHooks.entropy, group: kernelHooks.acGroup,
+    coder: buildCoding, entropy: kernelHooks.entropy, group: kernelHooks.acGroup, modular16bit,
     alphaCoder: alphaChannel && !mask ? plan.lfCoder : undefined} : null;
   const matchAC = entry => entry && entry.coder === acKey.coder && entry.entropy === acKey.entropy && entry.group === acKey.group && entry.alphaCoder === acKey.alphaCoder &&
     entry.globalBits === acKey.globalBits && entry.contextBits === acKey.contextBits &&
     acKey.global.length === entry.global.length && acKey.contexts.length === entry.contexts.length &&
     acKey.global.every((v, i) => v === entry.global[i]) && acKey.contexts.every((v, i) => v === entry.contexts[i]);
-  const acList = acKey && !journaling() && Array.isArray(shared.acSections) ? shared.acSections : null;
+  if (reuseSingle && Array.isArray(shared.singleFiles)) {
+    const sHit = shared.singleFiles.find(e => e.modular16bit === acKey.modular16bit && matchAC(e));
+    if (sHit) {
+      admitOutputSize(sHit.sectionBytes);
+      for (let g = 0; g < numGroups * numPasses; g++) yield ++done / total;
+      return shown(sHit.bytes.slice(), jpeg, plan);
+    }
+  }
+  const acList = acKey && !single && !journaling() && Array.isArray(shared.acSections) ? shared.acSections : null;
   let cachedAC = null;
   if (acList) {
     const acIdx = acList.findIndex(matchAC);
@@ -807,9 +1138,35 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
   }
 
   const groupSamples = values => values != null && (Object.getPrototypeOf(values) === Int16Array.prototype || Object.getPrototypeOf(values) === Int32Array.prototype);
-  const boundedGroups = !jpeg.band && (plan.pooled || (!CAPTURE_PHOTO && (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && offloading()))) && (((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) ? ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null).blocks.every(block => block.coeffs.every(groupSamples)) : comps.every(comp => groupSamples(comp.coeffs)));
+  const sdBounded = (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null;
+  const boundedGroups = !jpeg.band && (plan.pooled || (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && offloading()))) && (sdBounded ? (sdBounded.packed || sdBounded.blocks.every(block => block.coeffs.every(groupSamples))) : comps.every(comp => groupSamples(comp.coeffs)));
   let reply;
-  if (!cachedAC && boundedGroups && (numGroups > 1 || plan.pooled && single) && !progression && !auxiliary && codings[0].model) {
+  if (!cachedAC && plan.acGroupWriters) {
+    for (let g = 0; g < plan.acGroupWriters.length; g++) {
+      const pre = plan.acGroupWriters[g];
+      if (!pre) continue;
+      const index = 2 + numDcGroups + g, w = Object.assign(new BitWriter(0), pre);
+      if (single) section(index).append(w);
+      else {
+        writers[index] = w;
+        if (!(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && alphaChannel) writeAlpha(w, [alphaPlane(g % groupsX, Math.floor(g / groupsX))]);
+      }
+      checkSection(index);
+      done += 1;
+    }
+    if (plan.acGroupWriters.length < numGroups) {
+      const coding = codings[0];
+      for (let g = plan.acGroupWriters.length; g < numGroups; g++) {
+        const index = 2 + numDcGroups + g, w = section(index);
+        writeGroupTokens(g, coding, w, 0);
+        if (!(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && alphaChannel) writeAlpha(w, [alphaPlane(g % groupsX, Math.floor(g / groupsX))]);
+        checkSection(index);
+        done += 1;
+      }
+    }
+    reply = true;
+  }
+  if (!cachedAC && !reply && boundedGroups && (numGroups > 1 || plan.pooled && single) && !progression && !auxiliary && codings[0].model) {
     const coding = codings[0], hshifts = [0, 1, 2].map(hshift), vshifts = [0, 1, 2].map(vshift);
     const model = {coding: coding.model, grey, orders, hshifts, vshifts,
       authoredOrderPasses: authoredOrderPasses?.map(({byStrategy, ordinary}) => ({byStrategy, ordinary})),
@@ -899,7 +1256,7 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
   if (!cachedAC && !reply) {
   const writeGroup = (g, p) => {
     const index = 2 + numDcGroups + p * numGroups + g, w = section(index), coding = codings[p];
-    writeGroupTokens(g, coding, w, p);
+    timed('jpeg:write-ac', () => writeGroupTokens(g, coding, w, p));
     if (auxiliary) {
       const bracket = progression?.brackets[p] ?? {minimum: 0, maximum: 2};
       auxiliary.group(w, g % groupsX * GROUP_DIM, Math.floor(g / groupsX) * GROUP_DIM, GROUP_DIM, bracket.minimum, bracket.maximum);
@@ -911,8 +1268,32 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
     const end = Math.min(numGroups, g + UNIT_GROUPS);
     if (single) for (let h = g; h < end; h++) { checkSection(writeGroup(h, p)); yield ++done / total; }
     else {
-      const rows = yield* unit('ac', () => { const out = []; for (let h = g; h < end; h++) out.push(writerData(writers[writeGroup(h, p)])); return out; },
-        out => out.map(savedWriter));
+      const canPair = !progression && !auxiliary && ((typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || !(alphaChannel && numGroups > 1));
+      const rows = yield* unit('ac', () => {
+        const out = [], pairFn = canPair ? (kernelHooks.acGroupPair ?? ensured().acGroupPair) : null;
+        for (let h = g; h < end; h++) {
+          if (pairFn && h + 1 < end && (!jpeg.band || ((h / groupsX) | 0) === (((h + 1) / groupsX) | 0))) {
+            const coding = codings[p];
+            const k0 = p === 0 && !journaling() && coding.model?.kind === 'ans' && !renaming ? keptSinkFor(h) : null;
+            const k1 = k0 ? keptSinkFor(h + 1) : null;
+            let state, g0, g1;
+            if (k0 && k1) { state = tokenState(); g0 = h; g1 = h + 1; }
+            else {
+              bandOf?.((h / groupsX) | 0);
+              const in0 = groupInput(h, p), in1 = groupInput(h + 1, p);
+              state = in0.state; g0 = in0.g; g1 = in1.g;
+            }
+            const i0 = 2 + numDcGroups + p * numGroups + h, w0 = section(i0), w1 = section(i0 + 1);
+            const paired = timed('jpeg:write-ac', () => pairFn(state, g0, g1, p,
+              k0 && k1 ? {counts: null, coding, w: w0, kept: k0} : {counts: null, coding, w: w0},
+              k0 && k1 ? {counts: null, coding, w: w1, kept: k1} : {counts: null, coding, w: w1}, DCT8_DENSITY));
+            if (paired === 2) { out.push(writerData(w0), writerData(w1)); h++; continue; }
+            if (paired === 1) { out.push(writerData(w0)); continue; }
+          }
+          out.push(writerData(writers[writeGroup(h, p)]));
+        }
+        return out;
+      }, out => out.map(savedWriter));
       for (let h = g; h < end; h++) {
         const index = 2 + numDcGroups + p * numGroups + h;
         if (rows[h - g].bytes !== writers[index]?.bytes) writers[index] = Object.assign(new BitWriter(0), rows[h - g]);
@@ -922,17 +1303,22 @@ export function* varDCTSteps(jpeg, plan = {}, shared) {
   }
   }
   if (jpeg.level === 5 && !modular16bit) throw fault('JXL_INPUT', 'samples > 16-bit: use level 10');
-  const level = isFirstFrame && !jpeg.frameHeader ? Math.max(jpeg.level ?? 5, modular16bit ? 5 : 10) : 5, boundedHeader = journaling() && jpeg.profile?.iccData, joined = journaling() && !single && !boundedHeader;
+  const level = isFirstFrame && !jpeg.frameHeader ? Math.max(jpeg.level ?? 5, modular16bit ? 5 : 10) : 5, boundedHeader = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && journaling() && jpeg.profile?.iccData, joined = journaling() && !single && !boundedHeader;
   let bytes, sections;
   if (boundedHeader) bytes = yield* journalTool('varDCTFile')(header => writeVarDCTHeader(header, jpeg, layout, modular16bit, writeImageHeader), writers, level, {BitWriter, writeTOC, codestreamFromParts});
   else {
     const header = new BitWriter(256);
     writeVarDCTHeader(header, jpeg, layout, modular16bit, writeImageHeader);
     if (joined) bytes = assembleCodestream(header, writers.map(joinedSection), level, journalJoin);
-    else { sections = finishSections(writers); bytes = assembleCodestream(header, sections, level); }
+    else timed('jpeg:write-ac', () => { sections = finishSections(writers); bytes = assembleCodestream(header, sections, level); });
   }
   const coeffBytes = ((typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || __RAPIER_JXL_UPLOAD__ !== true) ? strategyData : null) ? width * height * 2 : components.reduce((n, c) => n + (c.coeffs?.byteLength ?? 0), 0);
-  if (acKey && !cachedAC && sections && !boundedHeader && !joined && bytes.length + acKey.global.length + acKey.contexts.length <= coeffBytes) {
+  if (reuseSingle && !boundedHeader && !joined && bytes.length + acKey.global.length + acKey.contexts.length <= coeffBytes) {
+    const sList = Array.isArray(shared.singleFiles) ? shared.singleFiles : (shared.singleFiles = []);
+    if (sList.length >= 8) sList.shift();
+    sList.push({...acKey, sectionBytes, bytes});
+  }
+  if (acKey && !single && !cachedAC && sections && !boundedHeader && !joined && bytes.length + acKey.global.length + acKey.contexts.length <= coeffBytes) {
     const groups = [], first = 2 + numDcGroups;
     let at = bytes.length - sections.slice(first).reduce((n, section) => n + section.length, 0);
     for (let g = first; g < sections.length; g++) { groups.push(bytes.subarray(at, at + sections[g].length)); at += sections[g].length; }

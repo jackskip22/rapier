@@ -16,24 +16,62 @@
   if (parent === window) { document.body.textContent = 'Open sync in Rapier Notes.'; return; }
   let target;
   try { target = new URL(asked); } catch (_) { return; }
-  if (target.protocol !== 'https:' || target.origin !== asked) return;
+  // A public HTTPS host only: no name or password in it, never this device, its network or a local name (notes/plain-relay.mjs).
+  const host = target.hostname.toLowerCase().replace(/^\[|\]$/g, ''), quad = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+  const a = quad && Number(quad[1]), b = quad && Number(quad[2]);
+  const local = !host || host === 'localhost' || /\.(?:localhost|local|internal|home\.arpa)$/.test(host) ||
+    host.includes(':') && (host === '::' || host === '::1' || /^fe[89ab]/.test(host) || /^f[cd]/.test(host) || host.startsWith('::ffff:') || host.startsWith('64:ff9b:')) ||
+    !!quad && (a === 0 || a === 10 || a === 127 || a >= 224 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 100 && b >= 64 && b <= 127);
+  if (target.protocol !== 'https:' || target.origin !== asked || target.username || target.password || local) return;
   // Narrowed before any request: this page's connect-src is now the one storage host (and the site's own policy).
   const policy = document.createElement('meta');
   policy.httpEquiv = 'Content-Security-Policy';
   policy.content = "connect-src " + target.origin;
   document.head.append(policy);
+  // A body is read one piece per pull from the parent, and never past this ceiling.
+  const CEILING = 512 * 1024 * 1024, running = new Map();
+  const stop = id => {
+    const job = running.get(id); running.delete(id);
+    if (!job) return;
+    try { job.abort?.abort(); } catch (_) {}
+    if (job.reader) void job.reader.cancel().catch(() => {});
+  };
   addEventListener('message', async event => {
     const data = event.data;
-    if (event.source !== parent || event.origin !== origin || !data || data.type !== 'rapier-plain-storage-fetch' || typeof data.id !== 'number') return;
-    const reply = (message, transfer = []) => parent.postMessage({type: 'rapier-plain-storage-answer', id: data.id, ...message}, origin, transfer);
+    if (event.source !== parent || event.origin !== origin || !data || typeof data.id !== 'number') return;
+    const reply = (message, transfer = []) => parent.postMessage({id: data.id, ...message}, origin, transfer);
+    if (data.type === 'rapier-plain-storage-cancel') { stop(data.id); return; }
+    if (data.type === 'rapier-plain-storage-pull') {
+      const job = running.get(data.id);
+      if (!job?.reader) { reply({type: 'rapier-plain-storage-chunk', failed: true}); return; }
+      try {
+        const {done, value} = await job.reader.read();
+        if (done) { running.delete(data.id); reply({type: 'rapier-plain-storage-chunk', done: true}); return; }
+        job.bytes += value.byteLength;
+        if (job.bytes > CEILING) { stop(data.id); reply({type: 'rapier-plain-storage-chunk', failed: true}); return; }
+        const chunk = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+        reply({type: 'rapier-plain-storage-chunk', chunk}, [chunk]);
+      } catch (_) { stop(data.id); reply({type: 'rapier-plain-storage-chunk', failed: true}); }
+      return;
+    }
+    if (data.type !== 'rapier-plain-storage-fetch') return;
     try {
       const url = new URL(data.url);
-      if (url.origin !== target.origin) throw new Error('another host');
+      if (url.origin !== target.origin || url.username || url.password) throw new Error('another host');
+      const job = {bytes: 0, reader: null, abort: typeof AbortController === 'function' ? new AbortController() : null};
+      running.set(data.id, job);
       const response = await fetch(url.href, {method: String(data.method || 'GET'), headers: data.headers || {}, body: data.body || undefined,
-        redirect: data.redirect === 'manual' ? 'manual' : 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer'});
-      const body = response.type === 'opaqueredirect' ? null : await response.arrayBuffer();
-      reply({status: response.status, kind: response.type, headers: [...response.headers], body}, body ? [body] : []);
-    } catch (_) { reply({failed: true}); }
+        redirect: data.redirect === 'manual' ? 'manual' : 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
+        ...(job.abort ? {signal: job.abort.signal} : {})});
+      if (!running.has(data.id)) { void response.body?.cancel?.().catch(() => {}); return; }
+      if (response.type === 'opaqueredirect' || !response.body) {
+        running.delete(data.id);
+        reply({type: 'rapier-plain-storage-answer', status: response.status, kind: response.type, headers: [...response.headers], empty: true});
+        return;
+      }
+      job.reader = response.body.getReader();
+      reply({type: 'rapier-plain-storage-answer', status: response.status, kind: response.type, headers: [...response.headers]});
+    } catch (_) { stop(data.id); reply({type: 'rapier-plain-storage-answer', failed: true}); }
   });
   parent.postMessage({type: 'rapier-plain-storage-ready', target: target.origin}, origin);
 })();

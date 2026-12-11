@@ -60,27 +60,56 @@ export function measuredLook(q) {
 
 export const worstRegionFloor = floor => floor >= 100 ? 100 : floor - (0.8 + 0.20 * Math.max(0, 100 - floor));
 
-export const PHOTO_LEVELS = /* @__PURE__ */ Object.freeze([null,
+export const PHOTO_LEVELS = /* @__PURE__ */ (() => Object.freeze([null,
   {landing: 'none', plan: [1, 1], level: 4},
   {landing: 'none', plan: [2, 2], level: 4, same: {effort: 1, qualities: [60, 90]}},
   {landing: 'none', plan: [3, 3], level: 4, same: {effort: 2, qualities: [75, 85]}},
   {landing: 'checked', plan: [4, 3], level: 4},
-  {landing: 'window', plan: [4, 3], level: 4, same: {effort: 4, qualities: [60, 80]}},
+  {landing: 'checked', plan: [4, 3], level: 4, same: {effort: 4, qualities: [60, 80]}},
   {landing: 'search', plan: [4, 3], level: 4},
   {landing: 'search', plan: [4, 3], level: 6, smallHolds: 6},
   {landing: 'search', plan: [4, 3], level: 7, smallHolds: 6},
   {landing: 'search', plan: [4, 3], level: 9, smallHolds: 6},
-  {landing: 'search', plan: [4, 3], level: 9}].map(row => row && Object.freeze(row)));
+  {landing: 'search', plan: [4, 3], level: 9}].map(row => row && Object.freeze(row))))();
 const landingOf = effort => PHOTO_LEVELS[effort]?.landing;
 export const landsAtEffort = effort => landingOf(effort) === 'window' || landingOf(effort) === 'checked';
 export const settlesOnCoefficients = effort => landingOf(effort) === 'checked';
 export const keepsRoute = effort => landingOf(effort) === 'none' || landingOf(effort) === 'window';
 export const landSteps = effort => landsAtEffort(effort) ? 2 : 0;
 export const LAND_KEEP = 0.15;
-export const usesRegionalCalibration = (intent, effort) => intent >= 0.7 - 1e-9 && intent <= (landsAtEffort(effort) ? 0.98 : 0.9) + 1e-9;
+export const usesRegionalCalibration = (intent, effort) => intent >= 0.7 - 1e-9 && intent <= (landsAtEffort(effort) ? 0.98 : 0.92) + 1e-9;
 
 export const SMALL_SIDE = 128;
+export const SIX_SCALE_SIDE = 113;
 export const smallPicture = (width, height) => Math.min(width, height) < SMALL_SIDE;
+export const subSixScale = (width, height) => Math.min(width, height) < SIX_SCALE_SIDE;
+export const singleGroup = (width, height) => Math.max(width, height) <= 256;
 
-export const e13HighQ = () => (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_E13_HIGH_Q === true;
-export const e13FastSettle = () => (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_E13_FAST_SETTLE === true;
+export const landsModel = (effort, intent) => effort >= 1 && effort <= 3 && intent <= 0.98 + 1e-9;
+export const animOpt = () => (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_ANIM_OPT === true;
+export const e13Smooth = () => !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_E13_SMOOTH === false);
+export function normalizeRecipe(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const tilt64 = Number.isInteger(raw.tilt64) ? raw.tilt64 : (Number.isFinite(raw.tilt) ? Math.round(raw.tilt * 64) : 0);
+  const chroma64 = Number.isInteger(raw.chroma64) ? raw.chroma64 : (Number.isFinite(raw.chroma) ? Math.round(raw.chroma * 64) : 64);
+  if (!(chroma64 >= 1 && chroma64 <= 1024 && tilt64 >= -512 && tilt64 <= 512)) return null;
+  return tilt64 === 0 && chroma64 === 64 ? null : {tilt64, chroma64};
+}
+export const recipeKnobs = () => (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true)
+  ? normalizeRecipe(globalThis.__RAPIER_JXL_RECIPE) : null;
+export const recipeAuto = (effort = 9) => effort >= 9 && !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_RECIPE === false);
+export function pickAutoRecipe(bands, intent = 0.9) {
+  if (!bands || !(bands.y0 > 0) || !(bands.y1 > 0)) return null;
+  const ratio = bands.y0 / bands.y1;
+  if (!(ratio > 1.35)) return null;
+  const cap = intent >= 0.925 ? 64 : 40;
+  const step = Math.round((ratio - 1.35) * 48 / 4) * 4;
+  const tilt64 = -Math.min(cap, Math.max(0, step));
+  if (tilt64 === 0) return null;
+  const chroma64 = tilt64 <= -32 && bands.ySc > 0 && Math.max(bands.rgSc ?? 0, bands.bySc ?? 0) > 0.42 * bands.ySc ? 52 : 64;
+  return {tilt64, chroma64};
+}
+export const TILE_SIDE = 1024;
+export const TILE_UNDER = 1.0;
+export const smallPictures = () => !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false);
+export const smallLanding = (width, height, effort) => smallPictures() && effort >= 4 && singleGroup(width, height) && width >= 32 && height >= 32;

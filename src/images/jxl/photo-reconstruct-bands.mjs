@@ -2,6 +2,8 @@
 import {reconstruct} from './reconstruct.mjs';
 import {captureLinearRGBAInto as toRGBAInto} from './capture-kernels.mjs';
 import {rebuildPicture, rebuildable} from './photo-rebuild.mjs';
+import {rebuildKernels} from './rebuild-kernels.mjs';
+import {kernelBuffer, markArena, allocArena, allocArenaTo, releaseArena} from './kernel-runtime.mjs';
 import {memoryPlan} from './memory-plan.mjs';
 import {fault} from './fault.mjs';
 import {bandScratch} from './band-scratch.mjs';
@@ -38,12 +40,13 @@ export function subImage(image, bx0, by0, bx1, by1) {
 function sliceBlocks(image, bx0, by0, bx1, by1) {
   const comps = image.components, stride = comps[0].stride, sw = bx1 - bx0, sh = by1 - by0, n = sw * sh, fullRow = bx0 === 0 && sw === stride;
   const rows = (arr, per, row0 = 0) => {
-    if (fullRow && ArrayBuffer.isView(arr)) return arr.subarray((by0 - row0) * stride * per, (by1 - row0) * stride * per);
-    const o = ArrayBuffer.isView(arr) ? new arr.constructor(n * per) : new Float64Array(n * per);
+    if (fullRow && (ArrayBuffer.isView(arr) || arr?.arenaHandle)) return arr.subarray((by0 - row0) * stride * per, (by1 - row0) * stride * per);
+    const av = arr?.arenaHandle ? arr.view() : arr;
+    const o = ArrayBuffer.isView(av) ? new av.constructor(n * per) : new Float64Array(n * per);
     for (let y = 0; y < sh; y++) {
       const from = ((by0 - row0 + y) * stride + bx0) * per;
-      if (ArrayBuffer.isView(arr)) o.set(arr.subarray(from, from + sw * per), y * sw * per);
-      else for (let x = 0; x < sw * per; x++) o[y * sw * per + x] = arr[from + x];
+      if (ArrayBuffer.isView(av)) o.set(av.subarray(from, from + sw * per), y * sw * per);
+      else for (let x = 0; x < sw * per; x++) o[y * sw * per + x] = av[from + x];
     }
     return o;
   };
@@ -103,25 +106,62 @@ export function bandedOutputs(image, rows, native, sink = null, from = 0, to = i
   const band = !!sink || !!into;
   const pack = band ? null : whole?.[0] ?? new Uint8ClampedArray(width * height * 4), own = band ? null : whole?.[1] ?? new Uint8ClampedArray(width * height * 4), decoded = rebuildable(image);
   for (let y0 = from; y0 < Math.min(height, to); y0 += rows) {
-    const y1 = Math.min(height, y0 + rows), [by0, by1] = reconstructionRows(image, y0, y1);
+    const y1 = Math.min(height, to, y0 + rows), [by0, by1] = reconstructionRows(image, y0, y1);
     const sub = into && decoded && image.lazyStrategy && by0 === 0 && by1 === image.components[0].rows
       ? image.lazyStrategy.rows(by0, by1, true) : subImage(image, 0, by0, stride, by1);
     const from = (y0 - by0 * 8) * width, count = (y1 - y0) * width;
+    if (decoded && sink && !into && native) {
+      rebuildKernels();
+      const bandMark = markArena();
+      try {
+        const made = rebuildPicture(sub, {rgba: true, linear: true, views: true, sliceFrom: from, sliceCount: count});
+        const packSlice = made.sliced ? made.rgba : made.rgba.subarray(from * 4, (from + count) * 4);
+        const packOff = packSlice.byteOffset;
+        const viewHigh = Math.max(packOff + count * 4, ...made.linear.map(p => p.byteOffset + p.byteLength));
+        const planesAt = made.linear.map(p => [p.constructor, p.byteOffset, p.length]);
+        allocArenaTo(viewHigh);
+        const ownOff = allocArena(count * 4, 16), linear = planesAt.map(([Kind, at, n]) => new Kind(kernelBuffer(), at, n));
+        native(linear, made.sliced ? 0 : from, count, new Uint8Array(kernelBuffer(), ownOff, count * 4), 0, y0);
+        const buf = kernelBuffer();
+        if (sink(y0, y1 - y0, new Uint8ClampedArray(buf, packOff, count * 4), new Uint8ClampedArray(buf, ownOff, count * 4)) === false) break;
+      } finally { releaseArena(bandMark); }
+      continue;
+    }
     const bandPack = into?.package ?? (sink ? bandScratch(Uint8ClampedArray, 'band-package', count * 4) : pack),
-      bandOwn = into?.native ?? (sink ? bandScratch(Uint8ClampedArray, 'band-native', count * 4) : own);
+      bandOwn = into?.native ?? (sink ? (native ? bandScratch(Uint8ClampedArray, 'band-native', count * 4) : null) : own);
     const at = band ? 0 : y0 * width;
     if (decoded) {
-      const made = rebuildPicture(sub, {rgba: true, linear: true, views: true, sliceFrom: from, sliceCount: count});
+      const made = rebuildPicture(sub, {rgba: true, linear: !!native, views: true, sliceFrom: from, sliceCount: count});
       bandPack.set(made.sliced ? made.rgba : made.rgba.subarray(from * 4, (from + count) * 4), at * 4);
-      native(made.linear, made.sliced ? 0 : from, count, bandOwn, at, y0);
+      if (native) native(made.linear, made.sliced ? 0 : from, count, bandOwn, at, y0);
     } else {
       const linear = reconstruct(sub);
       toRGBAInto(linear, from, count, bandPack, at);
-      native(linear, from, count, bandOwn, at, y0);
+      if (native) native(linear, from, count, bandOwn, at, y0);
     }
-    sink?.(y0, y1 - y0, bandPack, bandOwn);
+    if (sink?.(y0, y1 - y0, bandPack, bandOwn) === false) break;
   }
   return sink ? null : into ?? {package: pack, native: own};
+}
+
+export function bandedRGBAStream(image, rows, sink, from = 0, to = image.height) {
+  const {width, height} = image, stride = image.components[0].stride, end = Math.min(height, to), decoded = rebuildable(image);
+  for (let y0 = from; y0 < end; y0 += rows) {
+    const y1 = Math.min(end, y0 + rows), [by0, by1] = reconstructionRows(image, y0, y1);
+    const sub = subImage(image, 0, by0, stride, by1), skip = (y0 - by0 * 8) * width, count = (y1 - y0) * width;
+    const band = bandScratch(Uint8ClampedArray, 'band-package', count * 4);
+    if (decoded) {
+      rebuildKernels();
+      const bandMark = markArena();
+      try {
+        const made = rebuildPicture(sub, {rgba: true, linear: false, views: true, sliceFrom: skip, sliceCount: count});
+        band.set(made.sliced ? made.rgba : made.rgba.subarray(skip * 4, (skip + count) * 4));
+      } finally { releaseArena(bandMark); }
+    } else {
+      toRGBAInto(reconstruct(sub), skip, count, band, 0);
+    }
+    if (sink(y0, y1 - y0, band) === false) break;
+  }
 }
 
 export function exactScores(cpu, reference, width, height, image, want = {}, memory = cpu.memory ?? null) {

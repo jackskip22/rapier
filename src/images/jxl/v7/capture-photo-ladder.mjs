@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {captureExact, markCaptureExact, holdCaptureMemory, CAPTURE_SMALL_FLOOR} from '../capture-codec.mjs';
+import {captureExact, markCaptureExact, captureNoPhotoExact, markNoPhotoExact, holdCaptureMemory, CAPTURE_SMALL_FLOOR} from '../capture-codec.mjs';
 import {journaled} from '../step-journal.mjs';
 import {resultFacts, resultReference} from './result-reference.mjs';
 import {LOW_INTENT_CALIBRATION} from './low-intent-quality.mjs';
@@ -7,6 +7,7 @@ import {measuredLevel} from '../effort-level.mjs';
 import {exactCouldWin} from './exact-cap.mjs';
 import {PHOTO_RAISES as RAISES} from '../photo-quality-search.mjs';
 import {fault} from '../fault.mjs';
+import {stillWholeLowLexer} from './still-whole-low.mjs';
 
 const key = r => `${r.x},${r.y},${r.width},${r.height}`;
 export function photoAdmission() {
@@ -91,22 +92,27 @@ export async function keepSmaller({input, options, hooks, coding, photo, runCapt
   const run = async (candidate, coder = photo, ownOptions = options) => {
     const from = slot++ * span;
     const made = await journaled(hooks.journal, 'candidate', async () => {
-      let got = null;
+      let got = null, evaluatedLexer = null;
       const asked = new Map(), read = candidate.regionQuality;
       if (admission && coder === photo) admission.watch();
+      const onEval = id => { if (typeof id === 'string' && id) evaluatedLexer = id; };
+      const candidateRoute = candidate.wholePhotoRoute ? {...candidate.wholePhotoRoute, onLexerEvaluated: onEval} : undefined;
+      const activeCandidate = candidateRoute ? {...candidate, wholePhotoRoute: candidateRoute} : candidate;
       const bytes = await runCaptureUsing(input, {...ownOptions, [CAPTURE_SMALL_FLOOR]: exactFloor}, {
         ...hooks,
         onProgress: hooks.onProgress && (f => { if (f < 1) hooks.onProgress(from + f * span); }),
-        onEncoded: r => { got = r; },
+        onEncoded: r => { got = evaluatedLexer ? {...r, lexer: evaluatedLexer} : r; },
         onPicture: p => { picture ??= p; },
-      }, read ? {...candidate, regionQuality: Object.assign((...a) => { const q = read(...a); if (a[2]) asked.set(key(a[2]), q); return q; },
-        {seen: (r, q) => asked.set(key(r), q)})} : candidate, coder);
-      return {bytes, got, exact: captureExact(bytes), passed: admission ? admission.accepts(bytes) : null, measured: admission ? admission.measurements(bytes) : null,
-        asked: [...asked], frames: admission && coder === photo ? admission.verdicts(bytes) : [], route: candidate.pageRoute?.smaller ?? null};
+      }, read ? {...activeCandidate, regionQuality: Object.assign((...a) => { const q = read(...a); if (a[2]) asked.set(key(a[2]), q); return q; },
+        {seen: (r, q) => asked.set(key(r), q)})} : activeCandidate, coder);
+      return {bytes, got, exact: captureExact(bytes), noPhotoExact: captureNoPhotoExact(bytes), passed: admission ? admission.accepts(bytes) : null, measured: admission ? admission.measurements(bytes) : null,
+        asked: [...asked], frames: admission && coder === photo ? admission.verdicts(bytes) : [], route: candidate.pageRoute?.smaller ?? null, wholeComplete: !!candidateRoute?.complete};
     });
     const {bytes, got} = made;
+    if (made.wholeComplete && wholePhotoRoute) wholePhotoRoute.complete = true;
     if (candidate.pageRoute && candidate.pageRoute.smaller === undefined && made.route) candidate.pageRoute.smaller = made.route;
     if (made.exact && !captureExact(bytes)) markCaptureExact(bytes);
+    if (made.noPhotoExact && !captureNoPhotoExact(bytes)) markNoPhotoExact(bytes);
     if (admission && made.passed !== admission.accepts(bytes)) admission.record(bytes, made.passed, made.measured);
     if ((!admission || admission.accepts(bytes)) && (!best || bytes.length < best.length)) { best = bytes; record = got; }
     return made;
@@ -148,27 +154,36 @@ export async function keepSmaller({input, options, hooks, coding, photo, runCapt
       const seen = new Map(last.frames);
       for (const [k, q] of last.asked) { const s = state.get(k), v = seen.get(k); if (s?.hi === null && v?.pass) { s.hi = q; s.sHi = v.score; } }
     }
-    const searched = table(settled);
-    const held = last && new Map(last.asked);
+    const searched = ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && regionLexer()) ? Object.assign(table(settled), {
+      tight: state.size > 0 && [...state.values()].every(s => s.hi !== null && Number.isFinite(s.sHi) && s.sHi - s.floor < 0.65),
+    }) : table(settled);
+    const held = last && new Map(last.asked), lexed = ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && regionLexer()) && candidates[0]?.lexedBlocks;
     if (!held || [...state].some(([k, s]) => held.get(k) !== settled(k, s))) await write(settled);
+    if (lexed) await run({...coding, ...candidates[0], photoBlocks: lexed, photoAdmission: admission, regionQuality: searched});
     return searched;
   };
   const runExact = opts => run({maxError: 0}, exact, opts);
-  let searched = null;
+  let searched = null, noPhotoExact = false;
   for (let i = 0; i < candidates.length; i++) {
     const made = await run({...coding, ...candidates[i], ...(admission && {photoAdmission: admission}), ...(searched && {regionQuality: searched})});
+    if (admission && i === 0 && made.noPhotoExact && made.frames.length === 0 && made.asked.length === 0) { noPhotoExact = true; break; }
     if (admission && i === 0 && coding.regionQuality) searched = await searchRegions(made, coding.regionQuality);
     if (admission && i === 0) for (const t of RAISES) if (!best) await run(raised({...coding, ...candidates[0], photoAdmission: admission}, t));
     if (admission && i === 0 && !best) await runExact({...options, effort: photo.effortCap});
     if (wholePhotoRoute?.complete) break;
+    if (i === 0 && !hooks.journal && !made.frames.length && !made.asked.length && !(Array.isArray(options.exactRects) && options.exactRects.length)) break;
   }
-  if (admission && best && coding.lowerRegionQuality && !wholePhotoRoute?.complete) await run({...coding, ...candidates[0], photoAdmission: admission, regionQuality: coding.lowerRegionQuality});
+  if (admission && best && !noPhotoExact && coding.lowerRegionQuality && !wholePhotoRoute?.complete && !(((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && regionLexer()) && candidates.length === 1 && candidates[0]?.lexedBlocks && searched?.tight)) await run({...coding, ...candidates[0], ...(((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && regionLexer()) && candidates[0]?.lexedBlocks && {photoBlocks: candidates[0].lexedBlocks}), photoAdmission: admission, regionQuality: coding.lowerRegionQuality});
   if (admission && !best) await runExact({...options, effort: photo.effortCap});
-  if (admission && best && ((captureExact(best) && (options.effort ?? 3) > photo.effortCap) || exactCouldWin(best, picture ?? input, options.effort ?? 3))) await runExact(options);
+  if (admission && best && (!noPhotoExact || (options.effort ?? 3) >= 9) && ((captureExact(best) && (options.effort ?? 3) > photo.effortCap) || exactCouldWin(best, picture ?? input, options.effort ?? 3))) await runExact(options);
   const measurements = admission?.measurements(best);
-  if (measurements) resultFacts(options, {measurements});
-  return finished(best, hooks, {bands: record?.bands ?? 1, ...(measurements && {measurements})});
+  const lexer = record?.lexer;
+  if (measurements || lexer) resultFacts(options, {...(measurements && {measurements}), ...(lexer && {lexer})});
+  return finished(best, hooks, {bands: record?.bands ?? 1, ...(measurements && {measurements}), ...(lexer && {lexer})});
 }
+
+const regionLexer = () => (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) &&
+  globalThis.__RAPIER_JXL_REGION_LEXER === true;
 
 const SMALL_REGION = 128;
 const smallRegionsOnly = ({photoRects}, input) => Array.isArray(photoRects) && photoRects.length > 0 &&
@@ -179,8 +194,15 @@ export async function runPhotoLadder(call) {
   const looks = policy.qualityLooks(input), release = holdCaptureMemory();
   let failed = false;
   try {
-    const wholePhotoRoute = {effort: asked, complete: false};
-    const engine = {photoBlocks: policy.regionPhotoFrameSteps, photoSearch: policy.photoSearch, photoScoreMemo: looks.scoreMemo, baseMemo: new Map(), regionMemo: new Map(), wholePhotoRoute, pageRoute: {}};
+    let ladderLexer = null;
+    const wholeLexer = asked === 6 && policy.lexer ? stillWholeLowLexer(asked, policy.lexer, id => { ladderLexer?.(id); }) : null;
+    const wholePhotoRoute = {effort: asked, complete: false, ...(wholeLexer && !wholeLexer.seed && {lexer: wholeLexer})};
+    const lexer = ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && regionLexer()) && asked <= 6 && policy.lexer ? stillWholeLowLexer(asked, policy.lexer, id => { ladderLexer?.(id); }) : null;
+    const lexedBlocks = lexer && Object.assign((rows, width, height, opts) => {
+      ladderLexer = opts.wholePhotoRoute?.onLexerEvaluated ?? null;
+      return policy.regionPhotoFrameSteps(rows, width, height, {...opts, lexer});
+    }, {lexed: true});
+    const engine = {photoBlocks: policy.regionPhotoFrameSteps, ...(lexedBlocks && {lexedBlocks}), photoSearch: policy.photoSearch, photoScoreMemo: looks.scoreMemo, baseMemo: new Map(), regionMemo: new Map(), wholePhotoRoute, pageRoute: {}};
     const level = measuredLevel(asked === 7 && smallRegionsOnly(options, input) ? 6 : asked), candidates = [{...engine, photoBlockEffort: 4}];
     const hasExactRects = Array.isArray(options.exactRects) && options.exactRects.length > 0;
     if (level >= 5 && hasExactRects) candidates.push({look: looks.coarse, ...engine, photoBlockEffort: 5});

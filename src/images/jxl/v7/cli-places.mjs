@@ -34,7 +34,7 @@ const WORDPRESS_HELP = `Usage: ${COMMAND} add wordpress [--path <dir>] [--dry-ru
 Run in the WordPress folder with wp-config.php, or name it with --path.
 Copy the packaged plug-in to wp-content/plugins/jpegxl. A rerun refuses files you edited after installation.
 remove restores the original files and permissions. Local extras stay as they are.
---dry-run lists the copies without writing. Activate "JPEG XL Images" in Plugins afterward.`;
+--dry-run lists the copies without writing. Activate "JPEG XL Storage" in Plugins afterward.`;
 
 async function wordpressCli(cwd) {
   const windows = process.platform === 'win32';
@@ -117,7 +117,7 @@ export async function runAddWordpress(args, {cwd, version, stdout}) {
   const names = [...files.keys()];
   await insideProject(root, names, setup);
   const changes = names.map(file => ({file, action: existing.has(file) ? 'updated' : 'created'}));
-  const next = [`Activate "JPEG XL Images" in Plugins${await wordpressCli(cwd) ? ' or run wp plugin activate jpegxl from the WordPress folder' : ''}.`];
+  const next = [`Activate "JPEG XL Storage" in Plugins${await wordpressCli(cwd) ? ' or run wp plugin activate jpegxl from the WordPress folder' : ''}.`];
   await writeProjectEdits(root, 'wordpress', version, files, {dryRun, allowedFiles: names});
   if (json) { stdout(JSON.stringify({type: 'add', place: 'wordpress', dryRun, changes, next})); return; }
   if (dryRun) for (const file of names) stdout(`would copy examples/wordpress/${file.slice('wp-content/plugins/jpegxl/'.length)} -> ${file}`);

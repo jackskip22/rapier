@@ -1,3 +1,10 @@
+function _rapierMountAgentNote() {
+	if (document.getElementById('agent-note') || typeof document.body?.append !== 'function') return;
+	const holder = document.createElement('template');
+	holder.innerHTML = '<div class="agent-note" id="agent-note" hidden role="status" aria-live="polite" aria-atomic="true"><button type="button" class="agent-note__open" id="agent-note-open"><span class="agent-note__who"></span><span class="agent-note__said"></span></button><button type="button" class="agent-note__undo" id="agent-note-paint" hidden>paint</button><button type="button" class="agent-note__undo" id="agent-note-undo" hidden>undo</button><button type="button" class="agent-note__undo" id="agent-note-go" hidden>see it</button></div>';
+	(document.querySelector('.rapier-draw-toolbar') || document.body).append(holder.content);
+}
+_rapierMountAgentNote();
 function _rapierTravelDestinationForResolved(resolved) {
 	if (!resolved) return null;
 	if (resolved.kind === 'travel-block') {
@@ -25,7 +32,6 @@ function _rapierOutlineDisplayLabel(label) {
 		? text.slice(0, _RAPIER_OUTLINE_LABEL_LIMIT - 1) + '…'
 		: text;
 }
-const _RAPIER_REVEAL_SCROLL_MS = 700;
 const _RAPIER_REVEAL_ALIGN_FRAMES = 6;
 function _rapierScrollResolvedIntoView(resolved) {
 	const behavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
@@ -64,7 +70,6 @@ function _rapierAwaitScrollRest(scroller, signal) {
 		const settle = value => {
 			if (done) return;
 			done = true;
-			clearTimeout(timer);
 			scroller.removeEventListener('scrollend', settle);
 			if (signal && abort) {
 				try { signal.removeEventListener('abort', abort); } catch (_) {}
@@ -72,7 +77,6 @@ function _rapierAwaitScrollRest(scroller, signal) {
 			requestAnimationFrame(() => resolve(value !== false));
 		};
 		const abort = () => settle(false);
-		const timer = setTimeout(() => settle(true), _RAPIER_REVEAL_SCROLL_MS);
 		scroller.addEventListener('scrollend', settle, { once: true });
 		if (signal && typeof signal.addEventListener === 'function') {
 			signal.addEventListener('abort', abort, { once: true });
@@ -100,12 +104,13 @@ async function _rapierSettleRevealScroll(scroll, signal, restoreToken) {
 	}
 	return owns();
 }
-const _rapierAgentBar = Object.seal({
-	running: 0, invocations: new Set(), symbol: null, renderFrame: 0,
+Object.assign(_rapierAgentBar, {
+	invocations: new Set(), renderFrame: 0,
 	work: null, workAuthority: '', workEpoch: 0, workTimer: 0,
 	connectedUntil: 0, connectedAuthority: '', connectedEpoch: 0, connectedTimer: 0,
 	acornUntil: 0, acornLast: '', acornTimer: 0, acornAuthority: '', acornEpoch: 0, painting: false,
 });
+Object.seal(_rapierAgentBar);
 const _RAPIER_ACORN_LINGER_MS = 4000;
 const _RAPIER_AGENT_CONNECTED_MS = 1800000;
 function _rapierAgentBarMarkAcorn(invocation) {
@@ -572,6 +577,20 @@ function _rapierAgentNoteTouched(event) {
 	_rapierAgentNoteQuiet();
 }
 let _rapierAgentNoteComposing = false;
+function _rapierBindAgentNoteInput(input) {
+	if (!input) return;
+	function applyLimit(event) {
+		if (_rapierAgentNoteComposing || event.isComposing) return;
+		const {text, truncated} = globalThis.RapierAgentCatalog.clipHumanMessage(input.value);
+		if (truncated) input.value = text;
+	}
+	input.addEventListener('compositionstart', () => { _rapierAgentNoteComposing = true; });
+	input.addEventListener('compositionend', event => {
+		_rapierAgentNoteComposing = false;
+		applyLimit(event);
+	});
+	input.addEventListener('input', applyLimit);
+}
 function _rapierHostedAskHere() {
 	const ask = _rapierHostedTalk()?.status.ask;
 	return ask ? { event: 'message', prompt: ask.question || '', watch: null, reply: () => {} } : null;
@@ -601,4 +620,823 @@ function renderScrollFabPresence(state, witnessed, acorn, active) {
 		if (active) glyph.dataset.active = 'true'; else delete glyph.dataset.active;
 	}
 	return true;
+}
+
+function _rapierAgentMarker(resolved, label) {
+	let style = document.getElementById('rapier-agent-presence-style');
+	if (!style) {
+		style = document.createElement('style');
+		style.id = 'rapier-agent-presence-style';
+		style.textContent = '.rapier-agent-presence{position:fixed;z-index:2147482000;pointer-events:none;display:flex;align-items:center;gap:5px;padding:3px 5px;background:var(--color-text);color:var(--color-bg,#fff);font:560 9px/1.2 Geist,system-ui;letter-spacing:var(--track-caps)}.rapier-agent-presence::before{content:"";width:2px;height:18px;background:var(--color-accent,#12a594)}';
+		document.head.append(style);
+	}
+	const region = resolved.kind === 'markdown-range'
+		? _rapierMarkdownRangeBlockIndices(resolved.start, resolved.end)
+		: null;
+	const blockId = resolved.kind === 'markdown-range'
+		? (region ? rapier.document.blocks[region.first].id : null)
+		: resolved.kind === 'block-range' ? resolved.startBlock.id : null;
+	const element = blockId == null
+		? document.getElementById('source-textarea')
+		: document.querySelector('[data-block-id="' + blockId + '"]');
+
+	if (!element) return () => {};
+	const marker = document.createElement('div');
+	marker.className = 'rapier-agent-presence';
+	const text = String(label || 'AGENT').slice(0, 16).toUpperCase();
+	marker.dataset.markerLabel = text;
+	marker.textContent = text;
+
+	if (blockId != null) element.classList.add('block-wrapper--selection-live');
+	document.body.append(marker);
+	const position = () => {
+		if (!marker.isConnected) return;
+		if (!element.isConnected) { marker.remove(); return; }
+
+		const visible = element.getClientRects().length > 0;
+		marker.style.display = visible ? '' : 'none';
+		if (!visible) return;
+		const rect = element.getBoundingClientRect();
+		const width = marker.offsetWidth;
+		const height = marker.offsetHeight;
+
+		const frame = _rapierViewportFrame();
+		const anchorLeft = rect.left - frame.originX;
+
+		let left = anchorLeft - width - 6;
+		let top = rect.top;
+		if (left < 6) {
+			left = anchorLeft;
+			top = rect.top - height - 4;
+			if (top < 6) top = rect.top + 4;
+		}
+		marker.style.left = Math.max(6, Math.min(frame.width - width - 6, left)) + 'px';
+		marker.style.top = Math.max(6, Math.min(frame.height - height - 6, top)) + 'px';
+	};
+	position(); requestAnimationFrame(position);
+	return () => { element.classList.remove('block-wrapper--selection-live'); marker.remove(); };
+}
+
+const _RAPIER_WAIT_TICK_MS = 100;
+
+const _RAPIER_WAIT_SELECTION_QUIET_MS = 400;
+const _RAPIER_WAIT_EDIT_QUIET_MS = 900;
+const _RAPIER_WAIT_TEXT_LIMIT = 1500;
+const _RAPIER_MESSAGE_QUEUE_LIMIT = 5;
+const _rapierMessageQueue = Object.seal({ authority: '', epoch: 0, minted: 0, dropped: 0, messages: [] });
+
+function _rapierMessageQueueHere() {
+	const queue = _rapierMessageQueue;
+	if (queue.authority === String(rapier.identity.authority || '') &&
+			queue.epoch === Number(rapier.identity.epoch || 0)) return queue.messages;
+	queue.authority = String(rapier.identity.authority || '');
+	queue.epoch = Number(rapier.identity.epoch || 0);
+	queue.dropped = 0;
+	queue.messages = [];
+	return queue.messages;
+}
+
+function _rapierMessageReferentFreeze() {
+	const revision = Number(rapier.revision.settled || 0);
+	const draw = typeof _rapierDrawContext === 'function' ? _rapierDrawContext() : null;
+	if (draw && draw.open) {
+		const blockId = draw.occurrence?.blockId;
+		const figureIds = Array.isArray(draw.selectedObjects)
+			? draw.selectedObjects.map(id => String(id)).slice(0, 64) : [];
+		const target = { kind: 'drawing' };
+		if (blockId != null && blockId !== '') {
+			const n = Number(blockId);
+			target.blockId = Number.isSafeInteger(n) ? n : String(blockId);
+		}
+		if (figureIds.length) target.figureIds = figureIds;
+		return { target, revision };
+	}
+	const sel = typeof _rapierCurrentSelectionTarget === 'function' ? _rapierCurrentSelectionTarget() : null;
+	if (!sel) return { target: null, revision };
+	if (sel.kind === 'block-range') {
+		const target = {
+			kind: 'selection',
+			blockId: sel.startBlockId,
+			start: Number(sel.start),
+			end: Number(sel.end),
+			hold: String(sel.text || '').slice(0, 80),
+		};
+		if (sel.endBlockId !== sel.startBlockId) target.endBlockId = sel.endBlockId;
+		return { target, revision };
+	}
+	if (sel.kind === 'document-range') {
+		return {
+			target: {
+				kind: 'selection',
+				start: Number(sel.start),
+				end: Number(sel.end),
+				hold: String(sel.text || '').slice(0, 80),
+			},
+			revision,
+		};
+	}
+	return { target: null, revision };
+}
+
+function _rapierMessageReferentHolds(target) {
+	if (!target || typeof target !== 'object') return false;
+	if (target.kind === 'drawing') {
+		const draw = typeof _rapierDrawContext === 'function' ? _rapierDrawContext() : null;
+		if (!draw || !draw.open) return false;
+		if (target.blockId != null) {
+			const live = draw.occurrence?.blockId;
+			if (live == null || String(live) !== String(target.blockId)) return false;
+		}
+		if (Array.isArray(target.figureIds) && target.figureIds.length) {
+			const shapes = new Set((draw.recipe?.shapes || []).map(shape => String(shape.id)));
+			if (target.figureIds.some(id => !shapes.has(String(id)))) return false;
+		}
+		return true;
+	}
+	if (target.kind !== 'selection') return false;
+	if (target.blockId != null) {
+		const startText = _rapierBlockLiveText(target.blockId);
+		if (startText == null) return false;
+		const endId = target.endBlockId ?? target.blockId;
+		const endText = endId === target.blockId ? startText : _rapierBlockLiveText(endId);
+		if (endText == null) return false;
+		const start = Number(target.start), end = Number(target.end);
+		if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start) return false;
+		if (start > startText.length || end > endText.length) return false;
+		if (Object.hasOwn(target, 'hold') && target.blockId === endId) {
+			if (startText.slice(start, end).slice(0, 80) !== String(target.hold || '')) return false;
+		}
+		return true;
+	}
+	const start = Number(target.start), end = Number(target.end);
+	const source = rapier.document.source;
+	if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > source.length) return false;
+	if (Object.hasOwn(target, 'hold') && source.readSlice(start, Math.min(end, start + 80)) !== String(target.hold || '')) return false;
+	return true;
+}
+
+function _rapierMessageReferentResolve(referent) {
+	if (!referent || typeof referent !== 'object') return null;
+	const target = referent.target && typeof referent.target === 'object' ? { ...referent.target } : null;
+	const revision = Number(referent.revision);
+	const out = { target, revision: Number.isSafeInteger(revision) ? revision : 0 };
+	const current = Number(rapier.revision.settled || 0);
+	if (Number.isSafeInteger(revision) && revision !== current && !_rapierMessageReferentHolds(target)) out.stale = true;
+	return out;
+}
+
+function _rapierMessageDelivery(spoken) {
+	if (!spoken) return null;
+	const dropped = Number(spoken.dropped || 0);
+	const referent = _rapierMessageReferentResolve(spoken.referent);
+	return {
+		outcome: 'message', reason: '',
+		text: String(spoken.text || ''),
+		truncated: spoken.truncated === true,
+		...(dropped > 0 ? { dropped } : {}),
+		...(referent ? { referent } : {}),
+	};
+}
+
+function _rapierMessageQueueAdd(text, referent) {
+	const messages = _rapierMessageQueueHere();
+	const {text: line, truncated} = globalThis.RapierAgentCatalog.clipHumanMessage(text);
+	if (!line) return false;
+	_rapierMessageQueue.minted++;
+	messages.push({
+		id: 'msg_' + _rapierMessageQueue.minted,
+		text: line,
+		createdAt: Date.now(),
+		truncated,
+		referent: referent && typeof referent === 'object' ? referent : _rapierMessageReferentFreeze(),
+	});
+	if (messages.length <= _RAPIER_MESSAGE_QUEUE_LIMIT) return false;
+	messages.shift();
+	_rapierMessageQueue.dropped++;
+	return true;
+}
+
+function _rapierMessageQueueTake() {
+	const messages = _rapierMessageQueueHere();
+	if (!messages.length) return null;
+	const spoken = messages.shift();
+	const dropped = _rapierMessageQueue.dropped;
+	_rapierMessageQueue.dropped = 0;
+	return dropped > 0 ? { ...spoken, dropped } : spoken;
+}
+
+function _rapierWaitPendingHere() {
+	const state = _rapierWaitRuntime.pending;
+	return state && _rapierIdentityIsCurrent(state.identity) ? state : null;
+}
+
+function _rapierWaitNoticeDocumentReplaced() {
+	const state = _rapierWaitRuntime.pending;
+	if (!state || typeof state.settleReplaced !== 'function') return;
+	if (_rapierIdentityIsCurrent(state.identity)) return;
+	state.settleReplaced();
+}
+
+function _rapierWaitAbortPending() {
+	const state = _rapierWaitRuntime.pending;
+	if (state && typeof state.abort === 'function') state.abort();
+}
+
+function _rapierWaitTargetProjection(record) {
+	const target = record.target;
+	return {
+		kind: String(target.kind || ''), surface: String(target.surface || ''),
+		documentAuthority: String(target.documentAuthority || ''),
+		revision: Number(target.revision || 0),
+		start: Number(target.start || 0), end: Number(target.end || 0),
+		startBlockId: Number.isSafeInteger(target.startBlockId) ? target.startBlockId : null,
+		endBlockId: Number.isSafeInteger(target.endBlockId) ? target.endBlockId : null,
+		selectedLength: Number(target.selectedLength || 0),
+		law: _rapierWillLawOfTarget(target),
+		context_handle: record.id,
+	};
+}
+
+function _rapierWaitSourceTarget(start, end) {
+	const source = rapier.document.source;
+	if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+			start < 0 || end < start || end > source.length) return null;
+	const selected = source.readSlice(start, end);
+	return {
+		kind: 'document-range', surface: 'source', id: start + ':' + end,
+		documentAuthority: String(rapier.identity.authority || ''),
+		revision: Number(rapier.revision.settled || 0), start, end,
+		label: String(rapier.document.filename || 'document'),
+		text: selected.slice(0, 2000), selectedLength: selected.length,
+		selectedIntegrity: _rapierTextIntegrity(selected),
+	};
+}
+
+function _rapierWaitBlockSpanEvidence(startBlockId, endBlockId) {
+	const blocks = rapier.document.blocks;
+	const startIndex = blocks.findIndex(block => block.id === startBlockId);
+	const endIndex = blocks.findIndex(block => block.id === endBlockId);
+	if (startIndex < 0 || endIndex < startIndex) return null;
+	const endText = _rapierBlockLiveText(blocks[endIndex].id);
+	if (endText == null) return null;
+	const end = endText.length;
+	const evidence = _rapierCrossBlockSelectionEvidence(startBlockId, 0, endBlockId, end);
+	return evidence ? { evidence, startIndex, endIndex, end } : null;
+}
+
+function _rapierWaitBlockSpanTarget(span, startBlockId, endBlockId) {
+	const blocks = rapier.document.blocks;
+	const startBlock = blocks[span.startIndex];
+	const endBlock = blocks[span.endIndex];
+	const base = {
+		kind: 'block-range', surface: 'wysiwyg',
+		id: [startBlockId, 0, endBlockId, span.end].join(':'),
+		documentAuthority: String(rapier.identity.authority || ''),
+		revision: Number(rapier.revision.settled || 0),
+		startBlockId, endBlockId, start: 0, end: span.end,
+		startFingerprint: _fnv1a32(String(startBlock.raw || '')),
+		endFingerprint: _fnv1a32(String(endBlock.raw || '')),
+		selectedBlockCount: span.endIndex - span.startIndex + 1,
+		label: _rapierBlockLiveLabel(startBlock.id),
+	};
+
+	if (startBlockId === endBlockId) {
+		const selected = String(_rapierBlockLiveText(startBlockId) || '').slice(0, span.end);
+		return {
+			...base, blockSequenceDigest: _fnv1a32(String(startBlockId)),
+			text: selected.slice(0, 2000), selectedLength: selected.length,
+			selectedIntegrity: _rapierTextIntegrity(selected),
+			selectedPrefix: selected.slice(0, _RAPIER_SELECTION_EVIDENCE_LIMIT),
+			selectedSuffix: selected.slice(Math.max(0, selected.length - _RAPIER_SELECTION_EVIDENCE_LIMIT)),
+		};
+	}
+	const evidence = span.evidence;
+	return {
+		...base, blockSequenceDigest: evidence.blockSequenceDigest,
+		text: evidence.preview, selectedLength: evidence.integrity.chars,
+		selectedIntegrity: evidence.integrity,
+		selectedPrefix: evidence.prefix, selectedSuffix: evidence.suffix,
+	};
+}
+
+function _rapierWaitEditResolution(target, before, after, reason) {
+	const record = target ? _rapierMintContextHandleFromTarget(target) : null;
+	const half = Math.floor(_RAPIER_WAIT_TEXT_LIMIT / 2);
+	const beforeText = before == null ? null : String(before);
+	const afterText = after == null ? null : String(after);
+	return {
+		outcome: 'edit',
+		reason: reason || (record ? '' : 'context_unavailable'),
+		context_handle: record ? record.id : null,
+		target: record ? _rapierWaitTargetProjection(record) : null,
+		before: beforeText == null ? null : beforeText.slice(0, half),
+		after: afterText == null ? null : afterText.slice(0, half),
+		truncated: (beforeText != null && beforeText.length > half) ||
+			(afterText != null && afterText.length > half),
+	};
+}
+
+function _rapierWaitSelectionResult(state) {
+
+	if (!state.selectionMoved) return null;
+	const target = _rapierCurrentSelectionTarget();
+	if (!target || !(Number(target.selectedLength) > 0)) return null;
+	const record = _rapierMintContextHandleFromTarget(target);
+	if (!record) return null;
+	const text = String(target.text || '');
+	return {
+		outcome: 'selection', reason: '',
+		context_handle: record.id, target: _rapierWaitTargetProjection(record),
+		text: text.slice(0, _RAPIER_WAIT_TEXT_LIMIT),
+		truncated: Number(target.selectedLength) > _RAPIER_WAIT_TEXT_LIMIT,
+	};
+}
+
+function _rapierWaitEditReady(state) {
+	const revision = Number(rapier.revision.settled || 0);
+	if (revision === state.evaluatedRevision) return false;
+	state.evaluatedRevision = revision;
+	return _rapierRecentTransactions().some(transaction =>
+		Number(transaction.revision || 0) > state.baseRevision &&
+		transaction.actor && transaction.actor.kind === 'human');
+}
+
+function _rapierWaitWatchedEditResult(state) {
+	if (_rapierFlatSurface() !== state.flatSurface) {
+		return { outcome: 'target_gone', reason: 'surface_changed' };
+	}
+	if (!_rapierWaitEditReady(state)) return null;
+	const watch = state.watch;
+	if (watch.surface === 'wysiwyg') {
+		const span = _rapierWaitBlockSpanEvidence(watch.startBlockId, watch.endBlockId);
+		if (!span) return { outcome: 'target_gone', reason: 'block_removed' };
+		if (_rapierIntegrityMatches(watch.integrity, span.evidence.integrity)) return null;
+		return _rapierWaitEditResolution(
+			_rapierWaitBlockSpanTarget(span, watch.startBlockId, watch.endBlockId),
+			watch.before, span.evidence.preview, '');
+	}
+	const source = _rapierSourceText();
+	const diff = _rapierPrefixSuffixDiff(state.baselineFlat, source);
+	if (!diff.removed.length && !diff.inserted.length) return null;
+	const changedEnd = diff.pos + diff.removed.length;
+
+	if (diff.pos > watch.end || changedEnd < watch.start) return null;
+	const baseStart = Math.min(watch.start, diff.pos);
+	const baseEnd = Math.max(watch.end, changedEnd);
+	const end = baseEnd + diff.inserted.length - diff.removed.length;
+	return _rapierWaitEditResolution(
+		_rapierWaitSourceTarget(baseStart, end),
+		state.baselineFlat.slice(baseStart, baseEnd), source.slice(baseStart, end), '');
+}
+
+function _rapierWaitOpenEditResult(state) {
+	if (_rapierFlatSurface() !== state.flatSurface) {
+		return { outcome: 'target_gone', reason: 'surface_changed' };
+	}
+	if (!_rapierWaitEditReady(state)) return null;
+	if (state.flatSurface) {
+		const source = _rapierSourceText();
+		const diff = _rapierPrefixSuffixDiff(state.baselineFlat, source);
+		if (!diff.removed.length && !diff.inserted.length) return null;
+		return _rapierWaitEditResolution(
+			_rapierWaitSourceTarget(diff.pos, diff.pos + diff.inserted.length),
+			diff.removed, diff.inserted, '');
+	}
+	const blocks = rapier.document.blocks;
+	let firstIndex = -1;
+	let lastIndex = -1;
+	let structural = blocks.length !== state.baselineBlocks.size;
+	for (let index = 0; index < blocks.length; index++) {
+		const block = blocks[index];
+		if (!state.baselineBlocks.has(block.id)) { structural = true; continue; }
+		const before = state.baselineBlocks.get(block.id);
+		const after = _rapierBlockLiveText(block.id);
+		if (before == null || after == null || before === after) continue;
+		if (firstIndex < 0) firstIndex = index;
+		lastIndex = index;
+	}
+	if (firstIndex < 0) {
+		return structural
+			? _rapierWaitEditResolution(null, null, null, 'region_not_localized')
+			: null;
+	}
+	const startBlockId = blocks[firstIndex].id;
+	const endBlockId = blocks[lastIndex].id;
+	const span = _rapierWaitBlockSpanEvidence(startBlockId, endBlockId);
+	if (!span) return _rapierWaitEditResolution(null, null, null, 'region_not_localized');
+	const before = blocks.slice(firstIndex, lastIndex + 1)
+		.filter(block => state.baselineBlocks.get(block.id) != null)
+		.map(block => state.baselineBlocks.get(block.id)).join('\n\n');
+	return _rapierWaitEditResolution(
+		_rapierWaitBlockSpanTarget(span, startBlockId, endBlockId),
+		before, span.evidence.preview, '');
+}
+
+function _rapierWaitCaptureBaseline(state, handleId) {
+	state.baseRevision = Number(rapier.revision.settled || 0);
+	state.evaluatedRevision = state.baseRevision;
+	state.identity = _rapierDocumentIdentity();
+	state.flatSurface = _rapierFlatSurface();
+	if (state.event === 'selection') {
+		state.evaluate = () => _rapierWaitSelectionResult(state);
+		return null;
+	}
+	if (!handleId) {
+		if (state.flatSurface) state.baselineFlat = _rapierSourceText();
+		else {
+			state.baselineBlocks = new Map(rapier.document.blocks.map(
+				block => [block.id, _rapierBlockLiveText(block.id)]));
+		}
+		state.evaluate = () => _rapierWaitOpenEditResult(state);
+		return null;
+	}
+	const resolved = _rapierResolveContext(_rapierLiveContexts.get(handleId));
+	if (resolved.outcome !== 'applied' && resolved.outcome !== 'rebased') {
+		return { outcome: resolved.outcome === 'conflict' ? 'conflict' : 'target_gone', reason: resolved.reason };
+	}
+	if (resolved.kind === 'document-range') {
+		state.baselineFlat = String(resolved.source || '');
+		state.watch = {
+			surface: 'source', start: resolved.start, end: resolved.end,
+			markerAnchor: { kind: 'document-range' },
+		};
+	} else if (resolved.kind === 'markdown-range') {
+
+		const region = _rapierMarkdownRangeBlockIndices(resolved.start, resolved.end);
+		const startBlock = region && rapier.document.blocks[region.first];
+		const endBlock = region && rapier.document.blocks[region.last];
+		if (!startBlock || !endBlock) return { outcome: 'target_gone', reason: 'surface_missing' };
+		const span = _rapierWaitBlockSpanEvidence(startBlock.id, endBlock.id);
+		if (!span) return { outcome: 'target_gone', reason: 'surface_missing' };
+		state.watch = {
+			surface: 'wysiwyg', startBlockId: startBlock.id, endBlockId: endBlock.id,
+			integrity: span.evidence.integrity, before: span.evidence.preview,
+			markerAnchor: { kind: 'block-range', startBlock: { id: startBlock.id } },
+		};
+	} else {
+		const startBlockId = resolved.startBlock.id;
+		const endBlockId = resolved.endBlock.id;
+		const span = _rapierWaitBlockSpanEvidence(startBlockId, endBlockId);
+		if (!span) return { outcome: 'target_gone', reason: 'surface_missing' };
+		state.watch = {
+			surface: 'wysiwyg', startBlockId, endBlockId,
+			integrity: span.evidence.integrity, before: span.evidence.preview,
+			markerAnchor: { kind: 'block-range', startBlock: { id: startBlockId } },
+		};
+	}
+	state.evaluate = () => _rapierWaitWatchedEditResult(state);
+	return null;
+}
+
+function _rapierWaitDispose(state) {
+	if (state.timer) { clearInterval(state.timer); state.timer = 0; }
+	if (state.frame) { cancelAnimationFrame(state.frame); state.frame = 0; }
+	state.listeners.forEach(entry => {
+		try { entry.node.removeEventListener(entry.type, entry.handler, entry.options); } catch (_) {}
+	});
+	state.listeners.length = 0;
+	if (state.marker) {
+		try { state.marker(); } catch (_) {}
+		state.marker = null;
+	}
+
+	state.baselineFlat = null;
+	state.baselineBlocks = null;
+	state.watch = null;
+	state.reply = null;
+	state.settleReplaced = null;
+	state.abort = null;
+	if (_rapierWaitRuntime.pending === state) {
+		_rapierWaitRuntime.pending = null;
+		_rapierAgentBarRender();
+	}
+}
+
+async function _rapierWaitForUser(input, ctx) {
+	ctx.signal.throwIfAborted();
+	const request = input && typeof input === 'object' ? input : {};
+	const owns = key => Object.hasOwn(request, key);
+	const event = request.event;
+	if (typeof event !== 'string' ||
+			(event !== 'selection' && event !== 'edit' && event !== 'message' && event !== 'delivery')) {
+		return { outcome: 'invalid', reason: 'invalid_event', message: 'event must be "selection", "edit", "message", or "delivery"; call wait_for_user again with one of those.' };
+	}
+	if (owns('context_handle') && (typeof request.context_handle !== 'string' ||
+			!request.context_handle.length || request.context_handle.length > _RAPIER_WAIT_HANDLE_LIMIT)) {
+		return { outcome: 'invalid', reason: 'invalid_context', event };
+	}
+	const handleId = request.context_handle || '';
+	if (event !== 'edit' && handleId) {
+		return { outcome: 'invalid', reason: 'context_handle_not_applicable', message: 'context_handle only applies to event "edit"; call wait_for_user again without it, or change the event.', event };
+	}
+	if (owns('prompt') && typeof request.prompt !== 'string') {
+		return { outcome: 'invalid', reason: 'invalid_prompt', message: 'prompt must be a string of at most 240 characters, written for the person; call wait_for_user again with a shorter one.', event };
+	}
+	const timeoutMs = request.timeout_ms;
+
+	if (_rapierWaitRuntime.pending) {
+		return { outcome: 'refused', reason: 'wait_already_pending', message: 'A wait is already open for this caller; do not call again — act on what you have or wait for a different event.', event, timeoutMs };
+	}
+
+	if (event === 'edit' && rapier.access.readOnly) {
+		return { outcome: 'refused', reason: 'read_only', event, timeoutMs };
+	}
+
+	const deliveryScope = event === 'delivery' ? _rapierCallerScopeLenient(ctx) : null;
+	if (event === 'delivery' && !deliveryScope) {
+		return { outcome: 'refused', reason: 'caller_unnamed', message: 'Your calling channel could not be identified for this wait; call wait_for_user again from an ordinary call.', event, timeoutMs };
+	}
+
+	if (event === 'delivery' && _rapierSeenUndelivered(deliveryScope) === 0) {
+		return { outcome: 'delivery', reason: '', event, timeoutMs, waitedMs: 0 };
+	}
+
+	if (event === 'message') {
+		const spoken = _rapierMessageQueueTake();
+		if (spoken) {
+			_rapierAgentBarRender();
+			return { ..._rapierMessageDelivery(spoken), event, timeoutMs, waitedMs: 0 };
+		}
+	}
+	const startedAt = _rapierNow();
+
+	const waited = () => Math.round(_rapierNow() - startedAt);
+	const state = {
+		event, timeoutMs, startedAt, deadline: startedAt + timeoutMs,
+		quietMs: event === 'selection' ? _RAPIER_WAIT_SELECTION_QUIET_MS : _RAPIER_WAIT_EDIT_QUIET_MS,
+		deliveryScope,
+		lastActivityAt: startedAt, pointerActive: false, selectionMoved: false,
+		baseRevision: 0, evaluatedRevision: 0, identity: _rapierDocumentIdentity(),
+		flatSurface: _rapierFlatSurface(), baselineFlat: null, baselineBlocks: null,
+		prompt: event === 'message' ? (request.prompt || '') : '',
+		reply: null, settleReplaced: null, abort: null,
+		watch: null, evaluate: () => null, timer: 0, frame: 0, marker: null, listeners: [],
+	};
+
+	_rapierWaitRuntime.pending = state;
+
+	if (event !== 'message' && event !== 'delivery') {
+		const read = await _rapierWithSettledExternalDocument(
+			() => _rapierWaitCaptureBaseline(state, handleId), { quiet: true }).catch(error => {
+				_rapierWaitDispose(state);
+				throw error;
+			});
+		if (!read.settled) {
+			_rapierWaitDispose(state);
+			return { outcome: 'refused', reason: 'document_not_settled', event, timeoutMs };
+		}
+		if (read.value) {
+			_rapierWaitDispose(state);
+			return { ...read.value, event, timeoutMs, waitedMs: waited() };
+		}
+	}
+	if (ctx.signal.aborted) {
+		_rapierWaitDispose(state);
+		ctx.signal.throwIfAborted();
+	}
+	return new Promise((resolve, reject) => {
+		const finish = value => {
+			_rapierWaitDispose(state);
+			resolve({ ...value, event, timeoutMs, waitedMs: waited() });
+		};
+
+		state.settleReplaced = () => finish({ outcome: 'document_replaced', reason: 'document_replaced' });
+		state.abort = () => {
+			_rapierWaitDispose(state);
+			reject(new DOMException('The wait was canceled: the person is leaving.', 'AbortError'));
+		};
+		const listen = (node, type, handler, options) => {
+			node.addEventListener(type, handler, options);
+			state.listeners.push({ node, type, handler, options });
+		};
+		const activity = () => { state.lastActivityAt = _rapierNow(); };
+		const selectionActivity = () => { state.selectionMoved = true; activity(); };
+		const pointerDown = () => { state.pointerActive = true; activity(); };
+		const pointerRelease = () => { state.pointerActive = false; activity(); };
+		const tick = () => {
+
+			if (!_rapierIdentityIsCurrent(state.identity)) {
+				finish({ outcome: 'document_replaced', reason: 'document_replaced' });
+				return;
+			}
+
+			if (rapier.compare.active) {
+				finish({ outcome: 'document_replaced', reason: 'comparison_opened' });
+				return;
+			}
+
+			if (state.event === 'delivery') {
+				if (_rapierSeenUndelivered(state.deliveryScope) === 0) {
+					finish({ outcome: 'delivery', reason: '' });
+					return;
+				}
+			} else if (state.pointerActive || !_rapierGuestQuiescent()) activity();
+			else if (_rapierNow() - state.lastActivityAt >= state.quietMs) {
+				const value = state.evaluate();
+				if (value) { finish(value); return; }
+			}
+
+			if (_rapierNow() >= state.deadline) finish({ outcome: 'timeout', reason: 'no_user_action' });
+		};
+		if (event === 'message') {
+
+			state.reply = text => {
+				finish({
+					..._rapierMessageDelivery({
+						...globalThis.RapierAgentCatalog.clipHumanMessage(text),
+						referent: _rapierMessageReferentFreeze(),
+					}),
+				});
+			};
+		} else if (event === 'selection') listen(document, 'selectionchange', selectionActivity, false);
+		else if (event === 'edit') listen(document, 'input', activity, true);
+		if (event !== 'message' && event !== 'delivery') {
+			listen(window, 'pointerdown', pointerDown, { capture: true, passive: true });
+			listen(window, 'pointerup', pointerRelease, { capture: true, passive: true });
+			listen(window, 'pointercancel', pointerRelease, { capture: true, passive: true });
+		}
+		listen(ctx.signal, 'abort', () => {
+			_rapierWaitDispose(state);
+			reject(ctx.signal.reason);
+		}, false);
+		if (state.watch) {
+
+			const anchor = () => {
+				if (state.marker) { try { state.marker(); } catch (_) {} }
+				state.marker = _rapierAgentMarker(state.watch.markerAnchor, 'WATCHING');
+			};
+			const reanchor = () => {
+				if (state.frame) return;
+				state.frame = requestAnimationFrame(() => {
+					state.frame = 0;
+					if (_rapierWaitRuntime.pending === state) anchor();
+				});
+			};
+
+			listen(window, 'scroll', reanchor, { capture: true, passive: true });
+			listen(window, 'resize', reanchor, { passive: true });
+			anchor();
+		}
+		state.timer = setInterval(tick, _RAPIER_WAIT_TICK_MS);
+
+		if (event === 'message' && state.prompt) _rapierAgentNoteRetire();
+		_rapierAgentNoteShow();
+	});
+}
+
+const _RAPIER_REVEAL_MARKER_MS = 8000;
+const _RAPIER_REVEAL_DISMISS_EVENTS = Object.freeze([
+	'pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll',
+]);
+
+const _rapierRevealRuntime = Object.seal({ dismiss: null });
+
+function _rapierAdmitAgentText(name, content) {
+	if (!_rapierDocumentNameIsAdmissible(name)) return 'filename_invalid';
+	if (typeof content !== 'string') return 'content_invalid';
+
+	if (content.length > RapierTextCodec.maxDocumentBytes) return 'content_too_large';
+
+	try { RapierTextCodec.normalizeProtocol(content); }
+	catch (error) {
+		if (String(error && error.message || '').startsWith('document is too large')) {
+			return 'content_too_large';
+		}
+		return RapierTextCodec.isDocumentFragment(content)
+			? 'content_control_characters' : 'content_not_utf8_text';
+	}
+	return '';
+}
+
+
+
+
+function _rapierRetireRevealMarker() {
+	const dismiss = _rapierRevealRuntime.dismiss;
+	if (!dismiss) return;
+	_rapierRevealRuntime.dismiss = null;
+	dismiss();
+}
+
+function _rapierRevealMarker(resolved, element) {
+	_rapierRetireRevealMarker();
+	if (!element || !element.isConnected) return;
+	const remove = _rapierAgentMarker(resolved, 'AGENT');
+	const dismiss = () => {
+		clearTimeout(timer);
+		_RAPIER_REVEAL_DISMISS_EVENTS.forEach(name => window.removeEventListener(name, retire, true));
+		remove();
+	};
+	const retire = () => { if (_rapierRevealRuntime.dismiss === dismiss) _rapierRetireRevealMarker(); };
+	const timer = setTimeout(retire, _RAPIER_REVEAL_MARKER_MS);
+	_RAPIER_REVEAL_DISMISS_EVENTS.forEach(name => {
+		window.addEventListener(name, retire, { capture: true, passive: true, once: true });
+	});
+	_rapierRevealRuntime.dismiss = dismiss;
+}
+
+['pointerdown', 'wheel', 'keydown', 'touchstart'].forEach(type => window.addEventListener(type, _rapierAgentNoteTouched, { capture: true, passive: true }));
+
+document.getElementById('agent-row-jump')?.addEventListener('click', () => {
+	if (!_rapierNavigatorRuntime.open) { _rapierAgentBarJump(); return; }
+	rapierCloseDocumentNavigator(false);
+	_rapierAfterNavigatorClose(() => { _rapierAgentBarJump(); });
+});
+if (document.getElementById('agent-row-jump')) document.getElementById('agent-row-jump')._rapierAgentBound = true;
+
+function _rapierAgentBindNavigator() {
+	const jump = document.getElementById('agent-row-jump');
+	if (jump && !jump._rapierAgentBound) {
+		jump._rapierAgentBound = true;
+		jump.addEventListener('click', () => {
+			if (!_rapierNavigatorRuntime.open) { _rapierAgentBarJump(); return; }
+			rapierCloseDocumentNavigator(false);
+			_rapierAfterNavigatorClose(() => { _rapierAgentBarJump(); });
+		});
+	}
+	const noteInput = document.getElementById('agent-row-note-input');
+	if (noteInput && !noteInput._rapierAgentBound) {
+		noteInput._rapierAgentBound = true;
+		_rapierBindAgentNoteInput(noteInput);
+	}
+	const noteForm = document.getElementById('agent-row-note');
+	if (noteForm && !noteForm._rapierAgentBound) {
+		noteForm._rapierAgentBound = true;
+		noteForm.addEventListener('keydown', event => {
+			if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229 || _rapierAgentNoteComposing)) event.preventDefault();
+		});
+		noteForm.addEventListener('submit', event => {
+			event.preventDefault();
+			if (_rapierAgentNoteComposing) return;
+			const input = document.getElementById('agent-row-note-input');
+			const text = input ? input.value.trim() : '';
+			if (!text) return;
+			const pending = _rapierWaitPendingHere();
+			input.value = '';
+			const referent = _rapierMessageReferentFreeze();
+			if (pending && pending.event === 'message' && typeof pending.reply === 'function') {
+				pending.reply(text);
+				return;
+			}
+			if (_rapierHostedSend(text, referent)) return;
+
+			if (_rapierMessageQueueAdd(text, referent)) showToast('Oldest message replaced', 'warning');
+
+			_rapierAgentBarMarkConnected({
+				documentAuthority: String(rapier.identity.authority || ''),
+				documentEpoch: Number(rapier.identity.epoch || 0),
+			});
+			_rapierAgentBarRender();
+		});
+	}
+	if (typeof _rapierAgentPresenceBindNavigator === 'function') _rapierAgentPresenceBindNavigator();
+}
+_rapierAgentBindNavigator();
+
+function _rapierHostedTalk() {
+	const app = globalThis.RAPIER_APPS_HOST === true ? window.RapierMcpApp : null;
+	return app && typeof app.sendMessage === 'function' && app.status?.documentId && !app.status.agentsDisconnected ? app : null;
+}
+function _rapierHostedSend(text, referent) {
+	const app = _rapierHostedTalk();
+	if (!app) return false;
+	void app.sendMessage(text, referent).then(value => {
+		if (value?.outcome !== 'ok') showToast('Message not sent', 'warning');
+	}, () => showToast('Message not sent', 'warning')).finally(() => _rapierAgentBarRender());
+	_rapierAgentBarRender();
+	return true;
+}
+
+async function _rapierAgentInvocationTracked(operation, input, run, invocationId, agentName = '') {
+	const invocation = {
+		id: String(invocationId || crypto.randomUUID()),
+		operation,
+		blocks: _rapierAgentBarInvocationBlocks(operation, input),
+		structural: _rapierAgentBarInvocationStructural(operation, input),
+		painting: _rapierAgentBarInvocationPaints(operation, input),
+		painted: _rapierAgentBarInvocationPaints(operation, input) ? _rapierAgentPaintedId(input) : '',
+		ask: operation === 'show' && input?.target === 'ask',
+		documentAuthority: String(rapier.identity.authority || ''),
+		documentEpoch: Number(rapier.identity.epoch || 0),
+	};
+	_rapierAgentBar.invocations.add(invocation);
+	_rapierAgentBar.running++;
+	_rapierAgentNamed(agentName);
+	_rapierAgentSpellBegin(invocation.documentAuthority);
+	_rapierAgentBarMarkAcorn(invocation);
+	_rapierAgentBarRender();
+	try {
+		return await run();
+	} finally {
+		const owned = _rapierAgentBar.invocations.delete(invocation);
+		_rapierAgentBar.running--;
+		if (owned) {
+			_rapierAgentBarMarkConnected(invocation);
+			_rapierAgentBarMarkAcorn(invocation);
+		}
+		if (invocation.ask) _rapierAgentAsked();
+		if (owned && invocation.painted) _rapierAgentSpell.painted = invocation.painted;
+		if (!_rapierAgentBar.running) _rapierAgentSpellQuiet();
+		_rapierAgentBarRender();
+	}
 }

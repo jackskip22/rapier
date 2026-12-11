@@ -4,7 +4,7 @@ import {fault} from './fault.mjs';
 import {writeHeaderFields} from './frame.mjs';
 import {buildCode, priceCode, canonicalCodes, countToken, uintConfig, writeHistograms, writeHybrid, smallCoding, setSmallCoding} from './prefix.mjs';
 import {screenMatches} from './screen-lz77.mjs';
-import {inspectICC, inspectICCSteps, predictICC, predictICCPlan, predictICCPart} from './icc-profile.mjs';
+import {inspectICC, inspectICCSteps, predictICC, predictICCPlan, predictICCPart, iccContextOf} from './icc-profile.mjs';
 import {profileFields} from './icc-transform.mjs';
 import {journaling, journalTool} from './step-journal.mjs';
 
@@ -19,15 +19,7 @@ function iccHistograms(writer, model) {
   try { writeHistograms(writer, model); } finally { setSmallCoding(saved); }
 }
 
-function iccContext(data, i) {
-  if (i <= 128) return 0;
-  const a = data[i - 1], b = data[i - 2];
-  const letter = v => v >= 65 && v <= 90 || v >= 97 && v <= 122;
-  const digit = v => v >= 48 && v <= 57 || v === 44 || v === 46;
-  const first = letter(a) ? 0 : digit(a) ? 1 : a < 2 ? 2 + a : a < 16 ? 4 : a === 255 ? 6 : a > 240 ? 5 : 7;
-  const second = letter(b) ? 0 : digit(b) ? 1 : b < 16 ? 2 : b > 240 ? 3 : 4;
-  return 1 + first + 8 * second;
-}
+const iccContext = (data, i) => iccContextOf(i, data[i - 1], data[i - 2]);
 
 function transformedICC(profile, whole = true) {
   const {prefix} = predictICCPlan(profile, false);
@@ -216,6 +208,25 @@ function iccCandidates(compression) {
   return ICC_SEARCH.filter(([minLength]) => compression === 'auto' || (compression === 'lz77') === !!minLength);
 }
 
+export function fastICC(profile) {
+  const bytes = Uint8Array.from(profile), predicted = predictICC(bytes, true);
+  let best = null;
+  const pairs = bytes.length > 1024 ? [[7, 4], [3, 16]] : [[7, 4]];
+  for (const [minLength, depth] of pairs) {
+    try {
+      const candidate = contextICC(predicted, minLength, true, depth);
+      if (!best || candidate.bitLength < best.bitLength) best = candidate;
+    } catch (error) { if (error.code !== 'JXL_SIZE') throw error; }
+  }
+  if (!best) {
+    const transformed = transformedICC(bytes);
+    try { best = lzICC(transformed); }
+    catch (error) { if (error.code !== 'JXL_SIZE') throw error; }
+    if (!best) best = plainICC(transformed);
+  }
+  return best;
+}
+
 function iccOptions({level, compression = 'auto'} = {}) {
   if (level !== undefined && level !== 5 && level !== 10) throw fault('JXL_INPUT', 'level: 5 or 10');
   if (!['auto', 'prefix', 'lz77'].includes(compression)) throw fault('JXL_INPUT', 'compression: auto, prefix or lz77');
@@ -237,8 +248,20 @@ function iccFields(profile, {level, colorSpace, colorEncoding} = {}, colorChanne
   colorData.writeU32([[0, 0], [0, 1], [4, 2], [6, 18]], space);
   return {colorData, colorChannels, level: selectedLevel};
 }
+const preparedProfiles = /* @__PURE__ */ new WeakMap();
 export function prepareICC(profile, options = {}) {
-  const compression = iccOptions(options), fields = iccFields(profile, options, inspectICC(profile, options.level, options.colorSpace));
+  const fast = (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && Boolean(options.fast);
+  const compression = iccOptions(options);
+  const canCache = (profile instanceof Uint8Array || profile instanceof Uint8ClampedArray) && options.colorSpace === undefined && options.colorEncoding === undefined;
+  const cacheKey = canCache ? `${options.level ?? (profile.length > ICC_LEVEL5_BYTES ? 10 : 5)}:${options.compression ?? 'auto'}:${fast ? 1 : 0}` : null;
+  if (cacheKey) {
+    const entry = preparedProfiles.get(profile);
+    if (entry && entry.bytes.length === profile.length && entry.bytes.every((b, i) => b === profile[i])) {
+      const hit = entry.byKey.get(cacheKey);
+      if (hit) return {...hit};
+    }
+  }
+  const fields = iccFields(profile, options, inspectICC(profile, options.level, options.colorSpace));
   const bytes = Uint8Array.from(profile), transformed = transformedICC(bytes);
   let iccData = null, capacityError;
   if (compression !== 'lz77') {
@@ -252,14 +275,23 @@ export function prepareICC(profile, options = {}) {
     } catch (error) { if (!iccData || error.code !== 'JXL_SIZE') throw error; }
   }
   if (!iccData) throw capacityError;
-  const predicted = predictICC(bytes, true);
-  for (const [minLength, shared, depth] of iccCandidates(compression)) {
-    try {
-      const candidate = contextICC(predicted, minLength, shared, depth);
-      if (candidate.bitLength < iccData.bitLength) iccData = candidate;
-    } catch (error) { if (error.code !== 'JXL_SIZE') throw error; }
+  if (!fast) {
+    const predicted = predictICC(bytes, true);
+    for (const [minLength, shared, depth] of iccCandidates(compression)) {
+      try {
+        const candidate = contextICC(predicted, minLength, shared, depth);
+        if (candidate.bitLength < iccData.bitLength) iccData = candidate;
+      } catch (error) { if (error.code !== 'JXL_SIZE') throw error; }
+    }
   }
-  return {...fields, iccData};
+  const result = {...fields, iccData};
+  if (cacheKey) {
+    let entry = preparedProfiles.get(profile);
+    if (!entry || entry.bytes.length !== bytes.length || !entry.bytes.every((b, i) => b === bytes[i]))
+      preparedProfiles.set(profile, entry = {bytes, byKey: new Map()});
+    entry.byKey.set(cacheKey, result);
+  }
+  return {...result};
 }
 
 export function* prepareICCSteps(profile, options = {}) {
@@ -271,8 +303,8 @@ export function* prepareICCSteps(profile, options = {}) {
 
 
 const prepared = /* @__PURE__ */ new WeakMap();
-export function iccSpace(profile, {level, compression} = {}, made) {
-  const space = {icc: profile, level, compression, colorChannels: made?.colorChannels};
+export function iccSpace(profile, {level, compression, colorChannels} = {}, made) {
+  const space = {icc: profile, level, compression, colorChannels: colorChannels ?? made?.colorChannels};
   if (made) prepared.set(space, made);
   return space;
 }

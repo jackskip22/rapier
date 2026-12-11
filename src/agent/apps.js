@@ -139,31 +139,27 @@
   }
 
   async function pageCall(params, timeout) {
-    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeout);
     try {
-      const response = await fetch(globalThis.RAPIER_DOOR, {method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'error', signal: controller.signal,
+      const response = await fetch(globalThis.RAPIER_DOOR, {method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeout),
         headers: {'Content-Type': 'application/json', Accept: 'application/json', 'MCP-Protocol-Version': '2025-11-25'},
         body: JSON.stringify({jsonrpc: '2.0', id: `${nonce}:${++nextId}`, method: 'tools/call', params})});
       const body = await response.json();
       if (!object(body) || object(body.error) || !object(body.result)) throw Object.assign(new Error('HOST_REQUEST_FAILED'), {code: body?.error?.code});
       return body.result;
     } catch (error) {
-      throw error?.name === 'AbortError' ? new Error('TIMEOUT') : error;
-    } finally { clearTimeout(timer); }
+      throw error?.name === 'TimeoutError' || error?.name === 'AbortError' ? new Error('TIMEOUT') : error;
+    }
   }
 
   async function editorCall(params, timeout = 20000) {
     const transport = editorTransports.get(params.arguments?.document);
     if (!transport) throw new Error('EDITOR_UNBOUND');
-    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeout);
-    try {
-      const response = await fetch(transport.url, {method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: controller.signal,
-        headers: {'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + transport.ticket, 'MCP-Protocol-Version': '2025-11-25'},
-        body: JSON.stringify({jsonrpc: '2.0', id: `${nonce}:${++nextId}`, method: 'tools/call', params})});
-      const body = await response.json();
-      if (!response.ok || body.error || !object(body.result)) throw new Error('EDITOR_REQUEST_FAILED');
-      return body.result;
-    } finally { clearTimeout(timer); }
+    const response = await fetch(transport.url, {method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeout),
+      headers: {'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + transport.ticket, 'MCP-Protocol-Version': '2025-11-25'},
+      body: JSON.stringify({jsonrpc: '2.0', id: `${nonce}:${++nextId}`, method: 'tools/call', params})});
+    const body = await response.json();
+    if (!response.ok || body.error || !object(body.result)) throw new Error('EDITOR_REQUEST_FAILED');
+    return body.result;
   }
 
   function editorKeyFor(document) {
@@ -741,15 +737,12 @@
     }
     if (!visualFlight || visualFlight.visualId !== intent.id) {
       const target = {document: token, documentId: base.documentId, revision: base.revision};
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), Math.max(0, intent.expiresAt - Date.now()));
       let fact;
       try {
         fact = typeof host.inspectVisual === 'function'
-          ? await host.inspectVisual({...intent, signal: controller.signal}, expected)
+          ? await host.inspectVisual({...intent, signal: AbortSignal.timeout(Math.max(0, intent.expiresAt - Date.now()))}, expected)
           : {outcome: 'refused', reason: 'capture_unavailable'};
       } catch (_) { fact = {outcome: 'refused', reason: 'capture_unavailable'}; }
-      finally { clearTimeout(timeout); }
       if (token !== target.document || closed || closing || switching) return;
       const current = await host.snapshot();
       if (dirty || composing || !same(current, local) || current.generation !== local.generation ||
@@ -1147,7 +1140,7 @@
   async function sendMessage(text, referent) {
     if (!base || closed || withheld || typeof text !== 'string' || !text.trim()) return {outcome: 'refused', reason: 'message_unavailable'};
     const result = await call('document.human_message', {
-      document: token, text: text.slice(0, 2000),
+      document: token, text: globalThis.RapierAgentCatalog.clipHumanMessage(text).text,
       ...(referent && typeof referent === 'object' ? {referent} : {}),
     });
     captureIncoming(result);
@@ -2272,7 +2265,7 @@
   }
 
   const CHAT_PICTURE_BYTES = 256 * 1024 * 1024, CHAT_PICTURE_STALL_MS = 20000, CHAT_PICTURE_MS = 300000;
-  const PICTURE_TYPES = Object.freeze({'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/avif': '.avif', 'image/jxl': '.jxl', 'image/heic': '.heic'});
+  const PICTURE_TYPES = Object.freeze({'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/avif': '.avif', 'image/jxl': '.jxl', 'image/heic': '.heic', 'image/svg+xml': '.svg'});
   const chatPictures = new Map(), chatLinks = new Map();
   let converterRun = 0, converterState = null, converterArtifact = 0, converterSaving = null, converterSave = {status: 'not_requested'};
   const converterArtifacts = new WeakMap();
@@ -2307,30 +2300,34 @@
     });
   }
   const megabytes = bytes => (bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0) + ' MB';
-  const converterFiles = rows => rows.map(row => ({name: row.name,
+  const traceBytes = bytes => bytes < 1024 ? bytes + ' B' : bytes < 1048576 ? (bytes / 1024).toFixed(1) + ' KB' : megabytes(bytes);
+  const converterFiles = (rows, svg = false) => rows.map(row => ({name: row.name,
+      ...(svg && row.state === 'done' && typeof row.outputName === 'string' && row.outputName ? {output: row.outputName} : {}),
       status: row.state === 'done' ? Number.isSafeInteger(row.size) && row.size > 0 ? 'encoded' : 'unconfirmed' : row.state,
       ...(Number.isSafeInteger(row.before) && row.before >= 0 ? {before: row.before} : {}),
       ...(row.state === 'done' && Number.isSafeInteger(row.size) && row.size > 0 ? {bytes: row.size} : {})}));
   function tellConverter(state) {
     if (closed || converterState !== state) return;
-    const files = converterFiles(state.rows);
-    const stage = files.some(row => row.status === 'encoded') ? 'encoded' : state.opened ? 'rendered' : 'handed_off';
+    const svg = state.settings?.to === 'svg';
+    const files = converterFiles(state.rows, svg);
+    const stage = state.reason === 'converter_closed' ? 'closed' : files.some(row => row.status === 'encoded') ? 'encoded' : state.opened ? 'rendered' : 'handed_off';
     const receipt = {operation: state.run, stage, files, ...(state.settings ? {settings: state.settings} : {}), save: {...converterSave}, ...(state.earlier.length ? {earlierFiles: converterFiles(state.earlier)} : {}),
       ...(state.reason ? {reason: state.reason} : {}),
       ...(state.missed.length ? {unread: state.missed.map(row => ({name: row.name,
         reason: row.refused ? 'origin_refused' : row.late ? 'timeout' : row.name ? 'file_unavailable' : 'missing_file'}))} : {})};
     const made = state.rows.map((row, index) => files[index].status === 'encoded'
-      ? row.name + ' converted, ' + megabytes(row.before) + ' to ' + megabytes(row.size)
+      ? (svg
+        ? row.name + ' traced to ' + (row.outputName || (row.name.replace(/\.[^.]+$/, '') || 'picture') + '.svg') + ', ' + traceBytes(row.before) + ' to ' + traceBytes(row.size)
+        : row.name + ' converted, ' + megabytes(row.before) + ' to ' + megabytes(row.size))
       : row.name + ': ' + (row.say || 'not converted'));
-    let text = !state.opened ? 'Rapier received the converter handoff, but the converter is unavailable. This call made no file.'
+    let text = state.reason === 'converter_closed' ? 'Rapier’s converter closed.'
+      : !state.opened ? 'Rapier received the converter handoff, but the converter is unavailable. This call made no file.'
       : made.length ? 'Rapier’s converter on the person’s device: ' + made.join('. ') + '.'
-      : state.reason === 'converter_closed' ? 'Rapier’s converter closed.'
       : 'Rapier’s converter is open on the person’s device. No encoded file is confirmed yet.';
     if (state.got.length) text += ' It got ' + state.got.join(', ') + ' from the chat.';
     if (state.missed.length) text += ' ' + missedWords(state.missed, true);
-    if (state.reason === 'converter_closed') text += ' The converter closed before the remaining pictures were read.';
     if (state.reason === 'canceled') text += ' The converter run was canceled.';
-    if (state.earlier.length) text += ' Earlier converter results are retained in earlierFiles; they are not confirmed for this call’s settings.';
+    if (state.earlier.length) text += ' Earlier converter results are retained in earlierFiles. They are not current converter results.';
     const save = converterSave;
     text += save.status === 'confirmed' ? ' The host confirmed ' + save.name + ' was uploaded to ChatGPT Files.'
       : save.status === 'dispatched' ? ' The host accepted the download of ' + save.name + '. Saving it on the person’s device is not confirmed.'
@@ -2346,30 +2343,37 @@
     const run = ++converterRun, state = converterState = {run, opened: false, rows: [], earlier, got: [], missed: []};
     const unavailable = reason => { state.reason = reason; tellConverter(state); };
     if (typeof _rapierPartAvailable !== 'function' || !_rapierPartAvailable('jxl')) { unavailable('converter_unavailable'); return; }
+    const wantSvg = data.to === 'svg' || (data.to === undefined && data.trace !== undefined);
     let ready;
-    try { ready = await _rapierPartReady('jxl'); }
-    catch (error) { unavailable('converter_unavailable'); throw error; }
+    try {
+      ready = wantSvg && _rapierPartAvailable('trace')
+        ? (await Promise.all([_rapierPartReady('jxl'), _rapierPartReady('trace').catch(() => false)]))[0]
+        : await _rapierPartReady('jxl');
+    } catch (error) { unavailable('converter_unavailable'); throw error; }
     if (run !== converterRun || closed) return;
     if (!ready) { unavailable('converter_unavailable'); return; }
     const view = _rapierJxlPart;
     view.open();
     if (!view.state.open) { unavailable('converter_unavailable'); return; }
     state.opened = true; state.settings = view.state.settings;
-    view.changed(settings => {
-      if (run !== converterRun || closed) return;
+    let revision = view.state.revision;
+    view.changed((settings, {revision: next, closed: ended}) => {
+      if (run !== converterRun || closed || !state.opened || next !== view.state.revision) return;
       if (state.rows.length) state.earlier = state.rows;
-      state.rows = []; state.settings = settings; delete state.reason;
+      state.rows = []; state.settings = settings; revision = next; state.opened = !ended;
+      if (ended) state.reason = 'converter_closed'; else delete state.reason;
       tellConverter(state);
     });
-    view.settled((rows, {settings, canceled}) => {
-      if (run !== converterRun || closed || ['quality', 'effort', 'maxBytes', 'side', 'location'].some(key => settings[key] !== state.settings?.[key])) return;
-      state.rows = rows; state.earlier = []; state.settings = settings;
+    view.settled((rows, {settings, canceled, revision: settledRevision}) => {
+      if (run !== converterRun || closed || !state.opened || !view.state.open || settledRevision !== revision || settledRevision !== view.state.revision ||
+          ['to', 'trace', 'quality', 'effort', 'maxBytes', 'side', 'location'].some(key => settings[key] !== state.settings?.[key])) return;
+      state.rows = rows; if (rows.length) state.earlier = []; state.settings = settings;
       if (canceled) state.reason = 'canceled'; else delete state.reason;
       tellConverter(state);
     });
     tellConverter(state);
-    view.configure({quality: data.quality, effort: data.effort, ...(data.max_bytes !== undefined ? {maxBytes: data.max_bytes} : {}),
-      ...(data.longer_side !== undefined ? {side: data.longer_side} : {}), ...(data.remove_location !== undefined ? {location: !data.remove_location} : {})});
+    view.configure({to: wantSvg ? 'svg' : 'jxl', quality: data.quality, effort: data.effort, ...(data.max_bytes !== undefined ? {maxBytes: data.max_bytes} : {}),
+      ...(data.longer_side !== undefined ? {side: data.longer_side} : {}), ...(data.remove_location !== undefined ? {location: !data.remove_location} : {}), ...(data.trace !== undefined || wantSvg ? {trace: data.trace ?? 'auto'} : {})});
     rememberChatLinks(window.openai?.toolInput);
     const passed = Array.isArray(data.files) ? data.files.filter(object) : [];
     const chat = passed.filter(file => typeof file.file_id === 'string' && file.file_id).slice(0, 32);
@@ -2377,7 +2381,7 @@
     const got = state.got, missed = state.missed;
     if (!chat.length && !unpassed) return;
     for (const file of chat) {
-      if (run !== converterRun || closed) return;
+      if (run !== converterRun || closed || !state.opened) return;
       if (!view.state.open) { unavailable('converter_closed'); return; }
       const known = chatPictures.get(file.file_id);
       if (known && view.has(known)) continue;
@@ -2391,21 +2395,21 @@
       try {
         const parts = await hostDownload(file.file_id, CHAT_PICTURE_BYTES, controller.signal, seen => { origin = seen; },
           {fallback: chatLinks.get(file.file_id) || '', alive: () => { clearTimeout(stall); stall = setTimeout(stop, CHAT_PICTURE_STALL_MS); }});
-        if (run !== converterRun || closed) return;
+        if (run !== converterRun || closed || !state.opened) return;
         if (!view.state.open) { unavailable('converter_closed'); return; }
         const picture = new File(parts, name, type ? {type} : {});
         chatPictures.set(file.file_id, picture);
         view.add([picture]);
         got.push(name);
       } catch (error) {
-        if (run !== converterRun || closed) return;
+        if (run !== converterRun || closed || !state.opened) return;
         chatPictures.delete(file.file_id);
         const refused = error?.message === 'FILE_ORIGIN_REFUSED';
         if (refused) console.warn('Rapier: this deployment does not allow chat files from', origin);
         missed.push({name, host: origin ? new URL(origin).host : '', refused, late: error?.message === 'FILE_TIMEOUT'});
       } finally { clearTimeout(stall); clearTimeout(whole); }
     }
-    if (run !== converterRun || closed) return;
+    if (run !== converterRun || closed || !state.opened) return;
     if (!view.state.open) { unavailable('converter_closed'); return; }
     for (let k = 0; k < unpassed; k++) missed.push({name: '', host: '', refused: false, late: false});
     view.say(missed.length ? missedWords(missed) : '');

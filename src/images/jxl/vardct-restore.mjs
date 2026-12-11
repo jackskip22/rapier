@@ -36,16 +36,19 @@ export function restoreRows(planes, top, width, height, filter, sigma, output, o
 
 export function restorationSizes(width, height, filter, rows) {
   const stages = restorationStages(filter), radius = stages.reduce((n, s) => n + s.radius, 0), held = Math.min(height, rows + 2 * radius) * width * 4;
-  return [...Array(3 * Math.max(1, stages.length)).fill(held), ...Array(3).fill(Math.min(height, rows) * width * 4), 21 * width * 8, width * 8, width * 8,
+  const rw = Math.min(136, width), scratchSets = Math.min(2, Math.max(0, stages.length - 1));
+  return [...Array(3 * (1 + scratchSets)).fill(held), ...Array(3).fill(Math.min(height, rows) * width * 4), 21 * rw * 8, rw * 8, rw * 8,
     Math.ceil(width / 8) * Math.ceil(height / 8) * 4, 32];
 }
 
 function restorationRegions(kernels, at, from, width, height, filter, rows) {
   const stages = restorationStages(filter), radius = stages.reduce((n, s) => n + s.radius, 0), held = Math.min(height, rows + 2 * radius) * width;
   const planes = (k, n) => [0, 1, 2].map(c => new Float32Array(kernels.buffer, at[k + c], n));
+  const scratchSets = Math.min(2, Math.max(0, stages.length - 1)), pool = [];
+  for (let i = 0; i < scratchSets; i++) pool.push(planes(from + 3 + 3 * i, held));
   const scratch = [];
-  for (let i = 0; i < stages.length - 1; i++) scratch[i] = planes(from + 3 + 3 * i, held);
-  const k = from + 3 * Math.max(1, stages.length);
+  for (let i = 0; i < stages.length - 1; i++) scratch[i] = pool[i & 1];
+  const k = from + 3 * (1 + scratchSets);
   scratch.kernel = {final: planes(k, Math.min(height, rows) * width), ring: at[k + 3], up: at[k + 4], down: at[k + 5], sigma: at[k + 6], args: at[k + 7]};
   return {source: planes(from, held), scratch, next: k + 8};
 }

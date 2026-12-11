@@ -4,6 +4,8 @@ import {xybStrategies, forcedLayout} from './varblocks.mjs';
 import {lazyStrategyImage} from './varblock-core.mjs';
 import {journaling, stage, unit} from './step-journal.mjs';
 import {fault} from './fault.mjs';
+import {planeLayoutSteps} from './photo-plane-levels.mjs';
+import {phoneGpuOn} from './int-phone.mjs';
 
 const packLayout = layout => { const out = new Int32Array(layout.length * 3); layout.forEach(({id, bx, by}, i) => { out[i * 3] = id; out[i * 3 + 1] = bx; out[i * 3 + 2] = by; }); return out; };
 const unpackLayout = packed => Array.from({length: packed.length / 3}, (_, i) => ({id: packed[i * 3], bx: packed[i * 3 + 1], by: packed[i * 3 + 2]}));
@@ -12,18 +14,9 @@ const sameRates = (a, b) => a.length === b.length && a.every((v, i) => Object.is
 const VB_LARGE = /* @__PURE__ */ new Set([18, 19, 20]);
 const RATE_DOUBT = 3e-6, MAP_TOTAL_DOUBT = 2e-6, RATE_TOTAL_DOUBT = 1e-7;
 function sameDct8ImageValue(a, b) {
-  return Object.is(a, b) || !!a && !!b && a.length === b.length && typeof a.every === 'function'
-    && sameDct8ImageValues(a, b, 0, a.length);
-}
-function sameDct8ImageValues(a, b, from, to) {
-  for (let i = from; i < to; i++) {
-    const v = a[i];
-    if (Array.isArray(v) || ArrayBuffer.isView(v) ? !sameDct8ImageValue(v, b[i]) : !Object.is(v, b[i])) return false;
-  }
-  return true;
-}
-function sameDct8QuantTable(quant, table) {
-  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) if (table[x * 8 + y] !== quant[y * 8 + x]) return false;
+  if (Object.is(a, b)) return true;
+  if (!a || !b || a.length !== b.length || typeof a.every !== 'function') return false;
+  for (let i = 0; i < a.length; i++) if (!(Array.isArray(a[i]) || ArrayBuffer.isView(a[i]) ? sameDct8ImageValue(a[i], b[i]) : Object.is(a[i], b[i]))) return false;
   return true;
 }
 function sameDct8Block(plain, strategy, block) {
@@ -31,7 +24,7 @@ function sameDct8Block(plain, strategy, block) {
   for (let c = 0; c < 3; c++) {
     const source = plain.components[c].coeffs, at = block.by * plain.components[c].stride + block.bx;
     if (source[at * 64] !== strategy.components[c].dc[at]) return false;
-    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) if ((x || y) && source[at * 64 + y * 8 + x] !== block.coeffs[c][x * 8 + y]) return false;
+    for (let i = 1; i < 64; i++) if (source[at * 64 + i] !== block.coeffs[c][(i & 7) * 8 + (i >> 3)]) return false;
   }
   return true;
 }
@@ -54,7 +47,7 @@ function sameDct8Image(plain, strategy, part = false) {
   for (let c = 0; c < 3; c++) {
     const a = plain.components[c], b = strategy.components[c];
     if (a.stride !== b.stride || a.rows !== b.rows || !same(a.quant, b.quant)) return false;
-    if (!sameDct8QuantTable(a.quant, table[c])) return false;
+    for (let i = 0; i < 64; i++) if (table[c][(i & 7) * 8 + (i >> 3)] !== a.quant[i]) return false;
   }
   for (const block of strategy.strategyData.blocks) if (!sameDct8Block(plain, strategy, block)) return false;
   return true;
@@ -62,8 +55,28 @@ function sameDct8Image(plain, strategy, part = false) {
 
 export function* closedLoopStrategySteps(base, width, height, options = {}) {
   const {p = 3, ids = [5, 10, 11, 4, 6, 7]} = options, maps = [], rates = new Map(), stride = base.components[0].stride, rows = base.components[0].rows;
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && phoneGpuOn() && base?._ipMw) {
+    const {p: _p, initial: _initial, rate = [4, 3, 2, 0.6], ...settings} = options;
+    const build = {...settings, rate};
+    const layout = unpackLayout(yield* stage('closed-loop', function* () {
+      for (const id of [0, ...ids]) {
+        const made = yield* stage('forced', function* () {
+          const lay = forcedLayout(id, stride, rows);
+          const image = yield* planeLayoutSteps(base, width, height, lay, {...build, rated: true});
+          const reply = yield {measure: image, want: {p}};
+          if (reply.doubt?.cells) throw fault('JXL_INTERNAL', 'varblock-measured:maps');
+          return {cells: Float64Array.from(reply.cells), rates: Float64Array.from(image.rates)};
+        });
+        rates.set(id, made.rates); maps[id] = made.cells;
+      }
+      return yield* unit('closed-choice', () => packLayout(xybStrategies(base, width, height,
+        {...options, perceptual: false, maps, rates, chooseOnly: true}).layout));
+    }));
+    return {layout, image: yield* planeLayoutSteps(base, width, height, layout, build)};
+  }
   const costs = (yield {varblocks: {kind: 'costs', base, width, height, options: {...options, ids: ids.filter(id => !VB_LARGE.has(id))}}}) || null;
   let mapDoubt = 0;
+  const initCells = (id, img) => id === 0 && p === 3 && options.initial?.scores.cells && !options.initial.scores.doubt?.cells && sameDct8Image(options.initial.image, img) ? Float64Array.from(options.initial.scores.cells) : null;
   const lazy = !costs && !!base.planeRows, {p: _p, initial: _initial, ...build} = options;
   if (lazy && journaling()) {
     const layout = unpackLayout(yield* stage('closed-loop', function* () {
@@ -93,10 +106,8 @@ export function* closedLoopStrategySteps(base, width, height, options = {}) {
       const forced = {...options, force: id, maps: null, rates};
       const image = lazy ? lazyStrategyImage(base, width, height, build, xybStrategies(base, width, height, {...forced, chooseOnly: true, priceOnly: true}).layout)
         : xybStrategies(base, width, height, forced).image;
-      const initial = id === 0 && p === 3 && options.initial?.scores.cells && !options.initial.scores.doubt?.cells
-        && sameDct8Image(options.initial.image, image) ? options.initial.scores : null;
-      if (initial) maps[id] = Float64Array.from(initial.cells);
-      else pending.push({id, image});
+      const init = initCells(id, image);
+      if (init) maps[id] = init; else pending.push({id, image});
     }
     if (pending.length === 1) {
       const reply = yield {measure: pending[0].image, want: {p}};
@@ -115,10 +126,8 @@ export function* closedLoopStrategySteps(base, width, height, options = {}) {
       if (certified) forced = {...forced, exact: certified};
     }
     const image = xybStrategies(base, width, height, forced).image;
-    const initial = id === 0 && p === 3 && options.initial?.scores.cells && !options.initial.scores.doubt?.cells
-      && sameDct8Image(options.initial.image, image) ? options.initial.scores : null;
-    const reply = initial || (yield {measure: image, want: {p}});
-    maps[id] = initial ? Float64Array.from(reply.cells) : reply.cells; mapDoubt = Math.max(mapDoubt, reply.doubt?.cells ?? 0);
+    const init = initCells(id, image), reply = init ? null : yield {measure: image, want: {p}};
+    maps[id] = init ?? reply.cells; if (reply) mapDoubt = Math.max(mapDoubt, reply.doubt?.cells ?? 0);
   }
   if (lazy && !mapDoubt) {
     const {layout} = xybStrategies(base, width, height, {...options, maps, rates, chooseOnly: true});

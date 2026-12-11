@@ -4,9 +4,51 @@ import {fault} from './fault.mjs';
 
 export const RECON_ONE = [1 - 0.05465007330715401, 1 - 0.07005449891748593, 1 - 0.049935103337343655];
 const RC_COS = (n, d) => Math.cos(Math.PI * n / d);
-export function half(value) {
-  const bits = float16Bits(value), sign = bits & 0x8000 ? -1 : 1, e = (bits >> 10) & 31, m = bits & 1023;
+export function halfBits(bits) {
+  const sign = bits & 0x8000 ? -1 : 1, e = (bits >> 10) & 31, m = bits & 1023;
   return sign * (e ? (1 + m / 1024) * Math.pow(2, e - 15) : m / 1024 * Math.pow(2, -14));
+}
+export function half(value) {
+  return halfBits(float16Bits(value));
+}
+const WHITE_DCT = 1724.4294, WHITE_Y = 0.84531;
+export function xybDcBits(channel, quant0, quantScale, smoothDc = false) {
+  const unit = 255 * 8 * quantScale / 128;
+  let bits = float16Bits(quant0 / unit);
+  if (!smoothDc) return bits;
+  while (bits < 0x7bff) {
+    const f16 = halfBits(bits), step = f16 * unit;
+    if (step >= quant0 - 1e-9) {
+      if (channel !== 1) return bits;
+      const dc32 = Math.floor(Math.fround(Math.fround(WHITE_DCT) * Math.fround(quantScale / step)) + 0.5);
+      const dc64 = Math.floor(WHITE_DCT * (quantScale / step) + 0.5);
+      if (Math.fround(Math.min(dc32, dc64) * Math.fround(f16 / 128)) >= WHITE_Y) return bits;
+    }
+    bits++;
+  }
+  return bits;
+}
+export const xybDcStep = (channel, quant0, quantScale, smoothDc = false) =>
+  halfBits(xybDcBits(channel, quant0, quantScale, smoothDc)) / 128 * (255 * 8 * quantScale);
+
+const epfSkip = (image, single) => ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_EPF_SKIP === true) ||
+  (single && Math.max(image.width, image.height) <= 256 && !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false));
+export function activeEpf(image, single = true) {
+  const epf = image.epf || 0;
+  if (!epfSkip(image, single)) return epf;
+  if (!epf || (image.epfIterations ?? 1) !== 1) return epf;
+  const quantScale = image.quantScale || 1, qm = half(epf), qf = image.quantFields, sharp = image.sharpness;
+  let field = image.quantFieldBase || 1, shift = 1;
+  while (field / (8 * 255 * quantScale) < 1 / 16384) { field *= 2; shift *= 2; }
+  if (!qf && !sharp) {
+    const sig = qm / Math.max(1, Math.min(256, field));
+    return sig < 0.3 && Math.fround(sig) < 0.3 ? 0 : epf;
+  }
+  for (let i = 0, n = qf ? qf.length : sharp.length; i < n; i++) {
+    const sig = (qm / (qf ? Math.max(1, Math.min(256, qf[i] * shift)) : field)) * ((sharp ? sharp[i] : 7) / 7);
+    if (!(sig < 0.3 && Math.fround(sig) < 0.3)) return epf;
+  }
+  return 0;
 }
 
 function fillInverseBasis(n, out, from = 0, end = n, left = 0, right = n) {
@@ -28,7 +70,7 @@ export function reconstructDCT8Planes(image, rgb = false, ycbcr = false, band) {
   if (stride === 0 || rows === 0) return {W, H, planes: outPlanes};
   for (let c = 0; c < 3; c++) {
     band.quantViews[c].set(comps[c].quant);
-    band.dcView[c] = half(comps[c].quant[0] / (255 * 8 * QS) * 128) / 128 * 255 * 8;
+    band.dcView[c] = (image.xyb && image.smoothDc ? halfBits(xybDcBits(c, comps[c].quant[0], QS, true)) : half(comps[c].quant[0] / (255 * 8 * QS) * 128)) / 128 * 255 * 8;
   }
   const inverse = (bx0, by0, bw, bh) => {
     const first = by0 * stride + bx0, count = bw * bh;

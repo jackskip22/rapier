@@ -3,9 +3,7 @@ import {markdownBodyOffset} from '../spec/md-assets.mjs';
 import {decodeDataImage} from '../images/assets.mjs';
 import {_rapierDrawReadRecipeFromSVGText} from '../draw/core.mjs';
 import {_rapierTransformSplices as transformSplices} from '../kit/ledger/journal-records.mjs';
-import {createCommentDraftStore} from './comment-drafts.mjs';
 import {createCommentText, createCommentBlocks} from './comment-index.mjs';
-export {createCommentDraftStore};
 import {MARKER, validAnchor, validData, encodeCommentValue, encodeCommentRecord, freezeCommentRecord,
   createCommentSourceOwner, validCommentTimestamp, validCommentDate, commentDigest,
   commentProjectionParts, commentSourceRange, commentAnchor, serializeComments, transport} from '../spec/md-comments.mjs';

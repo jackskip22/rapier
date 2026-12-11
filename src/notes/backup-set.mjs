@@ -8,7 +8,7 @@ export async function writeBackupSet(source, createSink, {plan, name, assertCurr
 	if (typeof source !== 'function' || typeof createSink !== 'function' || !plan?.parts?.length || typeof assertCurrent !== 'function') throw new TypeError('a backup set needs its plan, sources, sinks and snapshot check');
 	if (!Number.isInteger(startPart) || startPart < 1 || startPart > plan.parts.length) throw new TypeError('a backup continuation needs an existing part number');
 	if (typeof name !== 'string' || !/^[^/\\\0]+\.zip$/i.test(name)) throw new TypeError('a backup needs a ZIP name');
-	const manifest = JSON.parse(JSON.stringify(plan.manifest)), names = manifest.files.map(row => row.name), pending = new Map(manifest.files.map(row => [row.name, row])), hashes = new Map();
+	const manifest = structuredClone(plan.manifest), names = manifest.files.map(row => row.name), pending = new Map(manifest.files.map(row => [row.name, row])), hashes = new Map();
 	let indexBytes = null, readBytes = 0;
 	for await (const file of source(names)) {
 		check(signal);

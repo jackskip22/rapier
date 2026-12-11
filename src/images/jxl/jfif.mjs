@@ -2,7 +2,7 @@
 import {LIMITS} from './limits.mjs';
 import {prepareICCSteps} from './icc-write.mjs';
 import {inspectICCSteps} from './icc-profile.mjs';
-import {kernelHooks} from './kernel-hooks.mjs';
+import {kernelHooks, ensured, missing} from './kernel-hooks.mjs';
 import {complete} from './bits.mjs';
 import {carried, PASSED, unit, stage, journaling, journalJoin, readAll, sliceBytes, journalTool} from './step-journal.mjs';
 import {ZIGZAG, jpegError} from './jpeg-tables.mjs';
@@ -15,7 +15,7 @@ export const CERTIFIED_SCANS = new WeakMap();
 
 
 
-export function buildHuffman(counts, symbols) {
+function buildHuffman(counts, symbols) {
   const lookup = new Uint16Array(65536);
   let code = 0, k = 0;
   for (let length = 1; length <= 16; length++) {
@@ -29,7 +29,7 @@ export function buildHuffman(counts, symbols) {
   }
   return lookup;
 }
-export function validateHuffman(counts) {
+function validateHuffman(counts) {
   let code = 0;
   for (let length = 1; length <= 16; length++) {
     const n = counts[length - 1];
@@ -76,13 +76,16 @@ function* profileSpaceSteps(profile) {
       }
       return -1;
     };
+    const seenCurves = [];
     const srgbCurve = function* (name) {
       const at = yield* tag(name);
       if (at < 0) return false;
+      if (seenCurves.includes(at)) return true;
       if (sig(at) === 'para') {
         const type = u16(at + 8), count = [1, 3, 4, 5, 7][type];
         if (type !== 3 && type !== 4) return false;
         for (let i = 0; i < count; i++) if (Math.abs(s15(at + 12 + 4 * i) - (i < 5 ? PARAMETERS[i] : 0)) > (i ? 0.002 : 0.01)) return false;
+        seenCurves.push(at);
         return true;
       }
       const n = sig(at) === 'curv' ? u32(at + 8) : 0;
@@ -92,10 +95,12 @@ function* profileSpaceSteps(profile) {
           if (Math.abs(u16(at + 12 + 2 * i) / 65535 - srgbLinear(i / (n - 1))) > 0.001) return false;
         return true;
       }))) return false;
-      return CURVE.every((want, k) => {
+      const ok = CURVE.every((want, k) => {
         const p = k * (n - 1) / 16, i = Math.floor(p), j = Math.min(n - 1, i + 1), f = p - i;
         return Math.abs((u16(at + 12 + 2 * i) * (1 - f) + u16(at + 12 + 2 * j) * f) / 65535 - want) <= 0.001;
       });
+      if (ok) seenCurves.push(at);
+      return ok;
     };
     for (const name of ['A2B0', 'A2B1', 'A2B2']) if ((yield* tag(name)) >= 0) return null;
     if (sig(16) === 'GRAY') return (yield* srgbCurve('kTRC')) ? 'srgb' : null;
@@ -111,6 +116,25 @@ function* profileSpaceSteps(profile) {
   });
 }
 
+let iccCache;
+function iccCacheKey(expected, isoGain, bytes) {
+  let h = 2166136261;
+  for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 16777619);
+  return `${expected}:${isoGain ? 1 : 0}:${bytes.length}:${h >>> 0}`;
+}
+function scanEnd(bytes, at) {
+  for (let n = bytes.length;;) {
+    at = bytes.indexOf(0xFF, at);
+    if (at < 0) return n;
+    let m = at + 1;
+    while (m < n && bytes[m] === 0xFF) m++;
+    if (m >= n) return n;
+    const tag = bytes[m];
+    if (tag === 0 || (tag >= 0xD0 && tag <= 0xD7)) { at = m + 1; continue; }
+    return m - 1;
+  }
+}
+
 export const parseJPEG = (bytes, retainScans, options, kernels) => complete(parseJPEGSteps(bytes, retainScans, options, kernels));
 export function* parseJPEGSteps(bytes, retainScans = false, {preserveICC = false, compression = 'auto', bands = false, maxPixels = LIMITS.pixels, allowFourComponents = false, scalarMap = false} = {}, kernels = true) {
   bytes = sliceBytes(bytes);
@@ -118,6 +142,7 @@ export function* parseJPEGSteps(bytes, retainScans = false, {preserveICC = false
   const quant = [], huffman = [[], []], badDC = new Set(), icc = {count: 0, parts: []}, scanChoices = retainScans ? [] : null;
   const lookup = (kind, slot) => { const table = huffman[kind][slot]; return table && (table.lookup ??= buildHuffman(table.counts, table.symbols)); };
   const definition = (kind, slot) => { const table = huffman[kind][slot]; return table ? {counts: table.counts, symbols: table.symbols} : null; };
+  const scanBanded = (typeof __RAPIER_JXL_JPEG_PIXELS__ === 'undefined' || __RAPIER_JXL_JPEG_PIXELS__ === true) && bands === 'scan';
   let frame = null, restartInterval = 0, adobeTransform = -1, jfif = false, orientation = null, isoGain = false, pos = 2;
   let markerCount = 0, huffmanCount = 0;
   const padding = retainScans ? {bits: [], zero: false, kernelScans: 0} : null;
@@ -189,21 +214,22 @@ export function* parseJPEGSteps(bytes, retainScans = false, {preserveICC = false
       const hmax = Math.max(...components.map(c => c.h)), vmax = Math.max(...components.map(c => c.v));
       const mcusX = Math.ceil(width / (8 * hmax)), mcusY = Math.ceil(height / (8 * vmax));
       const planes = components.reduce((n, c) => n + Math.ceil(width / (8 * hmax)) * c.h * Math.ceil(height / (8 * vmax)) * c.v * 128, 0);
-      const banded = !!bands && (marker !== 0xC2 || journaling()) && planes > (bands.from ?? 0);
+      const banded = !scanBanded && !!bands && (marker !== 0xC2 || journaling()) && planes > (bands.from ?? 0);
       for (const c of components) {
         c.blocksW = Math.ceil(Math.ceil(width * c.h / hmax) / 8); c.blocksH = Math.ceil(Math.ceil(height * c.v / vmax) / 8);
         c.stride = mcusX * c.h; c.rows = mcusY * c.v;
       }
       if ((bytes.length - end) * 8 < components.reduce((n, c) => n + c.blocksW * c.blocksH, 0)) throw jpegError('scan: incomplete');
       for (const c of components) {
-        if (banded) {
+        if (scanBanded) { c.coeffs = null; c.row0 = -1; }
+        else if (banded) {
           c.dc = new Int16Array(c.stride * c.rows); c.natural = new Uint32Array(64); c.coeffs = null; c.row0 = -1;
           if (marker === 0xC2) c.parts = [];
         }
         else c.coeffs = new Int16Array(c.stride * c.rows * 64);
       }
       frame = {progressive: marker === 0xC2, width, height, components, hmax, vmax, mcusX, mcusY, scans: 0, bands: banded ? [] : null,
-        packedLimit: bands?.packed ?? PACKED_BYTES};
+        scanList: scanBanded ? [] : null, packedLimit: bands?.packed ?? PACKED_BYTES};
     } else if (marker === 0xC3 || (marker >= 0xC5 && marker <= 0xC7) || (marker >= 0xC9 && marker <= 0xCB) || (marker >= 0xCD && marker <= 0xCF)) {
       throw jpegError('coding: baseline or progressive');
     } else if (marker === 0xDD) { if (length < 4) throw jpegError('segment length'); restartInterval = u16(segment); }
@@ -221,14 +247,21 @@ export function* parseJPEGSteps(bytes, retainScans = false, {preserveICC = false
         if (!component.quant) throw jpegError('missing quantization table');
         const td = bytes[at + 1] >> 4, ta = bytes[at + 1] & 15;
         if (td > 3 || ta > 3) throw jpegError('table selector: 0-3');
-        scan.push({component, dc: lookup(0, td), ac: lookup(1, ta), dcSlot: td, tables: [definition(0, td), definition(1, ta)]});
+        scan.push({component, dc: scanBanded ? undefined : lookup(0, td), ac: scanBanded ? undefined : lookup(1, ta), dcSlot: td, tables: [definition(0, td), definition(1, ta)]});
       }
       if (n > 1 && scan.reduce((sum, s) => sum + s.component.h * s.component.v, 0) > 10) throw jpegError('sampling factors');
       const ss = bytes[at], se = bytes[at + 1], ah = bytes[at + 2] >> 4, al = bytes[at + 2] & 15;
       if ((!frame.progressive || (ss === 0 && ah === 0)) && scan.some(s => badDC.has(s.dcSlot))) throw jpegError('Huffman table');
-      const choices = scanChoices ? {resets: [], zeros: []} : null;
-      pos = yield* decodeScan(bytes, end, frame, scan, ss, se, ah, al, restartInterval, choices, padding, kernels);
-      if (choices) scanChoices.push(choices);
+      if (scanBanded) {
+        admitScan(frame, scan, ss, se, ah, al);
+        const nextPos = scanEnd(bytes, end);
+        frame.scanList.push({start: end, end: nextPos, scan, ss, se, ah, al, restartInterval});
+        pos = nextPos;
+      } else {
+        const choices = scanChoices ? {resets: [], zeros: []} : null;
+        pos = yield* decodeScan(bytes, end, frame, scan, ss, se, ah, al, restartInterval, choices, padding, kernels);
+        if (choices) scanChoices.push(choices);
+      }
       frame.scans++;
     } else if (marker === 0xE0) {
       if (signatureAt(segment, 'JFIF')) jfif = true;
@@ -263,13 +296,23 @@ export function* parseJPEGSteps(bytes, retainScans = false, {preserveICC = false
       const expected = frame.components.length === 1 ? 'gray' : frame.components.length === 4 ? 'cmyk' : 'rgb';
       const declared = original.length >= 4 ? ((original[0] << 24) | (original[1] << 16) | (original[2] << 8) | original[3]) >>> 0 : 0;
       const color = declared >= 132 && declared < original.length ? sliceBytes(original, 0, declared) : original;
+      const allowSidecar = scalarMap || ((!preserveICC && isoGain && expected === 'gray') && (retainScans || scanBanded));
+      const cacheKey = scanBanded && !journaling() && !preserveICC && !scalarMap ? iccCacheKey(expected, allowSidecar, color) : null;
+      const cached = cacheKey ? iccCache?.get(cacheKey) : null;
+      if (cached) return cached;
       try {
-        const channels = yield* inspectICCSteps(color, undefined, scalarMap || (retainScans && !preserveICC && isoGain && expected === 'gray') ? undefined : expected);
-        if (scalarMap || channels !== frame.components.length) return {colorSpace: 'srgb', profile: undefined};
+        const channels = yield* inspectICCSteps(color, undefined, allowSidecar ? undefined : expected);
+        if (scalarMap || channels !== frame.components.length) {
+          const out = {colorSpace: 'srgb', profile: undefined};
+          if (cacheKey && (iccCache ??= new Map()).size < 64) iccCache.set(cacheKey, out);
+          return out;
+        }
         const named = yield* profileSpaceSteps(color);
         const keep = preserveICC || !named;
-        return {colorSpace: named || 'srgb', profile: keep ? yield* prepareICCSteps(color, {compression, colorSpace: expected}) : undefined,
+        const out = {colorSpace: named || 'srgb', profile: keep && !scanBanded ? yield* prepareICCSteps(color, {compression, colorSpace: expected}) : undefined,
           iccBytes: named ? undefined : color, renderingIntent: keep ? undefined : profileIntent(color)};
+        if (cacheKey && named && (iccCache ??= new Map()).size < 64) iccCache.set(cacheKey, out);
+        return out;
       } catch (error) {
         if (error.code === 'JXL_INPUT') throw jpegError('ICC profile: ' + error.message);
         throw error;
@@ -278,7 +321,7 @@ export function* parseJPEGSteps(bytes, retainScans = false, {preserveICC = false
     ({colorSpace, profile, iccBytes, renderingIntent} = prepared);
   }
   const ycbcr = jpegYCbCr(frame.components, jfif, adobeTransform);
-  const banded = frame.bands ? groupRows(bytes, frame) : {};
+  const banded = frame.bands ? groupRows(bytes, frame) : scanBanded ? {mcusX: frame.mcusX, mcusY: frame.mcusY, scanList: frame.scanList} : {};
   return {...banded, end: pos, width: frame.width, height: frame.height, components: frame.components, progressive: frame.progressive, ycbcr, adobeTransform, orientation: orientation ?? 1, ...(orientation !== null && {hasOrientation: true}), colorSpace,
     ...(renderingIntent && renderingIntent !== 'relative' && {renderingIntent}), ...(profile ? {profile, level: profile.level} : {}), ...(iccBytes ? {iccBytes} : {}), ...(scanChoices ? {scanChoices} : {}), ...(padding?.zero ? {padding: Uint8Array.from(padding.bits)} : {})};
 }
@@ -512,7 +555,7 @@ export function groupRows(bytes, frame) {
     if (s.ac === undefined) s.ac = s.tables[1] && buildHuffman(s.tables[1].counts, s.tables[1].symbols);
   }
   const allPackedComp = !frame.progressive && frame.bands.length > 0 && frame.bands.every(b => b.packedComp);
-  for (const c of components) { c.band = new Int16Array(32 * c.v / frame.vmax * c.stride * 64); if (allPackedComp) c._dirty = []; }
+  for (const c of components) c.band = new Int16Array(32 * c.v / frame.vmax * c.stride * 64);
   const sink = {bits: [], zero: false};
   let current = -1;
   const band = gy => {
@@ -521,18 +564,8 @@ export function groupRows(bytes, frame) {
     current = gy;
     for (const c of components) {
       c.coeffs = c.band; c.row0 = gy * (32 * c.v / frame.vmax);
-      if (allPackedComp) {
-        const coeffs = c.band, stride = c.stride;
-        for (const {width, rows, counts, at} of c._dirty) {
-          for (let r = 0, b = 0, p = 0; r < rows; r++) {
-            let base = r * stride * 64;
-            for (let x = 0; x < width; x++, base += 64) {
-              for (let n = counts[b++]; n > 0; n--, p++) coeffs[base + at[p]] = 0;
-            }
-          }
-        }
-        c._dirty.length = 0;
-      } else c.band.fill(0);
+      if (!allPackedComp) c.band.fill(0);
+      else c._unpacked = false;
     }
     if (frame.progressive) {
       for (const c of components) for (let row = gy * 32 / frame.vmax; row < Math.min(frame.mcusY, (gy + 1) * 32 / frame.vmax); row++)
@@ -543,16 +576,11 @@ export function groupRows(bytes, frame) {
       const point = points[gy], end = Math.min(total, point?.unit + bandUnits(frame, scan));
       if (!point) continue;
       if (packedComp) {
-        const compRows = packedComp[gy];
+        const compRows = packedComp[gy], kernels = (kernelHooks.entropy ?? ensured().entropy ?? missing())() ?? missing();
         for (let i = 0; i < scan.length; i++) {
-          const c = scan[i].component, row = compRows[i], {width, rows, counts, at, levels} = row, coeffs = c.coeffs, stride = c.stride;
-          for (let r = 0, b = 0, p = 0; r < rows; r++) {
-            let base = r * stride * 64;
-            for (let x = 0; x < width; x++, base += 64) {
-              for (let n = counts[b++]; n > 0; n--, p++) coeffs[base + at[p]] = levels[p];
-            }
-          }
-          if (allPackedComp) c._dirty.push(row);
+          const c = scan[i].component;
+          kernels.unpackBand(compRows[i], c.coeffs, c.stride);
+          c._unpacked = true;
         }
         continue;
       }
@@ -571,6 +599,7 @@ export function groupRows(bytes, frame) {
       scan.forEach((s, i) => { s.component.pred = point.preds[i]; });
       readUnits(reader, frame, scan, point.unit, end, restartInterval, null);
     }
+    if (allPackedComp) for (const c of components) if (!c._unpacked) c.band.fill(0);
   };
   return {band, *rows() { for (let gy = 0; gy < count; gy++) { band(gy); yield {components: components.map(c => ({coeffs: c.coeffs, row0: c.row0}))}; } }, bandFrame: frame};
 }
@@ -645,4 +674,44 @@ function finishScan(bytes, pos, total, restartInterval, choices) {
   }
   if (pos < bytes.length && !(bytes[pos] === 0xFF && pos + 1 < bytes.length && bytes[pos + 1] !== 0 && bytes[pos + 1] !== 0xFF)) throw jpegError('trailing scan bytes');
   return pos;
+}
+
+export function openScanBands(bytes, frame, maxBandMcus) {
+  const {components, mcusX, mcusY, scanList} = frame;
+  const bandCoeffs = components.map(c => new Int16Array(maxBandMcus * c.v * c.stride * 64));
+  for (const c of components) c.pred = 0;
+  const readers = scanList.map(({start, scan, ss, se, ah, al, restartInterval}) => {
+    for (const s of scan) {
+      if (s.dc === undefined) s.dc = s.tables[0] && buildHuffman(s.tables[0].counts, s.tables[0].symbols);
+      if (s.ac === undefined) s.ac = s.tables[1] && buildHuffman(s.tables[1].counts, s.tables[1].symbols);
+    }
+    const single = scan.length === 1, first = scan[0].component;
+    const total = single ? first.blocksW * first.blocksH : mcusX * mcusY;
+    const per = single ? first.blocksW * first.v : mcusX;
+    const reader = new ScanReader(bytes, start, frame, scan, ss, se, ah, al, null, null);
+    reader.load();
+    return {reader, scan, restartInterval, total, per, preds: scan.map(() => 0)};
+  });
+  return (row0, mcuRows) => {
+    try {
+      for (let i = 0; i < components.length; i++) {
+        bandCoeffs[i].fill(0, 0, mcuRows * components[i].v * components[i].stride * 64);
+        components[i].coeffs = bandCoeffs[i];
+        components[i].row0 = row0 * components[i].v;
+      }
+      for (const r of readers) {
+        const from = Math.min(r.total, row0 * r.per), to = Math.min(r.total, (row0 + mcuRows) * r.per);
+        r.scan.forEach((s, i) => { s.component.pred = r.preds[i]; });
+        readUnits(r.reader, frame, r.scan, from, to, r.restartInterval, null);
+        r.scan.forEach((s, i) => { r.preds[i] = s.component.pred; });
+        if (row0 + mcuRows >= mcusY) {
+          r.reader.atMarker(true);
+          finishScan(bytes, r.reader.pos, r.total, r.restartInterval, null);
+        }
+      }
+      return bandCoeffs;
+    } finally {
+      for (const c of components) { c.coeffs = null; c.row0 = -1; }
+    }
+  };
 }

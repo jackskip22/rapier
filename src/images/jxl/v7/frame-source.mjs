@@ -48,17 +48,12 @@ export function windowFrames(width, height, reserve = 0) {
   return frames;
 }
 
-const windowNeed = (width, height, codec = {}) =>
-  FRAME_BUDGET + 2 ** 28 + (codec.effort >= 6 && codec.quality < 100 ? 320 : 200) * width * height;
-function hostMemory() {
-  let gigabytes;
-  try { gigabytes = globalThis.navigator?.deviceMemory; } catch {}
-  if (gigabytes > 0) return gigabytes * 2 ** 29;
-  const constrained = globalThis.process?.constrainedMemory?.();
-  if (constrained > 0 && constrained < Number.MAX_SAFE_INTEGER) return constrained;
-  const os = globalThis.process?.getBuiltinModule?.('node:os');
-  return os ? os.totalmem() : Infinity;
-}
+const windowNeed = (width, height, codec = {}) => {
+  const pixels = width * height;
+  if (codec.effort >= 6 && codec.quality < 100) return 2 * FRAME_BUDGET + 320 * pixels;
+  return 2 * FRAME_BUDGET + Math.min(200 * pixels, 2 * (FRAME_BUDGET + 64 * pixels));
+};
+import {hostMemory} from '../host-memory.mjs';
 const mib = bytes => Math.ceil(bytes / 2 ** 20).toLocaleString('en-US');
 const short = (width, height, need, have) => fail('JXL_MEMORY',
   `video: a ${width} x ${height} clip needs about ${mib(need)} MiB to code${Number.isFinite(have) ? `; this device gives ${mib(have)} MiB` : ''}. Use a smaller frame size.`);
@@ -98,7 +93,7 @@ export function bridgedFrames({framesPort, width, height, loops, window, descrip
 }
 
 export function readerSource(reader) {
-  const source = {width: reader.width, height: reader.height, loops: reader.loops, window: undefined, description: reader.description,
+  const source = {width: reader.width, height: reader.height, loops: reader.loops, window: reader.window, description: reader.description,
     next: async () => { const frame = await reader.next(); return frame && {data: frame.data, duration: frame.duration, read: frame.read}; },
     restart: () => reader.reopen(), stop: () => reader.stop()};
   FRAME_SOURCES.add(source);

@@ -1,7 +1,6 @@
 import './engines.mjs';
 import {check, declared, callers, fail, snapshotOptions, admitSignal} from './primitives.mjs';
-import {header as readHeader} from './inspect.mjs';
-import {headerFields} from './header-fields.mjs';
+import {header as readHeader, headerWithIntent} from './inspect.mjs';
 import {streamContainer} from '../container-stream.mjs';
 import {viewBytes, arrayBufferBytes} from './bytes.mjs';
 import {placeholder as rawPlaceholder, slice as rawSlice} from '../progressive-slice.mjs';
@@ -16,7 +15,7 @@ function bounds(options) {
 export function header(input, options) {
   try {
     const settings = bounds(options), bytes = viewBytes(input);
-    return headerFields(readHeader(bytes, settings));
+    return headerWithIntent(bytes, readHeader(bytes, settings), settings, false);
   } catch (error) { throw declared(error); }
 }
 

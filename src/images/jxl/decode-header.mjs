@@ -3,8 +3,7 @@ import {JxlBits, requireDecode, unpackSigned} from './decode-bits.mjs';
 import {sliceBytes} from './step-journal.mjs';
 import {readEntropy, readPermutation} from './decode-entropy.mjs';
 import {DEFAULT_OPSIN} from './decode-tables.mjs';
-import {PIXELS} from './limits.mjs';
-const SIDE = 1073741824;
+import {EDGE as SIDE, PIXELS, admitSize} from './admit.mjs';
 
 const SIZE = [[9,1],[13,1],[18,1],[30,1]];
 const FRAME_SIZE = [[8,0],[11,256],[14,2304],[30,18688]];
@@ -36,7 +35,7 @@ function size(r, preview = false) {
 function depth(r) {
   const float = bool(r), bits = r.u32(float ? [[0,32],[0,16],[0,24],[6,1]] : [[0,8],[0,10],[0,12],[6,1]]);
   const exponentBits = float ? r.read(4) + 1 : 0;
-  requireDecode(bits <= (float ? 32 : 31) && (!float || exponentBits <= 8 && bits > exponentBits + 1), 'bit depth', r);
+  requireDecode(bits > 0 && bits <= (float ? 32 : 31) && (!float || exponentBits >= 2 && exponentBits <= 8 && bits >= exponentBits + 3 && bits - exponentBits - 1 <= 23), 'bit depth', r);
   return {float, bits, exponentBits};
 }
 function extraChannel(r) {
@@ -90,13 +89,8 @@ function tone(r, extra) {
   }
   return out;
 }
-const count = n => n.toLocaleString('en-US');
 export function overLimit({width, height}, maxPixels, maxDimension, what) {
-  const size = `${what} ${count(width)} x ${count(height)}`;
-  if (width > maxDimension || height > maxDimension)
-    throw Object.assign(new Error(`${size}: over maxDimension ${count(maxDimension)}`), {code: 'JXL_DIMENSIONS'});
-  if (width * height > maxPixels)
-    throw Object.assign(new Error(`${size}: over maxPixels ${count(maxPixels)}`), {code: 'JXL_DIMENSIONS'});
+  admitSize(width, height, {edge: maxDimension ?? SIDE, pixels: maxPixels ?? PIXELS}, 'JXL_DIMENSIONS', what);
 }
 export function readDecodeImageHeader(r, limits = {}) {
   r.expect(16, 0x0aff);

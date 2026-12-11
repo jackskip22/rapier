@@ -3,8 +3,9 @@ import type {Effort} from 'rapier-jxl/capture-complete';
 import type {CaptureEncoder, SvgJxlRecord} from 'rapier-jxl/svg-jxl';
 
 export type {SvgJxlPicture} from 'rapier-jxl/svg-jxl';
+/** effort 1 to 9 (defaults to each module's default, 3 for lossy capture and 7 for exact JPEG or still, higher takes longer for smaller files). */
 export type SvgJxlPluginOptions = {effort?: Effort; webgpu?: false | 'required'; codec?: CaptureEncoder};
-/** toSvg()'s options and rapier-jxl/svg-jxl's. */
+/** toSvg()'s options and rapier-jxl/svg-jxl's. effort 1 to 9 overrides the preset (higher takes longer for smaller files). */
 export type SvgJxlOptions = {quality?: number; exact?: boolean; scale?: number; width?: number; height?: number; effort?: Effort; signal?: AbortSignal;
   onProgress?: ((fraction: number) => void) | undefined};
 export type SnapdomSvgJxlRecord = SvgJxlRecord & {blob: Blob};

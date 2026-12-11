@@ -1,5 +1,5 @@
 import {recompress} from 'rapier-jxl/jpeg';
-import {encode, fit} from 'rapier-jxl';
+import {encode, fit} from 'rapier-jxl/max';
 import {deliveryCopies} from './deliver.mjs';
 import {browserTools} from './browser-tools.mjs';
 import {digest} from './digest.mjs';

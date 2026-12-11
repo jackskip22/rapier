@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-import {compileKernels, kernelsSupported, kernelInstance, arenaHolder, heldExports, takeArena, growArena, tryGrowArena, retireKernels,
+import {compileKernels, kernelsSupported, kernelInstance, arenaHolder, heldExports, takeArena, growArena, tryGrowArena, retireKernels, setArenaBusy, shrinkSharedKernels, allocArena, arenaTop,
   SH_ARGS, SH_LOG2, SH_SYM, SH_LOGLEN, SH_REPEATS, SH_FREQS, SH_SCRATCH, SH_BEST} from './kernel-runtime.mjs';
+import {coldRealm} from './memory-device.mjs';
 import {align16, drainBits, rows2d, rowsOut} from './kernel-call.mjs';
 import {kernelHooks, declined} from './kernel-hooks.mjs';
 import {ARENA_BYTES} from './arena.mjs';
@@ -11,16 +12,9 @@ import {hybridToken} from './prefix.mjs';
 import {fault} from './admit.mjs';
 import {inCall, onCallEnd, arenaLeased} from './call-scope.mjs';
 
-export const {ensureKernels, disableEntropyKernels, prepareKernels, arenaKernels, releaseArena, lendEntropy, orientBlock, pngRow, sampleTable, sampleBands, writeAnsTokens} = (() => {
-const UPLOAD = typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true;
-const JPEG = typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true;
-const SAMPLE = typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true;
-const CAPTURE_PHOTO = typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true;
-const TREE_STEPS = typeof __RAPIER_JXL_UNSTEPPED__ === 'undefined' || !__RAPIER_JXL_UNSTEPPED__;
-const CLUSTERED_TREES = !UPLOAD && !JPEG && !CAPTURE_PHOTO;
-const TREE_DEVICE = typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true;
-const CLI = typeof __RAPIER_JXL_CLI__ !== 'undefined' && __RAPIER_JXL_CLI__ === true;
-const PROG = typeof __RAPIER_JXL_PROGRESSIVE__ === 'undefined' || __RAPIER_JXL_PROGRESSIVE__ === true;
+export const {ensureKernels, disableEntropyKernels, prepareKernels, arenaKernels, releaseArena, lendEntropy, orientBlock, pngRow, sampleTable, sampleBands, maskOctileRow, writeAnsTokens} = (() => {
+const regionLexer = () => (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) &&
+  globalThis.__RAPIER_JXL_REGION_LEXER === true;
 
 const P = 65536, R = 327680, PROPERTY = 589824, CONTEXT = 851968, OUTPUT = 1114128, TABLE = 1642496, SOURCE = 1769472, STATE = 2097152;
 const DIV = 16, WEIGHTS = 272, BUCKET = 16656, MAP = 20672, ALPHABET = 257, RAW_BINS = 4129;
@@ -32,13 +26,14 @@ const acceptableConfig = c => isInt(c.split) && isInt(c.msb) && isInt(c.lsb) && 
 
 let memory, simd, buf, u8, i8, i16, u16, i32, u32, f32, f64, active = 'off', entropyAllowed = true, holder = null;
 let acClean = false, acCleanBytes = 0, ansStamp = null, zdLoaded = false, acBucketsZero = false, tileTables = null, tileBand = null, acResident = null, acDeferred = null;
-let retainEpoch = 0, heldSampleTable = null, sampleTableEpoch = -1, heldLevels = null, heldSafe = null, heldLevelsKey = '';
+let retainEpoch = 0, heldSampleTable = null, sampleTableEpoch = -1, sampleTableBase = P, heldLevels = null, heldSafe = null, heldLevelsKey = '';
 let shapeEpoch = -1, shapeTables = null, s2cPrepLoaded = -1, vbLoaded = -1, vbSlots = null, vbNext = 0, vbStrip = null, bandLast = null, vbRegionNext = R + 12352;
-const vbViewCache = new Map(), enteredOf = new Map();
-const entered = f => enteredOf.get(f) ?? enteredOf.set(f, function (...a) { takeArena(holder); return f.apply(this, a); }).get(f);
-const OWN_HOOKS = ['weighted', 'fill', 'palette', 'rct', 'tuple', 'passLevels', 'group', 'screen', 'sampled', 'dct', 'dctFast', 'ycbcrTile', 'ycbcrTiles', 'rgbTiles', 'rgbBand', 'photoTile', 'acGroup', 'acGroupPair', 'acDeferred', 'opaque', 'nonzero', 'entropy', 'varblock', 'gaborish', 'strategyFill', 'strategyWrite', 'xybPlanes', 'gabBand', 'dcEvents', 'dcPlan', 'planTokens', 'shape', 's2cChannel', 's2cPrep', 'vbRateModel', 'vbTokenBits'];
+const vbViewCache = /* @__PURE__ */ new Map(), enteredOf = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : /* @__PURE__ */ new Map();
+const entered = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : f => enteredOf.get(f) ?? enteredOf.set(f, function (...a) { if (!memory && active === 'simd') createEngine(); takeArena(holder); return f.apply(this, a); }).get(f);
+const OWN_HOOKS = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? [] : ['weighted', 'fill', 'palette', 'rct', 'tuple', 'passLevels', 'group', 'screen', 'sampled', 'dct', 'dctFast', 'ycbcrTile', 'ycbcrTiles', 'rgbTiles', 'rgbBand', 'photoTile', 'acGroup', 'acGroupPair', 'acDeferred', 'opaque', 'nonzero', 'entropy', 'varblock', 'gaborish', 'strategyFill', 'strategyWrite', 'xybPlanes', 'gabBand', 'dcEvents', 'dcPlan', 'planTokens', 'shape', 's2cChannel', 's2cPrep', 'vbRateModel', 'vbTokenBits'];
 
 const sync = () => {
+  if (!memory && active === 'simd') createEngine();
   if (buf !== memory.buffer) {
     buf = memory.buffer; u8 = new Uint8Array(buf); i8 = new Int8Array(buf); i16 = new Int16Array(buf); u16 = new Uint16Array(buf);
     i32 = new Int32Array(buf); u32 = new Uint32Array(buf); f32 = new Float32Array(buf); f64 = new Float64Array(buf);
@@ -59,41 +54,80 @@ const dirty = (keepAns, keepVb, keepPrep) => {
   sync();
 };
 
-const initializeTables = (SAMPLE || CAPTURE_PHOTO || JPEG) ? null : v => { weightedTables(v, DIV, WEIGHTS); v.set(WEIGHTED_BUCKET, BUCKET >> 2); };
+const initializeTables = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true)) ? null : v => { weightedTables(v, DIV, WEIGHTS); v.set(WEIGHTED_BUCKET, BUCKET >> 2); };
 
 function createEngine() {
   const inst = kernelInstance();
   memory = inst.memory;
   holder ??= arenaHolder(() => {
     if (acDeferred) throw fault('JXL_INTERNAL', 'kernels:arena-deferred-ac');
+    const inBump = arenaTop() > 4194304, keepVb = inBump && vbLoaded === retainEpoch, keepPrep = s2cTabAt > 0 && s2cPrepLoaded === retainEpoch;
     acClean = false; ansStamp = null; zdLoaded = false; acBucketsZero = false; tileBand = null; tileTables = null; acResident = null;
-    vbStrip = null; vbLoaded = -1; s2cPrepLoaded = -1; shapeEpoch = -1; sampleTableEpoch = -1; heldLevelsKey = ''; retainEpoch++;
-  }, sync, () => { sync(); initializeTables?.(i32); });
+    vbStrip = null; shapeEpoch = -1; sampleTableEpoch = -1; heldLevelsKey = ''; retainEpoch++;
+    vbLoaded = keepVb ? retainEpoch : -1;
+    s2cPrepLoaded = keepPrep ? retainEpoch : -1;
+    if (!inBump) resetBases();
+  }, () => { if (memory) sync(); }, () => { if (memory) { sync(); initializeTables?.(i32); } },
+  () => { memory = buf = u8 = i8 = i16 = u16 = i32 = u32 = f32 = f64 = simd = null; vbViewCache.clear(); },
+  newTop => {
+    if (s2cTabAt && s2cTabAt + 540672 > newTop) { s2cTabAt = 0; s2cPrepLoaded = -1; }
+    else if (!s2cTabAt) s2cPrepLoaded = -1;
+    if (!acDeferred && AC >= newTop) {
+      setAcBase(Math.max(4194304, (newTop + 15) & ~15));
+      acClean = false; ansStamp = null; zdLoaded = false; acBucketsZero = false; acResident = null;
+    }
+    if (tileBand && tileBand.base >= newTop) tileBand = null;
+    if (VB_STRIP >= newTop) { VB_STRIP = Math.max(4194304, (newTop + 15) & ~15); vbStrip = null; }
+    residentTree = 0;
+  });
   simd = heldExports(inst.exports, holder);
   buf = null; sync();
   initializeTables?.(i32);
 }
 
 const SAMPLE_TABLE = P, SAMPLE_LEVELS = P + 524288, SAMPLE_SAFE = SAMPLE_LEVELS + 32768 + 4097 * 4 + 7 & ~7, SAMPLE_BAND_AT = SAMPLE_SAFE + 131072;
-const sampleScratch = (JPEG || CAPTURE_PHOTO) ? null : function sampleScratch(end = SAMPLE_BAND_AT + 524288) {
-  if (active !== 'simd' || !simd.sampleBand) throw fault('JXL_WASM', 'resampling kernel: unavailable');
+const sampleScratch = ((typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function sampleScratch(end = SAMPLE_BAND_AT + 524288) {
+  if (active === 'simd' && !memory) createEngine();
+  if (active !== 'simd' || !simd?.sampleBand) throw fault('JXL_WASM', 'resampling kernel: unavailable');
   const held = sampleTableEpoch === retainEpoch;
   dirty();
   if (held) sampleTableEpoch = retainEpoch;
   return grow(end);
 };
 
-const pngRow = (JPEG || CAPTURE_PHOTO) ? null : function pngRow(row, n, above, raw, at, filter, bpp, out, outAt, w, channels) {
-  sampleScratch(P + n * 3 + w * 4);
-  u8.set(row.subarray(0, n), P);
-  if (out) return simd.pngWiden(P, w, channels, P + n), out.set(u8.subarray(P + n, P + n + w * 4), outAt);
-  u8.set(above.subarray(0, n), P + n); u8.set(raw.subarray(at, at + n), P + 2 * n);
-  simd.pngUnfilter(filter, P + 2 * n, P, P + n, n, bpp);
-  row.set(u8.subarray(P, P + n));
+const pngRow = ((typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function pngRow(row, n, above, raw, at, filter, bpp, out, outAt, w, channels) {
+  const p0 = arenaTop() > 4194304 ? align16(arenaTop()) : P;
+  sampleScratch(p0 + n * 3 + (out ? w * 4 : 0)); sampleTableEpoch = -1;
+  u8.set(row.subarray(0, n), p0);
+  if (out) return simd.pngWiden(p0, w, channels, p0 + n), out.set(u8.subarray(p0 + n, p0 + n + w * 4), outAt);
+  u8.set(above.subarray(0, n), p0 + n); u8.set(raw.subarray(at, at + n), p0 + 2 * n);
+  simd.pngUnfilter(filter, p0 + 2 * n, p0, p0 + n, n, bpp);
+  row.set(u8.subarray(p0, p0 + n));
 };
 
-const orientBlock = CAPTURE_PHOTO ? null : function orientBlock(from, to, stride, outStride, x, y, width, height, ox, oy, pixelBytes, orientation) {
-  if (active !== 'simd' || !simd.orientRGBA) throw fault('JXL_WASM', 'orientation kernel: unavailable');
+const isF64Plane = p => p instanceof Float64Array || (!!p?.arenaHandle && p.T === Float64Array);
+const maskOctileRow = (typeof __RAPIER_JXL_TEACH__ !== 'undefined' && __RAPIER_JXL_TEACH__ === false) || (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : function maskOctileRow(planes, top, stride, by, out) {
+  if (!isSafe(stride) || stride < 1 || !isSafe(by) || by < 0 || !isSafe(top) || top < 0 || top > by * 8 || !(out instanceof Float64Array) || out.length < (by + 1) * stride)
+    throw fault('JXL_INTERNAL', 'kernels:octile-row');
+  const width = stride * 8, count = width * 8, start = (by * 8 - top) * width;
+  if (!Array.isArray(planes) || planes.length !== 3 || planes.some(p => !isF64Plane(p) || p.length < start + count))
+    throw fault('JXL_INTERNAL', 'kernels:octile-planes');
+  if (!ensureKernels() || !simd.maskOctileRow) throw fault('JXL_WASM', 'octile kernel: unavailable');
+  takeArena(holder); dirty();
+  const p0 = arenaTop() > 4194304 ? align16(arenaTop()) : P, dst = p0 + count * 24;
+  grow(dst + stride * 8);
+  for (let c = 0; c < 3; c++) {
+    const p = planes[c];
+    if (p.arenaHandle || p.buffer === memory.buffer) u8.copyWithin(p0 + c * count * 8, p.byteOffset + start * 8, p.byteOffset + (start + count) * 8);
+    else f64.set(p.subarray(start, start + count), (p0 >> 3) + c * count);
+  }
+  simd.maskOctileRow(p0, p0 + count * 8, p0 + count * 16, width, stride, dst);
+  out.set(f64.subarray(dst >> 3, (dst >> 3) + stride), by * stride);
+};
+
+const orientBlock = ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true)) ? null : function orientBlock(from, to, stride, outStride, x, y, width, height, ox, oy, pixelBytes, orientation) {
+  if (active === 'simd' && !memory) createEngine();
+  if (active !== 'simd' || !simd?.orientRGBA) throw fault('JXL_WASM', 'orientation kernel: unavailable');
   if (!(from instanceof Uint8Array) || !(to instanceof Uint8Array) || ![4, 8, 16].includes(pixelBytes) ||
       !isInt(width) || !isInt(height) || width < 1 || height < 1 || width > 256 || height > 256 || !isInt(orientation) || orientation < 1 || orientation > 8)
     throw fault('JXL_INTERNAL', 'kernels:orientation-block');
@@ -104,41 +138,43 @@ const orientBlock = CAPTURE_PHOTO ? null : function orientBlock(from, to, stride
   rowsOut(to, u8, outStride, ox, oy, orientation >= 5 ? height : width, orientation >= 5 ? width : height, pixelBytes, dst);
 };
 
-const sampleTable = (JPEG || CAPTURE_PHOTO) ? null : function sampleTable(maximum, transfer) {
+const sampleTable = ((typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function sampleTable(maximum, transfer) {
   if (![255, 1023, 4095, 65535].includes(maximum) || !(isInt(transfer) && (transfer >= 0 && transfer <= 4 || transfer >= 1221 && transfer <= 1e7)))
     throw fault('JXL_INTERNAL', 'kernels:sample-transfer-table');
-  sampleScratch(); simd.sampleTable(transfer, maximum, SAMPLE_TABLE, 0);
-  sampleTableEpoch = retainEpoch;
-  return heldSampleTable = f64.slice(SAMPLE_TABLE >> 3, (SAMPLE_TABLE >> 3) + maximum + 1);
+  const sTab = arenaTop() > 4194304 ? align16(arenaTop()) : SAMPLE_TABLE;
+  sampleScratch(sTab + 524288); simd.sampleTable(transfer, maximum, sTab, 0);
+  sampleTableEpoch = retainEpoch; sampleTableBase = sTab;
+  return heldSampleTable = f64.slice(sTab >> 3, (sTab >> 3) + maximum + 1);
 };
 
-const sampleBands = (JPEG || CAPTURE_PHOTO) ? null : function sampleBands(width, height, target, rows, config, table, levels, bytesPerSample) {
+const sampleBands = ((typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function sampleBands(width, height, target, rows, config, table, levels, bytesPerSample) {
   if (![width, height, target, rows].every(n => isInt(n) && n >= 1) || ![1, 2, 4].includes(bytesPerSample) ||
       levels && !(config[0] < 2 && [255, 1023, 4095].includes(config[1]) && !config[3] && config[4] === 1))
     throw fault('JXL_INTERNAL', 'kernels:resample-band-config');
   const stride = Math.max(width, target) * 32, rowBytes = width * 4 * bytesPerSample, outBytes = target * 4 * bytesPerSample;
   const sourceRows = Math.max(1, Math.min(height, Math.floor(262144 / width))), outRows = Math.max(1, Math.min(rows, Math.floor(262144 / target)));
-  const scratch = SAMPLE_BAND_AT, sum = scratch + stride * 3, index = scratch + stride * 4, weights = index + target * 12 + 7 & ~7;
-  const input = weights + (width + 2 * target) * 8, output = input + sourceRows * rowBytes, end = output + outRows * outBytes;
   return {sourceRows, outRows, run(data, first, last, y0, y1, out, outY, carry, open, base = 0) {
     if (last - first > sourceRows || last <= first || y1 - y0 > outRows || y0 < 0 || y1 > rows || y0 >= y1 || first < 0 || last > height || carry && carry.length !== target * 4)
       throw fault('JXL_INTERNAL', 'kernels:resample-band-carry');
-    sampleScratch(end);
-    if (table && (heldSampleTable !== table || sampleTableEpoch !== retainEpoch)) {
-      f64.set(table, SAMPLE_TABLE >> 3); heldSampleTable = table; sampleTableEpoch = retainEpoch;
+    const sTab = arenaTop() > 4194304 ? align16(arenaTop()) : SAMPLE_TABLE, sLev = sTab + 524288, sSafe = sLev + 32768 + 4097 * 4 + 7 & ~7, scratch = sSafe + 131072;
+    const sum = scratch + stride * 3, index = scratch + stride * 4, weights = index + target * 12 + 7 & ~7;
+    const input = weights + (width + 2 * target) * 8, output = input + sourceRows * rowBytes, end = output + outRows * outBytes;
+    sampleScratch(Math.max(end, scratch + 524288));
+    if (table && (heldSampleTable !== table || sampleTableEpoch !== retainEpoch || sampleTableBase !== sTab)) {
+      f64.set(table, sTab >> 3); heldSampleTable = table; sampleTableEpoch = retainEpoch; sampleTableBase = sTab;
     }
     const key = config[1] + ':' + config[2];
     if (levels && heldLevelsKey !== key) {
-      simd.sampleTable(config[2], config[1], SAMPLE_BAND_AT, SAMPLE_LEVELS);
-      simd.sampleSafe(SAMPLE_LEVELS, config[1], SAMPLE_SAFE);
-      heldLevels = u8.slice(SAMPLE_LEVELS, SAMPLE_LEVELS + 32768 + 4097 * 4);
-      heldSafe = u8.slice(SAMPLE_SAFE, SAMPLE_SAFE + 131072); heldLevelsKey = key;
-    } else if (levels) { u8.set(heldLevels, SAMPLE_LEVELS); u8.set(heldSafe, SAMPLE_SAFE); }
+      simd.sampleTable(config[2], config[1], scratch, sLev);
+      simd.sampleSafe(sLev, config[1], sSafe);
+      heldLevels = u8.slice(sLev, sLev + 32768 + 4097 * 4);
+      heldSafe = u8.slice(sSafe, sSafe + 131072); heldLevelsKey = key;
+    } else if (levels) { u8.set(heldLevels, sLev); u8.set(heldSafe, sSafe); }
     u8.set(new Uint8Array(data.buffer, data.byteOffset + (first - base) * rowBytes, (last - first) * rowBytes), input);
     if (carry) f64.set(carry, sum >> 3);
     simd.samplePlan(width, target, index, weights);
     const st = simd.sampleBand(input, first, last, carry ? 1 : 0, width, height, target, rows, y0, y1, ...config,
-      table ? SAMPLE_TABLE : 0, levels ? SAMPLE_LEVELS : 0, levels ? SAMPLE_SAFE : 0, index, weights, scratch, stride, output);
+      table ? sTab : 0, levels ? sLev : 0, levels ? sSafe : 0, index, weights, scratch, stride, output);
     if (st) throw fault('JXL_INPUT', [null, 'alpha: finite 0-1', 'color samples: finite', 'PQ samples: 0-1', 'HLG samples: nonnegative', 'resampled value: out of range'][st]);
     const done = y1 - y0 - (open ? 1 : 0);
     new Uint8Array(out.buffer, out.byteOffset + outY * outBytes, done * outBytes).set(u8.subarray(output, output + done * outBytes));
@@ -146,8 +182,8 @@ const sampleBands = (JPEG || CAPTURE_PHOTO) ? null : function sampleBands(width,
   }};
 };
 
-const SMALL_TOKENS = SAMPLE ? null : {residual: R, table: TABLE, output: OUTPUT};
-const tokens = SAMPLE ? null : function tokens(w, targets, count, contexts, config = PLAIN, rawLength = 0, at = SMALL_TOKENS) {
+const SMALL_TOKENS = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : {residual: R, table: TABLE, output: OUTPUT};
+const tokens = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function tokens(w, targets, count, contexts, config = PLAIN, rawLength = 0, at = SMALL_TOKENS) {
   dirty();
   const stride = rawLength || ALPHABET, {residual, table, output} = at;
   if (!acceptableWriter(w) || !targets.length || targets.length > 34) return false;
@@ -168,7 +204,7 @@ const tokens = SAMPLE ? null : function tokens(w, targets, count, contexts, conf
   return true;
 };
 
-const weighted = SAMPLE ? null : function weighted(w, targets, plane, width, height, offset, contextOf, residuals, properties) {
+const weighted = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function weighted(w, targets, plane, width, height, offset, contextOf, residuals, properties) {
   dirty();
   if (!(plane instanceof Int16Array && isInt(width) && isInt(height) && width > 0 && height > 0 && plane.length >= width * height && isInt(offset) && Math.abs(offset) <= 32768) || !acceptableWriter(w)) return false;
   const n = width * height;
@@ -177,33 +213,35 @@ const weighted = SAMPLE ? null : function weighted(w, targets, plane, width, hei
   if (properties && (!(properties instanceof Int32Array) || properties.length < n)) return false;
   if (contextOf.length !== 34 || contextOf.some(c => !isInt(c) || c < 0 || c >= (residuals ? 34 : targets.length))) return false;
   if (residuals && (n > 1048576 || width > 16384)) {
+    const p0 = arenaTop() > 4194304 ? align16(arenaTop()) : P;
     const rows = Math.max(1, Math.min(height, Math.floor(1048576 / width))), band = rows * width;
-    const first = P + width * 4, res = first + band * 4, prop = res + band * 4, st = prop + band * 4;
+    const first = p0 + width * 4, res = first + band * 4, prop = res + band * 4, st = prop + band * 4;
     grow(st + (width + 2) * 40);
     i32.fill(0, st >> 2, (st >> 2) + (width + 2) * 10);
     for (let y0 = 0; y0 < height; y0 += rows) {
       const y1 = Math.min(height, y0 + rows), count = (y1 - y0) * width;
-      i32.set(plane.subarray(Math.max(0, y0 - 1) * width, y1 * width), (y0 ? P : first) >> 2);
+      i32.set(plane.subarray(Math.max(0, y0 - 1) * width, y1 * width), (y0 ? p0 : first) >> 2);
       simd.captureWeighted(first, width, y1, offset, res, prop, y0, 0, 0, DIV, WEIGHTS, st);
       residuals.set(i32.subarray(res >> 2, (res >> 2) + count), y0 * width);
       if (properties) properties.set(i32.subarray(prop >> 2, (prop >> 2) + count), y0 * width);
     }
     return true;
   }
-  const large = n > 65536, residual = large ? P + n * 4 : R, property = large ? P + n * 8 : PROPERTY;
-  const context = large ? P + n * 12 : CONTEXT, state = large ? P + n * 16 : STATE;
+  const large = n > 65536 || width > 16384, p0 = large && arenaTop() > 4194304 ? align16(arenaTop()) : P;
+  const residual = large ? p0 + n * 4 : R, property = large ? p0 + n * 8 : PROPERTY;
+  const context = large ? p0 + n * 12 : CONTEXT, state = large ? p0 + n * 16 : STATE;
   const table = large ? align16(state + (width + 2) * 40) : TABLE, output = large ? table + 34 * ALPHABET * 8 + 16 : OUTPUT;
   grow(large && !residuals ? output + n * 8 + 64 : state + (width + 2) * 40);
-  i32.set(plane.subarray(0, n), P >> 2); i32.set(contextOf, MAP >> 2);
+  i32.set(plane.subarray(0, n), p0 >> 2); i32.set(contextOf, MAP >> 2);
   i32.fill(0, state >> 2, (state >> 2) + (width + 2) * 10);
-  if (!UPLOAD && residuals && properties && !offset) simd.wpDc(P, width, height, residual, property, DIV, WEIGHTS, state);
-  else simd.weighted(P, width, height, offset, residual, property, context, MAP, BUCKET, DIV, WEIGHTS, state);
+  if (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && residuals && properties && !offset) simd.wpDc(p0, width, height, residual, property, DIV, WEIGHTS, state);
+  else simd.weighted(p0, width, height, offset, residual, property, context, MAP, BUCKET, DIV, WEIGHTS, state);
   if (properties) properties.set(i32.subarray(property >> 2, (property >> 2) + n));
   if (residuals) return residuals.set(i32.subarray(residual >> 2, (residual >> 2) + n)), true;
   return tokens(w, targets, n, context, PLAIN, 0, large ? {residual, table, output} : SMALL_TOKENS);
 };
 
-const rgbaBands = SAMPLE || JPEG ? null : function rgbaBands(rgba, imageWidth, x0, y0, w, h, count, planes, run) {
+const rgbaBands = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function rgbaBands(rgba, imageWidth, x0, y0, w, h, count, planes, run) {
   dirty();
   const wide = rgba instanceof Int16Array, view = wide ? i16 : u8, to = wide ? SOURCE >> 1 : SOURCE;
   const limit = wide ? 32768 : 65536, rows = Math.max(1, Math.floor(limit / w)), span = Math.min(w, limit);
@@ -215,11 +253,11 @@ const rgbaBands = SAMPLE || JPEG ? null : function rgbaBands(rgba, imageWidth, x
   }
   return true;
 };
-const fill = SAMPLE || JPEG ? null : (rgba, imageWidth, x0, y0, w, h, channels, planes) =>
+const fill = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : (rgba, imageWidth, x0, y0, w, h, channels, planes) =>
   rgbaBands(rgba, imageWidth, x0, y0, w, h, channels, planes, n => simd.fill(SOURCE, n, channels, ...FILL_OUT));
 
-const tupleTables = new WeakMap();
-const tupleIndex = SAMPLE || JPEG ? null : function tupleIndex(planes, n, keys, out) {
+const tupleTables = /* @__PURE__ */ new WeakMap();
+const tupleIndex = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function tupleIndex(planes, n, keys, out) {
   const k = planes.length;
   let t = tupleTables.get(keys);
   if (!t) {
@@ -244,7 +282,7 @@ const tupleIndex = SAMPLE || JPEG ? null : function tupleIndex(planes, n, keys, 
   return true;
 };
 
-const passLevels = SAMPLE || JPEG || !PROG ? null : function passLevels(coeffs, passes, pass) {
+const passLevels = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || !(typeof __RAPIER_JXL_PROGRESSIVE__ === 'undefined' || __RAPIER_JXL_PROGRESSIVE__ === true) ? null : function passLevels(coeffs, passes, pass) {
   dirty();
   const out = new Int16Array(coeffs.length);
   i32.set(passes.flatMap(({downsample, shift}) => [downsample, shift]), P >> 2);
@@ -257,14 +295,14 @@ const passLevels = SAMPLE || JPEG || !PROG ? null : function passLevels(coeffs, 
   return out;
 };
 
-const rctFill = SAMPLE || JPEG ? null : function rctFill(rgba, imageWidth, x0, y0, w, h, type, channels, planes) {
+const rctFill = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function rctFill(rgba, imageWidth, x0, y0, w, h, type, channels, planes) {
   const p = Math.floor(type / 7), q = Math.floor(p / 3);
   return rgbaBands(rgba, imageWidth, x0, y0, w, h, channels, planes,
     n => simd.rctFill(SOURCE, n, p % 3, (p + 1 + q) % 3, (p + 2 - q) % 3, type % 7, channels, rgba instanceof Int16Array ? 1 : 0, ...FILL_OUT));
 };
 
-const paletteTables = new WeakMap();
-const paletteFill = SAMPLE || JPEG ? null : function paletteFill(rgba, imageWidth, x0, y0, w, h, palette, grey, alpha, plane) {
+const paletteTables = /* @__PURE__ */ new WeakMap();
+const paletteFill = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function paletteFill(rgba, imageWidth, x0, y0, w, h, palette, grey, alpha, plane) {
   let t = paletteTables.get(palette);
   if (!t) {
     const bits = Math.max(4, 32 - Math.clz32(palette.length * 2 - 1)), mask = (1 << bits) - 1, slots = new Uint32Array(2 << bits);
@@ -279,7 +317,7 @@ const paletteFill = SAMPLE || JPEG ? null : function paletteFill(rgba, imageWidt
   return rgbaBands(rgba, imageWidth, x0, y0, w, h, 1, [plane], n => simd.paletteFill(SOURCE, n, grey ? 1 : 0, alpha ? 1 : 0, R, t.mask, t.shift, P));
 };
 
-const loadBasis = JPEG || SAMPLE ? null : function loadBasis(basis, base = R) {
+const loadBasis = (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function loadBasis(basis, base = R) {
   const pair = base + 512;
   f64.set(basis, base >> 3);
   for (let u = 0; u < 8; u += 2) for (let x = 0; x < 8; x++) {
@@ -289,7 +327,7 @@ const loadBasis = JPEG || SAMPLE ? null : function loadBasis(basis, base = R) {
   return pair;
 };
 
-const dct = JPEG || SAMPLE ? null : function dct(blocks, count, basis) {
+const dct = ((typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function dct(blocks, count, basis) {
   dirty();
   if (active !== 'simd' || !(blocks instanceof Float64Array) || !isInt(count) || count < 1 || count > 64 || blocks.length < count * 192 || !(basis instanceof Float64Array) || basis.length !== 64) return false;
   f64.set(blocks.subarray(0, count * 192), P >> 3);
@@ -298,7 +336,7 @@ const dct = JPEG || SAMPLE ? null : function dct(blocks, count, basis) {
   return true;
 };
 
-const dctFast = JPEG || SAMPLE ? null : function dctFast(blocks, count, scale) {
+const dctFast = ((typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || !(typeof __RAPIER_JXL_UNSTEPPED__ === 'undefined' || !__RAPIER_JXL_UNSTEPPED__)) ? null : function dctFast(blocks, count, scale) {
   dirty();
   if (active !== 'simd' || !(blocks instanceof Float64Array) || !isInt(count) || count < 1 || blocks.length < count * 192 || !(scale instanceof Float64Array) || scale.length !== 64) return false;
   f64.set(scale, R >> 3);
@@ -321,7 +359,7 @@ const padTileRows = (data, width, height, bx0, by0, bw, rows, dst, rowAt) => {
   return rowBytes;
 };
 
-const ycbcrTile = JPEG || SAMPLE ? null : function ycbcrTile(data, width, rowAt, x0, count, tables, coeffs, offset, basis) {
+const ycbcrTile = (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function ycbcrTile(data, width, rowAt, x0, count, tables, coeffs, offset, basis) {
   if (active !== 'simd' || !simd.ycbcrTile) return false;
   const YT_SCRATCH = P + 98304, YT_SRC = YT_SCRATCH + 512, YT_OUT = YT_SRC + 16384, YT_TABLES = YT_OUT + 24576;
   dirty();
@@ -347,7 +385,7 @@ function ycbcrWireTable(t) {
   return wire;
 }
 
-const ycbcrTiles = JPEG || SAMPLE ? null : function ycbcrTiles(data, width, height, bx0, by0, bw, bh, tableOf, cflOf, planes, nonZero, stride, basis) {
+const ycbcrTiles = (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function ycbcrTiles(data, width, height, bx0, by0, bw, bh, tableOf, cflOf, planes, nonZero, stride, basis) {
   if (active !== 'simd' || !simd.ycbcrRegion || !simd.ycbcrQuant || !isU8Like(data) || !(bw >= 1 && bw <= 8 && bh >= 1 && bh <= 8)) return false;
   const SCRATCH = P + 98304, SRC = SCRATCH + 512, OUT = SRC + 16384, COUNTS = OUT + 24576, SUMS = COUNTS + 192, WTS = SUMS + 32, TABS = WTS + 96, TABLES = R + 1024;
   dirty();
@@ -380,7 +418,7 @@ const ycbcrTiles = JPEG || SAMPLE ? null : function ycbcrTiles(data, width, heig
   return true;
 };
 
-const rgbTile = JPEG || SAMPLE ? null : function rgbTile(data, width, height, bx0, by0, bw, bh, tableOf, cflOf, planes, stride, basis, quantScale, resident = null) {
+const rgbTile = (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function rgbTile(data, width, height, bx0, by0, bw, bh, tableOf, cflOf, planes, stride, basis, quantScale, resident = null) {
   if (active !== 'simd' || !simd.rgbTile || !isU8Like(data) || !(bw >= 1 && bw <= 8 && bh >= 1 && bh <= 8)) return false;
   const SCRATCH = P + 98304, SRC = SCRATCH + 512, OUT = SRC + 16384, SUMS = OUT + 24576, TABS = SUMS + 32, TABLES = R + 1024;
   dirty();
@@ -410,6 +448,7 @@ const rgbTile = JPEG || SAMPLE ? null : function rgbTile(data, width, height, bx
 const TILE_ROOTS = 20816, TILE_LINEAR = 53728, TILE_MIX = 59872, TILE_SCALE = 59952, TILE_STEPS = 60464, TILE_LIMITS = 62000;
 const TILE_F64 = P + 16384, TILE_BAND = 12582912, TILE_SUMS = P + 150160, TILE_OUT = P + 153256, TILE_COUNTS = P + 177832;
 const sampleLayout = (data, samples = null, signed = false) => {
+  if ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) return isU8Like(data) ? {mode: 0, bpe: 4, bytes: data, curve: null, lift: 1} : null;
   if (isU8Like(data)) return {mode: signed ? 1 : 0, bpe: 4, bytes: data, curve: null, lift: 1};
   const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null;
   if ((data instanceof Uint16Array || typeof Float16Array === 'function' && data instanceof Float16Array) && samples?.exponentBits === 5)
@@ -424,25 +463,26 @@ const sampleLayout = (data, samples = null, signed = false) => {
 const acIdentities = new WeakMap();
 const acIdentity = s => { let id = acIdentities.get(s); if (!id) acIdentities.set(s, id = {}); return id; };
 
-const photoTile = JPEG || SAMPLE ? null : function photoTile(data, width, height, bx0, by0, bw, bh, tables, cfl, components, stride, nonZero) {
+const photoTile = (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function photoTile(data, width, height, bx0, by0, bw, bh, tables, cfl, components, stride, nonZero) {
   retainEpoch++;
   const layout = sampleLayout(data, tables.samples, tables.signed);
   const lin = layout?.mode <= 1 ? (Array.isArray(tables.linear) ? tables.linear : [tables.linear, tables.linear, tables.linear]) : null;
   if (active !== 'simd' || !layout || data.length !== width * height * 4 || !isInt(bw) || !isInt(bh) || bw < 1 || bw > 8 || bh < 1 || bh > 8 ||
       tables.roots.length !== 4113 || (lin && (lin.length !== 3 || lin.some(t => t.length !== 256))) || tables.mix.length !== 9) return false;
-  const bpe = layout.bpe, bandAt = TILE_BAND + (layout.mode === 2 ? layout.curve.byteLength : 0), padded = stride * 8 * bpe, end = bandAt + 64 * padded;
+  const tileBase = Math.max(TILE_BAND, (arenaTop() + 15) & ~15);
+  const bpe = layout.bpe, bandAt = tileBase + (layout.mode === 2 ? layout.curve.byteLength : 0), padded = stride * 8 * bpe, end = bandAt + 64 * padded;
   if (end > memory.buffer.byteLength) { if (data.buffer === memory.buffer) data = data.slice(); grow(end); } else sync();
   const source = acIdentity(data);
-  if (tileBand?.tables !== tables || tileBand.source !== source || tileBand.width !== width || tileBand.height !== height || tileBand.stride !== stride || tileBand.by0 !== by0 || tileBand.bh !== bh) {
+  if (tileBand?.tables !== tables || tileBand.base !== tileBase || tileBand.source !== source || tileBand.width !== width || tileBand.height !== height || tileBand.stride !== stride || tileBand.by0 !== by0 || tileBand.bh !== bh) {
     acClean = false; ansStamp = null; zdLoaded = false; acBucketsZero = false; acResident = null;
-    if (layout.mode === 2) f64.set(layout.curve, TILE_BAND >> 3);
+    if (layout.mode === 2) f64.set(layout.curve, tileBase >> 3);
     const rowWidth = width * bpe, padCols = stride * 8 - width;
     for (let y = 0; y < bh * 8; y++) {
       const at = Math.min(height - 1, by0 * 8 + y) * rowWidth, row = bandAt + y * padded;
       u8.set(layout.bytes.subarray(at, at + rowWidth), row);
       for (let p = 0; p < padCols; p++) u8.set(layout.bytes.subarray(at + rowWidth - bpe, at + rowWidth), row + rowWidth + p * bpe);
     }
-    tileBand = {tables, source, width, height, stride, by0, bh};
+    tileBand = {tables, base: tileBase, source, width, height, stride, by0, bh};
   }
   const count = bw * bh;
   if (tileTables !== tables) {
@@ -453,7 +493,7 @@ const photoTile = JPEG || SAMPLE ? null : function photoTile(data, width, height
     }
     tileTables = tables;
   }
-  simd.xybTile(bandAt + bx0 * 8 * bpe, padded, bw, bh, TILE_F64, TILE_ROOTS, layout.mode === 2 ? TILE_BAND : TILE_LINEAR, TILE_SCALE, tables.bias, tables.rootBias, TILE_SUMS, TILE_MIX, layout.mode);
+  simd.xybTile(bandAt + bx0 * 8 * bpe, padded, bw, bh, TILE_F64, TILE_ROOTS, layout.mode === 2 ? tileBase : TILE_LINEAR, TILE_SCALE, tables.bias, tables.rootBias, TILE_SUMS, TILE_MIX, layout.mode);
   const [fx, fb] = cfl(f64[(TILE_SUMS >> 3) + 1], f64[TILE_SUMS >> 3], f64[(TILE_SUMS >> 3) + 2]);
   if (simd.quantTile(TILE_F64, count, TILE_STEPS, TILE_LIMITS, fx / 84, fb / 84, TILE_OUT, TILE_COUNTS, tables.strict ? 1 : 0)) return 'overflow';
   for (let c = 0; c < 3; c++) for (let y = 0; y < bh; y++) {
@@ -464,56 +504,67 @@ const photoTile = JPEG || SAMPLE ? null : function photoTile(data, width, height
   return true;
 };
 
-const AC = 4194304, AC_COEFFS = AC + 128, AC_STRIDE = 131072, AC_COUNTS = AC_COEFFS + 3 * AC_STRIDE, AC_BUCKETS = AC_COUNTS + 3072;
-const AC_BLOCK_CTX = AC_BUCKETS + 1024, AC_ORDERS = AC_BLOCK_CTX + 1024, AC_ZD = AC_ORDERS + 256, AC_NZ = AC_ZD + 8192;
-const AC_MAP = AC_NZ + 12288, AC_CONFIGS = AC_MAP + 8192, AC_CODES = AC_CONFIGS + 4096, RECIPS_BYTES = 4097 * 8;
-const ansTables = new WeakMap();
-let reciprocalTable = null;
-const reciprocals = SAMPLE ? null : () => {
-  if (reciprocalTable) return reciprocalTable;
-  const table = new Int32Array(4097 * 2);
-  for (let d = 1; d <= 4096; d++) {
-    const l = 32 - Math.clz32(d - 1), n = 2 ** (32 + l);
-    let q = Math.floor(n / d), r = n - q * d;
-    if (r < 0) { q--; r += d; } else if (r >= d) { q++; r -= d; }
-    table[d * 2] = (q + (r ? 1 : 0) - 2 ** 32) | 0; table[d * 2 + 1] = l;
-  }
-  return reciprocalTable = table;
+const AC_STRIDE = 131072;
+let AC = 4194304, AC_COEFFS = AC + 128, AC_COUNTS = AC_COEFFS + 3 * AC_STRIDE, AC_BUCKETS = AC_COUNTS + 3072;
+let AC_BLOCK_CTX = AC_BUCKETS + 1024, AC_ORDERS = AC_BLOCK_CTX + 1024, AC_ZD = AC_ORDERS + 256, AC_NZ = AC_ZD + 8192;
+let AC_MAP = AC_NZ + 12288, AC_CONFIGS = AC_MAP + 8192, AC_CODES = AC_CONFIGS + 4096;
+const setAcBase = b => {
+  AC = b; AC_COEFFS = AC + 128; AC_COUNTS = AC_COEFFS + 3 * AC_STRIDE; AC_BUCKETS = AC_COUNTS + 3072;
+  AC_BLOCK_CTX = AC_BUCKETS + 1024; AC_ORDERS = AC_BLOCK_CTX + 1024; AC_ZD = AC_ORDERS + 256; AC_NZ = AC_ZD + 8192;
+  AC_MAP = AC_NZ + 12288; AC_CONFIGS = AC_MAP + 8192; AC_CODES = AC_CONFIGS + 4096;
 };
-const ansTablesOf = SAMPLE ? null : model => {
+const syncAc = () => {
+  const want = Math.max(4194304, (arenaTop() + 15) & ~15);
+  if (!acDeferred && AC < want) {
+    setAcBase(want);
+    acClean = false; ansStamp = null; zdLoaded = false; acBucketsZero = false; acResident = null;
+  }
+};
+const ansTables = new WeakMap();
+let recips = null;
+const ansTablesOf = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : model => {
   let t = ansTables.get(model);
   if (t) return t;
+  if (!recips) {
+    recips = new Uint32Array(8194);
+    for (let f = 1; f <= 4096; f++) {
+      const r = Math.floor((17592186044415 + f) / f);
+      recips[f * 2] = r >>> 0; recips[f * 2 + 1] = r / 4294967296 | 0;
+    }
+  }
   const {histograms} = model, ids = histograms.length, slots = [0, 0, 0], alphabet = Math.max(...histograms.map(h => Math.max(h.counts.length, h.starts.length)));
-  t = {ids, alphabet, small: new Int32Array(ids * 64), freqs: new Int32Array(ids * 64), starts: new Int32Array(ids * 64),
-    reverse: new Uint16Array(ids * 4096), configs: new Int32Array(ids * 4), counts: new Int32Array(ids * alphabet), symbolStarts: new Int32Array(ids * alphabet)};
+  t = {ids, alphabet, small: new Uint32Array(ids * 256), tables: new Uint32Array(ids * alphabet * 4),
+    reverse: new Uint16Array(ids * 4096), configs: new Int32Array(ids * 4)};
+  const put = (a, p, f, st) => { a[p] = recips[f * 2]; a[p + 1] = recips[f * 2 + 1]; a[p + 2] = f | (st << 16); };
   histograms.forEach((h, id) => {
+    const sBase = id * 256, yBase = id * alphabet * 4, hc = h.counts, hs = h.starts;
+    for (let s = 0; s < hc.length; s++) if (hc[s]) put(t.tables, yBase + s * 4, hc[s], hs[s]);
     for (let v = 0; v < 64; v++) {
       hybridToken(h.config, v, slots);
-      t.small[id * 64 + v] = slots[1] << 6 | slots[2]; t.freqs[id * 64 + v] = h.counts[slots[0]]; t.starts[id * 64 + v] = h.starts[slots[0]];
+      const sym = slots[0], p = sBase + v * 4;
+      put(t.small, p, hc[sym] || 0, hs[sym] || 0); t.small[p + 3] = (slots[1] << 26) | slots[2];
     }
     t.reverse.set(h.reverse, id * 4096);
     t.configs.set([h.config.splitToken, h.config.split, h.config.msb, h.config.lsb], id * 4);
-    t.counts.set(h.counts, id * alphabet);
-    t.symbolStarts.set(h.starts, id * alphabet);
   });
   ansTables.set(model, t);
   return t;
 };
-const ansLayout = (ans, n) => {
-  const S = AC_CODES, F = S + ans.ids * 256, ST = F + ans.ids * 256, RV = ST + ans.ids * 256, CF = RV + ans.ids * 8192,
-    CN = CF + ans.ids * 16, SS = CN + ans.ids * ans.alphabet * 4, RC = SS + ans.ids * ans.alphabet * 4 + 7 & ~7,
-    VL = RC + RECIPS_BYTES, ID = VL + n * 4, RW = ID + n + 8 & ~7, MT = RW + n * 4, EM = MT + n + 8 & ~7, OUT = EM + n * 2 + 8 & ~7;
-  return {S, F, ST, RV, CF, CN, SS, RC, VL, ID, RW, MT, EM, OUT, end: OUT + n * 8 + 16, tables: [S, F, ST, RV, CF, CN, SS, ans.alphabet]};
+const ansLayout = (ans, n, evScale = 8) => {
+  const S = AC_CODES, RW = S + ans.ids * 1024, RV = RW + ans.ids * ans.alphabet * 16, CF = RV + ans.ids * 8192,
+    VL = CF + ans.ids * 16, ID = VL + n * 4, EM = ID + n + 15 & ~15, MT = EM + n * evScale + 16, OUT = MT;
+  return {S, RW, RV, CF, VL, ID, EM, MT, OUT, end: OUT + n * 8 + 16, alphabet: ans.alphabet, tables: [S, RW, RV, CF, ans.alphabet]};
 };
 const loadAns = (model, ans, L) => {
   if (ansStamp === model) return;
-  i32.set(ans.small, L.S >> 2); i32.set(ans.freqs, L.F >> 2); i32.set(ans.starts, L.ST >> 2); u16.set(ans.reverse, L.RV >> 1);
-  i32.set(ans.configs, L.CF >> 2); i32.set(ans.counts, L.CN >> 2); i32.set(ans.symbolStarts, L.SS >> 2); i32.set(reciprocals(), L.RC >> 2);
+  u32.set(ans.small, L.S >> 2); u32.set(ans.tables, L.RW >> 2); u16.set(ans.reverse, L.RV >> 1);
+  i32.set(ans.configs, L.CF >> 2);
+  if (model.contextMap) u8.set(model.contextMap, AC_MAP);
   ansStamp = model;
 };
-const takeFlushed = SAMPLE ? null : (w, args, out) => { sync(); drainBits(w, u8, out, i32[(args >> 2) + 17], i32[(args >> 2) + 15], i32[(args >> 2) + 16]); };
-const takePrefix = SAMPLE ? null : (w, out) => { sync(); drainBits(w, u8, out, i32[(AC >> 2) + 25], i32[(AC >> 2) + 23], i32[(AC >> 2) + 24]); };
-const loadPrefix = SAMPLE ? null : (model, codes, alphabet) => {
+const takeFlushed = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : (w, args, out) => { sync(); drainBits(w, u8, out, i32[(args >> 2) + 12], i32[(args >> 2) + 10], i32[(args >> 2) + 11]); };
+const takePrefix = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : (w, out) => { sync(); drainBits(w, u8, out, i32[(AC >> 2) + 25], i32[(AC >> 2) + 23], i32[(AC >> 2) + 24]); };
+const loadPrefix = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : (model, codes, alphabet) => {
   sync(); u8.set(model.contextMap, AC_MAP);
   i32.fill(0, AC_CODES >> 2, (AC_CODES >> 2) + codes.length * alphabet * 2);
   codes.forEach(({config, code}, h) => {
@@ -522,8 +573,8 @@ const loadPrefix = SAMPLE ? null : (model, codes, alphabet) => {
   });
 };
 
-const parkAt = values => align16(values + 23 * 3 * 1024 * 64 + 256);
-const acGroupPair = SAMPLE || JPEG ? null : function acGroupPair(state, g0, g1, pass, sink0, sink1, zd) {
+const parkAt = values => align16(values + 24 * 3 * 1024 * 64 + 256);
+const acGroupPair = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function acGroupPair(state, g0, g1, pass, sink0, sink1, zd) {
   if (sink0.counts || sink1.counts || !sink0.coding || sink0.coding.model !== sink1.coding?.model || sink0.coding.model?.kind !== 'ans') return false;
   const pair = {};
   if (acGroup(state, g0, pass, sink0, zd, pair) !== 3) return false;
@@ -533,11 +584,12 @@ const acGroupPair = SAMPLE || JPEG ? null : function acGroupPair(state, g0, g1, 
   return 1;
 };
 
-const flushTokens = (SAMPLE || CAPTURE_PHOTO) ? null : function flushTokens(w, model, values, ids, n) {
+const flushTokens = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function flushTokens(w, model, values, ids, n) {
   if (!memory) createEngine();
   takeArena(holder);
+  syncAc();
   dirty(1);
-  const ans = ansTablesOf(model), L = ansLayout(ans, n);
+  const ans = ansTablesOf(model), L = ansLayout(ans, n, 12);
   if (L.end > memory.buffer.byteLength) {
     if (values.buffer === memory.buffer) values = values.slice(0, n);
     if (ids.buffer === memory.buffer) ids = ids.slice(0, n);
@@ -546,57 +598,65 @@ const flushTokens = (SAMPLE || CAPTURE_PHOTO) ? null : function flushTokens(w, m
   loadAns(model, ans, L);
   u32.set(values.subarray(0, n), L.VL >> 2); u8.set(ids.subarray(0, n), L.ID);
   const args = AC_CONFIGS + 4096 - 128;
-  set32([L.VL, L.ID, n, ...L.tables, L.RW, L.MT, L.EM, L.OUT, w.acc, w.pending, 0, L.RC], args);
+  set32([L.VL, L.ID, n, ...L.tables, L.MT, L.OUT, w.acc, w.pending, 0, 0, 0], args);
   simd.ansFlush(args);
   takeFlushed(w, args, L.OUT);
 };
-const entropyKernels = (SAMPLE || CLI) ? null : () => jpegKernels(CAPTURE_PHOTO ? null : flushTokens);
+const entropyKernels = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_CLI__ !== 'undefined' && __RAPIER_JXL_CLI__ === true)) ? null : () => jpegKernels((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : flushTokens);
 
+const KEPT_SLAB = 262144;
 let keptPool = null, keptScoped = false;
-onCallEnd(() => { if (keptPool) keptPool.at = 0; }, () => {
+const rewindKept = () => { if (keptPool) keptPool[1] = keptPool[2] = 0; };
+onCallEnd(rewindKept, () => {
   keptPool = null;
-  if (active !== 'simd' || acDeferred || arenaLeased() || memory.buffer.byteLength <= (4 << 20)) return;
-  retireKernels(); createEngine();
+  if (!acDeferred) { s2cTabAt = 0; s2cPrepLoaded = -1; resetBases(); }
+  if (acDeferred || arenaLeased()) return;
+  shrinkSharedKernels();
 });
-const keptScope = SAMPLE ? null : mode => {
+const keptScope = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true)) ? null : mode => {
   if (mode === 'enter') keptScoped = true;
-  else if (mode === 'rewind') { if (keptPool) keptPool.at = 0; }
+  else if (mode === 'rewind') rewindKept();
   else { keptScoped = false; keptPool = null; }
 };
-const keptTokens = SAMPLE ? null : (values, ctxs) => {
+const keptTokens = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : (values, ctxs) => {
   if (!inCall() && !keptScoped) return {values: values.slice(), ctxs: ctxs.slice()};
   const n = values.length;
-  if (!keptPool) keptPool = {values: new Int32Array(Math.max(n, 65536)), ctxs: new Uint16Array(Math.max(n, 65536)), at: 0};
-  else if (keptPool.at + n > keptPool.values.length) {
-    const size = Math.max(keptPool.at + n, 2 * keptPool.values.length), gv = new Int32Array(size), gc = new Uint16Array(size);
-    gv.set(keptPool.values.subarray(0, keptPool.at)); gc.set(keptPool.ctxs.subarray(0, keptPool.at));
-    keptPool.values = gv; keptPool.ctxs = gc;
+  const pool = keptPool ??= [[], 0, 0], slabs = pool[0];
+  let slab = slabs[pool[1]];
+  if (!slab || pool[2] + n > slab.values.length) {
+    if (slab) pool[1]++;
+    pool[2] = 0;
+    slab = slabs[pool[1]];
+    if (!slab || n > slab.values.length) {
+      const sz = Math.max(n, KEPT_SLAB);
+      slab = slabs[pool[1]] = {values: new Uint16Array(sz), ctxs: new Uint16Array(sz)};
+    }
   }
-  const pool = keptPool, at = pool.at;
-  pool.values.set(values, at); pool.ctxs.set(ctxs, at); pool.at = at + n;
-  return {get values() { return pool.values.subarray(at, at + n); }, get ctxs() { return pool.ctxs.subarray(at, at + n); }};
+  const at = pool[2];
+  slab.values.set(values, at); slab.ctxs.set(ctxs, at); pool[2] = at + n;
+  return {values: slab.values.subarray(at, at + n), ctxs: slab.ctxs.subarray(at, at + n)};
 };
 
-const acRowStart = SAMPLE ? null : ({groupStarts, starts, segment}, counts, row, bx0, stride) => {
-  if (groupStarts) return groupStarts[row * Math.ceil(stride / 32) + bx0 / 32];
+const acRowStart = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : ({groupStarts, starts, segment}, counts, row, bx0, stride, row0 = 0) => {
+  if (groupStarts) return groupStarts[(row - row0) * Math.ceil(stride / 32) + bx0 / 32];
   const s0 = Math.floor(bx0 / segment);
-  let from = starts[row * Math.ceil(stride / segment) + s0];
+  let from = starts[(row - row0) * Math.ceil(stride / segment) + s0];
   for (let b = row * stride + s0 * segment; b < row * stride + bx0; b++) from += counts[b];
   return from;
 };
 
-const acGroupRow = SAMPLE ? null : function acGroupRow(comps, source, by0, xsizeBlocks, ysizeBlocks, stride, at) {
+const acGroupRow = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function acGroupRow(comps, source, by0, xsizeBlocks, ysizeBlocks, stride, at) {
   const kept = acResident?.held;
   if (kept && kept.offs >= at && kept.by0 === by0 && kept.stride === stride && kept.packs.every((p, c) => p === comps[c].packed) && kept.counts.every((s, c) => s === source[c])) return kept;
   const AC_ROWS_AT = at + 256, rows = Math.min(32, ysizeBlocks - by0), groups = Math.ceil(stride / 32), across = Math.ceil(xsizeBlocks / 32);
   const lows = new Int32Array(3 * rows), highs = new Int32Array(3 * rows);
   for (let c = 0; c < 3; c++) {
-    const packed = comps[c].packed, counts = source[c], gs = packed.groupStarts, seg = packed.segment;
+    const packed = comps[c].packed, counts = source[c], gs = packed.groupStarts, seg = packed.segment, row0 = comps[c].row0 ?? 0;
     for (let y = 0; y < rows; y++) {
-      const row = by0 + y, rowOff = row * stride, gsRow = gs ? row * groups : 0;
+      const row = by0 + y, rowOff = row * stride, gsRow = gs ? (row - row0) * groups : 0;
       let low = 0x7fffffff, high = 0;
       for (let g = 0; g < across; g++) {
-        const bx0 = g * 32, start = gs ? gs[gsRow + g] : acRowStart(packed, counts, row, bx0, stride);
+        const bx0 = g * 32, start = gs ? gs[gsRow + g] : acRowStart(packed, counts, row, bx0, stride, row0);
         let end = start;
         if (gs && g + 1 < across && (bx0 + 32) % seg) end = gs[gsRow + g + 1];
         else for (let b = rowOff + bx0, stop = b + Math.min(32, xsizeBlocks - bx0); b < stop; b++) end += counts[b];
@@ -607,7 +667,7 @@ const acGroupRow = SAMPLE ? null : function acGroupRow(comps, source, by0, xsize
     }
   }
   const size = (c, y0, y1) => { const n = highs[c * rows + y1 - 1] - lows[c * rows + y0]; return align16(n) + align16(2 * n) + align16((y1 - y0) * stride); };
-  const room = 368 * 65536 - 256, chunks = [[], [], []], whole = size(0, 0, rows) + size(1, 0, rows) + size(2, 0, rows) <= room;
+  const room = (stride * rows > 32768 ? 96 : 368) * 65536 - 256, chunks = [[], [], []], whole = size(0, 0, rows) + size(1, 0, rows) + size(2, 0, rows) <= room;
   let next = AC_ROWS_AT;
   for (let c = 0; c < 3; c++) for (let y0 = 0; y0 < rows;) {
     let y1 = rows;
@@ -621,27 +681,36 @@ const acGroupRow = SAMPLE ? null : function acGroupRow(comps, source, by0, xsize
   return {by0, stride, packs: comps.map(cp => cp.packed), counts: [source[0], source[1], source[2]], chunks, whole, offs: at, current: null};
 };
 
-const takeCounts = SAMPLE ? null : (counts, at, list, touched) => {
+const takeCounts = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : (counts, at, list, touched) => {
   sync();
+  if (typeof counts.addSmallCount === 'function') {
+    for (let i = 0; i < touched; i++) {
+      const index = i32[(list >> 2) + i], n = u32[(at >> 2) + index];
+      counts.addSmallCount(index >> 6, index & 63, n); u32[(at >> 2) + index] = 0;
+    }
+    return;
+  }
   for (let i = 0; i < touched; i++) {
     const index = i32[(list >> 2) + i], n = u32[(at >> 2) + index];
     counts.small[index] += n; counts.totals[index >> 6] += n; u32[(at >> 2) + index] = 0;
   }
 };
-const deferredCounts = SAMPLE || JPEG ? null : function deferredCounts() {
+const deferredCounts = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function deferredCounts() {
   if (!acDeferred) return;
-  const {counts, at, list, touched} = acDeferred;
-  acDeferred = null;
+  const [counts, , at, list, touched] = acDeferred;
+  acDeferred = null; setArenaBusy(false);
   if (!acClean) throw fault('JXL_INTERNAL', 'kernels:ac-counts-release');
   takeCounts(counts, at, list, touched);
 };
 
-const acGroup = SAMPLE ? null : function acGroup(state, g, pass, sink, zd, pair = null) {
+const acGroup = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function acGroup(state, g, pass, sink, zd, pair = null) {
+  if (!pair?.args) syncAc();
   retainEpoch++;
   const {authoredOrderPasses, groupsX, strategyData, progression, contexts, lumaBuckets, lumaW, xsizeBlocks, ysizeBlocks, comps, grey,
     orders, counted, blockCounts, nonZero, hshifts, vshifts} = state;
-  if (active !== 'simd' || strategyData || progression || authoredOrderPasses?.[pass] || grey || (!nonZero && (!counted || !entropyAllowed)) ||
-      hshifts.some(Boolean) || vshifts.some(Boolean) || comps.some(comp => !(comp.coeffs instanceof Int16Array || !comp.coeffs && comp.packed?.starts)) ||
+  const hasKept = !sink.counts && sink.coding?.model?.kind === 'ans' && sink.kept?.values instanceof Uint16Array && sink.kept?.ctxs instanceof Uint16Array;
+  if (active !== 'simd' || strategyData || progression || authoredOrderPasses?.[pass] || (!hasKept && (grey || (!nonZero && (!counted || !entropyAllowed)) ||
+      hshifts.some(Boolean) || vshifts.some(Boolean) || comps.some(comp => !(comp.coeffs instanceof Int16Array || !comp.coeffs && comp.packed?.starts)))) ||
       contexts.contexts > 65536 || contexts.map.length > 8192) return false;
   tileBand = null;
   let codes = null, alphabet = 0, w = null, ans = null;
@@ -649,8 +718,7 @@ const acGroup = SAMPLE ? null : function acGroup(state, g, pass, sink, zd, pair 
     const model = sink.coding.model;
     if (!model || model.histograms.length > 256 || model.contextMap.length > 8192 || !acceptableWriter(sink.w)) return false;
     if (model.kind === 'ans') {
-      if (!sink.coding.flush || model.histograms.some(h => !(h.reverse instanceof Uint16Array) || h.reverse.length !== 4096)) return false;
-      ans = ansTablesOf(model);
+      if (!sink.coding.flush || !(ans = ansTablesOf(model))) return false;
     } else if (model.kind === 'prefix') { codes = model.histograms; alphabet = Math.max(...codes.map(h => h.code.lengths.length)); }
     else return false;
     w = sink.w;
@@ -659,7 +727,7 @@ const acGroup = SAMPLE ? null : function acGroup(state, g, pass, sink, zd, pair 
   const bw = Math.min(32, xsizeBlocks - bx0), bh = Math.min(32, ysizeBlocks - by0), blocks = bw * bh, stride = comps[0].stride;
   const source = counted ? blockCounts : nonZero, packed = !comps[0].coeffs;
   if (packed && !nonZero) return false;
-  if (!nonZero) {
+  if (!nonZero && !hasKept) {
     if (bw < 1 || bh < 1 || !isInt(stride) || stride < bx0 + bw || !isInt(contexts.numDc) || contexts.numDc < 1 || contexts.numDc > 16 ||
         !isInt(contexts.numCtxs) || contexts.numCtxs < 1 || contexts.numCtxs > 16 || zd.length !== 4096) return false;
     const stop = (by0 + bh - 1) * stride + bx0 + bw;
@@ -668,11 +736,12 @@ const acGroup = SAMPLE ? null : function acGroup(state, g, pass, sink, zd, pair 
           orders[c].some(k => !isInt(k) || k < 0 || k > 63)) return false;
       for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) if (source[c][(by0 + y) * stride + bx0 + x] > 63) return false;
     }
-  }
-  const nTok = 3 * blocks * 64, histBytes = contexts.contexts * 256, HIST = AC_CODES + Math.max(8, codes ? codes.length * alphabet * 8 : 8);
+  } else if (hasKept && (bw < 1 || bh < 1)) return false;
+  const nTok = 3 * blocks * 64, histBytes = contexts.contexts * 256;
+  const HIST = AC_CODES + (codes ? Math.max(8, codes.length * alphabet * 8) : 0);
   const defer = !!(sink.counts && sink.defer);
-  if (acDeferred && (!defer || acDeferred.counts !== sink.counts || acDeferred.hist !== contexts.contexts)) throw fault('JXL_INTERNAL', 'kernels:ac-counts-missing');
-  const TOUCHED = HIST + histBytes, OVERFLOW = TOUCHED + (defer ? Math.max(nTok * 4, histBytes) : nTok * 4);
+  if (acDeferred && (!defer || acDeferred[0] !== sink.counts || acDeferred[1] !== contexts.contexts)) throw fault('JXL_INTERNAL', 'kernels:ac-counts-missing');
+  const TOUCHED = HIST + histBytes, OVERFLOW = TOUCHED + (defer ? histBytes : nTok * 4);
   const L = ans ? ansLayout(ans, nTok) : null;
   let OUT = L ? L.OUT : OVERFLOW + nTok * 8, end = L ? L.end : OUT + nTok * 8 + 16;
   const STAGE_AT = packed ? align16(end) : 0, STAGE_VAL = STAGE_AT + nTok;
@@ -691,11 +760,11 @@ const acGroup = SAMPLE ? null : function acGroup(state, g, pass, sink, zd, pair 
   if (!ans) ansStamp = null; else loadAns(sink.coding.model, ans, L);
   const kept = ans ? sink.kept ?? null : null, keep = !!(sink.counts && sink.keep);
   if (kept) {
-    if (!(kept.values instanceof Int32Array) || !(kept.ctxs instanceof Uint16Array) || kept.values.length !== kept.ctxs.length || kept.values.length > nTok) return false;
+    const n = kept.values.length;
+    if (!(kept.values instanceof Uint16Array) || !(kept.ctxs instanceof Uint16Array) || n !== kept.ctxs.length || n > nTok) return false;
     acResident = null;
-    u8.set(sink.coding.model.contextMap, AC_MAP);
-    i32.set(kept.values, L.VL >> 2); u16.set(kept.ctxs, L.RW >> 1);
-    simd.ctxIds(L.RW, L.ID, kept.values.length, AC_MAP);
+    u16.set(kept.values, L.VL >> 1); u16.set(kept.ctxs, L.EM >> 1);
+    simd.ctxIds(L.EM, L.ID, n, AC_MAP);
   } else {
     const ids = [comps[0], comps[1], comps[2]].map(cp => acIdentity(cp.coeffs ?? cp.packed)).concat([0, 1, 2].map(c => acIdentity(source[c])));
     const sameGroup = acResident?.g === g && acResident.bw === bw && acResident.bh === bh && acResident.ids.every((v, i) => v === ids[i]);
@@ -711,7 +780,7 @@ const acGroup = SAMPLE ? null : function acGroup(state, g, pass, sink, zd, pair 
           }
           const rows = Math.min(chunk.y1, bh) - chunk.y0;
           if (rows <= 0) continue;
-          for (let y = 0; y < rows; y++) i32[(held.offs >> 2) + y] = acRowStart(comps[c].packed, source[c], by0 + chunk.y0 + y, bx0, stride) - chunk.from;
+          for (let y = 0; y < rows; y++) i32[(held.offs >> 2) + y] = acRowStart(comps[c].packed, source[c], by0 + chunk.y0 + y, bx0, stride, comps[c].row0 ?? 0) - chunk.from;
           staged += simd.stageRows(chunk.at, chunk.val, chunk.cnt, held.offs, bw, rows, stride, bx0, STAGE_AT + staged, STAGE_VAL + 2 * staged, AC_COUNTS + c * blocks + chunk.y0 * bw);
         }
       } else if (!sameGroup) {
@@ -727,27 +796,25 @@ const acGroup = SAMPLE ? null : function acGroup(state, g, pass, sink, zd, pair 
     if (contexts.thresholds.length) { acBucketsZero = false; rows2d(u8, lumaBuckets, lumaW, bx0, by0, bw, bh, 1, AC_BUCKETS); }
     else if (!acBucketsZero) { u8.fill(0, AC_BUCKETS, AC_BUCKETS + 1024); acBucketsZero = true; }
     if (!zdLoaded) { u16.set(zd, AC_ZD >> 1); zdLoaded = true; }
-    if (ans) u8.set(sink.coding.model.contextMap, AC_MAP);
     if (codes) loadPrefix(sink.coding.model, codes, alphabet);
     set32([AC_COEFFS, AC_STRIDE, bw, bh, AC_COUNTS, AC_BUCKETS, AC_BLOCK_CTX, contexts.numDc, contexts.numCtxs, AC_ORDERS, AC_ZD, AC_NZ,
-      ans ? 2 : codes ? 1 : keep ? 3 : 0, HIST, TOUCHED + 4 * (acDeferred?.touched ?? 0), OVERFLOW, 0, 0, AC_MAP, AC_CONFIGS, AC_CODES, alphabet, OUT, w ? w.acc : 0, w ? w.pending : 0, 0,
-      ans ? L.VL : keep ? OUT : 0, ans ? L.ID : keep ? OUT + nTok * 4 : 0, 0], AC);
+      ans ? 2 : codes ? 1 : keep ? 3 : 0, HIST, TOUCHED + 4 * (acDeferred?.[4] ?? 0), OVERFLOW, 0, 0, AC_MAP, AC_CONFIGS, AC_CODES, alphabet, OUT, w ? w.acc : 0, w ? w.pending : 0, 0,
+      ans ? L.VL : keep ? OUT : 0, ans ? L.ID : keep ? OUT + nTok * 2 : 0, 0], AC);
     simd.acGroup(AC);
-    if (keep) { const n = i32[(AC >> 2) + 28]; sink.kept = keptTokens(i32.subarray(OUT >> 2, (OUT >> 2) + n), u16.subarray((OUT + nTok * 4) >> 1, ((OUT + nTok * 4) >> 1) + n)); }
+    if (keep) { const n = i32[(AC >> 2) + 28], v = u16.subarray(OUT >> 1, (OUT >> 1) + n), c = u16.subarray((OUT + nTok * 2) >> 1, ((OUT + nTok * 2) >> 1) + n); sink.kept = sink.keep === 'view' ? {values: v, ctxs: c} : keptTokens(v, c); }
   }
   if (ans) {
     const args = AC_CONFIGS + 4096 - 128, n = kept ? kept.values.length : i32[(AC >> 2) + 28];
     if (pair && !pair.args) {
-      const park = parkAt(L.VL), P_IDS = park + n * 4, P_RAWS = P_IDS + n + 8 & ~7, P_META = P_RAWS + n * 4,
-        P_EMITTED = P_META + n + 8 & ~7, P_OUT = P_EMITTED + n * 2 + 8 & ~7, P_END = P_OUT + n * 8 + 16;
-      if (P_END > 272 * 65536) return false;
+      const park = parkAt(L.VL), P_IDS = park + n * 2, P_EV = P_IDS + n + 15 & ~15, P_EV_END = P_EV + n * 8 + 16, P_OUT = P_EV_END, P_END = P_OUT + n * 8 + 16;
+      if (P_END > AC + 22020096) return false;
       grow(P_END);
-      u8.copyWithin(park, L.VL, L.VL + n * 4); u8.copyWithin(P_IDS, L.ID, L.ID + n);
-      pair.args = [park, P_IDS, n, ...L.tables, P_RAWS, P_META, P_EMITTED, P_OUT, w.acc, w.pending, 0, L.RC];
+      u8.copyWithin(park, L.VL, L.VL + n * 2); u8.copyWithin(P_IDS, L.ID, L.ID + n);
+      pair.args = [park, P_IDS, n, ...L.tables, P_EV_END, P_OUT, w.acc, w.pending, 0, 0, 1];
       pair.w = w; pair.out = P_OUT; pair.model = sink.coding.model;
       return 3;
     }
-    set32([L.VL, L.ID, n, ...L.tables, L.RW, L.MT, L.EM, OUT, w.acc, w.pending, 0, L.RC], args);
+    set32([L.VL, L.ID, n, ...L.tables, L.MT, OUT, w.acc, w.pending, 0, 0, 1], args);
     if (pair) {
       if (pair.model !== sink.coding.model) throw fault('JXL_INTERNAL', 'kernels:ac-group-model');
       const first = AC_CONFIGS + 4096 - 256;
@@ -760,16 +827,16 @@ const acGroup = SAMPLE ? null : function acGroup(state, g, pass, sink, zd, pair 
   }
   if (codes) return takePrefix(w, OUT), true;
   const counts = sink.counts, touched = i32[(AC >> 2) + 16], overflow = i32[(AC >> 2) + 17];
-  if (defer) acDeferred = {counts, hist: contexts.contexts, at: HIST, list: TOUCHED, touched: (acDeferred?.touched ?? 0) + touched};
+  if (defer) { acDeferred = [counts, contexts.contexts, HIST, TOUCHED, (acDeferred?.[4] ?? 0) + touched]; setArenaBusy(true); }
   else takeCounts(counts, HIST, TOUCHED, touched);
-  for (let i = 0; i < overflow; i++) counts.add(i32[(OVERFLOW >> 2) + 2 * i], i32[(OVERFLOW >> 2) + 2 * i + 1]);
+  for (let i = 0, p = OVERFLOW >> 2; i < overflow; i++, p += 2) counts.add(i32[p], i32[p + 1]);
   return true;
 };
 
 const GE_PLANE = P, GE_COUNTS = P + 131072, GE_TOUCHED = GE_COUNTS + 4 * 131105 + 12, GE_STATS = GE_TOUCHED + 262144;
-const GE_TAGS = GE_STATS + 16, GE_EXTRA = GE_TAGS + 262144, GE_FREQ = GE_EXTRA + 262144, GE_WIDE = align16(GE_FREQ + 4 * ALPHABET), GE_HASH = GE_WIDE + 262144, GE_END = GE_HASH + 1048576;
+const GE_TAGS = GE_STATS + 16, GE_EXTRA = GE_TAGS + 262144, GE_FREQ = GE_EXTRA + 262144, GE_WIDE = /* @__PURE__ */ align16(GE_FREQ + 4 * ALPHABET), GE_HASH = GE_WIDE + 262144, GE_END = GE_HASH + 1048576;
 
-const dcEvents = SAMPLE ? null : function dcEvents(planes) {
+const dcEvents = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function dcEvents(planes) {
   if (active !== 'simd' || planes.some(p => !(p.data instanceof Int16Array) || !(p.w > 0 && p.h > 0) || p.w * p.h > 65536 || p.data.length < p.w * p.h)) return null;
   dirty();
   return planes.map(({data, w, h}) => {
@@ -782,7 +849,7 @@ const dcEvents = SAMPLE ? null : function dcEvents(planes) {
   });
 };
 
-const dcPlan = SAMPLE ? null : function dcPlan(data, w, h, freq) {
+const dcPlan = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function dcPlan(data, w, h, freq) {
   if (active !== 'simd' || !(data instanceof Int16Array || data instanceof Int32Array) || !(w > 0 && h > 0) || w * h > 65536 || data.length < w * h || freq.length !== ALPHABET) return null;
   const n = w * h;
   let lo = data[0], hi = data[0];
@@ -812,7 +879,7 @@ const dcPlan = SAMPLE ? null : function dcPlan(data, w, h, freq) {
     literalPairs, literalPairsLen: p, lengths: u32.slice((GE_COUNTS >> 2) + 131072, (GE_COUNTS >> 2) + 131105)};
 };
 
-const planTokens = SAMPLE ? null : function planTokens(plan, config) {
+const planTokens = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function planTokens(plan, config) {
   const {tags, extra, used} = plan;
   if (active !== 'simd' || !(tags instanceof Uint32Array) || !(extra instanceof Uint32Array) || !isInt(used) || used < 0 || used > 65536 ||
       tags.length < used || extra.length < used || !(config.split >= 0 && config.split <= 30) || config.splitToken !== 2 ** config.split || !(config.msb >= 0 && config.lsb >= 0 && config.msb + config.lsb <= config.split)) return false;
@@ -824,7 +891,7 @@ const planTokens = SAMPLE ? null : function planTokens(plan, config) {
   return true;
 };
 
-const shape = SAMPLE ? null : function shape(freqs, last, total, omit, tables, headerAware) {
+const shape = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function shape(freqs, last, total, omit, tables, headerAware) {
   if (active !== 'simd' || !(last >= 3 && last <= 512) || !(total >= 1 && total <= 0xffffffff) || !(omit >= 0 && omit < last) || freqs.length < last) return null;
   sync();
   if (shapeEpoch !== retainEpoch || shapeTables !== tables) {
@@ -840,8 +907,9 @@ const shape = SAMPLE ? null : function shape(freqs, last, total, omit, tables, h
   return shift < 0 ? {none: true} : {counts: Uint16Array.from(i32.subarray(SH_BEST >> 2, (SH_BEST >> 2) + last)), shift, omit, bits: f64[(SH_ARGS + 40) >> 3]};
 };
 
-const opaqueBytes = SAMPLE || JPEG ? null : function opaqueBytes(rgba, samples = null) {
+const opaqueBytes = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : function opaqueBytes(rgba, samples = null) {
   if (active !== 'simd') return undefined;
+  if (!memory) createEngine(); takeArena(holder);
   dirty();
   if (isU8Like(rgba)) {
     for (let at = 0, band = R - P; at < rgba.length; at += band) {
@@ -851,6 +919,7 @@ const opaqueBytes = SAMPLE || JPEG ? null : function opaqueBytes(rgba, samples =
     }
     return true;
   }
+  if ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) return undefined;
   const mode = rgba instanceof Float32Array ? 2 : (rgba instanceof Uint16Array || typeof Float16Array === 'function' && rgba instanceof Float16Array) ? 1 : 0;
   if (!mode) return undefined;
   i32[P >> 2] = mode === 2 ? 0x3f800000 : samples?.exponentBits === 5 ? 0x3c00 : (1 << (samples?.bitDepth ?? 16)) - 1;
@@ -863,7 +932,7 @@ const opaqueBytes = SAMPLE || JPEG ? null : function opaqueBytes(rgba, samples =
   return true;
 };
 
-const captureOpaque = SAMPLE || JPEG ? null : function captureOpaque(data, width, x, y, w, h) {
+const captureOpaque = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : function captureOpaque(data, width, x, y, w, h) {
   for (let row = y, rows = w === width ? h : 1; row < y + h; row += rows) {
     const at = (row * width + x) * 4, op = opaqueBytes(data.subarray(at, at + rows * w * 4));
     if (op === undefined) throw fault('JXL_WASM', 'photo: SIMD kernels');
@@ -872,7 +941,7 @@ const captureOpaque = SAMPLE || JPEG ? null : function captureOpaque(data, width
   return true;
 };
 
-const nonzero = SAMPLE ? null : function nonzero(coeffs, from, end, natural) {
+const nonzero = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function nonzero(coeffs, from, end, natural) {
   if (active !== 'simd' || !(coeffs instanceof Int16Array) || from % 64 || (end - from) % 64) return false;
   dirty();
   const out = R + 131072;
@@ -886,7 +955,7 @@ const nonzero = SAMPLE ? null : function nonzero(coeffs, from, end, natural) {
   return true;
 };
 
-const group = SAMPLE || JPEG ? null : function group(w, targets, rgba, imageWidth, x0, y0, width, height, setup) {
+const group = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : function group(w, targets, rgba, imageWidth, x0, y0, width, height, setup) {
   dirty();
   const {channels, leaves, picture} = setup, n = width * height;
   if (setup.palette || setup.samples || setup.rct !== undefined || !isU8Like(rgba) || !isInt(channels) || channels < 1 || channels > 4 ||
@@ -926,18 +995,19 @@ const group = SAMPLE || JPEG ? null : function group(w, targets, rgba, imageWidt
   return true;
 };
 
-const screen = SAMPLE || JPEG ? null : function screen(plane, width, height, predictor, depth, emit, minLength = 7) {
+const screen = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || ((typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) && (typeof __RAPIER_JXL_UNSTEPPED__ === 'undefined' || !__RAPIER_JXL_UNSTEPPED__))) ? null : function screen(plane, width, height, predictor, depth, emit, minLength = 7) {
   dirty();
   const n = width * height;
   if (!(plane instanceof Int16Array || plane instanceof Int32Array) || !isInt(width) || !isInt(height) || width < 1 || height < 1 || plane.length < n ||
       ![0, 1, 2, 3, 5].includes(predictor) || ![4, 7].includes(minLength) || !isInt(depth) || depth < 0 || depth > 2147483647) return false;
-  const residual = P + n * 4, output = P + n * 8, head = P + n * 16, rows = head + 262144, map = rows + height * 4, capacity = 1 << (32 - Math.clz32(height * 2 - 1));
+  const p0 = arenaTop() > 4194304 ? align16(arenaTop()) : P;
+  const residual = p0 + n * 4, output = p0 + n * 8, head = p0 + n * 16, rows = head + 262144, map = rows + height * 4, capacity = 1 << (32 - Math.clz32(height * 2 - 1));
   grow(map + capacity * 8);
-  i32.set(plane.subarray(0, n), P >> 2);
-  simd.residual(P, width, height, predictor, 0, residual);
+  i32.set(plane.subarray(0, n), p0 >> 2);
+  simd.residual(p0, width, height, predictor, 0, residual);
   i32.fill(-1, head >> 2, (head + 262144) >> 2);
   i32.fill(-1, map >> 2, (map + capacity * 8) >> 2);
-  const count = simd.screen(residual, n, width, depth, head, P, rows, map, capacity - 1, output, minLength);
+  const count = simd.screen(residual, n, width, depth, head, p0, rows, map, capacity - 1, output, minLength);
   for (let i = output >> 2, stop = i + count * 2; i < stop; i += 2) {
     const v = i32[i] >>> 0, d = i32[i + 1];
     if (d) emit(0, v, d); else emit(v, 0, 0);
@@ -947,67 +1017,143 @@ const screen = SAMPLE || JPEG ? null : function screen(plane, width, height, pre
 
 const align8 = n => n + (-n & 7), RETAIN_BUDGET = 64 * 1048576;
 let residentTree = 0, trees = 0;
-const UNSPLIT = SAMPLE ? null : {live: () => true, peak: 0, allocate: () => null, release() {}, propose: (m, h, cb, keep = null) => (keep && (keep.handle = null), null)};
-const sampled = SAMPLE ? null : function sampled(count, kinds, alphabet, columns, symbolSets, table, rawPrice) {
-  if (!memory || !isSafe(count) || count < 0 || !kinds || kinds > 16 || symbolSets.length !== kinds || !isInt(alphabet) || alphabet < 1 || alphabet > 256 ||
-      !(table instanceof Float64Array) || table.length < count + 1 || !(rawPrice instanceof Float64Array) || rawPrice.length !== alphabet ||
+const UNSPLIT = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : {live: () => true, peak: 0, allocate: () => null, release() {}, propose: (m, h, cb, keep = null) => (keep && (keep.handle = null), null)};
+const sampled = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function sampled(count, kinds, alphabet, columns, symbolSets, table, rawPrice) {
+  if (!memory || !isSafe(count) || count < 0 || !kinds || kinds > 16 || symbolSets.length !== kinds || !isInt(alphabet) || alphabet < 0 || alphabet > 256 ||
+      !(table instanceof Float64Array) || table.length < count + 1 || !(rawPrice instanceof Float64Array) || (alphabet ? rawPrice.length !== alphabet : rawPrice.length < 256) ||
       symbolSets.some(s => !(s instanceof Uint8Array) || s.length !== count)) return null;
   let maxCuts = 0;
   for (const col of columns) {
     if (!(col.indices instanceof Uint8Array) || col.indices.length !== count || col.cuts.length > 255) return null;
     maxCuts = Math.max(maxCuts, col.cuts.length);
   }
-  const arena = () => {
+  let alphabetChecked = false;
+  if (!alphabet) {
+    let maxSym = 0;
+    if (count > 0 && active === 'simd' && !acDeferred) {
+      dirty();
+      const band = R - P;
+      for (let c = 0; c < kinds; c++) {
+        const sym = symbolSets[c];
+        for (let at = 0; at < count; at += band) {
+          const len = Math.min(band, count - at);
+          u8.set(sym.subarray(at, at + len), P);
+          const m = simd.bytesMax(P, len, 0);
+          if (m > maxSym) maxSym = m;
+        }
+      }
+    } else {
+      for (let c = 0; c < kinds; c++) { const sym = symbolSets[c]; for (let i = 0; i < count; i++) if (sym[i] > maxSym) maxSym = sym[i]; }
+    }
+    alphabet = maxSym + 1;
+    rawPrice = rawPrice.subarray(0, alphabet);
+    alphabetChecked = true;
+  }
+  const arena = inBump => {
     takeArena(holder);
-    acClean = false; ansStamp = null; zdLoaded = false; acBucketsZero = false; tileBand = null; acResident = null; vbStrip = null; s2cPrepLoaded = -1; shapeEpoch = -1;
+    acClean = false; ansStamp = null; zdLoaded = false; acBucketsZero = false; tileBand = null; acResident = null; vbStrip = null; shapeEpoch = -1;
+    if (!inBump) { vbLoaded = -1; s2cPrepLoaded = -1; }
     sync();
   };
-  if (count < 64 || !maxCuts) return {...UNSPLIT, rootHistograms() {
-    arena(); retainEpoch++;
-    const band = 32768, binsAt = P + band;
+  if (count < 64 || !maxCuts) return {...UNSPLIT, alphabet, rootHistograms() {
+    const p0 = arenaTop() > 4194304 ? align16(arenaTop()) : P, band = 32768, binsAt = p0 + band;
+    arena(p0 >= 4194304);
+    if (p0 < 4194304) retainEpoch++;
+    grow(binsAt + 1024);
     return symbolSets.map(symbols => {
       const bins = i32.subarray(binsAt >>> 2, (binsAt >>> 2) + 256);
       bins.fill(0);
-      for (let at = 0; at < count; at += band) { const part = symbols.subarray(at, at + band); u8.set(part, P); simd.bytesMax(P, part.length, binsAt); }
+      for (let at = 0; at < count; at += band) { const part = symbols.subarray(at, at + band); u8.set(part, p0); simd.bytesMax(p0, part.length, binsAt); }
       return Uint32Array.from(bins.subarray(0, alphabet));
     });
   }};
-  const C = columns.length, bins = maxCuts + 1, cells = kinds * alphabet, histBytes = align8(cells * 4);
-  const resSym = align16(P), resIdx = resSym + 16 * count, cutsAt = align8(resIdx + C * count), tableAt = align8(cutsAt + C * 4);
-  const rawAt = tableAt + (count + 1) * 8, membersAt = align8(rawAt + alphabet * 8), arenaMembersAt = align8(membersAt + count * 4);
-  const symbolsAt = align16(arenaMembersAt + count * 4), lowAt = symbolsAt, highAt = lowAt + count * 4;
-  const indicesAt = align16(symbolsAt + 16 * count), histAt = align8(indicesAt + count), outAt = align8(histAt + cells * 4);
-  const scratch = align16(outAt + 64 + kinds * 36), stateBytes = kinds * 32 + align16(cells * 4);
-  const splitAt = align8(scratch + stateBytes + align16(bins * cells * 4) + (2 * bins + 2) * 4);
-  const clMetaAt = align8(splitAt + cells * 8), clFreqAt = clMetaAt + 6144, clParamsAt = clFreqAt + 1024 * alphabet;
-  const clPropMetaAt = clParamsAt + 64, clNzValAt = clPropMetaAt + 1152, clNzSymAt = clNzValAt + 144 * alphabet;
-  const histPoolAt = align16(CLUSTERED_TREES ? clNzSymAt + 36 * alphabet : clMetaAt);
-  let arenaSlots = 0, needed = histPoolAt, blockBytes = 0;
-  columns.forEach(c => { blockBytes += c.cuts.length ? (c.cuts.length + 1) * cells * 4 : 0; });
+  const C = columns.length, pack16 = C > 1 && C <= 16, bins = maxCuts + 1, cells = kinds * alphabet, histBytes = align8(cells * 4);
+  const idxCap = pack16 ? Math.max(count, 16 * align16(Math.min(count, 65536)) + 32) : count, stateBytes = kinds * 32 + align16(cells * 4);
+  let treeBase = -1, resSym = 0, resIdx = 0, resIdx16 = 0, cutsAt = 0, orderAt = 0, tableAt = 0, rawAt = 0, membersAt = 0, arenaMembersAt = 0,
+    symbolsAt = 0, lowAt = 0, highAt = 0, indicesAt = 0, histAt = 0, outAt = 0, scratch = 0, splitAt = 0,
+    clMetaAt = 0, clFreqAt = 0, clParamsAt = 0, clPropMetaAt = 0, clNzValAt = 0, clNzSymAt = 0, histPoolAt = 0,
+    arenaSlots = 0, needed = 0, blockBytes = 0, base = 0;
+  const colBlockOff = new Int32Array(C), colPriors = new Float64Array(C), colWins = new Float64Array(C), activeCols = [];
+  columns.forEach((c, k) => {
+    colBlockOff[k] = blockBytes;
+    const nc = c.cuts.length;
+    if (nc) {
+      blockBytes += (nc + 1) * cells * 4;
+      const p = c.property;
+      colPriors[k] = p === 15 || (p >= 16 && (p & 2)) ? 1.0 : (p >= 9 && p <= 14) || p >= 16 ? 0.5 : 0.1;
+      activeCols.push(k);
+    }
+  });
+  const placeTree = b => {
+    treeBase = b;
+    resSym = b; resIdx = resSym + 16 * count; resIdx16 = pack16 ? align16(resIdx + C * count) : 0;
+    cutsAt = align8(pack16 ? resIdx16 + 16 * count : resIdx + C * count); orderAt = align8(cutsAt + C * 4); tableAt = align8(orderAt + C * 8);
+    rawAt = tableAt + (count + 1) * 8; membersAt = align8(rawAt + alphabet * 8); arenaMembersAt = align8(membersAt + count * 4);
+    symbolsAt = align16(arenaMembersAt + count * 4); lowAt = symbolsAt; highAt = lowAt + count * 4;
+    indicesAt = align16(symbolsAt + 16 * count); histAt = align8(indicesAt + idxCap); outAt = align8(histAt + cells * 4);
+    scratch = align16(outAt + 64 + kinds * 36);
+    splitAt = align8(scratch + Math.max(512, stateBytes + align16(bins * cells * 4) + (2 * bins + 2) * 4));
+    clMetaAt = align8(splitAt + cells * 8); clFreqAt = clMetaAt + 6144; clParamsAt = clFreqAt + 1024 * alphabet;
+    clPropMetaAt = clParamsAt + 64; clNzValAt = clPropMetaAt + 1152; clNzSymAt = clNzValAt + 144 * alphabet;
+    histPoolAt = align16((!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? clNzSymAt + 36 * alphabet : clMetaAt);
+    needed = histPoolAt + arenaSlots * histBytes; base = Math.ceil(needed / 64) * 64;
+  };
+  placeTree(arenaTop() > 4194304 ? align16(arenaTop()) : align16(P));
   const id = ++trees, slots = Math.floor(RETAIN_BUDGET / blockBytes);
-  let base = Math.ceil(needed / 64) * 64, epoch = -1, generation = 0, free = [], siblingSlot = 0, siblingBusy = false, peak = 0, clusterEpoch = -1, lastSplitProp = null, freeHistSlots = [], identityMembers = false;
+  let epoch = -1,
+  colOrder = Int32Array.from(activeCols);
+  const syncOrder = () => {
+    if (!(residentTree === id && epoch === retainEpoch)) return;
+    sync();
+    for (let idx = 0, base32 = orderAt >>> 2; idx < colOrder.length; idx++) {
+      const k = colOrder[idx];
+      i32[base32 + idx * 2] = k;
+      i32[base32 + idx * 2 + 1] = colBlockOff[k];
+    }
+  };
+  const resetOrder = () => { colWins.fill(0); colOrder.set(activeCols); sortOrder(); };
+  const sortOrder = () => {
+    for (let i = 1; i < colOrder.length; i++) {
+      const ki = colOrder[i], ri = (colWins[ki] + colPriors[ki]) / columns[ki].cuts.length;
+      let j = i - 1;
+      while (j >= 0) {
+        const kj = colOrder[j], rj = (colWins[kj] + colPriors[kj]) / columns[kj].cuts.length;
+        if (rj > ri || (rj === ri && kj < ki)) break;
+        colOrder[j + 1] = kj;
+        j--;
+      }
+      colOrder[j + 1] = ki;
+    }
+    syncOrder();
+  };
+  let generation = 0, free = [], siblingSlot = 0, siblingBusy = false, peak = 0, clusterEpoch = -1, lastSplitProp = null, freeHistSlots = [], identityMembers = false;
+  resetOrder();
   const ensureLive = () => {
-    if (tree.live()) return;
+    const wantBase = arenaTop() > 4194304 ? align16(arenaTop()) : align16(P);
+    if (tree.live() && treeBase >= wantBase) return;
+    if (wantBase !== treeBase) placeTree(wantBase);
     if (!tryGrow(needed)) throw fault('JXL_MEMORY', 'learned tree: grow failed');
     for (let c = 0; c < kinds; c++) u8.set(symbolSets[c], symbolsAt + c * count);
     for (let k = 0; k < C; k++) { u8.set(columns[k].indices, resIdx + k * count); i32[(cutsAt >>> 2) + k] = columns[k].cuts.length; }
-    if (simd.bytesMax(symbolsAt, kinds * count, 0) >= alphabet || columns.some((c, k) => simd.bytesMax(resIdx + k * count, count, 0) > c.cuts.length)) throw declined('sampled');
+    if ((!alphabetChecked && simd.bytesMax(symbolsAt, kinds * count, 0) >= alphabet) || columns.some((c, k) => simd.bytesMax(resIdx + k * count, count, 0) > c.cuts.length)) throw declined('sampled');
     simd.sampledSplit(resSym, symbolsAt, count, 0, 0, kinds, 0, -1, 0, 0, 0, 0, 0, 0);
+    if (pack16) simd.sampledSplit(resIdx16, resIdx, count, 0, 0, C, 0, -1, 0, 0, 0, 0, 0, 0);
     f64.set(table.subarray(0, count + 1), tableAt >>> 3); f64.set(rawPrice, rawAt >>> 3);
     residentTree = id; epoch = retainEpoch; generation++; clusterEpoch = -1; lastSplitProp = null; siblingBusy = false;
+    syncOrder();
     siblingSlot = slots >= 2 ? base : 0;
     const nFree = slots >= 2 ? slots - 1 : slots;
     free = Array.from({length: nFree}, (_, s) => base + (slots - 1 - s) * blockBytes);
   };
-  const resident = () => { arena(); ensureLive(); };
+  const resident = () => { const wantBase = arenaTop() > 4194304 ? align16(arenaTop()) : align16(P); arena(Math.max(treeBase, wantBase) >= 4194304); ensureLive(); };
   const writeStatEntry = (idx, st, nz) => {
     const m32 = (clPropMetaAt >>> 2) + idx * 8, m64 = (clPropMetaAt >>> 3) + idx * 4, len = st.nzSym.length;
     f64[m64] = st.bits; f64[m64 + 1] = st.raw; i32[m32 + 4] = st.total; i32[m32 + 5] = st.used; i32[m32 + 6] = nz; i32[m32 + 7] = len;
     if (len) { u8.set(st.nzSym, clNzSymAt + nz); i32.set(st.nzVal, (clNzValAt >>> 2) + nz); }
     return nz + len;
   };
-  const sweep = (nm, tot, nh, par, sib, sav, sides, lim) =>
-    simd.sampledNode(resSym, resIdx, count, nm, tot, kinds, alphabet, C, cutsAt, nh, tableAt, rawAt, symbolsAt, indicesAt, scratch, outAt, par, sib, sav, sides, lim);
+  const sweep = (nm, tot, nh, par, sib, sav, sides, lim, ord = 0, cols = C) =>
+    simd.sampledNode(resSym, resIdx, pack16 && tot <= 65536 && !ord ? resIdx16 : 0, count, nm, tot, kinds, alphabet, cols, cutsAt, nh, tableAt, rawAt, symbolsAt, indicesAt, scratch, outAt, par, sib, sav, sides, lim, ord);
   const searchNode = (nm, tot, nh, keep, resNode, lim) => {
     if (keep) keep.handle = null;
     const parent = keep?.parent, sibling = keep?.sibling;
@@ -1016,12 +1162,13 @@ const sampled = SAMPLE ? null : function sampled(count, kinds, alphabet, columns
     if (save && !derive && !(resNode && keep.transient)) for (const col of columns) if (col.cuts.length && tot * 4 <= (col.cuts.length + 1) * alphabet) { save = false; break; }
     const inherited = save && derive && keep.reuseParent && !parent.transient ? parent : null;
     const handle = inherited || (save ? tree.allocate(!!keep.transient) || (resNode && keep.forSibling ? tree.allocate(true) : null) : null);
-    const k = sweep(nm, tot, nh, derive ? parent.at : 0, derive && sibling ? sibling.at : 0, handle ? handle.at : 0, splitAt, lim);
+    const ordered = colOrder.length > 1;
+    const k = sweep(nm, tot, nh, derive ? parent.at : 0, derive && sibling ? sibling.at : 0, handle ? handle.at : 0, splitAt, lim, ordered ? orderAt : 0, ordered ? colOrder.length : C);
     if (k === -2) { if (!inherited) tree.release(handle); throw declined('sampled'); }
     if (keep) keep.handle = handle;
     return k;
   };
-  const uploadNode = (members, histograms, choiceBits) => {
+  const uploadNode = !(typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) ? null : (members, histograms, choiceBits) => {
     const total = members.length;
     if (!(members instanceof Uint32Array) || total < 64 || total > count || histograms.length !== kinds ||
         histograms.some(h => !(h instanceof Uint32Array) || h.length !== alphabet) || !isSafe(choiceBits)) throw declined('sampled');
@@ -1031,7 +1178,7 @@ const sampled = SAMPLE ? null : function sampled(count, kinds, alphabet, columns
   };
   const splitResult = (k, bin, loS, hiS, loB, hiB, cb) => ({gain: cb - loB - hiB, column: columns[k], k, bin, lo: {selected: loS, bits: loB}, hi: {selected: hiS, bits: hiB}});
   const sweepResult = (k, cb) => k < 0 ? null : (sync(), splitResult(k, i32[(outAt + 4) >>> 2], i32[(outAt + 8) >>> 2], i32[(outAt + 12) >>> 2], f64[(outAt + 16) >>> 3], f64[(outAt + 24) >>> 3], cb));
-  const taken = (total, best, fresh) => {
+  const taken = !(typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) ? null : (total, best, fresh) => {
     if (best.gain <= 0) return best;
     const below = simd.sampledSplit(resSym, resIdx, count, membersAt, total, kinds, alphabet, best.k, best.bin, lowAt, highAt, fresh ? histAt : 0, fresh ? splitAt : 0, fresh);
     sync();
@@ -1042,8 +1189,9 @@ const sampled = SAMPLE ? null : function sampled(count, kinds, alphabet, columns
     return lastSplitProp = best;
   };
   const tree = {
+    alphabet,
     cells: blockBytes >>> 2,
-    live: () => residentTree === id && epoch === retainEpoch,
+    live: () => residentTree === id && epoch === retainEpoch && treeBase >= (arenaTop() > 4194304 ? align16(arenaTop()) : align16(P)),
     get peak() { return peak; },
     allocate(transient = false) {
       if (!tree.live()) return null;
@@ -1060,8 +1208,12 @@ const sampled = SAMPLE ? null : function sampled(count, kinds, alphabet, columns
       return {at, generation, transient: false};
     },
     release(handle) { if (handle && handle.generation === generation && tree.live()) { if (handle.transient) siblingBusy = false; else free.push(handle.at); } },
+    recordWin(k) {
+      if (k >= 0 && k < C && columns[k].cuts.length) { colWins[k] += 1; sortOrder(); }
+    },
     initArena(maxLeaves) {
-      arenaSlots = Math.max(8, maxLeaves * 3 + 8); needed = histPoolAt + arenaSlots * histBytes; base = Math.ceil(needed / 64) * 64;
+      resetOrder(); sortOrder();
+      arenaSlots = Math.max(8, maxLeaves * 3 + 8); placeTree(arenaTop() > 4194304 ? align16(arenaTop()) : align16(P));
       residentTree = 0; resident(); freeHistSlots = [];
       for (let s = arenaSlots - 1; s >= 1; s--) freeHistSlots.push(s);
       simd.sampledSplit(resSym, 0, count, 0, 0, kinds, alphabet, -2, 0, arenaMembersAt, 0, 0, histPoolAt, 0);
@@ -1069,12 +1221,12 @@ const sampled = SAMPLE ? null : function sampled(count, kinds, alphabet, columns
     },
     freeHistSlot(slot) { if (slot >= 0) freeHistSlots.push(slot); },
     histSlotSubarray(slot, c) { sync(); const s = ((histPoolAt + slot * histBytes) >>> 2) + c * alphabet; return u32.subarray(s, s + alphabet); },
-    readArenaMembers: TREE_STEPS || TREE_DEVICE ? (off, len) => (sync(), u32.slice((arenaMembersAt >>> 2) + off, (arenaMembersAt >>> 2) + off + len)) : undefined,
-    readArenaHistograms: TREE_STEPS || TREE_DEVICE ? slot => {
+    readArenaMembers: (typeof __RAPIER_JXL_UNSTEPPED__ === 'undefined' || !__RAPIER_JXL_UNSTEPPED__) || (typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) ? (off, len) => (sync(), u32.slice((arenaMembersAt >>> 2) + off, (arenaMembersAt >>> 2) + off + len)) : undefined,
+    readArenaHistograms: (typeof __RAPIER_JXL_UNSTEPPED__ === 'undefined' || !__RAPIER_JXL_UNSTEPPED__) || (typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) ? slot => {
       sync(); const s = (histPoolAt + slot * histBytes) >>> 2;
       return Array.from({length: kinds}, (_, c) => u32.slice(s + c * alphabet, s + (c + 1) * alphabet));
     } : undefined,
-    loadArenaState: !TREE_STEPS ? undefined : items => {
+    loadArenaState: !(typeof __RAPIER_JXL_UNSTEPPED__ === 'undefined' || !__RAPIER_JXL_UNSTEPPED__) ? undefined : items => {
       identityMembers = false; freeHistSlots = []; sync();
       let cursor = 0, nextSlot = 0;
       const putHist = h => { const slot = nextSlot++; for (let c = 0; c < kinds; c++) i32.set(h[c], ((histPoolAt + slot * histBytes) >>> 2) + c * alphabet); return slot; };
@@ -1104,12 +1256,12 @@ const sampled = SAMPLE ? null : function sampled(count, kinds, alphabet, columns
     peelArena(parentHandle, offset, total, histSlot) {
       if (parentHandle?.generation === generation && total > 0) { resident(); sweep(arenaMembersAt + offset * 4, total, histPoolAt + histSlot * histBytes, parentHandle.at, 0, 0, -1, 0); }
     },
-    propose: !TREE_DEVICE ? undefined : (members, histograms, choiceBits, keep = null) => {
+    propose: !(typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) ? undefined : (members, histograms, choiceBits, keep = null) => {
       uploadNode(members, histograms, choiceBits); lastSplitProp = null;
       const best = sweepResult(searchNode(membersAt, members.length, histAt, keep, false, Infinity), choiceBits);
       return best ? taken(members.length, best, 0) : null;
     },
-    split: !TREE_DEVICE ? undefined : (members, histograms, choiceBits, record) => {
+    split: !(typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) ? undefined : (members, histograms, choiceBits, record) => {
       uploadNode(members, histograms, choiceBits);
       if (!record) return null;
       const {column: k, bin, loSelected, hiSelected, loBits, hiBits} = record;
@@ -1117,7 +1269,7 @@ const sampled = SAMPLE ? null : function sampled(count, kinds, alphabet, columns
           hiSelected >= 0 && hiSelected < kinds && isSafe(loBits) && isSafe(hiBits))) throw declined('sampled');
       return taken(members.length, splitResult(k, bin, loSelected, hiSelected, loBits, hiBits, choiceBits), 1);
     },
-    finish: !TREE_DEVICE ? undefined : (members, histograms, choiceBits, counts) => {
+    finish: !(typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) ? undefined : (members, histograms, choiceBits, counts) => {
       resident();
       if (!(counts instanceof Uint32Array) || counts.length * 4 !== blockBytes) throw declined('sampled');
       const parent = tree.allocate(), zero = parent && tree.allocate();
@@ -1135,7 +1287,7 @@ const sampled = SAMPLE ? null : function sampled(count, kinds, alphabet, columns
         return tree.propose(members, histograms, choiceBits, {parent, sibling: zero});
       } finally { tree.release(parent); tree.release(zero); }
     },
-    scoreCluster: !CLUSTERED_TREES ? null : (st, item, prop, getPairStats) => {
+    scoreCluster: !(!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : (st, item, prop, getPairStats) => {
       resident();
       const {clusters, maxClusters, scale, histBase, histSym, splitCost} = st, K = clusters.length;
       if (clusterEpoch !== st.epoch) {
@@ -1179,15 +1331,15 @@ const sampled = SAMPLE ? null : function sampled(count, kinds, alphabet, columns
   return tree;
 };
 
-const SG = 4194304, sgOrderAt = new Int32Array(81), SG_CH = [1, 0, 2];
-const strategyLayout = SAMPLE || UPLOAD || JPEG ? null : function strategyLayout(state, g, pass, nzContext, freqContext, orderOf, base) {
+const SG = 4194304, sgOrderAt = /* @__PURE__ */ new Int32Array(81), SG_CH = [1, 0, 2];
+const strategyLayout = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : function strategyLayout(state, g, pass, nzContext, freqContext, orderOf, base) {
   const {authoredOrderPasses, groupsX, strategyData, map, contexts, lumaBuckets, lumaW} = state;
-  const blocks = strategyData?.groups[g], passes = CAPTURE_PHOTO ? null : state.progression?.passes;
+  const blocks = strategyData?.groups[g], passes = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : state.progression?.passes;
   if (active !== 'simd' || !blocks || nzContext.length !== 64 || freqContext.length !== 64 || blocks.length * 3 > 3072) return null;
   const authored = authoredOrderPasses?.[pass], bucketed = contexts.thresholds.length > 0, bx0 = g % groupsX * 32, by0 = (g / groupsX | 0) * 32;
   const NZ = base + 512, RECS = NZ + 12288, ORDERS = RECS + 3072 * 44;
   sgOrderAt.fill(0);
-  const orders = [], meta = blocks._meta, slab = blocks._slab, natOrders = blocks._orders;
+  const orders = [], meta = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? blocks._meta : null, slab = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? blocks._slab : null, natOrders = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? blocks._orders : null;
   let at = ORDERS, levels = 0;
   const regOrders = (id, fallback) => {
     const id3 = id * 3;
@@ -1201,7 +1353,7 @@ const strategyLayout = SAMPLE || UPLOAD || JPEG ? null : function strategyLayout
       sgOrderAt[id3 + c] = off;
     }
   };
-  if (meta && slab && natOrders) {
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && meta && slab && natOrders) {
     levels = slab.length;
     for (let p = 0; p < meta.length; p += 7) regOrders(meta[p], natOrders[meta[p]]);
   } else for (const b of blocks) { levels += b.size * 3; regOrders(b.id, b.order); }
@@ -1220,7 +1372,7 @@ const strategyLayout = SAMPLE || UPLOAD || JPEG ? null : function strategyLayout
     rec += 11; count++;
   };
   const ctxOf = (c, bucket, ordId) => fastCtx ? ctxMap[((c < 2 ? c ^ 1 : 2) * 13 + ordId) * numDc + bucket] : contexts.contextOf(c, bucket, ordId);
-  if (meta && slab && natOrders) {
+  if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && meta && slab && natOrders) {
     i32.set(slab, LV >> 2);
     for (let p = 0; p < meta.length; p += 7) {
       const id = meta[p], bx = meta[p + 1], by = meta[p + 2], bw = meta[p + 3], bh = meta[p + 4], area = meta[p + 5], size = meta[p + 6];
@@ -1245,20 +1397,20 @@ const strategyLayout = SAMPLE || UPLOAD || JPEG ? null : function strategyLayout
   return {n: simd.sgFill(RECS, count, contexts.numCtxs, base, NZ, CTX, VAL, passes ? PASSES : 0, pass), ctx: CTX, val: VAL, levels};
 };
 
-const strategyFill = SAMPLE || UPLOAD || JPEG ? null : function strategyFill(state, g, pass, nzContext, freqContext, orderOf, ctxs, values) {
+const strategyFill = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : function strategyFill(state, g, pass, nzContext, freqContext, orderOf, ctxs, values) {
   dirty();
-  const laid = strategyLayout(state, g, pass, nzContext, freqContext, orderOf, SG);
+  const laid = strategyLayout(state, g, pass, nzContext, freqContext, orderOf, Math.max(SG, (arenaTop() + 15) & ~15));
   if (!laid || laid.n > ctxs.length) return null;
   ctxs.set(i32.subarray(laid.ctx >> 2, (laid.ctx >> 2) + laid.n)); values.set(i32.subarray(laid.val >> 2, (laid.val >> 2) + laid.n));
   return laid.n;
 };
 
-const strategyWrite = SAMPLE || UPLOAD || JPEG ? null : function strategyWrite(state, g, pass, nzContext, freqContext, orderOf, coding, w) {
+const strategyWrite = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : function strategyWrite(state, g, pass, nzContext, freqContext, orderOf, coding, w) {
+  syncAc();
   const model = coding.model, blocks = state.strategyData?.groups[g], kind = model?.kind;
   if (active !== 'simd' || !blocks || (kind !== 'ans' && kind !== 'prefix') || model.histograms.length > 256 || model.contextMap.length > 8192 ||
       !acceptableWriter(w) || kind === 'ans' && model.histograms.some(h => !(h.reverse instanceof Uint16Array) || h.reverse.length !== 4096)) return false;
-  let levels = 0;
-  for (const b of blocks) levels += 3 * b.size;
+  const levels = (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && blocks._slab) ? blocks._slab.length : blocks.reduce((s, b) => s + 3 * b.size, 0);
   const nTok = levels + 3072;
   if (kind === 'prefix') {
     const codes = model.histograms, alphabet = Math.max(...codes.map(h => h.code.lengths.length));
@@ -1282,12 +1434,15 @@ const strategyWrite = SAMPLE || UPLOAD || JPEG ? null : function strategyWrite(s
   i32[(AC >> 2) + 12] = 2; i32[(AC >> 2) + 18] = AC_MAP; i32[(AC >> 2) + 26] = L.VL; i32[(AC >> 2) + 27] = L.ID;
   simd.acTokens(AC, laid.ctx, laid.val, laid.n);
   const args = AC_CONFIGS + 4096 - 128;
-  set32([L.VL, L.ID, i32[(AC >> 2) + 28], ...L.tables, L.RW, L.MT, L.EM, L.OUT, w.acc, w.pending, 0, L.RC], args);
+  set32([L.VL, L.ID, i32[(AC >> 2) + 28], ...L.tables, L.MT, L.OUT, w.acc, w.pending, 0, 0, 0], args);
   simd.ansFlush(args);
   return takeFlushed(w, args, L.OUT), 2;
 };
 
-const XYB_AT = 4194304, XY_LIN = XYB_AT + 4113 * 8, XY_MIX = XY_LIN + 6144, XY_KEYS = XY_MIX + 128, XY_VALS = XY_KEYS + 524288, XY_ROWS = XY_VALS + 24 * 131072;
+let XYB_AT = 4194304, XY_LIN = XYB_AT + 4113 * 8, XY_MIX = XY_LIN + 6144, XY_KEYS = XY_MIX + 128, XY_VALS = XY_KEYS + 524288, XY_ROWS = XY_VALS + 24 * 131072;
+const setXybBase = b => {
+  XYB_AT = b; XY_LIN = XYB_AT + 4113 * 8; XY_MIX = XY_LIN + 6144; XY_KEYS = XY_MIX + 128; XY_VALS = XY_KEYS + 524288; XY_ROWS = XY_VALS + 24 * 131072;
+};
 const setupXyb = (roots, lin, mix, layout, curveAt, lumaWeights, weightsAt) => {
   f64.set(roots, XYB_AT >> 3);
   if (lin) for (let c = 0; c < 3; c++) f64.set(lin[c], (XY_LIN >> 3) + c * 256);
@@ -1299,18 +1454,20 @@ const setupXyb = (roots, lin, mix, layout, curveAt, lumaWeights, weightsAt) => {
   return [layout.mode | (lumaWeights ? 8 : 0), layout.mode === 2 ? curveAt : XY_LIN];
 };
 
-const xybPlanesKernel = SAMPLE || JPEG ? null : function xybPlanesKernel(data, width, height, W, H, planes, roots, linear, mix, bias, rootBias, gab = null, signed = false, samples = null) {
+const xybPlanesKernel = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : function xybPlanesKernel(data, width, height, W, H, planes, roots, linear, mix, bias, rootBias, gab = null, signed = false, samples = null) {
+  setXybBase(Math.max(4194304, (arenaTop() + 15) & ~15));
   const layout = sampleLayout(data, samples, signed);
   const lin = layout?.mode <= 1 ? (Array.isArray(linear) ? linear : [linear, linear, linear]) : null;
   if (active !== 'simd' || !layout || data.length !== width * height * 4 || roots.length !== 4113 || (lin && (lin.length !== 3 || lin.some(t => t.length !== 256))) ||
-      mix.length !== 9 || W < width || H < height || (planes ? planes.some(p => !(p instanceof Float64Array) || p.length !== W * H) : !samples?.weights)) return false;
-  const bpe = layout.bpe, curveBytes = layout.mode === 2 ? layout.curve.byteLength : 0, lumaWeights = samples?.weights ?? null;
+      mix.length !== 9 || W < width || H < height || (planes ? planes.some(p => !isF64Plane(p) || p.length !== W * H) : !samples?.weights)) return false;
+  const bpe = layout.bpe, curveBytes = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && layout.mode === 2 ? layout.curve.byteLength : 0, lumaWeights = samples?.weights ?? null;
   const curveAt = XY_ROWS, weightsAt = curveAt + curveBytes, stripsAt = weightsAt + (lumaWeights ? 8192 : 0);
   if (gab) {
     const {weights, iterations, boost} = gab;
     if (!planes || boost !== 1 && !simd.gabBoost || W < 8 || W % 2 || !isInt(iterations) || iterations < 1 || iterations > 16 || weights.length !== 3) return false;
     const rowBytes = W * 8, perRow = width * bpe + 4 * rowBytes, ringBytes = 2 * rowBytes;
-    const rows = Math.min(H, Math.max(16 + 2 * iterations, Math.floor((272 * 65536 - stripsAt - ringBytes - 32) / perRow))), keep = rows === H ? H : rows - 2 * iterations;
+    const xybCap = XYB_AT + (W >= 3200 ? 0 : 13631488);
+    const rows = Math.min(H, Math.max(16 + 2 * iterations, Math.floor((xybCap - stripsAt - ringBytes - 32) / perRow))), keep = rows === H ? H : rows - 2 * iterations;
     const planesAt = align16(stripsAt + rows * width * bpe), workAt = planesAt + 3 * rows * rowBytes, ringAt = workAt + rows * rowBytes, end = ringAt + ringBytes;
     if (end > memory.buffer.byteLength && data.buffer === memory.buffer) { data = data.slice(); layout.bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength); }
     grow(end); dirty(0, 1);
@@ -1329,13 +1486,15 @@ const xybPlanesKernel = SAMPLE || JPEG ? null : function xybPlanesKernel(data, w
           simd.gab(workAt, orig, ringAt, W, n, w1, w2, norm);
           if (!i && boost !== 1) simd.gabBoost(workAt, orig, n * W, boost);
         }
-        planes[c].set(f64.subarray((workAt >> 3) + (a - from) * W, (workAt >> 3) + (b - from) * W), a * W);
+        const dst = planes[c];
+        if (dst.arenaHandle || dst.buffer === memory.buffer) u8.copyWithin(dst.byteOffset + a * rowBytes, workAt + (a - from) * rowBytes, workAt + (b - from) * rowBytes);
+        else dst.set(f64.subarray((workAt >> 3) + (a - from) * W, (workAt >> 3) + (b - from) * W), a * W);
       }
     }
     if (lumaWeights) samples.reading = f64[(XY_MIX + 80) >> 3];
     return true;
   }
-  const perRow = width * bpe + (planes ? 3 * W * 8 : 0), rows = Math.min(height, Math.max(1, Math.floor((272 * 65536 - stripsAt - 16) / perRow)));
+  const perRow = width * bpe + (planes ? 3 * W * 8 : 0), rows = Math.min(height, Math.max(1, Math.floor((XYB_AT + 13631488 - stripsAt - 16) / perRow)));
   const end = stripsAt + align16(rows * width * bpe) + (planes ? 3 * rows * W * 8 : 0) + 16;
   if (end > memory.buffer.byteLength && data.buffer === memory.buffer) { data = data.slice(); layout.bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength); }
   grow(end); dirty(0, 1);
@@ -1345,35 +1504,55 @@ const xybPlanesKernel = SAMPLE || JPEG ? null : function xybPlanesKernel(data, w
     u8.set(layout.bytes.subarray(y * width * bpe, (y + n) * width * bpe), stripsAt);
     if (lumaWeights) { i32[(XY_MIX + 92) >> 2] = 0; i32[(XY_MIX + 96) >> 2] = n; }
     simd.xybRows(stripsAt, width, n, W, XYB_AT, linPtr, XY_MIX, bias, rootBias, XY_KEYS, XY_VALS, out, mode);
-    if (planes) for (let c = 0; c < 3; c++) planes[c].set(f64.subarray((out >> 3) + c * n * W, (out >> 3) + (c + 1) * n * W), y * W);
+    if (planes) for (let c = 0; c < 3; c++) {
+      const dst = planes[c];
+      if (dst.arenaHandle || dst.buffer === memory.buffer) u8.copyWithin(dst.byteOffset + y * W * 8, out + c * n * W * 8, out + (c + 1) * n * W * 8);
+      else dst.set(f64.subarray((out >> 3) + c * n * W, (out >> 3) + (c + 1) * n * W), y * W);
+    }
   }
   if (lumaWeights) samples.reading = f64[(XY_MIX + 80) >> 3];
   return true;
 };
 
 const GAB = 4194304, GAB_LIMIT = 272 * 65536;
-const gaborish = SAMPLE || UPLOAD || JPEG ? null : function gaborish(t, source, W, H, weights, iterations, start = source, boost = 1) {
+const gaborish = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : function gaborish(t, source, W, H, weights, iterations, start = source, boost = 1) {
   if (boost !== 1 && (start !== source || !simd.gabBoost)) return false;
-  if (active !== 'simd' || !(t instanceof Float64Array) || !(source instanceof Float64Array) || source.length < W * H || !(start instanceof Float64Array) ||
+  if (active !== 'simd' || !isF64Plane(t) || !isF64Plane(source) || source.length < W * H || !isF64Plane(start) ||
       start.length < W * H || start === t && start !== source || !isInt(W) || !isInt(H) || W < 8 || W % 2 || H < 1 || t.length !== W * H || !isInt(iterations) || iterations < 1 || iterations > 16) return false;
-  const rowBytes = W * 8, rows = Math.min(H, Math.max((Math.floor((GAB_LIMIT - GAB) / rowBytes) - 2) >> 1, 16 + 2 * iterations)), keep = rows === H ? H : rows - 2 * iterations;
-  grow(GAB + (2 * rows + 2) * rowBytes); dirty(0, 1);
-  const orig = GAB + rows * rowBytes, ring = orig + rows * rowBytes, [w1, w2] = weights, norm = 1 / (1 + 4 * w1 + 4 * w2);
+  const gabAt = Math.max(GAB, (arenaTop() + 15) & ~15), gabLim = gabAt + (GAB_LIMIT - GAB);
+  const rowBytes = W * 8, rows = Math.min(H, Math.max((Math.floor((gabLim - gabAt) / rowBytes) - 2) >> 1, 16 + 2 * iterations)), keep = rows === H ? H : rows - 2 * iterations;
+  grow(gabAt + (2 * rows + 2) * rowBytes); dirty(0, 1);
+  const orig = gabAt + rows * rowBytes, ring = orig + rows * rowBytes, [w1, w2] = weights, norm = 1 / (1 + 4 * w1 + 4 * w2);
+  const sv = source.arenaHandle ? source.view() : source, stv = start === source ? sv : (start.arenaHandle ? start.view() : start);
   for (let a = 0; a < H; a += keep) {
-    const b = Math.min(H, a + keep), from = Math.max(0, a - iterations), to = Math.min(H, b + iterations), rowsOf = source.subarray(from * W, to * W);
-    f64.set(start === source ? rowsOf : start.subarray(from * W, to * W), GAB >> 3); f64.set(rowsOf, orig >> 3);
+    const b = Math.min(H, a + keep), from = Math.max(0, a - iterations), to = Math.min(H, b + iterations);
+    if (source.arenaHandle) u8.copyWithin(orig, source.offset + from * rowBytes, source.offset + to * rowBytes);
+    else f64.set(sv.subarray(from * W, to * W), orig >> 3);
+    if (start === source) u8.copyWithin(gabAt, orig, orig + (to - from) * rowBytes);
+    else if (start.arenaHandle) u8.copyWithin(gabAt, start.offset + from * rowBytes, start.offset + to * rowBytes);
+    else f64.set(stv.subarray(from * W, to * W), gabAt >> 3);
     for (let i = 0; i < iterations; i++) {
-      simd.gab(GAB, orig, ring, W, to - from, w1, w2, norm);
-      if (!i && boost !== 1) simd.gabBoost(GAB, orig, (to - from) * W, boost);
+      simd.gab(gabAt, orig, ring, W, to - from, w1, w2, norm);
+      if (!i && boost !== 1) simd.gabBoost(gabAt, orig, (to - from) * W, boost);
     }
-    t.set(f64.subarray((GAB >> 3) + (a - from) * W, (GAB >> 3) + (b - from) * W), a * W);
+    if (t.arenaHandle || t.buffer === memory.buffer) u8.copyWithin(t.byteOffset + a * rowBytes, gabAt + (a - from) * rowBytes, gabAt + (b - from) * rowBytes);
+    else t.set(f64.subarray((gabAt >> 3) + (a - from) * W, (gabAt >> 3) + (b - from) * W), a * W);
   }
   return true;
 };
 
-const S2C = 4194304, S2C_LIMIT = 640 * 65536, S2C_PREP_TAB = S2C, S2C_PREP_WORK = S2C + 540672;
-const s2cChannel = SAMPLE || UPLOAD || JPEG ? null : function s2cChannel(P1, P2, w, h, sh, stride, acc1, acc4, span, taps) {
+let S2C = 4194304, S2C_LIMIT = 640 * 65536, S2C_PREP_TAB = S2C, S2C_PREP_WORK = S2C + 540672, s2cTabAt = 0;
+const syncS2c = needTab => {
+  if (needTab && !s2cTabAt) { s2cTabAt = allocArena(540672, 16); s2cPrepLoaded = -1; }
+  const want = Math.max(4194304, s2cTabAt ? s2cTabAt + 540672 : 0, (arenaTop() + 15) & ~15);
+  S2C_PREP_TAB = s2cTabAt || want;
+  S2C_PREP_WORK = s2cTabAt ? want : want + 540672;
+  S2C = S2C_PREP_TAB;
+  S2C_LIMIT = S2C_PREP_WORK + 37748736;
+};
+const s2cChannel = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : function s2cChannel(P1, P2, w, h, sh, stride, acc1, acc4, span, taps) {
   if (active !== 'simd' || !(P1 instanceof Int16Array) || !(P2 instanceof Int16Array) || P1.length !== P2.length) return false;
+  syncS2c(false);
   const y0 = span ? span.y0 : 0, y1 = span ? span.y1 : h, from = span ? span.from : 0, cell0 = span ? span.cellRow0 : 0;
   const base = S2C_PREP_WORK, sums = [...acc1, ...acc4], ringAt = base + 128, qAt = ringAt + 180 * w, accAt = qAt + 12 * w;
   let at = accAt + 112;
@@ -1391,8 +1570,9 @@ const s2cChannel = SAMPLE || UPLOAD || JPEG ? null : function s2cChannel(P1, P2,
   return true;
 };
 
-const s2cPrep = SAMPLE || UPLOAD || JPEG ? null : function s2cPrep(op, tables, a0, a1, a2, a3, a4) {
+const s2cPrep = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : function s2cPrep(op, tables, a0, a1, a2, a3, a4) {
   if (active !== 'simd') return false;
+  syncS2c(true);
   const CHUNK = 1048576, badAt = S2C_PREP_WORK;
   const ensureMem = end => {
     grow(end); dirty(0, 1, 1);
@@ -1411,7 +1591,7 @@ const s2cPrep = SAMPLE || UPLOAD || JPEG ? null : function s2cPrep(op, tables, a
     for (let off = 0; off < n; off += step) {
       const m = Math.min(step, n - off);
       if (op === 'rgba3') {
-        u8.set(a0.subarray(off * 4, (off + m) * 4), inAt);
+        if (a0.buffer === memory.buffer) u8.copyWithin(inAt, a0.byteOffset + off * 4, a0.byteOffset + (off + m) * 4); else u8.set(a0.subarray(off * 4, (off + m) * 4), inAt);
         simd.s2cChannel(inAt, 0, m, -1, -2, 0, 0, 0, 0, 0, S2C_PREP_TAB, xAt, yAt, bAt, badAt);
       } else {
         for (let c = 0; c < 3; c++) u16.set(a0[c].subarray(off, off + m), (inAt + c * step * 2) >> 1);
@@ -1427,7 +1607,7 @@ const s2cPrep = SAMPLE || UPLOAD || JPEG ? null : function s2cPrep(op, tables, a
     ensureMem(outAt + step * 2 + 16);
     for (let off = 0; off < a1; off += step) {
       const m = Math.min(step, a1 - off);
-      u8.set(a0.subarray(off * 4, (off + m) * 4), inAt);
+      if (a0.buffer === memory.buffer) u8.copyWithin(inAt, a0.byteOffset + off * 4, a0.byteOffset + (off + m) * 4); else u8.set(a0.subarray(off * 4, (off + m) * 4), inAt);
       simd.s2cChannel(inAt, 0, m, a2, -2, 0, 0, 0, 0, 0, S2C_PREP_TAB, outAt, 0, 0, badAt);
       if (i32[badAt >> 2]) throw fault('JXL_INTERNAL', 's2-cells:xyb-2');
       a3.set(i16.subarray(outAt >> 1, (outAt >> 1) + m), off);
@@ -1442,7 +1622,7 @@ const s2cPrep = SAMPLE || UPLOAD || JPEG ? null : function s2cPrep(op, tables, a
     for (let y = 0; y < h; y += rowStep) {
       const dh = Math.min(rowStep, h - y), sy0 = 2 * y, shRows = Math.max(1, Math.min(ph - sy0, 2 * dh)), m = dh * w;
       if (pic.rgba) {
-        u8.set(pic.rgba.subarray(sy0 * pw * 4, (sy0 + shRows) * pw * 4), inAt);
+        if (pic.rgba.buffer === memory.buffer) u8.copyWithin(inAt, pic.rgba.byteOffset + sy0 * pw * 4, pic.rgba.byteOffset + (sy0 + shRows) * pw * 4); else u8.set(pic.rgba.subarray(sy0 * pw * 4, (sy0 + shRows) * pw * 4), inAt);
         simd.s2cChannel(inAt, 0, pw, shRows, -4, w, dh, 0, 0, 0, S2C_PREP_TAB, o0, o1, o2, badAt);
       } else {
         for (let c = 0; c < 3; c++) u16.set(pic.lin[c].subarray(sy0 * pw, (sy0 + shRows) * pw), (inAt + c * inBytes) >> 1);
@@ -1455,10 +1635,15 @@ const s2cPrep = SAMPLE || UPLOAD || JPEG ? null : function s2cPrep(op, tables, a
   return false;
 };
 
-const GB = 4194304, GB_LIMIT = 272 * 65536, GB_INTO = [3, 0, 1];
-const GB_ROOTS = GB, GB_LIN = GB + 32912, GB_MIX = GB_LIN + 6144, GB_BASIS = GB_MIX + 80, GB_PAIRED = GB_BASIS + 512, GB_QUANT = GB_PAIRED + 512,
+const GB_INTO = [3, 0, 1];
+let GB = 4194304, GB_LIMIT = 272 * 65536, GB_ROOTS = GB, GB_LIN = GB + 32912, GB_MIX = GB_LIN + 6144, GB_BASIS = GB_MIX + 80, GB_PAIRED = GB_BASIS + 512, GB_QUANT = GB_PAIRED + 512,
   GB_THR = GB_QUANT + 1536, GB_SCRATCH = GB_THR + 1536, GB_TILE = GB_SCRATCH + 512, GB_CFL = GB_TILE + 98304,
   GB_PACK = GB_CFL + 1024, GB_NAT = GB_PACK + 6144, GB_KEYS = GB_NAT + 768, GB_VALS = GB_KEYS + 524288, GB_CHUNK = GB_VALS + 24 * 131072;
+const setGbBase = b => {
+  GB = b; GB_LIMIT = GB + 13631488; GB_ROOTS = GB; GB_LIN = GB + 32912; GB_MIX = GB_LIN + 6144; GB_BASIS = GB_MIX + 80; GB_PAIRED = GB_BASIS + 512; GB_QUANT = GB_PAIRED + 512;
+  GB_THR = GB_QUANT + 1536; GB_SCRATCH = GB_THR + 1536; GB_TILE = GB_SCRATCH + 512; GB_CFL = GB_TILE + 98304;
+  GB_PACK = GB_CFL + 1024; GB_NAT = GB_PACK + 6144; GB_KEYS = GB_NAT + 768; GB_VALS = GB_KEYS + 524288; GB_CHUNK = GB_VALS + 24 * 131072;
+};
 let packTable;
 const getPackTable = () => {
   if (!packTable) {
@@ -1470,7 +1655,7 @@ const getPackTable = () => {
   return packTable;
 };
 
-const packTileRow = SAMPLE ? null : function packTileRow(packed, levels, counts, bh, blocks, stride, first) {
+const packTileRow = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) ? null : function packTileRow(packed, levels, counts, bh, blocks, stride, first) {
   const entries = 24 * blocks, starts = counts + entries + 3 & ~3, dc = starts + 4 * entries, at = dc + 2 * entries, val = at + 63 * entries + 9 & ~1;
   if (val + 126 * entries + 16 > memory.buffer.byteLength) throw fault('JXL_INTERNAL', 'kernels:tile-row-arena');
   const n = simd.packLevels(levels, counts, bh, blocks, at, val, starts, dc, GB_NAT, 0, GB_PACK);
@@ -1495,18 +1680,19 @@ const packTileRow = SAMPLE ? null : function packTileRow(packed, levels, counts,
   }
 };
 
-const gabBand = SAMPLE || JPEG ? null : function gabBand(data, width, total, top, height, job) {
+const gabBand = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : function gabBand(data, width, total, top, height, job) {
+  setGbBase(Math.max(4194304, (arenaTop() + 15) & ~15));
   const {linear, mix, bias, rootBias, weights, iterations, thresholds, c84, components, cfl, nonZero, fast, quantFields = null, signed = false, samples = null} = job;
   const pre = fast ? null : job.pre ?? null, layout = pre ? null : sampleLayout(data, samples, signed);
   const lin = !pre && !fast && layout?.mode <= 1 ? (Array.isArray(linear) ? linear : [linear, linear, linear]) : null;
   const stride = Math.ceil(width / 8), rows = Math.ceil(height / 8), W = stride * 8, Hpad = Math.ceil(total / 8) * 8;
-  if (pre && (pre.length !== 3 || pre.some(p => !(p instanceof Float64Array) || p.length < W * Hpad))) return false;
+  if (pre && (pre.length !== 3 || pre.some(p => !isF64Plane(p) || p.length < W * Hpad))) return false;
   if (active !== 'simd' || (!pre && (!layout || data.length !== total * width * 4)) || (fast && layout?.mode !== 0) ||
       !isInt(top) || top < 0 || top + rows * 8 > Hpad || (fast ? linear.length !== 256 : lin && (lin.length !== 3 || lin.some(t => t.length !== 256))) || mix.length !== 9 ||
       !isInt(iterations) || iterations < (fast ? 1 : 0) || iterations > 16 || !fast && job.roots.length !== 4113 ||
       (fast ? job.steps.length !== 3 || job.scale.length !== 64 : job.basis.length !== 64)) return false;
-  const S = fast ? 4 : 8, bpe = pre ? 0 : layout.bpe, halo = iterations ? iterations + (iterations & 1) : 0, packed = !pre && layout.mode <= 1 ? job.packed : null;
-  const tileRows = Math.ceil(rows / 8), tileCols = Math.ceil(stride / 8), chunkRows = Math.min(tileRows, 4) * 64 + 2 * iterations;
+  const S = fast ? 4 : 8, bpe = pre ? 0 : layout.bpe, halo = ((fast && (job.boost ?? 1) === 1 && weights.every(([w1, w2]) => w1 === 0 && w2 === 0)) ? 0 : iterations) ? ((fast && (job.boost ?? 1) === 1 && weights.every(([w1, w2]) => w1 === 0 && w2 === 0)) ? 0 : iterations) + (((fast && (job.boost ?? 1) === 1 && weights.every(([w1, w2]) => w1 === 0 && w2 === 0)) ? 0 : iterations) & 1) : 0, packed = !pre && layout.mode <= 1 ? job.packed : null;
+  const tileRows = Math.ceil(rows / 8), tileCols = Math.ceil(stride / 8), chunkRows = Math.min(tileRows, 4) * 64 + 2 * ((fast && (job.boost ?? 1) === 1 && weights.every(([w1, w2]) => w1 === 0 && w2 === 0)) ? 0 : iterations);
   const perColumn = chunkRows * (bpe + 4 * S) + 2 * S + 387 + (packed ? 585 : 0);
   const fieldsBytes = !fast && quantFields ? align16(stride * rows * 4) : 0, curveAt = GB_CHUNK + fieldsBytes;
   const chunkAt = fast ? GB_KEYS + 1024 : curveAt + (!pre && layout.mode === 2 ? layout.curve.byteLength : 0), held = Math.min(GB_LIMIT, memory.buffer.byteLength) - chunkAt;
@@ -1537,27 +1723,31 @@ const gabBand = SAMPLE || JPEG ? null : function gabBand(data, width, total, top
     for (const ch of packed.channels) { ch.starts = new Uint32Array(rows * packed.segments); ch.groupStarts = new Uint32Array(rows * Math.ceil(stride / 32)); }
   }
   for (let ty0 = 0; ty0 < tileRows; ty0 += 4) {
-    const ty1 = Math.min(tileRows, ty0 + 4), s0 = Math.max(0, top + ty0 * 64 - iterations), s1 = Math.min(Hpad, top + Math.min(ty1 * 64, rows * 8) + iterations), n = s1 - s0;
+    const ty1 = Math.min(tileRows, ty0 + 4), s0 = Math.max(0, top + ty0 * 64 - ((fast && (job.boost ?? 1) === 1 && weights.every(([w1, w2]) => w1 === 0 && w2 === 0)) ? 0 : iterations)), s1 = Math.min(Hpad, top + Math.min(ty1 * 64, rows * 8) + ((fast && (job.boost ?? 1) === 1 && weights.every(([w1, w2]) => w1 === 0 && w2 === 0)) ? 0 : iterations)), n = s1 - s0;
     for (let tx0 = 0; tx0 < tileCols; tx0 += across) {
       const tx1 = Math.min(tileCols, tx0 + across), x0 = tx0 * 64, c0 = Math.max(0, x0 - halo), c1 = Math.min(W, Math.min(tx1 * 64, W) + halo), Wc = c1 - c0, real = Math.min(c1, width) - c0;
       const rgba = chunkAt, planes = rgba + (pre ? 0 : align16(n * real * bpe)), plane = n * Wc * S, orig = planes + 3 * plane, ring = orig + plane;
       const levels = ring + 2 * Wc * S, blocks = (tx1 - tx0 - 1) * 8 + Math.min(8, stride - (tx1 - 1) * 8), counts = levels + 3072 * blocks;
-      if (pre) for (let c = 0; c < 3; c++) rows2d(f64, pre[c], W, c0, s0, Wc, n, 1, (planes + c * plane) >> 3);
+      if (pre) for (let c = 0; c < 3; c++) {
+        const p = pre[c];
+        if (p.arenaHandle) for (let y = s0; y < s1; y++) u8.copyWithin(planes + c * plane + (y - s0) * Wc * 8, p.offset + (y * W + c0) * 8, p.offset + (y * W + c1) * 8);
+        else rows2d(f64, p, W, c0, s0, Wc, n, 1, (planes + c * plane) >> 3);
+      }
       else {
         if (!c0 && real === width) {
           const direct = Math.min(s1, total) - s0, rb = width * bpe;
           if (direct > 0) u8.set(layout.bytes.subarray(s0 * rb, (s0 + direct) * rb), rgba);
           const last = layout.bytes.subarray((total - 1) * rb, total * rb);
           for (let y = Math.max(s0, total); y < s1; y++) u8.set(last, rgba + (y - s0) * rb);
-        } else if (!((real * bpe | c0 * bpe | width * bpe | rgba | layout.bytes.byteOffset) & 3)) {
-          const words = real * bpe >> 2, from32 = new Int32Array(layout.bytes.buffer, layout.bytes.byteOffset, layout.bytes.length >> 2);
-          for (let y = s0; y < s1; y++) { const s = (Math.min(y, total - 1) * width + c0) * bpe >> 2, d = (rgba >> 2) + (y - s0) * words; for (let i = 0; i < words; i++) i32[d + i] = from32[s + i]; }
-        } else for (let y = s0; y < s1; y++) { const from = (Math.min(y, total - 1) * width + c0) * bpe; u8.set(layout.bytes.subarray(from, from + real * bpe), rgba + (y - s0) * real * bpe); }
+        } else for (let y = s0; y < s1; y++) {
+          const from = (Math.min(y, total - 1) * width + c0) * bpe;
+          u8.set(layout.bytes.subarray(from, from + real * bpe), rgba + (y - s0) * real * bpe);
+        }
         if (packed?.opaque) packed.opaque = simd.opaque(rgba, n * real * 4) === 1;
         if (fast) simd.fgXyb(rgba, real, n, Wc, GB_LIN, GB_MIX, Math.fround(bias), Math.fround(rootBias), planes);
         else simd.xybRows(rgba, real, n, Wc, GB_ROOTS, linPtr, GB_MIX, bias, rootBias, GB_KEYS, GB_VALS, planes, layout.mode);
       }
-      for (let c = 0; c < 3 && !pre && iterations > 0; c++) {
+      for (let c = 0; c < 3 && !pre && ((fast && (job.boost ?? 1) === 1 && weights.every(([w1, w2]) => w1 === 0 && w2 === 0)) ? 0 : iterations) > 0; c++) {
         const p = planes + c * plane, [w1, w2] = weights[c];
         if (fast) {
           const to = planes + GB_INTO[c] * plane;
@@ -1570,10 +1760,10 @@ const gabBand = SAMPLE || JPEG ? null : function gabBand(data, width, total, top
       }
       for (let ty = ty0; ty < ty1; ty++) {
         const bh = Math.min(8, rows - ty * 8), bwLast = Math.min(8, stride - (tx1 - 1) * 8);
-        if (fast) simd.fgTiles(planes + GB_INTO[0] * plane, n, Wc, top + ty * 64 - s0, x0 - c0, tx1 - tx0, bwLast, bh, GB_TILE, GB_PAIRED, GB_QUANT, GB_THR, c84, levels, counts, GB_CFL, blocks, planes + GB_INTO[1] * plane, planes + GB_INTO[2] * plane);
+        if (fast) simd.fgTiles(planes + ((fast && (job.boost ?? 1) === 1 && weights.every(([w1, w2]) => w1 === 0 && w2 === 0)) ? 0 : GB_INTO[0]) * plane, n, Wc, top + ty * 64 - s0, x0 - c0, tx1 - tx0, bwLast, bh, GB_TILE, GB_PAIRED, GB_QUANT, GB_THR, c84, levels, counts, GB_CFL, blocks, planes + ((fast && (job.boost ?? 1) === 1 && weights.every(([w1, w2]) => w1 === 0 && w2 === 0)) ? 1 : GB_INTO[1]) * plane, planes + ((fast && (job.boost ?? 1) === 1 && weights.every(([w1, w2]) => w1 === 0 && w2 === 0)) ? 2 : GB_INTO[2]) * plane);
         else simd.gabTiles(planes, n, Wc, top + ty * 64 - s0, x0 - c0, tx1 - tx0, bwLast, bh, GB_TILE, GB_BASIS, GB_PAIRED, GB_SCRATCH, GB_QUANT, GB_THR, c84, levels, counts, GB_CFL, blocks, fieldsBytes ? GB_CHUNK : 0, stride, ty * 8, tx0 * 8);
         if (packed) packTileRow(packed, levels, counts, bh, blocks, stride, ty * 8 * stride + tx0 * 8);
-        else for (let c = 0; c < 3; c++) for (let by = 0; by < bh; by++) {
+        else if (components[0].coeffs.length) for (let c = 0; c < 3; c++) for (let by = 0; by < bh; by++) {
           const fb = (c * 8 + by) * blocks, block = (ty * 8 + by) * stride + tx0 * 8;
           components[c].coeffs.set(i16.subarray((levels >> 1) + fb * 64, (levels >> 1) + (fb + blocks) * 64), block * 64);
           nonZero[c].set(u8.subarray(counts + fb, counts + fb + blocks), block);
@@ -1586,7 +1776,8 @@ const gabBand = SAMPLE || JPEG ? null : function gabBand(data, width, total, top
   return true;
 };
 
-const rgbBand = SAMPLE || JPEG || UPLOAD ? null : function rgbBand(data, width, height, {components, tableOf, cflOf, basis, quantScale}) {
+const rgbBand = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) ? null : function rgbBand(data, width, height, {components, tableOf, cflOf, basis, quantScale}) {
+  setGbBase(Math.max(4194304, (arenaTop() + 15) & ~15));
   if (active !== 'simd' || !simd.rgbTile || !simd.rgbQuant || !simd.captureSelect || !simd.packLevels || !isU8Like(data) || !isSafe(width) || width < 1 || !isInt(height) || height < 1 || height > 256 || data.length !== width * height * 4) return false;
   const stride = Math.ceil(width / 8), rows = Math.ceil(height / 8), W = stride * 8, H = rows * 8, entries = 24 * stride;
   const levels = GB_KEYS + 1024, counts = levels + entries * 128, starts = counts + entries + 3 & ~3, dc = starts + entries * 4, at = dc + entries * 2, val = at + entries * 63 + 9 & ~1, pixels = align16(val + entries * 126 + 16), end = pixels + W * H * 4;
@@ -1619,10 +1810,30 @@ const rgbBand = SAMPLE || JPEG || UPLOAD ? null : function rgbBand(data, width, 
 };
 
 const VB_LOG2 = P, VB_BASES = P + 32768, VB_PIX = P + 54272, VB_TMP = P + 62464, VB_TR = P + 70656, VB_TABLES = P + 95232,
-  VB_TABLES_END = R, VB_LEVELS = R, VB_OUT = R + 12288, VB_REGION = R + 12352, VB_REGION_END = PROPERTY, VB_STRIP = 4194304;
+  VB_TABLES_END = R, VB_LEVELS = R, VB_OUT = R + 12288, VB_REGION = R + 12352, VB_REGION_END = PROPERTY;
+let VB_STRIP = 4194304;
+const resetBases = () => {
+  setAcBase(4194304); setXybBase(4194304); setGbBase(4194304);
+  s2cTabAt = 0; S2C = 4194304; S2C_LIMIT = 640 * 65536; S2C_PREP_TAB = S2C; S2C_PREP_WORK = S2C + 540672;
+  VB_STRIP = 4194304;
+};
+const vbDirectPlanes = planes => {
+  const p0 = planes[0], p1 = planes[1], p2 = planes[2];
+  if (p0?.arenaHandle && p1?.arenaHandle && p2?.arenaHandle) {
+    const step = p1.offset - p0.offset;
+    return step > 0 && p2.offset - p1.offset === step ? step : 0;
+  }
+  if (p0?.buffer === memory.buffer && p1?.buffer === memory.buffer && p2?.buffer === memory.buffer) {
+    const step = p1.byteOffset - p0.byteOffset;
+    return step > 0 && p2.byteOffset - p1.byteOffset === step ? step : 0;
+  }
+  return 0;
+};
 const vbBasis = size => VB_BASES + 8 * (size === 8 ? 0 : size === 16 ? 128 : 640);
-const vbEnter = SAMPLE || UPLOAD || JPEG ? null : (log2, bases) => {
+const vbEnter = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : (log2, bases) => {
   sync();
+  const want = Math.max(4194304, (arenaTop() + 15) & ~15);
+  if (VB_STRIP < want) { VB_STRIP = want; vbStrip = null; }
   if (vbLoaded !== retainEpoch) {
     dirty();
     f64.set(log2, VB_LOG2 >> 3);
@@ -1633,29 +1844,39 @@ const vbEnter = SAMPLE || UPLOAD || JPEG ? null : (log2, bases) => {
   }
 };
 const vbSamePlanes = (strip, planes, top, W) => {
-  if (strip.planes.has(planes)) return true;
-  if (!planes[0]?.buffer?.wholePlane || strip.b0?.deref() !== planes[0].buffer || strip.b1?.deref() !== planes[1].buffer || strip.b2?.deref() !== planes[2].buffer) return false;
+  if (strip.last === planes) return true;
+  if (strip.b0?.deref() !== planes[0].buffer || strip.b1?.deref() !== planes[1].buffer || strip.b2?.deref() !== planes[2].buffer) return false;
   const shift = top * W * 8;
   if (planes[0].byteOffset - shift !== strip.o0 || planes[1].byteOffset - shift !== strip.o1 || planes[2].byteOffset - shift !== strip.o2) return false;
-  strip.planes.add(planes);
+  strip.last = planes;
   return true;
 };
-const vbStripAt = SAMPLE || UPLOAD || JPEG ? null : (planes, top, y, W, h) => {
+const vbStripAt = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : (planes, top, y, W, h) => {
   if (!vbStrip || !vbSamePlanes(vbStrip, planes, top, W) || vbStrip.W !== W || y < vbStrip.y || y + h > vbStrip.y + vbStrip.rows) {
-    const rows = Math.min(planes[0].length / W - (y - top), Math.max(h, 32));
-    vbStrip = null; s2cPrepLoaded = -1;
+    const capRows = Math.max(h, Math.min(32, Math.floor(10485760 / Math.max(24, 24 * W))));
+    const rows = Math.min(planes[0].length / W - (y - top), Math.max(h, capRows));
+    const prev = vbStrip;
+    vbStrip = null;
     if (tryGrow(VB_STRIP + 3 * rows * W * 8)) {
-      for (let c = 0; c < 3; c++) f64.set(planes[c].subarray((y - top) * W, (y - top + rows) * W), (VB_STRIP >> 3) + c * rows * W);
-      const whole = !!planes[0]?.buffer?.wholePlane, shift = top * W * 8;
-      vbStrip = {planes: new WeakSet([planes]), W, y, rows,
-        b0: whole ? new WeakRef(planes[0].buffer) : null, b1: whole ? new WeakRef(planes[1].buffer) : null, b2: whole ? new WeakRef(planes[2].buffer) : null,
+      for (let c = 0; c < 3; c++) {
+        const p = planes[c].arenaHandle ? planes[c].view() : planes[c];
+        f64.set(p.subarray((y - top) * W, (y - top + rows) * W), (VB_STRIP >> 3) + c * rows * W);
+      }
+      const shift = top * W * 8, noHandle = !planes[0]?.arenaHandle;
+      const sameBuf = noHandle && prev && prev.b0?.deref() === planes[0].buffer && prev.b1?.deref() === planes[1].buffer && prev.b2?.deref() === planes[2].buffer;
+      vbStrip = {last: planes, W, y, rows,
+        b0: noHandle ? (sameBuf ? prev.b0 : new WeakRef(planes[0].buffer)) : null,
+        b1: noHandle ? (sameBuf ? prev.b1 : new WeakRef(planes[1].buffer)) : null,
+        b2: noHandle ? (sameBuf ? prev.b2 : new WeakRef(planes[2].buffer)) : null,
         o0: planes[0].byteOffset - shift, o1: planes[1].byteOffset - shift, o2: planes[2].byteOffset - shift};
     }
   }
 };
 
-const vbRateModelBuild = SAMPLE || UPLOAD || JPEG || CAPTURE_PHOTO ? null : function vbRateModelBuild(c0, c1, c2, stride, rows, scan, zdLut) {
-  vbStrip = null; s2cPrepLoaded = -1;
+const vbRateModelBuild = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function vbRateModelBuild(c0, c1, c2, stride, rows, scan, zdLut) {
+  const want = Math.max(4194304, (arenaTop() + 15) & ~15);
+  if (VB_STRIP < want) VB_STRIP = want;
+  vbStrip = null;
   const n = stride * rows * 64, p0 = VB_STRIP, p1 = p0 + n * 2, p2 = p1 + n * 2, scAt = (p2 + n * 2 + 15) & ~15;
   const lutAt = scAt + 64, rowAt = lutAt + 16384, nzAt = rowAt + 12288, zdAt = nzAt + 28416, endAt = zdAt + 351744 + 16;
   const buf = grow(endAt);
@@ -1667,8 +1888,10 @@ const vbRateModelBuild = SAMPLE || UPLOAD || JPEG || CAPTURE_PHOTO ? null : func
   simd.vbRateWalk(p0, p1, p2, stride, rows, scAt, lutAt, rowAt, nzAt, zdAt);
   return [new Uint32Array(buf, nzAt, 7104), new Uint32Array(buf, zdAt, 87936)];
 };
-const vbTokenBitsCalc = SAMPLE || UPLOAD || JPEG ? null : function vbTokenBitsCalc(plane, order, area, size, nzTable, zdTable, zdLut) {
-  vbStrip = null; s2cPrepLoaded = -1;
+const vbTokenBitsCalc = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function vbTokenBitsCalc(plane, order, area, size, nzTable, zdTable, zdLut) {
+  const want = Math.max(4194304, (arenaTop() + 15) & ~15);
+  if (VB_STRIP < want) VB_STRIP = want;
+  vbStrip = null;
   const nzAt = VB_STRIP, zdAt = nzAt + 18944, plAt = zdAt + 234496, ordAt = plAt + size * 4, lutAt = ordAt + size * 4, endAt = (lutAt + 16384 + 15) & ~15;
   const buf = grow(endAt);
   new Float64Array(buf, nzAt, 2368).set(nzTable);
@@ -1678,7 +1901,7 @@ const vbTokenBitsCalc = SAMPLE || UPLOAD || JPEG ? null : function vbTokenBitsCa
   new Uint16Array(buf, lutAt, 8192).set(zdLut);
   return simd.vbTokenBits(plAt, ordAt, area, size, nzAt, zdAt, lutAt);
 };
-const varblock = SAMPLE || UPLOAD || JPEG ? null : function varblock(log2, bases) {
+const varblock = (typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ? null : function varblock(log2, bases) {
   if (active !== 'simd' || !(log2 instanceof Float64Array) || log2.length !== 4096) return null;
   return {
     table(id, table, size, order, high, weights = null) {
@@ -1689,8 +1912,9 @@ const varblock = SAMPLE || UPLOAD || JPEG ? null : function varblock(log2, bases
       const wBytes = weights ? size * 8 : 0;
       if (!slot || slot.size !== size || !!slot.weights !== !!weights) {
         const bytes = size * 29 + wBytes + 7 & ~7;
-        if (vbNext + bytes > VB_TABLES_END) { vbSlots.clear(); vbNext = VB_TABLES + 256; }
+        if (vbNext + bytes > VB_TABLES_END) { for (const cached of vbSlots.values()) cached.epoch = -1; vbSlots.clear(); vbNext = VB_TABLES + 256; }
         if (vbNext + bytes > VB_TABLES_END) return null;
+        if (slot) slot.epoch = -1;
         slot = {size, steps: vbNext, weights: weights ? vbNext + size * 24 : 0, order: vbNext + size * 24 + wBytes, high: vbNext + size * 28 + wBytes};
         vbNext += bytes; vbSlots.set(id, slot);
       }
@@ -1701,37 +1925,66 @@ const varblock = SAMPLE || UPLOAD || JPEG ? null : function varblock(log2, bases
       return slot;
     },
     block(planes, top, x, y, W, w, h, from, to, id = 0) {
-      vbEnter(log2, bases); vbStripAt(planes, top, y, W, h);
+      vbEnter(log2, bases);
+      const direct = vbDirectPlanes(planes);
+      if (!direct) vbStripAt(planes, top, y, W, h);
       const small = id === 3 || id === 12 || id === 13;
       for (let c = from; c <= to; c++) {
-        const src = vbStrip ? VB_STRIP + 8 * (c * vbStrip.rows * W + (y - vbStrip.y) * W + x) : VB_PIX;
-        if (!vbStrip) rows2d(f64, planes[c], W, x, y - top, w, h, 1, VB_PIX >> 3);
-        simd.vbDct(src, vbStrip ? W : w, small ? 0 : w, small ? -id : h, small ? VB_TABLES : vbBasis(w) + 8 * w * w, vbBasis(small ? 8 : h), VB_TMP, VB_TR + c * 8192);
+        const src = direct ? planes[c].byteOffset + 8 * ((y - top) * W + x)
+          : vbStrip ? VB_STRIP + 8 * (c * vbStrip.rows * W + (y - vbStrip.y) * W + x) : VB_PIX;
+        const str = direct || vbStrip ? W : w;
+        if (!direct && !vbStrip) rows2d(f64, planes[c], W, x, y - top, w, h, 1, VB_PIX >> 3);
+        simd.vbDct(src, str, small ? 0 : w, small ? -id : h, small ? VB_TABLES : vbBasis(w) + 8 * w * w, vbBasis(small ? 8 : h), VB_TMP, VB_TR + c * 8192);
       }
     },
-    load(planes, at, size) { vbEnter(log2, bases); for (let c = 0; c < 3; c++) f64.set(planes[c].subarray(at, at + size), (VB_TR >> 3) + c * 1024); },
-    row8: CAPTURE_PHOTO ? null : (planes, top, x, y, W, n, slot, params, dead, ones, rc1, rc2, rates = null) => {
+    load(planes, at, size) {
+      vbEnter(log2, bases);
+      for (let c = 0; c < 3; c++) {
+        const p = planes[c];
+        if (p.arenaHandle) u8.copyWithin(VB_TR + c * 8192, p.offset + at * 8, p.offset + (at + size) * 8);
+        else f64.set(p.subarray(at, at + size), (VB_TR >> 3) + c * 1024);
+      }
+    },
+    store(planes, at, size) {
+      sync();
+      for (let c = 0; c < 3; c++) {
+        const p = planes[c];
+        if (p.arenaHandle) u8.copyWithin(p.offset + at * 8, VB_TR + c * 8192, VB_TR + c * 8192 + size * 8);
+        else p.set(f64.subarray((VB_TR >> 3) + c * 1024, (VB_TR >> 3) + c * 1024 + size), at);
+      }
+    },
+    row8: (planes, top, x, y, W, n, slot, params, dead, ones, rc1, rc2, rates = null) => {
       if (!simd.vbRow8) return null;
       vbEnter(log2, bases);
       if (slot.epoch !== vbLoaded || slot.size !== 64) return null;
-      if (W) { vbStripAt(planes, top, y, W, 8); if (!vbStrip) return null; }
-      else { vbStrip = null; s2cPrepLoaded = -1; }
-      const at = VB_STRIP + (W ? 3 * vbStrip.rows * W * 8 : 3 * n * 512), deadAt = at + n * 32, onesAt = deadAt + 48, dcAt = onesAt + 32, levelsAt = dcAt + n * 24, ratesAt = levelsAt + n * 768;
+      const direct = vbDirectPlanes(planes);
+      if (W) { if (!direct) { vbStripAt(planes, top, y, W, 8); if (!vbStrip) return null; } }
+      else if (!direct) vbStrip = null;
+      const p0Off = direct ? planes[0].byteOffset : 0;
+      const at = direct ? VB_STRIP : VB_STRIP + (W ? 3 * vbStrip.rows * W * 8 : 3 * n * 512), deadAt = at + n * 32, onesAt = deadAt + 48, dcAt = onesAt + 32, levelsAt = dcAt + n * 24, ratesAt = levelsAt + n * 768;
       if (!tryGrow(ratesAt + (rates ? n * 8 : 0))) return null;
-      if (!W) for (let c = 0; c < 3; c++) f64.set(planes[c].subarray(x, x + n * 64), (VB_STRIP >> 3) + c * n * 64);
+      if (!W && !direct) for (let c = 0; c < 3; c++) {
+        const p = planes[c].arenaHandle ? planes[c].view() : planes[c];
+        f64.set(p.subarray(x, x + n * 64), (VB_STRIP >> 3) + c * n * 64);
+      }
       f64.set(params.subarray(0, n * 4), at >> 3); f64.set(dead, deadAt >> 3); f64.set(ones, onesAt >> 3);
-      const done = simd.vbRow8(W ? VB_STRIP + 8 * ((y - vbStrip.y) * W + x) : VB_STRIP, W ? 8 * vbStrip.rows * W : n * 512, W, n, vbBasis(8) + 512, vbBasis(8), VB_TMP, VB_TR,
+      const srcPtr = W ? (direct ? p0Off + 8 * ((y - top) * W + x) : VB_STRIP + 8 * ((y - vbStrip.y) * W + x)) : (direct ? p0Off + x * 8 : VB_STRIP);
+      const planeStride = W ? (direct || 8 * vbStrip.rows * W) : (direct || n * 512);
+      const done = simd.vbRow8(srcPtr, planeStride, W, n, vbBasis(8) + 512, vbBasis(8), VB_TMP, VB_TR,
         slot.order, slot.steps, slot.high, VB_LOG2, at, deadAt, onesAt, rc1, rc2, levelsAt, dcAt, VB_OUT, rates ? rates[0] : 0, rates ? rates[1] : 0, rates ? ratesAt : 0);
       return {done, levels: i32.subarray(levelsAt >> 2, (levelsAt >> 2) + n * 192), dc: f64.subarray(dcAt >> 3, (dcAt >> 3) + n * 3),
         ...(rates && {rates: f64.subarray(ratesAt >> 3, (ratesAt >> 3) + n)})};
     },
-    band: CAPTURE_PHOTO ? null : (planes, top, y, W, h, jobs, count, levelCount, slots, maxRun, ones, rc1, rc2) => {
+    band: (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : (planes, top, y, W, h, jobs, count, levelCount, slots, maxRun, ones, rc1, rc2) => {
       if (!simd.vbBand) return null;
       vbEnter(log2, bases);
       for (const [id, slot] of slots) if (slot.epoch !== vbLoaded || vbSlots.get(id) !== slot) return null;
-      vbStripAt(planes, top, y, W, h);
-      if (!vbStrip || y + h > vbStrip.y + vbStrip.rows) return null;
-      const jobsAt = VB_STRIP + 3 * vbStrip.rows * W * 8, onesAt = jobsAt + (jobs.length + 7 & ~7), levelsAt = onesAt + 32,
+      const direct = vbDirectPlanes(planes), p0Off = direct ? planes[0].byteOffset : 0;
+      if (!direct) {
+        vbStripAt(planes, top, y, W, h);
+        if (!vbStrip || y + h > vbStrip.y + vbStrip.rows) return null;
+      }
+      const jobsAt = direct ? VB_STRIP : VB_STRIP + 3 * vbStrip.rows * W * 8, onesAt = jobsAt + (jobs.length + 7 & ~7), levelsAt = onesAt + 32,
         dcsAt = levelsAt + 4 * levelCount, dcTmpAt = dcsAt + 4 * (levelCount >> 6) + 7 & ~7, lowAt = dcTmpAt + 24 * maxRun, stopAt = lowAt + 512,
         bound = (levelCount / 192 | 0) + 1, sizesAt = stopAt + 8, endsAt = sizesAt + 4 * bound, packAt = endsAt + 4 * bound;
       if (!tryGrow(packAt + 8 * levelCount + 16 * bound)) return null;
@@ -1741,11 +1994,13 @@ const varblock = SAMPLE || UPLOAD || JPEG ? null : function varblock(log2, bases
         i32[b32 + 15] = vbBasis(w) + 8 * w * w; i32[b32 + 22] = vbBasis(hh);
       }
       f64.set(ones, onesAt >> 3); i32[stopAt >> 2] = 0;
-      const done = simd.vbBand(jobsAt, count, VB_STRIP + 8 * (y - vbStrip.y) * W, 8 * vbStrip.rows * W, W, VB_TMP, VB_TR, VB_LOG2, onesAt, rc1, rc2, levelsAt, dcsAt, dcTmpAt, lowAt, VB_OUT, stopAt);
+      const srcRow = direct ? p0Off + 8 * (y - top) * W : VB_STRIP + 8 * (y - vbStrip.y) * W;
+      const planeStride = direct || 8 * vbStrip.rows * W;
+      const done = simd.vbBand(jobsAt, count, srcRow, planeStride, W, VB_TMP, VB_TR, VB_LOG2, onesAt, rc1, rc2, levelsAt, dcsAt, dcTmpAt, lowAt, VB_OUT, stopAt);
       bandLast = {levelsAt, sizesAt, endsAt, packAt, bound, epoch: vbLoaded};
       return {done, stop: i32[stopAt >> 2], levels: i32.subarray(levelsAt >> 2, (levelsAt >> 2) + levelCount), dcs: i32.subarray(dcsAt >> 2, (dcsAt >> 2) + (levelCount >> 6))};
     },
-    pack: CAPTURE_PHOTO ? null : (sizes, n) => {
+    pack: (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : (sizes, n) => {
       if (!simd.vbPack || !bandLast || bandLast.epoch !== vbLoaded || vbLoaded !== retainEpoch || n > bandLast.bound) return null;
       sync();
       const {levelsAt, sizesAt, endsAt, packAt} = bandLast;
@@ -1753,16 +2008,18 @@ const varblock = SAMPLE || UPLOAD || JPEG ? null : function varblock(log2, bases
       const total = simd.vbPack(levelsAt, sizesAt, n, packAt, endsAt);
       return {bytes: u8.subarray(packAt, packAt + total), ends: i32.subarray(endsAt >> 2, (endsAt >> 2) + n)};
     },
-    priceRow8(planes, top, x, y, W, n, slot, params, dead, ones, rc0, rc1, rc2, rc3) {
+    priceRow8: (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? undefined : (planes, top, x, y, W, n, slot, params, dead, ones, rc0, rc1, rc2, rc3) => {
       if (!simd.vbPriceRow8) return null;
       vbEnter(log2, bases);
       if (slot.epoch !== vbLoaded || slot.size !== 64) return null;
-      vbStripAt(planes, top, y, W, 8);
-      if (!vbStrip) return null;
-      const at = VB_STRIP + 3 * vbStrip.rows * W * 8, deadAt = at + n * 40, onesAt = deadAt + 48, drAt = onesAt + 56;
+      const direct = vbDirectPlanes(planes), p0Off = direct ? planes[0].byteOffset : 0;
+      if (!direct) { vbStripAt(planes, top, y, W, 8); if (!vbStrip) return null; }
+      const at = direct ? VB_STRIP : VB_STRIP + 3 * vbStrip.rows * W * 8, deadAt = at + n * 40, onesAt = deadAt + 48, drAt = onesAt + 56;
       if (!tryGrow(drAt + n * 16)) return null;
       f64.set(params.subarray(0, n * 5), at >> 3); f64.set(dead, deadAt >> 3); f64.set(ones, onesAt >> 3);
-      const done = simd.vbPriceRow8(VB_STRIP + 8 * ((y - vbStrip.y) * W + x), 8 * vbStrip.rows * W, W, n, vbBasis(8) + 512, vbBasis(8), VB_TMP, VB_TR,
+      const srcPtr = direct ? p0Off + 8 * ((y - top) * W + x) : VB_STRIP + 8 * ((y - vbStrip.y) * W + x);
+      const planeStride = direct || 8 * vbStrip.rows * W;
+      const done = simd.vbPriceRow8(srcPtr, planeStride, W, n, vbBasis(8) + 512, vbBasis(8), VB_TMP, VB_TR,
         slot.order, slot.steps, slot.high, VB_LOG2, at, deadAt, onesAt, rc0, rc1, rc2, rc3, VB_OUT, drAt);
       return {done, dr: f64.subarray(drAt >> 3, (drAt >> 3) + done * 2)};
     },
@@ -1800,43 +2057,43 @@ const varblock = SAMPLE || UPLOAD || JPEG ? null : function varblock(log2, bases
   };
 };
 
-function disableEntropyKernels() { entropyAllowed = false; kernelHooks.entropy = null; }
+function disableEntropyKernels() { entropyAllowed = false; if (kernelHooks.entropy === entropyKernels) kernelHooks.entropy = null; coldRealm(); }
 function ensureKernels() {
-  if (active === 'simd') return true;
+  if (active === 'simd') { if (!memory) createEngine(); return true; }
   try {
     if (!kernelsSupported()) return false;
     if (!memory) createEngine();
     active = 'simd';
-    if (!SAMPLE && !JPEG) {
+    if (!(typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) && !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true)) {
       kernelHooks.weighted = weighted; kernelHooks.fill = fill; if (kernelHooks.fill) kernelHooks.group = group;
       kernelHooks.palette = paletteFill; kernelHooks.rct = rctFill; kernelHooks.tuple = tupleIndex;
-      if (PROG) kernelHooks.passLevels = passLevels;
+      if ((typeof __RAPIER_JXL_PROGRESSIVE__ === 'undefined' || __RAPIER_JXL_PROGRESSIVE__ === true)) kernelHooks.passLevels = passLevels;
       kernelHooks.screen = screen; kernelHooks.dct = dct; kernelHooks.dctFast = dctFast;
       kernelHooks.xybPlanes = xybPlanesKernel; kernelHooks.ycbcrTile = ycbcrTile; kernelHooks.ycbcrTiles = ycbcrTiles;
       kernelHooks.rgbTiles = rgbTile; kernelHooks.rgbBand = rgbBand; kernelHooks.photoTile = photoTile;
       kernelHooks.opaque = opaqueBytes; kernelHooks.gabBand = gabBand;
     }
-    if (!SAMPLE) {
+    if (!(typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true)) {
       kernelHooks.sampled = sampled; kernelHooks.acGroup = acGroup; kernelHooks.acGroupPair = acGroupPair;
       kernelHooks.acDeferred = deferredCounts; kernelHooks.nonzero = nonzero;
       kernelHooks.dcEvents = dcEvents; kernelHooks.dcPlan = dcPlan; kernelHooks.planTokens = planTokens; kernelHooks.shape = shape;
     }
-    if (!SAMPLE && !UPLOAD && !JPEG) {
+    if (!(typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true)) {
       kernelHooks.varblock = varblock; kernelHooks.gaborish = gaborish; kernelHooks.s2cChannel = s2cChannel;
       kernelHooks.s2cPrep = s2cPrep; kernelHooks.strategyFill = strategyFill; kernelHooks.strategyWrite = strategyWrite;
       kernelHooks.vbRateModel = vbRateModelBuild; kernelHooks.vbTokenBits = vbTokenBitsCalc;
     }
-    if (!SAMPLE && !CLI && entropyAllowed) kernelHooks.entropy = entropyKernels;
-    for (const name of OWN_HOOKS) if (kernelHooks[name]) kernelHooks[name] = entered(kernelHooks[name]);
-  } catch { active = 'off'; for (const name of OWN_HOOKS) kernelHooks[name] = null; }
+    if (!(typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) && !(typeof __RAPIER_JXL_CLI__ !== 'undefined' && __RAPIER_JXL_CLI__ === true) && entropyAllowed) kernelHooks.entropy = entropyKernels;
+    if (!(typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true)) for (const name of OWN_HOOKS) if (kernelHooks[name]) kernelHooks[name] = entered(kernelHooks[name]);
+  } catch { active = 'off'; if (!(typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true)) for (const name of OWN_HOOKS) kernelHooks[name] = null; }
   return active === 'simd';
 }
 async function prepareKernels() { return kernelsSupported() && compileKernels(); }
-const lendEntropy = (SAMPLE || CLI || CAPTURE_PHOTO) ? () => null : /* @__PURE__ */ Object.assign(() => capJpegKernels(ARENA_BYTES, flushTokens), {release: releaseJpegKernels});
-const arenaKernels = (SAMPLE || CLI || CAPTURE_PHOTO) ? null : capJpegKernels;
-const releaseArena = (SAMPLE || CLI || CAPTURE_PHOTO) ? null : releaseJpegKernels;
-if (!SAMPLE) kernelHooks.keptScope = keptScope;
+const lendEntropy = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_CLI__ !== 'undefined' && __RAPIER_JXL_CLI__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? () => null : /* @__PURE__ */ Object.assign(() => capJpegKernels(ARENA_BYTES, flushTokens), {release: releaseJpegKernels});
+const arenaKernels = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_CLI__ !== 'undefined' && __RAPIER_JXL_CLI__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : capJpegKernels;
+const releaseArena = ((typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) || (typeof __RAPIER_JXL_CLI__ !== 'undefined' && __RAPIER_JXL_CLI__ === true) || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) ? null : releaseJpegKernels;
+if (!(typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) && !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true)) kernelHooks.keptScope = keptScope;
 kernelHooks.ensure = ensureKernels;
-if (!SAMPLE && !JPEG) kernelHooks.capturePhoto = {prepare: prepareKernels, ready: ensureKernels, opaque: captureOpaque};
-return {ensureKernels, disableEntropyKernels, prepareKernels, arenaKernels, releaseArena, lendEntropy, orientBlock, pngRow, sampleTable, sampleBands, writeAnsTokens: flushTokens};
+if (!(typeof __RAPIER_JXL_SAMPLE__ !== 'undefined' && __RAPIER_JXL_SAMPLE__ === true) && !(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true)) kernelHooks.capturePhoto = {prepare: prepareKernels, ready: ensureKernels, opaque: captureOpaque};
+return {ensureKernels, disableEntropyKernels, prepareKernels, arenaKernels, releaseArena, lendEntropy, orientBlock, pngRow, sampleTable, sampleBands, maskOctileRow, writeAnsTokens: flushTokens};
 })();

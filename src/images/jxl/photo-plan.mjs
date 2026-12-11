@@ -19,7 +19,7 @@ import {prepareCoefficientOrders} from './coefficient-orders.mjs';
 import {admitPhotoLayout, padPhotoLayout, applyPhotoLayout} from './photo-layout.mjs';
 import {admitPhotoExtras, snapshotPhotoExtras, applyPhotoExtras} from './photo-extras.mjs';
 
-const PLAN_LIMITS = Object.freeze({...LIMITS, retainedBytes: Number.MAX_SAFE_INTEGER});
+const PLAN_LIMITS = /* @__PURE__ */ Object.freeze({...LIMITS, retainedBytes: Number.MAX_SAFE_INTEGER});
 export {PLAN_LIMITS as LIMITS};
 
 function planQuality(value) {
@@ -125,7 +125,7 @@ function* encodeRetainedSteps(retained, quality, settings) {
   const {effort, progression, noiseLut, lfLevels} = settings;
   const image = yield* part(requantizeStrategySteps(retained, quality, settings.admitted), 0, lfLevels ? 3 : 2);
   applyPhotoLayout(image, settings.layout, settings.padded);
-  applyPhotoExtras(image, settings.extras, settings.layout);
+  applyPhotoExtras(image, settings.extras, settings.layout, effort);
   image.progression = progression; image.noiseLut = noiseLut; image.authoredOrderPasses = settings.authoredOrderPasses;
   const frames = lfLevels && (yield* part(lfFrameSteps(image, lfLevels), 1, 3));
   const finish = bytes => {

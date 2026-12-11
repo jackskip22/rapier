@@ -7,16 +7,19 @@ const SHELL_URLS = [
   './icon-192.png',
   './icon-512.png',
 ];
-const SHELL_RELEASE_SHA256 = '12714a77e297c02d05a41b2d98f3117258a48f0335799cdcc2511069ffd166ca';
-const SHELL_PAGE_SHA256 = 'b2e7a58c276917f55f8e3cf5cc55e87f17fe5fa2d70d65c30c5ca6ecd39e24f4';
-const SHELL_BOOT_ID = '8b4c4b8f6ad00c3458a1f7415e4c8738714563f2ba30d3d31c25928b068d353c';
-const SHELL_DOOR_SHA256 = {"/":"da743266e80e12c178c292b7f94f34799a5ffb9162a2be9119386e3a21cf715b","/privacy":"5808c148d21db9cea26758ccb32227acaa9e58a3e9327bd40886bf1c0e9ff835","/commercial":"75c427eabeb207ec5afaf56544da76d3a92d94a62311e6872ebdaf1caca464f6","/notes":"67891512b23b5cea5d5f270d5b3ca0fcbc66296b10f6154b8fdb6a9277b91caf","/draw":"0f7cd1088192300db71c32f88c532ce96cdf7da1dfe3faae07cd641a2d783fd4","/watercolor":"0ea5cefaa86d2af0f272f633fea95155116c9323155df529212048cfb3be5c47","/paint":"89363cfdc6012202a10268cd69142cb039bafb4782c0219e2e37f9f2ac3a1e33","/jxl":"6106aa6de48629a7e66b8634e5c461fda2a16bff127907ee161c35b83a9d185a","/diff":"fda0a11bc4a3fade1db72df1c81a59d5e6425940f65ec170b41074c65c3d2132","/convert":"7fb17e2c7637b30a94236e76a766d012ac51f9149279f0e9ca5700b1f8ef9031","/math":"dc2629fe310428e8ee93879ad6b6de203b82c74e411914a13b0a9666044ef9f3","/markdown-to-pdf":"28b20734120058fcd5f8439f0df921eaa83efdf1ab6f19932a2e32eff926893f","/markdown-to-word":"11c560658206fc7710316954981f29314b3214114dd564a470e984e1c9309cb4","/word-to-markdown":"ff80672c0cb90181882464f10c93038474ca4b4a4581389d3974c7e153117da6","/pdf-to-markdown":"b2ed8f36e0f1a43f271cbfd257ae82243c02230352aecbe6290fe56064f92024","/diagrams":"a4751054ce0cd5837aae9a623ec83c5863db0fbaa8f3a8bb104930185d537f4d"};
-const SHELL_SITE_PAGES = ["/gallery"];
+const SHELL_RELEASE_SHA256 = '7d3f1e004664284cafb73dec341277dcdc70861d324009011264b877d4d5c9db';
+const SHELL_PAGE_SHA256 = 'a81b20510d4b26655ab82ace7f6176ec7b4dbe8cd73dd0388ab69056279cc941';
+const SHELL_BOOT_ID = '87257fb7367c483fb1bc0235942bd403e3efd787be4b121f9b652087104302b7';
+const SHELL_DOOR_SHA256 = {"/":"ab67f3201cfe2465823d3166e5bb8422135f47ac349e5232dc49706bd6259d3d","/privacy":"060ec59f50a496183cda36cb70eacd769219f21d69da840ab170d15392742b90","/commercial":"410f4e38a68e81371184921427fbfdc1f10828350b8f67a85e3a5a1f1e5073e7","/notes":"7c316234da54558e886b2e56cfbde487a3fd8e6ed160a279cd0fef2f23ab3d91","/draw":"72f90a54c045535bb9d0280b258654aa1932fed614eb03e6bece9eff2d10acf1","/watercolor":"b88d7701dbae314c01d765827a187a58b58842f624cad112c84c31edca261ad9","/signature":"629eccd64a3b9f0894c2585b1b7cbcafc56c8806d6dfc68b3da6413a478a3118","/paint":"3ac7433fd50807d0895cdcc60e513740bb4add1edf0a6612394af06ce8be376c","/jxl":"200efab99e2d9d9392a776e4aad605b5dfc177580ddf2b8e3c11463624e4ad33","/diff":"b0a00d2a655ac824cdb3665c3035faa19d762f162846c4d6c2a07503ddb71014","/convert":"1e8cf5f602ba97dc0c42f6ceaff9846d6b01ea3eb2c4bfafd9d8c26a5c7a5394","/math":"cae4f678bb9779bb569557833c81a46765c0d9178f17be30b5c84dc6a98fed0a","/markdown-to-pdf":"2f6d54d13306b018fe8b8ce8b5cde1a4423e2395e98ce57f08a68e648f8ba0a3","/markdown-to-word":"c59c9c2ea0a706382ce65cfce0a4bbca6d3a17f37a9fd98cec575bc63a5bb2cc","/word-to-markdown":"b42b7db46ca65f3d62a4a8a8eb177cbe585f1067472abdaf5fe04c8989c4e4b4","/pdf-to-markdown":"9bdbe0c5222878e7ff8756e328c7f564908f5e9a832a9e8526b30c0407548185","/diagrams":"1b3dfec4c7483d76e6d3ea5b0c090a45eaf68a76dfb478b7d66d996b8d7ab3dd"};
+const SHELL_SITE_PAGES = ["/gallery","/svg"];
 const SITE_PAGE_CACHE = `rapier-pages:${CACHE_SCOPE}:v1`;
-const SHELL_PARTS = [{"id":"document","file":"rapier-document-98e3889510baf206.txt","bytes":903371,"sri":"6JGZQWDQRttX4EYXZWykwlid+gw3PUhaU1/N1vY2pry5E5ytdoejw4HRfuT1wkKg","release":"1.2.81"},{"id":"presets","file":"rapier-presets-4e63dc1eefbd60a1.txt","bytes":252250,"sri":"U97BmjFleKIglRIRjrY+i8RjM1/yHzyNoRSblkKyQFEdeGvVDyD0n4Lz8KrpxBtB","release":"1.2.81"},{"id":"drawing","file":"rapier-drawing-23f874933a96ef47.txt","bytes":1127404,"sri":"w833tePcDpUwcpNTc5yyeWmqEpRp6BBsgGBIM5nT7464aNZ+efQqFAI9p9/geHyF","release":"1.2.81"},{"id":"jxl","file":"rapier-jxl-375d23dd15b96367.txt","bytes":43439,"sri":"R4YP1Ab16MvF61Q3piOyZD1Ia0QcJ2LyrbsyuLRwJfo7jS3dhVSI7KD1cBPbNFsm","release":"1.2.81"},{"id":"convert","file":"rapier-convert-aab9ff8831ffaec4.txt","bytes":5779,"sri":"VJWDbE8JSAuSLn3ZL2gOdpR42QBCGKvAT1mwIcaDfnuZtUIBPd2f9UezzYjfElvl","release":"1.2.81"},{"id":"diagrams","file":"rapier-diagrams-a6fe2e425811d2e5.txt","bytes":6013,"sri":"XMfno8SahuvcF6Y1NGSdhRI7ZxnHW2qKWWd4imqC98c9b/TTn4BWhPfdcK4HYTB2","release":"1.2.81"},{"id":"diagramtheme","file":"rapier-diagramtheme-31e471e2bc1f912d.txt","bytes":7205,"sri":"LCOm4MUWvX55nA48Kyt6Umu+IK9OZdO3BO1khhZZcT9+fGuvd/FkInyQlcrzw6lA","release":"1.2.81"},{"id":"jxlcomplete","file":"rapier-jxlcomplete-1db077830260bfaa.txt","bytes":795451,"sri":"Vss/r3N9W6kUdP9EegcyHvbIN1OphHtHY+xiLWgfXO5WzKugTD0CD7vvPMNvkxKT","release":"1.2.81"},{"id":"jxlmax","file":"rapier-jxlmax-5f5f6b5483476a76.txt","bytes":657753,"sri":"x/lkehZqykm6wcqybHY1mIzF98goPQXJrNUiOFFd8sgJ4XeHqGyrcmVHQ06q1BXa","release":"1.2.81"},{"id":"jxlscene","file":"rapier-jxlscene-434dd906552f5ced.txt","bytes":5495,"sri":"1TE+fsbxV0JYclqxYVNzL4Y+2n7BPkcX2fJ5vROThUuvug4bhagJIeDRf171F7jr","release":"1.2.81"},{"id":"jxlexample","file":"rapier-jxlexample-f2f470c43427cbea.txt","bytes":2662201,"sri":"AsIIUz6syWLcCX4WW7TzUdAPmdQZWd4UUp7DADjiXPFFMIyeKUEHmFTIHrC2YDuE","release":"1.2.81"},{"id":"jxlclip","file":"rapier-jxlclip-189ad8226addf66c.txt","bytes":535587,"sri":"BJ1yIZwTqtHNKtNFMo4KsfhZKgflIye7mIxzoyHW2yYQlVtOyIsLa6+mszZZB9Zy","release":"1.2.81"},{"id":"jxlglitch","file":"rapier-jxlglitch-e67b9db798693c6c.txt","bytes":311916,"sri":"DH7y6ltmlUAd3FuzXsqBm7LmoB/diwKLNvQ/kBEFgKqrS1VCkCyCosskq+jwR56/","release":"1.2.81"},{"id":"jxlbig","file":"rapier-jxlbig-b891f05d10d1dd65.txt","bytes":1246376,"sri":"AOccccG1HAJ3Awc8TERtUCkYLUDlmpIDS/UCTja6SpjwJDX12wsk17m5TT14VwiN","release":"1.2.81"},{"id":"diff","file":"rapier-diff-3863bc4149524781.txt","bytes":4985,"sri":"smAY5JazDv1lxKSJgQp6HaZ9pCFuscQ0F9lJHmU0puWgSvVNLDLDL8Kdl0EQNk9D","release":"1.2.81"},{"id":"mathview","file":"rapier-mathview-74c76dd3a2368269.txt","bytes":4871,"sri":"gMvq9O9WeFhxyPL9y6Tw631OOc05YewI1OjJrC1LEdChz7njFKQDY29O5i5DQ3bT","release":"1.2.81"},{"id":"fonts","file":"rapier-fonts-6216bdc8cd7ee334.txt","bytes":11379,"sri":"pHkBPvEBMoMxlPC+pKhg/f51DgkoH0zbh7q5ou/R66KTEt/G4ccqkQ3YHc0q6mw8","release":"1.2.81"},{"id":"notes","file":"rapier-notes-494e8e0f15702105.txt","bytes":415978,"sri":"sVALBdM8TOrqOnFEiJ21qI4yyaKxuJHsW+aUaR/k87YQTHL9td6I+IKrcXnp8SJc","release":"1.2.81"}];
+const SHELL_PARTS = [{"id":"acorn","file":"rapier-acorn-b0a23b7c0f0f677d.txt","bytes":30336,"sri":"Uzm+EJJHjnRWW9OQItE7lbY8cBFAm0IPTPli1V5frsO2+8lEqTS6v0jcvR/18tZr","release":"1.3.1"},{"id":"structure","file":"rapier-structure-572acd244c3073f9.txt","bytes":18684,"sri":"7rkpcmhZwc8kuHfWzwCs4UwPSJZh3gRoiH17uHWo4n5eyTgoNu3S5N4D/iHO1fjq","release":"1.3.1"},{"id":"sheets","file":"rapier-sheets-edb3c2cb9c945c7b.txt","bytes":22383,"sri":"91KH7/cqV9qY8CwbXabmBG6Zjr/Iie4pFU5oCfz8OUL1ZIh4VP9hX09n/m9Wn9SR","release":"1.3.1"},{"id":"document","file":"rapier-document-b405787ba7ce5912.txt","bytes":905583,"sri":"zPl856uQEizN3FyNaEAgkP+vZZd2z93QKizW7Xl3lHnwwnFQnDtRN6JVBMSzY3df","release":"1.3.1"},{"id":"tables","file":"rapier-tables-b9e86889ccfd8108.txt","bytes":17840,"sri":"7RVzG+zcWv9q0DY6xUeTIqOJ+tHUdtN0y+LX2SYwpjOraS3gF/vvvrn8hXoMGDbN","release":"1.3.1"},{"id":"paste","file":"rapier-paste-95e046c90523a99e.txt","bytes":17314,"sri":"nbsUjIuDrPJS+YmpRLuOjYsIKxGXAxlmYHJwaL2qmle8BPrYl8SgUZBL2dE+4TDB","release":"1.3.1","needs":["tables"]},{"id":"imagetools","file":"rapier-imagetools-0b0610ee744f79cd.txt","bytes":11617,"sri":"0lAUaVtbxn6Fy5nyyqk3pyrJRNfuB07W6Iu7kFJcjJatx/wa0dXdWGf/XWPclHZh","release":"1.3.1"},{"id":"zoom","file":"rapier-zoom-51e21777cdc160ea.txt","bytes":4903,"sri":"kbtGKAS90oEDHsDeXlWXAJSh0tuZkirQkfxrhHylcSBzKCFIyZHj/wICTEDxslcT","release":"1.3.1"},{"id":"partshared","file":"rapier-partshared-9d9e06833527452d.txt","bytes":40894,"sri":"frq68blYQ4E3WEukzvhqw3uOgoCZzmDSn6zmXmZDazbGLlSYtcnC/ij8k18Nd/Iy","release":"1.3.1"},{"id":"presets","file":"rapier-presets-0d2a444d25956e8a.txt","bytes":253307,"sri":"Hvbeqb6rn8ERKnW/M1MwZYtHSFlOwV/PPCTGTdeQ0nWdDdzGGk5V8qGwnhNKmqLJ","release":"1.3.1","needs":["partshared"]},{"id":"pen","file":"rapier-pen-c7ddc0df6cfa8851.txt","bytes":11512,"sri":"wivLwVL3MhJO5fb+6ZkooRIt65Q4Mwj1FDr3pw2DXMSn5QELGDRetP1SKHRVwl+V","release":"1.3.1","needs":["tables"]},{"id":"drawing","file":"rapier-drawing-89cc6bdb6e564890.txt","bytes":813034,"sri":"jAXbfhviCPX1e8u76WoRWVym0izaROAv1NCornr2gmmE2i3VORlSY8vJ0imH2Amm","release":"1.3.1","needs":["partshared","sheets"]},{"id":"archive","file":"rapier-archive-fa6ab08ce919fae5.txt","bytes":10802,"sri":"4sXcreDc8uy8dqLsljmZgEt45da1WRDNaZBKU5m9u3hy8W9++KAg6NOQ8rBoaCW8","release":"1.3.1"},{"id":"largephoto","file":"rapier-largephoto-9f67f4ed174da702.txt","bytes":6663,"sri":"ZPz2ErKPGjrHEH7QCZ09yeGpwvAk9MQRBjmDo22rKRXEO6jp4ercNqn+NCq6246o","release":"1.3.1"},{"id":"jxl","file":"rapier-jxl-f4aaee8597e961ed.txt","bytes":56033,"sri":"bdW6FXoI7VL/rYXXQ9TJwlPdCgZsn603bPr6vplEtBwCADiaMYN7NoYZjmcPTU9i","release":"1.3.1","needs":["archive","partshared","largephoto"]},{"id":"convert","file":"rapier-convert-b0372e48c0a2f5b3.txt","bytes":10535,"sri":"W5d6geWXxoEOCBzRIolU39kLqqcRZsCksS8Vd0sgaOPLvm2mUdBcQtRLaZrh8eh8","release":"1.3.1","needs":["tables"]},{"id":"diff","file":"rapier-diff-d511f45ef5f4ead7.txt","bytes":20549,"sri":"vddOAv8iaTru1eM2KIjCsvg8AkvgLyZhGFeWy/wMlhO+Sg0ahsqR9Wo+SVrtIqPt","release":"1.3.1"},{"id":"review","file":"rapier-review-2cc617fca273c8ae.txt","bytes":27598,"sri":"L3SiVqCWW00wemi88qr9FO3pEJPOVUUfTZ6mrOhMytFWwICApB590CFR0PN6J8CC","release":"1.3.1","needs":["diff"]},{"id":"word","file":"rapier-word-a1e4efc622ebef08.txt","bytes":91021,"sri":"R2B6RhDmYwZU3ZrBjzG2w+btOEn6qNEWd7Ijc/wfEWsGC8OcGUa3tehCUD7OazLo","release":"1.3.1","needs":["archive","diff","tables","review"]},{"id":"pdf","file":"rapier-pdf-7ee90ff40137c9a8.txt","bytes":10002,"sri":"+32+bNJ5fTNh/D+Uq0aKaX0w88rHvx7zw0Wr0NsW3DVDG4X0j2vgGXTlem9dIt9n","release":"1.3.1","needs":["tables"]},{"id":"ocr","file":"rapier-ocr-aedccca39731d592.txt","bytes":11371,"sri":"7Ne5jXN1P6/kxstOetUf+mhsJl8b54av6tdz4pJiyFmUuV1l6NcEdIGXBQQV1cgQ","release":"1.3.1"},{"id":"trace","file":"rapier-trace-35878dccfdcddfc6.txt","bytes":16587,"sri":"sMcacy4WCokTBNStijpIT50olNWwcPcOsbozfCBDT+k+hlt0m1z/kdDc1u2aiOEE","release":"1.3.1"},{"id":"diagrams","file":"rapier-diagrams-a462ad7fabcd700c.txt","bytes":6695,"sri":"TxPSZvFSJ4g8ePHLv9KZuCNJLmxzVLGZcE40JqXO55W7FlOX+BLzZz2THKlSIrpW","release":"1.3.1"},{"id":"diagramtheme","file":"rapier-diagramtheme-27f5890e53f2629b.txt","bytes":7555,"sri":"7TBHJwV9YEX1QhY6v1uKKuO8AaPMS9WOaCtgQ/fa/y84fvYau7c3spwHTc5w6LPF","release":"1.3.1"},{"id":"jxlcomplete","file":"rapier-jxlcomplete-e072e88547017820.txt","bytes":821213,"sri":"gylmlOuV+X9+sennBZqaxUdgqNeuTfj7FTTtPQcVDr7flnAOudAxTN8Unc9PDMvr","release":"1.3.1"},{"id":"mediabunny","file":"rapier-mediabunny-9657c4bb7f9c1714.txt","bytes":174173,"sri":"GmFO1uJryxeEihK4Ra1kaQhiwyMRgXlqx5zD43BaDmPTO+l+Fhgr4DZdtHJVmrxj","release":"1.3.1"},{"id":"jxlmax","file":"rapier-jxlmax-adc8397db54a465d.txt","bytes":660203,"sri":"RZxXRiLk+4+siS3w3dtdPKNSmxKktPg5+Jgip4M4KdsiqYM4HnLSw1Tl8teU/+KO","release":"1.3.1"},{"id":"jxlscene","file":"rapier-jxlscene-8f4085161b44653e.txt","bytes":6107,"sri":"AYFPPvYDbGC8r00M8FvAt0JlhTvE6NjzJ/0rkdKyu3LWQFToo5DQt7hBzL1TJDn7","release":"1.3.1"},{"id":"jxlexample","file":"rapier-jxlexample-b5e3946b90186773.txt","bytes":2662278,"sri":"awc8pegbiH/ryuaJQCESKwoKWMkWWXE+FfDibbOUjIpkS5Ggb42mEbLjnXWsV3lz","release":"1.3.1"},{"id":"jxlclip","file":"rapier-jxlclip-d42595b47f322f18.txt","bytes":535608,"sri":"YMjfoWQNJThTSHEc21jQ2uh7zhWDrKKqnh5j38vIqwlE0VW6IM5OBDJAKrjC3yLP","release":"1.3.1"},{"id":"jxlglitch","file":"rapier-jxlglitch-164b0b678aede263.txt","bytes":314093,"sri":"Rwe3a8vbD1FiZhr0sIpj0VNBqArz0R0/Bac/tFy+PVC7iban3NqWs140BGZLdGR3","release":"1.3.1"},{"id":"jxlbig","file":"rapier-jxlbig-2652bce39f43e652.txt","bytes":1246390,"sri":"vxH8pcK2BWdDY4smUZqTP19b/AyG2hcgIegiPKXwsqx/CcyjCCMM/zhusLPzFKft","release":"1.3.1"},{"id":"mathview","file":"rapier-mathview-38f0db51ba0853c7.txt","bytes":5385,"sri":"f7KDoiljy7Q8TyHhT60MzYfFfvUVpJVZv75wdippoR+Ws4pj3M2Qc0oS0kgkff5m","release":"1.3.1"},{"id":"keystrips","file":"rapier-keystrips-44b7454071ac5b2c.txt","bytes":3485,"sri":"6+hSREexc4i7iKHQNNALklH21j2a8gCQBVlBogcUnIqXgTFwvFLdey9n9Zj75oXt","release":"1.3.1"},{"id":"speech","file":"rapier-speech-08f3f91b180731a4.txt","bytes":2874,"sri":"1BtEjK6wWULJM2Ej6iPTtPGw+sSK2hlUlfrZyjCpX3mBKlYuNb83PeLP+d141vfr","release":"1.3.1"},{"id":"find","file":"rapier-find-91cbeebf06c4f3a1.txt","bytes":11899,"sri":"FaVwTLMrEnMIRqffjx6otL21cZW7bkSeAD1wmHFXMiB7sEtJBkt4eAlvMQm6QkxN","release":"1.3.1"},{"id":"fonts","file":"rapier-fonts-9bd0c31f5f2ffade.txt","bytes":73788,"sri":"RgnLCLPIYE56vbHH7lZYQsIE+BQMpSa8N/2VvG75nJdnuOJjmE9jL+LE54jOoeW/","release":"1.3.1"},{"id":"notes","file":"rapier-notes-83cb9ff40b219aed.txt","bytes":524628,"sri":"ew5u0+f0kD5o3cVcFGo5x3UcOeRjwpRrDKH8rqciX+68iIIeLTsb27Zn+ieirtlk","release":"1.3.1","needs":["archive","partshared"]},{"id":"agent","file":"rapier-agent-5d49eda07078a46f.txt","bytes":193358,"sri":"PeIhsuyvUtY+LyYwYhe5/NGCq+rNGW09z6gC2/cMSwU5qCFUzNyxVZdq065RNv0D","release":"1.3.1","needs":["partshared","diff","review"]},{"id":"compare","file":"rapier-compare-042fb10bb09098d6.txt","bytes":18517,"sri":"8D55uxkx4pcxNRu02zQKUBPO1bYT9cjcLkgy7ZHcxx2zrxdRHzMboM8/rzmm50cC","release":"1.3.1","needs":["diff"]},{"id":"share","file":"rapier-share-bc3c570f25a9730a.txt","bytes":43241,"sri":"XrgFOuW1wszfgq6G78UYacXfd56TtqX/6Cm/vPALGlgwu7pDat24IoQwlBF0tgqh","release":"1.3.1","needs":["partshared"]},{"id":"sourceview","file":"rapier-sourceview-de11194476cc0ffd.txt","bytes":9083,"sri":"tvi0HkQEM569TAP/uK5fJGcSolkxzNNYG0C1+bAs49hYkkcaPuKU+WwBWIsfKLO3","release":"1.3.1"},{"id":"embed","file":"rapier-embed-5ee8d991d716f791.txt","bytes":18440,"sri":"vvyFFMMu8R6lbe56qxdJvX5VQoF0HXt2q0ne7ADaLeZoW14PDlAIiDCs+eK2OecQ","release":"1.3.1"},{"id":"navigator","file":"rapier-navigator-bba6981e9322b65b.txt","bytes":15485,"sri":"kHVuvqfws+PJfaMbq2yH3C7uw6jCD7Fov9MXR6wEcNjXrrCH1YCRlwptwbPAb0Lm","release":"1.3.1"},{"id":"signature","file":"rapier-signature-8129911ef017fa2f.txt","bytes":56082,"sri":"qfgC6eEIQZtC+ZhwbFyr6R8A+cfyDSgErhDCur2hvFc3bTG67R/LBQRzIRBz7azo","release":"1.3.1","needs":["partshared"]}];
 const PART_DIRECTORY = 'parts/';
 const SHELL_GENERATION = SHELL_CACHE_PREFIX + SHELL_RELEASE_SHA256.slice(0, 32);
 const SHELL_PAGE_URL = new URL('./rapier.html', self.location).href;
+const SHELL_MEMBER_URLS = new Set(SHELL_URLS.map(relative => new URL(relative, self.location).href));
+let shellConfirmedReady = false;
+let verifiedPageMemo = null;
 const SHELL_ROOT_URL = new URL('./', self.location).href;
 const STARTUP_STATE_URL = new URL('./.rapier-startup', self.location).href;
 const RETRY_FIRST_MS = 10 * 60 * 1000;
@@ -78,6 +81,46 @@ self.addEventListener('message', event => {
   }
 });
 
+self.addEventListener('push', event => {
+  let id = '';
+  try {
+    const data = event.data ? event.data.json() : null;
+    if (data && data.status === 'Signed' && typeof data.id === 'string') id = data.id;
+  } catch (_) {}
+  event.waitUntil((async () => {
+    const allClients = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+    for (const client of allClients) {
+      try { client.postMessage({type: 'rapier:signature-push', status: 'Signed', id}); } catch (_) {}
+    }
+    if (self.registration && typeof self.registration.showNotification === 'function') {
+      await self.registration.showNotification('Signed', {
+        body: 'Document signed.',
+        tag: id ? 'rapier-sig-' + id : 'rapier-sig',
+        data: {id},
+      });
+    }
+  })());
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const id = typeof event.notification?.data?.id === 'string' ? event.notification.data.id : '';
+  const targetUrl = new URL('./signature', self.location).href;
+  event.waitUntil((async () => {
+    const allClients = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+    for (const client of allClients) {
+      if (client.url.includes('/signature') && typeof client.focus === 'function') {
+        try { client.postMessage({type: 'rapier:signature-push-open', id}); } catch (_) {}
+        return client.focus();
+      }
+    }
+    if (typeof self.clients.openWindow === 'function') {
+      return self.clients.openWindow(targetUrl);
+    }
+  })());
+});
+
+
 self.addEventListener('fetch', event => {
   const req = event.request;
   const url = new URL(req.url);
@@ -131,7 +174,7 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  if (!SHELL_URLS.some(relative => new URL(relative, self.location).href === req.url)) return;
+  if (!SHELL_MEMBER_URLS.has(req.url)) return;
   event.respondWith(
     shellCache()
       .then(async cache => {
@@ -192,18 +235,30 @@ function matchesPage(url, digest) {
 const checkedPages = new WeakMap();
 async function cachedNavigationResponse(request, release = null) {
   if (!isShellDoor(request.url)) return null;
-  const cache = release ? await caches.open(release.cache) : await shellCache();
-  const copy = (await cache.match(request)) || await cache.match(SHELL_PAGE_URL);
-  if (!copy?.ok || !/^text\/html(?:;|$)/i.test((copy.headers.get('Content-Type') || '').trim())) return null;
   const canonical = new URL(request.url);
   if (canonical.pathname !== new URL(SHELL_ROOT_URL).pathname && canonical.pathname.endsWith('/')) {
     canonical.pathname = canonical.pathname.slice(0, -1);
     return Response.redirect(canonical.href, 308);
   }
-  const digest = toHex(await crypto.subtle.digest('SHA-256', await copy.clone().arrayBuffer()));
+  const now = Date.now();
+  if (!release && verifiedPageMemo && now - verifiedPageMemo.at < 15000) {
+    const fast = new Response(verifiedPageMemo.bytes, {
+      status: verifiedPageMemo.status, statusText: verifiedPageMemo.statusText, headers: verifiedPageMemo.headers,
+    });
+    checkedPages.set(fast, SHELL_PAGE_SHA256);
+    return fast;
+  }
+  const cache = release ? await caches.open(release.cache) : await shellCache();
+  const copy = (request.url === SHELL_PAGE_URL ? await cache.match(request) : null) || await cache.match(SHELL_PAGE_URL);
+  if (!copy?.ok || !/^text\/html(?:;|$)/i.test((copy.headers.get('Content-Type') || '').trim())) return null;
+  const bytes = await copy.arrayBuffer();
+  const digest = toHex(await crypto.subtle.digest('SHA-256', bytes));
   if (digest !== (release?.page || SHELL_PAGE_SHA256)) return null;
-  checkedPages.set(copy, digest);
-  return copy;
+  const headers = [...copy.headers.entries()];
+  if (!release) verifiedPageMemo = {bytes, status: copy.status, statusText: copy.statusText, headers, at: now};
+  const out = new Response(bytes, {status: copy.status, statusText: copy.statusText, headers});
+  checkedPages.set(out, digest);
+  return out;
 }
 
 const PART_FORMAT = 1;
@@ -221,9 +276,12 @@ async function keepParts() {
   });
   try {
     const keys = (await run('readonly', store => store.getAllKeys())).map(String);
+    const used = new Set(SHELL_PARTS.filter(pin => keys.some(key => key.startsWith('parts/rapier-' + pin.id + '-') ||
+      pin.id === 'diagramtheme' && key.startsWith('mermaid/'))).map(pin => pin.id));
+    for (let grew = true; grew;) { grew = false; for (const pin of SHELL_PARTS) if (used.has(pin.id)) for (const id of pin.needs || []) if (!used.has(id)) { used.add(id); grew = true; } }
     const fetched = await Promise.all(SHELL_PARTS.map(async pin => {
-      const stem = 'parts/rapier-' + pin.id + '-', used = key => key.startsWith(stem) || pin.id === 'diagramtheme' && key.startsWith('mermaid/');
-      if (keys.includes('parts/' + pin.file) || !keys.some(used)) return null;
+      const stem = 'parts/rapier-' + pin.id + '-';
+      if (keys.includes('parts/' + pin.file) || !used.has(pin.id)) return null;
       let response;
       try { response = await fetch(new Request(new URL(PART_DIRECTORY + pin.file, self.location), {cache: 'reload'})); }
       catch (_) { return null; }
@@ -300,6 +358,7 @@ function updateStartup(change) {
     if (!state) return null;
     const result = await change(state);
     if (result?.changed) await writeStartupState(cache, state);
+    if (result?.confirm) shellConfirmedReady = true;
     return result;
   });
   startupMutation = operation.catch(() => {});
@@ -317,6 +376,7 @@ function failStartup(state, client, attempt) {
 }
 
 async function inspectStartup(event) {
+  if (shellConfirmedReady) return {ready: true, rollback: false};
   const result = await updateStartup(async state => {
     let changed = false;
     if (state.rollback && !state.ready && !(Date.now() < state.retryAt)) {
@@ -335,20 +395,23 @@ async function inspectStartup(event) {
         }
       }
     }
-    return {changed, state};
+    return {changed, state, confirm: state.ready && !state.rollback};
   });
   return result?.state;
 }
 
 async function rememberNavigation(event, response) {
-  if (!event.resultingClientId || !isShellDoor(event.request.url) || !response.ok ||
+  if (shellConfirmedReady || !event.resultingClientId || !isShellDoor(event.request.url) || !response.ok ||
       !/^text\/html(?:;|$)/i.test((response.headers.get('Content-Type') || '').trim())) return response;
-  await updateStartup(async state => {
-    if (state.ready || state.rollback) return null;
-    const page = checkedPages.get(response) || toHex(await crypto.subtle.digest('SHA-256', await response.clone().arrayBuffer()));
+  const prechecked = checkedPages.get(response);
+  const cloned = prechecked ? null : response.clone();
+  event.waitUntil(updateStartup(async state => {
+    if (state.ready) return state.rollback ? null : {confirm: true};
+    if (state.rollback) return null;
+    const page = prechecked || toHex(await crypto.subtle.digest('SHA-256', await cloned.arrayBuffer()));
     state.clients[event.resultingClientId] = {url: event.request.url, page, attempt: '', result: ''};
     return {changed: true};
-  }).catch(() => {});
+  }).catch(() => {}));
   return response;
 }
 
@@ -381,7 +444,7 @@ async function receiveStartup(event) {
       state.retire = [];
       state.clients = {};
       state.failures = [];
-      return {changed: true, retire};
+      return {changed: true, retire, confirm: true};
     }
     failStartup(state, source.id, message.attempt);
     return {changed: true, fallback: state.rollback};
@@ -433,17 +496,7 @@ function shareCacheKey(token) {
 }
 
 function newShareToken() {
-  const random = globalThis.crypto;
-  if (!random || typeof random.getRandomValues !== 'function') {
-    throw new Error('secure random source is unavailable');
-  }
-  if (typeof random.randomUUID === 'function') return random.randomUUID();
-  const bytes = new Uint8Array(16);
-  random.getRandomValues(bytes);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  return crypto.randomUUID();
 }
 
 function shareRedirect(token) {

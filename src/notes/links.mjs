@@ -610,13 +610,38 @@ export function linkDest(file, anchor = '') {
 export function markdownLink(text, file, anchor = '') {
 	return '[' + escapeImageAlt(text) + '](' + linkDest(file, anchor) + ')';
 }
+function shortestWikiStem(file, files) {
+	const full = String(file ?? '').replace(/\\/g, '/').replace(/\.md$/i, '').trim();
+	if (!files || !full.includes('/')) return full;
+	const leaf = full.slice(full.lastIndexOf('/') + 1);
+	const want = (leaf + '.md').normalize('NFC').toLowerCase();
+	let count = 0;
+	for (const candidate of files) {
+		const norm = String(candidate).replace(/\\/g, '/');
+		const base = norm.slice(norm.lastIndexOf('/') + 1).normalize('NFC').toLowerCase();
+		if (base === want && ++count > 1) return full;
+	}
+	return leaf;
+}
+export function wikiLink(file, text = '', anchor = '', {files} = {}) {
+	const target = shortestWikiStem(file, files);
+	const frag = String(anchor ?? '').trim();
+	const shown = String(text ?? '').trim();
+	if ((!target && !frag) || /[\[\]|#\r\n\0]/.test(target) || (target && /^(?:[a-z][a-z0-9+.-]*:|\/|\\)/i.test(target))) return null;
+	if (/[\[\]|\r\n\0]/.test(frag) || /[\[\]\r\n\0]/.test(shown)) return null;
+	const dest = target + (frag ? '#' + frag : '');
+	const needAlias = shown && shown !== dest;
+	return '[[' + dest + (needAlias ? '|' + shown : '') + ']]';
+}
+export function headingSlug(s) { return githubSlug(s); }
 
 export function headingAnchors(text) {
 	const s = String(text ?? ''), mask = linkMask(s), seen = Object.create(null), out = [];
 	let i = frontMatterEnd(s), prevStart = 0, prevText = '';
 	if (i === 0 && s[0] === '\uFEFF') i = 1;
 	const push = (slugSrc, display, level, start) => {
-		const stripped = String(display).replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`~]/g, '').trim();
+		const stripped = String(display).replace(/!?\[\[([^\]|\n]+)(?:\|([^\]\n]*))?\]\]/g, (_, target, alias) => alias || target)
+			.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`~]/g, '').trim();
 		const slug = _rapierNextHeadingSlug(githubSlug(stripped), seen);
 		out.push({slug, text: stripped, level, start});
 	};
@@ -649,6 +674,81 @@ export function headingAnchors(text) {
 		i = nextLine(s, e);
 	}
 	return out;
+}
+
+export function blockAnchors(text) {
+	const s = String(text ?? ''), mask = linkMask(s), out = [];
+	let i = frontMatterEnd(s), prevBlockStart = i, prevBlockEnd = i;
+	if (i === 0 && s[0] === '\uFEFF') { i = 1; prevBlockStart = 1; prevBlockEnd = 1; }
+	let blockStart = -1;
+	while (i < s.length) {
+		const e = lineEnd(s, i);
+		const raw = s.slice(i, e).replace(/\r$/, '');
+		const blank = isBlankLine(s, i, e);
+		if (!mask[i] && !blank) {
+			const standalone = /^\s*\^([A-Za-z0-9-]+)\s*$/.exec(raw);
+			if (standalone && (blockStart >= 0 || prevBlockEnd > prevBlockStart)) {
+				const bStart = blockStart >= 0 ? blockStart : prevBlockStart;
+				const bEnd = blockStart >= 0 ? i : prevBlockEnd;
+				out.push({id: standalone[1], start: bStart, end: bEnd, standalone: true});
+				prevBlockStart = bStart; prevBlockEnd = bEnd; blockStart = -1;
+				i = nextLine(s, e);
+				continue;
+			}
+			if (blockStart < 0) blockStart = i;
+			const inline = /\s\^([A-Za-z0-9-]+)\s*$/.exec(raw);
+			if (inline) {
+				const cleanLine = raw.slice(0, inline.index);
+				const isListItem = /^\s*(?:[-*+]|\d+[.)])\s+/.test(raw);
+				out.push({
+					id: inline[1],
+					start: isListItem ? i : blockStart,
+					end: e,
+					text: (isListItem ? cleanLine : s.slice(blockStart, i) + cleanLine).trim(),
+					standalone: false,
+				});
+			}
+		} else if (blank && blockStart >= 0) {
+			prevBlockStart = blockStart;
+			prevBlockEnd = i;
+			blockStart = -1;
+		} else if (mask[i] && blockStart < 0) {
+			blockStart = i;
+		}
+		i = nextLine(s, e);
+	}
+	return out;
+}
+
+export function extractWikiEmbed(text, anchor = '') {
+	let s = String(text ?? '');
+	if (s[0] === '\uFEFF') s = s.slice(1);
+	const fmEnd = frontMatterEnd(s);
+	const frag = String(anchor ?? '').trim();
+	if (!frag) return s.slice(fmEnd).replace(/^(?:\r?\n)+/, '');
+	if (frag.startsWith('^')) {
+		const want = frag.slice(1);
+		const all = blockAnchors(s);
+		const found = all.find(b => b.id === want) || all.find(b => b.id.toLowerCase() === want.toLowerCase());
+		if (!found) return null;
+		if (found.standalone) return s.slice(found.start, found.end).replace(/(?:\r?\n)+$/, '') + '\n';
+		return found.text + '\n';
+	}
+	const parts = frag.split('#').map(p => p.trim()).filter(Boolean);
+	const heads = headingAnchors(s);
+	let idx = -1, minLevel = 0;
+	for (const part of parts) {
+		const wantText = part.normalize('NFC').toLowerCase(), wantSlug = githubSlug(part);
+		const nextIdx = heads.findIndex((h, k) => k > idx && (minLevel === 0 || h.level > minLevel) &&
+			(h.text.normalize('NFC').toLowerCase() === wantText || h.slug === wantSlug || githubSlug(h.text) === wantSlug));
+		if (nextIdx < 0) return null;
+		idx = nextIdx;
+		minLevel = heads[idx].level;
+	}
+	if (idx < 0) return null;
+	const target = heads[idx];
+	const stop = heads.slice(idx + 1).find(h => h.level <= target.level);
+	return s.slice(target.start, stop ? stop.start : s.length).replace(/(?:\r?\n)+$/, '') + '\n';
 }
 
 function githubSlug(s) {
@@ -685,12 +785,20 @@ function unique(arr) {
 export function resolveLink(link, context = {}) { return resolveLinkWithNames(link, context); }
 
 function resolutionNames(files, aliases) {
-	const folded = new Map(), named = new Map();
-	for (const file of files) { const key = file.toLowerCase(), values = folded.get(key) || []; values.push(file); folded.set(key, values); }
+	const folded = new Map(), named = new Map(), tails = new Map();
+	for (const file of files) {
+		const key = file.toLowerCase(), values = folded.get(key) || []; values.push(file); folded.set(key, values);
+		let slash = key.indexOf('/');
+		while (slash >= 0) {
+			const suffix = key.slice(slash + 1), rows = tails.get(suffix) || [];
+			rows.push(file); tails.set(suffix, rows);
+			slash = key.indexOf('/', slash + 1);
+		}
+	}
 	for (const [file, names] of aliases || []) if (files.has(file)) for (const key of new Set(names.map(name => name.normalize('NFC').toLowerCase()))) {
 		const values = named.get(key) || []; values.push(file); named.set(key, values);
 	}
-	return {folded, named};
+	return {folded, named, tails};
 }
 
 function resolveLinkWithNames(link, {from, files, sourceFiles = false, noteNames = false, aliases} = {}, names = null) {
@@ -712,11 +820,24 @@ function resolveLinkWithNames(link, {from, files, sourceFiles = false, noteNames
 	const wiki = link.kind === 'wikilink' || link.kind === 'embed';
 	const named = wiki || noteNames && !/[\\/]/.test(dest);
 	const vaultPath = () => {
-		if (!wiki || !sourceFiles || /^(?:\.{1,2})(?:[\\/]|$)/.test(dest)) return null;
+		if (!wiki || /^(?:\.{1,2})(?:[\\/]|$)/.test(dest)) return null;
 		const rootPath = normalizeSourcePath(dest).path;
-		const names = unique([rootPath, /\.md$/i.test(rootPath) || asset ? rootPath : rootPath + '.md']);
-		for (const name of names) if (list.has(name)) return {file: name, anchor: link.anchor || ''};
-		const matches = [...list].filter(file => names.some(name => file.toLowerCase() === name.toLowerCase() || file.toLowerCase().endsWith('/' + name.toLowerCase())));
+		const candidates = unique([rootPath, /\.md$/i.test(rootPath) || asset ? rootPath : rootPath + '.md']);
+		for (const name of candidates) if (list.has(name)) return {file: name, anchor: link.anchor || ''};
+		const matches = [];
+		if (names) {
+			for (const name of candidates) {
+				const key = name.toLowerCase();
+				for (const f of names.folded.get(key) || []) if (!matches.includes(f)) matches.push(f);
+				for (const f of names.tails?.get(key) || []) if (!matches.includes(f)) matches.push(f);
+			}
+		} else {
+			const lowered = candidates.map(name => name.toLowerCase());
+			for (const file of list) {
+				const key = file.toLowerCase();
+				if (lowered.some(name => key === name || key.endsWith('/' + name))) matches.push(file);
+			}
+		}
 		return matches.length === 1 ? {file: matches[0], anchor: link.anchor || ''} : matches.length > 1 ? {unresolved: 'ambiguous'} : null;
 	};
 	if (/[\\/]/.test(dest)) { const target = vaultPath(); if (target) return target; }
@@ -865,10 +986,19 @@ export function* stageLinkIndex(index) {
 	const revision = linkRevisions.get(index) || 0;
 	const check = () => { if ((linkRevisions.get(index) || 0) !== revision) throw new Error('link_index_changed'); };
 	let work = 0;
-	const files = new Set(), aliases = new Map(), out = new Map(), inn = new Map(), folded = new Map(), named = new Map();
+	const files = new Set(), aliases = new Map(), out = new Map(), inn = new Map(), folded = new Map(), named = new Map(), tails = new Map();
 	for (const name of index.files) { files.add(name); if (++work % 64 === 0) { yield; check(); } }
 	for (const [name, values] of index.aliases) { aliases.set(name, values); if (++work % 64 === 0) { yield; check(); } }
-	for (const name of files) { const key = name.toLowerCase(), values = folded.get(key) || []; values.push(name); folded.set(key, values); if (++work % 64 === 0) { yield; check(); } }
+	for (const name of files) {
+		const key = name.toLowerCase(), values = folded.get(key) || []; values.push(name); folded.set(key, values);
+		let slash = key.indexOf('/');
+		while (slash >= 0) {
+			const suffix = key.slice(slash + 1), rows = tails.get(suffix) || [];
+			rows.push(name); tails.set(suffix, rows);
+			slash = key.indexOf('/', slash + 1);
+		}
+		if (++work % 64 === 0) { yield; check(); }
+	}
 	for (const [name, values] of aliases) {
 		const seen = new Set();
 		if (files.has(name)) for (const value of values) {
@@ -881,7 +1011,7 @@ export function* stageLinkIndex(index) {
 	for (const [from, links] of index.out) {
 		const resolved = [];
 		for (const link of links) {
-			const next = resolveLinkWithNames(link, {from, files, aliases}, {folded, named});
+			const next = resolveLinkWithNames(link, {from, files, aliases}, {folded, named, tails});
 			resolved.push({...link, resolved: next});
 			if (next.file) pushIn(inn, next.file, {from, start: link.start, end: link.end});
 			if (++work % 64 === 0) { yield; check(); }
@@ -964,29 +1094,58 @@ export function escapeLinkAttribute(dest) {
 	return String(dest).replace(/[&"'<>`=\t\n\f\r ]/g, c => c === '&' ? '&amp;' : c === '"' ? '&quot;' : '&#' + c.charCodeAt(0) + ';');
 }
 
-function destForStyle(link, from, newFile) {
+function dirOfPath(p) {
+	const s = String(p || '').replace(/\\/g, '/'), i = s.lastIndexOf('/');
+	return i < 0 ? '' : s.slice(0, i);
+}
+
+function destForStyle(link, from, newFile, files = null) {
 	const rel = relativePath(from, newFile);
 	if (link.kind === 'wikilink' || link.kind === 'embed') {
-		return /\.md$/i.test(link.dest) ? rel : rel.replace(/\.md$/i, '');
+		if (/^(?:\.{1,2})(?:[\\/]|$)/.test(link.dest)) {
+			return /\.md$/i.test(link.dest) ? rel : rel.replace(/\.md$/i, '');
+		}
+		const full = String(newFile).replace(/\\/g, '/');
+		const keepMd = /\.md$/i.test(link.dest);
+		const fullOut = keepMd ? full : full.replace(/\.md$/i, '');
+		if (/[\\/]/.test(link.dest) && fullOut.includes('/')) return fullOut;
+		const shortest = shortestWikiStem(full, files);
+		return keepMd && !/\.md$/i.test(shortest) ? shortest + '.md' : shortest;
 	}
 	const dest = linkDest(rel);
 	return link.kind === 'html' ? escapeLinkAttribute(dest) : dest;
 }
 
-export function renameLinks(index, texts, oldFile, newFile) {
-	const map = asMap(texts);
-	const patches = [];
-	const collisions = [];
-	for (const rec of index.in.get(newFile) || []) collisions.push({file: rec.from, start: rec.start, end: rec.end, why: 'already'});
+export function renameFiles(index, texts, moves) {
+	const map = asMap(texts), moveMap = new Map();
+	for (const pair of moves || []) {
+		if (!pair) continue;
+		const [oldFile, newFile] = Array.isArray(pair) ? pair : [pair.from, pair.to];
+		if (oldFile && newFile && oldFile !== newFile) moveMap.set(oldFile, newFile);
+	}
+	const patches = [], collisions = [];
+	if (!moveMap.size) { patches.collisions = collisions; return patches; }
+	const nextFiles = new Set(index.files || map.keys());
+	for (const oldFile of moveMap.keys()) nextFiles.delete(oldFile);
+	for (const newFile of moveMap.values()) {
+		if (!moveMap.has(newFile)) for (const rec of index.in.get(newFile) || []) collisions.push({file: rec.from, start: rec.start, end: rec.end, why: 'already'});
+		nextFiles.add(newFile);
+	}
 	const who = new Set();
-	for (const rec of index.in.get(oldFile) || []) who.add(rec.from);
-	if (index.out.has(oldFile)) {
-		for (const L of index.out.get(oldFile)) if (L.resolved && L.resolved.file === oldFile) who.add(oldFile);
+	for (const [oldFile, newFile] of moveMap) {
+		for (const rec of index.in.get(oldFile) || []) who.add(rec.from);
+		if (index.out.has(oldFile)) {
+			const dirChanged = dirOfPath(oldFile) !== dirOfPath(newFile);
+			for (const L of index.out.get(oldFile)) if (L.resolved?.file && (moveMap.has(L.resolved.file) || dirChanged)) { who.add(oldFile); break; }
+		}
 	}
 	for (const file of who) {
 		const text = map.get(file);
 		if (text == null) continue;
-		const links = (index.out.get(file) || []).filter(L => L.resolved && L.resolved.file === oldFile && L.resolved.via !== 'alias');
+		const afterFrom = moveMap.get(file) ?? file;
+		const dirChanged = afterFrom !== file && dirOfPath(file) !== dirOfPath(afterFrom);
+		const links = (index.out.get(file) || []).filter(L => L.resolved?.file && L.resolved.via !== 'alias' &&
+			(moveMap.has(L.resolved.file) || (dirChanged && (!(L.kind === 'wikilink' || L.kind === 'embed') || /^(?:\.{1,2})(?:[\\/]|$)/.test(L.dest)))));
 		const spans = [], seen = new Set();
 		for (const L of links) {
 			if (!(L.destEnd > L.destStart)) continue;
@@ -999,7 +1158,8 @@ export function renameLinks(index, texts, oldFile, newFile) {
 		let next = text;
 		const changed = [];
 		for (const L of spans) {
-			const now = destForStyle(L, file, newFile);
+			const targetFile = moveMap.get(L.resolved.file) ?? L.resolved.file;
+			const now = destForStyle(L, afterFrom, targetFile, nextFiles);
 			const was = next.slice(L.destStart, L.destEnd);
 			if (was === now) continue;
 			next = next.slice(0, L.destStart) + now + next.slice(L.destEnd);
@@ -1009,6 +1169,10 @@ export function renameLinks(index, texts, oldFile, newFile) {
 	}
 	patches.collisions = collisions;
 	return patches;
+}
+
+export function renameLinks(index, texts, oldFile, newFile) {
+	return renameFiles(index, texts, [[oldFile, newFile]]);
 }
 
 export function importLinkPatches(notes, fileMap) {
@@ -1106,7 +1270,9 @@ export function pickerCandidates(index, texts, {current, recent = [], titles} = 
 	for (const file of index?.files ?? map.keys()) {
 		if (file === current) continue;
 		const text = map.get(file) || '', names = cached?.get(file);
-		const title = (titles?.get(file) ?? projectCard(file, text).title).replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+		const title = (titles?.get(file) ?? projectCard(file, text).title)
+			.replace(/!?\[\[([^\]|\n]+)(?:\|([^\]\n]*))?\]\]/g, (_, target, alias) => alias || target)
+			.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
 			.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim() || noteTitle(text) || file.replace(/\.md$/i, '');
 		candidates.push({file, title, aliases: names ? names.slice() : aliasesOf(text)});
 	}
@@ -1143,16 +1309,20 @@ export function rankTargets(query, candidates, {recent = []} = {}) {
 	for (const c of candidates || []) {
 		const file = fileOf(c), title = titleOf(c);
 		const aliases = c && typeof c === 'object' ? (typeof c.text === 'string' ? aliasesOf(c.text) : Array.isArray(c.aliases) ? c.aliases.filter(a => typeof a === 'string') : []) : [];
-		const tl = title.normalize('NFC').toLowerCase(), ql = q.toLowerCase();
+		const stem = String(file || '').replace(/\\/g, '/').replace(/\.md$/i, '');
+		const tl = title.normalize('NFC').toLowerCase(), sl = stem.normalize('NFC').toLowerCase(), ql = q.toLowerCase();
 		let score = 0, why = 'fuzzy', alias = null;
 		const folded = a => a.normalize('NFC').toLowerCase();
 		if (q && tl === ql) { score = 4000; why = 'exact'; }
+		else if (q && sl === ql) { score = 3900; why = 'exact'; }
 		else if (q && (alias = aliases.find(a => folded(a) === ql) ?? null) !== null) { score = 3500; why = 'alias'; }
 		else if (q && tl.startsWith(ql)) { score = 3000 + Math.max(0, 200 - (tl.length - ql.length)); why = 'prefix'; }
+		else if (q && sl.startsWith(ql)) { score = 2900 + Math.max(0, 200 - (sl.length - ql.length)); why = 'prefix'; }
 		else if (q && (alias = aliases.find(a => folded(a).startsWith(ql)) ?? null) !== null) { score = 2500; why = 'alias-prefix'; }
 		else if (recPos.has(file)) { score = 2000 - Math.min(199, recPos.get(file)); why = 'recent'; }
 		else {
 			let fz = q ? fuzzyScore(q, title) : 1;
+			if (q && stem.includes('/')) { const sfz = fuzzyScore(q, stem); if (sfz > fz) fz = sfz; }
 			if (q) for (const name of aliases) { const scored = fuzzyScore(q, name); if (scored > fz) { fz = scored; alias = name; } }
 			if (!fz) continue;
 			score = Math.min(1800, fz);

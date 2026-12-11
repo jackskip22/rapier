@@ -210,7 +210,7 @@ export async function importJoplin(entries, options) {
 			for (const {id, sound, append} of noteSounds) {
 				const mapped = appendRecording(text, file, sound);
 				if (append) text = mapped.text.trimEnd();
-				audio.push(mapped.audio);
+				audio.push({...mapped.audio, sourceName: sound.name});
 				soundHrefs.set(':/' + id, escapeLinkAttribute(recordingHref(mapped.audio.name)));
 			}
 			for (const link of scanLinks(text).reverse()) {

@@ -1,5 +1,9 @@
 import {gpuCoreDevice, gpuCoreDefaultReady, gpuCoreImage, gpuCorePrewarm, gpuCorePrewarmCells} from '../gpu-core.mjs';
-import {gpuDeviceProbe} from '../gpu-arithmetic.mjs';
+import {gpuDeviceProbe, SLOW_READ_MS} from '../gpu-arithmetic.mjs';
+import {phoneGpuOn} from '../int-phone.mjs';
+import {gpuPhonePipelines, gpuPhonePrewarm} from '../gpu-phone.mjs';
+import {gpuS2CellsPipelines} from '../gpu-s2-cells.mjs';
+import {gpuMeterTwinPipelines} from '../gpu-meter-twin.mjs';
 import {kernelsReady} from './kernels-ready.mjs';
 import {gpuOffered, hostGPU} from '../gpu-gate.mjs';
 import {GPU_EFFORT, EXACT_GPU_EFFORT, requireWebGPU, NOT_DEVICE} from './webgpu.mjs';
@@ -37,9 +41,25 @@ async function deviceRoute(webgpu, width, height, effort, route, signal, exact =
   if (effort < GPU_EFFORT) { if (required) throw fail('JXL_WEBGPU', NOT_DEVICE); return undefined; }
   if (!required && !gpuOffered(width, height, effort)) return undefined;
   if (!required && mobileHost()) return undefined;
+  const phoneE89 = phoneGpuOn() && effort >= 8 && effort < EXACT_GPU_EFFORT;
   await requireWebGPU(webgpu, true, effort);
   if (!hostGPU()) return undefined;
-  if (!required && effort === EXACT_GPU_EFFORT) return tenDevice(signal);
+  if ((typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) && !required && effort === EXACT_GPU_EFFORT) return tenDevice(signal);
+  if (!required && phoneE89) {
+    const run = {trials: false, generation: 0};
+    const ready = gpuCoreDevice(signal).then(async device => {
+      if (!device || signal?.aborted) return null;
+      const probed = await gpuDeviceProbe(device);
+      if (!probed.ok || signal?.aborted || (!probed.synthetic && probed.ms > SLOW_READ_MS)) return null;
+      await Promise.all([gpuPhonePipelines(device), gpuS2CellsPipelines(device), gpuMeterTwinPipelines(device)]);
+      return signal?.aborted ? null : device;
+    }).catch(() => null);
+    return marked(async request => {
+      const device = await ready;
+      if (!device) return null;
+      try { return await gpuCoreImage(device, request, false, signal); } catch { return null; }
+    }, run);
+  }
   if (!required) {
     const run = {trials: true, generation: currentDeviceGeneration()};
     const ready = gpuCoreDevice(signal).then(async device => {
@@ -71,7 +91,9 @@ async function deviceRoute(webgpu, width, height, effort, route, signal, exact =
     check(signal);
     if (!probed.ok) throw gpuFailed();
     const phone = !probed.synthetic && probed.ms > 25;
-    if (cellsRoute() && phone) {
+    if (phoneE89) {
+      try { gpuPhonePrewarm(device); } catch {}
+    } else if (cellsRoute() && phone) {
       state.phoneRequired = effort;
       gpuCorePrewarmCells(device);
     } else if (!phone) {

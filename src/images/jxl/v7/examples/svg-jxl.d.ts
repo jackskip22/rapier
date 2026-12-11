@@ -8,7 +8,7 @@ export type SvgJxlOptions = {
   /** 'exact' skips the lossy try: JPEGs restore exactly, the rest code lossless. {quality} from 1 to 100, as encode's
    * (100 is exact). Default {quality: 92}. */
   fidelity?: 'exact' | {quality: number};
-  /** 1 (fastest) to 9 (smallest file), as rapier-jxl/capture-complete's. */
+  /** 1 (fastest) to 9 (smallest file), as rapier-jxl/capture-complete's. Defaults to each module's default (3 for lossy capture, 7 for exact JPEG or still). Higher efforts such as 7 take longer and often write smaller files. */
   effort?: Effort;
   /** As rapier-jxl's webgpu option. */
   webgpu?: false | 'required';

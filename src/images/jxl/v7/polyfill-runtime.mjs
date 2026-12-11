@@ -1,7 +1,6 @@
 import {PIXELS} from '../limits.mjs';
-import {abortError} from '../fault.mjs';
+import {fault as fail, abortError} from '../fault.mjs';
 const jxlURL = value => { try { return /\.jxl$/i.test(new URL(value, 'https://local.invalid/').pathname) || /^data:image\/jxl[;,]/i.test(value); } catch { return false; } };
-const fail = (code, message) => Object.assign(new Error(message), {code});
 const STILL = Symbol('still'), FIRST = Symbol('first');
 const ANIMATION_BYTES = 64 * 1024 * 1024;
 const cancelRead = source => { try { source?.cancel().catch(() => {}); } catch {} };
@@ -119,6 +118,8 @@ export function installFallback(document, options) {
       } } else if (write.element.getAttribute(write.name) === write.value)
         write.before === null ? write.element.removeAttribute(write.name) : write.element.setAttribute(write.name, write.before);
     }
+    if (state.frameURL?.startsWith('blob:')) URL.revokeObjectURL(state.frameURL);
+    state.frameURL = null;
     state.writes = []; state.held = null;
     if (!keepResources) for (const entry of state.resources) { entry.users.delete(state); if (!entry.users.size) { entry.abort.abort(); dropQueued(entry); if (entry.objectURL) URL.revokeObjectURL(entry.objectURL); retainedBytes -= entry.bytes || 0; entry.bytes = 0; entry.blob = null; cache.delete(entry.key); } }
     if (!keepResources) state.resources = []; state.version++; state.busy = false;
@@ -278,13 +279,18 @@ export function installFallback(document, options) {
   let inPlace;
   async function frameDecoder() {
     if (options.decode) return {decode: options.decode, close() {}};
-    let client;
+    let client, closing;
     try {
       const {createDecodeCodec} = await import('./decode-codec.mjs');
       client = createDecodeCodec({maxPendingBytes: maxInputBytes, maxPixels: Math.min(PIXELS, Math.floor(maxBytes / 32)), maxPendingJobs: 1, ...(options.workerFactory ? {workerFactory: options.workerFactory} : {})});
       clients.push(client);
     } catch { client = null; }
-    const close = () => { if (!client) return; const at = clients.indexOf(client); if (at >= 0) clients.splice(at, 1); client.close(); client = null; };
+    const close = () => {
+      if (!client) return closing;
+      const owned = client; client = null;
+      const at = clients.indexOf(owned); if (at >= 0) clients.splice(at, 1);
+      return closing = owned.close().catch(error => report(error));
+    };
     return {close, decode: async (bytes, settings) => {
       let started = false;
       if (client) {
@@ -310,22 +316,32 @@ export function installFallback(document, options) {
   }
   function startPlayer(state, entry, item) {
     const control = new AbortController(), urls = new Set(), {limits} = entry;
-    const stops = [];
-    state.player = control; control.signal.addEventListener('abort', () => { for (const stop of stops) stop(); }, {once: true});
+    let close;
+    const stop = () => close?.();
+    const release = url => { if (urls.delete(url) && url.startsWith('blob:')) URL.revokeObjectURL(url); };
+    state.player = control; control.signal.addEventListener('abort', stop, {once: true});
     const set = url => { for (const write of state.writes) if (!write.css && (write.name === 'src' || write.name === 'srcset') && write.element.getAttribute(write.name) === write.value) {
       const value = write.name === 'srcset' && item.descriptor ? url + item.descriptor : url;
       write.element.setAttribute(write.name, value); write.value = value; } };
     (async () => {
-      const [{play}, frames] = await Promise.all([import('./polyfill-player.mjs'), frameDecoder()]); stops.push(frames.close); if (control.signal.aborted) frames.close();
-      const {decode} = frames;
-      await play({decode, bytes: entry.player.bytes, animation: entry.player.animation, signal: control.signal, options: decodeOptions(limits, control.signal), window: 3,
+      const {play} = await import('./polyfill-player.mjs');
+      if (control.signal.aborted) return;
+      const frames = await frameDecoder(); close = frames.close; if (control.signal.aborted) close();
+      await play({decode: frames.decode, bytes: entry.player.bytes, animation: entry.player.animation, signal: control.signal, options: decodeOptions(limits, control.signal), window: 3,
         toURL: async frame => { const url = await displayURL(await frameBlob(frame, control.signal)); urls.add(url); return url; },
-        release: url => { urls.delete(url); if (url.startsWith('blob:')) URL.revokeObjectURL(url); },
+        release,
         show: async url => {
           const image = new window.Image(); image.src = url; await image.decode?.().catch(() => {});
-          if (!control.signal.aborted && state.player === control) set(url);
+          if (!control.signal.aborted && state.player === control) {
+            const previous = state.frameURL;
+            set(url); state.frameURL = url; urls.delete(url);
+            if (previous?.startsWith('blob:')) URL.revokeObjectURL(previous);
+          }
         }});
-    })().catch(error => { if (!control.signal.aborted && !stopped) { report(error, state.element); } });
+    })().finally(async () => {
+      control.signal.removeEventListener('abort', stop);
+      try { await close?.(); } finally { for (const url of urls) release(url); }
+    }).catch(error => { if (!control.signal.aborted && !stopped) { report(error, state.element); } });
   }
   function bounded(pending) {
     return Promise.resolve(pending).catch(error => {

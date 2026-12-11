@@ -4,6 +4,9 @@
   "description": "Write Markdown in Rapier inside VS Code: formatted or source view, find and replace, compare, comments, diagrams, math and tables. Saves the file exactly as written.",
   "version": "0.1.0",
   "publisher": "rapier",
+  "sponsor": {
+    "url": "https://buymeacoffee.com/rapier"
+  },
   "icon": "icon.png",
   "license": "AGPL-3.0-only",
   "homepage": "https://rapier.website",
@@ -97,14 +100,15 @@
         "toolReferenceName": "rapier-read",
         "displayName": "Read Rapier",
         "canBeReferencedInPrompt": true,
-        "modelDescription": "Use this before you change a Rapier document, and when the person asks what it says or what they changed. Read exact text, a heading/fence map (as:\"outline\") or a PNG (as:\"image\") of the page or of the named block, heading or lines. A drawing's block gives it at full detail, even while it is open in Draw. Hosted reads need document from a successful open in this chat. Page tools read their bound page. query finds lines here. search lists Notes and follows the same document rule. Continue next_cursor from the last read with cursor alone. Check human context and omissions before editing. state:true reports pending work and the person’s presence. after_revision with wait_ms waits for their next change. guide returns instructions. guide resource URIs are not document IDs. Acts on the Markdown file open in Rapier in VS Code.",
+        "modelDescription": "Use this when finding or reading Notes (search, note) or reading a document, outline, image, history or state:true with document from open (call open first if none, or guide alone). Not for edits. Acts on the Markdown file open in Rapier in VS Code.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "note": {
               "type": "string",
               "maxLength": 160,
-              "minLength": 1
+              "minLength": 1,
+              "description": "note_ref or [[Title]]."
             },
             "block": {
               "type": "string",
@@ -134,17 +138,17 @@
               },
               "minItems": 2,
               "maxItems": 2,
-              "description": "[first, last], 1-based, inclusive."
+              "description": "1-based inclusive."
             },
             "query": {
               "type": "string",
               "maxLength": 2048,
-              "description": "Literal text to find in this document."
+              "description": "Literal text."
             },
             "search": {
               "type": "string",
               "maxLength": 2048,
-              "description": "Search the Notes store. \"\" lists all. Hosted calls also need document from open."
+              "description": "Find Notes (empty lists all), gives note_ref."
             },
             "as": {
               "type": "string",
@@ -165,7 +169,7 @@
             "cursor": {
               "type": "string",
               "maxLength": 256,
-              "description": "The next_cursor from the last read. Continue with cursor alone."
+              "description": "next_cursor, alone."
             },
             "limit": {
               "type": "integer",
@@ -177,7 +181,7 @@
             },
             "preferences": {
               "type": "boolean",
-              "description": "Include editor preferences in state. Omitted by default."
+              "description": "Include in state."
             },
             "history": {
               "type": "boolean"
@@ -196,18 +200,18 @@
             "after_revision": {
               "type": "integer",
               "minimum": 0,
-              "description": "With wait_ms: return when the revision passes this."
+              "description": "Wait past this revision."
             },
             "wait_ms": {
               "type": "integer",
               "minimum": 0,
               "maximum": 20000,
-              "description": "Bounded wait (ms) for the next human revision."
+              "description": "Max wait ms."
             },
             "guide": {
               "type": "string",
               "maxLength": 32,
-              "description": "Instructions only. Use no other read selectors and no document.",
+              "description": "Guide topic, alone.",
               "enum": [
                 "overview",
                 "draw",
@@ -216,8 +220,7 @@
               ]
             },
             "agent": {
-              "type": "string",
-              "description": "Your display name on acts. Never grants authority."
+              "type": "string"
             },
             "operation_id": {
               "type": "string",
@@ -233,7 +236,7 @@
         "toolReferenceName": "rapier-edit",
         "displayName": "Edit Rapier",
         "canBeReferencedInPrompt": true,
-        "modelDescription": "Use this to change a document the person is working on in Rapier: the change shows at once, marked as yours, and undoes alone. Apply unique exact-text changes atomically as one undoable act (act is its id string), rename with filename, or set Note fields with note. At a moved numeric revision, literal edits apply if untouched since. Whole-document replacement needs the current revision. A conflict returns current context. Decide afresh. Drawings, painting, Water, comments and HTML objects use fenced text. A rapier-draw diagram stays live for the person, who drags its boxes and retypes its labels in the document. Painting needs an open editor and an operation_id, and its result shows the painting. Acts on the Markdown file open in Rapier in VS Code.",
+        "modelDescription": "Use this when editing text, Notes, drawings, diagrams, math, watercolors or signature boxes with changes after reading (read guide draw or water first, paint with operation_id). Not for pictures. Acts on the Markdown file open in Rapier in VS Code.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -242,7 +245,7 @@
                 "integer",
                 "string"
               ],
-              "description": "From your latest read or open. A Note's is its sha256."
+              "description": "From the latest read or open."
             },
             "changes": {
               "type": "array",
@@ -350,11 +353,10 @@
             "turn_id": {
               "type": "string",
               "maxLength": 160,
-              "description": "Groups acts for undo {turn_id}."
+              "description": "Groups acts for undo."
             },
             "label": {
-              "type": "string",
-              "description": "Short description of this edit in history."
+              "type": "string"
             },
             "fields": {
               "type": "object",
@@ -400,19 +402,18 @@
                     "object",
                     "null"
                   ],
-                  "description": "App only, with {at} in ms."
+                  "description": "App only, at in ms."
                 }
               },
               "additionalProperties": false,
-              "description": "Note fields, with note and without changes."
+              "description": "Note fields."
             },
             "filename": {
               "type": "string",
               "maxLength": 256
             },
             "agent": {
-              "type": "string",
-              "description": "Your display name on acts. Never grants authority."
+              "type": "string"
             },
             "operation_id": {
               "type": "string",
@@ -431,23 +432,22 @@
         "toolReferenceName": "rapier-undo",
         "displayName": "Undo Rapier work",
         "canBeReferencedInPrompt": true,
-        "modelDescription": "Use this when the person wants a change of yours in Rapier taken back. Undo one act or one turn (act or turn_id, not both), preserving later work. Acts on the Markdown file open in Rapier in VS Code.",
+        "modelDescription": "Use this when undoing your act or turn_id, not both, keeping later work. Not for human edits. Acts on the Markdown file open in Rapier in VS Code.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "act": {
               "type": "string",
               "maxLength": 256,
-              "description": "From edit. Pass act or turn_id."
+              "description": "From edit, open or history."
             },
             "turn_id": {
               "type": "string",
               "maxLength": 160,
-              "description": "Undo a whole turn. Pass act or turn_id."
+              "description": "Whole turn."
             },
             "agent": {
-              "type": "string",
-              "description": "Your display name on acts. Never grants authority."
+              "type": "string"
             },
             "operation_id": {
               "type": "string",
@@ -463,7 +463,7 @@
         "toolReferenceName": "rapier-show",
         "displayName": "Show or ask in Rapier",
         "canBeReferencedInPrompt": true,
-        "modelDescription": "Use this to point the person to a place in their Rapier document, ask them something there, or pair their browser with a 4-letter code. Present work or ask the person. An omitted target is inferred from its fields. A 4-letter browser code pairs that editor (target:\"pair\"). A connected workspace's owner first approves at owner_approval_url, then the person chooses ALLOW. pairing.status: none, code_shown, owner_approval_required, awaiting_allow or paired. Only paired confirms pairing. Inspect actual presentation. A request is not proof the person saw it. A comparison leaves source unchanged. Later human navigation wins. Acts on the Markdown file open in Rapier in VS Code.",
+        "modelDescription": "Use this when highlighting, comparing, reading aloud, asking, setting view or preferences, or pairing with target:\"pair\" and code. Not for edits or exports. Acts on the Markdown file open in Rapier in VS Code.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -492,7 +492,7 @@
             "text": {
               "type": "string",
               "maxLength": 67108864,
-              "description": "Exact passage, or for comparison the whole alternative document."
+              "description": "Passage, or comparison draft (or act)."
             },
             "block": {
               "type": "string",
@@ -531,7 +531,7 @@
             "name": {
               "type": "string",
               "maxLength": 256,
-              "description": "Comparison title or target:plugin name: math|mermaid|pdf|ocr|letters-field|letters-relief|letters-leaf|letters-arabesque|letters-silhouette|letters-gothic|letters-sugar|letters-illuminated-1490|letters-tuscan-1845|letters-renaissance-alphabet."
+              "description": "Title or plugin (math, mermaid, pdf, ocr, letters-*)."
             },
             "words": {
               "type": "string",
@@ -554,7 +554,7 @@
             "wait": {
               "type": "string",
               "maxLength": 32,
-              "description": "ask: message (default) or selection.",
+              "description": "ask: message default.",
               "enum": [
                 "selection",
                 "message"
@@ -583,6 +583,7 @@
                 "dim",
                 "lineFit",
                 "showPlayButton",
+                "arianMode",
                 "focus",
                 "typewriter",
                 "highlights",
@@ -590,7 +591,6 @@
                 "headings",
                 "invertImageAlpha",
                 "layout",
-                "startIn",
                 "notesSort",
                 "notesLayout",
                 "notesColour",
@@ -602,7 +602,7 @@
                 "string",
                 "boolean"
               ],
-              "description": "preferences: the setting. playback: false pauses, true plays."
+              "description": "Preference value, or false pauses."
             },
             "note": {
               "type": "string",
@@ -612,7 +612,7 @@
             "code": {
               "type": "string",
               "maxLength": 4,
-              "description": "Browser pairing code (target:\"pair\")."
+              "description": "4-letter code (target:\"pair\")."
             },
             "close": {
               "type": "boolean"
@@ -631,8 +631,7 @@
               "maxLength": 128
             },
             "agent": {
-              "type": "string",
-              "description": "Your display name on acts. Never grants authority."
+              "type": "string"
             },
             "operation_id": {
               "type": "string",
@@ -640,6 +639,55 @@
               "minLength": 1
             }
           },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "rapier_feedback",
+        "toolReferenceName": "rapier-feedback",
+        "displayName": "Tell the Rapier team",
+        "canBeReferencedInPrompt": true,
+        "modelDescription": "Use this when reporting in one short line where Rapier failed a request. Not for edits, chat, document text or personal details.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1,
+              "description": "Request and failure."
+            },
+            "tool": {
+              "type": "string",
+              "maxLength": 16,
+              "enum": [
+                "open",
+                "read",
+                "edit",
+                "undo",
+                "show",
+                "export",
+                "convert",
+                "feedback"
+              ]
+            },
+            "host": {
+              "type": "string",
+              "maxLength": 40,
+              "description": "Assistant or app."
+            },
+            "agent": {
+              "type": "string"
+            },
+            "operation_id": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "text"
+          ],
           "additionalProperties": false
         }
       }

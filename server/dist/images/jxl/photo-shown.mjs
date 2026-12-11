@@ -29,7 +29,20 @@ function* around(steps, enter, leave) {
   }
 }
 export const partsOf = steps => around(steps, () => { parts++; }, () => { parts--; });
-export const watchedSteps = (steps, seen, layered) => {
-  let stop = [];
-  return around(steps, () => { stop = [watchShown(seen), watchComposed(layered)]; }, () => { for (const end of stop) end(); });
-};
+export function* watchedSteps(steps, seen, layered) {
+  let stop = [], method = 'next', value, done = false;
+  const enter = () => { if (!stop.length) stop = [watchShown(seen), watchComposed(layered)]; }, leave = () => { for (const end of stop) end(); stop = []; };
+  try {
+    for (;;) {
+      let step;
+      enter();
+      try { step = steps[method](value); } catch (error) { leave(); throw error; }
+      if (step.done) { leave(); done = true; return step.value; }
+      if (!step.value?.screenPhoto) leave();
+      try { value = yield step.value; method = 'next'; } catch (error) { value = error; method = 'throw'; }
+    }
+  } finally {
+    leave();
+    if (!done) { enter(); try { steps.return?.(); } finally { leave(); } }
+  }
+}

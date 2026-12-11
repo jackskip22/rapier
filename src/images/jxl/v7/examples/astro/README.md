@@ -6,7 +6,7 @@
 npx rapier-jxl add astro
 ```
 
-It installs `rapier-jxl`, writes the image service into `src/jxl/` (the four `.mjs` files beside this README) and
+It installs `jpegxl`, writes the image service into `src/jxl/` (the four `.mjs` files beside this README) and
 sets `astro.config.mjs`:
 
 ```js

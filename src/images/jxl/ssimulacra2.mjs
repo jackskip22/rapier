@@ -2,7 +2,8 @@
 import {fault} from './fault.mjs';
 import {srgbLevels} from './srgb-levels.mjs';
 import {linearFromTransform} from './color-bytes.mjs';
-import {S2_WEIGHTS, finalCurve} from './ssimulacra2-weights.mjs';
+import {S2_WEIGHTS, finalCurve, meterThreeOn, s2ActiveWeights} from './ssimulacra2-weights.mjs';
+export {meterThreeOn, s2ActiveWeights};
 import {GAUSS} from './ssimulacra2-constants.mjs';
 import {S2_REFERENCE, SCALES} from './ssimulacra2-reference.mjs';
 import {s2Dimensions, s2Samples, s2Pad} from './ssimulacra2-input.mjs';
@@ -20,14 +21,16 @@ export function scaleNorm(per,c,sums,n) {
   per.edge[c * 4 + 2] = mean(l1); per.edge[c * 4 + 3] = Math.sqrt(Math.sqrt(mean(l4)));
 }
 
-const s2Weight = (c, s, k, t, scales, toolWeights) => S2_WEIGHTS[toolWeights ? c * scales * 6 + s * 6 + 3 * k + t : c * 36 + s * 6 + 3 * k + t];
+export const toolWeightsOn = libjxl => (typeof __RAPIER_JXL_LIBJXL_S2__ === 'undefined' || __RAPIER_JXL_LIBJXL_S2__ === true) && libjxl && (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_ANIM_OPT === true;
+const s2Weight = (weights, c, s, k, t, scales, toolWeights) => weights[toolWeights ? c * scales * 6 + s * 6 + 3 * k + t : c * 36 + s * 6 + 3 * k + t];
 export function scoreNorms(norms, toolWeights = false) {
+  const weights = toolWeights ? S2_WEIGHTS : s2ActiveWeights();
   let sum = 0;
   const n = norms.length;
   for (let c = 0; c < 3; c++) for (let s = 0; s < n; s++) for (let k = 0; k < 2; k++) {
-    sum += s2Weight(c, s, k, 0, n, toolWeights) * Math.abs(norms[s].ssim[c * 2 + k]);
-    sum += s2Weight(c, s, k, 1, n, toolWeights) * Math.abs(norms[s].edge[c * 4 + k]);
-    sum += s2Weight(c, s, k, 2, n, toolWeights) * Math.abs(norms[s].edge[c * 4 + k + 2]);
+    sum += s2Weight(weights, c, s, k, 0, n, toolWeights) * Math.abs(norms[s].ssim[c * 2 + k]);
+    sum += s2Weight(weights, c, s, k, 1, n, toolWeights) * Math.abs(norms[s].edge[c * 4 + k]);
+    sum += s2Weight(weights, c, s, k, 2, n, toolWeights) * Math.abs(norms[s].edge[c * 4 + k + 2]);
   }
   const score = finalCurve(sum);
   if (!Number.isFinite(sum) || !Number.isFinite(score)) throw fault('JXL_INPUT','samples: overflow');
@@ -65,15 +68,15 @@ export function ssimulacra2Score(reference, distorted, width, height, arithmetic
   return scoreOne(reference, distorted, width, height, false, arithmetic, true, options);
 }
 
-export function ssimulacra2Dual(reference, distorted, width, height) {
+export const ssimulacra2Dual = (typeof __RAPIER_JXL_LIBJXL_S2__ !== 'undefined' && __RAPIER_JXL_LIBJXL_S2__ === false) ? null : function ssimulacra2Dual(reference, distorted, width, height) {
   const pixels = s2Dimensions(width, height);
   const a = s2Pad(s2Samples(reference, pixels), width, height);
   const b = s2Pad(s2Samples(distorted, pixels), width, height);
   const close = openMetricArena();
   try {
-    const readings = scoreDualBands(a, b, Math.max(8, width), Math.max(8, height), GAUSS32).map(bands => {
+    const readings = scoreDualBands(a, b, Math.max(8, width), Math.max(8, height), GAUSS32).map((bands, i) => {
       const norms = normsFromBandResults(bands);
-      return {...scoreNorms(norms), norms, map: null};
+      return {...scoreNorms(norms, toolWeightsOn(i === 1)), norms, map: null};
     });
     return {binary64: readings[0], libjxl: readings[1]};
   } finally { close(); }
@@ -122,7 +125,7 @@ function scoreOne(reference, distorted, width, height, wantMap, arithmetic, allo
     b = s2Pad(s2Samples(b, pixels), width, height);
     width = Math.max(8, width); height = Math.max(8, height);
     const scales = countS2Scales(width, height);
-    const sparse0 = allowSparse0 && !wantMap && scales === SCALES;
+    const sparse0 = allowSparse0 && !wantMap && scales === SCALES && !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && meterThreeOn());
     if (!wantMap && minScore !== undefined && scales === SCALES) {
       const coarseNorms = normsFromBandResults(scoreBands(a, b, null, width, height, GAUSS32, fixed, libjxl, false, 1));
       const upperCoarse = scoreNorms([ZERO_PER, ...coarseNorms]).score + 1e-11;
@@ -130,7 +133,7 @@ function scoreOne(reference, distorted, width, height, wantMap, arithmetic, allo
         return {score: upperCoarse - 1e-11, sum: 0, norms: [ZERO_PER, ...coarseNorms], map: null, skippedScale0: true};
       }
       const ch0 = fixed?.scales[0], keep0 = fixed ? fixed.sizes[0].keep : false, n0 = width * height;
-      const canStageY = !libjxl && (scaleComplete(ch0) || keep0 !== true);
+      const canStageY = !libjxl && !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && meterThreeOn()) && (scaleComplete(ch0) || keep0 !== true);
       if (canStageY) {
         const ySums = scoreScale0Bands(scaleComplete(ch0) ? null : a, b, null, width, height, GAUSS32, fixed, false, true, true);
         const perY = {ssim: new Float64Array(6), edge: new Float64Array(12)};
@@ -155,9 +158,10 @@ function scoreOne(reference, distorted, width, height, wantMap, arithmetic, allo
       return {score, sum, norms, map: null};
     }
 
+    const tw = toolWeightsOn(libjxl);
     if (!wantMap) {
       const norms = normsFromBandResults(scoreBands(a, b, null, width, height, GAUSS32, fixed, libjxl, sparse0, 0));
-      const {score, sum} = scoreNorms(norms);
+      const {score, sum} = scoreNorms(norms, tw);
       if (fixed && fixed.scales.every(scaleComplete)) { fixed.reference = null; fixed.inputBytes = 0; }
       return {score, sum, norms, map: null};
     }
@@ -185,13 +189,13 @@ function scoreOne(reference, distorted, width, height, wantMap, arithmetic, allo
         const result = scaleSums(refArg, b, w, h, GAUSS32, channels, keepMode, null, c, terms, scale, libjxl, false)[c];
         keepRefChannel(fixed, channels, c, result);
         scaleNorm(per, c, result.sums, n);
-        shareChannel(share, n, scales, scale, c, per, terms);
+        shareChannel(share, n, scales, scale, c, per, terms, tw);
       }
       if (fixed && scale === lastSourceScale) a = null;
       norms.push(per);
       if (scale) spreadScale(map, width, height, scale, w, h, share);
     }
-    const {score,sum} = scoreNorms(norms);
+    const {score,sum} = scoreNorms(norms, tw);
     settleS2Ref(fixed);
     let resultMap = map;
     if (originalWidth !== width || originalHeight !== height) {
@@ -217,7 +221,7 @@ export function ssimulacra2Pair(reference, distorted0, distorted1, width, height
     b1 = s2Pad(s2Samples(b1, pixels), width, height);
     width = Math.max(8, width); height = Math.max(8, height);
     const scales = countS2Scales(width, height);
-    const sparse0 = scales === SCALES;
+    const sparse0 = scales === SCALES && !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && meterThreeOn());
 
     if (scales === SCALES && minScore !== undefined) {
       const [cRes0, cRes1] = scoreBands(a, b0, b1, width, height, GAUSS32, fixed, libjxl, false, 1);
@@ -230,7 +234,7 @@ export function ssimulacra2Pair(reference, distorted0, distorted1, width, height
         return out;
       }
       const ch0 = fixed?.scales[0], keep0 = fixed ? fixed.sizes[0].keep : false, n0 = width * height;
-      if (!libjxl && (scaleComplete(ch0) || keep0 !== true)) {
+      if (!libjxl && !((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && meterThreeOn()) && (scaleComplete(ch0) || keep0 !== true)) {
         const [y0, y1] = scoreScale0Bands(scaleComplete(ch0) ? null : a, b0, b1, width, height, GAUSS32, fixed, false, true, true);
         const per0 = {ssim: new Float64Array(6), edge: new Float64Array(12)};
         const per1 = {ssim: new Float64Array(6), edge: new Float64Array(12)};
@@ -264,8 +268,9 @@ export function ssimulacra2Pair(reference, distorted0, distorted1, width, height
       return [scoreNorms([per0, ...coarse0]), scoreNorms([per1, ...coarse1])];
     }
 
+    const tw = toolWeightsOn(libjxl);
     const [res0, res1] = scoreBands(a, b0, b1, width, height, GAUSS32, fixed, libjxl, sparse0, 0);
-    const out = [scoreNorms(normsFromBandResults(res0)), scoreNorms(normsFromBandResults(res1))];
+    const out = [scoreNorms(normsFromBandResults(res0), tw), scoreNorms(normsFromBandResults(res1), tw)];
     if (fixed && fixed.scales.every(scaleComplete)) { fixed.reference = null; fixed.inputBytes = 0; }
     return out;
   } finally {
@@ -275,8 +280,8 @@ export function ssimulacra2Pair(reference, distorted0, distorted1, width, height
   }
 }
 
-function shareChannel(share, n, scales, s, c, per, {d, dd}) {
-  const wt = k => s2Weight(c, s, k > 2 ? 1 : 0, k % 3, scales, false);
+function shareChannel(share, n, scales, s, c, per, {d, dd}, toolWeights = false) {
+  const weights = toolWeights ? S2_WEIGHTS : s2ActiveWeights(), wt = k => s2Weight(weights, c, s, k > 2 ? 1 : 0, k % 3, scales, toolWeights);
   const terms = [[0, wt(0), wt(3), per.ssim[c * 2 + 1]], [1, wt(1), wt(4), per.edge[c * 4 + 1]], [-1, wt(2), wt(5), per.edge[c * 4 + 3]]];
   for (const [sign, w1, w4, norm4] of terms) {
     if (!w1 && !w4) continue;

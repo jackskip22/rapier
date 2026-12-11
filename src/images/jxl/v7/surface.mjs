@@ -5,7 +5,7 @@ import {dimensions, fail, filePassed, gpuDrawn, plainView, typedName, PIXELS} fr
 import {isPlainRecord} from './records.mjs';
 import {withCost, DEFAULT_INPUT_BYTES} from './ownership.mjs';
 import {DESCRIPTION, described, isDecoded, fromDecoded} from './describe.mjs';
-import {open2d, glGpuSpace, copy2d, read2d} from './canvas-2d.mjs';
+import {open2d, glGpuSpace, copy2d, read2d, isHalf2d, isHalfForeign} from './canvas-2d.mjs';
 const STILL_FIELDS = /* @__PURE__ */ new Set(['data', 'width', 'height', 'parts', ...DESCRIPTION]);
 const ANIMATION_FIELDS = /* @__PURE__ */ new Set(['width', 'height', 'frames', 'loops', ...DESCRIPTION]);
 const halfWords = view => {
@@ -28,7 +28,12 @@ const samples = (data, width, height) => {
   if (!sized(width, height) || !ArrayBuffer.isView(data) || data instanceof DataView || data.length === width * height * 4) return;
   throw fail('JXL_INPUT', filePassed(data) ?? RGBA);
 };
-export const admitSamples = ({data, width, height}) => samples(data, width, height);
+export const admitSamples = ({data, width, height}, maxPixels) => {
+  if (width !== undefined && height !== undefined) {
+    dimensions(width, height, Number.isSafeInteger(maxPixels) && maxPixels >= 1 ? maxPixels : undefined);
+  }
+  samples(data, width, height);
+};
 export function admitFrames({width, height, frames}) {
   if (sized(width, height)) for (const frame of frames) {
     if (frame && typeof frame === 'object' && ((frame.width !== undefined && frame.width !== width) || (frame.height !== undefined && frame.height !== height)))
@@ -68,6 +73,7 @@ export function surface(input, options = {}) {
     }
     if (input.parts !== undefined && (!Number.isSafeInteger(input.parts) || input.parts < 1))
       throw fail('JXL_INPUT', 'Invalid picture parts count; use a positive integer.');
+    if (input.width !== undefined && input.height !== undefined) dimensions(input.width, input.height, maxPixels);
     const description = described(input);
     const given = plainView(input.data), halves = typeof Float16Array === 'function' && given instanceof Float16Array;
     if (halves && description.sampleFormat !== undefined && description.sampleFormat !== 'float16') throw fail('JXL_INPUT', "sampleFormat: float16 for Float16Array");
@@ -99,12 +105,12 @@ export function surface(input, options = {}) {
   };
   admit(width * height * 4);
   let context = canvas ? context2d(input) : null;
-  const half = halfAllowed && context?.getContextAttributes?.().colorType === 'float16';
+  const half = halfAllowed && canvas && (context ? isHalf2d(context) : isHalfForeign(input));
   if (half) admit(width * height * 8);
   if (requested !== undefined && requested !== 'srgb' && requested !== 'display-p3')
     throw fail('JXL_OPTIONS', "readAs: srgb or display-p3");
   let copied;
-  const copy = (from, space) => copy2d(from, width, height, space, c => { copied = c; });
+  const copy = (from, space, h = false) => copy2d(from, width, height, space, c => { copied = c; }, h);
   try {
     const target = bitmap ? copy(input, requested ?? 'srgb').canvas : input;
     context ??= context2d(target);
@@ -112,7 +118,7 @@ export function surface(input, options = {}) {
       const own = foreignSpace(target);
       const direct = requested === undefined || requested === own ? readWebGLNow(target) : null;
       if (direct) { gpuDrawn(direct.data); withCost(direct.data, direct.data.byteLength); return direct; }
-      const read = read2d(copy(target, requested ?? own).drawn, width, height, requested, half);
+      const read = read2d(copy(target, requested ?? own, half).drawn, width, height, requested, half);
       gpuDrawn(read.data);
       return read;
     }

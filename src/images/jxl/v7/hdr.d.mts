@@ -43,7 +43,7 @@ export interface HdrOptions {
  * are not applied. Refused: XYZE, old run-length rows and X-major files.
  * ZIP data is inflated by the platform's DecompressionStream, so the realm needs it (browsers, workers, Node 18+, Deno, Bun,
  * Cloudflare Workers). A picture the host cannot hold refuses JXL_MEMORY.
- * @example const picture = await read(exr); // then encode(picture) from jpegxl */
+ * @example const picture = await read(exr); // then encode(picture) from jpegxl/rapier */
 export function read(input: EncodedInput | Blob, options?: HdrOptions): Promise<HdrPicture>;
 
 /** Codes for refusals raised by rapier-jxl. Caller callback errors and abort reasons pass through unchanged. */

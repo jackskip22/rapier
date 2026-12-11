@@ -207,7 +207,7 @@ export async function openSearchCache({scope, version = SEARCH_CACHE_VERSION,
 				if (!page?.length) break;
 				for (const row of page) { bytes = keepRow(row, found, bytes); if (bytes < 0) return new Map(); }
 				if (!active || page.length < CACHE_SLICE) break;
-				after = page[page.length - 1]?.key?.[1];
+				after = page.at(-1)?.key?.[1];
 				if (!after) break;
 			}
 			return active ? found : new Map();

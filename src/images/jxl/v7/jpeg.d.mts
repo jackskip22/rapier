@@ -4,7 +4,7 @@ import type {ResumableFunction} from './resumable.mjs';
 import type {CodecConfig} from './types.mjs';
 export type {JPEGOptions, JobOptions, EncodedInput};
 /** In one file: a page's calls run in its own worker. Calls in a worker, Node and edge hosts run in place. A JPEG's coefficients coded as JPEG XL with no loss, with what restore needs to write the same JPEG back. The input
- * and options are taken at the call. effort is 7 unless given. maxPixels (no default) bounds the JPEG's size, and
+ * and options are taken at the call. effort is 7 unless given (1 fastest to 9 smallest file, higher takes longer for smaller files). maxPixels (no default) bounds the JPEG's size, and
  * restore's (JXL_DIMENSIONS). An input the host cannot hold refuses JXL_MEMORY. Combined APP, COM, inter-marker and inline-tail
  * reconstruction payload above 64 MiB refuses JXL_JPEG. Caller bytes use an ArrayBuffer or any view of one.
  * SharedArrayBuffer backing is refused at runtime with JXL_INPUT. Invalid options refuse JXL_OPTIONS, oversize pictures JXL_DIMENSIONS, and unavailable SIMD JXL_WASM. */

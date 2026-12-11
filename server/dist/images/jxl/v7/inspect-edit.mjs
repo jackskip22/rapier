@@ -1,16 +1,17 @@
 import {fail, snapshotOptions, snapshotArray, declared} from './primitives.mjs';
 import {copyBytes, encodedByteLength, viewBytes, admitSignature} from './bytes.mjs';
 import {admitEdit} from './edit-changes.mjs';
-import {boundedHeader} from './inspect.mjs';
+import {boundedHeader, headerWithIntent} from './inspect.mjs';
+import {INPUT_BYTES, admitInputBytes} from '../admit.mjs';
 import {read as readBoxes, inspect as inspectBoxes, edit as editBoxes} from './container.mjs';
-import {headerFields} from './header-fields.mjs';
 import {isSourceHeader, inspectSource} from './source-header.mjs';
+
 export async function inspect(input, options) {
   try { return await readHeader(input, options); } catch (error) { throw declared(error); }
 }
 const DETAILS = ['metadata', 'layout'];
 async function readHeader(input, options) {
-  const {details: asked = [], decompress, ...settings} = snapshotOptions(options), {maxInputBytes: maxBytes = Number.MAX_SAFE_INTEGER} = settings;
+  const {details: asked = [], decompress, ...settings} = snapshotOptions(options), {maxInputBytes: maxBytes = INPUT_BYTES} = settings;
   for (const key of Object.keys(settings)) if (!['maxPixels', 'maxDimension', 'maxMetadataBytes', 'maxInputBytes', 'maxBoxes'].includes(key))
     throw fail('JXL_OPTIONS', `unknown option: ${key}`);
   if (!Array.isArray(asked)) throw fail('JXL_OPTIONS', "details: metadata or layout");
@@ -19,14 +20,14 @@ async function readHeader(input, options) {
   if (decompress !== undefined && (typeof decompress !== 'function' || !details.includes('metadata')))
     throw fail('JXL_OPTIONS', "decompress: function; details: [\"metadata\"]");
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw fail('JXL_OPTIONS', "maxInputBytes: positive safe integer");
-  if (encodedByteLength(input) > maxBytes) throw fail('JXL_LIMIT', 'maxInputBytes: exceeded');
+  admitInputBytes(encodedByteLength(input), maxBytes);
   if (isSourceHeader(viewBytes(input))) {
     if (details.length) throw fail('JXL_OPTIONS', 'details: jxl only');
     for (const key of ['maxPixels', 'maxDimension', 'maxMetadataBytes', 'maxBoxes'])
       if (settings[key] !== undefined && !(Number.isSafeInteger(settings[key]) && settings[key] > 0)) throw fail('JXL_OPTIONS', `${key}: positive safe integer`);
     return inspectSource(viewBytes(input), settings);
   }
-  const info = headerFields(boundedHeader(viewBytes(input), settings));
+  const view = viewBytes(input), info = headerWithIntent(view, boundedHeader(view, settings), settings, true);
   if (!details.length) return info;
   const snapshot = copyBytes(input);
   const bounds = {maxBytes, ...(settings.maxBoxes !== undefined && {maxBoxes: settings.maxBoxes})};
@@ -47,7 +48,7 @@ export async function edit(input, changes) {
 }
 function ownEdit(input, changes) {
   const {bounds, maxBytes, metadata, framing} = admitEdit(changes);
-  if (encodedByteLength(input) > maxBytes) throw fail('JXL_LIMIT', "maxInputBytes: exceeded");
+  admitInputBytes(encodedByteLength(input), maxBytes);
   admitSignature(viewBytes(input), 'JXL_INPUT');
   for (const key of ['exif', 'xmp', 'jumb']) {
     if (ArrayBuffer.isView(metadata[key])) metadata[key] = copyBytes(metadata[key], true);

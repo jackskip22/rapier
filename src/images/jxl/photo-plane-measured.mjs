@@ -2,7 +2,7 @@
 import {photoMeasuredSteps} from './photo-measured-steps.mjs';
 import {planeLevelsSteps} from './photo-plane-levels.mjs';
 import {planeSearchSteps} from './photo-plane-search.mjs';
-import {blockSearchOptions} from './photo-v6.mjs';
+import {blockSearchOptions} from './photo-v6-settings.mjs';
 import {scoreSteps, AQ, CANDIDATES} from './photo-search.mjs';
 import {fault} from './fault.mjs';
 

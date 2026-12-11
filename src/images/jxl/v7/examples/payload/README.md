@@ -41,9 +41,9 @@ If a Payload 4.0 config already defines `upload.transformers` and loads `plugins
 
 How `jxlTransformer()` works on Payload 4.0:
 
-- On upload (`onUpload: true`, the default), JPEGs recompress losslessly with `recompress` from `jpegxl/jpeg`, and PNG, WebP, GIF, AVIF and other raster formats encode with `encode` from `jpegxl`. Payload stores the `.jxl` as the default file and keeps the original upload in `doc.original`.
+- On upload (`onUpload: true`, the default), JPEGs recompress losslessly with `recompress` from `jpegxl/jpeg`, and PNG, WebP, GIF, AVIF and other raster formats encode with `encode` from `jpegxl/max`. Payload stores the `.jxl` as the default file and keeps the original upload in `doc.original`.
 - On file requests, browsers that send `Accept: image/jxl` receive the stored `.jxl` directly with `Vary: Accept`.
-- Clients that do not accept JPEG XL (such as Microsoft Edge) and link-preview crawlers receive the retained original on main file requests, or a lossless on-the-fly restored JPEG from `jpegxl/jpeg` on resized JPEG variants and browser-encoded JPEG XL uploads.
+- Clients that do not accept JPEG XL and link-preview crawlers receive the retained original on main file requests, or a lossless on-the-fly restored JPEG from `jpegxl/jpeg` on resized JPEG variants and browser-encoded JPEG XL uploads.
 - Options on `jxlTransformer({...})`: `slug` (defaults to `'jxl'`), `effort` (`1` to `9`), `fidelity` (`'exact'` or `{quality}`), `collections` (array of slugs or per-slug map), `sharp` (optional decoder fallback on Node) and `onUpload` (defaults to `true`).
 
 ## Cloudflare Workers and R2 (encode in the editor's browser)

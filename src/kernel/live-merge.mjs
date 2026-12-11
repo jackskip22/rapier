@@ -2,7 +2,7 @@
 
 import {diff, merge} from '../packages/rapier-diff/index.mjs';
 import {transformPair} from '../kit/ledger/transport.mjs';
-import {parseComments, commentSplices, derivedCommentEdits} from '../agent/comments.mjs';
+import {parseComments, commentSplices, derivedCommentEdits} from '../spec/md-comments.mjs';
 import {_rapierTransformSplices as transformSplices, _rapierHistoryEffects as historyEffects, journalOperations} from '../kit/ledger/journal-records.mjs';
 import {projectInverseSource} from '../kit/ledger/inverse-source.mjs';
 import {sourceView, replaceText} from '../kit/ledger/source.mjs';
@@ -233,7 +233,7 @@ function normalize(splices) {
 	check(Infinity, splices);
 	const out = [];
 	for (const s of splices.filter(s => s.remove > 0 || s.insert).sort((p, q) => p.at - q.at)) {
-		const l = out[out.length - 1];
+		const l = out.at(-1);
 		if (l && l.at + l.remove === s.at && (!s.insert || !l.remove))
 			out[out.length - 1] = {at: l.at, remove: l.remove + s.remove, insert: l.insert + s.insert};
 		else out.push({at: s.at, remove: s.remove, insert: s.insert});

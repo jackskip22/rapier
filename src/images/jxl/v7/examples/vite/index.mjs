@@ -14,6 +14,8 @@ function widthsOf(id) {
 }
 
 export function jxl(options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options))
+    throw Object.assign(new Error('options: object'), {code: 'JXL_OPTIONS'});
   const {fidelity, effort = 3, folder = [], read, cache = true} = options;
   const folders = [folder].flat();
   let config, toJxl;

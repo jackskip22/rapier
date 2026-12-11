@@ -1,10 +1,11 @@
 import type {AnimationInput, CaptureRect, EncodedInput, ErrorCode, ImageInput, JobOptions, ReadAs, PackageDecode, JpegRestore, JpegRecompress} from './types.mjs';
+import type {ExtraChannelType, PlanarImage} from '../channels.mjs';
 export type {EncodedInput};
 import type {Digest, ImageResult, ResultOtherDecoders, ResultSource, ResultTransform} from './result.mjs';
 
 /** In a browser, direct verify() reads 8-bit sRGB and Display P3 stills with the browser's own JPEG XL decode, and direct
  * verify() in Node, Deno and Bun needs nothing. Resumable verification (jpegxl/resumable with verify), and elsewhere
- * for recompressed JPEGs, row sources, animations, more than 8 bits, float samples or
+ * for recompressed JPEGs, row sources, animations, more than 8 bits, float samples, extra channels or
  * other color, the one setup step is `configureDecoder(decode, restore)` with jpegxl/decode's decode and
  * jpegxl/jpeg's restore. Without it those refuse JXL_PLATFORM, naming it. One call serves every jpegxl module.
  * @example configureDecoder((await import('jpegxl/decode')).decode, (await import('jpegxl/jpeg')).restore); */
@@ -31,6 +32,19 @@ export interface ProtectionEvidence {
   /** Every selected decoded RGBA sample equals its reference. */
   readonly exact: boolean;
 }
+/** Sample error measured on one extra channel in the reference channel's sample domain. */
+export interface ExtraChannelEvidence {
+  readonly type: ExtraChannelType | 'unknown';
+  readonly name: string;
+  readonly maxError: number;
+  readonly meanError: number;
+}
+/** Angular error in degrees measured on a named .u / .v octahedral normal pair. */
+export interface NormalEvidence {
+  readonly name: string;
+  readonly maxAngle: number;
+  readonly meanAngle: number;
+}
 /** The digests, measurements and limits recorded by verification. */
 interface VerificationDetails {
   readonly source: ResultSource | null;
@@ -48,15 +62,24 @@ interface VerificationDetails {
   readonly otherDecoders?: ResultOtherDecoders;
   /** Proves only the supplied selection. Its completeness is the caller's separate obligation. */
   readonly protection?: ProtectionEvidence;
-  readonly metric?: 'ssimulacra2' | 'max-error';
+  /** Per-channel error for each extra channel beyond RGBA's straight alpha, reported without deciding verification. */
+  readonly extraChannels?: readonly ExtraChannelEvidence[];
+  /** Angular error in degrees for each named .u / .v octahedral normal pair among extraChannels. */
+  readonly normals?: readonly NormalEvidence[];
+  /** 'unified-look': rapier-jxl's look, the reading its encoder aims at (the unified meter's look on `scale`). 'ssimulacra2':
+   * a file whose record says its encoder aimed on SSIMULACRA 2. 'max-error': a sample error bound. */
+  readonly metric?: 'unified-look' | 'ssimulacra2' | 'max-error';
+  /** The look's scale, beside a 'unified-look' score. */
+  readonly scale?: string;
   readonly score?: number;
   /** An SSIMULACRA 2 score is libjxl's definition read as binary64 would read it (within 0.00001), not libjxl
    * 0.12's binary32 tool, which reads smooth, bright and large pictures up to several points lower. */
   readonly arithmetic?: 'binary64';
-  /** The same file read by libjxl 0.12's binary32 arithmetic: what libjxl's `ssimulacra2` tool prints for it. */
+  /** The same file's SSIMULACRA 2 as libjxl defines it, read by libjxl 0.12's binary32 arithmetic: what libjxl's
+   * `ssimulacra2` tool prints for it. Beside every score. */
   readonly libjxlScore?: number;
   /** The record's measurements this verification did not measure (another metric, or a region): not vouched for. */
-  readonly unchecked?: readonly {readonly metric: 'ssimulacra2' | 'max-error'; readonly region?: {readonly x: number; readonly y: number; readonly width: number; readonly height: number}}[];
+  readonly unchecked?: readonly {readonly metric: 'ssimulacra2' | 'max-error' | 'unified-look' | 'unified-jod'; readonly region?: {readonly x: number; readonly y: number; readonly width: number; readonly height: number}}[];
   /** 'without-noise': the record's look was searched with the noise off, and `score` is the file's noise-off reading
    * (jpegxl/decode's alone gives it). 'pu21': a high dynamic range file read through PU21. */
   readonly view?: 'pu21' | 'without-noise';
@@ -99,7 +122,7 @@ export interface VerificationError extends Error {
  * Invalid protection refuses JXL_OPTIONS. Incompatible JPEG verification refuses JXL_UNSUPPORTED. Missing JPEG reconstruction refuses JXL_RECONSTRUCTION. */
 // The original is an attached ArrayBuffer or view, samples or an animation. Shared storage is refused.
 /** @example const receipt = await verify(pixels, result); */
-export function verify(original: ImageInput | AnimationInput | EncodedInput, output: ImageResult, options?: VerifyOptions): Promise<VerificationReceipt>;
+export function verify(original: ImageInput | PlanarImage | AnimationInput | EncodedInput, output: ImageResult, options?: VerifyOptions): Promise<VerificationReceipt>;
 
 /** Codes for refusals raised by rapier-jxl. Caller callback errors and abort reasons pass through unchanged. */
 export type {CodecError, ErrorCode} from './types.mjs';

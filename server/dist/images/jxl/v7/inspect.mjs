@@ -1,17 +1,20 @@
+import {HEADER_LIMITS_TABLE, checkField} from './options-table.mjs';
 import {JxlBits} from '../decode-bits.mjs';
+import {readICC} from '../decode-icc.mjs';
+import {headerFields} from './header-fields.mjs';
 import {journaling, journalTool} from '../step-journal.mjs';
 import {readDecodeImageHeader} from '../decode-header.mjs';
 import {fault} from '../fault.mjs';
+import {INPUT_BYTES, admitInputBytes} from '../admit.mjs';
 import {SIGNATURE, FTYP, BRAND, CODESTREAM, PARTIAL, LEVEL, BROB, RECONSTRUCTION} from '../decode-tables.mjs';
 import {fail} from './primitives.mjs';
 
 export function header(bytes, options = {}) {
-  const {maxInputBytes: maxBytes = Number.MAX_SAFE_INTEGER, maxBoxes = Number.MAX_SAFE_INTEGER} = options;
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw fail('JXL_OPTIONS', "maxInputBytes: positive safe integer");
-  if (!Number.isSafeInteger(maxBoxes) || maxBoxes < 1) throw fail('JXL_OPTIONS', "maxBoxes: positive safe integer");
-  for (const key of ['maxPixels', 'maxDimension', 'maxMetadataBytes'])
-    if (options[key] !== undefined && !(Number.isSafeInteger(options[key]) && options[key] > 0)) throw fail('JXL_OPTIONS', `${key}: positive safe integer`);
-  if (bytes.byteLength > maxBytes) throw fail('JXL_LIMIT', "maxInputBytes: exceeded");
+  const {maxInputBytes: maxBytes = INPUT_BYTES, maxBoxes = Number.MAX_SAFE_INTEGER} = options;
+  checkField('maxInputBytes', maxBytes, HEADER_LIMITS_TABLE.maxInputBytes);
+  checkField('maxBoxes', maxBoxes, HEADER_LIMITS_TABLE.maxBoxes);
+  for (const key of ['maxPixels', 'maxDimension', 'maxMetadataBytes']) checkField(key, options[key], HEADER_LIMITS_TABLE[key]);
+  admitInputBytes(bytes.byteLength, maxBytes);
   const {maxInputBytes: _bytes, maxBoxes: _boxes, complete = false, ...limits} = options;
   const source = headerSource(bytes, maxBoxes, complete);
   const info = prefixRead(source, codestream => readDecodeImageHeader(new JxlBits(codestream, true), {maxPixels: Infinity, maxDimension: limits.maxDimension, ...(limits.maxPixels !== undefined && {maxPixels: limits.maxPixels})}));
@@ -127,4 +130,31 @@ function prefixRead(source, read) {
   for (let n = HEAD, codestream = source.codestream; ; codestream = source.window(n *= 4)) {
     try { return read(codestream); } catch (error) { if (codestream.length === source.total || error?.code !== 'JXL_DECODE') throw error; }
   }
+}
+
+export function headerWithIntent(bytes, info, settings = {}, complete = false) {
+  if (info.reconstruction && info.colorEncoding?.wantICC && info.iccBitOffset !== undefined) {
+    const iccLimits = settings.maxMetadataBytes !== undefined ? {maxBytes: settings.maxMetadataBytes, maxProfileBytes: settings.maxMetadataBytes} : undefined;
+    try {
+      const source = headerSource(bytes, settings.maxBoxes ?? Number.MAX_SAFE_INTEGER, complete);
+      let icc = null;
+      for (let n = 65536, codestream = source.codestream; ; codestream = source.window(n *= 4)) {
+        try {
+          const r = new JxlBits(codestream, true);
+          r.bit = info.iccBitOffset;
+          icc = readICC(r, iccLimits);
+          break;
+        } catch (error) {
+          if (codestream.length === source.total || error?.code !== 'JXL_DECODE') throw error;
+        }
+      }
+      if (icc?.length >= 68) {
+        const intent = new DataView(icc.buffer, icc.byteOffset, 68).getUint32(64);
+        if (intent <= 3) info = {...info, colorEncoding: {...info.colorEncoding, transferFunction: 'icc', renderingIntent: intent}};
+      }
+    } catch (error) {
+      if (error?.code !== 'JXL_DECODE' && error?.code !== 'JXL_LIMIT') throw error;
+    }
+  }
+  return headerFields(info);
 }

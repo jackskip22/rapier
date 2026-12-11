@@ -1,9 +1,22 @@
 const tell = message => webkit.messageHandlers.rapier.postMessage(JSON.stringify(message));
-const worker = new Worker(new URL('./encoder.mjs', location.href), {type: 'module'});
-const fail = message => tell({type: 'error', id: null, code: 'JXL_WORKER', message});
-worker.onmessage = ({data}) => tell(data);
-worker.onerror = event => { event.preventDefault(); fail(event.message || 'The encoder worker stopped.'); worker.terminate(); };
-worker.onmessageerror = () => { fail('The encoder reply could not be read.'); worker.terminate(); };
+let worker, ready = false;
+const fail = (code, message) => {
+  if (!ready) { if (globalThis.rapierSettled) return; globalThis.rapierSettled = true; }
+  tell({type: 'error', id: null, code, message});
+};
+try {
+  worker = new Worker(new URL('./encoder.mjs', location.href), {type: 'module'});
+  worker.onmessage = ({data}) => { if (data?.type === 'ready') globalThis.rapierReady = ready = true; tell(data); };
+  worker.onerror = event => {
+    event.preventDefault();
+    fail(ready ? 'JXL_WORKER' : 'JXL_BRIDGE',
+      ready ? (event.message || 'The encoder worker stopped.') : `encoder.mjs could not load${event.message ? `: ${event.message}` : '.'}`);
+    worker.terminate();
+  };
+  worker.onmessageerror = () => { fail('JXL_WORKER', 'The encoder reply could not be read.'); worker.terminate(); };
+} catch (error) {
+  fail('JXL_BRIDGE', `encoder.mjs could not load: ${error?.message || error}`);
+}
 
 const refusal = (code, message) => Object.assign(new Error(message), {code});
 async function frames({id, part, width, height, times}) {

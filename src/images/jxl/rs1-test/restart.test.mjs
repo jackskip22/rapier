@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {encode} from '../v7/index.mjs';
+import {encode} from '../v7/max.mjs';
 import {capture} from '../v7/capture.mjs';
 import {capture as captureComplete} from '../v7/capture-complete.mjs';
 import {start, advance, finish} from '../v7/resumable.mjs';

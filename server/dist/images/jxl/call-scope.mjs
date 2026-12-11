@@ -7,7 +7,7 @@ const retiring = new Set(), RETIREMENT_MS = 3000;
 function finishScopes() {
   if (retiring.size) return;
   if (!pictures && rewindDue) { rewindDue = false; for (const rewind of rewinds) rewind(); }
-  if (!calls && endDue) { endDue = false; for (const end of ends) end(); }
+  if (!calls && endDue) { endDue = false; for (const fn of transients) fn(); for (const end of ends) end(); }
 }
 export async function withinCall(run) {
   calls++;
@@ -20,8 +20,18 @@ export async function withinPicture(run) {
   finally { if (--pictures === 0) { rewindDue = true; finishScopes(); } }
 }
 export const inCall = () => calls > 0 || retiring.size > 0;
+export function idleDrop(drop, ms = 1000) {
+  let timer = null;
+  const arm = () => { if (timer) clearTimeout(timer); timer = setTimeout(fire, ms); timer.unref?.(); };
+  const fire = () => { timer = null; if (inCall() || arenaLeased()) arm(); else drop(); };
+  return arm;
+}
 export const arenaLeased = () => !!arena || retiring.size > 0;
+const transients = new Set(), preRebuilds = new Set();
 export const onCallEnd = (rewind, end) => { rewinds.add(rewind); ends.add(end); };
+export const onTransientDrop = (fn, keepForRebuild = false) => { transients.add(fn); if (!keepForRebuild) preRebuilds.add(fn); };
+export const dropTransientPools = () => { for (const fn of transients) fn(); };
+export const dropPreRebuildPools = () => { for (const fn of preRebuilds) fn(); };
 
 function acquireArena(signal) {
   if (signal?.aborted) return Promise.reject(abortReason(signal));

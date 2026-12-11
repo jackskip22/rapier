@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+if (globalThis.RapierDrawRefractionPart) globalThis.RapierDrawRefraction = globalThis.RapierDrawRefractionPart;
+const {refractionSourceReferences, refractionSourceShapes, remapRefractionSources, remapRefractionRecipeSources} = globalThis.RapierDrawCore;
+const {_rapierDrawMergeAgentRecipe,_rapierDrawAssetGeneration,GARDEN_COLOURS,_rapierDrawRouteChanges,_rapierDrawUnionView,_rapierDrawDarkRules,_rapierDrawUsedColours,RAPIER_DRAW_PAINT_INK_FILTER,RAPIER_DRAW_LABEL_MAX,_rapierDrawSetLineGeometry,_rapierDrawSceneMarkup,_rapierDrawEscapeAttr,RAPIER_DRAW_NIB_DEFAULT,RAPIER_DRAW_NIB_MAX,RAPIER_DRAW_NIB_MIN,RAPIER_DRAW_SMOOTH_DEFAULT,RAPIER_DRAW_VERSION,_rapierDrawAdmitRecipe,_rapierDrawApplyShapesPatch,_rapierDrawAnchorFrame,_rapierDrawArcEndpoints,_rapierDrawArrowRoutePoints,RAPIER_DRAW_RASTER_MAX,_rapierDrawBrushesFor,_rapierDrawClosestOnSeg,_rapierDrawDefaultStyle,_rapierDrawEdgeSnapPoint,_rapierDrawEllipseEdgePoint,_rapierDrawFmt,_rapierDrawInterpolatePoint,_rapierDrawNextAssetName,_rapierDrawNibLevel,_rapierDrawPenPathD,_rapierDrawPerimeter,_rapierDrawRDP,_rapierDrawRDPClosed,_rapierDrawRectPolygon,_rapierDrawRelaxStroke,_rapierDrawRerouteBoundArrows,_rapierDrawResamplePolyline,_rapierDrawShapeInk,_rapierDrawShapeNib,_rapierDrawShapePolyline,_rapierDrawShapeStroke,_rapierDrawSmoothLevel,_rapierDrawSmoothPathD,_rapierDrawSmoothPlan,_rapierDrawStreamlineStroke,_rapierDrawStrokeHalf,_rapierDrawStrokeHasPressure,_rapierDrawStrokeSamples,_rapierDrawDashActive,_rapierDrawBorderActive,_rapierDrawEffectiveWidth,RAPIER_DRAW_INK_WIDTH} = globalThis.RapierDrawCore;
+const {_rapierDrawRDPWeighted} = globalThis.RapierDrawCoreEdit;
+const {_rapierDrawTranslateGeom,_rapierDrawTranslateShape,_rapierDrawReleaseBindings,_rapierDrawRotatePt,_rapierDrawResizeShape,_rapierDrawResizeShapeLocal,_rapierDrawRotateShape,_rapierDrawBindAnchorFor,_rapierDrawPruneUnusedStrokes,anchorResize:_rapierDrawAnchorResize,anchorResizeLocal:_rapierDrawAnchorResizeLocal,selectionFrame:_rapierDrawSelectionFrame,editDrawing:_rapierDrawEdit,selectionIds:_rapierDrawGroupSelection} = globalThis.RapierDrawEdit;
+const {snapMove:_rapierDrawSnapMove,snapResize:_rapierDrawSnapResize} = globalThis.RapierDrawEditSnap;
 
 const RAPIER_DRAW_INK_LABEL = Object.freeze({ green: 'Green', red: 'Red', blue: 'Blue', gold: 'Gold', purple: 'Purple' });
 
@@ -34,7 +40,7 @@ const RAPIER_DRAW_MEMORY = {
 	penMode: ['rapier:draw.penMode', 'brush', value => value === 'pen' ? 'pen' : 'brush'],
 	eraseSoftness: ['rapier:draw.eraseSoftness', 0, value => { const n = Number(value); return Number.isFinite(n) ? _rapierDrawClamp(Math.round(n), 0, 100) : 0; }],
 	eraseNib: ['rapier:draw.eraseNib', RAPIER_DRAW_FRESH_NIB, _rapierDrawNibLevel],
-	tool: ['rapier:draw.tool', 'water', value => RAPIER_DRAW_START_TOOLS.includes(value) ? value : 'water'],
+	tool: ['rapier:draw.tool', 'brush', value => RAPIER_DRAW_START_TOOLS.includes(value) ? value : 'brush'],
 	notesTool: ['rapier:notes.draw.tool', 'water', value => RAPIER_DRAW_START_TOOLS.includes(value) ? value : 'water'],
 	notesNib: ['rapier:notes.draw.nib', RAPIER_DRAW_NOTES_NIB, _rapierDrawNibLevel],
 	textDefaults: ['rapier:draw.textDefaults', '{}', String],
@@ -136,7 +142,9 @@ function _rapierDrawHitShape(pt, slop = _rapierDrawHitSlop()) {
 	const recipe = _rapierDrawState.recipe;
 	let best = null, bestD = Infinity, hollow = null;
 	for (let i = recipe.shapes.length - 1; i >= 0; i--) {
-		const shape = recipe.shapes[i], { contours, polygons, body } = _rapierDrawHitGeometry(shape, recipe);
+		const shape = recipe.shapes[i];
+		if (shape.hidden) continue;
+		const { contours, polygons, body } = _rapierDrawHitGeometry(shape, recipe);
 		const round = !_rapierDrawShapePaintsInk(shape, recipe) && ['circle', 'ellipse'].includes(shape.recognized) && _rapierDrawPointInRound(pt, shape.geom, shape.recognized);
 		const open = !!body && shape.style === 'outline';
 		if (!open && round || polygons.some(poly => !(open && poly === body) && _rapierDrawPointInPolygon(pt, poly))) {
@@ -374,7 +382,7 @@ function _rapierDrawMeasuredView(body, w, h) {
 }
 
 function _rapierDrawNewRecipe(w, h) { return { version: RAPIER_DRAW_VERSION, canvas: { w, h }, strokes: [], shapes: [] }; }
-function _rapierDrawClone(value) { return JSON.parse(JSON.stringify(value)); }
+function _rapierDrawClone(value) { return structuredClone(value); }
 function _rapierDrawFrozenPoints(pts) { return globalThis.RapierDrawCore._rapierDrawKeepPoints(pts); }
 function _rapierDrawHistoryCopy(value) {
 	if (!value || typeof value !== 'object' || globalThis.RapierDrawCore?._rapierDrawKeptPoints(value) || globalThis.RapierDrawCore?._rapierDrawKeptShape(value)) return value;
@@ -575,7 +583,8 @@ async function _rapierDrawUndoAct(target) {
 	if (!projection.ok) return false;
 	const original = _rapierDrawHistoryCopy(state.recipe), undo = state.undoStack, head = undo.at(-1);
 	const before = _rapierDrawHistoryCopy(projection.before), after = _rapierDrawHistoryCopy(projection.after);
-	const changes = (globalThis.RapierKernel.paintUndoChanges(original, before, after) || []).filter(change =>
+	if (typeof globalThis.RapierKernel?.paintUndoChanges !== 'function' && after.shapes.some(shape => shape.recognized === 'paint') && typeof _rapierPartReady === 'function' && !await _rapierPartReady('agent', 'Undo')) return false;
+	const changes = (typeof globalThis.RapierKernel?.paintUndoChanges === 'function' ? globalThis.RapierKernel.paintUndoChanges(original, before, after) || [] : []).filter(change =>
 		!_rapierDrawHistoryEqual(original.shapes.find(shape => shape.id === change.id)?.paint?.replay, change.replay));
 	const material = new Map();
 	for (const change of changes) {
@@ -1033,8 +1042,10 @@ function _rapierDrawRenderAll() {
 	_rapierPaintSyncPaper();
 	_rapierDrawRenderHistory();
 	if (_rapierDrawTool() === 'effects') _rapierDrawEffectsSync();
+	globalThis.RapierControls?.notify?.();
 }
 function _rapierDrawGrowCanvas(minX, minY, maxX, maxY) {
+	_rapierDrawState.geomEpoch = (_rapierDrawState.geomEpoch || 0) + 1;
 	const state = _rapierDrawState, recipe = state.recipe;
 	if (!recipe || ![minX, minY, maxX, maxY].every(Number.isFinite)) return null;
 	const dx = Math.max(0, Math.ceil(-minX)), dy = Math.max(0, Math.ceil(-minY));
@@ -1071,7 +1082,9 @@ function _rapierDrawDialButton(act) {
 	button.removeAttribute('id'); button.removeAttribute('data-action'); button.dataset.drawAct = act;
 	return button;
 }
+function _rapierDrawNativeChrome() { return globalThis.RapierPlatform?.environment?.chrome === 'native'; }
 function _rapierDrawRenderHistory() {
+	globalThis.RapierControls?.notify?.();
 	const state = _rapierDrawState, layer = state.paintLayer;
 	let dials = state.historyDials;
 	if (!dials || dials.surface !== state.surface || !dials.undo.isConnected || !dials.redo.isConnected) {
@@ -1240,7 +1253,12 @@ function _rapierDrawSetClearWord() {
 	if (button.textContent !== word) button.textContent = word;
 }
 async function _rapierDrawRequestClear() {
-	await _rapierDrawClearAll(_rapierDrawState.session);
+	const session = _rapierDrawState.session;
+	if (!_rapierDrawClearExits() && !_rapierDrawCanvasBlank()) {
+		const sure = await rapierConfirm({title: 'Clear the painting?', message: 'Undo brings it back.', confirmLabel: 'Clear', destructive: true}) === true;
+		if (!sure || _rapierDrawState.session !== session) return;
+	}
+	await _rapierDrawClearAll(session);
 }
 function _rapierDrawShapeById(id) { return _rapierDrawState.recipe.shapes.find(s => s.id === id) || null; }
 
@@ -1301,9 +1319,8 @@ function _rapierDrawReplayNibMarkup(point, colour, width, paper) {
 }
 function _rapierDrawReplayPaper() {
 	if (_rapierDrawState.paper) return '#ffffff';
-	if (_rapierDrawState.recipe?.paper === 'black') return '#000000';
-	const bg = getComputedStyle(document.body).getPropertyValue('--color-bg').trim();
-	return /^#[0-9a-f]{3,8}$/i.test(bg) ? bg : '#000000';
+	if (_rapierDrawState.paperBlack) return '#000000';
+	return document.body?.classList.contains('light') ? '#ffffff' : '#000000';
 }
 function _rapierDrawReplayName(given) {
 	const text = typeof given === 'string' ? given.trim().replace(/\s+/g, ' ') : '';
@@ -1436,7 +1453,7 @@ function _rapierDrawReplayPaintSteps(shape, recipe, settle, prior = null) {
 		if (line.length === 1) line.push(line[0].slice());
 		const lengths = [0];
 		for (let i = 1; i < line.length; i++) lengths.push(lengths[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
-		const total = lengths[lengths.length - 1];
+		const total = lengths.at(-1);
 		return { id: shape.id, travel: { line, lengths, length: total > 0.01 ? total : 0.01 }, was: prior, colour: stroke.colour, lead, width: Math.max(2, stroke.size / 6), settle, paint: { sheet, index } };
 	});
 }
@@ -1741,7 +1758,7 @@ function _rapierDrawContext() {
 		busy: _rapierDrawBusy(), tool: state.tool,
 		brushes: { vector,
 			paint: registry.concat(own).map(row => ({id: row.id, name: row.name})),
-			water: globalThis.RapierDrawWater.WATER_BRUSHES.map(row => ({id:row.id,name:row.name})),
+			water: globalThis.RapierWatercolorOrder.watercolorBrushesOrdered(globalThis.RapierDrawWater.WATER_BRUSHES).map(row => ({id:row.id,name:row.name})),
 			current: { ...(state.tool === 'water' ? {water:structuredClone(Object.fromEntries(['brush','tool','pigment','paper','size','water','load','strength','angle','follow'].map(key => [key,_rapierWaterState()[key]])))} : {}), paint: state.paintBrush || null, width: state.nib, size: state.paintSize, strength: state.paintStrength, angle: state.paintHead?.angle, follow: state.paintHead?.follow } },
 		limits: { shapes: 2048, strokes: 2048, patchOperations: 128, pointsPerStroke: 16384, points: 262144,
 			canvasEdge: 65536, rasterBytes: RAPIER_DRAW_RASTER_MAX, labelUnits: RAPIER_DRAW_LABEL_MAX },
@@ -2177,11 +2194,88 @@ function _rapierDrawPlaceTextInput() {
 	controls.style.left = _rapierDrawClamp(a[0], left + 8, Math.max(left + 8, right - controlsWidth - 8)) + 'px';
 	controls.style.top = _rapierDrawClamp(controlsTop, ceiling, Math.max(ceiling, bottom - controlsHeight - 8)) + 'px';
 }
+function _rapierDrawResolveNativeTextEdit(entry, accepted, text) {
+	const state = _rapierDrawState;
+	if (!entry || !state.open || state.session !== entry.session) return false;
+	if (!accepted) {
+		if (entry.before) state.recipe = _rapierDrawRestoreRecipe(entry.before);
+		_rapierDrawSetSelection(Array.isArray(entry.selection) ? entry.selection : []);
+		_rapierDrawRenderAll();
+		return true;
+	}
+	const value = typeof text === 'string' ? text : '';
+	if (value.length > RAPIER_DRAW_LABEL_MAX || /[\ud800-\udfff\ufffe\uffff]/u.test(value)) {
+		showToast('Text is ' + RAPIER_DRAW_LABEL_MAX + ' characters max', 'error');
+		return false;
+	}
+	const live = _rapierDrawShapeById(entry.shapeId);
+	if (!live) return false;
+	try {
+		const candidate = {
+			...state.recipe,
+			shapes: state.recipe.shapes.map(item => item === live || item.bind ? JSON.parse(JSON.stringify(item)) : item),
+			strokes: state.recipe.strokes.map(stroke => ({ ...stroke })),
+		};
+		const changed = candidate.shapes.find(item => item.id === entry.shapeId);
+		if (!changed) return false;
+		let kept = true;
+		if (!value.trim()) {
+			delete changed.label;
+			if (changed.recognized === 'text') {
+				candidate.shapes = candidate.shapes.filter(item => item.id !== changed.id);
+				remapRefractionRecipeSources(candidate, new Map([[changed.id, null]]));
+				kept = false;
+			} else {
+				globalThis.RapierDrawEdit._rapierDrawFitText(changed, candidate);
+			}
+		} else {
+			const old = _rapierDrawTextLayout(live, state.recipe);
+			changed.label = value;
+			if (changed.recognized === 'text') {
+				const next = _rapierDrawTextLayout({ ...changed, geom: { ...changed.geom, cx: 0, cy: 0 } }, candidate), a = changed.geom.rot || 0;
+				const dx = (next.width - old.width) * (changed.labelAlign === 'end' ? -.5 : changed.labelAlign === 'middle' ? 0 : .5), dy = (next.height - old.height) / 2;
+				changed.geom.cx += dx * Math.cos(a) - dy * Math.sin(a);
+				changed.geom.cy += dx * Math.sin(a) + dy * Math.cos(a);
+			} else {
+				globalThis.RapierDrawEdit._rapierDrawFitText(changed, candidate);
+			}
+		}
+		_rapierDrawRerouteBoundArrows(candidate);
+		_rapierDrawSceneMarkup(candidate, false, true, {sourceOnly: true});
+		state.recipe = candidate;
+		if (entry.before && !_rapierDrawSameRecipe(entry.before)) {
+			_rapierDrawSnapshot(entry.before);
+			_rapierDrawSealHistory();
+		}
+		_rapierDrawSetSelection(kept ? [entry.shapeId] : []);
+		_rapierDrawRenderAll();
+		return true;
+	} catch (error) {
+		showToast(String(error.message || error), 'error');
+		return false;
+	}
+}
 function _rapierDrawEditLabelInPlace(shape, options = {}) {
 	const state = _rapierDrawState;
 	if (!state.surface || shape.locked || !_rapierDrawFinishText()) return;
 	const before = options.before || _rapierDrawHistoryRecipe(), selection = options.selection || _rapierDrawSelection();
 	if (!shape.label && !['text', 'line', 'arrow', 'arc', 'parabola', 'ink'].includes(shape.recognized)) (shape = globalThis.RapierDrawCore._rapierDrawWritableShape(state.recipe, state.recipe.shapes.indexOf(shape)) || shape).labelIn = true;
+	if (_rapierDrawNativeChrome() && typeof globalThis.RapierControls?.openNativeTextEdit === 'function') {
+		const initialText = String(options.initial ?? shape.label ?? '');
+		if (globalThis.RapierControls.openNativeTextEdit({
+			shapeId: shape.id,
+			initialText,
+			isNew: shape.recognized === 'text' && !shape.label && !options.initial,
+			isText: shape.recognized === 'text',
+			before,
+			selection,
+			session: state.session,
+		})) {
+			_rapierDrawSetSelection([shape.id]);
+			if (state.menu) state.menu.hidden = true;
+			return;
+		}
+	}
 	const root = document.createElement('div'), box = document.createElement('div'), input = document.createElement('textarea');
 	const controls = document.createElement('div'), styleRow = document.createElement('div'), actions = document.createElement('div'), sizeRow = document.createElement('div');
 	root.className = 'rapier-draw-text-editor'; box.className = 'rapier-draw-text-box'; input.className = 'rapier-draw-label-input';
@@ -2200,7 +2294,7 @@ function _rapierDrawEditLabelInPlace(shape, options = {}) {
 		if (state.textEdit !== edit || state.session !== edit.session) return false;
 		const live = _rapierDrawShapeById(edit.id); if (!live) return false;
 		try {
-			const candidate = { ...state.recipe, shapes: state.recipe.shapes.map(item => item === live || item.bind ? JSON.parse(JSON.stringify(item)) : item), strokes: state.recipe.strokes.map(stroke => ({ ...stroke })) };
+			const candidate = { ...state.recipe, shapes: state.recipe.shapes.map(item => item === live || item.bind ? structuredClone(item) : item), strokes: state.recipe.strokes.map(stroke => ({ ...stroke })) };
 			const changed = candidate.shapes.find(item => item.id === edit.id), old = _rapierDrawTextLayout(live, state.recipe);
 			mutate(changed);
 			if (changed.recognized === 'text') {
@@ -2440,6 +2534,11 @@ const RAPIER_DRAW_TOOL_SECTIONS = [['Tools', ['select', 'erase', 'image', 'effec
 const RAPIER_DRAW_TOOL_WORDS = { select: 'Select', brush: 'Pen', pen: 'Pen', paint: 'Brushes', oil: 'Oil (Beta)', acrylic: 'Acrylic (Beta)', water: 'Watercolor', shape: 'Shape', text: 'Text', erase: 'Eraser', image: 'Image', gallery: 'Gallery', effects: 'Effects (Beta)' };
 const _rapierDrawToolIcon = name => RAPIER_DRAW_ICONS[name === 'brush' ? 'pen' : name === 'acrylic' ? 'oil' : name];
 const RAPIER_DRAW_TOOL_SHORT = { select: 'Select', brush: 'Pen', pen: 'Pen', paint: 'Brushes', oil: 'Oil (Beta)', acrylic: 'Acrylic (Beta)', water: 'Watercolor', shape: 'Shape', text: 'Text', erase: 'Eraser', effects: 'Effects (Beta)' };
+function _rapierDrawToolWord(name, short = false) {
+	const raw = (short ? RAPIER_DRAW_TOOL_SHORT : RAPIER_DRAW_TOOL_WORDS)[name] || '';
+	return globalThis.RapierPlatform?.environment?.store === true ? raw.replace(/\s*\(Beta\)$/i, '') : raw;
+}
+const RAPIER_DRAW_WATER_UNAVAILABLE_HINT = 'Watercolor needs WebGPU.';
 const RAPIER_DRAW_HINT_WORDS = {
 	effects: 'Choose an effect for the artwork',
 	select: 'Tap a shape to select it',
@@ -2473,6 +2572,7 @@ const RAPIER_DRAW_ICONS = {
 	canvas: RAPIER_DRAW_ICON_WRAP('<rect x="1.2" y="1.2" width="21.6" height="21.6"></rect><rect x="5.6" y="5.6" width="12.8" height="12.8"></rect>'),
 	select: RAPIER_DRAW_ICON_WRAP('<rect x="4" y="4" width="16" height="16" rx="1" stroke-dasharray="3.2 2.6"></rect>'),
 	// Feather Icons tool (MIT), distinct from the brush head and paint operators.
+	settings: RAPIER_DRAW_ICON_WRAP('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>'),
 	tool: RAPIER_DRAW_ICON_WRAP('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>'),
 	get brush() { return _rapierDrawSourceGlyph('[data-command="insert.draw"]'); },
 	// Feather Icons' pen-tool (MIT; the editor's command table carries it, so the licences list's Feather entry covers it).
@@ -2566,20 +2666,45 @@ const RAPIER_DRAW_TOOL_SETTINGS = Object.freeze({
 	erase: ['nib', 'eraseEdge'],
 	effects: ['copyMachine', 'refractedLight', 'liquidLight'],
 });
+function _rapierDrawToolLockHide() { _rapierDrawState.toolLock?.remove(); _rapierDrawState.toolLock = null; }
+function _rapierDrawToolLockShow(button) {
+	const state = _rapierDrawState;
+	if (state.toolLock?.previousElementSibling === button) return;
+	_rapierDrawToolLockHide();
+	const strip = document.createElement('div'), offer = document.createElement('button');
+	strip.className = 'rapier-draw-tool-lock'; strip.setAttribute('role', 'status');
+	const icon = state.surface?.querySelector('[data-water-lock] > svg')?.cloneNode(true); if (icon) strip.append(icon);
+	offer.type = 'button'; offer.className = 'rapier-draw-water-lock-offer'; offer.textContent = 'Unlock with Watercolor Pro';
+	_rapierDrawBindTap(strip, event => { if (event.target.closest('button')) { _rapierDrawToolLockHide(); _rapierWatercolorProOffer(); } });
+	strip.append(offer); button.after(strip); state.toolLock = strip;
+}
+function _rapierDrawSyncPopover(menu, open, stillOpen) {
+	if (!open) {
+		if (menu.matches?.(':popover-open')) try { menu.hidePopover?.(); } catch (_) {}
+		return;
+	}
+	const show = () => {
+		if (!stillOpen()) return;
+		if (!menu.matches?.(':popover-open')) try { menu.showPopover?.(); } catch (_) {}
+		_rapierDrawMenuEnter(menu);
+	};
+	if (_rapierDrawState.inPointerUp) setTimeout(show, 0);
+	else show();
+}
 function _rapierDrawSetToolMenu(open) {
+	if (!open) _rapierDrawToolLockHide();
 	const state = _rapierDrawState, menu = state.surface?.querySelector('.rapier-draw-tool-menu:not(.rapier-draw-canvas-menu)'), trigger = state.surface?.querySelector('[data-draw-act="toolMenu"]');
 	if (!menu || !trigger) return;
+	open = !!open;
+	if (open === !!state.toolMenuOpen) return;
 	const inside = !open && menu.contains(document.activeElement);
-	if (open && state.canvasMenuOpen) _rapierDrawSetCanvasMenu(false);
-	state.toolMenuOpen = !!open;
-	menu.hidden = !state.toolMenuOpen;
-	state.surface.classList.toggle('rapier-draw-surface--choosing', state.toolMenuOpen || !!state.canvasMenuOpen);
+	state.toolMenuOpen = open;
+	_rapierDrawSyncPopover(menu, open, () => !!state.toolMenuOpen && state.open !== false);
+	state.surface.classList.toggle('rapier-draw-surface--choosing', open || !!state.canvasMenuOpen);
 	if (inside) trigger.focus({ preventScroll: true });
-	trigger.setAttribute('aria-expanded', String(state.toolMenuOpen));
-	if (open) _rapierDrawMenuEnter(menu);
-
+	trigger.setAttribute('aria-expanded', String(open));
 	if (state.menu) {
-		if (state.toolMenuOpen) state.menu.hidden = true;
+		if (open) state.menu.hidden = true;
 		else _rapierDrawUpdateMenu();
 	}
 }
@@ -2591,16 +2716,14 @@ function _rapierDrawSetCanvasMenu(open) {
 	const state = _rapierDrawState, menu = state.surface?.querySelector('.rapier-draw-canvas-menu'), trigger = state.surface?.querySelector('[data-draw-act="canvas"]');
 	if (!menu || !trigger) return;
 	open = !!open;
-	if (open === !!state.canvasMenuOpen && open === !menu.hidden) return;
-	if (open && state.toolMenuOpen) _rapierDrawSetToolMenu(false);
+	if (open === !!state.canvasMenuOpen) return;
 	const inside = !open && menu.contains(document.activeElement);
 	state.canvasMenuOpen = open;
-	menu.hidden = !open;
+	if (open) _rapierDrawSyncCanvasMenu();
+	_rapierDrawSyncPopover(menu, open, () => !!state.canvasMenuOpen && state.open !== false);
 	state.surface.classList.toggle('rapier-draw-surface--choosing', open || !!state.toolMenuOpen);
-	state.surface.classList.toggle('rapier-draw-surface--choosing-canvas', open);
 	if (inside) trigger.focus({ preventScroll: true });
 	trigger.setAttribute('aria-expanded', String(open));
-	if (open) { _rapierDrawSyncCanvasMenu(); _rapierDrawMenuEnter(menu); }
 	if (state.menu) { if (open) state.menu.hidden = true; else _rapierDrawUpdateMenu(); }
 }
 function _rapierDrawSyncCanvasMenu() {
@@ -2610,7 +2733,7 @@ function _rapierDrawSyncCanvasMenu() {
 	swap.setAttribute('aria-label', 'Canvas: ' + (dark ? 'black; change to white' : 'white; change to black'));
 	adaptive.setAttribute('aria-checked', String(on));
 	adaptive.firstElementChild.textContent = on ? 'Adaptive: on' : 'Adaptive: off';
-	menu.querySelector('[data-draw-act="timelapse"]').hidden = !_rapierWaterProOffered();
+	menu.querySelector('[data-draw-act="timelapse"]').hidden = !_rapierWaterProOffered() || !globalThis.RapierPlatform?.water?.shareVideo;
 	const note = menu.querySelector('[data-draw-background-note]'), kind = (typeof _rapierBgCurrent === 'function' ? _rapierBgCurrent() : state.recipe.background)?.kind;
 	if (note) note.textContent = kind ? kind[0].toUpperCase() + kind.slice(1) : 'None';
 }
@@ -2661,8 +2784,10 @@ function _rapierDrawResizeStart() {
 	const frame = _rapierDrawStartFrame();
 	state.resize = { frame, start: { ...frame }, preset: 'free', ratio: null, ink: _rapierDrawUnionView(state.recipe) };
 	state.surface.classList.add('rapier-draw-surface--resizing');
-	state.surface.querySelector('[data-draw-resize-strip]').hidden = false;
+	const strip = state.surface.querySelector('[data-draw-resize-strip]');
+	if (strip) strip.hidden = false;
 	_rapierDrawResizeSyncStrip(); _rapierDrawApplyView();
+	globalThis.RapierControls?.notify?.();
 }
 function _rapierDrawResizeReset() {
 	const state = _rapierDrawState;
@@ -2681,9 +2806,10 @@ function _rapierDrawResizeDone(cancel = false) {
 	if (state.gesture?.kind === 'resize') _rapierDrawEndGesture(false);
 	state.resize = null;
 	state.surface.classList.remove('rapier-draw-surface--resizing');
-	state.surface.querySelector('[data-draw-resize-strip]').hidden = true;
+	const strip = state.surface.querySelector('[data-draw-resize-strip]');
+	if (strip) strip.hidden = true;
 	const f = resize.frame, x = Math.floor(f.x), y = Math.floor(f.y), frame = { x, y, w: Math.max(1, Math.ceil(f.x + f.w) - x), h: Math.max(1, Math.ceil(f.y + f.h) - y) };
-	const finish = () => { if (!state.open) return; _rapierDrawApplyView(); _rapierDrawSyncCanvasMenu(); };
+	const finish = () => { if (!state.open) return; _rapierDrawApplyView(); _rapierDrawSyncCanvasMenu(); globalThis.RapierControls?.notify?.(); };
 	if (cancel) { finish(); return; }
 	return Promise.resolve(_rapierDrawCommand(() => { state.recipe.frame = frame; })).then(finish);
 }
@@ -2772,6 +2898,7 @@ function _rapierDrawCloseSettingPanels(except = '') {
 	if (except !== 'kinds') state.kindsOpen = false;
 	if (except !== 'paintBrushes' && except !== 'paintTools') state.paintPicker = null;
 	if (!except.startsWith('water')) state.waterPanel = null;
+	if (typeof _rapierWaterLockSync === 'function') _rapierWaterLockSync();
 	if (except !== 'dip') _rapierPaintDipSyncButton?.();
 	if (except !== 'background' && typeof _rapierDrawCloseBackground === 'function') _rapierDrawCloseBackground();
 	if (focusPanel) {
@@ -2814,8 +2941,8 @@ function _rapierDrawShowTool(tool) {
 	if (!trigger || trigger.dataset.drawShown === shown) return;
 	const changed = !!trigger.dataset.drawShown;
 	trigger.dataset.drawShown = shown;
-	trigger.innerHTML = _rapierDrawToolIcon(tool) + '<span>' + RAPIER_DRAW_TOOL_SHORT[tool] + '</span>';
-	trigger.setAttribute('aria-label', 'Current tool: ' + RAPIER_DRAW_TOOL_WORDS[tool] + '. Choose tool.');
+	trigger.innerHTML = _rapierDrawToolIcon(tool) + '<span>' + _rapierDrawToolWord(tool, true) + '</span>';
+	trigger.setAttribute('aria-label', 'Current tool: ' + _rapierDrawToolWord(tool, false) + '. Choose tool.');
 	if (changed) { _rapierDrawPlay(trigger.firstElementChild, 'rise'); _rapierDrawPlay(trigger.lastElementChild, 'riseWord'); }
 }
 function _rapierDrawUpdatePenBtn() {
@@ -2827,9 +2954,10 @@ function _rapierDrawUpdatePenBtn() {
 		for (const name of [...RAPIER_DRAW_TOOLS, 'oil', 'acrylic']) {
 			const btn = surface.querySelector('[data-draw-tool="' + name + '"]');
 			if (!btn) continue;
-			btn.hidden = !_rapierDrawToolAllowed(name);
+			btn.hidden = !_rapierDrawToolListed(name);
+			btn.classList.toggle('rapier-draw-tool-menu-item--locked', _rapierDrawToolListed(name) && !_rapierDrawToolAllowed(name));
 			btn.setAttribute('aria-checked', String(name === _rapierDrawShownTool(tool) || (name === 'brush' && tool === 'pen')));
-			btn.innerHTML = _rapierDrawToolIcon(name) + '<span>' + RAPIER_DRAW_TOOL_WORDS[name] + '</span>';
+			btn.innerHTML = _rapierDrawToolIcon(name) + '<span>' + _rapierDrawToolWord(name, false) + '</span>';
 			btn.setAttribute('aria-label', RAPIER_DRAW_TOOL_SAYS[name]);
 		}
 		_rapierDrawShowTool(tool);
@@ -2871,7 +2999,6 @@ function _rapierDrawUpdatePenModes() {
 	for (const radio of surface.querySelectorAll('[data-draw-pen-mode]')) {
 		const on = radio.dataset.drawPenMode === tool;
 		radio.setAttribute('aria-checked', String(on)); radio.tabIndex = on ? 0 : -1;
-		radio.classList.toggle('rapier-draw-chip--active', on);
 	}
 }
 function _rapierDrawTool() {
@@ -2894,10 +3021,35 @@ function _rapierDrawFollowToolInk(name) {
 function _rapierDrawSetHint() {
 	const el = _rapierDrawState.hintEl;
 	if (!el) return;
-	el.textContent = RAPIER_DRAW_HINT_WORDS[_rapierDrawState.tool] || RAPIER_DRAW_HINT_WORDS.brush;
+	const environment = globalThis.RapierPlatform?.environment;
+	let paintDoor = false;
+	try {
+		paintDoor = RAPIER_DRAW_DOOR_AT_BIRTH === 'paint' && !RAPIER_DRAW_START_IN_PAINT &&
+			/^\/paint\/?$/.test(String(globalThis.location?.pathname || ''));
+	} catch (_) {}
+	if (paintDoor && typeof document?.createElement === 'function' && typeof el.removeAttribute === 'function') {
+		el.textContent = '';
+		el.removeAttribute('aria-hidden');
+		const h1 = document.createElement('h1');
+		h1.className = 'rapier-draw-hint-title';
+		h1.textContent = 'Paint online for free';
+		const line = document.createElement('p');
+		line.className = 'rapier-draw-hint-line';
+		line.textContent = 'Watercolor, oil and brushes in your browser.';
+		el.append(h1, line);
+		if (typeof _rapierRetireSiteHeading === 'function') _rapierRetireSiteHeading();
+		return;
+	}
+	if (typeof el.setAttribute === 'function') el.setAttribute('aria-hidden', 'true');
+	el.textContent = environment?.id === 'ios' && environment?.app === 'watercolor' ? ''
+		: _rapierDrawState.waterUnavailable === true && _rapierDrawState.tool === 'water' ? RAPIER_DRAW_WATER_UNAVAILABLE_HINT
+		: RAPIER_DRAW_HINT_WORDS[_rapierDrawState.tool] || RAPIER_DRAW_HINT_WORDS.brush;
 }
 function _rapierDrawToolAllowed(name) {
 	if (name !== 'water' && _rapierWatercolorDemo()) return false;
+	return _rapierDrawToolListed(name);
+}
+function _rapierDrawToolListed(name) {
 	if (['select', 'erase', 'effects', 'image'].includes(name))
 		return _rapierEmbedFeatureAllowed('draw') || _rapierEmbedFeatureAllowed('paint');
 	const paint = name === 'paint' || name === 'oil' || name === 'acrylic' || name === 'water';
@@ -2907,7 +3059,7 @@ function _rapierDrawToolAllowed(name) {
 async function _rapierDrawSetTool(name, remember = true) {
 	if (!_rapierDrawToolAllowed(name)) return;
 	if (!RAPIER_DRAW_TOOLS.includes(name)) return;
-	if (name === 'water' && !globalThis.navigator?.gpu) { _rapierDrawWaterUnavailable({code: 'water_webgpu_unavailable'}); return; }
+	if (name === 'water' && !globalThis.navigator?.gpu && !_rapierWatercolorApp()) { _rapierDrawWaterUnavailable({code: 'water_webgpu_unavailable'}); return; }
 	if (!_rapierDrawFinishText()) return;
 	const state = _rapierDrawState, change = state.toolChange = {session: state.session};
 	const current = () => state.open && state.session === change.session && state.toolChange === change;
@@ -2952,6 +3104,7 @@ async function _rapierDrawSetTool(name, remember = true) {
 		if (state.toolChange === change) state.toolChange = null;
 		if (!state.toolChange && state.open) _rapierDrawShowTool(_rapierDrawTool());
 		_rapierDrawReleaseHeldPress(change);
+		globalThis.RapierControls?.notify?.();
 	}
 }
 function _rapierDrawReleaseHeldPress(change) {
@@ -3016,7 +3169,7 @@ function _rapierDrawEraseRuns(pts, path, radius) {
 	}
 	flush();
 	if (!touched) return null;
-	if (runs.length > 1 && _rapierDrawDist(pts[0], pts[pts.length - 1]) < .01 && _rapierDrawDist(runs[0][0], runs.at(-1).at(-1)) < .01) {
+	if (runs.length > 1 && _rapierDrawDist(pts[0], pts.at(-1)) < .01 && _rapierDrawDist(runs[0][0], runs.at(-1).at(-1)) < .01) {
 		const last = runs.pop(); runs[0] = last.concat(runs[0].slice(1));
 	}
 	return runs;
@@ -3407,7 +3560,7 @@ function _rapierDrawChain(side, drop = null) {
 		if (!taken.some(b => b.minX < box.maxX + dx + gap / 2 && b.maxX > box.minX + dx - gap / 2 && b.minY < box.maxY + dy + gap / 2 && b.maxY > box.minY + dy - gap / 2)) { free = true; break; }
 	}
 	if (!free) return;
-	const next = JSON.parse(JSON.stringify(from)), g = next.geom;
+	const next = structuredClone(from), g = next.geom;
 	for (const key of ['label', 'labelIn', 'labelPos', 'labelBeside', 'labelGrow', 'step', 'group']) delete next[key];
 	const diagram = globalThis.RapierDrawCore.RAPIER_DRAW_DIAGRAM;
 	const outcome = from.ink === diagram.accent[0] && !from.authorStyle?.fill && from.authorInk !== true;
@@ -3569,6 +3722,7 @@ function _rapierDrawSetSelection(ids) {
 	_rapierDrawSyncSmoothRow();
 	_rapierDrawSyncTextEffect();
 	_rapierDrawUpdateInkBtn();
+	globalThis.RapierControls?.notify?.();
 }
 function _rapierDrawSelectedShapes() {
 	const state = _rapierDrawState, selection = state.selection || [], shapes = state.recipe?.shapes || [], memo = state.selectedMemo;
@@ -3677,7 +3831,6 @@ function _rapierDrawSeekWrap(input) {
 	const head = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); head.setAttribute('class', 'rapier-draw-seek-head'); head.setAttribute('viewBox', '0 0 24 24'); head.setAttribute('aria-hidden', 'true');
 	const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); ring.setAttribute('cx', '12'); ring.setAttribute('cy', '12'); ring.setAttribute('r', '10'); head.appendChild(ring);
 	input.replaceWith(wrap); wrap.append(track, head, input);
-	const active = on => wrap.classList.toggle('rapier-draw-seek--active', on);
 	input.addEventListener('pointerdown', () => active(true));
 	for (const event of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) input.addEventListener(event, () => active(false));
 	input.addEventListener('input', () => _rapierDrawSeekSync(input));
@@ -3735,7 +3888,7 @@ function _rapierDrawLetterGlyph(set) {
 	const sample = set && globalThis.RapierDrawLetterPreviews.LETTER_PREVIEWS[set.id];
 	return sample ? '<svg class="rapier-draw-glyph" viewBox="0 0 ' + sample.glyph[0] + ' ' + sample.em + '" aria-hidden="true"><path fill="currentColor" transform="translate(' + sample.bearing + ',0)" d="' + sample.glyph[1] + '"/></svg>' : '';
 }
-const RAPIER_DRAW_LETTERS_URL = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.2.81/letters/';
+const RAPIER_DRAW_LETTERS_URL = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-g-v1.3.1/letters/';
 const _rapierDrawLettersDoor = { allowed: false, asking: null, providers: new Map(), bringing: new Map() };
 function _rapierDrawLettersProvider(set) {
 	const door = _rapierDrawLettersDoor;
@@ -3755,7 +3908,7 @@ function _rapierDrawLettersAsk(font, apply) {
 	if (!set || globalThis.RapierDrawLetters.letterSetHeld(set.id)) return false;
 	const door = _rapierDrawLettersDoor, provider = _rapierDrawLettersProvider(set);
 	if (!provider) return false;
-	if (provider.status === 'ready' || door.allowed && provider.status !== 'error') { void _rapierDrawLettersBring(set, true); return false; }
+	if (provider.status === 'ready' || (door.allowed || typeof _rapierPersonal !== 'undefined' && _rapierPersonal?.pluginWished?.('letters-' + set.id)) && provider.status !== 'error') { void _rapierDrawLettersBring(set, true); return false; }
 	door.asking = { set, apply };
 	_rapierDrawLettersPaint();
 	openDialog(document.getElementById('letters-plugin-overlay'), { panel: '.settings-panel', onEscape: _rapierDrawLettersDismiss });
@@ -3798,6 +3951,7 @@ function _rapierDrawLettersDismiss() {
 function _rapierDrawLettersPaint() {
 	const set = _rapierDrawLettersDoor.asking?.set, status = set && _rapierDrawLettersProvider(set)?.status;
 	if (!set) return;
+	_rapierSheetsPart?.ensureLettersOverlay();
 	const busy = status === 'downloading' || status === 'installing', error = status === 'error';
 	const hostWords = phase => window.RapierPlatform?.resources.installMessage?.('letters', phase) || '';
 	document.getElementById('letters-plugin-title').textContent = busy ? 'Downloading ' + set.name : error ? set.name + ' did not arrive' : 'Download ' + set.name + '?';
@@ -3991,9 +4145,9 @@ function _rapierDrawInvertInk() {
 	return _rapierDrawDarkPaper() && (document.body.classList.contains('light') || RapierPreferences.read('invertImageAlpha'));
 }
 function _rapierDrawPaperInk() {
-	if (_rapierDrawDarkPaper() && document.body.classList.contains('light')) return '#fafafa';
-	const text = getComputedStyle(document.body).getPropertyValue('--color-text').trim();
-	return /^#[0-9a-f]{6}$/i.test(text) ? text.toLowerCase() : null;
+	if (_rapierDrawState.paper) return '#121212';
+	if (_rapierDrawState.paperBlack) return '#fafafa';
+	return document.body?.classList.contains('light') ? '#121212' : '#fafafa';
 }
 function _rapierDrawDisplayInk(hex) {
 	if (!_rapierDrawInvertInk() || typeof _rapierDeriveDarkColor !== 'function' || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
@@ -4302,14 +4456,16 @@ function _rapierDrawUpdateMenu() {
 		nib.hidden = !!shape && shapes.every(item => item.recognized === 'ornament');
 		nib.closest('.rapier-draw-settings')?.style.setProperty('--draw-settings-count', String(RAPIER_DRAW_TOOL_SETTINGS.select.length - (nib.hidden ? 1 : 0)));
 	}
-	if (_rapierDrawTool() !== 'select' || !shape || state.textEdit || state.gesture?.changed || state.marquee) {
+	if (_rapierDrawNativeChrome() || _rapierDrawTool() !== 'select' || !shape || state.textEdit || state.gesture?.changed || state.marquee) {
 		const focused = menu.contains(document.activeElement);
 		menu.hidden = true; menu.classList.remove('rapier-draw-menu--sheet'); if (!shape) menu.innerHTML = '';
 		if (state.geometryOwed?.menu) state.geometryOwed = {...state.geometryOwed, menu: false};
 		if (focused && !state.textEdit) state.svgRoot.focus({preventScroll: true});
 		return;
 	}
-	const pane = state.menuPane === 'text' && shapes.some(item => item.recognized === 'ornament') ? 'look' : state.menuPane, group = shapes.length > 1, brush = shape.brush || 'ink', locked = _rapierDrawSelectionLocked(shapes);
+	const group = shapes.length > 1, brush = shape.brush || 'ink', locked = _rapierDrawSelectionLocked(shapes);
+	const canTrace = !group && !locked && shape.recognized === 'paint' && typeof shape.raster === 'string' && shape.raster.startsWith('data:image/') && (typeof _rapierPartAvailable !== 'function' || _rapierPartAvailable('trace'));
+	const pane = state.menuPane === 'text' && shapes.some(item => item.recognized === 'ornament') || state.menuPane === 'trace' && !canTrace ? 'look' : state.menuPane;
 	const text = shape.recognized === 'text', paint = shape.recognized === 'paint' || shape.recognized === 'ornament', arrow = !group && ['line', 'arrow'].includes(shape.recognized);
 	const stroke = _rapierDrawShapeStroke(shape, state.recipe), paintsInk = _rapierDrawShapePaintsInk(shape, state.recipe);
 	const pressed = on => ' aria-pressed="' + !!on + '"';
@@ -4322,13 +4478,14 @@ function _rapierDrawUpdateMenu() {
 				? _rapierDrawGlyphChip('toggle-ink', _rapierDrawKindGlyph(shape.recognized), 'Make it a' + (/^[aeiou]/.test(word) ? 'n ' : ' ') + word)
 				: _rapierDrawIconChip('toggle-ink', 'brush', 'As drawn');
 		}
-		html += _rapierDrawIconChip('pane', 'sliders', 'Style', pane ? '' : text ? 'text' : 'look', !!pane, ' aria-expanded="' + !!pane + '"') +
+		html += _rapierDrawIconChip('pane', 'sliders', 'Style', pane && pane !== 'trace' ? '' : text ? 'text' : 'look', !!(pane && pane !== 'trace'), ' aria-expanded="' + !!(pane && pane !== 'trace') + '"') +
+			(canTrace ? _rapierDrawIconChip('pane', 'penLine', 'Trace to SVG', pane === 'trace' ? '' : 'trace', pane === 'trace', ' aria-expanded="' + (pane === 'trace') + '"') : '') +
 			(group || shape.recognized === 'ornament' ? '' : _rapierDrawIconChip('label', 'type', text ? 'Edit text' : 'Label')) + _rapierDrawIconChip('copy', 'copy', 'Copy') + _rapierDrawIconChip('delete', 'trash', 'Delete');
 	}
 	html += '</span>';
 	const sheet = !!(pane && !locked);
 	if (sheet) {
-		const tabs = [['look', 'Look'], ['size', 'Size'], ...(shapes.some(item => item.recognized === 'ornament') ? [] : [['text', 'Text']]), ...(arrow ? [['path', 'Path']] : []), ['arrange', 'Arrange']];
+		const tabs = [['look', 'Look'], ['size', 'Size'], ...(shapes.some(item => item.recognized === 'ornament') ? [] : [['text', 'Text']]), ...(arrow ? [['path', 'Path']] : []), ...(canTrace ? [['trace', 'Trace']] : []), ['arrange', 'Arrange']];
 		html += '<span class="rapier-draw-menu-row rapier-draw-tabs" role="tablist" aria-label="Shape style">' + tabs.map(([id, word]) => _rapierDrawChip('pane', word, id, pane === id, ' role="tab" id="rapier-draw-tab-' + id + '" aria-controls="rapier-draw-pane" tabindex="' + (pane === id ? '0' : '-1') + '" aria-selected="' + (pane === id) + '"')).join('') + '</span><span class="rapier-draw-menu-row rapier-draw-pane" role="tabpanel" id="rapier-draw-pane" aria-labelledby="rapier-draw-tab-' + pane + '">';
 		if (pane === 'look') {
 			const border = shapes.every(_rapierDrawBorderActive), borderInk = shape.authorStyle?.stroke || shape.border;
@@ -4389,6 +4546,15 @@ function _rapierDrawUpdateMenu() {
 			if (group) html += '<span class="rapier-draw-menu-gap"></span>' + _rapierDrawIconChip('distribute', 'space-x', 'Space across', 'x') + _rapierDrawIconChip('distribute', 'space-y', 'Space down', 'y');
 			html += '</span>';
 			if (group) html += _rapierDrawChoiceControl('align', 'Align', [['', 'Choose'], ['left', 'Left'], ['center', 'Center'], ['right', 'Right'], ['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']], '');
+		} else if (pane === 'trace' && canTrace) {
+			const traceColors = state.traceColors || 'auto', traceDetail = state.traceDetail || 'high';
+			html += '<span class="rapier-draw-menu-row rapier-draw-glyph-row" role="group" aria-label="Colors"><span class="rapier-draw-chip-head">Colors</span>' +
+				[['auto', 'Auto'], ['2', '2'], ['8', '8'], ['16', '16'], ['32', '32']].map(([id, word]) => _rapierDrawChip('trace-colors', word, id, traceColors === id, ' style="flex:none" aria-pressed="' + (traceColors === id) + '"')).join('') + '</span>';
+			html += '<span class="rapier-draw-menu-row rapier-draw-glyph-row" role="group" aria-label="Detail"><span class="rapier-draw-chip-head">Detail</span>' +
+				[['high', 'High'], ['medium', 'Medium'], ['low', 'Low']].map(([id, word]) => _rapierDrawChip('trace-detail', word, id, traceDetail === id, ' style="flex:none" aria-pressed="' + (traceDetail === id) + '"')).join('') + '</span>';
+			html += '<span class="rapier-draw-menu-row rapier-draw-glyph-row" role="group" aria-label="Place">' +
+				_rapierDrawChip('trace-run', 'Replace', 'replace', false, ' style="flex:none"') +
+				_rapierDrawChip('trace-run', 'Beside', 'beside', false, ' style="flex:none"') + '</span>';
 		}
 		html += '</span>';
 	}
@@ -4519,6 +4685,7 @@ function _rapierDrawCameraSettle() {
 	if (!state.open) return;
 	_rapierDrawApplyView();
 	_rapierDrawUpdateHandles();
+	globalThis.RapierControls?.notify?.();
 }
 function _rapierDrawCameraMove() {
 	const state = _rapierDrawState, svg = state.svgRoot, v = _rapierDrawView();
@@ -4544,6 +4711,7 @@ function _rapierDrawCameraMove() {
 	live.timer = setTimeout(_rapierDrawCameraSettle, Number(globalThis.__rapierDrawCameraRestMs) || 150);
 }
 function _rapierDrawApplyView() {
+	_rapierDrawState.geomEpoch = (_rapierDrawState.geomEpoch || 0) + 1;
 	const state = _rapierDrawState, recipe = state.recipe, svg = state.svgRoot;
 	if (!svg || !recipe?.canvas) return;
 	if (state.cameraLive) return _rapierDrawCameraSettle();
@@ -4913,7 +5081,7 @@ function _rapierDrawRestoreTransformShapes() {
 	for (const original of gesture.source.shapes) if (gesture.ids.includes(original.id) || original.bind && Object.values(original.bind).some(anchor => gesture.ids.includes(anchor.to))) {
 		const index = state.recipe.shapes.findIndex(shape => shape.id === original.id);
 		if (index < 0) continue;
-		state.recipe.shapes[index] = JSON.parse(JSON.stringify(original));
+		state.recipe.shapes[index] = structuredClone(original);
 		if (original.stroke != null) state.recipe.strokes[original.stroke] = { pts: gesture.source.strokes[original.stroke].pts.map(p => p.slice()) };
 	}
 	return _rapierDrawSelectedShapes();
@@ -4973,7 +5141,7 @@ function _rapierDrawApplyHandle(point, evt = {}, commit = false) {
 		if (shape.route === 'elbow') shape.elbow = _rapierDrawClamp(Math.abs(dx) >= Math.abs(dy) ? (p[0] - g.x1) / (dx || 1) : (p[1] - g.y1) / (dy || 1), 0, 1);
 		else { shape.route = 'curved'; shape.curveT ??= .5; shape.bend = ((p[1] - (g.y1 + g.y2) / 2) * dx - (p[0] - (g.x1 + g.x2) / 2) * dy) / length; }
 	} else if (handle.id === 'label') {
-		shape.labelPos = globalThis.RapierDrawCore._rapierDrawLabelFraction(shape, state.recipe, p);
+		shape.labelPos = globalThis.RapierDrawCoreEdit._rapierDrawLabelFraction(shape, state.recipe, p);
 	} else if (shape.recognized === 'text' && shapes.length === 1 && ['e', 'w'].includes(handle.id)) {
 		const old = _rapierDrawTextLayout(shape, state.recipe), angle = shape.geom.rot || 0, direction = handle.id === 'w' ? -1 : 1, centered = evt.altKey || state.resizeFromCenter;
 		const amount = (delta[0] * Math.cos(angle) + delta[1] * Math.sin(angle)) * direction;
@@ -5023,7 +5191,7 @@ function _rapierDrawTryBeginPinch(evt) {
 	const state = _rapierDrawState, gesture = state.gesture;
 	if (evt.pointerType !== 'touch' || state.secondPointerId != null || !gesture || !state.pointerScreen || evt.pointerId === state.pointerId) return;
 	if (gesture.kind === 'resize') { if (gesture.resize && state.resize) state.resize.frame = { ...gesture.resize.start }; }
-	else if (gesture.kind === 'paint') _rapierPaintReleaseStroke(gesture, true);
+	else if (gesture.kind === 'paint') { if (gesture.paint) gesture.paint.discarded = true; _rapierPaintReleaseStroke(gesture, true); }
 	else if (gesture.before) {
 		state.recipe = _rapierDrawRestoreRecipe(gesture.before);
 		state.undoStack = gesture.beforeUndo; state.redoStack = gesture.beforeRedo;
@@ -5038,6 +5206,22 @@ function _rapierDrawTryBeginPinch(evt) {
 	state.gesture = {kind: 'zoom', tool: gesture.tool, selection: gesture.selection || [], dragged: true, zoom: {first: state.pointerScreen.slice(), second: state.secondPointerScreen.slice(), view: {...view}}};
 	_rapierDrawRenderAll(); _rapierPaintShowLive(true); _rapierDrawPaintGuides();
 	evt.preventDefault();
+}
+function _rapierDrawPromoteHeldTouchToPinch(evt, canvasTouches, nativeChrome) {
+	const state = _rapierDrawState, held = state.heldPress?.down;
+	if (!held || held.pointerType !== 'touch' || !evt || evt.pointerType !== 'touch' || evt.pointerId === held.pointerId || state.finishing) return false;
+	canvasTouches.set(held.pointerId, {id: held.pointerId, screen: [held.clientX, held.clientY]});
+	canvasTouches.set(evt.pointerId, {id: evt.pointerId, screen: [evt.clientX, evt.clientY]});
+	state.heldPress = null;
+	if (nativeChrome) return true;
+	if (!_rapierDrawFinishText()) return true;
+	state.dropper?.close(false);
+	state.pointerId = held.pointerId; state.pointerScreen = [held.clientX, held.clientY];
+	state.pointerPos = _rapierDrawSurfacePoint({clientX: held.clientX, clientY: held.clientY});
+	state.gesture ||= {kind: 'hold', tool: _rapierDrawTool(), selection: _rapierDrawSelection(), pointerType: 'touch'};
+	try { state.svgRoot.setPointerCapture(held.pointerId); } catch (_) {}
+	_rapierDrawTryBeginPinch(evt);
+	return true;
 }
 function _rapierDrawApplyZoom(geom) {
 	const state = _rapierDrawState, gesture = state.gesture, z = gesture?.zoom;
@@ -5115,6 +5299,7 @@ function _rapierDrawCancelGesture() {
 	if (state.markerPress) try { state.svgRoot.setPointerCapture(state.markerPress.down.pointerId); } catch (_) {}
 	delete state.markerPress; state.canvasTouches?.clear();
 	if (state.gesture) { _rapierDrawEndGesture(true); _rapierDrawRenderAll(); }
+	else { state.pointerId = null; state.secondPointerId = null; }
 }
 function _rapierDrawGuard(action) {
 	return (...args) => {
@@ -5192,6 +5377,31 @@ function _rapierDrawPointInShapeFill(shape, point, recipe) {
 	const poly = _rapierDrawShapePolygon(shape, recipe);
 	return !!(poly && poly.length >= 3 && _rapierDrawPointInPolygon(point, poly));
 }
+function _rapierDrawIsPalmTouch(evt, nativeChrome) {
+	if (nativeChrome || !evt || evt.pointerType !== 'touch') return false;
+	const w = evt.width || 0, h = evt.height || 0;
+	return (w >= 40 && h >= 40) || (Math.max(w, h) >= 52 && w * h >= 1400);
+}
+function _rapierDrawNotePenPresence(evt) {
+	if (evt && evt.pointerType === 'pen') _rapierDrawState.pencil = true;
+}
+function _rapierDrawRejectPalmMove(evt, nativeChrome, canvasTouches) {
+	if (!_rapierDrawIsPalmTouch(evt, nativeChrome)) return false;
+	const state = _rapierDrawState;
+	if (canvasTouches) canvasTouches.delete(evt.pointerId);
+	if (state.heldPress && state.heldPress.down && state.heldPress.down.pointerId === evt.pointerId) state.heldPress = null;
+	if (state.pointerId === evt.pointerId && state.gesture && state.gesture.pointerType === 'touch' && state.gesture.kind !== 'zoom') {
+		if (state.gesture.kind === 'paint') {
+			if (state.gesture.paint) state.gesture.paint.discarded = true;
+			_rapierPaintReleaseStroke(state.gesture, true);
+		}
+		_rapierDrawCancelGesture();
+	}
+	evt.preventDefault();
+	if (evt.stopImmediatePropagation) evt.stopImmediatePropagation();
+	else evt.stopPropagation();
+	return true;
+}
 function _rapierDrawOnPointerDown(evt) {
 	if (evt.pointerType === 'mouse' && evt.button !== 0) return;
 	evt.stopPropagation(); evt.preventDefault();
@@ -5214,18 +5424,18 @@ function _rapierDrawOnPointerDown(evt) {
 	if (state.resize) { _rapierDrawResizeDown(evt); return; }
 	state.pointerId = evt.pointerId; state.strokeStartT = evt.timeStamp;
 	if (evt.pointerType === 'pen') state.pencil = true;
-	else if (state.pencil && evt.pointerType === 'touch' && _rapierDrawTool() !== 'select') {
+	else if (state.pencil && evt.pointerType === 'touch' && _rapierDrawTool() !== 'select' && !(_rapierDrawNativeChrome() && _rapierDrawTool() === 'water' && typeof _rapierWaterActionWanted === 'function' && _rapierWaterActionWanted())) {
 		state.pointerScreen = [evt.clientX, evt.clientY];
 		state.gesture = {kind: 'zoom', pointerType: 'touch', tool: _rapierDrawTool(), selection: _rapierDrawSelection(), dragged: true, zoom: {pan: true, first: state.pointerScreen, second: state.pointerScreen, view: {..._rapierDrawView()}}};
 		try { state.svgRoot.setPointerCapture(evt.pointerId); } catch (_) {}
 		return;
 	}
-	const point = _rapierDrawSurfacePoint(evt), svgRect = state.svgRoot.getBoundingClientRect();
+	const _downGeom = _rapierDrawPointerGeometry(), point = _rapierDrawSurfacePoint(evt, _downGeom), svgRect = _downGeom.rect;
 	const eraser = evt.pointerType === 'pen' && (evt.button === 5 || !!(evt.buttons & 32));
 	const scale = _rapierDrawViewTransform(svgRect, state.svgRoot.viewBox.baseVal).scale, tool = eraser ? 'erase' : _rapierDrawTool();
 	const handle = tool === 'select' && evt.target.closest('[data-draw-handle]') ? (state.handles || []).reduce((best, next) => !best || _rapierDrawDist(next.screen, [evt.clientX, evt.clientY]) < _rapierDrawDist(best.screen, [evt.clientX, evt.clientY]) ? next : best, null) : null;
 	const selection = _rapierDrawSelection();
-	let hit = handle ? null : _rapierDrawHitShape(point, _rapierDrawHitSlop() / scale);
+	let hit = (handle || (tool !== 'select' && tool !== 'erase')) ? null : _rapierDrawHitShape(point, _rapierDrawHitSlop() / scale);
 	if (!handle && tool === 'select' && selection.length === 1 && hit !== selection[0]) {
 		const sole = _rapierDrawShapeById(selection[0]), other = hit ? _rapierDrawShapeById(hit) : null;
 		if (sole && _rapierDrawPointInShapeFill(sole, point, state.recipe)) {
@@ -5236,7 +5446,7 @@ function _rapierDrawOnPointerDown(evt) {
 	}
 	const labelHandle = !handle && tool === 'select' && hit && selection.length === 1 && selection[0] === hit ? _rapierDrawLabelHandleAt(_rapierDrawShapeById(hit), point) : null;
 	const touch = evt.pointerType === 'touch';
-	const gesture = state.gesture = { kind: handle || labelHandle ? 'handle' : 'stroke', tool, scale, origin: point, downId: hit, selection, handle: handle || labelHandle, touch, pointerType: evt.pointerType, alt: !!evt.altKey, shift: !!evt.shiftKey, add: !!evt.shiftKey, changed: false, dragged: false };
+	const gesture = state.gesture = {geom: _downGeom, geomEpoch: state.geomEpoch || 0,  kind: handle || labelHandle ? 'handle' : 'stroke', tool, scale, origin: point, downId: hit, selection, handle: handle || labelHandle, touch, pointerType: evt.pointerType, alt: !!evt.altKey, shift: !!evt.shiftKey, add: !!evt.shiftKey, changed: false, dragged: false };
 	if (tool === 'effects') gesture.kind = 'hold';
 	state.pointerPos = point; state.pointerScreen = [evt.clientX, evt.clientY];
 	_rapierDrawResetStrokeBuffer(point); _rapierDrawNoteStroke();
@@ -5258,7 +5468,7 @@ function _rapierDrawOnPointerDown(evt) {
 	else if (!handle && tool === 'erase' && hit && _rapierDrawShapeById(hit)?.recognized === 'paint' && typeof _rapierPaintTarget === 'function' && _rapierPaintTarget()) {
 		gesture.kind = 'paint'; gesture.eraseInk = true;
 	}
-	if (tool === 'erase' && gesture.kind === 'stroke') gesture.trail = { down: evt, moves: [], end: null, geom: _rapierDrawPointerGeometry() };
+	if (tool === 'erase' && gesture.kind === 'stroke') gesture.trail = { down: evt, moves: [], end: null, geom: _downGeom };
 	try { state.svgRoot.setPointerCapture(evt.pointerId); } catch (_) {}
 	if (gesture.kind === 'paint') { _rapierPaintBegin(evt, gesture); return; }
 	if (gesture.kind === 'stroke') _rapierDrawPaintLive();
@@ -5270,7 +5480,7 @@ function _rapierDrawOnPointerMove(evt, commit = false) {
 	if (state.dropper || !gesture || evt.pointerId !== state.pointerId && evt.pointerId !== state.secondPointerId) return;
 	evt.stopPropagation(); evt.preventDefault();
 	const raw = evt.getCoalescedEvents?.(), events = raw?.length ? raw : [evt];
-	const geom = _rapierDrawPointerGeometry();
+	const _epoch = state.geomEpoch || 0, geom = (gesture.kind !== 'zoom' && gesture.geom && gesture.geomEpoch === _epoch) ? gesture.geom : (gesture.geom = _rapierDrawPointerGeometry(), gesture.geomEpoch = _epoch, gesture.geom);
 	const point = _rapierDrawSurfacePoint(events.at(-1), geom);
 	if (evt.pointerId === state.pointerId) { state.pointerPos = point; state.pointerScreen = [evt.clientX, evt.clientY]; }
 	else { state.secondPointerPos = point; state.secondPointerScreen = [evt.clientX, evt.clientY]; }
@@ -5287,7 +5497,7 @@ function _rapierDrawOnPointerMove(evt, commit = false) {
 		let caught;
 		if (gesture.touch) {
 			gesture.scribble = gesture.scribble || [gesture.origin.slice()];
-			for (const sample of events) gesture.scribble.push(_rapierDrawSurfacePoint(sample));
+			for (const sample of events) gesture.scribble.push(_rapierDrawSurfacePoint(sample, geom));
 			_rapierDrawPaintScribble();
 			caught = _rapierDrawScribbleCatches(gesture.scribble);
 		} else { _rapierDrawPaintMarquee(); caught = _rapierDrawMarqueeCatches(_rapierDrawMarqueeRect()); }
@@ -5420,6 +5630,7 @@ function _rapierDrawOnPointerCancel(evt) {
 	evt.stopPropagation(); _rapierDrawCancelGesture();
 }
 function _rapierDrawBindTap(el, handler) {
+	if (!el) return;
 	let press = null;
 	el.addEventListener('pointerdown', evt => {
 		const button = evt.target.closest('button');
@@ -5435,7 +5646,8 @@ function _rapierDrawBindTap(el, handler) {
 		_rapierDrawState.echoTap = { x: evt.clientX, y: evt.clientY, id: evt.pointerId };
 		if (start.moved || evt.target.closest('button') !== start.button) return;
 		evt.preventDefault(); evt.stopPropagation();
-		handler(evt);
+		_rapierDrawState.inPointerUp = true;
+		try { handler(evt); } finally { _rapierDrawState.inPointerUp = false; }
 	});
 	el.addEventListener('click', evt => { evt.stopPropagation(); handler(evt); });
 }
@@ -5559,6 +5771,9 @@ function _rapierDrawMenuAction(evt) {
 	const act = btn.dataset.drawMenuAct, value = btn.dataset.drawValue;
 	if (act === 'property') { _rapierDrawSetProperty(btn.dataset.drawProperty, value); return; }
 	if (act === 'pane') { state.menuPane = value || null; state.menuColour = false; _rapierDrawUpdateMenu(); return; }
+	if (act === 'trace-colors') { state.traceColors = value || 'auto'; _rapierDrawUpdateMenu(); return; }
+	if (act === 'trace-detail') { state.traceDetail = value || 'high'; _rapierDrawUpdateMenu(); return; }
+	if (act === 'trace-run') { void _rapierDrawTraceSelection(value === 'beside' ? 'beside' : 'replace'); return; }
 	if (act === 'colour' || act === 'border') { const scope = act === 'border' ? 'border' : true; state.menuColour = state.menuColour === scope ? false : scope; state.colourEdit = false; state.sweepBase = null; _rapierDrawUpdateMenu(); return; }
 	if (act === 'proportions') { state.proportions = !state.proportions; _rapierDrawUpdateMenu(); return; }
 	if (act === 'center') { state.resizeFromCenter = !state.resizeFromCenter; _rapierDrawUpdateMenu(); return; }
@@ -5600,7 +5815,7 @@ function _rapierDrawCopyEvent(evt) {
 	const state = _rapierDrawState, ids = new Set(_rapierDrawSelection());
 	const selectedRecipe = () => {
 		const recipe = _rapierDrawPruneUnusedStrokes({ ...state.recipe, shapes: state.recipe.shapes.filter(shape => ids.has(shape.id)).map(shape => {
-			const copy = JSON.parse(JSON.stringify(shape));
+			const copy = structuredClone(shape);
 			if (copy.bind) for (const end of ['start', 'end']) if (!ids.has(copy.bind[end]?.to)) delete copy.bind[end];
 			return copy;
 		}) });
@@ -5863,23 +6078,37 @@ async function _rapierDrawPasteEvent(evt) {
 	} catch (error) { showToast(String(error.message || error), 'error'); }
 }
 function _rapierDrawBuildSurface() {
+	const nativeChrome = _rapierDrawNativeChrome();
 	const surface = document.createElement('div');
-	surface.id = 'rapier-draw-surface'; surface.className = 'rapier-draw-surface'; surface.hidden = true; surface.tabIndex = -1;
+	surface.id = 'rapier-draw-surface'; surface.className = 'rapier-draw-surface' + (nativeChrome ? ' rapier-draw-surface--native-chrome' : ''); surface.hidden = true; surface.tabIndex = -1;
+	if (globalThis.RapierPlatform?.environment?.id === 'ios' && _rapierWatercolorApp()) {
+		surface.classList.add('rapier-draw-surface--ios');
+		if (nativeChrome && !document.getElementById('rapier-ios-native-clearance')) {
+			const clearance = document.createElement('style');
+			clearance.id = 'rapier-ios-native-clearance';
+			clearance.textContent = '.rapier-draw-surface--ios.rapier-draw-surface--native-chrome, .rapier-draw-surface--ios.rapier-draw-surface--native-chrome svg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } ' +
+				'.rapier-draw-surface--ios.rapier-draw-surface--native-chrome #toast-root { bottom: calc(env(safe-area-inset-bottom, 0px) + 96px) !important; } ' +
+				'.rapier-draw-surface--ios.rapier-draw-surface--native-chrome .rapier-draw-dropper-bar, .rapier-draw-surface--ios.rapier-draw-surface--native-chrome .rapier-draw-replay-bar { display: none !important; } ' +
+				'.rapier-draw-surface--ios.rapier-draw-surface--native-chrome .rapier-draw-menu, .rapier-draw-surface--ios.rapier-draw-surface--native-chrome .rapier-draw-text-editor { display: none !important; }';
+			(document.head || document.documentElement).appendChild(clearance);
+		}
+	}
 	surface.setAttribute('role', 'dialog'); surface.setAttribute('aria-label', 'Draw'); surface.setAttribute('aria-modal', 'true');
-	surface.innerHTML = '<div class="rapier-draw-toolbar">' +
+	surface.innerHTML = (nativeChrome ? '' : '<div class="rapier-draw-toolbar">' +
 		'<div class="rapier-draw-head">' +
 		'<span class="rapier-draw-head-start"><button type="button" class="rapier-draw-current-tool" data-draw-act="toolMenu" aria-haspopup="menu" aria-expanded="false"></button>' +
-		'<button type="button" class="rapier-draw-btn rapier-draw-btn--icon rapier-draw-canvas-toggle" data-draw-act="canvas" aria-label="Canvas" aria-haspopup="menu" aria-expanded="false">' + RAPIER_DRAW_ICONS.canvas + '</button></span>' +
+		'<button type="button" class="rapier-draw-btn rapier-draw-btn--icon rapier-draw-canvas-toggle" data-draw-act="canvas" aria-label="Canvas" aria-haspopup="menu" aria-expanded="false">' + RAPIER_DRAW_ICONS.canvas + '</button>' +
+		(_rapierWatercolorApp() ? '<button type="button" class="rapier-draw-btn rapier-draw-btn--icon" data-draw-act="appSettings" aria-label="Settings">' + RAPIER_DRAW_ICONS.settings + '</button>' : '') + '</span>' +
 		'<span class="rapier-draw-head-end"><span class="rapier-draw-head-clear">' +
 		'<button type="button" class="rapier-draw-btn rapier-draw-btn--clear" data-draw-act="clear">Clear</button></span>' +
 		'<button type="button" class="rapier-draw-btn rapier-draw-btn--done" data-draw-act="done">Done</button>' +
 		'<button type="button" class="rapier-draw-btn rapier-draw-btn--stowed" data-draw-act="close">Close</button></span></div>' +
-		'<div class="rapier-draw-tool-menu" role="menu" aria-label="Drawing tools" hidden>' + RAPIER_DRAW_TOOL_SECTIONS.filter(([title]) => title !== 'Raster' || _rapierPaints()).map(([title, names]) =>
+		'<div class="rapier-draw-tool-menu" popover="auto" role="menu" aria-label="Drawing tools">' + RAPIER_DRAW_TOOL_SECTIONS.filter(([title]) => title !== 'Raster' || _rapierPaints()).map(([title, names]) =>
 			'<div class="rapier-draw-tool-menu-section" role="group" aria-label="' + title + '"><div class="rapier-draw-tool-menu-head" role="presentation">' + title + '</div>' + names.filter(name => name !== 'gallery' || _rapierDrawGalleryOffered()).map(name => name === 'image' || name === 'gallery'
-			? '<button type="button" class="rapier-draw-tool-menu-item" role="menuitem" data-draw-act="' + name + '" aria-label="' + RAPIER_DRAW_TOOL_SAYS[name] + '">' + RAPIER_DRAW_ICONS[name] + '<span>' + RAPIER_DRAW_TOOL_WORDS[name] + '</span></button>'
-			: '<button type="button" class="rapier-draw-tool-menu-item" role="menuitemradio" data-draw-act="tool" data-draw-tool="' + name + '" aria-checked="false" aria-label="' + RAPIER_DRAW_TOOL_SAYS[name] + '">' + _rapierDrawToolIcon(name) + '<span>' + RAPIER_DRAW_TOOL_WORDS[name] + '</span></button>').join('') + '</div>').join('') +
+			? '<button type="button" class="rapier-draw-tool-menu-item" role="menuitem" data-draw-act="' + name + '" aria-label="' + RAPIER_DRAW_TOOL_SAYS[name] + '">' + RAPIER_DRAW_ICONS[name] + '<span>' + _rapierDrawToolWord(name, false) + '</span></button>'
+			: '<button type="button" class="rapier-draw-tool-menu-item" role="menuitemradio" data-draw-act="tool" data-draw-tool="' + name + '" aria-checked="false" aria-label="' + RAPIER_DRAW_TOOL_SAYS[name] + '">' + _rapierDrawToolIcon(name) + '<span>' + _rapierDrawToolWord(name, false) + '</span></button>').join('') + '</div>').join('') +
 			'</div>' +
-		'<div class="rapier-draw-tool-menu rapier-draw-canvas-menu" role="menu" aria-label="Canvas" hidden>' +
+		'<div class="rapier-draw-tool-menu rapier-draw-canvas-menu" popover="auto" role="menu" aria-label="Canvas">' +
 		'<button type="button" class="rapier-draw-tool-menu-item rapier-draw-canvas-row" role="menuitem" data-draw-act="canvasSwap"><span>Canvas</span></button>' +
 		'<button type="button" class="rapier-draw-tool-menu-item" role="menuitem" data-draw-act="canvasBackground"><span>Background</span><i class="rapier-draw-menu-swatch" data-draw-background-swatch hidden></i><em class="rapier-draw-menu-note" data-draw-background-note>None</em></button>' +
 		'<button type="button" class="rapier-draw-tool-menu-item" role="menuitem" data-draw-act="canvasResize"><span>Resize</span></button>' +
@@ -5961,7 +6190,7 @@ function _rapierDrawBuildSurface() {
 		[['start', 'align-left', 'Left'], ['middle', 'align-center', 'Center'], ['end', 'align-right', 'Right']].map(([id, icon, word]) => '<button type="button" class="rapier-draw-chip rapier-draw-chip--icon" data-draw-text-align="' + id + '" aria-label="' + word + '" aria-pressed="' + (id === 'start') + '">' + RAPIER_DRAW_ICONS[icon] + '<span class="rapier-draw-chip-name">' + word + '</span></button>').join('') + '</div>' +
 		'<div class="rapier-draw-smooth rapier-draw-erase-edge" data-draw-panel="eraseEdge" hidden><label class="rapier-draw-smooth-label" for="rapier-draw-erase-edge-input">Edge</label>' +
 		'<input id="rapier-draw-erase-edge-input" class="rapier-draw-nib-range" type="range" min="0" max="100" step="1" value="0" aria-describedby="rapier-draw-erase-edge-word">' +
-		'<span class="rapier-draw-edge-sample" aria-hidden="true"></span><output id="rapier-draw-erase-edge-word" class="rapier-draw-nib-word" for="rapier-draw-erase-edge-input">Hard</output></div></div>' +
+		'<span class="rapier-draw-edge-sample" aria-hidden="true"></span><output id="rapier-draw-erase-edge-word" class="rapier-draw-nib-word" for="rapier-draw-erase-edge-input">Hard</output></div></div>') +
 		'<div class="rapier-draw-viewport-probe" aria-hidden="true"></div><div class="rapier-draw-stage"><svg class="rapier-draw-canvas" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="application" aria-describedby="rapier-draw-keys"><desc id="rapier-draw-keys">Page Down and Page Up select shapes. Home selects the first, End the last. Shift adds to the selection. Arrow keys move; Shift moves farther. Enter edits a label or places the chosen shape or text. Delete removes the selection. Tab reaches tools and handles.</desc><defs>' + RAPIER_DRAW_PAINT_INK_FILTER + '</defs><style class="rapier-draw-dark"></style><rect class="rapier-draw-paper" x="0" y="0"/><path class="rapier-draw-replay-lead" d=""/><g class="rapier-draw-shapes"></g><g class="rapier-draw-replay-paint" aria-hidden="true"></g><g class="rapier-draw-preview"></g><g class="rapier-draw-guides"></g><path class="rapier-draw-press-ring" d=""/><path class="rapier-draw-scribble" d=""/><path class="rapier-draw-live" d=""/><rect class="rapier-draw-marquee" hidden/><g class="rapier-draw-replay-nib" aria-hidden="true"></g></svg>' +
 		'<svg class="rapier-paint-head-overlay" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0"><path class="rapier-draw-outline" d=""/></svg>' +
 		'<span class="rapier-draw-nib-tag" aria-hidden="true" hidden></span>' +
@@ -5969,20 +6198,23 @@ function _rapierDrawBuildSurface() {
 		'<button type="button" class="rapier-draw-replay-btn" data-draw-replay="faster">Faster</button>' +
 		'<button type="button" class="rapier-draw-replay-btn" data-draw-replay="skip">Skip</button></div>' +
 		'<div class="rapier-draw-hint" aria-hidden="true">Tap to paint</div><div class="rapier-draw-resize" hidden aria-hidden="true"></div></div><div class="rapier-draw-handles"></div><div class="rapier-draw-menu" hidden></div><input class="rapier-draw-font-input" type="file" accept=".ttf,.otf,.woff,.woff2,.ttc,.otc,.zip,font/ttf,font/otf,font/woff,font/woff2,application/zip" multiple hidden><input class="rapier-draw-brush-input" type="file" accept=".myb,application/json" hidden><input class="rapier-draw-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/jxl,.jxl,image/svg+xml,.svg" multiple hidden>';
-	const dials = document.createElement('span'); dials.className = 'rapier-draw-head-dials';
-	dials.append(_rapierDrawDialButton('undo'), _rapierDrawDialButton('redo'));
-	surface.querySelector('.rapier-draw-head-end').before(dials);
-	_rapierDrawEffectsBuild(surface);
+	if (!nativeChrome) {
+		const dials = document.createElement('span'); dials.className = 'rapier-draw-head-dials';
+		dials.append(_rapierDrawDialButton('undo'), _rapierDrawDialButton('redo'));
+		surface.querySelector('.rapier-draw-head-end').before(dials);
+		_rapierDrawEffectsBuild(surface);
+	}
 	document.body.appendChild(surface);
-	for (const input of surface.querySelectorAll('input[type="range"]')) _rapierDrawSeekWrap(input);
-	_rapierDrawGuardRowSwipes(surface);
-	_rapierPaintMixBind(surface);
+	if (!nativeChrome) {
+		for (const input of surface.querySelectorAll('input[type="range"]')) _rapierDrawSeekWrap(input);
+		_rapierDrawGuardRowSwipes(surface);
+		_rapierPaintMixBind(surface);
+	}
 	const state = _rapierDrawState;
+	surface.querySelector('.rapier-draw-tool-menu:not(.rapier-draw-canvas-menu)')?.addEventListener('toggle', e => { if (e.newState === 'closed' && state.toolMenuOpen) _rapierDrawSetToolMenu(false); });
+	surface.querySelector('.rapier-draw-canvas-menu')?.addEventListener('toggle', e => { if (e.newState === 'closed' && state.canvasMenuOpen) _rapierDrawSetCanvasMenu(false); });
 	surface.addEventListener('pointerdown', event => {
 		for (const menu of surface.querySelectorAll('.rapier-draw-my-fonts[open]')) if (!menu.contains(event.target)) menu.open = false;
-		if (!state.toolMenuOpen && !state.canvasMenuOpen || event.target.closest('.rapier-draw-tool-menu,[data-draw-act="toolMenu"],[data-draw-act="canvas"]')) return;
-		_rapierDrawSetToolMenu(false); _rapierDrawSetCanvasMenu(false);
-		if (event.target.closest('.rapier-draw-stage')) { event.preventDefault(); event.stopPropagation(); }
 	}, true);
 	state.surface = surface; state.svgRoot = surface.querySelector('.rapier-draw-canvas'); state.svg = surface.querySelector('.rapier-draw-shapes');
 	state.svg.addEventListener('click', evt => {
@@ -6036,9 +6268,10 @@ function _rapierDrawBuildSurface() {
 		},
 	});
 	const canvasTouches = state.canvasTouches = new Map();
+	surface.addEventListener('pointerover', _rapierDrawNotePenPresence, true);
 	surface.addEventListener('pointerdown', _rapierDrawGuard(evt => {
 		if (!_rapierDrawIsCanvasTouch(evt.target, surface) || evt.pointerType === 'mouse' && evt.button !== 0) return;
-		if (evt.pointerType === 'touch' && evt.width >= 40 && evt.height >= 40) { evt.preventDefault(); evt.stopImmediatePropagation(); return; }
+		if (_rapierDrawIsPalmTouch(evt, nativeChrome)) { evt.preventDefault(); evt.stopImmediatePropagation(); return; }
 		const departing = !state.toolChange && state.paintDeparture && !['pen', 'brush', 'shape', 'text'].includes(_rapierDrawTool()) ? state.paintDeparture : null;
 		if ((state.toolChange || departing) && !state.heldPress) {
 			evt.preventDefault(); evt.stopImmediatePropagation();
@@ -6046,7 +6279,7 @@ function _rapierDrawBuildSurface() {
 			state.heldPress = {down: evt, moves: [], up: null, change: state.toolChange || departing};
 			return;
 		}
-		if (state.heldPress) { evt.preventDefault(); evt.stopImmediatePropagation(); return; }
+		if (state.heldPress) { _rapierDrawPromoteHeldTouchToPinch(evt, canvasTouches, nativeChrome); evt.preventDefault(); evt.stopImmediatePropagation(); return; }
 		const otherMarkerPointer = state.markerPress && evt.pointerId !== state.markerPress.down.pointerId;
 		if (evt.pointerType !== 'touch') {
 			if (otherMarkerPointer) {
@@ -6054,6 +6287,9 @@ function _rapierDrawBuildSurface() {
 				try { state.svgRoot.setPointerCapture(evt.pointerId); } catch (_) {}
 			}
 			return;
+		}
+		if (evt.pointerType === 'touch' && globalThis.__rapierNativeCameraActive) {
+			evt.preventDefault(); evt.stopImmediatePropagation(); return;
 		}
 		canvasTouches.set(evt.pointerId, {id: evt.pointerId, screen: [evt.clientX, evt.clientY]});
 		if (canvasTouches.size < 2 || state.gesture?.kind === 'zoom' || state.finishing) {
@@ -6067,6 +6303,26 @@ function _rapierDrawBuildSurface() {
 		delete state.markerPress;
 		if (!_rapierDrawFinishText()) return;
 		state.dropper?.close(false);
+		if (nativeChrome) {
+			const gesture = state.gesture;
+			if (gesture) {
+				if (gesture.kind === 'resize') { if (gesture.resize && state.resize) state.resize.frame = { ...gesture.resize.start }; }
+				else if (gesture.kind === 'paint') { if (gesture.paint) gesture.paint.discarded = true; _rapierPaintReleaseStroke(gesture, true); }
+				else if (gesture.before) {
+					state.recipe = _rapierDrawRestoreRecipe(gesture.before);
+					state.undoStack = gesture.beforeUndo; state.redoStack = gesture.beforeRedo;
+				}
+				clearTimeout(gesture.holdTimer);
+				_rapierDrawSetSelection(gesture.selection || []);
+				state.gesture = null; state.pointerId = null; state.secondPointerId = null;
+				state.stroke = null; state.renderEdit = null; state.lastTap = null; state.guides = [];
+				_rapierDrawEndMarquee(); _rapierDrawClearLivePaint(); _rapierDrawHidePressRing(); _rapierDrawResetStrokeBuffer();
+				_rapierDrawRenderAll(); _rapierPaintShowLive(true); _rapierDrawPaintGuides();
+			}
+			evt.preventDefault();
+			evt.stopImmediatePropagation();
+			return;
+		}
 		const first = [...canvasTouches.values()].find(touch => touch.id !== evt.pointerId);
 		const oldPointer = state.pointerId;
 		state.pointerId = first.id; state.pointerScreen = first.screen;
@@ -6078,13 +6334,19 @@ function _rapierDrawBuildSurface() {
 		evt.stopImmediatePropagation();
 	}), true);
 	surface.addEventListener('pointermove', evt => {
+		_rapierDrawNotePenPresence(evt);
+		if (_rapierDrawRejectPalmMove(evt, nativeChrome, canvasTouches)) return;
 		const held = state.heldPress;
 		if (held?.down.pointerId === evt.pointerId) { if (!held.up) held.moves.push(evt); evt.stopImmediatePropagation(); return; }
+		if (evt.pointerType === 'touch' && globalThis.__rapierNativeCameraActive) { evt.stopImmediatePropagation(); return; }
 		if (canvasTouches.has(evt.pointerId)) canvasTouches.get(evt.pointerId).screen = [evt.clientX, evt.clientY];
 	}, true);
 	for (const type of ['pointerup', 'pointercancel']) surface.addEventListener(type, evt => {
 		const held = state.heldPress;
 		if (held?.down.pointerId === evt.pointerId) { held.up ||= evt; evt.stopImmediatePropagation(); return; }
+		canvasTouches.delete(evt.pointerId);
+	}, true);
+	for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, evt => {
 		canvasTouches.delete(evt.pointerId);
 	}, true);
 	surface.addEventListener('lostpointercapture', evt => { if (!state.open) canvasTouches.clear(); }, true);
@@ -6147,6 +6409,8 @@ function _rapierDrawBuildSurface() {
 		const button = evt.target.closest('[data-draw-act]'), act = button?.dataset.drawAct;
 		if (!act) return;
 		if (state.finishing) { if (act === 'undo' || act === 'redo') _rapierDialTurn(button, act === 'redo', false); return; }
+		if (_rapierWatercolorDemo() && (act === 'image' || (act === 'tool' && button.dataset.drawTool !== 'water'))) { _rapierDrawToolLockShow(button); return; }
+		_rapierDrawToolLockHide();
 		if (_rapierWatercolorDemo() && RAPIER_WATERCOLOR_LOCKED_ACTS.includes(act)) { _rapierWatercolorProOffer(); return; }
 		if (state.resize && act !== 'resizeDone' && act !== 'resizePreset') {
 			if (act === 'undo') { await _rapierDrawResizeDone(true); return; }
@@ -6165,6 +6429,7 @@ function _rapierDrawBuildSurface() {
 		if (act !== 'toolMenu' && act !== 'image' && act !== 'gallery') _rapierDrawSetToolMenu(false);
 		if (!RAPIER_DRAW_CANVAS_ACTS.includes(act) || act === 'canvasResize') _rapierDrawSetCanvasMenu(false);
 		if (act === 'toolMenu') { _rapierDrawSetToolMenu(!state.toolMenuOpen); return; }
+		if (act === 'appSettings') { _rapierWatercolorSettingsShape(); setTimeout(() => document.getElementById('btn-overflow')?.click(), 0); return; }
 		if (act === 'undo' || act === 'redo') _rapierDialTurn(button, act === 'redo', () => _rapierDrawUndo(act === 'redo'));
 		else if (act === 'options' || ['textSize', 'textFont', 'textSpacing', 'textStyle', 'textAlign', 'eraseEdge', 'penMode'].includes(act)) togglePanel(button, act);
 		else if (['snap', 'repeat', 'proportions', 'center'].includes(act)) { const key = act === 'center' ? 'resizeFromCenter' : act; state[key] = !state[key]; button.setAttribute('aria-checked', String(state[key])); _rapierDrawUpdateMenu(); }
@@ -6253,7 +6518,7 @@ function _rapierDrawBuildSurface() {
 		const key = target.dataset.drawTextStyle, style = _rapierDrawTextDefaults();
 		_rapierDrawSetTextDefault(key, !style[key]);
 	});
-	_rapierWaterBind(surface);
+	if (!nativeChrome) _rapierWaterBind(surface);
 	_rapierDrawBindTap(surface.querySelector('.rapier-draw-colours'), _rapierDrawMenuAction);
 	_rapierDrawBindTap(state.menu, _rapierDrawGuard(_rapierDrawMenuAction));
 	state.fontInput.addEventListener('change', () => {
@@ -6263,13 +6528,15 @@ function _rapierDrawBuildSurface() {
 	});
 	state.paintBrushInput.addEventListener('change', () => { const file = state.paintBrushInput.files?.[0]; state.paintBrushInput.value = ''; if (file) void _rapierPaintUploadBrush(file); });
 	state.imageInput.addEventListener('change', () => { const files = Array.from(state.imageInput.files || []); state.imageInput.value = ''; if (files.length) void _rapierDrawImportImages(files); });
-	const tracking = surface.querySelector('#rapier-draw-text-tracking-input'), leading = surface.querySelector('#rapier-draw-text-leading-input'), eraseEdge = surface.querySelector('#rapier-draw-erase-edge-input'), textSize = surface.querySelector('#rapier-draw-text-size-input');
-	textSize.addEventListener('input', evt => { evt.stopPropagation(); if (!state.finishing) _rapierDrawSetTextDefault('textSize', textSize.value); });
-	tracking.addEventListener('input', evt => { evt.stopPropagation(); if (!state.finishing) _rapierDrawSetTextDefault('letterSpacing', Number(tracking.value) / 100); });
-	leading.addEventListener('input', evt => { evt.stopPropagation(); if (!state.finishing) _rapierDrawSetTextDefault('lineHeight', Number(leading.value) / 100); });
-	const words = surface.querySelector('#rapier-draw-text-words-input');
-	words.addEventListener('input', evt => { evt.stopPropagation(); if (!state.finishing) _rapierDrawSetTextDefault('wordSpacing', Number(words.value) / 100); });
-	eraseEdge.addEventListener('input', evt => { evt.stopPropagation(); if (!state.finishing) _rapierDrawSetEraseSoftness(eraseEdge.value); });
+	if (!nativeChrome) {
+		const tracking = surface.querySelector('#rapier-draw-text-tracking-input'), leading = surface.querySelector('#rapier-draw-text-leading-input'), eraseEdge = surface.querySelector('#rapier-draw-erase-edge-input'), textSize = surface.querySelector('#rapier-draw-text-size-input');
+		textSize.addEventListener('input', evt => { evt.stopPropagation(); if (!state.finishing) _rapierDrawSetTextDefault('textSize', textSize.value); });
+		tracking.addEventListener('input', evt => { evt.stopPropagation(); if (!state.finishing) _rapierDrawSetTextDefault('letterSpacing', Number(tracking.value) / 100); });
+		leading.addEventListener('input', evt => { evt.stopPropagation(); if (!state.finishing) _rapierDrawSetTextDefault('lineHeight', Number(leading.value) / 100); });
+		const words = surface.querySelector('#rapier-draw-text-words-input');
+		words.addEventListener('input', evt => { evt.stopPropagation(); if (!state.finishing) _rapierDrawSetTextDefault('wordSpacing', Number(words.value) / 100); });
+		eraseEdge.addEventListener('input', evt => { evt.stopPropagation(); if (!state.finishing) _rapierDrawSetEraseSoftness(eraseEdge.value); });
+	}
 	for (const event of ['copy', 'cut']) surface.addEventListener(event, _rapierDrawCopyEvent);
 	surface.addEventListener('paste', _rapierDrawPasteEvent);
 	state.menu.addEventListener('change', evt => { const key = evt.target.dataset.drawProperty; if (key) _rapierDrawSetProperty(key, evt.target.value); });
@@ -6280,7 +6547,7 @@ function _rapierDrawBuildSurface() {
 		if (out) out.textContent = (RAPIER_DRAW_PROP_WORD[key] || String)(input.value);
 		if (key === 'transparency') _rapierDrawSetFade(input.value, true);
 	});
-	for (const which of ['nib', 'smooth']) {
+	if (!nativeChrome) for (const which of ['nib', 'smooth']) {
 		const input = surface.querySelector('#rapier-draw-' + which + '-input');
 		input.addEventListener('pointerdown', evt => { evt.stopPropagation(); state.settingEdit = { changed: false }; });
 		input.addEventListener('keydown', evt => { if (!evt.repeat) state.settingEdit = { changed: false }; });
@@ -6315,6 +6582,22 @@ function _rapierDrawBuildSurface() {
 		const line = evt.deltaMode === 1 ? 16 : evt.deltaMode === 2 ? innerHeight : 1, dx = evt.deltaX * line, dy = evt.deltaY * line;
 		_rapierDrawPanBy(evt.shiftKey && !dx ? dy : dx, evt.shiftKey && !dx ? 0 : dy);
 	}, { passive: false });
+	if (nativeChrome) {
+		let trackpadGestureScale = 1;
+		surface.addEventListener('gesturestart', evt => {
+			if (!state.open || state.finishing || canvasTouches.size > 0 || globalThis.__rapierNativeCameraActive) return;
+			evt.preventDefault();
+			trackpadGestureScale = Number.isFinite(evt.scale) && evt.scale > 0 ? evt.scale : 1;
+		}, { passive: false });
+		surface.addEventListener('gesturechange', evt => {
+			if (!state.open || state.finishing || canvasTouches.size > 0 || globalThis.__rapierNativeCameraActive || !Number.isFinite(evt.scale) || evt.scale <= 0) return;
+			evt.preventDefault();
+			const factor = evt.scale / (trackpadGestureScale || 1);
+			trackpadGestureScale = evt.scale;
+			_rapierDrawZoomAt(evt.clientX || innerWidth / 2, evt.clientY || innerHeight / 2, factor);
+			globalThis.RapierControls?.notify?.();
+		}, { passive: false });
+	}
 	surface.addEventListener('pointerdown', evt => {
 		if (evt.pointerType !== 'mouse' || evt.button !== 1 || !state.open || state.finishing || state.gesture || !_rapierDrawIsCanvasTouch(evt.target, surface)) return;
 		evt.preventDefault();
@@ -6367,9 +6650,7 @@ function _rapierDrawBuildSurface() {
 	if (evt.target.closest('input,textarea,select,[data-draw-menu-act="property"]') || state.finishing) return;
 		if (chord === 'Escape') {
 			evt.preventDefault();
-			if (state.toolMenuOpen) _rapierDrawSetToolMenu(false);
-			else if (state.canvasMenuOpen) _rapierDrawSetCanvasMenu(false);
-			else if (state.gesture || state.markerPress) _rapierDrawCancelGesture();
+			if (state.gesture || state.markerPress) _rapierDrawCancelGesture();
 			else if (_rapierDrawSelection().length) { _rapierDrawSetSelection([]); _rapierDrawRenderAll(); }
 			else _rapierDrawHandleBack();
 			return;
@@ -6454,7 +6735,11 @@ function _rapierDrawToastHome(up) {
 }
 function _rapierDrawWaterUnavailable(error, notice = true) {
 	if (error?.code !== 'water_webgpu_unavailable' || !_rapierDrawState.open) return false;
-	if (notice) showToast('Watercolor needs WebGPU.', 'info');
+	_rapierDrawState.waterUnavailable = true; if (typeof _rapierDrawSetHint === 'function') _rapierDrawSetHint();
+	if (notice) {
+		if (typeof _rapierDrawNativeNoticeShow === 'function' && _rapierDrawNativeNoticeShow('Watercolor needs WebGPU.')) return true;
+		showToast('Watercolor needs WebGPU.', 'info');
+	}
 	return true;
 }
 function _rapierDrawOpenSurface(options) {
@@ -6465,6 +6750,7 @@ function _rapierDrawOpenSurface(options) {
 	if (state.open) { opts.onReady?.(false); state.surface.focus({ preventScroll: true }); showToast('Finish this drawing first.', 'info'); return; }
 	state.dropper?.close(false);
 	_rapierDrawReplayEnd();
+	_rapierDrawNativeNoticeSet(null);
 	_rapierDrawCancelGesture(); _rapierDrawCloseLabelInput(); _rapierDrawFontFacesClear();
 	const recipe = opts.recipe ? _rapierDrawAdmitRecipe(opts.recipe, opts.keepRasters === true, true) : _rapierDrawNewRecipe(1, 1);
 	if (!recipe) { opts.onReady?.(false); showToast('Couldn’t open this drawing.', 'error'); return; }
@@ -6476,6 +6762,7 @@ function _rapierDrawOpenSurface(options) {
 	state.agentContextSnapshot = null; state.agentSurfaceGeneration = 0; state.agentSession = crypto.randomUUID();
 	if (state.backupTimer) { clearTimeout(state.backupTimer); state.backupTimer = 0; }
 	state.backupDirty = false;
+	if (opts.recipe || opts.editing || opts.recovered) _rapierDrawBackupOfferSet(null);
 	state.seq = recipe.shapes.reduce((max, shape) => { const n = /^s\d+$/.test(shape.id) ? Number(shape.id.slice(1)) : 0; return Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER - 4096 ? Math.max(max, n) : max; }, 0);
 	state.smooth = _rapierDrawSmoothLevel(_rapierDrawRemembered('smooth'));
 	state.nib = _rapierDrawNibLevel(_rapierDrawRemembered(opts.notes ? 'notesNib' : 'nib'));
@@ -6511,7 +6798,7 @@ function _rapierDrawOpenSurface(options) {
 	state.menuPane = null; state.menuColour = false;
 	_rapierWaterReset();
 	_rapierWatercolorDemoSync();
-	state.paintSet = _rapierPaintRememberedSet(); state.paintBrush = _rapierPaintRememberedBrush(); state.paintSize = _rapierPaintRememberedSize(); state.paintStrength = _rapierPaintRememberedStrength(); state.paper = false; state.paperBlack = false; if (typeof _rapierPaintShownAs !== 'undefined') { _rapierPaintShownAs.clear(); if (typeof _rapierPaintForgetBlobs === 'function') _rapierPaintForgetBlobs(); } _rapierPaintCloseLayer(); state.surface.classList.remove('rapier-draw-surface--paper', 'rapier-draw-surface--black');
+	state.paintSet = _rapierPaintRememberedSet(); state.paintBrush = _rapierPaintRememberedBrush(); state.paintSize = _rapierPaintRememberedSize(); state.paintStrength = _rapierPaintRememberedStrength(); state.paper = false; state.paperBlack = false; if (typeof _rapierPaintShownAs !== 'undefined') { _rapierPaintShownAs.clear(); if (typeof _rapierPaintForgetBlobs === 'function') _rapierPaintForgetBlobs(); } _rapierPaintCloseLayer(); state.surface.style.removeProperty('--draw-paper');
 	state.paintChosenId = null;
 	_rapierDrawSetToolMenu(false); _rapierDrawSetCanvasMenu(false); _rapierDrawResizeReset(); _rapierDrawSetSettingsCollapsed(false); _rapierDrawCloseSettingPanels();
 	for (const action of ['snap', 'repeat', 'proportions', 'center']) {
@@ -6615,8 +6902,11 @@ function _rapierDrawFollowStage() {
 	const pending = state.waterStrokes?.some(receipt => !receipt.finished || receipt.running) ||
 		state.paintRehydrateWaiters?.some(gesture => gesture.paint?.pending && !gesture.paint.discarded);
 	if (pending || recipe.strokes.length || _rapierDrawHasContent(recipe) || state.undoStack.length || state.redoStack.length || state.paintLayer?.surface?.bounds()) { state.canvasFollowsStage = false; return; }
+	const rect = state.svgRoot.getBoundingClientRect();
+	if (state.surface?.classList.contains('rapier-draw-surface--ios') && state.surface.classList.contains('rapier-draw-surface--native-chrome') &&
+		(Math.abs(rect.width - now.w) > .5 || Math.abs(rect.height - now.h) > .5)) return;
 	state.openWindow = now;
-	const rect = state.svgRoot.getBoundingClientRect(), bars = _rapierDrawBarsRoom(), w = Math.max(1, Math.round(rect.width)), h = Math.max(1, Math.round(rect.height + bars - (state.viewInset || 0)));
+	const bars = _rapierDrawBarsRoom(), w = Math.max(1, Math.round(rect.width)), h = Math.max(1, Math.round(rect.height + bars - (state.viewInset || 0)));
 	if (w === recipe.canvas.w && h === recipe.canvas.h) return;
 	recipe.canvas = { w, h };
 	_rapierDrawViewBaseReset(rect, bars);
@@ -6626,12 +6916,12 @@ function _rapierDrawFollowStage() {
 	_rapierDrawRenderAll();
 }
 function _rapierDrawOverEditor() { return _rapierDrawState.open && !_rapierDrawState.notes; }
-async function _rapierDrawClose({ recover = false, landed = false } = {}) {
+async function _rapierDrawClose({ recover = false, confirmed = false, landed = false } = {}) {
 	const state = _rapierDrawState, notes = state.notes;
 	if (state.open) globalThis.RapierAgentBrowser?.drawingNavigationChanged?.();
 	try { localStorage.removeItem('rapier:draw:reopened'); } catch (_) {}
-	let unkept = false;
-	if (recover) {
+	let unkept = confirmed && !_rapierDrawBackupHere();
+	if (recover && !unkept) {
 		if (state.finishing || !state.open) return;
 		const session = state.session;
 		state.finishing = true;
@@ -6650,13 +6940,16 @@ async function _rapierDrawClose({ recover = false, landed = false } = {}) {
 		finally { state.finishing = false; }
 		if (refused) {
 			try { console.error(refused); } catch (_) {}
-			const leave = await rapierConfirm({title: 'Close without saving?', message: 'The painting couldn’t be saved.', confirmLabel: 'Close', plain: true}) === true;
-			if (!leave || !state.open || state.session !== session) return;
+			if (!confirmed) {
+				const leave = await rapierConfirm({title: 'Close without saving?', message: 'The painting couldn’t be saved.', confirmLabel: 'Close', plain: true}) === true;
+				if (!leave || !state.open || state.session !== session) return;
+			}
 			unkept = true;
 		}
 	}
 	state.dropper?.close(false);
 	_rapierDrawReplayEnd();
+	_rapierDrawNativeNoticeSet(null);
 	for (const ticket of state.agentQueue || []) _rapierDrawAgentReceipt(ticket.options, 'unavailable', 'draw_session_closed');
 	state.agentQueue = [];
 	state.renderEdit = null;
@@ -6736,7 +7029,9 @@ function _rapierDrawBackupPublished() {
 }
 function _rapierDrawBackupHere() {
 	if (globalThis.RapierBenchSession?.active === true) return false;
-	return !!(navigator.locks?.request && (globalThis.RapierPlatform?.recovery?.binaryStore || typeof indexedDB !== 'undefined'));
+	let hasIdb = false;
+	try { hasIdb = typeof indexedDB !== 'undefined' && !!indexedDB; } catch (_) {}
+	return !!(navigator.locks?.request && (globalThis.RapierPlatform?.recovery?.binaryStore || hasIdb));
 }
 function _rapierDrawBackupStore() {
 	const native = globalThis.RapierPlatform?.recovery?.binaryStore;
@@ -6968,6 +7263,7 @@ function _rapierDrawBackupTouch(soon = false, delay = RAPIER_DRAW_BACKUP_MS) {
 	if (globalThis.RapierBenchSession?.active === true) return;
 	const state = _rapierDrawState;
 	if (!state.open) return;
+	_rapierDrawBackupOfferSet(null);
 	state.backupDirty = true;
 	if (!_rapierDrawBackupHere()) { _rapierDrawBackupProblem('Not backed up here. Add or ' + (globalThis.RapierPlatform?.environment.native === true ? 'save' : 'download') + ' it.'); return; }
 	_rapierDrawBackupOwner().change++;
@@ -7312,22 +7608,87 @@ async function _rapierDrawBackupRead() {
 	if (best) best.waiting = count - 1;
 	return best;
 }
+const RAPIER_DRAW_BACKUP_OFFER_MESSAGE = 'Unfinished drawing kept';
+const RAPIER_DRAW_BACKUP_OFFER_ACTION = 'Open';
+function _rapierDrawBackupOfferSet(offer) {
+	const state = _rapierDrawState;
+	const next = offer ? { message: String(offer.message), action: String(offer.action) } : null;
+	const prev = state.backupOffer || null;
+	if (prev?.message === next?.message && prev?.action === next?.action) return;
+	state.backupOffer = next;
+	globalThis.RapierControls?.notify?.();
+}
+function _rapierDrawBackupOfferDismiss() {
+	_rapierDrawBackupOfferSet(null);
+}
+function _rapierDrawBackupOfferShow() {
+	const nativeChrome = typeof _rapierDrawNativeChrome === 'function'
+		? _rapierDrawNativeChrome()
+		: globalThis.RapierPlatform?.environment?.chrome === 'native';
+	if (nativeChrome) {
+		_rapierDrawBackupOfferSet({ message: RAPIER_DRAW_BACKUP_OFFER_MESSAGE, action: RAPIER_DRAW_BACKUP_OFFER_ACTION });
+		return;
+	}
+	_rapierDrawBackupOfferSet(null);
+	showToast(RAPIER_DRAW_BACKUP_OFFER_MESSAGE, 'info', { label: RAPIER_DRAW_BACKUP_OFFER_ACTION, fn: () => { void _rapierDrawOfferRecovery(true); } });
+}
+const RAPIER_DRAW_NATIVE_NOTICE_MS = 4500;
+function _rapierDrawNativeNoticeSet(message) {
+	const state = _rapierDrawState;
+	if (state.nativeNoticeTimer) { clearTimeout(state.nativeNoticeTimer); state.nativeNoticeTimer = 0; }
+	const text = message ? String(message) : '';
+	if (!text) {
+		if (!state.nativeNotice) return;
+		state.nativeNotice = null;
+		globalThis.RapierControls?.notify?.();
+		return;
+	}
+	const seq = (state.nativeNoticeSeq || 0) + 1;
+	state.nativeNoticeSeq = seq;
+	state.nativeNotice = { message: text, seq };
+	globalThis.RapierControls?.notify?.();
+	state.nativeNoticeTimer = setTimeout(() => {
+		state.nativeNoticeTimer = 0;
+		if (state.nativeNotice?.seq === seq) _rapierDrawNativeNoticeSet(null);
+	}, RAPIER_DRAW_NATIVE_NOTICE_MS);
+}
+function _rapierDrawNativeNoticeDismiss() {
+	_rapierDrawNativeNoticeSet(null);
+}
+function _rapierDrawNativeNoticeShow(message) {
+	const nativeChrome = typeof _rapierDrawNativeChrome === 'function'
+		? _rapierDrawNativeChrome()
+		: globalThis.RapierPlatform?.environment?.chrome === 'native';
+	if (!nativeChrome) {
+		_rapierDrawNativeNoticeSet(null);
+		return false;
+	}
+	_rapierDrawNativeNoticeSet(message);
+	return true;
+}
 async function _rapierDrawOfferRecovery(chosen = false) {
 	if (globalThis.RapierBenchSession?.active === true) return;
 	const state = _rapierDrawState;
 	const blank = () => state.open && !state.editing && !state.undoStack.length && !state.redoStack.length && _rapierDrawCanvasBlank(true);
-	if ((state.open && !blank()) || state.finishing || state.backupOffering) return;
+	if ((state.open && !blank()) || state.finishing || state.backupOffering) {
+		if (chosen && !state.backupOffering) _rapierDrawBackupOfferSet(null);
+		return;
+	}
 	state.backupOffering = true;
+	if (chosen) _rapierDrawBackupOfferSet(null);
 	try {
 		const loadToken = rapier.identity.loadToken, stamp = Object.freeze(_rapierMutationStamp());
 		const record = await _rapierDrawBackupRead();
-		if (!record || (state.open && !blank()) || state.finishing || loadToken !== rapier.identity.loadToken || !_rapierMutationStampIsCurrent(stamp)) return;
+		if (!record || (state.open && !blank()) || state.finishing || loadToken !== rapier.identity.loadToken || !_rapierMutationStampIsCurrent(stamp)) {
+			_rapierDrawBackupOfferSet(null);
+			return;
+		}
 		if (state.open) {
-			if (!chosen) { showToast('Unfinished drawing kept', 'info', { label: 'Open', fn: () => { void _rapierDrawOfferRecovery(true); } }); return; }
+			if (!chosen) { _rapierDrawBackupOfferShow(); return; }
 			await _rapierDrawClose();
 			if (state.open || state.finishing) return;
 		}
-		if (!chosen) { showToast('Unfinished drawing kept', 'info', { label: 'Open', fn: () => { void _rapierDrawOfferRecovery(true); } }); return; }
+		if (!chosen) { _rapierDrawBackupOfferShow(); return; }
 		const same = !!record.authority && record.authority === String(rapier.identity.authority || '');
 		let editing = null, baselineRecipe = null;
 		if (same && record.editing?.sourceHash) {
@@ -7357,9 +7718,12 @@ async function _rapierDrawOfferRecovery(chosen = false) {
 			const owner = _rapierDrawBackupOwner(); owner.files = new Set(record.files); owner.recovered = true;
 			state.backupAt = record.at;
 			const back = 'Unfinished drawing' + (!same && record.filename ? ' from ' + record.filename : '') + ' restored' + (record.waiting ? ' (' + record.waiting + ' more)' : '');
-			showToast(record.overKeepLimit
+			const restoredNotice = record.overKeepLimit
 				? back + '. Too large to add. ' + (globalThis.RapierPlatform?.environment.native === true ? 'Save' : 'Download') + ' it.'
-				: back, 'info');
+				: back;
+			if (!(typeof _rapierDrawNativeNoticeShow === 'function' && _rapierDrawNativeNoticeShow(restoredNotice))) {
+				showToast(restoredNotice, 'info');
+			}
 			_rapierDrawBackupTouch(); void _rapierDrawBackupWrite();
 		}
 	} finally { state.backupOffering = false; }
@@ -7389,17 +7753,23 @@ if (typeof window !== 'undefined' && RAPIER_DRAW_DOOR_AT_BIRTH) {
 			if (!_rapierDrawState.open && !_rapierDrawState.finishing) {
 			if (RAPIER_DRAW_DOOR_AT_BIRTH === 'paint') {
 				const water = RAPIER_DRAW_START_IN_PAINT ? Promise.resolve(false) : _rapierDrawWaterRuns();
-				if (!await _rapierPartReady('notes')) return;
-				await _rapierNotesPart.open(false, {unseen: true});
-				if (!_rapierNotesPart.state.open) return;
+				const notes = await _rapierPartReady('notes') && (await _rapierNotesPart.open(false, {unseen: true}), _rapierNotesPart.state.open);
 				const tool = await water ? 'water' : 'paint';
 				_rapierDrawState.painterNext = true;
-				try { await _rapierNotesNewDrawing(null, tool); } finally { _rapierDrawState.painterNext = false; }
+				try {
+					if (notes) await _rapierNotesNewDrawing(null, tool);
+					else rapierOpenDraw(null, tool);
+				} finally { _rapierDrawState.painterNext = false; }
 				return;
 			}
+			if (_rapierWatercolorPageWanted()) { _rapierWatercolorPageShow(); return; }
 			_rapierDrawState.painterNext = RAPIER_DRAW_DOOR_AT_BIRTH === 'watercolor';
 			try { rapierOpenDraw(null, RAPIER_DRAW_DOOR_AT_BIRTH === 'watercolor' ? 'water' : null); } finally { _rapierDrawState.painterNext = false; }
-			if (window.RapierPlatform?.environment?.app === 'watercolor' && !globalThis.navigator?.gpu && _rapierDrawState.open) showToast('Watercolor needs WebGPU.', 'info');
+			if (window.RapierPlatform?.environment?.app === 'watercolor' && !globalThis.navigator?.gpu && _rapierDrawState.open) {
+				if (!(typeof _rapierDrawNativeNoticeShow === 'function' && _rapierDrawNativeNoticeShow('Watercolor needs WebGPU.'))) {
+					showToast('Watercolor needs WebGPU.', 'info');
+				}
+			}
 			else if (RAPIER_DRAW_DOOR_AT_BIRTH === 'watercolor' && _rapierDrawState.open)
 				_rapierOfferAndroidApp('Paint with your finger in the Android app.', 'https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Dwatercolor-page');
 		} }).catch(error => showToast('Couldn’t open Draw.', 'error', null, error)).finally(() => _rapierDrawStartClass(false));
@@ -7480,7 +7850,7 @@ function _rapierDrawFinishIdle(asset, sources) {
 					if (!verifier) return null;
 					const fresh = await verifier.recompress(raster, source);
 					await pause();
-					if (fresh) next = next.split('href="' + raster + '"').join('href="' + fresh + '"');
+					if (fresh) next = next.replaceAll('href="' + raster + '"', 'href="' + fresh + '"');
 				}
 				return next === text ? null : next;
 			} finally { verifier?.close(); }
@@ -7873,8 +8243,78 @@ function _rapierPngSoftware(png) {
 	out.set(png.subarray(33), 45 + word.length);
 	return out;
 }
+function _rapierZipStoredFallback(entries) {
+	const encoder = new TextEncoder();
+	const prepared = entries.map(entry => {
+		const name = encoder.encode(String(entry.name));
+		const data = typeof entry.bytes === 'string' ? encoder.encode(entry.bytes) : (entry.bytes instanceof Uint8Array ? entry.bytes : new Uint8Array(entry.bytes));
+		let crc = -1;
+		for (let i = 0; i < data.length; i++) {
+			crc ^= data[i];
+			for (let k = 0; k < 8; k++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : (crc >>> 1);
+		}
+		return {name, data, crc: (crc ^ -1) >>> 0, offset: 0};
+	});
+	let localBytes = 0, centralBytes = 0;
+	for (const item of prepared) {
+		item.offset = localBytes;
+		localBytes += 30 + item.name.length + item.data.length;
+		centralBytes += 46 + item.name.length;
+	}
+	const total = new Uint8Array(localBytes + centralBytes + 22);
+	const view = new DataView(total.buffer);
+	let at = 0;
+	for (const item of prepared) {
+		view.setUint32(at, 0x04034b50, true);
+		view.setUint16(at + 4, 20, true);
+		view.setUint16(at + 6, 0x0800, true);
+		view.setUint16(at + 8, 0, true);
+		view.setUint16(at + 10, 0, true);
+		view.setUint16(at + 12, 0x21, true);
+		view.setUint32(at + 14, item.crc, true);
+		view.setUint32(at + 18, item.data.length, true);
+		view.setUint32(at + 22, item.data.length, true);
+		view.setUint16(at + 26, item.name.length, true);
+		view.setUint16(at + 28, 0, true);
+		total.set(item.name, at + 30);
+		total.set(item.data, at + 30 + item.name.length);
+		at += 30 + item.name.length + item.data.length;
+	}
+	const centralStart = at;
+	for (const item of prepared) {
+		view.setUint32(at, 0x02014b50, true);
+		view.setUint16(at + 4, 20, true);
+		view.setUint16(at + 6, 20, true);
+		view.setUint16(at + 8, 0x0800, true);
+		view.setUint16(at + 10, 0, true);
+		view.setUint16(at + 12, 0, true);
+		view.setUint16(at + 14, 0x21, true);
+		view.setUint32(at + 16, item.crc, true);
+		view.setUint32(at + 20, item.data.length, true);
+		view.setUint32(at + 24, item.data.length, true);
+		view.setUint16(at + 28, item.name.length, true);
+		view.setUint16(at + 30, 0, true);
+		view.setUint16(at + 32, 0, true);
+		view.setUint16(at + 34, 0, true);
+		view.setUint16(at + 36, 0, true);
+		view.setUint32(at + 38, 0, true);
+		view.setUint32(at + 42, item.offset, true);
+		total.set(item.name, at + 46);
+		at += 46 + item.name.length;
+	}
+	view.setUint32(at, 0x06054b50, true);
+	view.setUint16(at + 4, 0, true);
+	view.setUint16(at + 6, 0, true);
+	view.setUint16(at + 8, prepared.length, true);
+	view.setUint16(at + 10, prepared.length, true);
+	view.setUint32(at + 12, centralBytes, true);
+	view.setUint32(at + 16, centralStart, true);
+	view.setUint16(at + 20, 0, true);
+	return total;
+}
+globalThis._rapierZipStoredFallback = _rapierZipStoredFallback;
 async function _rapierPainterORA(out, svg, signal) {
-	await RapierParts.need('notes');
+	await RapierParts.need('archive');
 	const entries = [{name: 'mimetype', bytes: 'image/openraster'}], stack = [];
 	const k = Math.min(1, 256 / Math.max(out.W, out.H)), w = Math.max(1, Math.round(out.W * k)), h = Math.max(1, Math.round(out.H * k)), full = document.createElement('canvas'), thumb = document.createElement('canvas');
 	full.width = out.W; full.height = out.H; full.getContext('2d').putImageData(new ImageData(out.merged, out.W, out.H), 0, 0);
@@ -7890,7 +8330,7 @@ async function _rapierPainterORA(out, svg, signal) {
 	merged ||= await _rapierPainterPNG(out.W, out.H, out.merged, signal);
 	entries.push({name: 'stack.xml', bytes: '<?xml version="1.0" encoding="UTF-8"?>\n<image version="0.0.3" w="' + out.W + '" h="' + out.H + '"><stack>' + stack.join('') + '</stack></image>\n'},
 		{name: 'mergedimage.png', bytes: _rapierPngSoftware(merged)}, {name: 'Thumbnails/thumbnail.png', bytes: await _rapierPainterPNG(w, h, small, signal)}, {name: 'drawing.svg', bytes: svg});
-	return globalThis.RapierZipRecords.zipStored(entries);
+	return (globalThis.RapierZipRecords?.zipStored || _rapierZipStoredFallback)(entries);
 }
 async function _rapierDrawSavePainting(leaving = false, closing = null) {
 	const state = _rapierDrawState, session = state.session, live = () => state.open && state.session === session;
@@ -7911,20 +8351,43 @@ async function _rapierDrawSavePainting(leaving = false, closing = null) {
 	finally { preparing.end(); if (state.painterOpening === opening) state.painterOpening = null; }
 	if (!live()) { settle(true); return; }
 	if (watercolor && closing && !_rapierWatercolorUnsaved()) { settle(true); return; }
-	if (watercolor && leaving && !closing && !_rapierWatercolorUnsaved()) return;
+	if (watercolor && leaving && !closing && !_rapierWatercolorUnsaved()) { void window.RapierPlatform?.host?.requestClose?.(); return; }
+	if (_rapierDrawNativeChrome()) {
+		if (closing && watercolor && _rapierWatercolorUnsaved()) {
+			const choice = await rapierConfirm({
+				title: 'Save painting before closing?',
+				message: 'Your painting has unsaved changes.',
+				confirmLabel: 'Save',
+				secondaryLabel: 'Exit without saving',
+				destructive: false,
+			});
+			if (choice === true) {
+				const saved = typeof _rapierWatercolorSave === 'function' ? await _rapierWatercolorSave() : false;
+				settle(!!saved);
+			} else if (choice === 'secondary') {
+				if (live()) state.watercolorLetGo = state.session;
+				settle(true);
+			} else {
+				settle(false);
+			}
+			return;
+		}
+		settle(!closing);
+		return;
+	}
 	const untouched = () => !state.finishHandoff && (state.editing ? !_rapierDrawChangedSinceOpen() : !_rapierDrawHasContent(state.recipe));
 	if (!watercolor && untouched() && (state.editing || leaving && !state.undoStack.length && !state.redoStack.length)) { await _rapierDrawFinish(); settle(!state.open); return; }
 	const jxl = typeof _rapierJxlEncoderPresent !== 'function' || _rapierJxlEncoderPresent();
 	const native = window.RapierPlatform?.environment.native === true;
 	const download = (format, word) => '<button type="button" class="settings-action-btn" data-download="' + format + '">' + word + '</button>';
 	const info = demo
-		? 'Free Watercolor paints with ' + (['no', 'one', 'two', 'three', 'four', 'five', 'six'][globalThis.RapierWatercolorOrder.WATERCOLOR_FREE.watercolor.colors] || String(globalThis.RapierWatercolorOrder.WATERCOLOR_FREE.watercolor.colors)) + ' colors. Watercolor Pro opens everything: every color, brush, paper and tool, Undo, and saving your paintings.'
+		? 'Free Watercolor paints with ' + (['no', 'one', 'two', 'three', 'four', 'five', 'six'][globalThis.RapierWatercolorOrder.watercolorFreeCounts('watercolor').colors] || String(globalThis.RapierWatercolorOrder.watercolorFreeCounts('watercolor').colors)) + ' colors. Watercolor Pro opens everything: every color, brush, paper and tool, Undo, and saving your paintings.'
 		: watercolor
 		? 'Save keeps the painting as a file that opens here again, every layer as it is. JPEG XL is lossless and small. PNG opens everywhere. Layers is an OpenRaster file (.ora) for Krita, GIMP and MyPaint. Tap outside to return to your painting.'
 		: 'Add to document puts the painting in your document; Undo takes it out. JPEG XL is lossless and small. PNG opens everywhere. Layers is an OpenRaster file (.ora) for Krita, GIMP and MyPaint: each layer, the merged picture and the editable SVG. One painting layer saves exactly; effects, moved layers and drawings are flattened. The picture is what the canvas shows: with no background it is transparent. Tap outside to return to your painting.';
 	const main = demo ? RAPIER_WATERCOLOR_PRO_CHOICES
 		: watercolor ? '<button type="button" class="settings-action-btn" data-act="wc-save">Save</button>' : '<button type="button" class="settings-action-btn" data-act="add">Add to document</button>';
-	const overlay = document.createElement('div');
+	const overlay = document.createElement('dialog');
 	overlay.className = 'link-dialog__overlay';
 	overlay.innerHTML = '<div class="link-dialog rapier-draw-save" role="dialog" aria-modal="true" aria-label="Done painting"><div class="link-dialog__actions"><span class="link-dialog__spacer"></span>' +
 		'<button type="button" class="link-dialog__btn" data-info aria-label="Info" aria-expanded="false" aria-controls="rapier-save-info">' + RAPIER_DRAW_ICON_WRAP('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>') + '</button></div>' +
@@ -7933,6 +8396,24 @@ async function _rapierDrawSavePainting(leaving = false, closing = null) {
 		'<div class="link-dialog__title" id="rapier-save-download">' + (watercolor ? 'Save a copy:' : native ? 'Save:' : 'Download:') + '</div>' +
 		'<div class="settings-action-pair" role="group" aria-labelledby="rapier-save-download">' + (jxl ? download('jxl', 'JPEG XL') : '') + download('png', 'PNG') + download('ora', 'Layers') + '</div>') +
 		'<button type="button" class="settings-action-btn" data-act="exit" data-pop-bottom>Exit without saving</button></div></div>';
+	if (!watercolor && typeof _rapierCreateModeSelector === 'function') {
+		const actions = overlay.querySelector('.rapier-pop__actions');
+		const exitBtn = actions?.querySelector('[data-act="exit"]');
+		const modeRow = _rapierCreateModeSelector({
+			bare: true,
+			host: 'draw',
+			onBeforeSwitch: async targetMode => {
+				chosen = true;
+				dialog.cancel(false);
+				if (targetMode === 'draw') { settle(false); return false; }
+				if (live() && untouched()) { await _rapierDrawBackupClear(); await _rapierDrawClose(); }
+				else if (live()) await _rapierDrawClose({ recover: true });
+				settle(true);
+				return true;
+			},
+		});
+		if (actions && exitBtn && modeRow) actions.insertBefore(modeRow, exitBtn);
+	}
 	const progress = _rapierProgressOver(overlay, true);
 	let work = null, chosen = false;
 	const dialog = _rapierBeginEngineDialog(overlay, () => { work?.abort(); progress.release(); if (!chosen) settle(false); });
@@ -7968,10 +8449,16 @@ async function _rapierDrawSavePainting(leaving = false, closing = null) {
 		}
 		if (target.dataset.act === 'exit') {
 			chosen = true; dialog.cancel(false);
-			if (watercolor) { await _rapierDrawBackupClear(); state.watercolorLetGo = session; if (closing) settle(true); else void window.RapierPlatform?.host?.requestClose?.(); return; }
+			if (watercolor) { await _rapierDrawBackupClear(); state.watercolorLetGo = session; if (typeof _rapierBackHold === 'function') _rapierBackHold(); if (closing) settle(true); else void window.RapierPlatform?.host?.requestClose?.(); return; }
+			const leave = leaving && !closing && window.RapierPlatform?.environment?.android === true;
 			if (live() && untouched()) { await _rapierDrawBackupClear(); await _rapierDrawClose(); }
-			else if (live()) await _rapierDrawClose({ recover: true });
+			else if (live()) await _rapierDrawClose({ recover: true, confirmed: true });
 			settle(true);
+			if (leave) {
+				for (let frame = 0; frame < 30 && (document.querySelector('dialog[open]') || state.open); frame++)
+					await new Promise(done => requestAnimationFrame(() => done()));
+				void _rapierLeave();
+			}
 			return;
 		}
 		const format = target.dataset.download;
@@ -8015,15 +8502,16 @@ async function _rapierDrawSavePainting(leaving = false, closing = null) {
 // read from the Store's license (shell/platform.js pro.state) lifts all of it at once; losing it, a cancel or no network never
 function _rapierWatercolorFree() {
 	const order = globalThis.RapierWatercolorOrder, engine = _rapierWaterEngine();
-	return {pigments: order.watercolorFreeColors(engine.WATER_PIGMENTS, 'watercolor'), brushes: order.watercolorFreeBrushes(engine.WATER_BRUSHES, 'watercolor'), paper: 'cold-press'};
+	const tier = order.watercolorFreeTier(globalThis.RapierPlatform?.environment);
+	return {pigments: order.watercolorFreeColors(engine.WATER_PIGMENTS, tier), brushes: order.watercolorFreeBrushes(engine.WATER_BRUSHES, tier), paper: 'cold-press'};
 }
-const RAPIER_WATERCOLOR_LOCKED_ACTS = Object.freeze(['toolMenu', 'canvas', 'undo', 'redo', 'waterTools', 'timelapse']);
+const RAPIER_WATERCOLOR_LOCKED_ACTS = Object.freeze(['canvas', 'undo', 'redo', 'waterTools', 'timelapse']);
 const RAPIER_WATERCOLOR_PRO_CHOICES = '<button type="button" class="settings-action-btn" data-act="wc-buy">Get Watercolor Pro</button>' +
 	'<button type="button" class="settings-action-btn" data-act="wc-restore">Restore purchase</button>';
 function _rapierWatercolorDemo() {
 	const platform = window.RapierPlatform;
 	if (!_rapierWatercolorApp() || platform?.environment?.store !== true) return false;
-	try { return platform.pro.state()?.unlocked !== true; } catch (_) { return true; }
+	try { return !globalThis.RapierPro.proStateUnlocked(platform.pro.state()); } catch (_) { return true; }
 }
 function _rapierWatercolorDemoSettings() {
 	if (!_rapierWatercolorDemo()) return;
@@ -8040,7 +8528,9 @@ function _rapierWatercolorFreeChoice(button) {
 }
 function _rapierWatercolorDemoSync() {
 	const state = _rapierDrawState, demo = _rapierWatercolorDemo();
-	state.surface?.classList.toggle('rapier-draw-surface--demo', demo);
+	if (demo) state.surface?.style.setProperty('--draw-demo', '1'); else state.surface?.style.removeProperty('--draw-demo');
+	globalThis.RapierControls?.notify?.();
+	if (state.open) _rapierDrawUpdatePenBtn();
 	if (!state.open) return;
 	if (demo) _rapierWatercolorDemoSettings();
 	if (typeof _rapierWaterUpdate === 'function') _rapierWaterUpdate();
@@ -8049,24 +8539,27 @@ if (typeof window !== 'undefined') window.addEventListener('rapier:pro-changed',
 // Buy or restore Watercolor Pro through the Store; true once its license says so. The Store's own dialog shows the price.
 async function _rapierWatercolorBuy(restore = false) {
 	const pro = window.RapierPlatform?.pro;
+	const storeWord = window.RapierPlatform?.environment?.android ? 'Google Play' : window.RapierPlatform?.environment?.id === 'ios' ? 'App Store' : 'Microsoft Store';
 	let state = null;
-	try { state = await (restore ? pro?.restore?.() : pro?.purchase?.()); }
-	catch (error) { showToast('Couldn’t reach the Microsoft Store.', 'error', null, error); return false; }
+	try { await (restore ? pro?.restore?.() : pro?.purchase?.()); state = await pro?.state?.(); }
+	catch (error) { showToast('Couldn’t reach the ' + storeWord + '.', 'error', null, error); return false; }
 	_rapierWatercolorDemoSync();
-	if (state?.unlocked === true) { showToast('Watercolor Pro is on.', 'info'); return true; }
-	if (state?.message) showToast(String(state.message), state.billingStatus === 'ok' ? 'info' : 'error');
+	if (globalThis.RapierPro.proStateUnlocked(state)) { showToast('Watercolor Pro is on.', 'info'); return true; }
+	if (state?.message) showToast(String(state.message), state.state === 'locked' ? 'info' : 'error');
 	return false;
 }
 function _rapierWatercolorProOffer() {
-	if (_rapierDialogRuntime.active || _rapierDrawState.finishing) return;
-	const overlay = document.createElement('div');
+	if (_rapierDrawNativeChrome() || _rapierDialogRuntime.active || _rapierDrawState.finishing) return;
+	const overlay = document.createElement('dialog');
 	overlay.className = 'link-dialog__overlay';
-	overlay.innerHTML = '<div class="link-dialog rapier-draw-save" role="dialog" aria-modal="true" aria-label="Watercolor Pro"><div class="rapier-pop__actions">' + RAPIER_WATERCOLOR_PRO_CHOICES + '</div></div>';
+	overlay.setAttribute('role', 'dialog');
+	overlay.setAttribute('aria-label', 'Watercolor Pro');
+	overlay.innerHTML = '<div class="link-dialog rapier-draw-save"><div class="rapier-pop__actions">' + RAPIER_WATERCOLOR_PRO_CHOICES + '</div></div>';
 	const dialog = _rapierBeginEngineDialog(overlay, () => {});
 	requestAnimationFrame(() => overlay.querySelector('[data-act="wc-buy"]')?.focus());
 	overlay.addEventListener('click', async event => {
 		if (event.target === overlay) { dialog.cancel(true); return; }
-		const target = event.target.closest?.('button');
+		const target = event.target.closest?.('button[data-act="wc-buy"],button[data-act="wc-restore"]');
 		if (!target || target.disabled) return;
 		for (const control of overlay.querySelectorAll('button')) control.disabled = true;
 		let unlocked = false;
@@ -8074,6 +8567,76 @@ function _rapierWatercolorProOffer() {
 		finally { for (const control of overlay.querySelectorAll('button')) control.disabled = false; }
 		if (unlocked) dialog.cancel(false);
 	});
+}
+function _rapierWatercolorSettingsShape() {
+	const body = document.querySelector('#settings-panel .settings-panel__body'), switcher = document.getElementById('switch-theme');
+	if (!body || !switcher || body.dataset.watercolorOrder === '1') return;
+	const title = [...body.children].find(node => node.classList?.contains('settings-section__title') && node.nextElementSibling === switcher);
+	if (!title) return;
+	body.prepend(switcher); body.prepend(title); body.dataset.watercolorOrder = '1';
+	const print = document.createElement('button');
+	print.type = 'button'; print.className = 'settings-action-btn'; print.id = 'settings-watercolor-print'; print.textContent = 'print';
+	print.style.marginBottom = 'var(--space-4)'; print.addEventListener('click', () => { void _rapierWatercolorPrint(); });
+	switcher.after(print);
+	const host = window.RapierPlatform?.host;
+	if (typeof host?.setDesktopBackground === 'function') {
+		const shell = document.createElement('div'), head = document.createElement('div'), word = document.createElement('button'), glyph = document.createElement('button'), mark = document.createElement('span'),
+			fold = document.createElement('div'), inner = document.createElement('div'), set = document.createElement('button');
+		shell.className = 'settings-disclosure-shell'; shell.id = 'settings-desktop-section';
+		head.className = 'settings-disclosure-title settings-disclosure-title--split';
+		word.type = 'button'; word.className = 'settings-section__title settings-disclosure-word'; word.textContent = 'desktop';
+		glyph.type = 'button'; glyph.className = 'settings-disclosure-glyph-btn'; glyph.setAttribute('aria-label', 'show desktop'); mark.className = 'settings-disclosure-title__glyph'; mark.setAttribute('aria-hidden', 'true'); glyph.append(mark);
+		fold.className = 'settings-disclosure'; fold.id = 'settings-desktop-controls'; fold.dataset.open = 'false'; inner.className = 'settings-disclosure__inner';
+		set.type = 'button'; set.className = 'settings-action-btn'; set.id = 'settings-watercolor-wallpaper'; set.textContent = 'set as desktop background';
+		for (const control of [word, glyph]) { control.setAttribute('aria-expanded', 'false'); control.setAttribute('aria-controls', fold.id); control.addEventListener('click', () => {
+			const open = fold.dataset.open !== 'true'; fold.dataset.open = String(open); word.setAttribute('aria-expanded', String(open)); glyph.setAttribute('aria-expanded', String(open)); }); }
+		set.addEventListener('click', () => { void _rapierWatercolorSetDesktopBackground(set); });
+		inner.append(set); fold.append(inner); head.append(word, glyph); shell.append(head, fold); print.after(shell);
+	}
+	(document.getElementById('settings-desktop-section') || print).style.marginBottom = 'calc(var(--space-8) + var(--space-6))';
+}
+async function _rapierWatercolorPaintingPNG() {
+	const state = _rapierDrawState, session = state.session, live = () => state.open && state.session === session, signal = new AbortController().signal;
+	const pending = _rapierPaintPendingStroke(); if (pending) await pending;
+	const settled = live() && _rapierPaintSettleOverflow(); if (settled) await settled;
+	const effects = live() && state.effectsPendingChange && _rapierDrawEffectsFlush(); if (effects) await effects;
+	const flushing = live() && _rapierPaintFlushRevision(undefined, true); if (flushing) await flushing;
+	let recipe = _rapierDrawRestoreRecipe(_rapierDrawHistoryRecipe());
+	await _rapierDrawLoadFonts(recipe, session);
+	recipe = await _rapierDrawEffectStills(recipe, task => task({signal, progress() {}}));
+	const svg = await _rapierPainterSVG(recipe, signal);
+	if (!svg) throw new Error('Couldn’t prepare the painting.');
+	const out = await _rapierPainterLayers(recipe, svg, signal, false);
+	return new Blob([_rapierPngSoftware(await _rapierPainterPNG(out.W, out.H, out.merged, signal))], {type: 'image/png'});
+}
+async function _rapierWatercolorPrint() {
+	if (!_rapierDrawState.open || document.getElementById('rapier-print-sheet')) return;
+	if (_rapierWatercolorDemo()) { _rapierWatercolorProOffer(); return; }
+	let url = null, sheet = null;
+	const finish = () => { sheet?.remove(); document.documentElement.classList.remove('rapier-printing-painting'); if (url) URL.revokeObjectURL(url); sheet = url = null; };
+	try {
+		url = URL.createObjectURL(await _rapierWatercolorPaintingPNG());
+		const picture = new Image();
+		picture.alt = 'Painting'; picture.src = url; await picture.decode();
+		sheet = document.createElement('div'); sheet.id = 'rapier-print-sheet'; sheet.append(picture);
+		document.body.append(sheet); document.documentElement.classList.add('rapier-printing-painting');
+		window.addEventListener('afterprint', finish, {once: true});
+		const host = window.RapierPlatform?.host;
+		const started = typeof host?.printCurrentDocument === 'function' ? await host.printCurrentDocument('painting') : (window.print(), true);
+		if (!started) finish();
+		else setTimeout(finish, 120000);
+	} catch (error) { finish(); showToast('Couldn’t print the painting.', 'error', null, error); }
+}
+async function _rapierWatercolorSetDesktopBackground(button) {
+	const host = window.RapierPlatform?.host;
+	if (typeof host?.setDesktopBackground !== 'function' || button.disabled) return;
+	if (_rapierWatercolorDemo()) { _rapierWatercolorProOffer(); return; }
+	button.disabled = true;
+	try {
+		const done = await host.setDesktopBackground(await _rapierWatercolorPaintingPNG(), 'painting.png');
+		showToast(done ? 'Desktop background set.' : 'Couldn’t set the desktop background.', done ? 'info' : 'error');
+	} catch (error) { showToast('Couldn’t set the desktop background.', 'error', null, error); }
+	finally { button.disabled = false; }
 }
 function _rapierWatercolorApp() { return window.RapierPlatform?.environment?.app === 'watercolor'; }
 function _rapierWatercolorUnsaved() {
@@ -8117,7 +8680,7 @@ function _rapierWatercolorSave() {
 			throw new Error('Couldn’t save the painting.');
 		const receipt = await rapierSave({returnReceipt: true});
 		const saved = receipt === true || receipt?.saved === true;
-		if (saved && live()) { state.watercolorSaved = {session, snapshot: drawn}; void _rapierDrawBackupClear(); }
+		if (saved && live()) { state.watercolorSaved = {session, snapshot: drawn}; if (typeof _rapierBackHold === 'function') _rapierBackHold(); void _rapierDrawBackupClear(); }
 		return saved && live();
 	})().catch(error => { if (live()) showToast('Couldn’t save the painting.', 'error', null, error); return false; })
 		.finally(() => { if (state.watercolorSaving === run) state.watercolorSaving = null; });
@@ -8128,20 +8691,130 @@ function _rapierWatercolorKeepsUnsaved() {
 	showToast('Save the painting first.', 'info');
 	return true;
 }
+async function _rapierWatercolorShare(format = 'png') {
+	const state = _rapierDrawState, session = state.session, live = () => state.open && state.session === session;
+	if (_rapierWatercolorDemo()) { _rapierWatercolorProOffer(); return false; }
+	if (!live() || state.finishing || !_rapierDrawFinishText()) return false;
+	_rapierDrawReplayEnd();
+	const pending = _rapierPaintPendingStroke(); if (pending) await pending;
+	const settled = live() && _rapierPaintSettleOverflow(); if (settled) await settled;
+	const effects = live() && state.effectsPendingChange && _rapierDrawEffectsFlush(); if (effects) await effects;
+	const flushing = live() && _rapierPaintFlushRevision(undefined, true); if (flushing) await flushing;
+	if (!live()) return false;
+	await _rapierDrawLoadFonts(state.recipe, session);
+	if (!live()) return false;
+	const baseName = String((typeof rapier !== 'undefined' && rapier?.document?.filename) || 'Painting.svg').replace(/\.svg$/i, '') || 'Painting';
+	let recipe = _rapierDrawRestoreRecipe(_rapierDrawHistoryRecipe());
+	recipe = await _rapierDrawEffectStills(recipe);
+	if (!live()) return false;
+	let blob = null, filename = baseName + '.png', mime = 'image/png';
+	if (format !== 'svg' && typeof _rapierPainterSVG === 'function' && typeof _rapierPainterLayers === 'function' && typeof _rapierPainterPNG === 'function') {
+		const svg = await _rapierPainterSVG(recipe);
+		if (svg && live()) {
+			const out = await _rapierPainterLayers(recipe, svg, undefined, false);
+			if (format === 'jxl' && typeof globalThis.RapierEmbeddedImages?.codec === 'function') {
+				const bytes = await globalThis.RapierEmbeddedImages.codec('encode', {width: out.W, height: out.H, data: new Uint8Array(out.merged.buffer)}, {fidelity: 'exact', effort: 2});
+				mime = 'image/jxl';
+				filename = baseName + '.jxl';
+				blob = new Blob([bytes], {type: mime});
+			} else {
+				const bytes = _rapierPngSoftware(await _rapierPainterPNG(out.W, out.H, out.merged));
+				blob = new Blob([bytes], {type: mime});
+			}
+		}
+	}
+	if (!blob) {
+		const paperImage = typeof _rapierBgPaperSnapshot === 'function' ? await _rapierBgPaperSnapshot(recipe) : null;
+		const svgText = typeof _rapierPainterSVG === 'function' ? await _rapierPainterSVG(recipe, undefined, {paperImage}) : _rapierDrawBuildSVG(recipe);
+		if (!svgText || !live()) return false;
+		mime = 'image/svg+xml';
+		filename = baseName + '.svg';
+		blob = new Blob([svgText], {type: mime});
+	}
+	const shareHost = window.RapierPlatform?.host?.share;
+	if (typeof shareHost === 'function') return !!(await shareHost(blob, filename, mime));
+	if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File === 'function') {
+		try {
+			const file = new File([blob], filename, {type: mime});
+			if (!navigator.canShare || navigator.canShare({files: [file]})) { await navigator.share({files: [file], title: baseName}); return true; }
+		} catch (error) { if (error?.name === 'AbortError') return false; }
+	}
+	if (typeof _download === 'function') return !!(await _download(blob, filename));
+	return false;
+}
+async function _rapierWatercolorSaveAs() {
+	const state = _rapierDrawState, session = state.session, live = () => state.open && state.session === session;
+	if (_rapierWatercolorDemo()) { _rapierWatercolorProOffer(); return false; }
+	if (!live() || state.finishing || state.watercolorSaving || !_rapierDrawFinishText()) return false;
+	try { await window.RapierPlatform?.files?.detachCurrentFile?.(); } catch (_) {}
+	return await _rapierWatercolorSave();
+}
+async function _rapierWatercolorExport(format = 'png') {
+	const state = _rapierDrawState, session = state.session, live = () => state.open && state.session === session;
+	if (_rapierWatercolorDemo()) { _rapierWatercolorProOffer(); return false; }
+	if (!['png', 'jxl', 'ora'].includes(format) || !live() || state.finishing || !_rapierDrawFinishText()) return false;
+	if (format === 'jxl' && typeof _rapierJxlEncoderPresent === 'function' && !_rapierJxlEncoderPresent()) return false;
+	_rapierDrawReplayEnd();
+	const baseName = String((typeof rapier !== 'undefined' && rapier?.document?.filename) || 'Painting.svg').replace(/\.svg$/i, '') || 'Painting';
+	const name = baseName + '.' + format;
+	const reserve = window.RapierPlatform?.files?.prepareExportArtifact;
+	const reserved = typeof reserve === 'function' ? await reserve(name) : undefined;
+	if (reserved === null) return false;
+	const pending = _rapierPaintPendingStroke(); if (pending) await pending;
+	const settled = live() && _rapierPaintSettleOverflow(); if (settled) await settled;
+	const effects = live() && state.effectsPendingChange && _rapierDrawEffectsFlush(); if (effects) await effects;
+	const flushing = live() && _rapierPaintFlushRevision(undefined, true); if (flushing) await flushing;
+	if (!live()) return false;
+	await _rapierDrawLoadFonts(state.recipe, session);
+	if (!live()) return false;
+	let recipe = _rapierDrawRestoreRecipe(_rapierDrawHistoryRecipe());
+	recipe = await _rapierDrawEffectStills(recipe);
+	if (!live()) return false;
+	const svg = await _rapierPainterSVG(recipe);
+	if (!svg || !live()) return false;
+	const out = await _rapierPainterLayers(recipe, svg, undefined, format === 'ora');
+	if (!live()) return false;
+	let bytes, type = 'image/' + format;
+	if (format === 'jxl') bytes = await globalThis.RapierEmbeddedImages.codec('encode', {width: out.W, height: out.H, data: new Uint8Array(out.merged.buffer)}, {fidelity: 'exact', effort: 2});
+	else if (format === 'png') bytes = _rapierPngSoftware(await _rapierPainterPNG(out.W, out.H, out.merged));
+	else { bytes = await _rapierPainterORA(out, svg); type = 'image/openraster'; }
+	if (!live()) return false;
+	const blob = new Blob([bytes], {type});
+	const saved = reserved ? _rapierExportOutcome(await reserved(blob, {})) : (typeof _download === 'function' ? await _download(blob, name) : false);
+	return saved === true;
+}
+function _rapierWatercolorHoldOpen() {
+	const state = _rapierDrawState;
+	if (state.finishing || state.watercolorSaving || _rapierWatercolorKeepsUnsaved()) return null;
+	const busy = _rapierDrawBusy();
+	if (busy.human || busy.agent || state.agentQueue?.length) { showToast('Finish this drawing first.', 'info'); return null; }
+	state.finishing = true;
+	const release = () => {
+		if (state.watercolorReleaseOpen !== release) return;
+		state.watercolorReleaseOpen = null;
+		state.finishing = false;
+	};
+	state.watercolorReleaseOpen = release;
+	return release;
+}
 function _rapierWatercolorOpen() {
-	if (_rapierWatercolorKeepsUnsaved()) return;
+	if (_rapierWatercolorKeepsUnsaved()) return false;
 	_rapierUiBeginOpenDocument();
+	return true;
 }
 async function _rapierWatercolorNew() {
 	const state = _rapierDrawState;
 	if (_rapierWatercolorKeepsUnsaved() || state.finishing) return;
+	_rapierDrawBackupOfferSet(null);
 	if (state.open) await _rapierDrawClose();
 	if (await rapierNewDocument('untitled.md') === false) return;
 	if (!state.open) rapierOpenDraw(null, 'water');
 }
 async function _rapierWatercolorShowDocument() {
 	const state = _rapierDrawState;
-	if (!_rapierWatercolorApp() || state.finishing || !/\.svg$/i.test(String(rapier.document.filename || ''))) return false;
+	if (!_rapierWatercolorApp() || !/\.svg$/i.test(String(rapier.document.filename || ''))) return false;
+	state.watercolorReleaseOpen?.();
+	if (state.finishing) return false;
 	let recipe = null;
 	try { recipe = _rapierDrawReadSVGRecipe(_rapierSourceText()); } catch (_) { recipe = null; }
 	if (!recipe) { showToast('Not a painting.', 'info'); return false; }
@@ -8187,8 +8860,18 @@ function _rapierDrawHandleBack() {
 	}
 	if (!_rapierDrawFinishText()) return true;
 	_rapierDrawCancelGesture();
+	if (_rapierWatercolorApp() && !_rapierPaintPendingStroke() && !state.effectsPendingChange && !state.agentQueue?.length && !_rapierWatercolorUnsaved()) return false;
 	void _rapierDrawSavePainting(true);
 	return true;
+}
+function _rapierDrawBackConsumes() {
+	const state = _rapierDrawState;
+	if (!state.open) return false;
+	if (!_rapierWatercolorApp()) return true;
+	return !!(state.dropper || state.resize || state.canvasMenuOpen || state.toolMenuOpen ||
+		state.surface?.querySelector('[data-draw-panel]:not([hidden])') || _rapierDrawLettersDoor.asking ||
+		state.finishing || state.textEdit || _rapierPaintPendingStroke() || state.effectsPendingChange ||
+		state.agentQueue?.length || _rapierWatercolorUnsaved());
 }
 function _rapierDrawLineTarget() {
 	const target = _rapierImageInsertionTarget(), spans = _rapierExcerptCanonicalBlockSpans();
@@ -8237,6 +8920,24 @@ async function _rapierDrawPictureRecipe(imageEl, work = {}) {
 	const recipe = raster => ({version: RAPIER_DRAW_VERSION, canvas: {w, h}, strokes: [],
 		shapes: [{id: 's1', recognized: 'paint', geom: {cx: w / 2, cy: h / 2, w, h, rot: 0}, raster, paint: {px: [w, h], scale: 1}}]});
 	const original = _rapierDrawImageDataUrl(imageEl) || imageEl.currentSrc || imageEl.getAttribute('src');
+	if (typeof original === 'string' && /^data:image\/svg\+xml(?:;base64)?,/i.test(original) &&
+		(typeof _rapierPartAvailable !== 'function' || _rapierPartAvailable('trace'))) {
+		try {
+			const svgBytes = globalThis.RapierImageAssets.decodeDataImage(original);
+			const svgText = svgBytes ? new TextDecoder().decode(svgBytes) : '';
+			if (svgText.includes('data-rapier-traced="1"')) {
+				const ready = typeof _rapierPartReady === 'function' ? await _rapierPartReady('trace') : !!globalThis.RapierSvgTracePart;
+				signal?.throwIfAborted();
+				const parsed = ready && globalThis.RapierSvgTracePart?.svgToDrawShapes(svgText);
+				if (parsed?.shapes?.length) {
+					const cw = Math.max(1, Math.round(parsed.width || w)), ch = Math.max(1, Math.round(parsed.height || h));
+					const mapped = _rapierDrawFitTracedShapes(parsed, {cx: cw / 2, cy: ch / 2, w: cw, h: ch}, idx => 's' + (idx + 1));
+					const admitted = mapped.length && _rapierDrawAdmitRecipe({version: RAPIER_DRAW_VERSION, canvas: {w: cw, h: ch}, strokes: [], shapes: mapped}, true);
+					if (admitted) return admitted;
+				}
+			}
+		} catch (err) { if (err?.name === 'AbortError') throw err; }
+	}
 	if (globalThis.RapierDrawCore._rapierDrawValidRaster(original, Infinity)) return recipe(original);
 	const canvas = document.createElement('canvas');
 	canvas.width = w; canvas.height = h;
@@ -8326,7 +9027,7 @@ async function _rapierPaintFinishKept({recipe, rasters, text, pixels}, report) {
 	let next = text;
 	for (const [old, fresh] of swaps) {
 		if (!next.includes('href="' + old + '"')) return null;
-		next = next.split('href="' + old + '"').join('href="' + fresh + '"');
+		next = next.replaceAll('href="' + old + '"', 'href="' + fresh + '"');
 	}
 	return new TextEncoder().encode(next).length <= _rapierDrawAssetBudget() ? next : null;
 }
@@ -8350,11 +9051,126 @@ function _rapierDrawPersonalApplied() {
 	}
 	_rapierDrawSyncTextPanels(); _rapierDrawUpdateMenu(); _rapierPaintUpdateStrip();
 }
+
+function _rapierDrawFitTracedShapes(parsed, targetGeom, nextId, groupId = null) {
+	const srcW = Math.max(1, parsed.width || 1), srcH = Math.max(1, parsed.height || 1);
+	const sx = targetGeom.w / srcW, sy = targetGeom.h / srcH;
+	const ox = targetGeom.cx - targetGeom.w / 2, oy = targetGeom.cy - targetGeom.h / 2;
+	const out = [];
+	for (const item of parsed.shapes || []) {
+		const id = nextId(out.length);
+		const base = {id, ink: item.ink || '#121212', ...(item.opacity != null ? {opacity: item.opacity} : {}), ...(groupId ? {group: groupId} : {})};
+		if (item.recognized === 'rect') {
+			out.push({...base, recognized: 'rect', style: 'solid', geom: {
+				cx: ox + item.geom.cx * sx, cy: oy + item.geom.cy * sy,
+				w: Math.max(1, item.geom.w * sx), h: Math.max(1, item.geom.h * sy), rot: 0,
+			}});
+		} else if (item.recognized === 'circle') {
+			if (Math.abs(sx - sy) < 1e-3) {
+				out.push({...base, recognized: 'circle', style: 'solid', geom: {
+					cx: ox + item.geom.cx * sx, cy: oy + item.geom.cy * sy, r: Math.max(1, item.geom.r * sx),
+				}});
+			} else {
+				out.push({...base, recognized: 'ellipse', style: 'solid', geom: {
+					cx: ox + item.geom.cx * sx, cy: oy + item.geom.cy * sy,
+					rx: Math.max(1, item.geom.r * sx), ry: Math.max(1, item.geom.r * sy), rot: 0,
+				}});
+			}
+		} else if (item.recognized === 'ellipse') {
+			out.push({...base, recognized: 'ellipse', style: 'solid', geom: {
+				cx: ox + item.geom.cx * sx, cy: oy + item.geom.cy * sy,
+				rx: Math.max(1, item.geom.rx * sx), ry: Math.max(1, item.geom.ry * sy), rot: 0,
+			}});
+		} else if (item.recognized === 'ornament' && item.ornament?.d) {
+			out.push({...base, recognized: 'ornament', geom: {
+				cx: ox + item.geom.cx * sx, cy: oy + item.geom.cy * sy,
+				w: Math.max(1, item.geom.w * sx), h: Math.max(1, item.geom.h * sy), rot: 0,
+			}, ornament: item.ornament});
+		}
+	}
+	return out;
+}
+
+async function _rapierDrawTraceSelection(place = 'replace') {
+	const state = _rapierDrawState, session = state.session;
+	if (!state.open || state.finishing || state.imageTracing || _rapierDrawSelectionLocked()) return false;
+	const shapes = _rapierDrawSelectedShapes(), shape = shapes.length === 1 ? shapes[0] : null;
+	if (!shape || shape.recognized !== 'paint' || typeof shape.raster !== 'string' || !shape.raster.startsWith('data:image/')) return false;
+	const shapeId = shape.id, beforeRaster = shape.raster, geom = {...shape.geom};
+	const colors = (state.traceColors || 'auto') === 'auto' ? 'auto' : Number(state.traceColors);
+	const detail = state.traceDetail || 'high';
+	state.imageTracing = true;
+	const controller = new AbortController();
+	const popup = typeof _rapierProgressOpen === 'function'
+		? _rapierProgressOpen({label: 'Tracing picture', after: 500, cancel: () => controller.abort()})
+		: null;
+	try {
+		const waiting = _rapierPaintFlushRevision();
+		if (waiting) await waiting;
+		const ready = typeof _rapierPartReady === 'function' ? await _rapierPartReady('trace') : !!globalThis.RapierSvgTracePart;
+		controller.signal.throwIfAborted();
+		if (!ready || !globalThis.RapierSvgTracePart) throw new Error('Couldn’t load SVG trace.');
+		const sourceUrl = _rapierPaintShownAs.get(beforeRaster) || beforeRaster;
+		const traced = await globalThis.RapierSvgTracePart.traceSource(sourceUrl, {colors, detail}, {
+			signal: controller.signal,
+			progress: fraction => popup?.set(fraction),
+		});
+		controller.signal.throwIfAborted();
+		if (!state.open || state.session !== session || state.finishing) return false;
+		const live = _rapierDrawShapeById(shapeId);
+		if (!live || live.raster !== beforeRaster || live.locked) {
+			showToast('Picture changed. Try again.', 'info');
+			return false;
+		}
+		const parsed = globalThis.RapierSvgTracePart.svgToDrawShapes(traced.svg);
+		if (!parsed?.shapes?.length) throw new Error('No shapes found to trace.');
+		const gap = Math.max(16, Math.round(geom.w * 0.06));
+		const targetGeom = place === 'beside'
+			? {cx: geom.cx + geom.w + gap, cy: geom.cy, w: geom.w, h: geom.h}
+			: {cx: geom.cx, cy: geom.cy, w: geom.w, h: geom.h};
+		let createdIds = [];
+		const ok = await _rapierDrawCommand(() => {
+			const at = state.recipe.shapes.findIndex(row => row.id === shapeId);
+			if (at < 0) throw new Error('Picture not found.');
+			const used = new Set(state.recipe.shapes.flatMap(row => [row.id, row.group, row.paint?.group]).filter(Boolean));
+			const allocId = () => { let id; do { id = _rapierDrawNextId(); } while (used.has(id)); used.add(id); return id; };
+			let groupId = null;
+			if (parsed.shapes.length > 1) {
+				do { groupId = 'g' + _rapierDrawNextId(); } while (used.has(groupId));
+				used.add(groupId);
+			}
+			const added = _rapierDrawFitTracedShapes(parsed, targetGeom, () => allocId(), groupId);
+			if (!added.length) throw new Error('No shapes found to trace.');
+			createdIds = added.map(row => row.id);
+			if (place === 'beside') state.recipe.shapes.splice(at + 1, 0, ...added);
+			else state.recipe.shapes.splice(at, 1, ...added);
+			state.menuPane = null;
+			state.menuColour = false;
+			_rapierDrawSetSelection(createdIds);
+		});
+		if (ok && createdIds.length) {
+			_rapierDrawSetSelection(createdIds);
+			_rapierDrawMarkSelection();
+			_rapierDrawUpdateMenu();
+			_rapierDrawUpdateHandles();
+		}
+		return !!ok;
+	} catch (error) {
+		if (error?.name !== 'AbortError' && state.open && state.session === session) {
+			showToast(String(error?.message || 'Couldn’t trace the picture.'), 'error', null, error);
+		}
+		return false;
+	} finally {
+		popup?.end();
+		if (state.session === session) state.imageTracing = false;
+	}
+}
+
 _rapierDrawPart = Object.freeze({
 	state: _rapierDrawState, open: rapierOpenDraw, surface: _rapierDrawOpenSurface, edit: _rapierEditDrawing, onPicture: _rapierDrawOnPicture,
-	renderAll: _rapierDrawRenderAll, back: _rapierDrawHandleBack, leaveForClose: _rapierDrawLeaveForClose, overEditor: _rapierDrawOverEditor, history: _rapierDrawHistoryProject,
+	renderAll: _rapierDrawRenderAll, back: _rapierDrawHandleBack, backConsumes: _rapierDrawBackConsumes, leaveForClose: _rapierDrawLeaveForClose, overEditor: _rapierDrawOverEditor, history: _rapierDrawHistoryProject,
 	undo: _rapierDrawUndo, darkPaper: _rapierDrawDarkPaper, follow: _rapierDrawFollow, editingAsset: _rapierDrawEditingAsset,
-	changedSinceOpen: _rapierDrawChangedSinceOpen, selection: _rapierDrawSelection,
+	changedSinceOpen: _rapierDrawChangedSinceOpen, holdWatercolorOpen: _rapierWatercolorHoldOpen, selection: _rapierDrawSelection,
 	observe: options => _rapierPaintObserveDrawing(options),
 	finishPaint: _rapierPaintFinishKept, finishLiquid: _rapierDrawLiquidFinish,
 	keys: _rapierDrawPersonalKeys, applied: _rapierDrawPersonalApplied, fits: value => _rapierPaintAdoptFits(value),

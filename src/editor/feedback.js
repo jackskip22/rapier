@@ -1,4 +1,11 @@
 (() => {
+function _rapierMountFeedbackOverlay() {
+  if (document.getElementById('feedback-overlay') || typeof document.body?.append !== 'function') return;
+  const holder = document.createElement('template');
+  holder.innerHTML = '<dialog class="settings-overlay restore-modal-overlay" id="feedback-overlay" inert aria-hidden="true"\n     aria-labelledby="feedback-title">\n  <div class="settings-panel export-choice-panel feedback-panel">\n    <div class="settings-panel__body">\n      <div class="navigator-title-row">\n        <h2 id="feedback-title" class="settings-section__title">feedback</h2>\n        <button type="button" class="navigator-close" id="feedback-close" aria-label="close feedback">\n          <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>\n        </button>\n      </div>\n      <div class="feedback-kinds" role="radiogroup" aria-label="feedback type">\n        <label><input type="radio" name="feedback-kind" value="bug" checked><span>bug</span></label>\n        <label><input type="radio" name="feedback-kind" value="idea"><span>idea</span></label>\n        <label><input type="radio" name="feedback-kind" value="other"><span>other</span></label>\n      </div>\n      <label class="feedback-label" for="feedback-message">what would you like us to know?</label>\n      <textarea id="feedback-message" rows="5" maxlength="1600" placeholder="Tell us what happened or what could be better."></textarea>\n      <p class="feedback-help" id="feedback-explain">No account needed. Send opens your browser. Your report is recorded to help improve Rapier. Please avoid sensitive information.</p>\n      <p class="feedback-help" id="feedback-status" role="status" aria-live="polite"></p>\n      <div class="settings-action-row">\n        <button type="button" class="settings-action-btn" id="feedback-submit" disabled>send</button>\n      </div>\n    </div>\n  </div>\n</dialog>';
+  document.body.append(holder.content);
+}
+  _rapierMountFeedbackOverlay();
   const overlay = document.getElementById('feedback-overlay');
   const opener = document.getElementById('feedback-report-open');
   const close = document.getElementById('feedback-close');
@@ -36,13 +43,15 @@
     for (const value of utf8) bin += String.fromCharCode(value);
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
-  opener.addEventListener('click', () => {
+  const openFeedback = () => {
     status.dataset.error = '';
     status.textContent = '';
     closeDialog(_rapierUi.refs.settingsOverlay);
     openDialog(overlay, {panel: '.settings-panel', onEscape: () => closeDialog(overlay)});
     update();
-  });
+  };
+  opener.addEventListener('click', openFeedback);
+  globalThis._rapierFeedbackOpen = openFeedback;
   close.addEventListener('click', () => closeDialog(overlay));
   overlay.addEventListener('click', event => {
     if (event.target === overlay) closeDialog(overlay);
@@ -98,7 +107,11 @@
         const hostOpen = globalThis.RapierPlatform?.host?.externalOpen;
         let opened = false;
         if (typeof hostOpen === 'function') opened = await hostOpen(url) !== false;
-        else opened = !!window.open(url, '_blank', 'noopener,noreferrer');
+        else {
+          const tab = window.open(url, '_blank');
+          if (tab) { try { tab.opener = null; } catch (_) {} }
+          opened = !!tab;
+        }
         if (!opened) throw new Error('Could not open your browser. Your report is still here.');
         if (revision === attempt.revision)
           status.textContent = 'Browser opened. It will confirm when your report is received.';

@@ -5,7 +5,7 @@ import {createRequire} from 'node:module';
 import {entry, score} from './package.mjs';
 
 const [modules, pictures] = process.argv.slice(2), effort = Number(process.env.EFFORT ?? 3);
-const sharp = createRequire(join(modules, 'x.js'))('sharp'), {encode} = await entry(modules, '.');
+const sharp = createRequire(join(modules, 'x.js'))('sharp'), {encode} = await entry(modules, 'max');
 const scratch = await mkdtemp(join(tmpdir(), 'vite-bench-'));
 const look = async (reference, bytes, ext) => {
   const file = join(scratch, 'out' + ext);

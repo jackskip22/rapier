@@ -1,4 +1,5 @@
 import {fail, generation, errorCode} from './core.mjs';
+import {extractWikiEmbed} from '../links.mjs';
 let projection = null;
 export const currentOriginal = () => projection?.current() && projection.files.original?.(projection.authority) === projection.original
   ? projection?.original : null;
@@ -56,11 +57,16 @@ export async function prepareOriginal(folder, snapshot, files) {
     addressFrom: (path, url) => { current(); return folder.addressFrom(snapshot, path, url); },
     async embed(url, options) {
       current();
+      const rawUrl = String(url || ''), hash = rawUrl.indexOf('#');
+      let anchor = hash < 0 ? '' : rawUrl.slice(hash + 1);
+      try { anchor = decodeURIComponent(anchor); } catch {}
       const embedded = await folder.openRelative(snapshot, url, {...options, maxBytes: 65536});
       try {
         current();
         if (embedded.admittedBytes > 65536) throw fail('too_large');
-        return Object.freeze({text: embedded.text, displayPath: embedded.displayPath});
+        const text = anchor ? extractWikiEmbed(embedded.text, anchor) : embedded.text;
+        if (text === null) throw fail('missing_anchor');
+        return Object.freeze({text, displayPath: embedded.displayPath});
       } finally { await folder.closeDocument(embedded); }
     },
     async follow(url, options) {

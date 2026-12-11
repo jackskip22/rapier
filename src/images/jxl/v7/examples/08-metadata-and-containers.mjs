@@ -1,6 +1,6 @@
 import {feature, pixels, same, assert} from './helpers.mjs';
 export async function run({dist, observe}) {
-  const {encode} = await feature(dist), metadata = await feature(dist, 'metadata'), {inspect, edit} = metadata;
+  const {encode} = await feature(dist, 'max'), metadata = await feature(dist, 'metadata'), {inspect, edit} = metadata;
   const input = pixels(), original = await encode(input, {fidelity: 'exact', effort: 1});
   const xmp = '<x:xmpmeta xmlns:x="adobe:ns:meta/">A gift to the world — 世界</x:xmpmeta>';
   const supplied = new TextEncoder().encode(xmp);

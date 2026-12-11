@@ -5,7 +5,7 @@ import {inspectICC} from './color-info.mjs';
 import {exifOrientation} from './exif-orientation.mjs';
 import {prepareKernels, ensureKernels, pngRow} from './kernels.mjs';
 import {wasmRequired} from './capture-wasm-error.mjs';
-import {PNG_CHANNELS, pngWalk, pngColourStatement, inflate} from './png-chunks.mjs';
+import {PNG_CHANNELS, pngWalk, pngColourStatement, inflate, inflateRows} from './png-chunks.mjs';
 
 const refuse = message => { throw fault('JXL_INPUT', message); };
 const view = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -97,27 +97,47 @@ export function pngPassRows({width, height, depth, channels, interlace}) {
 async function png(bytes, maxPixels) {
   await pngRowKernels();
   const structure = await pngStructure(bytes, maxPixels), {width, height, depth, channels, expected, packed, colour, orientation} = structure;
-  const raw = await inflate(packed, expected), wide = depth === 16, bytesPerPixel = Math.max(1, (channels * depth) >> 3);
-  const result = wide ? new Uint16Array(width * height * 4) : new Uint8Array(width * height * 4), write = pngRows(structure, result);
-  let cursor = 0;
-  for (const [startX, startY, dx, dy, w, h, rowBytes] of pngPassRows(structure)) {
-    let previous = new Uint8Array(rowBytes), row = new Uint8Array(rowBytes);
-    for (let y = 0; y < h; y++) {
-      const filter = raw[cursor++];
-      if (filter > 4) refuse('PNG row filter: invalid (expected 0-4)');
-      unfilterRow(filter, raw, cursor, row, previous, rowBytes, bytesPerPixel);
-      cursor += rowBytes;
+  const wide = depth === 16, bytesPerPixel = Math.max(1, (channels * depth) >> 3);
+  let result, write;
+  const passes = pngPassRows(structure);
+  let pi = 0, y = 0, [startX, startY, dx, dy, w, h, rowBytes] = passes[0] ?? [0, 0, 1, 1, 0, 0, 0];
+  let previous = new Uint8Array(rowBytes), row = new Uint8Array(rowBytes), line = new Uint8Array(1 + rowBytes), fill = 0;
+  await inflateRows(packed, expected, chunk => {
+    if (!result) {
+      result = wide ? new Uint16Array(width * height * 4) : new Uint8Array(width * height * 4);
+      write = pngRows(structure, result);
+    }
+    let at = 0;
+    while (at < chunk.length) {
+      const need = 1 + rowBytes - fill, take = Math.min(need, chunk.length - at);
+      if (fill === 0 && take === 1 + rowBytes) {
+        const filter = chunk[at];
+        if (filter > 4) refuse('PNG row filter: invalid (expected 0-4)');
+        unfilterRow(filter, chunk, at + 1, row, previous, rowBytes, bytesPerPixel);
+      } else {
+        line.set(chunk.subarray(at, at + take), fill);
+        if (fill + take < 1 + rowBytes) { fill += take; break; }
+        const filter = line[0];
+        if (filter > 4) refuse('PNG row filter: invalid (expected 0-4)');
+        unfilterRow(filter, line, 1, row, previous, rowBytes, bytesPerPixel);
+        fill = 0;
+      }
+      at += take;
       write(row, w, startX, startY, dx, dy, y);
       [previous, row] = [row, previous];
+      if (++y === h && ++pi < passes.length) {
+        [startX, startY, dx, dy, w, h, rowBytes] = passes[pi];
+        y = 0; previous = new Uint8Array(rowBytes); row = new Uint8Array(rowBytes); line = new Uint8Array(1 + rowBytes);
+      }
     }
-  }
+  });
   return {data: result, width, height, bitDepth: wide ? 16 : 8, sampleFormat: 'uint', ...colour, alphaPremultiplied: false, ...(orientation > 1 && {orientation})};
 }
 
-async function read(input, reader) {
+async function read(input, reader, owned = false) {
   try {
     if (!(input instanceof Uint8Array) && !(input instanceof ArrayBuffer) || input.byteLength === 0) refuse('input: nonempty Uint8Array or ArrayBuffer');
-    const bytes = input instanceof ArrayBuffer ? new Uint8Array(input.slice(0)) : new Uint8Array(input);
+    const bytes = input instanceof ArrayBuffer ? new Uint8Array(owned ? input : input.slice(0)) : owned ? input : new Uint8Array(input);
     return await reader(bytes);
   } catch (error) {
     if (outOfMemory(error)) throw Object.assign(fault('JXL_MEMORY', `out of memory${hostWords(error)}`), {cause: error});
@@ -125,12 +145,12 @@ async function read(input, reader) {
   }
 }
 const isPNG = bytes => bytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((value, i) => bytes[i] === value);
-export function readSource(input, {maxPixels} = {}) {
+export function readSource(input, {maxPixels, owned = false} = {}) {
   return read(input, bytes => {
     if (isPNG(bytes)) return png(bytes, maxPixels);
     refuse('not PNG: use jpegxl/hdr for EXR or HDR');
-  });
+  }, owned);
 }
-export function readPNG16(input, {maxPixels} = {}) {
-  return read(input, bytes => { if (isPNG(bytes)) return png(bytes, maxPixels); refuse('not PNG'); });
+export function readPNG16(input, {maxPixels, owned = false} = {}) {
+  return read(input, bytes => { if (isPNG(bytes)) return png(bytes, maxPixels); refuse('not PNG'); }, owned);
 }

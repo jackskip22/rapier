@@ -17,7 +17,7 @@ export async function challengeFor(verifier, digest = bytes => crypto.subtle.dig
 	return b64url(hash);
 }
 function redirectCheck(value) {
-	let url; try { url = new URL(value); } catch { refuse('redirect', 'the exact registered redirect URI is required'); }
+	const url = URL.parse(value); if (!url) refuse('redirect', 'the exact registered redirect URI is required');
 	const https = url.protocol === 'https:';
 	const loopback = url.protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(url.hostname);
 	const native = /^[a-z][a-z0-9+.-]*\.[a-z0-9+.-]+:$/.test(url.protocol) || url.protocol === 'msauth:' || url.protocol === 'ms-app:';
@@ -49,7 +49,7 @@ export function readTokenRedirect(fragment, expectedState, provider, scope, onTo
 	if (!/^[A-Za-z0-9_-]{32,128}$/.test(expectedState || '') || params.getAll('state').length !== 1 || params.get('state') !== expectedState) refuse('state', "the redirect did not carry this sign-in's own state");
 	for (const key of ['access_token', 'token_type', 'expires_in', 'scope', 'error', 'error_description']) if (params.getAll(key).length > 1) refuse('redirect', 'the redirect repeated an authorization field');
 	if (params.has('error') && params.has('access_token')) refuse('redirect', 'the redirect contains both a token and an error');
-	if (params.has('error')) refuse('denied', params.get('error_description') || params.get('error'));
+	if (params.has('error')) refuse('denied', 'sign-in was not completed. try signing in again.');
 	const expires = params.get('expires_in');
 	const token = readToken({access_token: params.get('access_token') ?? undefined, token_type: params.get('token_type') ?? undefined,
 		expires_in: /^[1-9][0-9]{0,8}$/.test(expires || '') ? Number(expires) : NaN, ...(params.has('scope') ? {scope: params.get('scope')} : {})}, provider, scope, null, onToken);
@@ -62,7 +62,8 @@ export function readRedirect(search, expectedState) {
 	if (!/^[A-Za-z0-9_-]{32,128}$/.test(expectedState || '') || params.getAll('state').length !== 1 || params.get('state') !== expectedState) refuse('state', "the redirect did not carry this sign-in's own state");
 	for (const key of ['code', 'error', 'error_description', 'iss']) if (params.getAll(key).length > 1) refuse('redirect', 'the redirect repeated an authorization field');
 	if (params.has('error') && params.has('code')) refuse('redirect', 'the redirect contains both a code and an error');
-	if (params.has('error')) refuse('denied', params.get('error_description') || params.get('error'));
+	if (['access_token', 'refresh_token', 'id_token'].some(name => params.has(name))) refuse('redirect', 'the redirect carried a token it was not asked for');
+	if (params.has('error')) refuse('denied', 'sign-in was not completed. try signing in again.');
 	const code = params.get('code');
 	if (!code || /[\x00-\x1f\x7f]/.test(code)) refuse('code', 'the redirect carried no valid authorization code');
 	return code;
@@ -94,10 +95,19 @@ export async function postForm(http, endpoint, fields, {authorization, empty = f
 	if (response.status < 200 || response.status >= 300) throw rejection(response);
 	return empty ? true : jsonBody(response);
 }
+function oauthRejection(provider, response) {
+	if (response.status === 401) return providerError(provider, response, 'auth');
+	if (response.status === 429) return providerError(provider, response, 'rate');
+	if (response.status >= 500) return providerError(provider, response, 'server');
+	if (response.status === 400) {
+		try { if (jsonBody(response)?.error === 'invalid_grant') return providerError(provider, response, 'auth'); } catch {}
+	}
+	return providerError(provider, response);
+}
 export function oauthIO(options, provider) {
 	clientCheck(options); const http = createHTTP(options);
 	return Object.freeze({pause: http.pause, post: (endpoint, fields, settings = {}) =>
-		postForm(http, endpoint, fields, {...settings, rejection: response => providerError(provider, response)})});
+		postForm(http, endpoint, fields, {...settings, rejection: response => oauthRejection(provider, response)})});
 }
 export function grantCode(code, verifier) {
 	if (typeof code !== 'string' || !code || /[\x00-\x1f\x7f]/.test(code)) refuse('code', 'the authorization code is required');
@@ -114,10 +124,11 @@ export async function pendingSignIn(options, authorize, exchange) {
 	let consumed = false;
 	return Object.freeze({url, async finish(callbackURL) {
 		if (consumed) refuse('replay', 'this sign-in return has already been consumed');
-		let callback; try { callback = new URL(callbackURL); } catch { refuse('redirect', 'the full callback URL is required'); }
+		const callback = URL.parse(callbackURL); if (!callback) refuse('redirect', 'the full callback URL is required');
 		const expected = new URL(options.redirectUri);
 		if (callback.protocol !== expected.protocol || callback.host !== expected.host || callback.pathname !== expected.pathname || callback.hash || callback.username || callback.password) refuse('redirect', 'the callback is not this sign-in\'s registered redirect');
-		const code = readRedirect(callback.search, state);
+		let code;
+		try { code = readRedirect(callback.search, state); } catch (error) { if (error?.code !== 'state') consumed = true; throw error; }
 		consumed = true;
 		return exchange({code, verifier});
 	}});

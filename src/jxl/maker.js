@@ -4,7 +4,6 @@
 	const QUALITY_WORDS = Object.freeze({high: 'High', veryhigh: 'Very high', lossless: 'Lossless'});
 	const SIZE_WORDS = Object.freeze({first: 'First', largest: 'Largest', smallest: 'Smallest'});
 	const FIT_WORDS = Object.freeze({contain: 'Fit', cover: 'Fill', none: 'Original'});
-	const RATES = Object.freeze([10, 15, 24, 30]), SIDES = Object.freeze([320, 480, 720, 1280, 1920]);
 	const SLOP = 6, HOLD = 380;
 	const make = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
 	const size = bytes => bytes < 1024 ? bytes + ' B' : bytes < 1048576 ? (bytes / 1024).toFixed(bytes < 10240 ? 1 : 0) + ' KB' : (bytes / 1048576).toFixed(bytes < 10485760 ? 2 : 1) + ' MB';
@@ -46,8 +45,6 @@
 		head.append(ring); seek.append(track, head, input);
 		const show = () => seek.style.setProperty('--seek-frac', String((Number(input.value) - Number(input.min)) / (Number(input.max) - Number(input.min) || 1)));
 		input.addEventListener('input', show);
-		input.addEventListener('pointerdown', () => seek.classList.add('rapier-draw-seek--active'));
-		for (const event of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) input.addEventListener(event, () => seek.classList.remove('rapier-draw-seek--active'));
 		show();
 		return {seek, input, show};
 	}
@@ -68,22 +65,10 @@
 	function build() {
 		const root = make('div', 'rapier-jxl-maker'), fold = make('div', 'rapier-jxl-view__fold');
 		const note = make('p', 'rapier-jxl-view__note rapier-jxl-view__note--center');
-		note.append(document.createTextNode(C.LOCAL_NOTE[0]), document.createElement('br'), document.createTextNode(C.LOCAL_NOTE[1]));
+		if (typeof _rapierConverterAlone === 'function' && _rapierConverterAlone()) note.hidden = true; else note.append(document.createTextNode(C.LOCAL_NOTE[0]));
 		const pick = make('label', 'settings-action-btn rapier-jxl-view__pick'), input = make('input');
 		pick.append(C.pickLabel(make('span')), input);
-		input.type = 'file'; input.accept = 'image/*,video/*,.heic,.heif'; input.multiple = true;
-
-		const clip = make('div', 'rapier-jxl-maker__clip'), clipVideo = make('video', 'rapier-jxl-maker__video');
-		clipVideo.muted = true; clipVideo.playsInline = true; clipVideo.preload = 'auto'; clipVideo.disablePictureInPicture = true; clipVideo.loop = false;
-		const clipName = make('div', 'rapier-jxl-view__row-name'), clipNote = make('div', 'rapier-jxl-view__row-note');
-		const start = seeker('Start', 0, 1, 0.01, 0), end = seeker('End', 0, 1, 0.01, 1), startAt = make('output', 'rapier-jxl-view__effort-level'), endAt = make('output', 'rapier-jxl-view__effort-level');
-		const startRow = make('div', 'rapier-jxl-view__effort'), endRow = make('div', 'rapier-jxl-view__effort');
-		startRow.append(make('span', 'rapier-jxl-maker__label', 'Start'), start.seek, startAt); endRow.append(make('span', 'rapier-jxl-maker__label', 'End'), end.seek, endAt);
-		const rate = switcher('Frames a second', RATES, value => String(value), 30), side = switcher('Longer side', SIDES, value => String(value), 720);
-		const take = make('button', 'settings-action-btn rapier-jxl-view__all', 'Add frames'), drop = make('button', 'settings-action-btn rapier-jxl-view__all', 'Cancel');
-		take.type = drop.type = 'button';
-		clip.append(clipName, clipVideo, clipNote, startRow, endRow, part('Frames a second', rate.group), part('Longer side', side.group), row(drop, take));
-		clip.hidden = true;
+		input.type = 'file'; input.accept = 'image/*,video/*,.mkv,.mov,.heic,.heif'; input.multiple = true;
 
 		const strip = make('div', 'rapier-jxl-maker__strip');
 		strip.setAttribute('role', 'listbox'); strip.setAttribute('aria-multiselectable', 'true'); strip.setAttribute('aria-label', 'Frames'); strip.tabIndex = 0;
@@ -139,13 +124,13 @@
 		const download = make('button', 'settings-action-btn rapier-jxl-view__all', 'Download');
 		download.type = 'button'; download.hidden = true;
 
-		fold.append(note, pick, clip, edit, canvasPart, quality, effortPart, go, line, status, cancel, preview, download, _rapierToolFooter('/jxl', 'rapier-jxl', 'rapier-jxl', false, C.LINKS.slice(2)));
+		fold.append(note, pick, edit, canvasPart, quality, effortPart, go, line, status, cancel, preview, download, _rapierToolFooter('/jxl', 'rapier-jxl', 'rapier-jxl', false, C.LINKS.slice(2)));
 		const more = make('section', 'rapier-jxl-view__more'), moreTitle = make('h2', 'rapier-jxl-view__title', M.ANSWERS.title);
 		moreTitle.id = 'rapier-jxl-maker-answers'; more.setAttribute('aria-labelledby', moreTitle.id);
 		more.append(moreTitle);
 		for (const [question, answer] of M.ANSWERS.items) more.append(make('h3', 'rapier-jxl-maker__question', question), make('p', 'rapier-jxl-view__note', answer));
 		root.append(fold, more, _rapierToolAlso('/jxl'));
-		return {root, input, pick, clip, clipVideo, clipName, clipNote, start, end, startAt, endAt, rate, side, take, drop, edit, strip, sum, actions, from, to, every, choose, everything, delay, loops,
+		return {root, input, pick, edit, strip, sum, actions, from, to, every, choose, everything, delay, loops,
 			canvasPart, sizes, fits, scales, aligns, modes, effort, level, go, line, status, cancel, preview, before, beforeCanvas, beforeNote, after, afterSlot, afterNote, download,
 			frames: [], history: [], future: [], selected: new Set(), anchor: 0, sources: [], waiting: [], settings: {size: 'first', scale: 1, fit: 'contain', align: [0.5, 0.5]},
 			mode: 'lossless', modeChosen: false, effortValue: C.EFFORT.start, result: null, controller: null, thumbs: new WeakMap(), cells: new Map()};
@@ -170,16 +155,19 @@
 		for (const file of M.byName(files)) self.waiting.push(file);
 		if (self.reading) return;
 		self.reading = true;
+		const notes = [];
+		self.batchNotes = notes;
 		try {
 			while (self.waiting.length && self.live) {
 				const file = self.waiting.shift();
 				try { await addOne(self, file); }
 				catch (error) {
-					if (error?.name === 'AbortError') { say(self, 'Canceled'); continue; }
-					say(self, file.name + ': ' + (C.exhausted(error) ? 'this device ran out of memory' : C.refusal(error, file)));
+					if (error?.name === 'AbortError') { notes.push('Canceled'); say(self, notes.join(' · ')); continue; }
+					notes.push(file.name + ': ' + (C.exhausted(error) ? 'this device ran out of memory' : C.refusal(error, file)));
+					say(self, notes.join(' · '));
 				}
 			}
-		} finally { self.reading = false; working(self, false); }
+		} finally { self.batchNotes = null; self.reading = false; working(self, false); if (notes.length) say(self, notes.join(' · ')); }
 	}
 	async function addOne(self, file) {
 		const head = new Uint8Array(await file.slice(0, 64).arrayBuffer());
@@ -196,7 +184,7 @@
 				const pictures = [];
 				for (const frame of read.frames) pictures.push(M.frameOf(await pictureOf(frame.data, read.width, read.height), frame.duration));
 				read.frames.length = 0;
-				source(self, file, animated === 'image/gif' ? 'GIF' : animated === 'image/png' ? 'APNG' : 'WebP', read.loops);
+				source(self, file, animated === 'image/gif' ? 'GIF' : animated === 'image/png' ? 'APNG' : animated === 'image/avif' ? 'AVIF' : 'WebP', read.loops);
 				append(self, pictures, read.cut ? file.name + ': first ' + pictures.length + ' of ' + read.total + ' frames, to fit this device' : '');
 				return;
 			}
@@ -214,46 +202,35 @@
 	}
 
 	async function clipOf(self, file) {
-		self.clipFile = file;
-		const url = URL.createObjectURL(file);
-		self.clipUrl && URL.revokeObjectURL(self.clipUrl); self.clipUrl = url;
-		self.clipVideo.src = url; self.clipName.textContent = file.name; self.clip.hidden = false; self.pick.hidden = true;
-		await new Promise((resolve, reject) => { self.clipVideo.onloadedmetadata = resolve; self.clipVideo.onerror = () => reject(shownError('This browser cannot play this video.')); });
-		let length = self.clipVideo.duration;
-		if (!Number.isFinite(length)) { self.clipVideo.currentTime = 1e9; await new Promise(resolve => { self.clipVideo.onseeked = resolve; }); length = self.clipVideo.duration; self.clipVideo.currentTime = 0; }
-		self.clipLength = length;
-		for (const each of [self.start, self.end]) { each.input.max = String(length); each.input.step = String(Math.min(0.1, length / 100)); }
-		self.start.input.value = '0'; self.end.input.value = String(Math.min(length, M.SECONDS)); self.start.show(); self.end.show();
-		clipWords(self);
-		await new Promise(resolve => { self.clipDone = resolve; });
-	}
-	const clock = seconds => (seconds < 60 ? seconds.toFixed(1) : Math.floor(seconds / 60) + ':' + (seconds % 60).toFixed(1).padStart(4, '0')) + ' s';
-	function clipWords(self) {
-		const a = Number(self.start.input.value), b = Number(self.end.input.value);
-		self.startAt.textContent = clock(a); self.endAt.textContent = clock(b);
-		const plan = M.videoPlan(self.clipVideo.videoWidth, self.clipVideo.videoHeight, Math.max(0, b - a), {fps: self.clipRate || 30, longSide: self.clipSide || 720, budget: Math.max(0, M.FRAME_PIXELS - held(self))});
-		self.clipNote.textContent = size(self.clipFile.size) + ' · ' + Math.max(1, Math.ceil(plan.seconds * plan.fps)) + ' frames at ' + plan.width + ' × ' + plan.height + (plan.cut ? ' · first ' + plan.seconds.toFixed(1) + ' s, to fit this device' : '');
-	}
-	async function takeClip(self) {
-		const file = self.clipFile, startAt = Number(self.start.input.value), endAt = Number(self.end.input.value);
-		self.clip.hidden = true; self.pick.hidden = false; self.clipVideo.pause();
-		working(self, true, 'Playing ' + file.name);
+		await complete(self);
+		if (typeof RapierParts !== 'undefined' && RapierParts.has('mediabunny')) await RapierParts.need('mediabunny').catch(() => {});
+		if (!self.live) return;
+		const trim = globalThis.RapierVideoTrim;
+		if (!trim?.openVideoTrim) throw shownError('Not made: needs JPEG XL complete');
+		const choice = await trim.openVideoTrim(file, {
+			mediabunny: globalThis._rapierMediabunnyPart?.Mediabunny || null,
+			credit: {prefix: 'powered by ', label: 'shrinker.video', href: 'https://shrinker.video'},
+			onReady: handle => { self.trimClose = () => handle.sheet.close('dismiss'); },
+		});
+		self.trimClose = null;
+		if (!choice || !self.live) return;
+		working(self, true, 'Reading ' + file.name);
 		const signal = (self.controller = new AbortController()).signal;
-		try {
-			await complete(self);
-			const read = await M.readVideo(file, {signal, start: startAt, end: endAt, fps: self.clipRate || 30, longSide: self.clipSide || 720, budget: Math.max(0, M.FRAME_PIXELS - held(self)), say: text => say(self, file.name + ' · ' + text), progress: value => progressTo(self, value)});
-			const frames = [];
-			for (const frame of read.frames) frames.push(M.frameOf(await pictureOf(frame.data, read.width, read.height), frame.duration));
-			read.frames.length = 0;
-			source(self, file, 'Video');
-			append(self, frames, (read.sound ? file.name + ': sound dropped' : '') + (read.cut ? (read.sound ? ' · ' : file.name + ': ') + 'cut to fit this device' : ''));
-		} finally { endClip(self); }
-	}
-	function endClip(self) {
-		self.clipVideo.removeAttribute('src'); self.clipVideo.load();
-		if (self.clipUrl) URL.revokeObjectURL(self.clipUrl);
-		self.clipUrl = null; self.clipFile = null; self.clip.hidden = true; self.pick.hidden = false;
-		const done = self.clipDone; self.clipDone = null; done?.();
+		const read = await M.readVideo(file, {
+			signal,
+			start: choice.start,
+			end: choice.end,
+			width: choice.width,
+			height: choice.height,
+			budget: Math.max(0, M.FRAME_PIXELS - held(self)),
+			say: text => say(self, file.name + ' · ' + text),
+			progress: value => progressTo(self, value),
+		});
+		const frames = [];
+		for (const frame of read.frames) frames.push(M.frameOf(await pictureOf(frame.data, read.width, read.height), frame.duration));
+		read.frames.length = 0;
+		source(self, file, 'Video');
+		append(self, frames, (read.sound ? file.name + ': sound dropped' : '') + (read.cut ? (read.sound ? ' · ' : file.name + ': ') + 'cut to fit this device' : ''));
 	}
 
 	async function complete(self) {
@@ -277,7 +254,8 @@
 	}
 	function append(self, frames, words = '') {
 		commit(self, [...self.frames, ...frames], new Set());
-		say(self, words);
+		if (words && self.batchNotes) self.batchNotes.push(words);
+		say(self, self.batchNotes?.length ? self.batchNotes.join(' · ') : words);
 	}
 	function changed(self) {
 		drawStrip(self);
@@ -476,6 +454,7 @@
 			self.result = {blob, url: URL.createObjectURL(blob), key, size: made.length, before, exact: lossless && M.exactOf(self.frames, self.settings)};
 			await showResult(self, made);
 			say(self, '');
+			document.getElementById?.('sr-live')?.replaceChildren?.(document.createTextNode('Converted ' + (self.afterNote.textContent || 'animated JPEG XL')));
 		} catch (error) {
 			say(self, error?.name === 'AbortError' ? 'Canceled' : C.exhausted(error) ? 'This device ran out of memory. Try fewer frames or a smaller scale.' : C.refusal(error));
 		} finally { self.making = false; working(self, false); self.go.disabled = !M.timeline(self.frames).count; }
@@ -556,7 +535,7 @@
 		const files = event => {
 			if (bound.tab === 'still') return;
 			const taker = bound.tab === 'animated' ? bound.maker : bound.tab === 'glitch' ? bound.glitch : null, pick = taker?.pick;
-			const list = event.type === 'paste' ? [...event.clipboardData?.files || []].filter(file => /^(image|video)\//.test(file.type)) : [...event.dataTransfer?.files || []];
+			const list = event.type === 'paste' ? C.pastedFiles(event.clipboardData) : [...event.dataTransfer?.files || []];
 			if (event.type === 'dragover') { if (event.dataTransfer?.types.includes('Files')) { event.preventDefault(); event.stopPropagation(); pick?.toggleAttribute('data-over', true); } return; }
 			if (event.type === 'dragleave') { if (!root.contains(event.relatedTarget)) pick?.removeAttribute('data-over'); event.stopPropagation(); return; }
 			if (!list.length) return;
@@ -584,15 +563,9 @@
 		const self = build();
 		self.host = host; self.live = true; self.completeState = {};
 		panel.append(self.root);
-		for (const each of [self.rate, self.side, self.sizes, self.fits, self.scales, self.modes]) _rapierSwitchSlide(each.group);
+		for (const each of [self.sizes, self.fits, self.scales, self.modes]) _rapierSwitchSlide(each.group);
 		self.input.addEventListener('change', () => { add(self, [...self.input.files]); self.input.value = ''; });
 		self.cancel.addEventListener('click', () => { self.controller?.abort(); self.waiting.length = 0; });
-		const startMoved = () => { if (Number(self.start.input.value) > Number(self.end.input.value) - 0.1) { self.end.input.value = String(Math.min(self.clipLength, Number(self.start.input.value) + 0.1)); self.end.show(); } self.clipVideo.currentTime = Number(self.start.input.value); clipWords(self); };
-		const endMoved = () => { if (Number(self.end.input.value) < Number(self.start.input.value) + 0.1) { self.start.input.value = String(Math.max(0, Number(self.end.input.value) - 0.1)); self.start.show(); } self.clipVideo.currentTime = Number(self.end.input.value); clipWords(self); };
-		self.start.input.addEventListener('input', startMoved); self.end.input.addEventListener('input', endMoved);
-		self.rate.on(value => { self.clipRate = value; clipWords(self); }); self.side.on(value => { self.clipSide = value; clipWords(self); });
-		self.take.addEventListener('click', () => { takeClip(self).catch(error => say(self, error?.name === 'AbortError' ? 'Canceled' : C.exhausted(error) ? 'This device ran out of memory.' : C.refusal(error, self.clipFile))).finally(() => working(self, false)); });
-		self.drop.addEventListener('click', () => endClip(self));
 		self.strip.addEventListener('pointerdown', event => press(self, event));
 		self.strip.addEventListener('keydown', event => keys(self, event));
 		self.strip.addEventListener('contextmenu', event => { if (event.target.closest('.rapier-jxl-maker__frame')) event.preventDefault(); });
@@ -624,10 +597,9 @@
 	}
 	function unmount(self) {
 		self.live = false;
-		self.controller?.abort(); cancelAnimationFrame(self.raf);
+		self.trimClose?.(); self.controller?.abort(); cancelAnimationFrame(self.raf);
 		if (self.result) URL.revokeObjectURL(self.result.url);
 		self.shown?.end();
-		if (self.clipUrl) URL.revokeObjectURL(self.clipUrl);
 		for (const frame of [...self.frames, ...self.history.flat()]) frame.picture.show?.close?.();
 		self.frames = []; self.history = []; self.future = [];
 		self.root.remove();

@@ -5,13 +5,14 @@ import { FIND_KINDS } from './structure-request.mjs';
 import {PREFERENCE_DEFINITIONS} from '../shell/preferences.mjs';
 import {EDITOR_LIMITS, EDITOR_ACTIONS, EDITOR_PLUGINS, EDITOR_COPY_FORMATS, PREFERENCE_SCHEMAS} from './editor.mjs';
 import {MAX_TEXT_BYTES} from '../kit/limits.mjs';
+import {HUMAN_MESSAGE_CODE_POINTS, count} from './human-message.mjs';
+export {HUMAN_MESSAGE_CODE_POINTS, clipHumanMessage} from './human-message.mjs';
 
 export {MAX_TEXT_BYTES};
 export const MAX_EXPORT_BYTES = 16 * 1024 * 1024;
 export const MAX_FILENAME_CHARS = 256;
 export const UI_RESOURCE = `ui://rapier/editor-${VERSION}.html`;
 const string = (maxLength = 256, description) => ({type: 'string', maxLength, ...(description ? {description} : {})});
-
 const text = string(MAX_TEXT_BYTES);
 const editText = string(262144);
 const ref = string(128);
@@ -19,7 +20,6 @@ const act_id = string(256);
 const operationId = {...string(128), minLength: 1};
 const turn_id = {...string(160), minLength: 1, pattern: '\\S'};
 const integer = (minimum, maximum) => ({type: 'integer', minimum, maximum});
-
 const object = (properties = {}, required = []) => ({type: 'object', properties, required, additionalProperties: false});
 const present = key => ({properties: {[key]: {}}, required: [key]});
 const authoredObject = (properties, required = []) => ({...object(properties, required), 'x-rapier-strict': true});
@@ -51,10 +51,9 @@ const within = string(128);
 const editBatch = object({edits: {type: 'array', minItems: 1, maxItems: 16, items: object({
   context_handle: ref, text: editText, placement: {type: 'string', enum: ['replace', 'before', 'after']}}, ['context_handle', 'text'])},
   label: string(120), note: string(240), turn_id}, ['edits']);
-const EXPORT_FORMATS = ['markdown', 'html', 'txt', 'page', 'docx', 'pdf'];
+const EXPORT_FORMATS = ['markdown', 'html', 'txt', 'page', 'docx', 'pdf', 'svg'];
 const document = string(64);
 export const RESULT_SCHEMA = {type: 'object', properties: {outcome: {type: 'string'}, reason: {type: 'string'}}, additionalProperties: true};
-const count = {type: 'integer', minimum: 0};
 const flag = {type: 'boolean'};
 const rows = item => ({type: 'array', items: item});
 const drawingId = {...string(64), minLength: 1, pattern: '^[A-Za-z0-9_-]+$'};
@@ -124,7 +123,6 @@ const drawDials = object({background: dial(['object', 'null'], {additionalProper
   frame: {...object({x: {type: 'number', minimum: -65536, maximum: 65536}, y: {type: 'number', minimum: -65536, maximum: 65536}, w: {type: 'number', minimum: 1, maximum: 65536}, h: {type: 'number', minimum: 1, maximum: 65536}}, ['x', 'y', 'w', 'h']), type: ['object', 'null']},
   light: {type: 'number'}, smooth: integer(0, 100), nib: integer(2, 24)});
 const drawShapesPatch = object({set: drawDials, add: {type: 'array', maxItems: 128, items: record}, replace: {type: 'array', maxItems: 128, items: record}, remove: {...ids, items: drawingId}});
-
 const svgValueMap = (names, numeric = false) => ({type: 'object', minProperties: 1, maxProperties: 64,
   propertyNames: names ? {type: 'string', enum: names} : {type: 'string', pattern: '^[A-Za-z_][A-Za-z0-9_.:-]*$'},
   additionalProperties: {type: numeric ? ['string', 'number', 'null'] : ['string', 'null'], maxLength: 16384}});
@@ -172,7 +170,6 @@ const readTarget = {oneOf: [target('source', locator), target('drawing', {...loc
   {...target('comparison', {context_handle: ref, change_id: ref}), oneOf: [{...present('context_handle'), not: present('change_id')}, {...present('change_id'), not: present('context_handle')}]}, target('return', {return_id: ref, start: range.start}, ['return_id'])]};
 const noteRef = {...string(160), minLength: 1};
 const foreground = object({binding: string(256), generation: integer(0, Number.MAX_SAFE_INTEGER)}, ['binding', 'generation']);
-
 export const TOOLS = Object.freeze([
   documentTool('editor.set_view', 'Set the editor view', 'Request formatted, source or Notes view. Later human navigation wins. Inspect the presentation receipt.', 'view', SET_VIEW_SCHEMA),
   documentTool('editor.set_preferences', 'Set a device preference', 'Change one permitted device preference. Returns previous/current values and supersession. Human-only controls are excluded.', 'write', SET_PREFERENCES_SCHEMA),
@@ -216,7 +213,6 @@ export const TOOLS = Object.freeze([
   documentTool('notes.history', 'List retained note versions', 'List retained version metadata with completeness. Use notes.read to inspect bytes. Listing does not restore them.', 'read', object({note_ref: noteRef, cursor, limit: integer(1, Number.MAX_SAFE_INTEGER)}, ['note_ref'])),
   documentTool('notes.sync', 'Sync configured Notes', 'Run the existing Notes connection. Report partial/skipped/conflict facts. Never sign in or enroll implicitly.', 'write', object({action: {type: 'string', const: 'now'}}, ['action'])),
 ]);
-
 const editorKey = string(512);
 const revision = integer(0, Number.MAX_SAFE_INTEGER);
 const canonicalSplice = object({pos: integer(0, MAX_TEXT_BYTES), removed: text, inserted: text}, ['pos', 'removed', 'inserted']);
@@ -257,7 +253,7 @@ export const HOST_TOOLS = Object.freeze([
   {...tool('document.material_ack', 'Return prepared material', "Supplies private rendered pixels or a material sample and resumes the authorized operation. Prepared drawing or Undo may then commit.", 'write', object({document, editorKey, expectedRevision: revision, materialId: ref,
     fact: object({kind: {type: 'string', const: 'material'}, documentId: string(256), revision, job: {...string(64), pattern: '^[a-f0-9]{64}$'}, outcome: {type: 'string', enum: ['ok', 'refused']}, value: record, reason: string(128)}, ['kind', 'documentId', 'revision', 'job', 'outcome'])}, ['document', 'editorKey', 'expectedRevision', 'materialId', 'fact'])), visibility: ['app']},
   {...tool('document.editor_ack', 'Return an editor receipt', "Records the editor's receipt for one exact preference or device request, including the person's later choice of a preference.", 'write', object({document, editorKey, expectedRevision: revision, editorId: ref, fact: editorFact}, ['document', 'editorKey', 'expectedRevision', 'editorId', 'fact'])), visibility: ['app']},
-  {...tool('document.human_message', 'Send the person\'s message', "Carries the words the person typed in the agent row, with the selection or drawing they pointed at and its revision, to the connected agent: a waiting ask returns them, otherwise the agent's next read. Never written into the document.", 'write', object({document, editorKey, text: {...string(2000), minLength: 1}, referent: {type: ['object', 'null'], additionalProperties: true}}, ['document', 'editorKey', 'text'])), visibility: ['app']},
+  {...tool('document.human_message', 'Send the person\'s message', "Carries the words the person typed in the agent row, with the selection or drawing they pointed at and its revision, to the connected agent: a waiting ask returns them, otherwise the agent's next read. Never written into the document.", 'write', object({document, editorKey, text: {...string(HUMAN_MESSAGE_CODE_POINTS), minLength: 1}, referent: {type: ['object', 'null'], additionalProperties: true}}, ['document', 'editorKey', 'text'])), visibility: ['app']},
   {...tool('document.view_ack', 'Acknowledge editor presentation', "Records whether the editor presented or refused a requested passage or difference, and when a shown pointer ends.", 'write', object({document, editorKey, expectedRevision: revision, viewId: ref, status: {type: 'string', enum: ['presented', 'refused', 'expired']}, reason: string(160)}, ['document', 'editorKey', 'expectedRevision', 'viewId', 'status'])), visibility: ['app']},
   {...tool('document.rotate_capability', 'Disconnect agents', "Revokes existing agent access to the workspace when the person disconnects agents, preserving its content, history and collaboration controls. The replacement document value returns sealed to the editor, which shares it again when the person chooses. Every paired browser but the one asking is unpaired.", 'destructive', object({document, editorKey}, ['document', 'editorKey'])), visibility: ['app']},
   tool('editor.pair', 'Pair a browser', 'Submit the person-provided browser code. Owner approval and target-browser ALLOW remain human decisions. See the device guide.', 'destructive', object({document, code: {...string(4), pattern: '^[A-Za-z]{4}$'}}, ['document', 'code'])),
@@ -266,9 +262,11 @@ export const HOST_TOOLS = Object.freeze([
   {...tool('document.pair_status', 'Manage browser pairing', "Returns pairing state or collects allow/cancel. Owner approval and the target browser's allow are required before issuing browser access. Polling grants no session.", 'destructive', object({document, decision: {type: 'string', enum: ['allow', 'cancel']}}, ['document'])), visibility: ['app']},
   {...tool('document.delete', 'Delete this workspace', "Permanently deletes the workspace and its history when the person chooses Delete in the editor.", 'destructive', object({document, editorKey}, ['document', 'editorKey'])), visibility: ['app']},
 ]);
-
 export const getTool = name => TOOLS.find(entry => entry.name === name) || HOST_TOOLS.find(entry => entry.name === name);
 export const MARK = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.33" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6h3v8M5.5 14h6M8.5 9.5C8.5 7.3 10 6 12.3 6h2.2v1.5"/></svg>';
-export const ICONS = Object.freeze([{src: 'data:image/svg+xml;base64,' + btoa(MARK), mimeType: 'image/svg+xml', sizes: ['any']}]);
-
+const MARK_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAAAAACPAi4CAAAA0ElEQVR42mNgGAWjYBSMAlqBWW/ewsCzGpAAW0D3jmsvoEJvZhHSn/UfGVgyaEz/hiLyP4uAAY0oqkOa/qODdgIGaLxBVr35P8kGMIgEh0DAW7iei9Pyo8BCu4gxAA5gBiwwhguRY8DvECQhcgzwRBZaCRSoIM2AVhQh0wf/j/CQZMA/ITRBBRKSJMiADZSkaZABVZQaEEupASGjBowaMHINQClUocwQS+L1oxbrcFBDtAGNWPX/f0a0AVnYDThJVuWKACctGUbBKBgFo4DmAADvTlu35Gko9QAAAABJRU5ErkJggg==';
+export const ICONS = Object.freeze([
+  Object.freeze({src: 'data:image/svg+xml;base64,' + btoa(MARK), mimeType: 'image/svg+xml', sizes: Object.freeze(['any'])}),
+  Object.freeze({src: MARK_PNG, mimeType: 'image/png', sizes: Object.freeze(['64x64'])}),
+]);
 export { validateInput };

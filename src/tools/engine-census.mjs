@@ -5,7 +5,7 @@ import acorn from '../agent/vendor/acorn.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_DIRS = ['editor', 'draw', 'layout', 'images', 'interchange', 'agent', 'shell', 'security'];
-const SCAN_FILES = ["tools/runtime-loader.js", "kit/render.mjs", "kit/render-markdown.mjs", "kit/render-sanitize.mjs", "kit/render-print.mjs", "kit/render-styles.mjs"];
+const SCAN_FILES = ["tools/runtime-loader.js", "kit/render.mjs", "kit/render-core.mjs", "kit/render-html-export.mjs", "kit/render-docx.mjs", "kit/render-markdown.mjs", "kit/render-sanitize.mjs", "kit/render-print.mjs", "kit/render-styles.mjs"];
 const OWNER_DETAIL_FILE = 'editor/engine.js';
 const ENGINE_MODULE_SLOTS = Object.freeze({
 	RAPIER_RENDER_MODULE: 'editor/render-host.js',
@@ -557,7 +557,7 @@ const DRAW_UI_FILES = ['draw/draw.js', 'draw/paint-tool.js'];
 const DRAW_PAINT_ONLY_GLOBALS = ['RapierDrawPaint', 'RapierDrawBrushes'];
 const ALWAYS_BUNDLED_FILES = ['editor/engine.js', 'editor/info.js', 'editor/tables.js', 'layout/actions.js', 'layout/alignment.js',
 	'images/browser.js', 'images/interchange.js', 'layout/browser.js',
-	'interchange/raster.js', 'interchange/pdf-plugin.js', 'interchange/browser.js', 'editor/source-assets.js', 'agent/browser.js'];
+	'interchange/raster.js', 'interchange/pdf-plugin.js', 'interchange/browser.js', 'interchange/convert-import.js', 'editor/source-assets.js', 'agent/browser.js'];
 const DRAW_PRESENCE_PREDICATE = '_rapierDrawPresent';
 const ENCODER_PRESENCE_PREDICATE = '_rapierJxlEncoderPresent';
 

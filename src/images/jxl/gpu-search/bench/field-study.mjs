@@ -32,7 +32,7 @@ for (const photo of photos) {
     const width = bitmap.width, height = bitmap.height, c = new OffscreenCanvas(width, height), x = c.getContext('2d');
     x.drawImage(bitmap, 0, 0);
     const rgba = new Uint8Array(x.getImageData(0, 0, width, height).data.buffer);
-    const S = await import('/photo-v6-search.mjs'), {GpuMeasure} = await import('/gpu-reconstruct.mjs');
+    const S = await import('/photo-v6-search.mjs'), {GpuMeasure} = await import('/gpu-search/legacy/gpu-reconstruct.mjs');
     let adapter = null;
     for (let i = 0; i < 20 && !adapter; i++) { adapter = await navigator.gpu.requestAdapter(); if (!adapter) await new Promise(r => setTimeout(r, 250)); }
     const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize}});

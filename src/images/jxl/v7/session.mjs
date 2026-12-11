@@ -1,15 +1,18 @@
+// SPDX-License-Identifier: MIT
 import {surface, foreignSpace, context2d} from './surface.mjs';
+import {isHalf2d, isHalfForeign} from './canvas-2d.mjs';
 import {isVideo, videoFrame} from './video.mjs';
 import {withCost, HANDED, DEFAULT_INPUT_BYTES} from './ownership.mjs';
 import {readWebGL} from './webgl-read.mjs';
 import {isRowSource, admitRows, rowBridge} from './rows.mjs';
 import {isTexture, readTexture} from './texture.mjs';
 import {encodeOptions, publicVocabulary} from './encode-options.mjs';
+import {FULL_MODULE_WORDS} from './options-table.mjs';
 import {uploadOptions} from './upload-options.mjs';
 import {fitOptions, variantsOptions} from './preparation-options.mjs';
 import {outputSides} from './preparation-sides.mjs';
 import {admitCapture} from './capture-options.mjs';
-import {fail, object, pixelLimit, dimensions, PIXELS, lostBlank, proveRead, LOST, isBlob, bounded} from './primitives.mjs';
+import {fail, object, pixelLimit, dimensions, PIXELS, lostBlank, proveRead, LOST, isBlob, bounded, plainCopy, arrayBufferBytes} from './primitives.mjs';
 export {bounded};
 import {WHOLE} from '../memory-device.mjs';
 import {JPEG_SOURCE, JPEG_SOURCE_WIRE} from './jpeg-choice-policy.mjs';
@@ -57,15 +60,16 @@ export function encoder(client, config = {}, operations, spec = {}) {
       let maxPixels = config.maxPixels ?? PIXELS;
       const preparation = (name === 'fit' || name === 'variants');
       const richCapture = name === 'capture' && spec.captureAdmission !== undefined;
+      const isRapier = spec.module === 'rapier-jxl/rapier';
       if (preparation) {
-        const admission = upload ? uploadOptions : undefined;
+        const admission = upload ? uploadOptions : isRapier ? v => encodeOptions(v, false, true, true) : undefined;
         const read = name === 'fit' ? fitOptions(words, admission) : variantsOptions(words, admission);
         const limit = name === 'fit' ? read.encode.maxPixels : read.maxPixels;
         if (limit !== undefined) maxPixels = Math.min(maxPixels, limit);
         if (name === 'variants') for (const request of read.requests) outputSides(request.width, request.height, maxPixels);
       } else if (name === 'encode') {
         const {signal: _signal, onProgress: _onProgress, ...rest} = words ?? {};
-        const read = upload ? uploadOptions(rest) : encodeOptions(rest, spec.module === 'rapier-jxl/max', spec.module === 'rapier-jxl' || spec.module === 'rapier-jxl/max');
+        const read = upload ? uploadOptions(rest) : encodeOptions(rest, spec.module === 'rapier-jxl/max', isRapier || spec.module === 'rapier-jxl/max', isRapier);
         if (read.maxPixels !== undefined) maxPixels = Math.min(maxPixels, read.maxPixels);
       } else {
         const {signal: _signal, onProgress: _onProgress, ...rest} = words ?? {};
@@ -80,20 +84,32 @@ export function encoder(client, config = {}, operations, spec = {}) {
         try { return wrap(name)(frame, fixed); } finally { frame.close(); }
       }
       if (isTexture(input)) {
-        if (spec.module === 'rapier-jxl/capture') throw fail('JXL_UNSUPPORTED', "texture: use jpegxl/capture-complete or jpegxl");
-        if (upload) throw fail('JXL_UNSUPPORTED', "texture: use jpegxl");
+        if (spec.module === 'rapier-jxl/capture') throw fail('JXL_UNSUPPORTED', 'texture: use jpegxl/capture-complete or ' + FULL_MODULE_WORDS);
+        if (upload || isRapier) throw fail('JXL_UNSUPPORTED', 'texture: use ' + FULL_MODULE_WORDS);
         if (fixed?.readAs !== undefined) throw fail('JXL_OPTIONS', "readAs: set texture.colorSpace");
         return readTexture(input, maxPixels, (take, cost, area) => client.acquired(name, take, cost, fixed, area));
       }
       if (isRowSource(input)) {
+        if (isRapier) throw fail('JXL_UNSUPPORTED', 'row source: use ' + FULL_MODULE_WORDS);
         if (preparation) throw fail('JXL_UNSUPPORTED', 'row source: encode directly');
         if (options?.readAs !== undefined) throw fail('JXL_OPTIONS', "readAs: set source.colorSpace");
         const source = admitRows(input, maxPixels);
         if (!client.remote) return client[name](withCost(input, 64), fixed);
+        if (source.description.icc !== undefined) {
+          const icc = source.description.icc;
+          if (ArrayBuffer.isView(icc)) {
+            if (arrayBufferBytes(icc.buffer) === null)
+              throw fail('JXL_INPUT', icc.buffer?.detached ? 'ArrayBuffer: live and sized' : 'shared buffer: copy to ArrayBuffer');
+            try { source.description.icc = icc instanceof DataView ? new DataView(icc.buffer.slice(icc.byteOffset, icc.byteOffset + icc.byteLength)) : plainCopy(icc); }
+            catch { throw fail('JXL_INPUT', 'ArrayBuffer: live and sized'); }
+          } else if (arrayBufferBytes(icc) !== null) {
+            try { source.description.icc = icc.slice(0); } catch { throw fail('JXL_INPUT', 'ArrayBuffer: live and sized'); }
+          }
+        }
         const bridge = rowBridge(source);
-        return bridge.wait(client[name](withCost(bridge.record, 64), fixed));
+        return bridge.wait(client[name](withCost(bridge.record, 64 + (source.description.icc?.byteLength ?? 0)), fixed));
       }
-      const half = (preparation || name === 'encode' && !upload);
+      const half = preparation || name === 'encode';
       const handed = client.remote && snapshot(input, maxPixels, config, options, shape => client.admitSurface(shape, options), half, name === 'capture', bitmapClones === true && typeof createImageBitmap === 'function');
       if (handed?.rows) { const {readAs: _readAs, ...rest} = fixed ?? {}; return wrap(name)(handed, rest); }
       if (handed) {
@@ -132,7 +148,7 @@ function snapshot(input, maxPixels, {maxPendingBytes = DEFAULT_INPUT_BYTES}, opt
   const readAs = options?.readAs, context = bitmap ? null : context2d(input);
   if (over && !context) return null;
   if (!over && context && context.getContextAttributes?.().alpha !== false) return null;
-  if (half && context?.getContextAttributes?.().colorType === 'float16') return null;
+  if (half && !bitmap && (context ? isHalf2d(context) : isHalfForeign(input))) return null;
   const lostAtStart = !!context?.isContextLost?.();
   if (lostAtStart && !over && lostBlank(context, context.getImageData(0, 0, width, height).data)) throw fail('JXL_INPUT', LOST);
   proveRead(context);

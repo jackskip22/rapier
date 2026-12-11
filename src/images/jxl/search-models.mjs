@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import {wasmBytes} from './wasm-text.mjs';
-import {kernelInstance, arenaHolder, takeArena, growArena} from './kernel-runtime.mjs';
+import {kernelInstance, arenaHolder, takeArena, growArena, ARENA_FLOOR, arenaTop} from './kernel-runtime.mjs';
 import {intMlpCpu} from './model-weights.mjs';
+import {useCaptureSteer} from './capture-codec.mjs';
 
 const E9_GROUP_WEIGHTS = "Í\u0000]AMOCKéÉÎÏJª\u0017¢7Ï)KV1hºzVMh²Â3©¿ýf 33r3Mhç\\É3Ô¾§Ï[\u0018=3b?uYÖDÉ0ÀO ÉB@/dJ\t³WÇNÏ3Ò¦ÎèòÞÞªÔ±ü\"N3Ï\u0012JW1i¿\u0018gK\u0014½gÞMÈ2È­0i\u0011^D\\qK\fÏõ\u0005m«ÉËÏÄ°µ{º7Î6¿F0ªÔÏËÇ´½$¾1Ï;MB3VÊóÝ¬¨ªj¤¼â2#¥\u0001­ÄÌËÏ±´\r½1Ì4·B0rM¹`Iÿ\u0003:\u001c\u001f9æÏÎß Æw322M0M0M0M0M0M0M0M0M0M0M0M0\u0006L Lz";
 
@@ -25,39 +26,40 @@ export function decisionStatsCpu(rgba, stride, x0, y0, w, h, stepY = 1) {
   const {memory, exports} = kernelInstance();
   statsHolder ||= arenaHolder(() => {});
   takeArena(statsHolder);
+  const base = arenaTop() > ARENA_FLOOR ? (arenaTop() + 15) & ~15 : BASE;
 
   if (x0 === 0 && y0 === 0 && stride === w && w * h * 4 <= DIRECT_LIMIT) {
-    const bytes = w * h * 4, outPtr = (BASE + bytes + 15) & ~15, end = outPtr + 64;
+    const bytes = w * h * 4, outPtr = (base + bytes + 15) & ~15, end = outPtr + 64;
     if (memory.buffer.byteLength < end) growArena(end);
-    new Uint8Array(memory.buffer, BASE, bytes).set(rgba.subarray(0, bytes));
-    exports.decisionStats(BASE, w, 0, 0, w, h, sy, outPtr);
+    new Uint8Array(memory.buffer, base, bytes).set(rgba.subarray(0, bytes));
+    exports.decisionStats(base, w, 0, 0, w, h, sy, outPtr);
     return new Int32Array(memory.buffer.slice(outPtr, outPtr + 64));
   }
 
   const rowBytes = w * 4;
   if (sy === 1) {
-    const bytes = h * rowBytes, outPtr = (BASE + bytes + 15) & ~15, end = outPtr + 64;
+    const bytes = h * rowBytes, outPtr = (base + bytes + 15) & ~15, end = outPtr + 64;
     if (memory.buffer.byteLength < end) growArena(end);
-    const dst = new Uint8Array(memory.buffer, BASE, bytes);
+    const dst = new Uint8Array(memory.buffer, base, bytes);
     for (let r = 0; r < h; r++) {
       const s = ((y0 + r) * stride + x0) * 4;
       dst.set(rgba.subarray(s, s + rowBytes), r * rowBytes);
     }
-    exports.decisionStats(BASE, w, 0, 0, w, h, 1, outPtr);
+    exports.decisionStats(base, w, 0, 0, w, h, 1, outPtr);
     return new Int32Array(memory.buffer.slice(outPtr, outPtr + 64));
   }
 
   const pairs = Math.floor((h - 1 + sy - 1) / sy), packedH = pairs * 2;
-  const bytes = packedH * rowBytes, outPtr = (BASE + bytes + 15) & ~15, end = outPtr + 64;
+  const bytes = packedH * rowBytes, outPtr = (base + bytes + 15) & ~15, end = outPtr + 64;
   if (memory.buffer.byteLength < end) growArena(end);
-  const dst = new Uint8Array(memory.buffer, BASE, bytes);
+  const dst = new Uint8Array(memory.buffer, base, bytes);
   for (let k = 0, y = 1; y < h; k++, y += sy) {
     const sPrev = ((y0 + y - 1) * stride + x0) * 4;
     const sRow = ((y0 + y) * stride + x0) * 4;
     dst.set(rgba.subarray(sPrev, sPrev + rowBytes), (k * 2) * rowBytes);
     dst.set(rgba.subarray(sRow, sRow + rowBytes), (k * 2 + 1) * rowBytes);
   }
-  exports.decisionStats(BASE, w, 0, 0, w, packedH, 2, outPtr);
+  exports.decisionStats(base, w, 0, 0, w, packedH, 2, outPtr);
   return new Int32Array(memory.buffer.slice(outPtr, outPtr + 64));
 }
 
@@ -76,6 +78,13 @@ export function steerLosslessNineGroup(rgba, stride, x0, y0, w, h, r0, r1) {
   if (out[0] < 12) return {keepFixed: false, allLearned: true};
   if (r1 !== r0 && out[1] < 28) return {keepFixed: false, allLearned: false, keepR1: true};
   return {keepFixed: false, allLearned: false, keepR1: false};
+}
+useCaptureSteer(steerLosslessNineGroup);
+
+export function earnsLosslessNine(rgba, width, height) {
+  if (width < 2 || height < 2 || width * height <= 196608) return false;
+  const s = decisionStatsCpu(rgba, width, 0, 0, width, height, Math.max(1, height >> 8));
+  return s[1] >= 4500 && s[6] >= 24;
 }
 
 function classifyChainFamily(chain, r0, r1) {

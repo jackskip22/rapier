@@ -13,7 +13,6 @@ import type {AnimationAtlasOptions} from '../animation-atlas.mjs';
 import type {CodecConfig} from './types.mjs';
 import type {ImageInput, EncodeOptions} from './types.mjs';
 import type {EncodedResult} from './result.mjs';
-import type {ResumableFunction} from './resumable.mjs';
 /** Authored byte-pixel routes require straight RGBA8 with an sRGB transfer, not a deeper image description.
  * Orientation and channel support are checked separately by each kind. */
 type ByteDescription = {
@@ -45,7 +44,7 @@ export type FormatRequest =
 type ExactKind = 'channels' | 'layers' | 'patch-composition' | 'patches' | 'graphics' | 'palette';
 type KindFidelity<K extends FormatKind> = K extends ExactKind ? 'exact' | (Exclude<PixelFidelity, 'exact'> & {quality: 100}) :
   K extends 'splines' ? Exclude<PixelFidelity, 'exact'> : PixelFidelity;
-/** One kind's own options with encode's fidelity. Every kind takes efforts 1-9. */
+/** One kind's own options with encode's fidelity. Every kind takes efforts 1-9 (each kind keeps its own default, usually 1, and higher efforts spend more time for smaller files). */
 export type FormatOptions<K extends FormatKind = FormatKind> = K extends unknown ?
   JobOptions & {effort?: Effort; fidelity?: KindFidelity<K>} &
   Omit<KindOptions[K], 'effort' | EncoderSet | (K extends PixelKind ? keyof SampleDescription : never)> &
@@ -55,7 +54,7 @@ export type FormatOptions<K extends FormatKind = FormatKind> = K extends unknown
 // compositions, patches, graphics and palettes take exact or quality 100. Graphics presets and baseError are their
 // explicit loss controls. Splines require quality below 100. A picture's description
 // (colorSpace, icc, bitDepth, orientation, ...) is on the request, never in its options. fidelity 'exact' with a control
-// that allows loss (a preset other than exact, maxColorError or baseError above zero, undither) is refused.
+// that allows loss (a preset other than exact, maxColorError, baseError or extra-channel tolerance above zero, undither) is refused.
 // A fact a kind's file cannot hold is refused JXL_UNSUPPORTED, never dropped: orientation in graphics, palette, profile
 // and an exact photo or one not eight-bit with sRGB transfer. Extra channels are refused in every pixel kind but photo, and in an exact
 // photo: kind 'channels' is the one way to keep every sample of a picture with extra channels.
@@ -71,14 +70,14 @@ interface KindOptions {
 }
 // What the kinds' modules read that format() sets itself (fidelity, effort and the coding): never an option.
 type EncoderSet = 'quality' | 'lossless' | 'target' | 'maxError' | 'photo' | 'filter' | 'losslessProfile' | 'mode' | 'acceleration' | 'progress' | 'screenEffort';
-export {supported} from './index.mjs';
-export const encode: ResumableFunction<(input: ImageInput, options?: EncodeOptions) => Promise<EncodedResult>>;
+export {supported} from './rapier.mjs';
+export function encode(input: ImageInput, options?: EncodeOptions): Promise<EncodedResult>;
 /** Compiles the authored routes' kernels ('format', the default), or prepares the shared still encoder.
  * Any other preparation operation refuses JXL_OPTIONS.
  * @example await prepare('format'); */
 export function prepare(operation?: 'format' | 'encode'): Promise<void>;
 /** An authored structure (layers, patches, splines, extra channels, palettes, profiles, atlases): the request names its
- * kind. The full still encoder rides in the same file: a page's calls run in its own worker. Calls in a worker, Node and edge hosts run in place. */
+ * kind. Still encode (efforts 1-9, default 7) rides in the same file: a page's calls run in its own worker. Calls in a worker, Node and edge hosts run in place. */
 type FormatCall = {[K in FormatKind]: [input: Extract<FormatRequest, {kind: K}>,
   ...options: {} extends FormatOptions<K> ? [options?: FormatOptions<K>] : [options: FormatOptions<K>]]}[FormatKind];
 /** @example const {bytes} = await format({kind: 'graphics', ...pixels}, {fidelity: 'exact'}); */

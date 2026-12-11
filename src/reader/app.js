@@ -1,3 +1,5 @@
+function _rapierPandocDialectExportText(source) { return globalThis.RapierExportDialect.createPandocDialect(md).exportText(source); }
+
 // SPDX-License-Identifier: AGPL-3.0-only
 
 const {PREFERENCE_ACCENTS, PREFERENCE_DEFINITIONS} = globalThis.RapierPreferenceDefinitions;
@@ -1617,12 +1619,13 @@ function readerIsolate() {
 
 function readerOpenDialog(overlay, panelSelector) {
 	if (readerDialogs.some(row => row.overlay === overlay)) return;
-	_rapierUiRaise(overlay);
+	const active = document.activeElement;
+	const opener = active instanceof HTMLElement && active !== document.body && !overlay.contains(active) ? active : null;
+	_rapierUiRaise(overlay, true);
 	const panel = overlay.querySelector(panelSelector || '.settings-panel') || overlay;
-	const active = document.activeElement, opener = active instanceof HTMLElement && active !== document.body ? active : null;
-	const trap = event => _rapierTrapModalTab(event, panel);
-	overlay.addEventListener('keydown', trap);
-	readerDialogs.push({overlay, panel, opener, trap});
+	const onCancel = event => { event.preventDefault(); if (readerDialogs.at(-1)?.overlay === overlay) readerCloseTop(); };
+	overlay.addEventListener('cancel', onCancel);
+	readerDialogs.push({overlay, panel, opener, onCancel});
 	readerIsolate();
 	setTimeout(() => {
 		if (readerDialogs.at(-1)?.overlay !== overlay) return;
@@ -1637,7 +1640,7 @@ function readerCloseDialog(overlay, restoreFocus = true) {
 	const at = readerDialogs.findIndex(row => row.overlay === overlay);
 	if (at < 0) return;
 	const [row] = readerDialogs.splice(at, 1);
-	overlay.removeEventListener('keydown', row.trap);
+	overlay.removeEventListener('cancel', row.onCancel);
 	_rapierUiLower(overlay);
 	readerIsolate();
 	if (!restoreFocus) return;
@@ -1679,11 +1682,11 @@ function readerPageKeys(event) {
 function readerEscape() {
 	const open = id => readerDialogs.some(row => row.overlay.id === id);
 	if (READER_ANSWER_ONLY.has(readerDialogs.at(-1)?.overlay.id)) return readerCloseTop();
-	if (readerDialogs.length > 1 && ['copy-overlay', 'share-overlay'].includes(readerDialogs.at(-1).overlay.id)) return readerCloseTop();
-	const top = ['math-plugin-overlay', 'mermaid-plugin-overlay', 'ocr-plugin-overlay', 'pdf-plugin-overlay', 'plugin-delete-overlay', 'copy-overlay', 'share-overlay', 'licenses-overlay', 'privacy-overlay', 'navigator-overlay', 'settings-overlay'].find(open);
+	if (readerDialogs.length > 1 && ['export-overlay', 'share-overlay'].includes(readerDialogs.at(-1).overlay.id)) return readerCloseTop();
+	const top = ['math-plugin-overlay', 'mermaid-plugin-overlay', 'ocr-plugin-overlay', 'pdf-plugin-overlay', 'plugin-delete-overlay', 'export-overlay', 'share-overlay', 'licenses-overlay', 'privacy-overlay', 'navigator-overlay', 'settings-overlay'].find(open);
 	if (!top) return false;
 	let closed = false;
-	for (const id of ['copy-overlay', 'share-overlay', 'navigator-overlay', 'settings-overlay']) if (open(id)) { readerCloseDialog($(id)); closed = true; }
+	for (const id of ['export-overlay', 'share-overlay', 'navigator-overlay', 'settings-overlay']) if (open(id)) { readerCloseDialog($(id)); closed = true; }
 	if (top === 'ocr-plugin-overlay') { _rapierOcrDismiss(); closed = true; }
 	else if (top === 'licenses-overlay') { readerCloseLicenses(); closed = true; }
 	else if (top === 'privacy-overlay' || top === 'plugin-delete-overlay') { readerCloseDialog($(top)); closed = true; }
@@ -2317,7 +2320,7 @@ async function readerPrint() {
 }
 
 function readerOpenSheet(overlay) {
-	for (const id of ['copy-overlay', 'share-overlay']) readerCloseDialog($(id));
+	for (const id of ['export-overlay', 'share-overlay']) readerCloseDialog($(id));
 	readerOpenDialog(overlay, '.settings-panel');
 }
 
@@ -2501,15 +2504,18 @@ const READER_ACTIONS = {
 	'plugin-delete-now': () => { void readerDeleteNow(); },
 	'plugin-delete-keep': () => readerCloseDialog($('plugin-delete-overlay')),
 	'read-aloud': () => readerReadAloud(),
-	'open-copy-menu': () => { readerRenderPandoc(); readerOpenSheet($('copy-overlay')); },
-	'copy-choice': control => { void readerCopy(control.dataset.value).then(ok => { if (ok) readerCloseDialog($('copy-overlay')); }); },
-	'close-copy': () => readerCloseDialog($('copy-overlay')),
+	'copy-choice': control => { void readerCopy(control.dataset.value).then(ok => { if (ok) { readerCloseDialog($('share-overlay')); readerCloseDialog($('export-overlay')); } }); },
 	'toggle-pandoc-dialect': () => { try { if (readerPandoc()) localStorage.removeItem('rapier:export.pandocDialect'); else localStorage.setItem('rapier:export.pandocDialect', '1'); } catch (_) {} readerRenderPandoc(); },
 	'open-share-menu': () => readerOpenSheet($('share-overlay')),
 	'share-choice': () => { void readerShare().then(ok => { if (ok) readerCloseDialog($('share-overlay')); }); },
 	'close-share': () => readerCloseDialog($('share-overlay')),
-	'export-txt': () => { readerExportText(); },
-	'export-pdf': () => { readerCloseDialog($('settings-overlay')); setTimeout(readerPrint, 60); },
+	'open-export-menu': () => { readerRenderPandoc(); readerOpenSheet($('export-overlay')); },
+	'export-choice': control => {
+		readerCloseDialog($('export-overlay'));
+		if (control.dataset.value === 'txt') { readerExportText(); return; }
+		readerCloseDialog($('settings-overlay')); setTimeout(readerPrint, 60);
+	},
+	'close-export': () => readerCloseDialog($('export-overlay')),
 	'pdf-open-install': () => { readerCloseDialog($('settings-overlay')); void readerInstallPdf(); },
 	'pdf-install': () => readerPdfDecide(true),
 	'pdf-dismiss': () => { if (readerPdf.run) readerPdf.run.controller.abort(); readerPdfDecide(false); },
@@ -2577,7 +2583,10 @@ function readerBind() {
 	});
 	$('navigator-outline-filter').addEventListener('input', event => readerOutlineFilter(event.target.value));
 	addEventListener('keydown', event => {
-		if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && readerEscape()) { event.preventDefault(); return; }
+		if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
+			if (readerDialogs.length) event.preventDefault();
+			if (readerEscape() || readerDialogs.length) { event.preventDefault(); return; }
+		}
 		if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f' && !readerDialogs.length) { event.preventDefault(); readerFindOpen(true); }
 		else readerPageKeys(event);
 	});

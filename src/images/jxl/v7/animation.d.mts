@@ -4,11 +4,11 @@ import type {ImageInput, EncodeOptions as StillOptions, AnimationInput, Animatio
 import type {CodecConfig} from './types.mjs';
 export type * from './types.mjs';
 export type EncodeOptions = StillOptions;
-export {supported} from './index.mjs';
+export {supported} from './rapier.mjs';
 /** Compiles the kernels used by still and animation encoding.
  * @example await prepare(); */
 export function prepare(): Promise<void>;
-/** An animation ({width, height, frames}), an animated GIF Blob (its frames, loops and timing), a video, or a still: the full still encoder carries both, in one file: a page's calls run in its own worker. Calls in a worker, Node and edge hosts run in place.
+/** An animation ({width, height, frames}), an animated GIF Blob (its frames, loops and timing), a video, or a still: carries still encode (efforts 1-9, default 7) alongside animation, in one file: a page's calls run in its own worker. Calls in a worker, Node and edge hosts run in place.
  * A video (a Blob or File the browser plays, such as MP4, WebM or MOV, or a `<video>`) is read on the page: each distinct
  * frame the browser shows, lasting until the next one's time. Identical neighbors become one frame, looping forever. Frames
  * the browser skips while playing are found again by seeking back over gaps longer than 1.5 times the shortest interval

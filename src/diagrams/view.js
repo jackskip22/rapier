@@ -126,7 +126,10 @@
 		if (!shown) return null;
 		const held = make('div'), svg = shown.cloneNode(true);
 		held.append(svg);
-		if (svg.classList.contains('pele')) _rapierRenderModule('render')._rapierDocxRenderStyles(held);
+		if (svg.classList.contains('pele')) {
+			if (!globalThis.RapierDocxFonts && typeof RapierParts !== 'undefined') await RapierParts.need('word');
+			_rapierRenderModule('render')._rapierDocxRenderStyles(held);
+		}
 		else svg.style.colorScheme = 'light';
 		const box = (svg.getAttribute('viewBox') || '').trim().split(/[ ,]+/).map(Number);
 		const width = Number.parseFloat(svg.getAttribute('width')) || box[2] || shown.getBoundingClientRect().width;
@@ -135,7 +138,11 @@
 		svg.setAttribute('width', String(width)); svg.setAttribute('height', String(height));
 		for (const property of ['width', 'height', 'max-width', 'max-height', 'margin', 'left', 'position', 'transform']) svg.style.removeProperty(property);
 		svg.style.background = '#ffffff';
-		if (svg.classList.contains('pele')) await globalThis.RapierExportFonts.embedDiagramFonts(svg, globalThis.RapierDocxFonts.DOCX_FONTS);
+		if (svg.classList.contains('pele')) {
+			if (!globalThis.RapierDocxFonts && typeof RapierParts !== 'undefined') await RapierParts.need('word');
+			if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
+			await globalThis.RapierExportFonts.embedDiagramFonts(svg, globalThis.RapierDocxFonts.DOCX_FONTS);
+		}
 		return {text: new XMLSerializer().serializeToString(svg), width, height};
 	}
 	const named = kind => 'diagram.' + kind;

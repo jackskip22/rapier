@@ -56,9 +56,8 @@ function faceOf(value) {
 		if (!license || !['OFL-1.0', 'OFL-1.1', 'Apache-2.0', 'Ubuntu-font-1.0'].includes(license.id) ||
 			typeof license.text !== 'string' || !license.text.trim() || new TextEncoder().encode(license.text).length > 128 * 1024 ||
 			typeof license.url !== 'string' || typeof license.sri !== 'string' || !/^sha384-[A-Za-z0-9+/]{64}$/.test(license.sri)) return null;
-		let url;
-		try { url = new URL(license.url); } catch (_) { return null; }
-		if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return null;
+		const url = URL.parse(license.url);
+		if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return null;
 		result.license = {id: license.id, text: license.text, url: license.url, sri: license.sri};
 	}
 	if (value.origin != null) {

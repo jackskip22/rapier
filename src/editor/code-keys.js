@@ -76,4 +76,5 @@
 	document.addEventListener('focusin', schedule);
 	document.addEventListener('focusout', schedule);
 	coarse.addEventListener('change', schedule);
+	schedule();
 })();

@@ -45,8 +45,17 @@ const _rapierEmbeddedImages = (() => {
   const moduleFileSources = [];
   let pageFiles = null;
   function provideModuleFiles(source) { if (typeof source === 'function') moduleFileSources.push(source); }
-  const moduleFile = name => { for (const source of moduleFileSources) { const text = source(name); if (typeof text === 'string') return text; } return null; };
+  async function moduleFile(name) {
+    for (const source of moduleFileSources) {
+      const file = source(name);
+      if (typeof file === 'string') return file;
+      if (typeof file === 'function') return file(pageFile);
+    }
+    return null;
+  }
   const codecs = new Map();
+  const jpegSlots = [];
+  const jpegSlotLimit = () => Math.max(1, Math.min(4, Number(globalThis.navigator?.hardwareConcurrency) || 2));
   let finalDisplays = Promise.resolve();
   async function pageFile(name) {
     pageFiles ||= _rapierWhenRuntime('rapier-jxl-worker').then(() => _rapierInflateVendor('rapier-jxl-worker'));
@@ -81,19 +90,20 @@ const _rapierEmbeddedImages = (() => {
       if (signal.aborted) abort();
     });
   }
-  async function openCodec(name, stamp, identity) {
-    const ready = codecs.get(name);
+  async function openCodec(name, stamp, identity, key = name) {
+    const ready = codecs.get(key);
     if (ready) { clearTimeout(ready.idle); return ready; }
     const spec = MODULE_FILES[name];
     if (spec.part) {
-      await RapierParts.need(spec.part).catch(cause => { throw spec.part === 'jxlmax' ? Object.assign(new Error('JPEG XL effort 10 is not in this copy', {cause}), {code: 'JXL_UNAVAILABLE'}) : cause; });
+      await RapierParts.need(spec.part).catch(cause => { throw spec.part === 'jxlmax' ? Object.assign(new Error('JPEG XL efforts 1 and 10 are not in this copy', {cause}), {code: 'JXL_UNAVAILABLE'}) : cause; });
       assertCurrent(stamp, identity);
     }
-    const [source, clientSource] = spec.part ? [moduleFile(spec.file), moduleFile(spec.client)] : await Promise.all([pageFile(spec.file), pageFile(spec.client)]);
+    const read = spec.part ? moduleFile : pageFile;
+    const [source, clientSource] = await Promise.all([read(spec.file), read(spec.client)]);
     if (!source || !clientSource) throw new Error('The bundled JPEG XL codec is missing');
     const client = await loadClient(clientSource);
     assertCurrent(stamp, identity);
-    if (codecs.has(name)) return codecs.get(name);
+    if (codecs.has(key)) return codecs.get(key);
     const classic = location.protocol === 'file:' || globalThis.origin === 'null'
       ? '(function () {"use strict";\n' + source.replaceAll('import.meta.url', 'self.location.href').replace(/\bexport\s*\{[^{}]*\};?/, '') + '\n}).call(undefined);' : null;
     const type = classic && !classic.includes('import.meta') ? 'classic' : 'module';
@@ -101,7 +111,7 @@ const _rapierEmbeddedImages = (() => {
     const room = name === 'rapier-jxl' || name === 'rapier-jxl/max' ? {maxPixels: 268435456, maxPendingBytes: 268435456 * 4} : {};
     client.configure({...room, workerFactory: () => new Worker(url, {type, name: name + ' worker'})});
     const held = {codec: client, url, idle: 0, jobs: 0};
-    codecs.set(name, held);
+    codecs.set(key, held);
     return held;
   }
   function moduleJob(name, operation, input, options, {signal, progress, optional = false} = {}, display = false) {
@@ -109,12 +119,21 @@ const _rapierEmbeddedImages = (() => {
     synchronizeScope();
     if (!optional) foregroundCodecs++;
     const stamp = epoch, identity = authority;
+    let codecKey = name, jpegSlot = null;
+    if (!display && name === 'rapier-jxl/jpeg') {
+      const limit = (input?.byteLength || 0) > assets.PICTURE_BYTES ? 1 : jpegSlotLimit();
+      while (jpegSlots.length < limit) jpegSlots.push({tail: Promise.resolve(), pending: 0, key: 'rapier-jxl/jpeg#' + jpegSlots.length});
+      jpegSlot = jpegSlots[0];
+      for (let i = 1; i < limit; i++) if (jpegSlots[i].pending < jpegSlot.pending) jpegSlot = jpegSlots[i];
+      codecKey = jpegSlot.key;
+      jpegSlot.pending++;
+    }
     const run = async () => {
       signal?.throwIfAborted();
       assertCurrent(stamp, identity);
-      const opening = openCodec(name, stamp, identity);
-      const held = await (display ? displayWait(opening, signal, held => idleCodec(name, held)) : opening);
-      if (signal?.aborted) { if (display) idleCodec(name, held); signal.throwIfAborted(); }
+      const opening = openCodec(name, stamp, identity, codecKey);
+      const held = await (display ? displayWait(opening, signal, held => idleCodec(codecKey, held)) : opening);
+      if (signal?.aborted) { if (display) idleCodec(codecKey, held); signal.throwIfAborted(); }
       clearTimeout(held.idle); held.idle = 0;
       const megapixels = Math.ceil((input?.width * input?.height * (input?.frames?.length || 1) || 0) / 1e6);
       const controller = new AbortController(), abort = () => controller.abort(signal.reason);
@@ -139,20 +158,21 @@ const _rapierEmbeddedImages = (() => {
       } finally {
         held.jobs--;
         clearTimeout(timer); signal?.removeEventListener('abort', abort);
-        if (codecs.get(name) === held && !held.jobs) {
-          if (operation === 'encode' && !optional) closeCodec(name);
-          else idleCodec(name, held);
+        if (codecs.get(codecKey) === held && !held.jobs) {
+          if (operation === 'encode' && !optional) closeCodec(codecKey);
+          else idleCodec(codecKey, held);
         }
       }
     };
-    const job = display ? run() : queue.then(run, run);
-    if (!display) queue = job.catch(() => {});
-    return job.finally(() => { if (!optional) foregroundCodecs--; });
+    const job = display ? run() : jpegSlot ? jpegSlot.tail.then(run, run) : queue.then(run, run);
+    if (jpegSlot) jpegSlot.tail = job.catch(() => {});
+    else if (!display) queue = job.catch(() => {});
+    return job.finally(() => { if (jpegSlot) jpegSlot.pending--; if (!optional) foregroundCodecs--; });
   }
   let hdrModule = null;
   async function readHdr(bytes, options, {signal} = {}) {
-    hdrModule ||= RapierParts.need('jxlcomplete').then(() => {
-      const source = moduleFile('hdr.mjs');
+    hdrModule ||= RapierParts.need('jxlcomplete').then(async () => {
+      const source = await moduleFile('hdr.mjs');
       if (!source) throw Object.assign(new Error('This copy of Rapier cannot read HDR files'), {code: 'JXL_UNAVAILABLE'});
       return loadClient(source);
     });
@@ -166,6 +186,8 @@ const _rapierEmbeddedImages = (() => {
     if (options?.effort === 10 && (operation === 'encode' || operation === 'recompress'))
       return operation === 'encode' ? moduleJob('rapier-jxl/max', 'encode', input, options, work)
         : moduleJob('rapier-jxl/max', 'encode', new Blob([input], {type: 'image/jpeg'}), {...options, fidelity: 'exact'}, work);
+    if (options?.effort === 1 && (operation === 'encode' || operation === 'fit' || operation === 'variants'))
+      return moduleJob('rapier-jxl/max', operation, input, options, work);
     if (operation === 'encode' || operation === 'fit' || operation === 'variants') return moduleJob('rapier-jxl', operation, input, options, work);
     if (operation === 'read-hdr') return readHdr(input, options, work);
     if (operation === 'recompress' || operation === 'restore') return moduleJob('rapier-jxl/jpeg', operation, input, options, work);
@@ -223,6 +245,8 @@ const _rapierEmbeddedImages = (() => {
     if (bytes.byteLength > assets.PICTURE_BYTES || !assets.validCarriedDimensions(size.width, size.height) || size.width * size.height > maxPixels)
       throw Object.assign(new Error('JPEG XL exceeds the picture budget'), {code: 'JXL_LIMIT'});
     if (info.animated && !poster) throw Object.assign(new Error('This JPEG XL needs animation playback'), {code: 'JXL_UNSUPPORTED'});
+    const platform = globalThis.RapierPlatform?.environment?.id;
+    if (platform === 'android' || platform === 'native') await displayWait(RapierParts.needInstalled('jxlcomplete'), signal);
     const pixels = await moduleJob('rapier-jxl/decode', 'decode', bytes, {format: 'uint8', colorSpace: 'srgb', unpremultiplyAlpha: true,
       partial: false, maxInputBytes: assets.PICTURE_BYTES, maxPixels, maxDimension: assets.PICTURE_EDGE}, {signal, optional: display}, display);
     signal?.throwIfAborted();
@@ -406,7 +430,7 @@ const _rapierEmbeddedImages = (() => {
       } else {
         if (record.codec === 'image/jxl' || type === 'image/svg+xml' && !jxlDisplayable() && nestedJxl({type, url})) {
           await jxlProbed;
-          damaged = containerDamaged || prepared.damaged === true || ['JXL_DECODE', 'JXL_INPUT'].includes(fallbackFailure?.code) || !prepared.playbackUnavailable && jxlDisplayable();
+          damaged = containerDamaged || prepared.damaged === true || ['JXL_DECODE', 'JXL_INPUT', 'IMAGE_DAMAGED'].includes(fallbackFailure?.code) || !prepared.playbackUnavailable && jxlDisplayable();
           releaseURL(displayUrl);
           displayUrl = noticeUrl(dimensions.width, dimensions.height, damaged); displayBytes = displayUrl.length;
           native = {width: dimensions.width, height: dimensions.height};
@@ -1294,14 +1318,18 @@ const _rapierEmbeddedImages = (() => {
     if (!_rapierMutationStampIsCurrent(stamp) || _rapierUserMutationBlocked()) return false;
     const source = _rapierSourceText(), spans = _rapierExcerptCanonicalBlockSpans();
     if (normalized.asset) {
-      _rapierEmbedPictureLimit(normalized.asset.bytes.byteLength);
+      const bytes = normalized.asset.bytes.byteLength;
+      if (_rapierEmbed.active) _rapierEmbedPart.pictureLimit(bytes);
+      else if (bytes > assets.PICTURE_BYTES) throw Object.assign(new Error('This picture exceeds the host picture limit (' + assets.PICTURE_BYTES + ' bytes).'), {code: 'picture_too_large'});
+    }
+    if (normalized.asset && _rapierEmbed.active) {
       const answer = await _rapierEmbed.assets?.request(normalized.asset);
       if (!_rapierMutationStampIsCurrent(stamp) || source !== _rapierSourceText()) return false;
       if (answer?.url) {
         raw = RapierEmbedContract.externalImage(raw, normalized.asset, answer.url, globalThis.RapierEmbedPictureBase?.base);
         normalized = {...normalized, hostAsset: normalized.asset, asset: null};
       } else if (answer?.code && !['asset_not_granted', 'asset_rejected'].includes(answer.code)) {
-        _rapierEmbedPost('protocol-error', {code: answer.code});
+        _rapierEmbedPart.post('protocol-error', {code: answer.code});
         showToast('Picture kept in the document.', 'info');
       }
     }
@@ -1496,7 +1524,7 @@ const _rapierEmbeddedImages = (() => {
   addEventListener('rapier:part', event => {
     if (event.detail?.id !== 'jxlcomplete' || event.detail.status !== 'ready') return;
     const retry = new Set();
-    for (const [key, row] of cache) if (row.type === 'image/jxl' && row.undisplayable && !row.damaged && !row.animated) {
+    for (const [key, row] of cache) if (row.undisplayable && !row.damaged && !row.animated) {
       retry.add(key); releasePresentation(row); cache.delete(key);
     }
     const images = [...host.querySelectorAll('img[data-rapier-asset],img[data-rapier-image-url]')];

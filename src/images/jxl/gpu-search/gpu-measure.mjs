@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {GpuNativeSsimulacra2} from '../gpu-ssimulacra2-native.mjs';
+import {GpuNativeSsimulacra2} from './gpu-ssimulacra2-native.mjs';
 import {GpuButteraugli} from './gpu-butteraugli.mjs';
 
 function presentDistorted(metric, rgba) {

@@ -150,6 +150,66 @@ function clclLengths(freqs, first) {
   return [clcl, count];
 }
 
+let headerUsedScratch = new Uint16Array(256);
+const headerTokensScratch = new Uint32Array(18), headerClclScratch = new Uint32Array(18);
+function clclLengthsInto(freqs, first) {
+  const used = [];
+  for (let i = 0; i < 18; i++) if (freqs[i]) used.push(i);
+  if (used.length === 1) { const fill = first ? 0 : 1; freqs[fill] = freqs[first]; if (fill < first) used.unshift(fill); else used.push(fill); }
+  const clcl = (typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) ? usedLengths(freqs, used, 18, 5) : codeLengths(freqs, 5, used, 18);
+  let count = 18;
+  while (count > 0 && !clcl[CODE_LENGTH_ORDER[count - 1]]) count--;
+  return [clcl, count];
+}
+
+export function prefixHeaderInfo(freqs, out) {
+  const len = freqs.length;
+  if (headerUsedScratch.length < len) headerUsedScratch = new Uint16Array(Math.max(len, headerUsedScratch.length * 2));
+  const used = headerUsedScratch;
+  let count = 0;
+  for (let i = 0; i < len; i++) if (freqs[i]) used[count++] = i;
+  if (!count) { out[0] = 0; out[1] = 0; return; }
+  const last = used[count - 1];
+  if (count <= 4) {
+    out[0] = last;
+    out[1] = last === 0 ? 0 : 4 + count * (floorLog2(last) + 1) + (count === 4 ? 1 : 0);
+    return;
+  }
+  if (compactFreqs.length < count) compactFreqs = new Uint32Array(Math.max(count, 2 * compactFreqs.length));
+  const compact = compactFreqs;
+  for (let i = 0; i < count; i++) compact[i] = freqs[used[i]];
+  const lengths = compactLengths(compact, count);
+  const tokens = headerTokensScratch;
+  tokens.fill(0);
+  let previous = 8, extra = 0, first = -1;
+  const addRun = (value, length) => {
+    let repeats = length;
+    if (value && value !== previous) { if (first < 0) first = value; tokens[value]++; repeats--; previous = value; }
+    if (repeats < 3) { if (repeats && first < 0) first = value; tokens[value] += repeats; return; }
+    const symbol = value ? 16 : 17, shift = value ? 2 : 3;
+    if (first < 0) first = symbol;
+    let digits = 0;
+    for (let c = repeats - 3; ; c--) { digits++; c >>= shift; if (!c) break; }
+    tokens[symbol] += digits; extra += digits * (value ? 2 : 3);
+  };
+  for (let i = 0, symbol = 0; i < count;) {
+    const ui = used[i];
+    if (symbol < ui) { addRun(0, ui - symbol); symbol = ui; continue; }
+    let j = i + 1;
+    const li = lengths[i];
+    while (j < count && used[j] === used[j - 1] + 1 && lengths[j] === li) j++;
+    addRun(li, j - i);
+    symbol = used[j - 1] + 1; i = j;
+  }
+  headerClclScratch.set(tokens);
+  const [clcl, n] = clclLengthsInto(headerClclScratch, first);
+  let bits = 2 + extra;
+  for (let i = 0; i < n; i++) bits += CLCL_BITS[clcl[CODE_LENGTH_ORDER[i]]];
+  for (let t = 0; t < 18; t++) bits += tokens[t] * clcl[t];
+  out[0] = last;
+  out[1] = bits;
+}
+
 export function prefixCodeBits(freqs, used) {
   const count = used.length;
   if (!count) return 0;
@@ -197,6 +257,8 @@ export function prefixCodeBits(freqs, used) {
 }
 
 function runEnd(lengths, i, last, value) { while (i <= last && lengths[i] === value) i++; return i; }
+let wpcTokens = new Uint8Array(1024), wpcExtras = new Uint8Array(1024);
+const wpcFreqs = new Uint32Array(18);
 
 export function writePrefixCode(w, code) {
   if (code.alphabetSize <= 1) return;
@@ -207,27 +269,43 @@ export function writePrefixCode(w, code) {
     if (code.simple.length === 4) w.write(1, code.treeSelect);
     return;
   }
-  const lengths = code.lengths, tokens = [], extras = [];
+  const lengths = code.lengths;
   let last = lengths.length - 1;
   while (last > 0 && !lengths[last]) last--;
-  let previous = 8;
+  if (wpcTokens.length <= last + 16) {
+    const cap = Math.max(last + 17, wpcTokens.length * 2);
+    wpcTokens = new Uint8Array(cap); wpcExtras = new Uint8Array(cap);
+  }
+  wpcFreqs.fill(0);
+  let previous = 8, tLen = 0;
   for (let i = 0; i <= last;) {
     const value = lengths[i], run = runEnd(lengths, i + 1, last, value) - i;
     let repeats = run;
-    if (value && value !== previous) { tokens.push(value); extras.push(0); repeats--; previous = value; }
-    if (repeats < 3) for (let k = 0; k < repeats; k++) { tokens.push(value); extras.push(0); }
-    else pushRun(tokens, extras, value ? 16 : 17, repeats - 3, value ? 3 : 7, value ? 2 : 3);
+    if (value && value !== previous) { wpcTokens[tLen] = value; wpcExtras[tLen++] = 0; wpcFreqs[value]++; repeats--; previous = value; }
+    if (repeats < 3) {
+      for (let k = 0; k < repeats; k++) { wpcTokens[tLen] = value; wpcExtras[tLen++] = 0; }
+      wpcFreqs[value] += repeats;
+    } else {
+      const sym = value ? 16 : 17, mask = value ? 3 : 7, shift = value ? 2 : 3, start = tLen;
+      for (let c = repeats - 3; ; c--) {
+        wpcTokens[tLen] = sym; wpcExtras[tLen++] = c & mask;
+        c >>= shift;
+        if (!c) break;
+      }
+      for (let a = start, b = tLen - 1; a < b; a++, b--) {
+        const tmp = wpcExtras[a]; wpcExtras[a] = wpcExtras[b]; wpcExtras[b] = tmp;
+      }
+      wpcFreqs[sym] += tLen - start;
+    }
     i += run;
   }
-  const freqs = new Uint32Array(18);
-  for (const token of tokens) freqs[token]++;
-  const [clcl, count] = clclLengths(freqs, tokens[0]), clCodes = canonicalCodes(clcl);
+  const [clcl, count] = clclLengths(wpcFreqs, wpcTokens[0]), clCodes = canonicalCodes(clcl);
   w.write(2, 0);
   for (let i = 0; i < count; i++) { const length = clcl[CODE_LENGTH_ORDER[i]]; w.write(CLCL_BITS[length], CLCL_CODE[length]); }
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
+  for (let i = 0; i < tLen; i++) {
+    const token = wpcTokens[i];
     w.write(clcl[token], clCodes[token]);
-    if (token === 16) w.write(2, extras[i]); else if (token === 17) w.write(3, extras[i]);
+    if (token === 16) w.write(2, wpcExtras[i]); else if (token === 17) w.write(3, wpcExtras[i]);
   }
 }
 
@@ -348,4 +426,17 @@ export function writeHistograms(w, {lz77 = null, contextMap, histograms}) {
     else { const n = floorLog2(size); w.write(1, 1); w.write(4, n); w.write(n, size - (1 << n)); }
   }
   for (const histogram of histograms) writePrefixCode(w, histogram.code);
+}
+
+const MTF_BUF = /* @__PURE__ */ new Uint8Array(256);
+export function moveToFront(map, size = 256) {
+  const list = MTF_BUF, out = new Uint8Array(map.length);
+  for (let i = 0; i < size; i++) list[i] = i;
+  for (let i = 0; i < map.length; i++) {
+    const v = map[i]; let at = 0;
+    while (list[at] !== v) at++;
+    out[i] = at;
+    if (at) { list.copyWithin(1, 0, at); list[0] = v; }
+  }
+  return out;
 }

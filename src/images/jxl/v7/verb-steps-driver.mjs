@@ -4,30 +4,9 @@ import {configuredDecoder, DECODER_SNAPSHOT} from '../decoder-setting.mjs';
 import {sha256Start, sha256Update, sha256Finish} from '../sha256.mjs';
 import {fail, unknownOption, dimensions, pixelLimit, PIXELS} from './primitives.mjs';
 import {sourceColor} from './header-intent.mjs';
+import {fileSize} from './head-size.mjs';
+export {fileSize};
 
-export function fileSize(bytes) {
-  try {
-    const word = i => (bytes[i] << 24 | bytes[i + 1] << 16 | bytes[i + 2] << 8 | bytes[i + 3]) >>> 0;
-    let stream = bytes[0] === 255 && bytes[1] === 10 ? bytes : null;
-    for (let at = 0; !stream && at + 8 <= bytes.length;) {
-      let length = word(at), body = at + 8;
-      const type = word(at + 4);
-      if (length === 1) { length = word(at + 8) * 4294967296 + word(at + 12); body += 8; } else if (!length) length = bytes.length - at;
-      const end = at + length;
-      if (end < body || end > bytes.length) return null;
-      if (type === 0x6a786c63) stream = bytes.subarray(body, end);
-      else if (type === 0x6a786c70 && end - body >= 4 && !(word(body) & 0x7fffffff)) stream = bytes.subarray(body + 4, end);
-      at = end;
-    }
-    if (!stream) return null;
-    let bit = 0;
-    const read = n => { let v = 0; for (let i = 0; i < n; i++, bit++) { if (bit >> 3 >= stream.length) throw 0; v += (stream[bit >> 3] >> (bit & 7) & 1) * 2 ** i; } return v; };
-    const u32 = () => read([9, 13, 18, 30][read(2)]) + 1;
-    if (read(16) !== 0x0aff) return null;
-    const small = read(1), height = small ? (read(5) + 1) * 8 : u32(), ratio = read(3);
-    return {height, width: ratio ? Math.floor(height * [0, 1, 12, 4, 3, 16, 5, 2][ratio] / [1, 1, 10, 3, 2, 9, 4, 1][ratio]) : small ? (read(5) + 1) * 8 : u32()};
-  } catch { return null; }
-}
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const encoded = value => JSON.stringify(value, (key, item) => item === undefined ? null : record(item)
   ? Object.fromEntries(Object.keys(item).sort().map(k => [k, item[k]])) : item);

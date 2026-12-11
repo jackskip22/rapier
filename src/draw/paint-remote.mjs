@@ -42,7 +42,7 @@ export class RemotePaintSurface {
 	}
 	tilt(gx, gy) {
 		this.gravity = [gx, gy];
-		const queue = this.remote._queue, last = queue[queue.length - 1];
+		const queue = this.remote._queue, last = queue.at(-1);
 		if (last && last.wire.method === 'tilt' && last.wire.id === this.id) { last.wire.args = [gx, gy]; if (last.replayCommand) last.replayCommand.args = [gx, gy]; return; }
 		this._push({target: 'surface', id: this.id, method: 'tilt', args: [gx, gy]}, {mutates: this.options.mode !== 'water'});
 	}

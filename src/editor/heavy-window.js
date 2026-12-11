@@ -1,34 +1,5 @@
-const _rapierHeavyRuntime = Object.seal({
-	window: null,
-	parkedSelection: null,
-	draft: null,
-	ticket(value) {
-		return {...value, store: rapier.document.source, key: rapier.document.source.cacheKey,
-			authority: rapier.identity.authority};
-	},
-	owns(value) {
-		return !!value && value.store === rapier.document.source && value.key === rapier.document.source.cacheKey &&
-			value.authority === rapier.identity.authority;
-	},
-	composing: false,
-	slideTimer: 0,
-	slideWhy: '',
-	selection(ta) {
-		if (_rapierSelectionOwnsDocument(ta)) return {start: 0, end: rapier.document.source.length,
-			direction: ta.selectionDirection || 'forward'};
-		const held = _rapierHeavyRuntime.parkedSelection;
-		if (_rapierHeavyRuntime.owns(held))
-			return {start: held.start, end: held.end, direction: held.direction || 'none'};
-		return {start: _rapierAbsPos(ta.selectionStart || 0),
-			end: _rapierAbsPos(ta.selectionEnd ?? ta.selectionStart ?? 0), direction: ta.selectionDirection || 'none'};
-	},
-	safeCut(source, offset, direction) {
-		const at = Math.max(0, Math.min(source.length, offset));
-		const pair = source.readSlice(Math.max(0, at - 1), at + 1);
-		return at > 0 && at < source.length && (pair === '\r\n' ||
-			(pair.charCodeAt(0) & 0xFC00) === 0xD800 && (pair.charCodeAt(1) & 0xFC00) === 0xDC00)
-			? at + direction : at;
-	},
+// SPDX-License-Identifier: AGPL-3.0-only
+const _rapierHeavyWindowRuntime = Object.assign(_rapierHeavyRuntime, {
 	facts(source, startChar, endChar, limit) {
 		const startLine = source.lineAt(startChar), endLine = source.lineAt(endChar) + 1;
 		const pending = _rapierPendingSource(source);
@@ -174,22 +145,8 @@ const _rapierHeavyRuntime = Object.seal({
 		}
 	},
 });
-const _RAPIER_HEAVY_TYPING_LINES = 4000;
-function _rapierHeavyBuffer() {
-	return (_rapierStatsCurrent().lines | 0) >= _RAPIER_HEAVY_TYPING_LINES;
-}
-const _RAPIER_HW_SIDE_CHARS       = 4 * 1024;
-const _RAPIER_HW_EDGE_GUARD_CHARS = 1024;
 const _RAPIER_HW_SCROLL_GUARD_PX  = 500;
 const _RAPIER_HW_EXIT_LINES       = _RAPIER_HEAVY_TYPING_LINES - 100;
-const _RAPIER_HW_WHOLE_CHARS      = 262144;
-const _RAPIER_HW_MOUNT_CHARS      = _RAPIER_HW_SIDE_CHARS * 8;
-function _rapierHeavyWindowed() { return _rapierHeavyRuntime.window != null; }
-function _rapierHeavyWindowTotalLines(ta) {
-	if (!_rapierHeavyRuntime.window) return _rapierLineCount(ta ? ta.value : '');
-	if (_rapierHeavyRuntime.window.suffixLines === null) return rapier.document.source.lineCount;
-	return _rapierHeavyRuntime.window.startLine + _rapierLineCount(ta.value) + _rapierHeavyRuntime.window.suffixLines;
-}
 function _rapierHeavyWindowChooseBounds(source, limit, selectionStart, selectionEnd = selectionStart, direction = 'forward') {
 	const anchor = Math.max(0, Math.min(limit, selectionStart));
 	const through = Math.max(anchor, Math.min(limit, Number(selectionEnd) || 0));
@@ -238,15 +195,6 @@ function _rapierHeavyWindowComputeGuards(winText) {
 	const guard = Math.min(_RAPIER_HW_EDGE_GUARD_CHARS, Math.floor(winText.length / 4));
 	win.guardLoChars = win.startChar > 0 ? guard : -1;
 	win.guardHiFromEnd = win.endChar < limit ? guard : -1;
-}
-function _rapierHeavyWindowReset() {
-	if (_rapierHeavyRuntime.slideTimer) clearTimeout(_rapierHeavyRuntime.slideTimer);
-	_rapierHeavyRuntime.slideTimer = 0;
-	_rapierHeavyRuntime.slideWhy = '';
-	_rapierHeavyRuntime.composing = false;
-	_rapierHeavyRuntime.draft = null;
-	_rapierHeavyRuntime.window = null;
-	_rapierHeavyRuntime.parkedSelection = null;
 }
 function _rapierHeavyWindowMountFromString(source, selStart, selEnd, opts) {
 	const ta = document.getElementById('source-textarea');

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 import {jpegEffortSteps} from './jpeg-effort.mjs';
 import {coefficientEffortSteps, coefficientOrderSteps, candidateSteps, prefetch} from './coefficient-effort.mjs';
-import {buildAnsCoding, writeModularAnsHistograms} from './ans.mjs';
-import {JPEG_ANS} from './jpeg-ans-configs.mjs';
-import {lfCoderFor, fixedLfCoder, quickOrFixedLfCoder, richLfCoder, jpegFastLfCoder, jpegBroadOrFastLfCoder, jpegTenLfCoder} from './lf-coding.mjs';
+import {ansCodingsKept, buildAnsCoding, writeModularAnsHistograms} from './ans.mjs';
+import {JPEG_ANS, jpegRecompress} from './jpeg-ans-configs.mjs';
+import {lfCoderFor, fixedLfCoder, quickOrFixedLfCoder, richLfCoder, jpegRichLfCoder, jpegFastLfCoder, jpegBroadOrFastLfCoder, jpegTenLfCoder} from './lf-coding.mjs';
 import {BitWriter, part, scaled} from './bits.mjs';
 import {uintConfig, countToken, buildCode, writeHistograms, writeHybrid} from './prefix.mjs';
 import {TokenCounts, buildTokenCoding} from './entropy.mjs';
-import {predictICC} from './icc-profile.mjs';
-import {prepareICC, lzICC, writeLength as writeIccLength} from './icc-write.mjs';
+import {predictICC, iccContextOf} from './icc-profile.mjs';
+import {prepareICC, fastICC, lzICC, writeLength as writeIccLength} from './icc-write.mjs';
 import {kernelHooks, ensured, missing, declined} from './kernel-hooks.mjs';
 import {SCAN} from './dct8-contexts.mjs';
 import {offloading} from './offload.mjs';
@@ -16,6 +16,7 @@ import {jpegJob} from './jpeg-job.mjs';
 import {GROUP_DIM} from './frame.mjs';
 import {varDCTLayout} from './vardct-header.mjs';
 import {unit, journaling} from './step-journal.mjs';
+import {timed, timedSteps} from './stage-trace.mjs';
 
 const PREFIX_LADDER_PIXELS = 512 * 512;
 const SMALL_PIXELS = 1 << 21;
@@ -35,6 +36,8 @@ const EVERY_WIDE = {...SHAPED_WIDE, everyConfig: true}, EVERY_WIDEST = {...WIDES
 const FINE_WIDE = {...SHAPED_WIDE, switchCost: 6.5, postMerge: 5}, FINE_WIDEST = {...WIDEST, newClusterCost: 64, switchCost: 6.5, postMerge: 4};
 const EVERY_FINE_WIDE = {...FINE_WIDE, everyConfig: true}, EVERY_FINE_WIDEST = {...FINE_WIDEST, everyConfig: true};
 const DC3D_SHAPES = [[2, 16, 2], [2, 12, 2], [4, 8, 2]];
+const EXTRA_DC3D_SHAPES = [[2, 8, 4]];
+const ULTRA_FINE_WIDEST = {...EVERY_FINE_WIDEST, newClusterCost: 40, switchCost: 4.5, postMerge: 6};
 const NATURAL_ORDER = /* @__PURE__ */ Array.from({length: 64}, (_, k) => k);
 function compactOrderWriter(orders, map, limitBits) {
   const values = [];
@@ -64,145 +67,23 @@ function compactOrderWriter(orders, map, limitBits) {
   return best;
 }
 
-const lfFor = effort => (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || effort <= 3 ? fixedLfCoder : effort >= 9 ? jpegBroadOrFastLfCoder : effort === 8 ? jpegFastLfCoder : effort === 7 ? richLfCoder : effort >= 5 ? lfCoderFor(effort) : quickOrFixedLfCoder;
+const lfFor = effort => (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) || effort <= 3 ? fixedLfCoder : effort >= 9 || (jpegRecompress() && effort === 8) ? jpegBroadOrFastLfCoder : effort === 8 ? jpegFastLfCoder : effort === 7 ? (jpegRecompress() && jpegRichLfCoder ? jpegRichLfCoder : richLfCoder) : effort >= 5 ? lfCoderFor(effort) : quickOrFixedLfCoder;
 
-const CFL_FIT_COST8 = /* @__PURE__ */ (() => {
-  const out = new Int32Array(2049);
-  for (let a = 1; a <= 2048; a++) {
-    const v = a + 1, e = 31 - Math.clz32(v);
-    out[a] = 16 + (e << 3) + (((v - (1 << e)) << 3) >> e);
-  }
-  return out;
-})();
 const CFL_SCAN = /* @__PURE__ */ Int32Array.from(SCAN);
 const CFL_GAIN_THRESHOLD = 96;
 
-function predictYcbcrCflGain(jpeg, layout = varDCTLayout(jpeg)) { if (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) return null;
-  const {comps, xsizeBlocks: bw, ysizeBlocks: bh, groupsY, grey, maxhs, maxvs, ycbcr} = layout;
+function predictYcbcrCflGain(jpeg, layout = varDCTLayout(jpeg)) {
+  if (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) return null;
+  const {grey, maxhs, maxvs, ycbcr} = layout;
   if (grey || maxhs || maxvs || !ycbcr) return 0;
-  const tw = (bw + 7) >> 3;
-  const qY = comps[1].quant, q0 = comps[0].quant, q2 = comps[2].quant;
-  const mul = new Int32Array(64), cands = new Int32Array(4);
-  const scFull0 = new Int32Array(64), scFull2 = new Int32Array(64);
-  const sc60 = new Int32Array(64), sc62 = new Int32Array(64);
-  for (let k = 1; k < 64; k++) {
-    const f0 = ((qY[k] * 2048) / q0[k]) | 0, f2 = ((qY[k] * 2048) / q2[k]) | 0;
-    scFull0[k] = f0 > 32768 ? 32768 : f0;
-    scFull2[k] = f2 > 32768 ? 32768 : f2;
-    const r0 = ((qY[k] << 6) / q0[k]) | 0, r2 = ((qY[k] << 6) / q2[k]) | 0;
-    sc60[k] = r0 > 1024 ? 1024 : r0;
-    sc62[k] = r2 > 1024 ? 1024 : r2;
-  }
-  const gyCount = Math.min(4, groupsY);
-  let sampledTiles = 0, netEighthBits = 0;
-  for (let gi = 0; gi < gyCount; gi++) {
-    const gy = (((2 * gi + 1) * groupsY) / (2 * gyCount)) | 0;
-    jpeg.band?.(gy);
-    jpeg.unpackBand?.();
-    const row0 = gy * 32, rows = Math.min(32, bh - row0), tileRows = (rows + 7) >> 3;
-    const st = comps[1].stride, start = (row0 - (comps[1].row0 ?? 0)) * st * 64, len = rows * st * 64;
-    const y = comps[1].coeffs.subarray(start, start + len);
-    const ch0 = comps[0].coeffs.subarray(start, start + len);
-    const ch2 = comps[2].coeffs.subarray(start, start + len);
-    const tyCount = Math.min(2, tileRows), txCount = Math.min(8, tw);
-    for (let ti = 0; ti < tyCount; ti++) {
-      const ty = (((2 * ti + 1) * tileRows) / (2 * tyCount)) | 0;
-      const y0 = ty * 8, y1 = Math.min(rows, y0 + 8);
-      for (let xi = 0; xi < txCount; xi++) {
-        const tx = (((2 * xi + 1) * tw) / (2 * txCount)) | 0;
-        const x0 = tx * 8, x1 = Math.min(bw, x0 + 8);
-        sampledTiles++;
-        for (let ci = 0; ci < 2; ci++) {
-          const c = ci === 0 ? ch0 : ch2, s6 = ci === 0 ? sc60 : sc62, sf = ci === 0 ? scFull0 : scFull2;
-          let num = 0, den = 0, fit0 = 0;
-          for (let by = y0; by < y1; by++) {
-            for (let bx = x0; bx < x1; bx++) {
-              const at = (by * st + bx) * 64;
-              for (let k = 1; k < 64; k++) {
-                const ck = c[at + k], yk = y[at + k];
-                if (ck) {
-                  const ac = ck < 0 ? -ck : ck;
-                  fit0 += ac <= 2048 ? CFL_FIT_COST8[ac] : 112;
-                }
-                if (yk) {
-                  const w = Math.imul(yk, s6[k]);
-                  num += w * ck;
-                  den += w * w;
-                }
-              }
-            }
-          }
-          if (!fit0 || den === 0) continue;
-          const nBig = BigInt(num) * 5376n, dBig = BigInt(den);
-          const rBig = (nBig + (nBig >= 0n ? dBig >> 1n : -(dBig >> 1n))) / dBig;
-          const fLs = rBig < -96n ? -96 : rBig > 96n ? 96 : Number(rBig);
-          const step = fLs >= 0 ? -3 : 3;
-          cands[0] = fLs; cands[1] = fLs + step; cands[2] = fLs - step; cands[3] = (fLs * 3) >> 2;
-          let bf = 0, bestFit = fit0;
-          for (let m = 0; m < 4; m++) {
-            const cand = cands[m];
-            if (!cand || cand < -96 || cand > 96) continue;
-            const fac = ((cand * 2048) / 84) | 0;
-            for (let k = 1; k < 64; k++) mul[k] = (Math.imul(fac, sf[k]) + 1024) >> 11;
-            let s = 36;
-            for (let by = y0; by < y1 && s < bestFit; by++) {
-              for (let bx = x0; bx < x1; bx++) {
-                const at = (by * st + bx) * 64;
-                for (let k = 1; k < 64; k++) {
-                  const ck = c[at + k], yk = y[at + k];
-                  if (!ck && !yk) continue;
-                  const r = ck - ((Math.imul(yk, mul[k]) + 1024) >> 11);
-                  if (r < -32768 || r > 32767) { s = bestFit; break; }
-                  if (r) {
-                    const ar = r < 0 ? -r : r;
-                    s += ar <= 2048 ? CFL_FIT_COST8[ar] : 112;
-                  }
-                }
-              }
-            }
-            if (s < bestFit) { bestFit = s; bf = cand; }
-          }
-          if (!bf) continue;
-          const fac = ((bf * 2048) / 84) | 0;
-          for (let k = 1; k < 64; k++) mul[k] = (Math.imul(fac, sf[k]) + 1024) >> 11;
-          let true0 = 0, true1 = 64;
-          for (let by = y0; by < y1; by++) {
-            for (let bx = x0; bx < x1; bx++) {
-              const at = (by * st + bx) * 64;
-              let nz0 = 0, last0 = 0, mag0 = 0;
-              let nz1 = 0, last1 = 0, mag1 = 0;
-              for (let s = 63; s >= 1; s--) {
-                const k = CFL_SCAN[s], ck = c[at + k], yk = y[at + k];
-                if (!ck && !yk) continue;
-                const rk = ck - ((Math.imul(yk, mul[k]) + 1024) >> 11);
-                if (ck) {
-                  if (!last0) last0 = s;
-                  nz0++;
-                  const a0 = ck < 0 ? -ck : ck;
-                  mag0 += 20 + (31 - Math.clz32(a0)) * 15;
-                }
-                if (rk) {
-                  if (!last1) last1 = s;
-                  nz1++;
-                  const a1 = rk < 0 ? -rk : rk;
-                  mag1 += 20 + (31 - Math.clz32(a1)) * 15;
-                }
-              }
-              if (nz0) true0 += 12 + mag0 + (last0 - nz0) * 12;
-              if (nz1) true1 += 12 + mag1 + (last1 - nz1) * 12;
-            }
-          }
-          netEighthBits += true0 - true1;
-        }
-      }
-    }
-  }
-  return sampledTiles > 0 ? (netEighthBits / sampledTiles) | 0 : 0;
+  const kernels = (kernelHooks.entropy ?? ensured().entropy ?? missing())() ?? missing();
+  return kernels.ycbcrCflGain(jpeg, layout, CFL_SCAN);
 }
 
 function* jpegAnsFirstSteps(jpeg, effort, fallback, retain, shared = {}, every = effort >= 9) {
   const wide = effort === 2 ? NARROW : !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && every ? EVERY_WIDE : !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 5 ? SHAPED_WIDE : WIDE;
   if (effort < 2) return yield* coefficientEffortSteps(jpeg, effort, fallback, retain, shared);
+  if (shared && !journaling()) shared.acCoding = buildAnsCoding;
   let cflGroups = 0;
   if (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) &&
       (typeof __RAPIER_JXL_RECOMPRESS__ === 'undefined' || __RAPIER_JXL_RECOMPRESS__ === true) &&
@@ -212,15 +93,17 @@ function* jpegAnsFirstSteps(jpeg, effort, fallback, retain, shared = {}, every =
     if (!layout.grey && !layout.maxhs && !layout.maxvs && layout.ycbcr && layout.numGroups > 64 &&
         (jpeg.band || layout.comps.every(c => c.coeffs))) {
       const gain = !journaling() && shared.ycbcrCflJpeg === jpeg ? shared.ycbcrCflGain
-        : yield* unit('jpeg-cfl', () => predictYcbcrCflGain(jpeg, layout));
+        : yield* unit('jpeg-cfl', () => timed('jpeg:dc-context', () => predictYcbcrCflGain(jpeg, layout)));
       if (!journaling()) { shared.ycbcrCflJpeg = jpeg; shared.ycbcrCflGain = gain; }
       if (gain >= CFL_GAIN_THRESHOLD) cflGroups = layout.numGroups;
     }
   }
   const cflPlan = cflGroups > 64 ? {cflGroups} : null;
-  let ladder = jpeg.width * jpeg.height <= PREFIX_LADDER_PIXELS, best = fallback;
+  const active = jpegRecompress();
+  let ladder = jpeg.width * jpeg.height <= (active ? 131072 : PREFIX_LADDER_PIXELS), best = fallback;
   const learn = !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 5 && !ladder;
   const first = effort <= 4 && !ladder ? 'learned' : undefined;
+  const compact = active && effort >= 3 ? {orderWriter: compactOrderWriter} : null;
   if (!(typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true || typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && offloading()) yield prefetch(jpeg, [{orders: first, coding: buildAnsCoding, clusters: wide, modularAns: writeModularAnsHistograms, lfCoder: lfFor(effort), ...cflPlan},
     ...(learn ? [{orders: 'learned', coding: buildAnsCoding, clusters: wide, modularAns: writeModularAnsHistograms, lfCoder: lfFor(effort), ...cflPlan}] : [])]);
   try {
@@ -233,7 +116,7 @@ function* jpegAnsFirstSteps(jpeg, effort, fallback, retain, shared = {}, every =
     const firsts = twins(jpeg, wide, ladder);
     for (const [k, clusters] of firsts.entries()) {
       const at = done => (orders ? 0.05 + 0.95 * done : ladder || learn ? done / 2 : done) * (k + 1) / firsts.length;
-      const plan = {orders, coding: buildAnsCoding, clusters, modularAns: writeModularAnsHistograms, lfCoder: lfFor(effort), ...cflPlan};
+      const plan = {orders, coding: buildAnsCoding, clusters, modularAns: writeModularAnsHistograms, lfCoder: lfFor(effort), ...compact, ...cflPlan};
       const candidate = candidateSteps(jpeg, plan, shared);
       while (!(step = candidate.next(reply)).done) {
         reply = undefined;
@@ -260,7 +143,7 @@ function* jpegAnsFirstSteps(jpeg, effort, fallback, retain, shared = {}, every =
     while (!(step = learning.next()).done) if (yield 0.5 + step.value / 4) { learning.return(); return best; }
     const orders = step.value, list = twins(jpeg, wide, true);
     for (const [k, clusters] of list.entries()) {
-      const plan = {orders, coding: buildAnsCoding, clusters, modularAns: writeModularAnsHistograms, lfCoder: lfFor(effort), ...cflPlan}, at = done => 0.75 + (k + done) / (4 * list.length);
+      const plan = {orders, coding: buildAnsCoding, clusters, modularAns: writeModularAnsHistograms, lfCoder: lfFor(effort), ...compact, ...cflPlan}, at = done => 0.75 + (k + done) / (4 * list.length);
       const candidate = candidateSteps(jpeg, plan, shared);
       let reply;
       while (!(step = candidate.next(reply)).done) {
@@ -273,6 +156,30 @@ function* jpegAnsFirstSteps(jpeg, effort, fallback, retain, shared = {}, every =
     }
   } catch (error) {
     if (error.code !== 'JXL_SIZE') throw error;
+  }
+  if (active && effort === 7 && jpeg.width * jpeg.height <= SMALL_PIXELS && jpeg.components.length === 3 &&
+      !jpeg.strategyData && !jpeg.progression && (jpeg.band || jpeg.components.every(c => c.coeffs && c.row0 === undefined)) &&
+      Math.ceil(jpeg.width / 8) * Math.ceil(jpeg.height / 8) >= 256) {
+    const lumaIdx = jpeg.ycbcr && !jpeg.frameOrder ? 0 : 1;
+    const maxH = Math.max(...jpeg.components.map(c => c.h)), maxV = Math.max(...jpeg.components.map(c => c.v));
+    if (jpeg.components[lumaIdx].h === maxH && jpeg.components[lumaIdx].v === maxV) {
+      const dc3dLf = lfFor(effort);
+      try {
+        const ordSteps = coefficientOrderSteps(jpeg.components);
+        let os; while (!(os = ordSteps.next()).done) {}
+        const ord = os.value || undefined;
+        const plan = {orders: ord, dc3d: [4, 8, 2], clusters: FINE_WIDE, coding: buildAnsCoding, modularAns: writeModularAnsHistograms, lfCoder: dc3dLf, orderWriter: compactOrderWriter, ...cflPlan};
+        const cand = candidateSteps(jpeg, plan, shared);
+        let cs, rep;
+        while (!(cs = cand.next(rep)).done) {
+          rep = undefined;
+          if (typeof cs.value !== 'number') { rep = yield cs.value; continue; }
+          if ((yield 0.9 + 0.1 * cs.value) && cs.value < 1) { cand.return(); return best; }
+        }
+        if (cs.value.length < best.length) best = cs.value;
+        retain?.(cs.value, plan);
+      } catch (error) { if (error.code !== 'JXL_SIZE') throw error; }
+    }
   }
   return best;
 }
@@ -479,8 +386,10 @@ function* fitHighEffortJpegCflSteps(jpeg, progressAt) { if (typeof __RAPIER_JXL_
   return {cflMaps: [toX, toB], seedMaps: [wasmX, wasmB], components: jpeg.components.map((c, i) => ({...c, natural: natural[i]}))};
 }
 
-function* jpegAnsSearchSteps(jpeg, effort, retain, shared) {
-  if (effort < 8 || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true)) return yield* jpegEffortSteps(jpeg, effort, retain, jpegAnsFirstSteps, shared);
+const jpegAnsSearchSteps = (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true)
+  ? (jpeg, effort, retain, shared) => jpegEffortSteps(jpeg, effort, retain, jpegAnsFirstSteps, shared)
+  : function* jpegAnsSearchSteps(jpeg, effort, retain, shared) {
+  if (effort < 8) return yield* jpegEffortSteps(jpeg, effort, retain, jpegAnsFirstSteps, shared);
   let step, hurry, best;
   const ladder = jpeg.width * jpeg.height <= SMALL_PIXELS;
   const first = effort >= 9 ? (image, e, fallback, keep, cache) => jpegAnsFirstSteps(image, e, fallback, keep, cache, true) : jpegAnsFirstSteps;
@@ -508,11 +417,14 @@ function* jpegAnsSearchSteps(jpeg, effort, retain, shared) {
   const lumaIdx = jpeg.ycbcr && !jpeg.frameOrder ? 0 : 1;
   const maxH = Math.max(...jpeg.components.map(c => c.h)), maxV = Math.max(...jpeg.components.map(c => c.v));
   const canDc3d = jpeg.components.length === 3 && !jpeg.strategyData && !jpeg.progression && (jpeg.band || jpeg.components.every(c => c.coeffs && c.row0 === undefined)) && jpeg.components[lumaIdx].h === maxH && jpeg.components[lumaIdx].v === maxV && Math.ceil(jpeg.width / 8) * Math.ceil(jpeg.height / 8) >= 256;
+  const activeSearch = jpegRecompress();
+  const dc3dShapes = activeSearch ? [...DC3D_SHAPES, ...EXTRA_DC3D_SHAPES] : DC3D_SHAPES;
   const dc3dClusters = effort === 9 ? [FINE_WIDE, EVERY_FINE_WIDE, EVERY_FINE_WIDEST] : [FINE_WIDE];
   const alternate = {maxClusters: 32, newClusterCost: 160, everyConfig: effort === 9};
-  const parts = (canEobCfl ? 1 : 0) + (canDc3d ? DC3D_SHAPES.length * dc3dClusters.length : 0) + (!ladder && best ? 2 : 0) + (effort === 8 ? 7 : 12) + (fullChroma ? (effort === 8 ? 1 : 2) : 0) + (jpeg.width * jpeg.height <= SMALL_PIXELS ? (effort === 8 ? 2 : 4) : 0);
+  const parts = (canEobCfl ? 1 : 0) + (canDc3d ? dc3dShapes.length * dc3dClusters.length : 0) + (!ladder && best ? 2 : 0) + (effort === 8 ? 7 : 12) + (fullChroma ? (effort === 8 ? 1 : 2) : 0) + (jpeg.width * jpeg.height <= SMALL_PIXELS ? (effort === 8 ? 2 : 4) : 0);
   let part = 0, cflMaps = null, orderComponents = jpeg.components;
-  const postShared = canEobCfl || canDc3d ? (shared.highShared ||= {}) : shared;
+  let postShared = shared;
+  if (postShared && !journaling()) postShared.acCoding = buildAnsCoding;
   function* learn(bucket) {
     const steps = coefficientOrderSteps(orderComponents, bucket);
     while (!(step = steps.next()).done) {
@@ -543,14 +455,18 @@ function* jpegAnsSearchSteps(jpeg, effort, retain, shared) {
     if (canEobCfl) {
       let fitted = shared.highCfl?.source === jpeg ? shared.highCfl : null;
       if (!fitted) {
-        const cflSteps = fitHighEffortJpegCflSteps(jpeg, done => 0.5 + (part + done) / (2 * parts));
+        const cflSteps = timedSteps('jpeg:dc-context', fitHighEffortJpegCflSteps(jpeg, done => 0.5 + (part + done) / (2 * parts)));
         try { while (!(step = cflSteps.next()).done) {
           hurry = yield step.value;
           if (hurry) return best;
         } } finally { if (!step?.done) cflSteps.return(); }
         if (step.value) shared.highCfl = fitted = {source: jpeg, ...step.value};
       }
-      if (fitted) { cflMaps = fitted.cflMaps; orderComponents = fitted.components; }
+      if (fitted) {
+        cflMaps = fitted.cflMaps; orderComponents = fitted.components;
+        postShared = shared.highShared ||= {};
+        if (!journaling()) postShared.acCoding = buildAnsCoding;
+      }
       part++;
     }
     const activeFloor = cflMaps ? null : learnedFloor;
@@ -587,7 +503,7 @@ function* jpegAnsSearchSteps(jpeg, effort, retain, shared) {
       }
     }
     if (canDc3d) {
-      for (const dc3d of DC3D_SHAPES) for (const clusters of dc3dClusters) {
+      for (const dc3d of dc3dShapes) for (const clusters of dc3dClusters) {
         yield* writeOne(orders, clusters, false, dc3d);
         if (hurry) return best;
       }
@@ -606,19 +522,33 @@ function* jpegAnsSearchSteps(jpeg, effort, retain, shared) {
     if (error.code !== 'JXL_SIZE') throw error;
     return best;
   }
-}
+};
 
-export function* jpegAnsEffortSteps(jpeg, effort, retain, shared = {}) {
-  if (effort < 8 || (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true))
-    return yield* jpegAnsSearchSteps(jpeg, effort, retain, shared);
-  let best = null, winner = null, hurry = false, part = 0;
+export const jpegAnsEffortSteps = (typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true)
+  ? (jpeg, effort, retain, shared = {}) => jpegAnsSearchSteps(jpeg, effort, retain, shared)
+  : function* jpegAnsEffortSteps(jpeg, effort, retain, shared = {}) {
+  ansCodingsKept(true);
+  try {
+    return yield* jpegAnsEffortBodySteps(jpeg, effort, retain, shared);
+  } finally {
+    ansCodingsKept(false);
+  }
+};
+function* jpegAnsEffortBodySteps(jpeg, effort, retain, shared = {}) {
+  if (shared && !journaling()) shared.acCoding = buildAnsCoding;
+  if (effort < 8) return yield* jpegAnsSearchSteps(jpeg, effort, retain, shared);
+  let best = null, winner = null, baseBest = null, baseWinner = null, hurry = false, part = 0;
   const ten = (typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true) && effort === 10;
   const seedCfl = effort === 9 && jpeg.jpegReconstruction && jpeg.ycbcr && !jpeg.cfl && !jpeg.strategyData && !jpeg.progression &&
     jpeg.components.length === 3 && jpeg.components.every(c => c.h === 1 && c.v === 1) &&
     Math.ceil(jpeg.width / GROUP_DIM) * Math.ceil(jpeg.height / GROUP_DIM) > 64;
-  const parts = (effort === 8 ? 3 : ten ? 8 : 6) + (seedCfl ? 1 : 0);
+  const activeBody = jpegRecompress();
+  const parts = (effort === 8 ? 3 : ten ? 8 : 6) + (seedCfl ? 1 : 0) + (activeBody ? 2 : 0);
   const keep = (bytes, plan) => {
     if (!best || bytes.length < best.length) { best = bytes; winner = plan; }
+    if (!plan?.dc3d || !EXTRA_DC3D_SHAPES.includes(plan.dc3d)) {
+      if (!baseBest || bytes.length < baseBest.length) { baseBest = bytes; baseWinner = plan; }
+    }
     retain?.(bytes, plan);
   };
   function* run(steps) {
@@ -636,7 +566,7 @@ export function* jpegAnsEffortSteps(jpeg, effort, retain, shared = {}) {
     } finally { if (!step?.done) steps.return(); }
   }
   if (effort > 8) {
-    yield* run(jpegAnsEffortSteps(jpeg, effort - 1, keep, shared));
+    yield* run(jpegAnsEffortBodySteps(jpeg, effort - 1, keep, shared));
     if (hurry) return best;
   }
   if (!ten) {
@@ -655,18 +585,24 @@ export function* jpegAnsEffortSteps(jpeg, effort, retain, shared = {}) {
   const widest = {...(every ? EVERY_WIDEST : WIDEST), maxClusters: 223};
   const fine = {...(every ? EVERY_FINE_WIDEST : FINE_WIDEST), maxClusters: 223};
   const plainFloor = {...floor}; delete plainFloor.cflMaps;
-  const plans = ten ? [{...plainFloor, lfCoder: jpegTenLfCoder},
+  const baseSame = activeBody && baseWinner?.dc3d && baseWinner.dc3d !== floor?.dc3d
+    ? [{...common, orders: baseWinner.orders, ...(baseWinner.cflMaps && {cflMaps: baseWinner.cflMaps}), clusters: widest, dc3d: baseWinner.dc3d}] : [];
+  const extraDc3d = activeBody && floor?.dc3d ? [{...common, clusters: ULTRA_FINE_WIDEST, dc3d: floor.dc3d}, ...baseSame] : baseSame;
+  const plans = [...(ten ? [{...plainFloor, lfCoder: jpegTenLfCoder},
     ...(floor?.cflMaps ? [{...floor, lfCoder: jpegTenLfCoder}] : []), {...common, clusters: widest, ...sameContexts},
     ...[true, 11, 13].map(fineDc => ({...common, clusters: fine, fineDc})), {...common, clusters: EVERY_FINE_WIDEST, fineDc: 13}]
     : [{...common, clusters: widest, ...sameContexts}, {...common, clusters: fine, fineDc: true},
-      ...(effort >= 9 ? [11, 13].map(fineDc => ({...common, clusters: fine, fineDc})) : [])];
+      ...(effort >= 9 ? [11, 13].map(fineDc => ({...common, clusters: fine, fineDc})) : [])]), ...extraDc3d];
   if (ten && !floor?.cflMaps) part++;
+  if (activeBody && !baseSame.length) part++;
   const seedMaps = shared.highCfl?.source === jpeg ? shared.highCfl.seedMaps : null;
   if (seedCfl && !seedMaps) part++;
   for (let i = 0; i < plans.length + (seedCfl && seedMaps ? 1 : 0); i++) {
     const plan = i < plans.length ? plans[i] : {...winner, cflMaps: seedMaps};
+    const planShared = i >= plans.length ? (shared.seedShared ||= (!journaling() ? {acCoding: buildAnsCoding} : {}))
+      : plan.cflMaps ? (shared.highShared ||= (!journaling() ? {acCoding: buildAnsCoding} : {})) : shared;
     try {
-      const bytes = yield* run(candidateSteps(jpeg, plan, shared));
+      const bytes = yield* run(candidateSteps(jpeg, plan, planShared));
       if (bytes) keep(bytes, plan);
     } catch (error) {
       if (!best || error.code !== 'JXL_SIZE') throw error;
@@ -678,9 +614,8 @@ export function* jpegAnsEffortSteps(jpeg, effort, retain, shared = {}) {
 }
 
 
-const iccKind1 = b => (b >= 97 && b <= 122) || (b >= 65 && b <= 90) ? 0 : (b >= 48 && b <= 57) || b === 46 || b === 44 ? 1 : b === 0 ? 2 : b === 1 ? 3 : b < 16 ? 4 : b === 255 ? 6 : b > 240 ? 5 : 7;
-const iccKind2 = b => (b >= 97 && b <= 122) || (b >= 65 && b <= 90) ? 0 : (b >= 48 && b <= 57) || b === 46 || b === 44 ? 1 : b < 16 ? 2 : b > 240 ? 3 : 4;
 function encodeReconstructedICC(profile, effort) {
+  if (jpegRecompress() && effort < 7) return fastICC(profile);
   let best = prepareICC(profile, {compression: 'auto'}).iccData;
   const transformed = predictICC(profile), n = transformed.length, kernels = (kernelHooks.entropy ?? ensured().entropy ?? missing())() ?? missing();
   if (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 8) {
@@ -691,11 +626,11 @@ function encodeReconstructedICC(profile, effort) {
   }
   const counts = new TokenCounts(41), ctxs = new Uint16Array(n), values = new Uint16Array(n);
   for (let i = 0, prev = 0, older = 0; i < n; i++) {
-    const ctx = i <= 128 ? 0 : 1 + iccKind1(prev) + iccKind2(older) * 8, v = transformed[i];
+    const ctx = iccContextOf(i, prev, older), v = transformed[i];
     ctxs[i] = ctx; values[i] = v; counts.add(ctx, v);
     older = prev; prev = v;
   }
-  for (const [maxClusters, newClusterCost] of effort >= 7 ? [[16, 80], [8, 120], [1, 0]] : [[16, 80]]) {
+  for (const [maxClusters, newClusterCost] of !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && effort >= 7 ? [[16, 80], [8, 120], [1, 0]] : [[16, 80]]) {
     const prefix = buildTokenCoding(counts, {maxClusters, newClusterCost, kernels});
     const pw = new BitWriter(n + 128);
     writeIccLength(pw, n); prefix.writeHistograms(pw); prefix.writeTokens(pw, ctxs, values, n);
@@ -716,5 +651,5 @@ function encodeReconstructedICC(profile, effort) {
 }
 jpegAnsEffortSteps.contextsFrom = 2;
 jpegAnsEffortSteps.effortTen = true;
-jpegAnsEffortSteps.iccCoder = encodeReconstructedICC;
+jpegAnsEffortSteps.iccCoder = (profile, effort) => timed('jpeg:write-jbrd', () => encodeReconstructedICC(profile, effort));
 export function ansTranscodeSteps(jpeg, options) { return jpegJob(jpeg, options, jpegAnsEffortSteps); }

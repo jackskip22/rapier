@@ -4,25 +4,50 @@ import acorn from '../agent/vendor/acorn.mjs';
 const {minify} = createRequire(import.meta.url)('./vendor/terser/bundle.min.js');
 
 export const PARTS = Object.freeze([
+  {id: 'acorn', label: 'JavaScript parser', scripts: ['editor/acorn-part.js'], styles: [], globals: {}},
+  {id: 'structure', label: 'Code structure', scripts: ['editor/structure-worker.js'], styles: [], globals: {}},
+  {id: 'sheets', label: 'Sheets',
+    scripts: ['editor/sheets.js', 'editor/info.js', 'editor/feedback.js'],
+    styles: ['rapier-info-style', 'rapier-pro-style', 'rapier-feedback-style'],
+    globals: {}},
   {id: 'document', label: 'Document layout', scripts: ['editor/document-layout.js'], styles: ['rapier-document-style'],
     globals: {RapierClipboardPictures: 'interchange/clipboard-pictures.mjs'}},
-  {id: 'presets', label: 'Gallery', scripts: ['presets/browser.js', 'editor/composer.js'], styles: ['rapier-composer-style'],
+  {id: 'tables', label: 'Tables', scripts: ['editor/tables.js'], styles: ['rapier-tables-style'], globals: {}},
+  {id: 'paste', label: 'Paste', needs: ['tables'], scripts: ['editor/paste.js'], styles: [], globals: {}},
+  {id: 'imagetools', label: 'Image tools', scripts: ['interchange/raster.js', 'editor/imagetools.js'], styles: [], globals: {}},
+  {id: 'zoom', label: 'Zoom', scripts: ['editor/pinch-zoom.js'], styles: [], globals: {}},
+  {id: 'partshared', label: 'Shared', scripts: [], styles: [], roots: ['jxl/choices.mjs', 'editor/document-fonts.mjs', 'agent/visual-limits.mjs'],
+    globals: {RapierDrawEdit: 'draw/edit.mjs', RapierWatercolorControls: 'agent/controls.mjs', RapierNotesIntegrity: 'notes/integrity.mjs', RapierLedger: 'kit/rapier-ledger.mjs', RapierSignatureBox: 'signature/box.mjs'}},
+  {id: 'presets', label: 'Gallery', needs: ['partshared'], scripts: ['presets/browser.js', 'editor/composer.js'], styles: ['rapier-composer-style'],
     globals: {RapierPresets: 'presets/presets.mjs', RapierOrnaments: 'presets/ornaments.mjs', RapierPins: 'presets/pins.mjs', RapierGalleryPreviews: 'presets/gallery-previews.mjs', RapierDrawOrnaments: 'draw/ornaments.mjs'}},
-  {id: 'drawing', label: 'Drawing',
-    scripts: ['draw/draw.js', 'draw/effects-tool.js', 'draw/liquid-live.js', 'draw/copier-live.js', 'draw/background-tool.js',
-      'draw/paint-tool.js', 'draw/water-tool.js', 'draw/water-pro.js'],
+  {id: 'pen', label: 'Pen', needs: ['tables'], scripts: ['editor/ink-pen.js'], styles: [], globals: {}},
+  {id: 'drawing', label: 'Drawing', needs: ['partshared', 'sheets'],
+    scripts: ['draw/flowchart-editor.js', 'draw/flowchart-touch.js', 'draw/draw.js', 'draw/effects-tool.js', 'draw/liquid-live.js', 'draw/copier-live.js', 'draw/background-tool.js',
+      'draw/paint-tool.js', 'draw/water-tool.js', 'draw/water-pro.js', 'draw/controls.js', 'draw/watercolor-page.js'],
     styles: ['rapier-draw-style'],
-    globals: {RapierDrawLetterPreviews: 'draw/letter-previews.mjs', RapierDrawFit: 'draw/fit.mjs', RapierDrawWaterVideo: 'draw/water-video.mjs', RapierDrawPaint: 'draw/paint.mjs',
+    globals: {RapierFlowchartEdit: 'draw/flowchart-edit.mjs', RapierDrawRefractionPart: 'draw/refraction-browser.mjs', RapierDrawLiquidSim: 'draw/liquid-sim.mjs', RapierDrawEditSnap: 'draw/edit-snap.mjs', RapierDrawCoreEdit: 'draw/core-edit.mjs', RapierDrawLetterPreviews: 'draw/letter-previews.mjs', RapierDrawFit: 'draw/fit.mjs', RapierDrawWaterVideo: 'draw/water-video.mjs', RapierDrawPaint: 'draw/paint.mjs',
       RapierDrawBrushes: 'draw/brushes.mjs', RapierDrawAgentPaint: 'draw/agent-paint.mjs', RapierDrawPaintWorker: 'draw/paint-worker.mjs',
       RapierDrawPaintRows: 'draw/paint-parallel.mjs', RapierDrawPaintRemote: 'draw/paint-remote.mjs', RapierDrawLiquid: 'draw/liquid-gpu.mjs',
       RapierDrawLiquidWorker: 'draw/liquid-worker.mjs', RapierDrawCopier: 'draw/copier-gpu.mjs', RapierDrawWater: 'draw/water.mjs', RapierWatercolorOrder: 'draw/watercolor-order.mjs',
       RapierDrawWaterWorker: 'draw/water-worker.mjs', RapierDrawWaterPaths: 'draw/water-paths.mjs'}},
-  {id: 'jxl', label: 'JPEG XL converter', scripts: ['jxl/maker.js', 'jxl/view.js'], styles: ['rapier-jxl-style', 'rapier-jxl-maker-style'],
+  {id: 'archive', label: 'Archive', scripts: [], styles: [],
+    globals: {RapierImageArchive: 'images/archive.mjs', RapierZipRecords: 'notes/zip-records.mjs', RapierZipReader: 'notes/zip-reader.mjs'}},
+  {id: 'largephoto', label: 'Large photo', scripts: ['jxl/large-photo.js'], styles: [], globals: {RapierLargePhoto: 'jxl/large-photo.mjs'}},
+  {id: 'jxl', label: 'JPEG XL converter', needs: ['archive', 'partshared', 'largephoto'], scripts: ['jxl/crop.js', 'jxl/maker.js', 'jxl/view.js'], styles: ['rapier-jxl-style', 'rapier-jxl-maker-style'],
     globals: {RapierJxlConvert: 'jxl/convert.mjs', RapierJxlMaker: 'jxl/maker.mjs'}},
-  {id: 'convert', label: 'Document converter', scripts: ['interchange/convert-view.js'], styles: ['rapier-convert-style'], globals: {}},
+  {id: 'convert', label: 'Document converter', needs: ['tables'], scripts: ['interchange/convert-import.js', 'interchange/convert-view.js'], styles: ['rapier-convert-style'], globals: {}},
+  {id: 'diff', label: 'Compare', scripts: ['editor/diff-view.js'], styles: ['rapier-diff-style'],
+    globals: {RapierDiff: 'agent/diff.mjs', RapierDiffStructure: 'agent/diff-structure.mjs'}},
+  {id: 'review', label: 'Review', needs: ['diff'], scripts: ['agent/comments-ui.js', 'editor/changes-draw.js', 'editor/changes.js', 'editor/seen-margin.js'], styles: ['rapier-changes-style'],
+    globals: {RapierComments: 'agent/comments.mjs', RapierCommentDrafts: 'agent/comment-drafts.mjs'}},
+  {id: 'word', label: 'Word', needs: ['archive', 'diff', 'tables', 'review'], scripts: ['editor/word-part.js'], styles: [], roots: ['kit/render-docx.mjs'], globals: {RapierDocxImport: 'interchange/docx.mjs', RapierDocxFonts: 'shell/fonts/docx-fonts.mjs'}},
+  {id: 'pdf', label: 'PDF import', needs: ['tables'], scripts: ['interchange/pdf-plugin.js', 'interchange/pdf-part.js'], styles: [], globals: {RapierPdf: 'interchange/pdf.mjs'}},
+  {id: 'ocr', label: 'Text in pictures', scripts: ['images/ocr.js'], styles: [], globals: {RapierOcr: 'images/ocr.mjs'}},
+  {id: 'trace', label: 'SVG trace', scripts: ['images/svg-trace.js'], styles: [], globals: {RapierSvgTrace: 'images/svg-trace.mjs'}},
   {id: 'diagrams', label: 'Diagrams', scripts: ['diagrams/view.js'], styles: ['rapier-diagrams-style'], globals: {}},
   {id: 'diagramtheme', label: 'Diagram theme', scripts: [], styles: [], globals: {RapierDiagramTheme: 'shell/diagram-theme.mjs'}},
-  {id: 'jxlcomplete', label: 'JPEG XL complete', scripts: ['jxl/complete.js'], styles: [], globals: {}},
+  {id: 'jxlcomplete', label: 'JPEG XL complete', scripts: ['jxl/complete.js'], styles: [], globals: {RapierVideoTrim: 'family/video-trim.mjs'}},
+  {id: 'mediabunny', label: 'Mediabunny', scripts: ['jxl/mediabunny-part.js'], styles: [], globals: {RapierMediabunnyReader: 'jxl/mediabunny-reader.mjs'}, fetched: true},
   {id: 'jxlmax', label: 'JPEG XL effort 10', scripts: ['jxl/max.js'], styles: [], globals: {}, fetched: true},
   {id: 'jxlscene', label: '3D scene', scripts: ['jxl/scene.js'], styles: [], globals: {RapierJxlScene: 'jxl/scene.mjs'}},
   {id: 'jxlexample', label: 'Animated example', scripts: [], styles: [], globals: {RapierJxlExample: 'jxl/example.mjs'},
@@ -30,29 +55,57 @@ export const PARTS = Object.freeze([
   {id: 'jxlclip', label: 'Animated clip', scripts: [], styles: [], globals: {RapierJxlClip: 'jxl/clip.mjs'}, fetched: true},
   {id: 'jxlglitch', label: 'Glitch', scripts: ['jxl/glitch.js'], styles: ['rapier-jxl-glitch-style'], globals: {RapierJxlGlitchRing: 'jxl/glitch-ring.mjs'}, fetched: true},
   {id: 'jxlbig', label: 'Big picture', scripts: [], styles: [], globals: {RapierJxlBig: 'jxl/big.mjs'}, fetched: true},
-  {id: 'diff', label: 'Compare', scripts: ['editor/diff-view.js'], styles: ['rapier-diff-style'], globals: {}},
   {id: 'mathview', label: 'Equation editor', scripts: ['editor/math-view.js'], styles: ['rapier-math-style'], globals: {}},
+  {id: 'keystrips', label: 'Key strips', scripts: ['editor/math-keys.js', 'editor/code-keys.js'], styles: [], globals: {}},
+  {id: 'speech', label: 'Read aloud', scripts: ['editor/speech.js'], styles: [], globals: {}},
+  {id: 'find', label: 'Find', scripts: ['editor/find-controller.js', 'images/picture-find.js'], styles: [],
+    globals: {RapierPictureMarks: 'images/picture-marks.mjs'}},
   {id: 'fonts', label: 'Font library', scripts: ['editor/font-library.js'], styles: [],
-    globals: {RapierFontSheet: 'fonts/sheet.mjs', RapierFontCatalog: 'fonts/catalog.mjs', RapierFontInstall: 'fonts/install.mjs'}},
-  {id: 'notes', label: 'Notes',
-    scripts: ['notes/notes.js', 'notes/todo.js', 'notes/library.js', 'notes/ocr.js', 'notes/recorder.js', 'notes/sync-ui.js', 'notes/attachments.js'],
-    styles: ['rapier-notes-style', 'rapier-todo-style'],
+    globals: {RapierFontSheet: 'fonts/sheet.mjs', RapierFontCatalog: 'fonts/catalog.mjs', RapierFontInstall: 'fonts/install.mjs', RapierFontWoff2: 'draw/font-woff2.mjs'}},
+  {id: 'notes', label: 'Notes', needs: ['archive', 'partshared'],
+    scripts: ['editor/live.js', 'notes/notes.js', 'notes/todo.js', 'notes/library.js', 'notes/ocr.js', 'notes/recorder.js', 'notes/sync-ui.js', 'notes/attachments.js'],
+    styles: ['rapier-notes-style', 'rapier-todo-style', 'rapier-live-style'],
     globals: Object.fromEntries(Object.entries({Model: 'model', LibraryWindow: 'library-window', LibraryReads: 'library-reads', Takeout: 'takeout',
       ImportNotion: 'import-notion', ImportSimplenote: 'import-simplenote', ImportStandardNotes: 'import-standardnotes', ImportJoplin: 'import-joplin',
       ImportTextBundle: 'import-textbundle', ImportDayOne: 'import-dayone', ImportRoam: 'import-roam', ImportLogseq: 'import-logseq', Import: 'import',
       ImportPictures: 'import-pictures', ImportReceipt: 'import-receipt', ImportPlan: 'import-plan',
       FrontMatter: 'frontmatter', Links: 'links', Search: 'search', SearchCache: 'search-cache', ImportMarkdown: 'import-markdown', ImportEnex: 'import-enex',
-      ImportHtml: 'import-html', Trash: 'trash', History: 'history', Integrity: 'integrity', Backup: 'backup',
+      ImportHtml: 'import-html', Trash: 'trash', History: 'history', Backup: 'backup',
       BackupWorker: 'backup-worker', OPFSWorker: 'opfs-worker', OPFS: 'opfs', IdbStore: 'idb-store', WorkspaceStore: 'workspace-store', Folder: 'folder', Todo: 'todo',
       Audio: 'audio', Voice: 'voice', Attachments: 'attachments', HostWords: 'host-words', SyncSession: 'sync-api'})
       .map(([name, file]) => ['RapierNotes' + name, 'notes/' + file + '.mjs'])
         .concat([['RapierOriginalFolderCore', 'notes/original-folder/index.mjs']]))},
+  {id: 'agent', label: 'Agent', needs: ['partshared', 'diff', 'review'], scripts: ['editor/agent-bar.js', 'agent/presence.js', 'editor/will-popover.js', 'agent/browser.js'], styles: [],
+    globals: {RapierKernel: 'agent/kernel.mjs', RapierAgentCatalog: 'agent/catalog.mjs', RapierAgentEditor: 'agent/editor.mjs',
+      RapierAgentMarkdown: 'agent/markdown.mjs', RapierAgentVisual: 'agent/visual.mjs', RapierPageRules: 'editor/page-rules.mjs',
+      RapierCursorMotion: 'agent/cursor-motion.mjs', RapierDoorIdentity: 'agent/door-identity.mjs', RapierCustodyBridge: 'editor/custody-bridge.mjs',
+      RapierLiveMerge: 'kernel/live-merge.mjs', RapierLiveSession: 'editor/live-session.mjs'}},
+  {id: 'compare', label: 'Compare', needs: ['diff'], scripts: ['editor/compare-block.js'], styles: ['rapier-compare-style'],
+    globals: {RapierDiffHtml: 'packages/rapier-diff/html.mjs'}},
+  {id: 'share', label: 'Share', needs: ['partshared'], scripts: ['editor/share-part.js'], styles: ['rapier-share-style'], roots: ['kit/render-html-export.mjs'], globals: {RapierVisualCapture: 'agent/visual-browser.mjs', RapierExportWorker: 'editor/export-worker.mjs', RapierExportDialect: 'editor/export-dialect.mjs', RapierExportFonts: 'editor/export-fonts.mjs'}},
+  {id: 'sourceview', label: 'Source view', scripts: ['editor/heavy-window.js', 'editor/source-assets.js'], styles: [], globals: {}},
+  {id: 'embed', label: 'Embed', scripts: ['editor/embed-part.js'], styles: [], globals: {RapierEmbedContract: 'packages/rapier-embed/contract.mjs'}},
+  {id: 'navigator', label: 'Navigation', scripts: ['editor/navigator.js'], styles: [], globals: {}},
+  {id: 'signature', label: 'Signature', needs: ['partshared'], scripts: ['signature/view.js'], styles: ['rapier-signature-style'], globals: {RapierSignatureRuntime: 'signature/runtime.mjs'}},
 ]);
 export const PART_IDS = Object.freeze(PARTS.map(part => part.id));
-export const PART_DIRECTORY = 'parts';
-export const PAGE_PICTURES = Object.freeze([]);
 
-export function partition({roots, partRoots, deps, order}) {
+export const PAGE_ABSENT = Object.freeze(['notes/plain-drive.mjs', 'notes/plain-dropbox.mjs']);
+export function pageAbsentStub(path, tree) {
+  const names = [];
+  for (const node of tree.body) if (node.type === 'ExportNamedDeclaration') {
+    if (node.source || node.declaration?.type !== 'FunctionDeclaration') throw new Error('A page-absent module exports only its own functions: ' + path);
+    names.push(node.declaration.id.name);
+  } else if (node.type === 'ExportDefaultDeclaration' || node.type === 'ExportAllDeclaration') throw new Error('A page-absent module exports only its own functions: ' + path);
+  if (!names.length) throw new Error('A page-absent module exports nothing: ' + path);
+  return `// ${path} is left out of the built page (tools/parts.mjs PAGE_ABSENT).\n` +
+    "const absent = () => { throw Object.assign(new Error('this service is coming soon.'), {code: 'unavailable'}); };\n" +
+    names.map(name => `export function ${name}() { return absent(); }`).join('\n') + '\n';
+}
+export const PART_DIRECTORY = 'parts';
+export const PAGE_PICTURES = Object.freeze(['jxl-text-over-photos-rapier.png', 'jxl-text-over-photos-avif.png']);
+
+export function partition({roots, partRoots, deps, order, partNeeds}) {
   const closure = starts => {
     const seen = new Set(), visit = path => { if (seen.has(path)) return; seen.add(path); for (const dep of deps.get(path) || []) visit(dep); };
     for (const start of starts) visit(start);
@@ -61,7 +114,10 @@ export function partition({roots, partRoots, deps, order}) {
   const core = closure(roots), owner = new Map();
   for (const [id, starts] of partRoots) for (const path of closure(starts)) {
     if (core.has(path)) continue;
-    if (owner.has(path) && owner.get(path) !== id) throw new Error('A module two parts reach must be in core or one part: ' + path + ' (' + owner.get(path) + ', ' + id + ')');
+    if (owner.has(path) && owner.get(path) !== id) {
+      if (partNeeds?.get(id)?.includes(owner.get(path))) continue;
+      throw new Error('A module two parts reach must be in core or one part: ' + path + ' (' + owner.get(path) + ', ' + id + ')');
+    }
     owner.set(path, id);
   }
   const unplaced = order.filter(path => !core.has(path) && !owner.has(path));

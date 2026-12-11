@@ -73,7 +73,7 @@ export interface AdvancedPhotoOptions extends PhotoOptions {
    * Uses the same sample-word, metadata,
    * dimShift and upsampling contract as encodeChannels. If RGBA has transparency, its alpha is prepended.
    * The combined count is at most 256. Caller sample buffers are borrowed until the job completes and are
-   * never modified. Extra planes are exact even when color is lossy. LF frames require channel upsampling
+   * never modified. Extra planes are exact by default, or within their integer tolerance. LF frames require channel upsampling
    * 1 and retain their own reduced auxiliary planes. The final frame retains the full authored words.
    * Quality 100 preserves color/sample/ICC/orientation metadata and ignores lossy transform controls. */
   extraChannels?: readonly ExtraChannel[] | undefined;

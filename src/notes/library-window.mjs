@@ -25,7 +25,7 @@ export function planMasonry(state, {top = 0, viewportHeight, overscan = viewport
 export function commitMasonry(state, measurements) {
 	if (!Array.isArray(measurements) || !measurements.length || measurements.length > 32 || state.next + measurements.length > state.items.length) throw new TypeError('masonry needs a nonempty bounded measurement batch');
 	const heights = state.heights.slice(), blocks = state.blocks.slice();
-	let tail = blocks.length && blocks[blocks.length - 1].length < 64 ? blocks.pop().slice() : [], next = state.next;
+	let tail = blocks.length && blocks.at(-1).length < 64 ? blocks.pop().slice() : [], next = state.next;
 	for (const m of measurements) {
 		const wanted = state.items[next];
 		if (m?.key !== wanted.key || m.revision !== wanted.revision || m.epoch !== state.epoch || m.context !== state.context || m.width !== state.columnWidth || m.settled !== true

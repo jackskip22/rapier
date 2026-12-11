@@ -551,7 +551,7 @@ export const BACKGROUND_PRESETS = [
 	{kind: 'freeform', points: [{x: 0.2, y: 0.8, color: '#14a38b', spread: 0.8}, {x: 0.8, y: 0.2, color: '#ffd166', spread: 0.8}, {x: 0.9, y: 0.9, color: '#118ab2', spread: 0.6}]},
 ];
 
-const copy = value => value ? JSON.parse(JSON.stringify(value)) : null;
+const copy = value => value ? structuredClone(value) : null;
 function startStops(from) {
 	if (from?.stops) return copy(from.stops);
 	if (from?.kind === 'solid') return [{at: 0, color: from.color}, {at: 1, color: from.color}];

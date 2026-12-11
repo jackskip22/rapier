@@ -1,4 +1,4 @@
-import {variants} from 'rapier-jxl';
+import {variants} from 'rapier-jxl/max';
 
 export function browserTools(effort) {
   return {

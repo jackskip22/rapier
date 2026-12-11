@@ -296,7 +296,7 @@ export class FileStore extends WorkspaceStore {
         await this.writePrivate('credentials.json',credentials);
       }
       if(!/^[A-Za-z0-9_-]{43}$/.test(credentials.token || '') || Buffer.from(credentials.editorKeySecret || '', 'base64').length !== 32)
-        throw refusal('CREDENTIALS_DAMAGED','The private credentials file is invalid; restore its backed-up copy.',503);
+        throw refusal('CREDENTIALS_DAMAGED','The private credentials file is invalid. Restore its backed-up copy.',503);
       this.credentials=credentials;return this;
     } catch(error) {await this.close();throw error;}
   }
@@ -404,7 +404,7 @@ export class FileStore extends WorkspaceStore {
     await this.onCommitStep?.('candidate');
     if(expected!==null && !kept) {
       const last=await this.read(name,{missing:true});
-      if((last?.hash || null)!==expected)throw refusal('FILE_CONFLICT','The file changed before its update was published; the proposal was kept.',409);
+      if((last?.hash || null)!==expected)throw refusal('FILE_CONFLICT','The file changed before its update was published. The proposal was kept.',409);
       await this.checkedPath(name);
       await fs.rename(path,places.before);
       kept=true;
@@ -444,7 +444,7 @@ export class FileStore extends WorkspaceStore {
     if(pending.version!==1 || !HASH.test(pending.key || '') || !PUBLICATION.test(pending.publication || '') || typeof pending.text!=='string' ||
        !(pending.before===null || HASH.test(pending.before || '')) || pending.record?.document!==pending.document ||
        pending.record?.fileHash!==sha256(Buffer.from(pending.text)) || stateText(pending.record)!==pending.text)
-      throw refusal('RECOVERY_RECORD_DAMAGED','The pending commit is invalid; keep it and restore from a verified backup.',503);
+      throw refusal('RECOVERY_RECORD_DAMAGED','The pending commit is invalid. Keep it and restore from a verified backup.',503);
     const places=this.publicationPaths(pending.publication),path=await this.checkedPath(pending.document);
     await fs.unlink(places.candidate).catch(error=>{if(!absent(error))throw error;});
     await syncDirectory(dirname(places.candidate));

@@ -1,6 +1,6 @@
 # Edge on Windows
 
-Why it helps: Windows on x64 and ARM, where the browser has no JPEG XL decoder.
+Why it helps: Windows on x64 and ARM, in Microsoft Edge.
 
 **Need:** a Windows PC with a current Edge.
 

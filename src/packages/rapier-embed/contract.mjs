@@ -157,9 +157,8 @@ export function createFilePicker({document, refusal: reason, snapshot, current: 
 export function assetURL(value) {
   if (typeof value !== 'string' || !value || value.length > 4096 || /[\s\u0000-\u001f\u007f<>\\]/u.test(value))
     throw refusal('asset_url_invalid');
-  let url;
-  try { url = new URL(value); } catch (_) { throw refusal('asset_url_invalid'); }
-  if (url.protocol !== 'https:' || url.username || url.password || url.href.length > 4096) throw refusal('asset_url_invalid');
+  const url = URL.parse(value);
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.href.length > 4096) throw refusal('asset_url_invalid');
   return url.href;
 }
 
@@ -268,6 +267,9 @@ export function pictureBase(value) {
   return Object.assign(src => {
     const text = String(src || '').trim();
     if (!text || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(text)) return null;
-    try { const url = new URL(text, base); if (url.origin !== base.origin) return null; vouched.add(url.href); return url.href; } catch (_) { return null; }
+    const url = URL.parse(text, base);
+    if (!url || url.origin !== base.origin) return null;
+    vouched.add(url.href);
+    return url.href;
   }, {vouched, base: base.href});
 }

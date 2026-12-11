@@ -190,7 +190,7 @@ function listElements(node) {
 function listMarked(node, marker) {
 	if (!node) return false;
 	if (typeof node.hasAttribute === 'function' && node.hasAttribute(marker)) return true;
-	return !!(node.attrs && Object.prototype.hasOwnProperty.call(node.attrs, marker));
+	return !!(node.attrs && Object.hasOwn(node.attrs, marker));
 }
 export function listIsLoose(node) {
 	if (!node || typeof node !== 'object') return false;
@@ -260,9 +260,9 @@ export function wordListTree(items) {
 	};
 	items.forEach(({level, marker}, item) => {
 		while (stack.length > 1 && level <= stack[stack.length - 2].level) stack.pop();
-		let top = stack[stack.length - 1];
+		let top = stack.at(-1);
 		if (!top || level > top.level) {
-			const siblings = top ? top.list.items[top.list.items.length - 1].lists : roots;
+			const siblings = top ? top.list.items.at(-1).lists : roots;
 			stack.push(top = {level, siblings, list: open(siblings, marker)});
 		} else if (top.list.ordered !== (marker.kind === 'ordered')) {
 			stack[stack.length - 1] = top = {level: top.level, siblings: top.siblings, list: open(top.siblings, marker)};

@@ -2,24 +2,22 @@
 import {BitWriter, packSigned} from './bits.mjs';
 import {groupLayout, groupRect, writeModularFrameHeader, assembleCodestream} from './frame.mjs';
 import {intervals, split, writeTree, writeModularHeader} from './modular.mjs';
-import {captureColourChain, captureCustomWeighted, captureCustomWeightedBins, captureResiduals, captureScanColours, captureTreeWalkHist, captureAnsWrite, capturePrices, requireCaptureKernels} from './capture-kernels.mjs';
+import {captureColourChain, captureCustomWeighted, captureCustomWeightedBins, captureResiduals, captureScanColours, captureTreeWalkHist, captureAnsWrite, capturePrices, captureAnsPrices, requireCaptureKernels} from './capture-kernels.mjs';
 import {sharedTreeSteps, sampleTreePrice, streamTreeOf, codePlane, letGoTrees} from './capture-trees.mjs';
 import {captureAnsTokens, writeCaptureAns, writeSharedAns, CAPTURE_ANS} from './capture-ans.mjs';
-import {ANS_FIT, mergeCounts as joined, valueCounts} from './capture-modular-stream.mjs';
+import {ANS_FIT, ANS_FIT_ROWS, mergeCounts as joined, valueCounts} from './capture-modular-stream.mjs';
 import {shapeHistogram, reverseAlias, writeModularAnsHeader, SYMBOL_BITS} from './ans-core.mjs';
-import {hybridToken, writeUintConfig} from './prefix.mjs';
+import {hybridToken, writeUintConfig, moveToFront} from './prefix.mjs';
 import {writeSmallestContextMap} from './context-map.mjs';
 import {captureGroupBytes} from './capture-codec.mjs';
 import {pixelKeys} from './screen-crop.mjs';
-import {steerForestGroup} from './search-models.mjs';
 
 const streamId = (dcGroups, g) => 1 + 3 * dcGroups + 17 + g;
 const ROUNDS = 3;
 export const REGION_DIM = 512, FOREST_DIM = 1024, CHAINED_RCT = 42 * 22;
 
 const FOREST_PREDICTORS = /* @__PURE__ */ Object.freeze([5, 3, 6, 1, 2, 4, 7, 8, 9, 10, 11, 12, 13, 0]);
-const MID10_PREDICTORS = /* @__PURE__ */ Object.freeze([5, 3, 6, 1, 2, 4, 7, 12, 13, 0]);
-const FAST_WP_AXES = /* @__PURE__ */ Object.freeze([0, 1, 3, 5, 6, 7, 8, 10]);
+const COARSE_RCT_PREDICTORS = /* @__PURE__ */ Object.freeze([5, 6, 1, 2, 3, 0]);
 const DEFAULT_WP = [16, 10, 7, 7, 7, 0, 0, 13, 12, 12, 12];
 const WP_PRESETS = [
   DEFAULT_WP,
@@ -158,11 +156,7 @@ function scoreGroupCandidate(words, stride, x, y, w, h, rct, wp) {
 }
 
 export function fallbackGlobalSection() {
-  const global = new BitWriter(64);
-  global.write(1, 1); global.write(1, 0);
-  writeModularHeader(global);
-  global.write(16, 0); global.write(16, 0x13);
-  return global.finish();
+  return Uint8Array.of(75, 32, 1, 6);
 }
 
 export function* regionSectionsSteps(pixels, width, height, choices, options) {
@@ -231,60 +225,33 @@ export function candidateChainsFromRanking(ranked) {
   return out;
 }
 
-function wpBitsMasked(planes, width, wp, strips) {
+export function wpStripBits(planes, width, wp, strips) {
   let bits = 0;
   for (let c = 0; c < 3; c++) {
     const plane = planes[c];
     const {bins, raw} = captureCustomWeightedBins(plane, width, plane.length / width, wp, strips);
-    bits += raw * 0.85;
+    bits += raw;
     for (let b = 0; b < 14; b++) {
-      const wt = (b <= 1 || b >= 12) ? 0.35 : 1.0;
       let total = 0;
       for (let t = 0; t < 48; t++) total += bins[b * 48 + t];
-      for (let t = 0; t < 48; t++) if (bins[b * 48 + t]) bits += wt * bins[b * 48 + t] * Math.log2(total / bins[b * 48 + t]);
+      for (let t = 0; t < 48; t++) if (bins[b * 48 + t]) bits += bins[b * 48 + t] * Math.log2(total / bins[b * 48 + t]);
     }
   }
   return bits;
 }
 
-export function optimizeGroupWp(planes, w, h, presetIdxs = null, fast = false) {
-  const rowCap = fast ? 48 : 64, maxStrips = fast ? 2 : 4;
-  const rows = Math.min(rowCap, h), count = Math.min(maxStrips, Math.max(1, Math.floor(h / rows))), strips = [];
+export function optimizeGroupWp(planes, w, h) {
+  const rows = Math.min(64, h), count = Math.min(4, Math.max(1, Math.floor(h / rows))), strips = [];
   for (let k = 0; k < count; k++) {
     const y = Math.floor((h - rows) * k / Math.max(1, count - 1));
     strips.push([y, y + rows]);
   }
   let best = DEFAULT_WP, least = Infinity;
-  const presets = presetIdxs ? presetIdxs.map(idx => WP_PRESETS[idx]) : WP_PRESETS;
-  for (const wp of presets) {
-    const b = wpBitsMasked(planes, w, wp, strips);
+  for (const wp of WP_PRESETS) {
+    const b = wpStripBits(planes, w, wp, strips);
     if (b < least) { least = b; best = wp; }
   }
   best = best.slice();
-  if (fast) {
-    const movedAxes = [];
-    for (const i of FAST_WP_AXES) {
-      let improved = false;
-      for (const d of [-2, 2]) {
-        const val = best[i] + d;
-        if (val < 0 || val > WP_MAX[i]) continue;
-        const cand = best.slice(); cand[i] = val;
-        const b = wpBitsMasked(planes, w, cand, strips);
-        if (b < least) { least = b; best = cand; improved = true; }
-      }
-      if (improved) movedAxes.push(i);
-    }
-    for (const i of movedAxes) {
-      for (const d of [-1, 1]) {
-        const val = best[i] + d;
-        if (val < 0 || val > WP_MAX[i]) continue;
-        const cand = best.slice(); cand[i] = val;
-        const b = wpBitsMasked(planes, w, cand, strips);
-        if (b < least) { least = b; best = cand; }
-      }
-    }
-    return best.every((v, i) => v === DEFAULT_WP[i]) ? null : best;
-  }
   for (const step of [3, 1]) {
     for (let pass = 0, moved = true; moved && pass < 2; pass++) {
       moved = false;
@@ -293,7 +260,7 @@ export function optimizeGroupWp(planes, w, h, presetIdxs = null, fast = false) {
           const val = best[i] + d;
           if (val < 0 || val > WP_MAX[i]) continue;
           const cand = best.slice(); cand[i] = val;
-          const b = wpBitsMasked(planes, w, cand, strips);
+          const b = wpStripBits(planes, w, cand, strips);
           if (b < least) { least = b; best = cand; moved = true; }
         }
       }
@@ -302,11 +269,12 @@ export function optimizeGroupWp(planes, w, h, presetIdxs = null, fast = false) {
   return best.every((v, i) => v === DEFAULT_WP[i]) ? null : best;
 }
 
-export function probeForestGroup(pixels, w, h, cands, shape, fallbackLevel, ranked = null) {
+export function probeForestGroup(pixels, w, h, cands, shape, fallbackLevel) {
   requireCaptureKernels();
+  const n = w * h;
   let own = null, flatOwn = false;
   if (fallbackLevel) {
-    const limit = Math.min(256, Math.floor(w * h / 32));
+    const limit = Math.min(1024, Math.floor(n / 16));
     if (limit > 0) {
       const cols = captureScanColours(pixels, w, h, limit);
       if (cols) {
@@ -315,37 +283,70 @@ export function probeForestGroup(pixels, w, h, cands, shape, fallbackLevel, rank
       }
     }
   }
-  if (flatOwn) return {flatOwn: true, own, rctRanking: [], chain: cands[0], chainKey: cands[0].join(','), wp: null, spanMode: 'mid10'};
-  const plan = steerForestGroup(pixels, w, h, cands, ranked);
+  if (flatOwn) return {flatOwn: true, own, rctRanking: [], chain: cands[0], chainKey: cands[0].join(','), wp: null};
+
   const words = pixelKeys(pixels);
+  const rows = Math.min(64, h), midY = Math.floor((h - rows) / 2), strips = [[midY, midY + rows]];
   const p0 = captureColourChain(words, w, 0, 0, w, h, cands[0]);
-  const rows = Math.min(plan.fastWp ? 48 : 64, h), midY = Math.floor((h - rows) / 2), strips = [[midY, midY + rows]];
   let seedWp = DEFAULT_WP, bestW = Infinity;
-  const seedList = plan.fullSearch ? WP_PRESETS.slice(0, 6) : plan.wpPresets.slice(0, 3).map(idx => WP_PRESETS[idx]);
-  for (const wp of seedList) {
-    const b = wpBitsMasked(p0, w, wp, strips);
+  for (let i = 0; i < 6; i++) {
+    const wp = WP_PRESETS[i], b = wpStripBits(p0, w, wp, strips);
     if (b < bestW) { bestW = b; seedWp = wp; }
   }
   const wpObj = seedWp === DEFAULT_WP ? null : {values: seedWp, weighted: (pl, pw, ph) => captureCustomWeighted(pl, pw, ph, seedWp)};
-  const priceChain = chain => {
+
+  const YCOCG_TWIN = [41, 27, 34, 13, 20, 6];
+  const coarseOpts = {samples: Math.min(n, 2048), nodes: 63, bins: 32, charge: 8, predictors: COARSE_RCT_PREDICTORS, wp: wpObj};
+  const c0Cache = new Map(), c1Cache = new Map(), coarseScored = [];
+  for (let r = 0; r < 42; r++) {
+    if (r === 27 || r === 34 || r === 41) continue;
+    const perm = (r / 7) | 0, cust = r % 7;
+    const k0 = cust === 6 ? `Y${perm % 3}` : `P${perm % 3}`;
+    const k1 = cust === 6 ? `YC${perm}` : `P${perm}:${cust >> 1}`;
+    const planes = captureColourChain(words, w, 0, 0, w, h, [r]);
+    let b0 = c0Cache.get(k0);
+    if (b0 === undefined) { b0 = sampleTreePrice(planes[0], w, h, coarseOpts, null, []); c0Cache.set(k0, b0); }
+    let b1 = c1Cache.get(k1);
+    if (b1 === undefined) { b1 = sampleTreePrice(planes[1], w, h, coarseOpts, null, [planes[0]]); c1Cache.set(k1, b1); }
+    const b2 = sampleTreePrice(planes[2], w, h, coarseOpts, null, [planes[1], planes[0]]);
+    coarseScored.push({r, bits: b0 + b1 + b2});
+  }
+  coarseScored.sort((a, b) => a.bits - b.bits);
+
+  const seen = new Set(), finalists = [];
+  const add = ch => { const k = ch.join(','); if (!seen.has(k)) { seen.add(k); finalists.push(ch); } };
+  for (let i = 0; i < Math.min(4, coarseScored.length); i++) {
+    const r = coarseScored[i].r;
+    add([r]);
+    add([r, 21]);
+    if (r % 7 === 6) { add([YCOCG_TWIN[(r / 7) | 0]]); add([r, 9, 14]); add([r, 15, 7]); }
+  }
+  for (const ch of cands.slice(0, 3)) add(ch);
+
+  const fineOpts = {samples: Math.min(n, 12288), nodes: 159, bins: 64, charge: 8, predictors: FOREST_PREDICTORS, wp: wpObj};
+  const rctRanking = finalists.map(chain => {
     const planes = captureColourChain(words, w, 0, 0, w, h, chain);
     let bits = (chain.length - 1) * 8;
-    const probeOpts = plan.fullSearch
-      ? {samples: 12288, nodes: 159, bins: 64, charge: 8, predictors: FOREST_PREDICTORS, wp: wpObj}
-      : {samples: 8192, nodes: 127, bins: 64, charge: 8, predictors: PROBE_PREDICTORS, wp: wpObj};
-    for (let c = 0; c < 3; c++) bits += sampleTreePrice(planes[c], w, h, probeOpts, null, planes.slice(0, c).reverse());
+    for (let c = 0; c < 3; c++) bits += sampleTreePrice(planes[c], w, h, fineOpts, null, planes.slice(0, c).reverse());
     return {chain, key: chain.join(','), bits};
-  };
-  const rctRanking = plan.primaryChains.map(priceChain).sort((a, b) => a.bits - b.bits);
-  if (!plan.fullSearch && plan.expandChains.length && rctRanking.length > 1 &&
-      (rctRanking[1].bits - rctRanking[0].bits) < rctRanking[0].bits * 0.0018) {
-    for (const chain of plan.expandChains) rctRanking.push(priceChain(chain));
-    rctRanking.sort((a, b) => a.bits - b.bits);
-  }
+  }).sort((a, b) => a.bits - b.bits);
+
   const chain = rctRanking[0].chain;
-  const wp = optimizeGroupWp(captureColourChain(words, w, 0, 0, w, h, chain), w, h, null, plan.fastWp);
+  const wp = optimizeGroupWp(captureColourChain(words, w, 0, 0, w, h, chain), w, h);
   letGoTrees(1 << 16);
-  return {flatOwn: false, own, rctRanking, chain, chainKey: rctRanking[0].key, wp, spanMode: plan.spanMode, wpPresets: plan.fastWp ? plan.wpPresets : null, fastWp: plan.fastWp};
+  return {flatOwn: false, own, rctRanking, chain, chainKey: rctRanking[0].key, wp, seedWp: seedWp === DEFAULT_WP ? null : seedWp};
+}
+
+export function scoreForestChain(pixels, w, h, chain, seedWp) {
+  requireCaptureKernels();
+  const words = pixelKeys(pixels);
+  const wpObj = seedWp ? {values: seedWp, weighted: (pl, pw, ph) => captureCustomWeighted(pl, pw, ph, seedWp)} : null;
+  const fineOpts = {samples: Math.min(w * h, 12288), nodes: 159, bins: 64, charge: 8, predictors: FOREST_PREDICTORS, wp: wpObj};
+  const planes = captureColourChain(words, w, 0, 0, w, h, chain);
+  let bits = (chain.length - 1) * 8;
+  for (let c = 0; c < 3; c++) bits += sampleTreePrice(planes[c], w, h, fineOpts, null, planes.slice(0, c).reverse());
+  letGoTrees(1 << 16);
+  return bits;
 }
 
 function flattenSpanTree(tree) {
@@ -367,22 +368,23 @@ function flattenSpanTree(tree) {
 
 export function* learnForestSpanSteps(groupSlices, chain, options) {
   requireCaptureKernels();
-  const coded = groupSlices.map(({pixels, w, h, id, wp}) => {
-    const words = pixelKeys(pixels);
+  const coded = groupSlices.map(slice => {
+    const {w, h, id, wp} = slice;
+    const words = pixelKeys(slice.pixels);
+    slice.pixels = null;
     const planes = captureColourChain(words, w, 0, 0, w, h, chain);
-    const answers = planes.map(pl => wp ? captureCustomWeighted(pl, w, h, wp) : residualsOf(pl, w, h));
-    return {w, h, id, planes, answers};
+    return {w, h, id, wp, planes};
   });
   const regionArea = coded.reduce((sum, g) => sum + g.w * g.h, 0);
   try {
     const trees = [], channelUnits = [];
     for (let c = 0; c < 3; c++) {
-      const mid10 = options?.spanMode === 'mid10';
-      const tree = yield* sharedTreeSteps(coded.map(g => ({
-        plane: g.planes[c], w: g.w, h: g.h, answer: g.answers[c], references: g.planes.slice(0, c).reverse(), id: g.id,
+      const answers = coded.map(g => g.wp ? captureCustomWeighted(g.planes[c], g.w, g.h, g.wp) : residualsOf(g.planes[c], g.w, g.h));
+      const tree = yield* sharedTreeSteps(coded.map((g, i) => ({
+        plane: g.planes[c], w: g.w, h: g.h, answer: answers[i], references: g.planes.slice(0, c).reverse(), id: g.id,
       })), {
-        predictors: mid10 ? MID10_PREDICTORS : FOREST_PREDICTORS,
-        bins: mid10 ? 192 : 255,
+        predictors: FOREST_PREDICTORS,
+        bins: 255,
         regionSamples: regionArea,
         leaves: options.leaves ?? 6144,
         clusters: 255,
@@ -401,9 +403,12 @@ export function* learnForestSpanSteps(groupSlices, chain, options) {
       numberLeaves(tree);
       const hSmall = new Uint32Array(numLeaves * 256);
       const hLarge = Array.from({length: numLeaves}, () => new Map());
-      for (const g of coded) {
+      for (let i = 0; i < coded.length; i++) {
+        const g = coded[i], answer = answers[i];
+        answers[i] = null;
         const flat = flattenSpanTree(streamTreeOf(tree, g.id));
-        captureTreeWalkHist(flat, numLeaves, g.planes[c], g.w, g.h, g.answers[c].residuals, g.answers[c].properties, g.planes.slice(0, c).reverse(), hSmall, hLarge);
+        captureTreeWalkHist(flat, numLeaves, g.planes[c], g.w, g.h, answer.residuals, answer.properties, g.planes.slice(0, c).reverse(), hSmall, hLarge);
+        if (c === 2) g.planes = null;
       }
       const units = new Array(numLeaves);
       for (let lid = 0; lid < numLeaves; lid++) {
@@ -431,10 +436,8 @@ const nlog2 = k => k < 131072 ? NLOG2[k] : k * Math.log2(k);
 
 function clusterModelStrong(literals, trials = 8) {
   const ranked = [];
-  for (let at = 0; at < ANS_FIT.length; at += 64) {
-    const some = ANS_FIT.slice(at, at + 64), prices = capturePrices(some, literals);
-    for (let c = 0; c < some.length; c++) if (prices[c * 2 + 1] < 256) ranked.push({config: some[c], estimate: prices[c * 2]});
-  }
+  const prices = captureAnsPrices(ANS_FIT_ROWS, literals);
+  for (let c = 0; c < ANS_FIT.length; c++) if (prices[c * 2 + 1] < 256) ranked.push({config: ANS_FIT[c], estimate: prices[c * 2]});
   ranked.sort((a, b) => a.estimate - b.estimate);
   let best = null;
   for (const {config} of ranked.slice(0, trials)) {
@@ -475,17 +478,17 @@ function preBits8(freqs, raw) {
   return raw + nlog2(total) - sumNlog + 46 + 4.2 * used;
 }
 
-function valueBitsTable(model, cap = 1024) {
+function valueBitsTable(model, cap = 2048) {
   const table = new Float64Array(cap), counts = model.shape.counts;
   for (let v = 0; v < cap; v++) {
     hybridToken(model.config, v, SP);
     const c = SP[0] < counts.length ? counts[SP[0]] : 0;
     table[v] = SP[0] > 255 ? Infinity : (c ? SYMBOL_BITS[c] : 13.5) + SP[1];
   }
-  return {table, cap, config: model.config, counts};
+  return {table, cap, config: model.config, counts, constant: Boolean(model.constant)};
 }
 
-function scoreUnitUnderTable(values, counts, vt, least) {
+export function scoreUnitUnderTable(values, counts, vt, least) {
   let bits = 0;
   const {table, cap, config, counts: shCounts} = vt;
   for (let k = 0; k < values.length; k++) {
@@ -602,6 +605,54 @@ function bisectMicroClusters(units, maxMicro = 1536) {
   return out;
 }
 
+function greedyMergeGroups(groups, limit, trials, mapWeight = 0.7, mapFixed = 12) {
+  const scratch = new Uint32Array(64);
+  const merged = (a, b) => {
+    if (a.constant !== b.constant) return Infinity;
+    for (let s = 0; s < 64; s++) scratch[s] = a.freqs[s] + b.freqs[s];
+    return preBits8(scratch, a.raw + b.raw) - a.pre - b.pre;
+  };
+  const rises = new Map(), priced = new Map();
+  let uid = 0;
+  for (const g of groups) g.uid = uid++;
+  const risen = (a, b) => {
+    const key = a.uid * 1048576 + b.uid;
+    let r = rises.get(key);
+    if (r === undefined) { r = merged(a, b); rises.set(key, r); }
+    return r;
+  };
+  while (groups.length > 1) {
+    const pairs = [];
+    for (let a = 0; a < groups.length; a++) for (let b = a + 1; b < groups.length; b++) if (groups[a].constant === groups[b].constant) {
+      const rise = risen(groups[a], groups[b]);
+      if (pairs.length === 9 && !(rise < pairs[8][0])) continue;
+      let at = pairs.length === 9 ? 8 : pairs.length;
+      while (at > 0 && rise < pairs[at - 1][0]) { pairs[at] = pairs[at - 1]; at--; }
+      pairs[at] = [rise, a, b];
+    }
+    let best = groups.length > limit ? Infinity : 0, take = null;
+    for (const [, a, b] of pairs) {
+      const key = groups[a].uid * 1048576 + groups[b].uid;
+      let found = priced.get(key);
+      if (!found) {
+        const literals = joined(groups[a].literals, groups[b].literals), model = clusterModelStrong(literals, trials);
+        const ma = groups[a].members.length, mb = groups[b].members.length;
+        const mapSave = mapFixed + mapWeight * (nlog2(ma + mb) - nlog2(ma) - nlog2(mb));
+        found = {literals, model, delta: model ? model.bits - groups[a].model.bits - groups[b].model.bits - mapSave : Infinity};
+        priced.set(key, found);
+      }
+      if (found.delta < best) { best = found.delta; take = [a, b, found]; }
+    }
+    if (!take) break;
+    const [a, b, {literals, model}] = take, ga = groups[a], gb = groups[b];
+    for (let s = 0; s < 64; s++) ga.freqs[s] += gb.freqs[s];
+    ga.raw += gb.raw; ga.pre = preBits8(ga.freqs, ga.raw); ga.members.push(...gb.members);
+    ga.literals = literals; ga.model = model; ga.uid = uid++;
+    groups.splice(b, 1);
+  }
+  return groups;
+}
+
 export function bucketedLeafClusters(units, limit = 255, seedBuckets = 320, passes = 6, trials = 8) {
   const U = units.length;
   if (!U) return null;
@@ -635,47 +686,12 @@ export function bucketedLeafClusters(units, limit = 255, seedBuckets = 320, pass
     groups = groups.filter((_, i) => alive[i]);
   }
   for (const g of groups) { g.model = clusterModelStrong(g.literals, trials); if (!g.model) return null; }
-  const rises = new Map(), priced = new Map();
-  let uid = 0;
-  for (const g of groups) g.uid = uid++;
-  const risen = (a, b) => {
-    const key = a.uid * 1048576 + b.uid;
-    let r = rises.get(key);
-    if (r === undefined) { r = merged(a, b); rises.set(key, r); }
-    return r;
-  };
-  while (groups.length > 1) {
-    const pairs = [];
-    for (let a = 0; a < groups.length; a++) for (let b = a + 1; b < groups.length; b++) if (groups[a].constant === groups[b].constant) {
-      const rise = risen(groups[a], groups[b]);
-      if (pairs.length === 9 && !(rise < pairs[8][0])) continue;
-      let at = pairs.length === 9 ? 8 : pairs.length;
-      while (at > 0 && rise < pairs[at - 1][0]) { pairs[at] = pairs[at - 1]; at--; }
-      pairs[at] = [rise, a, b];
-    }
-    let best = groups.length > limit ? Infinity : 0, take = null;
-    for (const [, a, b] of pairs) {
-      const key = groups[a].uid * 1048576 + groups[b].uid;
-      let found = priced.get(key);
-      if (!found) {
-        const literals = joined(groups[a].literals, groups[b].literals), model = clusterModelStrong(literals, trials);
-        found = {literals, model, delta: model ? model.bits - groups[a].model.bits - groups[b].model.bits - 3.2 : Infinity};
-        priced.set(key, found);
-      }
-      if (found.delta < best) { best = found.delta; take = [a, b, found]; }
-    }
-    if (!take) break;
-    const [a, b, {literals, model}] = take, ga = groups[a], gb = groups[b];
-    for (let s = 0; s < 64; s++) ga.freqs[s] += gb.freqs[s];
-    ga.raw += gb.raw; ga.pre = preBits8(ga.freqs, ga.raw); ga.members.push(...gb.members);
-    ga.literals = literals; ga.model = model; ga.uid = uid++;
-    groups.splice(b, 1);
-  }
+  groups = greedyMergeGroups(groups, limit, trials);
   let of = new Int32Array(U);
   groups.forEach((g, c) => { for (const m of g.members) of[m] = c; });
   let models = groups.map(g => ({...g.model, constant: g.constant}));
+  let vts = models.map(m => valueBitsTable(m, 2048));
   for (let pass = 0; pass < passes && models.length > 1; pass++) {
-    const vts = models.map(m => valueBitsTable(m, 1024));
     let moved = 0;
     for (let i = 0; i < U; i++) {
       const {values, counts, constant} = units[i], isConst = Boolean(constant);
@@ -699,8 +715,111 @@ export function bucketedLeafClusters(units, limit = 255, seedBuckets = 320, pass
     }
     of = of.map(c => remap[c]);
     models = next;
+    vts = models.map(m => valueBitsTable(m, 2048));
   }
-  return {of, configs: models.map(m => m.config)};
+  if (models.length > 1) {
+    const membersOf = models.map(() => []), sums = models.map(() => null);
+    for (let i = 0; i < U; i++) {
+      membersOf[of[i]].push(i);
+      sums[of[i]] = sums[of[i]] ? joined(sums[of[i]], units[i]) : units[i];
+    }
+    let postGroups = models.map((m, c) => {
+      const pt = preTokens8(sums[c]);
+      return {members: membersOf[c], literals: sums[c], constant: m.constant, model: m, ...pt, pre: preBits8(pt.freqs, pt.raw)};
+    });
+    postGroups = greedyMergeGroups(postGroups, limit, trials);
+    of = new Int32Array(U);
+    postGroups.forEach((g, c) => { for (const m of g.members) of[m] = c; });
+    models = postGroups.map(g => ({...g.model, constant: g.constant}));
+    vts = models.map(m => valueBitsTable(m, 2048));
+  }
+  return {of, configs: models.map(m => m.config), models, vts};
+}
+
+export function refitPrunedConfigs(orderedLeaves, configs, trials = 8) {
+  const sums = configs.map(() => null);
+  for (const lf of orderedLeaves) if (lf.unit) sums[lf.local] = sums[lf.local] ? joined(sums[lf.local], lf.unit) : lf.unit;
+  return sums.map((s, h) => s ? (clusterModelStrong(s, trials)?.config ?? configs[h]) : configs[h]);
+}
+
+export function writeForestContextMap(w, map) {
+  let best = new BitWriter(256);
+  writeSmallestContextMap(best, map);
+  if (map.length >= 16) {
+    const moved = moveToFront(map);
+    const pd = new Int32Array(map.length), pc = new Uint8Array(map.length);
+    for (const [mtf, vals] of [[false, map], [true, moved]]) {
+      const counts = new Uint32Array(256);
+      for (let i = 0; i < vals.length; i++) counts[vals[i]]++;
+      const vs = [], cs = [];
+      for (let v = 0; v < 256; v++) if (counts[v]) { vs.push(v); cs.push(counts[v]); }
+      const lits = {values: Int32Array.from(vs), counts: Uint32Array.from(cs)};
+      const prices = captureAnsPrices(ANS_FIT_ROWS, lits);
+      const ranked = [];
+      for (let c = 0; c < ANS_FIT.length; c++) if (prices[c * 2 + 1] < 256) ranked.push({cfg: ANS_FIT[c], est: prices[c * 2]});
+      ranked.sort((a, b) => a.est - b.est);
+      let bestCfg = null, bestBits = Infinity;
+      for (const {cfg} of ranked.slice(0, 6)) {
+        const freqs = new Uint32Array(256);
+        let extra = 0;
+        for (let i = 0; i < lits.values.length; i++) {
+          hybridToken(cfg, lits.values[i], SP);
+          freqs[SP[0]] += lits.counts[i];
+          extra += SP[1] * lits.counts[i];
+        }
+        const sh = shapeHistogram(freqs, true);
+        if (!sh) continue;
+        const cw = new BitWriter(8); writeUintConfig(cw, cfg, 8);
+        const b = cw.bitLength + sh.bits + extra;
+        if (b < bestBits) { bestBits = b; bestCfg = cfg; }
+      }
+      if (!bestCfg) continue;
+      const pv = Int32Array.from(vals);
+      const ansToks = captureAnsTokens([{count: vals.length, classes: 1, base: 0, pieceValue: pv, pieceDistance: pd, pieceContext: pc}], Int32Array.of(0), [bestCfg], null, 1, vals.length);
+      if (!ansToks) continue;
+      const cand = new BitWriter(256);
+      cand.write(1, 0); cand.write(1, mtf ? 1 : 0);
+      const hdr = new BitWriter(256), dat = new BitWriter(vals.length + 64);
+      if (writeCaptureAns(hdr, dat, {lz77: null, contextMap: new Uint8Array(1), configs: [bestCfg], headerAware: true}, ansToks)) {
+        cand.append(hdr); cand.append(dat);
+        if (cand.bitLength < best.bitLength) best = cand;
+      }
+    }
+  }
+  w.append(best);
+}
+
+export function pruneTreeByAns(node, vts, splitHeaderBits = 19.5) {
+  if (!node.left) return node;
+  const left = pruneTreeByAns(node.left, vts, splitHeaderBits);
+  const right = pruneTreeByAns(node.right, vts, splitHeaderBits);
+  if (!left.left && !right.left &&
+      left.predictor === right.predictor &&
+      (left.offset ?? 0) === (right.offset ?? 0) &&
+      (left.multiplier ?? 1) === (right.multiplier ?? 1)) {
+    if (left.local === right.local) {
+      const u = left.unit && right.unit ? joined(left.unit, right.unit) : (left.unit || right.unit);
+      return {...left, unit: u ? {...u, constant: Boolean(left.unit?.constant && right.unit?.constant)} : null};
+    }
+    if (!left.unit) return right;
+    if (!right.unit) return left;
+    if (vts && splitHeaderBits > 0 && Boolean(left.unit.constant) === Boolean(right.unit.constant)) {
+      const isConst = Boolean(left.unit.constant);
+      const bL = scoreUnitUnderTable(left.unit.values, left.unit.counts, vts[left.local], Infinity);
+      const bR = scoreUnitUnderTable(right.unit.values, right.unit.counts, vts[right.local], Infinity);
+      const mLit = joined(left.unit, right.unit);
+      let bestCl = left.local, bestB = Infinity;
+      for (let c = 0; c < vts.length; c++) {
+        if (vts[c].constant !== isConst) continue;
+        const b = scoreUnitUnderTable(mLit.values, mLit.counts, vts[c], bestB);
+        if (b < bestB) { bestB = b; bestCl = c; }
+      }
+      if (bestB - (bL + bR) < splitHeaderBits) {
+        return {...left, local: bestCl, unit: {...mLit, constant: isConst}};
+      }
+    }
+  }
+  return left === node.left && right === node.right ? node : {...node, left, right};
 }
 
 export function writeTreeAns(w, root) {
@@ -773,7 +892,7 @@ export function shapeGlobalForestAns(header, contextMap, configs, freqs) {
     shapes.push({...shape, ...reverseAlias(shape.counts, logAlphabet)});
     shapeCounts.push(shape.counts);
   }
-  writeModularAnsHeader(header, null, contextMap, logAlphabet, configs, shapes, writeSmallestContextMap);
+  writeModularAnsHeader(header, null, contextMap, logAlphabet, configs, shapes, writeForestContextMap);
   return {shapes, shapeCounts, logAlphabet};
 }
 
@@ -782,7 +901,7 @@ const rebuildShapes = (shapeCounts, logAlphabet) => shapeCounts.map(counts => ({
 
 export function encodeForestGroupSection(pixels, w, h, payload) {
   requireCaptureKernels();
-  const {id, chain, wp, trees, configs, shapeCounts, logAlphabet, shapes: directShapes, single, contextMap} = payload;
+  const {id, chain, wp, trees, configs, shapeCounts, logAlphabet, shapes: directShapes, single, local, contextMap} = payload;
   const words = pixelKeys(pixels);
   const planes = captureColourChain(words, w, 0, 0, w, h, chain);
   const n = w * h, H = configs.length;
@@ -797,8 +916,19 @@ export function encodeForestGroupSection(pixels, w, h, payload) {
   if (!tokens) return null;
   if (single) {
     const ansHeader = new BitWriter(1024), dataW = new BitWriter(n + 256);
-    if (!writeCaptureAns(ansHeader, dataW, {lz77: null, contextMap, configs, headerAware: true, mapWriter: writeSmallestContextMap}, tokens)) return null;
+    if (!writeCaptureAns(ansHeader, dataW, {lz77: null, contextMap, configs, headerAware: true, mapWriter: writeForestContextMap}, tokens)) return null;
     return {ansHeader, dataW};
+  }
+  if (local) {
+    const transforms = chain.map(rctType => ({type: 'rct', beginC: 0, rctType}));
+    const secW = new BitWriter(n + 4096);
+    writeModularHeader(secW, {useGlobalTree: false, transforms, weighted: wp});
+    writeTreeAns(secW, intervals(0, [0, 1], c => trees[c]));
+    const ansHeader = new BitWriter(2048), dataW = new BitWriter(n + 256);
+    if (!writeCaptureAns(ansHeader, dataW, {lz77: null, contextMap, configs, headerAware: true, mapWriter: writeForestContextMap}, tokens)) return null;
+    secW.append(ansHeader);
+    secW.append(dataW);
+    return {bytes: secW.finish()};
   }
   const shapes = directShapes ?? rebuildShapes(shapeCounts, logAlphabet);
   const transforms = chain.map(rctType => ({type: 'rct', beginC: 0, rctType}));

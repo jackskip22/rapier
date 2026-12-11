@@ -3,6 +3,7 @@ import {BitWriter} from './bits.mjs';
 import {fault} from './admit.mjs';
 import {prepareCoefficientOrders} from './coefficient-orders.mjs';
 import {naturalOrder} from './coefficient-layout.mjs';
+import {COEFFICIENT_ORDER_BUCKETS} from './coefficient-orders.mjs';
 
 export function progressiveValue(passes, coefficient, position, width, height, passIndex) {
   if (!coefficient) return 0;
@@ -40,8 +41,7 @@ export function progressivePasses(option) {
   return passesHeader(passes);
 }
 
-export const spectralPasses = () => passesHeader([{downsample: 4, shift: 3, scale: 8}, {downsample: 1, shift: 0, scale: 1}]);
-export const lfSplitPasses = () => passesHeader([{downsample: 8, shift: 0, scale: 1}, {downsample: 1, shift: 0, scale: 1}]);
+export const spectralPasses = () => passesHeader([{downsample: 4, shift: 0, scale: 1}, {downsample: 2, shift: 0, scale: 1}, {downsample: 1, shift: 0, scale: 1}]);
 
 function passesHeader(passes) {
   const header = new BitWriter(32), hints = [];
@@ -78,4 +78,36 @@ export function progressiveOrders(progression) {
     return ord.every((r, i) => r === i) ? {dct8: [null, null, null]} : (any = true, {dct8: [ord, ord, ord]});
   });
   return any ? prepareCoefficientOrders({passes: maps}, passes.length) : null;
+}
+
+const BAND_MIN_BLOCKS = 32, BAND_MAX_SIZE = 256, BAND_ORDERS = new WeakMap();
+export function bandOrders(progression, used) {
+  let byUse = BAND_ORDERS.get(progression);
+  if (!byUse) BAND_ORDERS.set(progression, byUse = new Map());
+  const ids = COEFFICIENT_ORDER_BUCKETS.filter(b => b.width * b.height <= BAND_MAX_SIZE && used.has(b.id)).map(b => b.id), key = ids.join(',');
+  if (byUse.has(key)) return byUse.get(key);
+  const {passes} = progression;
+  const maps = passes.map((pass, p) => {
+    const prev = passes.slice(0, p).filter(e => !e.shift), map = {};
+    for (const id of ids) {
+      const bucket = COEFFICIENT_ORDER_BUCKETS[id], cx = bucket.width / 8, cy = bucket.height / 8, nat = naturalOrder(cx, cy);
+      const width = cx * 8, height = cy * 8, inBand = (position, d) => position % width < width / d && Math.floor(position / width) < height / d;
+      const live = r => inBand(nat[r], pass.downsample) && !prev.some(e => inBand(nat[r], e.downsample));
+      const ord = [];
+      for (let r = 0; r < bucket.lowFrequencyCount; r++) ord.push(r);
+      for (let r = bucket.lowFrequencyCount; r < nat.length; r++) if (live(r)) ord.push(r);
+      for (let r = bucket.lowFrequencyCount; r < nat.length; r++) if (!live(r)) ord.push(r);
+      if (!ord.every((r, i) => r === i)) map[bucket.name] = [ord, ord, ord];
+    }
+    return map;
+  });
+  const orders = maps.some(map => Object.keys(map).length) ? prepareCoefficientOrders({passes: maps}, passes.length) : null;
+  byUse.set(key, orders);
+  return orders;
+}
+export function bandBuckets(strategyData, buckets) {
+  if (!strategyData) return new Set([0]);
+  const counts = new Map();
+  for (const group of strategyData.groups) for (const block of group) { const id = buckets[block.id]; counts.set(id, (counts.get(id) || 0) + 1); }
+  return new Set([...counts].filter(([, n]) => n >= BAND_MIN_BLOCKS).map(([id]) => id));
 }

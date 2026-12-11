@@ -37,6 +37,7 @@
   let response;
   try {
    if (run.kind !== 'document' && typeof RapierParts !== 'undefined' && RapierParts.has('drawing')) { await RapierParts.need('drawing'); check(); }
+   else if (run.kind === 'document' && !globalThis.crypto?.subtle && typeof RapierParts !== 'undefined' && RapierParts.has('partshared')) { await RapierParts.need('partshared'); check(); }
    await adapter.prepare(run, context); check();
    const measured = await core.measureExecution(() => { check(); return adapter.execute(run, context); });
    check();

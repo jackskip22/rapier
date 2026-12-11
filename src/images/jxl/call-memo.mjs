@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 const stores = new WeakMap();
 
-export function remember(data) {
+export function remember(data, shared = new Map()) {
   if (stores.has(data)) return () => {};
-  stores.set(data, new Map());
+  stores.set(data, shared);
   return () => stores.delete(data);
 }
 
@@ -17,6 +17,9 @@ export function* recall(data, key, steps) {
 }
 
 export const spaceKey = colorSpace => colorSpace === undefined || typeof colorSpace === 'string' ? String(colorSpace) : null;
+export const hasMemo = data => stores.has(data);
+export const getMemo = (data, key) => key !== null ? stores.get(data)?.get(key) : undefined;
+export const setMemo = (data, key, value) => { if (key !== null) stores.get(data)?.set(key, value); return value; };
 
 export function* capture(request) {
   const {data, width, height, colorSpace, effort, ...rest} = request, space = spaceKey(colorSpace);

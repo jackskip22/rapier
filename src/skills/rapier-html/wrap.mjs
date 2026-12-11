@@ -79,6 +79,9 @@ export function offlineTemplate(pageHtml, address = null) {
 }
 
 export const CHOICES = Object.freeze(['drawing', 'layout', 'math', 'mermaid']);
+export const BASE_PARTS = Object.freeze([
+	'rapier-part-acorn', 'rapier-part-agent', 'rapier-part-structure', 'rapier-part-sheets', 'rapier-part-find', 'rapier-part-fonts', 'rapier-part-tables', 'rapier-part-paste', 'rapier-part-imagetools', 'rapier-part-zoom', 'rapier-part-keystrips', 'rapier-part-speech', 'rapier-part-diff', 'rapier-part-compare', 'rapier-part-archive', 'rapier-part-partshared', 'rapier-part-share', 'rapier-part-ocr', 'rapier-part-convert', 'rapier-part-word', 'rapier-part-pdf', 'rapier-part-pen', 'rapier-part-review', 'rapier-part-sourceview', 'rapier-part-trace', 'rapier-part-embed', 'rapier-part-navigator', 'rapier-part-signature',
+]);
 const INVENTORY = '<script type="application/json" id="rapier-builtin-plugins">';
 const element = (html, id) => {
 	const start = html.indexOf('<script type="application/rapier-runtime" id="' + id + '">');
@@ -94,7 +97,8 @@ export function carry(pageHtml, include = []) {
 	if (kept.has('mermaid')) kept.add('mermaid-zenuml');
 	let html = pageHtml;
 	const cut = id => { const at = element(html, id); if (at) html = html.slice(0, at.start) + html.slice(at.end); };
-	const parts = new Set([...(kept.has('drawing') ? ['rapier-part-drawing'] : []), ...(kept.has('layout') ? ['rapier-part-document'] : []),
+	const parts = new Set([...BASE_PARTS,
+		...(kept.has('drawing') ? ['rapier-part-drawing'] : []), ...(kept.has('layout') ? ['rapier-part-document'] : []),
 		...(kept.has('mermaid') ? ['rapier-part-diagramtheme'] : [])]);
 	for (const id of [...new Set([...html.matchAll(/<script type="application\/rapier-runtime" id="(rapier-part-[a-z-]+)">/g)].map(match => match[1]))])
 		if (!parts.has(id)) cut(id);
@@ -170,7 +174,7 @@ export function wrap(pageHtml, text, name, options) {
 	}
 	if (baseline) baseline = readBase({...baseline, ...(opts.by != null ? {by: String(opts.by).trim()} : {}), ...(opts.at != null ? {at: String(opts.at)} : {})});
 	carriedBlocks += '\n' + writeBase(text, baseline);
-	const unseeded = offlineTemplate(previous.html.replace(SEARCH_WORDS, '').replace(PREVIEW, '').replace(APPEARANCE, '').split(PAGE_SEED + '\n').join(''), address);
+	const unseeded = offlineTemplate(previous.html.replace(SEARCH_WORDS, '').replace(PREVIEW, '').replace(APPEARANCE, '').replaceAll(PAGE_SEED + '\n', ''), address);
 	const headTag = /<meta charset[^>]*>\n?/i.exec(unseeded) || /<head[^>]*>\n?/.exec(unseeded);
 	if (!headTag) throw new Error('not a Rapier page: no <head>');
 	const seededAt = headTag.index + headTag[0].length;

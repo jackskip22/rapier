@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {encode} from '../v7/index.mjs';
+import {encode} from '../v7/max.mjs';
 import {start, advance, finish, workerAdmission} from '../v7/resumable.mjs';
 import {decodeData} from '../resumable-data.mjs';
 import {memoryStore, sourceRecord, sha256} from './durable-host.mjs';

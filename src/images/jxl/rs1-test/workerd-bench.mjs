@@ -16,7 +16,7 @@ await mkdir(out, {recursive: true});
 const entry = join(resolve(out), 'entry.mjs');
 await writeFile(entry, `globalThis.RS1_OPERATION = ${JSON.stringify(operation)};\nexport * from ${JSON.stringify(fileURLToPath(new URL('./workerd-entry.mjs', import.meta.url)))};\n`);
 const build = await buildWorkerd({sourceDir: fileURLToPath(new URL('../', import.meta.url)), stepper: entry, workerStepper: entry, esbuild: resolve(esbuild), directory: join(out, 'build')});
-const verbs = {...await import('../v7/capture.mjs'), ...await import('../v7/jpeg.mjs'), ...await import('../v7/index.mjs'),
+const verbs = {...await import('../v7/capture.mjs'), ...await import('../v7/jpeg.mjs'), ...await import('../v7/max.mjs'),
   'capture-complete': (await import('../v7/capture-complete.mjs')).capture};
 const {readPng} = await import('../../../jxl/png.mjs');
 const clock = processCpuClock(), rows = [];

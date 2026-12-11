@@ -8,7 +8,7 @@ import {buildCode, writePrefixCode} from './prefix.mjs';
 import {AVERAGE_PREDICTOR, GRADIENT_PREDICTOR, ALPHABET, RESIDUAL_CONFIG, leaf, channelTree, streamTree, writeTree, writeModularHeader, writeChannelHistograms} from './modular.mjs';
 import {codeChannel} from './modular-channel.mjs';
 import {captureNativeFill, captureDistinctWords, captureNativeShape, captureWordsOr, captureScanColours, INTEGER_WORDS} from './capture-kernels.mjs';
-import {losslessCoding, losslessPayloadBits} from './lossless-coding.mjs';
+import {losslessCoding, losslessPayloadBits, losslessLowerBoundBits} from './lossless-coding.mjs';
 import {admitSampleFormat} from './admit-samples.mjs';
 import {halfWords} from './half-samples.mjs';
 import {unit, carried, stage, journaling, journalRequest, readAll, readEach, journalJoin, journalFact, JOIN, FACTS, PASSED} from './step-journal.mjs';
@@ -38,17 +38,22 @@ export function inspectPixels(rgba, width, height, {palette: wantPalette = true,
     if (!samples && (rgba instanceof Uint16Array || rgba instanceof Float32Array)) samples = admitSampleFormat(rgba, options);
     if (samples) return inspectNativePixels(rgba, width, height, samples, wantPalette);
   }
-  const pixels = width * height, floor = shapeFloors.get(rgba);
+  const pixels = width * height, floor = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : shapeFloors.get(rgba);
   if (pixels > 0 && wantPalette && (rgba instanceof Uint8Array || rgba instanceof Uint8ClampedArray) && rgba.length >= pixels * 4) {
     const colours = captureScanColours(rgba, width, height, MAX_PALETTE + 1);
     if (colours !== undefined) {
       if (colours === null) {
+        if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && !opacity) {
+          const sc = shapeScan(pixels, {palette: false, opacity: false}, floor);
+          colourPass(sc, rgba, 0, pixels);
+          return shapeResult({...sc, wantPalette: true, tooMany: true});
+        }
         const allOpaque = opaquePixels(rgba, 0, pixels * 4);
         if (allOpaque) {
           const opaque = !floor?.alpha, alpha = !opaque;
           return {colour: 3, alpha, channels: 3 + (alpha ? 1 : 0), palette: null};
         }
-        if (opacity) {
+        if ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || opacity) {
           let grey = floor?.colour !== 3;
           for (let i = 0, end = pixels * 4; grey && i < end; i += 4)
             if (rgba[i] !== rgba[i + 1] || rgba[i] !== rgba[i + 2]) grey = false;
@@ -63,7 +68,7 @@ export function inspectPixels(rgba, width, height, {palette: wantPalette = true,
           if ((w & 255) !== ((w >>> 8) & 255) || (w & 255) !== ((w >>> 16) & 255)) allGrey = false;
         }
         let grey, opaque;
-        if (opacity || allOpaque || allGrey || floor?.colour === 3) {
+        if ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || opacity || allOpaque || allGrey || floor?.colour === 3) {
           grey = floor?.colour !== 3 && allGrey;
           opaque = !floor?.alpha && allOpaque;
         } else {
@@ -85,6 +90,7 @@ export function inspectPixels(rgba, width, height, {palette: wantPalette = true,
       }
     }
   }
+  if ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) throw wasmRequired();
   const scan = shapeScan(pixels, {palette: wantPalette, opacity}, floor);
   shapeScanPixels(scan, rgba, 0, pixels);
   return shapeResult(scan);
@@ -387,6 +393,13 @@ function* planSteps(rgba, width, height, shape, colorSpace, rct, samples, analys
     readAll(countedChunks);
     readEach(countedChunks.map(list => () => readAll(list.flat(2))));
     countedChunks.forEach((list, i) => list.forEach((counts, j) => keepCounts(chunks[i][0] + j, counts)));
+  } else if (compare && limit > 0 && !samples && !analysis) {
+    for (let g = 0; g < groups; g++) {
+      keepCounts(g, counted(g));
+      const hurried = yield (g + 1) / (2 * groups);
+      if (hurried) return null;
+      if ((g & 15) === 15 && modelFreqs.every(mf => mf.reduce((n, raw) => n + losslessLowerBoundBits(raw), 0) >= limit * 8)) return null;
+    }
   } else if (compare) yield* groupPass({at: g => (g + 1) / (2 * groups), stop: () => false}, groups, g => keepCounts(g, counted(g)));
   else if (units) freqs = yield* stage('counts', function* () {
     for (const [from, to] of chunks) {
@@ -396,7 +409,14 @@ function* planSteps(rgba, width, height, shape, colorSpace, rct, samples, analys
     }
     return freqs;
   });
-  else yield* groupPass({at: g => (g + 1) / (2 * groups), stop: () => false}, groups, g => count(rgba, width, ...rect(g), freqs));
+  else if (limit > 0 && !samples && !analysis) {
+    for (let g = 0; g < groups; g++) {
+      count(rgba, width, ...rect(g), freqs);
+      const hurried = yield (g + 1) / (2 * groups);
+      if (hurried) return null;
+      if ((g & 15) === 15 && freqs.reduce((n, raw) => n + losslessLowerBoundBits(raw), 0) >= limit * 8) return null;
+    }
+  } else yield* groupPass({at: g => (g + 1) / (2 * groups), stop: () => false}, groups, g => count(rgba, width, ...rect(g), freqs));
 
   const prepare = (freqs, leaves) => {
     let direct = null;

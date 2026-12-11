@@ -25,7 +25,7 @@ export async function* driven(steps, signal, it, gpu, offload, queued) {
       while (gpuReadPending) await settle(gpuReadPending);
       step = guard(() => {
         signal?.throwIfAborted();
-        deviceTrials(device.trials, device.generation, device.phoneRequired);
+        deviceTrials(device.trials, device.generation, device.phoneRequired, !!device.watch);
         return offload ? offload.step(steps, reply) : steps.next(reply);
       });
       if (step.done) break;
@@ -42,6 +42,10 @@ export async function* driven(steps, signal, it, gpu, offload, queued) {
       else if (value?.offload === 'capture-groups') reply = await settle(offload.captureGroups(value));
       else if (value?.offload === 'capture-single') reply = await settle(offload.captureSingle(value));
       else if (value?.offload === 'run') reply = await settle(offload.run(value.task));
+      else if (value?.offload === 'race') {
+        const r = offload.race(value.tasks, value.poll);
+        reply = r && typeof r.then === 'function' ? await settle(r) : r;
+      }
     }
     done = true;
     if (last < 1) yield 1;

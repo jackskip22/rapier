@@ -11,5 +11,5 @@ export const outOfMemory = error => {
 export const hostShort = error => outOfMemory(error) || error?.code === 'JXL_MEMORY' &&
   (outOfMemory(error.cause) || /grow failed|out of memory/i.test(String(error.message)));
 export const hostWords = error => error?.message ? ` (${String(error.message)})` : '';
-const CAPTURE_REFUSALS = new Set(['JXL_DIMENSIONS', 'JXL_FRAMING', 'JXL_INPUT', 'JXL_MEMORY', 'JXL_SIZE', 'JXL_UNSUPPORTED', 'JXL_WASM']);
+const CAPTURE_REFUSALS = /* @__PURE__ */ new Set(['JXL_DIMENSIONS', 'JXL_FRAMING', 'JXL_INPUT', 'JXL_MEMORY', 'JXL_SIZE', 'JXL_UNSUPPORTED', 'JXL_WASM']);
 export const captureRefused = error => CAPTURE_REFUSALS.has(error?.code);

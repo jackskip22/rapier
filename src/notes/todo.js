@@ -283,7 +283,7 @@ function _rapierTodoLastLine(li) {
 		const nested = [...row.children].filter(el => el.tagName === 'UL' || el.tagName === 'OL').pop();
 		const items = nested ? [...nested.children].filter(el => el.tagName === 'LI' && el.getClientRects().length) : [];
 		if (!items.length) return row;
-		row = items[items.length - 1];
+		row = items.at(-1);
 	}
 }
 function _rapierTodoRowLast(li) {
@@ -322,7 +322,7 @@ function _rapierTodoRowEnd(li) {
 	else if (last.nodeType === Node.TEXT_NODE) range.setStart(last, last.data.length);
 	else {
 		const texts = _rapierTodoRowTexts(last);
-		const text = texts[texts.length - 1];
+		const text = texts.at(-1);
 		if (text) range.setStart(text, text.data.length); else range.setStartAfter(last);
 	}
 	range.collapse(true);

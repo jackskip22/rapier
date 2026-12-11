@@ -30,7 +30,7 @@ export function* pictureOutputs(image, options, origin, gamma = null) {
     yield {kind: 'native', rgba: nativeGammaRGBA(planes, image.width, image.height, origin)};
   }
 }
-export function cropGuard(width, height, crops, intent, mask, project, signal, colorSpace, origin = {x: 0, y: 0}, look = undefined, readingArithmetic) {
+export function cropGuard(width, height, crops, intent, mask, project, signal, colorSpace, origin = {x: 0, y: 0}, look = undefined) {
   const seen = new Set(), measured = [];
   const checks = (crops?.length ? crops : [{x: 0, y: 0, width, height}]).map(r => clipPhotoRect(r, width, height))
     .filter(r => {
@@ -76,22 +76,20 @@ export function cropGuard(width, height, crops, intent, mask, project, signal, c
         const refPad = padPhotoCrop(r.data[0], r.width, r.height);
         const n = refPad.width * refPad.height;
         const ref = photoReference(refPad.rgba, refPad.width, refPad.height, colorSpace === 'display-p3' ? P3_TRANSFORM : null);
-        let own = Infinity, threshold = -Infinity;
-        for (const arithmetic of readingArithmetic && readingArithmetic !== 'binary64' ? ['binary64', readingArithmetic] : ['binary64']) {
-          const prepared = ssimulacra2Reference(ref, refPad.width, refPad.height,
-            {immutable: true, cacheBytes: Math.min(16 << 20, n * 48), arithmetic});
-          const score = first => {
-            const scores = photoNativeScores({outputs: [
-              {kind: 'package', rgba: padPhotoCrop(r.data[first], r.width, r.height).rgba},
-              {kind: 'native', rgba: padPhotoCrop(r.data[first + 1], r.width, r.height).rgba},
-            ]}, null, refPad.width, refPad.height, {reference: prepared});
-            return look === undefined ? scores.minimum : Math.min(scores.package, scores.native - djxlResidual(scores.native, n));
-          };
-          try {
-            own = Math.min(own, score(1));
-            threshold = Math.max(threshold, intent === undefined ? score(3) : measuredTarget(photoRegionTarget(intent, Math.min(r.width, r.height), true)));
-          } finally { prepared.release(); }
-        }
+        let own, threshold;
+        const prepared = ssimulacra2Reference(ref, refPad.width, refPad.height,
+          {immutable: true, cacheBytes: Math.min(16 << 20, n * 48), arithmetic: 'binary64'});
+        const score = first => {
+          const scores = photoNativeScores({outputs: [
+            {kind: 'package', rgba: padPhotoCrop(r.data[first], r.width, r.height).rgba},
+            {kind: 'native', rgba: padPhotoCrop(r.data[first + 1], r.width, r.height).rgba},
+          ]}, null, refPad.width, refPad.height, {reference: prepared});
+          return look === undefined ? scores.minimum : Math.min(scores.package, scores.native - djxlResidual(scores.native, n));
+        };
+        try {
+          own = score(1);
+          threshold = intent === undefined ? score(3) : measuredTarget(photoRegionTarget(intent, Math.min(r.width, r.height), true));
+        } finally { prepared.release(); }
         if (!(own >= threshold)) missed = true;
         measured.push({metric: 'ssimulacra2', score: own, floor: threshold, domain: 'encoder-reconstruction',
           region: {x: origin.x + r.x, y: origin.y + r.y, width: r.width, height: r.height}});
@@ -122,13 +120,34 @@ function dct8Band(image, top, height) {
       x: cfl.x.subarray(top / 64 * cfl.width, Math.ceil((top + height) / 64) * cfl.width),
       b: cfl.b.subarray(top / 64 * cfl.width, Math.ceil((top + height) / 64) * cfl.width)}})};
 }
-export function qualifyPhotoImage(image, {rows, referenceRows = rows, exactRows = null, crops, readingIntent: intent, readingLook, readingArithmetic,
-  mask = false, project = null, signal, colorSpace, origin = {x: 0, y: 0}}) {
-  if (image.strategyData || image.lazyStrategy) throw fault('JXL_INTERNAL', 'photo-region-score:floor');
-  const {width, height} = image, guard = cropGuard(width, height, crops, intent, mask, project, signal, colorSpace, origin, readingLook, readingArithmetic);
+const regionLexer = carried => (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) &&
+  (globalThis.__RAPIER_JXL_REGION_LEXER === true || carried === true);
+
+function strategyBand(image, top, height) {
+  const {stride} = image.components[0], by0 = top >> 3, bandRows = Math.ceil(height / 8), by1 = by0 + bandRows;
+  const first = by0 * stride, count = bandRows * stride, {cfl} = image;
+  const blocks = image.strategyData.blocks.filter(b => b.by >= by0 && b.by < by1)
+    .map(b => b.by ? {...b, by: b.by - by0} : b);
+  return {...image, height,
+    components: image.components.map(c => ({...c, rows: bandRows,
+      ...(c.dc && {dc: c.dc.subarray(first, first + count)})})),
+    quantFields: image.quantFields?.subarray(first, first + count),
+    strategyData: {...image.strategyData, blocks},
+    alpha: image.alpha?.subarray(top * image.width * 4, (top + height) * image.width * 4),
+    ...(cfl && {cfl: {...cfl,
+      x: cfl.x.subarray(top / 64 * cfl.width, Math.ceil((top + height) / 64) * cfl.width),
+      b: cfl.b.subarray(top / 64 * cfl.width, Math.ceil((top + height) / 64) * cfl.width)}})};
+}
+export function qualifyPhotoImage(image, {rows, referenceRows = rows, exactRows = null, crops, readingIntent: intent, readingLook,
+  mask = false, project = null, signal, colorSpace, origin = {x: 0, y: 0}, regionLexer: carriedLexer = false}) {
+  const useLexer = (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && regionLexer(carriedLexer);
+  if (!useLexer && (image.strategyData || image.lazyStrategy)) throw fault('JXL_INTERNAL', 'photo-region-score:floor');
+  if (useLexer && image.lazyStrategy) image = image.lazyStrategy.materialize();
+  const {width, height} = image, guard = cropGuard(width, height, crops, intent, mask, project, signal, colorSpace, origin, readingLook);
+  const banded = useLexer && image.strategyData ? (top, count) => strategyBand(image, top, count) : (top, count) => dct8Band(image, top, count);
   for (let top = 0; top < height && guard.passed(); top += 256) {
     check(signal);
-    const count = Math.min(256, height - top), sub = dct8Band(image, top, count);
+    const count = Math.min(256, height - top), sub = banded(top, count);
     let bandRows = rows(top, count);
     if (referenceRows !== rows || exactRows && exactRows !== rows) bandRows = Uint8Array.from(bandRows);
     let refRows = referenceRows === rows ? bandRows : referenceRows(top, count);

@@ -9,23 +9,23 @@ The npm package and command are `jpegxl`. Use the smallest entry that does the j
 
 | Entry | Use |
 | --- | --- |
-| `jpegxl/upload` | Fast still uploads: `encode`, `fit`, `variants` at efforts 1–3. `capture` for page photos at 1–3. |
-| `jpegxl` | Full still `encode`, `fit` and `variants` at efforts 1–9 (default 7). HDR, measured fidelity and WebGPU where available. |
-| `jpegxl/max` | Full still `encode` at efforts 1–10 (default 10). `fit` and `variants` stay at 1–9 (default 7). |
-| `jpegxl/capture` | Exact or bounded-error 8-bit page screenshots, efforts 1–5. `capture` with `fidelity: 'exact'` or `{maxError: 0..8}`. |
-| `jpegxl/capture-complete` | `capture` at efforts 1–9, including lossy photos with `exactRects` and `photoRects` to protect known text. |
+| `jpegxl/upload` | Fast still uploads: `encode`, `fit`, `variants` at efforts 1–3 (default 3: fast, not the smallest files). `capture` for page photos at 1–3. |
+| `jpegxl/rapier` | Still `encode` at lossy efforts 6–9 (default 7) and exact efforts 2–9. HDR, 16-bit samples and WebGPU where faster. |
+| `jpegxl/max` | Full still `encode` at efforts 1–10 (default 7), `fit` and `variants` at 1–9 (default 7), JPEG files, `progressive`, `{ssimulacra2}`, `firstRegion`, rows, GPU textures and resumable still steps. |
+| `jpegxl/capture` | Exact or bounded-error 8-bit page screenshots, efforts 1–5 (default 3). `capture` with `fidelity: 'exact'` or `{maxError: 0..8}`. |
+| `jpegxl/capture-complete` | `capture` at efforts 1–9 (default 3: fast, not the smallest file), including lossy photos with `exactRects` and `photoRects` to protect known text. |
 | `jpegxl/animation` | `encode` animated GIFs, frame lists or browser-playable video to animated JPEG XL. Video frames stream through encoding windows. Outside a browser, supply decoded video frames. |
 | `jpegxl/jpeg` | `recompress(jpeg)` saves the exact JPEG coefficients and reconstruction. `restore(jxl)` restores the original JPEG exactly. Ultra HDR gain maps stay in `jhgm` by default (`{gainMap: false}` keeps them only in `jbrd`). |
-| `jpegxl/decode` | `decode` a JPEG XL to pixels or frames, optionally with a `region` or `partial: true`. |
+| `jpegxl/decode` | `decode` a JPEG XL to pixels or frames, optionally with a `region`, `extraChannels: true`, `onFrame` or `partial: true`. |
 | `jpegxl/verify` | `verify(original, result)` independently checks exact pixels, JPEG restoration or a declared lossy target. |
 | `jpegxl/serve` | `serve` chooses JPEG XL, a restorable JPEG or a supplied `fallback` from the Accept header. `acceptsJxl` tests an Accept header. |
-| `jpegxl/resumable` | `start`, `advance`, `finish` with a durable `Checkpoint` and `ResumableStore` for work split across requests. `workerAdmission` checks measured memory admission. |
+| `jpegxl/resumable` | `start`, `advance`, `finish` with a durable `Checkpoint` and `ResumableStore` for work split across requests (`encode`, `fit` and `variants` from `jpegxl/max` or `jpegxl/upload`, `capture`, `recompress`, `restore` and `verify`). `workerAdmission` checks measured memory admission. |
 | `jpegxl/metadata` | `header`, `inspect`, `edit` without decoding pixels. `sourceMetadata` reads Exif and XMP from JPEG, PNG or WebP for upright pixels. `placeholder` and `slice` extract lower-resolution JPEG XL files. |
 | `jpegxl/hdr` | `read` OpenEXR or Radiance images before encoding their samples. |
 
-For stills, `fidelity: {quality: 90}` is the default. `100` or `'exact'` is lossless. `encode` takes efforts 1 (fastest) to 9 in `jpegxl` (default 7) and 1 to 10 in `jpegxl/max` (default 10), for lossy or lossless stills. `fit` and `variants` take 1–9. Upload uses 1–3. To impose a byte budget, use `fit(input, {maxBytes: 100000})` (highest quality the search finds within the byte budget). An unmet fit has `meetsTarget: false`, `bytes: null` and `reason.code: 'JXL_TARGET'`. `variants` makes independently sized outputs with per-output `maxBytes`. An output only enlarges the source when it sets `upscale: true`. An exact input JPEG keeps its reconstruction unless `jpeg: 'pixels'` is chosen. In Node, Deno, Bun and Workers a JPEG Blob at a quality needs `configureDecoder(decode, null, recompress)` first, with `decode` from `jpegxl/decode` and `recompress` from `jpegxl/jpeg`. `recompress` itself takes JPEG bytes and needs nothing.
+For stills, `fidelity: {quality: 90}` is the default, steered by the Rapier Meter (measured from effort 5 up and predicted at efforts 1 to 4). `100` or `'exact'` is lossless. `encode` takes lossy efforts 6 to 9 and exact efforts 2 to 9 in `jpegxl/rapier` (default 7) and efforts 1 to 10 in `jpegxl/max` (default 7), where effort 8 keeps effort 7's file on photographs when it saves under 1%. Higher effort spends more time searching for a smaller file at the same quality. `fit` and `variants` live in `jpegxl/max` (efforts 1–9, default 7) and `jpegxl/upload` (efforts 1–3, default 3). To impose a byte budget, use `fit(input, {maxBytes: 100000})` from `jpegxl/max` or `jpegxl/upload` (highest quality the search finds within the byte budget). An unmet fit has `meetsTarget: false`, `bytes: null` and `reason.code: 'JXL_TARGET'`. `variants` makes independently sized outputs with per-output `maxBytes`. An output only enlarges the source when it sets `upscale: true`. In `jpegxl/max` and `jpegxl/upload`, an exact input JPEG keeps its reconstruction unless `jpeg: 'pixels'` is chosen (`jpegxl/rapier` refuses JPEG files with `JXL_UNSUPPORTED`). In Node, Deno, Bun and Workers a JPEG Blob at a quality needs `configureDecoder(decode, null, recompress)` first, with `decode` from `jpegxl/decode` and `recompress` from `jpegxl/jpeg`. `recompress` itself takes JPEG bytes and needs nothing.
 
-For a lossy VarDCT still, `encode(input, {progressive: true})` adds 1:8, 1:4, 1:2 and full detail. `placeholder(bytes)` cuts the 1:8 image. `slice(bytes, {scale: 2})` cuts 1:2 when present. These calls do not decode pixels and refuse unsupported files. `serve` can choose a pass with `width`, `maxBytes` or `responsive: true`. `responsive` reads viewport width and DPR.
+For a lossy VarDCT still in `jpegxl/max` or `jpegxl/upload`, `encode(input, {progressive: true})` adds 1:8, 1:4, 1:2 and full detail. `placeholder(bytes)` cuts the 1:8 image. `slice(bytes, {scale: 2})` cuts 1:2 when present. These calls do not decode pixels and refuse unsupported files. `serve` can choose a pass with `width`, `maxBytes` or `responsive: true`. `responsive` reads viewport width and DPR.
 
 An animation's `unproved` lists frames that needed its final quality repair and whether it raised quality or returned an exact file.
 
@@ -36,8 +36,10 @@ An animation's `unproved` lists frames that needed its final quality repair and 
 | `encode(x, {quality: 85})` | `encode(x, {fidelity: {quality: 85}})` |
 | `encode(x, {lossless: true})` | `encode(x, {fidelity: 'exact'})` |
 | `encode(await readFile('a.png'))` or `{data: pngBytes}` | `encode(new Blob([await readFile('a.png')]))` |
-| `effort: 10` on `jpegxl` or by habit | the default: 7 in `jpegxl`, 3 in `jpegxl/upload`. Effort 10 lives in `jpegxl/max` and is a much longer search. |
-| `jpegxl` at effort 7 in a Cloudflare Worker | `jpegxl/upload` or `recompress` from `jpegxl/jpeg`, checked with `workerAdmission`: effort 7 needs more than the 128 MB isolate |
+| `fit`, `variants`, JPEG files, `progressive` or lossy efforts 1–5 on `jpegxl/rapier` | `jpegxl/max` (efforts 1–10, `fit` and `variants` 1–9) or `jpegxl/upload` (efforts 1–3) |
+| SnapDOM's `jxl()` or `capture` at the default effort 3 for a file people keep | a higher effort such as `jxl({effort: 7})`: effort 3 is fast but does not make the smallest files, and effort 7 often makes a page with photos significantly smaller |
+| `effort: 10` on `jpegxl/rapier` or by habit | the default: 7 in `jpegxl/rapier` and `jpegxl/max`, 3 in `jpegxl/upload`. Effort 10 lives in `jpegxl/max` and is a much longer search. |
+| `jpegxl/rapier` or `jpegxl/max` at effort 7 in a Cloudflare Worker | `jpegxl/upload` or `recompress` from `jpegxl/jpeg`, checked with `workerAdmission`: effort 7 needs more than the 128 MB isolate |
 | `--quality 90` on a JPEG for the default | no `--quality`: a JPEG stays exact. With it, the smaller of exact and that quality at efforts 6–10. |
 | `void serve(stored, req, res)` | `serve(stored, req, res).catch(console.error)`: a refusal rejects after answering 500 |
 
@@ -59,9 +61,9 @@ npx jpegxl add void --json
 npx jpegxl remove emdash --json
 ```
 
-`add` lists 22 places: `emdash`, `wordpress`, `payload`, `astro`, `vite`, `webpack`, `next`, `netlify`, `workers`, `r2`, `agents`, `apache`, `nginx`, `caddy`, `void`, `android`, `ios`, `flutter`, `expo`, `capacitor`, `electron`, `tauri`. Run it inside the project folder. `add vite` recognizes `vite` and `vite-plus`. `add void` installs browser upload and Worker storage helpers. `remove <place>` supports every listed place and preserves files you edited. For normal conversion, options are `--quality 1-100` (default 90, JPEG default exact), `--effort 1-10` (default 7, and effort 10 cannot use `--max-bytes`), `--exact`, `--jpeg-pixels`, `--max-bytes`, `--out`, `--keep-extension`, `--jobs` (a nonnegative helper count, default 0), `--verify`, `--json`. `selftest` is also available.
+`add` lists 22 places: `emdash`, `wordpress`, `payload`, `astro`, `vite`, `webpack`, `next`, `netlify`, `workers`, `r2`, `agents`, `apache`, `nginx`, `caddy`, `void`, `android`, `ios`, `flutter`, `expo`, `capacitor`, `electron`, `tauri`. Run it inside the project folder. `add vite` recognizes `vite` and `vite-plus`. `add void` installs browser upload and Worker storage helpers. `remove <place>` supports every listed place and preserves files you edited. For normal conversion, options are `--quality 1-100` (default 90, JPEG default exact), `--effort 1-10` (default 7, higher takes longer for smaller files, exact JPEG uses at most 9 and effort 10 cannot use `--max-bytes`), `--exact`, `--jpeg-pixels`, `--max-bytes`, `--out`, `--keep-extension`, `--jobs` (worker count, folder default all cores bounded by free memory, single file 0), `--verify`, `--json`. `selftest` is also available.
 
-To make a WordPress site's images smaller, run `npx jpegxl add wordpress` in the folder with `wp-config.php`, or pass `--path <dir>`. Then activate **JPEG XL Images** in **Plugins**.
+To make a WordPress site's images smaller, run `npx jpegxl add wordpress` in the folder with `wp-config.php`, or pass `--path <dir>`. Then activate **JPEG XL Storage** in **Plugins**.
 
 To add JPEG XL uploads and `<Picture>` serving to a Payload CMS project, run `npx jpegxl add payload` in the folder with `payload.config.ts` or `src/payload.config.ts`.
 
@@ -75,4 +77,4 @@ With `--json`, conversions emit one record per input, then `type: 'summary'`. A 
 
 ## Refusals
 
-Catch the error's `JXL_*` `code` to identify the kind. Read its short `message` for the field and accepted value. In CLI JSON, read `error.hint` for the remedy. `JXL_OPTIONS` means an invalid option. `JXL_INPUT` an invalid source. `JXL_RECONSTRUCTION` means no restorable JPEG. `JXL_TARGET` means a target was not met. `JXL_PLATFORM` means a required host feature or decoder is missing. `JXL_SETUP` means a setup folder could not be recognized or prepared. Do not infer success from file size alone: check `meetsTarget` and use `verify` when proof is needed.
+Catch the error's `JXL_*` `code` to identify the kind. Read its short `message` for the field and accepted value. In CLI JSON, read `error.hint` for the remedy. `JXL_OPTIONS` means an invalid option. `JXL_INPUT` an invalid source. `JXL_RECONSTRUCTION` means no restorable JPEG. `JXL_TARGET` means a target was not met. `JXL_PLATFORM` means a required host feature or decoder is missing. `JXL_UNSUPPORTED` means a valid request belongs to another entry (such as `jpegxl/max`). `JXL_SETUP` means a setup folder could not be recognized or prepared. Do not infer success from file size alone: check `meetsTarget` and use `verify` when proof is needed.

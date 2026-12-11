@@ -48,7 +48,7 @@ function _rapierBuildDocumentIssues(facts, sourceText, lineStarts) {
 	}
 	footnoteDefinitions.forEach((definitions, key) => {
 		if (definitions.length < 2) return;
-		const winner = definitions[definitions.length - 1];
+		const winner = definitions.at(-1);
 		const winnerSignature = String(winner.evidence && winner.evidence.signature || '');
 		if (!winnerSignature) return;
 		definitions.slice(0, -1).forEach(definition => {

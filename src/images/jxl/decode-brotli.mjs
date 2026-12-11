@@ -2,6 +2,7 @@
 import {JxlBits, requireDecode} from './decode-bits.mjs';
 import {journaling, journalTool, sliceBytes} from './step-journal.mjs';
 import {readPrefixCode, readPrefixSymbol} from './decode-entropy.mjs';
+import {dictionaryWord} from './brotli-dictionary-word.mjs';
 import {brotliReader} from './brotli-read.mjs';
 
 const readerAt = (bytes, bit = 0) => { const r = new JxlBits(sliceBytes(bytes, 0), true); r.bit = bit; return r; };
@@ -19,7 +20,7 @@ function settings(bytes, {maxOutput = Number.MAX_SAFE_INTEGER, maxBlocks = Numbe
 }
 const sharedBrotli = /* @__PURE__ */ brotliReader(readPrefixCode, readPrefixSymbol, requireDecode, blocks => {
   throw Object.assign(blocks ? new RangeError('Brotli: over maxBlocks') : new Error('Brotli: over maxOutput'), {code: 'JXL_LIMIT'});
-}, readerAt, settings);
+}, readerAt, settings, dictionaryWord);
 
 export const decompressBrotli = (bytes, options = {}) => sharedBrotli.read(bytes, options);
 export function* decompressBrotliSteps(bytes, options = {}) {

@@ -1,3 +1,4 @@
+import {CAPTURE_DEFAULTS} from './defaults.mjs';
 import {resultReference, RESULT_REFERENCE, DEVICE_RAN} from './result-reference.mjs';
 import {encodeCaptureBytes, encodeCaptureSteps, captureBandShape, captureBand, captureBandSteps, compileCaptureKernels, warmCapture,
   CAPTURE_TOOLS, CAPTURE_HELPERS, LEVELS, DEFAULT_EFFORT, captureExact, markCaptureExact, capturePicture} from '../capture-codec.mjs';
@@ -93,7 +94,7 @@ const isPlainPicture = input => input && typeof input === 'object' && Object.get
 export async function runCaptureUsing(input, options, hooks, fidelity, coder) {
   const {[RESULT_REFERENCE]: _reference, [DEVICE_RAN]: ran, fidelity: _fidelity, readAs: _readAs, maxPixels, [GROUPS]: groups, ...rest} = options;
   if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && coder.tools) fidelity = {...fidelity, [CAPTURE_TOOLS]: coder.tools};
-  const asked = rest.effort ?? 3, needs = Boolean(coder.device) && rest.webgpu === 'required' && asked >= GPU_FROM;
+  const asked = rest.effort ?? CAPTURE_DEFAULTS.effort, needs = Boolean(coder.device) && rest.webgpu === 'required' && asked >= GPU_FROM;
   const known = input?.width * input?.height >= 0;
   if (!(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && known && coder.rectangles) {
     const prior = hooks.normalizedRects;
@@ -141,7 +142,7 @@ export async function runCaptureUsing(input, options, hooks, fidelity, coder) {
     check(hooks.signal);
     await kernels;
     check(hooks.signal);
-    const coding = {...rest, ...fidelity, colorSpace, signal: hooks.signal};
+    const coding = {...rest, askedEffort: asked, ...fidelity, colorSpace, signal: hooks.signal};
     const result = await exclusive(async () => {
       check(hooks.signal);
       const answer = helped(coder, await ((typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) ? undefined : coder.answerer?.(coding, width * height, ran)), groups, hooks.signal);
@@ -214,3 +215,4 @@ export function finished(result, hooks, facts) {
   check(hooks.signal); hooks.onEncoded?.({exact: captureExact(result), ...facts});
   check(hooks.signal); hooks.onProgress?.(1); check(hooks.signal); return result;
 }
+

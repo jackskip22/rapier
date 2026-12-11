@@ -1,7 +1,7 @@
 import type {capture} from './capture.mjs';
 import type {capture as captureComplete, CaptureCompleteOptions} from './capture-complete.mjs';
 import type {recompress, restore, RecompressOptions} from './jpeg.mjs';
-import type * as root from './index.mjs';
+import type * as root from './max.mjs';
 import type * as upload from './upload.mjs';
 import type {Bytes, CaptureOptions, JobOptions, Pixels} from './types.mjs';
 import type {VerificationReceipt} from './verify.mjs';
@@ -80,7 +80,7 @@ export interface Checkpoint {
 }
 
 type Uploads = typeof root.encode | typeof root.fit | typeof root.variants | typeof upload.encode | typeof upload.fit | typeof upload.variants;
-/** Resumable verbs: encode/fit/variants from jpegxl or jpegxl/upload, capture from jpegxl/capture or
+/** Resumable verbs: encode/fit/variants from jpegxl/max or jpegxl/upload, capture from jpegxl/capture or
  * jpegxl/capture-complete (every effort), recompress/restore from jpegxl/jpeg, and verify from jpegxl/verify. */
 export type ResumableOperation = typeof capture | typeof captureComplete | typeof recompress | typeof restore | typeof verify | Uploads;
 
@@ -109,7 +109,7 @@ type Saved<Options, Keys extends PropertyKey> = Options extends unknown ? Readon
 } : never;
 /** encode, fit and variants save their data options: callbacks, signals and helpers belong to each call. */
 export type ResumableUploadOptions<Operation extends Uploads> =
-  Saved<NonNullable<Parameters<Operation>[1]>, 'fidelity' | 'effort' | 'progressive' | 'jpeg' | 'readAs' | 'maxPixels' | 'firstRegion' | 'webgpu' | 'maxBytes' | 'outputs'>;
+  Saved<NonNullable<Parameters<Operation>[1]>, 'fidelity' | 'effort' | 'progressive' | 'jpeg' | 'gainMap' | 'readAs' | 'maxPixels' | 'firstRegion' | 'webgpu' | 'maxBytes' | 'outputs'>;
 
 type OptionsOf<Operation extends ResumableOperation> = NonNullable<Parameters<Operation>[1]>;
 /** The data options an operation saves in its plan. Callbacks and signals belong to each call. */

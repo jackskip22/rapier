@@ -7,11 +7,12 @@ export type {ImageInput, CaptureInput, CapturePixels, Bytes, MaxError, Effort} f
 export type {CapturePhotoFidelity, CapturePhotoOptions, CaptureRect, ExactRect, CaptureDecoder} from './types.mjs';
 /** Photographic capture's options with efforts 8 and 9 too. */
 export type CaptureCompleteOptions = Omit<CapturePhotoOptions, 'effort'> & {
-  /** 1 (fastest) to 9 (smallest file). Default 3. Efforts 1-5 predict the look, 6-9 measure it. */
+  /** 1 (fastest) to 9 (smallest file). Default 3: fast, not the smallest file. A higher effort such as 7 takes longer and
+   * often writes a significantly smaller one where the page holds photos. Efforts 1-5 predict the look, 6-9 measure it. */
   effort?: Effort};
 /** In one file: a page's calls run in its own worker. Calls in a worker, Node and edge hosts run in place. Exact, bounded and photographic capture at efforts 1-9 (jpegxl/capture's exact files at 1-5), GPU textures, and
  * efforts 7-9's GPU stages on a device where one answers (the same file without one).
- * The root still encoder has no capture() export. jpegxl/upload carries photographic capture at 1-3. Invalid options refuse JXL_OPTIONS, oversized rectangle work JXL_LIMIT, required GPU failure JXL_WEBGPU, and unavailable decoding JXL_PLATFORM.
+ * jpegxl/rapier and jpegxl/max have no capture() export. jpegxl/upload carries photographic capture at 1-3. Invalid options refuse JXL_OPTIONS, oversized rectangle work JXL_LIMIT, required GPU failure JXL_WEBGPU, and unavailable decoding JXL_PLATFORM.
  * @example const {bytes} = await capture(canvas, {fidelity: {quality: 92}}); */
 export const capture: ResumableFunction<(input: CaptureInput, options?: CaptureCompleteOptions) => Promise<EncodedResult>>;
 /** @example await prepare(); */

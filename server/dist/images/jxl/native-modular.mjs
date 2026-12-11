@@ -86,8 +86,10 @@ const OPTS_T9 = {nodes: 287, samples: 24576, bins: 64, clustered: false, least: 
 
 function learnRungs(effort, inlineTop, ranked) {
   const rungs = [];
-  rungs.push({kind: 'wp', treeKey: 'wp', rctType: inlineTop, ans: effort >= 4});
-  if (effort >= 3 && (effort < 4 || ranked[0] !== inlineTop)) rungs.push({kind: 'tree', treeKey: 't3', rctType: inlineTop, ans: effort >= 4, refs: false, opts: OPTS_T3});
+  rungs.push({kind: 'wp', treeKey: 'wp', rctType: inlineTop, ans: false});
+  if (effort >= 4) rungs.push({kind: 'wp', treeKey: 'wp', rctType: inlineTop, ans: true});
+  if (effort >= 3) rungs.push({kind: 'tree', treeKey: 't3', rctType: inlineTop, ans: false, refs: false, opts: OPTS_T3});
+  if (effort >= 4 && ranked[0] !== inlineTop) rungs.push({kind: 'tree', treeKey: 't3', rctType: inlineTop, ans: true, refs: false, opts: OPTS_T3});
   if (effort >= 4) rungs.push({kind: 'tree', treeKey: 't3', rctType: ranked[0], ans: true, refs: false, opts: OPTS_T3});
   if (effort >= 5) rungs.push({kind: 'tree', treeKey: 't5', rctType: ranked[0], ans: true, refs: true, opts: OPTS_T5});
   if (effort >= 7) rungs.push({kind: 'tree', treeKey: 't7', rctType: ranked[0], ans: true, refs: true, opts: OPTS_T7});
@@ -183,7 +185,8 @@ function encodeShiftedUint16Frame(words, width, height, shape, samples, effort, 
   if (samples.exponentBits || samples.bitDepth !== 16 || shape.colour !== 3) return null;
   const {alpha, channels} = shape, shift = width * height * channels > 2000000 ? 2 : 3, dim = 128 << shift, layout = groupLayout(width, height, dim), groups = layout.groupsX * layout.groupsY;
   const rungs = [
-    ...(effort >= 2 ? [{treeKey: 'u3', nodes: 47, samples: 8192, bins: 32, ans: effort >= 4}] : []),
+    ...(effort >= 2 ? [{treeKey: 'u3', nodes: 47, samples: 8192, bins: 32, ans: false}] : []),
+    ...(effort >= 4 ? [{treeKey: 'u3', nodes: 47, samples: 8192, bins: 32, ans: true}] : []),
     ...(effort >= 5 ? [{treeKey: 'u5', nodes: 95, samples: 12288, bins: 44, ans: true}] : []),
     ...(effort >= 7 ? [{treeKey: 'u7', nodes: 191, samples: 16384, bins: 56, ans: true}] : []),
     ...(effort >= 9 ? [{treeKey: 'u9', nodes: 287, samples: 24576, bins: 64, clustered: width * height * channels <= 1200000, ans: true}] : []),

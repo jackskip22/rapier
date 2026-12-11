@@ -1,4 +1,4 @@
-const _rapierLive = (() => {
+(typeof _rapierInstallLive === 'function' ? _rapierInstallLive : impl => (globalThis._rapierLive = impl))((() => {
   let worker = null, binding = null, epoch = 0, serial = 0, preparing = false, applying = false, loading = false;
   let state = {state: 'closed', ready: false, pending: 0, gen: 0}, peers = [], frame = 0, presenceTimer = 0;
   let latestInput = 0, pendingProjection = null, projectionTimer = 0, clearComposition = 0, lastPresence = null, heldPresence = null;
@@ -9,20 +9,24 @@ const _rapierLive = (() => {
   const own = () => binding && binding.authority === String(rapier.identity.authority || '');
   const addressOwned = () => globalThis.RAPIER_APPS_HOST !== true && globalThis.__rapierServerRenderHost !== true &&
     !(typeof _rapierEmbed !== 'undefined' && (_rapierEmbed.active || _rapierEmbed.local)) && window.top === window;
-  const fragment = new URLSearchParams(location.hash.slice(1));
+  const birthHash = typeof RAPIER_NOTES_URL_AT_BIRTH === 'string' ? RAPIER_NOTES_URL_AT_BIRTH : String(location.hash || '');
+  const fragment = new URLSearchParams(birthHash.slice(1));
   const explicitInvitation = ['live', 'key', 'private'].some(key => fragment.has(key));
-  const birthNote = (() => { try { return decodeURIComponent(/^#n\/([^/]+)/.exec(location.hash)?.[1] || ''); } catch (_) { return ''; } })();
+  const birthNote = (() => { try { return decodeURIComponent(/^#n\/([^/]+)/.exec(birthHash)?.[1] || ''); } catch (_) { return ''; } })();
   let resumeCandidate = (() => { try { return !explicitInvitation && addressOwned() ? resumeDescriptor(history.state?.rapierLiveResume) : null; } catch (_) { return null; } })();
   let resumeReady = false, resumeOpening = false, resumeGeneration = 0;
+  async function agentReady() {
+    if (!globalThis.RapierAgentBrowser) await RapierParts.need('agent');
+    return globalThis.RapierAgentBrowser.ready;
+  }
   function resumeDescriptor(value) {
     const known = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
     const secret = value => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
     if (!known(value, ['version', 'documentId', 'url', 'key', 'private']) || value.version !== 1 ||
         typeof value.documentId !== 'string' || !value.documentId || value.documentId.length > 256 ||
         typeof value.url !== 'string' || value.url.length > 4096 || typeof value.key !== 'string') return null;
-    let url;
-    try { url = new URL(value.url); } catch (_) { return null; }
-    if (!['wss:', 'ws:'].includes(url.protocol) || url.username || url.password || url.hash || url.search ||
+    const url = URL.parse(value.url);
+    if (!url || !['wss:', 'ws:'].includes(url.protocol) || url.username || url.password || url.hash || url.search ||
         url.protocol === 'ws:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return null;
     if (value.private !== undefined) {
       if (!known(value.private, ['id', 'key']) || !/^[a-f0-9]{32}$/.test(value.private.id) || !secret(value.private.key) ||
@@ -92,11 +96,11 @@ const _rapierLive = (() => {
   function restored(id, opened) {
     if (!resumeCandidate || !birthNote || id !== birthNote) return;
     if (opened !== true || !noteResumeCurrent(resumeCandidate)) { cancelResume(); return; }
-    void globalThis.RapierAgentBrowser.ready.then(() => { resumeReady = true; return resumeCurrent(); }).catch(() => cancelResume());
+    void agentReady().then(() => { resumeReady = true; return resumeCurrent(); }).catch(() => cancelResume());
   }
   if (resumeCandidate) {
     navigationProvider(true);
-    void globalThis.RapierAgentBrowser.ready.then(() => {
+    void agentReady().then(() => {
       resumeReady = true;
       if (!birthNote) return resumeCurrent();
     }).catch(() => cancelResume());
@@ -398,7 +402,7 @@ const _rapierLive = (() => {
       return joining || snapshot();
     }
     await leave();
-    await globalThis.RapierAgentBrowser.ready;
+    await agentReady();
     if (resumeAuthority && (!addressOwned() || String(rapier.identity.authority) !== resumeAuthority))
       throw new Error('Document changed. Join again.');
     if (!_rapierSettlePendingDocumentChange()) throw new Error('Finish composing, then join the live document.');
@@ -610,6 +614,10 @@ const _rapierLive = (() => {
   function custodyRules() {
     try {
       if (typeof window.markdownit !== 'function' || typeof _rapierStructureJob !== 'function') return null;
+      if (!globalThis.RapierPageRules) {
+        if (typeof RapierParts !== 'undefined' && RapierParts.has('agent')) void RapierParts.need('agent');
+        return null;
+      }
       return globalThis.RapierPageRules.createPageRules({markdownit: window.markdownit, plugins: window, structureJob: _rapierStructureJob});
     } catch (_) { return null; }
   }
@@ -778,7 +786,7 @@ const _rapierLive = (() => {
     if (own()) { people(); return Promise.resolve(snapshot()); }
     if (shareFlight) return shareFlight;
     shareFlight = (async () => {
-      await globalThis.RapierAgentBrowser.ready;
+      await agentReady();
       if (!_rapierSettlePendingDocumentChange()) throw new Error('Finish composing, then share the document.');
       const captured = {documentId: String(rapier.identity.authority), filename: rapier.document.filename,
         docKind: rapier.document.docKind, source: _rapierSourceText(), ledger: _rapierLedgerCapture()};
@@ -890,14 +898,14 @@ const _rapierLive = (() => {
     });
   }
   globalThis.RapierLiveCustody = Object.freeze({context, sync: custodySync, rules: custodyRules});
-  return Object.freeze({join, leave, restored, observe, canonicalRows, prepareRecord, undo, flush, context, custodyRules, status: snapshot, copyLink, link, share, stop, rename, color, people, openJoin,
+  return Object.freeze({join, leave, restored, observe, canonicalRows, prepareRecord, undo, flush, status: snapshot, copyLink, link, share, stop, rename, color, openJoin,
     check, doorContext,
     redo: () => undo(undefined, true),
-    active: () => !!own(), actor: () => own() ? state.author?.id || null : null,
+    active: () => !!own(),
     author: () => own() ? state.author || null : null,
     changing: authority => {
       if (resumeReady && resumeCandidate && authority !== resumeCandidate.documentId) cancelResume();
       if (!loading && binding && authority !== binding.authority) void leave();
     },
     subscribe: listener => { subscribers.add(listener); return () => subscribers.delete(listener); }});
-})();
+})());

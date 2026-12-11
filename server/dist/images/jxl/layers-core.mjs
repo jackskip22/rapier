@@ -33,43 +33,48 @@ function layerAdmission(input, options, encodeChannels, limits) {
   if (!Array.isArray(layers) || !layers.length || layers.length > 256) throw fault('JXL_INPUT', 'layers: array 1-256');
   if ((typeof __RAPIER_JXL_FORMAT__ === 'undefined' || __RAPIER_JXL_FORMAT__ === true) && options.preview !== undefined && (!options.preview || options.preview.maxDimension !== undefined))
     throw fault('JXL_INPUT', 'preview: planar composition');
-  const iccBits = options.icc === undefined ? undefined : prepareICC(options.icc, {compression: options.iccCompression,
-    level: options.level, colorSpace: layers[0].image?.extraChannels?.some(channel => new Map(Object.entries(channel)).get('type') === 'black') ? 'cmyk' : undefined}).iccData.bitLength;
-  const admitted = layers.map((layer, index) => {
-    layerObject(layer, 'Layer ' + index);
-    if ((layer.image === undefined) === (layer.bytes === undefined)) throw fault('JXL_INPUT', 'layer: image or bytes');
-    const x0 = layerInteger(layer.x ?? 0, -536870911, 536870911, 'Layer x'), y0 = layerInteger(layer.y ?? 0, -536870911, 536870911, 'Layer y');
-    const saved = () => layerInteger(layer.saveAs ?? (index === layers.length - 1 ? 0 : 3), 0, 3, 'Reference destination');
-    if (typeof __RAPIER_JXL_FORMAT__ !== 'undefined' && __RAPIER_JXL_FORMAT__ !== true) {
-      const reference = saved();
-      if (!(layer.bytes instanceof Uint8Array) || !layer.bytes.length) throw fault('JXL_INPUT', 'layer.bytes: nonempty Uint8Array');
-      return {layer, x0, y0, frameType: 0, reference, still: readStill(layer.bytes, {iccBits})};
-    }
-    const frameType = layer.referenceOnly ? 2 : layer.skipProgressive ? 3 : 0;
-    if (layer.referenceOnly !== undefined && typeof layer.referenceOnly !== 'boolean' || layer.skipProgressive !== undefined && typeof layer.skipProgressive !== 'boolean')
-      throw fault('JXL_INPUT', 'referenceOnly/skipProgressive: boolean');
-    if (layer.referenceOnly && layer.skipProgressive || frameType === 2 && (x0 || y0)) throw fault('JXL_INPUT', 'referenceOnly: no origin/progressive');
-    if (index === layers.length - 1 && frameType === 2) throw fault('JXL_INPUT', 'final layer: display frame');
-    if (layer.name !== undefined && (typeof layer.name !== 'string' || new TextEncoder().encode(layer.name).length > 1071))
-      throw fault('JXL_INPUT', 'layer.name: max 1071 UTF-8 bytes');
-    const reference = saved();
-    if (layer.beforeColorTransform !== undefined && typeof layer.beforeColorTransform !== 'boolean') throw fault('JXL_INPUT', 'beforeColorTransform: boolean');
-    let still, operation;
-    if (layer.bytes !== undefined) {
-      if (!(layer.bytes instanceof Uint8Array) || !layer.bytes.length) throw fault('JXL_INPUT', 'layer.bytes: nonempty Uint8Array');
-      still = readStill(layer.bytes, {iccBits});
-      if (!index && options.preview !== undefined) throw fault('JXL_INPUT', 'preview: first encoded layer');
-    } else {
-      layerObject(layer.options ?? {}, 'Per-layer encoding options');
-      for (const name of Object.keys(layer.options ?? {})) if (!['groupSize', 'predictor', 'upsampling'].includes(name))
-        throw fault('JXL_INPUT', 'layer.options: groupSize/predictor/upsampling');
-      if (!encodeChannels) throw fault('JXL_INTERNAL', 'layers:channel-encoder');
-      operation = encodeChannels(layer.image, {...options, ...layer.options,
-        progressive: layer.referenceOnly ? false : options.progressive, preview: index ? undefined : options.preview});
-    }
-    return {layer, x0, y0, frameType, reference, still, operation};
-  });
-  return {width, height, layers: admitted, iccBits, requestedLevel: options.level};
+  const firstExtras = layers[0] && typeof layers[0] === 'object' ? layers[0].image?.extraChannels : undefined;
+  const iccBits = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || options.icc === undefined ? undefined : prepareICC(options.icc, {compression: options.iccCompression,
+    level: options.level, colorSpace: Array.isArray(firstExtras) && firstExtras.some(channel => channel && typeof channel === 'object' && new Map(Object.entries(channel)).get('type') === 'black') ? 'cmyk' : undefined}).iccData.bitLength;
+  const admitLayer = (typeof __RAPIER_JXL_FORMAT__ !== 'undefined' && __RAPIER_JXL_FORMAT__ !== true)
+    ? (layer, index) => {
+        layerObject(layer, 'Layer ' + index);
+        if ((layer.image === undefined) === (layer.bytes === undefined)) throw fault('JXL_INPUT', 'layer: image or bytes');
+        const x0 = layerInteger(layer.x ?? 0, -536870911, 536870911, 'Layer x'), y0 = layerInteger(layer.y ?? 0, -536870911, 536870911, 'Layer y');
+        const reference = layerInteger(layer.saveAs ?? (index === layers.length - 1 ? 0 : 3), 0, 3, 'Reference destination');
+        if (!(layer.bytes instanceof Uint8Array) || !layer.bytes.length) throw fault('JXL_INPUT', 'layer.bytes: nonempty Uint8Array');
+        return {layer, x0, y0, frameType: 0, reference, still: readStill(layer.bytes, {iccBits})};
+      }
+    : (layer, index) => {
+        layerObject(layer, 'Layer ' + index);
+        if ((layer.image === undefined) === (layer.bytes === undefined)) throw fault('JXL_INPUT', 'layer: image or bytes');
+        const x0 = layerInteger(layer.x ?? 0, -536870911, 536870911, 'Layer x'), y0 = layerInteger(layer.y ?? 0, -536870911, 536870911, 'Layer y');
+        const frameType = layer.referenceOnly ? 2 : layer.skipProgressive ? 3 : 0;
+        if (layer.referenceOnly !== undefined && typeof layer.referenceOnly !== 'boolean' || layer.skipProgressive !== undefined && typeof layer.skipProgressive !== 'boolean')
+          throw fault('JXL_INPUT', 'referenceOnly/skipProgressive: boolean');
+        if (layer.referenceOnly && layer.skipProgressive || frameType === 2 && (x0 || y0)) throw fault('JXL_INPUT', 'referenceOnly: no origin/progressive');
+        if (index === layers.length - 1 && frameType === 2) throw fault('JXL_INPUT', 'final layer: display frame');
+        if (layer.name !== undefined && (typeof layer.name !== 'string' || new TextEncoder().encode(layer.name).length > 1071))
+          throw fault('JXL_INPUT', 'layer.name: max 1071 UTF-8 bytes');
+        const reference = layerInteger(layer.saveAs ?? (index === layers.length - 1 ? 0 : 3), 0, 3, 'Reference destination');
+        if (layer.beforeColorTransform !== undefined && typeof layer.beforeColorTransform !== 'boolean') throw fault('JXL_INPUT', 'beforeColorTransform: boolean');
+        let still, operation;
+        if (layer.bytes !== undefined) {
+          if (!(layer.bytes instanceof Uint8Array) || !layer.bytes.length) throw fault('JXL_INPUT', 'layer.bytes: nonempty Uint8Array');
+          still = readStill(layer.bytes, {iccBits});
+          if (!index && options.preview !== undefined) throw fault('JXL_INPUT', 'preview: first encoded layer');
+        } else {
+          layerObject(layer.options ?? {}, 'Per-layer encoding options');
+          for (const name of Object.keys(layer.options ?? {})) if (!['groupSize', 'predictor', 'upsampling'].includes(name))
+            throw fault('JXL_INPUT', 'layer.options: groupSize/predictor/upsampling');
+          if (!encodeChannels) throw fault('JXL_INTERNAL', 'layers:channel-encoder');
+          operation = encodeChannels(layer.image, {...options, ...layer.options,
+            progressive: layer.referenceOnly ? false : options.progressive, preview: index ? undefined : options.preview});
+        }
+        return {layer, x0, y0, frameType, reference, still, operation};
+      };
+  const admitted = layers.map(admitLayer);
+  return {width, height, layers: admitted, iccBits, requestedLevel: options.level, limits};
 }
 function* layerSteps(config) {
   const {width, height, layers, iccBits} = config, encoded = [];
@@ -82,10 +87,12 @@ function* layerSteps(config) {
       item.still = readStill(step.value, {iccBits});
     }
     const {still, layer} = item, key = compositionMetadataKey(still);
+    admitSize(still.image.width, still.image.height, config.limits);
     if (i && key !== metadata) throw fault('JXL_INPUT', 'layers: shared channels/color/orientation/transforms');
     metadata = key; modular16 &&= still.image.modular16; level = Math.max(level, still.level);
     if (still.frames.length !== 1) throw fault('JXL_INPUT', 'layer: single frame; use atlas/LF');
     const frame = still.frames[0];
+    admitSize(frame.width, frame.height, config.limits);
     compositePixels += frame.width * frame.height;
     if (frame.type !== 0 && frame.type !== 3) throw fault('JXL_INPUT', 'layer frame: regular/skip-progressive');
     const blend = layerBlend(layer, {source: canvasReference}, still.image.extraChannels);

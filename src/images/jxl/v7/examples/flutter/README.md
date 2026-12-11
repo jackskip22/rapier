@@ -35,7 +35,7 @@ cancel.cancel();                                                      // pending
 
 `animateVideo` and `animateGif` report progress from 0 to 1 through `onProgress`. Each call runs one at a time. A canceled call
 throws `JXLCanceledException`. The next call runs normally. A refusal throws `JXLException` with the package's `JXL_` code.
-`warmUp()` loads the page early. `dispose()` stops it.
+`warmUp()` loads the page early. `dispose()` stops it. A missing web or codec asset throws `JXLException` with code `JXL_BRIDGE` naming that file.
 
 ## Video on an iPhone
 
@@ -83,7 +83,7 @@ documentation, not on a run.
 - `lib/rapier_jxl.dart`: `JXLCodec`, `JXLCancel`, `JXLException`.
 - `lib/src/bridge.dart`: the loopback server.
 - `ios/`: the iOS plug-in that reads a video's frames.
-- `assets/web/`: the page (videos and GIFs), its worker (photos and JPEGs), and (after `prepare-assets.mjs`) the `animation` and `jpeg` modules, loaded only when first used (~2.49 MB uncompressed, 974 KB Deflate-9, 786 KB Brotli 11).
+- `assets/web/`: the page (videos and GIFs), its worker (photos and JPEGs), and (after `prepare-assets.mjs`) the `animation` and `jpeg` modules, loaded only when first used (~2.90 MB uncompressed, 1,125 KB Deflate-9, 909 KB Brotli 11).
 - `example/`: an app with three buttons on bundled files, and `integration_test/` for the real app.
 - `test/`: `flutter test`, the server's rules.
 

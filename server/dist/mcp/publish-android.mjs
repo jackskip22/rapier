@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {MAX_PUBLISHED_PAGE_BYTES} from '../spec/publish.mjs';
 import {HOUSE_STYLE} from './oauth.mjs';
+import {familyProduct} from '../family/products.mjs';
 
-const PACKAGES = new Set(['app.rapier', 'app.rapier.debug', 'app.rapier.alpha']);
+const PACKAGES = new Set(['', '.debug', '.alpha'].map(suffix => familyProduct('android-rapier').identity.id + suffix));
 const FINGERPRINT = /^(?:[A-Fa-f0-9]{2}:){31}[A-Fa-f0-9]{2}$/;
 const HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer'};
 

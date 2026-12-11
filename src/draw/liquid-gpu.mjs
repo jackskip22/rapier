@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { liquidPhysics, LIQUID_GRID, LIQUID_JACOBI, LIQUID_STILL_STEP } from './liquid.mjs';
+import {liquidPhysics, LIQUID_GRID, LIQUID_JACOBI, LIQUID_STILL_STEP} from './liquid-sim.mjs';
 
 export const LIQUID_DYE_PIXELS = 480 * 1024;
 export const LIQUID_OUTPUT_PIXELS = 1024 * 1024;

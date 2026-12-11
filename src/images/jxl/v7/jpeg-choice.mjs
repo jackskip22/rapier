@@ -9,6 +9,7 @@ import {kernelsReady} from './kernels-ready.mjs';
 import {drainPlain as drain} from './drain.mjs';
 import {resultReference, RESULT_REFERENCE} from './result-reference.mjs';
 import {check, isCaller, progressOf, blobBytes, isBlob} from './primitives.mjs';
+import {admitSmallHost} from '../memory-device.mjs';
 import {jpegChoiceMode, jpegWins, jpegRequestedIntent} from './jpeg-choice-policy.mjs';
 import {jpegPixelsReady} from './jpeg-pixels.mjs';
 import {withArenaLease} from '../call-scope.mjs';
@@ -46,7 +47,9 @@ async function carryJpeg(bytes, effort, hooks, belowBytes = 0, gainMap = true) {
 
 export async function chooseJpeg(source, codec, options, hooks, encodePixels) {
   const jpeg = await readJpegSource(source, hooks);
+  source = null;
   if (!jpeg) return encodePixels(options);
+  if ((typeof __RAPIER_JXL_SMALL_HOST__ === 'undefined' || __RAPIER_JXL_SMALL_HOST__ === true) && jpeg.info?.width && jpeg.info?.height) admitSmallHost(jpeg.info.width, jpeg.info.height, codec.effort);
   const mode = hooks.preserve === false ? 'pixels' : jpegChoiceMode(jpeg.info, codec, options);
   resultReference(options, undefined, undefined, {originalBytes: jpeg.originalBytes});
   if (mode === 'pixels') return encodePixels(options, jpeg.info);

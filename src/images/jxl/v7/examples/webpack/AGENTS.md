@@ -5,7 +5,7 @@
 In the folder with the project's `package.json`:
 
 ```sh
-npm install --save-dev rapier-jxl
+npm install --save-dev jpegxl
 npx rapier-jxl add webpack --dry-run --json   # what it would change
 npx rapier-jxl add webpack --json
 ```
@@ -35,5 +35,5 @@ If the config already uses image-minimizer-webpack-plugin, add `{preset: 'jxl', 
 
 - Do not replace the `<img>` original with the `.jxl` URL: Edge and older browsers show nothing.
 - Do not add a module rule for `?jxl`: the plug-in adds its own.
-- Do not edit the copied files to change options. Pass them: `jxl({effort: 5, fidelity: {quality: 85}})`.
+- Do not edit the copied files to change options. Pass them: `jxl({effort: 7, fidelity: {quality: 85}})` (`effort` defaults to 3 for fast builds rather than the smallest files, raise it up to 9 for smaller files).
 - Do not use both `beside` and `?jxl` for the same file: each writes its own copy.

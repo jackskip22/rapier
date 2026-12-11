@@ -83,7 +83,7 @@ function readMatrixShaper(icc) {
   });
 }
 
-export function profileTransform(icc) {
+export const profileTransform = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : function profileTransform(icc) {
   return matrixTransform(readMatrixShaper(icc));
 }
 function matrixTransform(profile) {
@@ -198,6 +198,7 @@ const TRANSFERS = [[1, bt709], [8, v => v], [13, v => v <= 0.04045 ? v / 12.92 :
 const sameCurve = (a, b) => {
   for (let i = 0; i <= 255; i++) {
     const v = i / 255, light = a(v);
+    if (Math.abs(light - b(v)) <= 1 / 65535) continue;
     let lo = 0, hi = 1;
     for (let k = 0; k < 24; k++) { const mid = (lo + hi) / 2; if (b(mid) < light) lo = mid; else hi = mid; }
     if (Math.abs(lo - v) * 255 > 0.5) return false;

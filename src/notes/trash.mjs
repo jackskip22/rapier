@@ -2,6 +2,7 @@ import {cloneJSON, inheritJSON} from './json-custody.mjs';
 import {expiredTrash, trashEvidence, isNoteFile, serializeIndex, parseIndex} from './model.mjs';
 import {exactBytes, sha256} from './integrity.mjs';
 import {manifestName} from './history.mjs';
+import {readSyncStateBytes} from './sync-state.mjs';
 
 const clone = cloneJSON;
 const fail = (code, message) => Object.assign(new Error(message), {code});
@@ -161,6 +162,22 @@ async function listed(store, folder) {
 	try { return (await store.list(folder)).filter(name => !/^\..*\.tmp$/.test(name)); }
 	catch (error) { if (error?.code === 'name') return []; throw error; }
 }
+export async function syncHistoryReferences(store, hashes) {
+	const {state, bytes} = await readSyncStateBytes(store);
+	if (bytes == null) return new Set();
+	const kept = state.plain?.replica;
+	if (kept != null) {
+		try {
+			const key = /^\.rapier-sync-core\/journal\/[0-9]{16}-([0-9a-f]{64})$/.exec(kept.key);
+			if (!key || typeof kept.text !== 'string' || await sha256(exactBytes(kept.text)) !== key[1]) throw new Error();
+			const journal = JSON.parse(kept.text);
+			if (!journal || typeof journal !== 'object' || Array.isArray(journal)) throw new Error();
+		} catch (_) { throw fail('history_cleanup_refused', 'The sync checkpoint is unreadable; its history objects were kept.'); }
+	}
+	const scan = createHistoryReferenceClient();
+	try { await scan.candidates(hashes); return await scan.scan(bytes); }
+	finally { scan.close(); }
+}
 async function eraseNoteHistory({store, index, noteId} = {}) {
 	let own;
 	try { own = 'history/' + manifestName(noteId); } catch (_) { return {erased: true, removed: []}; }
@@ -194,6 +211,7 @@ async function eraseNoteHistory({store, index, noteId} = {}) {
 			}
 		} finally { scan.close(); }
 	}
+	if (objects.size) for (const hash of await syncHistoryReferences(store, objects.keys())) shared.add(hash);
 	const removed = [];
 	for (const hash of [...objects.keys()].filter(hash => !shared.has(hash)).sort()) {
 		for (const path of objects.get(hash)) {

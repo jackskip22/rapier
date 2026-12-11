@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {brotliDictionary} from './font-brotli-dictionary.mjs';
+let registeredDictionary = null;
+export function setBrotliDictionary(lookup) { registeredDictionary = typeof lookup === 'function' ? lookup : null; }
 
 function invalid(detail) { throw Object.assign(new Error('The WOFF2 Brotli stream is invalid: ' + detail + '.'), {code: 'drawing_font_invalid'}); }
 class Bits {
@@ -188,8 +189,9 @@ export function decodeBrotli(bytes, limit, {dictionary = true} = {}) {
 			if (distance <= 0) invalid('nonpositive distance');
 			const maximum = Math.min(window, at);
 			if (distance > maximum) {
-				if (!dictionary) invalid('dictionary reference in the dictionary bootstrap');
-				const word = brotliDictionary(copy, distance - maximum - 1, decodeBrotli);
+				const lookup = typeof dictionary === 'function' ? dictionary : dictionary && registeredDictionary;
+				if (!lookup) invalid(dictionary ? 'dictionary reference without a loaded dictionary' : 'dictionary reference in the dictionary bootstrap');
+				const word = lookup(copy, distance - maximum - 1, decodeBrotli);
 				if (at > end - word.length) invalid('dictionary word exceeds the meta-block');
 				out.set(word, at); at += word.length;
 			} else {

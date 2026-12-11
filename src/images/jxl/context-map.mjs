@@ -1,26 +1,10 @@
 // SPDX-License-Identifier: MIT
 import {BitWriter} from './bits.mjs';
-import {priceCode, canonicalCodes, uintConfig, hybridToken, writeHistograms, writeContextMap} from './prefix.mjs';
+import {priceCode, canonicalCodes, uintConfig, hybridToken, writeHistograms, writeContextMap, moveToFront as mapMoveToFront} from './prefix.mjs';
 
 const MAP_LITERAL = uintConfig(8), MAP_LENGTH = uintConfig(4), MAP_DISTANCE = uintConfig(0), MAP_MIN_SYMBOL = 224;
 const ONE_HIST_MAP = new Uint8Array(1), TWO_HIST_MAP = new Uint8Array([1, 0]);
-const MTF_LIST = new Uint8Array(256);
 
-function mapMoveToFront(map) {
-  const list = MTF_LIST, out = new Uint8Array(map.length);
-  for (let i = 0; i < 256; i++) list[i] = i;
-  for (let i = 0; i < map.length; i++) {
-    const v = map[i];
-    let at = 0;
-    while (list[at] !== v) at++;
-    out[i] = at;
-    if (at > 0) {
-      for (let k = at; k > 0; k--) list[k] = list[k - 1];
-      list[0] = v;
-    }
-  }
-  return out;
-}
 
 const HEAD = new Int32Array(1 << 15).fill(-1);
 let PREV = new Int32Array(0);
@@ -38,6 +22,7 @@ const LITERALS_SCRATCH = new Uint32Array(MAP_MIN_SYMBOL + 40);
 const DISTANCES_SCRATCH = new Uint32Array(40);
 const mapSlots = [0, 0, 0];
 
+let parseHadShort = false;
 function mapParseFlat(values, minLength, chain = 64) {
   const n = values.length, head = HEAD;
   if (PREV.length < n) PREV = new Int32Array(n);
@@ -61,20 +46,21 @@ function mapParseFlat(values, minLength, chain = 64) {
   const key = i => ((values[i] * 31 + values[i + 1]) * 31 + values[i + 2]) & 32767;
   const insert = i => { if (i + 2 < n) { const k = key(i); prev[i] = head[k]; head[k] = i; } };
   let count = 0;
+  parseHadShort = false;
   try {
     for (let i = 0; i < n;) {
-      let bestLength = 0, bestDistance = 0;
       const run = runs[i];
+      let bestLength = run >= minLength ? run : minLength - 1, bestDistance = 0;
       if (i + 2 < n) {
         for (let j = head[key(i)], tries = 0; j >= 0 && tries < chain; j = prev[j], tries++) {
           const rj = runs[j];
-          let length;
           if (rj !== run) {
-            length = (rj < run ? rj : run) + 1;
-          } else {
-            length = run + 1;
-            while (i + length < n && values[j + length] === values[i + length]) length++;
+            if (run === bestLength && rj > run) { bestLength = run + 1; bestDistance = i - j; }
+            continue;
           }
+          if (bestLength > run && (i + bestLength >= n || values[j + bestLength] !== values[i + bestLength])) continue;
+          let length = run + 1;
+          while (i + length < n && values[j + length] === values[i + length]) length++;
           if (length > bestLength) { bestLength = length; bestDistance = i - j; }
         }
       }
@@ -83,6 +69,7 @@ function mapParseFlat(values, minLength, chain = 64) {
         insert(i); i++; bestLength = run; bestDistance = 1;
       }
       if (bestLength >= minLength) {
+        if (bestLength < 5) parseHadShort = true;
         pVal[count] = 0; pLen[count] = bestLength; pDist[count++] = bestDistance;
         for (let k = 0; k < bestLength; k++) insert(i + k);
         i += bestLength;
@@ -97,7 +84,7 @@ function mapParseFlat(values, minLength, chain = 64) {
   }
 }
 
-function codedMap(map, mtf, minLength, moved, limitBits = Infinity) {
+function codedMap(map, mtf, minLength, moved, limitBits = Infinity, reusedCount = -1) {
   const values = mtf ? moved ?? mapMoveToFront(map) : map, w = new BitWriter(256);
   w.write(1, 0); w.write(1, mtf ? 1 : 0);
   if (!minLength) {
@@ -117,8 +104,8 @@ function codedMap(map, mtf, minLength, moved, limitBits = Infinity) {
     for (let i = 0; i < values.length; i++) { const v = values[i]; w.write(lengths[v], codes[v]); }
     return w;
   }
-  for (let i = 0; i < values.length; i++) if (values[i] >= MAP_MIN_SYMBOL) return null;
-  const count = mapParseFlat(values, minLength);
+  if (reusedCount < 0) for (let i = 0; i < values.length; i++) if (values[i] >= MAP_MIN_SYMBOL) return null;
+  const count = reusedCount >= 0 ? reusedCount : mapParseFlat(values, minLength);
   const literals = LITERALS_SCRATCH, distances = DISTANCES_SCRATCH;
   literals.fill(0); distances.fill(0);
   const pVal = PIECE_VAL, pLen = PIECE_LEN, pDist = PIECE_DIST;
@@ -156,13 +143,28 @@ function codedMap(map, mtf, minLength, moved, limitBits = Infinity) {
   return w;
 }
 
-export function writeSmallestContextMap(w, map, lz = true) {
-  let best = new BitWriter(256);
-  writeContextMap(best, map);
+export function writeSmallestContextMap(w, map, lz = true, limitBits = Infinity) {
+  let cap = limitBits < Infinity ? Math.floor(limitBits) + 1 : Infinity;
+  const plain = new BitWriter(256);
+  writeContextMap(plain, map);
+  let best = plain.bitLength < cap ? plain : null;
+  if (best) cap = best.bitLength;
   const moved = map.length >= 16 ? mapMoveToFront(map) : null;
-  if (map.length >= 16) for (const mtf of [false, true]) for (const minLength of lz ? [0, 3, 5] : [0]) {
-    const candidate = codedMap(map, mtf, minLength, moved, best.bitLength);
-    if (candidate && candidate.bitLength < best.bitLength) best = candidate;
+  if (map.length >= 16) for (const mtf of [false, true]) {
+    const c0 = codedMap(map, mtf, 0, moved, cap);
+    if (c0 && c0.bitLength < cap) { best = c0; cap = c0.bitLength; }
+    if (!lz) continue;
+    const values = mtf ? moved : map;
+    let over = false;
+    for (let i = 0; i < values.length; i++) if (values[i] >= MAP_MIN_SYMBOL) { over = true; break; }
+    if (over) continue;
+    const count3 = mapParseFlat(values, 3);
+    const c3 = codedMap(map, mtf, 3, moved, cap, count3);
+    if (c3 && c3.bitLength < cap) { best = c3; cap = c3.bitLength; }
+    const c5 = codedMap(map, mtf, 5, moved, cap, parseHadShort ? -1 : count3);
+    if (c5 && c5.bitLength < cap) { best = c5; cap = c5.bitLength; }
   }
+  if (!best) return false;
   w.append(best);
+  return true;
 }

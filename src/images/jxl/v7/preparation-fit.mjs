@@ -13,6 +13,7 @@ import {JPEG_SOURCE, jpegSource, chooseJpeg} from './jpeg-choice.mjs';
 import {sourceIntent} from './preparation-source.mjs';
 import {withRenderingIntent} from './header-intent.mjs';
 import {journaled} from '../step-journal.mjs';
+import {admitSmallHost} from '../memory-device.mjs';
 
 const INTENT_BYTES = 4;
 export const intended = (result, source) => result.bytes && sourceIntent(source) ? {...result, bytes: withRenderingIntent(result.bytes, sourceIntent(source))} : result;
@@ -123,14 +124,15 @@ export async function fitWith(encode, input, options, hooks = {}) {
   if (original !== undefined) options = (({[JPEG_SOURCE]: _jpeg, ...rest}) => rest)(options);
   const policy = fitOptions(options, hooks.admitEncode);
   policy.encode.onProgress = progressOf(policy.encode.onProgress, policy.encode.signal);
-  const source = jpegSource(input, original), selected = {};
+  const source = !(typeof __RAPIER_JXL_RAPIER__ === 'undefined' ? hooks.noJpeg : __RAPIER_JXL_RAPIER__ === true) ? jpegSource(input, original) : null, selected = {};
   let orientation, picture, fitted;
   const choosing = {...policy.encode, [RESULT_REFERENCE]: (reference, _source, facts) => {
     if (reference) picture = reference;
     if (facts) Object.assign(selected, facts);
   }};
+  const effort = policy.encode.effort ?? (hooks.admitEncode ? hooks.admitEncode({}).effort : hooks.carriesJpeg ? 3 : 7);
   const pixels = async (settings = policy.encode, jpeg, spentProbes = 0) => {
-    picture = await acquireSource(input, settings, {...hooks, reference: value => { orientation = value.orientation; }});
+    picture = await acquireSource(input, settings, {...hooks, ...((typeof __RAPIER_JXL_SMALL_HOST__ === 'undefined' || __RAPIER_JXL_SMALL_HOST__ === true) && {admitDimensions: (w, h) => admitSmallHost(w, h, effort)}), reference: value => { orientation = value.orientation; }});
     const {readAs: _spent, ...encoding} = settings;
     const context = jpeg ? {[JPEG_SOURCE]: {bytes: source, info: jpeg,
       preserve: original?.preserve !== false && settings.readAs === undefined}, jpeg: 'pixels'} : {};
@@ -140,13 +142,12 @@ export async function fitWith(encode, input, options, hooks = {}) {
     resultFacts(settings, fitted);
     return fitted.bytes;
   };
-  const effort = policy.encode.effort ?? (hooks.admitEncode ? hooks.admitEncode({}).effort : hooks.carriesJpeg ? 3 : 7);
-  const bytes = source ? await chooseJpeg(source, {effort, quality: policy.search.maxQuality === 100 ? 100 : 90,
+  const bytes = !(typeof __RAPIER_JXL_RAPIER__ === 'undefined' ? hooks.noJpeg : __RAPIER_JXL_RAPIER__ === true) && source ? await chooseJpeg(source, {effort, quality: policy.search.maxQuality === 100 ? 100 : 90,
     qualityIntent: policy.search.maxQuality / 100}, choosing, {signal: policy.encode.signal,
       maxPixels: policy.encode.maxPixels ?? PIXELS, maxBytes: policy.maxBytes, probes: policy.search.maxProbes,
       journal: hooks.journal, preserve: original?.preserve !== false,
-      carry: (original, effort, carryHooks) => encode(new Blob([original], {type: 'image/jpeg'}), {
-        fidelity: 'exact', effort, maxPixels: carryHooks.maxPixels, signal: carryHooks.signal,
+      carry: (original, effort, carryHooks, _belowBytes, gainMap) => encode(new Blob([original], {type: 'image/jpeg'}), {
+        fidelity: 'exact', effort, ...(gainMap === false && {gainMap: false}), maxPixels: carryHooks.maxPixels, signal: carryHooks.signal,
         onProgress: carryHooks.onProgress,
         [RESULT_REFERENCE]: (_picture, _input, facts) => { if (facts?.otherDecoders) carryHooks.outside?.(facts.otherDecoders.missing); }})}, pixels) : await pixels();
   const result = bytes ? {...preparedResult(bytes, selected.fidelity ?? fitted?.fidelity ?? 'exact', picture,

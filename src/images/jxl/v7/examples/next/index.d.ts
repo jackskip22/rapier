@@ -1,12 +1,12 @@
-import type {Fidelity, Effort} from 'rapier-jxl';
+import type {Fidelity, Effort} from 'rapier-jxl/max';
 
 export interface NextJxlOptions {
   /** The Next.js project's folder. Default the current one. */
   root?: string;
   /** As rapier-jxl's encode. Default {quality: 64}, the look of Next's default WebP. */
   fidelity?: Fidelity;
-  /** 1 (fastest) to 9 (smallest). Default 3. */
-  effort?: Effort;
+  /** 1 (fastest) to 9 (smallest). Default 3 (fast, not the smallest files). Higher efforts such as 7 take longer for smaller files. */
+  effort?: Exclude<Effort, 10>;
   /** Where progress lines go. Default console.log. */
   log?: (line: string) => void;
 }

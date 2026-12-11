@@ -20,7 +20,7 @@
 	"storage": {},
 	"admin": { "pages": [{ "path": "/jpeg-xl", "label": "JPEG XL Image Optimizer", "icon": "image" }] },
 	"release": {
-		"requires": { "env:emdash": ">=1.5.0 <2.0.0" },
+		"requires": { "env:emdash": ">=1.6.0 <2.0.0" },
 		"artifacts": {
 			"icon": { "file": "./images/icon.png" },
 			"screenshots": [

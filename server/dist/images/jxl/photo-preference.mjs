@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 import {journalFact, FACTS} from './step-journal.mjs';
+import {inCall, onCallEnd} from './call-scope.mjs';
+let prefMemo = /* @__PURE__ */ new WeakMap();
+onCallEnd(() => { prefMemo = new WeakMap(); }, () => { prefMemo = new WeakMap(); });
 export function photoPreferenceDifference(data, width, height, from = 0, to = height, sourceRow = 0,
   {stride = width, origin = 0} = {}) {
   let lumaEnergy = 0, chromaEnergy = 0;
@@ -17,6 +20,14 @@ export function photoPreferenceDifference(data, width, height, from = 0, to = he
   return chromaEnergy - lumaEnergy;
 }
 export function preferXYB(data, width, height, sampling) {
+  if (sampling === undefined && inCall() && data && typeof data === 'object') {
+    const hit = prefMemo.get(data);
+    if (hit && hit.width === width && hit.height === height) return hit.value;
+    const gathered = journalFact(data, FACTS)?.preference?.();
+    const value = (gathered ?? photoPreferenceDifference(data, width, height, 0, height, 0, sampling)) <= 0;
+    prefMemo.set(data, {width, height, value});
+    return value;
+  }
   const gathered = sampling === undefined ? journalFact(data, FACTS)?.preference?.() : undefined;
   return (gathered ?? photoPreferenceDifference(data, width, height, 0, height, 0, sampling)) <= 0;
 }

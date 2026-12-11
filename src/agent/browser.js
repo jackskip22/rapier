@@ -104,7 +104,7 @@
     if (!_rangeIntersectsEditor(range)) return {selection: null, focus: null};
     const wrappers = _rangeSelectedWrappers(range);
     const first = _rangeBoundaryWrapper(range, false) || wrappers[0];
-    const last = _rangeBoundaryWrapper(range, true) || wrappers[wrappers.length - 1];
+    const last = _rangeBoundaryWrapper(range, true) || wrappers.at(-1);
     const a = _rapierBoundBlock(first), b = _rapierBoundBlock(last);
     if (!a || !b) return {selection: null, focus: null};
     const spans = _rapierExcerptCanonicalBlockSpans([a.id, b.id]);
@@ -457,7 +457,7 @@
 
   function editorActionRefusal(request) {
     if (request.action === 'playback') {const image = playbackImage(request); if (typeof image === 'string' || !image) return image || 'preview_unavailable';}
-    if (request.action === 'read_aloud' && (!_rapierEmbedFeatureAllowed('readAloud') || !_rapierSpeechEngine())) return 'read_aloud_unavailable';
+    if (request.action === 'read_aloud' && (!_rapierEmbedFeatureAllowed('readAloud') || !(typeof _rapierSpeechEngine === 'function' ? _rapierSpeechEngine() : (_rapierProviders.speech || window.speechSynthesis)))) return 'read_aloud_unavailable';
     if (request.action === 'open_file' && _rapierEmbed.active) return _rapierEmbed.fileOpen.refusal();
     if (request.action === 'record_audio' || request.action === 'add_attachment') {
       if (_rapierEmbed.active) return 'host_feature_refused';
@@ -465,8 +465,11 @@
     }
     if (request.action === 'install_plugin') {
       if (request.plugin.startsWith('letters-') && !_rapierEmbedFeatureAllowed('draw')) return 'host_feature_refused';
-      const provider = request.plugin === 'pdf' ? globalThis.RapierPdfPlugin : _rapierProviders[request.plugin];
-      if (typeof provider?.install !== 'function') return 'plugin_unavailable';
+      if (request.plugin === 'ocr') {
+        if (typeof _rapierProviders.ocr?.install !== 'function' && !(typeof RapierParts !== 'undefined' && RapierParts.has('ocr'))) return 'plugin_unavailable';
+      } else if (request.plugin === 'pdf') {
+        if (typeof globalThis.RapierPdfPlugin?.install !== 'function' && !(typeof RapierParts !== 'undefined' && RapierParts.has('pdf'))) return 'plugin_unavailable';
+      } else if (typeof _rapierProviders[request.plugin]?.install !== 'function') return 'plugin_unavailable';
     }
     return '';
   }
@@ -474,7 +477,10 @@
   async function editorAction(record) {
     const request = record.request;
     if (request.action === 'playback') return document.rapierObjects?.playback(playbackImage(request), request.value)?.ok === true;
-    if (request.action === 'read_aloud') return _readFlatDoc(0, request.text) === true;
+    if (request.action === 'read_aloud') {
+      if (typeof RapierParts !== 'undefined' && RapierParts.has('speech') && !RapierParts.ready('speech')) await RapierParts.need('speech');
+      return _readFlatDoc(0, request.text) === true;
+    }
     if (request.action === 'copy') {
       if (request.format === 'complete') {
         const authority = _rapierExcerptAuthoritySnapshot(), range = request.sourceRange;
@@ -485,6 +491,7 @@
         const payload = _rapierMaterializeCompleteExcerpt(exact, plan, source);
         return !!payload && await _rapierWriteTextClipboard(_rapierCompleteImageExcerpt(payload.excerpt, source)) === true;
       }
+      if (typeof RapierParts !== 'undefined' && RapierParts.has('share') && !RapierParts.ready('share')) await RapierParts.need('share');
       return rapierCopy(request.format, {canonical: request.text, metadata: {filename: String(rapier.document.filename),
         docKind: String(rapier.document.docKind), codeLang: rapier.document.codeLang}});
     }
@@ -495,9 +502,9 @@
     if (request.action === 'record_audio') { _rapierRecorderOpen(false); return !!_rapierRecorder.dialog?.open; }
     if (request.action === 'add_attachment') { await _rapierAttachmentsPick(); return true; }
     if (request.action === 'install_plugin') {
-      const provider = request.plugin === 'pdf' ? globalThis.RapierPdfPlugin : _rapierProviders[request.plugin];
-      if (request.plugin === 'pdf') return await _rapierInstallPdfImportPlugin() !== false && provider.state().installed === true;
-      if (request.plugin === 'ocr') { await _rapierOcrInstall(); return provider.status === 'ready'; }
+      if (request.plugin === 'ocr') { await _rapierOcrInstall(); return _rapierProviders.ocr?.status === 'ready'; }
+      if (request.plugin === 'pdf') return await _rapierPdfOpenInstall() !== false && globalThis.RapierPdfPlugin?.state().installed === true;
+      const provider = _rapierProviders[request.plugin];
       await provider[provider.status === 'error' ? 'reinstall' : 'install']();
       return true;
     }
@@ -782,7 +789,7 @@
           const span = spans.get(item.id);
           return span && span.start <= at && span.end >= at;
         }) || rapier.document.blocks.find(item => (spans.get(item.id)?.start ?? -1) >= at)
-          || rapier.document.blocks[rapier.document.blocks.length - 1];
+          || rapier.document.blocks.at(-1);
         if (block) offset = Math.min(offset, String(_rapierBlockLiveText(block.id) || '').length);
       }
       return block ? {...point, blockId: block.id,
@@ -917,6 +924,8 @@
     const read = await _rapierWithSettledExternalDocument(() => matches(request), {quiet: true});
     if (!read.settled || !read.value) return fail('document_changed', 'conflict');
     const compare = rapier.compare;
+    if (typeof _rapierCompareCaptureView !== 'function' && typeof _rapierPartReady === 'function' && !await _rapierPartReady('compare', 'Compare')) return fail('comparison_not_opened');
+    if (!matches(request)) return fail('document_changed', 'conflict');
     if (!compare.active) compare.snapshot = _rapierCompareCaptureView();
     compare.lens = 'text'; compare.changeId = null;
     compare.currentText = request.currentText; compare.currentName = request.currentName || rapier.document.filename;
@@ -1285,6 +1294,7 @@
   }
 
   async function inspectDrawingVisual(request, expected, drawing) {
+	if (typeof RapierParts !== 'undefined' && RapierParts.has('share') && !RapierParts.ready('share')) await RapierParts.need('share');
     const visual = globalThis.RapierAgentVisual;
     const identity = {documentId: request.documentId, revision: request.revision, scope: request.scope,
       drawing: visual.visualDrawingIdentity(drawing), ...(request.sourceRange ? {sourceRange: {...request.sourceRange}} : {})};
@@ -1330,6 +1340,7 @@
   }
 
   async function inspectStoredDrawingVisual(request, expected) {
+	if (typeof RapierParts !== 'undefined' && RapierParts.has('share') && !RapierParts.ready('share')) await RapierParts.need('share');
     const visual = globalThis.RapierAgentVisual;
     const identity = {documentId: request.documentId, revision: request.revision, scope: request.scope,
       sourceRange: {...request.sourceRange}, ...(request.drawing ? {drawing: request.drawing} : {})};
@@ -1397,6 +1408,7 @@
   }
 
   async function inspectVisual(request, expected) {
+	if (typeof RapierParts !== 'undefined' && RapierParts.has('share') && !RapierParts.ready('share')) await RapierParts.need('share');
     await ready;
     const identity = {documentId: request?.documentId, revision: request?.revision, scope: request?.scope};
     const refuse = reason => ({...identity, outcome: 'refused', reason});
@@ -1650,6 +1662,46 @@
         bytes = new TextEncoder().encode(_rapierRenderModule('render-markdown')._rapierPlainTextFile(_rapierBuildInterchangeContext({format: 'txt'},
           request.text === source ? captured : {...captured, canonical: request.text, comparisonBase: null, wordComparison: null})));
         mimeType = 'text/plain; charset=utf-8';
+      } else if (request.format === 'svg') {
+        const assets = globalThis.RapierImageAssets, embedded = globalThis.RapierEmbeddedImages;
+        if (!assets || !embedded || !_rapierPartAvailable('trace')) return {reason: 'export_unavailable'};
+        const focus = request.selectionText || request.text;
+        const docIndex = assets.documentAssets(source), partIndex = focus === source ? docIndex : assets.documentAssets(focus);
+        const inlineMatch = /data:image\/(?:png|jpeg|webp|gif|jxl|svg\+xml)(?:;base64)?,[^\s"'<>)]+/i.exec(focus);
+        let targetId = inlineMatch ? inlineMatch[0] : null;
+        if (!targetId && request.selectionText) {
+          const directKey = assets.normalizeLabel(focus.replace(/^\[|\]$/g, ''));
+          if (docIndex.assets.has(directKey)) targetId = focus.replace(/^\[|\]$/g, '');
+        }
+        if (!targetId) {
+          for (const m of focus.matchAll(/!\[([^\]]*)\]\[([^\]\r\n]*)\]|!\[([^\]]+)\](?!\(|\[)|\[([^\]\r\n]+)\]/g)) {
+            const label = m[2] !== undefined ? (m[2] || m[1]) : (m[3] || m[4]);
+            if (label && docIndex.assets.has(assets.normalizeLabel(label))) { targetId = label; break; }
+          }
+        }
+        if (!targetId) {
+          const first = [...partIndex.assets.values()][0] || (!request.selectionText ? [...docIndex.assets.values()][0] : null);
+          if (first) targetId = first.label || first.url;
+        }
+        if (!targetId) return {reason: 'export_unavailable'};
+        const assetEntry = docIndex.assets.get(assets.normalizeLabel(targetId));
+        const directUrl = assetEntry?.url || (typeof targetId === 'string' && targetId.startsWith('data:image/') ? targetId : '');
+        if (/^data:image\/svg\+xml(?:;base64)?,/i.test(directUrl)) {
+          bytes = assets.decodeDataImage(directUrl);
+        } else {
+          const ready = await _rapierPartReady('trace');
+          if (request.signal?.aborted) return {reason: 'cancelled'};
+          if (!ready || !globalThis.RapierSvgTracePart) return {reason: 'export_unavailable'};
+          let row;
+          try { row = await embedded.portable(source, targetId, {png: true}); }
+          catch (_) { return {reason: request.signal?.aborted ? 'cancelled' : 'export_unavailable'}; }
+          if (request.signal?.aborted) return {reason: 'cancelled'};
+          let traced;
+          try { traced = await globalThis.RapierSvgTracePart.traceSource(row.url, {colors: 'auto', detail: 'high'}, {signal: request.signal}); }
+          catch (_) { return {reason: request.signal?.aborted ? 'cancelled' : 'export_unavailable'}; }
+          bytes = new TextEncoder().encode(traced.svg);
+        }
+        mimeType = 'image/svg+xml; charset=utf-8';
       } else return {reason: 'export_format_invalid'};
     }
     if (bytes.byteLength > MAX_EXPORT_BYTES) return {reason: 'export_too_large', byteLength: bytes.byteLength, limitBytes: MAX_EXPORT_BYTES};
@@ -1676,7 +1728,7 @@
     const {CONVERT_PIXELS} = globalThis.RapierAgentCatalog;
     let pixels = 0;
     const sizeOf = bytes => {
-      for (const read of [() => assets.inspectJPEGXL(bytes.subarray(0, Math.min(bytes.length, 4 << 20)), true), () => assets.inspectRaster(bytes, {maximumBytes: Infinity}), () => assets.inspectHEIF(bytes)])
+      for (const read of [() => assets.inspectJPEGXL(bytes.subarray(0, Math.min(bytes.length, 4 << 20)), true), () => assets.inspectSVG(bytes), () => assets.inspectRaster(bytes, {maximumBytes: Infinity}), () => assets.inspectHEIF(bytes)])
         try { const info = read(); if (info?.width && info?.height) return info.width * info.height; } catch (_) {}
       return 0;
     };
@@ -1686,23 +1738,23 @@
       if (partStatus === 'carried') { await RapierParts.need('jxlcomplete'); return; }
       if (!['ready', 'stored'].includes(partStatus)) throw Object.assign(new Error('Not converted: needs JPEG XL complete. Open the JPEG XL converter once to get it.'), {shown: true});
     };
-    const quality = typeof input.quality === 'number' ? input.quality : {high: 90, veryhigh: 95, lossless: 100}[input.quality] ?? 90;
-    const advanced = {maxBytes: input.max_bytes, side: input.longer_side, location: input.remove_location !== true};
+    const quality = typeof input.quality === 'number' ? input.quality : C.QUALITY[input.quality] ?? C.qualityOf();
+    const advanced = {maxBytes: input.max_bytes, side: input.longer_side, location: input.remove_location !== true, trace: input.trace ?? (input.to === 'svg' ? 'auto' : undefined)};
     const lossy = 'quality ' + quality + (input.max_bytes ? ' or the highest that fits' : '');
-    const kept = r => (r.back === 'jpeg' ? 'original JPEG, byte for byte' : r.back === 'png' ? 'PNG' : r.exact ? 'JPEG carried exactly; restores byte for byte'
+    const kept = r => (r.svg ? 'SVG' : r.back === 'jpeg' ? 'original JPEG, byte for byte' : r.back === 'png' ? 'PNG' : r.exact ? 'JPEG carried exactly; restores byte for byte'
       : r.frames ? (r.mode === 'lossless' ? 'animation, lossless' : 'animation, quality ' + quality) : r.mode === 'lossless' || r.fallback ? 'lossless' : lossy)
       + (r.side ? '; ' + r.side + ' px' : '') + (r.located ? '; location removed' : '');
     for (const file of input.files) {
       if (who.signal?.aborted) break;
       let picked = null;
       try {
-        const bytes = Uint8Array.from(atob(file.data), c => c.charCodeAt(0)), counted = sizeOf(bytes);
+        const bytes = Uint8Array.fromBase64(file.data), counted = sizeOf(bytes);
         picked = new File([bytes], file.name);
         if (pixels + counted > CONVERT_PIXELS) { rows.push({name: short(file.name), refused: 'Over this call\'s ' + CONVERT_PIXELS / 1e6 + ' megapixels in all. Send it in another call.'}); continue; }
         pixels += counted;
         const left = CONVERT_PIXELS - pixels + counted;
         if (left < 1) { rows.push({name: short(file.name), refused: 'Over this call\'s ' + CONVERT_PIXELS / 1e6 + ' megapixels in all. Send it in another call.'}); continue; }
-        const r = await C.convert(picked, {quality, effort: input.effort, ...advanced, complete, signal: who.signal, budget: left});
+        const r = await C.convert(picked, {to: input.to, quality, effort: input.effort, ...advanced, complete, signal: who.signal, budget: left});
         if (r.frames && r.width) pixels += r.width * r.height * r.frames - counted;
         else if (!counted && r.width) pixels += r.width * r.height;
         const name = C.outputName(file.name, taken, r.ext || '.jxl');
@@ -1718,12 +1770,13 @@
     else if (made.length) {
       const zips = C.zipSeries(made);
       for (const [at, zip] of zips.entries()) {
-        const name = zips.length === 1 ? 'rapier-jxl.zip' : 'rapier-jxl-' + (at + 1) + '.zip';
+        const base = input.to === 'svg' ? 'rapier-svg' : 'rapier-jxl';
+        const name = zips.length === 1 ? base + '.zip' : base + '-' + (at + 1) + '.zip';
         if (await _download(zip.blob, name) !== null) delivered.push(name);
       }
     }
-    return {outcome: made.length ? 'ok' : 'refused', ...(made.length ? {} : {reason: 'convert_refused'}), converted: made.length, effort: input.effort, quality: input.quality,
-      ...(input.max_bytes ? {max_bytes: input.max_bytes} : {}), ...(input.longer_side ? {longer_side: input.longer_side} : {}), ...(input.remove_location ? {remove_location: true} : {}),
+    return {outcome: made.length ? 'ok' : 'refused', ...(made.length ? {} : {reason: 'convert_refused'}), converted: made.length, ...(input.to ? {to: input.to} : {}), effort: input.effort, quality: input.quality,
+      ...(input.max_bytes ? {max_bytes: input.max_bytes} : {}), ...(input.longer_side ? {longer_side: input.longer_side} : {}), ...(input.remove_location ? {remove_location: true} : {}), ...(advanced.trace ? {trace: advanced.trace} : {}),
       files: rows, delivered, ...(who.signal?.aborted ? {stopped: true} : {})};
   }
   const host = {
@@ -2048,52 +2101,57 @@
       registered: [...registrations.keys()], failures: Object.fromEntries(failures)};
   }
 
-  function retire() {
+  function retire(keepStubs) {
     if (editorCard && registrations.size) cancelEditorRequest(editorCard.request.id);
     const retired = [...registrations.values()];
     registrations.clear(); failures.clear(); registrationOwner = null; registrationExposure = '';
     retireView('webmcp');
     for (const entry of retired) entry.abort();
+    if (!keepStubs && typeof _rapierRetireWebMcpStub === 'function') _rapierRetireWebMcpStub();
   }
 
   async function register() {
+    if (typeof _rapierRetireWebMcpStub === 'function') await _rapierRetireWebMcpStub('', true).catch(() => {});
     let owner = null;
     try { owner = document.modelContext; } catch (_) {}
     const appsOrigin = apps ? window.RapierMcpApp?.hostOrigin?.() : null;
     if (admission() || location.protocol === 'file:' || !owner?.registerTool || (apps && !appsOrigin)) { retire(); return; }
     const hostOrigin = apps ? appsOrigin : _rapierEmbed.active ? _rapierEmbed.hostOrigin : '';
     const exposure = hostOrigin && hostOrigin !== location.origin ? String(hostOrigin) : '';
-    if (registrationOwner !== owner || registrationExposure !== exposure) retire();
+    if (registrationOwner !== owner || registrationExposure !== exposure) retire(true);
     registrationOwner = owner; registrationExposure = exposure;
     nameAtDoor(owner.clientInfo?.name, 'webmcp');
     for (const tool of PAGE_TOOLS) {
       if (apps && tool.name === 'open') continue;
       if (registrations.has(tool.name) || failures.has(tool.name)) continue;
+      if (typeof _rapierRetireWebMcpStub === 'function') _rapierRetireWebMcpStub(tool.name);
       const controller = new AbortController();
+      const execute = async (args, options = {}) => {
+        if (controller.signal.aborted || owner !== registrationOwner || admission())
+          return {outcome: 'refused', reason: 'host_not_connected'};
+        const flight = new AbortController(), cancel = () => flight.abort();
+        const signals = [controller.signal, options.signal].filter(Boolean);
+        for (const signal of signals) signal.addEventListener('abort', cancel, {once: true});
+        if (signals.some(signal => signal.aborted)) cancel();
+        try {
+          const result = await invoke(tool.name, args, {actor: 'agent', principal: 'webmcp', transport: 'webmcp',
+            requestId: crypto.randomUUID(), signal: tool.name === 'show' ? AbortSignal.any(signals) : flight.signal});
+          const reply = modelReply(tool.name, result, {notesVersions: globalThis.RAPIER_WORKSPACE === true});
+          if (reply.content?.some(item => item.type === 'image')) {
+            const {content, ...text} = reply;
+            return {...boundedResult(text, {readOnly: tool.effect === 'read'}), content};
+          }
+          return boundedResult(reply, {readOnly: tool.effect === 'read'});
+        } finally {
+          for (const signal of signals) signal.removeEventListener('abort', cancel);
+        }
+      };
+      controller.execute = execute;
       registrations.set(tool.name, controller);
       try {
         await owner.registerTool({name: tool.name, title: tool.title, description: tool.description,
           inputSchema: publishedSchema(tool.inputSchema), annotations: annotations(tool.effect, 'webmcp'),
-          execute: async (args, options = {}) => {
-            if (controller.signal.aborted || owner !== registrationOwner || admission())
-              return {outcome: 'refused', reason: 'host_not_connected'};
-            const flight = new AbortController(), cancel = () => flight.abort();
-            const signals = [controller.signal, options.signal].filter(Boolean);
-            for (const signal of signals) signal.addEventListener('abort', cancel, {once: true});
-            if (signals.some(signal => signal.aborted)) cancel();
-            try {
-              const result = await invoke(tool.name, args, {actor: 'agent', principal: 'webmcp', transport: 'webmcp',
-                requestId: crypto.randomUUID(), signal: tool.name === 'show' ? AbortSignal.any(signals) : flight.signal});
-              const reply = modelReply(tool.name, result, {notesVersions: globalThis.RAPIER_WORKSPACE === true});
-              if (reply.content?.some(item => item.type === 'image')) {
-                const {content, ...text} = reply;
-                return {...boundedResult(text, {readOnly: tool.effect === 'read'}), content};
-              }
-              return boundedResult(reply, {readOnly: tool.effect === 'read'});
-            } finally {
-              for (const signal of signals) signal.removeEventListener('abort', cancel);
-            }
-          }}, {signal: controller.signal, ...(exposure ? {exposedTo: [exposure]} : {})});
+          execute}, {signal: controller.signal, ...(exposure ? {exposedTo: [exposure]} : {})});
         if (controller.signal.aborted || admission() || registrationOwner !== owner || registrationExposure !== exposure) {
           controller.abort();
           if (registrations.get(tool.name) === controller) registrations.delete(tool.name);
@@ -2105,6 +2163,7 @@
         registrations.delete(tool.name); failures.set(tool.name, String(error?.name || 'registration_failed'));
       }
     }
+    if (typeof _rapierRetireWebMcpStub === 'function') _rapierRetireWebMcpStub();
   }
 
   async function refresh(recovery) {
@@ -2292,7 +2351,7 @@
     for (let i = ledger.length - 1; i >= 0; i--) {
       if (ledger[i].transaction?.actor?.kind !== 'agent') continue;
       const rows = _rapierRecordSplices(ledger[i], ledger);
-      const lastRow = rows && rows[rows.length - 1];
+      const lastRow = rows && rows.at(-1);
       if (!lastRow) return null;
       const region = _rapierMarkdownRangeBlockIndices(...Array(2).fill(_rapierBodyOffsetOfCanonical(lastRow.pos + lastRow.inserted.length)));
       const block = region && rapier.document.blocks[region.last];
@@ -2709,7 +2768,10 @@
   }
 
   async function readFile(file, name = file?.name || 'Imported.md') {
-    if (_rapierImportKind(name, file?.type)) return _rapierReadImportedDocument(file, name);
+    if (_rapierImportKind(name, file?.type)) {
+      if (typeof _rapierReadImportedDocument !== 'function' && typeof RapierParts !== 'undefined') await RapierParts.need('convert');
+      return _rapierReadImportedDocument(file, name);
+    }
     const text = await RapierTextCodec.readDocumentBlob(file);
     const shared = await _rapierReadSharedDocument(text, name);
     const source = shared?.source ?? text, filename = String(shared?.filename ?? name);
@@ -2749,10 +2811,10 @@
 
   let sheetSequence = 0;
   function houseSheet({title, words = '', body = [], onEscape = null, onClose = null}) {
-    const overlay = document.createElement('div'), panel = document.createElement('div'), inner = document.createElement('div');
+    const overlay = document.createElement('dialog'), panel = document.createElement('div'), inner = document.createElement('div');
     const titleRow = document.createElement('div'), heading = document.createElement('h2'), rows = [];
     overlay.className = 'settings-overlay restore-modal-overlay';
-    overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true'); overlay.setAttribute('aria-hidden', 'true'); overlay.inert = true;
+    overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-hidden', 'true'); overlay.inert = true;
     panel.className = 'settings-panel rapier-pop'; panel.style.cssText = 'max-width:420px;margin:auto';
     inner.className = 'settings-panel__body';
     titleRow.className = 'navigator-title-row'; heading.className = 'settings-section__title';
@@ -2768,7 +2830,7 @@
       for (const box of item) { box.classList.add('settings-action-btn'); if (!box.dataset.pop) box.dataset.pop = 'affirm'; row.append(box); }
       inner.append(row); rows.push(row);
     }
-    if (rows.length) _rapierPopArrange(rows[rows.length - 1]);
+    if (rows.length) _rapierPopArrange(rows.at(-1));
     panel.append(inner); overlay.append(panel); document.body.append(overlay);
     let open = true;
     const sheet = {overlay, get open() { return open; }, close() {
@@ -2782,7 +2844,9 @@
     return sheet;
   }
 
-  globalThis.RapierAgentBrowser = Object.freeze({ready, snapshot, invoke, refresh, status, undoDrawingChange, undoHistoryAct,
+  globalThis.RapierAgentBrowser = Object.freeze({ready, snapshot, invoke, refresh, status,
+    executeWebMcp: (name, args, options) => registrations.get(name)?.execute ? registrations.get(name).execute(args, options) : Promise.resolve({outcome: 'refused', reason: 'host_not_connected'}),
+    undoDrawingChange, undoHistoryAct,
     remoteLedger, livePlace: Object.freeze({capture: capturePlace, restore: restorePlace, viewport: restoreViewport, pointer: livePointer}),
     prepareSave: () => _rapierDocumentFonts.prepare(),
     isSavePrepared: text => _rapierDocumentFonts.isPrepared(text),
@@ -2796,7 +2860,7 @@
     replaceDocument, acknowledge, humanContext, contextChanged, inspectVisual, exportDocument, prepareMaterial,
     resolveEditorRequest, cancelEditorRequest, editorContext, presentDrawing, closeAgentDrawingTurn, drawingNavigationChanged,
     applyView, readFile, notify, agentRecoveryState,
-    acceptImport: _rapierAcceptDocumentImport,
+    acceptImport: result => _rapierAcceptDocumentImport(result),
     importCurrent: result => !result.importStamp || _rapierMutationStampIsCurrent(result.importStamp),
     reconcile: (value, ctx) => kernel.reconcile(value, ctx),
     subscribeContext: notify => { if (globalThis.RapierPlatform?.host?.lockedNotes === true) throw Object.assign(new Error('Locked notes stay on this phone'), {code: 'notes_locked'}); contextSubscribers.add(notify); return () => contextSubscribers.delete(notify); },

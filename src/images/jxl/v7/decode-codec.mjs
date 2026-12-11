@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {createBaseCodec as createClient} from './client-base.mjs';
-import {DECODE_SPEC} from './codec-spec-decode.mjs';
+import {DECODE_SPEC} from './queue-spec-decode.mjs';
 import {bounded} from './primitives.mjs';
 
 export function createDecodeCodec(config) {

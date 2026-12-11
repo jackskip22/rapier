@@ -10,8 +10,12 @@ const planeRows = (planes,w) => (y,h) => readEach(planes.map(plane => () => {
   return new Float32Array(bytes.buffer,bytes.byteOffset,bytes.byteLength / 4);
 }));
 
-export async function scoreInSteps(reference,decoded,profile,sourceEncoding,context,arithmetic = 'binary64') {
+export async function scoreInSteps(reference,decoded,profile,sourceEncoding,context,arithmetic = 'binary64',metric = 'unified-look') {
   const name = arithmetic === 'libjxl' ? 'verify-score-libjxl-' : 'verify-score-';
+  if (arithmetic !== 'libjxl' && metric !== 'ssimulacra2' && context.tools.verifyLook) return (await context.unit(name + 'look',() => {
+    for (const picture of [reference,decoded]) picture.data.ahead?.(0,reference.width * reference.height * 4);
+    return context.tools.verifyLook(reference,decoded,profile,sourceEncoding);
+  })).value;
   return (await context.unit(name + 'result',() => scoreReading(reference,decoded,profile,sourceEncoding,context,arithmetic,name))).value;
 }
 async function scoreReading(reference,decoded,profile,sourceEncoding,context,arithmetic,name) {
@@ -89,6 +93,6 @@ async function scoreOver(reference,decoded,profile,sourceEncoding,{journal,unit,
       const b = planeRows(after.map(parts => joinedBytes(parts,journal.touched)),w);
       read = (y,h) => readEach([() => a(y,h),() => b(y,h)]);
     }
-    return scoreNorms(norms).score;
+    return scoreNorms(norms, libjxl && (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_ANIM_OPT === true).score;
   } finally { releaseReferenceArena(arena); }
 }

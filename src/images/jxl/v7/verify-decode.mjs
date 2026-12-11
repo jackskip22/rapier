@@ -6,6 +6,7 @@ import {nativePicture, decodesJXL, nativeKeeps} from '../native-picture.mjs';
 import {configuredDecoder, DECODER_SNAPSHOT} from '../decoder-setting.mjs';
 import {ownDecoder} from './verify-own.mjs';
 import {boxes} from '../container.mjs';
+import {PIXELS} from '../limits.mjs';
 
 const SETUP = ": configureDecoder(decode, restore); decode: jpegxl/decode; restore: jpegxl/jpeg";
 const NEEDS_SETUP = Symbol('setup');
@@ -14,7 +15,7 @@ const activeDecoder = options => options && DECODER_SNAPSHOT in options ? option
 const host = (name, options) => activeDecoder(options)?.[name] ?? ownDecoder?.[name];
 async function decodeWith(read, bytes, options, opened) {
   const supplied = !!activeDecoder(options)?.decode;
-  const {[DECODER_SNAPSHOT]: snapshot, ...settings} = options;
+  const {[DECODER_SNAPSHOT]: snapshot, extraChannels: _extraChannels, ...settings} = options;
   try { return await read(bytes, settings, opened); }
   catch (error) { throw supplied ? callers(error) : error; }
 }
@@ -27,7 +28,7 @@ function whyHost(info, options) {
   if (encoding.wantICC || !['rgb', 'gray'].includes(encoding.space) || encoding.whitePoint !== 'd65' || !['srgb', 'display-p3'].includes(encoding.primaries) ||
       encoding.transferFunction !== 'srgb' || info.toneMapping?.intensityTarget !== 255)
     return 'Verifying a file whose color is not sRGB or Display P3';
-  if (info.orientation !== 1 || alphas.length > 1 || alphas.some(c => c.type !== 0 || c.associated || c.bitDepth.float || c.bitDepth.bits !== 8 || c.dimShift))
+  if (info.orientation !== 1 || options.extraChannels || alphas.length > 1 || alphas.some(c => c.type !== 0 || c.name || c.associated || c.bitDepth.float || c.bitDepth.bits !== 8 || c.dimShift))
     return 'Verifying a file with orientation or extra channels';
   if ((options.colorSpace ?? 'original') !== 'original' || options.unpremultiplyAlpha) return 'Verifying in another color space';
   return null;
@@ -71,10 +72,13 @@ export async function decodeFile(bytes, options) {
 }
 function admittedPicture(decoded,options) {
   check(options.signal);
-  if (activeDecoder(options)?.decode && decoded && typeof decoded === 'object' && !Array.isArray(decoded))
-    decoded = snapshotOptions(decoded, 'Decoder result');
-  if (!isDecoded(decoded)) throw fail('JXL_PLATFORM', "decoder output: use jpegxl/decode");
-  return decoded;
+  let out = decoded;
+  if (activeDecoder(options)?.decode && out && typeof out === 'object' && !Array.isArray(out))
+    out = snapshotOptions(out, 'Decoder result');
+  if (!isDecoded(out)) throw fail('JXL_PLATFORM', "decoder output: use jpegxl/decode");
+  if (options.extraChannels && (!Array.isArray(out.extraChannels) || out.extraChannels.some(c => !(c?.data instanceof Float32Array))))
+    throw fail('JXL_PLATFORM', "decoder output: use jpegxl/decode");
+  return out;
 }
 
 const WITHOUT_NOISE = Symbol.for('rapier-jxl.verify.without-noise');
@@ -153,4 +157,5 @@ export const isJPEG = bytes => bytes?.[0] === 255 && bytes[1] === 216;
 export const displaySize = picture => picture.orientation >= 5 ? {width: picture.height, height: picture.width} : {width: picture.width, height: picture.height};
 export const verifyDecodeOptions = options => ({colorSpace: 'original', applyOrientation: false, unpremultiplyAlpha: false,
   renderSpotColors: false, maxPixels: options.maxPixels, signal: options.signal,
+  ...(options?.extraChannels && {extraChannels: true}),
   ...(options && DECODER_SNAPSHOT in options && {[DECODER_SNAPSHOT]: options[DECODER_SNAPSHOT]})});

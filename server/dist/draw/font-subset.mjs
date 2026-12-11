@@ -1,69 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {FontReader, fontError, fontTables, writeSfnt} from './font-format.mjs';
+import {FontReader, fontError, fontTables, writeSfnt, fontCharacterMap} from './font-format.mjs';
+export {fontCharacterMap};
 
 function access(bytes) {
 	const reader = new FontReader(bytes), view = reader.view;
 	return {reader, u16: at => view.getUint16(reader.range(at, 2)), s16: at => view.getInt16(reader.range(at, 2)), u32: at => view.getUint32(reader.range(at, 4))};
-}
-export function fontCharacterMap(bytes, glyphCount) {
-	const {reader, u16, s16, u32} = access(bytes);
-	if (u16(0) || !u16(2) || u16(2) > 256) fontError('The font character map is invalid.');
-	reader.range(4, u16(2) * 8); const mappings = [], variations = [];
-	for (let i = 0; i < u16(2); i++) {
-		const row = 4 + i * 8, platform = u16(row), encoding = u16(row + 2), at = u32(row + 4), kind = u16(at);
-		if (platform === 0 && encoding === 5 && kind === 14) {
-			const length = u32(at + 2), count = u32(at + 6); reader.range(at, length);
-			if (length < 10 || count > 256 || 10 + count * 11 > length) fontError('The font variation character map is invalid.');
-			for (let j = 0; j < count; j++) {
-				const atRow = at + 10 + j * 11, selector = bytes[atRow] * 65536 + bytes[atRow + 1] * 256 + bytes[atRow + 2], defaultOffset = u32(atRow + 3), alternateOffset = u32(atRow + 7);
-				const defaults = [], alternates = [];
-				if (defaultOffset) {
-					if (defaultOffset + 4 > length) fontError('The variation character map is truncated.');
-					const start = at + defaultOffset, ranges = u32(start); if (defaultOffset + 4 + ranges * 4 > length) fontError('The variation character map is truncated.');
-					for (let k = 0; k < ranges; k++) { const position = start + 4 + k * 4, first = bytes[position] * 65536 + bytes[position + 1] * 256 + bytes[position + 2], end = first + bytes[position + 3]; if (end > 0x10ffff || defaults.length && first <= defaults.at(-1)[1]) fontError('The variation character map is invalid.'); defaults.push([first, end]); }
-				}
-				if (alternateOffset) {
-					if (alternateOffset + 4 > length) fontError('The variation character map is truncated.');
-					const start = at + alternateOffset, count = u32(start); if (alternateOffset + 4 + count * 5 > length) fontError('The variation character map is truncated.');
-					for (let k = 0; k < count; k++) { const position = start + 4 + k * 5, code = bytes[position] * 65536 + bytes[position + 1] * 256 + bytes[position + 2], glyph = u16(position + 3); if (code > 0x10ffff || glyph >= glyphCount || alternates.length && code <= alternates.at(-1)[0]) fontError('The variation character map is invalid.'); alternates.push([code, glyph]); }
-				}
-				if (variations.length && selector <= variations.at(-1).selector) fontError('The variation selectors are invalid.');
-				variations.push({selector, defaults, alternates});
-			}
-			continue;
-		}
-		if (platform !== 0 && !(platform === 3 && [0, 1, 10].includes(encoding))) continue;
-		let lookup, intervals, priority = 0;
-		if (kind === 12 || kind === 13) {
-			const length = u32(at + 4), groups = u32(at + 12); reader.range(at, length);
-			if (u16(at + 2) || length < 16 || groups > 0x110000 || groups * 12 > length - 16) fontError('The font character ranges are invalid.');
-			let prior = -1; intervals = [];
-			for (let j = 0; j < groups; j++) { const p = at + 16 + j * 12, start = u32(p), end = u32(p + 4), first = u32(p + 8); if (start <= prior || end < start || end > 0x10ffff || first + (kind === 12 ? end - start : 0) >= glyphCount) fontError('The font character ranges are invalid.'); prior = end; intervals.push([start, end]); }
-			lookup = code => { let low = 0, high = groups - 1; while (low <= high) { const mid = (low + high) >> 1, p = at + 16 + mid * 12, start = u32(p), end = u32(p + 4); if (code < start) high = mid - 1; else if (code > end) low = mid + 1; else return u32(p + 8) + (kind === 12 ? code - start : 0); } return 0; }; priority = 50;
-		} else if (kind === 4) {
-			const length = u16(at + 2), count = u16(at + 6) / 2; reader.range(at, length);
-			if (!Number.isInteger(count) || !count || length < 16 + count * 8) fontError('The font character segments are invalid.');
-			const ends = at + 14, starts = ends + count * 2 + 2, deltas = starts + count * 2, ranges = deltas + count * 2;
-			let prior = -1; intervals = [];
-			for (let j = 0; j < count; j++) { const start = u16(starts + j * 2), end = u16(ends + j * 2), range = u16(ranges + j * 2), glyphAt = ranges + j * 2 + range; if (start <= prior || end < start || range % 2 || range && (glyphAt < ranges + count * 2 || glyphAt + (end - start + 1) * 2 > at + length)) fontError('The font character segments are invalid.'); prior = end; intervals.push([start, end]); }
-			if (prior !== 65535) fontError('The font character map has no terminal segment.');
-			lookup = code => { if (code > 65535) return 0; let low = 0, high = count - 1; while (low <= high) { const mid = (low + high) >> 1, start = u16(starts + mid * 2), end = u16(ends + mid * 2); if (code < start) high = mid - 1; else if (code > end) low = mid + 1; else { const range = u16(ranges + mid * 2), raw = range ? u16(ranges + mid * 2 + range + (code - start) * 2) : code, glyph = !range || raw ? (raw + s16(deltas + mid * 2)) & 65535 : 0; if (glyph >= glyphCount) fontError('A font character refers to a missing glyph.'); return glyph; } } return 0; }; priority = 40;
-		} else if (kind === 6 || kind === 10) {
-			const wide = kind === 10, length = wide ? u32(at + 4) : u16(at + 2), start = wide ? u32(at + 12) : u16(at + 6), count = wide ? u32(at + 16) : u16(at + 8), data = at + (wide ? 20 : 10); reader.range(at, length);
-			if (data + count * 2 > at + length || start + count > 0x110000) fontError('The trimmed character map is invalid.');
-			for (let j = 0; j < count; j++) if (u16(data + j * 2) >= glyphCount) fontError('A font character refers to a missing glyph.');
-			lookup = code => code >= start && code < start + count ? u16(data + (code - start) * 2) : 0; intervals = [[start, start + count - 1]]; priority = wide ? 45 : 30;
-		} else if (kind === 0) {
-			if (u16(at + 2) < 262) fontError('The byte character map is invalid.'); reader.range(at, 262);
-			for (let j = 0; j < 256; j++) if (bytes[at + 6 + j] >= glyphCount) fontError('A font character refers to a missing glyph.');
-			lookup = code => code < 256 ? bytes[at + 6 + code] : 0; intervals = [[0, 255]]; priority = 20;
-		}
-		if (lookup) mappings.push({lookup, intervals, priority: priority + (platform === 0 ? 2 : encoding === 10 ? 1 : 0), symbol: platform === 3 && encoding === 0});
-	}
-	if (!mappings.length) fontError('Choose a font with a readable Unicode character map.');
-	mappings.sort((a, b) => b.priority - a.priority); const primary = mappings[0];
-	return {glyph: code => primary.lookup(code) || (primary.symbol && code < 256 ? primary.lookup(code + 0xf000) : 0), variations,
-		*codes() { for (const [start, end] of primary.intervals) for (let code = start; code <= end; code++) if (primary.lookup(code)) yield code; }};
 }
 function shapingCharacters(mapping, text) {
 	const codes = new Set(); for (const string of [text, text.normalize('NFC'), text.normalize('NFKD'), ' \u00a0\u25cc']) for (const character of string) codes.add(character.codePointAt(0));

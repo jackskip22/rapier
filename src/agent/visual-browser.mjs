@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {VISUAL_LIMITS, visualDimensions} from './visual.mjs';
+import {VISUAL_LIMITS, visualDimensions} from './visual-limits.mjs';
 import {_rapierDrawBuildSVG, _rapierDrawShapePolygon} from '../draw/core.mjs';
 import {sanitizeSvgText, decodeDataImage, inspectRaster, inspectJPEGXL} from '../images/assets.mjs';
 import {portablePaintPNG} from '../images/paint-raster.mjs';
@@ -217,10 +217,7 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
     if (blob.size > DOM_BYTES) throw error('visual_too_large');
     const bytes = new Uint8Array(await blob.arrayBuffer());
     check();
-    let binary = '';
-    for (let offset = 0; offset < bytes.length; offset += 8192)
-      binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-    return `data:${blob.type || 'application/octet-stream'};base64,${btoa(binary)}`;
+    return `data:${blob.type || 'application/octet-stream'};base64,${bytes.toBase64()}`;
   };
   const inlineUrl = async url => {
     if (/^data:/i.test(url)) return url;

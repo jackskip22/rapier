@@ -3,7 +3,7 @@ import {BitWriter, FRAME_SIZE, complete} from './bits.mjs';
 import {photoCoefficientSteps} from './photo-dct.mjs';
 import {coefficientAnsSteps} from './coefficient-ans.mjs';
 import {lowCoefficientSteps} from './photo-low.mjs';
-import {captureBand, CAPTURE_BASE, CAPTURE_PATCHES, CAPTURE_TOOLS, CAPTURE_TOOLS_LEAN} from './capture-codec.mjs';
+import {captureBand, encodeCaptureBytes, CAPTURE_BASE, CAPTURE_LEVEL, CAPTURE_PATCHES, CAPTURE_TOOLS, CAPTURE_TOOLS_LEAN, LEVELS} from './capture-codec.mjs';
 import {writeHeaderFields} from './frame.mjs';
 import {fault} from './fault.mjs';
 import {fileHeader, boxHeader, CODESTREAM} from './container.mjs';
@@ -70,12 +70,13 @@ function toOverlayFrame(bytes, box, last, canvas) {
 function cropBoxBytes(data, width, mask, box, levels, tools, memo = null) {
   const {x: bx, y: by, width: bw, height: bh} = box;
   const prefix = `${bx},${by},${bw},${bh}|${tools.top}|`;
-  let crop = null;
+  let crop = null, hasClear = false, hasOpaque = false;
   const ensureCrop = () => {
     if (crop) return crop;
     crop = new Uint8Array(bw * bh * 4);
     for (let y = 0; y < bh; y++) for (let x = 0, i = (by + y) * width + bx, d = y * bw * 4; x < bw; x++, i++, d += 4) {
-      if (!mask[i]) continue;
+      if (!mask[i]) { hasClear = true; continue; }
+      hasOpaque = true;
       crop[d] = data[i * 4]; crop[d + 1] = data[i * 4 + 1]; crop[d + 2] = data[i * 4 + 2]; crop[d + 3] = 255;
     }
     return crop;
@@ -85,8 +86,17 @@ function cropBoxBytes(data, width, mask, box, levels, tools, memo = null) {
     const key = prefix + level;
     let bytes = memo?.get(key);
     if (!bytes) {
-      bytes = captureBand(ensureCrop(), bw, bh, {y: 0, imageHeight: bh, imageWidth: bw, shape: {colour: 3, alpha: true},
+      const c = ensureCrop();
+      bytes = captureBand(c, bw, bh, {y: 0, imageHeight: bh, imageWidth: bw, shape: {colour: 3, alpha: true},
         colorSpace: 'srgb', effort: level, [CAPTURE_TOOLS]: tools, [CAPTURE_BASE]: true, [CAPTURE_PATCHES]: false});
+      if (level >= 6 && tools.top > 5 && hasClear && hasOpaque &&
+          !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) &&
+          !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true)) {
+        const opt = encodeCaptureBytes(c, bw, bh, {effort: Math.min(level, 7),
+          [CAPTURE_LEVEL]: {...LEVELS[Math.min(level, 7)], optLz: true, routes: 'one', floor: false},
+          colorSpace: 'srgb', maxError: 0, [CAPTURE_TOOLS]: tools, [CAPTURE_BASE]: true, [CAPTURE_PATCHES]: false});
+        if (opt.length < bytes.length) bytes = opt;
+      }
       memo?.set(key, bytes);
     }
     if (!best || bytes.length < best.length) best = bytes;
@@ -94,13 +104,13 @@ function cropBoxBytes(data, width, mask, box, levels, tools, memo = null) {
   return best;
 }
 
-function unionLevels(effort, top) {
-  const cap = Math.min(effort, top);
+function unionLevels(effort, top, area = 0) {
+  const cap = Math.min(effort, top, area > 262144 ? 7 : top);
   return cap <= 1 ? [1] : [1, cap];
 }
 
-function splitBoxLevels(effort, top) {
-  const cap = Math.min(effort, top);
+function splitBoxLevels(effort, top, count = 1, area = 0) {
+  const cap = Math.min(effort, top, count >= 4 || area > 262144 ? 7 : top);
   return effort <= 5 || cap <= 1 ? [1] : [1, cap];
 }
 
@@ -172,9 +182,9 @@ function* layeredSteps(held, data, width, height, mask, quality, effort, tools, 
     for (let i = 0, at = 0; i < parts.length; at += parts[i++].length) out.set(parts[i], at);
     return out;
   }
-  const uLevels = unionLevels(effort, tools.top);
   if (boxes.length === 1) {
-    const box = boxes[0], bytes = cropBoxBytes(data, width, mask, box, uLevels, tools, prepared.overlays);
+    const box = boxes[0], uLevels = unionLevels(effort, tools.top, box.width * box.height);
+    const bytes = cropBoxBytes(data, width, mask, box, uLevels, tools, prepared.overlays);
     if (!direct) return complete(encodeLayersSteps({width, height, layers: [{bytes: baseBytes, saveAs: 1}, {bytes, x: box.x, y: box.y, blend: 'blend', source: 1}]}));
     const parts = [baseBytes, toOverlayFrame(bytes, box, true, canvas)];
     const big = box.width * box.height + n > 268435456, length = parts.reduce((s, p) => s + p.length, 0);
@@ -183,8 +193,9 @@ function* layeredSteps(held, data, width, height, mask, quality, effort, tools, 
     for (let i = 0, at = 0; i < parts.length; at += parts[i++].length) out.set(parts[i], at);
     return out;
   }
-  const bLevels = splitBoxLevels(effort, tools.top);
-  const splitRaw = boxes.map(box => cropBoxBytes(data, width, mask, box, bLevels, tools, prepared.overlays));
+  const splitL1 = boxes.map((box, k) => toOverlayFrame(cropBoxBytes(data, width, mask, box, [1], tools, prepared.overlays), box, k + 1 === boxes.length, canvas));
+  const splitL1Total = splitL1.reduce((s, f) => s + f.length, 0);
+  const splitRaw = boxes.map(box => cropBoxBytes(data, width, mask, box, splitBoxLevels(effort, tools.top, boxes.length, box.width * box.height), tools, prepared.overlays));
   const splitFrames = splitRaw.map((bytes, k) => toOverlayFrame(bytes, boxes[k], k + 1 === boxes.length, canvas));
   const splitTotal = splitFrames.reduce((s, f) => s + f.length, 0);
   let chosenBoxes = boxes;
@@ -192,7 +203,9 @@ function* layeredSteps(held, data, width, height, mask, quality, effort, tools, 
   let chosenIndirect = splitRaw.map((bytes, k) => ({bytes, x: boxes[k].x, y: boxes[k].y, blend: 'blend', source: 1, ...(k + 1 < boxes.length && {saveAs: 1})}));
   const whole = boxes.reduce(union);
   if (whole.width * whole.height + n <= 268435456) {
-    const oneBytes = cropBoxBytes(data, width, mask, whole, uLevels, tools, prepared.overlays);
+    const oneL1 = toOverlayFrame(cropBoxBytes(data, width, mask, whole, [1], tools, prepared.overlays), whole, true, canvas);
+    const tryWholeLevels = oneL1.length <= splitL1Total * 1.15 ? unionLevels(effort, tools.top, whole.width * whole.height) : [1];
+    const oneBytes = cropBoxBytes(data, width, mask, whole, tryWholeLevels, tools, prepared.overlays);
     const oneFrame = toOverlayFrame(oneBytes, whole, true, canvas);
     if (oneFrame.length <= splitTotal) {
       chosenBoxes = [whole];

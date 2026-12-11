@@ -43,7 +43,7 @@ function _rapierWillMarkerOf(content) {
 	if (rest === word) intent = null;
 	else if (rest.startsWith(word + ': ')) intent = rest.slice(word.length + 2);
 	else return near('malformed_marker');
-	if (!Object.prototype.hasOwnProperty.call(_RAPIER_WILL_LAWS, word)) return near('unknown_law');
+	if (!Object.hasOwn(_RAPIER_WILL_LAWS, word)) return near('unknown_law');
 	if (intent !== null) {
 		if (!intent.length || intent.indexOf('--') >= 0) return near('malformed_marker');
 		if ([...intent].length > _RAPIER_WILL_INTENT_LIMIT) return near('intent_over_bound');

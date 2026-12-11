@@ -44,8 +44,9 @@ class JXLCancel {
 typedef AssetReader = Future<Uint8List?> Function(String path);
 
 class JXLCodec {
-  JXLCodec({AssetReader? readAsset})
-      : _read = readAsset ?? ((path) async {
+  JXLCodec({AssetReader? readAsset, Duration readyTimeout = const Duration(seconds: 15)})
+      : _readyTimeout = readyTimeout,
+        _read = readAsset ?? ((path) async {
           try {
             return (await rootBundle.load('packages/rapier_jxl/assets/web/$path')).buffer.asUint8List();
           } catch (_) {
@@ -54,9 +55,11 @@ class JXLCodec {
         });
 
   final AssetReader _read;
+  final Duration _readyTimeout;
   Bridge? _bridge;
   HeadlessInAppWebView? _web;
   Completer<void>? _ready;
+  Timer? _readyTimer;
   _Active? _active;
   Future<void> _tail = Future.value();
 
@@ -76,7 +79,7 @@ class JXLCodec {
   /// Loads the hidden page and its worker now, so the first call does not wait for them. Optional.
   Future<void> warmUp() => _turn(() => _start());
 
-  /// Lossy, [quality] 1 to 100 (SSIMULACRA 2 score) and [effort] 1 to 9.
+  /// Lossy, [quality] 1 to 100 (Rapier Meter scale) and [effort] 1 to 9.
   Future<Uint8List> encode(Uint8List image, {double quality = 80, int effort = 3, JXLCancel? cancel}) =>
       _run('encode', image, _mime(image), quality: quality, effort: effort, cancel: cancel);
 
@@ -109,6 +112,8 @@ class JXLCodec {
 
   /// Stops the page and its server. A later call builds new ones.
   Future<void> dispose() async {
+    _readyTimer?.cancel();
+    _readyTimer = null;
     final web = _web, bridge = _bridge;
     _web = null;
     _bridge = null;
@@ -234,8 +239,17 @@ class JXLCodec {
     if (_ready != null) return _ready!.future;
     final ready = _ready = Completer<void>();
     try {
-      final headers = (jsonDecode(utf8.decode((await _read('headers.json'))!)) as Map).cast<String, String>();
-      final bridge = _bridge = Bridge(read: _read, headers: headers, onMessage: _receive);
+      final rawHeaders = await _read('headers.json');
+      if (rawHeaders == null) throw const JXLException('JXL_BRIDGE', 'headers.json could not be read.');
+      final Map<String, String> headers;
+      try {
+        headers = (jsonDecode(utf8.decode(rawHeaders)) as Map).cast<String, String>();
+      } catch (error) {
+        throw JXLException('JXL_BRIDGE', 'headers.json could not be read: $error');
+      }
+      final rawPage = await _read('encoder.html');
+      if (rawPage == null) throw const JXLException('JXL_BRIDGE', 'encoder.html could not be read.');
+      final bridge = _bridge = Bridge(read: _read, headers: headers, onMessage: _receive)..served['encoder.html'] = rawPage;
       await bridge.start();
       trace?.call('page: server on ${bridge.origin.port}');
       final web = _web = HeadlessInAppWebView(
@@ -244,7 +258,7 @@ class JXLCodec {
         onConsoleMessage: (_, message) => trace?.call('page console: ${message.message}'),
         onReceivedError: (_, request, error) {
           trace?.call('page: ${request.url} failed: ${error.description}');
-          if (request.isForMainFrame == true) _teardown(JXLException('JXL_BRIDGE', 'The page did not load: ${error.description}'));
+          if (request.isForMainFrame == true) _teardown(JXLException('JXL_BRIDGE', 'encoder.html did not load: ${error.description}'));
         },
         onWebContentProcessDidTerminate: (_) {
           trace?.call('page: its process stopped');
@@ -256,9 +270,14 @@ class JXLCodec {
             allowFileAccess: false, allowContentAccess: false, allowFileAccessFromFileURLs: false, allowUniversalAccessFromFileURLs: false),
       );
       await web.run();
+      _readyTimer = Timer(_readyTimeout, () {
+        if (identical(_ready, ready) && !ready.isCompleted) {
+          _teardown(const JXLException('JXL_BRIDGE', 'encoder.html did not become ready.'));
+        }
+      });
       trace?.call('page: running, waiting for ready');
     } catch (error) {
-      _teardown(JXLException('JXL_BRIDGE', '$error'));
+      _teardown(error is JXLException ? error : JXLException('JXL_BRIDGE', '$error'));
     }
     return ready.future;
   }
@@ -267,8 +286,10 @@ class JXLCodec {
     final id = message['id'];
     switch (message['type']) {
       case 'ready':
+        _readyTimer?.cancel();
+        _readyTimer = null;
         trace?.call('page: ready');
-        _ready?.complete();
+        if (_ready != null && !_ready!.isCompleted) _ready!.complete();
       case 'started':
         if (id is String) onStart?.call(id);
       case 'progress':
@@ -288,6 +309,8 @@ class JXLCodec {
 
   /// The page or its worker stopped: refuse what waits, and build a new page for the next call.
   void _teardown(JXLException error) {
+    _readyTimer?.cancel();
+    _readyTimer = null;
     final ready = _ready, active = _active;
     _ready = null;
     _active = null;

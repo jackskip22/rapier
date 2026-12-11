@@ -33,7 +33,7 @@ export function installMarkdownImages(md) {
     try { accepted = reference(state, start, end, false); }
     finally { state.env.references = saved; }
     if (accepted) {
-      const token = state.tokens[state.tokens.length - 1], label = token.meta.label;
+      const token = state.tokens.at(-1), label = token.meta.label;
       token.meta.mdImageDefinition = local[label];
       const refs = state.env.references ||= Object.create(null);
       if (!Object.hasOwn(refs, label)) refs[label] = local[label];
@@ -47,7 +47,7 @@ export function installMarkdownImages(md) {
     const before = state.tokens.length;
     if (!image(state, silent)) return false;
     if (!silent && state.tokens.length > before) {
-      const token = state.tokens[state.tokens.length - 1], source = state.src.slice(start, state.pos);
+      const token = state.tokens.at(-1), source = state.src.slice(start, state.pos);
       if (token.type === 'image') {
         const close = state.md.helpers.parseLinkLabel(state, start + 1, false);
         let reference = null;

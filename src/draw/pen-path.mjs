@@ -4,6 +4,8 @@ import {getStroke} from './freehand.mjs';
 const PEN_SIZE = 9;
 const PEN_OPTIONS = { thinning: 0.6, smoothing: 0.5, streamline: 0.5, last: true };
 const PEN_TAPER = 2;
+export const SIGNING_PEN_SIZE = 6;
+export const SIGNING_PEN_OPTIONS = Object.freeze({ thinning: 0.35, smoothing: 0.5, streamline: 0.42, last: true });
 const PRESSURE_VARIANCE = 0.05;
 const fmt = n => (Math.round(n * 100) / 100).toString();
 
@@ -50,14 +52,15 @@ function spreadClock(pts) {
 	return t;
 }
 
-export function penPath(pts, {size, last = true, fixedPressure = null, streamline = PEN_OPTIONS.streamline, cutStart = false, cutEnd = false} = {}) {
+export function penPath(pts, {size, signing = false, last = true, fixedPressure = null, streamline, cutStart = false, cutEnd = false} = {}) {
 	if (!pts || pts.length < 2) return '';
+	const options = signing ? SIGNING_PEN_OPTIONS : PEN_OPTIONS;
 	const fixed = typeof fixedPressure === 'number';
 	const pressured = !fixed && strokeHasPressure(pts);
-	const nib = size || PEN_SIZE;
+	const nib = size || (signing ? SIGNING_PEN_SIZE : PEN_SIZE);
 	let length = 0;
 	for (let i = 1; i < pts.length; i++) length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-	const taper = length < nib ? 0 : nib * PEN_TAPER;
+	const taper = signing || length < nib ? 0 : nib * PEN_TAPER;
 	const clocked = !fixed && pts.at(-1)[2] > pts[0][2] && pts.every((p, i) => Number.isFinite(p[2]) && (!i || p[2] >= pts[i - 1][2]));
 	let pressure = .5;
 	const clock = clocked && !pressured && length >= nib ? spreadClock(pts) : null;
@@ -77,9 +80,13 @@ export function penPath(pts, {size, last = true, fixedPressure = null, streamlin
 	});
 	let outline;
 	try {
-		outline = getStroke(input, { ...PEN_OPTIONS, size: nib, streamline,
+		outline = getStroke(input, { ...options, size: nib, streamline: streamline ?? options.streamline,
 			simulatePressure: !fixed && !pressured && !clocked && length >= nib, last: !!last,
 			start: { taper: cutStart ? 0 : taper, cap: !cutStart }, end: { taper: cutEnd ? 0 : taper, cap: !cutEnd } });
 	} catch (_) { return ''; }
 	return outlinePath(outline);
+}
+
+export function signingPenPath(pts, options = {}) {
+	return penPath(pts, { ...options, signing: true });
 }

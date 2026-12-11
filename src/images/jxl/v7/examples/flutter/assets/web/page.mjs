@@ -1,13 +1,29 @@
-let sending = Promise.resolve();
+let sending = Promise.resolve(), worker, ready = false, animationBrowserMod;
 const tell = message => { sending = sending.then(() => fetch('msg', {method: 'POST', body: JSON.stringify(message)})).catch(() => {}); };
-const worker = new Worker(new URL('./encoder.mjs', location.href), {type: 'module'});
-const fail = message => tell({type: 'error', id: null, code: 'JXL_WORKER', message});
-worker.onmessage = ({data}) => tell(data);
-worker.onerror = event => { event.preventDefault(); fail(event.message || 'The encoder worker stopped.'); worker.terminate(); };
-worker.onmessageerror = () => { fail('The encoder reply could not be read.'); worker.terminate(); };
+const fail = (code, message) => {
+  if (!ready) { if (globalThis.rapierSettled) return; globalThis.rapierSettled = true; }
+  tell({type: 'error', id: null, code, message});
+};
+try {
+  worker = new Worker(new URL('./encoder.mjs', location.href), {type: 'module'});
+  worker.onmessage = ({data}) => { if (data?.type === 'ready') globalThis.rapierReady = ready = true; tell(data); };
+  worker.onerror = event => {
+    event.preventDefault();
+    fail(ready ? 'JXL_WORKER' : 'JXL_BRIDGE',
+      ready ? (event.message || 'The encoder worker stopped.') : `encoder.mjs could not load${event.message ? `: ${event.message}` : '.'}`);
+    worker.terminate();
+  };
+  worker.onmessageerror = () => { fail('JXL_WORKER', 'The encoder reply could not be read.'); worker.terminate(); };
+} catch (error) {
+  fail('JXL_BRIDGE', `encoder.mjs could not load: ${error?.message || error}`);
+}
 
 const running = new Map(), clips = new Map();
 const refusal = (code, message) => Object.assign(new Error(message), {code});
+const loadAnimationBrowser = () => (animationBrowserMod ??= import('./jpegxl/animation.browser.mjs').catch(error => {
+  animationBrowserMod = null;
+  throw refusal('JXL_BRIDGE', `jpegxl/animation.browser.mjs could not load${error?.message ? `: ${error.message}` : '.'}`);
+}));
 async function frames({id, part, width, height, times}) {
   const response = await fetch(`in/${id}.${part}`);
   if (!response.ok) throw refusal('JXL_BRIDGE', 'Dart did not send the frames.');
@@ -36,7 +52,7 @@ async function animate({id, mime, quality, effort, end}) {
       input = new Blob([await response.arrayBuffer()], {type: mime});
     }
     tell({type: 'started', id});
-    const {encode} = await import('./jpegxl/animation.browser.mjs');
+    const {encode} = await loadAnimationBrowser();
     let shown = -1;
     const result = await encode(input, {effort, fidelity: {quality}, signal, ...(!(input instanceof Blob) && {transfer: true}), onProgress: fraction => {
       const step = Math.floor(fraction * 100);

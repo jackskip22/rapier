@@ -23,8 +23,7 @@ export function byteCount(value) {
 	return n;
 }
 export function pinnedURL(value, origin, allowHTTP = false) {
-	let url;
-	try { url = new URL(value); } catch { refuse('authority', 'the provider returned an invalid URL'); }
+	const url = URL.parse(value); if (!url) refuse('authority', 'the provider returned an invalid URL');
 	if (!(url.protocol === 'https:' || allowHTTP && url.protocol === 'http:') || url.origin !== origin || url.username || url.password || url.hash) refuse('authority', 'the request is outside the pinned provider authority');
 	return url;
 }
@@ -46,17 +45,17 @@ export function jsonBody(response) {
 	catch { refuse('response', 'the provider returned unreadable JSON; nothing was acknowledged'); }
 }
 export function providerError(provider, response, code = 'provider') {
-	let data;
-	try { data = responseJson(response.bytes); } catch {}
-	const own = data?.error_description || data?.error_summary || data?.error?.message || (typeof data?.error === 'string' ? data.error : '');
-	return fail(code, `${provider} refused the request (HTTP ${response.status})${own ? ': ' + String(own).slice(0, 4096) : ''}`, {status: response.status});
+	return fail(code, `${provider} refused the request (HTTP ${response.status})`, {status: response.status});
 }
 export function retryAfter(response, bodySeconds) {
 	const header = response.headers.get('retry-after');
 	let ms = 0;
 	if (header != null) {
 		if (/^\d+(?:\.\d+)?$/.test(header.trim())) ms = Number(header) * 1000;
-		else { const at = Date.parse(header); if (Number.isFinite(at)) ms = Math.max(0, at - Date.now()); }
+		else {
+			const at = Date.parse(header), serverNow = Date.parse(response.headers.get('date') || '');
+			if (Number.isFinite(at)) ms = Math.max(0, at - (Number.isFinite(serverNow) ? serverNow : Date.now()));
+		}
 	}
 	if (typeof bodySeconds === 'number' && Number.isFinite(bodySeconds) && bodySeconds >= 0) ms = Math.max(ms, bodySeconds * 1000);
 	return Math.ceil(ms);
@@ -87,11 +86,15 @@ export function createHTTP(options = {}) {
 		if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) refuse('config', 'a complete response byte budget is required');
 		const controller = new AbortController(), stop = () => controller.abort();
 		active.add(controller); signal?.addEventListener('abort', stop, {once: true});
-		let expired = false, reader, response, attempted = false;
-		const remaining = deadlineAt === undefined ? timeoutMs : Math.min(timeoutMs, deadlineAt - Date.now());
-		const timer = setTimeout(() => { expired = true; controller.abort(); }, Math.max(0, remaining));
+		let expired = false, reader, response, attempted = false, timer;
+		const armTimer = () => {
+			clearTimeout(timer);
+			const rem = deadlineAt === undefined ? timeoutMs : Math.min(timeoutMs, deadlineAt - Date.now());
+			if (rem <= 0) { expired = true; controller.abort(); }
+			else timer = setTimeout(() => { expired = true; controller.abort(); }, rem);
+		};
+		armTimer();
 		try {
-			if (remaining <= 0) { expired = true; controller.abort(); }
 			const prepared = prepare ? await untilAbort(controller.signal, () => prepare(controller.signal)) : {};
 			const outgoing = {...headers, ...prepared};
 			if (identityOnly) { delete outgoing['Accept-Encoding']; outgoing['accept-encoding'] = 'identity'; }
@@ -103,7 +106,7 @@ export function createHTTP(options = {}) {
 				return received;
 			});
 			let targetOK = !response?.url;
-			try { if (response?.url) { const observed = new URL(response.url); targetOK = exactTarget ? observed.href === target.href : observed.origin === origin; } } catch { targetOK = false; }
+			if (response?.url) { const observed = URL.parse(response.url); targetOK = !!observed && (exactTarget ? observed.href === target.href : observed.origin === origin); }
 			if (!response || response.redirected || response.type === 'opaqueredirect' || !targetOK ||
 				(response.status >= 300 && response.status < 400 && !manualRedirects && !(resume308 && response.status === 308 && !response.headers?.get('location')))) {
 				refuse('redirect', 'the provider redirected or changed the target; credentials were not forwarded');
@@ -128,6 +131,7 @@ export function createHTTP(options = {}) {
 					const {done, value} = await untilAbort(controller.signal, () => reader.read());
 					if (done) break;
 					const chunk = asBytes(value), start = count; count += chunk.length;
+					if (deadlineAt === undefined && chunk.length > 0) armTimer();
 					if (count > cap) refuse('too_large', 'the complete response exceeds its byte budget; nothing was truncated');
 					if (bytes !== null) {
 						if (count > length) refuse('response', 'the response body did not match its declared length');

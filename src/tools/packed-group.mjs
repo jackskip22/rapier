@@ -56,7 +56,7 @@ export function createGroupPacker(packedRecord = []) {
     for (const {input, prefilter, gzip, brotli} of await candidatePacking(id, combined)) {
       const candidates = gzip ? [['gzip', gzip]] : [];
       if (brotli) {
-        if (!Buffer.from(decodeBrotli(brotli, input.length)).equals(input)) throw new Error('Brotli packing changed ' + id);
+        if (!Buffer.from(decodeBrotli(brotli, input.length, {dictionary: false})).equals(input)) throw new Error('Brotli packing changed ' + id);
         candidates.push(['brotli', brotli]);
       }
       for (const [compression, packed] of candidates) {

@@ -2,10 +2,6 @@
 const RAPIER_TABLE_ALIGN_NEXT = { '': 'left', left: 'center', center: 'right', right: '' };
 const RAPIER_TABLE_ALIGN_WORD = { '': 'as written', left: 'left', center: 'center', right: 'right' };
 
-function _rapierTableCellsOf(row) {
-	return row ? Array.from(row.children).filter(node => /^(?:TH|TD)$/.test(node.tagName)) : [];
-}
-
 function _rapierTableChrome(wrapper, toolbar, info, position) {
 	const table = wrapper && wrapper.querySelector(':scope > .block-edit table');
 	if (table && info) _rapierTableWidths(table.closest('.block-edit'), info.lines.join('\n'));
@@ -251,18 +247,6 @@ function _rapierTableGrips(wrapper, position) {
 	edgeGrip.dataset.index = String(position.cellIndex);
 }
 
-function _rapierTableWidths(root, raw) {
-	const tables = root && root.querySelectorAll ? root.querySelectorAll('table') : [];
-	if (tables.length !== 1 || !raw) return;
-	const info = _tableInfo(raw);
-	if (info.sepIdx < 0) return;
-	const markers = _tableSplitRow(info.lines[info.sepIdx]) || [];
-	_rapierTableCellsOf(tables[0].rows[0]).forEach((cell, index) => {
-		const dashes = String(markers[index] || '').replace(/[^-]/g, '').length;
-		cell.style.minWidth = dashes > 3 ? 'calc(' + Math.min(dashes, 120) + 'ch + 2 * var(--space-3))' : '';
-	});
-}
-
 function _rapierTableWiden(wrapper, table, index, grip, down, position) {
 	const head = _rapierTableCellsOf(table.rows[0])[index];
 	if (!head) return;
@@ -404,9 +388,6 @@ function _rapierTableMove(blockId, axis, from, to, position) {
 	return _tableApply(blockId, next.join('\n'), { rowIndex: Math.max(0, Number(position?.rowIndex) || 0), cellIndex: to, charOffset: Infinity, arrive: 'col' });
 }
 
-function _rapierTableKeys() {
-	return _rapierMac() ? { move: 'Ctrl+Shift+', width: 'Ctrl+Alt+Shift+', pick: 'Ctrl+' } : { move: 'Alt+', width: 'Alt+Shift+', pick: 'Mod+' };
-}
 function _rapierTableKey(editDiv, event) {
 	if (event.defaultPrevented || event.isComposing) return false;
 	const chord = _rapierChordOf(event), keys = _rapierTableKeys(), arrow = chord.replace(/^.*\+/, '');
@@ -442,53 +423,8 @@ function _rapierTableKey(editDiv, event) {
 	return true;
 }
 
-function _rapierTableDelimitedGrid(text) {
-	const body = String(text || '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
-	if (!body || body.length > 1048576 || !/\n/.test(body)) return null;
-	for (const separator of ['\t', ',']) {
-		const rows = [];
-		let row = [], cell = '', quoted = false, fresh = true, spaced = false;
-		for (let index = 0; index < body.length; index++) {
-			const char = body[index];
-			if (quoted) {
-				if (char !== '"') cell += char;
-				else if (body[index + 1] === '"') { cell += '"'; index++; }
-				else quoted = false;
-			} else if (char === '"' && fresh) { quoted = true; fresh = false; }
-			else if (char === separator) { row.push(cell.trim()); cell = ''; fresh = true; if (body[index + 1] === ' ') spaced = true; }
-			else if (char === '\n') { row.push(cell.trim()); rows.push(row); row = []; cell = ''; fresh = true; }
-			else { cell += char; if (char !== ' ') fresh = false; }
-		}
-		if (quoted) continue;
-		row.push(cell.trim()); rows.push(row);
-		const width = rows[0].length;
-		if (rows.length < 2 || width < 2 || rows.some(each => each.length !== width)) continue;
-		if (rows.every(each => !each[0])) continue;
-		if (separator === ',' && (spaced || rows.some(each => each.some(value => value.length > 64 || /[.!?;:]\s/.test(value))))) continue;
-		return rows;
-	}
-	return null;
-}
 
-function _rapierTableFromDelimited(text) {
-	const selection = window.getSelection && window.getSelection();
-	const at = selection && selection.rangeCount ? selection.getRangeAt(0).startContainer : null;
-	if ((at && (at.nodeType === 1 ? at : at.parentElement)?.closest?.('pre, code, td, th')) || !/[\t,]/.test(String(text || ''))) return null;
-	const grid = _rapierTableDelimitedGrid(text);
-	if (!grid) return null;
-	const plain = value => turndown.escape(String(value).replace(/\u00a0/g, ' ').replace(/\s*\n\s*/g, ' '));
-	_rapierTableArriveNext();
-	return [_tableBuildRow(grid[0].map(plain)), _tableSeparator(grid[0].length), ...grid.slice(1).map(row => _tableBuildRow(row.map(plain)))].join('\n');
-}
 
-function _rapierTableHtmlPaste(event) {
-	const html = event.clipboardData ? event.clipboardData.getData('text/html') : '';
-	if (event.defaultPrevented || !/<table\b/i.test(html)) return;
-	const selection = window.getSelection && window.getSelection();
-	const at = selection && selection.rangeCount ? selection.getRangeAt(0).startContainer : null;
-	const place = at && (at.nodeType === 1 ? at : at.parentElement);
-	if (place?.closest?.('#editor-blocks') && !place.closest('pre, code, td, th')) _rapierTableArriveNext();
-}
 
 function _rapierTableFromTypedRow(block, wrapper, editDiv, prefixRaw, suffixRaw) {
 	const line = String(prefixRaw || '').trim();
@@ -540,7 +476,7 @@ function _rapierTablePickLine(table, axis, index) {
 	const cells = axis === 'row' ? _rapierTableCellsOf(rows[index]) : rows.map(row => _rapierTableCellsOf(row)[index]).filter(Boolean);
 	const selection = window.getSelection && window.getSelection();
 	if (cells.length < 2 || !selection) return false;
-	const last = cells[cells.length - 1];
+	const last = cells.at(-1);
 	selection.setBaseAndExtent(cells[0], 0, last, last.childNodes.length);
 	table._rapierGrip = { anchor: selection.anchorNode, anchorOffset: selection.anchorOffset, focus: selection.focusNode, focusOffset: selection.focusOffset };
 	_rapierTablePickShow();
@@ -657,7 +593,7 @@ function _rapierTablePickCopy(event, cut) {
 	event.preventDefault();
 	event.stopImmediatePropagation();
 	event.clipboardData.setData('text/plain', text);
-	event.clipboardData.setData('text/html', renderBlock(markdown));
+	event.clipboardData.setData('text/html', _rapierClipboardHtml(renderBlock(markdown), markdown));
 	try { event.clipboardData.setData('text/markdown', markdown); } catch (_) {}
 	if (cut && !rapier.access.readOnly) _rapierTablePickEmpty(pick);
 }
@@ -665,7 +601,6 @@ function _rapierTablePickCopy(event, cut) {
 document.addEventListener('selectionchange', _rapierTablePickShow);
 document.addEventListener('beforeinput', _rapierTablePickInput, true);
 document.addEventListener('compositionstart', _rapierTablePickCompose, true);
-document.addEventListener('paste', _rapierTableHtmlPaste, true);
 document.addEventListener('copy', event => _rapierTablePickCopy(event, false), true);
 document.addEventListener('cut', event => _rapierTablePickCopy(event, true), true);
 
@@ -805,50 +740,6 @@ function _rapierTablePinchEnd(event, force) {
 }
 
 
-function _tableLf(raw) { return String(raw ?? '').replace(/\r(?!\n)/g, '\n'); }
-
-function _isTableBlock(raw) {
-	const t = _tableLf(raw).trim();
-	if (!t) return false;
-	const lines = t.split('\n');
-	if (lines.length < 2) return false;
-	if (/^\s*\|.*\|\s*$/.test(lines[0]) && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[1])) return true;
-	const head = _tableSplitRow(lines[0]);
-	return !!head && _tableIsSeparator(lines[1]) && _tableSplitRow(lines[1]).length === head.length;
-}
-
-function _tableSplitRow(line, selectionSeparator) {
-	const value = String(line || '').trim();
-	const selection = typeof selectionSeparator === 'string';
-	const separator = selection ? selectionSeparator : '|';
-	const inline = selection ? new md.inline.State(value, md, {}, []) : null;
-	const cells = [];
-	let cell = '', separated = false;
-	for (let index = 0; index < value.length;) {
-		const char = value[index];
-		if (char === '\\' && !selection && value[index + 1] === '|') { cell += '|'; index += 2; continue; }
-		if (char === '\\' && selection && index + 1 < value.length) { cell += value.slice(index, index + 2); index += 2; continue; }
-		if (inline && char === '`') {
-			inline.pos = index;
-			md.inline.skipToken(inline);
-			cell += value.slice(index, inline.pos);
-			index = inline.pos;
-			continue;
-		}
-		const width = separator === '  ' ? (/^[ \t]{2,}/.exec(value.slice(index)) || [''])[0].length : char === separator ? 1 : 0;
-		if (width) {
-			cells.push(cell.trim()); cell = ''; separated = true; index += width;
-		} else { cell += char; index++; }
-	}
-	cells.push(cell.trim());
-	if (!separated) return null;
-	if (separator === '|') {
-		if (!cells[0]) cells.shift();
-		if (cells.length > 1 && !cells[cells.length - 1]) cells.pop();
-	}
-	return cells.length ? cells : [''];
-}
-
 function _tableEscapeCell(cell) {
 	const value = String(cell ?? '').trim();
 	const inline = new md.inline.State(value, md, {}, []);
@@ -881,30 +772,6 @@ function _tableBuildRow(cells) {
 
 function _tableSeparator(cols, alignments = []) {
 	return globalThis.RapierMarkdownSpec.delimiterRow(Array.from({ length: Math.max(1, cols) }, (_unused, index) => alignments[index]));
-}
-
-function _tableIsSeparator(line) {
-	const cells = _tableSplitRow(line);
-	if (!cells || !cells.length) return false;
-	return cells.every(cell => /^:?-+:?$/.test(cell));
-}
-
-function _tableInfo(raw) {
-	const lines = _tableLf(raw).trimEnd().split('\n');
-	const sepIdx = lines.findIndex(_tableIsSeparator);
-	const rowIdxs = lines.reduce((acc, line, i) => (_tableSplitRow(line) ? acc.concat(i) : acc), []);
-	const dataIdxs = sepIdx >= 0 ? rowIdxs.filter(i => i > sepIdx) : rowIdxs.slice(2);
-	const cols = Math.max(0, ...rowIdxs.map(i => (_tableSplitRow(lines[i]) || []).length));
-	const separatorCells = sepIdx >= 0 ? (_tableSplitRow(lines[sepIdx]) || []) : [];
-	const alignments = separatorCells.map(cell => {
-		const marker = String(cell || '').trim();
-		if (/^:-+:$/.test(marker)) return 'center';
-		if (/^:-+$/.test(marker)) return 'left';
-		if (/^-+:$/.test(marker)) return 'right';
-		return '';
-	});
-	const rowLines = sepIdx >= 0 ? [rowIdxs.find(i => i < sepIdx), ...dataIdxs] : [];
-	return { lines, sepIdx, rowIdxs, dataIdxs, rowLines, rows: dataIdxs.length, cols, alignments };
 }
 
 function _tableRawFromEdit(blockId) {
@@ -990,9 +857,9 @@ function _rapierTableCellLines(cell) {
 		const lines = [[]];
 		for (const node of nodes) {
 			if (node.nodeName === 'BR') lines.push([]);
-			else lines[lines.length - 1].push(node);
+			else lines.at(-1).push(node);
 		}
-		if (lines.length > 1 && !lines[lines.length - 1].some(node => node.nodeType !== 3 || String(node.nodeValue || '').replace(/\u200b/g, ''))) lines.pop();
+		if (lines.length > 1 && !lines.at(-1).some(node => node.nodeType !== 3 || String(node.nodeValue || '').replace(/\u200b/g, ''))) lines.pop();
 		return lines;
 	};
 	const children = Array.from(cell.childNodes);
@@ -1008,7 +875,7 @@ function _rapierTableCellMarkdown(cell) {
 		return globalThis.RapierMarkdownSpec.cellBreaks(_markdownFromEditHTML(holder.innerHTML))
 			.replace(/\n{2,}/g, '<br>').replace(/\n/g, ' ').trim();
 	});
-	return lines.join('<br>') + (lines.length > 1 && lines[lines.length - 1] === '' ? '<br>' : '');
+	return lines.join('<br>') + (lines.length > 1 && lines.at(-1) === '' ? '<br>' : '');
 }
 
 function _syncTableBlockFromEdit(blockId) {
@@ -1110,13 +977,6 @@ function _createTableToolbar(block) {
 		button('data-table-action="copy" data-table-format="all"', 'copy the table', 'copy') +
 		button('data-table-action="delete"', 'delete the table', 'delete');
 	return toolbar;
-}
-
-function _rapierMarkTableCaptionCandidate(readDiv, raw) {
-	if (!RAPIER_TABLE_CAPTION_PREFIX_RE.test(String(raw || ''))) return;
-	if (readDiv.childNodes.length !== 1 || readDiv.childElementCount !== 1) return;
-	const only = readDiv.firstElementChild;
-	if (only && only.tagName === 'P') only.classList.add('rapier-table-caption-candidate');
 }
 
 function _rapierTableActionPosition(editDiv) {
@@ -1329,7 +1189,7 @@ function _rapierTableCellSpans(line) {
 		return [a + lead, b + lead];
 	});
 	if (cells.length && cells[0][0] === cells[0][1]) cells.shift();
-	if (cells.length > 1 && cells[cells.length - 1][0] === cells[cells.length - 1][1]) cells.pop();
+	if (cells.length > 1 && cells.at(-1)[0] === cells.at(-1)[1]) cells.pop();
 	return cells;
 }
 
@@ -1450,7 +1310,7 @@ function _rapierTableBoundary(block, node, offset, side) {
 		else { span.setStart(node, offset); span.setEnd(table, table.childNodes.length); }
 	} catch (_) { return null; }
 	const parts = _rapierTableCellRanges(table, span);
-	const lead = side === 'suffix' ? parts[parts.length - 1] : parts[0];
+	const lead = side === 'suffix' ? parts.at(-1) : parts[0];
 	const rows = Array.from(table.querySelectorAll('tr'));
 	const row = lead && lead.cell.closest('tr');
 	return {
@@ -1796,96 +1656,18 @@ function _rapierHtmlTablePasteGrid(table, mapCell = null) {
 	return rows;
 }
 
-function _rapierTsvRows(body) {
-	const lines = () => body.split('\n').map(line => line.split('\t'));
-	const rows = [];
-	let row = [], at = 0;
-	for (;;) {
-		let cell = '';
-		if (body[at] === '"') {
-			for (let from = at + 1;;) {
-				const quote = body.indexOf('"', from);
-				if (quote < 0) return lines();
-				cell += body.slice(from, quote);
-				if (body[quote + 1] !== '"') { at = quote + 1; break; }
-				cell += '"'; from = quote + 2;
-			}
-			if (at < body.length && body[at] !== '\t' && body[at] !== '\n') return lines();
-		} else {
-			let end = at;
-			while (end < body.length && body[end] !== '\t' && body[end] !== '\n') end++;
-			cell = body.slice(at, end); at = end;
-		}
-		row.push(cell);
-		if (at >= body.length) { rows.push(row); return rows; }
-		if (body[at] === '\n') { rows.push(row); row = []; }
-		at++;
-	}
-}
 
-function _rapierTabularPasteGrid(payload) {
-	const html = String(payload?.html || '');
-	let table = null;
-	if (/<table\b/i.test(html)) {
-		try {
-			const root = document.createElement('div');
-			root.innerHTML = _rapierPreparePasteHtml(html);
-			table = root.querySelector('table');
-			if (_rapierHtmlTableNeedsHtml(table)) return null;
-		} catch (_) { return null; }
-	}
-	const plain = String(payload?.plain || '').replace(/\r\n?/g, '\n');
-	if (plain.includes('\t')) {
-		const rows = _rapierTsvRows(plain.replace(/\n+$/g, ''));
-		if (rows.length && rows.some(row => row.length > 1)) return rows;
-	}
-	return _rapierHtmlTablePasteGrid(table) || _rapierTableDelimitedGrid(plain);
-}
 
-function _rapierPasteGridIntoTable(editDiv, grid) {
-	if (!editDiv || !Array.isArray(grid) || !grid.length || _rapierUserMutationBlocked(false)) return false;
-	const wrapper = editDiv.closest('.block-wrapper--editing.block-wrapper--table');
-	const blockId = Number(wrapper?.dataset.blockId);
-	const position = _rapierTableActionPosition(editDiv);
-	if (!wrapper || !Number.isSafeInteger(blockId) || !position) return false;
-	const width = Math.max(0, ...grid.map(row => Array.isArray(row) ? row.length : 0));
-	if (!width) return false;
-
-	_rapierCheckpointEdit(editDiv);
-	const raw = _tableRawFromBlock(blockId);
-	const info = _tableInfo(raw);
-	if (info.sepIdx < 0 || info.cols < 1) return false;
-	const lineOf = info.rowLines;
-	if (!Number.isInteger(lineOf[0])) return false;
-	const rows = lineOf.map(index => _tableSplitRow(info.lines[index]) || []);
-	const requiredRows = Math.max(rows.length, position.rowIndex + grid.length);
-	const requiredCols = Math.max(info.cols, position.cellIndex + width);
-	while (rows.length < requiredRows) rows.push([]);
-	rows.forEach(row => { while (row.length < requiredCols) row.push(''); });
-
-	const escapePlain = value => turndown.escape(String(value == null ? '' : value)
-		.replace(/\u00a0/g, ' ').replace(/[\t\r\n]+/g, ' '));
-	grid.forEach((incoming, rowOffset) => {
-		if (!Array.isArray(incoming)) return;
-		incoming.forEach((value, colOffset) => {
-			rows[position.rowIndex + rowOffset][position.cellIndex + colOffset] = escapePlain(value);
-		});
-	});
-	const alignments = Array.from({ length: requiredCols }, (_unused, index) => info.alignments[index] || '');
-	const grew = requiredCols > info.cols;
-	const reached = index => index >= position.rowIndex && index < position.rowIndex + grid.length;
-	const rowLine = (row, index) => !grew && index < lineOf.length && !reached(index) ? info.lines[lineOf[index]] : _tableBuildRow(row);
-	const nextRaw = [
-		rowLine(rows[0], 0),
-		grew ? _tableSeparator(requiredCols, alignments) : info.lines[info.sepIdx],
-		...rows.slice(1).map((row, index) => rowLine(row, index + 1)),
-	].join('\n');
-	if (_tableApply(blockId, nextRaw, {
-		rowIndex: Math.min(requiredRows - 1, position.rowIndex + grid.length - 1),
-		cellIndex: Math.min(requiredCols - 1, position.cellIndex + width - 1),
-		charOffset: Infinity,
-	})) srAnnounce('Table cells pasted.');
-	return true;
-}
 
 globalThis.RapierTables = Object.freeze({ arrive: _rapierTableArriveNext, shape: _rapierTableShape, key: _rapierTableKey, cut: _rapierTableCut, forget: _rapierTablePinchForget, resume: _rapierTablePinchResume });
+if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+	document.querySelectorAll('#editor-blocks .block-wrapper--table').forEach(wrapper => {
+		const block = typeof _rapierBoundBlock === 'function' ? _rapierBoundBlock(wrapper) : null;
+		if (block && !wrapper.querySelector(':scope > .table-toolbar')) {
+			const toolbar = _createTableToolbar(block);
+			if (toolbar) wrapper.appendChild(toolbar);
+		}
+		const surface = wrapper.querySelector(':scope > .block-edit, :scope > .block-read');
+		if (surface) _rapierTableShape(surface);
+	});
+}

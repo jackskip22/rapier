@@ -32,7 +32,7 @@ export class BucketStore extends WorkspaceStore {
       catch(error) {if(error.code!=='FILE_CONFLICT')throw error;credentials=await this.readPrivate('credentials.json');}
     }
     if(!credentials || !/^[A-Za-z0-9_-]{43}$/.test(credentials.token || '') || Buffer.from(credentials.editorKeySecret || '','base64').length!==32)
-      throw refusal('CREDENTIALS_DAMAGED','The private credentials file is invalid; restore its backed-up copy.',503);
+      throw refusal('CREDENTIALS_DAMAGED','The private credentials file is invalid. Restore its backed-up copy.',503);
     this.credentials=credentials;return this;
   }
   async head(name,{missing=false}={}) {

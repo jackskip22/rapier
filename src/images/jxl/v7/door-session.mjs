@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import {ENCODE_DOOR_TABLE, CAPTURE_DOOR_TABLE, CAPTURE_RECTS_TABLE, VARIANT_OUTPUT_TABLE, POS_SAFE_RULE, BOOL_RULE, FULL_MODULE_WORDS, checkField, admitTable, admitUnknown} from './options-table.mjs';
 import {shownEntry} from './entry-name.mjs';
 import {isVideo, videoFrame} from './video.mjs';
 import {SNAPSHOTS, withCost, HANDED, dimensions as ownDimensions, measure} from './ownership.mjs';
@@ -6,9 +7,11 @@ import {readWebGL, readWebGLNow} from './webgl-read.mjs';
 import {isPlainRecord} from './records.mjs';
 import {DESCRIPTION, refuseDescription, isDecoded} from './describe.mjs';
 import {encodeFidelity, encodeEffort, captureFidelity, progressiveSetting} from './fidelity.mjs';
-import {fail, object, dimensions, pixelLimit, webgpuSetting, lostBlank, proveRead, LOST, plainView, typedName, plainCopy, callers, snapshotOptions, abortable, isBlob, gpuDrawn, unknownOption, rejectOptionSymbols} from './primitives.mjs';
+import {ENCODE_DEFAULTS, TEN_DEFAULTS, UPLOAD_DEFAULTS} from './defaults.mjs';
+import {admitStillFrames} from '../admit.mjs';
+import {fail, object, dimensions, pixelLimit, lostBlank, proveRead, LOST, plainView, typedName, plainCopy, callers, snapshotOptions, abortable, isBlob, gpuDrawn, unknownOption, rejectOptionSymbols} from './primitives.mjs';
 import {arrayBufferBytes} from './bytes.mjs';
-import {open2d, glGpuSpace, copy2d, read2d} from './canvas-2d.mjs';
+import {open2d, glGpuSpace, copy2d, read2d, isHalf2d, isHalfForeign} from './canvas-2d.mjs';
 import {JPEG_SOURCE, JPEG_SOURCE_WIRE} from './jpeg-choice-policy.mjs';
 import {outputSides} from './preparation-sides.mjs';
 
@@ -20,8 +23,6 @@ const isSpace = s => s === 'srgb' || s === 'display-p3';
 const STILL_FIELDS = /* @__PURE__ */ new Set(['data', 'width', 'height', ...DESCRIPTION]);
 const ANIM_FIELDS = /* @__PURE__ */ new Set(['width', 'height', 'frames', 'loops', ...DESCRIPTION]);
 const ROW_FIELDS = /* @__PURE__ */ new Set(['width', 'height', 'rows', ...DESCRIPTION]);
-const ENCODE_KEYS = /* @__PURE__ */ new Set(['fidelity', 'effort', 'progressive', 'firstRegion', 'readAs', 'jpeg', 'webgpu', 'maxPixels', 'signal', 'onProgress']);
-const CAP_KEYS = /* @__PURE__ */ new Set(['fidelity', 'effort', 'readAs', 'maxPixels', 'signal', 'onProgress']);
 
 export let bitmapClones;
 export const bitmapCloneCheck = /* @__PURE__ */ (() => !isFn(globalThis.createImageBitmap) || !isFn(globalThis.ImageData) || !isFn(globalThis.MessageChannel)
@@ -37,8 +38,8 @@ export const bitmapCloneCheck = /* @__PURE__ */ (() => !isFn(globalThis.createIm
 export const variantsResult = check => (v, op) => op === 'variants' ? Array.isArray(v) && v.length > 0 && v.every(check) : check(v);
 export const jpegSourceKeys = /* @__PURE__ */ Object.freeze({inKey: JPEG_SOURCE, wireKey: JPEG_SOURCE_WIRE});
 
-function checkReadAs(v) {
-  if (v !== undefined && !isSpace(v)) throw fail('JXL_OPTIONS', "readAs: srgb|display-p3");
+function checkReadAs(value) {
+  checkField('readAs', value, ENCODE_DOOR_TABLE.readAs);
 }
 
 const optLimit = opt => opt.maxPixels !== undefined ? pixelLimit(opt.maxPixels) : undefined;
@@ -50,36 +51,46 @@ function admitDoorObject(value) {
   return opt;
 }
 
-export function admitEncodeDoor(value, ten = false) {
+export function admitEncodeDoor(value, ten = false, rapier = false) {
+  const isRapier = !ten && (rapier || (typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true));
   const opt = admitDoorObject(value);
   refuseDescription(opt);
-  for (const k of Object.keys(opt)) if (!ENCODE_KEYS.has(k)) throw unknownOption(k, opt);
-  const {effort: requestedEffort = ten ? 10 : 7} = opt;
-  const fid = encodeFidelity(opt.fidelity), effort = encodeEffort(requestedEffort, fid, ten);
-  checkReadAs(opt.readAs);
-  if (opt.jpeg !== undefined && opt.jpeg !== 'pixels') throw fail('JXL_OPTIONS', "jpeg: pixels or omit");
-  progressiveSetting(opt.progressive, fid);
-  webgpuSetting(opt.webgpu);
-  return {effort, target: fid.target !== undefined, maxPixels: optLimit(opt)};
+  let fid, effort;
+  admitTable(opt, ENCODE_DOOR_TABLE, key => unknownOption(key, opt), '', {
+    fidelity: value => { fid = encodeFidelity(value, isRapier); },
+    effort: value => { effort = encodeEffort(value === undefined ? (ten ? TEN_DEFAULTS.effort : ENCODE_DEFAULTS.effort) : value, fid, ten, isRapier); },
+    progressive: value => progressiveSetting(value, fid),
+  });
+  if ((typeof __RAPIER_JXL_RAPIER__ === 'undefined' ? !ten && rapier : __RAPIER_JXL_RAPIER__ === true)) {
+    if (opt.jpeg !== undefined) throw fail('JXL_UNSUPPORTED', 'jpeg: use jpegxl/jpeg or ' + FULL_MODULE_WORDS);
+    if (opt.gainMap !== undefined) throw fail('JXL_UNSUPPORTED', 'gainMap: use jpegxl/jpeg or ' + FULL_MODULE_WORDS);
+    if (fid.quality < 100 && effort < 6) throw fail('JXL_UNSUPPORTED', effort < 4 ? 'lossy efforts 2-3: use jpegxl/upload or ' + FULL_MODULE_WORDS : 'lossy efforts 4-5: use ' + FULL_MODULE_WORDS);
+    if (opt.progressive === true) throw fail('JXL_UNSUPPORTED', 'progressive: use ' + FULL_MODULE_WORDS);
+  }
+  if (isRapier && opt.firstRegion !== undefined) throw fail('JXL_UNSUPPORTED', 'firstRegion: use ' + FULL_MODULE_WORDS);
+  return {effort, target: fid.target !== undefined, maxPixels: opt.maxPixels};
 }
 
-export function admitUploadDoor(value) {
+export function admitUploadDoor(value, preparation = false) {
   const opt = object(value);
-  const {effort = 3} = opt;
+  const {effort = UPLOAD_DEFAULTS.effort} = opt;
   if ('webgpu' in opt) throw fail('JXL_OPTIONS', 'unknown option: webgpu');
   if (effort === 10) throw fail('JXL_OPTIONS', "effort 10: import {encode} from 'jpegxl/max'");
+  const lossy = opt.fidelity === undefined || (opt.fidelity !== 'exact' && opt.fidelity?.quality !== 100);
   const res = admitEncodeDoor({...opt, effort});
-  if (res.effort > 3) throw fail('JXL_UNSUPPORTED', "effort 4-9: use jpegxl");
-  if (res.target) throw fail('JXL_OPTIONS', "measured fidelity: use jpegxl");
-  if (opt.firstRegion !== undefined) throw fail('JXL_UNSUPPORTED', "firstRegion: use jpegxl");
+  if (res.effort > 3) throw fail('JXL_UNSUPPORTED', preparation ? 'effort 4-9: use ' + FULL_MODULE_WORDS
+    : lossy && res.effort < 6 ? 'lossy efforts 4-5: use ' + FULL_MODULE_WORDS
+    : lossy ? 'effort 6-9: use jpegxl/rapier' : 'effort 4-9: use jpegxl/rapier');
+  if (res.target) throw fail('JXL_OPTIONS', 'measured fidelity: use ' + FULL_MODULE_WORDS);
+  if (opt.firstRegion !== undefined) throw fail('JXL_UNSUPPORTED', 'firstRegion: use ' + FULL_MODULE_WORDS);
   return res;
 }
 
 export function admitFitDoor(value, checkEnc = admitEncodeDoor) {
   const opt = object(value);
   rejectOptionSymbols(opt);
-  const {maxBytes, fidelity = {quality: 90}, ...encode} = opt;
-  if (!isInt(maxBytes) || maxBytes < 1) throw fail('JXL_OPTIONS', "maxBytes: positive safe integer");
+  const {maxBytes, fidelity = ENCODE_DEFAULTS.fidelity, ...encode} = opt;
+  checkField('maxBytes', maxBytes ?? null, POS_SAFE_RULE);
   let maxQ = 100;
   if (fidelity !== 'exact') {
     const keys = isObj(fidelity) && !Array.isArray(fidelity) && Object.keys(fidelity);
@@ -105,9 +116,8 @@ export function admitVariantsDoor(value, currentMax, checkEnc = admitEncodeDoor)
     rejectOptionSymbols(outObj, 'output option');
     const {width, height, upscale, firstRegion, ...settings} = outObj;
     outputSides(width, height, bound);
-    if (upscale !== undefined && typeof upscale !== 'boolean') throw fail('JXL_OPTIONS', 'upscale: boolean');
-    for (const k of Object.keys(settings)) if (k !== 'fidelity' && k !== 'effort' && k !== 'progressive' && k !== 'jpeg' && k !== 'maxBytes')
-      throw unknownOption(k, settings);
+    checkField('upscale', upscale, BOOL_RULE);
+    admitUnknown(settings, VARIANT_OUTPUT_TABLE, key => unknownOption(key, settings));
     const merged = {...shared, ...settings, ...(firstRegion !== undefined && {firstRegion})};
     if (settings.maxBytes !== undefined) admitFitDoor(merged, checkEnc);
     else checkEnc(merged);
@@ -119,16 +129,13 @@ export function admitCaptureDoor(value, levels) {
   const opt = admitDoorObject(value);
   if (opt.firstRegion !== undefined) throw fail('JXL_UNSUPPORTED', "firstRegion: use encode or omit");
   refuseDescription(opt);
-  for (const k of Object.keys(opt)) if (!CAP_KEYS.has(k) && k !== 'exactRects' && k !== 'photoRects') throw unknownOption(k, opt);
-  checkReadAs(opt.readAs);
-  const lim = optLimit(opt);
-  if (opt.effort !== undefined && (!Number.isInteger(opt.effort) || opt.effort < 1 || opt.effort > 9))
-    throw fail('JXL_OPTIONS', opt.effort === 10 ? "effort 10: import {encode} from 'jpegxl/max'" : "effort: integer 1-9");
+  for (const k of Object.keys(opt)) if (!Object.hasOwn(CAPTURE_DOOR_TABLE, k) && k !== 'exactRects' && k !== 'photoRects') throw unknownOption(k, opt);
+  admitTable(opt, CAPTURE_DOOR_TABLE, null);
+  const lim = opt.maxPixels;
   if (levels && opt.effort > levels.top)
     throw fail('JXL_UNSUPPORTED', `${shownEntry(levels.module)} effort: 1-${levels.top}, or use ${levels.next}`);
   captureFidelity(opt.fidelity);
-  for (const name of ['exactRects', 'photoRects']) if (opt[name] !== undefined)
-    throw fail('JXL_UNSUPPORTED', `${name}: use jpegxl/capture-complete`);
+  admitTable(opt, CAPTURE_RECTS_TABLE, null);
   return lim;
 }
 
@@ -175,7 +182,7 @@ function readOrTakeSurface(input, req, maxPixels, halfOk, maxBytes, checkShape, 
   };
   if (!over) admit(width * height * 4);
   let ctx = canvas ? open2d(input, "canvas: OffscreenCanvas or RGBA") : null;
-  const attributes = ctx?.getContextAttributes?.(), half = halfOk && attributes?.colorType === 'float16';
+  const attributes = ctx?.getContextAttributes?.(), half = halfOk && canvas && (ctx ? isHalf2d(ctx) : isHalfForeign(input));
   if (!over && half) admit(width * height * 8);
   checkReadAs(req);
   if (allowClone) {
@@ -196,7 +203,7 @@ function readOrTakeSurface(input, req, maxPixels, halfOk, maxBytes, checkShape, 
     }
   }
   let copied;
-  const copy = (from, sp) => copy2d(from, width, height, sp, c => { copied = c; });
+  const copy = (from, sp, h = false) => copy2d(from, width, height, sp, c => { copied = c; }, h);
   try {
     const target = bitmap ? copy(input, req ?? 'srgb').canvas : input;
     ctx ??= open2d(target, "canvas: OffscreenCanvas or RGBA");
@@ -204,7 +211,7 @@ function readOrTakeSurface(input, req, maxPixels, halfOk, maxBytes, checkShape, 
       const own = glGpuSpace(target, "canvas: context lost, redraw", "canvas: 2D|WebGL|WebGPU context");
       const direct = req === undefined || req === own ? readWebGLNow(target) : null;
       if (direct) { gpuDrawn(direct.data); withCost(direct.data, direct.data.byteLength); return {pixels: direct}; }
-      const read = read2d(copy(target, req ?? own).drawn, width, height, req, half, READ_FAIL);
+      const read = read2d(copy(target, req ?? own, half).drawn, width, height, req, half, READ_FAIL);
       gpuDrawn(read.data);
       return {pixels: read};
     }
@@ -241,6 +248,16 @@ function openRowBridge(input, maxPixels) {
     throw fail('JXL_UNSUPPORTED', 'row source: no orientation/extra channels');
   const desc = {};
   for (const k of DESCRIPTION) if (input[k] !== undefined) desc[k] = input[k];
+  if (desc.icc !== undefined) {
+    if (ArrayBuffer.isView(desc.icc)) {
+      if (arrayBufferBytes(desc.icc.buffer) === null)
+        throw fail('JXL_INPUT', desc.icc.buffer?.detached ? "ArrayBuffer: detached or too small" : "shared buffer: copy to ArrayBuffer");
+      try { desc.icc = desc.icc instanceof DataView ? new DataView(desc.icc.buffer.slice(desc.icc.byteOffset, desc.icc.byteOffset + desc.icc.byteLength)) : plainCopy(desc.icc); }
+      catch { throw fail('JXL_INPUT', "ArrayBuffer: detached or too small"); }
+    } else if (arrayBufferBytes(desc.icc) !== null) {
+      try { desc.icc = desc.icc.slice(0); } catch { throw fail('JXL_INPUT', "ArrayBuffer: detached or too small"); }
+    }
+  }
   const {port1, port2} = new MessageChannel();
   let closed = false, reject;
   const refused = new Promise((_, no) => { reject = no; });
@@ -298,13 +315,16 @@ function checkPlainFields(input, known) {
     throw fail('JXL_INPUT', `unknown field: ${k}; {data,width,height}, ${DESCRIPTION.join(", ")}`);
 }
 
-export function admitCapturePlain(input, readAs) {
+export function admitCapturePlain(input, readAs, maxPixels) {
   checkPlainBase(input, readAs);
   if (isDecoded(input)) {
+    if (input.animation || input.frames?.length > 1) admitStillFrames(input);
     if (input.format !== 'uint8') throw fail('JXL_INPUT', "format: RGBA8");
     return input;
   }
+  admitStillFrames(input);
   checkPlainFields(input, STILL_FIELDS);
+  if (input.width !== undefined && input.height !== undefined) dimensions(input.width, input.height, maxPixels);
   const data = ArrayBuffer.isView(input.data) && !(input.data instanceof DataView) ? plainView(input.data) : input.data;
   if (sized(input.width, input.height) && ArrayBuffer.isView(data) && !(data instanceof DataView) &&
       (!(data instanceof Uint8Array || data instanceof Uint8ClampedArray) || data.length !== input.width * input.height * 4))
@@ -312,11 +332,12 @@ export function admitCapturePlain(input, readAs) {
   return data !== input.data ? {...input, data} : input;
 }
 
-export function admitEncodePlain(input, readAs) {
+export function admitEncodePlain(input, readAs, maxPixels) {
   checkPlainBase(input, readAs);
   if (isDecoded(input)) return input;
   const anim = Array.isArray(input.frames);
   checkPlainFields(input, anim ? ANIM_FIELDS : STILL_FIELDS);
+  if (input.width !== undefined && input.height !== undefined) dimensions(input.width, input.height, maxPixels);
   const hasF16 = isFn(globalThis.Float16Array);
   if (anim) {
     if (input.frames.some(f => typedName.call(f?.data) === 'Float16Array')) {
@@ -405,12 +426,13 @@ export function surfaceCall(door, name, rules) {
         return rules.texture(input, maxPixels, (take, cost, area) => submitAcquired(q, name, take, cost, fixed, area));
       }
       if (isRowSource(input)) {
+        if (rules.noRows) throw fail('JXL_UNSUPPORTED', 'row source: use ' + FULL_MODULE_WORDS);
         if (prep) throw fail('JXL_UNSUPPORTED', 'row source: encode directly');
         if (opt?.readAs !== undefined) throw fail('JXL_OPTIONS', "readAs: set source.colorSpace");
         const br = openRowBridge(input, maxPixels);
-        return br.wait(q.submit(name, withCost(br.record, 64), fixed));
+        return br.wait(q.submit(name, withCost(br.record, 64 + (br.record.icc?.byteLength ?? 0)), fixed));
       }
-      const half = prep || name === 'encode' && !rules.upload;
+      const half = prep || name === 'encode';
       const checkShape = s => admitSurface(q, s, opt);
       let px;
       if (isFn(globalThis.ImageData) && input instanceof ImageData) {
@@ -422,7 +444,7 @@ export function surfaceCall(door, name, rules) {
           ? {data: new Uint16Array(data.buffer, data.byteOffset, data.length), width, height, colorSpace, sampleFormat: 'float16'}
           : {data, width, height, colorSpace};
       } else if (isPlainRecord(input)) {
-        px = plainFn(input, opt?.readAs);
+        px = plainFn(input, opt?.readAs, maxPixels);
       } else {
         const surf = readOrTakeSurface(input, opt?.readAs, maxPixels, half, q.maxPendingBytes, checkShape, true, cap && rules.banded);
         if (surf?.banded) { const {readAs: _r, ...rest} = fixed ?? {}; return run(surf.banded, rest); }

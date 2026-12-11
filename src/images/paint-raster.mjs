@@ -39,7 +39,7 @@ function paintPNGWork(makePNG) {
 	globalThis.onmessage = async ({data: {operation, value}}) => {
 		try {
 			const result = await (operation === 'encode' ? codec.verifiedBytes(value) : operation === 'deflate'
-				? new Response(new Blob([value]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer().then(bytes => new Uint8Array(bytes)) : codec.decode(value));
+				? new Response(new ReadableStream({start(c) { c.enqueue(value); c.close(); }}).pipeThrough(new CompressionStream('deflate'))).arrayBuffer().then(bytes => new Uint8Array(bytes)) : codec.decode(value));
 			globalThis.postMessage({result}, result ? [operation === 'decode' ? result.data.buffer : result.buffer] : []);
 		} catch (error) { globalThis.postMessage({error: String(error.message || error)}); }
 	};
@@ -128,7 +128,7 @@ function shaped(got, read) {
 export async function portablePaintPNG(raster, {signal} = {}) {
 	const read = await readPaintRaster(raster, signal);
 	if (!read?.whole) return null;
-	const url = typeof CompressionStream === 'function' ? await png.compressed(read.pixels) : png.encode(read.pixels);
+	const url = await png.compressed(read.pixels);
 	check(signal);
 	return url;
 }

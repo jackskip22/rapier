@@ -7,6 +7,7 @@
 !/door-draw.html
 !/door-watercolor.html
 !/gallery.html
+!/svg.html
 !/404.html
 !/gallery/
 !/gallery/**
@@ -14,6 +15,8 @@
 !/door-math.html
 !/door-privacy.html
 !/door-commercial.html
+!/embed.html
+!/embed-sw.js
 !/door-paint.html
 !/door-markdown-to-pdf.html
 !/door-markdown-to-word.html
@@ -21,6 +24,7 @@
 !/door-pdf-to-markdown.html
 !/door-diff.html
 !/door-diagrams.html
+!/door-signature.html
 !/door-convert.html
 !/door-agents.html
 !/parts/
@@ -50,16 +54,21 @@
 !/.well-known/mcp.json
 !/.well-known/mcp-registry-auth
 !/.well-known/assetlinks.json
+!/.well-known/microsoft-identity-association.json
 !/drive-picker.html
 !/sync-return.html
 !/feedback.html
 !/plain-storage.html
 !/AGENT-TOOLS.json
+!/fonts.css
 !/og.png
 !/og-draw.png
 !/og-watercolor.png
 !/og-paint.png
+!/og-signature.png
 !/watercolor-painting.png
+!/jxl-text-over-photos-rapier.png
+!/jxl-text-over-photos-avif.png
 !/embed/
 !/embed/**
 # Watercolor for Meta Quest and the Water modules it imports (tools/quest-site.mjs), when the site stages them.

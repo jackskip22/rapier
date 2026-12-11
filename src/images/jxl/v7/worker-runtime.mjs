@@ -47,6 +47,20 @@ export function install(port, pending = [], runtime) {
   const reply = (id, reason) => port.postMessage({id, ok: false, error: failure(reason, true), ...(deviceHeld() && {device: true})});
   const receive = message => {
     if (!message) return;
+    if (message.id !== undefined || typeof message.prepare === 'string') {
+      if (typeof message.onGpu === 'boolean') globalThis.__RAPIER_JXL_PHONE_GPU = message.onGpu;
+      else if (globalThis.__RAPIER_JXL_PHONE_GPU !== undefined) delete globalThis.__RAPIER_JXL_PHONE_GPU;
+      if (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) {
+        if (message.smallPics === false) globalThis.__RAPIER_JXL_SMALL_PICTURES = false;
+        else if (globalThis.__RAPIER_JXL_SMALL_PICTURES !== undefined) delete globalThis.__RAPIER_JXL_SMALL_PICTURES;
+        if (message.jpegRecomp === false) globalThis.__RAPIER_JXL_JPEG_RECOMPRESS = false;
+        else if (globalThis.__RAPIER_JXL_JPEG_RECOMPRESS !== undefined) delete globalThis.__RAPIER_JXL_JPEG_RECOMPRESS;
+        if (message.CHROMA_SCALE === false) globalThis.__RAPIER_JXL_CHROMA_SCALE = false;
+        else if (globalThis.__RAPIER_JXL_CHROMA_SCALE !== undefined) delete globalThis.__RAPIER_JXL_CHROMA_SCALE;
+        if (message.CHROMA_DZ === false) globalThis.__RAPIER_JXL_CHROMA_DZ = false;
+        else if (globalThis.__RAPIER_JXL_CHROMA_DZ !== undefined) delete globalThis.__RAPIER_JXL_CHROMA_DZ;
+      }
+    }
     const input = message.input;
     const arrived = typeof ImageBitmap === 'function' && input instanceof ImageBitmap || typeof VideoFrame === 'function' && input instanceof VideoFrame;
     let handed = false;
@@ -77,7 +91,7 @@ export function install(port, pending = [], runtime) {
       return;
     }
     if (!Number.isSafeInteger(message.id) || message.id < 1) return;
-    const {id, operation, options, maxPixels, helpers, webgpu, lane, alone} = message;
+    const {id, operation, options, maxPixels, maxPendingBytes, helpers, webgpu, lane, alone} = message;
     if (message.bitmap === true && !arrived) { reply(id, Object.assign(new Error("bitmap: live transfer required"), {code: 'JXL_INPUT'})); return; }
     const beside = lane === 1 && helpers && running.size - here < helpers.count;
     if (running.has(id) || (here && !beside)) { reply(id, Object.assign(new Error("worker: active operation"), {code: 'JXL_BUSY'})); return; }
@@ -104,7 +118,7 @@ export function install(port, pending = [], runtime) {
     if (!beside) here = true;
     const done = () => { stopInput(); controller.signal.removeEventListener('abort', stopInput); running.delete(id); if (!beside) here = false; };
     handed = true;
-    Promise.resolve().then(() => run(operation, input, options, {maxPixels, retainInput, helpers, webgpu, owner, owned: true, lane: beside ? 1 : 0, alone, signal: controller.signal, ...(frames && {onFrame: frames}), onProgress: progress => port.postMessage({id, progress})})).then(value => {
+    Promise.resolve().then(() => run(operation, input, options, {maxPixels, maxPendingBytes, retainInput, helpers, webgpu, owner, owned: true, lane: beside ? 1 : 0, alone, signal: controller.signal, ...(frames && {onFrame: frames}), onProgress: progress => port.postMessage({id, progress})})).then(value => {
       done();
       try { port.postMessage({id, ok: true, value, ...(deviceHeld() && {device: true})}, [...transferable(value)]); } catch (reason) { reply(id, reason); }
     }, reason => { done(); reply(id, reason); });

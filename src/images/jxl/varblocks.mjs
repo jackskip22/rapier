@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: MIT
-import {token, VB_SMALL, tableFor, createStrategyBuilder, lazyStrategyImage} from './varblock-core.mjs';
+import {token, VB_SMALL, tableFor, createStrategyBuilder, lazyStrategyImage, edgeBlocksOn} from './varblock-core.mjs';
 export {nzBucket, token, rateModel, VB_DOUBT, strategyInputs, TransformCache, tokenRate, strategyImage, strategyTables, auditLevels, lazyStrategyImage, materialize} from './varblock-core.mjs';
 import {complete} from './bits.mjs';
 import {photoXYBSteps} from './photo-xyb.mjs';
 import {maskDoubtOver} from './photo-mask.mjs';
 import {TRANSFORMS} from './vardct-strategies.mjs';
 import {fault} from './fault.mjs';
+import {mergedQuantField, compatibleQuantFieldMerge} from './quant-field-block.mjs';
+import {strategyTeachingOptions} from './strategy-teach.mjs';
 
 export function forcedLayout(id, stride, rows) {
   const t = TRANSFORMS[id], bw = t.width / 8, bh = t.height / 8, layout = [], fits = (bx, by) => bx + bw <= stride && by + bh <= rows;
+  const leaf = VB_SMALL.has(id) ? id : 0;
   if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && id >= 18) {
     const parts = id === 18 ? [[0, 0, 8, 8]] : id === 19 ? [[0, 0, 4, 8], [4, 0, 4, 8]] : [[0, 0, 8, 4], [0, 4, 8, 4]];
     for (let cy = 0; cy < rows; cy += 8) for (let cx = 0; cx < stride; cx += 8) for (const [dx, dy, rw, rh] of parts) {
@@ -29,7 +32,7 @@ export function forcedLayout(id, stride, rows) {
       if (id === 4 && fits(bx, by)) { layout.push({id, bx, by}); continue; }
       if (id === 6 && fits(bx, by) && fits(bx + 1, by)) { layout.push({id, bx, by}, {id, bx: bx + 1, by}); continue; }
       if (id === 7 && fits(bx, by) && fits(bx, by + 1)) { layout.push({id, bx, by}, {id, bx, by: by + 1}); continue; }
-      for (const i of [0, 1, 2, 3]) if (bx + (i & 1) < stride && by + (i >> 1) < rows) layout.push({id: 0, bx: bx + (i & 1), by: by + (i >> 1)});
+      for (const i of [0, 1, 2, 3]) if (bx + (i & 1) < stride && by + (i >> 1) < rows) layout.push({id: leaf, bx: bx + (i & 1), by: by + (i >> 1)});
     }
   }
   return layout;
@@ -81,7 +84,9 @@ function strategyMeasuredPrice(m, R, lambda, mapTotal, rateTotal, doubt, exact, 
 export function createStrategySelector({options = {}, lambda = 1, stride, rows, allowed, inhom = 0.08,
   useMask = false, bounded = false, maps = null, doubt = 0, rateDoubt = 0, costDoubt = 0,
   certifiedCosts = false, boundedRates = false, mapTotal = 1, rateTotal = 1,
-  totalDoubt = 0, rateTotalDoubt = 0, candidate}) {
+  totalDoubt = 0, rateTotalDoubt = 0, candidate, quantFields = null}) {
+  const guardedFields = mergedQuantField(options) && quantFields;
+  const [fBx0, fBy0, fStride] = options.fieldOrigin ?? [0, 0, stride];
   let opened = false;
   const over = (d, e, total, t) => {
     const lo = d - e, hi = d + e;
@@ -111,23 +116,47 @@ export function createStrategySelector({options = {}, lambda = 1, stride, rows, 
     return {J: list.reduce((s, b) => s + b.J, 0), m: list.reduce((s, b) => s + (b.m ?? 0), 0), me: list.reduce((s, b) => s + (b.me ?? 0), 0),
       r: list.reduce((s, b) => s + (b.r ?? 0), 0), re: list.reduce((s, b) => s + (b.re ?? 0), 0), Je: list.reduce((s, b) => s + (b.Je ?? 0), 0)};
   };
-  const fits = (id, bx, by) => bx + TRANSFORMS[id].width / 8 <= stride && by + TRANSFORMS[id].height / 8 <= rows
-    && (!options.validBlock || options.validBlock(id, bx, by, TRANSFORMS[id].width / 8, TRANSFORMS[id].height / 8));
+  const fits = (id, bx, by) => {
+    const bw = TRANSFORMS[id].width / 8, bh = TRANSFORMS[id].height / 8;
+    if (bx + bw > stride || by + bh > rows) return false;
+    if (guardedFields && (bw > 1 || bh > 1) && options.force === undefined
+      && !compatibleQuantFieldMerge(guardedFields, fStride, bx - fBx0, by - fBy0, bw, bh)) return false;
+    return !options.validBlock || options.validBlock(id, bx, by, bw, bh);
+  };
   const force = options.force;
+  const validateSmall = (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true)
+    && globalThis.__RAPIER_JXL_VALID_BLOCK_SMALL === true && !!options.validBlock;
+  const boundSmall = options.boundSmall === true && useMask && !maps && force === undefined && !certifiedCosts;
+  const prune = ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true)
+    && (options.teachPruneStrategies ?? globalThis.__RAPIER_JXL_PRUNE_STRATEGIES) === true && useMask && !maps && force === undefined);
   const best8 = (bx, by) => {
     if (force !== undefined) return candidate(VB_SMALL.has(force) ? force : 0, bx, by);
     let best = candidate(0, bx, by);
-    if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) for (const id of [3, 12, 13]) if (allowed.has(id)) { const c = candidate(id, bx, by); if (beats(c, best)) best = c; }
+    if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) {
+      let trySmall = true;
+      if (trySmall && prune) {
+        const r = best.R ?? 0, re = best.Re || 0, j = best.J, je = best.Je || 0;
+        trySmall = r >= 20 && j >= 10;
+        if (certifiedCosts && (Math.abs(r - 20) <= re + 1e-12 || Math.abs(j - 10) <= je + 1e-12)) opened = true;
+      }
+      if (trySmall) for (const id of [3, 12, 13]) if (allowed.has(id) && (!validateSmall || fits(id, bx, by))) {
+        const cut = best.J;
+        const c = (prune || boundSmall) && plainRange && lambda >= 0 ? candidate(id, bx, by, boundSmall ? cut : (J => J >= cut)) : candidate(id, bx, by);
+        if (beats(c, best)) best = c;
+      }
+    }
     return best;
   };
   const largerFirst = bounded && !useMask && force === undefined && lambda >= 0 && [...allowed].every(id => id === 4 || id === 5);
   const skipped = c => c.light && c.J === Infinity;
-  const subInhom = list => {
-    if (!useMask || !inhom || list.length < 2) return 0;
+  const inhom32 = options.inhom32 ?? 0;
+  const subInhomWith = (w, list) => {
+    if (!useMask || !w || list.length < 2) return 0;
     let maxR = 0, minR = Infinity;
     for (const b of list) { const r = (b.R ?? 0) / (b.area || 1); if (r > maxR) maxR = r; if (r < minR) minR = r; }
-    return inhom * lambda * Math.max(0, maxR - 2 * minR - 8);
+    return w * lambda * Math.max(0, maxR - 2 * minR - 8);
   };
+  const subInhom = list => subInhomWith(inhom, list);
   const penDoubt = list => {
     if (!certifiedCosts || !inhom || list.length < 2) return 0;
     let e = 0;
@@ -201,6 +230,38 @@ export function createStrategySelector({options = {}, lambda = 1, stride, rows, 
     }
     return {list: best, ...cur};
   };
+  const edge32 = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)
+    && useMask && force === undefined && allowed.has(4) && (allowed.has(3) || allowed.has(12) || allowed.has(13)) && edgeBlocksOn();
+  const straddles = (a, b) => {
+    let maxSm = -1, minCm = Infinity, maxSmHi = -Infinity, maxSmLo = -Infinity, minCmHi = Infinity, minCmLo = Infinity;
+    for (let k = 0; k < 2; k++) {
+      const l = k ? b : a;
+      if (!l) break;
+      for (let i = 0; i < l.length; i++) {
+        const blk = l[i], r = blk.R ?? 0;
+        if (VB_SMALL.has(blk.id)) {
+          if (r > maxSm) maxSm = r;
+          if (certifiedCosts) {
+            const e = blk.Re || 0;
+            if (r + e > maxSmHi) maxSmHi = r + e;
+            if (r - e > maxSmLo) maxSmLo = r - e;
+          }
+        } else if (blk.id === 4) {
+          const ar = blk.area || 4, ra = r / ar;
+          if (ra < minCm) minCm = ra;
+          if (certifiedCosts) {
+            const ea = (blk.Re || 0) / ar;
+            if (ra + ea < minCmHi) minCmHi = ra + ea;
+            if (ra - ea < minCmLo) minCmLo = ra - ea;
+          }
+        }
+      }
+    }
+    if (maxSm < 0 || minCm === Infinity) return false;
+    const hit = maxSm >= 40 && minCm <= 12 && maxSm >= 2 * minCm + 32;
+    if (certifiedCosts && (maxSmHi >= 40 && minCmLo <= 12 && maxSmHi >= 2 * minCmLo + 32) !== (maxSmLo >= 40 && minCmHi <= 12 && maxSmLo >= 2 * minCmHi + 32)) opened = true;
+    return hit;
+  };
   const best32 = (cx, cy) => {
     if (force === 5 && fits(5, cx, cy)) { const c = candidate(5, cx, cy); return {list: [c], ...range([c])}; }
     if (force === 10 && fits(10, cx, cy) && fits(10, cx + 2, cy)) { const l = [candidate(10, cx, cy), candidate(10, cx + 2, cy)]; return {list: l, ...range(l)}; }
@@ -230,9 +291,15 @@ export function createStrategySelector({options = {}, lambda = 1, stride, rows, 
       }
     };
     const allow32 = id => force === undefined ? allowed.has(id) : force === id;
-    if (allow32(5) && fits(5, cx, cy)) tryOne([candidate(5, cx, cy, J => J >= cur.J)], 0, baseList);
-    if (allow32(10) && fits(10, cx, cy) && fits(10, cx + 2, cy)) tryOne([candidate(10, cx, cy), candidate(10, cx + 2, cy)], 0, baseList);
-    if (allow32(11) && fits(11, cx, cy) && fits(11, cx, cy + 2)) tryOne([candidate(11, cx, cy), candidate(11, cx, cy + 2)], 0, baseList);
+    const tryMerge32 = !prune || (baseList.length <= 8 && !baseList.some(b => VB_SMALL.has(b.id)));
+    if (tryMerge32) {
+      const pen5 = inhom32 ? subInhomWith(inhom32, baseList) : 0;
+      if (allow32(5) && fits(5, cx, cy) && (!edge32 || !straddles(baseList))) tryOne([candidate(5, cx, cy, J => J + pen5 >= cur.J)], pen5, baseList);
+      const pen10 = inhom32 && quads.length === 4 ? subInhomWith(inhom32, [...quads[0].list, ...quads[2].list]) + subInhomWith(inhom32, [...quads[1].list, ...quads[3].list]) : 0;
+      if (allow32(10) && fits(10, cx, cy) && fits(10, cx + 2, cy) && (!edge32 || quads.length < 4 || (!straddles(quads[0].list, quads[2].list) && !straddles(quads[1].list, quads[3].list)))) tryOne([candidate(10, cx, cy), candidate(10, cx + 2, cy)], pen10, baseList);
+      const pen11 = inhom32 && quads.length === 4 ? subInhomWith(inhom32, [...quads[0].list, ...quads[1].list]) + subInhomWith(inhom32, [...quads[2].list, ...quads[3].list]) : 0;
+      if (allow32(11) && fits(11, cx, cy) && fits(11, cx, cy + 2) && (!edge32 || quads.length < 4 || (!straddles(quads[0].list, quads[1].list) && !straddles(quads[2].list, quads[3].list)))) tryOne([candidate(11, cx, cy), candidate(11, cx, cy + 2)], pen11, baseList);
+    }
     return {list, ...cur};
   };
   const allow64 = id => force === undefined ? allowed.has(id) && (!maps || maps[id]) : force === id;
@@ -309,7 +376,33 @@ export function strategyRowsLayout(bands) {
   return chosen.map(({id, bx, by}) => ({id, bx, by}));
 }
 
+export function strategyGroupsLayout(groups, gCols, gRows, rows) {
+  if (!groups.length) return [];
+  const reg = groups[0]?.region || 4;
+  const unpacked = groups.map(g => unpackChoices(g.chosen));
+  const cursors = new Int32Array(groups.length);
+  const chosen = [];
+  for (let gy = 0; gy < gRows; gy++) {
+    const by0 = gy * 32, by1 = Math.min(rows, by0 + 32);
+    for (let cy = by0; cy < by1; cy += reg) {
+      const cyEnd = cy + reg;
+      for (let gx = 0; gx < gCols; gx++) {
+        const idx = gy * gCols + gx, list = unpacked[idx];
+        let p = cursors[idx];
+        while (p < list.length && list[p].by < cyEnd) chosen.push(list[p++]);
+        cursors[idx] = p;
+      }
+    }
+  }
+  if (groups[0]?.useMask || groups[0]?.pruneRare) for (const [fam, lim] of (groups[0]?.pruneRare ? REVERT_LIMITS : [[5, 8], [4, 8], [6, 8]])) {
+    const count = strategyFamilyCount(chosen, fam);
+    if (count > 0 && count < lim) revertStrategyFamily(chosen, fam);
+  }
+  return chosen.map(({id, bx, by}) => ({id, bx, by}));
+}
+
 export function xybStrategies(base, width, height, options = {}) {
+  options = strategyTeachingOptions(options, base);
   const builder = createStrategyBuilder(base, width, height, options);
   const {lambda, sizeScale, ids, inhom, comps, stride, rows, tables, allowed, rates, costs, certifiedCosts, costDoubt,
     useMask, keepChosen, bounded, vk, candidateRate, candidate, full, make} = builder;
@@ -360,7 +453,7 @@ export function xybStrategies(base, width, height, options = {}) {
   const exactCells = options.exactCells, open = [], reprices = [];
   let reverted = 0;
   const selector = createStrategySelector({options, lambda, stride, rows, allowed, inhom, useMask, bounded,
-    maps, doubt, rateDoubt, costDoubt, certifiedCosts, boundedRates, mapTotal, rateTotal, totalDoubt, rateTotalDoubt, candidate});
+    maps, doubt, rateDoubt, costDoubt, certifiedCosts, boundedRates, mapTotal, rateTotal, totalDoubt, rateTotalDoubt, candidate, quantFields: base.quantFields});
   const {fits, region} = selector;
   if (selector.largerFirst) for (const id of [4, 5]) if (allowed.has(id)) tableFor(id, comps, sizeScale, tables);
   if (options.priceAll) {
@@ -394,7 +487,8 @@ export function xybStrategies(base, width, height, options = {}) {
   if (options.layout) for (const {id, bx, by} of options.layout) chosen.push(candidate(id, bx, by));
   else {
     const [cy0, cy1] = options.regionRows ?? [0, rows];
-    for (let cy = cy0; cy < Math.min(rows, cy1); cy += region) for (let cx = 0; cx < stride; cx += region) {
+    const [cx0, cx1] = options.regionCols ?? [0, stride];
+    for (let cy = cy0; cy < Math.min(rows, cy1); cy += region) for (let cx = cx0; cx < Math.min(stride, cx1); cx += region) {
       if (keepChosen && vk) vk.region();
       let {list, opened} = selector.choose(cx, cy);
       if (opened && certifiedCosts) {
@@ -407,7 +501,7 @@ export function xybStrategies(base, width, height, options = {}) {
       if (opened) open.push({bx: cx, by: cy, size: region});
     }
     if (options.band) return {chosen};
-    if (options.regionRows) return {chosen: packChoices(chosen), useMask, pruneRare: !!options.pruneRare};
+    if (options.regionRows) return {chosen: packChoices(chosen), useMask, pruneRare: !!options.pruneRare, region};
     if (useMask || options.pruneRare) {
       for (const [fam, lim] of (options.pruneRare ? REVERT_LIMITS : [[5, 8], [4, 8], [6, 8]])) {
         const count = strategyFamilyCount(chosen, fam);

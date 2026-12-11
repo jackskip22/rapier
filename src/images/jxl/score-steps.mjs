@@ -102,8 +102,10 @@ export function* encodeToScoreSteps(data, width, height, options) {
     let step, reply, n = 0;
     while (!(step = steps.next(reply)).done) {
       checkSignal(options?.signal);
-      reply = step.value?.measure ? measure(step.value.measure, step.value.want) : undefined;
-      if (step.value?.measure) yield Math.min(0.95, ++n / 30);
+      const value = step.value;
+      reply = value?.measure ? measure(value.measure, value.want) : value?.measureMany ? value.measureMany.map(image => measure(image, value.want)) : undefined;
+      if (value?.measure) yield Math.min(0.95, ++n / 30);
+      else if (value?.measureMany) { n += value.measureMany.length; yield Math.min(0.95, n / 30); }
     }
     steps.return(); whole.destroy?.(); reply = undefined; steps = whole = null;
     return yield* finishScore(step.value, data, width, height, settings);

@@ -3,6 +3,7 @@ import {fault} from './admit.mjs';
 import {PHOTO_LEVELS} from './photo-quality-table.mjs';
 
 export const FAST_EFFORT = 1;
+export const STILL_MEASURED_EFFORT = 5;
 export const MEASURED_EFFORT = 6;
 export const measuredLevel = effort => PHOTO_LEVELS[effort].level;
 export const BALANCED_EFFORT = 7;

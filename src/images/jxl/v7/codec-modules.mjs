@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import {STILL_SPEC} from './codec-spec-still.mjs';
+import {RAPIER_SPEC} from './codec-spec-rapier.mjs';
+import {MAX_SPEC} from './codec-spec-max.mjs';
 import {UPLOAD_SPEC} from './codec-spec-upload.mjs';
 import {ANIMATION_SPEC} from './codec-spec-animation.mjs';
 import {FORMAT_SPEC} from './codec-spec-format.mjs';
@@ -8,7 +9,8 @@ import {CAPTURE_COMPLETE_SPEC} from './codec-spec-capture-complete.mjs';
 import {DECODE_SPEC} from './codec-spec-decode.mjs';
 import {JPEG_SPEC} from './codec-spec-jpeg.mjs';
 export const MODULES = Object.freeze({
-  'rapier-jxl': STILL_SPEC,
+  'rapier-jxl/rapier': RAPIER_SPEC,
+  'rapier-jxl/max': MAX_SPEC,
   'rapier-jxl/upload': UPLOAD_SPEC,
   'rapier-jxl/animation': ANIMATION_SPEC,
   'rapier-jxl/format': FORMAT_SPEC,

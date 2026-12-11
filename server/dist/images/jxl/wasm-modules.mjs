@@ -7,7 +7,22 @@ const error = message => Object.assign(new Error(message), {code: 'JXL_WASM'});
 
 const MODULES = Symbol.for('rapier-jxl/' + BUILD_VERSION + ' wasm ' + Object.entries(INTERFACES).map(([name, word]) => name + ':' + word).join(';'));
 
-export function provideWasm(modules) { globalThis[MODULES] = Object.freeze({...modules, ...globalThis[MODULES]}); }
+export function provideWasm(modules) {
+  if (!modules || typeof modules !== 'object' || Array.isArray(modules)) throw error('modules: {name: WebAssembly.Module}');
+  const proto = Object.getPrototypeOf(modules);
+  if (proto !== Object.prototype && proto !== null) throw error('modules: {name: WebAssembly.Module}');
+  for (const sym of Object.getOwnPropertySymbols(modules))
+    if (Object.prototype.propertyIsEnumerable.call(modules, sym)) throw error(`unknown module: ${String(sym)}`);
+  const clean = {};
+  for (const key of Object.keys(modules)) {
+    if (!Object.hasOwn(INTERFACES, key)) throw error(`unknown module: ${key}`);
+    const value = modules[key];
+    if (value === undefined) continue;
+    if (!(value instanceof WebAssembly.Module)) throw error(`${key}: WebAssembly.Module`);
+    clean[key] = value;
+  }
+  if (Object.keys(clean).length) globalThis[MODULES] = Object.freeze({...clean, ...globalThis[MODULES]});
+}
 let taken = null;
 const take = () => {
   const given = globalThis[MODULES];
@@ -26,9 +41,8 @@ export function configureModules(modules) {
     let imports, exports;
     try { imports = WebAssembly.Module.imports(module); exports = WebAssembly.Module.exports(module); }
     catch { throw error(`${name}: WebAssembly.Module`); }
-    const importedMemory = name === 'kernels' || name === 'general';
     if (interfaceOf(exports) !== INTERFACES[name] ||
-        (importedMemory ? imports.length !== 1 || imports[0].module !== 'env' || imports[0].name !== 'memory' || imports[0].kind !== 'memory' : imports.length !== 0))
+        imports.length !== 1 || imports[0].module !== 'env' || imports[0].name !== 'memory' || imports[0].kind !== 'memory')
       throw error(`${name}: interface mismatch`);
     if (supplied.has(name) && supplied.get(name) !== module || used.has(name) && used.get(name) !== module)
       throw error(`${name}: already configured`);
@@ -37,9 +51,27 @@ export function configureModules(modules) {
   configured = true;
 }
 
-export function suppliedWasm() {
+export function seedModules(modules) {
+  if (!modules || typeof modules !== 'object' || Array.isArray(modules)) return;
+  for (const [name, module] of Object.entries(modules)) {
+    if (!Object.hasOwn(INTERFACES, name) || supplied.has(name) || used.has(name)) continue;
+    try {
+      const imports = WebAssembly.Module.imports(module), exports = WebAssembly.Module.exports(module);
+      if (interfaceOf(exports) === INTERFACES[name] &&
+          imports.length === 1 && imports[0].module === 'env' && imports[0].name === 'memory' && imports[0].kind === 'memory')
+        supplied.set(name, module);
+    } catch {}
+  }
+}
+
+export function suppliedWasm(onlyConfigured = true) {
   take();
-  return configured ? Object.freeze(Object.fromEntries(supplied)) : undefined;
+  if (onlyConfigured) return configured ? Object.freeze(Object.fromEntries(supplied)) : undefined;
+  const all = {};
+  let any = false;
+  for (const [name, module] of supplied) if (module && Object.hasOwn(INTERFACES, name)) { all[name] = module; any = true; }
+  for (const [name, module] of used) if (module && !all[name] && Object.hasOwn(INTERFACES, name)) { all[name] = module; any = true; }
+  return any ? Object.freeze(all) : undefined;
 }
 export const hasWasmModule = name => (take(), supplied.has(name));
 const compiling = new Map(), failures = new Map();

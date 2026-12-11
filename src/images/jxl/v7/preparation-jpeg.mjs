@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {dimensions, fail} from './primitives.mjs';
 import {SIGNATURE, boxes, RECONSTRUCTION} from '../container.mjs';
-import {useJpegDisplay} from './result.mjs';
+import {useJpegDisplay} from './result-record.mjs';
 import {carried, stage, PASSED} from '../step-journal.mjs';
 import {exifOrientation} from '../exif-orientation.mjs';
 
@@ -40,8 +40,9 @@ function geometryWindow(bytes, previous) {
   }
   while (!state.done && (state.at < stop || state.at >= length && pending())) {
     if (state.phase === 'entropy') {
-      while (state.at < stop && byte(state.at) !== 255) state.at++;
-      if (state.at < stop) { state.at++; state.phase = 'entropy-code'; }
+      const hit = window.indexOf(255, state.at - start);
+      if (hit < 0 || start + hit >= stop) { state.at = stop; break; }
+      state.at = start + hit + 1; state.phase = 'entropy-code';
       continue;
     }
     if (state.phase === 'marker') {

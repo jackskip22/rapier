@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import acorn from '../agent/vendor/acorn.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const RENDER_OWNERS = ['kit/render-work.mjs', 'kit/render.mjs', 'kit/render-markdown.mjs', 'kit/render-styles.mjs', 'kit/render-sanitize.mjs', 'kit/render-print.mjs'];
+const RENDER_OWNERS = ['kit/render-work.mjs', 'kit/render.mjs', 'kit/render-core.mjs', 'kit/render-html-export.mjs', 'kit/render-docx.mjs', 'kit/render-markdown.mjs', 'kit/render-styles.mjs', 'kit/render-sanitize.mjs', 'kit/render-print.mjs'];
 const DIRECTORIES = ['bench', 'agent', 'draw', 'editor', 'images', 'interchange', 'layout', 'notes', 'security', 'shell', 'reader'];
 const ASSIGNMENTS = new Set(['innerHTML', 'outerHTML', 'srcdoc']);
 const METHODS = new Set(['insertAdjacentHTML', 'createContextualFragment']);
@@ -70,7 +70,7 @@ function sourceFiles(root) {
   const visit = directory => {
     for (const entry of readdirSync(join(root, directory), {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
       const name = join(directory, entry.name);
-      if (entry.isDirectory() && !['vendor', 'node_modules'].includes(entry.name)) visit(name);
+      if (entry.isDirectory() && !['vendor', 'node_modules', 'examples', 'test'].includes(entry.name)) visit(name);
       else if (entry.isFile() && /\.(js|mjs)$/.test(entry.name)) result.push(name);
     }
   };

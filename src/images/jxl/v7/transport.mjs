@@ -32,7 +32,7 @@ function listen(target, type, callback) {
 }
 
 export function createTransport(host, checkResult) {
-  const {factory, module, maxPixels, helpers, retainInput, webgpu, workerStartupTimeout, complete, progress, schedule, running} = host;
+  const {factory, module, maxPixels, helpers, retainInput, pendingRoom, webgpu, workerStartupTimeout, complete, progress, schedule, running} = host;
   let thread = null, generation = 0, ended, failed;
   function stopThread(reason = Object.assign(error('JXL_WORKER', "worker: restart"), {[REPLACED]: true})) {
     const old = thread;
@@ -68,7 +68,7 @@ export function createTransport(host, checkResult) {
     if (!current.ready || !job.started || job.sent || job.settled || thread !== current || running.get(job.id) !== job) return;
     const bitmap = isBitmap(job.input);
     try {
-      current.worker.postMessage({id: job.id, operation: job.operation, input: job.input, options: job.options, ...(bitmap && {bitmap: true}), ...(job.onFrame && {frames: true}), maxPixels, helpers, webgpu, lane: job.lane, alone: job.alone}, [...transfers([job.input, job.options])]);
+      current.worker.postMessage({id: job.id, operation: job.operation, input: job.input, options: job.options, ...(bitmap && {bitmap: true}), ...(job.onFrame && {frames: true}), maxPixels, ...(pendingRoom && {maxPendingBytes: pendingRoom()}), helpers, webgpu, lane: job.lane, alone: job.alone, ...(typeof globalThis.__RAPIER_JXL_PHONE_GPU === 'boolean' && {onGpu: globalThis.__RAPIER_JXL_PHONE_GPU}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false && {smallPics: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false && {jpegRecomp: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_SCALE === false && {CHROMA_SCALE: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_DZ === false && {CHROMA_DZ: false})}, [...transfers([job.input, job.options])]);
       job.sent = true;
       job.input = job.options = null;
     } catch (reason) { try { complete(job, false, reason); } finally { stopThread(); } }
@@ -167,7 +167,7 @@ export function createTransport(host, checkResult) {
     const preparation = new Promise((resolve, reject) => {
       waiter.resolve = resolve; waiter.reject = reject;
       current.prepareWaiters.set(attempt, waiter);
-      try { current.worker.postMessage({prepare: operation, attempt, webgpu, helpers}); } catch (reason) { crash(current, reason); }
+      try { current.worker.postMessage({prepare: operation, attempt, webgpu, helpers, ...(typeof globalThis.__RAPIER_JXL_PHONE_GPU === 'boolean' && {onGpu: globalThis.__RAPIER_JXL_PHONE_GPU}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_SMALL_PICTURES === false && {smallPics: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_JPEG_RECOMPRESS === false && {jpegRecomp: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_SCALE === false && {CHROMA_SCALE: false}), ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_CHROMA_DZ === false && {CHROMA_DZ: false})}); } catch (reason) { crash(current, reason); }
     });
     current.preparations.set(operation, preparation);
     preparation.catch(() => { if (current.preparations.get(operation) === preparation) current.preparations.delete(operation); });

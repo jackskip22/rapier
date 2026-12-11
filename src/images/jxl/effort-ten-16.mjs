@@ -18,8 +18,8 @@ const COMPACT_RCT_SAFE = 16384;
 const STREAM_KEY_LIMIT = 1 << 20;
 const CHAINED = 42 * 22;
 
-const DEFAULT_WP = [16, 10, 7, 7, 7, 0, 0, 13, 12, 12, 12];
-const PRESETS_8 = [
+export const DEFAULT_WP = [16, 10, 7, 7, 7, 0, 0, 13, 12, 12, 12];
+export const PRESETS_8 = [
   DEFAULT_WP,
   [8, 8, 4, 0, 3, 23, 2, 13, 12, 12, 11],
   [10, 9, 7, 0, 0, 16, 9, 13, 12, 13, 12],
@@ -36,7 +36,7 @@ const PRESETS_16 = [
   [5, 5, 3, 2, 3, 4, 2, 13, 13, 12, 12],
   [20, 14, 9, 8, 9, 4, 2, 12, 12, 12, 12],
 ];
-const WP_MAX = [31, 31, 31, 31, 31, 31, 31, 15, 15, 15, 15];
+export const WP_MAX = [31, 31, 31, 31, 31, 31, 31, 15, 15, 15, 15];
 const BASE_WP_CUTS = [-160, -80, -40, -20, -10, -4, 0, 4, 10, 20, 40, 80, 160];
 
 const FULL_PROPS = [15, 9, 10, 11, 12, 13, 14, 4, 5, 6, 7, 8, 2, 3];
@@ -64,14 +64,15 @@ function optsFor16(pixels, stage4b, stage4c) {
   };
 }
 
-let zeroDistances = new Int32Array(0);
+let zeroDistances = null;
 function noCopies(n) {
-  if (zeroDistances.length < n) zeroDistances = new Int32Array(n);
+  if (!zeroDistances || zeroDistances.length < n) zeroDistances = new Int32Array(n);
   return zeroDistances.subarray(0, n);
 }
 
 const orderAsc = keys => Int32Array.from([...keys].sort((a, b) => a - b));
 const unpackSigned = u => (u & 1) ? -((u + 1) >>> 1) : (u >>> 1);
+const smoothOf = (tree, leaves, plane, w, h, pieceValue, pieceContext, classes = leaves.length) => ({kind: 'smooth', tree, leaves, classes, width: w, height: h, stride: w, origin: 0, plane, minimum: 4, count: w * h, pieceValue, pieceDistance: noCopies(w * h), pieceContext});
 
 function fillRct(planes, packed, stride, x0, y0, w, h, channels, rctType) {
   const base = rctType >= CHAINED ? rctType - CHAINED : rctType;
@@ -111,7 +112,7 @@ function scaledWpCuts(planes, scale16) {
   return Int32Array.from(BASE_WP_CUTS, c => c * mul);
 }
 
-function wpStripCost(planes, width, wp, strips, cuts) {
+export function wpStripCost(planes, width, wp, strips, cuts) {
   let bits = 0;
   for (const plane of planes) {
     const {bins, raw} = captureCustomWeightedBins(plane, width, plane.length / width, wp, strips, cuts);
@@ -299,10 +300,7 @@ function wide32IntervalModel(plane32, w, h) {
     }
     contexts[i] = finalCuts.length - lo;
   }
-  return {
-    kind: 'smooth', tree, leaves, classes: leaves.length, width: w, height: h, stride: w, origin: 0,
-    plane: plane32, minimum: 4, count: n, pieceValue: Int32Array.from(residuals), pieceDistance: noCopies(n), pieceContext: contexts,
-  };
+  return smoothOf(tree, leaves, plane32, w, h, Int32Array.from(residuals), contexts);
 }
 
 function build16PlaneModel(plane, w, h, baseOpts, refEntries, wp, allowOffsets) {
@@ -316,7 +314,7 @@ function build16PlaneModel(plane, w, h, baseOpts, refEntries, wp, allowOffsets) 
   if (minV === 0 && maxV === 0) {
     const lf = Object.assign(leaf(0, 0, 1), {local: 0});
     return {
-      model: {kind: 'smooth', tree: lf, leaves: [lf], classes: 1, width: w, height: h, stride: w, origin: 0, plane, minimum: 4, count: n, pieceValue: new Int32Array(n), pieceDistance: noCopies(n), pieceContext: new Uint8Array(n)},
+      model: smoothOf(lf, [lf], plane, w, h, new Int32Array(n), new Uint8Array(n)),
       ref: {plane16: plane instanceof Int16Array ? plane : new Int16Array(n), shift: 0},
     };
   }
@@ -332,18 +330,10 @@ function build16PlaneModel(plane, w, h, baseOpts, refEntries, wp, allowOffsets) 
     const learned = learnTree(p16, w, h, {...baseOpts, references: validRefs, wp}, answer);
     let model;
     if (learned) {
-      model = {
-        kind: 'smooth', tree: learned.tree, leaves: learned.leaves, classes: learned.classes,
-        width: w, height: h, stride: w, origin: 0, plane: p16, minimum: 4, count: n,
-        pieceValue: learned.values, pieceDistance: noCopies(n), pieceContext: learned.contexts,
-      };
+      model = smoothOf(learned.tree, learned.leaves, p16, w, h, learned.values, learned.contexts, learned.classes);
     } else if (wp) {
       const lf = Object.assign(leaf(6, 0, 1), {local: 0});
-      model = {
-        kind: 'smooth', tree: lf, leaves: [lf], classes: 1,
-        width: w, height: h, stride: w, origin: 0, plane: p16, minimum: 4, count: n,
-        pieceValue: Int32Array.from(answer.residuals), pieceDistance: noCopies(n), pieceContext: new Uint8Array(n),
-      };
+      model = smoothOf(lf, [lf], p16, w, h, Int32Array.from(answer.residuals), new Uint8Array(n));
     } else {
       model = weightedTrees(p16, w, h, [0])[0];
     }
@@ -360,7 +350,6 @@ function build16PlaneModel(plane, w, h, baseOpts, refEntries, wp, allowOffsets) 
     const answer = {residuals, properties};
     const usableRefs = [];
     for (const r of refEntries) { if (!r) break; usableRefs.push(r); }
-    const refPlanes16 = usableRefs.map(r => r.plane16);
     const refShifts = usableRefs.map(r => r.shift);
     const maxNodes = Math.min(baseOpts.nodes, 247 + Math.floor(n / 16));
     const shiftedOpts = {
@@ -387,11 +376,7 @@ function build16PlaneModel(plane, w, h, baseOpts, refEntries, wp, allowOffsets) 
         values[x] = packSigned(p32[x] - p32[x - 1]);
         contexts[x] = row0Ctx;
       }
-      model = {
-        kind: 'smooth', tree, leaves, classes: cornerCtx + 1,
-        width: w, height: h, stride: w, origin: 0, plane: p32, minimum: 4, count: n,
-        pieceValue: values, pieceDistance: noCopies(n), pieceContext: contexts,
-      };
+      model = smoothOf(tree, leaves, p32, w, h, values, contexts, cornerCtx + 1);
     } else {
       model = wide32IntervalModel(p32, w, h);
     }
@@ -416,12 +401,7 @@ function safeWriteStream(w, models, ans, opts) {
   }
 }
 
-function ansConfigFor(stage4b, stage4c) {
-  if (stage4b && stage4c) return {...CAPTURE_ANS, extra: writeCrossChannelAnsWide};
-  if (stage4c) return {...CAPTURE_ANS, extra: writeCrossChannelAns};
-  if (stage4b) return {...CAPTURE_ANS, extra: writeCrossChannelAnsWide};
-  return CAPTURE_ANS;
-}
+const ansConfigFor = (b, c) => b ? {...CAPTURE_ANS, extra: writeCrossChannelAnsWide} : c ? {...CAPTURE_ANS, extra: writeCrossChannelAns} : CAPTURE_ANS;
 
 function scanDistinctChannels(words, channels, colour, limit) {
   const n = words.length >> 2;
@@ -492,6 +472,11 @@ function applyRct32(words, gw, gh, channels, colour, rctType) {
   return planes;
 }
 
+const buildAllModels = (planes, gw, gh, opts, wp, allowOff) => {
+  const models = [], refs = [];
+  for (let c = 0; c < planes.length; c++) { const b = build16PlaneModel(planes[c], gw, gh, opts, refs.slice().reverse(), wp, allowOff); models.push(b.model); refs.push(b.ref); }
+  return models;
+};
 function writeSectionFromModels(models, metaModels, transforms, wpValues, isGlobal, ansTools, tryRunsBoth = false) {
   const writeOnce = runs => {
     const w = new BitWriter(4096);
@@ -538,12 +523,7 @@ function encodeGroup16Candidate(rectWords, gw, gh, shape, stages, mode, globalCo
           planes.push(p32);
         }
       }
-      const models = [], refs = [];
-      for (let c = 0; c < channels; c++) {
-        const built = build16PlaneModel(planes[c], gw, gh, learnOpts, refs.slice().reverse(), null, stage4d);
-        models.push(built.model);
-        refs.push(built.ref);
-      }
+      const models = buildAllModels(planes, gw, gh, learnOpts, null, stage4d);
       return {
         bytes: writeSectionFromModels(models, metaModels, palTransforms, null, isGlobal, ansTools, false),
         choice: {transforms: palTransforms, wp: null},
@@ -575,12 +555,7 @@ function encodeGroup16Candidate(rectWords, gw, gh, shape, stages, mode, globalCo
       if (rctType && packed) fillRct(planes, packed, gw, 0, 0, gw, gh, channels, rctType);
       else for (let c = 0; c < channels; c++) planes[c].set(comp.indices[c]);
 
-      const models = [], refs = [];
-      for (let c = 0; c < channels; c++) {
-        const built = build16PlaneModel(planes[c], gw, gh, learnOpts, refs.slice().reverse(), null, stage4d);
-        models.push(built.model);
-        refs.push(built.ref);
-      }
+      const models = buildAllModels(planes, gw, gh, learnOpts, null, stage4d);
       const transforms = [...palTransforms, ...rctTransforms(rctBegin, rctType)];
       const bytes = writeSectionFromModels(models, metaModels, transforms, null, isGlobal, ansTools, false);
       if (!bestBytes || bytes.length < bestBytes.length) {
@@ -594,12 +569,7 @@ function encodeGroup16Candidate(rectWords, gw, gh, shape, stages, mode, globalCo
     if (winningPlanes && (stage4b || stage4c)) {
       const customWp = searchWpParameters(winningPlanes.slice(0, colour), gw, gh, stage4b, stage4c);
       if (customWp) {
-        const models = [], refs = [];
-        for (let c = 0; c < channels; c++) {
-          const built = build16PlaneModel(winningPlanes[c], gw, gh, learnOpts, refs.slice().reverse(), customWp, stage4d);
-          models.push(built.model);
-          refs.push(built.ref);
-        }
+        const models = buildAllModels(winningPlanes, gw, gh, learnOpts, customWp, stage4d);
         const transforms = [...palTransforms, ...rctTransforms(rctBegin, winningRct)];
         const bytes = writeSectionFromModels(models, metaModels, transforms, customWp.values, isGlobal, ansTools, false);
         if (bytes.length < bestBytes.length) {
@@ -656,12 +626,7 @@ function encodeGroup16Candidate(rectWords, gw, gh, shape, stages, mode, globalCo
     let bestBytes = null, bestChoice = null;
     for (const rctType of rctList) {
       const planes32 = applyRct32(rectWords, gw, gh, channels, colour, rctType);
-      const models = [], refs = [];
-      for (let c = 0; c < channels; c++) {
-        const built = build16PlaneModel(planes32[c], gw, gh, learnOpts, refs.slice().reverse(), null, stage4d);
-        models.push(built.model);
-        refs.push(built.ref);
-      }
+      const models = buildAllModels(planes32, gw, gh, learnOpts, null, stage4d);
       const transforms = rctTransforms(0, rctType);
       const bytes = writeSectionFromModels(models, [], transforms, null, isGlobal, ansTools, false);
       if (!bestBytes || bytes.length < bestBytes.length) {
@@ -742,11 +707,7 @@ function stepTableMeta(count, step) {
   for (let i = 1; i < count; i++) { values[i] = packSigned(1); contexts[i] = 1; }
   const l0 = Object.assign(leaf(0, 0, 1), {local: 0});
   const l1 = Object.assign(leaf(1, 0, step), {local: 1});
-  return {
-    kind: 'smooth', tree: split(3, 0, l1, l0), leaves: [l0, l1], classes: 2,
-    width: count, height: 1, stride: count, origin: 0, plane: new Int32Array(count),
-    minimum: 4, count, pieceValue: values, pieceDistance: noCopies(count), pieceContext: contexts,
-  };
+  return smoothOf(split(3, 0, l1, l0), [l0, l1], new Int32Array(count), count, 1, values, contexts);
 }
 
 function writeAddFrameHeader(w, {alpha = false, shift = 3}) {
@@ -855,12 +816,7 @@ function encodeBitPlaneSplit(data, width, height, shape, samples, stages, k) {
         }
       }
       const wp = (stages.stage4b || stages.stage4c) ? searchWpParameters(planes.slice(0, colour), gw, gh, stages.stage4b, stages.stage4c) : null;
-      const models = [], refs = [];
-      for (let c = 0; c < channels; c++) {
-        const built = build16PlaneModel(planes[c], gw, gh, learnOpts, refs.slice().reverse(), wp, true);
-        models.push(built.model);
-        refs.push(built.ref);
-      }
+      const models = buildAllModels(planes, gw, gh, learnOpts, wp, true);
       const transforms = [...pTrans, ...rctTransforms(rctBegin, rctType)];
       const sec = writeSectionFromModels(models, mModels, transforms, wp?.values ?? null, isGlobal, ansTools, false);
       if (!bestSec || sec.length < bestSec.length) bestSec = sec;
@@ -900,10 +856,7 @@ function encodeBitPlaneSplit(data, width, height, shape, samples, stages, k) {
       const pv = new Int32Array(gn), ctx = new Uint8Array(gn);
       for (let i = 0; i < gn; i++) pv[i] = packSigned(packedLo[i * 4 + from]);
       const lf = Object.assign(leaf(0, 0, 1), {local: 0});
-      return {
-        kind: 'smooth', tree: lf, leaves: [lf], classes: 1, width: gw, height: gh, stride: gw, origin: 0,
-        plane: new Int16Array(gn), minimum: 4, count: gn, pieceValue: pv, pieceDistance: noCopies(gn), pieceContext: ctx,
-      };
+      return smoothOf(lf, [lf], new Int16Array(gn), gw, gh, pv, ctx);
     });
     let bestSec = writeSectionFromModels(zeroModels, [], [], null, isGlobal, ansTools, true);
 
@@ -921,12 +874,7 @@ function encodeBitPlaneSplit(data, width, height, shape, samples, stages, k) {
       nodes: Math.min(127, learnOpts.nodes),
       predictors: [0, 5, 6, 1, 2, 3, 4],
     };
-    const treeModels = [], loRefs = [];
-    for (let c = 0; c < channels; c++) {
-      const built = build16PlaneModel(planesLo[c], gw, gh, loOpts, loRefs.slice().reverse(), null, true);
-      treeModels.push(built.model);
-      loRefs.push(built.ref);
-    }
+    const treeModels = buildAllModels(planesLo, gw, gh, loOpts, null, true);
     const secTree = writeSectionFromModels(treeModels, [], rctTransforms(0, rctLo), null, isGlobal, ansTools, false);
     if (secTree.length < bestSec.length) bestSec = secTree;
     return bestSec;

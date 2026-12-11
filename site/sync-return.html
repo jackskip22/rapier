@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Rapier Sync</title>
-<!-- Where Dropbox, OneDrive and Cloudflare send Rapier Sync's sign-in (tools/app-links.mjs). A verified App Link opens the
+<!-- Where GitHub, Dropbox, OneDrive and Cloudflare send Rapier Sync's sign-in (tools/app-links.mjs). A verified App Link opens the
      app before this page loads. If it shows anyway, the sign-in's one-time code leaves the address bar at once and only
      the "open rapier sync" link, addressed to that one app, carries it on. -->
 <style>
@@ -26,8 +26,29 @@ a[hidden] { display: none; }
 (() => {
   const query = location.search, path = location.pathname, said = document.getElementById('said'), open = document.getElementById('open');
   if (query) history.replaceState(null, '', path);
-  if (!/^\/sync\/(dropbox|onedrive|cloudflare)$/.test(path) || !query) { said.textContent = 'Start the sign-in again in Rapier Sync.'; return; }
-  if (!/\bAndroid\b/.test(navigator.userAgent)) { said.textContent = 'Open this sign-in on the phone that has Rapier Sync.'; return; }
+  if (path === '/sync/github' && location.origin === 'https://rapier.website' && query) {
+    // Website sign-in belongs to the existing same-tab session owner in /notes. Only a matching,
+    // unexpired pending proof can carry the return there; no code appears in the navigation URL.
+    try {
+      const params = new URLSearchParams(query), state = params.get('state'), prefix = 'rapier:provider:pending', matches = [];
+      if (state && params.getAll('state').length === 1) for (let at = 0; at < sessionStorage.length; at++) {
+        const key = sessionStorage.key(at); if (!key.startsWith(prefix)) continue;
+        let pending; try { pending = JSON.parse(sessionStorage.getItem(key)); } catch (_) { continue; }
+        if (pending?.provider === 'github' && pending.state === state && pending.redirectUri === 'https://rapier.website/sync/github' &&
+          ['install', 'authorize'].includes(pending.phase) && Number.isFinite(pending.at) && Date.now() - pending.at >= -60000 && Date.now() - pending.at <= 600000) matches.push(key);
+      }
+      if (matches.length === 1) {
+        const key = 'rapier:github:return' + matches[0].slice(prefix.length), record = JSON.stringify({search: query, callback: 'https://rapier.website/sync/github'});
+        sessionStorage.setItem(key, record);
+        if (sessionStorage.getItem(key) === record) { location.replace('/notes'); return; }
+      }
+    } catch (_) {}
+  }
+  if (!/^\/sync\/(github|dropbox|onedrive|cloudflare)$/.test(path) || !query) { said.textContent = 'Start the sign-in again in Rapier Sync.'; return; }
+  if (!/\bAndroid\b/.test(navigator.userAgent)) {
+    said.textContent = path === '/sync/github' ? 'Start the sign-in again in Rapier Notes, or open it on the phone that has Rapier Sync.' : 'Open this sign-in on the phone that has Rapier Sync.';
+    return;
+  }
   open.href = 'intent://' + location.host + path + query + '#Intent;scheme=https;package=app.rapier.sync;end';
   open.hidden = false;
 })();

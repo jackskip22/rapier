@@ -57,6 +57,6 @@ export function expandPhotoRegions(data, width, height, regions, masked = false)
       while(r.y1<r.y+r.height&&borderLine(r.x0,r.y1,r.x1-1,r.y1,bottom))r.y1++;
     }
   }
-  return out.map(r => ({x: r.x0, y: r.y0, width: r.x1 - r.x0, height: r.y1 - r.y0}));
+  return out.map(r => ({x: r.x0, y: r.y0, width: r.x1 - r.x0, height: r.y1 - r.y0})).filter(r => r.width > 0 && r.height > 0);
 }
 

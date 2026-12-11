@@ -3,6 +3,7 @@ import {LIMITS} from './limits.mjs';
 import {ceilLog2, complete} from './bits.mjs';
 import {unit, stage, journaling, journalTool, sliceBytes} from './step-journal.mjs';
 import {canonicalCodes} from './prefix.mjs';
+import {iccContextOf} from './icc-profile.mjs';
 import {LOG_LENGTHS, LOG_CODES, reverseAlias} from './ans-core.mjs';
 import {ZIGZAG} from './jpeg-tables.mjs';
 import {zeroDensityContext} from './dct8-contexts.mjs';
@@ -270,8 +271,6 @@ function entropyReader(model, r, values, multiplier = 0) {
 }
 function entropy(r, contexts, options) { return entropyReader(entropyModel(r, contexts, options), r, options.values, options.multiplier); }
 
-const iccKind1 = b => (b >= 97 && b <= 122) || (b >= 65 && b <= 90) ? 0 : (b >= 48 && b <= 57) || b === 46 || b === 44 ? 1 : b === 0 ? 2 : b === 1 ? 3 : b < 16 ? 4 : b === 255 ? 6 : b > 240 ? 5 : 7;
-const iccKind2 = b => (b >= 97 && b <= 122) || (b >= 65 && b <= 90) ? 0 : (b >= 48 && b <= 57) || b === 46 || b === 44 ? 1 : b < 16 ? 2 : b > 240 ? 3 : 4;
 function iccEntropyHeader(r) {
   const start = r.bit, form = r.read(2);
   let size = form === 1 ? r.read(4) + 1 : form === 2 ? r.read(8) + 17 : form === 3 ? r.read(12) : 0;
@@ -285,7 +284,7 @@ function iccEntropyPart(r, code, header, from, previous, older) {
   const bytes = new Uint8Array(Math.min(65536, header.size - from));
   for (let at = 0, i = from; at < bytes.length; at++, i++) {
     if (i && i % 65536 === 0) requireJPEG(i <= (r.bit - header.start) * 32);
-    const value = code.read(i <= 128 ? 0 : 1 + iccKind1(previous) + iccKind2(older) * 8);
+    const value = code.read(iccContextOf(i, previous, older));
     requireJPEG(value < 256); bytes[at] = value; older = previous; previous = value;
   }
   return {bytes, previous, older, bit: r.bit};

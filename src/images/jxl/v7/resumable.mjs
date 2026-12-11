@@ -2,7 +2,8 @@
 import './engines.mjs';
 import {createJournalStepper} from '../resumable-journal.mjs';
 import {encodeData, decodeData} from '../resumable-data.mjs';
-import {verbSteps, fileSize} from './verb-steps-driver.mjs';
+import {verbSteps} from './verb-steps-driver.mjs';
+import {headSize} from './head-size.mjs';
 import {tools} from './resumable-tools.mjs';
 import {sha256Start, sha256Update, sha256Finish} from '../sha256.mjs';
 import {BUILD_VERSION} from '../build-version.mjs';
@@ -15,6 +16,7 @@ import {configuredDecoder, DECODER_SNAPSHOT} from '../decoder-setting.mjs';
 import {pixelResultInSteps, restoredInSteps, outputDigest, storedVerificationSteps} from './verify-steps.mjs';
 import {journaled} from '../step-journal.mjs';
 import {WORKER_ADMISSION} from './worker-admission-table.mjs';
+import {bitmapReadable} from './canvas-2d.mjs';
 
 const STEPS = Symbol.for('rapier-jxl.steps'), steppers = new WeakMap();
 const STRAIGHT_MARGIN = 1.25;
@@ -142,7 +144,7 @@ export async function start(params) {
     const {checkpoint, parts} = await stepper.start({source: input, options, verify: !!verify, admit});
     if (checkpoint.source.kind === 'decode' && !decoder?.decode) throw fail('JXL_PLATFORM', "decoder: configureDecoder(decode) with decode from jpegxl/decode");
     const planOptions = checkpoint.plan.options ?? options, fidelity = planOptions.fidelity;
-    const canReadJpegPixels = (typeof createImageBitmap === 'function' && typeof OffscreenCanvas === 'function') ||
+    const canReadJpegPixels = bitmapReadable() ||
       typeof decoder?.recompress?.[Symbol.for('rapier-jxl.jpeg.pixels')] === 'function';
     if (checkpoint.source.kind === 'file' && /^(encode|fit|variants):/.test(steps.id) &&
         (fidelity !== 'exact' && fidelity?.quality !== 100 || planOptions.jpeg === 'pixels') && !canReadJpegPixels) {
@@ -231,7 +233,9 @@ function admission(steps, options, width, height, straight = false, kind, memory
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) return {admitted: false, measured: null};
   const fidelity = options?.fidelity, exact = fidelity === 'exact' || fidelity?.quality === 100;
   const upload = steps.id === 'encode:rapier-jxl/upload' || steps.id === 'fit:rapier-jxl/upload';
-  const key = upload || steps.id === 'encode:rapier-jxl' || steps.id === 'fit:rapier-jxl' ? `${steps.id} ${exact ? 'exact' : 'lossy'}`
+  const tenStep = steps.id === 'encode:rapier-jxl/max';
+  const baseId = tenStep ? 'encode:rapier-jxl' : steps.id;
+  const key = upload || tenStep || baseId === 'encode:rapier-jxl' || baseId === 'fit:rapier-jxl' ? `${baseId} ${exact ? 'exact' : 'lossy'}`
     : steps.id === 'verify' ? `verify ${options?.result?.kept === 'jpeg-bytes' ? 'jpeg' : 'pixels'}` : steps.id;
   const efforts = WORKER_ADMISSION[kind === 'decode' ? key + ' decode' : key], rows = efforts?.any ?? efforts?.[options?.effort ?? (upload ? 3 : 7)] ?? [], pixels = width * height;
   for (const row of rows) {
@@ -258,38 +262,9 @@ function memoryAdmission(steps, io, memoryBytes) {
     }
     const shape = size ? `${size.width}x${size.height} (${size.width * size.height} pixels)` : 'a picture with dimensions beyond its first 65536 bytes';
     const measuredSource = !plan.verify && source.kind === 'file' &&
-      (steps.id === 'jpeg:recompress' ? format === 'jpeg420' : /^(encode|fit):rapier-jxl(?:\/upload)?$/.test(steps.id) && format === 'png8');
+      (steps.id === 'jpeg:recompress' ? format === 'jpeg420' : /^(?:encode:rapier-jxl(?:\/(?:upload|max))?|fit:rapier-jxl(?:\/upload)?)$/.test(steps.id) && format === 'png8');
     const row = measuredSource && size && admission(steps, plan.options ?? plan, size.width, size.height, false, source.kind, memoryBytes);
     if (!row?.admitted) throw fail('JXL_MEMORY', `${shape}: memoryBytes ${memoryBytes}; ` +
       (row?.measured ? `${row.measured.pixels} pixels: ${Math.ceil(row.measured.estimate * 1.1 + MEMORY_HOST_BYTES)} bytes needed` : 'no measured bound'));
   };
-}
-function headSize(b) {
-  const u16 = i => b[i] << 8 | b[i + 1], u32 = i => (u16(i) * 65536 + u16(i + 2));
-  if (b.length >= 24 && u32(0) === 0x89504e47 && u32(4) === 0x0d0a1a0a && u32(12) === 0x49484452) return {width: u32(16), height: u32(20)};
-  if (b[0] === 0xff && b[1] === 0xd8) {
-    for (let at = 2; at + 9 <= b.length;) {
-      if (b[at] !== 0xff) return null;
-      const m = b[at + 1];
-      if (m === 0xff) { at++; continue; }
-      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return {
-        width: u16(at + 7), height: u16(at + 5),
-        jpeg420: m === 0xc0 && at + 19 <= b.length && u16(at + 2) === 17 && b[at + 4] === 8 && b[at + 9] === 3 &&
-          b[at + 11] === 0x22 && b[at + 14] === 0x11 && b[at + 17] === 0x11,
-      };
-      if (m === 0xd9 || m === 0xda) return null;
-      at += 2 + u16(at + 2);
-    }
-    return null;
-  }
-  if (!(b[0] === 0xff && b[1] === 0x0a)) for (let at = 0; at + 8 <= b.length;) {
-    let length = u32(at), body = at + 8;
-    const type = u32(at + 4);
-    if (length === 1) { if (at + 16 > b.length) return null; length = u32(at + 8) * 4294967296 + u32(at + 12); body += 8; }
-    if (type === 0x6a786c63) return fileSize(b.subarray(body));
-    if (type === 0x6a786c70) return fileSize(b.subarray(body + 4));
-    if (!length || length < body - at) return null;
-    at += length;
-  }
-  return fileSize(b);
 }

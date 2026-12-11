@@ -240,25 +240,10 @@
 				"kind": "static-template",
 				"reason": "button.innerHTML is a fixed inline SVG chevron string, no interpolated content."
 			},
-			"_rapierWillPopoverOpen": {
-				"count": 1,
-				"kind": "static-template",
-				"reason": "Dialog markup is built from the internal _RAPIER_PROTECTION_CHOICES/_RAPIER_WILL_LAW_GLYPH constants; the user's free-text intent is set via input.value, never concatenated into HTML."
-			},
 			"_rapierApplyExactNestedLink": {
 				"count": 3,
 				"kind": "sanitized-document",
 				"reason": "live.innerHTML is set from plan.html (a round-trip-verified renderBlock() serialization) or, on fallback, renderBlock(beforeRaw) directly; both sanitized."
-			},
-			"_openFieldDialog": {
-				"count": 1,
-				"kind": "static-template",
-				"reason": "Dialog markup is built with _escHtml/_escAttr escaping every interpolated field label/value/placeholder."
-			},
-			"_openLinkDialog": {
-				"count": 1,
-				"kind": "static-template",
-				"reason": "Dialog markup is a fixed template with only _escHtml(title) interpolated."
 			},
 			"_rapierWriteFormattedClipboard": {
 				"count": 1,
@@ -270,65 +255,10 @@
 				"kind": "sanitized-document",
 				"reason": "main.innerHTML = artifact.bodyHtml, which is styledRoot.innerHTML captured immediately after _rapierBuildArtifact's sanitizeRapierHtml('export') pass."
 			},
-			"_rapierEnsureImageUi": {
-				"count": 2,
-				"kind": "static-template",
-				"reason": "Both the image toolbar and lightbox innerHTML are fixed constant SVG/button strings, built once and cached."
-			},
 			"_rangeInsertHTML": {
 				"count": 1,
 				"kind": "static-template",
 				"reason": "Only caller builds '<a href=\"'+escaped+'\">'+text.replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</a>' -- href is %22-escaped and link text is &lt;/&gt;-escaped before concatenation."
-			},
-			"_normalizeStyleFormatting": {
-				"count": 1,
-				"kind": "sanitized-document",
-				"reason": "Only caller (_rapierPreparePasteHtml) passes `clean`, the result of sanitizeRapierHtml(html,'paste'), before this function trims wrapper markup."
-			},
-			"_isHtmlInlineSafe": {
-				"count": 1,
-				"kind": "probe",
-				"reason": "Detached div parses htmlString (always _rapierPreparePasteHtml's DOMPurify-'paste'-sanitized output at its call sites) only to count/query element shapes; never attached to the page."
-			},
-			"_hasRealInlineFormatting": {
-				"count": 1,
-				"kind": "probe",
-				"reason": "Detached div parses already-sanitized paste HTML only to query for inline-formatting tags; never attached to the page."
-			},
-			"_stripBrowserPasteWrapper": {
-				"count": 2,
-				"kind": "sanitized-document",
-				"reason": "Only caller (_rapierPreparePasteHtml) invokes this after sanitizeRapierHtml(html,'paste'); both sites (initial parse and the unwrap loop) operate on that already-sanitized markup in a detached div."
-			},
-			"cloneFull": {
-				"count": 1,
-				"kind": "sanitized-document",
-				"reason": "div.innerHTML = el.innerHTML copies an already-live (previously sanitized/rendered) block element's markup into a detached scratch node; the scratch tree is re-sanitized via sanitizeRapierHtml('render') before use."
-			},
-			"fullBlockClone": {
-				"count": 3,
-				"kind": "sanitized-document",
-				"reason": "div.innerHTML is set from the live editable element's innerHTML or renderBlock(b.raw), both sanitized/already-rendered; the assembled scratch tree is re-sanitized via sanitizeRapierHtml('render') before use."
-			},
-			"_rapierRenderPastePlan": {
-				"count": 1,
-				"kind": "probe",
-				"reason": "scratch.innerHTML = the caret block's renderBlock output (sanitized), with and without a caret mark written into its source, in a detached div used only to find the caret's text offset; never attached."
-			},
-			"_rapierPreparePastePlan": {
-				"count": 1,
-				"kind": "probe",
-				"reason": "scratch.innerHTML = the caret block's renderBlock output (sanitized), with and without a caret mark written into its source, in a detached div used only to find the caret's text offset; never attached."
-			},
-			"_rapierCommandGlyph": {
-				"count": 1,
-				"kind": "static-template",
-				"reason": "glyph.innerHTML = _rapierCommandIconMarkup(source.icon) is looked up from the internal _RAPIER_COMMAND_ICONS constant table, gated by an `in` check."
-			},
-			"rapierOpenCommandPalette": {
-				"count": 1,
-				"kind": "static-template",
-				"reason": "overlay.innerHTML is a fixed constant dialog template with no interpolated document/user content."
 			},
 			"_rapierMergeableSurface": {
 				"count": 2,
@@ -339,21 +269,6 @@
 				"count": 2,
 				"kind": "sanitized-document",
 				"reason": "mergedRoot/suffix innerHTML are the .innerHTML values returned by _rapierMergeableSurface (already-sanitized block content), assembled in detached nodes before being parsed back to markdown."
-			},
-			"_rapierPasteTextIntoSource": {
-				"count": 1,
-				"kind": "sanitized-document",
-				"reason": "root.innerHTML = _rapierPreparePasteHtml(flavors.html), which sanitizes via sanitizeRapierHtml(html,'paste') before this assignment."
-			},
-			"_rapierChunkPasteHtml": {
-				"count": 1,
-				"kind": "untrusted-parse",
-				"reason": "template.innerHTML = source parses the raw, not-yet-sanitized clipboard HTML into a <template> element; template.content is inert (no script/style execution), and only text/outerHTML is read back for chunking before the real sanitizeRapierHtml('paste') pass runs on each chunk downstream."
-			},
-			"_rapierResolveLargeFlatPastePayload": {
-				"count": 1,
-				"kind": "sanitized-document",
-				"reason": "root.innerHTML = _rapierPreparePasteHtml(chunk), which sanitizes via sanitizeRapierHtml(chunk,'paste') before this assignment."
 			},
 			"_refreshCodeHighlight": {
 				"count": 3,
@@ -374,11 +289,6 @@
 				"count": 1,
 				"kind": "static-template",
 				"reason": "target.innerHTML is the line's text through _rapierCodeHtml or _rapierEscapeHtml, both escaping it before any span markup, wrapped via _rapierLineHtml."
-			},
-			"_rapierRenderCommandPalette": {
-				"count": 1,
-				"kind": "static-template",
-				"reason": "chevron.innerHTML is _rapierCommandIconMarkup('chevron-down'), a constant icon from the editor's own icon table; no document text."
 			},
 			"_rapierBlockNavigation": {
 				"count": 1,
@@ -410,7 +320,7 @@
 				"reason": "The shared Markdown parser's output is parsed into detached template.content to derive Word comment/revision ranges and style projections. The inert fragment is never attached or executed; the DOCX writer reads supported nodes and admits links and embedded image bytes through its existing owners."
 			}
 		},
-		"interchange/browser.js": {
+		"interchange/convert-import.js": {
 			"_rapierReadImportedDocument": {
 				"count": 1,
 				"kind": "untrusted-parse",
@@ -444,6 +354,11 @@
 				"count": 1,
 				"kind": "sanitized-document",
 				"reason": "el.innerHTML receives rapierRenderPreview()'s own output, which is sanitizeRapierHtml(md.render(...), 'export'); a hostile note's markup never reaches the card unsanitized, and card links have their href stripped before the element is attached."
+			},
+			"_rapierNotesDocThumbMake": {
+				"count": 1,
+				"kind": "sanitized-document",
+				"reason": "Parses rapierRenderPreview()'s own output (sanitizeRapierHtml(md.render(...), 'export')) in a detached DOMParser document and strips link href attributes before mounting the off-screen document-card thumbnail stage, which is removed in a finally block."
 			}
 		},
 		"reader/loader.js": {
@@ -482,7 +397,7 @@
 				"reason": "screen.innerHTML receives only the build's exact editor/ui.html first-screen span from the bounded, validated early styles envelope; no document, user or network text enters this mount."
 			}
 		},
-		"kit/render.mjs": {
+		"kit/render-core.mjs": {
 			"_rapierProjectStyledRootSteps": {
 				"count": 1,
 				"kind": "sanitized-document",
@@ -583,11 +498,6 @@
 				"count": 1,
 				"kind": "untrusted-parse",
 				"reason": "The HTML editor file is parsed into an inert template. Only the uniquely identified non-executable source and validated ledger/baseline carriers are read; no imported markup or script is attached or executed."
-			},
-			"_rapierShareQuoteCard": {
-				"count": 1,
-				"kind": "sanitized-document",
-				"reason": "The quote card's srcdoc carries the shared-page writer's sanitized body and stylesheet for the selected words, an escaped drawing data URL and fixed card rules. The iframe is sandboxed without scripts under a CSP admitting only data: images and fonts, and is removed when the picture is made."
 			}
 		},
 		"shell/plugin-loader.js": {
@@ -607,11 +517,6 @@
 				"count": 1,
 				"kind": "static-template",
 				"reason": "Fixed SVG/button markup plus the block's numeric id and numeric row/col stats; no document text is concatenated in."
-			},
-			"_rapierTabularPasteGrid": {
-				"count": 1,
-				"kind": "sanitized-document",
-				"reason": "root.innerHTML = _rapierPreparePasteHtml(html), sanitized via sanitizeRapierHtml(html,'paste') before this assignment."
 			}
 		},
 		"editor/find-controller.js": {
@@ -666,6 +571,137 @@
 				"count": 1,
 				"kind": "untrusted-parse",
 				"reason": "A dropped HTML file is parsed in a detached DOMParser document, which runs no script and loads nothing. Only the carried Rapier source's textContent, or the body's markup handed to the paste's own sanitizer (_rapierPreparePasteHtml), leaves it; no parsed node is inserted into the page."
+			}
+		},
+		"editor/navigator.js": {
+			"_sheetsCommandGlyph": {
+				"count": 1,
+				"kind": "static-template",
+				"reason": "glyph.innerHTML = _rapierCommandIconMarkup(source.icon) is looked up from the internal _RAPIER_COMMAND_ICONS constant table, gated by an `in` check."
+			},
+			"_sheetsOpenCommandPalette": {
+				"count": 1,
+				"kind": "static-template",
+				"reason": "overlay.innerHTML is a fixed constant dialog template with no interpolated document/user content."
+			},
+			"_sheetsRenderCommandPalette": {
+				"count": 1,
+				"kind": "static-template",
+				"reason": "chevron.innerHTML is _rapierCommandIconMarkup('chevron-down'), a constant icon from the editor's own icon table; no document text."
+			}
+		},
+		"editor/sheets.js": {
+			"_openFieldDialog": {
+				"count": 1,
+				"kind": "static-template",
+				"reason": "Dialog markup is built with _escHtml/_escAttr escaping every interpolated field label/value/placeholder."
+			},
+			"_openLinkDialog": {
+				"count": 1,
+				"kind": "static-template",
+				"reason": "Dialog markup is a fixed template with only _escHtml(title) interpolated."
+			}
+		},
+		"editor/feedback.js": {
+			"_rapierMountFeedbackOverlay": {
+				"count": 1,
+				"kind": "static-template",
+				"reason": "holder.innerHTML parses only the fixed static feedback dialog markup moved from editor/ui.html into an inert template; no user, document or network text enters this template."
+			}
+		},
+		"editor/paste.js": {
+			"_normalizeStyleFormatting": {
+				"count": 1,
+				"kind": "sanitized-document",
+				"reason": "Only caller (_rapierPreparePasteHtml) passes `clean`, the result of sanitizeRapierHtml(html,'paste'), before this function trims wrapper markup."
+			},
+			"_isHtmlInlineSafe": {
+				"count": 1,
+				"kind": "probe",
+				"reason": "Detached div parses htmlString (always _rapierPreparePasteHtml's DOMPurify-'paste'-sanitized output at its call sites) only to count/query element shapes; never attached to the page."
+			},
+			"_hasRealInlineFormatting": {
+				"count": 1,
+				"kind": "probe",
+				"reason": "Detached div parses already-sanitized paste HTML only to query for inline-formatting tags; never attached to the page."
+			},
+			"_stripBrowserPasteWrapper": {
+				"count": 1,
+				"kind": "sanitized-document",
+				"reason": "Detached div parses already-sanitized paste HTML when invoked with a string; wrapper unwrapping uses replaceChildren without re-parsing."
+			},
+			"_rapierTabularPasteGrid": {
+				"count": 1,
+				"kind": "sanitized-document",
+				"reason": "root.innerHTML = _rapierPreparePasteHtml(html), sanitized via sanitizeRapierHtml(html,'paste') before this assignment."
+			},
+			"_rapierPasteHtmlIntoSource": {
+				"count": 1,
+				"kind": "sanitized-document",
+				"reason": "root.innerHTML = _rapierPreparePasteHtml(flavors.html), which sanitizes via sanitizeRapierHtml(html,'paste') before this assignment."
+			},
+			"_rapierChunkPasteHtml": {
+				"count": 1,
+				"kind": "untrusted-parse",
+				"reason": "template.innerHTML = source parses the raw, not-yet-sanitized clipboard HTML into a <template> element; template.content is inert (no script/style execution), and only text/outerHTML is read back for chunking before the real sanitizeRapierHtml('paste') pass runs on each chunk downstream."
+			},
+			"_rapierResolveHtmlFlatPastePayload": {
+				"count": 1,
+				"kind": "sanitized-document",
+				"reason": "root.innerHTML = _rapierPreparePasteHtml(chunk), which sanitizes via sanitizeRapierHtml(chunk,'paste') before this assignment."
+			},
+			"cloneFull": {
+				"count": 1,
+				"kind": "sanitized-document",
+				"reason": "div.innerHTML = el.innerHTML copies an already-live (previously sanitized/rendered) block element's markup into a detached scratch node; the scratch tree is re-sanitized via sanitizeRapierHtml('render') before use."
+			},
+			"fullBlockClone": {
+				"count": 3,
+				"kind": "sanitized-document",
+				"reason": "div.innerHTML is set from the live editable element's innerHTML or renderBlock(b.raw), both sanitized/already-rendered; the assembled scratch tree is re-sanitized via sanitizeRapierHtml('render') before use."
+			},
+			"_rapierRenderPastePlan": {
+				"count": 1,
+				"kind": "probe",
+				"reason": "scratch.innerHTML = the caret block's renderBlock output (sanitized), with and without a caret mark written into its source, in a detached div used only to find the caret's text offset; never attached."
+			},
+			"_rapierPreparePastePlan": {
+				"count": 1,
+				"kind": "probe",
+				"reason": "scratch.innerHTML = the caret block's renderBlock output (sanitized), with and without a caret mark written into its source, in a detached div used only to find the caret's text offset; never attached."
+			},
+			"_rapierPreparePasteRoot": {
+				"count": 1,
+				"kind": "sanitized-document",
+				"reason": "root.innerHTML = clean parses the result of sanitizeRapierHtml(pictured,'paste') once into a detached template ownerDocument div for style normalization and wrapper stripping."
+			}
+		},
+		"editor/share-part.js": {
+			"_rapierShareQuoteCard": {
+				"count": 1,
+				"kind": "sanitized-document",
+				"reason": "The quote card's srcdoc carries the shared-page writer's sanitized body and stylesheet for the selected words, an escaped drawing data URL and fixed card rules. The iframe is sandboxed without scripts under a CSP admitting only data: images and fonts, and is removed when the picture is made."
+			}
+		},
+		"editor/imagetools.js": {
+			"_rapierEnsureImageUi": {
+				"count": 2,
+				"kind": "static-template",
+				"reason": "Both the image toolbar and lightbox innerHTML are fixed constant SVG/button strings, built once and cached."
+			}
+		},
+		"editor/agent-bar.js": {
+			"_rapierMountAgentNote": {
+				"count": 1,
+				"kind": "static-template",
+				"reason": "holder.innerHTML parses only the fixed static #agent-note markup moved from editor/ui.html into an inert template; no user, document or network text enters this template."
+			}
+		},
+		"editor/will-popover.js": {
+			"_rapierWillPopoverOpen": {
+				"count": 1,
+				"kind": "static-template",
+				"reason": "Dialog markup is built from the internal _RAPIER_PROTECTION_CHOICES/_RAPIER_WILL_LAW_GLYPH constants; the user's free-text intent is set via input.value, never concatenated into HTML."
 			}
 		}
 	}

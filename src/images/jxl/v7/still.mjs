@@ -1,38 +1,39 @@
-import {MEASURED_EFFORT} from '../effort-level.mjs';
-import {PHOTO_LEVELS} from '../photo-quality-table.mjs';
+import {HELPER_PIXELS} from '../e8-allcores.mjs';
+import {useWholeHelpers, warmWholeHelpers} from '../photo-look-meter.mjs';
+import {MEASURED_EFFORT, STILL_MEASURED_EFFORT} from '../effort-level.mjs';
 import {screenPhotoRegions} from '../screen-photo-regions.mjs';
 import {smallExactBeside, exactCandidate} from './exact-cap.mjs';
 import {resultOperation, resultReference, resultFacts} from './result-operation.mjs';
-import {FIT_BYTES, namedPicture, DEVICE_RAN, RESULT_REFERENCE} from './result-reference.mjs';
-import {seedLexer} from '../visual-lexer-plan.mjs';
+import {FIT_BYTES, namedPicture, DEVICE_RAN} from './result-reference.mjs';
+import {seedLexer, lexerQuantOn} from '../visual-lexer-plan.mjs';
+import {lowLexer} from '../look-table.mjs';
 import {withRenderingIntent} from './header-intent.mjs';
 import {effortJob, exactAnswer} from '../effort-job.mjs';
 import {EXACT_LADDER as DEEP} from '../exact-ladder.mjs';
 import {photoAnsSteps} from '../photo-v6-blocks.mjs';
 import {searchV6} from '../photo-v6-search.mjs';
 import {encodePhotoSteps, admitFeatures} from '../photo-advanced.mjs';
+import {encodeStillPhotoSteps} from '../photo-still-extras.mjs';
 import {inspectICC} from '../icc-profile.mjs';
 import {measuredFeatures} from './feature-photo.mjs';
 import {upsampledSamples} from './upsampling.mjs';
 import {scoreTarget} from './score-target.mjs';
 import {measuredFileSearch, withAnnounced} from './measured-search.mjs';
-import {EXACT, watchComposed, watchedSteps} from '../photo-shown.mjs';
-import {selectedYCbCrRGBA} from '../photo-whole-rebuild.mjs';
-import {ssimulacra2, ssimulacra2Reference} from '../ssimulacra2.mjs';
+import {watchedSteps} from '../photo-shown.mjs';
+import {ssimulacra2} from '../ssimulacra2.mjs';
 import {wholeRebuildMeasure} from '../photo-whole-rebuild.mjs';
 import {memoryPlan} from '../memory-plan.mjs';
-import {explicitShownMargin, wholePhotoTarget} from '../photo-whole-policy.mjs';
-import {smallPicture} from '../photo-v6-settings.mjs';
-import {measuredLook} from '../photo-quality-table.mjs';
-import {alphaRebuildMeasure} from '../photo-alpha-measure.mjs';
-import {captureFillClear} from '../capture-kernels.mjs';
-import {P3_TRANSFORM} from '../color-transform.mjs';
+import {explicitShownMargin} from '../photo-whole-policy.mjs';
 import {readPNG16} from '../source.mjs';
 import {orientSamples} from '../sample-transforms.mjs';
 import {compileCaptureKernels, captureExact} from '../capture-codec.mjs';
+import {prepareMeter} from '../unified-meter.mjs';
+import {prepareRebuildKernels} from '../rebuild-kernels.mjs';
+import {compileJpegKernels} from '../jpeg-kernels.mjs';
 import {coreSteps} from './instant.mjs';
 import {check, fail, declared, callers, progressOf, dimensions, preparedAlone, isBlob, abortable} from './primitives.mjs';
 import {drain, driveSteps, encodeOptions, callOptions, targetSource} from './common.mjs';
+import {FULL_MODULE_WORDS} from './options-table.mjs';
 import {spannedSteps} from '../photo-measured-steps.mjs';
 import {publicVocabulary} from './encode-options.mjs';
 import {parallelJob} from '../parallel-drive.mjs';
@@ -42,20 +43,35 @@ import {DRIVE} from './drive.mjs';
 import {takeFirstRegion, orderRegion, admitRegion} from './first-region.mjs';
 import {image, pixels} from './input.mjs';
 import {inspectPhone} from './phone-container.mjs';
-import {own, DEFAULT_INPUT_BYTES} from './ownership.mjs';
-import {withArenaLease} from '../call-scope.mjs';
+import {own, measure, HANDED, DEFAULT_INPUT_BYTES} from './ownership.mjs';
+import {arenaLeased, withArenaLease, dropTransientPools} from '../call-scope.mjs';
+import {CAPTURE_PROTECTION} from '../capture-protection.mjs';
+import {exactSignal, signalSpace} from '../color-signal.mjs';
+import {isFastLosslessPhoto, encodeFastLossless} from '../fast-lossless.mjs';
+import {headerOf} from '../icc-write.mjs';
+import {kernelsSupported, shrinkSharedKernels} from '../kernel-runtime.mjs';
+import {admitSmallHost} from '../memory-device.mjs';
+import {hasWasmModule} from '../wasm-modules.mjs';
 import {jpegPixels} from './jpeg-pixels.mjs';
 import {encodeBands, WHOLE} from './bands.mjs';
 import {needsBands} from './band-size.mjs';
 import {recodeBand} from './band-recode.mjs';
-import {ordinaryStillReader, predictedFacts} from './ordinary-still-policy.mjs';
-import {lowPhotoSteps, lowPhotoRoute} from './low-photo.mjs';
-import {textFloorEligible, textFloorSteps} from '../text-floor.mjs';
-import {lowIntentFacts, settledFacts, lowIntentEligible, LOW_INTENT_CALIBRATION} from './low-intent-quality.mjs';
+import {createStillWholeLowReader as ordinaryStillReader, stillWholeLowPredictedFacts as predictedFacts, stillWholeLowRoute} from './still-whole-low.mjs';
+import {lowPhotoSteps, lowPhotoRoute, encodeLowSplit, makeLowUpload, finishLowUpload, closeLowUpload, smoothPhoto, smoothDecides} from './low-photo.mjs';
+import {photoSplitBands, splitSteps, splitEnd, splitHasAlpha, splitRoute, encodeSplit, moveFloorStrips} from '../photo-split.mjs';
+import {kernelHooks} from '../kernel-hooks.mjs';
+import {kernelsReady} from './kernels-ready.mjs';
+import {admitOptions, admitPixels, admitStillFrames} from '../admit.mjs';
+import {admitPhotoFilter} from '../photo-job.mjs';
+import {inspectPixels} from '../lossless.mjs';
+import {preferXYB} from '../photo-xyb.mjs';
+import {v6Trace, singleGroup, smallPictures} from '../photo-v6-settings.mjs';
+import {namedColour, textFloorEligible, textFloorSteps} from '../text-floor.mjs';
+import {lowIntentFacts, knownIntentFacts, settledFacts, lowIntentEligible, LOW_INTENT_CALIBRATION} from './low-intent-quality.mjs';
 import {settleScans} from './settle-scans.mjs';
 import {stillPhotoTargetSteps, LOW_MEASURED_PIXELS} from './still-photo-target.mjs';
-const SMALL_LADDER = 512 * 512;
-import {planGate, LIBJXL_BOUND} from '../photo-whole-search.mjs';
+import {planGate} from '../photo-whole-search.mjs';
+import {keptFloor, keptShown, keptLook, keptLookSteps, keptMetric, smallestShown, takesLowScreen, lowScreenPicture, takesSmallPhoto, lowSmallPhoto, takesAlphaPhoto, lowAlphaPhoto} from './kept-look.mjs';
 import {declineSampledSeed} from '../photo-seed-sample.mjs';
 import {HDR} from '../photo-hdr.mjs';
 import {isRowSource, admitRows, readBand} from './rows.mjs';
@@ -67,13 +83,15 @@ import {requireWebGPU, EXACT_GPU_EFFORT} from './webgpu.mjs';
 import {JOURNAL, JOURNAL_FILE, journaled} from '../step-journal.mjs';
 import {journalPNG} from './journal-png.mjs';
 import {JPEG_SOURCE, jpegSource, chooseJpeg} from './jpeg-choice.mjs';
-import {verbSteps, STEPS} from './verb-steps.mjs';
-import {pagePicture, pageFile, exactCodec, unletteredFile, letteredSteps, letteredFound, lettersRead, cutoutPage} from './page-route.mjs';
+import {verbSteps, STEPS, journalPixels} from './verb-steps.mjs';
+import {pagePicture, pageFile, exactCodec, unletteredFile, letteredSteps, letteredFound, lettersRead, cutoutPage, lettersFound} from './page-route.mjs';
 import {landedLetteredSteps} from './lettered-landed.mjs';
-import {screenLike} from '../screen.mjs';
+import {screenLike, flatSamples, screenFlatShortCircuit} from '../screen.mjs';
+import {readStill} from '../framing.mjs';
+import {softPicture} from './intent-quality.mjs';
 import {runCaptureComplete} from './capture-complete-run.mjs';
 import {configuredDecoder, DECODER_SNAPSHOT} from '../decoder-setting.mjs';
-import {remember} from '../call-memo.mjs';
+import {remember, capture as memoCapture} from '../call-memo.mjs';
 import {withProgressive} from '../coefficient-ans.mjs';
 import {admitSampleFormat} from '../admit-samples.mjs';
 export {supported} from './capture-support.mjs';
@@ -87,70 +105,74 @@ let prepared;
 export const prepare = preparedAlone(() => prepared ||= (async () => {
   await acceleration(false, 0, 0);
   await compileCaptureKernels();
+  if ((typeof __RAPIER_JXL_UNIFIED_METER__ === 'undefined' || __RAPIER_JXL_UNIFIED_METER__ === true))
+    await prepareMeter();
 })().catch(error => { prepared = undefined; throw declared(error); }));
 
-export function stillEncoder(ten = false) {
-  const run = (input, options, helpers, region) => encodeHere(input, options, helpers, region, ten);
-  const encodeBytes = (input, options) => regioned(run, input, options).catch(error => { throw declared(error); });
-  encodeBytes[DRIVE] = (input, options, helpers) => regioned(run, input, options, helpers).catch(error => { throw declared(error); });
+export function stillEncoder(ten = false, rapier = false, stepped = true) {
+  const isRapier = !ten && (rapier || (typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true));
+  const run = (input, options, helpers, region) => encodeHere(input, options, helpers, region, ten, undefined, isRapier);
+  const wrap = isRapier ? (fn, input, options, helpers) => {
+    if (options && typeof options === 'object' && 'firstRegion' in options && options.firstRegion !== undefined)
+      return Promise.reject(fail('JXL_UNSUPPORTED', 'firstRegion: use ' + FULL_MODULE_WORDS));
+    return fn(input, options, helpers, undefined);
+  } : regioned;
+  const encodeBytes = (input, options) => wrap(run, input, options).catch(error => { throw declared(error); });
+  encodeBytes[DRIVE] = (input, options, helpers) => wrap(run, input, options, helpers).catch(error => { throw declared(error); });
   const encode = resultOperation(encodeBytes, {device: true});
-  const admit = ({maxBytes, outputs, ...rest}) => { encodeOptions(publicVocabulary(rest), ten, true); };
-  if (!(typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true)) Object.defineProperty(encode, STEPS, {value: verbSteps(ten ? 'encode:rapier-jxl/max' : 'encode:rapier-jxl', encode, {taken: ['fidelity', 'effort', 'progressive', 'jpeg', 'readAs', 'maxPixels', 'firstRegion', 'webgpu'], admit, rows: true, files: true})});
+  const admit = ({maxBytes, outputs, ...rest}) => { encodeOptions(publicVocabulary(rest), ten, true, isRapier); };
+  if (stepped && !isRapier && !(typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true)) Object.defineProperty(encode, STEPS, {value: verbSteps(ten ? 'encode:rapier-jxl/max' : 'encode:rapier-jxl', encode, {taken: ['fidelity', 'effort', 'progressive', 'jpeg', 'gainMap', 'readAs', 'maxPixels', 'firstRegion', 'webgpu'], admit, rows: true, files: true})});
   return encode;
 }
 export const encode = /* @__PURE__ */ stillEncoder();
-async function encodeHere(input, given = {}, helpers = null, region, ten = false, acquired) {
+async function encodeHere(input, given = {}, helpers = null, region, ten = false, acquired, rapier = false) {
+  const isRapier = !ten && (rapier || (typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true));
   const journal = (typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) ? undefined : given?.[JOURNAL], fit = given?.[FIT_BYTES];
   const original = given?.[JPEG_SOURCE];
   const options = journal === undefined && fit === undefined && original === undefined ? given : (({[JOURNAL]: _journal, [FIT_BYTES]: _fit, [JPEG_SOURCE]: _jpeg, ...rest}) => rest)(given);
-  const {codec: {target, ...codec}, hooks: {webgpu, maxPixels}} = callOptions(encodeOptions(options, ten, true));
-  const seeded = codec.effort >= 4 && codec.effort <= 6 && fit === undefined
+  const {codec: {target, ...codec}, hooks: {webgpu, maxPixels}} = callOptions(encodeOptions(options, ten, true, isRapier));
+  const lexerFast = lexerQuantOn();
+  const seeded = codec.effort >= 4 && codec.effort <= (lexerFast ? 7 : 6) && fit === undefined
     && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true)
     && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true);
-  const lexer = seeded ? seedLexer() : null;
-  const reader = ordinaryStillReader({signal: options.signal, maxPixels});
-  const source = jpegSource(input, original);
-  const owned = acquired ?? (source ? {features: own(options.features, maxPixels, Math.max(DEFAULT_INPUT_BYTES, maxPixels * 16))} : undefined);
+  const lexer = seeded ? seedLexer(input?.width ?? Infinity, input?.height ?? Infinity, codec.effort) : null;
+  const reader = ordinaryStillReader({signal: options.signal, maxPixels, isPage: pagePicture});
+  let source = !(typeof __RAPIER_JXL_RAPIER__ === 'undefined' ? isRapier : __RAPIER_JXL_RAPIER__ === true) ? jpegSource(input, original) : null;
+  const owned = source ? {features: own(options.features, maxPixels, Math.max(DEFAULT_INPUT_BYTES, maxPixels * 16))} : undefined;
   if (source && webgpu === 'required') await abortable(requireWebGPU('required', codec.quality < 100 || target !== undefined, codec.quality < 100 || target !== undefined ? codec.effort : 0), options.signal);
   const carried = {};
-  const run = async (settings = options, jpeg) => withRenderingIntent(await encodeOwned(input, settings, helpers,
-    {codec, target, webgpu, maxPixels, journal, fit, lexer, carried,
-      jpeg: original?.preserve === false || settings.readAs !== undefined ? undefined : jpeg, owned}, reader, region), carried.intent, journal?.join);
-  const smallHolds = PHOTO_LEVELS[codec.effort]?.smallHolds;
-  const ladder = smallHolds !== undefined && codec.quality < 100 && target === undefined && journal === undefined
-    && fit === undefined && !region && !source && !original && input?.data && input.width * input.height < SMALL_LADDER
-    && !(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) && !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true);
-  const again = ladder ? {options: {...given, fidelity: own(given.fidelity, maxPixels)}} : undefined;
-  const sevenFacts = ladder ? {} : null, forward = options[RESULT_REFERENCE];
-  const ran = ladder ? {...options, [RESULT_REFERENCE]: (r, p, f) => { if (f) Object.assign(sevenFacts, f); return forward?.(r, p, f); }} : options;
+  const run = async (settings = options, jpeg) => {
+    let v = held;
+    held = null;
+    const pending = encodeOwned(v, settings, helpers,
+      {codec, target, webgpu, maxPixels, journal, fit, lexer, carried, isRapier,
+        jpeg: original?.preserve === false || settings.readAs !== undefined ? undefined : jpeg, owned}, reader, region);
+    v = null;
+    return withRenderingIntent(await pending, carried.intent, journal?.join);
+  };
+  let held = input;
+  input = null;
+  const wholeWas = useWholeHelpers(codec.effort < MEASURED_EFFORT && codec.quality < 100 && codec.qualityIntent !== undefined && target === undefined ? (helpers?.count ?? 0) : 0, helpers?.meterFile ?? null);
   try {
-    const bytes = ladder ? await (async () => {
-      const mine = await encodeOwned(input, ran, helpers, {codec, target, webgpu, maxPixels, journal, fit, lexer, carried, owned, again}, reader, region);
-      const look = sevenFacts.kept === 'lossy' ? sevenFacts.measurements?.find(m => m.metric === 'ssimulacra2' && Number.isFinite(m.floor)) : null;
-      if (!look) return withRenderingIntent(mine, carried.intent, journal?.join);
-      const six = {};
-      const sixBytes = await encodeHere(again.input, {...again.options, features: again.features, effort: smallHolds, webgpu: false, [RESULT_REFERENCE]: (r, p, f) => { if (f) Object.assign(six, f); }}, helpers, region, ten, again);
-      const sixLook = six.kept === 'lossy' ? six.measurements?.find(m => m.metric === 'ssimulacra2' && Number.isFinite(m.score)) : null;
-      if (!sixLook || sixBytes.length >= mine.length || sixLook.score < look.floor) return withRenderingIntent(mine, carried.intent, journal?.join);
-      resultFacts(options, {...sevenFacts, measurements: sevenFacts.measurements.map(m => m === look ? {...m, score: sixLook.score} : m)});
-      return sixBytes;
-    })() : await (source ? chooseJpeg(source, codec, options,
+    return await (!(typeof __RAPIER_JXL_RAPIER__ === 'undefined' ? isRapier : __RAPIER_JXL_RAPIER__ === true) && source ? (() => { const s = source; source = null; return chooseJpeg(s, codec, options,
       {signal: options.signal, maxPixels, journal, preserve: !region && !codec.progressive && original?.preserve !== false,
-        readsSource: original?.bytes === undefined}, run) : run());
-    return bytes;
+        readsSource: original?.bytes === undefined}, run); })() : run());
   }
-  finally { reader.destroy(); }
+  finally { reader.destroy(); useWholeHelpers(wholeWas); }
 }
 
-async function encodeOwned(input, options, helpers, {codec, target, webgpu, maxPixels, journal, fit, lexer, carried = {}, jpeg, owned, again}, reader, region) {
+async function encodeOwned(input, options, helpers, {codec, target, webgpu, maxPixels, journal, fit, lexer, carried = {}, isRapier = false, jpeg, owned}, reader, region) {
+  const rapierOnly = isRapier || (typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true);
   const readAs = options.readAs;
   check(options.signal);
   if (isPlainRecord(input) && isDecoded(input)) input = fromDecoded(input);
-  if (Array.isArray(input?.frames)) throw fail('JXL_UNSUPPORTED', 'animated input: use jpegxl/animation');
-  if (isRowSource(input)) {
+  admitStillFrames(input);
+  if (rapierOnly && isRowSource(input)) throw fail('JXL_UNSUPPORTED', 'row source: use ' + FULL_MODULE_WORDS);
+  if (!(typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true) && isRowSource(input)) {
     if (readAs !== undefined) throw fail('JXL_OPTIONS', 'readAs: not with row source');
     if (options.features !== undefined) throw fail('JXL_UNSUPPORTED', 'features: not with row source');
     const source = admitRows(input, maxPixels), report = options.onProgress;
+    if (typeof __RAPIER_JXL_SMALL_HOST__ === 'undefined' || __RAPIER_JXL_SMALL_HOST__ === true) admitSmallHost(source.width, source.height, codec.effort);
     source.description = own(source.description, maxPixels);
     resultReference(options, source);
     const hooks = {signal: options.signal ?? new AbortController().signal, maxPixels, onProgress: progressOf(report, options.signal), journal, ran: options[DEVICE_RAN]};
@@ -168,7 +190,7 @@ async function encodeOwned(input, options, helpers, {codec, target, webgpu, maxP
       const settled = reader.read(codec, band) ?? await reader.project(codec, band);
       exact &&= settled.quality === 100; return settled;
     };
-    const book = bandBook(codec, codec.effort >= MEASURED_EFFORT ? codec.qualityIntent : undefined, source);
+    const book = bandBook(codec, codec.effort >= STILL_MEASURED_EFFORT ? codec.qualityIntent : undefined, source);
     const recode = async function* (band, shared) {
       const settled = await settle(band);
       return yield* book.recode(band, shared, (quality, exact) => recodeBand(band, {...settled, quality}, {...shared, exact}, HDR, ...bandCoders(settled)), hooks.signal);
@@ -185,56 +207,145 @@ async function encodeOwned(input, options, helpers, {codec, target, webgpu, maxP
   const budget = Math.max(DEFAULT_INPUT_BYTES, maxPixels * 16);
   const features = owned ? owned.features : own(options.features, maxPixels, budget);
   if ((typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) && features !== undefined) throw fail('JXL_OPTIONS', 'unknown option: features');
-  const settle = (picture, floorLater = false) => {
+  const settle = async (picture, floorLater = false) => {
+    await warmWholeHelpers((picture?.width ?? 0) * (picture?.height ?? 0));
     if (picture.extraChannels !== undefined && codec.qualityIntent === undefined && codec.quality === 100)
       throw fail('JXL_UNSUPPORTED', EXTRA_EXACT);
     return reader.read(codec, picture, {jpeg, floorLater, exactAllowed: features === undefined && target === undefined &&
       picture.extraChannels === undefined}) ?? reader.project(codec, picture, {jpeg, floorLater});
   };
-  if (isTexture(input)) input = await abortable(readTexture(input, maxPixels), options.signal);
+  if (rapierOnly && isTexture(input)) throw fail('JXL_UNSUPPORTED', 'texture: use ' + FULL_MODULE_WORDS);
+  if (!(typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true) && isTexture(input)) input = await abortable(readTexture(input, maxPixels), options.signal);
   let decoded = null;
-  if (journal !== undefined && input?.[JOURNAL_FILE] !== undefined) {
+  if (!(typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) && journal !== undefined && input?.[JOURNAL_FILE] !== undefined) {
     const file = input[JOURNAL_FILE];
     decoded = await withArenaLease(options.signal, () => journalPNG(file, readAs, maxPixels, journal));
     if (decoded) [decoded, carried.intent] = namedPicture(options, decoded, codec.quality < 100);
     input = decoded ?? new Blob([file.subarray(0, file.length)]);
   }
   const blob = isBlob(input);
-  let read = owned?.input ?? (blob ? null : journal ? decoded ?? journalPixels(input, maxPixels) : pixels(input, {readAs}, maxPixels, true));
-  const raw = again ? read : undefined;
+  let ownedEarly = null;
+  let read = blob ? null : !(typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) && journal ? decoded ?? journalPixels(input, maxPixels) : pixels(input, {readAs}, maxPixels, true);
   if (read && !decoded) [read, carried.intent] = namedPicture(options, read, codec.quality < 100);
   if (region && read) admitRegion(region, read);
   if (read?.icc !== undefined) inspectICC(read.icc, features?.level, read.colorSpace);
   if (features !== undefined && codec.quality === 100) throw fail('JXL_UNSUPPORTED', FEATURED);
   if (!(typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) && features !== undefined && read && codec.quality < 100) { const {data: _samples, ...description} = read; admitFeatures({...description, ...features}, read.width, read.height, codec.quality); }
-  let captured = blob ? null : journal || owned?.input ? {input: read, ...own({codec, features, target}, maxPixels, budget)}
-    : own({input: read, codec, features, target, ...(again && {raw})}, maxPixels, budget);
-  if (again) { again.input = captured.raw; again.features = features; }
+  if ((typeof __RAPIER_JXL_SMALL_HOST__ === 'undefined' || __RAPIER_JXL_SMALL_HOST__ === true) && read) admitSmallHost(read.width, read.height, codec.effort, !journal && (() => measure(read, maxPixels, undefined, budget)));
+  if (!(typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true) && !rapierOnly && !blob && !journal && !owned && !region && codec.quality === 100 && codec.effort === 1 &&
+      codec.qualityIntent === undefined && !codec.progressive && target === undefined && features === undefined &&
+      webgpu !== 'required' && !options[CAPTURE_PROTECTION] &&
+      read && (read.data instanceof Uint8Array || read.data instanceof Uint8ClampedArray) && !HANDED.has(read.data) &&
+      (read.orientation === undefined || read.orientation === 1) && read.extraChannels === undefined &&
+      read.width * read.height <= WHOLE && !arenaLeased() && kernelsSupported() &&
+      (typeof document === 'undefined' || hasWasmModule('kernels'))) {
+    const need = measure(read, maxPixels, undefined, budget);
+    if (need <= budget && isFastLosslessPhoto(read.data, read.width, read.height)) {
+      const samples = admitSampleFormat(read.data, {...read, ...codec, fastICC: true});
+      if (samples.bitDepth === 8 && !samples.exponentBits && samples.sampleFormat === 'uint' && (!samples.iccData || samples.iccSpace) &&
+          (samples.native8 || exactSignal(samples) || samples.iccSpace || samples.colorData !== undefined)) {
+        const space = samples.iccSpace ? samples.iccSpace : samples.native8 ? read.colorSpace : signalSpace(samples);
+        const headerBase = samples.colorData && !samples.iccSpace
+          ? {colorData: samples.colorData, transferFunction: samples.transferFunction, intensityTarget: samples.intensityTarget, alphaPremultiplied: samples.alphaPremultiplied}
+          : null;
+        const fastBytes = await withArenaLease(options.signal, async () => encodeFastLossless(read.data, read.width, read.height, {colorSpace: space, profileHeader: samples.iccSpace ? headerOf : undefined, headerBase}));
+        if (fastBytes instanceof Uint8Array) {
+          resultReference(options, read);
+          resultFacts(options, {kept: 'pixels', measurements: []});
+          if (options.onProgress !== undefined) {
+            const hooks = {signal: options.signal ?? new AbortController().signal, onProgress: progressOf(options.onProgress, options.signal)};
+            return drain((function* () { yield 0.5; return fastBytes; })(), hooks);
+          }
+          return fastBytes;
+        }
+      }
+    }
+  }
+  if (!blob && !journal && !owned && !region && !fit && codec.effort >= 1 && codec.effort <= 3 && !(codec.effort === 3 && smallPictures() && read && singleGroup(read.width, read.height) && read.width >= 32 && read.height >= 32) &&
+      codec.quality < 100 && !codec.progressive && target === undefined && features === undefined &&
+      webgpu !== 'required' && !options[CAPTURE_PROTECTION] && typeof document === 'undefined' && !arenaLeased() &&
+      read && (read.data instanceof Uint8Array || read.data instanceof Uint8ClampedArray) && !HANDED.has(read.data) &&
+      (read.orientation === undefined || read.orientation === 1) && read.extraChannels === undefined &&
+      read.width * read.height <= WHOLE && !needsBands(read.width, read.height, {...read, ...codec}, read.data) &&
+      measure({input: read, codec}, maxPixels, undefined, budget) <= budget) {
+    const plainRead = read.orientation === 1 ? (({orientation: _o, ...rest}) => rest)(read) : read;
+    const directCodec = kernelHooks.opaque || kernelHooks.ensure?.() ? reader.read(codec, plainRead, {jpeg}) : null;
+    const direct = directCodec && (directCodec.lowIntent !== undefined || directCodec.effort >= 2) &&
+      !(codec.qualityIntent !== undefined && kernelHooks.acGroup &&
+        pagePicture(plainRead.data, plainRead.width, plainRead.height, {...plainRead, ...directCodec}))
+      ? stillDirectRoute({input: plainRead, codec: directCodec}, codec, maxPixels) : null;
+    if (direct) {
+      check(options.signal);
+      if (helpers?.split && plainRead.width * plainRead.height >= HELPER_PIXELS) {
+        const splitOut = await withArenaLease(options.signal, () => stillSplitHere(read, plainRead, direct, directCodec, codec, helpers, options, maxPixels, budget));
+        if (splitOut.bytes) return splitOut.bytes;
+        owned = splitOut.owned;
+        read = owned.input;
+      } else {
+        const ownNow = () => own({input: read, codec, features, target}, maxPixels, budget);
+        const directOut = await withArenaLease(options.signal, async () => {
+          const low = direct.lowIntent !== undefined && makeLowUpload(plainRead.data, plainRead.width, plainRead.height, direct.quality, direct.effort,
+            smoothDecides(direct) && smoothPhoto(plainRead.data, plainRead.width, plainRead.height), direct.lowFilteredQuality, direct.lowFilteredOther, direct.lowBoth,
+            direct.lowHighQ || false);
+          const split = low ? low.split : photoSplitBands(plainRead.data, plainRead.width, plainRead.height, direct.quality, {gaborish: direct.gaborish});
+          if (split && splitHasAlpha(split)) { splitEnd(split); ownedEarly = ownNow(); return null; }
+          if (!(split || low?.incumbent)) { ownedEarly = ownNow(); return null; }
+          try {
+            v6Trace('still: bands made, no copy');
+            resultReference(options, read);
+            if (predictedFacts(directCodec)) resultFacts(options, predictedFacts(directCodec));
+            const directHooks = {signal: options.signal ?? new AbortController().signal, maxPixels, onProgress: progressOf(options.onProgress, options.signal)};
+            const retiring = helpers?.stage?.(plainRead.width * plainRead.height, undefined, undefined);
+            if (retiring) await retiring;
+            await kernelsReady();
+            check(directHooks.signal);
+            return await drain(low ? finishLowUpload(low, direct.effort) : splitSteps(split), directHooks);
+          } finally { if (low) closeLowUpload(low); else splitEnd(split); }
+        });
+        if (directOut) return directOut;
+      }
+    }
+  }
+  let captured = blob ? null : journal ? {input: read, ...own({codec, features, target}, maxPixels, budget)}
+    : ownedEarly ?? own({input: read, codec, features, target}, maxPixels, budget);
   if (captured) resultReference(options, captured.input);
   const report = options.onProgress, onProgress = progressOf(report, options.signal);
   const hooks = {signal: options.signal ?? new AbortController().signal, onProgress, maxPixels, journal, ran: options[DEVICE_RAN],
     ...(lexer && {lexer, onLexerEvaluated: id => resultFacts(options, {lexer: id})})};
   return withArenaLease(options.signal, async () => {
   if (webgpu === 'required') await abortable(requireWebGPU('required', codec.quality < 100 || target !== undefined, codec.effort), options.signal);
-  if (captured && journal && lowIntentEligible(captured.input))
+  if (!(typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) && captured && journal && lowIntentEligible(captured.input))
     settledFacts.set(captured.input.data, await journal.tools.settleFacts(journal, settleScans, captured.input.data, captured.input.width, captured.input.height));
   else if (captured && codec.qualityIntent !== undefined && features === undefined && target === undefined && lowIntentEligible(captured.input))
     settledFacts.set(captured.input.data, lowIntentFacts(captured.input));
   const asked = codec.qualityIntent !== undefined && codec.quality < 100 && codec.effort < MEASURED_EFFORT && features === undefined && target === undefined;
   const once = async (picture, run) => {
-    const forget = journal ? null : remember(picture.data);
-    try { return await run(); } finally { forget?.(); }
+    const raw = picture.data;
+    const plain = raw instanceof Uint8ClampedArray ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : null;
+    const shared = journal ? null : new Map();
+    const forgetRaw = journal ? null : remember(raw, shared);
+    const forgetPlain = journal || !plain ? null : remember(plain, shared);
+    try { return await run(plain); } finally { forgetPlain?.(); forgetRaw?.(); }
   };
   const pageAsked = codec.qualityIntent !== undefined && codec.quality < 100 && features === undefined && target === undefined;
   const unlettered = async (picture, bytes, paged = false, coded = null) => {
-    const measuredPolicy = coded?.quality === 100 && codec.effort >= MEASURED_EFFORT &&
+    const measuredPolicy = coded?.quality === 100 && codec.effort >= STILL_MEASURED_EFFORT &&
       Math.min(picture.width, picture.height) >= LOW_INTENT_CALIBRATION.smallestScored &&
       lowIntentFacts(picture, {wide: picture.colorSpace === 'display-p3'}).eligible;
     if (!(paged ? pageAsked : asked || pageAsked && measuredPolicy)) return bytes;
+    if (screenFlatShortCircuit() && codec.qualityIntent >= 0.9 && codec.effort >= STILL_MEASURED_EFFORT &&
+        (picture.colorSpace ?? 'srgb') === 'srgb' && namedColour(picture) && picture.extraChannels === undefined &&
+        screenLike(picture.data, picture.width, picture.height) &&
+        !screenPhotoRegions(picture.data, picture.width, picture.height).length &&
+        !softPicture(picture.data, picture.width, picture.height)) {
+      const shape = inspectPixels(picture.data, picture.width, picture.height), pixels = picture.width * picture.height;
+      if ((!shape.alpha || pixels <= 262144) &&
+          (Boolean(shape.palette) && bytes.length * 8 <= 2 * pixels || bytes.length * 8 <= 0.4 * pixels)) return bytes;
+    }
     const exact = bytes;
     const answer = await unletteredFile(picture, bytes, async () => {
-      const settled = paged ? await settle(picture) : null;
-      return settled?.quality < 100 ? settled : reader.read(codec, picture, {jpeg, exactAllowed: false}) ?? await reader.project(codec, picture, {jpeg});
+      const settled = paged ? (reader.read(codec, picture, {jpeg, exactAllowed: features === undefined && target === undefined && picture.extraChannels === undefined, forPhotoRetry: true}) ?? await reader.project(codec, picture, {jpeg})) : null;
+      return settled?.quality < 100 ? settled : reader.read(codec, picture, {jpeg, exactAllowed: false, forPhotoRetry: true}) ?? await reader.project(codec, picture, {jpeg});
     },
       async lossy => {
         if (measuredPolicy) lossy = {...lossy, lowIntent: codec.qualityIntent};
@@ -252,15 +363,15 @@ async function encodeOwned(input, options, helpers, {codec, target, webgpu, maxP
     features === undefined && target === undefined && width * height <= WHOLE &&
     await journaled(journal, 'page-route', () => pagePicture(data, width, height, {...source, ...settled})) &&
     (settled.effort <= 5 && cutoutPage(data, width, height) ? once({data}, async () => {
-      const bytes = await encodePicture({data, width, height, ...source}, exactCodec({...settled, effort: 1}), hooks, helpers, false);
+      const bytes = await encodePicture({data, width, height, ...source}, (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && settled.effort > 1 ? {...exactCodec({...settled, effort: 1}), cutoutFloor: true} : exactCodec({...settled, effort: 1}), hooks, helpers, false);
       resultFacts(options, {kept: 'pixels', measurements: []});
       return unlettered({data, width, height, ...source}, bytes, true);
     }) :
-    once({data}, () => pageFile(runCaptureComplete, {data, width, height}, {qualityIntent: codec.qualityIntent, [DECODER_SNAPSHOT]: configuredDecoder()},
+    once({data}, plain => pageFile(runCaptureComplete, {data: plain ?? data, width, height}, {qualityIntent: codec.qualityIntent, [DECODER_SNAPSHOT]: configuredDecoder()},
       (typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true) ? Math.min(settled.effort, 9) : settled.effort, hooks, facts => resultFacts(options, facts), webgpu,
       () => encodePicture({data, width, height, ...source}, exactCodec(settled), hooks, helpers, false))
       .then(bytes => unlettered({data, width, height, ...source}, bytes, true))));
-  const screenFirst = picture => codec.effort >= MEASURED_EFFORT && codec.qualityIntent < 1 && screenLike(picture.data, picture.width, picture.height);
+  const screenFirst = picture => codec.effort >= STILL_MEASURED_EFFORT && codec.qualityIntent < 1 && screenLike(picture.data, picture.width, picture.height);
   const normalizeCaptured = async (state, activeCodec) => {
     if (!state || state.features !== undefined || state.target !== undefined) return;
     if (Array.isArray(state.input.extraChannels) && !state.input.extraChannels.length) {
@@ -273,17 +384,13 @@ async function encodeOwned(input, options, helpers, {codec, target, webgpu, maxP
     }
     if (state.input.orientation !== undefined && state.input.extraChannels === undefined) {
       const {data: d, width: _w, height: _h, ...desc} = state.input;
-      if (activeCodec.quality === 100 || activeCodec.effort >= MEASURED_EFFORT || !admitSampleFormat(d, {...desc, ...activeCodec}).native8) {
+      if (activeCodec.quality === 100 || activeCodec.effort >= STILL_MEASURED_EFFORT || !admitSampleFormat(d, {...desc, ...activeCodec}).native8) {
         const {orientation: _ori, ...shown} = await orientSamples(state.input, {signal: hooks.signal});
         state.input = shown;
       }
     }
   };
   await normalizeCaptured(captured, codec);
-  if (again) {
-    const {data, width, height, orientation} = captured.input;
-    again.input = {...captured.raw, data, width, height, orientation};
-  }
   const admitRequiredStill = async picture => {
     if (webgpu === 'required' && codec.quality < 100 && captured.features === undefined && captured.target === undefined) {
       const {data: d, width: w, height: h, ...desc} = picture;
@@ -303,10 +410,14 @@ async function encodeOwned(input, options, helpers, {codec, target, webgpu, maxP
     if (late) return late;
   }
   if (blob) {
-    let picture = await journaled(journal, 'decode', () => image(input, {readAs, exact: !(codec.quality < 100)}, {...hooks, phone: inspectPhone, jpegPixels, deep: async () => ({readSource: readPNG16, orient: orientSamples})}));
+    let picture = await journaled(journal, 'decode', () => image(input, {readAs, exact: !(codec.quality < 100)}, {...hooks, ...((typeof __RAPIER_JXL_SMALL_HOST__ === 'undefined' || __RAPIER_JXL_SMALL_HOST__ === true) && {admitDimensions: (w, h) => admitSmallHost(w, h, codec.effort)}), ...(typeof __RAPIER_JXL_RAPIER__ === 'undefined' && isRapier ? {noJpeg: true} : {}), phone: inspectPhone, jpegPixels: (typeof __RAPIER_JXL_RAPIER__ === 'undefined' ? isRapier : __RAPIER_JXL_RAPIER__ === true) ? undefined : jpegPixels, deep: async () => ({readSource: readPNG16, orient: orientSamples})}));
+    if (typeof __RAPIER_JXL_SMALL_HOST__ === 'undefined' || __RAPIER_JXL_SMALL_HOST__ === true) admitSmallHost(picture.width, picture.height, codec.effort);
     [picture, carried.intent] = namedPicture(options, picture, codec.quality < 100);
     captured = own({input: picture, codec, features, target}, maxPixels, budget);
+    picture = null;
     resultReference(options, captured.input, input);
+    input = null;
+    if (typeof document !== 'undefined' && captured.input?.data?.byteLength > (4 << 20)) await new Promise(r => setTimeout(r, 0));
     await normalizeCaptured(captured, codec);
     if (!journal && codec.qualityIntent !== undefined && features === undefined && target === undefined && lowIntentEligible(captured.input))
       settledFacts.set(captured.input.data, lowIntentFacts(captured.input));
@@ -320,11 +431,16 @@ async function encodeOwned(input, options, helpers, {codec, target, webgpu, maxP
   await normalizeCaptured(captured, captured.codec);
   const {data, width, height, ...source} = captured.input;
   check(hooks.signal);
-  const settings = {...source, ...captured.codec};
+  let settings = {...source, ...captured.codec};
   if (settings.quality === 100) resultFacts(options, {kept: 'pixels', measurements: []});
   else if (predictedFacts(settings)) resultFacts(options, predictedFacts(settings));
   const featured = captured.features !== undefined || source.orientation !== undefined || source.extraChannels !== undefined;
-  if (captured.target !== undefined) {
+  if (codec.effort === MEASURED_EFFORT && settings.quality < 100 && codec.qualityIntent >= 0.95 && fit === undefined && !featured &&
+      captured.target === undefined) {
+    const fifth = await journaled(journal, 'fifth-start', () => reader.read({...codec, effort: MEASURED_EFFORT - 1}, captured.input, {jpeg, floorLater: true, fifthStart: true})?.quality ?? null);
+    if (fifth !== null && fifth < settings.quality) { captured.codec = {...captured.codec, quality: fifth}; settings = {...settings, quality: fifth}; }
+  }
+  if (!(typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true) && captured.target !== undefined) {
     if (featured)
       throw fail('JXL_INPUT', 'measured fidelity: no orientation, extraChannels or features');
     if (width * height > WHOLE) return bandedScore({width, height, read: (y, rows) => ({...source, data: data.subarray(y * width * 4, (y + rows) * width * 4), width, height: rows})},
@@ -345,7 +461,9 @@ async function encodeOwned(input, options, helpers, {codec, target, webgpu, maxP
     const coded = (typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) ? data : await upsampledSamples(captured.input, captured.features, hooks);
     const measured = (typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true) ? null : await measuredFeatures(captured.input, captured.features, settings, codec.qualityIntent, hooks, coded);
     if (measured) { resultFacts(options, {kept: 'lossy', measurements: measured.measurements}); return measured.bytes; }
-    const rawSteps = encodePhotoSteps(coded, width, height, {...settings, ...captured.features});
+    const rawSteps = (typeof __RAPIER_JXL_STILL__ !== 'undefined' && __RAPIER_JXL_STILL__ === true)
+      ? encodeStillPhotoSteps(coded, width, height, settings)
+      : encodePhotoSteps(coded, width, height, {...settings, ...captured.features});
     const steps = settings.progressive && !captured.features?.progressive ? withProgressive(true, rawSteps, settings.effort) : rawSteps;
     return drain(steps, hooks);
   }
@@ -358,19 +476,19 @@ async function encodeOwned(input, options, helpers, {codec, target, webgpu, maxP
     if (record) resultFacts(options, record);
     return bytes;
   }
-  const small = codec.effort === MEASURED_EFFORT && width * height <= LOW_MEASURED_PIXELS;
+  const small = (codec.effort === MEASURED_EFFORT || codec.effort === STILL_MEASURED_EFFORT) && width * height <= LOW_MEASURED_PIXELS;
   const seedShips = !(small && hooks.lexer);
   const routed = seedShips ? hooks : {...hooks, lexer: null, onLexerEvaluated: undefined};
   let sampledDecline = false;
   if (!(typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) &&
       !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) &&
-      codec.effort === MEASURED_EFFORT && seedShips && hooks.lexer && fit === undefined &&
+      codec.effort === MEASURED_EFFORT && width * height > LOW_MEASURED_PIXELS && seedShips && hooks.lexer && fit === undefined &&
       !featured && captured.target === undefined && settings.quality < 100 && codec.qualityIntent !== undefined &&
       (source.space ?? 'srgb') === 'srgb' && !source.transform && data instanceof Uint8Array && data.length === width * height * 4) {
-    sampledDecline = await journaled(journal, 'sampled-decline', () => {
-      const {plan} = planGate(hooks.lexer, data, width, height, settings.quality, codec.qualityIntent, MEASURED_EFFORT);
-      return declineSampledSeed(data, width, height, settings.quality, plan);
-    });
+    sampledDecline = await journaled(journal, 'sampled-decline', () =>
+      declineSampledSeed(data, width, height, settings.quality,
+        planGate(hooks.lexer, data, width, height, settings.quality, codec.qualityIntent, MEASURED_EFFORT).plan));
+    if (width * height > 2097152) { dropTransientPools(); shrinkSharedKernels(); }
   }
   return once(captured.input, () => codedPicture(captured, settings, sampledDecline ? {...hooks, lexer: null} : routed, fit, helpers, webgpu, codec, options, unlettered));
   });
@@ -448,13 +566,36 @@ async function bandedScore({width, height, read}, settings, target, hooks, webgp
 }
 
 async function codedPicture(captured, settings, hooks, fit, helpers, webgpu, codec, options, unlettered) {
+  if (screenFlatShortCircuit() && settings.quality < 100 && settings.effort >= MEASURED_EFFORT && !fit &&
+      codec.qualityIntent >= 0.9 && settings.lowIntent === undefined &&
+      (settings.colorSpace ?? 'srgb') === 'srgb' && namedColour(settings) &&
+      captured.input.extraChannels === undefined && captured.input.orientation === undefined) {
+    const {data, width, height} = captured.input, pixels = width * height;
+    if ((screenLike(data, width, height) || Math.min(width, height) < 32 && lettersFound(data, width, height)) &&
+        !screenPhotoRegions(data, width, height).length && !softPicture(data, width, height)) {
+      const isScr = screenLike(data, width, height), shape = inspectPixels(data, width, height);
+      if (shape.palette && (isScr || flatSamples(data, width, height) >= 64) && (!shape.alpha || pixels <= 262144)) {
+        const exact = await encodePicture(captured.input, exactCodec(captured.codec), hooks, helpers, false);
+        resultFacts(options, {kept: 'pixels', measurements: []});
+        return exact;
+      }
+      if (!shape.alpha && (pixels <= 262144 || flatSamples(data, width, height) >= 192)) {
+        const cap = await runCaptureComplete({data, width, height, colorSpace: 'srgb'}, {fidelity: 'exact', effort: 3}, {signal: hooks.signal});
+        if (cap.length * 8 <= pixels * 0.4) {
+          const exact = await encodePicture(captured.input, exactCodec(captured.codec), hooks, helpers, false);
+          resultFacts(options, {kept: 'pixels', measurements: []});
+          return exact.length < cap.length ? exact : cap;
+        }
+      }
+    }
+  }
   const bytes = await encodePicture(captured.input, captured.codec, {...hooks, fit}, helpers, deviceSetting(captured.codec, webgpu), codec.qualityIntent,
     facts => resultFacts(options, facts));
-  if (settings.quality < 100 && captureExact(bytes)) {
+  if (settings.quality < 100 && (screenFlatShortCircuit() ? exactAnswer(bytes) : captureExact(bytes))) {
     resultFacts(options, {kept: 'pixels', measurements: []});
     if (settings.effort >= MEASURED_EFFORT) {
       const exact = await encodePicture(captured.input, exactCodec(captured.codec), hooks, helpers, false);
-      if (exact.length < bytes.length) return unlettered(captured.input, exact);
+      if (exact.length < bytes.length) return unlettered(captured.input, exact, false, captured.codec);
     }
     return settings.lowIntent !== undefined ? bytes : unlettered(captured.input, bytes, false, captured.codec);
   }
@@ -465,16 +606,13 @@ async function codedPicture(captured, settings, hooks, fit, helpers, webgpu, cod
   return bytes;
 }
 
-function journalPixels({data, width, height, colorSpace, colorEncoding, icc}, maxPixels) {
-  dimensions(width, height, maxPixels);
-  return {data, width, height, ...(colorSpace && {colorSpace}), ...(colorEncoding && {colorEncoding}), ...(icc && {icc})};
-}
+
 
 const bandCoders = codec => [codec.effort >= 6 ? photoAnsSteps : undefined, codec.effort >= 8 ? searchV6 : undefined];
 
 function bandBook(settings, intent, picture) {
   const rows = new WeakMap(), facts = new Map(), recoded = new Map();
-  const measuring = settings.effort >= MEASURED_EFFORT && settings.quality < 100 && intent !== undefined;
+  const measuring = settings.effort >= STILL_MEASURED_EFFORT && settings.quality < 100 && intent !== undefined;
   const floor = measuring ? keptFloor(intent, picture) : undefined;
   const tag = y => band => { rows.set(band, y); return band; };
   return {
@@ -492,10 +630,10 @@ function bandBook(settings, intent, picture) {
         const shown = smallestShown(), bytes = yield* watchedSteps(codeAt(quality, false), shown.seen, shown.composed), image = shown.of(bytes);
         const look = image ? yield* keptLookSteps(band, image, signal) : null;
         if (look === null) { recoded.set(y, null); return bytes; }
-        if (look >= floor) { recoded.set(y, [{metric: 'ssimulacra2', score: look, floor, domain: 'encoder-reconstruction'}]); return bytes; }
+        if (look >= floor) { recoded.set(y, [{...keptMetric(band), score: look, floor, domain: 'encoder-reconstruction'}]); return bytes; }
         if (quality === 99.99) {
           if (!target.xyb) { recoded.set(y, []); return yield* codeAt(settings.quality, true); }
-          recoded.set(y, [{metric: 'ssimulacra2', score: look, domain: 'encoder-reconstruction'}]); return bytes;
+          recoded.set(y, [{...keptMetric(band), score: look, domain: 'encoder-reconstruction'}]); return bytes;
         }
       }
     },
@@ -511,19 +649,33 @@ function bandBook(settings, intent, picture) {
 }
 
 async function encodePicture(picture, codec, hooks, helpers, webgpu, intent, selected, route = intent) {
-  const run = (coding, runHooks, report, pool = helpers, asked = route ?? undefined) => deviceAgain(webgpu, gpu => encodeWith(picture, coding, runHooks, pool, gpu, asked, report));
-  const measuring = codec.effort >= MEASURED_EFFORT && codec.quality < 100 && intent !== undefined && !hooks.fit && !hooks.measureScreen;
-  if (!measuring) return codec.effort >= 2 && codec.effort < MEASURED_EFFORT && codec.quality < 100 && intent !== undefined && !hooks.fit &&
-    !hooks.measureScreen && picture.data instanceof Uint8Array && screenLike(picture.data, picture.width, picture.height)
-    ? lowScreenPicture(picture, codec, hooks, helpers, intent, selected, run) : run(codec, hooks, selected);
+  const run = (coding, runHooks, report, pool = helpers, asked = route ?? undefined, shown = null) =>
+    deviceAgain(webgpu, gpu => encodeWith(picture, coding, runHooks, pool, gpu, asked, report, shown));
+  const eightBit = picture.data instanceof Uint8Array || picture.data instanceof Uint8ClampedArray;
+  const measuring = (codec.effort >= MEASURED_EFFORT || codec.effort >= STILL_MEASURED_EFFORT && eightBit) && codec.quality < 100 && intent !== undefined && !hooks.fit && !hooks.measureScreen;
+  if (!measuring) return takesLowScreen(picture, codec, hooks, intent) ? lowScreenPicture(picture, codec, hooks, helpers, intent, selected, run)
+    : takesSmallPhoto(picture, codec, hooks, intent) ? lowSmallPhoto(picture, codec, hooks, helpers, intent, selected, run)
+    : takesAlphaPhoto(picture, codec, hooks, intent) ? lowAlphaPhoto(picture, codec, hooks, helpers, intent, selected, run) : run(codec, hooks, selected);
   let facts = null;
-  const read = bytes => facts ? facts.kept !== 'lossy' || facts.measurements?.some(m => m.metric === 'ssimulacra2' && Number.isFinite(m.score)) : exactAnswer(bytes);
-  const {bytes, image} = await keptShown(pool => run(codec, hooks, route === null ? undefined : found => { facts = found; }, pool), helpers, read);
-  if (read(bytes)) { if (facts) selected?.(facts); return bytes; }
+  const read = bytes => facts ? facts.kept !== 'lossy' || facts.measurements?.some(m => (m.metric === 'ssimulacra2' ||
+    (typeof __RAPIER_JXL_UNIFIED_METER__ === 'undefined' || __RAPIER_JXL_UNIFIED_METER__ === true) && (m.metric === 'unified-jod' || m.metric === 'unified-look')) && Number.isFinite(m.score)) : exactAnswer(bytes);
+  const onSelected = route === null ? undefined : found => { facts = found; };
+  let bytes, image = null;
+  if (helpers) ({bytes, image} = await keptShown(pool => run(codec, hooks, onSelected, pool), helpers, read));
+  else {
+    const shown = smallestShown();
+    bytes = await run(codec, hooks, onSelected, null, undefined, shown);
+    image = read(bytes) ? (shown.of(null), null) : shown.of(bytes);
+  }
+  if (read(bytes)) { selected?.(facts ?? {kept: 'pixels', measurements: []}); return bytes; }
+  if (route === null) {
+    const {image: own, frames} = readStill(bytes);
+    if (!own.xyb && frames.length > 1) { selected?.({kept: 'pixels', measurements: []}); return bytes; }
+  }
   const floor = keptFloor(intent, picture);
   const look = image ? await keptLook(picture, image, hooks.signal) : null;
   if (look !== null && look >= floor) {
-    selected?.({...facts, kept: 'lossy', measurements: [{metric: 'ssimulacra2', score: look, floor, domain: 'encoder-reconstruction'}]});
+    selected?.({...facts, kept: 'lossy', measurements: [{...keptMetric(picture), score: look, floor, domain: 'encoder-reconstruction'}]});
     return bytes;
   }
   let reached = 0;
@@ -531,92 +683,8 @@ async function encodePicture(picture, codec, hooks, helpers, webgpu, intent, sel
   return run({...codec, quality: intent * 100, lowIntent: intent}, {...hooks, measureScreen: true, ...(report && {onProgress})}, selected, helpers, intent);
 }
 
-const LOW_SCREEN_SLOPE = 0.6, LOW_SCREEN_OVER = 1;
-async function lowScreenPicture(picture, codec, hooks, helpers, intent, selected, run) {
-  let facts = null;
-  const report = found => { facts = found; };
-  const floor = keptFloor(intent, picture);
-  const read = async (coding, runHooks) => {
-    facts = null;
-    const {bytes, image} = await keptShown(pool => run(coding, runHooks, report, pool), helpers, out => exactAnswer(out) || facts?.kept === 'pixels');
-    const look = image ? await keptLook(picture, image, hooks.signal) : null;
-    const libjxl = look !== null ? await keptLook(picture, image, hooks.signal, 'libjxl') : null;
-    return {bytes, look, libjxl, room: look === null || libjxl === null ? null : Math.min(look - floor, libjxl - (floor - LIBJXL_BOUND)), facts};
-  };
-  const first = await read(codec, hooks);
-  if (exactAnswer(first.bytes) || first.facts?.kept === 'pixels' || first.room === null) { if (first.facts) selected?.(first.facts); return first.bytes; }
-  const stand = ({bytes, look, facts: found}) => { selected?.({...found, kept: 'lossy', measurements: [{metric: 'ssimulacra2', score: look, floor, domain: 'encoder-reconstruction'}]}); return bytes; };
-  if (first.room >= 0) return stand(first);
-  const quality = Math.min(99.9, Math.round((codec.quality + Math.max(1, (0.3 - first.room) / LOW_SCREEN_SLOPE)) * 100) / 100);
-  const again = await read({...codec, quality}, {...hooks, onProgress: undefined});
-  const lossy = r => r.room !== null && !exactAnswer(r.bytes);
-  const passes = lossy(again) && again.room >= 0;
-  if (lossy(again) && (!passes || again.room > LOW_SCREEN_OVER) && again.room > first.room + 0.05) {
-    const slope = (again.room - first.room) / (quality - codec.quality);
-    const aim = Math.min(99.9, Math.max(codec.quality + 0.05, Math.round((codec.quality + (0.3 - first.room) / slope) * 100) / 100));
-    if (Math.abs(aim - quality) > 0.1) {
-      const third = await read({...codec, quality: aim}, {...hooks, onProgress: undefined});
-      if (lossy(third) && third.room >= 0 && (!passes || third.bytes.length < again.bytes.length)) return stand(third);
-    }
-  }
-  if (passes) return stand(again);
-  return run(exactCodec(codec), hooks, selected);
-}
-
-const smallestShown = () => {
-  let held = null;
-  const hold = (file, image) => { if (image && image !== EXACT && (!held || file.length <= held.file.length)) held = {file, image}; };
-  return {seen: hold, composed: (file, parts) => hold(file, {parts}),
-    of: bytes => { const image = held?.file === bytes ? held.image : null; held = null; return image; }};
-};
-const withShown = (produce, shown) => {
-  const stop = watchComposed(shown.composed);
-  return withAnnounced(produce, shown.seen).finally(stop);
-};
-const keptFloor = (intent, {width, height}) => smallPicture(width, height) ? wholePhotoTarget(0, intent, false, true) : measuredLook(intent);
-async function keptShown(write, helpers, measured = () => false) {
-  if (helpers) {
-    const bytes = await write(helpers);
-    if (measured(bytes)) return {bytes, image: null};
-  }
-  const shown = smallestShown(), bytes = await withShown(() => write(null), shown);
-  return {bytes, image: shown.of(bytes)};
-}
-
-function composedLook(data, width, height, {base = null, crops = [], exact = null}, space, alpha, signal, arithmetic = 'binary64') {
-  if (alpha || space !== 'srgb' || base && !base.ycbcr || crops.some(({image}) => !image.ycbcr)) return null;
-  const color = {space: 'srgb'}, shown = base ? selectedYCbCrRGBA(base, color, signal) : Uint8Array.from(data);
-  if (shown.length !== data.length) return null;
-  for (const {image, x, y} of crops) {
-    const rgba = selectedYCbCrRGBA(image, color, signal), w = image.width;
-    if (x + w > width || y + image.height > height || rgba.length !== w * image.height * 4) return null;
-    for (let row = 0; row < image.height; row++) shown.set(rgba.subarray(row * w * 4, (row + 1) * w * 4), ((y + row) * width + x) * 4);
-  }
-  if (exact) for (let i = 0; i < width * height; i++) if (exact[i]) shown.set(data.subarray(i * 4, i * 4 + 4), i * 4);
-  for (let i = 3; i < shown.length; i += 4) shown[i] = 255;
-  const reference = ssimulacra2Reference({rgba: data}, width, height, {immutable: true, arithmetic});
-  try {
-    const score = ssimulacra2(reference, {rgba: shown}, width, height, {arithmetic})?.score;
-    return Number.isFinite(score) ? score : null;
-  } finally { reference.release(); }
-}
-const keptLook = (picture, image, signal, arithmetic) => drain(keptLookSteps(picture, image, signal, arithmetic), {signal});
-function* keptLookSteps({data, width, height, colorSpace: space = 'srgb', colorEncoding, icc}, image, signal, arithmetic = 'binary64') {
-  if (!(data instanceof Uint8Array || data instanceof Uint8ClampedArray) || data.length !== width * height * 4 ||
-      colorEncoding !== undefined || icc !== undefined || space !== 'srgb' && space !== 'display-p3') return null;
-  let alpha = false;
-  for (let at = 3; at < data.length; at += 4) if (data[at] !== 255) { alpha = true; break; }
-  if (image.parts) return composedLook(data, width, height, image.parts, space, alpha, signal, arithmetic);
-  const color = {space, ...(space === 'display-p3' && {transform: P3_TRANSFORM})};
-  const meter = (alpha ? alphaRebuildMeasure : wholeRebuildMeasure)(alpha ? captureFillClear(data, width, height) : data, width, height, color, signal,
-    memoryPlan(width * height, {width, height, inputBytes: data.buffer.byteLength}));
-  try {
-    let scores = meter.measure(image, {ssimulacra2: true, butteraugli: false, ...(arithmetic === 'libjxl' && {exact: true, arithmetic})});
-    if (typeof scores?.next === 'function') scores = yield* scores;
-    return Number.isFinite(scores?.ssimulacra2) ? scores.ssimulacra2 : null;
-  } finally { meter.destroy(); }
-}
-async function encodeWith({data, width, height, ...source}, codec, hooks, helpers, webgpu, intent, selected) {
+async function encodeWith({data, width, height, ...source}, codec, hooks, helpers, webgpu, intent, selected, shown = null) {
+  shown?.of(null);
   const settings = {...source, ...codec}, lossy = settings.quality < 100;
   check(hooks.signal);
   const target = stillPhotoTargetSteps(data, width, height, settings, {intent, signal: hooks.signal, selected, maxPixels: hooks.maxPixels, fit: hooks.fit, screen: hooks.measureScreen,
@@ -624,38 +692,137 @@ async function encodeWith({data, width, height, ...source}, codec, hooks, helper
     exact: (effort = 5, limit) => effortJob(data, width, height, {...settings, quality: 100, effort}, false,
       undefined, undefined, undefined, limit > 0 ? {...DEEP, limit} : DEEP, HDR)});
   const bandBytes = target ? scoreBandBytes(width, height) : undefined, geometry = target ? scoreBandGeometry(width, height) : undefined;
-  const retiring = helpers?.stage?.(width * height, bandBytes, geometry);
+  const helperFloor = !lossy && settings.effort === 10 ? EFFORT_TEN_HELPERS : undefined;
+  const retiring = helpers?.stage?.(width * height, bandBytes, geometry, helperFloor);
   if (retiring) await retiring;
   const exactTen = !lossy && settings.effort === EXACT_GPU_EFFORT, eight = data instanceof Uint8Array || data instanceof Uint8ClampedArray;
   let cellsRoute = false;
   const gpu = await acceleration(webgpu, width, height, lossy || exactTen ? settings.effort : 0, exactTen && eight ? 'still' : describedRoute(data, settings), hooks.ran, hooks.signal, exactTen, () => cellsRoute);
   check(hooks.signal);
   const read = lossy && intent !== undefined && !hooks.fit;
-  const measured = !!target && settings.effort >= MEASURED_EFFORT;
-  const found = read && measured ? letteredFound({data, width, height, ...source}, settings) : null;
+  const found5 = read && settings.effort === STILL_MEASURED_EFFORT && !target?.measured &&
+    !(Number.isFinite(settings.measuredScore) && settings.measuredScore >= settings.measuredFloor) ? letteredFound({data, width, height, ...source}, settings) : null;
+  const measured = !!target && (settings.effort >= MEASURED_EFFORT || target.measured === true) || !!found5;
+  const found = found5 ?? (read && measured ? letteredFound({data, width, height, ...source}, settings) : null);
   cellsRoute = !found && !!target && lossy && !hooks.fit && settings.effort >= 7 && (settings.colorSpace ?? 'srgb') === 'srgb' && width >= 8 && height >= 8;
+  const lowRoute = !measured ? await stillWholeLowRoute({data, width, height, ...source}, settings, {intent, target, read, lossy, hooks, selected,
+    exact: () => settings.effort === 1 ? coreSteps(data, width, height, exactCodec(settings), HDR)
+      : effortJob(data, width, height, exactCodec(settings), false, undefined, undefined, undefined, DEEP, HDR)}) : null;
   const lettered = found ? (function* () {
+    if (!(typeof __RAPIER_JXL_RAPIER__ !== 'undefined' && __RAPIER_JXL_RAPIER__ === true) && settings.effort === STILL_MEASURED_EFFORT) {
+      const e5Shown = smallestShown();
+      const e5Bytes = yield* watchedSteps((function* () {
+        const s = letteredSteps({data, width, height, ...source}, settings, intent, () => (function* () { return null; })(), null);
+        return s ? yield* s : null;
+      })(), e5Shown.seen, e5Shown.composed);
+      const e5Img = e5Bytes ? e5Shown.of(e5Bytes) : (e5Shown.of(null), null);
+      if (e5Img) {
+        const floor = keptFloor(intent, {width, height}), look = yield* keptLookSteps({data, width, height, ...source}, e5Img, hooks.signal);
+        if (look !== null && look >= floor && e5Bytes.length * 8 <= 4 * width * height) {
+          selected?.({kept: 'lossy', measurements: [{...keptMetric({data}), score: look, floor, domain: 'encoder-reconstruction'}]});
+          return e5Bytes;
+        }
+      }
+    }
     const landed = yield* spannedSteps(landedLetteredSteps({data, width, height}, found, settings, intent, hooks.signal), 0, 0.85);
-    const own = yield* spannedSteps(effortJob(data, width, height, {...settings, quality: 100, effort: 5}, false, undefined, undefined, undefined, DEEP, HDR), 0.85, 1, true);
-    if (!landed || own.length <= landed.bytes.length) { selected?.({kept: 'pixels', measurements: []}); return own; }
+    const ownDeep = landed && settings.effort === STILL_MEASURED_EFFORT ? {...DEEP, limit: landed.bytes.length + 1} : DEEP;
+    const own = yield* spannedSteps(effortJob(data, width, height, {...settings, quality: 100, effort: 5}, false, undefined, undefined, undefined, ownDeep, HDR), 0.85, 1, true);
+    if (!landed || own && own.length <= landed.bytes.length) { selected?.({kept: 'pixels', measurements: []}); return own; }
     selected?.({kept: 'lossy', measurements: landed.measurements});
     return landed.bytes;
-  })() : read && !measured && await lettersRead(hooks.journal, {data, width, height, ...source}, settings) ? letteredSteps({data, width, height, ...source}, settings, intent,
-    () => settings.effort === 1 ? coreSteps(data, width, height, exactCodec(settings), HDR)
-      : effortJob(data, width, height, exactCodec(settings), false, undefined, undefined, undefined, DEEP, HDR), selected) : null;
-  const route = !lettered && !target ? await journaled(hooks.journal, 'low-route', () => lowPhotoRoute(data, width, height, settings, settledFacts.get(data))) : null;
-  const floored = lossy && !target && await journaled(hooks.journal, 'text-floor', () => textFloorEligible(data, width, height, settings, settledFacts.get(data)));
-  const low = lettered ? null : target ?? lowPhotoSteps(data, width, height, settings, route, null);
+  })() : lowRoute?.lettered ?? null;
+  const low = lettered ? null : target ?? lowRoute?.low ?? null;
   const coded = lettered ?? low ?? (settings.effort === 1 ? coreSteps(data, width, height, settings, selected ? {...HDR, report: selected} : HDR)
     : effortJob(data, width, height, settings, !!gpu, undefined, lossy && settings.effort >= 8 ? searchV6 : undefined,
         lossy && settings.effort >= 6 ? photoAnsSteps : undefined, DEEP, selected ? {...HDR, report: selected} : HDR));
-  const baseSteps = floored ? textFloorSteps(coded, data, width, height, settings.colorSpace) : coded;
-  const steps = settings.progressive ? withProgressive(true, baseSteps, settings.effort) : baseSteps;
+  const baseSteps = lowRoute ? lowRoute.wrap(coded) : coded;
+  const rawSteps = settings.progressive ? withProgressive(true, baseSteps, settings.effort) : baseSteps;
+  const steps = shown && !(selected && measured) ? watchedSteps(rawSteps, shown.seen, shown.composed) : rawSteps;
+  if (helpers?.pool && !lettered && (low || settings.effort !== 1) && width * height >= (helperFloor ?? HELPER_PIXELS)) {
+    if (target) await Promise.all([prepareRebuildKernels(), compileJpegKernels(), ...((typeof __RAPIER_JXL_UNIFIED_METER__ === 'undefined' || __RAPIER_JXL_UNIFIED_METER__ === true) ? [prepareMeter()] : [])]);
+    else if (exactTen && eight) await compileJpegKernels();
+  }
   return helpers && !lettered && (low || settings.effort !== 1) ? driveSteps(steps, hooks, gpu, width * height, helpers,
-    low && !target ? null : parallelJob, target ? 'score-band' : null, bandBytes, geometry, !lossy && settings.effort === 10 ? EFFORT_TEN_HELPERS : undefined) : drain(steps, hooks, gpu);
+    low && !target ? null : parallelJob, target ? 'score-band' : null, bandBytes, geometry, helperFloor) : drain(steps, hooks, gpu);
+}
+
+function borrowStillShared(data) {
+  if (typeof SharedArrayBuffer !== 'function' || globalThis.crossOriginIsolated === false) return null;
+  let copy;
+  try { copy = new Uint8Array(new SharedArrayBuffer(data.length)); } catch { return null; }
+  copy.set(data);
+  return copy;
+}
+
+async function stillSplitHere(rawRead, plainRead, direct, directCodec, codec, helpers, options, maxPixels, budget) {
+  const {data, width, height} = plainRead;
+  const copy = !helpers.owned ? borrowStillShared(data) : null;
+  const snap = helpers.owned ? {input: rawRead, codec} : copy
+    ? own({input: {...rawRead, data: new Uint8Array(0)}, codec}, maxPixels, budget)
+    : own({input: rawRead, codec}, maxPixels, budget);
+  if (copy) snap.input.data = copy;
+  moveFloorStrips(data, snap.input.data);
+  resultReference(options, snap.input);
+  const directHooks = {signal: options.signal ?? new AbortController().signal, maxPixels, onProgress: progressOf(options.onProgress, options.signal)};
+  const retiring = helpers?.stage?.(width * height, undefined, undefined);
+  if (retiring) await retiring;
+  await Promise.all([kernelsReady(), compileJpegKernels()]);
+  check(directHooks.signal);
+  v6Trace('still: split at once');
+  const bytes = await drain(stillSplitAsk(snap.input.data, width, height, direct), {...directHooks, split: helpers.split});
+  if (bytes) {
+    if (predictedFacts(directCodec)) resultFacts(options, predictedFacts(directCodec));
+    return {bytes};
+  }
+  check(directHooks.signal);
+  v6Trace('still: no split, the full route');
+  if (copy) {
+    const plainBuf = new Uint8Array(copy.length);
+    plainBuf.set(copy);
+    moveFloorStrips(copy, plainBuf);
+    snap.input = {...snap.input, data: plainBuf};
+  }
+  return {bytes: null, owned: {input: snap.input, features: undefined}};
+}
+function* stillSplitAsk(data, width, height, {quality, gaborish, lowIntent, effort, lowFilteredQuality, lowFilteredOther, lowBoth, lowHighQ}) {
+  if (lowIntent !== undefined) return (yield {split: {pixels: width * height,
+    run: (helpers, options) => encodeLowSplit(data, width, height, quality, effort, helpers, {...options, smooth: smoothDecides({effort, quality}) && smoothPhoto(data, width, height), lowFilteredQuality, lowFilteredOther, lowBoth, ...(lowHighQ && {lowHighQ})})}}) ?? null;
+  return (yield {split: {pixels: width * height, run: (helpers, options) =>
+    encodeSplit(data, width, height, quality, helpers, {...options, gaborish, screen: false, opaque: true})}}) ?? null;
+}
+function stillDirectRoute(read, rawCodec, maxPixels) {
+  if (typeof document !== 'undefined' || !kernelHooks.gabBand || !kernelHooks.acGroup) return null;
+  const {data, width, height, ...source} = read.input, settings = {...source, ...read.codec};
+  if (settings.progressive || source.orientation !== undefined || source.extraChannels !== undefined || settings.photo === false || !(settings.effort >= 1 && settings.effort <= 3)) return null;
+  if (!(data instanceof Uint8Array || data instanceof Uint8ClampedArray) || !splitRoute(width, height)) return null;
+  if (rawCodec.qualityIntent !== undefined && width * height <= 16384) return null;
+  let quality;
+  try {
+    const admitted = admitOptions(settings);
+    if (admitted.quality >= 100 || admitted.colorSpace !== 'srgb') return null;
+    admitPhotoFilter(settings); admitPixels(data, width, height);
+    const samples = admitSampleFormat(data, settings);
+    if (samples.iccSpace || !samples.native8) return null;
+    quality = admitted.quality;
+  } catch { return null; }
+  if (measure(read, maxPixels) > DEFAULT_INPUT_BYTES) return null;
+  for (let p = 0, step = Math.max(1, Math.floor(width * height / 16384)); p < width * height; p += step) if (data[p * 4 + 3] !== 255) return null;
+  const known = knownIntentFacts(data, width, height);
+  if (known && !known.alpha) {
+    if (known.paletteSlots !== null || !(known.shorterSide >= 128 ? known.preferXYB : preferXYB(data, width, height)) || known.screenLike) return null;
+  } else {
+    const shape = inspectPixels(data, width, height, {opacity: false});
+    if (shape.palette || shape.alpha || !preferXYB(data, width, height) || screenLike(data, width, height)) return null;
+  }
+  if (textFloorEligible(data, width, height, settings, {screenLike: false})) return null;
+  if (rawCodec.qualityIntent !== undefined && letteredFound(read.input, settings)) return null;
+  return {quality, gaborish: settings.effort === 3, effort: settings.effort, lowIntent: settings.lowIntent, lowFilteredQuality: settings.lowFilteredQuality, lowFilteredOther: settings.lowFilteredOther, lowBoth: settings.lowBoth, ...(settings.lowHighQ && {lowHighQ: settings.lowHighQ})};
 }
 
 async function regioned(run, input, options, helpers) {
   const {region, options: rest} = takeFirstRegion(options);
-  return orderRegion(await run(input, rest, helpers, region), region);
+  let v = input; input = null;
+  const pending = run(v, rest, helpers, region);
+  v = null;
+  return orderRegion(await pending, region);
 }

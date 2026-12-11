@@ -5,19 +5,21 @@ import {mapImportBatch} from './import-concurrency.mjs';
 import {createOwner, OWNER_JOURNAL_FILE} from './owner.mjs';
 import {SYNC_STATE_FILE, readSyncStateBytes, syncStateWrite, decodeSyncState, encodeSyncState} from './sync-state.mjs';
 import {createRecordings} from './recording.mjs';
-import {planAttachment, rewriteAttachmentNames, attachmentIntake, attachmentsOf, attachmentLine} from './attachments.mjs';
+import {planAttachment, rewriteAttachmentNames, attachmentIntake, attachmentsOf, attachmentLine, ATTACHMENT_MAX_BYTES} from './attachments.mjs';
 import {exactBytes, sha256, storedFileDigest, checkByteAbort, blobByteChunks, digestByteChunks} from './integrity.mjs';
-import {NOTES_INDEX_FILE, isNoteFile, isMarkdownNote, isCodeFile, codeFileName, isAttachmentName, attachmentFileName, reconcile, noteFileName, admitIdentities, parseIndex, addSection, setCollapsed, orderAfter, noteControlValues, setNoteControls, noteControlGroups, noteControlsSnapshot, stampNoteControls, NOTE_CONTROL_GROUPS} from './model.mjs';
-import {recoverTrash, runTrash, markTrashed, reviveTrashed, deletionRefusal} from './trash.mjs';
-import {buildLinkIndex, resolveLinkIndex, renameLinks, scanLinks} from './links.mjs';
+import {NOTES_INDEX_FILE, isNoteFile, isMarkdownNote, isCodeFile, codeFileName, isAttachmentName, attachmentFileName, reconcile, noteFileName, admitIdentities, parseIndex, serializeIndex, addSection, isBuiltinSectionName, setCollapsed, orderAfter, noteControlValues, setNoteControls, noteControlGroups, noteControlsSnapshot, stampNoteControls, NOTE_CONTROL_GROUPS} from './model.mjs';
+import {recoverTrash, runTrash, markTrashed, reviveTrashed, deletionRefusal, syncHistoryReferences, createHistoryReferenceClient} from './trash.mjs';
+import {buildLinkIndex, resolveLinkIndex, renameLinks, renameFiles, scanLinks} from './links.mjs';
+const leafFilename = f => typeof f === 'string' && f.includes('/') ? f.slice(f.lastIndexOf('/') + 1) : f;
 import {inspectTextConflicts, mapTextConflictVariants, canonicalJSON} from './merge.mjs';
 import {appendImportReceipt, finishImportReceipt, importUndoReadiness, planImportUndo, recordImportUndo, importUndoSections, prepareImportWrites, prepareImportHistory, recordImportSections} from './import-receipt.mjs';
 import {validRecordingName, recordingName, audioMime, rewriteRecordingNames, recordingsOf} from './audio.mjs';
-import {INPUT_OPERATION, manifestName, parseManifest, parseCanonical, materialize, recordVersion, serializeManifest, readCanonical, freshCanonical, appendCanonical, carryCanonical, adoptCanonical, canonicalSources, createHistoryPreparation, controlsAct, thin, bindMedia, checkVersionMedia, checkInverseMedia} from './history.mjs';
+import {INPUT_OPERATION, manifestName, parseManifest, parseCanonical, materialize, recordVersion, serializeManifest, readCanonical, freshCanonical, appendCanonical, carryCanonical, ledgerSettledBy, adoptCanonical, canonicalSources, createHistoryPreparation, controlsAct, thin, bindMedia, checkVersionMedia, checkInverseMedia} from './history.mjs';
 import {applyReminderActions, changeReminders} from './model.mjs';
 import {restoreSnapshot as planSnapshot, restoreSnapshotStream as planSnapshotStream} from './restore.mjs';
 import {backupNames} from './backup-folder.mjs';
 import {prepareLockedNote, createPrivateDrafts as privateDraftStorage} from './locked.mjs';
+import {lockReplicaCheckpoint, readReplicaCheckpoint} from './sync-replica.mjs';
 export function createPrivateDrafts(options) { return privateDraftStorage(options); }
 
 const copy = cloneJSON;
@@ -188,7 +190,7 @@ export async function planFolderRename({index, files, bodies}, {file, id, expect
 		const path = 'history/' + manifestName(entry.id), prior = await readHistory(path), manifest = parseManifest(prior, {noteId: entry.id, now});
 		const before = readCanonical(manifest, decode(bodies.get(originalFile)));
 		if (before.ledger.sha256 !== entry.canonicalHistory) throw fail('notes_history_unavailable', 'The renamed note does not prove its history.');
-		const appended = appendCanonical(manifest, {text: decode(row.bytes), metadata: {...before.metadata, filename: row.file}, author, now, operation: 'notes.rename.links'});
+		const appended = appendCanonical(manifest, {text: decode(row.bytes), metadata: {...before.metadata, filename: leafFilename(row.file)}, author, now, operation: 'notes.rename.links'});
 		entry.canonicalHistory = appended.ledger.sha256;
 		const history = await recordVersion(appended.manifest, {file: row.file, text: decode(row.bytes), entry, reason: 'rename', now});
 		for (const write of history.writes) {
@@ -199,7 +201,8 @@ export async function planFolderRename({index, files, bodies}, {file, id, expect
 		}
 		canonical.push({file: row.file, id: entry.id, history: path, ledger: appended.ledger.sha256});
 	}
-	return {kind: 'rename', index, file: destination, patched, dropped, writes, removes: [{file, expectedDigest, requires: destination}], ...(canonical.length ? {canonical} : {})};
+	const patchedFiles = patches.filter(patch => patch.file !== file).map(patch => ({file: patch.file, text: patch.text}));
+	return {kind: 'rename', index, file: destination, patched, dropped, patchedFiles, ...(self ? {selfText: self.text} : {}), writes, removes: [{file, expectedDigest, requires: destination}], ...(canonical.length ? {canonical} : {})};
 }
 
 export function createFolder({store, scope = 'notes', locks, channel, shared = true, timeoutMs = 1500, onInvalidate, onPending, admissionGuard, keep = null, clock = Date.now, namespace = () => crypto.randomUUID().replace(/-/g, '')} = {}) {
@@ -253,7 +256,11 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 	const owned = (job, options) => underLease(async lease => job(lease, await lease.read()), options);
 	const createEntry = (index, name, extra = {}) => {
 		const next = reconcile(index, [...Object.keys(index.notes), name]).index;
-		next.notes[name] = inheritJSON({...next.notes[name], ...extra}, next.notes[name], extra);
+		const merged = inheritJSON({...next.notes[name], ...extra}, next.notes[name], extra);
+		if (merged.pulledFrom && typeof merged.pulledFrom === 'object' && !Object.hasOwn(merged.pulledFrom, 'order')) {
+			merged.pulledFrom = {...merged.pulledFrom, order: merged.order || ''};
+		}
+		next.notes[name] = merged;
 		const arrived = typeof extra.id === 'string' && extra.id && !Object.entries(next.notes).some(([other, entry]) => other !== name && entry.id === extra.id);
 		if (!arrived) delete next.notes[name].id;
 		identify(next);
@@ -266,6 +273,9 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		const held = new Set(Object.values(notes).map(entry => entry.id).filter(Boolean));
 		for (const {name, extra = {}} of rows) {
 			const entry = inheritJSON({...scanned.notes[name], order: orderAfter(last), ...extra}, scanned.notes[name], extra);
+			if (entry.pulledFrom && typeof entry.pulledFrom === 'object' && !Object.hasOwn(entry.pulledFrom, 'order')) {
+				entry.pulledFrom = {...entry.pulledFrom, order: entry.order || ''};
+			}
 			if (typeof extra.id === 'string' && extra.id && !held.has(extra.id)) held.add(extra.id); else delete entry.id;
 			if (entry.order > last) last = entry.order;
 			notes[name] = entry;
@@ -275,8 +285,15 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		return next;
 	};
 	const available = (wanted, text, names) => {
-		const taken = new Set(names.map(n => n.toLowerCase()));
-		if (isNoteFile(wanted) && !taken.has(wanted.toLowerCase()) && !(store.ascii && /[^\x00-\x7f]/.test(wanted))) return wanted;
+		const taken = new Set(names.map(n => n.normalize('NFC').toLowerCase()));
+		if (isNoteFile(wanted) && !taken.has(String(wanted || '').normalize('NFC').toLowerCase()) && !(store.ascii && /[^\x00-\x7f]/.test(wanted))) return wanted;
+		if (typeof wanted === 'string' && wanted.includes('/') && isMarkdownNote(wanted)) {
+			const prefix = wanted.slice(0, wanted.lastIndexOf('/') + 1);
+			const leafWanted = wanted.slice(prefix.length);
+			const foldedPrefix = prefix.normalize('NFC').toLowerCase();
+			const siblingPool = names.filter(n => n.normalize('NFC').toLowerCase().startsWith(foldedPrefix)).map(n => n.slice(prefix.length));
+			return prefix + noteFileName('# ' + leafWanted.replace(/\.md$/i, '') + '\n', siblingPool, {ascii: store.ascii});
+		}
 		if (isCodeFile(wanted)) { const name = codeFileName(wanted, names, {ascii: store.ascii}); if (name) return name; }
 		return noteFileName(text, names, {ascii: store.ascii});
 	};
@@ -505,7 +522,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			const entry = index.notes[file];
 			if (!entry || id && entry.id !== id || entry.canonicalHistory || await store.read('history/' + manifestName(entry.id)) != null) return {index};
 			const text = decode((await readBodies([file])).get(file)), now = clock();
-			const result = appendCanonical(freshCanonical(parseManifest(null, {noteId: entry.id, now}), {filename: file, docKind: isCodeFile(file) ? 'code' : 'markdown'}), {text, author: canonicalAuthor(), operation: 'notes.admit', now});
+			const result = appendCanonical(freshCanonical(parseManifest(null, {noteId: entry.id, now}), {filename: leafFilename(file), docKind: isCodeFile(file) ? 'code' : 'markdown'}), {text, author: canonicalAuthor(), operation: 'notes.admit', now});
 			const next = inheritJSON({...index, notes: inheritJSON({...index.notes, [file]: inheritJSON({...entry, canonicalHistory: result.ledger.sha256, revision: 'sha256:' + await sha256(text)}, entry)}, index.notes)}, index);
 			const writes = await canonicalWrites(result.manifest, {file, text, entry: next.notes[file], prior: null, now});
 			admitted = true;
@@ -529,7 +546,10 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			const media = {inverse, names: mediaNames, digest: path => storedFileDigest(store, path), relocate: inverseMediaRelocations};
 			await checkInverseMedia(manifest, ledger, {...media, recover: async (path, content) => {
 				const [directory, name] = path.split('/');
-				for (const candidate of (await store.list(directory)).sort()) {
+				const kept = 'sync-' + content + (/\.[a-z0-9]{1,24}$/i.exec(name)?.[0] || '');
+				const candidates = (await store.list(directory)).sort();
+				if (candidates.includes(kept)) { candidates.splice(candidates.indexOf(kept), 1); candidates.unshift(kept); }
+				for (const candidate of candidates) {
 					if (candidate === name || !(directory === 'audio' ? validRecordingName(candidate) : isAttachmentName(candidate))) continue;
 					if (await storedFileDigest(store, directory + '/' + candidate) === content) { mapping.set(path, candidate); return content; }
 				}
@@ -573,7 +593,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			}
 			file = available(wanted, text, files);
 			const now = clock(), next = createEntry(media ? reviveMedia(index, media.path, media.digest) : index, file, inheritJSON({created: now, modified: now, ...extra, ...(request ? {createdByRequest: request} : {})}, extra));
-			const id = next.notes[file].id, manifest = freshCanonical(parseManifest(null, {noteId: id, now}), {filename: file, docKind: isCodeFile(file) ? 'code' : 'markdown'});
+			const id = next.notes[file].id, manifest = freshCanonical(parseManifest(null, {noteId: id, now}), {filename: leafFilename(file), docKind: isCodeFile(file) ? 'code' : 'markdown'});
 			result = appendCanonical(manifest, {text, ...context, requestDigest});
 			next.notes[file].canonicalHistory = result.ledger.sha256;
 			next.notes[file].revision = 'sha256:' + await sha256(text);
@@ -585,6 +605,66 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		return {...snapshot, file, id: proved.id, text: proved.text, digest: proved.digest, ledger: proved.ledger, act: result.act, replayed: !!result.replayed};
 	};
 	const create = (text, wanted, extra = {}, request, options) => owned(lease => createOwned(lease, text, wanted, extra, request, null, options));
+	const createPulledBatch = (items, options = {}) => owned(async lease => {
+		if (!Array.isArray(items) || !items.length) return lease.read();
+		const active = async () => { checkByteAbort(options.signal); await options.guard?.(); checkByteAbort(options.signal); };
+		const history = createHistoryPreparation({signal: options.signal});
+		const createdFiles = [];
+		const snapshot = await lease.transact(({index, files}) => prepareMutation(async () => {
+			await active();
+			const context = await canonicalOptions({...options, canonical: {...options.canonical, operation: 'notes.sync.pull'}});
+			const now = clock(), taken = files.slice(), rows = [];
+			for (const item of items) {
+				const file = available(item.name, item.text, taken);
+				if (file !== item.name) throw fail('taken', item.name);
+				taken.push(file);
+				createdFiles.push(file);
+				const extra = item.extra || {};
+				rows.push({name: file, text: item.text, extra: inheritJSON({created: now, modified: now, ...extra}, extra)});
+			}
+			const next = createEntries(index, rows), writesMap = new Map(), canonical = [];
+			for (const row of rows) {
+				const file = row.name, text = row.text, id = next.notes[file].id;
+				const requestDigest = await sha256(JSON.stringify({text, wanted: file}));
+				const manifest = history.freshCanonical(history.parseManifest(null, {noteId: id, now}), {filename: leafFilename(file), docKind: isCodeFile(file) ? 'code' : 'markdown'});
+				const result = await history.appendCanonical(manifest, {text, ...context, requestDigest});
+				next.notes[file].canonicalHistory = result.ledger.sha256;
+				next.notes[file].revision = 'sha256:' + await sha256(text);
+				writesMap.set(file, {file, bytes: exactBytes(text), createOnly: true});
+				for (const hw of await canonicalWrites(result.manifest, {file, text, entry: next.notes[file], prior: null, now, history})) writesMap.set(hw.file, hw);
+				canonical.push(canonicalProof(file, id, result.ledger));
+			}
+			await active();
+			return {kind: 'canonical-create', index: next, writes: [...writesMap.values()], canonical, historyPreparation: history};
+		}), {admissionGuard: () => prepareMutation(active)});
+		if (snapshot.dropped?.length) throw fail('changed', snapshot.dropped[0]);
+		return {...snapshot, createdFiles};
+	});
+	const receiveOverTrash = ({file, id, expectedDigest, text}, {guard} = {}) => owned(async (lease) => {
+		await readCanonicalOwned(lease, {file, id});
+		let kept;
+		const result = await lease.transact(async ({index, files, bodies}) => {
+			await guard?.();
+			const body = bodies.get(file), entry = index.notes[file], current = decode(body), now = clock();
+			if (entry?.id !== id || entry.trashed !== true || await digest(body) !== expectedDigest) throw fail('changed', 'The note in Trash changed. Its words were kept.');
+			const stem = file.replace(/\.[^./\\]*$/, ''), ext = file.slice(stem.length);
+			kept = isCodeFile(file) ? codeFileName(stem + ' kept' + ext, files, {ascii: store.ascii}) : noteFileName(stem + ' kept', files, {ascii: store.ascii});
+			const path = 'history/' + manifestName(id), prior = await store.read(path), proved = parseCanonical(prior, {noteId: id, text: current, now});
+			if (proved.ledger.sha256 !== entry.canonicalHistory) throw fail('notes_history_unavailable', 'The note in Trash does not prove its history.');
+			const retained = appendCanonical(proved.manifest, {text: current, metadata: {...proved.metadata, filename: leafFilename(kept)}, author: canonicalAuthor(), operation: 'notes.rename.links', now});
+			index.notes[kept] = inheritJSON({...entry, canonicalHistory: retained.ledger.sha256}, entry); delete index.notes[file];
+			const next = createEntry(index, file, {created: now, modified: now}), freshId = next.notes[file].id;
+			const arrived = appendCanonical(freshCanonical(parseManifest(null, {noteId: freshId, now}), {filename: leafFilename(file), docKind: isCodeFile(file) ? 'code' : 'markdown'}),
+				{text, author: canonicalAuthor(), operation: 'notes.sync.pull', now});
+			next.notes[file].canonicalHistory = arrived.ledger.sha256; next.notes[file].revision = 'sha256:' + await sha256(exactBytes(text));
+			const writes = [{file: kept, bytes: body, createOnly: true}, {file, bytes: exactBytes(text), expectedDigest, requires: kept}];
+			for (const row of [...await canonicalWrites(retained.manifest, {file: kept, text: current, entry: next.notes[kept], prior, now, reason: 'rename'}),
+				...await canonicalWrites(arrived.manifest, {file, text, entry: next.notes[file], prior: null, now})]) writes.push({...row, requires: kept});
+			return {kind: 'sync-recreate', index: next, writes, canonical: [canonicalProof(kept, id, retained.ledger), canonicalProof(file, freshId, arrived.ledger)]};
+		}, {bodies: [file], admissionGuard: guard});
+		if (result.dropped?.length) throw fail('changed', 'The recreated note could not finish. Both originals were kept.');
+		return {...result, file, kept};
+	});
 	const createShared = (entry, blob) => underLease(async lease => {
 		if (!entry || typeof entry.id !== 'string' || !/^[A-Za-z0-9:_-]{1,160}$/.test(entry.id) ||
 			typeof entry.name !== 'string' || typeof entry.mime !== 'string' || entry.caption !== undefined && typeof entry.caption !== 'string' || !Number.isSafeInteger(entry.size) || entry.size < 0 ||
@@ -670,15 +750,17 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				await active();
 				const stale = !proved || !landed && !settlesInput && (!!carryFault || !admitted.includes(actual) || expectedLedgers.length > 0 && !expectedLedgers.includes(proved.ledger.sha256));
 				if (stale) {
+					if (options.settleByAncestry === true && !undo && ledger && proved && ledgerSettledBy(proved, ledger, text, admitted)) throw fail('notes_settled', 'The note\u2019s history already holds this window\u2019s saved acts.');
 					if (undo || options.canonical || !ledger && expectedLedgers.length) throw fail('notes_changed', 'The note changed since its exact source and history were read.');
 					if (proved && text === proved.text) throw fail('notes_changed', 'The note changed since its exact source and history were read.');
 					const stem = destination.replace(/\.[^./\\]*$/, ''), ext = destination.slice(stem.length);
 					const names = [...new Set([...files, ...Object.keys(index.notes)])];
 					const keptName = isCodeFile(destination) ? codeFileName(stem + ' kept' + ext, names, {ascii: store.ascii}) : noteFileName(stem + ' kept', names, {ascii: store.ascii});
-					const now = clock(), made = createEntry(index, keptName, {created: now, modified: now, keptFrom: {file: destination, digest: actual}});
+					const priorKind = index.notes[destination]?.kind;
+					const now = clock(), made = createEntry(index, keptName, {created: now, modified: now, ...(priorKind ? {kind: priorKind} : {}), keptFrom: {file: destination, digest: actual}});
 					const keptId = made.notes[keptName].id, start = history.parseManifest(null, {noteId: keptId, now});
 					let first = ledger ? history.adoptCanonical(start, ledger, text)
-						: await history.appendCanonical(history.freshCanonical(start, {filename: keptName, docKind: isCodeFile(keptName) ? 'code' : 'markdown'}), {text, ...context, requestDigest});
+						: await history.appendCanonical(history.freshCanonical(start, {filename: leafFilename(keptName), docKind: isCodeFile(keptName) ? 'code' : 'markdown'}), {text, ...context, requestDigest});
 					if (inverseMedia?.length) first = {...first, manifest: inheritJSON({...first.manifest, media: inverseMedia}, first.manifest)};
 					const source = await history.source(text);
 					made.notes[keptName].canonicalHistory = first.ledger.sha256;
@@ -695,7 +777,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 					inputReceipt = {id, ledger: result.ledger.sha256, incarnation: owner.incarnation, bases};
 				}
 				if (inverseMedia !== result.manifest.media) result = {...result, manifest: inheritJSON({...result.manifest, media: inverseMedia}, result.manifest)};
-				if (result.unchanged && !index.notes[destination].trashed) return {index, historyPreparation: history};
+				if (result.unchanged && (!index.notes[destination].trashed || options.keepTrashed)) return {index, historyPreparation: history};
 				text = result.text ?? text;
 				await options.sourceGuard?.(proved.text, text, proved.metadata); await active();
 				const source = await history.source(text), nextDigest = source.hash, now = clock();
@@ -776,6 +858,30 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		return {list, unreadable, ...(bytes ? {bytes} : {})};
 	};
 	const historyRoots = list => canonicalJSON([...list].sort((a, b) => a.noteId < b.noteId ? -1 : a.noteId > b.noteId ? 1 : 0));
+	const unreferencedHistoryBlobs = async index => {
+		const hashes = (await store.list('history/blobs')).filter(name => /^[0-9a-f]{64}$/.test(name));
+		if (!hashes.length) return [];
+		const roots = await historyInventory(true, index);
+		if (roots.unreadable.length) throw fail('history', 'Retained history could not be checked. No private copy was removed.');
+		const {state: sync} = await readSyncStateBytes(store);
+		if (sync.plain?.replica) await readReplicaCheckpoint(sync.plain.replica);
+		delete sync.lockedFiles;
+		const kept = new Set(), scan = createHistoryReferenceClient();
+		try {
+			await scan.candidates(hashes);
+			const retain = async bytes => { for (const hash of await scan.scan(bytes)) kept.add(hash); };
+			await retain(encodeSyncState(sync));
+			await retain(exactBytes(serializeIndex(index)));
+			for (const bytes of roots.bytes.values()) if (bytes != null) await retain(exactBytes(bytes));
+			for (const name of await store.list('imports')) {
+				const bytes = await store.read('imports/' + name);
+				if (bytes == null) throw fail('history', 'Retained import custody changed.');
+				try { JSON.parse(decodeIndex(bytes)); } catch { throw fail('history', 'Retained import custody is unreadable.'); }
+				await retain(exactBytes(bytes));
+			}
+		} finally { scan.close(); }
+		return hashes.filter(hash => !kept.has(hash));
+	};
 	const tidyHistory = (expected, {now, dayOf}) => {
 		const reviewed = historyRoots(expected);
 		return underLease(async lease => {
@@ -790,23 +896,26 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			const fresh = await historyInventory(false, (await lease.read()).index);
 			if (snapshot.dropped?.length || fresh.unreadable.length || historyRoots(fresh.list) !== historyRoots(plan.manifests))
 				throw fail('history_cleanup_refused', 'History changed before Tidy could remove its unused objects.');
+			const synced = await syncHistoryReferences(store, [...plan.textsFree, ...plan.blobsFree]);
 			let stuck = 0;
-			for (const path of [...plan.textsFree.map(hash => 'history/texts/' + hash), ...plan.blobsFree.map(hash => 'history/blobs/' + hash)])
+			for (const path of [...plan.textsFree.filter(hash => !synced.has(hash)).map(hash => 'history/texts/' + hash), ...plan.blobsFree.filter(hash => !synced.has(hash)).map(hash => 'history/blobs/' + hash)])
 				try { await store.remove(path); } catch (_) { stuck++; }
 			return {...snapshot, stuck};
 		});
 	};
 	const rename = ({file, id, expectedDigest, wanted, linking}, {guard} = {}) => owned(async (lease, before) => {
 		if (linking !== undefined && !Array.isArray(linking)) throw fail('plan', 'A rename needs a list of linking notes.');
-		let destination, dropped = 0, patched = 0;
+		let destination, dropped = 0, patched = 0, patchedFiles = [], selfText;
 		const snapshot = await lease.transact(async ({index, files, bodies}) => {
 			const plan = await planFolderRename({index, files, bodies}, {file, id, expectedDigest, wanted, linking, ascii: store.ascii, now: clock(), readHistory: path => store.read(path), author: canonicalAuthor()});
 			destination = plan.file; dropped = plan.dropped; patched = plan.patched;
+			patchedFiles = plan.patchedFiles || []; selfText = plan.selfText;
 			return plan;
 		}, {bodies: linking === undefined ? before.files : [file, ...linking], admissionGuard: guard});
 		if ((snapshot.dropped || []).includes(destination) || (snapshot.dropped || []).includes(file)) throw fail('changed', 'The rename could not finish because a file changed. Open the cards again; no changed file was replaced.');
+		const droppedSet = new Set(snapshot.dropped || []);
 		const late = (snapshot.dropped || []).filter(name => name !== destination && name !== file).length;
-		return {...snapshot, file: destination, written: patched - late, dropped: dropped + late};
+		return {...snapshot, file: destination, written: patched - late, dropped: dropped + late, patchedFiles: patchedFiles.filter(row => !droppedSet.has(row.file)), ...(selfText === undefined ? {} : {selfText})};
 	});
 	const trash = ({files, mode = 'expiry', expected = null} = {}) => owned(async (lease, before) => {
 		const ready = snapshot => {
@@ -830,9 +939,31 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 	}, {deletePressure: !!store.deletePressure});
 	const finishLockOwned = async (lease, before, {file, id, digest, historyDigest, media = []}) => {
 		const present = await store.read(file), entry = before.index.notes[file];
+		if (present != null && (entry?.id !== id || await sha256(present) !== digest || await storedFileDigest(store, 'history/' + manifestName(id)) !== historyDigest))
+			throw fail('changed', 'This note changed after locking began. Its original and encrypted copy were kept.');
+		const checkpoint = async (names, finished = false) => {
+			let expected;
+			const saved = await lease.transact(async ({index}) => {
+				const next = copy(index), paths = [...names];
+				for (const row of next.tombstones?.[id] || []) paths.push(row.file);
+				if (finished) {
+					if (next.tombstones) { delete next.tombstones[id]; if (!Object.keys(next.tombstones).length) delete next.tombstones; }
+					if (next.missingFiles?.[file]?.entry?.id === id) delete next.missingFiles[file];
+				}
+				const {state, bytes} = await readSyncStateBytes(store), sync = copy(state);
+				if (sync.plain?.base?.[id]) { paths.push(sync.plain.base[id].name); delete sync.plain.base[id]; }
+				const retired = await lockReplicaCheckpoint(sync.plain?.replica, paths);
+				if (retired.checkpoint) sync.plain.replica = retired.checkpoint;
+				for (const path of retired.names) { if (sync.plain?.media) delete sync.plain.media[path]; if (sync.plain?.cards?.notes) delete sync.plain.cards.notes[path]; }
+				sync.lockedFiles = [...new Set([...(sync.lockedFiles || []), ...await Promise.all(retired.names.map(path => sha256(path)))])].sort();
+				const write = await syncStateWrite(sync, bytes); expected = await sha256(write.bytes);
+				return {kind: 'lock-note', index: next, writes: [write]};
+			}, {brief: true});
+			if (saved.dropped?.length || await storedFileDigest(store, SYNC_STATE_FILE) !== expected) throw fail('changed', 'The private sync checkpoint could not be retired.');
+			return lease.read();
+		};
+		before = await checkpoint([file]);
 		if (present != null) {
-			if (entry?.id !== id || await sha256(present) !== digest || await storedFileDigest(store, 'history/' + manifestName(id)) !== historyDigest)
-				throw fail('changed', 'This note changed after locking began. Its original and encrypted copy were kept.');
 			await runTrash({store, index: before.index, files: [file], mode: 'confirmed',
 				expected: new Map([[file, {id, content: digest}]]), deviceId, commitIndex: lease.commitIndex,
 				now: clock(), clock, keep: null, checkpoint: (await readSyncStateBytes(store)).state.head?._key || null});
@@ -841,7 +972,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		}
 		if (await store.read(file) != null || await store.read('history/' + manifestName(id)) != null)
 			throw fail('changed', 'Locking did not finish. The encrypted copy was kept.');
-		const after = await lease.read(), references = await scanReferences(after, {}), privatePaths = [file];
+		const after = await lease.read(), references = await scanReferences(after, {}), privatePaths = [file], privateMedia = [];
 		for (const {name: path, digest: expected} of media) {
 			const slash = path.indexOf('/'), kind = path.slice(0, slash), name = path.slice(slash + 1);
 			if (!['audio', 'attachments'].includes(kind) || name.includes('/')) throw fail('name', 'Invalid locked file');
@@ -850,24 +981,36 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			const digest = await storedFileDigest(store, path);
 			if (digest == null) continue;
 			if (digest !== expected) throw fail('changed', 'A saved file changed while locking. It was kept.');
+			privateMedia.push({path, digest});
+		}
+		await checkpoint(privatePaths, true);
+		for (const {path, digest} of privateMedia) {
+			if (await storedFileDigest(store, path) !== digest) throw fail('changed', 'A saved file changed while locking. It was kept.');
 			await store.remove(path);
 			if (await store.read(path) != null) throw fail('verify', 'A private file could not be removed from Notes.');
 		}
-		return lease.transact(async ({index}) => {
-			const next = copy(index);
-			for (const row of next.tombstones?.[id] || []) privatePaths.push(row.file);
-			if (next.tombstones) { delete next.tombstones[id]; if (!Object.keys(next.tombstones).length) delete next.tombstones; }
-			if (next.missingFiles?.[file]?.entry?.id === id) delete next.missingFiles[file];
-			const {state, bytes} = await readSyncStateBytes(store), sync = copy(state);
-			if (sync.plain?.base?.[id]) { privatePaths.push(sync.plain.base[id].name); delete sync.plain.base[id]; }
-			for (const path of privatePaths) { if (sync.plain?.media) delete sync.plain.media[path]; if (sync.plain?.cards?.notes) delete sync.plain.cards.notes[path]; }
-			sync.lockedFiles = [...new Set([...(sync.lockedFiles || []), ...await Promise.all(privatePaths.map(path => sha256(path)))])].sort();
-			return {kind: 'lock-note', index: next, writes: [await syncStateWrite(sync, bytes)]};
-		});
+		await lease.transact(async ({index}) => {
+			const removes = [];
+			for (const hash of await unreferencedHistoryBlobs(index)) {
+				const file = 'history/blobs/' + hash, bytes = await store.read(file);
+				if (bytes == null || await sha256(bytes) !== hash) throw fail('history', 'A retained sync original changed. It was kept.');
+				removes.push({file, expectedDigest: hash});
+			}
+			return {kind: 'lock-cleanup', index, removes};
+		}, {brief: true});
+		if (await store.read(OWNER_JOURNAL_FILE) != null) throw fail('pending', 'Private cleanup is still pending.');
+		for (const name of await store.list()) if (/^\.rapier-sync-stage-[0-9a-f]{64}\.tmp$/.test(name)) {
+			const bytes = await store.read(name);
+			if (bytes == null) continue;
+			if (await sha256(bytes) !== name.slice('.rapier-sync-stage-'.length, -4)) throw fail('history', 'A retained sync checkpoint changed. It was kept.');
+			await store.remove(name);
+			if (await store.read(name) != null) throw fail('verify', 'A private sync checkpoint could not be removed.');
+		}
+		return lease.read();
 	};
 	const resumeLock = target => owned((lease, before) => finishLockOwned(lease, before, target));
 	const lockNote = ({file, id, digest}, seal) => owned(async (lease, before) => {
-		const packet = await prepareLockedNote({store, index: before.index, file, id, digest});
+		const packet = await prepareLockedNote({store, index: before.index, file, id, digest, blobs: await unreferencedHistoryBlobs(before.index)});
 		const target = {file, id, digest, historyDigest: await storedFileDigest(store, 'history/' + manifestName(id)),
 			media: await Promise.all([...packet.media].map(async name => ({name, digest: await sha256(packet.files.get(name))})))};
 		admissionGuard?.();
@@ -889,12 +1032,12 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		return {kind: 'trash', index};
 	}, {bodies: files});
 	const audioName = (note, mime, wanted, names) => {
-		const taken = new Set(names.map(n => n.toLowerCase()));
-		if (validRecordingName(wanted) && !taken.has(wanted.toLowerCase()) && !(store.ascii && /[^\x00-\x7f]/.test(wanted))) return wanted;
+		const taken = new Set(names.map(n => n.normalize('NFC').toLowerCase()));
+		if (validRecordingName(wanted) && !taken.has(wanted.normalize('NFC').toLowerCase()) && !(store.ascii && /[^\x00-\x7f]/.test(wanted))) return wanted;
 		if (store.ascii) note = noteFileName(note.replace(/\.md$/i, ''), [], {ascii: true});
 		if (!wanted || audioMime(mime, wanted)) return recordingName(note, names, mime);
 		const dot = wanted.lastIndexOf('.'), stem = wanted.slice(0, dot > 0 ? dot : wanted.length).replace(/[^a-z0-9 ._-]/gi, '_') || 'recording', ext = dot > 0 ? wanted.slice(dot).replace(/[^a-z0-9.]/gi, '_') : '';
-		let n = 1, name; do { name = stem + ' ' + n++ + ext; } while (taken.has(name.toLowerCase())); return name;
+		let n = 1, name; do { name = stem + ' ' + n++ + ext; } while (taken.has(name.normalize('NFC').toLowerCase())); return name;
 	};
 	const reviveMedia = (index, file, content) => {
 		const same = value => value.normalize('NFC').toLowerCase();
@@ -933,7 +1076,10 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				return {...snapshot, name, proof};
 			} catch (error) { throw Object.assign(new Error(name + ' was completely copied and remains in Saved files, but the library could not be refreshed. No link was added.'), {cause: error, keptName: name}); }
 		}
-		const plan = planAttachment(wanted, exactBytes(bytes), await store.list('attachments'), {ascii: store.ascii});
+		const rawBytes = exactBytes(bytes), existing = await store.list('attachments');
+		const plan = exact && isAttachmentName(wanted) && rawBytes.byteLength <= ATTACHMENT_MAX_BYTES && !(store.ascii && /[^\x00-\x7f]/.test(wanted)) && !existing.some(n => n.normalize('NFC').toLowerCase() === wanted.normalize('NFC').toLowerCase())
+			? {name: wanted, path: 'attachments/' + wanted, bytes: rawBytes}
+			: planAttachment(wanted, rawBytes, existing, {ascii: store.ascii});
 		if (exact && plan.name !== wanted) throw fail('collision', 'The attachment name is already in use: ' + wanted + '. Nothing replaced it; keep the source and retry Import.');
 		const snapshot = await lease.transact(async ({index}) => ({kind: 'attachment', index: reviveMedia(index, plan.path, await digest(plan.bytes)), writes: [{file: plan.path, bytes: plan.bytes, createOnly: true}]}), {admissionGuard: guard});
 		const rescued = snapshot.kept?.find(row => row.file === plan.path);
@@ -1023,6 +1169,72 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		}
 		return writes;
 	};
+	const relocateSyncMedia = ({path, target, expected, content, bytes, notes}, {guard, checkpoint}) => owned(async (lease, before) => {
+		const [area, name, extra] = path.split('/'), [directory, kept, more] = target.split('/');
+		const valid = area === 'attachments' ? isAttachmentName : area === 'audio' ? validRecordingName : () => false;
+		if (extra !== undefined || more !== undefined || area !== directory || path === target || !valid(name) || !valid(kept)) throw fail('name', 'The media names changed.');
+		const original = await store.read(path), held = await store.read(target), incoming = await digest(bytes);
+		if (await digest(original) !== expected || held && await digest(held) !== expected || incoming !== content || incoming === expected) throw fail('changed', 'The media changed before its copies were kept.');
+		const planned = new Map(notes.map(row => [row.file, row]));
+		if (planned.size !== notes.length) throw fail('changed', 'A note was planned twice.');
+		const refs = (await scanReferences(before))[area === 'audio' ? 'recordings' : 'attachments'].get(name) || emptyReferences();
+		if (refs.live.some(row => !planned.has(row.file)) || refs.trash.some(row => !planned.has(row.file) && before.index.notes[row.file]?.locked)) throw fail('changed', 'Another note still names the original media.');
+		const rewrite = area === 'audio' ? rewriteRecordingNames : rewriteAttachmentNames;
+		const extraTrash = [];
+		for (const row of refs.trash) if (!planned.has(row.file)) {
+			const proved = await readCanonicalOwned(lease, {file: row.file});
+			const text = rewrite(proved.text, new Map([[name, kept]]));
+			if (text === proved.text) throw fail('changed', 'Another note still names the original media.');
+			extraTrash.push({file: row.file, expectedDigest: proved.digest, text});
+		}
+		const allNotes = [...notes, ...extraTrash];
+		for (const row of notes) await readCanonicalOwned(lease, {file: row.file});
+		const result = await lease.transact(async ({index, bodies}) => {
+			await guard();
+			const writes = new Map([[target, {file: target, bytes: original, expectedDigest: held ? expected : null}],
+				[path, {file: path, bytes, expectedDigest: expected, requires: target}]]), canonical = [];
+			for (const row of await bindHistoryMedia(refs.history, path, expected)) writes.set(row.file, {...row, requires: target});
+			for (const row of allNotes) {
+				const body = bodies.get(row.file), current = decode(body);
+				if (await digest(body) !== row.expectedDigest || current === row.text || rewrite(current, new Map([[name, kept]])) !== row.text) throw fail('changed', 'A note changed before its media was kept.');
+				const plan = await planCanonicalChange(index, {file: row.file, current, next: row.text, operation: 'notes.sync.media', wholeReferences: true});
+				if (index.notes[row.file]?.trashed === true) {
+					const nextRev = index.notes[row.file].revision;
+					index.notes[row.file] = inheritJSON({...index.notes[row.file], trashRevision: nextRev, trashDigest: nextRev.slice(7)}, index.notes[row.file]);
+				}
+				const history = plan.writes.find(item => item.file === 'history/' + manifestName(index.notes[row.file].id));
+				const proof = parseCanonical(history.bytes, {noteId: index.notes[row.file].id, text: row.text, now: clock()});
+				proof.manifest.media = bindMedia(proof.ledger, proof.manifest.media, path, expected, mediaNames, {close: true});
+				proof.manifest.media = bindMedia(proof.ledger, proof.manifest.media, target, expected, mediaNames);
+				history.bytes = exactBytes(serializeManifest(proof.manifest));
+				writes.set(row.file, {file: row.file, bytes: exactBytes(row.text), expectedDigest: row.expectedDigest, requires: target});
+				for (const item of plan.writes) writes.set(item.file, {...item, requires: target});
+				canonical.push(...plan.canonical);
+			}
+			const sync = await readSyncStateBytes(store);
+			const state = await checkpoint(sync.state);
+			writes.set(SYNC_STATE_FILE, await syncStateWrite(state, sync.bytes));
+			return {kind: 'sync-media-relocate', index, writes: [...writes.values()], ...(canonical.length ? {canonical} : {})};
+		}, {bodies: allNotes.map(row => row.file), admissionGuard: guard});
+		if (result.dropped?.length || await digest(await store.read(path)) !== incoming || await digest(await store.read(target)) !== expected) throw fail('changed', 'The media relocation could not finish. Its originals were kept.');
+		return result;
+	});
+	const removeSyncedMedia = (path, expectedDigest, {guard} = {}) => owned(async (lease, before) => {
+		const [area, name, extra] = String(path || '').split('/');
+		const valid = area === 'attachments' ? isAttachmentName : area === 'audio' ? validRecordingName : () => false;
+		if (extra !== undefined || !valid(name)) throw fail('name', 'The media name is not valid.');
+		const bytes = await store.read(path);
+		if (bytes == null) return true;
+		if (await digest(bytes) !== expectedDigest) throw fail('changed', 'The media changed before it could be removed.');
+		const refs = (await scanReferences(before))[area === 'audio' ? 'recordings' : 'attachments'].get(name) || emptyReferences();
+		if (refs.live.length) return false;
+		const snapshot = await lease.transact(async ({index}) => {
+			await guard?.();
+			return {kind: area === 'audio' ? 'discard-recording' : 'attachment-delete', index: await forgetMedia(index, path, expectedDigest), removes: [{file: path, expectedDigest}], writes: await bindHistoryMedia(refs.history, path, expectedDigest)};
+		}, {admissionGuard: guard});
+		if (snapshot.dropped?.includes(path) || await store.read(path) !== null) throw fail('changed', 'The media changed before it could be removed.');
+		return true;
+	});
 	const deleteAttachment = (reviewed, {confirmed = false, signal} = {}) => {
 		if (confirmed !== true) return Promise.reject(fail('confirmation', 'Deleting a file forever needs its explicit confirmation. Nothing was deleted.'));
 		return owned(async (lease, before) => {
@@ -1133,10 +1345,10 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 	const importBatch = build => owned(async (lease, before) => {
 		const result = await build({index: copy(before.index), files: before.files.slice(), bodies: before.bodies, audioNames: await store.list('audio'), attachmentNames: await store.list('attachments'), ascii: store.ascii});
 		if ((result.alreadyImported || result.repeatConflict) && !result.notes?.length && !result.attachments?.length && !result.audio?.length && !result.backupFiles?.length && !result.sections?.length && !result.index) return {...before, result};
-		const names = new Set(before.files.map(n => n.toLowerCase())), writes = new Map();
+		const names = new Set(before.files.map(n => n.normalize('NFC').toLowerCase())), writes = new Map();
 		for (const note of result.notes) {
-			if (!isNoteFile(note.file) || names.has(note.file.toLowerCase())) throw fail('collision', 'An import name is occupied. The import was not renamed behind its links.');
-			names.add(note.file.toLowerCase());
+			if (!isNoteFile(note.file) || names.has(note.file.normalize('NFC').toLowerCase())) throw fail('collision', 'An import name is occupied. The import was not renamed behind its links.');
+			names.add(note.file.normalize('NFC').toLowerCase());
 		}
 		for (const row of result.backupFiles || []) {
 			if (!isNoteFile(row.name) && !/^(?:audio|attachments|thumbs)\/[^/\\]+$/.test(row.name) && !isImportReceiptFile(row.name)) throw fail('name', 'This backup includes a file this Notes folder cannot safely restore: ' + row.name + '. Nothing from this pick was written.');
@@ -1178,7 +1390,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 					manifest = historyPreparation.parseManifest(prior, {noteId: id, now}); ledger = historyPreparation.readCanonical(manifest, text).ledger;
 				} else {
 					if (entry.canonicalHistory) throw fail('notes_history_unavailable', 'The imported note is missing its canonical history.');
-					manifest = historyPreparation.freshCanonical(historyPreparation.parseManifest(null, {noteId: id, now}), {filename: note.file, docKind: isCodeFile(note.file) ? 'code' : 'markdown'});
+					manifest = historyPreparation.freshCanonical(historyPreparation.parseManifest(null, {noteId: id, now}), {filename: leafFilename(note.file), docKind: isCodeFile(note.file) ? 'code' : 'markdown'});
 					const created = await historyPreparation.appendCanonical(manifest, {text, author: canonicalAuthor(), operation: 'notes.import', now});
 					manifest = created.manifest; ledger = created.ledger;
 				}
@@ -1418,6 +1630,77 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 	const readImportReceipt = async id => (await owner.readImportReceipt(scope, id)).receipt;
 	const recordingCustody = createRecordings({store, owned, underLease, locks, scope, shared: isShared, clock, audioName, discardAudio, admissionGuard,
 		canOwn: () => store.writable !== false && (!isShared() || !!(locks?.request && channel?.postMessage)), readSnapshot: () => owner.read(scope)});
-	return {beginRecording: recordingCustody.begin, recoverRecordings: recordingCustody.recover, openRecording: recordingCustody.open, readRecording: recordingCustody.preview, acknowledgeRecording: recordingCustody.acknowledge,
-		admitOpen: owner.admitOpen, admitMutation: () => admissionGuard?.(), captureDeletionRecovery: () => owner.captureDeletion(scope), owner, store, scope, read, readCanonical: readCanonicalNote, planCanonicalChange, checkEditorInverse, rebuildIndex, metadata, controls, controlsUndo, reminderActions, reminderChange, leaveVault, create, createShared, save, recordHistory, historyInventory, tidyHistory, rename, trash, lockNote, resumeLock, discardEmpty, mark, createAudio, createAttachment, attachmentReferences, fileReferences, reviewAttachmentDeletion, deleteAttachment, reviewRecordingDeletion, deleteRecording, asset, discardAudio, importBatch, checkpointImportReceipt, readImportReceipt, restoreSnapshot, previewImportUndo, undoImport, backupSnapshot, capture, readFile, settle, get deviceId() { return deviceId; }, get pending() { return pending.size + owner.pending; }, close: () => { recordingCustody.close(); owner.close(); channel?.close?.(); }};
+	const moveFiles = moves => owned(async lease => {
+		const pairs = [];
+		for (const item of moves || []) {
+			const [from, to] = Array.isArray(item) ? item : [item.from, item.to];
+			if (from && to && from !== to) pairs.push([from, to]);
+		}
+		if (!pairs.length) return lease.read();
+		for (const [from] of pairs) {
+			const snap = await lease.read();
+			if (snap.index.notes[from]?.id) {
+				try { await readCanonicalOwned(lease, {file: from, id: snap.index.notes[from].id}); }
+				catch (err) { if (err?.code === 'notes_history_unavailable') await admitHistory(lease, {file: from, id: snap.index.notes[from].id}); else throw err; }
+			}
+		}
+		const moveMap = new Map(pairs), patchedFiles = [], movedTexts = [];
+		const result = await lease.transact(({index, files, readBodies}) => prepareMutation(async () => {
+			const liveFiles = Object.keys(index.notes).filter(f => !index.notes[f]?.trashed);
+			const bodies = await readBodies(liveFiles);
+			const now = clock();
+			const texts = new Map();
+			for (const [f, b] of bodies) if (b != null && isMarkdownNote(f) && !index.notes[f]?.trashed) texts.set(f, decode(b));
+			const lidx = buildLinkIndex(texts);
+			lidx.files = new Set(liveFiles);
+			resolveLinkIndex(lidx);
+			const patches = renameFiles(lidx, texts, pairs);
+			const patchByFile = new Map(patches.map(p => [p.file, p.text]));
+			const nextNotes = {...index.notes}, nextSections = [...(index.sections || [])];
+			const writes = [], removes = [], canonical = [];
+			for (const [from, to] of pairs) {
+				const entry = nextNotes[from];
+				if (!entry || !bodies.has(from)) throw fail('notes_changed', 'A moved note is missing.');
+				if (!moveMap.has(to) && (nextNotes[to] || files.includes(to))) throw fail('taken', to);
+				const curText = decode(bodies.get(from));
+				const finalText = patchByFile.get(from) ?? curText;
+				const path = 'history/' + manifestName(entry.id), prior = await store.read(path);
+				const proved = parseCanonical(prior, {noteId: entry.id, now, text: curText});
+				const appended = appendCanonical(proved.manifest, {text: finalText, metadata: {...proved.metadata, filename: leafFilename(to)}, author: canonicalAuthor(), operation: 'notes.rename.links', now});
+				const folderCat = to.includes('/') ? to.slice(0, to.lastIndexOf('/')) : '';
+				const nextCat = folderCat && !isBuiltinSectionName(folderCat) ? folderCat : '';
+				if (nextCat && !nextSections.some(s => s.name.toLowerCase() === nextCat.toLowerCase())) nextSections.push({name: nextCat, collapsed: false});
+				const updatedEntry = inheritJSON({...entry, ...(nextCat ? {category: nextSections.find(s => s.name.toLowerCase() === nextCat.toLowerCase())?.name || nextCat} : {}), revision: 'sha256:' + await sha256(exactBytes(finalText)), modified: now, canonicalHistory: appended.ledger.sha256}, entry);
+				if (!nextCat) delete updatedEntry.category;
+				delete nextNotes[from];
+				nextNotes[to] = updatedEntry;
+				writes.push({file: to, bytes: exactBytes(finalText), createOnly: !moveMap.has(to)});
+				for (const hw of await canonicalWrites(appended.manifest, {file: to, text: finalText, entry: updatedEntry, prior, now, reason: 'rename'})) writes.push(hw);
+				canonical.push(canonicalProof(to, entry.id, appended.ledger));
+				if (![...moveMap.values()].includes(from)) removes.push({file: from, expectedDigest: await sha256(bodies.get(from)), requires: to});
+				movedTexts.push({from, to, text: finalText});
+			}
+			for (const p of patches) {
+				if (moveMap.has(p.file)) continue;
+				const entry = nextNotes[p.file];
+				if (!entry || !bodies.has(p.file)) continue;
+				const curText = decode(bodies.get(p.file));
+				if (!entry.canonicalHistory) {
+					const adm = appendCanonical(freshCanonical(parseManifest(null, {noteId: entry.id, now}), {filename: leafFilename(p.file), docKind: 'markdown'}), {text: curText, author: canonicalAuthor(), operation: 'notes.admit', now});
+					entry.canonicalHistory = adm.ledger.sha256;
+					for (const hw of await canonicalWrites(adm.manifest, {file: p.file, text: curText, entry, prior: null, now})) await store.write(hw.file, hw.bytes);
+				}
+				const changed = await planCanonicalChange({notes: nextNotes}, {file: p.file, current: curText, next: p.text, operation: 'notes.rename.links', now});
+				writes.push({file: p.file, bytes: exactBytes(p.text), expectedDigest: await sha256(bodies.get(p.file))});
+				for (const hw of changed.writes) writes.push(hw);
+				for (const cp of changed.canonical) canonical.push(cp);
+				patchedFiles.push({file: p.file, text: p.text});
+			}
+			const cleanedSections = nextSections.filter(s => !pairs.some(([from]) => from === s.name || from.startsWith(s.name + '/')) || Object.keys(nextNotes).some(f => f.startsWith(s.name + '/') || nextNotes[f]?.category === s.name));
+			return {kind: 'rename', index: inheritJSON({...index, notes: nextNotes, sections: cleanedSections}, index), writes, removes, canonical};
+		}));
+		return {...result, moves: pairs, movedTexts, patchedFiles};
+	});
+	return {moveFiles, beginRecording: recordingCustody.begin, recoverRecordings: recordingCustody.recover, openRecording: recordingCustody.open, readRecording: recordingCustody.preview, acknowledgeRecording: recordingCustody.acknowledge,
+		admitOpen: owner.admitOpen, admitMutation: () => admissionGuard?.(), captureDeletionRecovery: () => owner.captureDeletion(scope), owner, store, scope, locks, read, readCanonical: readCanonicalNote, planCanonicalChange, checkEditorInverse, rebuildIndex, metadata, controls, controlsUndo, reminderActions, reminderChange, leaveVault, create, createPulledBatch, createShared, receiveOverTrash, save, recordHistory, historyInventory, tidyHistory, rename, trash, lockNote, resumeLock, discardEmpty, mark, createAudio, createAttachment, attachmentReferences, fileReferences, reviewAttachmentDeletion, deleteAttachment, relocateSyncMedia, removeSyncedMedia, reviewRecordingDeletion, deleteRecording, asset, discardAudio, importBatch, checkpointImportReceipt, readImportReceipt, restoreSnapshot, previewImportUndo, undoImport, backupSnapshot, capture, readFile, settle, get deviceId() { return deviceId; }, get pending() { return pending.size + owner.pending; }, close: () => { recordingCustody.close(); owner.close(); channel?.close?.(); }};
 }

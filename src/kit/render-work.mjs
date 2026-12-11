@@ -87,7 +87,7 @@ export async function finishAsync(iterator, work) {
 export function* cloneTree(root) {
   const copy = root.cloneNode(false), stack = [{source: root, target: copy, at: 0}];
   while (stack.length) {
-    const top = stack[stack.length - 1], source = top.source.childNodes[top.at++];
+    const top = stack.at(-1), source = top.source.childNodes[top.at++];
     if (!source) { stack.pop(); continue; }
     const node = source.cloneNode(false);
     top.target.appendChild(node);

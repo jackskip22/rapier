@@ -10,3 +10,24 @@ export function finalCurve(sum) {
   s = 2.326765642916932 * s - 0.020884521182843837 * s * s + 6.248496625763138e-5 * s * s * s;
   return s <= 0 ? 100 : 100 - 10 * Math.pow(s, 0.6276336467831387);
 }
+
+export const meterThreeOn = () => ((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && globalThis.__RAPIER_JXL_METER_THREE === true);
+
+let threeWeights = null;
+export function s2ActiveWeights(on = meterThreeOn()) {
+  if (!((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && on)) return S2_WEIGHTS;
+  if (!threeWeights) {
+    threeWeights = S2_WEIGHTS.slice();
+    threeWeights[3] += 0.625;
+    threeWeights[15] += 9.75;
+    threeWeights[39] += 1;
+    threeWeights[41] -= 12;
+    threeWeights[45] += 12;
+    threeWeights[48] -= 3.25;
+    threeWeights[54] -= 29.625;
+    threeWeights[64] -= 12.125;
+    threeWeights[94] -= 15.875;
+    threeWeights[100] -= 12;
+  }
+  return threeWeights;
+}

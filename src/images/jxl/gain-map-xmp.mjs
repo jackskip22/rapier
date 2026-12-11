@@ -2,7 +2,9 @@
 import {headerSegments, isoGainMap, validIsoGainMap, mpfScan, jpegEnd} from './jpeg-reconstruction.mjs';
 
 const XMP = 'http://ns.adobe.com/xap/1.0/\0', XMP_EXT = 'http://ns.adobe.com/xmp/extension/\0';
-const UTF8 = /* @__PURE__ */ new TextDecoder(), MAX_XMP_BYTES = 1 << 20, SCAN_WINDOW = 65536;
+let UTF8;
+const utf8 = bytes => (UTF8 ??= new TextDecoder()).decode(bytes);
+const MAX_XMP_BYTES = 1 << 20, SCAN_WINDOW = 65536;
 const named = (bytes, text) => bytes.length >= text.length && [...text].every((c, i) => bytes[i] === c.charCodeAt(0));
 
 function xmpText(jpeg) {
@@ -13,10 +15,10 @@ function xmpText(jpeg) {
     if (marker !== 0xE1 || end > jpeg.length || end <= body) continue;
     const seg = jpeg.subarray(body, end).slice();
     if (primary === null && named(seg, XMP)) {
-      primary = UTF8.decode(seg.subarray(XMP.length));
+      primary = utf8(seg.subarray(XMP.length));
     } else if (named(seg, XMP_EXT) && seg.length >= XMP_EXT.length + 40) {
       const at = XMP_EXT.length;
-      const guid = UTF8.decode(seg.subarray(at, at + 32));
+      const guid = utf8(seg.subarray(at, at + 32));
       const view = new DataView(seg.buffer, seg.byteOffset + at + 32, 8);
       const fullLength = view.getUint32(0), offset = view.getUint32(4);
       const payload = seg.subarray(at + 40);
@@ -40,7 +42,7 @@ function xmpText(jpeg) {
     cursor += part.bytes.length;
   }
   if (cursor !== expectedLength) return primary;
-  return primary + UTF8.decode(merged);
+  return primary + utf8(merged);
 }
 
 const isSpace = c => c === 32 || c === 9 || c === 10 || c === 13;

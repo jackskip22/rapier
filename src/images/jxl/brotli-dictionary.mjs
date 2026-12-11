@@ -10,3 +10,4 @@ export function brotliDictionary() {
   }
   return words;
 }
+export function prepareBrotliDictionary() {}

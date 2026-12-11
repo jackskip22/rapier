@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: MIT
 import {fault} from './fault.mjs';
 import {ensureKernels} from './kernels.mjs';
-import {kernelInstance, arenaHolder, takeArena, growArena} from './kernel-runtime.mjs';
+import {kernelInstance, kernelModule, arenaHolder, takeArena, growArena, shrinkSharedKernels, ARENA_FLOOR, arenaTop} from './kernel-runtime.mjs';
 import {TRANSFORMS} from './vardct-bases.mjs';
 
 const cl = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v) | 0;
 
-export const OPSIN_LUT = /* @__PURE__ */ new Int32Array(256);
-for (let i = 0, m = 0; i < 256; i++) {
-  while (511 * (2 * m + 1) ** 3 <= 2 ** 33 * (2 * i + 1)) m++;
-  OPSIN_LUT[i] = m;
-}
+export const OPSIN_LUT = /* @__PURE__ */ (() => {
+  const lut = new Int32Array(256);
+  for (let i = 0, m = 0; i < 256; i++) {
+    while (511 * (2 * m + 1) ** 3 <= 2 ** 33 * (2 * i + 1)) m++;
+    lut[i] = m;
+  }
+  return lut;
+})();
 
 function parseVisualLexerPacket(pkt) {
   if (!(pkt instanceof Uint8Array) || pkt.byteLength < 32 || pkt[0] !== 0 || pkt[1] !== 0x56 ||
       (pkt[2] !== 1 && pkt[2] !== 2) || pkt[2] === 2 && pkt.byteLength < 40)
     throw fault('JXL_INTERNAL', 'visual-lexer:packet');
-  const version = pkt[2], shift = version === 2 ? 8 : 0, dv = new DataView(pkt.buffer, pkt.byteOffset, pkt.byteLength);
+  const version = pkt[2], shift = (typeof __RAPIER_JXL_VERSION__ === 'undefined' && version === 2) ? 8 : 0, dv = new DataView(pkt.buffer, pkt.byteOffset, pkt.byteLength);
   return {
     version, C: pkt[3], offG: dv.getUint32(4, true),
     ...(shift && {off256: dv.getUint32(8, true), off128: dv.getUint32(12, true)}),
@@ -26,24 +29,26 @@ function parseVisualLexerPacket(pkt) {
   };
 }
 
-export function visualLexerPacketShape(pkt) { if (typeof __RAPIER_JXL_VERSION__ !== 'undefined') return parseVisualLexerPacket(pkt);
-  const parsed = parseVisualLexerPacket(pkt);
-  const {version, C} = parsed, v2 = version === 2;
-  const bad = what => { throw fault('JXL_INTERNAL', 'visual-lexer:shape:' + what); };
-  if (C < 1 || C > (v2 ? 96 : 112)) bad('C');
-  for (let i = v2 ? 36 : 26; i < (v2 ? 40 : 32); i++) if (pkt[i] !== 0) bad('reserved');
-  const {subpackets} = verifyVisualLexerFanIn(pkt);
-  const want = {
-    offG: [v2 ? 20 : 16, [v2 ? 6 + C : 6]], off64: [v2 ? 16 + C : 16, [v2 ? C : C + 4]],
-    off32: [16 + C, [C + 4]], off16: [16 + C, v2 ? [C + 8] : [C + 4, C + 8]], off8: [16 + C, [v2 ? 2 : 8]],
-    off256: [16 + C, [C]], off128: [16 + C, [C]],
-  };
-  for (const [name, {d, n1, n2, no, s1, s2, s1b}] of Object.entries(subpackets)) {
-    const [inputs, outputs] = want[name];
-    if (d !== inputs || !outputs.includes(no) || n1 < 1 || (s1b && !n2) || s1 < 1 || s1 > 30 || s2 < 1 || s2 > 30) bad(name);
-  }
-  return {...parsed, subpackets};
-}
+export const visualLexerPacketShape = typeof __RAPIER_JXL_VERSION__ !== 'undefined'
+  ? parseVisualLexerPacket
+  : function visualLexerPacketShape(pkt) {
+      const parsed = parseVisualLexerPacket(pkt);
+      const {version, C} = parsed, v2 = version === 2;
+      const bad = what => { throw fault('JXL_INTERNAL', 'visual-lexer:shape:' + what); };
+      if (C < 1 || C > (v2 ? 96 : 112)) bad('C');
+      for (let i = v2 ? 36 : 26; i < (v2 ? 40 : 32); i++) if (pkt[i] !== 0) bad('reserved');
+      const {subpackets} = verifyVisualLexerFanIn(pkt);
+      const want = {
+        offG: [v2 ? 20 : 16, [v2 ? 6 + C : 6]], off64: [v2 ? 16 + C : 16, [v2 ? C : C + 4]],
+        off32: [16 + C, [C + 4]], off16: [16 + C, v2 ? [C + 8] : [C + 4, C + 8]], off8: [16 + C, [v2 ? 2 : 8]],
+        off256: [16 + C, [C]], off128: [16 + C, [C]],
+      };
+      for (const [name, {d, n1, n2, no, s1, s2, s1b}] of Object.entries(subpackets)) {
+        const [inputs, outputs] = want[name];
+        if (d !== inputs || !outputs.includes(no) || n1 < 1 || (s1b && !n2) || s1 < 1 || s1 > 30 || s2 < 1 || s2 > 30) bad(name);
+      }
+      return {...parsed, subpackets};
+    };
 
 function verifyVisualLexerFanIn(pkt) {
   const parsed = parseVisualLexerPacket(pkt);
@@ -96,14 +101,50 @@ function vlScratchBytes(n8, n16, n32, n64, C, bw, bh, v2) {
 
 const vlLexemeScratch = bw => 60 * (((bw << 3) + 9) & ~7) + 16;
 
+function fillLexemesBanded(memory, exports, rgba, width, height, bw, bh, qIntentInt, destI32Off, workBase) {
+  const lutPtr = workBase, rgbaPtr = lutPtr + 1024;
+  const maxStripBh = 34, maxRgbaBytes = width * maxStripBh * 8 * 4, maxOutLen = bw * maxStripBh * 12;
+  const outPtr = (rgbaPtr + maxRgbaBytes + 15) & ~15;
+  const tilePtr = (outPtr + maxOutLen * 4 + 15) & ~15;
+  new Int32Array(memory.buffer, lutPtr, 256).set(OPSIN_LUT);
+  const memI32 = new Int32Array(memory.buffer);
+  for (let by0 = 0; by0 < bh; by0 += 32) {
+    const by1 = Math.min(bh, by0 + 32), cBy0 = Math.max(0, by0 - 1), cBy1 = Math.min(bh, by1 + 1);
+    const subY0 = cBy0 * 8, subH = cBy1 === bh ? height - subY0 : (cBy1 - cBy0) * 8, subBh = cBy1 - cBy0;
+    const stripBytes = width * subH * 4, byteOff = subY0 * width * 4;
+    new Uint8Array(memory.buffer, rgbaPtr, stripBytes).set(rgba.subarray(byteOff, byteOff + stripBytes));
+    exports.vlLexemes8(rgbaPtr, lutPtr, width | 0, subH | 0, bw | 0, subBh | 0, qIntentInt | 0, outPtr, tilePtr);
+    const keep0 = (by0 - cBy0) * bw * 12, keepLen = (by1 - by0) * bw * 12;
+    memI32.copyWithin(destI32Off + by0 * bw * 12, (outPtr >> 2) + keep0, (outPtr >> 2) + keep0 + keepLen);
+  }
+}
+
 export function extractVisualLexemes8Wasm(rgba, width, height, bw, bh, qIntentInt) {
   ensureKernels();
   const {memory, exports} = kernelInstance();
   vlHolder ||= arenaHolder(() => {});
   takeArena(vlHolder);
-  const n8 = bw * bh, rgbaBytes = width * height * 4, outLen = n8 * 12;
-  const lutPtr = 65536;
-  const rgbaPtr = lutPtr + 1024;
+  const n8 = bw * bh, outLen = n8 * 12, lutPtr = arenaTop() > ARENA_FLOOR ? (arenaTop() + 15) & ~15 : 65536, rgbaPtr = lutPtr + 1024;
+  if (n8 > 16384 && bh > 32) {
+    const maxStripBh = 34, maxRgbaBytes = width * maxStripBh * 8 * 4, maxOutLen = bw * maxStripBh * 12;
+    const outPtr = (rgbaPtr + maxRgbaBytes + 15) & ~15;
+    const tilePtr = (outPtr + maxOutLen * 4 + 15) & ~15;
+    const end = tilePtr + vlLexemeScratch(bw);
+    if (memory.buffer.byteLength < end) growArena(end);
+    new Int32Array(memory.buffer, lutPtr, 256).set(OPSIN_LUT);
+    const out = new Int32Array(outLen);
+    for (let by0 = 0; by0 < bh; by0 += 32) {
+      const by1 = Math.min(bh, by0 + 32), cBy0 = Math.max(0, by0 - 1), cBy1 = Math.min(bh, by1 + 1);
+      const subY0 = cBy0 * 8, subH = cBy1 === bh ? height - subY0 : (cBy1 - cBy0) * 8, subBh = cBy1 - cBy0;
+      const stripBytes = width * subH * 4, byteOff = subY0 * width * 4;
+      new Uint8Array(memory.buffer, rgbaPtr, stripBytes).set(rgba.subarray(byteOff, byteOff + stripBytes));
+      exports.vlLexemes8(rgbaPtr, lutPtr, width | 0, subH | 0, bw | 0, subBh | 0, qIntentInt | 0, outPtr, tilePtr);
+      const keep0 = (by0 - cBy0) * bw * 12, keepLen = (by1 - by0) * bw * 12;
+      out.set(new Int32Array(memory.buffer, outPtr + keep0 * 4, keepLen), by0 * bw * 12);
+    }
+    return out;
+  }
+  const rgbaBytes = width * height * 4;
   const outPtr = (rgbaPtr + rgbaBytes + 15) & ~15;
   const tilePtr = (outPtr + outLen * 4 + 15) & ~15;
   const end = tilePtr + vlLexemeScratch(bw);
@@ -115,23 +156,89 @@ export function extractVisualLexemes8Wasm(rgba, width, height, bw, bh, qIntentIn
   return new Int32Array(memory.buffer).slice(outPtr >> 2, (outPtr >> 2) + outLen);
 }
 
+function detachWasmViews(val, wasmBuf, seen = new Set()) {
+  if (!val || typeof val !== 'object') return val;
+  if (ArrayBuffer.isView(val)) return val.buffer === wasmBuf ? val.slice() : val;
+  if (seen.has(val)) return val;
+  seen.add(val);
+  if (Array.isArray(val)) {
+    for (let i = 0; i < val.length; i++) val[i] = detachWasmViews(val[i], wasmBuf, seen);
+    return val;
+  }
+  for (const k of Object.keys(val)) val[k] = detachWasmViews(val[k], wasmBuf, seen);
+  return val;
+}
+
+export function withVisualLexerRgbaWasm(pkt, rgba, width, height, qIntent, wide, fn) {
+  if (!(pkt instanceof Uint8Array) || pkt.byteLength < 32 || pkt[1] !== 0x56)
+    throw fault('JXL_INTERNAL', 'visual-lexer:packet');
+  ensureKernels();
+  const bw = Math.ceil(width / 8), bh = Math.ceil(height / 8), C = pkt[3], n8 = bw * bh, outLen = 6 + n8 * 6;
+  if (n8 <= 16384 || bh <= 32) {
+    const feat8 = extractVisualLexemes8Wasm(rgba, width, height, bw, bh, qIntent);
+    const out = evalVisualLexerWasm(pkt, feat8, bw, bh, qIntent, wide);
+    return fn(out);
+  }
+  const pw16 = (bw + 1) >> 1, ph16 = (bh + 1) >> 1, n16 = pw16 * ph16;
+  const pw32 = (pw16 + 1) >> 1, ph32 = (ph16 + 1) >> 1, n32 = pw32 * ph32;
+  const pw64 = (pw32 + 1) >> 1, ph64 = (ph32 + 1) >> 1, n64 = pw64 * ph64;
+  const at = arenaTop() > ARENA_FLOOR ? (arenaTop() + 15) & ~15 : 65536, featBytes = n8 * 12 * 4;
+  const featPtr = (at + pkt.byteLength + 15) & ~15;
+  const outPtr = (featPtr + featBytes + 15) & ~15;
+  const scratchPtr = (outPtr + outLen * 4 + 15) & ~15;
+  const stripNeed = 1024 + width * 34 * 8 * 4 + bw * 34 * 12 * 4 + vlLexemeScratch(bw) + 64;
+  const lexNeed = vlScratchBytes(n8, n16, n32, n64, C, bw, bh, typeof __RAPIER_JXL_VERSION__ === 'undefined' && pkt[2] === 2);
+  const end = scratchPtr + Math.max(stripNeed, lexNeed);
+  let {memory, exports} = kernelInstance();
+  vlHolder ||= arenaHolder(() => {});
+  takeArena(vlHolder);
+  try {
+    if (memory.buffer.byteLength < end) growArena(end);
+  } catch (cause) {
+    memory = exports = null;
+    shrinkSharedKernels();
+    throw Object.assign(fault('JXL_MEMORY', 'visual-lexer:arena'), {cause});
+  }
+  try {
+    fillLexemesBanded(memory, exports, rgba, width, height, bw, bh, qIntent, featPtr >> 2, scratchPtr);
+    new Uint8Array(memory.buffer).set(pkt, at);
+    if (!exports.visualLex(at, featPtr, bw | 0, bh | 0, qIntent | 0, wide ? 1 : 0, outPtr, scratchPtr))
+      throw fault('JXL_INTERNAL', 'visual-lexer:exec');
+    return detachWasmViews(fn(new Int32Array(memory.buffer, outPtr, outLen)), memory.buffer);
+  } finally {
+    memory = exports = null;
+    shrinkSharedKernels();
+  }
+}
+
 export function evalVisualLexerWasm(pkt, feat8, bw, bh, qIntent, wide) {
   if (!(pkt instanceof Uint8Array) || pkt.byteLength < 32 || pkt[1] !== 0x56)
     throw fault('JXL_INTERNAL', 'visual-lexer:packet');
   ensureKernels();
-  const {memory, exports} = kernelInstance();
-  vlHolder ||= arenaHolder(() => {});
-  takeArena(vlHolder);
   const C = pkt[3], n8 = bw * bh, outLen = 6 + n8 * 6;
   const pw16 = (bw + 1) >> 1, ph16 = (bh + 1) >> 1, n16 = pw16 * ph16;
   const pw32 = (pw16 + 1) >> 1, ph32 = (ph16 + 1) >> 1, n32 = pw32 * ph32;
   const pw64 = (pw32 + 1) >> 1, ph64 = (ph32 + 1) >> 1, n64 = pw64 * ph64;
-  const at = 65536;
+  const at = n8 > 16384 ? 65536 : arenaTop() > ARENA_FLOOR ? (arenaTop() + 15) & ~15 : 65536;
   const featPtr = (at + pkt.byteLength + 15) & ~15;
   const outPtr = (featPtr + feat8.byteLength + 15) & ~15;
   const scratchPtr = (outPtr + outLen * 4 + 15) & ~15;
-  const end = scratchPtr + vlScratchBytes(n8, n16, n32, n64, C, bw, bh, pkt[2] === 2);
-  if (memory.buffer.byteLength < end) growArena(end);
+  const end = scratchPtr + vlScratchBytes(n8, n16, n32, n64, C, bw, bh, typeof __RAPIER_JXL_VERSION__ === 'undefined' && pkt[2] === 2);
+  let memory, exports;
+  if (n8 > 16384) {
+    const pages = Math.ceil(end / 65536);
+    try {
+      memory = new WebAssembly.Memory({initial: pages, maximum: pages});
+      exports = new WebAssembly.Instance(kernelModule(), {env: {memory}}).exports;
+    } catch (cause) {
+      throw Object.assign(fault('JXL_MEMORY', 'visual-lexer:arena'), {cause});
+    }
+  } else {
+    ({memory, exports} = kernelInstance());
+    vlHolder ||= arenaHolder(() => {});
+    takeArena(vlHolder);
+    if (memory.buffer.byteLength < end) growArena(end);
+  }
   new Uint8Array(memory.buffer).set(pkt, at);
   const i32 = new Int32Array(memory.buffer);
   i32.set(feat8, featPtr >> 2);
@@ -298,7 +405,7 @@ export function decodeVisualLexerRecipe(rawOut, width, height, readingIntent, wi
       }
       const fMean = fAcc / Math.max(1, cnt), dzMean = dzAcc / Math.max(1, cnt);
       let fSnap = 1.0;
-      if (fineQuant) {
+      if (typeof __RAPIER_JXL_VERSION__ === 'undefined' && fineQuant) {
         fSnap = Math.max(0.60, Math.min(2.00, Math.round(fMean * 50) / 50));
         if (Math.abs(fSnap - 1.0) < 0.03) fSnap = 1.0;
       } else {
@@ -306,7 +413,7 @@ export function decodeVisualLexerRecipe(rawOut, width, height, readingIntent, wi
         for (const lv of AQ_LEVELS_11) { const d = Math.abs(fMean - lv); if (d < bestF) { bestF = d; fSnap = lv; } }
       }
       let dzSnap = 1.0;
-      if (fineQuant) {
+      if (typeof __RAPIER_JXL_VERSION__ === 'undefined' && fineQuant) {
         dzSnap = Math.max(0.72, Math.min(1.44, Math.round(dzMean * 50) / 50));
         if (Math.abs(dzSnap - 1.0) < 0.03) dzSnap = 1.0;
       } else {
@@ -328,6 +435,210 @@ export function decodeVisualLexerRecipe(rawOut, width, height, readingIntent, wi
   }
 
   return {quality, slope, epfScale, layout, fieldScale: outField, deadzoneMap: outDz, sharpness};
+}
+
+const HINT_CALM = 32, HINT_SMALL = 64, HINT_NO16 = 128, COVERED_TID = 31;
+
+function buildBlockHintsAndMask(featI32, featOff, rawOut, width, height, layout) {
+  const bw = Math.ceil(width / 8), bh = Math.ceil(height / 8), n8 = bw * bh;
+  const hints = new Uint8Array(n8).fill(COVERED_TID);
+  for (const b of layout) {
+    const t = TRANSFORMS[b.id], tw = Math.max(1, t.width >> 3), th = Math.max(1, t.height >> 3);
+    for (let dy = 0; dy < th && b.by + dy < bh; dy++) {
+      for (let dx = 0; dx < tw && b.bx + dx < bw; dx++) {
+        hints[(b.by + dy) * bw + b.bx + dx] = COVERED_TID;
+      }
+    }
+    if (b.bx < bw && b.by < bh) hints[b.by * bw + b.bx] = b.id & 31;
+  }
+  const maskHf = new Float64Array(n8);
+  let gradSum = 0, lapSum = 0, yrSum = 0;
+  for (let i = 0; i < n8; i++) {
+    const f = featOff + i * 12;
+    const ugx = featI32[f + 1] | 0, ugy = featI32[f + 2] | 0, grad = ugx + ugy;
+    const lap = featI32[f + 4] | 0, chGrad = featI32[f + 9] | 0, yRange = featI32[f + 10] | 0;
+    const margin = rawOut[6 + i * 6 + 5] | 0;
+    gradSum += grad;
+    lapSum += lap;
+    yrSum += yRange;
+    const eInt = (grad * 2 + lap + chGrad * 2) | 0;
+    const satInt = ((eInt << 11) / (4096 + (eInt >> 1))) | 0;
+    maskHf[i] = satInt / 512;
+    if (yRange >= 1750 || lap >= 2200 || margin <= -87 || (rawOut[6 + i * 6] === 3 || rawOut[6 + i * 6] === 12 || rawOut[6 + i * 6] === 13)) {
+      hints[i] |= HINT_SMALL;
+    }
+  }
+  let calmCells = 0;
+  for (let cy = 0; cy < bh; cy += 4) {
+    for (let cx = 0; cx < bw; cx += 4) {
+      const i32 = cy * bw + cx;
+      if (cx + 4 <= bw && cy + 4 <= bh && (hints[i32] & 31) === 5) {
+        let ok32 = true;
+        for (let dy = 0; dy < 4 && ok32; dy++) {
+          for (let dx = 0; dx < 4; dx++) {
+            const idx = (cy + dy) * bw + cx + dx, f = featOff + idx * 12;
+            if ((featI32[f + 10] | 0) >= 420 || ((featI32[f + 1] | 0) + (featI32[f + 2] | 0)) >= 760 || (rawOut[6 + idx * 6 + 5] | 0) < -45) {
+              ok32 = false; break;
+            }
+          }
+        }
+        if (ok32) { hints[i32] |= HINT_CALM; calmCells += 16; continue; }
+      }
+      for (let qy = 0; qy < 4; qy += 2) {
+        for (let qx = 0; qx < 4; qx += 2) {
+          const bx = cx + qx, by = cy + qy;
+          if (bx >= bw || by >= bh) continue;
+          const iq = by * bw + bx, tid = hints[iq] & 31;
+          if (bx + 2 <= bw && by + 2 <= bh && tid === 4) {
+            let ok16 = true;
+            for (let dy = 0; dy < 2 && ok16; dy++) {
+              for (let dx = 0; dx < 2; dx++) {
+                const idx = (by + dy) * bw + bx + dx, f = featOff + idx * 12;
+                if ((featI32[f + 10] | 0) >= 360 || ((featI32[f + 1] | 0) + (featI32[f + 2] | 0)) >= 680 || (rawOut[6 + idx * 6 + 5] | 0) < -42) {
+                  ok16 = false; break;
+                }
+              }
+            }
+            if (ok16) { hints[iq] |= HINT_CALM; calmCells += 4; continue; }
+          }
+          let allDct8 = true, calm8 = true, mergePossible = true;
+          for (let dy = 0; dy < 2 && by + dy < bh; dy++) {
+            for (let dx = 0; dx < 2 && bx + dx < bw; dx++) {
+              const idx = (by + dy) * bw + bx + dx, f = featOff + idx * 12;
+              const yr = featI32[f + 10] | 0, gr = (featI32[f + 1] | 0) + (featI32[f + 2] | 0);
+              if ((hints[idx] & 31) !== 0) allDct8 = false;
+              if ((hints[idx] & HINT_SMALL) !== 0 || yr >= 1650 || (featI32[f + 6] | 0) >= 950) calm8 = false;
+              if (yr >= 580 || gr >= 1150) mergePossible = false;
+            }
+          }
+          if (mergePossible) calm8 = false;
+          if (bx + 2 <= bw && by + 2 <= bh && (tid === 6 || tid === 7)) {
+            const p2 = tid === 6 ? by * bw + bx + 1 : (by + 1) * bw + bx;
+            if ((hints[p2] & 31) === tid) {
+              let okDir = true;
+              for (let dy = 0; dy < 2 && okDir; dy++) {
+                for (let dx = 0; dx < 2; dx++) {
+                  const idx = (by + dy) * bw + bx + dx, f = featOff + idx * 12;
+                  if ((featI32[f + 10] | 0) >= 920 || ((featI32[f + 1] | 0) + (featI32[f + 2] | 0)) >= 1500 || (rawOut[6 + idx * 6 + 5] | 0) < -81) {
+                    okDir = false; break;
+                  }
+                }
+              }
+              if (okDir) { hints[iq] |= HINT_CALM; calmCells += 4; continue; }
+            }
+          }
+          if (allDct8 && calm8) {
+            hints[iq] |= HINT_CALM;
+            calmCells += Math.min(2, bw - bx) * Math.min(2, bh - by);
+          } else if (allDct8) {
+            let maxYr = 0, maxSp = 0;
+            for (let dy = 0; dy < 2 && by + dy < bh; dy++) {
+              for (let dx = 0; dx < 2 && bx + dx < bw; dx++) {
+                const f = featOff + ((by + dy) * bw + bx + dx) * 12;
+                if ((featI32[f + 10] | 0) > maxYr) maxYr = featI32[f + 10] | 0;
+                if ((featI32[f + 6] | 0) > maxSp) maxSp = featI32[f + 6] | 0;
+              }
+            }
+            if (maxYr >= 1850 && maxSp >= 1050) hints[iq] |= HINT_NO16;
+          }
+        }
+      }
+    }
+  }
+  const denom = Math.max(1, n8);
+  const meanGrad = (gradSum / denom) | 0, meanLap = (lapSum / denom) | 0, meanYr = (yrSum / denom) | 0;
+  let nonUnitDz = 0;
+  for (let i = 0; i < n8; i++) if (Math.abs(rawOut[6 + i * 6 + 2] | 0) >= 23) nonUnitDz++;
+
+  const lexerDzCells = new Float64Array(n8).fill(1.0);
+  const hiGrad = Math.max(850, ((meanGrad * 106) / 100) | 0), hiYr = Math.max(460, ((meanYr * 108) / 100) | 0);
+  const loGrad = ((meanGrad * 88) / 100) | 0, loYr = ((meanYr * 82) / 100) | 0;
+  for (let i = 0; i < n8; i++) {
+    const f = featOff + i * 12;
+    const grad = (featI32[f + 1] | 0) + (featI32[f + 2] | 0), ramp = featI32[f + 3] | 0, yr = featI32[f + 10] | 0;
+    if ((grad >= hiGrad && yr >= hiYr) || (ramp >= 2300 && grad >= loGrad && yr >= 320)) lexerDzCells[i] = 1.26;
+    else if (grad <= loGrad && yr <= loYr && yr >= 90 && ramp < 2100) lexerDzCells[i] = 0.80;
+  }
+
+  return {
+    hints,
+    maskHf,
+    lexerDzCells,
+    meanGrad,
+    meanLap,
+    meanYr,
+    calmSharePermille: ((calmCells * 1000) / denom) | 0,
+    nonUnitDz,
+  };
+}
+
+export function evalVisualLexerGuideWasm(pkt, rgba, width, height, readingIntent, wide, fallbackQuality, memo = null) {
+  if (!(pkt instanceof Uint8Array) || pkt.byteLength < 32 || pkt[1] !== 0x56)
+    throw fault('JXL_INTERNAL', 'visual-lexer:packet');
+  ensureKernels();
+  const qInt = Math.max(0, Math.min(8192, Math.round((readingIntent ?? (fallbackQuality / 100)) * 8192))) | 0;
+  const bw = Math.ceil(width / 8), bh = Math.ceil(height / 8), C = pkt[3], n8 = bw * bh, outLen = 6 + n8 * 6;
+  const isV2 = typeof __RAPIER_JXL_VERSION__ === 'undefined' && pkt[2] === 2;
+  const fineQuant = typeof __RAPIER_JXL_VERSION__ === 'undefined' && (isV2 || C > 32);
+
+  const decodeFrom = (featI32, featOff, rawOut) => {
+    const vote = readVisualLexerVote(rawOut, n8, isV2);
+    const recipe = decodeVisualLexerRecipe(rawOut, width, height, readingIntent, wide, fallbackQuality, fineQuant);
+    const built = buildBlockHintsAndMask(featI32, featOff, rawOut, width, height, recipe.layout);
+    return {
+      g0: rawOut[0] | 0,
+      g1: rawOut[1] | 0,
+      pays: vote.pays,
+      hiMarginCells: vote.hiMarginCells,
+      recipe,
+      ...built,
+    };
+  };
+
+  if (n8 <= 16384 || bh <= 32) {
+    let feat8;
+    if (memo && memo.rgba === rgba && memo.width === width && memo.height === height && memo.feat) {
+      feat8 = memo.feat;
+      for (let at = 11; at < feat8.length; at += 12) feat8[at] = qInt;
+    } else {
+      feat8 = extractVisualLexemes8Wasm(rgba, width, height, bw, bh, qInt);
+      if (memo) Object.assign(memo, {rgba, width, height, feat: feat8});
+    }
+    const rawOut = evalVisualLexerWasm(pkt, feat8, bw, bh, qInt, wide ? 1 : 0);
+    return decodeFrom(feat8, 0, rawOut);
+  }
+
+  const pw16 = (bw + 1) >> 1, ph16 = (bh + 1) >> 1, n16 = pw16 * ph16;
+  const pw32 = (pw16 + 1) >> 1, ph32 = (ph16 + 1) >> 1, n32 = pw32 * ph32;
+  const pw64 = (pw32 + 1) >> 1, ph64 = (ph32 + 1) >> 1, n64 = pw64 * ph64;
+  const at = arenaTop() > ARENA_FLOOR ? (arenaTop() + 15) & ~15 : 65536, featBytes = n8 * 12 * 4;
+  const featPtr = (at + pkt.byteLength + 15) & ~15;
+  const outPtr = (featPtr + featBytes + 15) & ~15;
+  const scratchPtr = (outPtr + outLen * 4 + 15) & ~15;
+  const stripNeed = 1024 + width * 34 * 8 * 4 + bw * 34 * 12 * 4 + vlLexemeScratch(bw) + 64;
+  const lexNeed = vlScratchBytes(n8, n16, n32, n64, C, bw, bh, isV2);
+  const end = scratchPtr + Math.max(stripNeed, lexNeed);
+  let {memory, exports} = kernelInstance();
+  vlHolder ||= arenaHolder(() => {});
+  takeArena(vlHolder);
+  try {
+    if (memory.buffer.byteLength < end) growArena(end);
+  } catch (cause) {
+    memory = exports = null;
+    shrinkSharedKernels();
+    throw Object.assign(fault('JXL_MEMORY', 'visual-lexer:arena'), {cause});
+  }
+  try {
+    fillLexemesBanded(memory, exports, rgba, width, height, bw, bh, qInt, featPtr >> 2, scratchPtr);
+    new Uint8Array(memory.buffer).set(pkt, at);
+    if (!exports.visualLex(at, featPtr, bw | 0, bh | 0, qInt | 0, wide ? 1 : 0, outPtr, scratchPtr))
+      throw fault('JXL_INTERNAL', 'visual-lexer:exec');
+    const rawCopy = new Int32Array(memory.buffer, outPtr, outLen).slice();
+    return detachWasmViews(decodeFrom(new Int32Array(memory.buffer), featPtr >> 2, rawCopy), memory.buffer);
+  } finally {
+    memory = exports = null;
+    shrinkSharedKernels();
+  }
 }
 
 export function decodeVisualLexerPlan(rawOut, width, height, readingIntent, wide, fallbackQuality, fineQuant = false, decoupledDeltaQ = false) {

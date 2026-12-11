@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {gaborishRows} from './photo-v6.mjs';
+import {gaborishRows} from './photo-v6-planes.mjs';
 import {bandedRGBA} from './photo-reconstruct-bands.mjs';
 import {layoutPicture, unpackLayout, bandRecipe} from './photo-layout-picture.mjs';
 import {s2CellSums} from './s2-cells.mjs';

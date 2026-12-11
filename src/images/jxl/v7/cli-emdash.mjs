@@ -557,11 +557,12 @@ export async function addEmdash({cwd, version, name: own = 'rapier-jxl', package
   const siteKumo = await installed(cwd, '@cloudflare/kumo');
   if (pkg.dependencies?.['@cloudflare/kumo'] && siteKumo && siteKumo.pkg.version !== hostKumo.pkg.version)
     throw error(text('kumoMismatch', {siteVersion: siteKumo.pkg.version, hostVersion: hostKumo.pkg.version}), text('kumoMismatchFix', {hostVersion: hostKumo.pkg.version}));
-  const requirements = [['emdash', '1.5.0'], ['astro', '6.0.0'], ['@astrojs/react', '5.0.0'], ['react', '18.0.0'], ['@cloudflare/kumo', '2.6.0'],
-    ...(plan.storage === 'r2' ? [['@emdash-cms/cloudflare', '1.5.0']] : [])];
+  const requirements = [['emdash', '1.6.0'], ['astro', '6.0.0'], ['@astrojs/react', '5.0.0'], ['react', '18.0.0'], ['@cloudflare/kumo', '2.6.0'], ['zod', '4.6.7'],
+    ...(plan.storage === 'r2' ? [['@emdash-cms/cloudflare', '1.6.0']] : [])];
   const specs = [];
   if (selected.local || !pkg.dependencies?.[name] || !await hasEmdash(current)) specs.push(selected.spec);
   if (!pkg.dependencies?.['@cloudflare/kumo'] || !siteKumo) specs.push(`@cloudflare/kumo@${hostKumo.pkg.version}`);
+  if (!pkg.dependencies?.zod || !await installed(cwd, 'zod')) specs.push('zod@^4.6.7');
   for (const [name, minimum] of requirements) {
     const item = await installed(cwd, name);
     if (item && !atLeast(item.pkg.version, minimum))

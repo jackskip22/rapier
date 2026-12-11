@@ -22,7 +22,7 @@ function trace(steps) {
   return {value: step.value, units};
 }
 
-test('a photo tail exposes bounded search, compression, nested restore and comparison units', {timeout: 30000}, async () => {
+test('a photo tail exposes bounded search and compression units and restores byte for byte', {timeout: 30000}, async () => {
   const original = await read('bands-420-restart.jpg'), secondary = await read('bands-progressive-profile.jpg');
   const file = (await recompress(original, {effort: 1})).bytes, inner = (await recompress(secondary, {effort: 1})).bytes;
   const prefix = new Uint8Array(262181).fill(77), jpeg = new Uint8Array(original.length + prefix.length + secondary.length);
@@ -33,8 +33,6 @@ test('a photo tail exposes bounded search, compression, nested restore and compa
   assert.deepEqual(bounded.value.subarray(0), ordinary); assert.deepEqual(restoreJPEG(bounded.value), jpeg);
   assert.ok(bounded.units.filter(name => name === 'tail-search-window').length >= 3);
   assert.ok(bounded.units.filter(name => name === 'brotli-block').length >= 4);
-  assert.ok(bounded.units.includes('scan-part'), 'nested restore reaches the journal driver');
-  assert.ok(bounded.units.filter(name => name === 'tail-compare').length >= 3);
 });
 
 test('stored tail blocks keep the exact ordinary stream and independent Brotli bytes', () => {

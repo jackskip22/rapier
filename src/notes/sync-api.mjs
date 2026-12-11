@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {readSyncState} from './sync-state.mjs';
+import {readSyncState, readSyncStateFrozen} from './sync-state.mjs';
 import {PLAIN_DETAIL} from './sync-plain.mjs';
 import {createPlainKeySession, KEY_PLAIN_PROVIDERS, KEY_PLAIN_LABELS, plainCorsRule} from './sync-plain-keys.mjs';
+import {createPlainFolderSession} from './sync-plain-folder.mjs';
+import {createFolderPlainStore} from './plain-folder.mjs';
 import {createPlainCompanionSession} from './sync-plain-companion.mjs';
 import {createPlainRelay} from './plain-relay.mjs';
 import {createProviderSession, providerGate, PROVIDERS, OTHER_PROVIDERS, isOtherProvider, providerUsesSignIn,
-	openDrivePicker, pickerRegistered, DRIVE_PICKER, createDeviceStorage, createRememberedDevice, windowsProviderGate} from './sync-provider-session.mjs';
-import {syncAvailability, r2KeyAvailability} from './sync-config.mjs';
-import {createWorkspaceSignInSession} from './workspace-credential-session.mjs';
-import {workspaceSignInAvailability} from './workspace-oauth.mjs';
-export {readSyncState, PLAIN_DETAIL, createPlainKeySession, KEY_PLAIN_PROVIDERS, KEY_PLAIN_LABELS, plainCorsRule,
+	openDrivePicker, pickerRegistered, DRIVE_PICKER, createDeviceStorage, createRememberedDevice, deviceLabel, conflictWhenWords, formatConflictSource, pendingSyncWords, uploadProgressWords, windowsProviderGate} from './sync-provider-session.mjs';
+import {OTHER_SYNC, WEB_SYNC_PRO, syncAvailability} from './sync-config.mjs';
+import {ensureCloudflareSyncWorker, listCloudflareAccounts} from './cloudflare-setup.mjs';
+import {coarseDeviceLabel, HISTORY_CAPS, HISTORY_PROVIDERS} from './sync-history.mjs';
+import {qrMatrix, qrSvg, encodeJoinPayload, decodeJoinPayload} from './qr-code.mjs';
+export {readSyncState, readSyncStateFrozen, PLAIN_DETAIL, createPlainKeySession, KEY_PLAIN_PROVIDERS, KEY_PLAIN_LABELS, plainCorsRule,
+	createPlainFolderSession, createFolderPlainStore,
 	createPlainCompanionSession, createPlainRelay, createProviderSession, providerGate, PROVIDERS, OTHER_PROVIDERS, isOtherProvider,
-	providerUsesSignIn, openDrivePicker, pickerRegistered, DRIVE_PICKER, createDeviceStorage, createRememberedDevice, windowsProviderGate, syncAvailability, r2KeyAvailability,
-	createWorkspaceSignInSession, workspaceSignInAvailability};
+	providerUsesSignIn, openDrivePicker, pickerRegistered, DRIVE_PICKER, createDeviceStorage, createRememberedDevice, deviceLabel, conflictWhenWords, formatConflictSource, pendingSyncWords, uploadProgressWords, windowsProviderGate, OTHER_SYNC, WEB_SYNC_PRO, syncAvailability,
+	ensureCloudflareSyncWorker, listCloudflareAccounts, coarseDeviceLabel, HISTORY_CAPS, HISTORY_PROVIDERS, qrMatrix, qrSvg, encodeJoinPayload, decodeJoinPayload};

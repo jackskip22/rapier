@@ -16,6 +16,8 @@ assert.equal(pkg.type, 'module');
 assert.equal(pkg.license, 'SEE LICENSE IN LICENSE');
 assert.equal(Object.keys(pkg.dependencies || {}).length, 0);
 assert.equal(Object.keys(pkg.scripts || {}).length, 0);
+assert.deepEqual(pkg.bin, {'rapier-math': './dist/cli.mjs'});
+assert((await read('./skills/rapier-math/SKILL.md')).includes('name: rapier-math'));
 const rebuilt = await assembleMath({root: fileURLToPath(new URL('..', import.meta.url)), packageLayout: true});
 for (const [file, content] of rebuilt.modules) assert.equal(await read(file), content, 'exact native module: ' + file);
 const rendererLicense = await read('./src/math/LICENSE-MIT'), fontLicense = await read('./src/math/FONT-LICENSE.txt');

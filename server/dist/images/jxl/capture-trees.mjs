@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MIT
+import {screenFlatShortCircuit} from './screen-samples.mjs';
 import {leaf, split, intervals, writeTree, RESIDUAL_CONFIG} from './modular.mjs';
-import {hybridToken, priceCode, prefixCodeBits, writePrefixCode} from './prefix.mjs';
-import {captureCutHistogram, capturePlaneHash, capturePlanesEqual, captureQuantize, captureResiduals, captureTreeSample, captureTreeWalk, captureRctPrices} from './capture-kernels.mjs';
+import {hybridToken, prefixCodeBits, prefixHeaderInfo} from './prefix.mjs';
+import {captureCutHistogram, capturePlaneHash, capturePlanesEqual, captureQuantize, captureResiduals, captureResidualsLanes, captureTreeSample, captureTreeWalk, captureRctPrices, captureZeroDistances, releaseZeroDistances} from './capture-kernels.mjs';
 import {kernelHooks, ensured, missing, declined} from './kernel-hooks.mjs';
 import {BitWriter, packSigned, floorLog2} from './bits.mjs';
 import {transformKeys} from './rct-fill.mjs';
 import {positionsOf, letGoPositions} from './sample-positions.mjs';
 import {unit, carried, journaling, journalFact, FACTS, PASSED} from './step-journal.mjs';
+import {inCall, onCallEnd} from './call-scope.mjs';
 
 const PROPERTIES = [15, 9, 10, 11, 12, 13, 14, 4, 5, 6, 7, 8, 2, 3];
 const PREDICTORS = [5, 6, 1, 2, 3, 4, 0, 11, 7, 10, 12];
 const BINS = 32, SAMPLES = 65536;
-const TREE_DEVICE = typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true;
 
 
 function weighted(plane, w, h, wp = null) {
@@ -37,20 +38,47 @@ export function nlogQ12(count) {
   }
   return entropyTable = table;
 }
-const entropyQ = (hist, table) => { let sum = 0, cost = 0; for (let s = 0; s < hist.length; s++) { sum += hist[s]; cost += table[hist[s]]; } return table[sum] - cost; };
+const entropyQ = (hist, table) => { let sum = 0, cost = 0; for (let s = 0; s < hist.length; s++) { const v = hist[s]; if (v) { sum += v; cost += table[v]; } } return table[sum] - cost; };
 const trainRaw = s => s < 16 ? 0 : ((s - 16) >> 3) + 1;
+const TRAIN_RAW_Q12 = /* @__PURE__ */ Float64Array.from({length: 256}, (_, s) => trainRaw(s) * Q);
+const colHashes = /* @__PURE__ */ new WeakMap();
+function sameBytesFast(a, b, n) {
+  if (a === b) return true;
+  let i = 0;
+  if (((a.byteOffset | b.byteOffset) & 3) === 0 && n >= 16) {
+    const words = n >>> 2;
+    const uA = new Uint32Array(a.buffer, a.byteOffset, words), uB = new Uint32Array(b.buffer, b.byteOffset, words);
+    for (let w = 0; w < words; w++) if (uA[w] !== uB[w]) return false;
+    i = words << 2;
+  }
+  for (; i < n; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 function distinctColumns(columns) {
   const seen = new Map(), unique = [];
-  for (const column of columns) {
+  for (let ci = 0; ci < columns.length; ci++) {
+    const column = columns[ci];
     if (!column.cuts.length) continue;
-    const values = column.indices, n = values.length, stride = Math.max(1, n >>> 6);
-    let hash = column.cuts.length;
-    for (let i = 0; i < n; i += stride) hash = Math.imul(hash ^ values[i], 0x9e3779b1);
-    hash = Math.imul(hash ^ values[n - 1], 0x9e3779b1);
+    const values = column.indices, n = values.length;
+    let hash = colHashes.get(values);
+    if (hash === undefined) {
+      const stride = Math.max(1, n >>> 6);
+      hash = column.cuts.length;
+      for (let i = 0; i < n; i += stride) hash = Math.imul(hash ^ values[i], 0x9e3779b1);
+      hash = Math.imul(hash ^ values[n - 1], 0x9e3779b1);
+      colHashes.set(values, hash);
+    }
     const bucket = seen.get(hash);
-    if (bucket?.some(previous => { if (previous.cuts.length !== column.cuts.length) return false; const other = previous.indices; for (let i = 0; i < n; i++) if (values[i] !== other[i]) return false; return true; })) continue;
+    if (bucket) {
+      let dup = false;
+      for (let bi = 0; bi < bucket.length; bi++) {
+        const previous = bucket[bi];
+        if (previous.cuts.length === column.cuts.length && sameBytesFast(values, previous.indices, n)) { dup = true; break; }
+      }
+      if (dup) continue;
+      bucket.push(column);
+    } else seen.set(hash, [column]);
     unique.push(column);
-    if (bucket) bucket.push(column); else seen.set(hash, [column]);
   }
   return unique;
 }
@@ -60,30 +88,28 @@ const ONE_TREE_BITS = /* @__PURE__ */ Int32Array.from({length: 16}, (_, predicto
   return writer.bitLength;
 });
 const alphabetBits = last => last ? 5 + floorLog2(last) : 1;
-const headerCount = {bits: 0, write(count) { this.bits += count; }};
+const hdrInfo = [0, 0];
 
 export function histHeaderBits(freqs) {
-  const code = priceCode(freqs);
-  headerCount.bits = alphabetBits(code.alphabetSize - 1);
-  writePrefixCode(headerCount, code);
-  return headerCount.bits;
+  prefixHeaderInfo(freqs, hdrInfo);
+  return alphabetBits(hdrInfo[0]) + hdrInfo[1];
 }
 
 const branchFreqs = /* @__PURE__ */ new Uint32Array(33);
 const branchToken = [0, 0, 0];
+const branchUsed = [];
 export function branchTreeBits(property, cut, high, low) {
-  const threshold = split(property, cut, null, null).splitval;
+  const threshold = (property === 9 || property === 15) && (cut === -8193 || cut === 8191) ? (cut === -8193 ? -8192 : 8190) : cut;
   branchFreqs.fill(0);
   branchFreqs[0] = 8;
   let extra = 0;
-  for (const value of [property + 1, packSigned(threshold), high, low]) {
-    hybridToken(RESIDUAL_CONFIG, value, branchToken);
-    branchFreqs[branchToken[0]]++;
-    extra += branchToken[1];
-  }
-  const used = [];
-  for (let i = 0; i < branchFreqs.length; i++) if (branchFreqs[i]) used.push(i);
-  return 9 + alphabetBits(used[used.length - 1]) + prefixCodeBits(branchFreqs, used) + extra;
+  hybridToken(RESIDUAL_CONFIG, property + 1, branchToken); branchFreqs[branchToken[0]]++; extra += branchToken[1];
+  hybridToken(RESIDUAL_CONFIG, packSigned(threshold), branchToken); branchFreqs[branchToken[0]]++; extra += branchToken[1];
+  hybridToken(RESIDUAL_CONFIG, high, branchToken); branchFreqs[branchToken[0]]++; extra += branchToken[1];
+  hybridToken(RESIDUAL_CONFIG, low, branchToken); branchFreqs[branchToken[0]]++; extra += branchToken[1];
+  branchUsed.length = 0;
+  for (let i = 0; i < 33; i++) if (branchFreqs[i]) branchUsed.push(i);
+  return 9 + alphabetBits(branchUsed[branchUsed.length - 1]) + prefixCodeBits(branchFreqs, branchUsed) + extra;
 }
 const LEAF_BITS = 24, HIST_BASE = 44, HIST_SYM = 5.5, SAMPLE_BIAS = 14;
 function histStats(hist, table, rawPrice) {
@@ -130,8 +156,8 @@ function scoreClusterProposal(st, item, prop) {
     let bothStats = prop.pairStats?.get(key);
     if (!bothStats) {
       const hBoth = st.scratchHist, alphabet = st.alphabet;
-      const hh = (!TREE_DEVICE || st.arenaMode) ? st.store.histSlotSubarray(prop.hiSlot, hiPred) : prop.high[hiPred];
-      const hl = (!TREE_DEVICE || st.arenaMode) ? st.store.histSlotSubarray(prop.loSlot, loPred) : prop.low[loPred];
+      const hh = (!(typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) || st.arenaMode) ? st.store.histSlotSubarray(prop.hiSlot, hiPred) : prop.high[hiPred];
+      const hl = (!(typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) || st.arenaMode) ? st.store.histSlotSubarray(prop.loSlot, loPred) : prop.low[loPred];
       for (let s = 0; s < alphabet; s++) hBoth[s] = hh[s] + hl[s];
       bothStats = histStats(hBoth, st.table, st.rawPrice);
       (prop.pairStats ||= new Map()).set(key, bothStats);
@@ -204,7 +230,7 @@ const releaseProposalSlots = (store, prop) => {
   if (prop && prop.loSlot !== undefined) { store.freeHistSlot(prop.loSlot); store.freeHistSlot(prop.hiSlot); prop.loSlot = prop.hiSlot = undefined; }
 };
 function proposeSplit(st, item, active = null) {
-  const {options, candidates, count, population, store} = st, arenaMode = !TREE_DEVICE || st.arenaMode;
+  const {options, candidates, count, population, store} = st, arenaMode = !(typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) || st.arenaMode;
   const total = item.length;
   if (!st.columns.length || item.depth >= options.depth || total < 64 || item.ownBits === 0) return null;
   const retainMin = Math.max(RETAIN, count >>> 4);
@@ -238,6 +264,8 @@ function proposeSplit(st, item, active = null) {
   item.parent = item.sibling = null; item.forSibling = item.reuseParent = false; item.device = item.audit = item.taken = undefined;
   item.handle = keep.handle;
   if (!best || best.gain <= 0) { releaseProposalSlots(store, best); return null; }
+  if (best.hi.selected > st.maxPredIdx) st.maxPredIdx = best.hi.selected;
+  if (best.lo.selected > st.maxPredIdx) st.maxPredIdx = best.lo.selected;
   if (((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && st.clustered) {
     best.pairStats = null;
     scoreClusterProposal(st, item, best);
@@ -260,7 +288,14 @@ function proposeSplit(st, item, active = null) {
   best.score = score;
   return best;
 }
+function learnSampleSync(quantized, symbolSets, candidates, population, options) {
+  const grown = sampleTree(quantized, symbolSets, candidates, population, options);
+  growTree(grown);
+  if (options.predTrack) options.predTrack.max = grown.st.maxPredIdx;
+  return treeOf(grown);
+}
 function* learnSampleSteps(quantized, symbolSets, candidates, population, options) {
+  if (!options?.device) return learnSampleSync(quantized, symbolSets, candidates, population, options);
   const grown = yield* sampleSteps(quantized, symbolSets, candidates, population, options);
   let stands = true;
   try { yield* growSteps(grown); }
@@ -269,16 +304,16 @@ function* learnSampleSteps(quantized, symbolSets, candidates, population, option
   return treeOf(grown);
 }
 function drive(steps) { let step; while (!(step = steps.next(null)).done); return step.value; }
-const sampleTree = (...args) => drive(sampleSteps(...args));
-function* sampleSteps(quantized, symbolSets, candidates, population, options, saved = null) {
+function sampleSetup(quantized, symbolSets, candidates, population, options, saved = null) {
   const columns = distinctColumns(quantized), count = symbolSets[0].length, table = nlogQ12(count), clustered = ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && !!options.clustered;
-  let alphabet = 1; for (const symbols of symbolSets) for (let i = 0; i < symbols.length; i++) if (symbols[i] >= alphabet) alphabet = symbols[i] + 1;
-  const kinds = candidates.length, rawPrice = Float64Array.from({length: alphabet}, (_, s) => trainRaw(s) * Q);
+  const kinds = candidates.length;
   const reserve = quantized.some(c => c.property >= 16) ? 2 : 0, scale = population / count;
-  const store = (kernelHooks.sampled ?? ensured().sampled ?? missing())(count, kinds, alphabet, columns, symbolSets, table, rawPrice);
+  const initAlphabet = options.alphabet || 0;
+  const store = (kernelHooks.sampled ?? ensured().sampled ?? missing())(count, kinds, initAlphabet, columns, symbolSets, table, initAlphabet ? TRAIN_RAW_Q12.subarray(0, initAlphabet) : TRAIN_RAW_Q12);
   if (!store) throw declined('sampled');
-  const device = ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && TREE_DEVICE && typeof options.device === 'function' && typeof store.split === 'function' ? options.device : null;
-  const arenaMode = !TREE_DEVICE || !device;
+  const alphabet = store.alphabet, rawPrice = TRAIN_RAW_Q12.subarray(0, alphabet);
+  const device = ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && (typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) && typeof options.device === 'function' && typeof store.split === 'function' ? options.device : null;
+  const arenaMode = !(typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) || !device;
   const bias = options.sampleBias ?? SAMPLE_BIAS;
   const st = {options, clustered, device, arenaMode, samples: device ? {count, kinds, alphabet, columns, symbolSets, table, rawPrice, cells: store.cells} : null, kinds, alphabet, table, rawPrice, columns, symbolSets, candidates, count, population, scale, store,
     clusters: null, maxClusters: Math.min(options.clusters ?? 192, 255 - reserve), epoch: 0,
@@ -302,10 +337,11 @@ function* sampleSteps(quantized, symbolSets, candidates, population, options, sa
     const next = cost(histogram(c));
     if (next < bits) { selected = c; bits = next; }
   }
+  st.maxPredIdx = selected;
   const predictor = candidates[selected], root = leaf(predictor);
   if (terminalHist) {
     root.local = 0;
-    if (options.prefix) options.prefix.tree = null;
+    if (!(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && options.prefix) options.prefix.tree = null;
     return {st, reserve, active: [], root, predictor, leaves: 1, done: true};
   }
   const rootStats = clustered ? histStats(histogram(selected), table, rawPrice) : null;
@@ -317,11 +353,26 @@ function* sampleSteps(quantized, symbolSets, candidates, population, options, sa
     first.hist = store.readArenaHistograms(rootSlot);
   }
   const active = [first];
-  if (TREE_DEVICE && device) yield* device(st, active);
-  first.proposal = proposeSplit(st, first, active);
-  return {st, reserve, active, root, predictor, leaves: 1, done: false};
+  return {st, reserve, active, root, predictor, leaves: 1, done: false, needFirst: true};
 }
-const growTree = (grown, splits) => drive(growSteps(grown, splits));
+function sampleTree(quantized, symbolSets, candidates, population, options, saved = null) {
+  const g = sampleSetup(quantized, symbolSets, candidates, population, options, saved);
+  if (g.needFirst) { delete g.needFirst; g.active[0].proposal = proposeSplit(g.st, g.active[0], g.active); }
+  return g;
+}
+function* sampleSteps(quantized, symbolSets, candidates, population, options, saved = null) {
+  const g = sampleSetup(quantized, symbolSets, candidates, population, options, saved);
+  if (g.needFirst) {
+    delete g.needFirst;
+    if ((typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) && g.st.device) yield* g.st.device(g.st, g.active);
+    g.active[0].proposal = proposeSplit(g.st, g.active[0], g.active);
+  }
+  return g;
+}
+function growTree(grown, splits = Infinity) {
+  if (!grown.st?.device) return growSync(grown, splits);
+  return drive(growSteps(grown, splits));
+}
 function copyTree(node, locals = null) {
   return node.left ? {...node, left: copyTree(node.left, locals), right: copyTree(node.right, locals)}
     : {...node, local: locals ? locals.get(node) : node.local};
@@ -331,28 +382,150 @@ function snapshotPrefix({active, root, predictor}, prefix) {
   const tree = guardReferences(copyTree(root, locals), predictor, active.length);
   prefix.tree = tree.left ? tree : null;
 }
-function* growSteps(grown, splits = Infinity) {
+function growSync(grown, splits = Infinity) {
   if (grown.done) return true;
-  const {st, reserve, active} = grown, {options, candidates, store, clusters, table} = st, arenaMode = !TREE_DEVICE || st.arenaMode;
+  const {st, reserve, active} = grown, {options, candidates, store, clusters, table} = st, arenaMode = !(typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) || st.arenaMode;
   const clustered = ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && st.clustered;
   const retainMin = Math.max(RETAIN, st.count >>> 4);
-  const prefix = options.prefix;
+  const prefix = (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) ? null : options.prefix;
+  const scores = new Float64Array(Math.max(active.length + 1, options.leaves));
+  for (let i = 0; i < active.length; i++) {
+    const p = active[i].proposal;
+    scores[i] = p && p.score > 0 ? p.score : 0;
+  }
   for (let made = 0; grown.leaves < options.leaves - reserve; made++) {
     if (prefix && prefix.tree === undefined && grown.leaves >= prefix.leaves - reserve) snapshotPrefix(grown, prefix);
     if (made === splits) return false;
     let chosen = -1;
     for (;;) {
       chosen = -1;
-      for (let i = 0; i < active.length; i++) {
-        const p = active[i].proposal;
-        if (p && p.score > 0 && (chosen < 0 || p.score > active[chosen].proposal.score)) chosen = i;
+      let bestScore = 0;
+      for (let i = 0, n = active.length; i < n; i++) {
+        const s = scores[i];
+        if (s > bestScore) { bestScore = s; chosen = i; }
       }
       if (chosen < 0 || !clustered || active[chosen].proposal.epoch === st.epoch) break;
-      scoreClusterProposal(st, active[chosen], active[chosen].proposal);
+      const s = scoreClusterProposal(st, active[chosen], active[chosen].proposal);
+      scores[chosen] = s > 0 ? s : 0;
     }
     if (prefix && prefix.tree === undefined && (chosen < 0 || active[chosen].proposal.score <= prefix.extraCharge * Q * st.count)) snapshotPrefix(grown, prefix);
     if (chosen < 0) break;
     const item = active[chosen], proposal = item.proposal;
+    store.recordWin?.(proposal.k ?? st.columns.indexOf(proposal.column));
+    const highChoice = clustered ? {selected: proposal.hiChoice.pred} : proposal.hi;
+    const lowChoice = clustered ? {selected: proposal.loChoice.pred} : proposal.lo;
+    const left = leaf(candidates[highChoice.selected]), right = leaf(candidates[lowChoice.selected]);
+    Object.assign(item.node, split(proposal.column.property, proposal.column.cuts[proposal.bin], left, right));
+    const high = {node: left, choice: highChoice, ownBits: proposal.hi.bits, ownHdr: proposal.hiHdr, depth: item.depth + 1};
+    const low = {node: right, choice: lowChoice, ownBits: proposal.lo.bits, ownHdr: proposal.loHdr, depth: item.depth + 1};
+    const children = [high, low];
+    if (arenaMode) {
+      const below = store.partitionArena(item.offset, item.length, proposal.k ?? st.columns.indexOf(proposal.column), proposal.bin);
+      high.offset = item.offset + below; high.length = item.length - below; high.histSlot = proposal.hiSlot;
+      low.offset = item.offset; low.length = below; low.histSlot = proposal.loSlot;
+    } else {
+      high.ids = proposal.highIds; high.length = high.ids.length; high.hist = proposal.high;
+      low.ids = proposal.lowIds; low.length = low.ids.length; low.hist = proposal.low;
+    }
+    if (clustered) {
+      const {hiChoice, loChoice, shared} = proposal;
+      const g0 = item.cluster, c0 = clusters[g0];
+      let freed = -1;
+      const ownSelHist = arenaMode ? store.histSlotSubarray(item.histSlot, item.choice.selected) : item.hist[item.choice.selected];
+      if (c0.members === 1) freed = g0;
+      else removeFromCluster(c0, ownSelHist, table);
+      const alloc = (h, stats) => {
+        const cl = makeCluster(h, stats);
+        if (freed >= 0) { const s = freed; freed = -1; clusters[s] = cl; return s; }
+        clusters.push(cl); return clusters.length - 1;
+      };
+      const hiSelHist = arenaMode ? store.histSlotSubarray(proposal.hiSlot, hiChoice.pred) : proposal.high[hiChoice.pred];
+      const loSelHist = arenaMode ? store.histSlotSubarray(proposal.loSlot, loChoice.pred) : proposal.low[loChoice.pred];
+      const hiStats = histStats(hiSelHist, table, st.rawPrice);
+      const loStats = histStats(loSelHist, table, st.rawPrice);
+      let gHi, gLo;
+      if (shared) {
+        if (hiChoice.cl === -1) { gHi = gLo = alloc(hiSelHist, hiStats); addToCluster(clusters[gHi], loSelHist, table); }
+        else { gHi = gLo = hiChoice.cl; addToCluster(clusters[gHi], hiSelHist, table); addToCluster(clusters[gLo], loSelHist, table); }
+      } else {
+        gHi = hiChoice.cl === -1 ? alloc(hiSelHist, hiStats) : (addToCluster(clusters[hiChoice.cl], hiSelHist, table), hiChoice.cl);
+        gLo = loChoice.cl === -1 ? alloc(loSelHist, loStats) : (addToCluster(clusters[loChoice.cl], loSelHist, table), loChoice.cl);
+      }
+      if (freed >= 0) {
+        clusters.splice(freed, 1);
+        if (gHi > freed) gHi--;
+        if (gLo > freed) gLo--;
+        for (const it of active) if (it !== item && it.cluster > freed) it.cluster--;
+      }
+      st.epoch++;
+      high.curStats = hiStats; high.cluster = gHi;
+      low.curStats = loStats; low.cluster = gLo;
+    }
+    if (arenaMode) { store.freeHistSlot(item.histSlot); item.histSlot = undefined; proposal.loSlot = proposal.hiSlot = undefined; }
+    if (grown.leaves + 1 < options.leaves - reserve) {
+      const [small, large] = high.length <= low.length ? children : [low, high];
+      const smallLen = small.length, largeLen = large.length;
+      if (item.handle && (!arenaMode || smallLen >= 1024)) small.forSibling = true;
+      small.proposal = proposeSplit(st, small, active);
+      if (item.handle && large.depth < options.depth && largeLen >= 64 && large.ownBits > 0) {
+        if (small.handle) {
+          large.parent = item.handle; large.sibling = small.handle; large.reuseParent = true;
+        } else if (arenaMode && largeLen >= 1024) {
+          store.peelArena(item.handle, small.offset, smallLen, small.histSlot);
+          large.parent = item.handle; large.sibling = null; large.reuseParent = true;
+        }
+      }
+      large.proposal = proposeSplit(st, large, active);
+      if (large.handle && large.handle === item.handle) item.handle = null;
+      if (small.handle && (small.handle.transient || smallLen < retainMin || !small.proposal)) { store.release(small.handle); small.handle = null; }
+      if (large.handle && !large.proposal) { store.release(large.handle); large.handle = null; }
+    } else if (arenaMode) {
+      store.freeHistSlot(children[0].histSlot); children[0].histSlot = undefined;
+      store.freeHistSlot(children[1].histSlot); children[1].histSlot = undefined;
+    }
+    if (item.handle) { store.release(item.handle); item.handle = null; }
+    const prevLen = active.length;
+    active.splice(chosen, 1, ...children); grown.leaves++;
+    if (chosen + 1 < prevLen) scores.copyWithin(chosen + 2, chosen + 1, prevLen);
+    scores[chosen] = high.proposal && high.proposal.score > 0 ? high.proposal.score : 0;
+    scores[chosen + 1] = low.proposal && low.proposal.score > 0 ? low.proposal.score : 0;
+    if (clustered && (grown.leaves & 31) === 0) maybeMergeClusters(st, active);
+  }
+  if (prefix && prefix.tree === undefined) snapshotPrefix(grown, prefix);
+  if (arenaMode) for (const it of active) { releaseProposalSlots(store, it.proposal); if (it.histSlot !== undefined) { store.freeHistSlot(it.histSlot); it.histSlot = undefined; } }
+  grown.done = true;
+  return true;
+}
+function* growSteps(grown, splits = Infinity) {
+  if (grown.done) return true;
+  const {st, reserve, active} = grown, {options, candidates, store, clusters, table} = st, arenaMode = !(typeof __RAPIER_JXL_TEN_DEVICE__ === 'undefined' || __RAPIER_JXL_TEN_DEVICE__ === true) || st.arenaMode;
+  const clustered = ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && st.clustered;
+  const retainMin = Math.max(RETAIN, st.count >>> 4);
+  const prefix = options.prefix;
+  const scores = new Float64Array(Math.max(active.length + 1, options.leaves));
+  for (let i = 0; i < active.length; i++) {
+    const p = active[i].proposal;
+    scores[i] = p && p.score > 0 ? p.score : 0;
+  }
+  for (let made = 0; grown.leaves < options.leaves - reserve; made++) {
+    if (prefix && prefix.tree === undefined && grown.leaves >= prefix.leaves - reserve) snapshotPrefix(grown, prefix);
+    if (made === splits) return false;
+    let chosen = -1;
+    for (;;) {
+      chosen = -1;
+      let bestScore = 0;
+      for (let i = 0, n = active.length; i < n; i++) {
+        const s = scores[i];
+        if (s > bestScore) { bestScore = s; chosen = i; }
+      }
+      if (chosen < 0 || !clustered || active[chosen].proposal.epoch === st.epoch) break;
+      const s = scoreClusterProposal(st, active[chosen], active[chosen].proposal);
+      scores[chosen] = s > 0 ? s : 0;
+    }
+    if (prefix && prefix.tree === undefined && (chosen < 0 || active[chosen].proposal.score <= prefix.extraCharge * Q * st.count)) snapshotPrefix(grown, prefix);
+    if (chosen < 0) break;
+    const item = active[chosen], proposal = item.proposal;
+    store.recordWin?.(proposal.k ?? st.columns.indexOf(proposal.column));
     const highChoice = clustered ? {selected: proposal.hiChoice.pred} : proposal.hi;
     const lowChoice = clustered ? {selected: proposal.loChoice.pred} : proposal.lo;
     const left = leaf(candidates[highChoice.selected]), right = leaf(candidates[lowChoice.selected]);
@@ -426,7 +599,11 @@ function* growSteps(grown, splits = Infinity) {
       store.freeHistSlot(children[1].histSlot); children[1].histSlot = undefined;
     }
     if (item.handle) { store.release(item.handle); item.handle = null; }
+    const prevLen = active.length;
     active.splice(chosen, 1, ...children); grown.leaves++;
+    if (chosen + 1 < prevLen) scores.copyWithin(chosen + 2, chosen + 1, prevLen);
+    scores[chosen] = high.proposal && high.proposal.score > 0 ? high.proposal.score : 0;
+    scores[chosen + 1] = low.proposal && low.proposal.score > 0 ? low.proposal.score : 0;
     if (clustered && (grown.leaves & 31) === 0) maybeMergeClusters(st, active);
   }
   if (prefix && prefix.tree === undefined) snapshotPrefix(grown, prefix);
@@ -450,22 +627,35 @@ function treeState(grown) {
     return {node: item.node, ids, hist, choice: item.choice, ownBits: item.ownBits, curStats: item.curStats, cluster: item.cluster, depth: item.depth, proposal: savedProp};
   })};
 }
-function treeOf({st, active, root, predictor}) {
+function treeOf(grown) {
+  const {st, active, root, predictor} = grown;
   if (!active.length) return root;
   for (const item of active) if (item.handle) st.store.release(item.handle);
   if (((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && st.clustered) {
     maybeMergeClusters(st, active);
     for (const item of active) item.node.local = item.cluster;
   } else active.forEach((item, i) => { item.node.local = i; });
-  return guardReferences(root, predictor, ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && st.clustered ? st.clusters.length : active.length);
+  const out = guardReferences(root, predictor, ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && st.clustered ? st.clusters.length : active.length);
+  return out;
 }
-function* learnSampledSteps(plane, w, h, options = {}, answer, entry = null) {
-  const {depth = 24, predictors = PREDICTORS, clusters = 192, charge = 32, leafBits, histBase, histSym} = options, sampled = sampleColumns(plane, w, h, options, answer, entry);
+function learnSampledOpts(options, sampled) {
+  const {depth = 24, clusters = 192, charge = 32, leafBits, histBase, histSym} = options;
   let {leaves = 60} = options;
-  if (!sampled) return null;
   const clustered = ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && (!!options.clustered || leaves > 255);
   if (!((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__))) leaves = Math.min(leaves, 255);
-  const tree = yield* learnSampleSteps(sampled.quantized, sampled.symbolSets, predictors, w * h, {leaves, depth, clustered, clusters, charge, leafBits, histBase, histSym, device: options.device, prefix: options.prefix});
+  return {leaves, depth, clustered, clusters, charge, leafBits, histBase, histSym, alphabet: sampled.alphabet, device: options.device, prefix: options.prefix, ...(options.predTrack && {predTrack: options.predTrack})};
+}
+function learnSampledSync(plane, w, h, options = {}, answer, entry = null) {
+  const {predictors = PREDICTORS} = options, sampled = sampleColumns(plane, w, h, options, answer, entry);
+  if (!sampled) { if (options.predTrack) options.predTrack.max = 0; return null; }
+  const tree = learnSampleSync(sampled.quantized, sampled.symbolSets, predictors, w * h, learnSampledOpts(options, sampled));
+  return tree.left ? tree : null;
+}
+function* learnSampledSteps(plane, w, h, options = {}, answer, entry = null) {
+  if (!options?.device) return learnSampledSync(plane, w, h, options, answer, entry);
+  const {predictors = PREDICTORS} = options, sampled = sampleColumns(plane, w, h, options, answer, entry);
+  if (!sampled) return null;
+  const tree = yield* learnSampleSteps(sampled.quantized, sampled.symbolSets, predictors, w * h, learnSampledOpts(options, sampled));
   return tree.left ? tree : null;
 }
 function sampleColumns(plane, w, h, {samples = SAMPLES, bins = 32, properties: wanted = PROPERTIES, predictors = PREDICTORS,
@@ -477,14 +667,67 @@ function sampleColumns(plane, w, h, {samples = SAMPLES, bins = 32, properties: w
   for (let r = 0; r < references.length; r++) for (const kind of referenceKinds) properties.push(16 + 4 * r + kind);
   const canShare = entry && plane instanceof Int16Array && n <= 1048576;
   if (!canShare) {
-    return captureTreeSample(plane, w, h, positions, Int32Array.from(properties), Int32Array.from(predictors), residuals, wp, references, bins);
+    const sampled = captureTreeSample(plane, w, h, positions, Int32Array.from(properties), Int32Array.from(predictors), residuals, wp, references, bins);
+    let maxSym = 0;
+    for (let i = 0; i < sampled.symMax.length; i++) if (sampled.symMax[i] > maxSym) maxSym = sampled.symMax[i];
+    return {...sampled, alphabet: maxSym + 1};
   }
   let known = entry.sampledAt.get(m);
-  if (!known) entry.sampledAt.set(m, known = []);
-  const missing = [...new Set(predictors)].filter(predictor => !known[predictor]);
-  const sampled = captureTreeSample(plane, w, h, positions, Int32Array.from(properties), Int32Array.from(missing), residuals, wp, references, bins);
-  for (let i = 0; i < missing.length; i++) known[missing[i]] = sampled.symbolSets[i];
-  return {quantized: sampled.quantized, symbolSets: Array.from(predictors, predictor => known[predictor])};
+  if (!known) entry.sampledAt.set(m, known = {sets: [], max: new Uint8Array(16), selfQuant: new Map(), refQuant: []});
+  let selfAtBins = bins > 0 ? known.selfQuant.get(bins) : null;
+  if (bins > 0 && !selfAtBins) known.selfQuant.set(bins, selfAtBins = new Array(16));
+  const refSlots = bins > 0 && references.length ? references.map(ref => {
+    if (!(ref instanceof Int16Array)) return null;
+    const rKey = planeKey(ref, w, h);
+    let hit = known.refQuant.find(e => e.bins === bins && e.key === rKey && samePlane(e.plane, ref));
+    if (!hit) {
+      hit = {bins, key: rKey, plane: isImmutablePlane(ref) ? ref : ref.slice(), kinds: new Array(4)};
+      known.refQuant.unshift(hit);
+      if (known.refQuant.length > 8) known.refQuant.length = 8;
+    }
+    return hit;
+  }) : null;
+  const missingProps = [], propTarget = [];
+  if (bins > 0) {
+    for (let idx = 0; idx < properties.length; idx++) {
+      const p = properties[idx];
+      if (p >= 0 && p < 16) {
+        if (!selfAtBins[p]) { missingProps.push(p); propTarget.push({self: true, p}); }
+      } else if (p >= 16) {
+        const r = (p - 16) >> 2, kind = (p - 16) & 3, slot = refSlots?.[r];
+        if (!slot?.kinds[kind]) { missingProps.push(p); propTarget.push({self: false, slot, p, kind}); }
+      } else {
+        missingProps.push(p); propTarget.push({raw: true, idx});
+      }
+    }
+  }
+  const missing = [...new Set(predictors)].filter(predictor => !known.sets[predictor]);
+  let rawSampled = null;
+  if (bins <= 0) {
+    rawSampled = captureTreeSample(plane, w, h, positions, Int32Array.from(properties), Int32Array.from(missing), residuals, wp, references, bins);
+    for (let i = 0; i < missing.length; i++) { known.sets[missing[i]] = rawSampled.symbolSets[i]; known.max[missing[i]] = rawSampled.symMax[i]; }
+  } else if (missingProps.length || missing.length) {
+    const sampled = captureTreeSample(plane, w, h, positions, Int32Array.from(missingProps), Int32Array.from(missing), residuals, wp, references, bins);
+    for (let i = 0; i < missing.length; i++) { known.sets[missing[i]] = sampled.symbolSets[i]; known.max[missing[i]] = sampled.symMax[i]; }
+    for (let i = 0; i < propTarget.length; i++) {
+      const t = propTarget[i], q = sampled.quantized[i];
+      if (t.self) selfAtBins[t.p] = q;
+      else if (t.slot) t.slot.kinds[t.kind] = {cuts: q.cuts, indices: q.indices};
+      else t.q = q;
+    }
+  }
+  let maxSym = 0;
+  const symbolSets = Array.from(predictors, predictor => { if (known.max[predictor] > maxSym) maxSym = known.max[predictor]; return known.sets[predictor]; });
+  if (bins <= 0) return {...rawSampled, symbolSets, alphabet: maxSym + 1};
+  const quantized = properties.map((p, idx) => {
+    if (p >= 0 && p < 16) return selfAtBins[p];
+    if (p >= 16) {
+      const slot = refSlots[(p - 16) >> 2], cached = slot?.kinds[(p - 16) & 3];
+      if (cached) return {property: p, cuts: cached.cuts, indices: cached.indices};
+    }
+    return propTarget.find(t => t.raw && t.idx === idx).q;
+  });
+  return {quantized, symbolSets, alphabet: maxSym + 1};
 }
 export function* sharedTreeSteps(planes, options) {
   const {bins = 32, predictors = PREDICTORS, depth = 24, clusters = 192, charge = 32, leaves = 60, leafBits, histBase, histSym, regionSamples} = options;
@@ -505,14 +748,12 @@ export function* sharedTreeSteps(planes, options) {
   return yield* learnSampleSteps(quantized, symbolSets, predictors, population, {leaves, depth, clustered: true, clusters, charge, leafBits, histBase, histSym, sampleBias: options.sampleBias, device: options.device});
 }
 export function sampleTreePrice(plane, w, h, options = {}, answer = null, references = []) {
-  let allZero = true;
-  for (let i = 0; i < plane.length; i++) if (plane[i] !== 0) { allZero = false; break; }
-  if (allZero) return 0;
+  if (isZeroPlane(plane)) return 0;
   const norm = {...normalizeLearnOptions(w, h, {...options, references, clustered: false}), clustered: false, device: null};
   answer ||= weighted(plane, w, h, norm.wp);
   const sampled = sampleColumns(plane, w, h, norm, answer);
   if (!sampled) return 0;
-  const grown = sampleTree(sampled.quantized, sampled.symbolSets, norm.predictors, w * h, norm);
+  const grown = sampleTree(sampled.quantized, sampled.symbolSets, norm.predictors, w * h, {...norm, alphabet: sampled.alphabet});
   growTree(grown);
   for (const item of grown.active) if (item.handle) grown.st.store.release(item.handle);
   const {scale} = grown.st;
@@ -551,15 +792,53 @@ function normalizeLearnOptions(w, h, {nodes = 119, samples = SAMPLES, bins = BIN
   const count = (nodes + 1) >> 1, deep = ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__));
   return {nodes, leaves: deep ? count : Math.min(count, 255), depth, samples, bins, properties, predictors, references, referenceKinds, least, charge, leafBits, histBase, histSym, clustered: deep && (clustered || count > 255), clusters, wp, device};
 }
-export const learnTree = (...args) => drive(treeSteps(...args));
-function* treeSteps(plane, w, h, raw, answer = null, entry = null, prefixEntry = null) {
-  let allZero = true;
-  for (let i = 0; i < plane.length; i++) if (plane[i] !== 0) { allZero = false; break; }
-  if (allZero) return null;
+export function learnTree(plane, w, h, raw, answer = null, entry = null, prefixEntry = null) {
+  if (raw?.device) return drive(treeSteps(plane, w, h, raw, answer, entry, prefixEntry));
+  return treeSync(plane, w, h, raw, answer, entry, prefixEntry);
+}
+function isZeroPlane(plane) {
+  if (typeof plane.constant === 'boolean') return plane.constant && plane[0] === 0;
+  for (let i = 0; i < plane.length; i++) if (plane[i] !== 0) return false;
+  return true;
+}
+function treeSync(plane, w, h, raw, answer = null, entry = null, prefixEntry = null) {
+  if (isZeroPlane(plane)) { if (raw?.predTrack) raw.predTrack.max = 0; return null; }
   const options = normalizeLearnOptions(w, h, raw);
+  if (raw?.predTrack && !options.clustered && !options.device) options.predTrack = raw.predTrack;
   answer ||= entry ? entry.answer : weighted(plane, w, h, options.wp);
   if (options.properties.includes(9) && gradientPassesInt32(plane, w, h)) options.properties = options.properties.filter(p => p !== 9);
   const prefixPair = prefixEntry && !journaling() && !options.clustered && !options.device &&
+    options.samples === 65536 && options.bins === 128 && options.depth === 12 && w * h >= Math.max(64, options.least) &&
+    Number.isSafeInteger(48 * Q * Math.min(w * h, options.samples) * (w * h));
+  const makePrefix = prefixPair && options.leaves === 128 && options.charge === 2;
+  const usePrefix = prefixPair && options.leaves === 64 && options.charge === 8;
+  let tree, key;
+  if (makePrefix || usePrefix) {
+    key = JSON.stringify([options.leafBits, options.histBase, options.histSym, options.clusters,
+      Array.from(options.predictors), Array.from(options.properties), Array.from(options.referenceKinds)]);
+    const kept = prefixEntry.prefix;
+    if (usePrefix && kept && kept.key === key && kept.references.length === options.references.length &&
+        options.references.every((ref, i) => capturePlanesEqual(kept.references[i], ref))) {
+      tree = kept.tree && copyTree(kept.tree);
+    }
+  }
+  if (tree === undefined) {
+    if (makePrefix) options.prefix = {leaves: 64, extraCharge: 6, tree: undefined};
+    tree = learnSampledSync(plane, w, h, options, answer, entry);
+    if (makePrefix && options.prefix.tree !== undefined) {
+      prefixEntry.prefix = {key, references: options.references.map(r => r.slice()), tree: options.prefix.tree};
+    }
+  }
+  const learned = tree && numbered(tree);
+  return learned && {...learned, ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && tree.bits > 0 && {bits: tree.bits}), ...codePlane(tree, plane, w, h, answer.residuals, answer.properties, options.references)};
+}
+function* treeSteps(plane, w, h, raw, answer = null, entry = null, prefixEntry = null) {
+  if (!raw?.device) return treeSync(plane, w, h, raw, answer, entry, prefixEntry);
+  if (isZeroPlane(plane)) return null;
+  const options = normalizeLearnOptions(w, h, raw);
+  answer ||= entry ? entry.answer : weighted(plane, w, h, options.wp);
+  if (options.properties.includes(9) && gradientPassesInt32(plane, w, h)) options.properties = options.properties.filter(p => p !== 9);
+  const prefixPair = !(typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) && prefixEntry && !journaling() && !options.clustered && !options.device &&
     options.samples === 65536 && options.bins === 128 && options.depth === 12 && w * h >= Math.max(64, options.least) &&
     Number.isSafeInteger(48 * Q * Math.min(w * h, options.samples) * (w * h));
   const makePrefix = prefixPair && options.leaves === 128 && options.charge === 2;
@@ -582,7 +861,7 @@ function* treeSteps(plane, w, h, raw, answer = null, entry = null, prefixEntry =
     }
   }
   const learned = tree && numbered(tree);
-  return learned && {...learned, ...codePlane(tree, plane, w, h, answer.residuals, answer.properties, options.references)};
+  return learned && {...learned, ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && tree.bits > 0 && {bits: tree.bits}), ...codePlane(tree, plane, w, h, answer.residuals, answer.properties, options.references)};
 }
 function numbered(tree) {
   const leaves = [], remap = new Map();
@@ -600,7 +879,7 @@ export function* learnTreeSteps(plane, w, h, raw, answer = null) {
   if (!journaling()) return learnTree(plane, w, h, options, answer);
   const sampled = yield* unit('tree-columns', () => sampleColumns(plane, w, h, options, answer ?? weighted(plane, w, h, options.wp)));
   if (!sampled) return null;
-  const grow = state => sampleTree(sampled.quantized, sampled.symbolSets, options.predictors, w * h, options, state);
+  const grow = state => sampleTree(sampled.quantized, sampled.symbolSets, options.predictors, w * h, {...options, alphabet: sampled.alphabet}, state);
   let state = null;
   do {
     const saved = yield* carried('tree-splits', () => { const grown = grow(state); growTree(grown, TREE_SPLITS); return treeState(grown); });
@@ -629,51 +908,88 @@ export function codePlane(tree, plane, w, h, residuals, wpProperty, references =
   return captureTreeWalk(flat, plane, w, h, residuals, wpProperty, references);
 }
 
-let zeros = new Int32Array(0);
-const noCopies = n => { if (zeros.length < n) zeros = new Int32Array(n); return zeros.subarray(0, n); };
+const noCopies = captureZeroDistances;
 const learnedPlanes = new Map(), KEPT = 256, LEAF_PREDICTORS = [5, 6, 1, 2, 3, 4, 0], SMOOTH_LEAF = 0.01, SMOOTH_PREDICTORS = [5, 1, 2, 7];
+let immutableHashes = /* @__PURE__ */ new WeakMap();
+const isImmutablePlane = plane => typeof plane?.constant === 'boolean';
 function planeKey(plane, w, h) {
+  if (isImmutablePlane(plane)) {
+    let hStr = immutableHashes.get(plane);
+    if (!hStr) immutableHashes.set(plane, hStr = capturePlaneHash(plane));
+    return w + 'x' + h + ':' + hStr;
+  }
   return w + 'x' + h + ':' + capturePlaneHash(plane);
 }
-const weightedPlanes = [], WEIGHTED_KEPT = 4, WEIGHTED_MAX_SAMPLES = 8 * 1048576;
-function planeEntryOf(plane, w, h, key = planeKey(plane, w, h), wp = null, givenAnswer = null) {
-  const idx = weightedPlanes.findIndex(e => e.key === key && capturePlanesEqual(e.plane, plane));
+const samePlane = (a, b) => (a === b && isImmutablePlane(a)) || capturePlanesEqual(a, b);
+const weightedPlanes = [], WEIGHTED_KEPT = 32, WEIGHTED_MAX_SAMPLES = 8 * 1048576;
+function planeEntryOf(plane, w, h, key = planeKey(plane, w, h), wp = null, givenAnswer = null, maxKept = WEIGHTED_KEPT, maxSamples = WEIGHTED_MAX_SAMPLES) {
+  const idx = weightedPlanes.findIndex(e => e.key === key && samePlane(e.plane, plane));
   if (idx >= 0) {
     const hit = weightedPlanes[idx];
     if (idx > 0) { weightedPlanes.splice(idx, 1); weightedPlanes.unshift(hit); }
     return hit;
   }
   const answer = givenAnswer || weighted(plane, w, h, wp);
-  const entry = {key, plane: plane.slice(), answer, sampledAt: new Map()};
+  const entry = {key, plane: isImmutablePlane(plane) ? plane : plane.slice(), answer, sampledAt: new Map(), trees: new Map()};
   weightedPlanes.unshift(entry);
   let totalSamples = 0;
   for (let i = 0; i < weightedPlanes.length; i++) totalSamples += weightedPlanes[i].plane.length;
-  while (weightedPlanes.length > WEIGHTED_KEPT || (weightedPlanes.length > 1 && totalSamples > WEIGHTED_MAX_SAMPLES)) {
+  while (weightedPlanes.length > maxKept || (weightedPlanes.length > 1 && totalSamples > maxSamples)) {
     totalSamples -= weightedPlanes.pop().plane.length;
   }
   return entry;
 }
+export function warmLearnedPlanes(planes, w, h) {
+  const n = w * h;
+  if (planes.length < 2 || w < 1 || h < 1 || w > KERNEL_WIDTH || n > KERNEL_SAMPLES) return;
+  const missing = [], keys = [];
+  for (const plane of planes) {
+    if (!(plane instanceof Int16Array) || plane.length < n || isZeroPlane(plane)) continue;
+    const key = planeKey(plane, w, h);
+    if (weightedPlanes.some(e => e.key === key && samePlane(e.plane, plane))) continue;
+    if (missing.some((m, i) => keys[i] === key && samePlane(m, plane))) continue;
+    missing.push(plane);
+    keys.push(key);
+  }
+  if (missing.length < 2) return;
+  const answers = captureResidualsLanes(missing, w, h);
+  for (let i = 0; i < missing.length; i++) planeEntryOf(missing[i], w, h, keys[i], null, answers[i]);
+}
 function weightedOf(plane, w, h, key = planeKey(plane, w, h), wp = null) {
   return planeEntryOf(plane, w, h, key, wp).answer;
 }
-export const learnedModel = (...args) => drive(learnedModelSteps(...args));
-export function* learnedModelSteps(plane, w, h, answer = null, options = undefined, references = []) {
-  if (((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true)) && options?.leaf && w * h <= 4096) options = {...options, least: 64, charge: 2, ...options.small};
+export function learnedModel(plane, w, h, answer = null, options = undefined, references = []) {
+  if (options?.device) return drive(learnedModelSteps(plane, w, h, answer, options, references));
+  return learnedModelSync(plane, w, h, answer, options, references);
+}
+function learnedModelSync(plane, w, h, answer = null, options = undefined, references = []) {
+  if (((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true)) && options?.leaf && w * h <= 4096) {
+    if (screenFlatShortCircuit()) {
+      const {small, samples: _samples, ...rest} = options;
+      options = {...rest, samples: 4096, least: 64, charge: 2, ...small};
+    } else options = {...options, least: 64, charge: 2, ...options.small};
+  }
   const own = planeKey(plane, w, h);
   const wp = (typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true) ? options?.wp ?? null : null;
-  const key = own + (options ? ':' + JSON.stringify(options) + (options.device ? ':device' : '') : '') + references.map(r => '|' + planeKey(r, w, h)).join('');
+  const retain = options?.retainWeighted !== false && (Boolean(options?.retainWeighted) || (options?.samples ?? SAMPLES) >= 65536);
+  const keyOptions = options ? (({retainWeighted: _rw, ...rest}) => ({...rest, retainWeighted: Boolean(options.retainWeighted || (options.samples ?? SAMPLES) >= 65536)}))(options) : undefined;
+  const key = own + (keyOptions ? ':' + JSON.stringify(keyOptions) + (options.device ? ':device' : '') : '') + references.map(r => '|' + planeKey(r, w, h)).join('');
   let learned = learnedPlanes.get(key);
   if (learned === null && !options?.leaf) return null;
-  const retain = options?.retainWeighted !== false && (Boolean(options?.retainWeighted) || (options?.samples ?? SAMPLES) >= 65536);
-  const entry = retain ? planeEntryOf(plane, w, h, wp ? own + ':wp' + wp.values.join() : own, wp, answer) : null;
+  const useEntry = retain || (!options?.leaf && options?.retainWeighted !== false && inCall());
+  if (useEntry && !retain && !treePoolHooked) { treePoolHooked = true; onCallEnd(() => {}, () => { weightedPlanes.length = 0; }); }
+  const entryKey = wp ? own + ':wp' + wp.values.join() : own;
+  const entry = useEntry ? planeEntryOf(plane, w, h, entryKey, wp, answer, retain ? 6 : 4, retain ? 6 * 1048576 : 2 * 1048576)
+    : weightedPlanes.find(e => e.key === entryKey && samePlane(e.plane, plane)) ?? null;
   answer ||= entry ? entry.answer : weighted(plane, w, h, wp);
   if (learned === undefined) {
     if (learnedPlanes.size >= KEPT) learnedPlanes.delete(learnedPlanes.keys().next().value);
-    learned = yield* treeSteps(plane, w, h, references.length ? {...options, references} : options, answer, entry);
-    learnedPlanes.set(key, learned && {tree: learned.tree, leaves: learned.leaves, classes: learned.classes});
+    learned = treeSync(plane, w, h, references.length ? {...options, references} : options, answer, entry);
+    learnedPlanes.set(key, learned && {tree: learned.tree, leaves: learned.leaves, classes: learned.classes, ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && learned.bits > 0 && {bits: learned.bits})});
   } else if (learned) {
     const {residuals, properties} = answer;
-    learned = {...learned, ...codePlane(learned.tree, plane, w, h, residuals, properties, references)};
+    const fresh = cloneLearned(learned);
+    learned = {...fresh, ...codePlane(fresh.tree, plane, w, h, residuals, properties, references)};
   }
   if (((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true)) && !learned && options?.leaf) {
     const {residuals, properties} = answer, any = w * h <= 4096 || options.whole;
@@ -695,7 +1011,61 @@ export function* learnedModelSteps(plane, w, h, answer = null, options = undefin
   }
   if (!learned) return null;
   const {tree, leaves, classes = leaves.length, values, contexts} = learned, n = w * h;
-  return {kind: 'smooth', tree, leaves, classes, width: w, height: h, stride: w, origin: 0, plane, minimum: 4,
+  return {kind: 'smooth', tree, leaves, classes, ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && learned.bits > 0 && {bits: learned.bits}), width: w, height: h, stride: w, origin: 0, plane, minimum: 4,
+    count: n, pieceValue: values, pieceDistance: noCopies(n), pieceContext: contexts};
+}
+
+export function* learnedModelSteps(plane, w, h, answer = null, options = undefined, references = []) {
+  if (!options?.device) return learnedModelSync(plane, w, h, answer, options, references);
+  if (((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true)) && options?.leaf && w * h <= 4096) {
+    if (screenFlatShortCircuit()) {
+      const {small, samples: _samples, ...rest} = options;
+      options = {...rest, samples: 4096, least: 64, charge: 2, ...small};
+    } else options = {...options, least: 64, charge: 2, ...options.small};
+  }
+  const own = planeKey(plane, w, h);
+  const wp = (typeof __RAPIER_JXL_EFFORT_TEN__ === 'undefined' || __RAPIER_JXL_EFFORT_TEN__ === true) ? options?.wp ?? null : null;
+  const retain = options?.retainWeighted !== false && (Boolean(options?.retainWeighted) || (options?.samples ?? SAMPLES) >= 65536);
+  const keyOptions = options ? (({retainWeighted: _rw, ...rest}) => ({...rest, retainWeighted: Boolean(options.retainWeighted || (options.samples ?? SAMPLES) >= 65536)}))(options) : undefined;
+  const key = own + (keyOptions ? ':' + JSON.stringify(keyOptions) + (options.device ? ':device' : '') : '') + references.map(r => '|' + planeKey(r, w, h)).join('');
+  let learned = learnedPlanes.get(key);
+  if (learned === null && !options?.leaf) return null;
+  const useEntry = retain || (!options?.leaf && options?.retainWeighted !== false && inCall());
+  if (useEntry && !retain && !treePoolHooked) { treePoolHooked = true; onCallEnd(() => {}, () => { weightedPlanes.length = 0; }); }
+  const entryKey = wp ? own + ':wp' + wp.values.join() : own;
+  const entry = useEntry ? planeEntryOf(plane, w, h, entryKey, wp, answer, retain ? 6 : 4, retain ? 6 * 1048576 : 2 * 1048576)
+    : weightedPlanes.find(e => e.key === entryKey && samePlane(e.plane, plane)) ?? null;
+  answer ||= entry ? entry.answer : weighted(plane, w, h, wp);
+  if (learned === undefined) {
+    if (learnedPlanes.size >= KEPT) learnedPlanes.delete(learnedPlanes.keys().next().value);
+    learned = yield* treeSteps(plane, w, h, references.length ? {...options, references} : options, answer, entry);
+    learnedPlanes.set(key, learned && {tree: learned.tree, leaves: learned.leaves, classes: learned.classes, ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && learned.bits > 0 && {bits: learned.bits})});
+  } else if (learned) {
+    const {residuals, properties} = answer;
+    const fresh = cloneLearned(learned);
+    learned = {...fresh, ...codePlane(fresh.tree, plane, w, h, residuals, properties, references)};
+  }
+  if (((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true)) && !learned && options?.leaf) {
+    const {residuals, properties} = answer, any = w * h <= 4096 || options.whole;
+    let best = null;
+    for (const predictor of options.predictors ?? (any ? LEAF_PREDICTORS : SMOOTH_PREDICTORS)) {
+      const node = Object.assign(leaf(predictor), {local: 0}), coded = codePlane(node, plane, w, h, residuals, properties, references);
+      const values = coded.values, first = values[0];
+      let bits = 0, same = 0;
+      while (same < values.length && values[same] === first) same++;
+      if (same < values.length) {
+        const counts = new Map();
+        for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
+        for (const c of counts.values()) bits -= c * Math.log2(c / values.length);
+      }
+      if (!best || bits < best.bits) best = {bits, tree: node, coded};
+      if (!any && bits <= SMOOTH_LEAF * w * h) break;
+    }
+    if (any || best.bits <= SMOOTH_LEAF * w * h) learned = {tree: best.tree, leaves: [best.tree], ...best.coded};
+  }
+  if (!learned) return null;
+  const {tree, leaves, classes = leaves.length, values, contexts} = learned, n = w * h;
+  return {kind: 'smooth', tree, leaves, classes, ...((typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) && ((typeof __RAPIER_JXL_CAPTURE_PHOTO__ === 'undefined' || !__RAPIER_JXL_CAPTURE_PHOTO__) && !(typeof __RAPIER_JXL_CAPTURE_LEAN__ !== 'undefined' && __RAPIER_JXL_CAPTURE_LEAN__ === true) && (typeof __RAPIER_JXL_UPLOAD__ === 'undefined' || !__RAPIER_JXL_UPLOAD__) && (typeof __RAPIER_JXL_JPEG__ === 'undefined' || !__RAPIER_JXL_JPEG__)) && learned.bits > 0 && {bits: learned.bits}), width: w, height: h, stride: w, origin: 0, plane, minimum: 4,
     count: n, pieceValue: values, pieceDistance: noCopies(n), pieceContext: contexts};
 }
 
@@ -741,12 +1111,41 @@ export const planeModelOf = (plane, w, h, learned, references = []) => treeModel
 const plainAnswer = (w, h) => w > KERNEL_WIDTH || w * h > KERNEL_SAMPLES ? {residuals: new Uint32Array(w * h), properties: new Int32Array(w * h)} : null;
 const learnOf = (options, references, none) => none
   ? {...options, references, predictors: options.predictors.filter(p => p !== 6), properties: options.properties.filter(p => p !== 15)} : {...options, references};
+let treePoolHooked = false;
 export function planeModel(plane, w, h, options, references = []) {
   const none = plainAnswer(w, h), learn = learnOf(options, references, none);
   const entry = none ? null : planeEntryOf(plane, w, h), answer = none ?? entry.answer;
-  return treeModel(plane, w, h, none && learn.predictors.length < 3 ? null : learnTree(plane, w, h, learn, answer, null, entry), references, answer);
+  if (none && learn.predictors.length < 3) return treeModel(plane, w, h, null, references, answer);
+  if ((typeof __RAPIER_JXL_UPLOAD__ !== 'undefined' && __RAPIER_JXL_UPLOAD__ === true) ||
+      (typeof __RAPIER_JXL_JPEG__ !== 'undefined' && __RAPIER_JXL_JPEG__ === true) ||
+      (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) || !entry || !inCall())
+    return treeModel(plane, w, h, learnTree(plane, w, h, learn, answer, entry, entry), references, answer);
+  if (!treePoolHooked) { treePoolHooked = true; onCallEnd(() => {}, () => { weightedPlanes.length = 0; }); }
+  const refSig = references.map(r => '|' + planeKey(r, w, h)).join('');
+  const keyOf = opts => JSON.stringify(opts, (k, v) => (k === 'references' || k === 'crossAns' || k === 'ans' || k === 'ansExtra' || k === 'subsampledReferences' || k === 'key' || k === 'predTrack') ? undefined : v) + refSig;
+  const tKey = keyOf(learn);
+  const hit = entry.trees.get(tKey);
+  if (hit && hit.refs.length === references.length && references.every((r, i) => capturePlanesEqual(hit.refs[i], r)))
+    return treeModel(plane, w, h, cloneLearned(hit.learned), references, answer);
+  const track = !learn.clustered && !learn.device && learn.predictors?.length === 14 ? {max: 99} : null;
+  const learned = learnTree(plane, w, h, track ? {...learn, predTrack: track} : learn, answer, entry, entry);
+  const savedRefs = references.map(r => r.slice());
+  const savedLearned = learned && {tree: learned.tree, leaves: learned.leaves, classes: learned.classes};
+  entry.trees.set(tKey, {refs: savedRefs, learned: savedLearned});
+  if (track && track.max < 8) entry.trees.set(keyOf({...learn, predictors: learn.predictors.slice(0, 8)}), {refs: savedRefs, learned: savedLearned});
+  return treeModel(plane, w, h, learned, references, answer);
+}
+function cloneLearned(learned) {
+  if (!learned) return learned;
+  const leaves = [], copy = node => {
+    if (node.left) return {...node, left: copy(node.left), right: copy(node.right)};
+    const out = {...node};
+    leaves.push(out);
+    return out;
+  };
+  return {...learned, tree: copy(learned.tree), leaves};
 }
 export function letGoTrees(keep) {
-  learnedPlanes.clear(); weightedPlanes.length = 0; letGoPositions(); zeros = new Int32Array(0);
+  learnedPlanes.clear(); weightedPlanes.length = 0; immutableHashes = new WeakMap(); letGoPositions(); releaseZeroDistances();
   if (entropyTable.length > keep) entropyTable = entropyTable.slice(0, keep);
 }

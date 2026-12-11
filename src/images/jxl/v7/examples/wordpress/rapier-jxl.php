@@ -50,6 +50,14 @@ add_action('admin_init', function () {
 		'media',
 		'default'
 	);
+
+	add_settings_field(
+		'rapier_jxl_feedback',
+		'Feedback',
+		'rapier_jxl_render_feedback',
+		'media',
+		'default'
+	);
 });
 
 function rapier_jxl_attachment_statuses() {
@@ -92,6 +100,32 @@ function rapier_jxl_preparing_ids() {
 		'fields' => 'ids',
 		'meta_key' => '_rapier_jxl_new',
 	));
+}
+
+// Feedback: Report opens https://rapier.website/feedback#r=... in the person's own browser (admin.js builds the link).
+// Nothing here has a name, so Save Changes never sends it, and this plug-in sends nothing itself.
+function rapier_jxl_render_feedback() {
+	?>
+	<fieldset id="rapier-jxl-feedback">
+		<legend class="screen-reader-text"><span>Feedback</span></legend>
+		<p>
+			<select id="rapier-jxl-feedback-kind" aria-label="Feedback">
+				<option value="bug">Bug</option>
+				<option value="idea">Idea</option>
+				<option value="other">Other</option>
+			</select>
+		</p>
+		<p>
+			<label for="rapier-jxl-feedback-message">What would you like us to know?</label><br />
+			<textarea id="rapier-jxl-feedback-message" class="large-text" rows="4" maxlength="1600" placeholder="Tell us what happened or what could be better."></textarea>
+		</p>
+		<p>
+			<button type="button" class="button button-secondary" id="rapier-jxl-feedback-report" data-version="<?php echo esc_attr(RAPIER_JXL_VERSION); ?>">Report</button>
+			<span id="rapier-jxl-feedback-status" role="status" style="margin-left:8px;"></span>
+		</p>
+		<p class="description">Report opens your browser. Please avoid sensitive information.</p>
+	</fieldset>
+	<?php
 }
 
 function rapier_jxl_render_setting() {
@@ -399,12 +433,70 @@ add_action('add_attachment', function ($post_id) {
 	}
 });
 
+// WordPress 7.2 creates the attachment with no sub-sizes, then Core's sideload and finalize
+// supply the authoritative manifest. Until finalize arrives, Rapier leaves the upload alone.
+add_action('rest_after_insert_attachment', function ($attachment, $request, $creating) {
+	if ($creating && $request instanceof WP_REST_Request && $request->get_param('generate_sub_sizes') === false) {
+		update_post_meta($attachment->ID, '_rapier_jxl_core_wait', (string) time());
+	}
+}, 10, 3);
+
+function rapier_jxl_core_waiting($post_id) {
+	$since = (int) get_post_meta($post_id, '_rapier_jxl_core_wait', true);
+	return $since > 0 && (time() - $since) < 900;
+}
+
+// WordPress 7.2 uploads the full file first and finalizes the sub-sizes later with the
+// 'update' context. Queue any size the state has not seen yet, once.
+function rapier_jxl_add_late_sizes($metadata, $post_id) {
+	if (!is_array($metadata) || empty($metadata['rapier_jxl']) || !is_array($metadata['rapier_jxl'])) {
+		return $metadata;
+	}
+	$state = $metadata['rapier_jxl'];
+	if (!empty($state['removed']) || empty($state['items']) || !is_array($state['items'])) {
+		return $metadata;
+	}
+	$fresh = rapier_jxl_build_state($post_id, $metadata, isset($state['queued_mode']) ? $state['queued_mode'] : null);
+	if (!$fresh) {
+		return $metadata;
+	}
+	$known = array();
+	foreach ($state['items'] as $item) {
+		$known[$item['file']] = true;
+	}
+	$added = false;
+	foreach ($fresh['items'] as $key => $item) {
+		if (isset($known[$item['file']]) || isset($state['items'][$key])) {
+			continue;
+		}
+		$state['items'][$key] = $item;
+		$known[$item['file']] = true;
+		$added = true;
+	}
+	if (!$added) {
+		return $metadata;
+	}
+	$state['complete'] = false;
+	$state['original_meta_sizes'] = $fresh['original_meta_sizes'];
+	if (empty($state['fallback_file'])) {
+		$state['fallback_key'] = $fresh['fallback_key'];
+	}
+	$metadata['rapier_jxl'] = $state;
+	return $metadata;
+}
+
 add_filter('wp_generate_attachment_metadata', function ($metadata, $post_id, $context = 'create') {
 	if (!empty($GLOBALS['rapier_jxl_internal_write'])) {
 		return $metadata;
 	}
+	if ($context === 'update') {
+		delete_post_meta($post_id, '_rapier_jxl_core_wait');
+	}
 	$new_ts = get_post_meta($post_id, '_rapier_jxl_new', true);
 	if ($new_ts === '' || $new_ts === false) {
+		if ($context === 'update') {
+			$metadata = rapier_jxl_add_late_sizes($metadata, $post_id);
+		}
 		return $metadata;
 	}
 	$queued_mode = get_post_meta($post_id, '_rapier_jxl_queued_mode', true);
@@ -434,6 +526,13 @@ add_action('updated_post_meta', 'rapier_jxl_on_attachment_meta_saved', 10, 4);
 add_filter('wp_update_attachment_metadata', function ($metadata, $post_id) {
 	if (!empty($GLOBALS['rapier_jxl_internal_write']) || !is_array($metadata)) {
 		return $metadata;
+	}
+	if (empty($metadata['rapier_jxl']) || !is_array($metadata['rapier_jxl'])) {
+		// Core rebuilds metadata from the file when it regenerates sub-sizes. Keep our record.
+		$stored = get_post_meta($post_id, '_wp_attachment_metadata', true);
+		if (is_array($stored) && !empty($stored['rapier_jxl']) && is_array($stored['rapier_jxl'])) {
+			$metadata['rapier_jxl'] = $stored['rapier_jxl'];
+		}
 	}
 	if (empty($metadata['rapier_jxl']) || !is_array($metadata['rapier_jxl'])) {
 		return $metadata;
@@ -623,6 +722,9 @@ add_action('rest_api_init', function () {
 					delete_post_meta($nid, '_rapier_jxl_queued_mode');
 					continue;
 				}
+				if (rapier_jxl_core_waiting($nid)) {
+					continue;
+				}
 				$m = rapier_jxl_manifest_for_js($nid);
 				if ($m) {
 					$raw_meta = wp_get_attachment_metadata($nid);
@@ -660,6 +762,9 @@ add_action('rest_api_init', function () {
 				}
 				if (!get_post($pid)) {
 					delete_post_meta($pid, '_rapier_jxl_pending');
+					continue;
+				}
+				if (rapier_jxl_core_waiting($pid)) {
 					continue;
 				}
 				$m = rapier_jxl_manifest_for_js($pid);
@@ -851,6 +956,9 @@ function rapier_jxl_handle_file_route(WP_REST_Request $request) {
 			? $state['queued_mode']
 			: $current_mode;
 		$use_space_saver = ($queued_mode === 'space_saver' && $current_mode === 'space_saver');
+		if ($use_space_saver && rapier_jxl_core_waiting($id)) {
+			return new WP_Error('rapier_jxl_core_pending', 'WordPress is still finishing this upload.', array('status' => 409));
+		}
 
 		if (!$use_space_saver) {
 			$state['complete'] = true;

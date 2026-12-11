@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {VERSION} from '../version.mjs';
+import {scheduleFeedbackMail} from '../feedback-mail.js';
 import {FEEDBACK_MAX_TEXT, FEEDBACK_MAX_HOST, FEEDBACK_TOOLS} from '../agent/catalog.mjs';
 
 export const FEEDBACK_REPLY = 'Thanks. The Rapier team reads every report and works on a fix.';
@@ -18,16 +19,16 @@ const PRUNE = 'DELETE FROM agent_feedback_rate WHERE bucket < ?';
 const ready = new WeakSet();
 
 export function checkFeedback(args) {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return {error: 'Send {text}.'};
-  for (const key of Object.keys(args)) if (!['text', 'tool', 'host', 'agent', 'operation_id'].includes(key)) return {error: `Unknown field ${key}.`};
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return {error: 'Call feedback {text} with one short line (1 to 500 characters) describing what failed.'};
+  for (const key of Object.keys(args)) if (!['text', 'tool', 'host', 'agent', 'operation_id'].includes(key)) return {error: 'Call feedback {text, tool, host} with only text and optional tool and host.'};
   const text = typeof args.text === 'string' ? args.text.trim() : '';
-  if (!text || text.length > FEEDBACK_MAX_TEXT) return {error: `text is one short line, 1 to ${FEEDBACK_MAX_TEXT} characters.`};
-  if (args.tool !== undefined && !TOOLS.has(args.tool)) return {error: 'tool is one of the Rapier tool names.'};
-  if (args.host !== undefined && (typeof args.host !== 'string' || args.host.length > FEEDBACK_MAX_HOST)) return {error: `host is at most ${FEEDBACK_MAX_HOST} characters.`};
+  if (!text || text.length > FEEDBACK_MAX_TEXT) return {error: `Call feedback {text} with 1 to ${FEEDBACK_MAX_TEXT} non-whitespace characters.`};
+  if (args.tool !== undefined && !TOOLS.has(args.tool)) return {error: 'Call feedback {text, tool} with tool set to one of open, read, edit, undo, show, export, convert or feedback.'};
+  if (args.host !== undefined && (typeof args.host !== 'string' || args.host.length > FEEDBACK_MAX_HOST)) return {error: `Call feedback {text, host} with host at most ${FEEDBACK_MAX_HOST} characters.`};
   return {text, tool: args.tool ?? null, host: args.host ? args.host.trim() || null : null};
 }
 
-export async function storeFeedback(env, fields, now = Date.now()) {
+export async function storeFeedback(env, fields, now = Date.now(), ctx = null) {
   const db = env?.FEEDBACK_DB;
   if (!db) return 'unavailable';
   try {
@@ -39,15 +40,18 @@ export async function storeFeedback(env, fields, now = Date.now()) {
     const bucket = Math.floor(now / FEEDBACK_WINDOW_MS);
     const admitted = await db.prepare(ADMIT).bind(bucket, FEEDBACK_WINDOW_LIMIT).first();
     if (!admitted) return 'rate_limited';
-    let write = null;
+    let write = null, id;
     try {
       if (admitted.count === 1) await db.prepare(PRUNE).bind(bucket - 6).run();
-      write = await db.prepare(WRITE).bind(crypto.randomUUID(), fields.text, VERSION, fields.tool, fields.host).run();
+      id = crypto.randomUUID();
+      write = await db.prepare(WRITE).bind(id, fields.text, VERSION, fields.tool, fields.host).run();
     } catch (_) { write = null; }
     if (!write?.success) {
       await db.batch(REFUND.map(sql => db.prepare(sql).bind(bucket))).catch(() => {});
       return 'unavailable';
     }
+    scheduleFeedbackMail(env, {id, message: fields.text, version: VERSION, source: 'agent',
+      kind: 'other', tool: fields.tool, host: fields.host, utc: new Date(now).toISOString()}, ctx);
     return 'stored';
   } catch (_) { return 'unavailable'; }
 }

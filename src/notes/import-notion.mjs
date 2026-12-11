@@ -7,7 +7,7 @@ import {readImportText, reportCharacterChange, finishImportCharacters, literalIm
 const ID_SUFFIX = / [0-9a-f]{32}$/i;
 const stripId = name => name.replace(ID_SUFFIX, '');
 function splitExt(name) { const m = /^(.*)(\.[^./]*)$/.exec(name); return m ? [m[1], m[2]] : [name, '']; }
-function basename(path) { const s = String(path).split(/[\\/]/); return s[s.length - 1]; }
+function basename(path) { const s = String(path).split(/[\\/]/); return s.at(-1); }
 
 const IMAGE_MIME = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp', heic: 'image/heic', heif: 'image/heic'};
 function imageMime(ext) { return IMAGE_MIME[ext.replace(/^\./, '').toLowerCase()] || null; }
@@ -94,8 +94,8 @@ export async function importNotion(entries, options) {
 	function categoryFor(path, ownTitle) {
 		const parts = path.split('/'); parts.pop();
 		if (!parts.length) return '';
-		let name = stripId(parts[parts.length - 1]);
-		if (name === ownTitle) { parts.pop(); if (!parts.length) return ''; name = stripId(parts[parts.length - 1]); }
+		let name = stripId(parts.at(-1));
+		if (name === ownTitle) { parts.pop(); if (!parts.length) return ''; name = stripId(parts.at(-1)); }
 		return name;
 	}
 

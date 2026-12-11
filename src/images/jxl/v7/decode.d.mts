@@ -1,13 +1,13 @@
-import type {DecodeOptions, DecodedImage, DecodedImageOf, EncodedInput} from './types.mjs';
+import type {DecodeOptions, DecodedImage, DecodedImageOf, DecodedExtraChannel, DecodedExtraChannelPlane, DecodedExtraChannelType, EncodedInput} from './types.mjs';
 import type {CodecConfig} from './types.mjs';
-export type {DecodeOptions, DecodedImage, DecodedImageOf, EncodedInput};
+export type {DecodeOptions, DecodedImage, DecodedImageOf, DecodedExtraChannel, DecodedExtraChannelPlane, DecodedExtraChannelType, EncodedInput};
 /** The whole picture decoded: a page's calls run in its own worker. Calls in a worker, Node and edge hosts run in place. Every decoder part and the Brotli dictionary are in this module, so nothing
  * loads after its import. A cut or malformed file refuses JXL_DECODE or JXL_INPUT. An invalid option JXL_OPTIONS, a limit JXL_LIMIT, unsupported HDR conversion JXL_UNSUPPORTED, and unavailable memory JXL_MEMORY.
  * Decoded frames are in `result.frames`. `result.animation` gives the tick rate and loop count. A literal `format` types
  * the result, frames and preview: `{format: 'uint8'}` gives Uint8ClampedArray data throughout.
  * @example const {data, width, height} = await decode(jxl); */
-export function decode<F extends NonNullable<DecodeOptions['format']> = 'auto'>(input: EncodedInput | Blob,
-  options?: DecodeOptions & {format?: F}): Promise<DecodedImageOf<F>>;
+export function decode<F extends NonNullable<DecodeOptions['format']> = 'auto', E extends boolean = false>(input: EncodedInput | Blob,
+  options?: DecodeOptions & {format?: F; extraChannels?: E}): Promise<DecodedImageOf<F, E>>;
 /** Compiles the WebAssembly kernels before the first decode. Decoding requires WebAssembly with SIMD. Without it this
  * and decode() reject with JXL_WASM.
  * @example await prepare(); */
@@ -26,7 +26,7 @@ export function supported(feature?: 'webgpu'): Promise<boolean>;
  * workerStartupTimeout, and maxPendingBytes have no effect there. maxPendingJobs still applies.
  * Configuring during a configured call refuses JXL_OPTIONS. An unconfigured call keeps running unchanged.
  * @example configure({maxPendingJobs: 4}); */
-export function configure(settings?: Omit<CodecConfig, 'webgpu' | 'helpers'>): void;
+export function configure(settings?: Omit<CodecConfig, 'webgpu'>): void;
 /** Ends this module's worker and helpers. The next call starts them again.
  * Cancels cold calls still waiting to start. Calls already running in place are neither canceled nor awaited.
  * @example await close(); */

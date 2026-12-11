@@ -1,4 +1,7 @@
 (function () {
+  if (globalThis.RapierFlowchartEdit && globalThis.RapierFlowchart && !globalThis.RapierFlowchart.editFlowchartLabel) {
+    globalThis.RapierFlowchart = Object.freeze({...globalThis.RapierFlowchart, ...globalThis.RapierFlowchartEdit});
+  }
   let active = null;
   let opening = 0;
 
@@ -131,12 +134,11 @@
     const input = document.createElement('textarea');
     input.className = 'rapier-diagram-label';
     input.value = pending ? '' : shape.label;
-    input.rows = Math.max(1, layout.lines.length);
     input.setAttribute('aria-label', 'Diagram label');
     input.setAttribute('enterkeyhint', 'done');
     Object.assign(input.style, {
       left: (at.x - bounds.left + diagram.scrollLeft) + 'px', top: (at.y - bounds.top + diagram.scrollTop) + 'px',
-      width: Math.max(32, layout.width * scaleX + 2) + 'px', height: Math.max(layout.height * scaleY + 2, 24) + 'px',
+      minWidth: Math.max(32, layout.width * scaleX + 2) + 'px', minHeight: Math.max(layout.height * scaleY + 2, 24) + 'px',
       fontFamily: layout.fontFamily, fontSize: layout.fontSize * scaleY + 'px', lineHeight: layout.lineHeight * scaleY + 'px',
       fontWeight: style.fontWeight, fontStyle: style.fontStyle, color: style.fill,
       letterSpacing: style.letterSpacing, textAlign: {start: 'left', middle: 'center', end: 'right'}[layout.align] || 'left'
@@ -156,14 +158,7 @@
       if (held.pending) return;
       held.timer = setTimeout(() => { if (active === held) flush(false); }, 600);
     }
-    const {width, height} = input.style;
-    input.addEventListener('input', () => {
-      Object.assign(input.style, {width, height});
-      if (input.scrollWidth > input.clientWidth) input.style.width = input.scrollWidth + 2 + 'px';
-      if (input.scrollHeight > input.clientHeight) input.style.height = input.scrollHeight + 'px';
-      input.scrollLeft = 0;
-      schedule();
-    }, {signal: listeners.signal});
+    input.addEventListener('input', schedule, {signal: listeners.signal});
     input.addEventListener('keydown', event => {
       if (event.isComposing) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') close();
@@ -184,4 +179,10 @@
   }
 
   globalThis.RapierFlowchartEditor = Object.freeze({bind, open, flush, close, fence, editing: () => !!active});
+  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+    for (const d of document.querySelectorAll('.diagram-block')) {
+      const f = d._rapierFlowchart;
+      if (f) bind(d, f.source, f.recipe, f.labels);
+    }
+  }
 })();

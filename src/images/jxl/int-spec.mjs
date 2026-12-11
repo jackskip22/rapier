@@ -142,13 +142,13 @@ export function isLevels8(c, S, SY, f, {D, T}, out, at) {
   }
 }
 
-export function isTables(input, {rate = [1.0, 3, 2, 0.6], detailWeight = 1.25, lambda = 0.28, inhom = 0.08} = {}) {
+export function isTables(input, {rate = [4, 3, 2, 0.6], detailWeight = 1.25, lambda = 1, inhom = 0.08} = {}) {
   const T = {recip: new Map(), dw1: new Map(), dw0: new Map(), lowM: new Map()}, u32 = (v, what) => inRange(v, 0, 2 ** 32 - 1, what);
   for (const [id, t] of input.transforms) {
     const recip = [], dw1 = [], dw0 = [], size = t.w * t.h;
     for (let c = 0; c < 3; c++) {
       recip[c] = Uint32Array.from(t.steps[c], step => inRange(Math.round(2 ** 37 / (84 * step)), 1, 2 ** 32 - 1, 'recip'));
-      const w = Float64Array.from(t.steps[c], step => input.norm[c] * (step / 2048) ** 2 * 4096);
+      const w = Float64Array.from(t.steps[c], (step, k) => input.norm[c] * (step / 2048) ** 2 * 4096 * (t.pixel ? t.pixel[k] : 1));
       dw1[c] = Uint32Array.from(w, v => u32(Math.round(v), 'dw1')); dw0[c] = Uint32Array.from(w, v => u32(Math.round(v * detailWeight), 'dw0'));
     }
     T.recip.set(id, recip); T.dw1.set(id, dw1); T.dw0.set(id, dw0);
@@ -166,7 +166,7 @@ export function isTables(input, {rate = [1.0, 3, 2, 0.6], detailWeight = 1.25, l
   T.recon = Int32Array.from({length: 4096}, (_, q) => q < 2 ? 0 : Math.round(1024 * (q - 0.145 / q)));
   T.rate = Uint32Array.from({length: 4096}, (_, q) => q ? Math.round(256 * (rate[1] + rate[2] * Math.log2(q))) : 0);
   T.rc0 = Math.round(256 * rate[0]); T.rc2 = Math.round(256 * rate[2]); T.rc3 = Math.round(256 * rate[3]);
-  T.lambda = Math.round(256 * lambda); T.inhom = Math.round(inhom * lambda * 4096);
+  T.lambda = Math.round(256 * lambda); T.lambdaQ16 = Math.round(65536 * lambda); T.inhom = Math.round(inhom * lambda * 4096); T.inhomQ16 = Math.round(inhom * lambda * 65536);
   return T;
 }
 const isRate = (T, q) => { if (q < 4096) return T.rate[q]; const s = 20 - Math.clz32(q); return T.rate[q >> s] + T.rc2 * s; };

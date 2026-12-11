@@ -365,6 +365,7 @@
     (local $addr i32) (local $top i32) (local $total i32) (local $whole i32) (local $kinds i32)
     (local $word i32) (local $mask i32) (local $previous i32) (local $gap i32) (local $header i32)
     (local $raw f64) (local $bits f64) (local $largest i32) (local $bound i32) (local $at i32)
+    (local $plainDone i32) (local $plainBits f64) (local $plainTop f64)
     ;; A token rises with its value's exponent, not within it (lsb keeps a value's low bits): the largest token of the
     ;; largest value's exponent (every bit below its top set) bounds what is counted (or the alphabet), so only that much
     ;; of the counts and the bitset is cleared.
@@ -398,10 +399,15 @@
     (if (i32.gt_u (local.get $bound) (i32.const 32767)) (then (local.set $bound (i32.const 32767))))
     (memory.fill (local.get $freqs) (i32.const 0) (i32.shl (i32.add (local.get $bound) (i32.const 1)) (i32.const 2)))
     (loop $configurations
+      (local.set $splitToken (i32.load offset=12 (local.get $configs)))
+      (if (i32.and (local.get $plainDone) (i32.lt_u (local.get $largest) (local.get $splitToken)))
+        (then
+          (f64.store (local.get $output) (local.get $plainBits))
+          (f64.store offset=8 (local.get $output) (local.get $plainTop)))
+        (else
       (local.set $split (i32.load (local.get $configs)))
       (local.set $msb (i32.load offset=4 (local.get $configs)))
       (local.set $lsb (i32.load offset=8 (local.get $configs)))
-      (local.set $splitToken (i32.load offset=12 (local.get $configs)))
       (local.set $shift (i32.add (local.get $msb) (local.get $lsb)))
       (local.set $low (i32.sub (i32.shl (i32.const 1) (local.get $lsb)) (i32.const 1)))
       (memory.fill (local.get $used) (i32.const 0) (i32.shl (i32.add (i32.shr_u (local.get $bound) (i32.const 5)) (i32.const 1)) (i32.const 2)))
@@ -469,6 +475,11 @@
         (then (memory.fill (local.get $freqs) (i32.const 0) (i32.shl (i32.add (local.get $bound) (i32.const 1)) (i32.const 2)))))
       (f64.store (local.get $output) (local.get $bits))
       (f64.store offset=8 (local.get $output) (f64.convert_i32_u (local.get $top)))
+      (if (i32.lt_u (local.get $largest) (local.get $splitToken))
+        (then
+          (local.set $plainDone (i32.const 1))
+          (local.set $plainBits (local.get $bits))
+          (local.set $plainTop (f64.convert_i32_u (local.get $top)))))))
       (local.set $configs (i32.add (local.get $configs) (i32.const 16)))
       (local.set $output (i32.add (local.get $output) (i32.const 16)))
       (local.set $num (i32.sub (local.get $num) (i32.const 1)))
@@ -1036,6 +1047,26 @@
     (param $table i32) (param $literals i32) (param $copies i32) (param $key i32) (param $larges i32) (param $lengths i32)
     (param $dists i32) (param $state i32)
     (local $k i32) (local $v i32) (local $d i32) (local $c i32) (local $a i32) (local $nl i32) (local $nc i32)
+    (if (i32.eqz (local.get $distances)) (then
+      (block $litDone (loop $litEach
+        (br_if $litDone (i32.ge_s (local.get $k) (local.get $count)))
+        (local.set $v (i32.load (i32.add (local.get $values) (i32.shl (local.get $k) (i32.const 2)))))
+        (local.set $c (i32.load8_u (i32.add (local.get $contexts) (local.get $k))))
+        (local.set $a (i32.add (local.get $literals) (i32.shl (local.get $c) (i32.const 2))))
+        (i32.store (local.get $a) (i32.add (i32.load (local.get $a)) (i32.const 1)))
+        (if (i32.lt_u (local.get $v) (local.get $small))
+          (then
+            (local.set $a (i32.add (local.get $table) (i32.shl (i32.add (i32.mul (local.get $c) (local.get $small)) (local.get $v)) (i32.const 2))))
+            (i32.store (local.get $a) (i32.add (i32.load (local.get $a)) (i32.const 1))))
+          (else
+            (i32.store (i32.add (local.get $larges) (i32.shl (local.get $nl) (i32.const 2)))
+              (i32.add (i32.shl (i32.add (local.get $key) (local.get $c)) (i32.const 20)) (local.get $v)))
+            (local.set $nl (i32.add (local.get $nl) (i32.const 1)))))
+        (local.set $k (i32.add (local.get $k) (i32.const 1)))
+        (br $litEach)))
+      (i32.store (local.get $state) (local.get $nl))
+      (i32.store offset=4 (local.get $state) (i32.const 0))
+      (return)))
     (block $done (loop $each
       (br_if $done (i32.ge_s (local.get $k) (local.get $count)))
       (local.set $v (i32.load (i32.add (local.get $values) (i32.shl (local.get $k) (i32.const 2)))))

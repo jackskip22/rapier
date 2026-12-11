@@ -15,7 +15,7 @@ const RapierBundleIO = (function () {
 
 	async function resourceBytes(value, label) {
 		var content = value && typeof value === 'object' &&
-			Object.prototype.hasOwnProperty.call(value, 'content') ? value.content : value;
+			Object.hasOwn(value, 'content') ? value.content : value;
 		if (content instanceof Blob) return new Uint8Array(await content.arrayBuffer());
 		var normalized = bytes(content);
 		if (!normalized) throw new Error('The platform returned invalid ' + String(label || 'resource') + ' bytes');
@@ -103,8 +103,7 @@ const RapierBundleIO = (function () {
 		var value = null;
 		try { value = new URLSearchParams(location.search).get('plugins'); } catch (_) {}
 		if (value === null) return null;
-		var named = null;
-		try { named = new URL(value.replace(/\/?$/, '/'), location.href); } catch (_) {}
+		var named = URL.parse(value.replace(/\/?$/, '/'), location.href);
 		var fail = function (why) { return { error: 'The plug-in directory ' + JSON.stringify(value) + ' ' + why }; };
 		var found = !value ? fail('is empty: name the directory that holds the plug-in files')
 			: !named || !/^https?:$/.test(named.protocol) || named.username || named.password || named.search || named.hash ? fail('is not an http or https directory address')
@@ -123,23 +122,22 @@ const RapierBundleIO = (function () {
 
 	function fetchBytes(url, timeoutMs, options) {
 		var opts = options || {};
-		var controller = typeof AbortController === 'function' ? new AbortController() : null;
-		var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs) : null;
 		var bound = Number.isFinite(opts.length) ? opts.length : -1;
 		var wrongSize = function () { return new Error('unexpected size from ' + shortUrl(url)); };
+		var unavailable = function (error) { throw Object.assign(error, {bundleFetchUnavailable: true}); };
 		return fetch(url, {
 			method: 'GET',
 			mode: 'cors',
 			credentials: 'omit',
 			referrerPolicy: 'no-referrer',
 			cache: opts.cache || 'default',
-			signal: controller ? controller.signal : undefined,
-		}).then(function (response) {
-			if (!response.ok) throw new Error('HTTP ' + response.status + ' from ' + shortUrl(url));
-			if (bound < 0 || !response.body || typeof response.body.getReader !== 'function') return response.arrayBuffer();
+			signal: AbortSignal.timeout(timeoutMs),
+		}).catch(unavailable).then(function (response) {
+			if (!response.ok) unavailable(new Error('HTTP ' + response.status + ' from ' + shortUrl(url)));
+			if (bound < 0 || !response.body || typeof response.body.getReader !== 'function') return response.arrayBuffer().catch(unavailable);
 			var reader = response.body.getReader(), out = new Uint8Array(bound), at = 0;
 			function pump() {
-				return reader.read().then(function (step) {
+				return reader.read().catch(unavailable).then(function (step) {
 					if (step.done) return out;
 					if (at + step.value.length > bound) { reader.cancel().catch(function () {}); throw wrongSize(); }
 					out.set(step.value, at); at += step.value.length;
@@ -152,13 +150,35 @@ const RapierBundleIO = (function () {
 			var held = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
 			if (bound >= 0 && held.byteLength !== bound) throw wrongSize();
 			return held;
-		}).finally(function () {
-			if (timer) clearTimeout(timer);
 		});
 	}
 
-	var cacheDb = null;
+	var cacheDb = null, cacheDbKnown = null, cacheDbProbe = null;
+	function cacheExists() {
+		if (cacheDb || cacheDbKnown === true) return Promise.resolve(true);
+		if (cacheDbKnown === false) return Promise.resolve(false);
+		var idb = null;
+		try { idb = typeof indexedDB === 'undefined' ? null : indexedDB; } catch (_) {
+			cacheDbKnown = false;
+			return Promise.resolve(false);
+		}
+		if (!idb || typeof idb.databases !== 'function') {
+			cacheDbKnown = !!idb;
+			return Promise.resolve(!!idb);
+		}
+		if (!cacheDbProbe) {
+			cacheDbProbe = Promise.resolve().then(function () { return idb.databases(); }).then(
+				function (list) {
+					cacheDbKnown = Array.isArray(list) && list.some(function (entry) { return entry && entry.name === 'rapier:cache'; });
+					return cacheDbKnown;
+				},
+				function () { cacheDbKnown = true; return true; }
+			);
+		}
+		return cacheDbProbe;
+	}
 	function openCache() {
+		cacheDbKnown = true;
 		if (cacheDb) return cacheDb;
 		cacheDb = new Promise(function (resolve, reject) {
 			var request = indexedDB.open('rapier:cache', 1);
@@ -181,13 +201,16 @@ const RapierBundleIO = (function () {
 			});
 		}
 		return Object.freeze({
-			get: function (key) { return run('readonly', function (s) { return s.get(prefix + key); }).then(function (value) { return value || null; }); },
-			has: function (key) { return run('readonly', function (s) { return s.count(prefix + key); }).then(function (n) { return n > 0; }); },
+			get: function (key) { return cacheExists().then(function (ok) { return ok ? run('readonly', function (s) { return s.get(prefix + key); }).then(function (value) { return value || null; }) : null; }); },
+			has: function (key) { return cacheExists().then(function (ok) { return ok ? run('readonly', function (s) { return s.count(prefix + key); }).then(function (n) { return n > 0; }) : false; }); },
 			put: function (key, value) { return run('readwrite', function (s) { return s.put(value, prefix + key); }).then(function () { return true; }); },
 			remove: function (key) { return run('readwrite', function (s) { return s.delete(prefix + key); }).then(function () { return true; }); },
 			keys: function () {
-				return run('readonly', function (s) { return s.getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff')); })
-					.then(function (rows) { return rows.map(function (row) { return row.slice(prefix.length); }); });
+				return cacheExists().then(function (ok) {
+					if (!ok) return [];
+					return run('readonly', function (s) { return s.getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff')); })
+						.then(function (rows) { return rows.map(function (row) { return row.slice(prefix.length); }); });
+				});
 			},
 		});
 	}

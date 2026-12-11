@@ -23,7 +23,6 @@ async function _rapierRescueStartup() {
       : result?.pending ? 'Finding saved documents…' : 'No saved documents found in this browser.');
     section.dataset.state = errors.length ? 'partial' : result?.pending ? 'loading' : 'ready'; retry.hidden = !errors.length;
   };
-  const exporter = () => globalThis.RapierHost ? globalThis.RapierPlatform?.files?.exportArtifact : null;
   const linkFor = (row, names, born) => {
     const link = document.createElement('a'); let busy = false, name = row.name, number = 2;
     const dot = name.lastIndexOf('.'), stem = dot > 0 ? name.slice(0, dot) : name, extension = dot > 0 ? name.slice(dot) : '';
@@ -36,8 +35,8 @@ async function _rapierRescueStartup() {
       try {
         const blob = row.blob || await row.read();
         if (born !== generation) return;
-        const save = exporter();
-        if (typeof save === 'function') { await save(blob, name); renderStatus(); return; }
+        const save = await _rapierAppSave();
+        if (save) { await save(blob, name); renderStatus(); return; }
         const url = URL.createObjectURL(blob); urls.add(url); link.href = url; link.click(); renderStatus();
         setTimeout(() => { URL.revokeObjectURL(url); urls.delete(url); if (link.href === url) link.href = '#'; }, 60000);
       } catch (error) {
@@ -72,6 +71,16 @@ async function _rapierRescueStartup() {
   };
   retry.addEventListener('click', read); addEventListener('pagehide', releaseUrls, {once: true});
   await read();
+}
+
+async function _rapierAppSave() {
+  if (!globalThis.RapierHost) return null;
+  const found = () => { const save = globalThis.RapierPlatform?.files?.exportArtifact; return typeof save === 'function' ? save : null; };
+  if (!found() && typeof globalThis.RapierPlatform?.environment?.ready === 'function')
+    await Promise.race([Promise.resolve().then(() => globalThis.RapierPlatform.environment.ready()).catch(() => {}), new Promise(done => setTimeout(done, 16000))]);
+  const save = found();
+  if (!save) throw new Error('the app\'s Save did not start. Copy your text, then restart Rapier.');
+  return save;
 }
 
 function _rapierPlainEditor(panel, controls) {
@@ -111,15 +120,20 @@ function _rapierPlainEditor(panel, controls) {
     try {
       const written = await globalThis.RapierBootRecovery.saveFileBytes(crlf ? area.value.replace(/\n/g, '\r\n') : area.value, {encoding, bom, type: 'text/markdown'});
       const blob = written.blob;
-      const host = globalThis.RapierHost ? globalThis.RapierPlatform?.files?.exportArtifact : null;
-      if (typeof host === 'function') await host(blob, name);
-      else {
+      const host = await _rapierAppSave();
+      let saved = name;
+      if (host) {
+        const outcome = await host(blob, name);
+        if (outcome?.status === 'cancelled') { note.textContent = ''; return; }
+        if (outcome?.status !== 'confirmed') { note.textContent = 'Not saved: the app did not confirm the file. Save again.'; return; }
+        saved = outcome.destinationName || name;
+      } else {
         const link = document.createElement('a'), url = URL.createObjectURL(blob);
         link.href = url; link.download = name; document.body.append(link); link.click(); link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 60000);
       }
       text = crlf ? area.value.replace(/\n/g, '\r\n') : area.value; encoding = written.encoding; bom = written.bom; edited = false;
-      note.textContent = 'Saved as ' + name + '.';
+      note.textContent = 'Saved as ' + saved + '.';
     } catch (error) { note.textContent = 'Not saved: ' + String(error?.message || error); }
   });
   copy.addEventListener('click', async () => {

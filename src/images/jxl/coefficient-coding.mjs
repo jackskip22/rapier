@@ -8,9 +8,9 @@ const COEFFICIENT_CONFIGS = [/* @__PURE__ */ uintConfig(0), /* @__PURE__ */ uint
 const COEFFICIENT_ALPHABET = 128;
 
 function eachCoefficientValue(counts, ctx, visit) {
-  const base = ctx * 64;
-  for (let value = 0; value < 64; value++) if (counts.small[base + value]) visit(value, counts.small[base + value]);
-  const large = counts.large[ctx];
+  const hasRow = typeof counts.rowAt === 'function', base = hasRow ? counts.rowAt(ctx) : ctx * 64, slab = hasRow ? counts.rowSlab() : counts.small;
+  if (base >= 0) for (let value = 0; value < 64; value++) if (slab[base + value]) visit(value, slab[base + value]);
+  const large = hasRow ? counts.largeAt(ctx) : counts.large[ctx];
   if (large) for (const [value, frequency] of large) visit(value, frequency);
 }
 

@@ -69,9 +69,11 @@
 			mode: 'high', effortValue: C.EFFORT.start, strengths: {}, seed: 1, history: [], picture: null, name: 'picture', native: null, busy: false, wanted: false, captured: null};
 	}
 
-	function engineOf(self) {
-		if (!ENGINE) return Promise.reject(new Error('This copy has no glitch engine.'));
-		const url = URL.createObjectURL(new Blob([ENGINE], {type: 'text/javascript'})), worker = new Worker(url, {name: 'glitch worker'}), waiting = new Map();
+	async function engineOf(self) {
+		if (!ENGINE) throw new Error('This copy has no glitch engine.');
+		const source = ENGINE.readGlitchSource ? await ENGINE.readGlitchSource() : ENGINE;
+		if (!self.live) return {segments: []};
+		const url = URL.createObjectURL(new Blob([source], {type: 'text/javascript'})), worker = new Worker(url, {name: 'glitch worker'}), waiting = new Map();
 		let next = 1;
 		self.worker = worker; self.workerUrl = url;
 		worker.addEventListener('message', ({data}) => { const w = waiting.get(data.id); if (!w) return; waiting.delete(data.id); data.error ? w.reject(Object.assign(new Error(data.error.message), {code: data.error.code})) : w.resolve(data); });
@@ -94,7 +96,7 @@
 		self.picture = {width, height, data: data.slice()}; self.name = String(file.name || 'picture').replace(/\.[^.]*$/, '') || 'picture';
 		self.pick.hidden = true; self.stage.hidden = false; self.breaking.hidden = false; self.capturing.hidden = true; forget(self);
 		fit(self);
-		try { await self.ready; await self.call({type: 'picture', data, width, height}, [data.buffer]); }
+		try { await self.ready; if (!self.live) return; await self.call({type: 'picture', data, width, height}, [data.buffer]); }
 		catch (error) { say(self, error.message); return; }
 		render(self);
 	}
@@ -235,8 +237,6 @@
 		};
 		self.slider.addEventListener('input', level);
 		self.slider.addEventListener('change', () => { self.effortValue = C.effortOf(self.slider.value); forget(self); });
-		self.slider.addEventListener('pointerdown', () => self.seek.classList.add('rapier-draw-seek--active'));
-		for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) self.slider.addEventListener(type, () => self.seek.classList.remove('rapier-draw-seek--active'));
 		level();
 		self.root.addEventListener('keydown', event => {
 			if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && !event.target.matches?.('input[type="number"],input[type="text"]')) { event.preventDefault(); act(self, 'undo'); }

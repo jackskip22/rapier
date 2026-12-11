@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import {collectPdfVectors} from './pdf-vectors.mjs';
-import {collectPdfGlyphs} from './pdf-glyphs.mjs';
 import {pdfFontSources, waitForFonts} from './export-fonts.mjs';
 import {printTypography} from './artifact-modules.mjs';
 import {documentLanguage, pageSizeOf, paperForLanguage} from '../spec/document-settings.mjs';
@@ -55,7 +54,7 @@ function _rapierPrintWillFont(markers, advanceOverride) {
 	const u32 = v => [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
 	const cat = (...parts) => parts.flat(Infinity);
 	const groups = pairs => pairs.reduce((out, [code, glyph]) => {
-		const last = out[out.length - 1];
+		const last = out.at(-1);
 		if (last && code === last.end + 1 && glyph === last.glyph + code - last.start) last.end = code;
 		else out.push({ start: code, end: code, glyph });
 		return out;
@@ -129,8 +128,8 @@ function _rapierPrintWillPlace(root, plan) {
 	for (const row of rows) {
 		let before = row.paragraph.previousSibling;
 		while (before && before.nodeType === Node.TEXT_NODE && !before.nodeValue.trim()) before = before.previousSibling;
-		const last = runs[runs.length - 1];
-		if (last && before === last[last.length - 1].paragraph) last.push(row);
+		const last = runs.at(-1);
+		if (last && before === last.at(-1).paragraph) last.push(row);
 		else runs.push([row]);
 	}
 	const line = 'display:block;position:static;float:none;box-sizing:content-box;width:auto;height:0;min-height:0;margin:0;padding:0;border:0;overflow:visible;'
@@ -139,7 +138,7 @@ function _rapierPrintWillPlace(root, plan) {
 		+ 'direction:ltr;unicode-bidi:normal;color:rgba(0,0,0,.0039);break-after:avoid;break-inside:avoid;user-select:none;pointer-events:none;';
 	for (const run of runs) {
 		const first = run[0].paragraph;
-		const next = run[run.length - 1].paragraph.nextElementSibling;
+		const next = run.at(-1).paragraph.nextElementSibling;
 		const carriers = run.map((row, at) => {
 			const carrier = document.createElement('div');
 			carrier.className = 'rapier-will-carrier';
@@ -348,6 +347,7 @@ async function _rapierWritePrintPdf({root, css, fontCss = '', canonical, bom = f
 			maskFont: globalThis.RapierExportFonts?.maskPdfFont,
 			faces: [...customFonts, ...(globalThis.RapierDocxFonts?.DOCX_FONTS || []).filter(face => !customFamilies.has(face.family.toLowerCase())),
 				...pdfFontSources(css).filter(face => !customFamilies.has(face.family.toLowerCase()))]};
+		const collectPdfGlyphs = runtime.collectPdfGlyphs || globalThis.RapierExportFonts.collectPdfGlyphs;
 		nativeGlyphs = await collectPdfGlyphs(main, glyphOptions);
 		const textPages = await _rapierPrintTextPages(main, bodyWidth, count, check, undefined, nativeGlyphs.nodes, nativeGlyphs.markers);
 		const linkPages = _rapierPrintLinkPages(main, bodyWidth, bodyHeight, count);

@@ -46,7 +46,7 @@ Add rapier-jxl to my EmDash site with npx rapier-jxl add emdash.
 ### By hand
 
 ```sh
-npm install rapier-jxl @cloudflare/kumo@2.6.0
+npm install jpegxl @cloudflare/kumo@2.6.0
 ```
 
 EmDash 1.5.0 and @emdash-cms/cloudflare must have the same installed version. Use the exact Kumo version resolved by the installed EmDash admin.
@@ -140,15 +140,20 @@ Negotiation applies to EmDash's `/_emdash/api/media/file/…` URLs and matching 
 
 EmDash 1.5's `<Image formats={["avif", "webp"]}>` emits a `<picture>`. Its optimized AVIF and WebP width URLs can return an existing JPEG XL variant when the request explicitly prefers or equally accepts `image/jxl`. Otherwise the site's image service remains the fallback. The component does not itself emit a JPEG XL `<source>` with this formats array, so a browser that omits `image/jxl` from its `Accept` header receives the ordinary picture.
 
+## Feedback
+
+The page ends with a **Feedback** card: a bug, an idea or anything else, in a few words. **Report** opens your browser to send it. The plugin sends nothing itself.
+
 ## AI agents (MCP)
 
-When plugin MCP tools are enabled in EmDash (`mcp:tools` or `mcp:tools:rapier-media`), AI agents can run the optimizer over `/_emdash/api/mcp` with four tools:
+When plugin MCP tools are enabled in EmDash (`mcp:tools` or `mcp:tools:rapier-media`), AI agents can run the optimizer over `/_emdash/api/mcp` with five tools:
 
 | Tool | Permission | What it does |
 | --- | --- | --- |
 | `rapier-media__convertLibrary` | `media:upload` | Start, pause, resume, advance, or cancel converting ready JPEG and PNG files in the media library under the saved settings. |
 | `rapier-media__libraryProgress` | `media:read` | Read the current or most recent library conversion run, active image job, and originals policy state. |
 | `rapier-media__bytesSaved` | `media:read` | Measure original bytes, delivered JPEG XL bytes, visitor bytes saved, and physical storage bytes across the library. |
+| `rapier-media__feedback` | `media:read` | The hosted Rapier door's eighth tool. Sends the Rapier team the one line the agent passes, and nothing else from your site. |
 | `rapier-media__keepOriginalJpegs` | `media:upload` | Read or change **Keep original JPEG files** (`destructive: true`). Turning it off needs `confirm: true` and the policy ID just read, and the host's allowance. |
 
 ## Remove it

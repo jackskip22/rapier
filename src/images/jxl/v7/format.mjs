@@ -1,5 +1,6 @@
+import {serveMeter} from '../photo-look-strip-serve.mjs';
 import './engines.mjs';
-import {author, admitFormat} from './author.mjs';
+import {author, admitFormat, extraTolerance} from './author.mjs';
 import {admitFormatRequest} from '../splines-bound.mjs';
 import {snapshotOptions, admitSignal, check, fail, declared, callers, pixelLimit, progressOf} from './primitives.mjs';
 import {own, record, DEFAULT_INPUT_BYTES} from './ownership.mjs';
@@ -9,7 +10,8 @@ import {prepare as prepareStill} from './still.mjs';
 import {ENCODE_FEATURES} from './encode-options.mjs';
 import {imageResult} from './result.mjs';
 import {readImageSize, codestreamOf} from '../framing.mjs';
-import {encode} from './still.mjs';
+import {stillEncoder} from './still.mjs';
+const encode = stillEncoder(false, false, false);
 export {supported} from './still.mjs';
 const prepare = (operation = 'format') => operation === 'format' ? acceleration(false, 0, 0).then(() => {}, error => { throw declared(error); })
   : operation === 'encode' ? prepareStill() : Promise.reject(fail('JXL_OPTIONS', "prepare: format or encode"));
@@ -19,7 +21,7 @@ const format = (input, options) => formatHere(input, options).catch(error => { t
 const PHOTO_SETTINGS = ['level', 'upsampling', 'upsamplingWeights', 'transforms', 'quantization', 'coefficientOrders', 'progressive', 'noise', 'lfFrames'];
 function photoKind(input, options, webgpu) {
   const {signal, onProgress, maxPixels, ...rest} = options;
-  admitFormat(input, rest);
+  admitFormat(input, rest, pixelLimit(maxPixels));
   const {kind: _kind, ...picture} = input, {fidelity, effort = 1} = rest, settings = {};
   for (const key of PHOTO_SETTINGS) if (rest[key] !== undefined) settings[key] = rest[key];
   return encode(picture, {...(fidelity !== undefined && {fidelity}), effort, ...(signal !== undefined && {signal}),
@@ -46,7 +48,7 @@ async function formatHere(input, given = {}) {
   const {signal, onProgress, maxPixels: limit, ...rest} = options, maxPixels = pixelLimit(limit);
   admitSignal(signal);
   if (onProgress !== undefined && typeof onProgress !== 'function') throw fail('JXL_OPTIONS', "onProgress: function");
-  admitFormat(input, rest);
+  admitFormat(input, rest, maxPixels);
   admitFormatRequest('format', input);
   const budget = Math.max(DEFAULT_INPUT_BYTES, maxPixels * 16);
   const request = own(input, maxPixels, budget), owned = own(rest, maxPixels, budget);
@@ -58,19 +60,19 @@ async function formatHere(input, given = {}) {
     return author(request, owned, hooks);
   });
   const hooks = {signal: signal ?? new AbortController().signal, onProgress: report, maxPixels};
-  const result = await imageResult(bytes, readImageSize(codestreamOf(bytes).codestream), {...formatFidelity(request.kind, owned), signal: hooks.signal, owned: true});
+  const result = await imageResult(bytes, readImageSize(codestreamOf(bytes).codestream), {...formatFidelity(request.kind, owned, extraTolerance(request, owned)), signal: hooks.signal, owned: true});
   report?.(1); await report?.finish();
   return result;
 }
 
 const LOSSY_KINDS = new Set(['photo', 'splines', 'hybrid']);
-function formatFidelity(kind, options) {
+function formatFidelity(kind, options, tolerance = 0) {
   const asked = options.fidelity;
   if (asked !== undefined) return {fidelity: asked === 'exact' || asked.quality === 100 ? 'exact' : {quality: asked.quality}};
   if (LOSSY_KINDS.has(kind)) return {fidelity: {quality: 90}};
   const preset = options.preset ?? 'exact';
   const bound = kind === 'graphics' ? options.maxColorError ?? (preset === 'screen' ? 2 : preset === 'dither' ? 8 : 0)
-    : kind === 'patches' ? options.baseError ?? 0 : 0;
+    : kind === 'patches' ? options.baseError ?? 0 : tolerance;
   return bound > 0 || kind === 'graphics' && (options.undither ?? preset === 'dither')
     ? {fidelity: {maxError: bound}, kept: 'lossy'} : {fidelity: 'exact'};
 }
@@ -88,6 +90,7 @@ import {serveBlockSplit} from '../block-split.mjs';
 import {serveParallel} from '../parallel-serve.mjs';
 const NAME = 'rapier-jxl/format', raw = {format, encode, prepare};
 serveRole(NAME, {
+  meter: serveMeter,
   worker: () => install(workerPort(), [], moduleRuntime(raw, {name: NAME, gpu: requireWebGPU, helpers: async () => pool, helper: ownFile(roleName(NAME, 'helper'))})),
   helper: () => {
     const runtime = moduleRuntime(raw, {name: NAME, gpu: requireWebGPU});

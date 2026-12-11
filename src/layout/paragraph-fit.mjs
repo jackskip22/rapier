@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// Rapier Justifier (MIT): Rapier's paragraph-wide optimization over immutable Pretext geometry. Four spacing
 export function createParagraphFitter() {
   const indexes = new WeakMap();
   function prepare(input) {
@@ -22,7 +23,8 @@ export function createParagraphFitter() {
     return handle;
   }
 
-  function* solveSteps(handle, width, {indent = 0, left = 0, right = 0, widths = null, shrink = .5, stretch = 1.2, hyphenCost = 8} = {}, known) {
+  // is fast-justify's (MIT, Kit Langton and Aiden Bai, which also sets letter spacing to even a line); none of its code is here.
+  function* solveSteps(handle, width, {indent = 0, left = 0, right = 0, widths = null, shrink = .5, stretch = 1.2, hyphenCost = 8, letter = 0} = {}, known) {
     const prepared = indexes.get(handle);
     if (!prepared || ![width, indent, left, right].every(Number.isFinite) || width <= 0) return null;
     const measures = Array.isArray(widths) && widths.every(value => Number.isFinite(value) && value > 0) ? widths : [];
@@ -50,13 +52,13 @@ export function createParagraphFitter() {
       if (Number.isFinite(natural) && target > 0 && cost < 2 && minimum[words.length - 1] - minimum[Math.min(words.length - 1, 1)] <= ceiling + .02 &&
           !(overflow > .02 && (count || words.at(-1).breaks.length))) {
         lines.push({start: points[0].next, end: points[lastIndex].end, next: points[lastIndex].next, kind: 'end', glyph: '',
-          wordSpacing: delta, opening, closing, firstWord: 0, lastWord: words.length - 1, segment: segmentIndex});
+          wordSpacing: delta, letterSpacing: 0, opening, closing, firstWord: 0, lastWord: words.length - 1, segment: segmentIndex});
         totalCost += cost; work++; continue;
       }
 
       const stride = classes * 12;
       const costs = new Float64Array(points.length * stride);
-      const previous = new Float64Array(costs.length), spacing = new Float64Array(costs.length);
+      const previous = new Float64Array(costs.length), spacing = new Float64Array(costs.length), lettering = new Float64Array(costs.length);
       const prefixes = [], suffixes = [], reachable = new Uint16Array(points.length * classes);
       reachable[0] = 1 << 3;
       let lastPlain = lastIndex - 1;
@@ -110,16 +112,19 @@ export function createParagraphFitter() {
             if (!available) continue;
             const target = measure(base + lineClass) - (segmentIndex === 0 && startIndex === 0 ? indent : 0) + opening + closing;
             if (target <= 0) continue;
-            const remaining = target - natural;
+            const characters = end.end - start.next;
+            const letters = !final && count && letter > 0 && characters > 0 ? Math.max(-letter, Math.min(letter, (target - natural) / characters)) : 0;
+            const remaining = target - natural - letters * characters;
             const delta = !count ? 0 : Math.max(-smallest * shrink, Math.min(final ? 0 : smallest * stretch, remaining / count));
-            const overflow = natural + delta * count - target;
+            const overflow = natural + letters * characters + delta * count - target;
             if (overflow > .02 && (count || start.cut || end.cut || words[lastWord].breaks.length)) continue;
             const residual = Math.max(0, remaining - delta * count);
             const ratio = gapWidth > 0 ? delta * count / gapWidth : 0;
             const fitness = final ? 1 : ratio < -.075 ? 0 : ratio <= .2 ? 1 : ratio <= .5 ? 2 : 3;
             let local = 1 + 100 * Math.max(0, overflow / target) ** 2;
             if (final && startIndex) local += 100 * Math.max(0, .45 - natural / target) ** 2 + (count === 0 ? 25 : 0);
-            else if (!final) local += (ratio < 0 ? 100 : 12.5) * ratio ** 2 + 2400 * (residual / target) ** 2;
+            else if (!final) local += ratio < 0 ? 100 * ratio ** 2 : stretch > 0 && gapWidth > 0 ? 60 * (remaining / gapWidth) ** 3
+              : 12.5 * ratio ** 2 + 2400 * (residual / target) ** 2;
             if (discretionary) local += hyphenCost + (priorDiscretionary ? hyphenCost : 0);
             const set = !final && count && residual > 0 ? remaining / count : delta;
             const nextClass = Math.min(lineClass + 1, classes - 1);
@@ -133,7 +138,7 @@ export function createParagraphFitter() {
               const index = endIndex * stride + nextClass * 12 + stateIndex;
               const bit = endIndex * classes + nextClass;
               if (reachable[bit] & 1 << stateIndex && costs[index] <= cost) continue;
-              costs[index] = cost; previous[index] = priorIndex; spacing[index] = set;
+              costs[index] = cost; previous[index] = priorIndex; spacing[index] = set; lettering[index] = letters;
               reachable[bit] |= 1 << stateIndex;
             }
           }
@@ -152,7 +157,7 @@ export function createParagraphFitter() {
         const priorIndex = previous[best], startIndex = Math.floor(priorIndex / stride);
         const start = points[startIndex], end = points[endIndex], lastWord = end.cut ? end.word : end.word - 1;
         chosen.push({start: start.next, end: end.end, next: end.next, kind: end.kind, glyph: end.cut?.glyph || '',
-          wordSpacing: spacing[best], opening: start.cut ? 0 : Math.min(Math.max(0, left), words[start.word].opening),
+          wordSpacing: spacing[best], letterSpacing: lettering[best], opening: start.cut ? 0 : Math.min(Math.max(0, left), words[start.word].opening),
           closing: end.cut ? Math.min(Math.max(0, right), end.cut.protrude || 0) : Math.min(Math.max(0, right), words[lastWord].closing),
           firstWord: start.word, lastWord, segment: segmentIndex});
         best = priorIndex; endIndex = startIndex;

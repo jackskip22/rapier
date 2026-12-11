@@ -13,7 +13,7 @@ import {sha256} from '../kit/ledger/hash.mjs';
 import {sha256Yielding, sha256TextOffThread} from '../notes/integrity.mjs';
 import {admitWaterActions, admitWaterPigment, waterPaperById, waterRadius, WATER_BRUSHES, WATER_STRENGTHS, WATER_PIGMENTS, WATER_PAPERS, WATER_TOOLS, WATER_CONTROLS, WATER_ACTION_MAX_POINTS, WATER_SOURCE_MAX_BYTES, WATER_TIP_MAX_PIXELS} from './water-data.mjs';
 import {watercolorOrdered} from './watercolor-order.mjs';
-import {encode as encodeJXL} from '../images/jxl/v7/still.mjs';
+import {encodePaintLayer} from './paint-layer-encoder.mjs';
 import {GpuPaintSurface, paintGpuFits} from './paint-gpu.mjs';
 import './paint-gpu-flat.mjs';
 import './paint-gpu-wet.mjs';
@@ -57,7 +57,7 @@ const unit = n => finite(n) && n >= 0 && n <= 1;
 const HEX = /^#[0-9a-f]{6}$/i;
 const sameScale = (a, b) => finite(a) && finite(b) && Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a), Math.abs(b));
 const cancelled = signal => { if (signal?.aborted) { const error = new Error('Painting canceled'); error.name = 'AbortError'; throw error; } };
-const copy = value => JSON.parse(JSON.stringify(value));
+const copy = value => structuredClone(value);
 
 let waterSessionId;
 const waterPublications = new Map();
@@ -168,15 +168,23 @@ export function admitAgentStroke(raw, stored = false) {
 const STROKE_FAULT_HINTS = {
 	'': 'Each stroke is an object with brush, colour, an optional size and points.',
 	brush: 'Use a brush id from read {guide:"water"}, for example dieterle/round-1.',
-	colour: 'Use a hex color such as #2b5b84.',
+	colour: 'Set colour to a 6-digit hex color such as #2b5b84.',
 	size: 'Use a size from 0 to 100, or omit it for the brush default.',
+	pigment: 'Set pigment to true or false, or omit it.',
+	stabilisation: 'Use a number from 0 to 1, or omit it.',
+	response: 'Use a response from 0.5 to 2, or omit it.',
+	load: 'Use a load from 0 to 1, or omit it.',
+	water: 'Use water from 0 to 1, or omit it.',
+	angle: 'Use an angle from 0 to 179, or omit it.',
+	follow: 'Set follow to true or false, or omit it.',
+	erase: 'Set erase to true or false, or omit it.',
 	points: 'Give 1 to ' + AGENT_PAINT_LIMITS.points + ' points, each [x,y] or [x,y,pressure] with pressure from 0 to 1.',
 };
 export function agentStrokesFault(raw, prefix = 'strokes', stored = false) {
 	if (!Array.isArray(raw) || !raw.length || raw.length > AGENT_PAINT_LIMITS.strokes) return {field: prefix, hint: 'Send 1 to ' + AGENT_PAINT_LIMITS.strokes + ' strokes.'};
 	for (const [index, stroke] of raw.entries()) {
 		const fault = agentStrokeFault(stroke, stored);
-		if (fault !== null) return {field: prefix + '[' + index + ']' + (fault ? '.' + fault : ''), hint: STROKE_FAULT_HINTS[fault] || 'Read the paint guide for this stroke field.'};
+		if (fault !== null) return {field: prefix + '[' + index + ']' + (fault ? '.' + fault : ''), hint: STROKE_FAULT_HINTS[fault] || 'Read read {guide:"water"} for this stroke field.'};
 	}
 	if (raw.reduce((n, s) => n + (stored ? storedPaintPointCount(s.points) : s.points.length), 0) > AGENT_PAINT_LIMITS.total) return {field: prefix, hint: 'Send at most ' + AGENT_PAINT_LIMITS.total + ' points across all strokes.'};
 	return null;
@@ -722,7 +730,7 @@ export async function encodePaintRaster(pixels,options={}) {
 	const page=globalThis.RapierEmbeddedImages?.codec, owned={data:copyPixels(pixels.data),width:pixels.width,height:pixels.height};
 	const bytes=rasterPort ? await rasterPort(owned,options.signal)
 		: typeof page==='function' ? await page('encode',owned,{fidelity:'exact',effort:2},{signal:options.signal})
-		: (await encodeJXL(owned,{fidelity:'exact',effort:2,signal:options.signal})).bytes;
+		: await encodePaintLayer(owned,options.signal);
 	cancelled(options.signal);
 	let binary='';
 	for(let at=0;at<bytes.length;at+=16384)binary+=String.fromCharCode(...bytes.subarray(at,at+16384));

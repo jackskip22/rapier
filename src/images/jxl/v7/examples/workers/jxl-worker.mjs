@@ -2,6 +2,7 @@
 import {recompress} from 'rapier-jxl/jpeg';
 import {encode} from 'rapier-jxl/upload';
 import {acceptsJxl} from 'rapier-jxl/serve';
+import codecPackage from 'rapier-jxl/package.json' with {type: 'json'};
 
 const TYPES = Object.freeze({__proto__: null, jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png'});
 const mediaType = value => value?.split(';', 1)[0].trim().toLowerCase();
@@ -35,7 +36,7 @@ async function cacheForOrigin(originUrl) {
 const settings = env => ({
   convert: env.JXL_CONVERT === 'on',
   spaceSaver: env.JXL_SPACE_SAVER === 'on',
-  effort: Number(env.JXL_EFFORT ?? 3),
+  effort: Number(env.JXL_EFFORT ?? codecPackage.jpegxlDefaults.products.workers.effort),
   quality: env.JXL_QUALITY === undefined || env.JXL_QUALITY === '' ? null : Number(env.JXL_QUALITY),
   cpuMs: Number(env.JXL_CPU_MS ?? 30000),
 });

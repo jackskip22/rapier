@@ -76,7 +76,7 @@ export function parseWebDAVMultistatus(input, {maxBytes = XML_LIMIT, maxResponse
 		const seenAttrs = new Set();
 		for (const [a] of attrs) if (a !== 'xmlns' && !a.startsWith('xmlns:')) { const x = expanded(a, ns, true), id = x.uri + '\0' + x.local; if (seenAttrs.has(id)) xmlError(); seenAttrs.add(id); if (x.uri === XML && x.local === 'base') xmlError(); }
 		const node = {q, ...expanded(q, ns), ns, children: [], text: ''};
-		if (++nodes > 150000 || stack.length >= 64) xmlError();
+		if (++nodes > 350000 || stack.length >= 64) xmlError();
 		if (parent) parent.children.push(node); else { if (root) xmlError(); root = node; }
 		if (!closed) stack.push(node);
 	}
@@ -112,20 +112,20 @@ export function parseWebDAVMultistatus(input, {maxBytes = XML_LIMIT, maxResponse
 	const token = one(root, 'sync-token');
 	return sync ? {rows, syncToken: token ? scalar(token) : null} : rows;
 }
-function segments(path) {
+function segments(path, typed = false) {
 	if (!path.startsWith('/') || /[\\\x00-\x20\x7f?#]/.test(path)) refuse('authority', 'The destination path is not unambiguous.');
 	const raw = path.split('/').slice(1); if (raw.at(-1) === '') raw.pop();
 	return raw.map(s => {
 		let decoded; try { decoded = decodeURIComponent(s); } catch { refuse('authority', 'The destination path has invalid encoding.'); }
-		if (!decoded || decoded === '.' || decoded === '..' || /[/\\\x00-\x1f\x7f]/.test(decoded) || /%[0-9a-f]{2}/i.test(decoded)) refuse('authority', 'The destination path contains an ambiguous segment.');
+		if (!decoded || decoded === '.' || decoded === '..' || /[/\\\x00-\x1f\x7f]/.test(decoded) || typed && /%[0-9a-f]{2}/i.test(decoded)) refuse('authority', 'The destination path contains an ambiguous segment.');
 		return decoded;
 	});
 }
 function checkedURL(value, origin) {
 	if (typeof value !== 'string' || /[\\\x00-\x20\x7f]/.test(value)) refuse('authority', 'The WebDAV destination is not a safe absolute URL.');
 	const raw = /^(?:https?:\/\/[^/?#]+)?(\/[^?#]*)$/i.exec(value); if (!raw) refuse('authority', 'Use a WebDAV URL without query, fragment or embedded credentials.');
-	const parts = segments(raw[1]); let url;
-	try { url = origin ? new URL(value, origin) : new URL(value); } catch { refuse('authority', 'The WebDAV destination is not a valid URL.'); }
+	const parts = segments(raw[1], !origin), url = origin ? URL.parse(value, origin) : URL.parse(value);
+	if (!url) refuse('authority', 'The WebDAV destination is not a valid URL.');
 	if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || origin && url.origin !== origin) refuse('authority', 'The destination leaves the configured WebDAV authority.');
 	return {url, parts};
 }

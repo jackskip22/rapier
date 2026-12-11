@@ -1070,9 +1070,9 @@ function simplifyOrthogonalPolyline(pts) {
 	const out = [];
 	for (let i = 0; i < pts.length; i++) {
 		const p = pts[i];
-		if (out.length && Math.abs(out[out.length - 1][0] - p[0]) + Math.abs(out[out.length - 1][1] - p[1]) < 1e-5) continue;
+		if (out.length && Math.abs(out.at(-1)[0] - p[0]) + Math.abs(out.at(-1)[1] - p[1]) < 1e-5) continue;
 		while (out.length >= 2) {
-			const a = out[out.length - 2], b = out[out.length - 1];
+			const a = out[out.length - 2], b = out.at(-1);
 			const cross = (b[0] - a[0]) * (p[1] - b[1]) - (b[1] - a[1]) * (p[0] - b[0]);
 			const dot = (b[0] - a[0]) * (p[0] - b[0]) + (b[1] - a[1]) * (p[1] - b[1]);
 			if (Math.abs(cross) > 1e-4 || dot < -1e-4) break;

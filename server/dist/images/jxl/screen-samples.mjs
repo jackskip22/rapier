@@ -1,18 +1,37 @@
 // SPDX-License-Identifier: MIT
 import {journalFact, FACTS} from './step-journal.mjs';
+import {inCall, onCallEnd} from './call-scope.mjs';
+import {kernelInstance, arenaHolder, takeArena, growArena, kernelsSupported, ARENA_FLOOR, arenaTop} from './kernel-runtime.mjs';
+import {wasmRequired} from './capture-wasm-error.mjs';
+let screenMemo = /* @__PURE__ */ new WeakMap();
+onCallEnd(() => { screenMemo = new WeakMap(); }, () => { screenMemo = new WeakMap(); });
+function screenEntry(rgba, width, height) {
+  if (!true || !inCall() || !(rgba && typeof rgba === 'object')) return null;
+  let e = screenMemo.get(rgba);
+  if (!e || e.width !== width || e.height !== height) screenMemo.set(rgba, e = {width, height});
+  return e;
+}
 export const CAPTURE_FLAT = 64;
 export function flatSamples(rgba, width, height, min = 0, stride = width, x0 = 0, y0 = 0, from = 0, to = 256) {
   if (width < 32 || height < 32) return 0;
+  const memo = min === 0 && stride === width && !x0 && !y0 && from === 0 && to === 256 ? screenEntry(rgba, width, height) : null;
+  const visible = arguments[9] === true;
+  const memoKey = visible ? 'flatVisible' : 'flat';
+  if (memo && memo[memoKey] !== undefined) return memo[memoKey];
   const flags = stride === width && !x0 && !y0 ? journalFact(rgba, FACTS)?.flats : undefined;
   let flat = 0;
   for (let s = from; s < to; s++) {
-    flat += (flags ? flags[s] : flatSampleAt(rgba, width, height, s, stride, x0, y0)) & FLAT;
+    const f = flags ? flags[s] : flatSampleAt(rgba, width, height, s, stride, x0, y0);
+    flat += visible ? ((f & (FLAT | HOLE)) === FLAT ? 1 : 0) : f & FLAT;
     if (flat + 255 - s < min) return 0;
   }
+  if (memo) memo[memoKey] = flat;
   return flat;
 }
 export function sharedFlatSamples(rgba, width, height) {
   if (width < 32 || height < 32) return 0;
+  const memo = screenEntry(rgba, width, height);
+  if (memo && memo.shared !== undefined) return memo.shared;
   const flags = journalFact(rgba, FACTS)?.flats, seen = new Map();
   for (let s = 0; s < 256; s++) {
     if (!((flags ? flags[s] : flatSampleAt(rgba, width, height, s)) & FLAT)) continue;
@@ -22,6 +41,7 @@ export function sharedFlatSamples(rgba, width, height) {
   }
   let shared = 0;
   for (const n of seen.values()) if (n > 1) shared += n;
+  if (memo) memo.shared = shared;
   return shared;
 }
 export const flatSampleX = (width, s) => Math.min(width - 2, Math.floor((((s % 16) * 16 + ((s * 13) & 15)) * width) / 256));
@@ -45,33 +65,69 @@ export function screenFromFlags(flags) {
 }
 export function screenLike(rgba, width, height) {
   if (width < 32 || height < 32) return false;
+  const memo = screenEntry(rgba, width, height);
+  if (memo && memo.screen !== undefined) return memo.screen;
   const flags = new Uint8Array(256);
   const journal = journalFact(rgba, FACTS)?.flats;
   for (let s = 0; s < 256; s++) flags[s] = journal ? journal[s] : flatSampleAt(rgba, width, height, s);
-  return screenFromFlags(flags);
+  const ans = screenFromFlags(flags);
+  if (memo) memo.screen = ans;
+  return ans;
 }
 export function flatSurround(rgba, width, height) {
   if (width < 32 || height < 32) return false;
+  const memo = screenEntry(rgba, width, height);
+  if (memo && memo.surround !== undefined) return memo.surround;
   const flags = journalFact(rgba, FACTS)?.flats;
   let flat = 0;
   for (let s = 0; s < 256; s++) if ((flags ? flags[s] : flatSampleAt(rgba, width, height, s)) & FLAT) flat++;
-  return flat >= 192;
+  const ans = flat >= 192;
+  if (memo) memo.surround = ans;
+  return ans;
 }
 
-const TILE = 256;
-export function tilesFit(data, width, height) {
-  if (data.BYTES_PER_ELEMENT !== 1 || data.length !== width * height * 4) return false;
-  const words = new Uint32Array(data.buffer, data.byteOffset, data.byteLength >> 2), across = Math.ceil(width / TILE), tiles = across * Math.ceil(height / TILE);
-  const seen = new Set();
-  let fit = 0;
-  for (let t = 0; t < tiles; t++) {
-    const tx = t % across * TILE, ty = (t / across | 0) * TILE, w = Math.min(TILE, width - tx), h = Math.min(TILE, height - ty), limit = w * h / 20 | 0;
-    seen.clear();
-    let fits = true;
-    for (let y = ty; y < ty + h && fits; y++) for (let i = y * width + tx, end = i + w; i < end; i++) if (seen.add(words[i]).size > limit) { fits = false; break; }
-    if (fits) fit++;
-    if (5 * fit >= 4 * tiles) return true;
-    if (5 * (fit + tiles - t - 1) < 4 * tiles) return false;
-  }
-  return false;
+const TILE = 256, TILES_SCRATCH = 65536, TILES_PIXELS = TILES_SCRATCH + 65552;
+let tileEngine = null, tileHolder = null, tileBuf = null, tileU8 = null;
+function syncTileArena() {
+  if (!tileEngine || tileBuf === tileEngine.memory.buffer) return;
+  tileBuf = tileEngine.memory.buffer;
+  tileU8 = new Uint8Array(tileBuf);
 }
+export function tilesFit(data, width, height) {
+  if (!data || data.BYTES_PER_ELEMENT !== 1 || width < 1 || height < 1 || data.length !== width * height * 4) return false;
+  const memo = screenEntry(data, width, height);
+  if (memo && memo.tiles !== undefined) return memo.tiles;
+  if (!tileEngine) {
+    if (!kernelsSupported()) throw wasmRequired();
+    tileEngine = kernelInstance();
+    tileHolder ??= arenaHolder(() => {}, syncTileArena, syncTileArena, () => { tileEngine = tileBuf = tileU8 = null; });
+  }
+  takeArena(tileHolder);
+  const scratchAt = arenaTop() > ARENA_FLOOR ? (arenaTop() + 15) & ~15 : TILES_SCRATCH, pixelsAt = scratchAt + 65552;
+  const across = Math.ceil(width / TILE), tiles = across * Math.ceil(height / TILE);
+  const stripBytes = Math.min(TILE, height) * width * 4;
+  if (pixelsAt + stripBytes > tileEngine.memory.buffer.byteLength) growArena(pixelsAt + stripBytes);
+  syncTileArena();
+  tileU8.fill(0, scratchAt, scratchAt + 32768);
+  new Uint32Array(tileBuf, scratchAt + 65536, 1)[0] = 0;
+  let fit = 0, checked = 0, ans = false;
+  for (let ty = 0; ty < height; ty += TILE) {
+    const rows = Math.min(TILE, height - ty), rowOff = ty * width * 4;
+    tileU8.set(data.subarray(rowOff, rowOff + rows * width * 4), pixelsAt);
+    const step = tileEngine.exports.tilesFitStrip(pixelsAt, width, rows, fit, checked, tiles, scratchAt);
+    if (step === 1) { ans = true; break; }
+    if (step < 0) { ans = false; break; }
+    fit = step >>> 1;
+    checked += across;
+  }
+  if (memo) memo.tiles = ans;
+  return ans;
+}
+
+export const screenFlatShortCircuit = () =>
+  (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) &&
+  globalThis.__RAPIER_JXL_SCREEN_FLAT_SHORT_CIRCUIT === true;
+
+export const screenCardPeel = () =>
+  (typeof __RAPIER_JXL_TEACH__ === 'undefined' || __RAPIER_JXL_TEACH__ === true) &&
+  globalThis.__RAPIER_JXL_SCREEN_CARD_PEEL === true;

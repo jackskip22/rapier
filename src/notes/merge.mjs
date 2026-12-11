@@ -6,7 +6,7 @@ import {canonicalNote, inspectTextConflicts, mapTextConflictVariants, mergeText,
 export {canonicalNote, inspectTextConflicts, mapTextConflictVariants, mergeText, resolveTextConflict};
 
 const IX_MISSING = Symbol('missing');
-const ixOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+const ixOwn = (value, key) => Object.hasOwn(value, key);
 const ixGet = (value, key) => value && ixOwn(value, key) ? value[key] : IX_MISSING;
 const ixRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 const ixFail = (message, code = 'corrupt') => { throw Object.assign(new Error(message), {code}); };

@@ -233,7 +233,7 @@ export async function importHtml(entries, options) {
 				let candidates;
 				if (/^cid:/i.test(ref)) candidates = parts.filter(p => p.id === ref.slice(4));
 				else {
-					let absolute = ref; try { absolute = new URL(ref, htmlPart.location).href; } catch (_) {  }
+					const absolute = URL.parse(ref, htmlPart.location)?.href || ref;
 					candidates = parts.filter(p => p !== htmlPart && p.location && (p.location === ref || p.location === absolute));
 				}
 				if (candidates.length > 1) warnings.push({code: 'picture_ambiguous', dest: ref, message: 'Multiple MIME parts claim this picture; the original reference was kept.'});

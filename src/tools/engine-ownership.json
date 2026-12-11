@@ -1,10 +1,10 @@
 {
   "version": 1,
   "limits": {
-    "mutableRoots": 81,
-    "domSinks": 56,
-    "storageKeys": 7,
-    "remainderBytes": 62490
+    "mutableRoots": 69,
+    "domSinks": 34,
+    "storageKeys": 6,
+    "remainderBytes": 55465
   },
   "engineRoots": {
     "_pendingLeaves@module/iife1": {
@@ -43,10 +43,6 @@
       "name": "_rapierCommandRuntime",
       "reason": "The command palette owner retains the active palette element."
     },
-    "_rapierCompareRestore@module/iife1": {
-      "name": "_rapierCompareRestore",
-      "reason": "The comparison view owns the pending restoration ticket."
-    },
     "_rapierCompareRuntime@module/iife1": {
       "name": "_rapierCompareRuntime",
       "reason": "The comparison view owns its local presentation and interaction lifecycle."
@@ -66,14 +62,6 @@
     "_rapierDialogRuntime@module/iife1": {
       "name": "_rapierDialogRuntime",
       "reason": "The dialog owner owns modal isolation, baseline focus and the active dialog."
-    },
-    "_rapierDocxRuntime@module/iife1": {
-      "name": "_rapierDocxRuntime",
-      "reason": "The DOCX export owner coordinates its preparation and presentation lifecycle."
-    },
-    "_rapierDocxWarningResolvers@module/iife1": {
-      "name": "_rapierDocxWarningResolvers",
-      "reason": "The DOCX surface correlates its warning decisions with waiting export work."
     },
     "_rapierEditingRuntime@module/iife1": {
       "name": "_rapierEditingRuntime",
@@ -114,10 +102,6 @@
     "_rapierLoadLap@module/iife1": {
       "name": "_rapierLoadLap",
       "reason": "The document-load owner retains the current asynchronous load lap."
-    },
-    "_rapierMessageQueue@module/iife1": {
-      "name": "_rapierMessageQueue",
-      "reason": "The engine agent door owns document-fenced queued messages and their sequence."
     },
     "_rapierMutationBarrierWaiters@module/iife1": {
       "name": "_rapierMutationBarrierWaiters",
@@ -171,10 +155,6 @@
       "name": "_rapierRemoteContent",
       "reason": "The engine owns whether external document content may be loaded."
     },
-    "_rapierRevealRuntime@module/iife1": {
-      "name": "_rapierRevealRuntime",
-      "reason": "The viewport owner retains cleanup for the currently revealed agent target."
-    },
     "_rapierSaveRuntime@module/iife1": {
       "name": "_rapierSaveRuntime",
       "reason": "The document owner serializes native/browser saves and their current request state."
@@ -210,14 +190,6 @@
     "_rapierStatsRuntime@module/iife1": {
       "name": "_rapierStatsRuntime",
       "reason": "The document statistics projection owns its scheduled update and idle generation."
-    },
-    "_rapierStructureBuilding@module/iife1": {
-      "name": "_rapierStructureBuilding",
-      "reason": "The editor owns the current structural-analysis build and its lifetime."
-    },
-    "_rapierStructureRuntime@module/iife1": {
-      "name": "_rapierStructureRuntime",
-      "reason": "The engine owns its structural-analysis worker and in-flight request lifecycle."
     },
     "_rapierToastLiftFrame@module/iife1": {
       "name": "_rapierToastLiftFrame",
@@ -274,26 +246,6 @@
     "_rapierViewportWrites@module/iife1": {
       "name": "_rapierViewportWrites",
       "reason": "The viewport owner counts its own writes to distinguish fresh human navigation."
-    },
-    "_rapierWaitRuntime@module/iife1": {
-      "name": "_rapierWaitRuntime",
-      "reason": "The agent interaction surface owns its currently pending wait."
-    },
-    "_rapierWillCache@module/iife1": {
-      "name": "_rapierWillCache",
-      "reason": "The document Will owner caches parsed regions by exact source and space."
-    },
-    "_rapierWillDrafts@module/iife1": {
-      "name": "_rapierWillDrafts",
-      "reason": "The Will UI owns private unsaved intent drafts while choices change."
-    },
-    "_rapierWillPopover@module/iife1": {
-      "name": "_rapierWillPopover",
-      "reason": "The engine owns the live Will popover element and its lifecycle."
-    },
-    "_rapierWillRuntime@module/iife1": {
-      "name": "_rapierWillRuntime",
-      "reason": "The Will UI owner retains active presentation and interaction state."
     },
     "_rapierWriterRuntime@module/iife1": {
       "name": "_rapierWriterRuntime",

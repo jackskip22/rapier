@@ -43,7 +43,7 @@ export function cpuMeasure(rgba, width, height, {reconstruct, bandedRGBA, rgbaOu
   };
   let s2 = ssimulacra2Reference(rawReference, width, height, {cacheBytes, immutable: true});
   let s2libjxl = null;
-  const s2Of = want => {
+  const s2Of = (typeof __RAPIER_JXL_LIBJXL_S2__ !== 'undefined' && __RAPIER_JXL_LIBJXL_S2__ === false) ? () => s2 : want => {
     const arithmetic = want.arithmetic ?? 'binary64';
     if (arithmetic === 'binary64') return s2;
     if (arithmetic !== 'libjxl') throw new Error('arithmetic: binary64 or libjxl');

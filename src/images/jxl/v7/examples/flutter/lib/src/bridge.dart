@@ -80,10 +80,11 @@ class Bridge {
 
   static String _mime(String name) {
     final dot = name.lastIndexOf('.');
-    switch (dot < 0 ? '' : name.substring(dot + 1)) {
+    switch (dot < 0 ? '' : name.substring(dot + 1).toLowerCase()) {
       case 'html': return 'text/html; charset=utf-8';
       case 'mjs':
       case 'js': return 'text/javascript; charset=utf-8';
+      case 'wasm': return 'application/wasm';
       default: return 'text/plain; charset=utf-8';
     }
   }

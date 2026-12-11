@@ -8,36 +8,7 @@ const requireLimit = (ok, reason) => { if (!ok) throw Object.assign(new Error(re
 const aborted = signal => { if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError'); };
 const round4 = n => Math.ceil(n / 4) * 4;
 
-const shader = workgroup => INT_WGSL +  `
-struct Params {
-  total: u32, count: u32, kinds: u32, alphabet: u32,
-  firstColumn: u32, columns: u32, firstCell: u32, nodeCells: u32,
-}
-@group(0) @binding(0) var<uniform> p: Params;
-// One pair per actual member occurrence: sample ID and this output batch's node ID.
-@group(0) @binding(1) var<storage, read> members: array<vec2u>;
-@group(0) @binding(2) var<storage, read> symbols: array<u32>;
-@group(0) @binding(3) var<storage, read> indices: array<u32>;
-@group(0) @binding(4) var<storage, read> columns: array<vec2u>;
-@group(0) @binding(5) var<storage, read_write> counts: array<atomic<u32>>;
-@compute @workgroup_size(${workgroup})
-fn main(@builtin(global_invocation_id) at: vec3u) {
-  if (at.x >= p.total || at.y >= p.columns) { return; }
-  let columnId = p.firstColumn + at.y;
-  let column = columns[columnId];
-  if (column.y == 0u) { return; }
-  let entry = members[at.x];
-  let idx = columnId * p.count + entry.x;
-  let bin = (indices[idx >> 2u] >> ((idx & 3u) * 8u)) & 255u;
-  for (var kind = 0u; kind < p.kinds; kind = kind + 1u) {
-    let pos = kind * p.count + entry.x;
-    let symbol = (symbols[pos >> 2u] >> ((pos & 3u) * 8u)) & 255u;
-    let cell = entry.y * p.nodeCells + column.x - p.firstCell
-      + (kind * column.y + bin) * p.alphabet + symbol;
-    atomicAdd(&counts[cell], 1u);
-  }
-}
-`;
+const shader = workgroup => INT_WGSL +  `struct Params{total:u32,count:u32,kinds:u32,alphabet:u32,firstColumn:u32,columns:u32,firstCell:u32,nodeCells:u32,}@group(0)@binding(0)var<uniform> p:Params;@group(0)@binding(1)var<storage,read> members:array<vec2u>;@group(0)@binding(2)var<storage,read> symbols:array<u32>;@group(0)@binding(3)var<storage,read> indices:array<u32>;@group(0)@binding(4)var<storage,read> columns:array<vec2u>;@group(0)@binding(5)var<storage,read_write> counts:array<atomic<u32>>;@compute @workgroup_size(${workgroup})fn main(@builtin(global_invocation_id)at:vec3u){if(at.x >=p.total||at.y >=p.columns){return;}let columnId=p.firstColumn + at.y;let column=columns[columnId];if(column.y==0u){return;}let entry=members[at.x];let idx=columnId*p.count + entry.x;let bin=(indices[idx >> 2u]>>((idx&3u)*8u))&255u;for(var kind=0u;kind < p.kinds;kind=kind + 1u){let pos=kind*p.count + entry.x;let symbol=(symbols[pos >> 2u]>>((pos&3u)*8u))&255u;let cell=entry.y*p.nodeCells + column.x - p.firstCell +(kind*column.y + bin)*p.alphabet + symbol;atomicAdd(&counts[cell],1u);}}`;
 
 export function maHistogramLayout({count, kinds, alphabet, columns, symbolSets}) {
   requireShape(Number.isSafeInteger(count) && count > 0 && count <= MAX_U32, 'count must fit a nonzero u32');
@@ -126,70 +97,6 @@ export async function createMAHistogramBatch(device, samples, {signal} = {}) {
       maxComputeWorkgroupsPerDimension: groups, maxWaveMembers, columnParts: parts.length};
     const session = {
       layout, setup,
-      async histograms(nodes, {signal: runSignal} = {}) {
-        requireShape(!destroyed && !busy, 'Session is destroyed or already running a batch');
-        busy = true; const batchStart = performance.now();
-        const stats = {dispatches: 0, memberWaves: 0, outputChunks: 0, memberUploadBytes: 0, readbackBytes: 0,
-          residentLogicalBufferBytes: residentBytes, peakLogicalBufferBytes: residentBytes, immutableUploadsInBatch: 0};
-        try {
-          aborted(runSignal); requireShape(Array.isArray(nodes), 'Nodes must be an array');
-          const ids = new Set();
-          nodes = nodes.map(node => {
-            requireShape(typeof node?.id === 'string' && node.id.length > 0 && !ids.has(node.id), 'Node IDs must be distinct nonempty strings');
-            ids.add(node.id);
-            requireShape(node.members instanceof Uint32Array && node.members.length <= count, 'Node members must be u32 IDs within the canonical sample population');
-            const members = node.members.slice();
-            for (const member of members) requireShape(member < count, `Out-of-range member in node ${node.id}`);
-            return {id: node.id, members};
-          });
-          const validatedMs = performance.now() - batchStart;
-          const results = nodes.map(node => ({id: node.id, members: node.members.length, counts: new Uint32Array(layout.cells)}));
-          await gpuScoped(device, 'MA histogram batch', async () => {
-            for (const part of parts) {
-              if (!part.cells) continue;
-              const maxNodes = Math.floor(storageBytes / (part.cells * 4));
-              for (let firstNode = 0; firstNode < nodes.length; firstNode += maxNodes) {
-                aborted(runSignal);
-                const group = nodes.slice(firstNode, firstNode + maxNodes), transient = [], alloc = gpuAlloc(device, transient);
-                try {
-                  const outputBytes = group.length * part.cells * 4, output = alloc(outputBytes);
-                  let encoder = device.createCommandEncoder(); encoder.clearBuffer(output);
-                  const totalMembers = group.reduce((sum, node) => sum + node.members.length, 0);
-                  const waveCapacity = Math.min(maxWaveMembers, Math.max(1, totalMembers));
-                  const pairs = new Uint32Array(waveCapacity * 2), membersGpu = alloc(pairs.byteLength);
-                  const parameters = gpuUni(device, alloc, [0, count, kinds, alphabet, part.first, part.columns, part.base, part.cells]);
-                  let nodeAt = 0, memberAt = 0;
-                  while (nodeAt < group.length) {
-                    let used = 0;
-                    while (used < waveCapacity && nodeAt < group.length) {
-                      const node = group[nodeAt];
-                      while (memberAt < node.members.length && used < waveCapacity) {
-                        pairs[used * 2] = node.members[memberAt++]; pairs[used * 2 + 1] = nodeAt; used++;
-                      }
-                      if (memberAt === node.members.length) { nodeAt++; memberAt = 0; }
-                    }
-                    if (!used) break;
-                    device.queue.writeBuffer(membersGpu, 0, pairs.buffer, 0, used * 8);
-                    device.queue.writeBuffer(parameters, 0, new Uint32Array([used, count, kinds, alphabet, part.first, part.columns, part.base, part.cells]));
-                    gpuStep(device, encoder, kernel, [parameters, membersGpu, symbolGpu, indexGpu, metaGpu, output], Math.ceil(used / workgroup), part.columns);
-                    device.queue.submit([encoder.finish()]); encoder = device.createCommandEncoder();
-                    stats.dispatches++; stats.memberWaves++; stats.memberUploadBytes += used * 8;
-                    aborted(runSignal);
-                  }
-                  const [map, take] = gpuStage(device, alloc, encoder, [[output, 0, outputBytes]]);
-                  stats.peakLogicalBufferBytes = Math.max(stats.peakLogicalBufferBytes, residentBytes + transient.reduce((sum, b) => sum + b.size, 0));
-                  device.queue.submit([encoder.finish()]); await map();
-                  const counts = new Uint32Array(take()[0]); aborted(runSignal);
-                  for (let n = 0; n < group.length; n++) results[firstNode + n].counts.set(counts.subarray(n * part.cells, (n + 1) * part.cells), part.base);
-                  stats.outputChunks++; stats.readbackBytes += outputBytes;
-                } finally { gpuDestroy(transient); }
-              }
-            }
-          });
-          aborted(runSignal);
-          return {results, layout, timing: {completeWallMs: performance.now() - batchStart, validationMs: validatedMs}, memory: stats};
-        } finally { busy = false; }
-      },
       async proposals(nodes, pricer, {signal: runSignal} = {}) {
         requireShape(!destroyed && !busy, 'Session is destroyed or already running a batch');
         requireShape(pricer && typeof pricer.beginGroup === 'function' && typeof pricer.maxGroupNodes === 'function',

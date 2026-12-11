@@ -2,57 +2,105 @@
 ;; The JPEG transcode's WebAssembly kernels (jpeg-kernels.mjs). Each repeats its JavaScript loop's binary64 operations
 ;; in the same order, so every result is the same bit for bit.
 (module
-  (memory (export "memory") 32)
+  (import "env" "memory" (memory 1))
+  (global $b (mut i32) (i32.const 0))
+  ;; Every region below is an offset from the base the caller places this module at in the one memory (kernel-runtime.mjs).
+  (func (export "setBase") (param $base i32) (global.set $b (local.get $base))
+    (global.set $TABLE (i32.add (local.get $base) (i32.const 0)))
+    (global.set $ROWS (i32.add (local.get $base) (i32.const 524288)))
+    (global.set $BITS (i32.add (local.get $base) (i32.const 589824)))
+    (global.set $OWN (i32.add (local.get $base) (i32.const 591872)))
+    (global.set $ALIVE (i32.add (local.get $base) (i32.const 592128)))
+    (global.set $SCRATCH (i32.add (local.get $base) (i32.const 592384)))
+    (global.set $PAIRS (i32.add (local.get $base) (i32.const 593920)))
+    (global.set $POPS (i32.add (local.get $base) (i32.const 1118208)))
+    (global.set $TOTALS (i32.add (local.get $base) (i32.const 1249280)))
+    (global.set $SUMS (i32.add (local.get $base) (i32.const 1251328)))
+    (global.set $ESTIMATES (i32.add (local.get $base) (i32.const 1253376)))
+    (global.set $NONZERO (i32.add (local.get $base) (i32.const 1255424)))
+    (global.set $MASKS (i32.add (local.get $base) (i32.const 1255936)))
+    (global.set $VALUES (i32.add (local.get $base) (i32.const 1261568)))
+    (global.set $IDS (i32.add (local.get $base) (i32.const 2048000)))
+    (global.set $EMITTED (i32.add (local.get $base) (i32.const 2244608)))
+    (global.set $CMAP (i32.add (local.get $base) (i32.const 2637824)))
+    (global.set $HISTOGRAMS (i32.add (local.get $base) (i32.const 2646016)))
+    (global.set $OUT (i32.add (local.get $base) (i32.const 5853184)))
+    (global.set $FILL (i32.add (local.get $base) (i32.const 5853184)))
+    (global.set $FMAP (i32.add (local.get $base) (i32.const 5853440)))
+    (global.set $FORDER (i32.add (local.get $base) (i32.const 5863680)))
+    (global.set $FDENSITY (i32.add (local.get $base) (i32.const 5864448)))
+    (global.set $FBUCKETS (i32.add (local.get $base) (i32.const 5880832)))
+    (global.set $FCOUNTS (i32.add (local.get $base) (i32.const 5881856)))
+    (global.set $FCOEFFS (i32.add (local.get $base) (i32.const 5897216)))
+    (global.set $FCTXS (i32.add (local.get $base) (i32.const 6290432)))
+    (global.set $FVALUES (i32.add (local.get $base) (i32.const 6683648)))
+    (global.set $FROWS (i32.add (local.get $base) (i32.const 5884928)))
+    (global.set $JSCAN (i32.add (local.get $base) (i32.const 2637824)))
+    (global.set $JCODES (i32.add (local.get $base) (i32.const 2638080)))
+    (global.set $JZIGZAG (i32.add (local.get $base) (i32.const 2646304)))
+    (global.set $JZEROS (i32.add (local.get $base) (i32.const 2646560)))
+    (global.set $JPADS (i32.add (local.get $base) (i32.const 3170848)))
+    (global.set $JBAND (i32.add (local.get $base) (i32.const 3236384)))
+    (global.set $DPARAMS (i32.add (local.get $base) (i32.const 1048576)))
+    (global.set $DBAND (i32.add (local.get $base) (i32.const 1049600)))
+    (global.set $DIN (i32.add (local.get $base) (i32.const 1261568)))
+    (global.set $LHIST (i32.add (local.get $base) (i32.const 5853184)))
+    (global.set $LGAINS (i32.add (local.get $base) (i32.const 5918720)))
+    (global.set $LBITS (i32.add (local.get $base) (i32.const 5951488)))
+    (global.set $LALIVE (i32.add (local.get $base) (i32.const 5952000)))
+    (global.set $LOWNER (i32.add (local.get $base) (i32.const 5952064)))
+    (global.set $LZERO (i32.add (local.get $base) (i32.const 5952320)))
+    (global.set $CTAB (i32.add (local.get $base) (i32.const 7426048))))
   ;; n·log2(n) for n below 65,536 (initTable); 64 symbol counts per cluster; each cluster's bits; one
   ;; context's counts; live clusters; results; merge prices; each cluster's 64 populationBits terms.
-  (global $TABLE i32 (i32.const 0))
-  (global $ROWS i32 (i32.const 524288))
-  (global $BITS i32 (i32.const 589824))
-  (global $OWN i32 (i32.const 591872))
-  (global $ALIVE i32 (i32.const 592128))
-  (global $SCRATCH i32 (i32.const 592384))
-  (global $PAIRS i32 (i32.const 593920))
-  (global $POPS i32 (i32.const 1118208))
-  ;; Per cluster: its total count and the sum of its terms (any order: they only bound); then seeding's per-cluster
-  ;; estimates and OWN's nonzero symbols.
-  (global $TOTALS i32 (i32.const 1249280))
-  (global $SUMS i32 (i32.const 1251328))
-  (global $ESTIMATES i32 (i32.const 1253376))
-  (global $NONZERO i32 (i32.const 1255424))
+  (global $TABLE (mut i32) (i32.const 0))
+  (global $ROWS (mut i32) (i32.const 524288))
+  (global $BITS (mut i32) (i32.const 589824))
+  (global $OWN (mut i32) (i32.const 591872))
+  (global $ALIVE (mut i32) (i32.const 592128))
+  (global $SCRATCH (mut i32) (i32.const 592384))
+  (global $PAIRS (mut i32) (i32.const 593920))
+  (global $POPS (mut i32) (i32.const 1118208))
+  ;; Per cluster: its total count and pop(total); then seeding's per-cluster estimates and OWN's ownPops (64*f64).
+  (global $TOTALS (mut i32) (i32.const 1249280))
+  (global $SUMS (mut i32) (i32.const 1251328))
+  (global $ESTIMATES (mut i32) (i32.const 1253376))
+  (global $NONZERO (mut i32) (i32.const 1255424))
+  (global $MASKS (mut i32) (i32.const 1255936))
   ;; The group writers (ans.mjs ansGroupWriter, entropy.mjs prefixGroupWriter): a group's values and histograms, the
   ;; renormalised words, the model's context map (a histogram per context, up to 8,192), each histogram's tables (12,576
   ;; bytes apart; for ANS counts and starts by token, the reverse alias table, the tables for values below 64, the
   ;; hybrid integer configuration at 10000, and the frequencies' reciprocals for values below 64 at 10016 and by token
   ;; at 10528), and the written bytes.
-  (global $VALUES i32 (i32.const 1261568))
-  (global $IDS i32 (i32.const 2048000))
-  (global $EMITTED i32 (i32.const 2244608))
-  (global $CMAP i32 (i32.const 2637824))
-  (global $HISTOGRAMS i32 (i32.const 2646016))
-  (global $OUT i32 (i32.const 5853184))
+  (global $VALUES (mut i32) (i32.const 1261568))
+  (global $IDS (mut i32) (i32.const 2048000))
+  (global $EMITTED (mut i32) (i32.const 2244608))
+  (global $CMAP (mut i32) (i32.const 2637824))
+  (global $HISTOGRAMS (mut i32) (i32.const 2646016))
+  (global $OUT (mut i32) (i32.const 5853184))
   ;; Token fill (vardct.mjs fillACGroup) for one group, inside OUT (its tokens are read before a writer uses OUT):
   ;; parameters, the block context map, each component's coefficient order, the density contexts, the luma buckets,
   ;; each component's nonzero counts, its group-local nonzero counts and its coefficients (windows of the group's
   ;; blocks), and the tokens (16-bit contexts and values).
-  (global $FILL i32 (i32.const 5853184))
-  (global $FMAP i32 (i32.const 5853440))
-  (global $FORDER i32 (i32.const 5863680))
-  (global $FDENSITY i32 (i32.const 5864448))
-  (global $FBUCKETS i32 (i32.const 5880832))
-  (global $FCOUNTS i32 (i32.const 5881856))
-  (global $FCOEFFS i32 (i32.const 5897216))
-  (global $FCTXS i32 (i32.const 6290432))
-  (global $FVALUES i32 (i32.const 6683648))
-  (global $FROWS i32 (i32.const 5884928))
+  (global $FILL (mut i32) (i32.const 5853184))
+  (global $FMAP (mut i32) (i32.const 5853440))
+  (global $FORDER (mut i32) (i32.const 5863680))
+  (global $FDENSITY (mut i32) (i32.const 5864448))
+  (global $FBUCKETS (mut i32) (i32.const 5880832))
+  (global $FCOUNTS (mut i32) (i32.const 5881856))
+  (global $FCOEFFS (mut i32) (i32.const 5897216))
+  (global $FCTXS (mut i32) (i32.const 6290432))
+  (global $FVALUES (mut i32) (i32.const 6683648))
+  (global $FROWS (mut i32) (i32.const 5884928))
   ;; The exactness rewrite's sequential scans (jpeg-reconstruction.mjs writeScan), inside HISTOGRAMS: parameters, each entry's Huffman
   ;; words (dc then ac, 257 each), the zigzag order, up to 65,536 trailing zero runs (block, count), up to 65,536
   ;; padding bits and up to 3,072 blocks of the band's coefficients.
-  (global $JSCAN i32 (i32.const 2637824))
-  (global $JCODES i32 (i32.const 2638080))
-  (global $JZIGZAG i32 (i32.const 2646304))
-  (global $JZEROS i32 (i32.const 2646560))
-  (global $JPADS i32 (i32.const 3170848))
-  (global $JBAND i32 (i32.const 3236384))
+  (global $JSCAN (mut i32) (i32.const 2637824))
+  (global $JCODES (mut i32) (i32.const 2638080))
+  (global $JZIGZAG (mut i32) (i32.const 2646304))
+  (global $JZEROS (mut i32) (i32.const 2646560))
+  (global $JPADS (mut i32) (i32.const 3170848))
+  (global $JBAND (mut i32) (i32.const 3236384))
 
   ;; log2 x from + - * / alone.
   (func $log2 (param $x f64) (result f64)
@@ -88,144 +136,173 @@
   (func $pop (param $n f64) (result f64)
     (if (result f64) (f64.lt (local.get $n) (f64.const 2)) (then (f64.const 0))
       (else (if (result f64) (f64.lt (local.get $n) (f64.const 65536))
-        (then (f64.load (i32.shl (i32.trunc_f64_u (local.get $n)) (i32.const 3))))
+        (then (f64.load (i32.add (global.get $TABLE) (i32.shl (i32.trunc_f64_u (local.get $n)) (i32.const 3)))))
         (else (f64.mul (local.get $n) (call $log2 (local.get $n))))))))
 
 ;; TABLE: populationBits below 65,536, n log2 n.
   (func (export "initTable")
     (local $n i32)
-    (f64.store (i32.const 0) (f64.const 0)) (f64.store (i32.const 8) (f64.const 0))
+    (f64.store (global.get $TABLE) (f64.const 0)) (f64.store offset=8 (global.get $TABLE) (f64.const 0))
     (local.set $n (i32.const 2))
     (block $done (loop $next
       (br_if $done (i32.eq (local.get $n) (i32.const 65536)))
-      (f64.store (i32.shl (local.get $n) (i32.const 3))
+      (f64.store (i32.add (global.get $TABLE) (i32.shl (local.get $n) (i32.const 3)))
         (f64.mul (f64.convert_i32_u (local.get $n)) (call $log2 (f64.convert_i32_u (local.get $n)))))
       (local.set $n (i32.add (local.get $n) (i32.const 1)))
       (br $next))))
 
-    ;; entropy.mjs mergedBits over two rows of 64 counts.
-  (func $merged (param $a i32) (param $b i32) (result f64)
-    (local $s i32) (local $n f64) (local $total f64) (local $bits f64)
+  ;; Fast populationBits estimate for conservative bounding loops only (max relative error < 2e-12 vs margin 2e-9).
+  (func $popEst (param $n f64) (result f64)
+    (local $bits i64) (local $e i32) (local $m f64) (local $z f64) (local $z2 f64)
+    (if (f64.lt (local.get $n) (f64.const 65536))
+      (then (return (f64.load (i32.add (global.get $TABLE) (i32.shl (i32.trunc_f64_u (local.get $n)) (i32.const 3)))))))
+    (local.set $bits (i64.reinterpret_f64 (local.get $n)))
+    (local.set $e (i32.sub (i32.wrap_i64 (i64.shr_u (local.get $bits) (i64.const 52))) (i32.const 1023)))
+    (local.set $m (f64.reinterpret_i64 (i64.or (i64.and (local.get $bits) (i64.const 4503599627370495)) (i64.const 4607182418800017408))))
+    (if (f64.ge (local.get $m) (f64.const 1.4142135623730951)) (then
+      (local.set $m (f64.mul (local.get $m) (f64.const 0.5)))
+      (local.set $e (i32.add (local.get $e) (i32.const 1)))))
+    (local.set $z (f64.div (f64.sub (local.get $m) (f64.const 1)) (f64.add (local.get $m) (f64.const 1))))
+    (local.set $z2 (f64.mul (local.get $z) (local.get $z)))
+    (f64.mul (local.get $n) (f64.add (f64.convert_i32_s (local.get $e))
+      (f64.mul (f64.mul (local.get $z)
+        (f64.add (f64.const 1) (f64.mul (local.get $z2)
+          (f64.add (f64.const 0.3333333333333333) (f64.mul (local.get $z2)
+            (f64.add (f64.const 0.2) (f64.mul (local.get $z2)
+              (f64.add (f64.const 0.14285714285714285) (f64.mul (local.get $z2)
+                (f64.add (f64.const 0.1111111111111111) (f64.mul (local.get $z2) (f64.const 0.09090909090909091))))))))))))
+        (f64.const 2.885390081777927)))))
+
+  ;; entropy.mjs mergedBits over two clusters' rows (exact symbol order, skipping zero-zero symbols and reusing POPS).
+  (func $merged (param $ai i32) (param $bi i32) (result f64)
+    (local $u i64) (local $s i32) (local $ra i32) (local $rb i32) (local $pa i32) (local $pb i32)
+    (local $va i32) (local $vb i32) (local $ni i32) (local $nf f64) (local $total f64) (local $bits f64)
+    (local.set $u (i64.or (i64.load (i32.add (global.get $MASKS) (i32.shl (local.get $ai) (i32.const 3))))
+      (i64.load (i32.add (global.get $MASKS) (i32.shl (local.get $bi) (i32.const 3))))))
+    (local.set $ra (call $row (local.get $ai))) (local.set $rb (call $row (local.get $bi)))
+    (local.set $pa (i32.add (global.get $POPS) (i32.shl (local.get $ai) (i32.const 9))))
+    (local.set $pb (i32.add (global.get $POPS) (i32.shl (local.get $bi) (i32.const 9))))
     (block $done (loop $symbol
-      (br_if $done (i32.eq (local.get $s) (i32.const 256)))
-      (local.set $n (f64.add (f64.convert_i32_u (i32.load (i32.add (local.get $a) (local.get $s))))
-        (f64.convert_i32_u (i32.load (i32.add (local.get $b) (local.get $s))))))
-      (local.set $total (f64.add (local.get $total) (local.get $n)))
-      (local.set $bits (f64.sub (local.get $bits) (if (result f64) (f64.lt (local.get $n) (f64.const 65536)) (then (f64.load (i32.shl (i32.trunc_f64_u (local.get $n)) (i32.const 3)))) (else (call $pop (local.get $n))))))
-      (local.set $s (i32.add (local.get $s) (i32.const 4)))
+      (br_if $done (i64.eqz (local.get $u)))
+      (local.set $s (i32.wrap_i64 (i64.ctz (local.get $u))))
+      (local.set $u (i64.and (local.get $u) (i64.sub (local.get $u) (i64.const 1))))
+      (local.set $va (i32.load (i32.add (local.get $ra) (i32.shl (local.get $s) (i32.const 2)))))
+      (local.set $vb (i32.load (i32.add (local.get $rb) (i32.shl (local.get $s) (i32.const 2)))))
+      (local.set $ni (i32.add (local.get $va) (local.get $vb)))
+      (local.set $nf (f64.add (f64.convert_i32_u (local.get $va)) (f64.convert_i32_u (local.get $vb))))
+      (local.set $total (f64.add (local.get $total) (local.get $nf)))
+      (local.set $bits (f64.sub (local.get $bits)
+        (if (result f64) (i32.eqz (local.get $vb))
+          (then (f64.load (i32.add (local.get $pa) (i32.shl (local.get $s) (i32.const 3)))))
+          (else (if (result f64) (i32.eqz (local.get $va))
+            (then (f64.load (i32.add (local.get $pb) (i32.shl (local.get $s) (i32.const 3)))))
+            (else (if (result f64) (i32.and (i32.lt_u (local.get $ni) (i32.const 65536)) (i32.ge_u (local.get $ni) (local.get $va)))
+              (then (f64.load (i32.add (global.get $TABLE) (i32.shl (local.get $ni) (i32.const 3)))))
+              (else (call $pop (local.get $nf))))))))))
       (br $symbol)))
     (f64.add (local.get $bits) (call $pop (local.get $total))))
 
   (func $row (param $i i32) (result i32) (i32.add (global.get $ROWS) (i32.shl (local.get $i) (i32.const 8))))
   (func $bits (param $i i32) (result f64) (f64.load (i32.add (global.get $BITS) (i32.shl (local.get $i) (i32.const 3)))))
 
-;; Cluster i's populationBits terms and entropyBits, after its row changed. The sum is in symbol order.
-  (func $terms (export "terms") (param $i i32) (result f64)
-    (local $s i32) (local $row i32) (local $pops i32) (local $count f64) (local $term f64) (local $total f64) (local $sum f64)
+;; Cluster i's populationBits terms, nonzero mask, pop(total) and entropyBits, after its row changed. The sum is in symbol order.
+  (func $termsCore (param $i i32) (param $gain i32) (result f64)
+    (local $s i32) (local $row i32) (local $pops i32) (local $c i32) (local $n i32) (local $recalc i32)
+    (local $count f64) (local $term f64) (local $total f64) (local $sum f64) (local $popTot f64) (local $mask i64)
     (local.set $row (call $row (local.get $i)))
     (local.set $pops (i32.add (global.get $POPS) (i32.shl (local.get $i) (i32.const 9))))
     (block $done (loop $symbol
       (br_if $done (i32.eq (local.get $s) (i32.const 64)))
-      (local.set $count (f64.convert_i32_u (i32.load (i32.add (local.get $row) (i32.shl (local.get $s) (i32.const 2))))))
-      (local.set $term (if (result f64) (f64.lt (local.get $count) (f64.const 65536)) (then (f64.load (i32.shl (i32.trunc_f64_u (local.get $count)) (i32.const 3)))) (else (call $pop (local.get $count)))))
-      (f64.store (i32.add (local.get $pops) (i32.shl (local.get $s) (i32.const 3))) (local.get $term))
-      (local.set $total (f64.add (local.get $total) (local.get $count)))
-      (local.set $sum (f64.add (local.get $sum) (local.get $term)))
-      (local.set $s (i32.add (local.get $s) (i32.const 1)))
-      (br $symbol)))
-    (f64.store (i32.add (global.get $TOTALS) (i32.shl (local.get $i) (i32.const 3))) (local.get $total))
-    (f64.store (i32.add (global.get $SUMS) (i32.shl (local.get $i) (i32.const 3))) (local.get $sum))
-    (f64.add (f64.neg (local.get $sum)) (call $pop (local.get $total))))
-
-;; $terms after cluster i's row gains OWN, adding OWN to the row as it goes: a symbol OWN does not touch keeps its
-  ;; count, so its term is the one already in POPS (every row write is followed by $terms); the others are looked up
-  ;; again. The sums run in symbol order over the same terms, so the result is $terms'.
-  (func $termsGained (param $i i32) (result f64)
-    (local $s i32) (local $row i32) (local $pops i32) (local $own i32) (local $c i32) (local $n i32) (local $count f64) (local $term f64) (local $total f64) (local $sum f64)
-    (local.set $row (call $row (local.get $i)))
-    (local.set $pops (i32.add (global.get $POPS) (i32.shl (local.get $i) (i32.const 9))))
-    (local.set $own (global.get $OWN))
-    (block $done (loop $symbol
-      (br_if $done (i32.eq (local.get $s) (i32.const 64)))
-      (local.set $c (i32.load (i32.add (local.get $own) (i32.shl (local.get $s) (i32.const 2)))))
       (local.set $n (i32.load (i32.add (local.get $row) (i32.shl (local.get $s) (i32.const 2)))))
-      (if (local.get $c)
+      (if (local.get $gain)
         (then
-          (local.set $n (i32.add (local.get $n) (local.get $c)))
-          (i32.store (i32.add (local.get $row) (i32.shl (local.get $s) (i32.const 2))) (local.get $n))
-          (local.set $count (f64.convert_i32_u (local.get $n)))
-          (local.set $term (if (result f64) (f64.lt (local.get $count) (f64.const 65536)) (then (f64.load (i32.shl (i32.trunc_f64_u (local.get $count)) (i32.const 3)))) (else (call $pop (local.get $count)))))
-          (f64.store (i32.add (local.get $pops) (i32.shl (local.get $s) (i32.const 3))) (local.get $term)))
+          (local.set $c (i32.load (i32.add (global.get $OWN) (i32.shl (local.get $s) (i32.const 2)))))
+          (if (local.get $c) (then
+            (local.set $n (i32.add (local.get $n) (local.get $c)))
+            (i32.store (i32.add (local.get $row) (i32.shl (local.get $s) (i32.const 2))) (local.get $n))))
+          (local.set $recalc (local.get $c)))
         (else
-          (local.set $count (f64.convert_i32_u (local.get $n)))
-          (local.set $term (f64.load (i32.add (local.get $pops) (i32.shl (local.get $s) (i32.const 3)))))))
-      (local.set $total (f64.add (local.get $total) (local.get $count)))
-      (local.set $sum (f64.add (local.get $sum) (local.get $term)))
+          (local.set $recalc (local.get $n))
+          (if (i32.eqz (local.get $n)) (then
+            (f64.store (i32.add (local.get $pops) (i32.shl (local.get $s) (i32.const 3))) (f64.const 0))))))
+      (if (local.get $n) (then
+        (local.set $mask (i64.or (local.get $mask) (i64.shl (i64.const 1) (i64.extend_i32_u (local.get $s)))))
+        (local.set $count (f64.convert_i32_u (local.get $n)))
+        (local.set $total (f64.add (local.get $total) (local.get $count)))
+        (local.set $term (if (result f64) (local.get $recalc)
+          (then
+            (local.tee $term (if (result f64) (i32.lt_u (local.get $n) (i32.const 65536))
+              (then (f64.load (i32.add (global.get $TABLE) (i32.shl (local.get $n) (i32.const 3))))) (else (call $pop (local.get $count))))))
+          (else (f64.load (i32.add (local.get $pops) (i32.shl (local.get $s) (i32.const 3)))))))
+        (if (local.get $recalc) (then
+          (f64.store (i32.add (local.get $pops) (i32.shl (local.get $s) (i32.const 3))) (local.get $term))))
+        (local.set $sum (f64.add (local.get $sum) (local.get $term)))))
       (local.set $s (i32.add (local.get $s) (i32.const 1)))
       (br $symbol)))
+    (local.set $popTot (call $pop (local.get $total)))
+    (i64.store (i32.add (global.get $MASKS) (i32.shl (local.get $i) (i32.const 3))) (local.get $mask))
     (f64.store (i32.add (global.get $TOTALS) (i32.shl (local.get $i) (i32.const 3))) (local.get $total))
-    (f64.store (i32.add (global.get $SUMS) (i32.shl (local.get $i) (i32.const 3))) (local.get $sum))
-    (f64.add (f64.neg (local.get $sum)) (call $pop (local.get $total))))
+    (f64.store (i32.add (global.get $SUMS) (i32.shl (local.get $i) (i32.const 3))) (local.get $popTot))
+    (f64.add (f64.neg (local.get $sum)) (local.get $popTot)))
 
-  ;; mergedBits(cluster i, OWN): where OWN's count is 0 the term is the cluster's own, already in POPS.
-  (func $mergedOwn (param $i i32) (result f64)
-    (local $s i32) (local $a i32) (local $b i32) (local $pops i32) (local $n f64) (local $total f64) (local $bits f64) (local $c i32)
+  (func $terms (export "terms") (param $i i32) (result f64) (call $termsCore (local.get $i) (i32.const 0)))
+
+
+  ;; mergedBits(cluster i, OWN): iterates MASKS[i] | ownMask in exact symbol order via ctz.
+  (func $mergedOwn (param $i i32) (param $ownMask i64) (result f64)
+    (local $u i64) (local $s i32) (local $a i32) (local $b i32) (local $pops i32) (local $va i32) (local $c i32) (local $ni i32) (local $n f64) (local $total f64) (local $bits f64)
+    (local.set $u (i64.or (i64.load (i32.add (global.get $MASKS) (i32.shl (local.get $i) (i32.const 3)))) (local.get $ownMask)))
     (local.set $a (call $row (local.get $i)))
     (local.set $pops (i32.add (global.get $POPS) (i32.shl (local.get $i) (i32.const 9))))
     (local.set $b (global.get $OWN))
     (block $done (loop $symbol
-      (br_if $done (i32.eq (local.get $s) (i32.const 64)))
+      (br_if $done (i64.eqz (local.get $u)))
+      (local.set $s (i32.wrap_i64 (i64.ctz (local.get $u))))
+      (local.set $u (i64.and (local.get $u) (i64.sub (local.get $u) (i64.const 1))))
       (local.set $c (i32.load (i32.add (local.get $b) (i32.shl (local.get $s) (i32.const 2)))))
-      (local.set $n (f64.add (f64.convert_i32_u (i32.load (i32.add (local.get $a) (i32.shl (local.get $s) (i32.const 2)))))
-        (f64.convert_i32_u (local.get $c))))
+      (local.set $va (i32.load (i32.add (local.get $a) (i32.shl (local.get $s) (i32.const 2)))))
+      (local.set $ni (i32.add (local.get $va) (local.get $c)))
+      (local.set $n (f64.add (f64.convert_i32_u (local.get $va)) (f64.convert_i32_u (local.get $c))))
       (local.set $total (f64.add (local.get $total) (local.get $n)))
       (local.set $bits (f64.sub (local.get $bits)
-        (if (result f64) (local.get $c) (then (if (result f64) (f64.lt (local.get $n) (f64.const 65536)) (then (f64.load (i32.shl (i32.trunc_f64_u (local.get $n)) (i32.const 3)))) (else (call $pop (local.get $n)))))
+        (if (result f64) (local.get $c)
+          (then (if (result f64) (i32.and (i32.lt_u (local.get $ni) (i32.const 65536)) (i32.ge_u (local.get $ni) (local.get $va)))
+            (then (f64.load (i32.add (global.get $TABLE) (i32.shl (local.get $ni) (i32.const 3))))) (else (call $pop (local.get $n)))))
           (else (f64.load (i32.add (local.get $pops) (i32.shl (local.get $s) (i32.const 3))))))))
-      (local.set $s (i32.add (local.get $s) (i32.const 1)))
       (br $symbol)))
     (f64.add (local.get $bits) (call $pop (local.get $total))))
 
-;; Seeding: the first of the k clusters whose merge with OWN adds least, mergedBits - cluster bits - own bits, as the
-  ;; JavaScript sums it. An increase needs only OWN's nonzero symbols and the totals; that estimate, within a margin far
-  ;; above its rounding, rules out every cluster that cannot be the least, and the rest are summed as in JavaScript. The
-  ;; increase goes to SCRATCH; -1 when k is 0.
-  (func $seedBest  (param $k i32) (param $ownBits f64) (result i32)
-    (local $i i32) (local $best i32) (local $low f64) (local $increase f64) (local $s i32) (local $m i32) (local $c i32)
-    (local $ownTotal f64) (local $row i32) (local $pops i32) (local $merged f64) (local $estimate f64) (local $margin f64)
-    (local $bound f64) (local $j i32) (local $n f64)
-    ;; OWN's nonzero symbols (byte offsets) and total.
-    (block $listed (loop $symbol
-      (br_if $listed (i32.eq (local.get $s) (i32.const 64)))
-      (local.set $c (i32.load (i32.add (global.get $OWN) (i32.shl (local.get $s) (i32.const 2)))))
-      (if (local.get $c) (then
-        (i32.store (i32.add (global.get $NONZERO) (i32.shl (local.get $m) (i32.const 2))) (local.get $s))
-        (local.set $m (i32.add (local.get $m) (i32.const 1)))
-        (local.set $ownTotal (f64.add (local.get $ownTotal) (f64.convert_i32_u (local.get $c))))))
-      (local.set $s (i32.add (local.get $s) (i32.const 1)))
-      (br $symbol)))
-    ;; Estimates, and the least upper bound of an exact increase.
+  ;; Seeding: the first of the k clusters whose merge with OWN adds least, using exact overlap-mask lower bounds
+  ;; (ownMask & MASKS[i], skipping all non-overlapping symbols and table loads) + exact $mergedOwn verification.
+  (func $seedBest (param $k i32) (param $ownBits f64) (param $ownMask i64) (param $ownTotal f64) (result i32)
+    (local $i i32) (local $best i32) (local $low f64) (local $increase f64) (local $s i32) (local $c i32)
+    (local $ownPopTot f64) (local $row i32) (local $pops i32) (local $merged f64) (local $estimate f64) (local $margin f64)
+    (local $bound f64) (local $ov i64) (local $va i32) (local $ni i32)
+    (local.set $ownPopTot (call $popEst (local.get $ownTotal)))
     (local.set $bound (f64.const inf))
     (block $estimated (loop $cluster
       (br_if $estimated (i32.eq (local.get $i) (local.get $k)))
-      (local.set $row (call $row (local.get $i)))
-      (local.set $pops (i32.add (global.get $POPS) (i32.shl (local.get $i) (i32.const 9))))
-      (local.set $merged (call $pop (f64.add (f64.load (i32.add (global.get $TOTALS) (i32.shl (local.get $i) (i32.const 3)))) (local.get $ownTotal))))
-      (local.set $estimate (f64.sub (local.get $merged) (f64.load (i32.add (global.get $SUMS) (i32.shl (local.get $i) (i32.const 3))))))
-      (local.set $j (i32.const 0))
-      (block $terms (loop $term
-        (br_if $terms (i32.eq (local.get $j) (local.get $m)))
-        (local.set $s (i32.load (i32.add (global.get $NONZERO) (i32.shl (local.get $j) (i32.const 2)))))
-        (local.set $estimate (f64.sub (local.get $estimate) (f64.sub
-          (block (result f64) (local.set $n (f64.add (f64.convert_i32_u (i32.load (i32.add (local.get $row) (i32.shl (local.get $s) (i32.const 2)))))
-            (f64.convert_i32_u (i32.load (i32.add (global.get $OWN) (i32.shl (local.get $s) (i32.const 2)))))))
-            (if (result f64) (f64.lt (local.get $n) (f64.const 65536)) (then (f64.load (i32.shl (i32.trunc_f64_u (local.get $n)) (i32.const 3)))) (else (call $pop (local.get $n)))))
-          (f64.load (i32.add (local.get $pops) (i32.shl (local.get $s) (i32.const 3)))))))
-        (local.set $j (i32.add (local.get $j) (i32.const 1)))
-        (br $term)))
-      (local.set $estimate (f64.sub (f64.sub (local.get $estimate) (call $bits (local.get $i))) (local.get $ownBits)))
-      ;; Every term is at most the merged population's; 66 of them round within 66 * 66 * 2^-53 of it.
-      (local.set $margin (f64.add (f64.mul (local.get $merged) (f64.const 1e-9)) (f64.const 1e-6)))
+      (local.set $merged (call $popEst (f64.add (f64.load (i32.add (global.get $TOTALS) (i32.shl (local.get $i) (i32.const 3)))) (local.get $ownTotal))))
+      (local.set $estimate (f64.sub (f64.sub (local.get $merged) (f64.load (i32.add (global.get $SUMS) (i32.shl (local.get $i) (i32.const 3))))) (local.get $ownPopTot)))
+      (local.set $ov (i64.and (local.get $ownMask) (i64.load (i32.add (global.get $MASKS) (i32.shl (local.get $i) (i32.const 3))))))
+      (if (i64.ne (local.get $ov) (i64.const 0)) (then
+        (local.set $row (call $row (local.get $i)))
+        (local.set $pops (i32.add (global.get $POPS) (i32.shl (local.get $i) (i32.const 9))))
+        (block $terms (loop $term
+          (br_if $terms (i64.eqz (local.get $ov)))
+          (local.set $s (i32.wrap_i64 (i64.ctz (local.get $ov))))
+          (local.set $ov (i64.and (local.get $ov) (i64.sub (local.get $ov) (i64.const 1))))
+          (local.set $va (i32.load (i32.add (local.get $row) (i32.shl (local.get $s) (i32.const 2)))))
+          (local.set $c (i32.load (i32.add (global.get $OWN) (i32.shl (local.get $s) (i32.const 2)))))
+          (local.set $ni (i32.add (local.get $va) (local.get $c)))
+          (local.set $estimate (f64.sub (local.get $estimate) (f64.sub (f64.sub
+            (if (result f64) (i32.and (i32.lt_u (local.get $ni) (i32.const 65536)) (i32.ge_u (local.get $ni) (local.get $va)))
+              (then (f64.load (i32.add (global.get $TABLE) (i32.shl (local.get $ni) (i32.const 3)))))
+              (else (call $popEst (f64.add (f64.convert_i32_u (local.get $va)) (f64.convert_i32_u (local.get $c))))))
+            (f64.load (i32.add (local.get $pops) (i32.shl (local.get $s) (i32.const 3)))))
+            (f64.load (i32.add (global.get $NONZERO) (i32.shl (local.get $s) (i32.const 3)))))))
+          (br $term)))))
+      (local.set $margin (f64.add (f64.mul (local.get $merged) (f64.const 2e-9)) (f64.const 1e-6)))
       (f64.store (i32.add (global.get $ESTIMATES) (i32.shl (local.get $i) (i32.const 3))) (f64.sub (local.get $estimate) (local.get $margin)))
       (if (f64.lt (f64.add (local.get $estimate) (local.get $margin)) (local.get $bound))
         (then (local.set $bound (f64.add (local.get $estimate) (local.get $margin)))))
@@ -236,16 +313,16 @@
     (block $done (loop $candidate
       (br_if $done (i32.eq (local.get $i) (local.get $k)))
       (if (f64.le (f64.load (i32.add (global.get $ESTIMATES) (i32.shl (local.get $i) (i32.const 3)))) (local.get $bound)) (then
-        (local.set $increase (f64.sub (f64.sub (call $mergedOwn (local.get $i)) (call $bits (local.get $i))) (local.get $ownBits)))
+        (local.set $increase (f64.sub (f64.sub (call $mergedOwn (local.get $i) (local.get $ownMask)) (call $bits (local.get $i))) (local.get $ownBits)))
         (if (f64.lt (local.get $increase) (local.get $low)) (then (local.set $low (local.get $increase)) (local.set $best (local.get $i))))))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
       (br $candidate)))
     (f64.store (global.get $SCRATCH) (local.get $low))
     (local.get $best))
 
-  ;; refineClusters' price(a, b): mergedBits - a's bits - b's bits.
+  ;; refineClusters' exact price(a, b): mergedBits - a's bits - b's bits.
   (func $price (param $a i32) (param $b i32) (result f64)
-    (f64.sub (f64.sub (call $merged (call $row (local.get $a)) (call $row (local.get $b))) (call $bits (local.get $a)))
+    (f64.sub (f64.sub (call $merged (local.get $a) (local.get $b)) (call $bits (local.get $a)))
       (call $bits (local.get $b))))
   (func $pair (param $length i32) (param $a i32) (param $b i32) (result i32)
     (i32.add (global.get $PAIRS) (i32.shl (i32.add (i32.mul (local.get $a) (local.get $length)) (local.get $b)) (i32.const 3))))
@@ -300,82 +377,254 @@
     (f64.store (i32.add (global.get $SCRATCH) (i32.const 8)) (local.get $best))
     (local.get $left))
 
-  ;; One reassignment pass in map order (refineClusters with a switch cost): n contexts, each a run of (symbol, count)
-  ;; pairs from offsets[t] to offsets[t + 1] in sparse; k cost tables of 64; back[t * k + i] receives each choice.
-  ;; Returns the histogram the last context ends in.
+  ;; Normalise a 64-symbol cluster row at $freqs (u32[64]) to 4096 and write its symbol costs into transposed
+  ;; $tablesT column $col (stride $kPadBytes). $scratch holds counts (u16[64]), nzIdx (i32[64]), nzF (f64[64]) = 896 B.
+  (func $normCol64 (param $freqs i32) (param $symbolBits i32) (param $tablesT i32) (param $col i32) (param $kPadBytes i32) (param $scratch i32)
+    (local $i i32) (local $j i32) (local $w i32) (local $m i32) (local $nzLen i32) (local $last i32) (local $sum i32)
+    (local $dir i32) (local $chosen i32) (local $nzIdx i32) (local $nzF i32)
+    (local $total f64) (local $f f64) (local $x f64) (local $r f64) (local $dirF f64) (local $error f64) (local $cand f64)
+    (local.set $nzIdx (i32.add (local.get $scratch) (i32.const 128)))
+    (local.set $nzF (i32.add (local.get $scratch) (i32.const 384)))
+    (block $totDone (loop $tot
+      (br_if $totDone (i32.eq (local.get $i) (i32.const 64)))
+      (local.set $w (i32.load (i32.add (local.get $freqs) (i32.shl (local.get $i) (i32.const 2)))))
+      (if (local.get $w) (then
+        (local.set $f (f64.convert_i32_u (local.get $w)))
+        (local.set $total (f64.add (local.get $total) (local.get $f)))
+        (local.set $last (i32.add (local.get $i) (i32.const 1)))
+        (i32.store (i32.add (local.get $nzIdx) (i32.shl (local.get $nzLen) (i32.const 2))) (local.get $i))
+        (f64.store (i32.add (local.get $nzF) (i32.shl (local.get $nzLen) (i32.const 3))) (f64.mul (local.get $f) (f64.const 4096)))
+        (local.set $nzLen (i32.add (local.get $nzLen) (i32.const 1)))))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br $tot)))
+    (memory.fill (local.get $scratch) (i32.const 0) (i32.const 128))
+    (if (i32.eqz (local.get $nzLen))
+      (then (i32.store16 (local.get $scratch) (i32.const 4096)))
+      (else
+        (block $rDone (loop $rnd
+          (br_if $rDone (i32.eq (local.get $j) (local.get $nzLen)))
+          (local.set $i (i32.load (i32.add (local.get $nzIdx) (i32.shl (local.get $j) (i32.const 2)))))
+          (local.set $x (f64.div (f64.load (i32.add (local.get $nzF) (i32.shl (local.get $j) (i32.const 3)))) (local.get $total)))
+          (local.set $r (f64.floor (local.get $x)))
+          (if (f64.ge (f64.sub (local.get $x) (local.get $r)) (f64.const 0.5)) (then (local.set $r (f64.add (local.get $r) (f64.const 1)))))
+          (if (f64.lt (local.get $r) (f64.const 1)) (then (local.set $r (f64.const 1))))
+          (local.set $m (i32.trunc_f64_u (local.get $r)))
+          (i32.store16 (i32.add (local.get $scratch) (i32.shl (local.get $i) (i32.const 1))) (local.get $m))
+          (local.set $sum (i32.add (local.get $sum) (local.get $m)))
+          (local.set $j (i32.add (local.get $j) (i32.const 1)))
+          (br $rnd)))
+        (block $bDone (loop $bal
+          (br_if $bDone (i32.eq (local.get $sum) (i32.const 4096)))
+          (local.set $dir (select (i32.const 1) (i32.const -1) (i32.lt_s (local.get $sum) (i32.const 4096))))
+          (local.set $dirF (f64.convert_i32_s (local.get $dir)))
+          (local.set $chosen (i32.const -1)) (local.set $error (f64.const -inf)) (local.set $j (i32.const 0))
+          (block $sDone (loop $scn
+            (br_if $sDone (i32.eq (local.get $j) (local.get $nzLen)))
+            (local.set $i (i32.load (i32.add (local.get $nzIdx) (i32.shl (local.get $j) (i32.const 2)))))
+            (local.set $m (i32.load16_u (i32.add (local.get $scratch) (i32.shl (local.get $i) (i32.const 1)))))
+            (if (i32.or (i32.gt_s (local.get $dir) (i32.const 0)) (i32.gt_u (local.get $m) (i32.const 1))) (then
+              (local.set $cand (f64.mul (local.get $dirF)
+                (f64.sub (f64.load (i32.add (local.get $nzF) (i32.shl (local.get $j) (i32.const 3))))
+                  (f64.mul (f64.convert_i32_u (local.get $m)) (local.get $total)))))
+              (if (f64.gt (local.get $cand) (local.get $error)) (then (local.set $chosen (local.get $i)) (local.set $error (local.get $cand))))))
+            (local.set $j (i32.add (local.get $j) (i32.const 1)))
+            (br $scn)))
+          (i32.store16 (i32.add (local.get $scratch) (i32.shl (local.get $chosen) (i32.const 1)))
+            (i32.add (i32.load16_u (i32.add (local.get $scratch) (i32.shl (local.get $chosen) (i32.const 1)))) (local.get $dir)))
+          (local.set $sum (i32.add (local.get $sum) (local.get $dir)))
+          (br $bal)))))
+    (local.set $i (i32.const 0))
+    (local.set $col (i32.add (local.get $tablesT) (i32.shl (local.get $col) (i32.const 3))))
+    (block $wDone (loop $wr
+      (br_if $wDone (i32.eq (local.get $i) (i32.const 64)))
+      (local.set $m (i32.load16_u (i32.add (local.get $scratch) (i32.shl (local.get $i) (i32.const 1)))))
+      (f64.store (local.get $col)
+        (if (result f64) (local.get $m)
+          (then (f64.load (i32.add (local.get $symbolBits) (i32.shl (local.get $m) (i32.const 3)))))
+          (else (f64.const 12))))
+      (local.set $col (i32.add (local.get $col) (local.get $kPadBytes)))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br $wr))))
+
+  ;; One reassignment pass in map order (refineClusters with a switch cost): normalises all k 64-symbol cluster rows
+  ;; into transposed tablesT (kPad = (k + 7) & ~7), runs 8-wide f64x2 SIMD (bit-exact per-histogram summation order),
+  ;; and backtracks in Wasm when $ctxs != 0 to fill $outChosen[n] and $outFreqs[k * 64].
   (func (export "assign") (param $n i32) (param $k i32) (param $switch f64) (param $offsets i32) (param $sparse i32)
-      (param $tables i32) (param $back i32) (param $best i32) (param $next i32) (result i32)
+      (param $inFreqs i32) (param $symbolBits i32) (param $tablesT i32) (param $back i32) (param $best i32) (param $next i32)
+      (param $ctxs i32) (param $prevAssign i32) (param $outChosen i32) (param $outFreqs i32) (param $scratch i32) (result i32)
     (local $t i32) (local $i i32) (local $j i32) (local $end i32) (local $low f64) (local $lowAt i32) (local $cost f64)
-    (local $table i32) (local $stay f64) (local $change f64) (local $swap i32) (local $at i32)
-    (local $cost2 f64) (local $c f64) (local $sym i32)
+    (local $stay f64) (local $change f64) (local $swap i32) (local $kPadBytes i32) (local $start i32) (local $row i32) (local $s i32)
+    (local $v0 v128) (local $v1 v128) (local $v2 v128) (local $v3 v128) (local $vc v128)
+    (local $nLow f64) (local $nLowAt i32) (local $val f64) (local $spPtr i32) (local $symBase i32) (local $changed i32) (local $ctx i32)
+    (local.set $kPadBytes (i32.shl (i32.and (i32.add (local.get $k) (i32.const 7)) (i32.const -8)) (i32.const 3)))
+    (memory.fill (local.get $tablesT) (i32.const 0) (i32.shl (local.get $kPadBytes) (i32.const 6)))
+    (if (local.get $symbolBits)
+      (then
+        (block $nDone (loop $nRow
+          (br_if $nDone (i32.eq (local.get $i) (local.get $k)))
+          (call $normCol64 (i32.add (local.get $inFreqs) (i32.shl (local.get $i) (i32.const 8)))
+            (local.get $symbolBits) (local.get $tablesT) (local.get $i) (local.get $kPadBytes) (local.get $scratch))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $nRow))))
+      (else
+        (block $tDone (loop $tRow
+          (br_if $tDone (i32.eq (local.get $i) (local.get $k)))
+          (local.set $s (i32.const 0))
+          (block $sDone (loop $sCol
+            (br_if $sDone (i32.eq (local.get $s) (i32.const 64)))
+            (f64.store (i32.add (i32.add (local.get $tablesT) (i32.mul (local.get $s) (local.get $kPadBytes))) (i32.shl (local.get $i) (i32.const 3)))
+              (f64.load (i32.add (local.get $inFreqs) (i32.shl (i32.add (i32.shl (local.get $i) (i32.const 6)) (local.get $s)) (i32.const 3)))))
+            (local.set $s (i32.add (local.get $s) (i32.const 1)))
+            (br $sCol)))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $tRow)))))
+    (local.set $low (f64.const 0)) (local.set $lowAt (i32.const 0))
     (block $contexts (loop $context
       (br_if $contexts (i32.eq (local.get $t) (local.get $n)))
-      (local.set $low (f64.const inf)) (local.set $lowAt (i32.const 0)) (local.set $i (i32.const 0))
-      (block $scanned (loop $scan
-        (br_if $scanned (i32.eq (local.get $i) (local.get $k)))
-        (if (f64.lt (f64.load (i32.add (local.get $best) (i32.shl (local.get $i) (i32.const 3)))) (local.get $low)) (then
-          (local.set $low (f64.load (i32.add (local.get $best) (i32.shl (local.get $i) (i32.const 3))))) (local.set $lowAt (local.get $i))))
-        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-        (br $scan)))
-      (local.set $end (i32.load (i32.add (local.get $offsets) (i32.shl (i32.add (local.get $t) (i32.const 1)) (i32.const 2)))))
-      ;; Each histogram's cost into next, two histograms a pass over the context's terms (each sum in term order).
+      (local.set $start (i32.add (local.get $sparse) (i32.shl (i32.load (i32.add (local.get $offsets) (i32.shl (local.get $t) (i32.const 2)))) (i32.const 2))))
+      (local.set $end (i32.add (local.get $sparse) (i32.shl (i32.load (i32.add (local.get $offsets) (i32.shl (i32.add (local.get $t) (i32.const 1)) (i32.const 2)))) (i32.const 2))))
       (local.set $i (i32.const 0))
-      (block $paired (loop $pair2
-        (br_if $paired (i32.ge_s (i32.add (local.get $i) (i32.const 1)) (local.get $k)))
-        (local.set $table (i32.add (local.get $tables) (i32.shl (local.get $i) (i32.const 9))))
-        (local.set $cost (f64.const 0)) (local.set $cost2 (f64.const 0))
-        (local.set $j (i32.load (i32.add (local.get $offsets) (i32.shl (local.get $t) (i32.const 2)))))
-        (block $terms2 (loop $term2
-          (br_if $terms2 (i32.ge_s (local.get $j) (local.get $end)))
-          (local.set $c (f64.convert_i32_u (i32.load (i32.add (local.get $sparse) (i32.shl (i32.add (local.get $j) (i32.const 1)) (i32.const 2))))))
-          (local.set $sym (i32.add (local.get $table) (i32.shl (i32.load (i32.add (local.get $sparse) (i32.shl (local.get $j) (i32.const 2)))) (i32.const 3))))
-          (local.set $cost (f64.add (local.get $cost) (f64.mul (local.get $c) (f64.load (local.get $sym)))))
-          (local.set $cost2 (f64.add (local.get $cost2) (f64.mul (local.get $c) (f64.load offset=512 (local.get $sym)))))
-          (local.set $j (i32.add (local.get $j) (i32.const 2)))
-          (br $term2)))
-        (f64.store (i32.add (local.get $next) (i32.shl (local.get $i) (i32.const 3))) (local.get $cost))
-        (f64.store offset=8 (i32.add (local.get $next) (i32.shl (local.get $i) (i32.const 3))) (local.get $cost2))
-        (local.set $i (i32.add (local.get $i) (i32.const 2)))
-        (br $pair2)))
-      (if (i32.lt_s (local.get $i) (local.get $k)) (then
-        (local.set $table (i32.add (local.get $tables) (i32.shl (local.get $i) (i32.const 9))))
-        (local.set $cost (f64.const 0))
-        (local.set $j (i32.load (i32.add (local.get $offsets) (i32.shl (local.get $t) (i32.const 2)))))
+      (block $octDone (loop $oct
+        (br_if $octDone (i32.ge_s (local.get $i) (local.get $k)))
+        (local.set $v0 (v128.const f64x2 0 0)) (local.set $v1 (v128.const f64x2 0 0))
+        (local.set $v2 (v128.const f64x2 0 0)) (local.set $v3 (v128.const f64x2 0 0))
+        (local.set $j (local.get $start))
         (block $terms (loop $term
-          (br_if $terms (i32.ge_s (local.get $j) (local.get $end)))
-          (local.set $cost (f64.add (local.get $cost)
-            (f64.mul (f64.convert_i32_u (i32.load (i32.add (local.get $sparse) (i32.shl (i32.add (local.get $j) (i32.const 1)) (i32.const 2)))))
-              (f64.load (i32.add (local.get $table) (i32.shl (i32.load (i32.add (local.get $sparse) (i32.shl (local.get $j) (i32.const 2)))) (i32.const 3)))))))
-          (local.set $j (i32.add (local.get $j) (i32.const 2)))
+          (br_if $terms (i32.ge_u (local.get $j) (local.get $end)))
+          (local.set $vc (f64x2.splat (f64.convert_i32_u (i32.load offset=4 (local.get $j)))))
+          (local.set $row (i32.add (i32.add (local.get $tablesT) (i32.mul (i32.load (local.get $j)) (local.get $kPadBytes))) (i32.shl (local.get $i) (i32.const 3))))
+          (local.set $v0 (f64x2.add (local.get $v0) (f64x2.mul (local.get $vc) (v128.load (local.get $row)))))
+          (local.set $v1 (f64x2.add (local.get $v1) (f64x2.mul (local.get $vc) (v128.load offset=16 (local.get $row)))))
+          (local.set $v2 (f64x2.add (local.get $v2) (f64x2.mul (local.get $vc) (v128.load offset=32 (local.get $row)))))
+          (local.set $v3 (f64x2.add (local.get $v3) (f64x2.mul (local.get $vc) (v128.load offset=48 (local.get $row)))))
+          (local.set $j (i32.add (local.get $j) (i32.const 8)))
           (br $term)))
-        (f64.store (i32.add (local.get $next) (i32.shl (local.get $i) (i32.const 3))) (local.get $cost))))
+        (local.set $row (i32.add (local.get $next) (i32.shl (local.get $i) (i32.const 3))))
+        (v128.store (local.get $row) (local.get $v0)) (v128.store offset=16 (local.get $row) (local.get $v1))
+        (v128.store offset=32 (local.get $row) (local.get $v2)) (v128.store offset=48 (local.get $row) (local.get $v3))
+        (local.set $i (i32.add (local.get $i) (i32.const 8)))
+        (br $oct)))
+      (local.set $nLow (f64.const inf)) (local.set $nLowAt (i32.const 0))
+      (local.set $change (if (result f64) (local.get $t) (then (f64.add (local.get $low) (local.get $switch))) (else (f64.const 0))))
       (local.set $i (i32.const 0))
       (block $histograms (loop $histogram
         (br_if $histograms (i32.eq (local.get $i) (local.get $k)))
-        (local.set $cost (f64.load (i32.add (local.get $next) (i32.shl (local.get $i) (i32.const 3)))))
-        (if (local.get $t)
-          (then (local.set $stay (f64.load (i32.add (local.get $best) (i32.shl (local.get $i) (i32.const 3)))))
-            (local.set $change (f64.add (local.get $low) (local.get $switch))))
-          (else (local.set $stay (f64.const 0)) (local.set $change (f64.const 0))))
-        (if (f64.le (local.get $stay) (local.get $change))
-          (then (f64.store (i32.add (local.get $next) (i32.shl (local.get $i) (i32.const 3))) (f64.add (local.get $cost) (local.get $stay)))
-            (i32.store16 (i32.add (local.get $back) (i32.shl (i32.add (i32.mul (local.get $t) (local.get $k)) (local.get $i)) (i32.const 1))) (local.get $i)))
-          (else (f64.store (i32.add (local.get $next) (i32.shl (local.get $i) (i32.const 3))) (f64.add (local.get $cost) (local.get $change)))
-            (i32.store16 (i32.add (local.get $back) (i32.shl (i32.add (i32.mul (local.get $t) (local.get $k)) (local.get $i)) (i32.const 1))) (local.get $lowAt))))
+        (local.set $row (i32.shl (local.get $i) (i32.const 3)))
+        (local.set $cost (f64.load (i32.add (local.get $next) (local.get $row))))
+        (local.set $stay (if (result f64) (local.get $t) (then (f64.load (i32.add (local.get $best) (local.get $row)))) (else (f64.const 0))))
+        (local.set $val (f64.add (local.get $cost) (select (local.get $stay) (local.get $change) (f64.le (local.get $stay) (local.get $change)))))
+        (i32.store16 (i32.add (local.get $back) (i32.shl (local.get $i) (i32.const 1)))
+          (select (local.get $i) (local.get $lowAt) (f64.le (local.get $stay) (local.get $change))))
+        (f64.store (i32.add (local.get $next) (local.get $row)) (local.get $val))
+        (if (f64.lt (local.get $val) (local.get $nLow)) (then (local.set $nLow (local.get $val)) (local.set $nLowAt (local.get $i))))
         (local.set $i (i32.add (local.get $i) (i32.const 1)))
         (br $histogram)))
+      (local.set $back (i32.add (local.get $back) (i32.shl (local.get $k) (i32.const 1))))
+      (local.set $low (local.get $nLow)) (local.set $lowAt (local.get $nLowAt))
       (local.set $swap (local.get $best)) (local.set $best (local.get $next)) (local.set $next (local.get $swap))
       (local.set $t (i32.add (local.get $t) (i32.const 1)))
       (br $context)))
-    (local.set $i (i32.const 1))
-    (block $found (loop $least
-      (br_if $found (i32.ge_s (local.get $i) (local.get $k)))
-      (if (f64.lt (f64.load (i32.add (local.get $best) (i32.shl (local.get $i) (i32.const 3))))
-          (f64.load (i32.add (local.get $best) (i32.shl (local.get $at) (i32.const 3)))))
-        (then (local.set $at (local.get $i))))
+    (if (i32.eqz (local.get $ctxs)) (then (return (local.get $lowAt))))
+    (memory.fill (local.get $outFreqs) (i32.const 0) (i32.shl (local.get $k) (i32.const 8)))
+    (local.set $t (local.get $n)) (local.set $i (local.get $lowAt))
+    (block $btDone (loop $bt
+      (br_if $btDone (i32.eqz (local.get $t)))
+      (local.set $t (i32.sub (local.get $t) (i32.const 1)))
+      (local.set $back (i32.sub (local.get $back) (i32.shl (local.get $k) (i32.const 1))))
+      (i32.store (i32.add (local.get $outChosen) (i32.shl (local.get $t) (i32.const 2))) (local.get $i))
+      (local.set $ctx (i32.load (i32.add (local.get $ctxs) (i32.shl (local.get $t) (i32.const 2)))))
+      (if (i32.ne (i32.load (i32.add (local.get $prevAssign) (i32.shl (local.get $ctx) (i32.const 2)))) (local.get $i))
+        (then (local.set $changed (i32.const 1))))
+      (local.set $symBase (i32.add (local.get $outFreqs) (i32.shl (local.get $i) (i32.const 8))))
+      (local.set $j (i32.load (i32.add (local.get $offsets) (i32.shl (local.get $t) (i32.const 2)))))
+      (local.set $end (i32.load (i32.add (local.get $offsets) (i32.shl (i32.add (local.get $t) (i32.const 1)) (i32.const 2)))))
+      (block $fDone (loop $fAcc
+        (br_if $fDone (i32.ge_s (local.get $j) (local.get $end)))
+        (local.set $spPtr (i32.add (local.get $sparse) (i32.shl (local.get $j) (i32.const 2))))
+        (local.set $row (i32.add (local.get $symBase) (i32.shl (i32.load (local.get $spPtr)) (i32.const 2))))
+        (i32.store (local.get $row) (i32.add (i32.load (local.get $row)) (i32.load offset=4 (local.get $spPtr))))
+        (local.set $j (i32.add (local.get $j) (i32.const 2)))
+        (br $fAcc)))
+      (local.set $i (i32.load16_u (i32.add (local.get $back) (i32.shl (local.get $i) (i32.const 1)))))
+      (br $bt)))
+    (local.get $changed))
+
+  ;; SIMD 64-u32 row accumulation: sums $count rows at $slab + offsets[i] * 4 into $out (256 B).
+  (func (export "sumRows64") (param $slab i32) (param $offsets i32) (param $count i32) (param $out i32)
+    (local $i i32) (local $r i32)
+    (local $a0 v128) (local $a1 v128) (local $a2 v128) (local $a3 v128)
+    (local $a4 v128) (local $a5 v128) (local $a6 v128) (local $a7 v128)
+    (local $a8 v128) (local $a9 v128) (local $a10 v128) (local $a11 v128)
+    (local $a12 v128) (local $a13 v128) (local $a14 v128) (local $a15 v128)
+    (block $done (loop $row
+      (br_if $done (i32.ge_u (local.get $i) (local.get $count)))
+      (local.set $r (i32.add (local.get $slab) (i32.shl (i32.load (i32.add (local.get $offsets) (i32.shl (local.get $i) (i32.const 2)))) (i32.const 2))))
+      (local.set $a0 (i32x4.add (local.get $a0) (v128.load (local.get $r))))
+      (local.set $a1 (i32x4.add (local.get $a1) (v128.load offset=16 (local.get $r))))
+      (local.set $a2 (i32x4.add (local.get $a2) (v128.load offset=32 (local.get $r))))
+      (local.set $a3 (i32x4.add (local.get $a3) (v128.load offset=48 (local.get $r))))
+      (local.set $a4 (i32x4.add (local.get $a4) (v128.load offset=64 (local.get $r))))
+      (local.set $a5 (i32x4.add (local.get $a5) (v128.load offset=80 (local.get $r))))
+      (local.set $a6 (i32x4.add (local.get $a6) (v128.load offset=96 (local.get $r))))
+      (local.set $a7 (i32x4.add (local.get $a7) (v128.load offset=112 (local.get $r))))
+      (local.set $a8 (i32x4.add (local.get $a8) (v128.load offset=128 (local.get $r))))
+      (local.set $a9 (i32x4.add (local.get $a9) (v128.load offset=144 (local.get $r))))
+      (local.set $a10 (i32x4.add (local.get $a10) (v128.load offset=160 (local.get $r))))
+      (local.set $a11 (i32x4.add (local.get $a11) (v128.load offset=176 (local.get $r))))
+      (local.set $a12 (i32x4.add (local.get $a12) (v128.load offset=192 (local.get $r))))
+      (local.set $a13 (i32x4.add (local.get $a13) (v128.load offset=208 (local.get $r))))
+      (local.set $a14 (i32x4.add (local.get $a14) (v128.load offset=224 (local.get $r))))
+      (local.set $a15 (i32x4.add (local.get $a15) (v128.load offset=240 (local.get $r))))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (br $least)))
-    (local.get $at))
+      (br $row)))
+    (v128.store (local.get $out) (local.get $a0)) (v128.store offset=16 (local.get $out) (local.get $a1))
+    (v128.store offset=32 (local.get $out) (local.get $a2)) (v128.store offset=48 (local.get $out) (local.get $a3))
+    (v128.store offset=64 (local.get $out) (local.get $a4)) (v128.store offset=80 (local.get $out) (local.get $a5))
+    (v128.store offset=96 (local.get $out) (local.get $a6)) (v128.store offset=112 (local.get $out) (local.get $a7))
+    (v128.store offset=128 (local.get $out) (local.get $a8)) (v128.store offset=144 (local.get $out) (local.get $a9))
+    (v128.store offset=160 (local.get $out) (local.get $a10)) (v128.store offset=176 (local.get $out) (local.get $a11))
+    (v128.store offset=192 (local.get $out) (local.get $a12)) (v128.store offset=208 (local.get $out) (local.get $a13))
+    (v128.store offset=224 (local.get $out) (local.get $a14)) (v128.store offset=240 (local.get $out) (local.get $a15)))
+
+  ;; Exact shannonLowerBits over $count dense 64-u32 context rows at $slab and f64 totals at $totals.
+  (func (export "shannonBits") (param $slab i32) (param $totals i32) (param $count i32) (result f64)
+    (local $x i32) (local $v i32) (local $c i32) (local $row i32) (local $tot f64) (local $sub f64) (local $rem f64) (local $bits f64) (local $vec v128)
+    (block $xDone (loop $xLoop
+      (br_if $xDone (i32.ge_u (local.get $x) (local.get $count)))
+      (local.set $tot (f64.load (i32.add (local.get $totals) (i32.shl (local.get $x) (i32.const 3)))))
+      (if (f64.gt (local.get $tot) (f64.const 1)) (then
+        (local.set $sub (f64.const 0)) (local.set $rem (local.get $tot))
+        (local.set $row (i32.add (local.get $slab) (i32.shl (local.get $x) (i32.const 8))))
+        (local.set $v (i32.const 0))
+        (block $vDone (loop $vLoop
+          (br_if $vDone (i32.or (i32.ge_u (local.get $v) (i32.const 64)) (f64.le (local.get $rem) (f64.const 0))))
+          (local.set $vec (v128.load (i32.add (local.get $row) (i32.shl (local.get $v) (i32.const 2)))))
+          (if (v128.any_true (local.get $vec)) (then
+            (local.set $c (i32x4.extract_lane 0 (local.get $vec)))
+            (if (i32.gt_u (local.get $c) (i32.const 0)) (then
+              (local.set $rem (f64.sub (local.get $rem) (f64.convert_i32_u (local.get $c))))
+              (local.set $sub (f64.add (local.get $sub) (if (result f64) (i32.lt_u (local.get $c) (i32.const 65536)) (then (f64.load (i32.add (global.get $TABLE) (i32.shl (local.get $c) (i32.const 3))))) (else (call $pop (f64.convert_i32_u (local.get $c)))))))))
+            (if (f64.gt (local.get $rem) (f64.const 0)) (then
+              (local.set $c (i32x4.extract_lane 1 (local.get $vec)))
+              (if (i32.gt_u (local.get $c) (i32.const 0)) (then
+                (local.set $rem (f64.sub (local.get $rem) (f64.convert_i32_u (local.get $c))))
+                (local.set $sub (f64.add (local.get $sub) (if (result f64) (i32.lt_u (local.get $c) (i32.const 65536)) (then (f64.load (i32.add (global.get $TABLE) (i32.shl (local.get $c) (i32.const 3))))) (else (call $pop (f64.convert_i32_u (local.get $c)))))))))))
+            (if (f64.gt (local.get $rem) (f64.const 0)) (then
+              (local.set $c (i32x4.extract_lane 2 (local.get $vec)))
+              (if (i32.gt_u (local.get $c) (i32.const 0)) (then
+                (local.set $rem (f64.sub (local.get $rem) (f64.convert_i32_u (local.get $c))))
+                (local.set $sub (f64.add (local.get $sub) (if (result f64) (i32.lt_u (local.get $c) (i32.const 65536)) (then (f64.load (i32.add (global.get $TABLE) (i32.shl (local.get $c) (i32.const 3))))) (else (call $pop (f64.convert_i32_u (local.get $c)))))))))))
+            (if (f64.gt (local.get $rem) (f64.const 0)) (then
+              (local.set $c (i32x4.extract_lane 3 (local.get $vec)))
+              (if (i32.gt_u (local.get $c) (i32.const 0)) (then
+                (local.set $rem (f64.sub (local.get $rem) (f64.convert_i32_u (local.get $c))))
+                (local.set $sub (f64.add (local.get $sub) (if (result f64) (i32.lt_u (local.get $c) (i32.const 65536)) (then (f64.load (i32.add (global.get $TABLE) (i32.shl (local.get $c) (i32.const 3))))) (else (call $pop (f64.convert_i32_u (local.get $c)))))))))))))
+          (local.set $v (i32.add (local.get $v) (i32.const 4)))
+          (br $vLoop)))
+        (local.set $bits (f64.add (local.get $bits) (f64.sub (f64.sub (call $pop (local.get $tot)) (local.get $sub)) (call $pop (local.get $rem)))))))
+      (local.set $x (i32.add (local.get $x) (i32.const 1)))
+      (br $xLoop)))
+    (f64.mul (local.get $bits) (f64.sub (f64.const 1) (f64.const 1e-9))))
 
   ;; Bits, least significant first, from OUT: an accumulator and its count.
   (global $acc (mut i64) (i64.const 0))
@@ -719,9 +968,9 @@
   ;; memory: up to eight Huffman lookups (65,536 entries of length << 8 | symbol) from 0, parameters and results at
   ;; DPARAMS (the zigzag order at DPARAMS + 256), the band's coefficients after them, the scan's bytes from DIN (unstuffed in place, interval by interval),
   ;; then the trailing zero runs found, (block, count) pairs, at DZEROS (DPARAMS + 20) for up to 65,536 of them.
-  (global $DPARAMS i32 (i32.const 1048576))
-  (global $DBAND i32 (i32.const 1049600))
-  (global $DIN i32 (i32.const 1261568))
+  (global $DPARAMS (mut i32) (i32.const 1048576))
+  (global $DBAND (mut i32) (i32.const 1049600))
+  (global $DIN (mut i32) (i32.const 1261568))
   ;; Interval state: its clean bytes from $dclean, $dn of them, the bit position, the next input byte; the unit,
   ;; block and zero-run counts.
   (global $dclean (mut i32) (i32.const 0))
@@ -929,6 +1178,372 @@
     (return (i32.const 1)))
     (i32.const 0))
 
+  ;; Builds a 65,536-entry 16-bit Huffman lookup table (length << 8 | symbol) at $table from 16 counts and symbols.
+  (func (export "buildHuff") (param $counts i32) (param $symbols i32) (param $table i32)
+    (local $len i32) (local $code i32) (local $k i32) (local $i i32) (local $cnt i32)
+    (local $entry i32) (local $p i32) (local $end i32)
+    (memory.fill (local.get $table) (i32.const 0) (i32.const 131072))
+    (local.set $len (i32.const 1))
+    (loop $lenLoop
+      (local.set $cnt (i32.load8_u (i32.add (local.get $counts) (i32.sub (local.get $len) (i32.const 1)))))
+      (local.set $i (i32.const 0))
+      (block $iDone (loop $iLoop
+        (br_if $iDone (i32.ge_u (local.get $i) (local.get $cnt)))
+        (local.set $entry (i32.or (i32.shl (local.get $len) (i32.const 8)) (i32.load8_u (i32.add (local.get $symbols) (local.get $k)))))
+        (local.set $k (i32.add (local.get $k) (i32.const 1)))
+        (local.set $p (i32.add (local.get $table) (i32.shl (local.get $code) (i32.sub (i32.const 17) (local.get $len)))))
+        (local.set $end (i32.add (local.get $p) (i32.shl (i32.const 1) (i32.sub (i32.const 17) (local.get $len)))))
+        (loop $fillLoop
+          (i32.store16 (local.get $p) (local.get $entry))
+          (local.set $p (i32.add (local.get $p) (i32.const 2)))
+          (br_if $fillLoop (i32.lt_u (local.get $p) (local.get $end))))
+        (local.set $code (i32.add (local.get $code) (i32.const 1)))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $iLoop)))
+      (local.set $code (i32.shl (local.get $code) (i32.const 1)))
+      (local.set $len (i32.add (local.get $len) (i32.const 1)))
+      (br_if $lenLoop (i32.le_u (local.get $len) (i32.const 16)))))
+
+  ;; Branchless 32-bit big-endian bit window for decodeScanUnits (safe >=64B tail after rawAt+rawLen).
+  (func $pwin (param $clean i32) (param $bit i32) (result i32)
+    (local $w i32)
+    (local.set $w (i32.load (i32.add (local.get $clean) (i32.shr_u (local.get $bit) (i32.const 3)))))
+    (i32.shl
+      (i32.or
+        (i32.or (i32.shl (local.get $w) (i32.const 24)) (i32.and (i32.shl (local.get $w) (i32.const 8)) (i32.const 0xFF0000)))
+        (i32.or (i32.and (i32.shr_u (local.get $w) (i32.const 8)) (i32.const 0xFF00)) (i32.shr_u (local.get $w) (i32.const 24))))
+      (i32.and (local.get $bit) (i32.const 7))))
+  (func $preceive (param $n i32) (result i32)
+    (local $v i32)
+    (if (i32.eqz (local.get $n)) (then (return (i32.const 0))))
+    (if (i32.gt_u (i32.add (global.get $dbit) (local.get $n)) (i32.shl (global.get $dn) (i32.const 3))) (then (return (i32.const -1))))
+    (local.set $v (i32.shr_u (call $pwin (global.get $dclean) (global.get $dbit)) (i32.sub (i32.const 32) (local.get $n))))
+    (global.set $dbit (i32.add (global.get $dbit) (local.get $n)))
+    (local.get $v))
+  (func $pdecode (param $table i32) (result i32)
+    (local $entry i32)
+    (local.set $entry (i32.load16_u (i32.add (local.get $table) (i32.shl (i32.shr_u (call $pwin (global.get $dclean) (global.get $dbit)) (i32.const 16)) (i32.const 1)))))
+    (if (i32.eqz (local.get $entry)) (then (return (i32.const -1))))
+    (if (i32.gt_u (i32.add (global.get $dbit) (i32.shr_u (local.get $entry) (i32.const 8))) (i32.shl (global.get $dn) (i32.const 3))) (then (return (i32.const -1))))
+    (global.set $dbit (i32.add (global.get $dbit) (i32.shr_u (local.get $entry) (i32.const 8))))
+    (i32.and (local.get $entry) (i32.const 255)))
+
+  ;; Unstuffs one entropy interval in place from $dpos up to $end.
+  (func $pload (param $end i32)
+    (local $r i32) (local $w i32) (local $byte i32) (local $next i32)
+    (local.set $r (global.get $dpos)) (local.set $w (global.get $dpos))
+    (block $done (loop $bytes
+      (br_if $done (i32.ge_u (local.get $r) (local.get $end)))
+      (local.set $byte (i32.load8_u (local.get $r)))
+      (if (i32.eq (local.get $byte) (i32.const 255)) (then
+        (br_if $done (i32.ge_u (i32.add (local.get $r) (i32.const 1)) (local.get $end)))
+        (local.set $next (i32.load8_u offset=1 (local.get $r)))
+        (if (i32.eqz (local.get $next)) (then
+          (i32.store8 (local.get $w) (i32.const 255))
+          (local.set $w (i32.add (local.get $w) (i32.const 1))) (local.set $r (i32.add (local.get $r) (i32.const 2)))
+          (br $bytes)))
+        (if (i32.eq (local.get $next) (i32.const 255)) (then (local.set $r (i32.add (local.get $r) (i32.const 1))) (br $bytes)))
+        (br $done)))
+      (i32.store8 (local.get $w) (local.get $byte))
+      (local.set $w (i32.add (local.get $w) (i32.const 1))) (local.set $r (i32.add (local.get $r) (i32.const 1)))
+      (br $bytes)))
+    (global.set $dclean (global.get $dpos)) (global.set $dn (i32.sub (local.get $w) (global.get $dpos)))
+    (global.set $dbit (i32.const 0)) (global.set $dpos (local.get $r)))
+
+  ;; Interval end check for pixel decoding (padding bits ignored; whole 0xFF fill bytes allowed only at final end).
+  (func $patMarker (param $end i32) (param $eob i32) (param $final i32) (result i32)
+    (local $rem i32) (local $i i32)
+    (if (i32.gt_s (local.get $eob) (i32.const 0)) (then (return (i32.const 0))))
+    (local.set $rem (i32.sub (i32.shl (global.get $dn) (i32.const 3)) (global.get $dbit)))
+    (if (i32.lt_s (local.get $rem) (i32.const 0)) (then (return (i32.const 0))))
+    (if (i32.ge_u (local.get $rem) (i32.const 8)) (then
+      (if (i32.eqz (local.get $final)) (then (return (i32.const 0))))
+      (local.set $i (i32.shr_u (i32.add (global.get $dbit) (i32.const 7)) (i32.const 3)))
+      (block $checked (loop $chk
+        (br_if $checked (i32.ge_u (local.get $i) (global.get $dn)))
+        (if (i32.ne (i32.load8_u (i32.add (global.get $dclean) (local.get $i))) (i32.const 255)) (then (return (i32.const 0))))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $chk)))))
+    (block $done (loop $fill
+      (br_if $done (i32.ge_u (i32.add (global.get $dpos) (i32.const 1)) (local.get $end)))
+      (br_if $done (i32.ne (i32.load8_u (global.get $dpos)) (i32.const 255)))
+      (br_if $done (i32.ne (i32.load8_u offset=1 (global.get $dpos)) (i32.const 255)))
+      (global.set $dpos (i32.add (global.get $dpos) (i32.const 1)))
+      (br $fill)))
+    (i32.const 1))
+
+  ;; Advances one scan ($state, 192 bytes) up to unit $until into the MCU-row band buffers described at $bases
+  ;; ((baseAddr, compRow0) pairs). Supports modes 0..4 (sequential, progressive DC first/refine, AC first/refine).
+  (func (export "decodeScanUnits") (param $state i32) (param $until i32) (param $bases i32) (result i32)
+    (local $dend i32) (local $total i32) (local $restart i32) (local $entries i32) (local $single i32)
+    (local $blocksW i32) (local $mcusX i32) (local $mode i32) (local $ss i32) (local $se i32) (local $al i32)
+    (local $eob i32) (local $p1 i32) (local $m1 i32) (local $e i32) (local $entry i32) (local $h i32) (local $v i32)
+    (local $stride i32) (local $dcT i32) (local $acT i32) (local $comp i32) (local $pred i32) (local $base i32)
+    (local $compRow0 i32) (local $my i32) (local $mx i32) (local $vv i32) (local $hh i32) (local $at i32)
+    (local $t i32) (local $diff i32) (local $value i32) (local $k i32) (local $rs i32) (local $r i32) (local $size i32)
+    (local $zAddr i32) (local $coeff i32)
+    (local.set $dend (i32.load offset=16 (local.get $state)))
+    (local.set $total (i32.load offset=24 (local.get $state)))
+    (local.set $restart (i32.load offset=28 (local.get $state)))
+    (local.set $entries (i32.load offset=32 (local.get $state)))
+    (local.set $single (i32.load offset=36 (local.get $state)))
+    (local.set $blocksW (i32.load offset=40 (local.get $state)))
+    (local.set $mcusX (i32.load offset=44 (local.get $state)))
+    (local.set $mode (i32.load offset=48 (local.get $state)))
+    (local.set $ss (i32.load offset=52 (local.get $state)))
+    (local.set $se (i32.load offset=56 (local.get $state)))
+    (local.set $al (i32.load offset=60 (local.get $state)))
+    (local.set $eob (i32.load offset=64 (local.get $state)))
+    (local.set $p1 (i32.shl (i32.const 1) (local.get $al)))
+    (local.set $m1 (i32.shl (i32.const -1) (local.get $al)))
+    (global.set $dpos (i32.load offset=12 (local.get $state)))
+    (global.set $dunit (i32.load offset=20 (local.get $state)))
+    (if (i32.eqz (i32.load offset=68 (local.get $state)))
+      (then
+        (call $pload (local.get $dend))
+        (i32.store offset=68 (local.get $state) (i32.const 1)))
+      (else
+        (global.set $dclean (i32.load (local.get $state)))
+        (global.set $dn (i32.load offset=4 (local.get $state)))
+        (global.set $dbit (i32.load offset=8 (local.get $state)))))
+    (block $fail
+      (block $units (loop $unit
+        (br_if $units (i32.ge_u (global.get $dunit) (local.get $until)))
+        (if (i32.and (i32.ne (local.get $restart) (i32.const 0)) (i32.ne (global.get $dunit) (i32.const 0))) (then
+          (if (i32.eqz (i32.rem_u (global.get $dunit) (local.get $restart))) (then
+            (br_if $fail (i32.eqz (call $patMarker (local.get $dend) (local.get $eob) (i32.const 0))))
+            (br_if $fail (i32.ge_u (i32.add (global.get $dpos) (i32.const 1)) (local.get $dend)))
+            (br_if $fail (i32.ne (i32.load8_u (global.get $dpos)) (i32.const 255)))
+            (br_if $fail (i32.ne (i32.load8_u offset=1 (global.get $dpos))
+              (i32.add (i32.const 208) (i32.and (i32.sub (i32.div_u (global.get $dunit) (local.get $restart)) (i32.const 1)) (i32.const 7)))))
+            (global.set $dpos (i32.add (global.get $dpos) (i32.const 2)))
+            (call $pload (local.get $dend))
+            (i64.store offset=72 (local.get $state) (i64.const 0))
+            (i64.store offset=80 (local.get $state) (i64.const 0))
+            (local.set $eob (i32.const -1))))))
+        (if (local.get $single)
+          (then (local.set $my (i32.div_u (global.get $dunit) (local.get $blocksW)))
+            (local.set $mx (i32.sub (global.get $dunit) (i32.mul (local.get $my) (local.get $blocksW)))))
+          (else (local.set $my (i32.div_u (global.get $dunit) (local.get $mcusX)))
+            (local.set $mx (i32.sub (global.get $dunit) (i32.mul (local.get $my) (local.get $mcusX))))))
+        (local.set $e (i32.const 0))
+        (block $entriesDone (loop $eLoop
+          (br_if $entriesDone (i32.eq (local.get $e) (local.get $entries)))
+          (local.set $entry (i32.add (i32.add (local.get $state) (i32.const 96)) (i32.mul (local.get $e) (i32.const 24))))
+          (local.set $h (i32.load (local.get $entry)))
+          (local.set $v (i32.load offset=4 (local.get $entry)))
+          (local.set $stride (i32.load offset=8 (local.get $entry)))
+          (local.set $dcT (i32.load offset=12 (local.get $entry)))
+          (local.set $acT (i32.load offset=16 (local.get $entry)))
+          (local.set $comp (i32.load offset=20 (local.get $entry)))
+          (local.set $pred (i32.add (i32.add (local.get $state) (i32.const 72)) (i32.shl (local.get $e) (i32.const 2))))
+          (local.set $base (i32.load (i32.add (local.get $bases) (i32.shl (local.get $comp) (i32.const 3)))))
+          (local.set $compRow0 (i32.load offset=4 (i32.add (local.get $bases) (i32.shl (local.get $comp) (i32.const 3)))))
+          (local.set $vv (i32.const 0))
+          (block $vDone (loop $vLoop
+            (br_if $vDone (i32.eq (local.get $vv) (local.get $v)))
+            (local.set $hh (i32.const 0))
+            (block $hDone (loop $hLoop
+              (br_if $hDone (i32.eq (local.get $hh) (local.get $h)))
+              (local.set $at (i32.add (local.get $base) (i32.shl
+                (i32.add
+                  (i32.mul (i32.sub (i32.add (i32.mul (local.get $my) (local.get $v)) (local.get $vv)) (local.get $compRow0)) (local.get $stride))
+                  (i32.add (i32.mul (local.get $mx) (local.get $h)) (local.get $hh)))
+                (i32.const 7))))
+              ;; Mode 0 (sequential DC+AC) or Mode 1 (progressive DC first) — fused 32-bit code+amplitude window
+              (if (i32.le_u (local.get $mode) (i32.const 1))
+                (then
+                  (local.set $zAddr (call $pwin (global.get $dclean) (global.get $dbit)))
+                  (local.set $coeff (i32.load16_u (i32.add (local.get $dcT) (i32.shl (i32.shr_u (local.get $zAddr) (i32.const 16)) (i32.const 1)))))
+                  (br_if $fail (i32.eqz (local.get $coeff)))
+                  (local.set $r (i32.shr_u (local.get $coeff) (i32.const 8)))
+                  (local.set $t (i32.and (local.get $coeff) (i32.const 255)))
+                  (br_if $fail (i32.gt_u (local.get $t) (i32.const 11)))
+                  (br_if $fail (i32.gt_u (i32.add (global.get $dbit) (i32.add (local.get $r) (local.get $t))) (i32.shl (global.get $dn) (i32.const 3))))
+                  (global.set $dbit (i32.add (global.get $dbit) (i32.add (local.get $r) (local.get $t))))
+                  (local.set $diff (i32.const 0))
+                  (if (local.get $t) (then
+                    (local.set $value (i32.shr_u (i32.shl (local.get $zAddr) (local.get $r)) (i32.sub (i32.const 32) (local.get $t))))
+                    (local.set $diff (call $extend (local.get $value) (local.get $t)))))
+                  (local.set $value (i32.add (i32.load (local.get $pred)) (local.get $diff)))
+                  (i32.store (local.get $pred) (local.get $value))
+                  (br_if $fail (i32.or (i32.gt_s (local.get $value) (i32.const 2047)) (i32.lt_s (local.get $value) (i32.const -2048))))
+                  (if (local.get $mode)
+                    (then
+                      (local.set $value (i32.shl (local.get $value) (local.get $al)))
+                      (br_if $fail (i32.or (i32.gt_s (local.get $value) (i32.const 2047)) (i32.lt_s (local.get $value) (i32.const -2048))))
+                      (i32.store16 (local.get $at) (local.get $value)))
+                    (else
+                      (i32.store16 (local.get $at) (local.get $value))
+                      (local.set $k (i32.const 1))
+                      (block $ac0Done (loop $ac0Loop
+                        (br_if $ac0Done (i32.gt_s (local.get $k) (i32.const 63)))
+                        (local.set $zAddr (call $pwin (global.get $dclean) (global.get $dbit)))
+                        (local.set $coeff (i32.load16_u (i32.add (local.get $acT) (i32.shl (i32.shr_u (local.get $zAddr) (i32.const 16)) (i32.const 1)))))
+                        (br_if $fail (i32.eqz (local.get $coeff)))
+                        (local.set $t (i32.shr_u (local.get $coeff) (i32.const 8)))
+                        (local.set $rs (i32.and (local.get $coeff) (i32.const 255)))
+                        (local.set $r (i32.shr_u (local.get $rs) (i32.const 4)))
+                        (local.set $size (i32.and (local.get $rs) (i32.const 15)))
+                        (if (i32.eqz (local.get $size)) (then
+                          (br_if $fail (i32.gt_u (i32.add (global.get $dbit) (local.get $t)) (i32.shl (global.get $dn) (i32.const 3))))
+                          (global.set $dbit (i32.add (global.get $dbit) (local.get $t)))
+                          (if (i32.lt_u (local.get $r) (i32.const 15)) (then
+                            (br_if $fail (local.get $r))
+                            (br $ac0Done)))
+                          (local.set $k (i32.add (local.get $k) (i32.const 16)))
+                          (br_if $fail (i32.gt_s (local.get $k) (i32.const 64)))
+                          (br $ac0Loop)))
+                        (local.set $k (i32.add (local.get $k) (local.get $r)))
+                        (br_if $fail (i32.gt_s (local.get $k) (i32.const 63)))
+                        (br_if $fail (i32.gt_u (local.get $size) (i32.const 10)))
+                        (br_if $fail (i32.gt_u (i32.add (global.get $dbit) (i32.add (local.get $t) (local.get $size))) (i32.shl (global.get $dn) (i32.const 3))))
+                        (global.set $dbit (i32.add (global.get $dbit) (i32.add (local.get $t) (local.get $size))))
+                        (local.set $value (i32.shr_u (i32.shl (local.get $zAddr) (local.get $t)) (i32.sub (i32.const 32) (local.get $size))))
+                        (local.set $value (call $extend (local.get $value) (local.get $size)))
+                        (br_if $fail (i32.or (i32.gt_s (local.get $value) (i32.const 1023)) (i32.lt_s (local.get $value) (i32.const -1023))))
+                        (i32.store16 (i32.add (local.get $at) (i32.shl (i32.load (i32.add (i32.add (global.get $DPARAMS) (i32.const 256)) (i32.shl (local.get $k) (i32.const 2)))) (i32.const 1))) (local.get $value))
+                        (local.set $k (i32.add (local.get $k) (i32.const 1)))
+                        (br $ac0Loop))))))
+                (else
+                  ;; Mode 2: progressive DC refine
+                  (if (i32.eq (local.get $mode) (i32.const 2))
+                    (then
+                      (local.set $value (call $preceive (i32.const 1)))
+                      (br_if $fail (i32.lt_s (local.get $value) (i32.const 0)))
+                      (if (local.get $value) (then
+                        (i32.store16 (local.get $at) (i32.or (i32.load16_s (local.get $at)) (local.get $p1))))))
+                    (else
+                      ;; Mode 3: progressive AC first
+                      (if (i32.eq (local.get $mode) (i32.const 3))
+                        (then
+                          (if (i32.gt_s (local.get $eob) (i32.const 0))
+                            (then (local.set $eob (i32.sub (local.get $eob) (i32.const 1))))
+                            (else
+                              (local.set $eob (i32.const -1))
+                              (local.set $k (local.get $ss))
+                              (block $ac3Done (loop $ac3Loop
+                                (br_if $ac3Done (i32.gt_s (local.get $k) (local.get $se)))
+                                (local.set $rs (call $pdecode (local.get $acT)))
+                                (br_if $fail (i32.lt_s (local.get $rs) (i32.const 0)))
+                                (local.set $r (i32.shr_u (local.get $rs) (i32.const 4)))
+                                (local.set $size (i32.and (local.get $rs) (i32.const 15)))
+                                (if (i32.eqz (local.get $size)) (then
+                                  (if (i32.lt_u (local.get $r) (i32.const 15)) (then
+                                    (local.set $value (i32.const 0))
+                                    (if (local.get $r) (then
+                                      (local.set $value (call $preceive (local.get $r)))
+                                      (br_if $fail (i32.lt_s (local.get $value) (i32.const 0)))))
+                                    (local.set $eob (i32.add (i32.sub (i32.shl (i32.const 1) (local.get $r)) (i32.const 1)) (local.get $value)))
+                                    (br $ac3Done)))
+                                  (local.set $k (i32.add (local.get $k) (i32.const 16)))
+                                  (br_if $fail (i32.gt_s (local.get $k) (i32.add (local.get $se) (i32.const 1))))
+                                  (br $ac3Loop)))
+                                (local.set $k (i32.add (local.get $k) (local.get $r)))
+                                (br_if $fail (i32.gt_s (local.get $k) (local.get $se)))
+                                (br_if $fail (i32.gt_u (local.get $size) (i32.const 10)))
+                                (local.set $value (call $preceive (local.get $size)))
+                                (br_if $fail (i32.lt_s (local.get $value) (i32.const 0)))
+                                (local.set $value (i32.shl (call $extend (local.get $value) (local.get $size)) (local.get $al)))
+                                (br_if $fail (i32.or (i32.gt_s (local.get $value) (i32.const 1023)) (i32.lt_s (local.get $value) (i32.const -1023))))
+                                (i32.store16 (i32.add (local.get $at) (i32.shl (i32.load (i32.add (i32.add (global.get $DPARAMS) (i32.const 256)) (i32.shl (local.get $k) (i32.const 2)))) (i32.const 1))) (local.get $value))
+                                (local.set $k (i32.add (local.get $k) (i32.const 1)))
+                                (br $ac3Loop))))))
+                        (else
+                          ;; Mode 4: progressive AC refine
+                          (local.set $k (local.get $ss))
+                          (if (i32.le_s (local.get $eob) (i32.const 0)) (then
+                            (local.set $eob (i32.const -1))
+                            (block $ac4Done (loop $ac4Loop
+                              (br_if $ac4Done (i32.gt_s (local.get $k) (local.get $se)))
+                              (local.set $rs (call $pdecode (local.get $acT)))
+                              (br_if $fail (i32.lt_s (local.get $rs) (i32.const 0)))
+                              (local.set $r (i32.shr_u (local.get $rs) (i32.const 4)))
+                              (local.set $size (i32.and (local.get $rs) (i32.const 15)))
+                              (local.set $value (i32.const 0))
+                              (if (local.get $size)
+                                (then
+                                  (br_if $fail (i32.ne (local.get $size) (i32.const 1)))
+                                  (local.set $t (call $preceive (i32.const 1)))
+                                  (br_if $fail (i32.lt_s (local.get $t) (i32.const 0)))
+                                  (local.set $value (select (local.get $p1) (local.get $m1) (local.get $t))))
+                                (else
+                                  (if (i32.ne (local.get $r) (i32.const 15)) (then
+                                    (local.set $t (i32.const 0))
+                                    (if (local.get $r) (then
+                                      (local.set $t (call $preceive (local.get $r)))
+                                      (br_if $fail (i32.lt_s (local.get $t) (i32.const 0)))))
+                                    (local.set $eob (i32.add (i32.shl (i32.const 1) (local.get $r)) (local.get $t)))
+                                    (br $ac4Done)))))
+                              (block $skipDone (loop $skipLoop
+                                (br_if $skipDone (i32.gt_s (local.get $k) (local.get $se)))
+                                (local.set $zAddr (i32.add (local.get $at) (i32.shl (i32.load (i32.add (i32.add (global.get $DPARAMS) (i32.const 256)) (i32.shl (local.get $k) (i32.const 2)))) (i32.const 1))))
+                                (local.set $coeff (i32.load16_s (local.get $zAddr)))
+                                (if (local.get $coeff)
+                                  (then
+                                    (local.set $t (call $preceive (i32.const 1)))
+                                    (br_if $fail (i32.lt_s (local.get $t) (i32.const 0)))
+                                    (if (i32.and (local.get $t) (i32.eqz (i32.and (local.get $coeff) (local.get $p1)))) (then
+                                      (i32.store16 (local.get $zAddr) (i32.add (local.get $coeff)
+                                        (select (local.get $p1) (local.get $m1) (i32.ge_s (local.get $coeff) (i32.const 0))))))))
+                                  (else
+                                    (local.set $r (i32.sub (local.get $r) (i32.const 1)))
+                                    (br_if $skipDone (i32.lt_s (local.get $r) (i32.const 0)))))
+                                (local.set $k (i32.add (local.get $k) (i32.const 1)))
+                                (br $skipLoop)))
+                              (br_if $fail (i32.or (i32.ge_s (local.get $r) (i32.const 0))
+                                (i32.and (i32.ne (local.get $value) (i32.const 0)) (i32.gt_s (local.get $k) (local.get $se)))))
+                              (if (local.get $value) (then
+                                (i32.store16 (i32.add (local.get $at) (i32.shl (i32.load (i32.add (i32.add (global.get $DPARAMS) (i32.const 256)) (i32.shl (local.get $k) (i32.const 2)))) (i32.const 1))) (local.get $value))))
+                              (local.set $k (i32.add (local.get $k) (i32.const 1)))
+                              (br $ac4Loop)))))
+                          (if (i32.gt_s (local.get $eob) (i32.const 0)) (then
+                            (block $remDone (loop $remLoop
+                              (br_if $remDone (i32.gt_s (local.get $k) (local.get $se)))
+                              (local.set $zAddr (i32.add (local.get $at) (i32.shl (i32.load (i32.add (i32.add (global.get $DPARAMS) (i32.const 256)) (i32.shl (local.get $k) (i32.const 2)))) (i32.const 1))))
+                              (local.set $coeff (i32.load16_s (local.get $zAddr)))
+                              (if (local.get $coeff) (then
+                                (local.set $t (call $preceive (i32.const 1)))
+                                (br_if $fail (i32.lt_s (local.get $t) (i32.const 0)))
+                                (if (i32.and (local.get $t) (i32.eqz (i32.and (local.get $coeff) (local.get $p1)))) (then
+                                  (i32.store16 (local.get $zAddr) (i32.add (local.get $coeff)
+                                    (select (local.get $p1) (local.get $m1) (i32.ge_s (local.get $coeff) (i32.const 0)))))))))
+                              (local.set $k (i32.add (local.get $k) (i32.const 1)))
+                              (br $remLoop)))
+                            (local.set $eob (i32.sub (local.get $eob) (i32.const 1)))))))))))
+              (local.set $hh (i32.add (local.get $hh) (i32.const 1)))
+              (br $hLoop)))
+            (local.set $vv (i32.add (local.get $vv) (i32.const 1)))
+            (br $vLoop)))
+          (local.set $e (i32.add (local.get $e) (i32.const 1)))
+          (br $eLoop)))
+        (global.set $dunit (i32.add (global.get $dunit) (i32.const 1)))
+        (br $unit)))
+      (if (i32.eq (global.get $dunit) (local.get $total)) (then
+        (br_if $fail (i32.eqz (call $patMarker (local.get $dend) (local.get $eob) (i32.const 1))))
+        (if (i32.lt_u (i32.add (global.get $dpos) (i32.const 1)) (local.get $dend)) (then
+          (if (i32.and (i32.eq (i32.load8_u (global.get $dpos)) (i32.const 255))
+                (i32.le_u (i32.sub (i32.load8_u offset=1 (global.get $dpos)) (i32.const 208)) (i32.const 7))) (then
+            (br_if $fail (i32.or (i32.eqz (local.get $restart)) (i32.rem_u (local.get $total) (local.get $restart))))
+            (br_if $fail (i32.ne (i32.load8_u offset=1 (global.get $dpos))
+              (i32.add (i32.const 208) (i32.and (i32.sub (i32.div_u (local.get $total) (local.get $restart)) (i32.const 1)) (i32.const 7)))))
+            (global.set $dpos (i32.add (global.get $dpos) (i32.const 2)))
+            (block $fdone (loop $ffill
+              (br_if $fdone (i32.ge_u (i32.add (global.get $dpos) (i32.const 1)) (local.get $dend)))
+              (br_if $fdone (i32.ne (i32.load8_u (global.get $dpos)) (i32.const 255)))
+              (br_if $fdone (i32.ne (i32.load8_u offset=1 (global.get $dpos)) (i32.const 255)))
+              (global.set $dpos (i32.add (global.get $dpos) (i32.const 1)))
+              (br $ffill)))))))
+        (br_if $fail (i32.ne (global.get $dpos) (local.get $dend)))))
+      (i32.store (local.get $state) (global.get $dclean))
+      (i32.store offset=4 (local.get $state) (global.get $dn))
+      (i32.store offset=8 (local.get $state) (global.get $dbit))
+      (i32.store offset=12 (local.get $state) (global.get $dpos))
+      (i32.store offset=20 (local.get $state) (global.get $dunit))
+      (i32.store offset=64 (local.get $state) (local.get $eob))
+      (return (i32.const 1)))
+    (i32.const 0))
+
   ;; Packs one component's decoded band ($rows block rows, $width active blocks per row, $stride blocks per row in $src):
   ;; copies each block's DC to $dcOut, increments $nat[0..63] for nonzero coefficients, writes per-block nonzero counts
   ;; to $countsOut, and writes nonzero positions and values to $atOut and $levelsOut. Returns total nonzeros written.
@@ -1016,13 +1631,13 @@
 
   ;; jbrd Brotli's literal model (brotli.mjs literalModel), inside OUT: up to 64 histograms of 256 counts, the pair
   ;; gains, each cluster's bits, whether it lives and the cluster each histogram is in.
-  (global $LHIST i32 (i32.const 5853184))
-  (global $LGAINS i32 (i32.const 5918720))
-  (global $LBITS i32 (i32.const 5951488))
-  (global $LALIVE i32 (i32.const 5952000))
-  (global $LOWNER i32 (i32.const 5952064))
+  (global $LHIST (mut i32) (i32.const 5853184))
+  (global $LGAINS (mut i32) (i32.const 5918720))
+  (global $LBITS (mut i32) (i32.const 5951488))
+  (global $LALIVE (mut i32) (i32.const 5952000))
+  (global $LOWNER (mut i32) (i32.const 5952064))
   ;; A row of zeros, cleared by literalClusters (other phases use this region).
-  (global $LZERO i32 (i32.const 5952320))
+  (global $LZERO (mut i32) (i32.const 5952320))
   (func $lrow (param $i i32) (result i32) (i32.add (global.get $LHIST) (i32.shl (local.get $i) (i32.const 10))))
   (func $lbits (param $i i32) (result f64) (f64.load (i32.add (global.get $LBITS) (i32.shl (local.get $i) (i32.const 3)))))
   ;; brotli.mjs histogramBits of histogram i, or of i merged with j (j -1): the terms it adds, in symbol order.
@@ -1040,7 +1655,7 @@
         (local.set $total (f64.add (local.get $total) (f64.convert_i32_u (local.get $f))))
         (local.set $bits (f64.sub (local.get $bits)
           (if (result f64) (i32.lt_u (local.get $f) (i32.const 65536))
-            (then (f64.load (i32.shl (local.get $f) (i32.const 3))))
+            (then (f64.load (i32.add (global.get $TABLE) (i32.shl (local.get $f) (i32.const 3)))))
             (else (call $pop (f64.convert_i32_u (local.get $f)))))))
         (local.set $used (i32.add (local.get $used) (i32.const 1)))))
       (local.set $a (i32.add (local.get $a) (i32.const 4)))
@@ -1125,7 +1740,7 @@
   ;; value below 64 and is all zeros between calls (the parser, whose input may reach it, clears it); the touched
   ;; entries are listed at $CUNIQUE, the tokens of 64 or more at $CLARGE (context, value), in order (jpeg-kernels.mjs
   ;; puts both past the call's contexts, and clears them after).
-  (global $CTAB i32 (i32.const 7426048))
+  (global $CTAB (mut i32) (i32.const 7426048))
   (func (export "countFilled") (param $n i32) (param $CUNIQUE i32) (param $CLARGE i32) (result i32)
     (local $i i32) (local $ctx i32) (local $value i32) (local $at i32) (local $m i32) (local $large i32) (local $count i32)
     (block $done (loop $tokens
@@ -1184,156 +1799,92 @@
       (local.set $h (i32.add (local.get $h) (i32.const 1)))
       (br $histograms))))
 
-  ;; ans.mjs writeModularAnsHistograms's encoder over n tokens at $tokens (u32: histogram << 16 | raw bits << 9 |
-  ;; symbol) and their raw values at $extras, with the histograms' tables at HISTOGRAMS (counts, starts, reverse and
-  ;; the token reciprocals of recips). The backward pass: each token's emitted state word at $emitted (flagged by bit
-  ;; 15 of its token), the final state kept for mwrite; returns the bits, the state and raw bits included.
-  (global $mstate (mut i32) (i32.const 0))
-  (func (export "mbits") (param $n i32) (param $tokens i32) (param $emitted i32) (result i32)
-    (local $i i32) (local $at i32) (local $word i32) (local $table i32) (local $symbol i32) (local $freq i32)
-    (local $state i32) (local $q i32) (local $bits i32)
-    (local.set $state (i32.const 1245184)) (local.set $bits (i32.const 32)) (local.set $i (local.get $n))
-    (block $done (loop $back
-      (br_if $done (i32.eqz (local.get $i)))
-      (local.set $i (i32.sub (local.get $i) (i32.const 1)))
-      (local.set $at (i32.add (local.get $tokens) (i32.shl (local.get $i) (i32.const 2))))
-      (local.set $word (i32.and (i32.load (local.get $at)) (i32.const 0xffff7fff)))
-      (local.set $table (i32.add (global.get $HISTOGRAMS) (i32.mul (i32.shr_u (local.get $word) (i32.const 16)) (i32.const 12576))))
-      (local.set $symbol (i32.and (local.get $word) (i32.const 511)))
-      (local.set $freq (i32.load16_u (i32.add (local.get $table) (i32.shl (local.get $symbol) (i32.const 1)))))
-      (local.set $bits (i32.add (local.get $bits) (i32.and (i32.shr_u (local.get $word) (i32.const 9)) (i32.const 63))))
-      (if (i32.ge_u (i32.shr_u (local.get $state) (i32.const 20)) (local.get $freq)) (then
-        (local.set $bits (i32.add (local.get $bits) (i32.const 16)))
-        (i32.store16 (i32.add (local.get $emitted) (i32.shl (local.get $i) (i32.const 1))) (local.get $state))
-        (local.set $word (i32.or (local.get $word) (i32.const 32768)))
-        (local.set $state (i32.shr_u (local.get $state) (i32.const 16)))))
-      (i32.store (local.get $at) (local.get $word))
-      ;; state / freq by the frequency's reciprocal (recips): exact for a state below 2^32 and a frequency up to 4096.
-      (local.set $q (i32.wrap_i64 (i64.shr_u (i64.mul (i64.extend_i32_u (local.get $state))
-        (i64.load (i32.add (i32.add (local.get $table) (i32.const 10528)) (i32.shl (local.get $symbol) (i32.const 3))))) (i64.const 44))))
-      (local.set $state (i32.add (i32.shl (local.get $q) (i32.const 12))
-        (i32.load16_u (i32.add (i32.add (local.get $table) (i32.const 1040))
-          (i32.shl (i32.sub (i32.add (i32.load16_u (i32.add (i32.add (local.get $table) (i32.const 512)) (i32.shl (local.get $symbol) (i32.const 1))))
-            (local.get $state)) (i32.mul (local.get $q) (local.get $freq))) (i32.const 1))))))
-      (br $back)))
-    (global.set $mstate (local.get $state))
-    (local.get $bits))
-
-  ;; After mbits: the final state (32 bits), then each token's state word when flagged and its raw bits, after `pending`
-  ;; bits (`acc`). Returns the whole bytes written at OUT; the bits left over go to SCRATCH (value, then count).
-  (func (export "mwrite") (param $n i32) (param $tokens i32) (param $extras i32) (param $emitted i32) (param $acc i32) (param $pending i32) (result i32)
-    (local $i i32) (local $word i32) (local $raw i32)
-    (global.set $acc (i64.extend_i32_u (local.get $acc))) (global.set $count (local.get $pending)) (global.set $at (global.get $OUT))
-    (call $put (i32.const 16) (i32.and (global.get $mstate) (i32.const 65535)))
-    (call $put (i32.const 16) (i32.shr_u (global.get $mstate) (i32.const 16)))
-    (block $written (loop $forward
-      (br_if $written (i32.eq (local.get $i) (local.get $n)))
-      (local.set $word (i32.load (i32.add (local.get $tokens) (i32.shl (local.get $i) (i32.const 2)))))
-      (if (i32.and (local.get $word) (i32.const 32768))
-        (then (call $put (i32.const 16) (i32.load16_u (i32.add (local.get $emitted) (i32.shl (local.get $i) (i32.const 1)))))))
-      (local.set $raw (i32.and (i32.shr_u (local.get $word) (i32.const 9)) (i32.const 63)))
-      (if (local.get $raw)
-        (then (call $put (local.get $raw) (i32.load (i32.add (local.get $extras) (i32.shl (local.get $i) (i32.const 2)))))))
-      (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (br $forward)))
-    (call $tail))
-
-  ;; mbits's tokens from a plan's tags (leaf slot << 16 | raw bits << 9 | symbol) copied to $at: each slot through the
-  ;; plan's histogram map ($map, u16, or none when 0) plus the plan's first histogram.
-  (func (export "mtags") (param $at i32) (param $n i32) (param $map i32) (param $offset i32)
-    (local $end i32) (local $tag i32) (local $slot i32)
-    (local.set $end (i32.add (local.get $at) (i32.shl (local.get $n) (i32.const 2))))
-    (block $done (loop $tag
-      (br_if $done (i32.eq (local.get $at) (local.get $end)))
-      (local.set $tag (i32.load (local.get $at)))
-      (local.set $slot (i32.shr_u (local.get $tag) (i32.const 16)))
-      (if (local.get $map) (then (local.set $slot (i32.load16_u (i32.add (local.get $map) (i32.shl (local.get $slot) (i32.const 1)))))))
-      (i32.store (local.get $at) (i32.or (i32.shl (i32.add (local.get $slot) (local.get $offset)) (i32.const 16))
-        (i32.and (local.get $tag) (i32.const 32767))))
-      (local.set $at (i32.add (local.get $at) (i32.const 4)))
-      (br $tag))))
-
-  ;; clusterTokenCounts' seed loop for every used context in order (JS1): its own histogram under the cluster
-  ;; configuration (the small counts through $tok, then the larger values' tokens from $lpairs between $loff[t] and
-  ;; $loff[t + 1], a token past 63 ignored as a Uint32Array of 64 ignores it), its entropy bits, the least increase
-  ;; (seedBest), then a new cluster or a merge as entropy.mjs decides; each cluster's row, bits and terms are kept as
-  ;; row() keeps them. Each own histogram goes to $owns + 256 t and its cluster's index to $assign + 4 t. The count of
-  ;; clusters is the result. $k0: the clusters already seeded (their rows, bits and terms loaded), so the loop runs in
-  ;; chunks of contexts with the clusters one call gives the next.
+  ;; clusterTokenCounts' seed loop for every used context in order (JS1): when $reuse is 0, reads raw $small/$loff/$lpairs
+  ;; and writes sparse $runs/$offs/$ownBitsOut; when $reuse is nonzero, reads cached $runs/$offs/$ownBitsOut directly.
   (func (export "seedAll") (param $n i32) (param $small i32) (param $loff i32) (param $lpairs i32) (param $tok i32)
-    (param $seeds i32) (param $threshold f64) (param $runs i32) (param $offs i32) (param $assign i32) (param $k0 i32) (result i32)
+    (param $seeds i32) (param $threshold f64) (param $runs i32) (param $offs i32) (param $ownBitsBuf i32) (param $assign i32) (param $k0 i32) (param $reuse i32) (result i32)
     (local $r i32) (local $t i32) (local $k i32) (local $s i32) (local $c i32) (local $tk i32) (local $i i32) (local $end i32) (local $row i32)
-    (local $best i32) (local $total f64) (local $bits f64) (local $ownBits f64) (local $f f64) (local $at i32)
+    (local $best i32) (local $total f64) (local $bits f64) (local $ownBits f64) (local $f f64) (local $term f64) (local $at i32) (local $ownMask i64)
     (local.set $k (local.get $k0))
     (block $contexts (loop $context
       (br_if $contexts (i32.eq (local.get $t) (local.get $n)))
-      (i32.store (i32.add (local.get $offs) (i32.shl (local.get $t) (i32.const 2))) (local.get $r))
-      (local.set $s (i32.const 0))
-      (block $zeroed (loop $zero
-        (br_if $zeroed (i32.eq (local.get $s) (i32.const 256)))
-        (v128.store (i32.add (global.get $OWN) (local.get $s)) (v128.const i64x2 0 0))
-        (local.set $s (i32.add (local.get $s) (i32.const 16)))
-        (br $zero)))
-      (local.set $s (i32.const 0))
-      (block $smalls (loop $small
-        (br_if $smalls (i32.eq (local.get $s) (i32.const 64)))
-        (local.set $c (i32.load (i32.add (local.get $small) (i32.shl (i32.add (i32.shl (local.get $t) (i32.const 6)) (local.get $s)) (i32.const 2)))))
-        (if (local.get $c) (then
-          (local.set $tk (i32.load (i32.add (local.get $tok) (i32.shl (local.get $s) (i32.const 2)))))
-          (if (i32.lt_u (local.get $tk) (i32.const 64)) (then
-            (local.set $at (i32.add (global.get $OWN) (i32.shl (local.get $tk) (i32.const 2))))
-            (i32.store (local.get $at) (i32.add (i32.load (local.get $at)) (local.get $c)))))))
-        (local.set $s (i32.add (local.get $s) (i32.const 1)))
-        (br $small)))
-      (local.set $i (i32.load (i32.add (local.get $loff) (i32.shl (local.get $t) (i32.const 2)))))
-      (local.set $end (i32.load (i32.add (local.get $loff) (i32.shl (i32.add (local.get $t) (i32.const 1)) (i32.const 2)))))
-      (block $larges (loop $large
-        (br_if $larges (i32.ge_u (local.get $i) (local.get $end)))
-        (local.set $tk (i32.load (i32.add (local.get $lpairs) (i32.shl (local.get $i) (i32.const 3)))))
-        (if (i32.lt_u (local.get $tk) (i32.const 64)) (then
-          (local.set $at (i32.add (global.get $OWN) (i32.shl (local.get $tk) (i32.const 2))))
-          (i32.store (local.get $at) (i32.add (i32.load (local.get $at)) (i32.load offset=4 (i32.add (local.get $lpairs) (i32.shl (local.get $i) (i32.const 3))))))))
-        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-        (br $large)))
-      ;; Its (symbol, count) runs for the caller, and entropyBits: the total and each population in symbol order. A zero
-      ;; count adds exactly 0 to both sums (the table's entry for 0 is 0), so only the others are summed.
-      (local.set $s (i32.const 0)) (local.set $total (f64.const 0)) (local.set $bits (f64.const 0))
-      (block $entropied (loop $entropy
-        (br_if $entropied (i32.eq (local.get $s) (i32.const 256)))
-        (local.set $c (i32.load (i32.add (global.get $OWN) (local.get $s))))
-        (if (local.get $c) (then
-          (i32.store (i32.add (local.get $runs) (i32.shl (local.get $r) (i32.const 3))) (i32.shr_u (local.get $s) (i32.const 2)))
-          (i32.store offset=4 (i32.add (local.get $runs) (i32.shl (local.get $r) (i32.const 3))) (local.get $c))
-          (local.set $r (i32.add (local.get $r) (i32.const 1)))
-          (local.set $f (f64.convert_i32_u (local.get $c)))
-          (local.set $total (f64.add (local.get $total) (local.get $f)))
-          (local.set $bits (f64.sub (local.get $bits) (if (result f64) (f64.lt (local.get $f) (f64.const 65536)) (then (f64.load (i32.shl (i32.trunc_f64_u (local.get $f)) (i32.const 3)))) (else (call $pop (local.get $f))))))))
-        (local.set $s (i32.add (local.get $s) (i32.const 4)))
-        (br $entropy)))
-      (local.set $ownBits (f64.add (local.get $bits) (call $pop (local.get $total))))
-      (local.set $best (call $seedBest (local.get $k) (local.get $ownBits)))
+      (memory.fill (global.get $OWN) (i32.const 0) (i32.const 256))
+      (local.set $ownMask (i64.const 0)) (local.set $total (f64.const 0))
+      (if (local.get $reuse)
+        (then
+          (local.set $i (i32.load (i32.add (local.get $offs) (i32.shl (local.get $t) (i32.const 2)))))
+          (local.set $end (i32.load (i32.add (local.get $offs) (i32.shl (i32.add (local.get $t) (i32.const 1)) (i32.const 2)))))
+          (block $loaded (loop $load
+            (br_if $loaded (i32.ge_u (local.get $i) (local.get $end)))
+            (local.set $s (i32.load (i32.add (local.get $runs) (i32.shl (local.get $i) (i32.const 3)))))
+            (local.set $c (i32.load offset=4 (i32.add (local.get $runs) (i32.shl (local.get $i) (i32.const 3)))))
+            (i32.store (i32.add (global.get $OWN) (i32.shl (local.get $s) (i32.const 2))) (local.get $c))
+            (local.set $ownMask (i64.or (local.get $ownMask) (i64.shl (i64.const 1) (i64.extend_i32_u (local.get $s)))))
+            (local.set $f (f64.convert_i32_u (local.get $c)))
+            (local.set $total (f64.add (local.get $total) (local.get $f)))
+            (f64.store (i32.add (global.get $NONZERO) (i32.shl (local.get $s) (i32.const 3)))
+              (if (result f64) (i32.lt_u (local.get $c) (i32.const 65536)) (then (f64.load (i32.add (global.get $TABLE) (i32.shl (local.get $c) (i32.const 3))))) (else (call $popEst (local.get $f)))))
+            (local.set $i (i32.add (local.get $i) (i32.const 1)))
+            (br $load)))
+          (local.set $ownBits (f64.load (i32.add (local.get $ownBitsBuf) (i32.shl (local.get $t) (i32.const 3))))))
+        (else
+          (i32.store (i32.add (local.get $offs) (i32.shl (local.get $t) (i32.const 2))) (local.get $r))
+          (local.set $s (i32.const 0))
+          (block $smalls (loop $small
+            (br_if $smalls (i32.eq (local.get $s) (i32.const 64)))
+            (local.set $c (i32.load (i32.add (local.get $small) (i32.shl (i32.add (i32.shl (local.get $t) (i32.const 6)) (local.get $s)) (i32.const 2)))))
+            (if (local.get $c) (then
+              (local.set $tk (i32.load (i32.add (local.get $tok) (i32.shl (local.get $s) (i32.const 2)))))
+              (if (i32.lt_u (local.get $tk) (i32.const 64)) (then
+                (local.set $at (i32.add (global.get $OWN) (i32.shl (local.get $tk) (i32.const 2))))
+                (i32.store (local.get $at) (i32.add (i32.load (local.get $at)) (local.get $c)))))))
+            (local.set $s (i32.add (local.get $s) (i32.const 1)))
+            (br $small)))
+          (local.set $i (i32.load (i32.add (local.get $loff) (i32.shl (local.get $t) (i32.const 2)))))
+          (local.set $end (i32.load (i32.add (local.get $loff) (i32.shl (i32.add (local.get $t) (i32.const 1)) (i32.const 2)))))
+          (block $larges (loop $large
+            (br_if $larges (i32.ge_u (local.get $i) (local.get $end)))
+            (local.set $tk (i32.load (i32.add (local.get $lpairs) (i32.shl (local.get $i) (i32.const 3)))))
+            (if (i32.lt_u (local.get $tk) (i32.const 64)) (then
+              (local.set $at (i32.add (global.get $OWN) (i32.shl (local.get $tk) (i32.const 2))))
+              (i32.store (local.get $at) (i32.add (i32.load (local.get $at)) (i32.load offset=4 (i32.add (local.get $lpairs) (i32.shl (local.get $i) (i32.const 3))))))))
+            (local.set $i (i32.add (local.get $i) (i32.const 1)))
+            (br $large)))
+          (local.set $s (i32.const 0)) (local.set $bits (f64.const 0))
+          (block $entropied (loop $entropy
+            (br_if $entropied (i32.eq (local.get $s) (i32.const 256)))
+            (local.set $c (i32.load (i32.add (global.get $OWN) (local.get $s))))
+            (if (local.get $c) (then
+              (local.set $tk (i32.shr_u (local.get $s) (i32.const 2)))
+              (i32.store (i32.add (local.get $runs) (i32.shl (local.get $r) (i32.const 3))) (local.get $tk))
+              (i32.store offset=4 (i32.add (local.get $runs) (i32.shl (local.get $r) (i32.const 3))) (local.get $c))
+              (local.set $r (i32.add (local.get $r) (i32.const 1)))
+              (local.set $ownMask (i64.or (local.get $ownMask) (i64.shl (i64.const 1) (i64.extend_i32_u (local.get $tk)))))
+              (local.set $f (f64.convert_i32_u (local.get $c)))
+              (local.set $total (f64.add (local.get $total) (local.get $f)))
+              (local.set $term (if (result f64) (i32.lt_u (local.get $c) (i32.const 65536)) (then (f64.load (i32.add (global.get $TABLE) (i32.shl (local.get $c) (i32.const 3))))) (else (call $pop (local.get $f)))))
+              (f64.store (i32.add (global.get $NONZERO) (i32.shl (local.get $tk) (i32.const 3))) (local.get $term))
+              (local.set $bits (f64.sub (local.get $bits) (local.get $term)))))
+            (local.set $s (i32.add (local.get $s) (i32.const 4)))
+            (br $entropy)))
+          (local.set $ownBits (f64.add (local.get $bits) (call $pop (local.get $total))))
+          (if (local.get $ownBitsBuf) (then (f64.store (i32.add (local.get $ownBitsBuf) (i32.shl (local.get $t) (i32.const 3))) (local.get $ownBits))))))
+      (local.set $best (call $seedBest (local.get $k) (local.get $ownBits) (local.get $ownMask) (local.get $total)))
       (if (i32.or (i32.lt_s (local.get $best) (i32.const 0))
             (i32.and (i32.lt_s (local.get $k) (local.get $seeds)) (f64.gt (f64.load (global.get $SCRATCH)) (local.get $threshold))))
         (then
-          ;; A new cluster: its row is OWN.
           (local.set $row (call $row (local.get $k)))
-          (local.set $s (i32.const 0))
-          (block $copied (loop $copy
-            (br_if $copied (i32.eq (local.get $s) (i32.const 256)))
-            (v128.store (i32.add (local.get $row) (local.get $s)) (v128.load (i32.add (global.get $OWN) (local.get $s))))
-            (local.set $s (i32.add (local.get $s) (i32.const 16)))
-            (br $copy)))
+          (memory.copy (local.get $row) (global.get $OWN) (i32.const 256))
           (f64.store (i32.add (global.get $BITS) (i32.shl (local.get $k) (i32.const 3))) (local.get $ownBits))
           (drop (call $terms (local.get $k)))
           (i32.store (i32.add (local.get $assign) (i32.shl (local.get $t) (i32.const 2))) (local.get $k))
           (local.set $k (i32.add (local.get $k) (i32.const 1))))
         (else
-          ;; A merge: the row gains OWN; termsGained also returns entropyBits, without another population pass.
-          (f64.store (i32.add (global.get $BITS) (i32.shl (local.get $best) (i32.const 3))) (call $termsGained (local.get $best)))
+          (f64.store (i32.add (global.get $BITS) (i32.shl (local.get $best) (i32.const 3))) (call $termsCore (local.get $best) (i32.const 1)))
           (i32.store (i32.add (local.get $assign) (i32.shl (local.get $t) (i32.const 2))) (local.get $best))))
       (local.set $t (i32.add (local.get $t) (i32.const 1)))
       (br $context)))
-    (i32.store (i32.add (local.get $offs) (i32.shl (local.get $n) (i32.const 2))) (local.get $r))
+    (if (i32.eqz (local.get $reuse)) (then (i32.store (i32.add (local.get $offs) (i32.shl (local.get $n) (i32.const 2))) (local.get $r))))
     (local.get $k))
 
   ;; clusterTokenCounts' configuration choice for one histogram on the ANS path (JS1): for each candidate (split, msb,
@@ -1361,25 +1912,40 @@
   ;; msb, lsb, splitToken) into $slots tokens at $tokens (zeroed first; a token past them only counts toward $splitLast,
   ;; the largest token), and their raw bits, summed in value order.
   (global $splitLast (mut i32) (i32.const 0))
-  (func $split (param $values i32) (param $weights i32) (param $count i32) (param $cand i32) (param $tokens i32) (param $slots i32) (result f64)
+  (func $prepExpMant (param $values i32) (param $count i32) (param $exps i32) (param $mants i32)
+    (local $i i32) (local $v i32) (local $n i32)
+    (block $done (loop $next
+      (br_if $done (i32.eq (local.get $i) (local.get $count)))
+      (local.set $v (i32.load (i32.add (local.get $values) (i32.shl (local.get $i) (i32.const 2)))))
+      (if (local.get $v)
+        (then
+          (local.set $n (call $floorLog2 (local.get $v)))
+          (i32.store (i32.add (local.get $exps) (i32.shl (local.get $i) (i32.const 2))) (local.get $n))
+          (i32.store (i32.add (local.get $mants) (i32.shl (local.get $i) (i32.const 2))) (i32.sub (local.get $v) (i32.shl (i32.const 1) (local.get $n)))))
+        (else
+          (i32.store (i32.add (local.get $exps) (i32.shl (local.get $i) (i32.const 2))) (i32.const 0))
+          (i32.store (i32.add (local.get $mants) (i32.shl (local.get $i) (i32.const 2))) (i32.const 0))))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br $next))))
+  (func $split (param $values i32) (param $weights i32) (param $exps i32) (param $mants i32) (param $count i32) (param $cand i32) (param $tokens i32) (param $slots i32) (result f64)
     (local $i i32) (local $v i32) (local $w i32) (local $token i32) (local $n i32) (local $m i32) (local $split i32) (local $msb i32)
-    (local $lsb i32) (local $splitToken i32) (local $both i32) (local $raw f64) (local $last i32)
+    (local $lsb i32) (local $splitToken i32) (local $both i32) (local $lowMask i32) (local $raw f64) (local $last i32)
     (local.set $split (i32.load (local.get $cand))) (local.set $msb (i32.load offset=4 (local.get $cand)))
     (local.set $lsb (i32.load offset=8 (local.get $cand))) (local.set $splitToken (i32.load offset=12 (local.get $cand)))
     (local.set $both (i32.add (local.get $msb) (local.get $lsb)))
-    (block $cleared (loop $clear (br_if $cleared (i32.eq (local.get $i) (i32.shl (local.get $slots) (i32.const 2))))
-      (i32.store (i32.add (local.get $tokens) (local.get $i)) (i32.const 0)) (local.set $i (i32.add (local.get $i) (i32.const 4))) (br $clear)))
-    (local.set $i (i32.const 0))
+    (local.set $lowMask (i32.sub (i32.shl (i32.const 1) (local.get $lsb)) (i32.const 1)))
+    (memory.fill (local.get $tokens) (i32.const 0) (i32.shl (local.get $slots) (i32.const 2)))
     (block $done (loop $value (br_if $done (i32.eq (local.get $i) (local.get $count)))
       (local.set $v (i32.load (i32.add (local.get $values) (i32.shl (local.get $i) (i32.const 2)))))
       (local.set $w (i32.load (i32.add (local.get $weights) (i32.shl (local.get $i) (i32.const 2)))))
       (local.set $token (local.get $v))
       (if (i32.ge_u (local.get $v) (local.get $splitToken)) (then
-        (local.set $n (call $floorLog2 (local.get $v))) (local.set $m (i32.sub (local.get $v) (i32.shl (i32.const 1) (local.get $n))))
+        (local.set $n (i32.load (i32.add (local.get $exps) (i32.shl (local.get $i) (i32.const 2)))))
+        (local.set $m (i32.load (i32.add (local.get $mants) (i32.shl (local.get $i) (i32.const 2)))))
         (local.set $token (i32.add (local.get $splitToken) (i32.or (i32.or
           (i32.shl (i32.sub (local.get $n) (local.get $split)) (local.get $both))
           (i32.shl (i32.shr_s (local.get $m) (i32.sub (local.get $n) (local.get $msb))) (local.get $lsb)))
-          (i32.and (local.get $m) (i32.sub (i32.shl (i32.const 1) (local.get $lsb)) (i32.const 1))))))
+          (i32.and (local.get $m) (local.get $lowMask)))))
         (local.set $raw (f64.add (local.get $raw) (f64.mul (f64.convert_i32_u (local.get $w)) (f64.convert_i32_s (i32.sub (local.get $n) (local.get $both))))))))
       (if (i32.lt_u (local.get $token) (local.get $slots)) (then
         (i32.store (i32.add (local.get $tokens) (i32.shl (local.get $token) (i32.const 2)))
@@ -1388,50 +1954,53 @@
       (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $value)))
     (global.set $splitLast (local.get $last))
     (local.get $raw))
-  ;; ans.mjs histogramCost's price of $slots tokens at $tokens (u32) under (split, msb): normalise to 4,096 into $counts
-  ;; (u16, $slots of them), writeUintConfig's bits, distributionLength(counts, true) and expectedDataBits from $symbolBits,
-  ;; summed as (header + distribution) + data. priceConfigs and priceEvery price through it.
+  ;; ans.mjs histogramCost's price of $slots tokens at $tokens (u32) under (split, msb): active-symbol tracking in
+  ;; $counts + 512 (nzIdx: 256*i32, nzF4096: 256*f64; total scratch at $counts = 3584 bytes).
   (func $histCost (param $tokens i32) (param $slots i32) (param $split i32) (param $msb i32) (param $counts i32) (param $symbolBits i32) (result f64)
-    (local $i i32) (local $w i32) (local $m i32) (local $total f64) (local $last i32) (local $sum i32) (local $f f64) (local $x f64)
+    (local $i i32) (local $j i32) (local $w i32) (local $m i32) (local $total f64) (local $last i32) (local $sum i32) (local $f f64) (local $x f64)
     (local $r f64) (local $dir i32) (local $chosen i32) (local $error f64) (local $cand2 f64) (local $length i32) (local $used i32)
     (local $first i32) (local $second i32) (local $omit i32) (local $bits f64) (local $omitLog i32) (local $own i32) (local $end i32)
-    (local $data f64) (local $header f64) (local $logAlphabet i32)
-      ;; normalise.
+    (local $data f64) (local $header f64) (local $logAlphabet i32) (local $nzIdx i32) (local $nzF i32) (local $nzLen i32) (local $dirF f64)
+    (local.set $nzIdx (i32.add (local.get $counts) (i32.const 512)))
+    (local.set $nzF (i32.add (local.get $counts) (i32.const 1536)))
+    ;; normalise: collect active nonzero symbols once.
     (local.set $total (f64.const 0)) (local.set $last (i32.const 0)) (local.set $i (i32.const 0))
     (block $totalled (loop $tot (br_if $totalled (i32.eq (local.get $i) (local.get $slots)))
-      (local.set $f (f64.convert_i32_u (i32.load (i32.add (local.get $tokens) (i32.shl (local.get $i) (i32.const 2))))))
-      (local.set $total (f64.add (local.get $total) (local.get $f)))
-      (if (f64.ne (local.get $f) (f64.const 0)) (then (local.set $last (i32.add (local.get $i) (i32.const 1)))))
+      (local.set $w (i32.load (i32.add (local.get $tokens) (i32.shl (local.get $i) (i32.const 2)))))
+      (if (local.get $w) (then
+        (local.set $f (f64.convert_i32_u (local.get $w)))
+        (local.set $total (f64.add (local.get $total) (local.get $f)))
+        (local.set $last (i32.add (local.get $i) (i32.const 1)))
+        (i32.store (i32.add (local.get $nzIdx) (i32.shl (local.get $nzLen) (i32.const 2))) (local.get $i))
+        (f64.store (i32.add (local.get $nzF) (i32.shl (local.get $nzLen) (i32.const 3))) (f64.mul (local.get $f) (f64.const 4096)))
+        (local.set $nzLen (i32.add (local.get $nzLen) (i32.const 1)))))
       (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $tot)))
     (local.set $length (select (local.get $last) (i32.const 1) (local.get $last)))
-    (local.set $i (i32.const 0))
-    (block $zeroed (loop $zero (br_if $zeroed (i32.eq (local.get $i) (local.get $length)))
-      (i32.store16 (i32.add (local.get $counts) (i32.shl (local.get $i) (i32.const 1))) (i32.const 0)) (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $zero)))
-    (if (f64.eq (local.get $total) (f64.const 0)) (then (i32.store16 (local.get $counts) (i32.const 4096)))
+    (memory.fill (local.get $counts) (i32.const 0) (i32.shl (local.get $length) (i32.const 1)))
+    (if (i32.eqz (local.get $nzLen)) (then (i32.store16 (local.get $counts) (i32.const 4096)))
     (else
-      (local.set $sum (i32.const 0)) (local.set $i (i32.const 0))
-      (block $rounded (loop $round (br_if $rounded (i32.eq (local.get $i) (local.get $last)))
-        (local.set $f (f64.convert_i32_u (i32.load (i32.add (local.get $tokens) (i32.shl (local.get $i) (i32.const 2))))))
-        (if (f64.ne (local.get $f) (f64.const 0)) (then
-          (local.set $x (f64.div (f64.mul (local.get $f) (f64.const 4096)) (local.get $total)))
-          (local.set $r (f64.floor (local.get $x)))
-          (if (f64.ge (f64.sub (local.get $x) (local.get $r)) (f64.const 0.5)) (then (local.set $r (f64.add (local.get $r) (f64.const 1)))))
-          (if (f64.lt (local.get $r) (f64.const 1)) (then (local.set $r (f64.const 1))))
-          (i32.store16 (i32.add (local.get $counts) (i32.shl (local.get $i) (i32.const 1))) (i32.trunc_f64_u (local.get $r)))
-          ;; sum += counts[i]: the stored Uint16 value.
-          (local.set $sum (i32.add (local.get $sum) (i32.load16_u (i32.add (local.get $counts) (i32.shl (local.get $i) (i32.const 1))))))))
-        (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $round)))
+      (local.set $sum (i32.const 0)) (local.set $j (i32.const 0))
+      (block $rounded (loop $round (br_if $rounded (i32.eq (local.get $j) (local.get $nzLen)))
+        (local.set $i (i32.load (i32.add (local.get $nzIdx) (i32.shl (local.get $j) (i32.const 2)))))
+        (local.set $x (f64.div (f64.load (i32.add (local.get $nzF) (i32.shl (local.get $j) (i32.const 3)))) (local.get $total)))
+        (local.set $r (f64.floor (local.get $x)))
+        (if (f64.ge (f64.sub (local.get $x) (local.get $r)) (f64.const 0.5)) (then (local.set $r (f64.add (local.get $r) (f64.const 1)))))
+        (if (f64.lt (local.get $r) (f64.const 1)) (then (local.set $r (f64.const 1))))
+        (i32.store16 (i32.add (local.get $counts) (i32.shl (local.get $i) (i32.const 1))) (i32.trunc_f64_u (local.get $r)))
+        (local.set $sum (i32.add (local.get $sum) (i32.load16_u (i32.add (local.get $counts) (i32.shl (local.get $i) (i32.const 1))))))
+        (local.set $j (i32.add (local.get $j) (i32.const 1))) (br $round)))
       (block $balanced (loop $balance (br_if $balanced (i32.eq (local.get $sum) (i32.const 4096)))
         (local.set $dir (select (i32.const 1) (i32.const -1) (i32.lt_s (local.get $sum) (i32.const 4096))))
-        (local.set $chosen (i32.const -1)) (local.set $error (f64.const -inf)) (local.set $i (i32.const 0))
-        (block $scanned (loop $scan (br_if $scanned (i32.eq (local.get $i) (local.get $last)))
-          (local.set $f (f64.convert_i32_u (i32.load (i32.add (local.get $tokens) (i32.shl (local.get $i) (i32.const 2))))))
+        (local.set $dirF (f64.convert_i32_s (local.get $dir)))
+        (local.set $chosen (i32.const -1)) (local.set $error (f64.const -inf)) (local.set $j (i32.const 0))
+        (block $scanned (loop $scan (br_if $scanned (i32.eq (local.get $j) (local.get $nzLen)))
+          (local.set $i (i32.load (i32.add (local.get $nzIdx) (i32.shl (local.get $j) (i32.const 2)))))
           (local.set $m (i32.load16_u (i32.add (local.get $counts) (i32.shl (local.get $i) (i32.const 1)))))
-          (if (i32.and (f64.ne (local.get $f) (f64.const 0)) (i32.or (i32.gt_s (local.get $dir) (i32.const 0)) (i32.gt_u (local.get $m) (i32.const 1)))) (then
-            (local.set $cand2 (f64.mul (f64.convert_i32_s (local.get $dir))
-              (f64.sub (f64.mul (local.get $f) (f64.const 4096)) (f64.mul (f64.convert_i32_u (local.get $m)) (local.get $total)))))
+          (if (i32.or (i32.gt_s (local.get $dir) (i32.const 0)) (i32.gt_u (local.get $m) (i32.const 1))) (then
+            (local.set $cand2 (f64.mul (local.get $dirF)
+              (f64.sub (f64.load (i32.add (local.get $nzF) (i32.shl (local.get $j) (i32.const 3)))) (f64.mul (f64.convert_i32_u (local.get $m)) (local.get $total)))))
             (if (f64.gt (local.get $cand2) (local.get $error)) (then (local.set $chosen (local.get $i)) (local.set $error (local.get $cand2))))))
-          (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $scan)))
+          (local.set $j (i32.add (local.get $j) (i32.const 1))) (br $scan)))
         (i32.store16 (i32.add (local.get $counts) (i32.shl (local.get $chosen) (i32.const 1)))
           (i32.add (i32.load16_u (i32.add (local.get $counts) (i32.shl (local.get $chosen) (i32.const 1)))) (local.get $dir)))
         (local.set $sum (i32.add (local.get $sum) (local.get $dir)))
@@ -1459,13 +2028,14 @@
       (if (i32.eq (local.get $used) (i32.const 2)) (then (local.set $bits (f64.add (local.get $bits) (f64.add (call $varLength (local.get $second)) (f64.const 12)))))))
     (else
       (local.set $bits (f64.add (f64.const 8) (call $varLength (i32.sub (local.get $length) (i32.const 3)))))
-      (local.set $omitLog (i32.const 10)) (local.set $i (i32.const 0))
-      (block $logged (loop $log (br_if $logged (i32.eq (local.get $i) (local.get $length)))
-        (local.set $m (i32.load16_u (i32.add (local.get $counts) (i32.shl (local.get $i) (i32.const 1)))))
-        (if (i32.and (i32.ne (local.get $i) (local.get $omit)) (i32.ne (local.get $m) (i32.const 0))) (then
+      (local.set $omitLog (i32.const 10)) (local.set $j (i32.const 0))
+      (block $logged (loop $log (br_if $logged (i32.eq (local.get $j) (local.get $nzLen)))
+        (local.set $i (i32.load (i32.add (local.get $nzIdx) (i32.shl (local.get $j) (i32.const 2)))))
+        (if (i32.ne (local.get $i) (local.get $omit)) (then
+          (local.set $m (i32.load16_u (i32.add (local.get $counts) (i32.shl (local.get $i) (i32.const 1)))))
           (local.set $own (i32.add (i32.add (call $floorLog2 (local.get $m)) (i32.const 1)) (i32.lt_s (local.get $i) (local.get $omit))))
           (if (i32.gt_s (local.get $own) (local.get $omitLog)) (then (local.set $omitLog (local.get $own))))))
-        (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $log)))
+        (local.set $j (i32.add (local.get $j) (i32.const 1))) (br $log)))
       (local.set $i (i32.const 0))
       (block $lengths (loop $len (br_if $lengths (i32.ge_s (local.get $i) (local.get $length)))
         (local.set $m (i32.load16_u (i32.add (local.get $counts) (i32.shl (local.get $i) (i32.const 1)))))
@@ -1485,34 +2055,34 @@
             (local.set $bits (f64.add (local.get $bits) (f64.add (f64.const 7) (call $varLength (i32.sub (i32.sub (local.get $end) (local.get $i)) (i32.const 5))))))
             (local.set $i (i32.sub (local.get $end) (i32.const 1)))))))
         (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $len)))))
-    ;; expectedDataBits over the 128 tokens.
-    (local.set $data (f64.const 0)) (local.set $i (i32.const 0))
-    (block $expected (loop $exp (br_if $expected (i32.eq (local.get $i) (local.get $slots)))
+    ;; expectedDataBits over active symbols only.
+    (local.set $data (f64.const 0)) (local.set $j (i32.const 0))
+    (block $expected (loop $exp (br_if $expected (i32.eq (local.get $j) (local.get $nzLen)))
+      (local.set $i (i32.load (i32.add (local.get $nzIdx) (i32.shl (local.get $j) (i32.const 2)))))
       (local.set $w (i32.load (i32.add (local.get $tokens) (i32.shl (local.get $i) (i32.const 2)))))
-      (if (local.get $w) (then
-        (local.set $data (f64.add (local.get $data) (f64.mul (f64.convert_i32_u (local.get $w))
-          (f64.load (i32.add (local.get $symbolBits) (i32.shl (i32.load16_u (i32.add (local.get $counts) (i32.shl (local.get $i) (i32.const 1)))) (i32.const 3)))))))))
-      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $exp)))
+      (local.set $data (f64.add (local.get $data) (f64.mul (f64.convert_i32_u (local.get $w))
+        (f64.load (i32.add (local.get $symbolBits) (i32.shl (i32.load16_u (i32.add (local.get $counts) (i32.shl (local.get $i) (i32.const 1)))) (i32.const 3)))))))
+      (local.set $j (i32.add (local.get $j) (i32.const 1))) (br $exp)))
     (f64.add (f64.add (local.get $header) (local.get $bits)) (local.get $data)))
   (func (export "priceConfigs") (param $values i32) (param $weights i32) (param $count i32) (param $cands i32) (param $c i32)
     (param $symbolBits i32) (param $logs i32) (param $scratch i32) (param $best i32) (param $out i32) (result i32)
     (local $k i32) (local $cand i32) (local $split i32) (local $msb i32) (local $raw f64) (local $tokens i32) (local $counts i32)
-    (local $cost f64) (local $bestCost f64) (local $bestIndex i32) (local $ci i32)
+    (local $exps i32) (local $mants i32) (local $cost f64) (local $bestCost f64) (local $bestIndex i32)
     (global.set $logLengths (local.get $logs))
     (local.set $tokens (local.get $scratch)) (local.set $counts (i32.add (local.get $scratch) (i32.const 512)))
+    (local.set $exps (i32.add (local.get $counts) (i32.const 3584)))
+    (local.set $mants (i32.add (local.get $exps) (i32.shl (local.get $count) (i32.const 2))))
+    (call $prepExpMant (local.get $values) (local.get $count) (local.get $exps) (local.get $mants))
     (local.set $bestCost (f64.const inf)) (local.set $bestIndex (i32.const -1))
     (block $candidates (loop $candidate
       (br_if $candidates (i32.eq (local.get $k) (local.get $c)))
       (local.set $cand (i32.add (local.get $cands) (i32.shl (local.get $k) (i32.const 4))))
       (local.set $split (i32.load (local.get $cand))) (local.set $msb (i32.load offset=4 (local.get $cand)))
-      (local.set $raw (call $split (local.get $values) (local.get $weights) (local.get $count) (local.get $cand) (local.get $tokens) (i32.const 128)))
+      (local.set $raw (call $split (local.get $values) (local.get $weights) (local.get $exps) (local.get $mants) (local.get $count) (local.get $cand) (local.get $tokens) (i32.const 128)))
       (local.set $cost (f64.add (local.get $raw) (call $histCost (local.get $tokens) (i32.const 128) (local.get $split) (local.get $msb) (local.get $counts) (local.get $symbolBits))))
       (if (f64.lt (local.get $cost) (local.get $bestCost)) (then
         (local.set $bestCost (local.get $cost)) (local.set $bestIndex (local.get $k))
-        (local.set $ci (i32.const 0))
-        (block $kept (loop $keep (br_if $kept (i32.eq (local.get $ci) (i32.const 512)))
-          (i32.store (i32.add (local.get $best) (local.get $ci)) (i32.load (i32.add (local.get $tokens) (local.get $ci))))
-          (local.set $ci (i32.add (local.get $ci) (i32.const 4))) (br $keep)))
+        (memory.copy (local.get $best) (local.get $tokens) (i32.const 512))
         (f64.store (local.get $out) (local.get $raw)) (f64.store offset=8 (local.get $out) (local.get $cost))))
       (local.set $k (i32.add (local.get $k) (i32.const 1)))
       (br $candidate)))
@@ -1530,25 +2100,20 @@
     (f64.add (f64.mul (f64.convert_i32_u (local.get $a)) (f64.const 4294967296)) (f64.convert_i32_u (local.get $b))))
   ;; entropy.mjs entropyBits of $length tokens at $tokens.
   (func $entropy (param $tokens i32) (param $length i32) (result f64)
-    (local $i i32) (local $f f64) (local $total f64) (local $bits f64)
+    (local $i i32) (local $w i32) (local $f f64) (local $total f64) (local $bits f64)
     (block $done (loop $next (br_if $done (i32.eq (local.get $i) (local.get $length)))
-      (local.set $f (f64.convert_i32_u (i32.load (i32.add (local.get $tokens) (i32.shl (local.get $i) (i32.const 2))))))
-      (if (f64.ne (local.get $f) (f64.const 0)) (then
+      (local.set $w (i32.load (i32.add (local.get $tokens) (i32.shl (local.get $i) (i32.const 2)))))
+      (if (local.get $w) (then
+        (local.set $f (f64.convert_i32_u (local.get $w)))
         (local.set $total (f64.add (local.get $total) (local.get $f)))
-        (local.set $bits (f64.sub (local.get $bits) (call $pop (local.get $f))))))
+        (local.set $bits (f64.sub (local.get $bits) (if (result f64) (i32.lt_u (local.get $w) (i32.const 65536)) (then (f64.load (i32.add (global.get $TABLE) (i32.shl (local.get $w) (i32.const 3))))) (else (call $pop (local.get $f))))))))
       (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $next)))
     (f64.add (local.get $bits) (call $pop (local.get $total))))
-  ;; clusterTokenCounts' configuration choice with every split (entropy.mjs everyConfig): each of the $c candidates at
-  ;; $cands priced as priceConfigs prices them; each of the $mc further splits at $more (one alone among those whose split
-  ;; token is above the $largest value), its tokens in 256 slots, dropped where a token passes 255 or its key repeats an
-  ;; earlier one's, ranked by raw bits plus entropy; the six lowest (the first of equals first) priced; of all priced, the
-  ;; four cheapest (the first of equals first), and the cheapest of the $c if not among them. Each finalist at $out + 24 f:
-  ;; its tokens' address and count, its split (k below $c, else $c plus its index among the further ones), its raw bits.
-  ;; The count of finalists is the result. $work holds the tables below, whose size the caller reserves.
+  ;; clusterTokenCounts' configuration choice with every split (entropy.mjs everyConfig)
   (func (export "priceEvery") (param $values i32) (param $weights i32) (param $count i32) (param $cands i32) (param $c i32)
     (param $more i32) (param $mc i32) (param $largest i32) (param $symbolBits i32) (param $logs i32) (param $work i32) (param $out i32) (result i32)
     (local $tokA i32) (local $costA i32) (local $keys i32) (local $counts i32) (local $tokM i32) (local $idM i32) (local $lenM i32)
-    (local $rawM i32) (local $roughM i32) (local $pid i32) (local $pcost i32) (local $taken i32)
+    (local $rawM i32) (local $roughM i32) (local $pid i32) (local $pcost i32) (local $taken i32) (local $exps i32) (local $mants i32)
     (local $k i32) (local $j i32) (local $i i32) (local $t i32) (local $cand i32) (local $tokens i32) (local $raw f64) (local $cost f64)
     (local $best i32) (local $bestCost f64) (local $nk i32) (local $nm i32) (local $np i32) (local $last i32) (local $key f64)
     (local $direct i32) (local $dup i32) (local $sel i32) (local $min f64) (local $f i32) (local $id i32) (local $at i32)
@@ -1557,7 +2122,7 @@
     (local.set $costA (i32.add (local.get $tokA) (i32.shl (local.get $c) (i32.const 9))))
     (local.set $keys (i32.add (local.get $costA) (i32.shl (local.get $c) (i32.const 4))))
     (local.set $counts (i32.add (local.get $keys) (i32.shl (i32.add (local.get $c) (local.get $mc)) (i32.const 3))))
-    (local.set $tokM (i32.add (local.get $counts) (i32.const 512)))
+    (local.set $tokM (i32.add (local.get $counts) (i32.const 3584)))
     (local.set $idM (i32.add (local.get $tokM) (i32.shl (local.get $mc) (i32.const 10))))
     (local.set $lenM (i32.add (local.get $idM) (i32.shl (local.get $mc) (i32.const 2))))
     (local.set $rawM (i32.add (local.get $lenM) (i32.shl (local.get $mc) (i32.const 2))))
@@ -1565,12 +2130,15 @@
     (local.set $pid (i32.add (local.get $roughM) (i32.shl (local.get $mc) (i32.const 3))))
     (local.set $pcost (i32.add (local.get $pid) (i32.shl (i32.add (local.get $c) (i32.const 6)) (i32.const 2))))
     (local.set $taken (i32.add (local.get $pcost) (i32.shl (i32.add (local.get $c) (i32.const 6)) (i32.const 3))))
+    (local.set $exps (i32.and (i32.add (i32.add (local.get $taken) (i32.add (local.get $mc) (i32.add (local.get $c) (i32.const 13)))) (i32.const 0)) (i32.const -8)))
+    (local.set $mants (i32.add (local.get $exps) (i32.shl (local.get $count) (i32.const 2))))
+    (call $prepExpMant (local.get $values) (local.get $count) (local.get $exps) (local.get $mants))
     ;; The listed splits: cost and raw bits (costA: cost, then raw, 16 bytes a split), the first least, their keys.
     (local.set $bestCost (f64.const inf)) (local.set $best (i32.const -1))
     (block $listed (loop $list (br_if $listed (i32.eq (local.get $k) (local.get $c)))
       (local.set $cand (i32.add (local.get $cands) (i32.shl (local.get $k) (i32.const 4))))
       (local.set $tokens (i32.add (local.get $tokA) (i32.shl (local.get $k) (i32.const 9))))
-      (local.set $raw (call $split (local.get $values) (local.get $weights) (local.get $count) (local.get $cand) (local.get $tokens) (i32.const 128)))
+      (local.set $raw (call $split (local.get $values) (local.get $weights) (local.get $exps) (local.get $mants) (local.get $count) (local.get $cand) (local.get $tokens) (i32.const 128)))
       (local.set $cost (f64.add (local.get $raw) (call $histCost (local.get $tokens) (i32.const 128) (i32.load (local.get $cand)) (i32.load offset=4 (local.get $cand)) (local.get $counts) (local.get $symbolBits))))
       (f64.store (i32.add (local.get $costA) (i32.shl (local.get $k) (i32.const 4))) (local.get $cost))
       (f64.store offset=8 (i32.add (local.get $costA) (i32.shl (local.get $k) (i32.const 4))) (local.get $raw))
@@ -1589,7 +2157,7 @@
         (if (i32.gt_u (i32.load offset=12 (local.get $cand)) (local.get $largest)) (then
           (br_if $skip (local.get $direct)) (local.set $direct (i32.const 1))))
         (local.set $tokens (i32.add (local.get $tokM) (i32.shl (local.get $nm) (i32.const 10))))
-        (local.set $raw (call $split (local.get $values) (local.get $weights) (local.get $count) (local.get $cand) (local.get $tokens) (i32.const 256)))
+        (local.set $raw (call $split (local.get $values) (local.get $weights) (local.get $exps) (local.get $mants) (local.get $count) (local.get $cand) (local.get $tokens) (i32.const 256)))
         (local.set $last (global.get $splitLast))
         (br_if $skip (i32.gt_u (local.get $last) (i32.const 255)))
         (local.set $key (call $histKey (local.get $tokens) (i32.add (local.get $last) (i32.const 1)) (local.get $raw)))
@@ -1818,9 +2386,9 @@
     (local $x i32) (local $c0 i32) (local $c1 i32) (local $r i32) (local $bv v128) (local $q0 f32)
     (local $acOr v128) (local $dcVec v128) (local $z v128)
     (local $lo f32) (local $hi f32) (local $lov v128) (local $hiv v128)
-    (local.set $c0 (i32.const 592640))
-    (local.set $c1 (i32.const 592768))
-    (local.set $r  (i32.const 592896))
+    (local.set $c0 (i32.add (global.get $b) (i32.const 592640)))
+    (local.set $c1 (i32.add (global.get $b) (i32.const 592768)))
+    (local.set $r  (i32.add (global.get $b) (i32.const 592896)))
     (local.set $lo (f32.sub (local.get $bias) (f32.const 128)))
     (local.set $hi (f32.add (local.get $bias) (f32.const 127)))
     (local.set $bv (f32x4.splat (local.get $bias)))
@@ -1935,6 +2503,16 @@
       (local.set $by (i32.add (local.get $by) (i32.const 1)))
       (br $byLoop))))
 
+  (func $clampCy1 (param $gy i32) (param $clampH i32) (result i32)
+    (local $cy1 i32)
+    (if (i32.and (local.get $gy) (i32.const 1))
+      (then
+        (local.set $cy1 (i32.add (i32.shr_u (local.get $gy) (i32.const 1)) (i32.const 1)))
+        (if (i32.gt_s (local.get $cy1) (local.get $clampH)) (then (local.set $cy1 (local.get $clampH)))))
+      (else
+        (local.set $cy1 (i32.sub (i32.shr_u (local.get $gy) (i32.const 1)) (i32.const 1)))
+        (if (i32.lt_s (local.get $cy1) (i32.const 0)) (then (local.set $cy1 (i32.const 0))))))
+    (local.get $cy1))
   (func $packRgba4 (param $r v128) (param $g v128) (param $b v128) (result v128)
     (local $zero v128) (local $max v128) (local $ri v128) (local $gi v128) (local $bi v128)
     (local.set $zero (f32x4.splat (f32.const 0)))
@@ -1985,16 +2563,8 @@
       (if (i32.or (i32.eq (local.get $mode) (i32.const 2)) (i32.eq (local.get $mode) (i32.const 3))) (then
         (if (i32.eq (local.get $mode) (i32.const 2))
           (then
-            (local.set $cy0 (i32.shr_u (local.get $gy) (i32.const 1)))
-            (if (i32.and (local.get $gy) (i32.const 1))
-              (then
-                (local.set $cy1 (i32.add (local.get $cy0) (i32.const 1)))
-                (if (i32.gt_s (local.get $cy1) (local.get $clampH)) (then (local.set $cy1 (local.get $clampH)))))
-              (else
-                (local.set $cy1 (i32.sub (local.get $cy0) (i32.const 1)))
-                (if (i32.lt_s (local.get $cy1) (i32.const 0)) (then (local.set $cy1 (i32.const 0))))))
-            (local.set $cy0 (i32.sub (local.get $cy0) (local.get $cRowBase)))
-            (local.set $cy1 (i32.sub (local.get $cy1) (local.get $cRowBase)))
+            (local.set $cy0 (i32.sub (i32.shr_u (local.get $gy) (i32.const 1)) (local.get $cRowBase)))
+            (local.set $cy1 (i32.sub (call $clampCy1 (local.get $gy) (local.get $clampH)) (local.get $cRowBase)))
             (local.set $cb0 (i32.add (local.get $cbPlane) (i32.shl (i32.mul (local.get $cy0) (local.get $cStride)) (i32.const 2))))
             (local.set $cb1 (i32.add (local.get $cbPlane) (i32.shl (i32.mul (local.get $cy1) (local.get $cStride)) (i32.const 2))))
             (local.set $cr0 (i32.add (local.get $crPlane) (i32.shl (i32.mul (local.get $cy0) (local.get $cStride)) (i32.const 2))))
@@ -2025,17 +2595,9 @@
           (f32x4.splat (f32.load (i32.add (local.get $vCr) (i32.shl (i32.add (local.get $clampW) (i32.const 1)) (i32.const 2))))))))
 
       (if (i32.eq (local.get $mode) (i32.const 4)) (then
-        (local.set $cy0 (i32.shr_u (local.get $gy) (i32.const 1)))
         (local.set $vBias (f32x4.splat (if (result f32) (i32.and (local.get $gy) (i32.const 1)) (then (f32.const 2)) (else (f32.const 1)))))
-        (if (i32.and (local.get $gy) (i32.const 1))
-          (then
-            (local.set $cy1 (i32.add (local.get $cy0) (i32.const 1)))
-            (if (i32.gt_s (local.get $cy1) (local.get $clampH)) (then (local.set $cy1 (local.get $clampH)))))
-          (else
-            (local.set $cy1 (i32.sub (local.get $cy0) (i32.const 1)))
-            (if (i32.lt_s (local.get $cy1) (i32.const 0)) (then (local.set $cy1 (i32.const 0))))))
-        (local.set $cy0 (i32.sub (local.get $cy0) (local.get $cRowBase)))
-        (local.set $cy1 (i32.sub (local.get $cy1) (local.get $cRowBase)))
+        (local.set $cy0 (i32.sub (i32.shr_u (local.get $gy) (i32.const 1)) (local.get $cRowBase)))
+        (local.set $cy1 (i32.sub (call $clampCy1 (local.get $gy) (local.get $clampH)) (local.get $cRowBase)))
         (local.set $cb0 (i32.add (local.get $cbPlane) (i32.shl (i32.mul (local.get $cy0) (local.get $cStride)) (i32.const 2))))
         (local.set $cb1 (i32.add (local.get $cbPlane) (i32.shl (i32.mul (local.get $cy1) (local.get $cStride)) (i32.const 2))))
         (local.set $cr0 (i32.add (local.get $crPlane) (i32.shl (i32.mul (local.get $cy0) (local.get $cStride)) (i32.const 2))))
@@ -2113,34 +2675,34 @@
   (func (export "orientBandRgba")
       (param $src i32) (param $dst i32) (param $inW i32) (param $inH i32)
       (param $y0 i32) (param $rows i32) (param $orient i32)
-    (local $r i32) (local $x i32) (local $y i32) (local $dx i32) (local $dy i32) (local $outW i32) (local $sRow i32)
-    (local.set $outW (select (local.get $inH) (local.get $inW) (i32.ge_u (local.get $orient) (i32.const 5))))
+    (local $r i32) (local $y i32) (local $dx i32) (local $dy i32) (local $outW i32) (local $sRow i32) (local $sEnd i32)
+    (local $swap i32) (local $dPtr i32) (local $dStep i32)
+    (local.set $swap (i32.ge_u (local.get $orient) (i32.const 5)))
+    (local.set $outW (select (local.get $inH) (local.get $inW) (local.get $swap)))
+    (local.set $dStep (if (result i32) (local.get $swap)
+      (then (i32.mul (local.get $inH) (select (i32.const -4) (i32.const 4) (i32.ge_u (local.get $orient) (i32.const 7)))))
+      (else (select (i32.const -4) (i32.const 4) (i32.or (i32.eq (local.get $orient) (i32.const 2)) (i32.eq (local.get $orient) (i32.const 3)))))))
     (block $rDone (loop $rLoop
       (br_if $rDone (i32.ge_u (local.get $r) (local.get $rows)))
       (local.set $y (i32.add (local.get $y0) (local.get $r)))
       (local.set $sRow (i32.add (local.get $src) (i32.shl (i32.mul (local.get $r) (local.get $inW)) (i32.const 2))))
-      (local.set $x (i32.const 0))
+      (local.set $sEnd (i32.add (local.get $sRow) (i32.shl (local.get $inW) (i32.const 2))))
+      (if (local.get $swap)
+        (then
+          (local.set $dx (select (i32.sub (i32.sub (local.get $inH) (i32.const 1)) (local.get $y)) (local.get $y)
+            (i32.or (i32.eq (local.get $orient) (i32.const 6)) (i32.eq (local.get $orient) (i32.const 7)))))
+          (local.set $dy (select (i32.sub (local.get $inW) (i32.const 1)) (i32.const 0) (i32.ge_u (local.get $orient) (i32.const 7)))))
+        (else
+          (local.set $dx (select (i32.sub (local.get $inW) (i32.const 1)) (i32.const 0)
+            (i32.or (i32.eq (local.get $orient) (i32.const 2)) (i32.eq (local.get $orient) (i32.const 3)))))
+          (local.set $dy (select (i32.sub (i32.sub (local.get $inH) (i32.const 1)) (local.get $y)) (local.get $y)
+            (i32.or (i32.eq (local.get $orient) (i32.const 3)) (i32.eq (local.get $orient) (i32.const 4)))))))
+      (local.set $dPtr (i32.add (local.get $dst) (i32.shl (i32.add (i32.mul (local.get $dy) (local.get $outW)) (local.get $dx)) (i32.const 2))))
       (block $xDone (loop $xLoop
-        (br_if $xDone (i32.ge_u (local.get $x) (local.get $inW)))
-        (local.set $dx (local.get $x)) (local.set $dy (local.get $y))
-        (if (i32.eq (local.get $orient) (i32.const 2)) (then (local.set $dx (i32.sub (i32.sub (local.get $inW) (i32.const 1)) (local.get $x)))))
-        (if (i32.eq (local.get $orient) (i32.const 3)) (then
-          (local.set $dx (i32.sub (i32.sub (local.get $inW) (i32.const 1)) (local.get $x)))
-          (local.set $dy (i32.sub (i32.sub (local.get $inH) (i32.const 1)) (local.get $y)))))
-        (if (i32.eq (local.get $orient) (i32.const 4)) (then (local.set $dy (i32.sub (i32.sub (local.get $inH) (i32.const 1)) (local.get $y)))))
-        (if (i32.eq (local.get $orient) (i32.const 5)) (then (local.set $dx (local.get $y)) (local.set $dy (local.get $x))))
-        (if (i32.eq (local.get $orient) (i32.const 6)) (then
-          (local.set $dx (i32.sub (i32.sub (local.get $inH) (i32.const 1)) (local.get $y)))
-          (local.set $dy (local.get $x))))
-        (if (i32.eq (local.get $orient) (i32.const 7)) (then
-          (local.set $dx (i32.sub (i32.sub (local.get $inH) (i32.const 1)) (local.get $y)))
-          (local.set $dy (i32.sub (i32.sub (local.get $inW) (i32.const 1)) (local.get $x)))))
-        (if (i32.eq (local.get $orient) (i32.const 8)) (then
-          (local.set $dx (local.get $y))
-          (local.set $dy (i32.sub (i32.sub (local.get $inW) (i32.const 1)) (local.get $x)))))
-        (i32.store (i32.add (local.get $dst) (i32.shl (i32.add (i32.mul (local.get $dy) (local.get $outW)) (local.get $dx)) (i32.const 2)))
-          (i32.load (i32.add (local.get $sRow) (i32.shl (local.get $x) (i32.const 2)))))
-        (local.set $x (i32.add (local.get $x) (i32.const 1)))
+        (br_if $xDone (i32.ge_u (local.get $sRow) (local.get $sEnd)))
+        (i32.store (local.get $dPtr) (i32.load (local.get $sRow)))
+        (local.set $sRow (i32.add (local.get $sRow) (i32.const 4)))
+        (local.set $dPtr (i32.add (local.get $dPtr) (local.get $dStep)))
         (br $xLoop)))
       (local.set $r (i32.add (local.get $r) (i32.const 1)))
       (br $rLoop))))
@@ -2157,54 +2719,84 @@
       (local.set $k (i32.add (local.get $k) (i32.const 4)))
       (br_if $next (i32.lt_u (local.get $k) (i32.const 256)))))
 
-  (func $cflCost (param $yp i32) (param $cp i32) (param $sc i32) (param $mul i32) (param $costs i32)
-    (param $width i32) (param $rows i32) (param $stride i32) (param $x0 i32) (param $y0 i32) (param $f i32) (param $limit f64) (result f64)
-    (local $x i32) (local $y i32) (local $k i32) (local $at i32) (local $cost f64)
-    (local $l v128) (local $c v128) (local $lo v128) (local $hi v128)
-    (call $cflMultiples (local.get $sc) (local.get $mul) (local.get $f))
-    (local.set $cost (if (result f64) (local.get $f) (then (f64.const 4.5)) (else (f64.const 0))))
+  (func $cflPackTile (param $yp i32) (param $cp i32) (param $width i32) (param $rows i32) (param $stride i32)
+    (param $x0 i32) (param $y0 i32) (param $pack i32) (result i32)
+    (local $x i32) (local $y i32) (local $k i32) (local $at i32) (local $ptr i32) (local $hdr i32) (local $cnt i32) (local $blocks i32)
+    (local $l v128) (local $c v128)
+    (local.set $ptr (local.get $pack))
     (local.set $y (local.get $y0))
     (loop $row
       (local.set $x (local.get $x0))
       (loop $block
         (local.set $at (i32.shl (i32.add (i32.mul (local.get $y) (local.get $stride)) (local.get $x)) (i32.const 7)))
+        (local.set $hdr (local.get $ptr))
+        (local.set $ptr (i32.add (local.get $ptr) (i32.const 4)))
+        (local.set $cnt (i32.const 0))
         (local.set $k (i32.const 0))
         (loop $coefficient
           (local.set $l (v128.load (i32.add (local.get $yp) (i32.add (local.get $at) (local.get $k)))))
           (local.set $c (v128.load (i32.add (local.get $cp) (i32.add (local.get $at) (local.get $k)))))
-          ;; Eight zero coefficients in both planes contribute zero for every factor.
           (if (v128.any_true (v128.or (local.get $l) (local.get $c))) (then
-          (local.set $lo (i32x4.sub (i32x4.extend_low_i16x8_s (local.get $c))
-            (i32x4.shr_s (i32x4.add (i32x4.mul (i32x4.extend_low_i16x8_s (local.get $l))
-              (v128.load (i32.add (local.get $mul) (i32.shl (local.get $k) (i32.const 1))))) (i32x4.splat (i32.const 1024))) (i32.const 11))))
-          (local.set $hi (i32x4.sub (i32x4.extend_high_i16x8_s (local.get $c))
-            (i32x4.shr_s (i32x4.add (i32x4.mul (i32x4.extend_high_i16x8_s (local.get $l))
-              (v128.load offset=16 (i32.add (local.get $mul) (i32.shl (local.get $k) (i32.const 1))))) (i32x4.splat (i32.const 1024))) (i32.const 11))))
-          ;; DC is not part of the fit. Keep the scalar summation order, including each nonzero term's price.
-          (if (i32.eqz (local.get $k)) (then (local.set $lo (v128.and (local.get $lo) (v128.const i32x4 0 -1 -1 -1)))))
-          (if (v128.any_true (v128.or
-            (i32x4.gt_u (i32x4.add (local.get $lo) (i32x4.splat (i32.const 32768))) (i32x4.splat (i32.const 65535)))
-            (i32x4.gt_u (i32x4.add (local.get $hi) (i32x4.splat (i32.const 32768))) (i32x4.splat (i32.const 65535)))))
-            (then (return (f64.const 1e18))))
-          (local.set $lo (i32x4.shl (i32x4.abs (local.get $lo)) (i32.const 3)))
-          (local.set $hi (i32x4.shl (i32x4.abs (local.get $hi)) (i32.const 3)))
-          (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 0 (local.get $lo))))))
-          (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 1 (local.get $lo))))))
-          (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 2 (local.get $lo))))))
-          (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 3 (local.get $lo))))))
-          (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 0 (local.get $hi))))))
-          (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 1 (local.get $hi))))))
-          (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 2 (local.get $hi))))))
-          (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 3 (local.get $hi))))))
-          ))
+            (i32.store (local.get $ptr) (local.get $k))
+            (v128.store offset=4 (local.get $ptr) (local.get $l))
+            (v128.store offset=20 (local.get $ptr) (local.get $c))
+            (local.set $ptr (i32.add (local.get $ptr) (i32.const 36)))
+            (local.set $cnt (i32.add (local.get $cnt) (i32.const 1)))))
           (local.set $k (i32.add (local.get $k) (i32.const 16)))
           (br_if $coefficient (i32.lt_u (local.get $k) (i32.const 128))))
-        ;; All remaining terms are nonnegative: a losing factor needs no more work.
-        (if (f64.ge (local.get $cost) (local.get $limit)) (then (return (local.get $cost))))
+        (if (local.get $cnt)
+          (then (i32.store (local.get $hdr) (local.get $cnt)) (local.set $blocks (i32.add (local.get $blocks) (i32.const 1))))
+          (else (local.set $ptr (local.get $hdr))))
         (local.set $x (i32.add (local.get $x) (i32.const 1)))
         (br_if $block (i32.and (i32.lt_u (local.get $x) (local.get $width)) (i32.lt_u (local.get $x) (i32.add (local.get $x0) (i32.const 8))))))
       (local.set $y (i32.add (local.get $y) (i32.const 1)))
       (br_if $row (i32.and (i32.lt_u (local.get $y) (local.get $rows)) (i32.lt_u (local.get $y) (i32.add (local.get $y0) (i32.const 8))))))
+    (local.get $blocks))
+
+  (func $cflCost (param $sc i32) (param $mul i32) (param $costs i32) (param $pack i32) (param $blocks i32)
+    (param $f i32) (param $limit f64) (result f64)
+    (local $b i32) (local $i i32) (local $cnt i32) (local $ptr i32) (local $k i32) (local $cost f64)
+    (local $l v128) (local $c v128) (local $lo v128) (local $hi v128)
+    (call $cflMultiples (local.get $sc) (local.get $mul) (local.get $f))
+    (local.set $cost (if (result f64) (local.get $f) (then (f64.const 4.5)) (else (f64.const 0))))
+    (if (f64.ge (local.get $cost) (local.get $limit)) (then (return (local.get $cost))))
+    (local.set $ptr (local.get $pack))
+    (loop $block
+      (local.set $cnt (i32.load (local.get $ptr)))
+      (local.set $ptr (i32.add (local.get $ptr) (i32.const 4)))
+      (local.set $i (i32.const 0))
+      (loop $vec
+        (local.set $k (i32.load (local.get $ptr)))
+        (local.set $l (v128.load offset=4 (local.get $ptr)))
+        (local.set $c (v128.load offset=20 (local.get $ptr)))
+        (local.set $ptr (i32.add (local.get $ptr) (i32.const 36)))
+        (local.set $lo (i32x4.sub (i32x4.extend_low_i16x8_s (local.get $c))
+          (i32x4.shr_s (i32x4.add (i32x4.mul (i32x4.extend_low_i16x8_s (local.get $l))
+            (v128.load (i32.add (local.get $mul) (i32.shl (local.get $k) (i32.const 1))))) (i32x4.splat (i32.const 1024))) (i32.const 11))))
+        (local.set $hi (i32x4.sub (i32x4.extend_high_i16x8_s (local.get $c))
+          (i32x4.shr_s (i32x4.add (i32x4.mul (i32x4.extend_high_i16x8_s (local.get $l))
+            (v128.load offset=16 (i32.add (local.get $mul) (i32.shl (local.get $k) (i32.const 1))))) (i32x4.splat (i32.const 1024))) (i32.const 11))))
+        ;; DC is not part of the fit. Keep the scalar summation order, including each nonzero term's price.
+        (if (i32.eqz (local.get $k)) (then (local.set $lo (v128.and (local.get $lo) (v128.const i32x4 0 -1 -1 -1)))))
+        (if (v128.any_true (v128.or
+          (i32x4.gt_u (i32x4.add (local.get $lo) (i32x4.splat (i32.const 32768))) (i32x4.splat (i32.const 65535)))
+          (i32x4.gt_u (i32x4.add (local.get $hi) (i32x4.splat (i32.const 32768))) (i32x4.splat (i32.const 65535)))))
+          (then (return (f64.const 1e18))))
+        (local.set $lo (i32x4.shl (i32x4.abs (local.get $lo)) (i32.const 3)))
+        (local.set $hi (i32x4.shl (i32x4.abs (local.get $hi)) (i32.const 3)))
+        (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 0 (local.get $lo))))))
+        (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 1 (local.get $lo))))))
+        (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 2 (local.get $lo))))))
+        (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 3 (local.get $lo))))))
+        (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 0 (local.get $hi))))))
+        (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 1 (local.get $hi))))))
+        (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 2 (local.get $hi))))))
+        (local.set $cost (f64.add (local.get $cost) (f64.load (i32.add (local.get $costs) (i32x4.extract_lane 3 (local.get $hi))))))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br_if $vec (i32.lt_u (local.get $i) (local.get $cnt))))
+      (if (f64.ge (local.get $cost) (local.get $limit)) (then (return (local.get $cost))))
+      (local.set $b (i32.add (local.get $b) (i32.const 1)))
+      (br_if $block (i32.lt_u (local.get $b) (local.get $blocks))))
     (local.get $cost))
 
   (func $cflApply (param $yp i32) (param $cp i32) (param $mul i32) (param $width i32) (param $rows i32)
@@ -2234,8 +2826,8 @@
       (br_if $row (i32.and (i32.lt_u (local.get $y) (local.get $rows)) (i32.lt_u (local.get $y) (i32.add (local.get $y0) (i32.const 8)))))))
 
   (func (export "fitCfl") (param $yp i32) (param $cp i32) (param $quant i32) (param $sc i32) (param $mul i32)
-    (param $costs i32) (param $maps i32) (param $width i32) (param $rows i32) (param $stride i32) (param $known i32)
-    (local $k i32) (local $x i32) (local $y i32) (local $m i32) (local $bf i32) (local $f i32) (local $bc f64) (local $cost f64) (local $n f64)
+    (param $costs i32) (param $maps i32) (param $width i32) (param $rows i32) (param $stride i32) (param $known i32) (param $pack i32)
+    (local $k i32) (local $x i32) (local $y i32) (local $m i32) (local $bf i32) (local $f i32) (local $blocks i32) (local $bc f64) (local $cost f64) (local $n f64)
     (local.set $k (i32.const 4))
     (loop $quantize
       (i32.store (i32.add (local.get $sc) (local.get $k)) (i32.div_u
@@ -2249,33 +2841,33 @@
       (loop $prices
         (local.set $n (f64.convert_i32_u (i32.add (local.get $k) (i32.const 1))))
         (f64.store (i32.add (local.get $costs) (i32.shl (local.get $k) (i32.const 3)))
-          (f64.add (f64.const 2) (f64.div (f64.load (i32.shl (i32.add (local.get $k) (i32.const 1)) (i32.const 3))) (local.get $n))))
+          (f64.add (f64.const 2) (f64.div (f64.load (i32.add (global.get $TABLE) (i32.shl (i32.add (local.get $k) (i32.const 1)) (i32.const 3)))) (local.get $n))))
         (local.set $k (i32.add (local.get $k) (i32.const 1)))
         (br_if $prices (i32.le_u (local.get $k) (i32.const 32768))))))
     (loop $tileRow
       (local.set $x (i32.const 0))
       (loop $tile
         (local.set $bf (i32.load8_s (i32.add (local.get $maps) (local.get $m))))
-        (if (i32.eqz (local.get $known)) (then
+        (if (i32.ne (local.get $known) (i32.const 1)) (then
           (local.set $bf (i32.const 0))
-          (local.set $bc (call $cflCost (local.get $yp) (local.get $cp) (local.get $sc) (local.get $mul) (local.get $costs)
-            (local.get $width) (local.get $rows) (local.get $stride) (local.get $x) (local.get $y) (i32.const 0) (f64.const 1e18)))
-          (local.set $f (i32.const -96))
-          (loop $coarse
-            (if (local.get $f) (then
-              (local.set $cost (call $cflCost (local.get $yp) (local.get $cp) (local.get $sc) (local.get $mul) (local.get $costs)
-                (local.get $width) (local.get $rows) (local.get $stride) (local.get $x) (local.get $y) (local.get $f) (local.get $bc)))
-              (if (f64.lt (local.get $cost) (local.get $bc)) (then (local.set $bc (local.get $cost)) (local.set $bf (local.get $f))))))
-            (local.set $f (i32.add (local.get $f) (i32.const 6)))
-            (br_if $coarse (i32.le_s (local.get $f) (i32.const 96))))
-          (local.set $f (i32.sub (local.get $bf) (i32.const 5)))
-          (loop $refine
-            (if (i32.le_u (i32.add (local.get $f) (i32.const 128)) (i32.const 255)) (then
-              (local.set $cost (call $cflCost (local.get $yp) (local.get $cp) (local.get $sc) (local.get $mul) (local.get $costs)
-                (local.get $width) (local.get $rows) (local.get $stride) (local.get $x) (local.get $y) (local.get $f) (local.get $bc)))
-              (if (f64.lt (local.get $cost) (local.get $bc)) (then (local.set $bc (local.get $cost)) (local.set $bf (local.get $f))))))
-            (local.set $f (i32.add (local.get $f) (i32.const 1)))
-            (br_if $refine (i32.le_s (local.get $f) (i32.add (local.get $bf) (i32.const 5)))))
+          (local.set $blocks (call $cflPackTile (local.get $yp) (local.get $cp) (local.get $width) (local.get $rows) (local.get $stride)
+            (local.get $x) (local.get $y) (local.get $pack)))
+          (if (local.get $blocks) (then
+            (local.set $bc (call $cflCost (local.get $sc) (local.get $mul) (local.get $costs) (local.get $pack) (local.get $blocks) (i32.const 0) (f64.const 1e18)))
+            (local.set $f (i32.const -96))
+            (loop $coarse
+              (if (local.get $f) (then
+                (local.set $cost (call $cflCost (local.get $sc) (local.get $mul) (local.get $costs) (local.get $pack) (local.get $blocks) (local.get $f) (local.get $bc)))
+                (if (f64.lt (local.get $cost) (local.get $bc)) (then (local.set $bc (local.get $cost)) (local.set $bf (local.get $f))))))
+              (local.set $f (i32.add (local.get $f) (i32.const 6)))
+              (br_if $coarse (i32.le_s (local.get $f) (i32.const 96))))
+            (local.set $f (i32.sub (local.get $bf) (i32.const 5)))
+            (loop $refine
+              (if (i32.and (i32.ne (local.get $f) (local.get $bf)) (i32.le_u (i32.add (local.get $f) (i32.const 128)) (i32.const 255))) (then
+                (local.set $cost (call $cflCost (local.get $sc) (local.get $mul) (local.get $costs) (local.get $pack) (local.get $blocks) (local.get $f) (local.get $bc)))
+                (if (f64.lt (local.get $cost) (local.get $bc)) (then (local.set $bc (local.get $cost)) (local.set $bf (local.get $f))))))
+              (local.set $f (i32.add (local.get $f) (i32.const 1)))
+              (br_if $refine (i32.le_s (local.get $f) (i32.add (local.get $bf) (i32.const 5)))))))
           (i32.store8 (i32.add (local.get $maps) (local.get $m)) (local.get $bf))))
         (if (local.get $bf) (then
           (call $cflMultiples (local.get $sc) (local.get $mul) (local.get $bf))
@@ -2759,5 +3351,244 @@
           (f64.store (local.get $p) (f64.add (f64.load (local.get $p)) (f64.convert_i32_s (i32.sub (local.get $last) (local.get $nz)))))))
         (local.set $x (i32.add (local.get $x) (i32.const 1))) (br $block)))
       (local.set $y (i32.add (local.get $y) (i32.const 1))) (br $row))))
+
+
+  ;; Integer eighth-bit cost of AC magnitude $a > 0 in predictYcbcrCflGain.
+  (func $cflFitCost8 (param $a i32) (result i32)
+    (local $v i32) (local $e i32)
+    (if (i32.gt_u (local.get $a) (i32.const 2048)) (then (return (i32.const 112))))
+    (local.set $v (i32.add (local.get $a) (i32.const 1)))
+    (local.set $e (i32.sub (i32.const 31) (i32.clz (local.get $v))))
+    (i32.add (i32.add (i32.const 16) (i32.shl (local.get $e) (i32.const 3)))
+      (i32.shr_u (i32.shl (i32.sub (local.get $v) (i32.shl (i32.const 1) (local.get $e))) (i32.const 3)) (local.get $e))))
+
+  ;; Evaluates one sampled tile row (up to 8 block rows, txCount sampled tiles across tw) for both chroma planes.
+  ;; Tables layout at $tabs: sc60[64], sc62[64], sf0[64], sf2[64], scan[64], mul[64], cands[4] (each i32).
+  (func (export "ycbcrCflTileRow") (param $yp i32) (param $c0p i32) (param $c2p i32) (param $tabs i32)
+    (param $bw i32) (param $rows i32) (param $st i32) (param $txCount i32) (param $tw i32) (result i32)
+    (local $xi i32) (local $tx i32) (local $x0 i32) (local $x1 i32) (local $ci i32)
+    (local $cp i32) (local $s6 i32) (local $sf i32) (local $scan i32) (local $mul i32) (local $cands i32)
+    (local $by i32) (local $bx i32) (local $at i32) (local $v i32) (local $k i32) (local $kStop i32)
+    (local $ck i32) (local $yk i32) (local $ac i32) (local $w i32) (local $fit0 i32)
+    (local $num i64) (local $den i64) (local $nBig i64) (local $half i64) (local $rBig i64)
+    (local $fLs i32) (local $step i32) (local $bf i32) (local $bestFit i32) (local $m i32) (local $cand i32) (local $fac i32)
+    (local $s i32) (local $r i32) (local $true0 i32) (local $true1 i32)
+    (local $nz0 i32) (local $last0 i32) (local $mag0 i32) (local $nz1 i32) (local $last1 i32) (local $mag1 i32)
+    (local $net i32) (local $lv v128) (local $cv v128) (local $anyAc v128)
+    (local.set $scan (i32.add (local.get $tabs) (i32.const 1024)))
+    (local.set $mul (i32.add (local.get $tabs) (i32.const 1280)))
+    (local.set $cands (i32.add (local.get $tabs) (i32.const 1536)))
+    (block $xiDone (loop $xiLoop
+      (br_if $xiDone (i32.ge_u (local.get $xi) (local.get $txCount)))
+      (local.set $tx (i32.div_u
+        (i32.mul (i32.add (i32.shl (local.get $xi) (i32.const 1)) (i32.const 1)) (local.get $tw))
+        (i32.shl (local.get $txCount) (i32.const 1))))
+      (local.set $x0 (i32.shl (local.get $tx) (i32.const 3)))
+      (local.set $x1 (i32.add (local.get $x0) (i32.const 8)))
+      (if (i32.gt_u (local.get $x1) (local.get $bw)) (then (local.set $x1 (local.get $bw))))
+      (local.set $ci (i32.const 0))
+      (loop $ciLoop
+        (local.set $cp (select (local.get $c0p) (local.get $c2p) (i32.eqz (local.get $ci))))
+        (local.set $s6 (i32.add (local.get $tabs) (select (i32.const 0) (i32.const 256) (i32.eqz (local.get $ci)))))
+        (local.set $sf (i32.add (local.get $tabs) (select (i32.const 512) (i32.const 768) (i32.eqz (local.get $ci)))))
+        (local.set $num (i64.const 0)) (local.set $den (i64.const 0)) (local.set $fit0 (i32.const 0))
+        (local.set $by (i32.const 0))
+        (block $p1Done (loop $p1By
+          (br_if $p1Done (i32.ge_u (local.get $by) (local.get $rows)))
+          (local.set $bx (local.get $x0))
+          (block $p1BxDone (loop $p1Bx
+            (br_if $p1BxDone (i32.ge_u (local.get $bx) (local.get $x1)))
+            (local.set $at (i32.shl (i32.add (i32.mul (local.get $by) (local.get $st)) (local.get $bx)) (i32.const 7)))
+            (local.set $v (i32.const 0))
+            (loop $p1Vec
+              (local.set $lv (v128.load (i32.add (local.get $yp) (i32.add (local.get $at) (i32.shl (local.get $v) (i32.const 4))))))
+              (local.set $cv (v128.load (i32.add (local.get $cp) (i32.add (local.get $at) (i32.shl (local.get $v) (i32.const 4))))))
+              (if (i32.eqz (local.get $v)) (then
+                (local.set $lv (i16x8.replace_lane 0 (local.get $lv) (i32.const 0)))
+                (local.set $cv (i16x8.replace_lane 0 (local.get $cv) (i32.const 0)))))
+              (if (v128.any_true (v128.or (local.get $lv) (local.get $cv))) (then
+                (local.set $k (select (i32.const 1) (i32.shl (local.get $v) (i32.const 3)) (i32.eqz (local.get $v))))
+                (local.set $kStop (i32.add (i32.shl (local.get $v) (i32.const 3)) (i32.const 8)))
+                (loop $p1K
+                  (local.set $ck (i32.load16_s (i32.add (local.get $cp) (i32.add (local.get $at) (i32.shl (local.get $k) (i32.const 1))))))
+                  (local.set $yk (i32.load16_s (i32.add (local.get $yp) (i32.add (local.get $at) (i32.shl (local.get $k) (i32.const 1))))))
+                  (if (local.get $ck) (then
+                    (local.set $ac (select (i32.sub (i32.const 0) (local.get $ck)) (local.get $ck) (i32.lt_s (local.get $ck) (i32.const 0))))
+                    (local.set $fit0 (i32.add (local.get $fit0) (call $cflFitCost8 (local.get $ac))))))
+                  (if (local.get $yk) (then
+                    (local.set $w (i32.mul (local.get $yk) (i32.load (i32.add (local.get $s6) (i32.shl (local.get $k) (i32.const 2))))))
+                    (local.set $num (i64.add (local.get $num) (i64.mul (i64.extend_i32_s (local.get $w)) (i64.extend_i32_s (local.get $ck)))))
+                    (local.set $den (i64.add (local.get $den) (i64.mul (i64.extend_i32_s (local.get $w)) (i64.extend_i32_s (local.get $w)))))))
+                  (local.set $k (i32.add (local.get $k) (i32.const 1)))
+                  (br_if $p1K (i32.lt_u (local.get $k) (local.get $kStop))))))
+              (local.set $v (i32.add (local.get $v) (i32.const 1)))
+              (br_if $p1Vec (i32.lt_u (local.get $v) (i32.const 8))))
+            (local.set $bx (i32.add (local.get $bx) (i32.const 1)))
+            (br $p1Bx)))
+          (local.set $by (i32.add (local.get $by) (i32.const 1)))
+          (br $p1By)))
+        (if (i32.and (i32.ne (local.get $fit0) (i32.const 0)) (i64.ne (local.get $den) (i64.const 0))) (then
+          (local.set $nBig (i64.mul (local.get $num) (i64.const 5376)))
+          (local.set $half (i64.shr_u (local.get $den) (i64.const 1)))
+          (local.set $rBig (i64.div_s
+            (if (result i64) (i64.ge_s (local.get $nBig) (i64.const 0))
+              (then (i64.add (local.get $nBig) (local.get $half)))
+              (else (i64.sub (local.get $nBig) (local.get $half))))
+            (local.get $den)))
+          (local.set $fLs (if (result i32) (i64.lt_s (local.get $rBig) (i64.const -96)) (then (i32.const -96))
+            (else (if (result i32) (i64.gt_s (local.get $rBig) (i64.const 96)) (then (i32.const 96))
+              (else (i32.wrap_i64 (local.get $rBig)))))))
+          (local.set $step (select (i32.const -3) (i32.const 3) (i32.ge_s (local.get $fLs) (i32.const 0))))
+          (i32.store (local.get $cands) (local.get $fLs))
+          (i32.store offset=4 (local.get $cands) (i32.add (local.get $fLs) (local.get $step)))
+          (i32.store offset=8 (local.get $cands) (i32.sub (local.get $fLs) (local.get $step)))
+          (i32.store offset=12 (local.get $cands) (i32.shr_s (i32.mul (local.get $fLs) (i32.const 3)) (i32.const 2)))
+          (local.set $bf (i32.const 0)) (local.set $bestFit (local.get $fit0))
+          (local.set $m (i32.const 0))
+          (loop $candLoop
+            (local.set $cand (i32.load (i32.add (local.get $cands) (i32.shl (local.get $m) (i32.const 2)))))
+            (if (i32.and (i32.ne (local.get $cand) (i32.const 0)) (i32.le_u (i32.add (local.get $cand) (i32.const 96)) (i32.const 192))) (then
+              (local.set $fac (i32.div_s (i32.mul (local.get $cand) (i32.const 2048)) (i32.const 84)))
+              (local.set $k (i32.const 1))
+              (loop $mulInit
+                (i32.store (i32.add (local.get $mul) (i32.shl (local.get $k) (i32.const 2)))
+                  (i32.shr_s (i32.add (i32.mul (local.get $fac) (i32.load (i32.add (local.get $sf) (i32.shl (local.get $k) (i32.const 2))))) (i32.const 1024)) (i32.const 11)))
+                (local.set $k (i32.add (local.get $k) (i32.const 1)))
+                (br_if $mulInit (i32.lt_u (local.get $k) (i32.const 64))))
+              (local.set $s (i32.const 36))
+              (local.set $by (i32.const 0))
+              (block $cByDone (loop $cBy
+                (br_if $cByDone (i32.or (i32.ge_u (local.get $by) (local.get $rows)) (i32.ge_s (local.get $s) (local.get $bestFit))))
+                (local.set $bx (local.get $x0))
+                (block $cBxDone (loop $cBx
+                  (br_if $cBxDone (i32.ge_u (local.get $bx) (local.get $x1)))
+                  (local.set $at (i32.shl (i32.add (i32.mul (local.get $by) (local.get $st)) (local.get $bx)) (i32.const 7)))
+                  (local.set $v (i32.const 0))
+                  (block $cVecDone (loop $cVec
+                    (local.set $lv (v128.load (i32.add (local.get $yp) (i32.add (local.get $at) (i32.shl (local.get $v) (i32.const 4))))))
+                    (local.set $cv (v128.load (i32.add (local.get $cp) (i32.add (local.get $at) (i32.shl (local.get $v) (i32.const 4))))))
+                    (if (i32.eqz (local.get $v)) (then
+                      (local.set $lv (i16x8.replace_lane 0 (local.get $lv) (i32.const 0)))
+                      (local.set $cv (i16x8.replace_lane 0 (local.get $cv) (i32.const 0)))))
+                    (if (v128.any_true (v128.or (local.get $lv) (local.get $cv))) (then
+                      (local.set $k (select (i32.const 1) (i32.shl (local.get $v) (i32.const 3)) (i32.eqz (local.get $v))))
+                      (local.set $kStop (i32.add (i32.shl (local.get $v) (i32.const 3)) (i32.const 8)))
+                      (loop $cK
+                        (local.set $ck (i32.load16_s (i32.add (local.get $cp) (i32.add (local.get $at) (i32.shl (local.get $k) (i32.const 1))))))
+                        (local.set $yk (i32.load16_s (i32.add (local.get $yp) (i32.add (local.get $at) (i32.shl (local.get $k) (i32.const 1))))))
+                        (if (i32.or (local.get $ck) (local.get $yk)) (then
+                          (local.set $r (i32.sub (local.get $ck)
+                            (i32.shr_s (i32.add (i32.mul (local.get $yk) (i32.load (i32.add (local.get $mul) (i32.shl (local.get $k) (i32.const 2))))) (i32.const 1024)) (i32.const 11))))
+                          (if (i32.gt_u (i32.add (local.get $r) (i32.const 32768)) (i32.const 65535))
+                            (then (local.set $s (local.get $bestFit)) (br $cVecDone)))
+                          (if (local.get $r) (then
+                            (local.set $ac (select (i32.sub (i32.const 0) (local.get $r)) (local.get $r) (i32.lt_s (local.get $r) (i32.const 0))))
+                            (local.set $s (i32.add (local.get $s) (call $cflFitCost8 (local.get $ac))))))))
+                        (local.set $k (i32.add (local.get $k) (i32.const 1)))
+                        (br_if $cK (i32.lt_u (local.get $k) (local.get $kStop))))))
+                    (local.set $v (i32.add (local.get $v) (i32.const 1)))
+                    (br_if $cVec (i32.lt_u (local.get $v) (i32.const 8)))))
+                  (local.set $bx (i32.add (local.get $bx) (i32.const 1)))
+                  (br $cBx)))
+                (local.set $by (i32.add (local.get $by) (i32.const 1)))
+                (br $cBy)))
+              (if (i32.lt_s (local.get $s) (local.get $bestFit)) (then
+                (local.set $bestFit (local.get $s)) (local.set $bf (local.get $cand))))))
+            (local.set $m (i32.add (local.get $m) (i32.const 1)))
+            (br_if $candLoop (i32.lt_u (local.get $m) (i32.const 4))))
+          (if (local.get $bf) (then
+            (local.set $fac (i32.div_s (i32.mul (local.get $bf) (i32.const 2048)) (i32.const 84)))
+            (local.set $k (i32.const 1))
+            (loop $mulFinal
+              (i32.store (i32.add (local.get $mul) (i32.shl (local.get $k) (i32.const 2)))
+                (i32.shr_s (i32.add (i32.mul (local.get $fac) (i32.load (i32.add (local.get $sf) (i32.shl (local.get $k) (i32.const 2))))) (i32.const 1024)) (i32.const 11)))
+              (local.set $k (i32.add (local.get $k) (i32.const 1)))
+              (br_if $mulFinal (i32.lt_u (local.get $k) (i32.const 64))))
+            (local.set $true0 (i32.const 0)) (local.set $true1 (i32.const 64))
+            (local.set $by (i32.const 0))
+            (block $tByDone (loop $tBy
+              (br_if $tByDone (i32.ge_u (local.get $by) (local.get $rows)))
+              (local.set $bx (local.get $x0))
+              (block $tBxDone (loop $tBx
+                (br_if $tBxDone (i32.ge_u (local.get $bx) (local.get $x1)))
+                (local.set $at (i32.shl (i32.add (i32.mul (local.get $by) (local.get $st)) (local.get $bx)) (i32.const 7)))
+                (local.set $anyAc (v128.or
+                  (i16x8.replace_lane 0 (v128.load (i32.add (local.get $yp) (local.get $at))) (i32.const 0))
+                  (i16x8.replace_lane 0 (v128.load (i32.add (local.get $cp) (local.get $at))) (i32.const 0))))
+                (local.set $v (i32.const 1))
+                (loop $acOrLoop
+                  (local.set $anyAc (v128.or (local.get $anyAc)
+                    (v128.or
+                      (v128.load (i32.add (local.get $yp) (i32.add (local.get $at) (i32.shl (local.get $v) (i32.const 4)))))
+                      (v128.load (i32.add (local.get $cp) (i32.add (local.get $at) (i32.shl (local.get $v) (i32.const 4))))))))
+                  (local.set $v (i32.add (local.get $v) (i32.const 1)))
+                  (br_if $acOrLoop (i32.lt_u (local.get $v) (i32.const 8))))
+                (if (v128.any_true (local.get $anyAc)) (then
+                  (local.set $nz0 (i32.const 0)) (local.set $last0 (i32.const 0)) (local.set $mag0 (i32.const 0))
+                  (local.set $nz1 (i32.const 0)) (local.set $last1 (i32.const 0)) (local.set $mag1 (i32.const 0))
+                  (local.set $s (i32.const 63))
+                  (loop $tScan
+                    (local.set $k (i32.load (i32.add (local.get $scan) (i32.shl (local.get $s) (i32.const 2)))))
+                    (local.set $ck (i32.load16_s (i32.add (local.get $cp) (i32.add (local.get $at) (i32.shl (local.get $k) (i32.const 1))))))
+                    (local.set $yk (i32.load16_s (i32.add (local.get $yp) (i32.add (local.get $at) (i32.shl (local.get $k) (i32.const 1))))))
+                    (if (i32.or (local.get $ck) (local.get $yk)) (then
+                      (local.set $r (i32.sub (local.get $ck)
+                        (i32.shr_s (i32.add (i32.mul (local.get $yk) (i32.load (i32.add (local.get $mul) (i32.shl (local.get $k) (i32.const 2))))) (i32.const 1024)) (i32.const 11))))
+                      (if (local.get $ck) (then
+                        (if (i32.eqz (local.get $last0)) (then (local.set $last0 (local.get $s))))
+                        (local.set $nz0 (i32.add (local.get $nz0) (i32.const 1)))
+                        (local.set $ac (select (i32.sub (i32.const 0) (local.get $ck)) (local.get $ck) (i32.lt_s (local.get $ck) (i32.const 0))))
+                        (local.set $mag0 (i32.add (local.get $mag0) (i32.add (i32.const 20) (i32.mul (i32.sub (i32.const 31) (i32.clz (local.get $ac))) (i32.const 15)))))))
+                      (if (local.get $r) (then
+                        (if (i32.eqz (local.get $last1)) (then (local.set $last1 (local.get $s))))
+                        (local.set $nz1 (i32.add (local.get $nz1) (i32.const 1)))
+                        (local.set $ac (select (i32.sub (i32.const 0) (local.get $r)) (local.get $r) (i32.lt_s (local.get $r) (i32.const 0))))
+                        (local.set $mag1 (i32.add (local.get $mag1) (i32.add (i32.const 20) (i32.mul (i32.sub (i32.const 31) (i32.clz (local.get $ac))) (i32.const 15)))))))))
+                    (local.set $s (i32.sub (local.get $s) (i32.const 1)))
+                    (br_if $tScan (local.get $s)))
+                  (if (local.get $nz0) (then
+                    (local.set $true0 (i32.add (local.get $true0)
+                      (i32.add (i32.add (i32.const 12) (local.get $mag0)) (i32.mul (i32.sub (local.get $last0) (local.get $nz0)) (i32.const 12)))))))
+                  (if (local.get $nz1) (then
+                    (local.set $true1 (i32.add (local.get $true1)
+                      (i32.add (i32.add (i32.const 12) (local.get $mag1)) (i32.mul (i32.sub (local.get $last1) (local.get $nz1)) (i32.const 12)))))))))
+                (local.set $bx (i32.add (local.get $bx) (i32.const 1)))
+                (br $tBx)))
+              (local.set $by (i32.add (local.get $by) (i32.const 1)))
+              (br $tBy)))
+            (local.set $net (i32.add (local.get $net) (i32.sub (local.get $true0) (local.get $true1))))))))
+        (local.set $ci (i32.add (local.get $ci) (i32.const 1)))
+        (br_if $ciLoop (i32.lt_u (local.get $ci) (i32.const 2))))
+      (local.set $xi (i32.add (local.get $xi) (i32.const 1)))
+      (br $xiLoop)))
+    (local.get $net))
+
+
+  ;; Unpacks one component's band (packBand's counts, at, levels) into zeroed dst (rows * stride * 64 i16s).
+  (func (export "unpackBand") (param $dst i32) (param $dstBytes i32) (param $width i32) (param $rows i32)
+    (param $stride i32) (param $counts i32) (param $at i32) (param $levels i32)
+    (local $r i32) (local $x i32) (local $b i32) (local $p i32) (local $n i32) (local $base i32)
+    (memory.fill (local.get $dst) (i32.const 0) (local.get $dstBytes))
+    (block $rDone (loop $rLoop
+      (br_if $rDone (i32.ge_u (local.get $r) (local.get $rows)))
+      (local.set $base (i32.shl (i32.mul (local.get $r) (local.get $stride)) (i32.const 6)))
+      (local.set $x (i32.const 0))
+      (block $xDone (loop $xLoop
+        (br_if $xDone (i32.ge_u (local.get $x) (local.get $width)))
+        (local.set $n (i32.load8_u (i32.add (local.get $counts) (local.get $b))))
+        (local.set $b (i32.add (local.get $b) (i32.const 1)))
+        (if (local.get $n) (then
+          (loop $nLoop
+            (i32.store16
+              (i32.add (local.get $dst) (i32.shl (i32.add (local.get $base) (i32.load8_u (i32.add (local.get $at) (local.get $p)))) (i32.const 1)))
+              (i32.load16_s (i32.add (local.get $levels) (i32.shl (local.get $p) (i32.const 1)))))
+            (local.set $p (i32.add (local.get $p) (i32.const 1)))
+            (local.set $n (i32.sub (local.get $n) (i32.const 1)))
+            (br_if $nLoop (local.get $n)))))
+        (local.set $base (i32.add (local.get $base) (i32.const 64)))
+        (local.set $x (i32.add (local.get $x) (i32.const 1)))
+        (br $xLoop)))
+      (local.set $r (i32.add (local.get $r) (i32.const 1)))
+      (br $rLoop))))
 
 )

@@ -7,7 +7,7 @@ Each job runs rapier-jxl on a device we do not have and writes one results file.
 | [Safari on a Mac](safari-mac.md) | Mac, Safari 26 or later | 1 | Safari's own JPEG XL decoder and WebAssembly on macOS | [test page](https://rapier.website/docs/jxl-job.html?job=selftest) |
 | [iPhone or iPad](iphone-ipad.md) | iOS or iPadOS 26 or later, Safari | 2 | Phone memory and Safari's decoder on iOS | [test page](https://rapier.website/docs/jxl-job.html?job=selftest) |
 | [Android phone in Chrome](android-chrome.md) | Android phone, Chrome | 2-5 | ARM phones, especially older and low-memory ones | [test page](https://rapier.website/docs/jxl-job.html?job=selftest) |
-| [Edge on Windows](edge-windows.md) | Windows PC, Edge | 1 | Windows on x64 and ARM, where the browser has no JPEG XL decoder | [test page](https://rapier.website/docs/jxl-job.html?job=selftest) |
+| [Edge on Windows](edge-windows.md) | Windows PC, Edge | 1 | Windows on x64 and ARM, in Microsoft Edge | [test page](https://rapier.website/docs/jxl-job.html?job=selftest) |
 | [WebGPU on your graphics card](webgpu.md) | Any GPU with hardware WebGPU | up to 10 | An identical file and its speed on every kind of GPU | [test page](https://rapier.website/docs/jxl-job.html?job=webgpu) |
 | [Deno](deno.md) | Deno 2, any OS | 1 | Deno on your OS and CPU | `deno run -A npm:rapier-jxl@8.4.1 selftest` |
 | [Bun](bun.md) | Bun 1.2 or later, any OS | 1 | Bun on your OS and CPU | `bunx rapier-jxl@8.4.1 selftest` |

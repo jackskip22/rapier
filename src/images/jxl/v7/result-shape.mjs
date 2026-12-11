@@ -6,6 +6,8 @@ const reason = value => value && typeof value.code === 'string' && /^JXL_[A-Z_0-
 const positive = value => Number.isSafeInteger(value) && value > 0;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const quality = value => finite(value) && value >= 1 && value <= 100;
+const UNIFIED = (typeof __RAPIER_JXL_UNIFIED_METER__ === 'undefined' || __RAPIER_JXL_UNIFIED_METER__ === true) ||
+  (typeof __RAPIER_JXL_S2_LOOK__ === 'undefined' || __RAPIER_JXL_S2_LOOK__ === false);
 export function isResultFidelity(value, missed = false) {
   if (value === 'exact') return true;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -23,12 +25,14 @@ export function isResultFidelity(value, missed = false) {
   return false;
 }
 function measurement(value) {
-  if (value?.domain === 'predicted') return value.metric === 'ssimulacra2' && Number.isFinite(value.floor) && value.score === undefined &&
+  if (value?.domain === 'predicted') return (value.metric === 'ssimulacra2' || UNIFIED && value.metric === 'unified-look' && typeof value.scale === 'string' && !!value.scale) && Number.isFinite(value.floor) && value.score === undefined &&
     value.limit === undefined && value.region === undefined && (value.view === undefined || value.view === 'pu21' || value.view === 'without-noise');
-  if (!value || !['ssimulacra2', 'max-error'].includes(value.metric) ||
+  const unified = UNIFIED && (value?.metric === 'unified-jod' || value?.metric === 'unified-look');
+  if (!value || !['ssimulacra2', 'max-error'].includes(value.metric) && !unified ||
       !Number.isFinite(value.score) || !['encoder-reconstruction', 'decoded-output', 'predicted'].includes(value.domain)) return false;
-  if (value.floor !== undefined && (!Number.isFinite(value.floor) || value.metric !== 'ssimulacra2') ||
-      value.limit !== undefined && (!Number.isFinite(value.limit) || value.metric === 'ssimulacra2')) return false;
+  if (unified && value.metric === 'unified-look' && (typeof value.scale !== 'string' || !value.scale)) return false;
+  if (value.floor !== undefined && (!Number.isFinite(value.floor) || value.metric !== 'ssimulacra2' && !unified) ||
+      value.limit !== undefined && (!Number.isFinite(value.limit) || value.metric === 'ssimulacra2' || unified)) return false;
   if (value.view !== undefined && value.view !== 'pu21' && value.view !== 'without-noise') return false;
   const area = value.region;
   return area === undefined || area && Number.isSafeInteger(area.x) && area.x >= 0 && Number.isSafeInteger(area.y) && area.y >= 0 &&
@@ -66,7 +70,8 @@ export function isImageResult(value) {
     if (value.kept === 'lossy' && fidelity && typeof fidelity === 'object') for (const metric of ['ssimulacra2']) {
       if (typeof fidelity[metric] !== 'number') continue;
       const m = value.measurements.find(item => item.metric === metric && item.region === undefined);
-      if (!m || (metric === 'ssimulacra2' ? m.score < fidelity[metric] : m.score > fidelity[metric])) return false;
+      if (!m || m.domain === 'predicted' || !Number.isFinite(m.score) ||
+          (metric === 'ssimulacra2' ? m.score < fidelity[metric] : m.score > fidelity[metric])) return false;
     }
   }
   return true;

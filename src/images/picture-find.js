@@ -7,8 +7,8 @@ const _rapierPictureFind = (() => {
 	function resolvedUrl(value) {
 		const url = _rapierEmbedAssetSource(value) || String(value || '');
 		if (!url || local(url)) return url;
-		try { const absolute = new URL(url, document.baseURI); return /^https?:$/.test(absolute.protocol) ? absolute.href : ''; }
-		catch (_) { return ''; }
+		const absolute = URL.parse(url, document.baseURI);
+		return absolute && /^https?:$/.test(absolute.protocol) ? absolute.href : '';
 	}
 	function sourceUrl(image, index) {
 		const label = image.reference == null ? null : RapierImageAssets.normalizeLabel(image.reference);
@@ -229,6 +229,6 @@ const _rapierPictureFind = (() => {
 		document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(); });
 		schedule();
 	}
-	setTimeout(setup, 0);
+	if (host()) setup(); else setTimeout(setup, 0);
 	return {merge, refresh, range, geometry, reveal, paint, schedule};
 })();

@@ -526,8 +526,9 @@ function _rapierChromeOwnsId(id) {
 
 const RAPIER_BIDI_CONTROL = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 function _rapierLinkDestinationToConfirm(href, text = '') {
-	let url, address = String(href || '');
-	try { url = new URL(address); } catch (_) { return ''; }
+	let address = String(href || '');
+	const url = URL.parse(address);
+	if (!url) return '';
 	try { address = decodeURIComponent(address); } catch (_) {}
 	return RAPIER_BIDI_CONTROL.test(String(text)) || RAPIER_BIDI_CONTROL.test(address) ||
 		url.hostname.split('.').some(label => /^xn--/i.test(label)) ? url.href : '';
@@ -579,8 +580,8 @@ function _rapierRemoteSubresourceOrigin(value) {
 }
 
 function _rapierRemoteSubresourceOriginOf(raw, base, here) {
-	let url;
-	try { url = new URL(raw, base); } catch (_) { return ''; }
+	const url = URL.parse(raw, base);
+	if (!url) return '';
 	const host = String(url.host || '');
 	if (!host) return '';
 	const place = String(url.protocol || '').toLowerCase() + '//' + host;

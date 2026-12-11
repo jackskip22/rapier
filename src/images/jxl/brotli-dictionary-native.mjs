@@ -34,7 +34,16 @@ function stream() {
   return bytes.subarray(0, size);
 }
 
+function verify(bytes) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) hash = Math.imul(hash ^ bytes[i], 16777619) >>> 0;
+  if (bytes.length !== SIZE || hash !== FNV) throw fault('JXL_DICTIONARY', 'wrong Brotli dictionary');
+  return bytes;
+}
+
 let words;
+export function prepareBrotliDictionary() {}
+
 export function brotliDictionary() {
   if (words) return words;
   let bytes;
@@ -45,8 +54,5 @@ export function brotliDictionary() {
   } catch (cause) {
     throw Object.assign(fault('JXL_UNAVAILABLE', 'no Brotli decoder'), {cause});
   }
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < bytes.length; i++) hash = Math.imul(hash ^ bytes[i], 16777619) >>> 0;
-  if (bytes.length !== SIZE || hash !== FNV) throw fault('JXL_DICTIONARY', 'wrong Brotli dictionary');
-  return words = bytes;
+  return words = verify(bytes);
 }

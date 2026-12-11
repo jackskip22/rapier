@@ -23,7 +23,7 @@ import {readerPluginLoader, pluginManifest} from './reader-plugins.mjs';
 import {fillMathLicense} from './build-math.mjs';
 import {SIZE_BUDGETS, checkProfileSize} from './profile-budgets.mjs';
 import {readBuildNotice, buildReceiptTimestamp, buildTimingNow} from './build-reuse.mjs';
-import {squeezed, mitNotice} from './reader-build-shared.mjs';
+import {squeezed, mitNotice, READER_UNREAD_EFFECTS} from './reader-build-shared.mjs';
 import {buildReaderPlugins} from './reader-plugin-generator.mjs';
 
 const {minify} = createRequire(import.meta.url)('./vendor/terser/bundle.min.js');
@@ -59,7 +59,39 @@ const BROWSER = new Set(('window document globalThis self location navigator his
 	'BigInt Function eval OffscreenCanvas ImageData createImageBitmap ImageDecoder Worker SharedWorker WebAssembly speechSynthesis SpeechSynthesisUtterance getSelection devicePixelRatio ' +
 	'innerWidth innerHeight scrollX scrollY open close focus blur alert parent top frames opener name length origin visualViewport screen File print').split(' '));
 
-async function read(path) { return readFile(resolve(here, path), 'utf8'); }
+async function read(path) {
+	if (path === 'kit/render.mjs') return combineRenderForReader();
+	return readFile(resolve(here, path), 'utf8');
+}
+export async function combineRenderForReader() {
+	const core = await readFile(resolve(here, 'kit/render-core.mjs'), 'utf8');
+	const htmlExp = await readFile(resolve(here, 'kit/render-html-export.mjs'), 'utf8');
+	const parseMod = text => acorn.parse(text, {ecmaVersion: 'latest', sourceType: 'module'});
+	const coreAst = parseMod(core), htmlAst = parseMod(htmlExp);
+	const coreFn = coreAst.body.find(n => n.type === 'FunctionDeclaration' && n.id?.name === 'createRenderer');
+	const htmlFn = htmlAst.body.find(n => n.type === 'ExportNamedDeclaration' && n.declaration?.id?.name === '__rapierCreateHtmlExportRenderer').declaration;
+	const coreRet = coreFn.body.body.at(-1), htmlRet = htmlFn.body.body.at(-1);
+	const htmlRuntimeDecl = htmlFn.body.body[0];
+	const coreRuntimeDecl = coreFn.body.body[0];
+	const coreProps = coreRuntimeDecl.declarations[0].id.properties.map(p => core.slice(p.start, p.end));
+	const htmlProps = htmlRuntimeDecl.declarations[0].id.properties.map(p => htmlExp.slice(p.start, p.end));
+	const mergedProps = [...new Set([...coreProps, ...htmlProps].map(s => s.trim()))].filter(p => !['_rapierBuildArtifact', '_rapierDataImageDestinationsAsync', '_rapierImageDestinations', '_rapierSharedSourceHash'].includes(p));
+	const htmlBody = htmlFn.body.body.slice(2, -1).map(s => htmlExp.slice(s.start, s.end)).join('\n');
+	const htmlOuter = htmlAst.body.filter(n => n.type !== 'ImportDeclaration' && !(n.type === 'ExportNamedDeclaration' && n.declaration === htmlFn) && !(n.type === 'ExportNamedDeclaration' && n.declaration?.declarations?.[0]?.id?.name === 'createHtmlExportRenderer')).map(n => htmlExp.slice(n.start, n.end)).join('\n');
+	const coreImports = coreAst.body.filter(n => n.type === 'ImportDeclaration');
+	const coreImported = new Set(coreImports.flatMap(n => n.specifiers.map(s => s.local.name)));
+	const htmlImports = htmlAst.body.filter(n => n.type === 'ImportDeclaration').flatMap(n => {
+		const specs = n.specifiers.filter(s => !coreImported.has(s.local.name)).map(s => htmlExp.slice(s.start, s.end));
+		return specs.length ? [`import {${specs.join(', ')}} from ${htmlExp.slice(n.source.start, n.source.end)};`] : [];
+	}).join('\n');
+	const htmlNames = new Set(htmlRet.argument.properties.map(p => p.key.name));
+	const mergedRetProps = coreRet.argument.properties.map(p => htmlNames.has(p.key.name) ? p.key.name : core.slice(p.start, p.end));
+	const afterCoreImports = coreImports.length ? coreImports.at(-1).end : 0;
+	const coreHead = core.slice(0, afterCoreImports) + (htmlImports ? '\n' + htmlImports : '') + core.slice(afterCoreImports, coreRuntimeDecl.start);
+	const coreMid = core.slice(coreRuntimeDecl.end, coreRet.start);
+	const coreTail = core.slice(coreFn.end);
+	return coreHead + 'const {' + mergedProps.join(', ') + '} = runtime;' + coreMid + '\n' + htmlBody + '\nreturn {' + mergedRetProps.join(', ') + '};\n}' + '\n' + htmlOuter + '\n' + coreTail;
+}
 
 async function engineUnits() {
 	let text = await read('editor/engine.js');
@@ -192,13 +224,13 @@ export async function buildReader({root = here, unchecked = [], toolchainCanonic
 	const {markup: blocks, licenses, sprite} = readerBlocks(ui);
 
 	const fragment = async path => '/* ' + path + ' */\n' + await read(path);
-	const hostText = await fragment('reader/host.js'), ownText = hostText + '\n' + await fragment('reader/embed.js') + '\n' + await fragment('images/ocr.js') + '\n' + await fragment('reader/picture-find.js') + '\n' + await fragment('reader/app.js') + '\n' + await fragment('layout/typography-browser.js');
+	const hostText = await fragment('reader/host.js'), ownText = hostText + '\n' + await fragment('reader/embed.js') + '\n' + await fragment('images/ocr-door.js') + '\n' + await fragment('images/ocr.js') + '\n' + await fragment('reader/picture-find.js') + '\n' + await fragment('reader/app.js') + '\n' + await fragment('layout/typography-browser.js');
 	const {built, files, flowRegistry, pdfRegistry} = await buildReaderPlugins({root, minify: process.env.RAPIER_READER_NOMINIFY !== '1'});
 	const loaderSource = await read('shell/plugin-loader.js');
 	const pluginParts = (await read('shell/bundle-io.js')) + '\n' + readerPluginLoader(fillMermaidResources(loaderSource), built);
 
 	const pools = [await platformUnits(), await sharedUnits('editor/pop.js'), await sharedUnits('editor/sheet-gesture.js'), await sharedUnits('editor/pinch-zoom.js'), await sharedUnits('editor/plugins.js'),
-		await sharedUnits('editor/compare-block.js'), await renderWorkUnits(), await engineUnits(),
+		await sharedUnits('editor/compare-block.js'), await sharedUnits('editor/embed-part.js'), await renderWorkUnits(), await engineUnits(),
 		await sharedUnits('editor/plan-exact.js')];
 	const kit = {}, exports = await kitExports();
 	let keep = Object.fromEntries(Object.keys(KIT).map(kind => [kind, new Set()])), linked = null, slices = null, ownScript = '';
@@ -222,7 +254,7 @@ export async function buildReader({root = here, unchecked = [], toolchainCanonic
 	}
 	report.unresolved = linked.unresolved.filter(name => !BROWSER.has(name));
 	const PROVIDED = ['DOMPurify', 'IDBKeyRange', 'URIError', 'RapierImageAssets', 'RapierPictureMarks', 'RapierDiagramTheme', 'RapierPluginLoader', 'RapierUnpack', 'modules'];
-	const GUARDED = ['_rapierDocumentPart', '_rapierDrawReadSVGRecipe', '_rapierDrawShapeProfileFor', 'RapierBundledPlugins', 'RapierLexer', 'RapierParts'];
+	const GUARDED = ['_rapierDocumentPart', '_rapierDrawReadSVGRecipe', '_rapierDrawShapeProfileFor', 'RapierBundledPlugins', 'RapierLexer', 'RapierParts', '_rapierPersonal'];
 	const UNREACHED = ['RapierLedgerCarried'];
 	const known = new Set([...PROVIDED, ...GUARDED, ...UNREACHED]);
 	const missing = report.unresolved.filter(name => !known.has(name));
@@ -235,7 +267,7 @@ export async function buildReader({root = here, unchecked = [], toolchainCanonic
 		if (read && PLANNER_EXPORTS[global]) for (const name of PLANNER_EXPORTS[global]) read.add(name);
 		used.set(global, read);
 	}
-	const registry = await bundleModules({root, entries: MODULES, used});
+	const registry = await bundleModules({root, entries: MODULES, used, drop: path => READER_UNREAD_EFFECTS.has(path)});
 	const script = "'use strict';\n" + registry.text + '\n' + everything;
 	new vm.Script('(()=>{' + script + '})', {filename: 'rapier-reader.js'});
 	const scriptPackage = process.env.RAPIER_READER_NOMINIFY === '1' ? '(() => {\n' + script + '\n})();' : await squeezed('(() => {\n' + script + '\n})();', {

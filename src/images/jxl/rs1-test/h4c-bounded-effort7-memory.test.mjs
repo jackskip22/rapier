@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {encode} from '../v7/index.mjs';
+import {encode} from '../v7/max.mjs';
 import * as resumable from '../v7/resumable.mjs';
 import {verify, configureDecoder} from '../v7/verify.mjs';
 import {decode} from '../v7/decode.mjs';
@@ -29,7 +29,7 @@ test('banded wholeRebuildMeasure uses 0-byte reference cache over 524,288 pixels
     data[at + 2] = (180 - x + ((x * 5 + y * 7) & 31)) & 255;
     data[at + 3] = 255;
   }
-  const ordinary = await encode({data: data.slice(), width: sw, height: sh}, {fidelity: {quality: 88}, effort: 7});
+  const ordinary = await encode({data: data.slice(), width: sw, height: sh}, {fidelity: {quality: 97}, effort: 7});
   const sha256 = createHash('sha256').update(data).digest('hex');
   const input = {generation: 'g1', sha256, byteLength: data.length, width: sw, height: sh, colorSpace: 'srgb'};
   const parts = new Map();
@@ -40,7 +40,7 @@ test('banded wholeRebuildMeasure uses 0-byte reference cache over 524,288 pixels
     read: ref => parts.get(ref.hash)?.slice(),
     readMany: refs => refs.map(r => parts.get(r.hash)?.slice()),
   };
-  let cp = await resumable.start({operation: encode, input, options: {fidelity: {quality: 88}, effort: 7}, store, verify});
+  let cp = await resumable.start({operation: encode, input, options: {fidelity: {quality: 97}, effort: 7}, store, verify});
   for (let step = 0; step < 200; step++) {
     const next = await resumable.advance(cp, {operation: encode, input, store, verify, budget: {ms: 100}});
     cp = next.checkpoint;

@@ -18,13 +18,13 @@ export async function drainCore(iterator, hooks = {}, gpuAnswer, makeQueue, setT
     for (;;) {
       while (gpuReadPending) await abortable(gpuReadPending, signal);
       check(signal);
-      setTrials?.(gpu?.trials, gpu?.generation, gpu?.phoneRequired);
-      const step = await (journal ? journalNext(iterator, reply, journal) : iterator.next(reply));
+      setTrials?.(gpu?.trials, gpu?.generation, gpu?.phoneRequired, !!gpuAnswer);
+      const step = await (!(typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) && journal ? journalNext(iterator, reply, journal) : iterator.next(reply));
       const asked = !step.done ? step.value?.await : undefined;
       const pending = typeof asked?.then === 'function' && makeQueue ? (gpu ??= makeQueue(() => null)).watch(asked) : asked;
       check(signal);
-      if (step.done) { onProgress?.(1); check(signal); return step.value ?? iterator.bytes; }
-      if (journal && (step.value?.unit !== undefined || step.value?.unitDone !== undefined || step.value?.unitFailed !== undefined)) { reply = await journal(step.value); continue; }
+      if (step.done) { onProgress?.(1); check(signal); return step.value !== undefined ? step.value : iterator.bytes; }
+      if (!(typeof __RAPIER_JXL_UNSTEPPED__ !== 'undefined' && __RAPIER_JXL_UNSTEPPED__ === true) && journal && (step.value?.unit !== undefined || step.value?.unitDone !== undefined || step.value?.unitFailed !== undefined)) { reply = await journal(step.value); continue; }
       if (step.value?.gpu) { const answer = gpu ? gpu(step.value.gpu) : null; reply = step.value.later ? answer : await abortable(answer, signal); continue; }
       if (asked !== undefined) { reply = await abortable(pending, signal); continue; }
       if (step.value?.capture) { reply = await captureAnswer(step.value.capture, signal, steps => drainCore(steps, {signal, journal}, undefined, makeQueue, setTrials)); continue; }

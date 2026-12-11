@@ -30,7 +30,7 @@ The WebView version, not the Android version alone, determines support. No base6
 - `app/src/main/assets/encoder.html`: connects Kotlin's port to the worker and reads a video with `jpegxl/animation`.
 - `app/src/main/assets/encoder.mjs`: lazy-imports `jpegxl/animation` for photos and `jpegxl/jpeg` for JPEG recompression and restoration.
 
-`prepare-assets.mjs` copies only the built animation and JPEG modules unchanged. `jpegxl/animation` already carries the full still encoder, so this example does not ship `jpegxl/upload` beside it. `jpegxl/upload` alone cannot cover this app because it refuses animated video input and does not export `restore`. `WebViewAssetLoader` serves the files from `https://appassets.androidplatform.net/assets/`, with JavaScript MIME types and a policy allowing local scripts and WebAssembly.
+`prepare-assets.mjs` copies only the built animation and JPEG modules unchanged. `jpegxl/animation` already carries the full still encoder, so this example does not ship `jpegxl/upload` beside it. `jpegxl/upload` alone cannot cover this app because it refuses animated video input and does not export `restore`. `WebViewAssetLoader` serves the files from `https://appassets.androidplatform.net/assets/`, with JavaScript MIME types and a policy allowing local scripts and WebAssembly. A missing web or codec asset refuses the call with `JXL_BRIDGE` naming that file.
 
 ## Compressed assets
 
@@ -38,17 +38,17 @@ Android packages `.mjs`, `.html`, and `.json` assets ZIP-compressed inside the A
 
 | Asset | Uncompressed bytes | Compressed (Deflate-9) | Brotli-11 |
 | --- | ---: | ---: | ---: |
-| `animation.mjs` (photos and video worker) | 1,832,720 | 701,389 | 571,980 |
-| `animation.browser.mjs` (reads video frames) | 74,910 | 26,912 | 24,035 |
-| `jpeg.mjs` (recompress and restore) | 576,109 | 240,869 | 185,617 |
-| Page, worker, headers, and license | 10,765 | 4,480 | 3,615 |
-| Total encoder assets (all CPU architectures) | 2,494,504 | 973,650 | 785,247 |
+| `animation.mjs` (photos and video worker) | 2,191,624 | 837,173 | 682,003 |
+| `animation.browser.mjs` (reads video frames) | 77,195 | 27,728 | 24,656 |
+| `jpeg.mjs` (recompress and restore) | 614,570 | 254,574 | 197,737 |
+| Page, worker, headers, and license | 12,713 | 5,091 | 4,180 |
+| Total encoder assets (all CPU architectures) | 2,896,102 | 1,124,566 | 908,576 |
 
-If your app needs fewer actions, copy fewer modules: photos only with `jpegxl/upload` adds 427 KB of compressed assets, photos plus exact JPEG restore adds 668 KB, and photos plus video without JPEG restore adds 728 KB. Run `node prepare-assets.mjs` to measure your package. `build/encoder-assets.json` records every hash and compressed byte count.
+If your app needs fewer actions, copy fewer modules: photos only with `jpegxl/upload` adds 455 KB of compressed assets, photos plus exact JPEG restore adds 710 KB, and photos plus video without JPEG restore adds 865 KB. Run `node prepare-assets.mjs` to measure your package. `build/encoder-assets.json` records every hash and compressed byte count.
 
 ### Compared with `awxkee/jxl-coder`
 
-These encoder assets come to **0.97 MB** compressed (0.79 MB Brotli) once across every CPU architecture (`arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64`), excluding the tiny Kotlin activity and `androidx.webkit` classes.
+These encoder assets come to **1.12 MB** compressed (0.91 MB Brotli) once across every CPU architecture (`arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64`), excluding the tiny Kotlin activity and `androidx.webkit` classes.
 
 By comparison, [`awxkee/jxl-coder`](https://github.com/awxkee/jxl-coder) bundles native `.so` binaries per ABI inside its published Maven Central release AARs:
 

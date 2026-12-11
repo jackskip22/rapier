@@ -281,7 +281,7 @@ export class WaterGPU {
   const data=this._scratch;data.fill(0);data.set([w,h,this.sw,this.sh],0);
   data.set([0,this.params.flow,this.params.bleed,this.params.edge*1.4],4);data.set(this.brushNow,12);data[15]=this.reach;return data;
  }
- _draw(name,destinations,inputs=[],data=this._parameters(),rect=null){
+ _draw(name,destinations,inputs=[],data=this._parameters(),rect=null,clear=false){
   this._flushStamps();
   if(this.slots===UNIFORM_SLOTS)this.submit();
   if(name==='paperField'&&!this.library.pipelines.paperField[data[50]]){
@@ -293,7 +293,7 @@ export class WaterGPU {
   const slot=this.slots++;this.uniformData.set(data,slot*64);
   const group=this._group(name,inputs);
   const full=!rect||(Math.floor(rect[0])<=0&&Math.floor(rect[1])<=0&&Math.ceil(rect[2])>=target.w&&Math.ceil(rect[3])>=target.h);
-  const loadOp=full?this.library.loadOps[name]:'load';
+  const loadOp=(clear||full)?this.library.loadOps[name]:'load';
   const pass=encoder.beginRenderPass({colorAttachments:targets.map(t=>({view:t.view,loadOp,storeOp:'store'}))});
   pass.setPipeline(name==='paperField'?this.library.pipelines[name][data[50]]:this.library.pipelines[name]);pass.setBindGroup(0,group,[slot*256]);
   if(rect){const x0=clamp(Math.floor(rect[0]),0,target.w),y0=clamp(Math.floor(rect[1]),0,target.h),x1=clamp(Math.ceil(rect[2]),x0,target.w),y1=clamp(Math.ceil(rect[3]),y0,target.h);if(x1===x0||y1===y0){pass.end();return;}pass.setScissorRect(x0,y0,x1-x0,y1-y0);}
@@ -678,25 +678,37 @@ export class WaterGPU {
   await this._settleErrors();return result;
  }
  render({paper=false,white=false,flat=false,box=null,live=false}={}){
-  this._check();const profile=getPaper(this.paperId),p=profile.params??profile;
+  this._check();let autoCanonical=false;
+  if(!box&&!paper&&!white&&!flat){
+   let mw=null;for(const t of this._material())if(t.written)mw=union(mw,t.written);
+   if(!mw){if(this.output.written)this._clear(this.output);this.outputCanonical=true;return;}
+   const R=[Math.max(0,Math.floor(mw[0])-4),Math.max(0,Math.floor(mw[1])-4),Math.min(this.width,Math.ceil(mw[2])+4),Math.min(this.height,Math.ceil(mw[3])+4)];
+   if((R[2]-R[0])*(R[3]-R[1])<this.width*this.height*.85){
+    const ow=this.output.written;if(ow&&(ow[0]<R[0]||ow[1]<R[1]||ow[2]>R[2]||ow[3]>R[3]))this._clear(this.output);
+    box=R;autoCanonical=true;
+   }
+  }
+  const profile=getPaper(this.paperId),p=profile.params??profile;
   if(paper||white||this.paper.field.unknown)this._ensurePaper(box);
   const data=this._parameters();data[48]=live?1:0;
   data.set([this.params.granulation*.55,.8,paper?1:white?3:2,flat?1:0],36);
   data.set([...linearHex(p.tint??'#ffffff'),1],40);data.set([...linearHex(p.fleck??'#665544'),p.mottle??.05],44);
   const inputs=[...this.ink.read,...this.fixed,this.wet.read[0],this.paper,this.base];
   if(box)this._region('display',this.output,inputs,data,box);else this._draw('display',this.output,inputs,data);
-  if(paper||white||flat)this.outputCanonical=false;else if(!box)this.outputCanonical=true;
+  if(paper||white||flat)this.outputCanonical=false;else if(!box||autoCanonical)this.outputCanonical=true;
  }
  async present(texture,box=null){
   this.render({box:this.outputCanonical?box:null,live:true});
-  this._draw('present',{view:texture.createView(),w:this.width,h:this.height},[this.output]);
+  const target={view:texture.createView(),w:this.width,h:this.height},w=this.output.written;
+  if(w)this._draw('present',target,[this.output],undefined,w,true);else this._clear(target);
   this.submit();
   if(waterTiming.on){const submitted=performance.now();waterTiming.presents++;this.device.queue.onSubmittedWorkDone().then(()=>{waterTiming.gpu+=performance.now()-submitted;waterTiming.gpuFrames++;},()=>{});}
   await this._pace();
  }
  async _pace(){
-  this.inFlight.push(this.device.queue.onSubmittedWorkDone().catch(error=>this._poison(error)));
-  while(this.inFlight.length>2)await this.inFlight.shift();
+  const done=this.device.queue.onSubmittedWorkDone().catch(error=>this._poison(error));
+  this.inFlight.push({frame:this.frame,done});
+  while(this.inFlight.length>2&&(this.inFlight.length>4||this.inFlight[0].frame<this.frame-1))await this.inFlight.shift().done;
   this._check();
  }
  async read(options={}){

@@ -45,6 +45,7 @@ function _rapierRecorderOpen(fresh, door = false) {
 	}
 	_rapierRecorderClosePlayers(); _rapierRecorderQuiet();
 	const d = R.dialog = _rapierNotesEl('dialog', 'rapier-recording-sheet rapier-recording-live');
+	d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', 'Voice recording');
 	d.addEventListener('cancel', e => { e.preventDefault(); _rapierRecorderDismiss(); });
 	d.addEventListener('click', e => {
 		const control = e.target.closest('[data-recording-act]'), act = control?.dataset.recordingAct;
@@ -162,7 +163,7 @@ function _rapierRecorderReleaseMic(d) {
 const RAPIER_RECORDER_BARS = 32;
 function _rapierRecorderMeter(d) {
 	try {
-		const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
+		const Context = globalThis.AudioContext;
 		if (!Context || !d.stream) return;
 		const context = new Context(), analyser = context.createAnalyser();
 		analyser.fftSize = 8192; context.createMediaStreamSource(d.stream).connect(analyser);
@@ -430,7 +431,7 @@ async function _rapierRecorderVoiceStart(d) {
 }
 function _rapierRecorderVoiceTap(d, voice, host) {
 	try {
-		const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
+		const Context = globalThis.AudioContext;
 		if (!Context || !d.stream) return;
 		const context = voice.context = new Context({sampleRate: 16000});
 		const source = context.createMediaStreamSource(d.stream), node = context.createScriptProcessor(4096, 1, 1), mute = context.createGain();
@@ -441,9 +442,7 @@ function _rapierRecorderVoiceTap(d, voice, host) {
 			if (d.phase !== 'recording' || d.voice !== voice) return;
 			const input = e.inputBuffer.getChannelData(0), pcm = new Int16Array(input.length);
 			for (let i = 0; i < input.length; i++) { const v = Math.max(-1, Math.min(1, input[i])); pcm[i] = v < 0 ? v * 32768 : v * 32767; }
-			const bytes = new Uint8Array(pcm.buffer); let text = '';
-			for (let i = 0; i < bytes.length; i += 4096) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
-			const chunk = btoa(text);
+			const chunk = new Uint8Array(pcm.buffer).toBase64();
 			if (voice.ready) host.voicePcm(chunk); else if (voice.backlog.length < 120) voice.backlog.push(chunk);
 		};
 		if (context.state === 'suspended') void context.resume().catch(() => {});
@@ -596,7 +595,7 @@ async function _rapierRecorderKeep() {
 	try {
 		if (!d.name) {
 			if (d.entry) d.name = d.entry.name;
-			else { const blob = await _rapierRecorderReviewBytes(d); d.name = await _rapierNotesStore.createAudio(d.note, blob.type, blob); }
+			else { const blob = await _rapierRecorderReviewBytes(d); d.name = await _rapierNotesStore.createAudio(d.note, blob.type, blob, '', {deferSync: true}); }
 		}
 		const V = globalThis.RapierNotesVoice, said = _rapierRecorderVoiceLines(d);
 		if (d.fresh) {
@@ -619,6 +618,7 @@ async function _rapierRecorderKeep() {
 		else await _rapierRecorderDropSession(d, {abandon: true});
 		_rapierRecorderWordsGone(d); _rapierRecorderFinish(); _rapierRecorderSay(words);
 	} catch (error) {
+		if (d.name && !d.entry && typeof _rapierNotesSyncUi !== 'undefined') _rapierNotesSyncUi.changed('saved');
 		d.phase = 'review'; console.error(error); d.fault = 'Couldn’t save. The recording is still here.';
 		if (d.linked && !d.fresh && _rapierRecorderOwner() === d.owner) d.linked = A.recordingsOf(_rapierSourceText()).some(r => r.name === d.name);
 		_rapierRecorderRender(); if (R.dialog && !R.dialog.open) R.dialog.showModal(); showToast(d.fault, 'error');

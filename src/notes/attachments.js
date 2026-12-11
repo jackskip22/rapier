@@ -203,7 +203,7 @@ async function _rapierAttachmentsAdd(files, {fresh = false, owner = _rapierAttac
 		for (const file of decision.files) {
 			if (!fresh && _rapierAttachmentsOwner() !== owner) throw new Error('Note closed. Add the file again.');
 			check();
-			const name = await _rapierNotesStore.createAttachment(file.name, file, {signal: controller.signal, onProgress: state => {
+			const name = await _rapierNotesStore.createAttachment(file.name, file, {deferSync: true, signal: controller.signal, onProgress: state => {
 				check();
 				const phase = state.phase === 'verifying' ? 'Verifying' : state.phase === 'hashing' ? 'Reading' : 'Copying';
 				status.textContent = phase + ' ' + file.name + ' — ' + A.attachmentSizeWords(state.done) + ' of ' + A.attachmentSizeWords(state.total);
@@ -220,6 +220,7 @@ async function _rapierAttachmentsAdd(files, {fresh = false, owner = _rapierAttac
 		} else await _rapierAttachmentsEdit(owner, text => kept.reduce((source, entry) => A.addAttachmentLine(source, entry), text));
 		showToast(kept.length + (kept.length === 1 ? ' file added' : ' files added') + (decision.large ? ' (' + A.attachmentSizeWords(decision.bytes) + ')' : ''), 'success');
 	} catch (error) {
+		if (kept.length && typeof _rapierNotesSyncUi !== 'undefined') _rapierNotesSyncUi.changed('saved');
 		throw Object.assign(new Error(String(error?.message || error) + (kept.length ? ' ' + (kept.length === 1 ? '1 copied file stays' : kept.length + ' copied files stay') + ' in Saved files.' : '')), {notesAttachmentCanceled: controller.signal.aborted});
 	} finally { settled = true; if (sheet.open) sheet.close(); }
 }

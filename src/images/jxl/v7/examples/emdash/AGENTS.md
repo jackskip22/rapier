@@ -18,6 +18,7 @@ AI agents can run the integration directly over `/_emdash/api/mcp`:
 - `rapier-media__convertLibrary` (`media:upload`): start, pause, resume, advance, or cancel converting ready JPEG and PNG media to JPEG XL.
 - `rapier-media__libraryProgress` (`media:read`): read library conversion counts, active image job state, and originals policy progress.
 - `rapier-media__bytesSaved` (`media:read`): inspect original bytes, delivered JPEG XL bytes, bytes saved, and physical storage bytes.
+- `rapier-media__feedback` (`media:read`): the hosted Rapier door's own tool. Send the Rapier team one short line when Rapier got in the way. Never include document text or personal details. Only that line leaves the site.
 - `rapier-media__keepOriginalJpegs` (`media:upload`, `destructive: true`): read or update **Keep original JPEG files**. Turning it off needs `confirm: true` and the policy ID just read.
 
 JPEG originals may be archived reversibly only under a verified host policy. Worker

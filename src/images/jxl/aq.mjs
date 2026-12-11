@@ -12,7 +12,7 @@ function activeCount(active, n, levels = null) {
   return count;
 }
 const activeValues = (values, active) => active ? Float64Array.from(values).filter((_, i) => active[i]) : Float64Array.from(values);
-const zeroDistances = (distances, active) => distances.every((value, i) => !active[i] || value === 0);
+const zeroDistances = (distances, active) => distances.every((value, i) => active && !active[i] || value === 0);
 function checkActiveDistances(distances, active) {
   if (!distances || distances.length !== active.length) throw fault('JXL_INTERNAL', 'aq:distances');
   for (let b = 0; b < active.length; b++) if (active[b] && (!Number.isFinite(distances[b]) || distances[b] < 0))
@@ -62,8 +62,12 @@ export function* closedLoopFieldSteps(width, height, imageOf, {rounds = 3, gamma
       checkActiveDistances(d, active);
       if (!Number.isFinite(bound) || bound < 0) throw fault('JXL_INTERNAL', 'aq:bound');
     }
-    if (active && zeroDistances(d, active)) return field;
-    if (!bound || (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true)) { field = smoothField(fieldRaw(d, field, blocks, options), levels, switchCost, active); continue; }
+    if (zeroDistances(d, active)) return field;
+    if (typeof __RAPIER_JXL_CAPTURE_PHOTO__ !== 'undefined' && __RAPIER_JXL_CAPTURE_PHOTO__ === true) {
+      field = smoothField(fieldRaw(d, field, blocks, options), levels, switchCost, active);
+    } else if (!bound) {
+      field = smoothField(fieldRaw(d, field, blocks, options), levels, switchCost, active);
+    } else {
     const doubt = new Float64Array(blocks).fill(bound), dist = Float64Array.from(d);
     let next = null;
     for (let attempt = 0; attempt < 3 && !next; attempt++) {
@@ -79,7 +83,7 @@ export function* closedLoopFieldSteps(width, height, imageOf, {rounds = 3, gamma
       if (exact.blocks instanceof Map) for (const [k, v] of exact.blocks) { dist[k] = v; doubt[k] = 0; }
       else { dist.set(exact.blocks); doubt.fill(0); }
       if (active) checkActiveDistances(dist, active);
-      if (active && zeroDistances(dist, active)) { next = field; break; }
+      if (zeroDistances(dist, active)) { next = field; break; }
     }
     if (active && !next) {
       const path = smoothField(fieldRaw(dist, field, blocks, options), levels, switchCost, active);
@@ -89,6 +93,7 @@ export function* closedLoopFieldSteps(width, height, imageOf, {rounds = 3, gamma
       next = path;
     }
     field = next ?? smoothField(fieldRaw(dist, field, blocks, options), levels, switchCost, active);
+    }
   }
   return field;
 }
@@ -96,7 +101,7 @@ export function* closedLoopFieldSteps(width, height, imageOf, {rounds = 3, gamma
 const positiveAim = (value, sorted) => value > 0 ? value : sorted.find(v => v > 0) ?? 1;
 function fieldRaw(d, field, blocks, {gamma, aimQuantile, min, max, normalize, gammaDown, active = null}) {
   const sorted = activeValues(d, active).sort(), count = sorted.length, quantile = sorted[Math.min(count - 1, Math.floor(aimQuantile * count))];
-  const aim = active ? positiveAim(quantile, sorted) : quantile, raw = new Float64Array(blocks).fill(1);
+  const aim = positiveAim(quantile, sorted), raw = new Float64Array(blocks).fill(1);
   fieldValues(d, field, raw, active, aim, gamma, gammaDown, min, max, 0, blocks);
   if (normalize) {
     const s = fieldLogSum(raw, active, 0, blocks), mean = Math.exp(s / count);
@@ -115,7 +120,7 @@ function fieldRanges(d, doubt, field, blocks, {gamma, aimQuantile, min, max, nor
     for (let b = 0; b < blocks; b++) if (active[b] && (!Number.isFinite(doubt[b]) || doubt[b] < 0))
       throw fault('JXL_INTERNAL', 'aq:doubt-range');
   }
-  if (active && (!count || zeroDistances(d, active))) {
+  if (!count || zeroDistances(d, active)) {
     const point = new Float64Array(field.length);
     fieldPointRange(field, active, point, 0, field.length);
     return {lo: point, hi: point.slice(), aimOpen: []};
@@ -123,13 +128,13 @@ function fieldRanges(d, doubt, field, blocks, {gamma, aimQuantile, min, max, nor
   const k = Math.min(count - 1, Math.floor(aimQuantile * count)), dl = new Float64Array(blocks), dh = new Float64Array(blocks);
   distanceBounds(d, doubt, active, dl, dh, 0, blocks);
   const lows = activeValues(dl, active).sort(), highs = activeValues(dh, active).sort(), low = lows[k], high = highs[k];
-  const aimLo = active ? positiveAim(low, lows) : low, aimHi = active ? positiveAim(high, highs) : high;
+  const aimLo = positiveAim(low, lows), aimHi = positiveAim(high, highs);
   const rl = new Float64Array(blocks), rh = new Float64Array(blocks);
   fieldRangeValues(dl, dh, field, active, rl, rh, aimLo, aimHi, gamma, gammaDown, min, max, 0, blocks);
   if (normalize) {
     let meanLo, meanHi;
     if (meanDoubt !== undefined && !active) {
-      const sorted = Float64Array.from(d).sort(), aim = sorted[k];
+      const sorted = Float64Array.from(d).sort(), aim = positiveAim(sorted[k], sorted);
       const s = centralLogSum(d, field, aim, gamma, gammaDown, min, max, 0, blocks);
       meanLo = Math.exp(s / blocks - meanDoubt); meanHi = Math.exp(s / blocks + meanDoubt);
     } else {

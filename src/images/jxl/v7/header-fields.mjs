@@ -22,6 +22,10 @@ export function headerFields(info) {
 export function publicFrameFields(target) { target.colorEncoding = colorFields(target.colorEncoding); target.rgbaColorEncoding = colorFields(target.rgbaColorEncoding); return target; }
 export function publicDecoded(result) {
   const parsed = result.metadata, info = {...parsed, reconstruction: (result.boxes ?? []).some(box => box.type === 'jbrd')};
+  if (info.reconstruction && parsed.colorEncoding?.wantICC && parsed.icc?.length >= 68) {
+    const intent = new DataView(parsed.icc.buffer, parsed.icc.byteOffset, 68).getUint32(64);
+    if (intent <= 3) info.colorEncoding = {...parsed.colorEncoding, transferFunction: 'icc', renderingIntent: intent};
+  }
   const frame = target => { target.colorEncoding = colorFields(target.colorEncoding); target.rgbaColorEncoding = colorFields(target.rgbaColorEncoding); };
   frame(result);
   for (const each of result.frames ?? []) if (each !== result) frame(each);

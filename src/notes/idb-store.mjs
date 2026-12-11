@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {exactBytes, BYTE_CHUNK_BYTES, sha256State, sha256Yielding, blobByteChunks, digestByteChunks, checkByteAbort, byteCopyError} from './integrity.mjs';
 import {isRecordingPartial, recordingStem, recordingStorageError} from './recording-files.mjs';
-import {FOLDERS, parts} from './opfs-paths.mjs';
+import {FOLDERS, parts, isNestedRootNote} from './opfs-paths.mjs';
 import {notesHostWords} from './host-words.mjs';
 import {isNoteFile} from './model.mjs';
 import {DELETE_FRAME_BYTES, DELETE_HEADER_BYTES, deleteFrameName, isDeletePrivateName, isDeleteOwnedName} from './delete-intent.mjs';
@@ -10,7 +10,7 @@ const fail = (code, message) => Object.assign(new Error(message), {code});
 
 const PROBE = '\u0000rapier-idb-probe';
 const reserved = key => typeof key !== 'string' || key.startsWith('\u0000');
-const within = (name, prefix) => !reserved(name) && (prefix ? name.startsWith(prefix + '/') : !name.includes('/'));
+const within = (name, prefix) => !reserved(name) && (prefix ? name.startsWith(prefix + '/') : (!name.includes('/') || isNestedRootNote(name)));
 
 const same = (a, b) => a != null && b != null && a.length === b.length && a.every((n, i) => n === b[i]);
 
@@ -198,7 +198,14 @@ export function createIndexedDbByteStore({database = 'rapier-notes-preview', tab
 	const incapable = error => error?.name === 'SecurityError' || error?.code === 'no-idb';
 
 	const open = () => entry.opening ||= (async () => {
-		const idb = factory === undefined ? (typeof indexedDB === 'undefined' ? null : indexedDB) : factory;
+		let idb = null;
+		try { idb = factory === undefined ? (typeof indexedDB === 'undefined' ? null : indexedDB) : factory; }
+		catch (error) {
+			if (!incapable(error)) return unadmit(notesHostWords().device + '\'s own storage for notes could not be opened this time, so nothing new can be written until it can', error);
+			entry.db = null; entry.durable = false; entry.unavailable = error;
+			say('the notes could not be kept in ' + notesHostWords().device + '\'s own storage, so they live in this page until it closes', error);
+			return entry;
+		}
 		if (!idb) {
 			entry.db = null; entry.durable = false; entry.unavailable = fail('no-idb', 'no indexedDB on this page');
 			say('this page has no ' + notesHostWords().kind + ' storage for notes, so they live in this page until it closes', entry.unavailable);

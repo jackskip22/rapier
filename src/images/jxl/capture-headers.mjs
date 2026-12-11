@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: MIT
 import {fault} from './fault.mjs';
 import {FRAME_SIZE, packSigned} from './bits.mjs';
-import {fullFrame, assembleByteSections} from './frame.mjs';
+import {fullFrame, assembleByteSections, writeSizeHeader} from './frame.mjs';
 
 export function writeCaptureHeaderFields(w, width, height, colour, alpha, {colorSpace} = {}) {
-  const size = [[9, 1], [13, 1], [18, 1], [30, 1]];
   w.write(16, 0x0AFF);
-  w.write(1, 0);
-  w.writeU32(size, height);
-  w.write(3, 0);
-  w.writeU32(size, width);
+  writeSizeHeader(w, width, height);
   w.write(alpha ? 9 : 8, alpha ? 0b101_1_000_0_0 : 0b00_1_000_0_0);
   w.write(1, 0);
   if (colour === 3 && colorSpace === 'display-p3') w.write(21, 0b01_1011_10_0_1001_10_01_00_0_0);

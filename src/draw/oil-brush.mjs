@@ -67,7 +67,7 @@ export class OilPath {
 		this.validate(points);
 		const c = this.cur, box = {x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity};
 		for (const [x, y, p0, time = this.time] of points) {
-			const q = c.q || (c.q = []), last = q[q.length - 1];
+			const q = c.q || (c.q = []), last = q.at(-1);
 			if (last && Math.hypot(x - last[0], y - last[1]) < .5) { last[2] = p0 * c.pressure; last[3] = time; continue; }
 			q.push([x, y, p0 * c.pressure, time]);
 			if (q.length === 2 && !c.lastStep) { const dx = x - q[0][0], dy = y - q[0][1], l = Math.hypot(dx, dy); c.dirx = dx / l; c.diry = dy / l; this.time = q[0][3]; this._step(q[0][0], q[0][1], q[0][2], box); yield; }

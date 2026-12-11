@@ -88,11 +88,11 @@
     const output = capture(); output.clipboard = null; output.saved = null;
     environment.signal = context.signal;
     state.cancel = () => {
-      rapierFindClear();
+      globalThis.RapierFindPart?.clear();
       document.querySelector('.rapier-progress__cancel')?.click();
     };
     context.signal?.addEventListener('abort', state.cancel, {once: true});
-    rapierFindClear();
+    globalThis.RapierFindPart?.clear();
     if (run.operation === 'open') {
       const empty = await rapierLoad('', 'benchmark-empty.md', {signal: context.signal, documentKind: 'markdown', returnReceipt: true});
       current(context);
@@ -118,6 +118,7 @@
     } else {
       rapierSetMode('read', {announce: false});
       if (run.operation === 'search') {
+        if (typeof RapierParts !== 'undefined' && RapierParts.has('find')) { await RapierParts.need('find'); current(context); }
         const input = document.getElementById('find-input');
         if (!input) fail('The Find owner is unavailable.');
         input.value = '';
@@ -148,7 +149,7 @@
       result = {trustedInput: false};
     } else if (run.operation === 'search') {
       state.searchInput.value = state.fixture.metadata.rare;
-      result = await rapierFindRun();
+      result = await globalThis.RapierFindPart.run();
       current(context);
       if (result !== true) fail('The Find owner did not complete the benchmark query.');
     } else if (run.operation === 'copy-formatted') {
@@ -221,7 +222,7 @@
     const state = context.session.document;
     if (state?.cancel) context.signal?.removeEventListener('abort', state.cancel);
     if (environment !== globalThis.RapierBenchSession) return;
-    rapierFindClear();
+    globalThis.RapierFindPart?.clear();
     if (context.signal?.aborted) document.querySelector('.rapier-progress__cancel')?.click();
     if (environment.capture) { environment.capture.clipboard = null; environment.capture.saved = null; }
     if (environment.signal === context.signal) environment.signal = null;

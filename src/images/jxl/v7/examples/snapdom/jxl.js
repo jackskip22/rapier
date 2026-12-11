@@ -9,6 +9,7 @@ export function jxl(options = {}) {
 }
 
 const plugins = new Map(), byCodec = new WeakMap();
+const DEFAULT_QUALITY = 0.92, DEFAULT_EFFORT = 3;
 
 function create(name, codec, preset, webgpu) {
   const module = typeof name === 'string' ? name.replace(/^jpegxl\//, 'rapier-jxl/') : name;
@@ -58,7 +59,7 @@ function create(name, codec, preset, webgpu) {
           }), signal);
           signal?.throwIfAborted();
 
-          const quality = Number.isFinite(options.quality) && options.quality >= 0 && options.quality <= 1 ? options.quality : 0.92;
+          const quality = Number.isFinite(options.quality) && options.quality >= 0 && options.quality <= 1 ? options.quality : DEFAULT_QUALITY;
           const photo = { quality: Math.max(1, quality * 100) };
           const both = o => Number.isFinite(o?.width) && o.width > 0 && Number.isFinite(o?.height) && o.height > 0;
           const fitted = both(context) && !safari(), exported = both(options) && firefox() && options;
@@ -69,7 +70,7 @@ function create(name, codec, preset, webgpu) {
           const naturalW = shot?.box.width, naturalH = shot?.box.height;
           const below = !!(shot && naturalW && naturalH &&
             (canvas.width < Math.floor(naturalW) || canvas.height < Math.floor(naturalH)));
-          const measured = [shot, unclipped].filter(Boolean).map(s => pageRects(s, canvas, { area, edges: !below && (effort ?? 3) >= 4 }));
+          const measured = [shot, unclipped].filter(Boolean).map(s => pageRects(s, canvas, { area, edges: !below && (effort ?? DEFAULT_EFFORT) >= 4 }));
           let rects = quality < 1 && !exactOnly && measured.length
             ? { exactRects: measured.flatMap(r => r.exactRects), photoRects: measured.flatMap(r => r.photoRects),
               ...(measured.every(r => r.textComplete === true) && { textComplete: true }) } : null;
@@ -114,12 +115,7 @@ function create(name, codec, preset, webgpu) {
         if (own) free(canvas);
         return blob;
       };
-      const isJxl = (context, options) => {
-        if (String(options.format).toLowerCase() === 'jxl') return true;
-        const asked = context.export?.requestedOptions ?? options;
-        return asked.format === undefined && String(asked.type).toLowerCase() === 'jxl' &&
-          (options.__explicitFormat ?? null) === (context.__explicitFormat ?? null);
-      };
+      const isJxl = options => String(options.format).toLowerCase() === 'jxl';
       const signalOf = (context, options) => options.signal ?? context.export?.requestedOptions?.signal;
 
       return {
@@ -127,9 +123,9 @@ function create(name, codec, preset, webgpu) {
           const { blob, canvas: drawn, exact, own } = await encoded(context, options);
           return image(blob, drawn, own, options.dpr || 1, signalOf(context, options), exact);
         },
-        blob: (context, options = {}) => isJxl(context, options) ? encode(context, options) : exports.blob(options),
+        blob: (context, options = {}) => isJxl(options) ? encode(context, options) : exports.blob(options),
         async download(context, options = {}) {
-          const format = isJxl(context, options) ? 'jxl' : options.format === 'jpg' ? 'jpeg' : options.format || 'png';
+          const format = isJxl(options) ? 'jxl' : options.format === 'jpg' ? 'jpeg' : options.format || 'png';
           const name = options.filename || 'snapdom';
           const filename = /\.(png|jpe?g|webp|svg|jxl)$/i.test(name) ? name : `${name}.${format}`;
           const next = { ...options, dpr: 1 };
@@ -150,7 +146,7 @@ let decoder = null, complete = null;
 const COMPLETE = 'rapier-jxl/capture-complete';
 const MODULES = [COMPLETE, 'rapier-jxl/capture', 'rapier-jxl/upload'];
 const door = () => complete ??= import('rapier-jxl/capture-complete').catch(error => { complete = null; throw needs(error); });
-const needs = error => new Error('The jxl plugin needs rapier-jxl 8.4.0 or later: npm install rapier-jxl', { cause: error });
+const needs = error => new Error('The jxl plugin needs jpegxl 8.4.0 or later: npm install jpegxl', { cause: error });
 
 function measured(measure, element, edges, keep) {
   const lift = keep ? liftOf(element) : 0;

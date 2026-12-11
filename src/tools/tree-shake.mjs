@@ -38,14 +38,15 @@ export function shakeModule(source, drop) {
   const dropping = new Set(drop);
   const local = name => specifiers.find(row => row.exported === name)?.local ?? name;
   const dropped = new Set([...dropping].map(local).filter(name => byName.has(name)).map(name => byName.get(name)));
-  const exportedStill = unit => (unit.statement.type === 'ExportNamedDeclaration' && !dropped.has(unit)) ||
+  const directExport = unit => unit.statement.type === 'ExportNamedDeclaration' && unit.names.some(name => !dropping.has(name));
+  const exportedStill = unit => directExport(unit) ||
     specifiers.some(row => unit.names.includes(row.local) && !dropping.has(row.exported));
   const live = reach(rows.filter(unit => exportedStill(unit) || !unit.names.length)), fromDropped = reach(dropped);
   const kept = reach([...live, ...rows.filter(unit => !live.has(unit) && !fromDropped.has(unit))]);
   const edits = [], exportedNow = new Set();
   for (const statement of new Set(rows.map(unit => unit.statement))) {
     const members = rows.filter(unit => unit.statement === statement), stay = members.filter(unit => kept.has(unit));
-    const isExport = statement.type === 'ExportNamedDeclaration', keepExport = isExport && stay.some(unit => !dropped.has(unit));
+    const isExport = statement.type === 'ExportNamedDeclaration', keepExport = stay.some(directExport);
     if (keepExport) stay.forEach(unit => unit.names.forEach(name => exportedNow.add(name)));
     if (!stay.length) { edits.push([statement.start, statement.end, '']); continue; }
     const declaration = isExport ? statement.declaration : statement;

@@ -7,7 +7,7 @@ import {packStyleWhitespace, stripStyleComments, inlineFonts} from './style-text
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const WHOLE = ['spec/markdown-style.css', 'editor/styles/rapier-highlight.css'];
-const CUT = ['editor/styles/rapier-app.css', 'editor/styles/rapier-editor.css', 'editor/styles/rapier-source.css', 'editor/styles/rapier-info.css'];
+const CUT = ['editor/styles/rapier-app.css', 'editor/styles/rapier-editor.css', 'editor/styles/rapier-source.css', 'editor/styles/rapier-info.css', 'editor/styles/rapier-share.css'];
 
 function needs(selector) {
 	if (selector.includes('\\')) return [];
@@ -40,6 +40,9 @@ export async function readerStyles({vocabulary, tokens, reader}) {
 		});
 		for (let again = true; again;) {
 			again = false;
+			tree.walkRules(rule => {
+				if (!rule.nodes?.length) { rule.remove(); again = true; }
+			});
 			tree.walkAtRules(atRule => {
 				if (!/^(media|supports|container|layer)$/i.test(atRule.name) || atRule.nodes?.length) return;
 				atRule.remove(); again = true;

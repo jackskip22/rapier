@@ -13,7 +13,7 @@ import {rankingPositions, transformRanking} from '../capture-trees.mjs';
 import {FACTS} from '../step-journal.mjs';
 import {photoPreferenceDifference} from '../photo-preference.mjs';
 import {encode} from '../v7/upload.mjs';
-import {encode as fullEncode, fit} from '../v7/index.mjs';
+import {encode as fullEncode, fit} from '../v7/max.mjs';
 import {drive, memoryStore, sourceRecord} from './durable-host.mjs';
 
 let seed = 11;

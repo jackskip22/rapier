@@ -2076,7 +2076,10 @@ const _rapierImageFlow = (() => {
     if (selected !== image) { disarm(); closeWrapRow(); if (!fadeHold) closeFadeRow(); closeShapeField(); selected?.removeAttribute('data-rapier-image-selected'); selected?.removeAttribute('data-rapier-drawing'); }
     selected = image;
     selected.setAttribute('data-rapier-image-selected', 'true');
+    _rapierClipboardReady();
     if (isDrawing(image) && typeof _rapierDrawRecipeFromImage === 'function' && isDiagram(_rapierDrawRecipeFromImage(image))) selected.setAttribute('data-rapier-drawing', 'true'); else selected.removeAttribute('data-rapier-drawing');
+    if (isDrawing(image) && !globalThis.RapierDrawEdit?.editDrawing && globalThis.RapierParts?.has?.('partshared')) void RapierParts.need('partshared').catch(() => {});
+    if (!_rapierPastePart && globalThis.RapierParts?.has?.('paste')) void RapierParts.need('paste').catch(() => {});
     gripsOk = gripsAllowed();
     if (!resizeGrips.length) {
       for (const [corner, label] of [['nw', 'top left'], ['ne', 'top right'], ['sw', 'bottom left'], ['se', 'bottom right']]) {
@@ -2618,8 +2621,11 @@ const _rapierImageFlow = (() => {
   }
 
   async function commitRotate(record, gesture, angle, releaseTop, viewport = null) {
+    if (!globalThis.RapierDrawEdit?.rotateDrawing && globalThis.RapierParts?.has?.('partshared')) {
+      try { await RapierParts.need('partshared'); } catch (error) { showToast(_rapierErrorWords(error, 'Couldn’t rotate this drawing.'), 'error'); return false; }
+    }
     const edit = globalThis.RapierDrawEdit;
-    if (!edit) return false;
+    if (!edit?.rotateDrawing) return false;
     return commitDrawing(record, gesture, edit.rotateDrawing(gesture.baseRecipe, angle), releaseTop, viewport);
   }
 
@@ -2693,7 +2699,12 @@ const _rapierImageFlow = (() => {
   function shapePreview() {
     if (!moving || moving.kind !== 'shape' || moving.committing || !moving.drag) return;
     const gesture = moving, drag = gesture.drag, edit = globalThis.RapierDrawEdit, core = globalThis.RapierDrawCore;
-    if (!edit?.editDrawing) return;
+    if (!edit?.editDrawing) {
+      const top = host.scrollTop;
+      gesture.pendingDelta = {dx: (drag.clientX - drag.x) / gesture.scale, dy: (drag.clientY - drag.y + top - drag.scroll) / gesture.scale};
+      if (globalThis.RapierParts?.has?.('partshared')) void RapierParts.need('partshared').then(() => { if (moving === gesture && gesture.drag) scheduleShapePreview(); }, () => {});
+      return;
+    }
     const top = host.scrollTop, scrolled = gesture.live ? top - gesture.live.scroll : 0;
     const dx = (drag.clientX - drag.x) / gesture.scale, dy = (drag.clientY - drag.y + top - drag.scroll) / gesture.scale;
     if (gesture.offset && gesture.offset.dx === dx && gesture.offset.dy === dy) return;
@@ -2786,7 +2797,13 @@ const _rapierImageFlow = (() => {
   function openShapeField(hit, prepared = null) {
     closeShapeField();
     const {image, shape} = hit, step = hit.step, edit = globalThis.RapierDrawEdit, core = globalThis.RapierDrawCore;
-    if (!edit?.editDrawing || !selected || selected !== image || !image.isConnected) return;
+    if (!selected || selected !== image || !image.isConnected) return;
+    if (!edit?.editDrawing) {
+      if (globalThis.RapierParts?.has?.('partshared')) void RapierParts.need('partshared').then(() => {
+        if (selected === image && image.isConnected) openShapeField(hit, prepared);
+      }, error => showToast(_rapierErrorWords(error, 'Couldn’t change this drawing.'), 'error'));
+      return;
+    }
     const live = prepared || buildLive(image, hit.recipe, core);
     if (!live) return;
     hideImage(image);
@@ -2808,7 +2825,7 @@ const _rapierImageFlow = (() => {
       input.setAttribute('aria-label', 'Step number');
       input.style.cssText = 'position:absolute;box-sizing:border-box;margin:0;padding:0;border:0;outline:0;pointer-events:auto;touch-action:manipulation;' +
         'background:var(--color-bg);color:' + ink + ';caret-color:' + ink + ';font-family:' + (look?.fontFamily || 'inherit') + ';font-size:' + px(fontPx) +
-        ';line-height:' + px(linePx) + ';text-align:center;-moz-appearance:textfield;font-variant-numeric:tabular-nums;width:' + px(width) + ';height:' + px(linePx) +
+        ';line-height:' + px(linePx) + ';text-align:center;appearance:textfield;font-variant-numeric:tabular-nums;width:' + px(width) + ';height:' + px(linePx) +
         ';left:' + px(spot.left - bounds.left + spot.width / 2 - width / 2) + ';top:' + px(spot.top - bounds.top - linePx * 1.2);
     } else {
       input.value = shape.label || ''; input.spellcheck = true;
@@ -3049,6 +3066,13 @@ const _rapierImageFlow = (() => {
       finally { if (moving === gesture) cancel(); }
     }
     if (gesture.kind === 'shape') {
+      if (!gesture.offset && gesture.pendingDelta && (gesture.pendingDelta.dx || gesture.pendingDelta.dy) && !globalThis.RapierDrawEdit?.editDrawing && globalThis.RapierParts?.has?.('partshared')) {
+        try {
+          await RapierParts.need('partshared');
+          gesture.previewRecipe = globalThis.RapierDrawEdit.editDrawing(gesture.baseRecipe, [gesture.shapeId], {type: 'move', dx: gesture.pendingDelta.dx, dy: gesture.pendingDelta.dy}).recipe;
+          gesture.offset = gesture.pendingDelta;
+        } catch (error) { gesture.refused = error; }
+      }
       const recipe = gesture.previewRecipe;
       if (!gesture.offset || (!gesture.offset.dx && !gesture.offset.dy)) {
         const refused = gesture.refused; cancel();
@@ -3236,7 +3260,7 @@ const _rapierImageFlow = (() => {
     .rapier-image-fade-seek::after{left:min(100%,calc(var(--seek) + 14px));right:0;background:color-mix(in srgb,var(--color-text) 28%,transparent)}
     .rapier-image-fade-seek svg{position:absolute;left:var(--seek);top:50%;width:32px;height:32px;transform:translate(-50%,-50%);fill:none;stroke:var(--color-text);stroke-width:1.5;pointer-events:none}
     .rapier-image-fade-seek:has(>input:active)>svg{fill:var(--color-text)}
-    .rapier-image-fade-seek input{position:absolute;left:0;top:0;width:100%;height:100%;margin:0;-webkit-appearance:none;appearance:none;background:transparent;cursor:pointer;touch-action:none}
+    .rapier-image-fade-seek input{position:absolute;left:0;top:0;width:100%;height:100%;margin:0;appearance:none;background:transparent;cursor:pointer;touch-action:none}
     .rapier-image-fade-seek input::-webkit-slider-runnable-track{height:100%;background:transparent}
     .rapier-image-fade-seek input::-webkit-slider-thumb{-webkit-appearance:none;width:44px;height:56px;border:0;background:transparent}
     .rapier-image-fade-seek input::-moz-range-track{height:100%;background:transparent;border:0}
@@ -3544,7 +3568,9 @@ const _rapierImageFlow = (() => {
     clearTimeout(gesture.restTimer);
     gesture.restTimer = setTimeout(() => {
       if (moving !== gesture || gesture.committing || gesture.angle !== angle) return;
-      const edit = globalThis.RapierDrawEdit, recipe = edit ? edit.rotateDrawing(gesture.baseRecipe, angle) : gesture.baseRecipe;
+      const edit = globalThis.RapierDrawEdit;
+      if (!edit?.rotateDrawing && globalThis.RapierParts?.has?.('partshared')) { void RapierParts.need('partshared').then(() => { if (moving === gesture && !gesture.committing && gesture.angle === angle && globalThis.RapierDrawEdit?.rotateDrawing) { const r = globalThis.RapierDrawEdit.rotateDrawing(gesture.baseRecipe, angle); gesture.previewRecipe = r; refreshRotateCandidate(gesture, r, angle); } }, () => {}); return; }
+      const recipe = edit?.rotateDrawing ? edit.rotateDrawing(gesture.baseRecipe, angle) : gesture.baseRecipe;
       gesture.previewRecipe = recipe;
       refreshRotateCandidate(gesture, recipe, angle);
     }, ROTATE_REST_MS);
@@ -3853,10 +3879,11 @@ const _rapierImageFlow = (() => {
     if (!event.isTrusted || !selected?.isConnected || moving || !event.clipboardData || event.defaultPrevented) return;
     const live = window.getSelection();
     if (live?.rangeCount && !live.isCollapsed || _rapierClipboardOutsideDocument(event)) return;
+    if (!_rapierClipboardReady()) return;
     const range = document.createRange();
     range.selectNode(selected);
     event.preventDefault(); event.stopImmediatePropagation();
-    _clipboardReadRange(range, event.clipboardData);
+    _rapierReadRangeToClipboard(range, event.clipboardData);
     const markdown = event.clipboardData.getData('text/markdown');
     if (markdown && !event.clipboardData.getData('text/plain')) event.clipboardData.setData('text/plain', markdown);
     if (name === 'cut' && !rapier.access.readOnly) void remove();

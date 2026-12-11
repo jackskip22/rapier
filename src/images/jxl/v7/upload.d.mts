@@ -7,11 +7,11 @@ import type {CodecConfig} from './types.mjs';
 export type {UploadOptions, UploadInput, UploadCaptureInput, CapturePixels, MaxError, UploadInput as ImageInput, Bytes} from './types.mjs';
 export type {UploadCaptureOptions, CapturePhotoFidelity as CaptureFidelity} from './types.mjs';
 export type {UploadPreparationInput, UploadFitOptions, UploadVariantRequest, UploadVariantsOptions, UploadPreparation} from './preparation-upload.mjs';
-/** The upload encoder in one file: a page's calls run in its own worker. Calls in a worker, Node and edge hosts run in place: a File, Blob, canvas or pixels in. Efforts 1-3. An exact, unchanged
+/** The upload encoder in one file: a page's calls run in its own worker. Calls in a worker, Node and edge hosts run in place: a File, Blob, canvas or pixels in. Efforts 1-3 (default 3: fast uploads, not the smallest files). An exact, unchanged
  * JPEG preserves the original file. jpeg: 'pixels' requires pixel encoding instead.
- * `encode` from `jpegxl` writes the same file at the same effort, and runs efforts 4-9 too.
- * For JPEG input in Node, Deno, Bun or a Worker, the setup call is configureDecoder, exported here as from the root entry.
- * Efforts 4-9 refuse JXL_UNSUPPORTED. Passing webgpu refuses JXL_OPTIONS.
+ * `encode` from `jpegxl/max` writes the same file at efforts 1-3 and runs efforts 4-10 too (`jpegxl/rapier` runs lossy efforts 6-9 and exact efforts 2-9).
+ * For JPEG input in Node, Deno, Bun or a Worker, the setup call is configureDecoder, exported here as from `jpegxl/max`.
+ * Efforts 4-9 refuse JXL_UNSUPPORTED, and effort 10 refuses JXL_OPTIONS. Passing webgpu refuses JXL_OPTIONS.
  * @example configureDecoder((await import('jpegxl/decode')).decode, null, (await import('jpegxl/jpeg')).recompress); */
 export function configureDecoder(decode: PackageDecode | null, restore?: JpegRestore | null, recompress?: JpegRecompress | null): void;
 /** @example const {bytes} = await encode(file, {fidelity: {quality: 82}}); */

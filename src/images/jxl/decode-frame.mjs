@@ -6,7 +6,7 @@ import {readVarDCTGlobal, createVarDCT, restoreFilters} from './decode-vardct.mj
 import {decodeKernels} from './decode-kernels.mjs';
 
 function kernelSamples(runs, convert) {
-  const kernels = decodeKernels(), total = runs[0].length, chunk = Math.max(1, Math.min(total, 1048576)), at = kernels.reserve(runs.map(() => chunk * 4));
+  const kernels = decodeKernels(), total = runs[0].length, chunk = Math.max(1, Math.min(total, 262144)), at = kernels.reserve(runs.map(() => chunk * 4));
   const out = runs.map(r => new Float32Array(r.buffer, r.byteOffset, r.length));
   for (let i = 0; i < total; i += chunk) {
     const n = Math.min(chunk, total - i);
@@ -23,12 +23,26 @@ function channelSamples(channel, depth) {
     const [at] = kernels.reserve([4]);
     kernels.i32[at / 4] = channel.constant;
     kernels.samples(1, at, isFloat, denom, bits, expBits);
-    const out = new Float32Array(data.buffer, data.byteOffset, data.length), v = new Float32Array(kernels.buffer, at, 1)[0];
-    if (v !== 0 || Object.is(v, -0)) out.fill(v);
-    else if (channel.constant !== 0 && data[0] !== 0) out.fill(0);
-    return out;
+    const raw = kernels.i32[at / 4];
+    if (raw !== 0 || data[0] !== 0) new Int32Array(data.buffer, data.byteOffset, data.length).fill(raw);
+    return new Float32Array(data.buffer, data.byteOffset, data.length);
   }
   return kernelSamples([data], (n, [at]) => kernels.samples(n, at, isFloat, denom, bits, expBits))[0];
+}
+function typedChannelSamples(channel, depth) {
+  if (depth.float || depth.bits > 16) return channelSamples(channel, depth);
+  const count = channel.width * channel.height, max = (1 << depth.bits) - 1;
+  const out = new (depth.bits <= 8 ? Uint8Array : Uint16Array)(count), data = channel.data;
+  if (channel.constant !== undefined) {
+    const v = channel.constant <= 0 ? 0 : channel.constant >= max ? max : channel.constant | 0;
+    if (v !== 0) out.fill(v);
+    return out;
+  }
+  for (let i = 0; i < count; i++) {
+    const v = data[i];
+    out[i] = v <= 0 ? 0 : v >= max ? max : v;
+  }
+  return out;
 }
 function channelsSamples(channels, depth) {
   if (channels.length <= 1) return channels.map(c => channelSamples(c, depth));
@@ -66,7 +80,7 @@ export function jpegShifts(sample) {
   const hs=sample.map(v=>v===1||v===2?1:0),vs=sample.map(v=>v===1||v===3?1:0),mh=Math.max(...hs),mv=Math.max(...vs);
   return {hs:hs.map(v=>mh-v),vs:vs.map(v=>mv-v)};
 }
-export function decodeFrameSections(readers, h, f, {readFeatures, lfReference, maxSamples, maxModularWork, band = null, region = null, lfOnly = false, partial = false} = {}) {
+export function decodeFrameSections(readers, h, f, {readFeatures, lfReference, maxSamples, maxModularWork, band = null, modularDirect = null, region = null, lfOnly = false, partial = false, typedExtras = null} = {}) {
   const single = readers.length === 1, r=readers[0];
   const features = readFeatures ? readFeatures(r,h,f) : {};
   requireDecode(readFeatures || !(f.flags & 19n),'JPEG XL frame features need their reader.',r);
@@ -91,15 +105,32 @@ export function decodeFrameSections(readers, h, f, {readFeatures, lfReference, m
   const maxTreeNodes = Math.min(1048576, 1024 + sampleBudget);
   const global = f.modular ? null : readVarDCTGlobal(r);
   const globalTree = r.read(1) ? readMATree(r, {maxNodes: maxTreeNodes}) : null;
-  const modular=createModular(r,channels,{globalTree,groupDim:f.groupDim,bitDepth:h.bitDepth.bits,maxModularWork,region,deferConstantFill:true,...(maxSamples===undefined?{}:{maxSamples})});
-  if(region&&!modular.region)return null;
+  const extraRegion=band?.extraRegion??null;
+  const modular=createModular(r,channels,{globalTree,groupDim:f.groupDim,bitDepth:h.bitDepth.bits,maxModularWork,region:extraRegion??region,deferConstantFill:true,...(maxSamples===undefined?{}:{maxSamples})});
+  if((extraRegion??region)&&!modular.region)return null;
+  let directOut = null;
+  const slicedBand = !!(band && (band.first > 0 || band.end < Math.ceil(f.height / 256)));
+  if (modularDirect) {
+    if (modular.metaChannels !== 0 || !modular.transforms.every(t => t.type === 0 && t.begin + 3 <= f.encodedColorChannels)) return null;
+    directOut = modularDirect(modular);
+    if (!directOut) return null;
+    modular.setDirectGroup(directOut.onGroup);
+  } else if (band?.extraInit && channels.length > 0 && modular.metaChannels === 0 && modular.transforms.length === 0 &&
+      (!slicedBand || channels.every(c => c.width > f.groupDim || c.height > f.groupDim))) {
+    modular.setDirectGroup(band.extraInit());
+  } else if (slicedBand && channels.length > 0 && !extraRegion) return {fallback: true};
   modular.decodeGlobal(r,0);
-  const dct=f.modular?null:createVarDCT({width:f.encodedWidth,height:f.encodedHeight,header:f,global,lfDequant,bitDepth:h.bitDepth.bits,globalTree,imageHeader:h,maxModularWork,modularWork:modular.modularWork,band,lfOnly,maxSection:Math.max(...readers.map(x=>x?x.bytes.length:0))});
+  let maxSection = 0;
+  if (!f.modular) {
+    const from = single ? 0 : 2 + f.numLFGroups;
+    for (let i = from; i < readers.length; i++) if (readers[i] && readers[i].bytes.length > maxSection) maxSection = readers[i].bytes.length;
+  }
+  const dct=f.modular?null:createVarDCT({width:f.encodedWidth,height:f.encodedHeight,header:f,global,lfDequant,bitDepth:h.bitDepth.bits,globalTree,imageHeader:h,maxModularWork,modularWork:modular.modularWork,band,lfOnly,eager:!partial&&!lfOnly,maxSection});
   if(!single)r.endSection();
   for(let g=0;g<f.numLFGroups;g++) {
-    if(band){const y=Math.floor(g/f.lfGroupsX)*2048,x=g%f.lfGroupsX*2048;if(y+2048<=band.first*256-16||y>=band.end*256+16||x+2048<=(band.left??0)*256||band.right!==undefined&&x>=band.right*256)continue;}
-    const rr=single?r:readers[1+g], readExtra=()=>modular.decodeGroup(rr,{x:g%f.lfGroupsX*f.groupDim*8,y:Math.floor(g/f.lfGroupsX)*f.groupDim*8,width:f.groupDim*8,height:f.groupDim*8,lf:true,streamIndex:1+f.numLFGroups+g});
-    if(dct)dct.readLF(rr,g,{decodeExtraLF:readExtra});else readExtra();
+    if(band){const pad=f.skipAdaptiveLFSmoothing?0:16,y=Math.floor(g/f.lfGroupsX)*2048,x=g%f.lfGroupsX*2048;if(y+2048<=band.first*256-pad||y>=band.end*256+pad||x+2048<=(band.left??0)*256||band.right!==undefined&&x>=band.right*256)continue;}
+    const rr=single?r:readers[1+g], readExtra=channels.length?()=>modular.decodeGroup(rr,{x:g%f.lfGroupsX*f.groupDim*8,y:Math.floor(g/f.lfGroupsX)*f.groupDim*8,width:f.groupDim*8,height:f.groupDim*8,lf:true,streamIndex:1+f.numLFGroups+g}):null;
+    if(dct)dct.readLF(rr,g,{decodeExtraLF:readExtra});else readExtra?.();
     if(!single)rr.endSection();
   }
   if(lfOnly)return dct.lfImage();
@@ -113,21 +144,40 @@ export function decodeFrameSections(readers, h, f, {readFeatures, lfReference, m
     if(pass===f.passes.count-1)minimum=0;
     for(let g=0;g<f.numGroups;g++) {
       if(band&&(Math.floor(g/dct.groupsX)<band.first||Math.floor(g/dct.groupsX)>=band.end||g%dct.groupsX<(band?.left??0)||g%dct.groupsX>=(band?.right??dct.groupsX)))continue;
-      if(region){const x=g%f.groupsX*f.groupDim,y=Math.floor(g/f.groupsX)*f.groupDim;if(x+f.groupDim<=region.x||y+f.groupDim<=region.y||x>=region.x+region.width||y>=region.y+region.height)continue;}
+      if(directOut?.end!==undefined&&(Math.floor(g/f.groupsX)<directOut.first||Math.floor(g/f.groupsX)>=directOut.end))continue;
+      const gx=g%f.groupsX*f.groupDim,gy=Math.floor(g/f.groupsX)*f.groupDim;
+      if(region&&(gx+f.groupDim<=region.x||gy+f.groupDim<=region.y||gx>=region.x+region.width||gy>=region.y+region.height))continue;
       const rr=single?r:readers[2+f.numLFGroups+pass*f.numGroups+g];
       if(partial&&!rr)continue;
       if(dct)dct.readPassGroup(rr,g,pass);
-      modular.decodeGroup(rr,{x:g%f.groupsX*f.groupDim,y:Math.floor(g/f.groupsX)*f.groupDim,width:f.groupDim,height:f.groupDim,minShift:minimum,maxShift:maximum,streamIndex:1+3*f.numLFGroups+17+pass*f.numGroups+g});
-      if(!single)rr.endSection();
-      if(!partial&&dct&&pass===f.passes.count-1&&(g%dct.groupsX===(band?.right??dct.groupsX)-1||g===f.numGroups-1))dct.renderRow(Math.floor(g/dct.groupsX),lfReference);
+      const readMod=channels.length>0&&(!extraRegion||single||gx+f.groupDim>extraRegion.x&&gy+f.groupDim>extraRegion.y&&gx<extraRegion.x+extraRegion.width&&gy<extraRegion.y+extraRegion.height);
+      if(readMod)modular.decodeGroup(rr,{x:gx,y:gy,width:f.groupDim,height:f.groupDim,minShift:minimum,maxShift:maximum,streamIndex:1+3*f.numLFGroups+17+pass*f.numGroups+g});
+      if(!single&&(!channels.length||readMod))rr.endSection();
+      if(!partial&&dct&&pass===f.passes.count-1){
+        if(dct.eager)dct.renderGroup(g,lfReference);
+        if(g%dct.groupsX===(band?.right??dct.groupsX)-1||g===f.numGroups-1)dct.renderRow(Math.floor(g/dct.groupsX),lfReference);
+      }
     }
     maximum=minimum;
   }
   if(single)r.endSection();
-  if(band)return {dct,features};
+  if (directOut) {
+    if (directOut.sliceHeight !== undefined) for (const c of modular.channels) if ((c.decoded ?? 0) === c.width * directOut.sliceHeight) c.decoded = c.width * c.height;
+    modular.finish();
+    return {features, data: directOut.data, extraChannels: directOut.extraChannels};
+  }
+  if(band) {
+    let extraChannels = [];
+    if (band.wantExtra && channels.length > 0) {
+      if (slicedBand && band.extraOut && band.sliceHeight !== undefined) for (const c of modular.channels) if ((c.decoded ?? 0) === c.width * band.sliceHeight) c.decoded = c.width * c.height;
+      const decoded = modular.finish();
+      extraChannels = band.extraOut ?? decoded.map((c, i) => ({...h.extraChannels[i], width: c.width, height: c.height, data: band.typedExtras ? typedChannelSamples(c, h.extraChannels[i].bitDepth) : channelSamples(c, h.extraChannels[i].bitDepth)}));
+    }
+    return {dct, features, extraChannels};
+  }
   const decoded=modular.finish(),colorCount=f.modular?f.encodedColorChannels:0;
   const rendered=dct?.render({lfReference,partial});
-  const sameDepth=!dct&&!h.xyb&&h.extraChannels.length>0&&h.extraChannels.every(e=>e.bitDepth.bits===h.bitDepth.bits&&!!e.bitDepth.float===!!h.bitDepth.float&&(e.bitDepth.exponentBits??0)===(h.bitDepth.exponentBits??0));
+  const sameDepth=!typedExtras&&!dct&&!h.xyb&&h.extraChannels.length>0&&h.extraChannels.every(e=>e.bitDepth.bits===h.bitDepth.bits&&!!e.bitDepth.float===!!h.bitDepth.float&&(e.bitDepth.exponentBits??0)===(h.bitDepth.exponentBits??0));
   if(sameDepth) {
     const converted=channelsSamples(decoded,h.bitDepth);
     const planes=converted.slice(0,colorCount);
@@ -135,7 +185,7 @@ export function decodeFrameSections(readers, h, f, {readFeatures, lfReference, m
     const widths=decoded.slice(0,colorCount).map(c=>c.width),heights=decoded.slice(0,colorCount).map(c=>c.height);
     return {planes,widths,heights,width:region?.width??f.encodedWidth,height:region?.height??f.encodedHeight,extraChannels,features,global,lfDequant,filtersApplied:false};
   }
-  const extraChannels=decoded.slice(colorCount).map((c,i)=>({...h.extraChannels[i],width:c.width,height:c.height,data:channelSamples(c,h.extraChannels[i].bitDepth)}));
+  const extraChannels=decoded.slice(colorCount).map((c,i)=>({...h.extraChannels[i],width:c.width,height:c.height,data:typedExtras?.(i)?typedChannelSamples(c,h.extraChannels[i].bitDepth):channelSamples(c,h.extraChannels[i].bitDepth)}));
   if(dct) return {...rendered,width:f.encodedWidth,height:f.encodedHeight,extraChannels,features,global,lfDequant};
   let planes;
   if(h.xyb) {

@@ -1,13 +1,33 @@
 # Inline application code, verified optional plugins and offline Workers.
 # Keep this origin-trial token and the HTML meta token together when renewing.
 /*
-  Content-Security-Policy: default-src 'none'; frame-src 'self'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*; media-src 'self' blob: https:; font-src data:; connect-src 'self' https://cdn.jsdelivr.net https://*.r2.cloudflarestorage.com https://mcp.rapier.website wss://mcp.rapier.website; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+  Content-Security-Policy: default-src 'none'; frame-src 'self'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*; media-src 'self' blob: https:; font-src data:; connect-src 'self' https://cdn.jsdelivr.net https://*.r2.cloudflarestorage.com https://mcp.rapier.website wss://mcp.rapier.website https://api.github.com https://api.apple-cloudkit.com https://*.icloud-content.com https://login.microsoftonline.com https://graph.microsoft.com https://*.files.1drv.com https://*.sharepoint.com https://api.onedrive.com; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
   Cache-Control: no-cache
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), geolocation=(), microphone=(self)
   Origin-Agent-Cluster: ?1
   Origin-Trial: AqaoG8LlNjNVk0MZgZgvN01KEPHj+Yi74CiAlMxYFpsSZT4n1v6i3l7loSF27vMu5rtJW4PD9cOoXsd3q3dsIAwAAABheyJvcmlnaW4iOiJodHRwczovL3JhcGllci53ZWJzaXRlOjQ0MyIsImZlYXR1cmUiOiJXZWJNQ1AiLCJleHBpcnkiOjE4MDYzNjQ4MDAsImlzU3ViZG9tYWluIjp0cnVlfQ==
+
+# Standalone offline download and benchmark copies: search engines index the canonical pages (/ and its doors).
+/rapier.html
+  X-Robots-Tag: noindex
+
+/rapier-reader.html
+  X-Robots-Tag: noindex
+
+/rapier-bench.html
+  X-Robots-Tag: noindex
+
+# Dedicated pages negotiate HTML and Markdown on their canonical URLs (door-worker.js).
+/door-*.html
+  Vary: Accept
+
+/gallery.html
+  Vary: Accept
+
+/svg.html
+  Vary: Accept
 
 # Google's Picker for plain files on Drive (notes/drive-picker.mjs): its own page and policy, never the editor's.
 /drive-picker.html
@@ -54,7 +74,7 @@
 # The embeddable copies are for other sites' frames: the site's own page is the one a search engine lists.
 /embed/*
   ! Content-Security-Policy
-  Content-Security-Policy: default-src 'none'; frame-src 'self'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*; media-src 'self' blob: https:; font-src data:; connect-src 'self' https://cdn.jsdelivr.net https://*.r2.cloudflarestorage.com https://mcp.rapier.website wss://mcp.rapier.website; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https: http://localhost:* http://127.0.0.1:*
+  Content-Security-Policy: default-src 'none'; frame-src 'self'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*; media-src 'self' blob: https:; font-src data:; connect-src 'self' https://cdn.jsdelivr.net https://*.r2.cloudflarestorage.com https://mcp.rapier.website wss://mcp.rapier.website https://api.github.com https://api.apple-cloudkit.com https://*.icloud-content.com https://login.microsoftonline.com https://graph.microsoft.com https://*.files.1drv.com https://*.sharepoint.com https://api.onedrive.com; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https: http://localhost:* http://127.0.0.1:*
   X-Robots-Tag: noindex
 
 # Matching rules combine headers; remove the inherited cache policy before setting this one.
@@ -95,6 +115,12 @@
 /llms-full.txt
   Content-Type: text/plain; charset=utf-8
 
+# Self-hosted Geist and Geist Mono faces (inlined WOFF2 data URLs) shared by documentation pages.
+/fonts.css
+  Content-Type: text/css; charset=utf-8
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+
 # No analytics, indexing or referrers for explicitly submitted feedback.
 /feedback
   X-Robots-Tag: noindex, nofollow, noarchive
@@ -114,3 +140,45 @@
   Cache-Control: no-store
   X-Robots-Tag: noindex
   Referrer-Policy: no-referrer
+
+/parts/rapier-*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+/icon-192.png
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+
+/icon-512.png
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+
+/og.png
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+
+/og-*.png
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+
+/watercolor-painting.png
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+/jxl-text-over-photos-rapier.png
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+/jxl-text-over-photos-avif.png
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+
+/manifest.json
+  ! Cache-Control
+  Cache-Control: public, max-age=300
+
+/robots.txt
+  ! Cache-Control
+  Cache-Control: public, max-age=300
+
+/llms.txt
+  ! Cache-Control
+  Cache-Control: public, max-age=300
