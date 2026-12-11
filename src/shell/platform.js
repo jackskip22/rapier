@@ -420,6 +420,7 @@ const RapierTabSlot = (function () {
 		});
 	} catch (_) { return single; }
 })();
+window.RapierTabSlot = RapierTabSlot;
 function RAPIER_RECOVERY_SCOPE() {
 	var carried = '';
 	try { carried = location.protocol === 'file:' && document.getElementById('rapier-document') ? '!' + location.pathname : ''; }

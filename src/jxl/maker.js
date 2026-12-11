@@ -177,26 +177,28 @@
 		const bytes = new Uint8Array(await file.arrayBuffer()), animated = M.mediaKind(bytes, file.type);
 		working(self, true, 'Reading ' + file.name);
 		const signal = (self.controller = new AbortController()).signal;
+		const icc = await C.animationProfileOf?.(bytes).catch(() => null) || null;
+		const meta = await C.metadataOf?.(bytes).catch(() => null) || null;
 		if (animated && animated !== 'video') {
 			await complete(self);
-			const read = await M.readAnimation(bytes, animated, {signal, convert: true, budget: Math.max(0, M.FRAME_PIXELS - held(self)), say: text => say(self, file.name + ' · ' + text), progress: value => progressTo(self, value)});
+			const read = await M.readAnimation(bytes, animated, {signal, convert: !icc, budget: Math.max(0, M.FRAME_PIXELS - held(self)), say: text => say(self, file.name + ' · ' + text), progress: value => progressTo(self, value)});
 			if (read) {
 				const pictures = [];
 				for (const frame of read.frames) pictures.push(M.frameOf(await pictureOf(frame.data, read.width, read.height), frame.duration));
 				read.frames.length = 0;
-				source(self, file, animated === 'image/gif' ? 'GIF' : animated === 'image/png' ? 'APNG' : animated === 'image/avif' ? 'AVIF' : 'WebP', read.loops);
+				source(self, file, animated === 'image/gif' ? 'GIF' : animated === 'image/png' ? 'APNG' : animated === 'image/avif' ? 'AVIF' : 'WebP', read.loops, {icc, meta});
 				append(self, pictures, read.cut ? file.name + ': first ' + pictures.length + ' of ' + read.total + ' frames, to fit this device' : '');
 				return;
 			}
 		}
 		await complete(self);
-		const picture = await C.pixelsOf(file);
+		const picture = await C.pixelsOf(file, icc ? {raw: true} : undefined);
 		if (held(self) + picture.width * picture.height > M.FRAME_PIXELS) throw shownError('Not added: this device has no room for more frames.');
-		source(self, file, 'Pictures');
+		source(self, file, 'Pictures', undefined, {icc, meta});
 		append(self, [M.frameOf(await pictureOf(picture.data, picture.width, picture.height))]);
 	}
-	function source(self, file, kind, loops) {
-		self.sources.push({name: file.name, size: file.size, kind});
+	function source(self, file, kind, loops, extra = {}) {
+		self.sources.push({name: file.name, size: file.size, kind, lastModified: file.lastModified || 0, icc: extra.icc || null, meta: extra.meta || null});
 		if (loops !== undefined && self.sources.length === 1 && !self.loopsChosen) self.loops.value = loops ? String(loops) : '';
 		if (!self.modeChosen) { self.mode = self.sources.some(each => each.kind === 'Video') ? 'high' : 'lossless'; self.modes.set(self.mode); }
 	}
@@ -444,10 +446,14 @@
 		try {
 			await complete(self);
 			const animation = await M.animationOf(self.frames, {...self.settings, loops: self.loops.value}, drawer(), {signal});
+			const firstIcc = self.sources[0]?.icc;
+			const sharedIcc = firstIcc && self.sources.every(s => s.icc && s.icc.length === firstIcc.length && s.icc.every((b, i) => b === firstIcc[i])) ? firstIcc : null;
 			const count = animation.frames.length, lossless = self.mode === 'lossless';
 			const options = lossless ? {fidelity: 'exact', effort: self.effortValue} : {fidelity: {quality: C.QUALITY[self.mode]}, effort: self.effortValue};
-			const made = await globalThis.RapierEmbeddedImages.codec('encode', animation, options, {signal, progress: value => { say(self, 'Making frame ' + Math.min(count, Math.max(1, Math.ceil(value * count))) + ' of ' + count); progressTo(self, value); }});
+			const rawMade = await globalThis.RapierEmbeddedImages.codec('encode', sharedIcc ? {...animation, icc: sharedIcc} : animation, options, {signal, progress: value => { say(self, 'Making frame ' + Math.min(count, Math.max(1, Math.ceil(value * count))) + ' of ' + count); progressTo(self, value); }});
 			animation.frames.length = 0;
+			const firstMeta = self.sources.find(s => s.meta && (s.meta.exif || s.meta.xmp))?.meta;
+			const made = firstMeta && C.withMetadata ? C.withMetadata(rawMade, firstMeta) : rawMade;
 			if (!self.live) return;
 			const blob = new Blob([made], {type: 'image/jxl'}), before = self.sources.reduce((sum, each) => sum + each.size, 0);
 			self.result && URL.revokeObjectURL(self.result.url);
@@ -471,16 +477,23 @@
 	function save(self) {
 		const r = self.result;
 		if (!r) return;
-		const name = C.outputName(self.sources[0]?.name || 'animation');
-		if (typeof self.host.save === 'function') return self.host.save(r.blob, name);
-		const link = make('a'); link.href = r.url; link.download = name; document.body.append(link); link.click(); link.remove();
+		const name = C.outputName(self.sources[0]?.name || 'animation'), mtime = self.sources[0]?.lastModified || 0;
+		if (typeof self.host.save === 'function') return self.host.save(r.blob, name, {mtime});
+		const link = make('a'); link.href = r.url; link.download = name;
+		if (mtime > 0) link.dataset.mtime = String(Math.trunc(mtime));
+		document.body.append(link); link.click(); link.remove();
 	}
 
 	function say(self, text) { self.status.textContent = text || ''; }
-	function progressTo(self, value) { self.line.style.setProperty('--rapier-progress', String(Math.max(0, Math.min(1, value)))); }
+	function progressTo(self, value) {
+		const clamped = Math.max(0, Math.min(1, value));
+		self.line.style.setProperty('--rapier-progress', String(clamped));
+		self.line.toggleAttribute('data-running', !self.line.hidden && clamped < 0.02);
+	}
 	function working(self, on, text) {
 		self.line.hidden = !on; self.cancel.hidden = !on;
 		if (on) { progressTo(self, 0); say(self, text); }
+		else self.line.removeAttribute('data-running');
 	}
 
 	const TABS = Object.freeze([['still', 'still'], ['animated', 'animated'], ['xr', 'xr'], ['glitch', 'glitch']]);

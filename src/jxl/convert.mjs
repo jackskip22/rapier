@@ -7,7 +7,7 @@ import {mediaKind, convertMedia, mediaNote as framesNote} from './frames.mjs';
 import {readJXL} from '../images/jxl-native.mjs';
 import {jpegWithoutLocation, metadataOf, metadataBytes, withMetadata, encodeRgbaPng, withPngMetadata} from './meta.mjs';
 import {isDng, toJxlDng, rawOf} from './dng.mjs';
-export {toJxlDng, rawOf};
+export {toJxlDng, rawOf, metadataOf, withMetadata, embeddedProfile, isSrgbProfile};
 import {QUALITY, qualityOf, ADVANCED, EFFORT, STILL_EFFORT, SLOW_WORDS, effortOf} from './choices.mjs';
 import {PIXELS, LARGE_PIXELS, RECOMMENDED_SIDE, exhausted, isLargePhoto, recommendedSize, pixelsOf, lossyPng, cropPixels, cropKey} from './large-photo.mjs';
 export {QUALITY, qualityOf, ADVANCED, EFFORT, STILL_EFFORT, SLOW_WORDS, effortOf};
@@ -166,7 +166,7 @@ export function outputName(name, taken = new Set(), ext = '.jxl') {
 }
 
 export function zipSeries(results, {now = Date.now()} = {}) {
-	const enc = new TextEncoder(), {date, time} = dosDateTime(now), zips = [];
+	const enc = new TextEncoder(), fallback = dosDateTime(now), zips = [];
 	let open = null;
 	const close = () => {
 		if (!open) return;
@@ -174,7 +174,8 @@ export function zipSeries(results, {now = Date.now()} = {}) {
 		zips.push({blob: new Blob([...open.parts, ...open.central, endRecord(open.count, size, open.offset, 0)], {type: 'application/zip'}), count: open.count});
 		open = null;
 	};
-	for (const {name, blob, crc, size} of results) {
+	for (const {name, blob, crc, size, mtime} of results) {
+		const {date, time} = mtime > 0 ? dosDateTime(mtime) : fallback;
 		const nameBytes = enc.encode(name), file = {nameBytes, size, crc, date, time};
 		const need = 30 + nameBytes.length + size + 46 + nameBytes.length;
 		if (open && (open.offset + open.centralSize + need > ZIP_BYTES || open.count >= ZIP_ENTRIES)) close();
@@ -249,14 +250,28 @@ function stillOf(bytes) {
 	return out;
 }
 
-async function animationColors(bytes, type) {
+export const isRgbProfile = icc => !!icc && icc.length >= 132
+	&& new DataView(icc.buffer, icc.byteOffset, icc.byteLength).getUint32(0) === icc.length
+	&& String.fromCharCode(...icc.subarray(16, 20)) === 'RGB ';
+
+export async function animationProfileOf(bytes) {
+	if (isPng(bytes)) {
+		const read = await readPng(stillOf(bytes), PIXELS, {colorsOnly: true});
+		const icc = read && !read.browser ? read.options?.icc : null;
+		return icc && !isSrgbProfile(icc) && isRgbProfile(icc) ? icc : null;
+	}
+	const icc = embeddedProfile(bytes);
+	return icc && !isSrgbProfile(icc) && isRgbProfile(icc) ? icc : null;
+}
+
+export async function animationColors(bytes, type) {
 	if (type === 'image/png') {
 		const read = await readPng(stillOf(bytes), PIXELS, {colorsOnly: true});
-		return !read || read.browser ? {browser: true} : read.options.icc ? isSrgbProfile(read.options.icc) ? {} : displayP3Profile(read.options.icc) || {browser: true} : read.options;
+		return !read || read.browser ? {browser: true} : read.options.icc ? isSrgbProfile(read.options.icc) ? {} : isRgbProfile(read.options.icc) ? {icc: read.options.icc} : displayP3Profile(read.options.icc) || {browser: true} : read.options;
 	}
 	if (type === 'image/webp' || type === 'image/avif') {
 		const icc = embeddedProfile(bytes);
-		if (icc) return isSrgbProfile(icc) ? {} : displayP3Profile(icc) || {browser: true};
+		if (icc) return isSrgbProfile(icc) ? {} : isRgbProfile(icc) ? {icc} : displayP3Profile(icc) || {browser: true};
 		if (type === 'image/avif') return avifColors(bytes) || {};
 	}
 	return {};
@@ -355,8 +370,9 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 	if (to === 'svg') return traceToSvg(file, bytes, kind, {side, crop, trace, complete, signal, say, progress, codec});
 	const animation = !isSvg && (kind === 'other' || kind === 'png') ? mediaKind(bytes, file.type) : '';
 	if (animation && animation !== 'video') {
-		const made = await convertMedia(file, bytes, animation, {mode, quality, effortFor, resultOf, signal, say, progress, codec, complete, ...(budget ? {budget} : {}), colors: await animationColors(bytes, animation)});
-		if (made) return made;
+		const meta = await metadataOf(bytes, {location});
+		const made = await convertMedia(file, bytes, animation, {mode, quality, effortFor, resultOf: raw => resultOf(withMetadata(raw, meta)), signal, say, progress, codec, complete, ...(budget ? {budget} : {}), colors: await animationColors(bytes, animation)});
+		if (made) return {...made, ...(meta?.removed && {located: true})};
 	}
 	if (kind === 'jxl') return convertBack(bytes, {location, complete, signal, say, progress, codec});
 	const fits = size => !maxBytes || size <= maxBytes;

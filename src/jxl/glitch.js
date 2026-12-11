@@ -26,7 +26,7 @@
 		const root = make('div', 'rapier-jxl-maker rapier-jxl-glitch'), fold = make('div', 'rapier-jxl-view__fold');
 		const pick = make('label', 'settings-action-btn rapier-jxl-view__pick'), input = make('input');
 		pick.append(C.pickLabel(make('span')), input);
-		input.type = 'file'; input.accept = 'image/*,.jxl,.heic,.heif';
+		input.type = 'file'; input.accept = 'image/*,.jxl,.heic,.heif,.tif,.tiff,.psd,.exr,.hdr';
 		const stage = make('div', 'rapier-jxl-glitch__stage'), frame = make('div', 'rapier-jxl-glitch__frame'), canvas = make('canvas', 'rapier-jxl-glitch__picture');
 		canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', 'The glitched picture');
 		frame.append(canvas); stage.append(frame); stage.hidden = true;
@@ -84,9 +84,25 @@
 
 	async function load(self, file) {
 		if (!self.live || !file) return;
+		say(self, 'Reading the picture');
 		let bitmap;
 		try { bitmap = await createImageBitmap(file, {imageOrientation: 'from-image'}); }
-		catch (error) { say(self, C.refusal(error, file)); return; }
+		catch (firstError) {
+			try {
+				const bytes = new Uint8Array(await file.arrayBuffer()), kind = C.kindOf(bytes);
+				if (kind !== 'jxl' && kind !== 'hdr') throw firstError;
+				if (typeof _rapierPartReady === 'function' && !(await _rapierPartReady('jxlcomplete'))) throw firstError;
+				if (kind === 'jxl') {
+					const dec = await globalThis.RapierEmbeddedImages.codec('decode', bytes, {format: 'uint8', colorSpace: 'srgb', unpremultiplyAlpha: true});
+					const f = dec.frames?.[0] || dec;
+					bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray(f.data.buffer, f.data.byteOffset, f.width * f.height * 4), f.width, f.height));
+				} else {
+					const hdr = await globalThis.RapierEmbeddedImages.codec('read-hdr', bytes, {maxPixels: C.PIXELS});
+					const srgb = C.hdrToSrgb({width: hdr.width, height: hdr.height, data: hdr.data, options: hdr});
+					bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray(srgb.data.buffer), srgb.width, srgb.height));
+				}
+			} catch (error) { say(self, C.refusal(error, file)); return; }
+		}
 		if (!self.live) { bitmap.close(); return; }
 		const long = Math.max(bitmap.width, bitmap.height), scale = long > LONG_MAX ? LONG_MAX / long : long < LONG_MIN ? LONG_MIN / long : 1;
 		const width = Math.max(1, Math.round(bitmap.width * scale)), height = Math.max(1, Math.round(bitmap.height * scale));
@@ -245,7 +261,7 @@
 		return self;
 	}
 	function take(self, files) {
-		const file = [...files].find(each => /^image\//.test(each.type) || /\.(jxl|heic|heif)$/i.test(each.name));
+		const file = [...files].find(each => /^image\//.test(each.type) || /\.(jxl|heic|heif|hif|tiff?|psd|jxr|exr|hdr)$/i.test(each.name));
 		if (file) void load(self, file);
 	}
 	function unmount(self) {

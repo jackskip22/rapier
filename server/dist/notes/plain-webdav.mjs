@@ -152,8 +152,9 @@ function webDAVPlainStore(options, shared = null) {
 				const del = await request('DELETE', probe, {headers: {'If-Match': wrong}});
 				if (del.status !== 412) unsafe();
 				await unchanged();
-				for (const text of ['rapier check one', 'rapier check two']) {
-					const expected = te.encode(text);
+				let sameSecond = false;
+				for (let write = 0; write < 8 && (write < 2 || !sameSecond); write++) {
+					const expected = te.encode(write % 2 ? 'rapier check two' : 'rapier check one');
 					const res = await request('PUT', probe, {headers: {'If-Match': current.rev, 'Content-Type': 'application/octet-stream'}, body: expected});
 					if (![200, 204].includes(res.status)) unsafe();
 					const answerTag = res.headers.get('etag')?.trim();
@@ -161,6 +162,7 @@ function webDAVPlainStore(options, shared = null) {
 					const next = await read(name, name);
 					if (!next || next.rev === current.rev || answerTag !== next.rev || next.bytes.length !== expected.length || !next.bytes.every((b, i) => b === expected[i])) unsafe();
 					if (next.bytes.length === current.bytes.length && current.fileIdentity !== undefined && current.fileIdentity === next.fileIdentity) unsafe();
+					if (next.second !== undefined && next.second === current.second) sameSecond = true;
 					stale = current.rev; current = next;
 				}
 				for (const method of ['PUT', 'DELETE']) {
@@ -187,6 +189,7 @@ function webDAVPlainStore(options, shared = null) {
 		if (expected) {
 			const seconds = Date.parse(res.headers.get('last-modified')) / 1000;
 			const suffix = `-${seconds}-${res.bytes.length}"`;
+			if (Number.isInteger(seconds)) row.second = seconds;
 			if (Number.isInteger(seconds) && etag.endsWith(suffix)) row.fileIdentity = etag.slice(1, -suffix.length);
 		}
 		return row;
@@ -239,7 +242,7 @@ function webDAVPlainStore(options, shared = null) {
 					const response = await request('REPORT', folder, {collection: true, headers: {Depth: '0', 'Content-Type': 'application/xml; charset=utf-8'},
 						body, read: true, max: 8 * 1024 * 1024, probeReport: !token && pages === 0});
 					if ([403, 409, 410].includes(response?.status) && cursor && !reset) { cursor = null; staged = new Map(); reset = true; changed = true; seen.clear(); continue; }
-					if (!response || [403, 405, 501].includes(response.status)) { tryListing = true; break; }
+					if (!response || [403, 405, 415, 501].includes(response.status)) { tryListing = true; break; }
 					if (response.status !== 207) unconfirmed(response.status);
 					const page = parseWebDAVMultistatus(response.bytes, {sync: true});
 					if (typeof page.syncToken !== 'string' || !page.syncToken || page.syncToken.length > 8192) refuse('cursor', 'the WebDAV server returned no sync token');

@@ -453,11 +453,13 @@
 				if (st === 'done' && row.result) { liveDone++; before += row.result.before; after += row.result.size; }
 			}
 		}
+		const prep = !!of.batchPending || (of.preparing || 0) > 0;
 		const total = a.count + rows.length, doneCount = a.done + liveDone;
 		const fraction = total ? (settled + partProgress) / total : 0;
 		of.line.style.setProperty('--rapier-progress', String(Math.min(1, fraction)));
-		of.line.hidden = !working;
-		of.count.textContent = !total ? '' : (working ? settled + ' of ' + total + ' · ' : doneCount + ' of ' + total + ' converted · ') + (doneCount ? size(before) + ' → ' + size(after) : '');
+		of.line.hidden = !(working || prep);
+		of.line.toggleAttribute('data-running', (working && fraction < 0.02) || (prep && !working));
+		of.count.textContent = !total ? (prep ? 'Reading the picture' : '') : (working ? settled + ' of ' + total + ' · ' : doneCount + ' of ' + total + ' converted · ') + (doneCount ? size(before) + ' → ' + size(after) : '');
 		of.cancel.hidden = !of.running;
 		if (working && !of.follow) {
 			const words = (of.to === 'svg' ? 'Tracing ' : 'Converting ') + (total > 1 ? Math.min(settled + 1, total) + ' of ' + total : 'picture');
@@ -875,7 +877,7 @@
 			row.nameButton = name; row.noteNode = note; row.downloadButton = download; row.cropButton = cropBtn;
 			text.append(name, note);
 			download.type = 'button'; download.hidden = true;
-			download.addEventListener('click', () => save(row.result.blob, row.outputName));
+			download.addEventListener('click', () => save(row.result.blob, row.outputName, {mtime: row.file?.lastModified || 0, sourceName: row.name, custom: !!row.customName}));
 			cropBtn.addEventListener('click', () => void openRowCrop(self, row));
 			editBtn.addEventListener('click', () => openRowDetails(self, row));
 			remove.addEventListener('click', () => {
@@ -913,14 +915,18 @@
 		if (self.rows.some(r => r.state === 'waiting')) void run();
 		else if (!self.running && self.rows.length) publishSettled(self);
 	}
-	async function save(blob, name) {
+	async function save(blob, name, meta = {}) {
 		if (typeof window.RapierMcpApp?.saveFile === 'function') {
 			if (!await window.RapierMcpApp.saveFile(blob, name)) showToast('Couldn’t save ' + name, 'error');
 			return;
 		}
 		if (typeof window.RapierPlatform?.files?.exportArtifact !== 'function') {
 			const link = make('a'), url = URL.createObjectURL(blob);
-			link.href = url; link.download = name; document.body.append(link); link.click(); link.remove();
+			link.href = url; link.download = name;
+			if (meta?.mtime > 0) link.dataset.mtime = String(Math.trunc(meta.mtime));
+			if (meta?.sourceName) link.dataset.sourceName = meta.sourceName;
+			if (meta?.custom) link.dataset.customName = '1';
+			document.body.append(link); link.click(); link.remove();
 			setTimeout(() => URL.revokeObjectURL(url), 4000);
 			return;
 		}
@@ -929,12 +935,14 @@
 		else if (saved === true && place.where) showToast('Saved ' + (place.name || name) + place.where, 'success');
 	}
 	function saveAll() {
-		const done = view.rows.filter(row => row.state === 'done').map(row => ({name: row.outputName, blob: row.result.blob, crc: row.result.crc, size: row.result.size}));
+		const readyRows = view.rows.filter(row => row.state === 'done');
+		const done = readyRows.map(row => ({name: row.outputName, blob: row.result.blob, crc: row.result.crc, size: row.result.size, mtime: row.file?.lastModified || 0}));
 		const zips = C.zipSeries(done);
+		const zipMtime = readyRows[0]?.file?.lastModified || 0;
 		void (async () => { for (const [at, zip] of zips.entries()) {
 			if (at) await new Promise(next => setTimeout(next, 600));
 			const base = view.to === 'svg' ? 'rapier-svg' : 'rapier-jxl';
-			await save(zip.blob, zips.length === 1 ? base + '.zip' : base + '-' + (at + 1) + '.zip');
+			await save(zip.blob, zips.length === 1 ? base + '.zip' : base + '-' + (at + 1) + '.zip', {mtime: zipMtime});
 		} })();
 	}
 
@@ -1324,9 +1332,10 @@
 	}
 	const defaultExt = (of, file) => of.to === 'svg' ? '.svg' : file?.type === 'image/jxl' || /\.jxl$/i.test(file?.name || '') ? '.png' : /\.dng$/i.test(file?.name || '') ? '.jxl.dng' : '.jxl';
 	const selfTakenDelete = (of, name) => { if (name) of.takenNames?.delete(name.toLowerCase()); };
-	const batchPending = flag => { if (view) view.batchPending = !!flag; };
+	const batchPending = flag => { if (view) { view.batchPending = !!flag; overall(view); } };
+	const preparing = (delta = 0) => { if (view) { view.preparing = Math.max(0, (view.preparing || 0) + delta); overall(view); } };
 	const say = text => { if (view) view.help.textContent = text; };
-	const face = Object.freeze({open, close, save, configure, say, release, batchPending, settled: fn => { if (view) view.settled = fn; }, changed: fn => { if (view) view.changed = fn; }, add: files => add([...files]), has: file => !!view?.rows.some(row => row.file === file),
+	const face = Object.freeze({open, close, save, configure, say, release, batchPending, preparing, settled: fn => { if (view) view.settled = fn; }, changed: fn => { if (view) view.changed = fn; }, add: files => add([...files]), has: file => !!view?.rows.some(row => row.file === file),
 		complete: state => completeFor(state, null)(),
 		ownsInputTarget: node => !!view && node instanceof Element && view.root.isConnected && view.root.contains(node) && !node.closest('[inert]'),
 		get state() { return Object.freeze({open: !!view, settings: view ? settingsOf(view) : null, revision}); }});

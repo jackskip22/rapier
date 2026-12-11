@@ -4639,18 +4639,25 @@ async function _rapierNotesFlush({replacing = false} = {}) {
 			if (typeof _rapierCommitPendingHistory === 'function') _rapierCommitPendingHistory();
 		}
 		if (state.renaming) await state.renaming;
-		if (state.current) {
-			await _rapierNotesAutosave({settle: true, replacing});
-			while (state.inputSaveTask || state.saveTask) await (state.inputSaveTask || state.saveTask);
-		}
-		while (state.orderOperation) await state.orderOperation.task;
-		await _rapierNotesStore.settle();
-		if (state.renaming) await state.renaming;
+		const landed = async () => {
+			if (state.current) {
+				await _rapierNotesAutosave({settle: true, replacing});
+				while (state.inputSaveTask || state.saveTask) await (state.inputSaveTask || state.saveTask);
+			}
+			while (state.orderOperation) await state.orderOperation.task;
+			await _rapierNotesStore.settle();
+			if (state.renaming) await state.renaming;
+		};
+		const certified = () => {
+			const proof = state.currentProof, receipt = state.savedReceipt;
+			return !(state.saveFailed || state.saveTask || state.inputSaveTask || !receipt || receipt.proof !== proof ||
+				state.savedGen !== receipt.generation || !_rapierMutationStampIsCurrent(receipt.stamp) || _rapierSourceText() !== proof.text);
+		};
+		await landed();
+		for (let again = 0; again < 2 && state.current && _rapierNotesDocumentBound() && !state.saveFailed && !certified(); again++) await landed();
 		if (state.current && _rapierNotesDocumentBound()) {
 			const proof = state.currentProof, receipt = state.savedReceipt;
-			if (state.saveFailed || state.saveTask || state.inputSaveTask || !receipt || receipt.proof !== proof ||
-					state.savedGen !== receipt.generation || !_rapierMutationStampIsCurrent(receipt.stamp) ||
-					_rapierSourceText() !== proof.text) throw new Error('This note still has unsaved changes. Keep it open and try again.');
+			if (!certified()) throw new Error('This note still has unsaved changes. Keep it open and try again.');
 			if (proof.id) globalThis.RapierPlatform?.host?.reviewSaved?.('note:' + proof.id);
 			return receipt.stamp;
 		}
