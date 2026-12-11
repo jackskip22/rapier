@@ -570,6 +570,8 @@ test('recovery offer uses the page strip on web, Android, Windows and non-native
 		context.rapier = {identity: {loadToken: 1, authority: 'doc-1'}};
 		context._rapierMutationStamp = () => ({token: 1});
 		context._rapierMutationStampIsCurrent = () => true;
+		context.RapierDocumentPort = {stamp: () => context._rapierMutationStamp(), stampIsCurrent: () => context._rapierMutationStampIsCurrent(), imageInsertionTarget: () => context._rapierImageInsertionTarget(),
+			loadToken: () => context.rapier.identity.loadToken, authority: () => context.rapier.identity.authority};
 		context._rapierDrawCanvasBlank = () => context._rapierDrawState.recipe.shapes.length === 0;
 		context._rapierDrawBackupRead = async () => structuredClone(sampleRecord);
 		context._rapierDrawClose = async () => { context._rapierDrawState.open = false; };

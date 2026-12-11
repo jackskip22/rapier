@@ -81,7 +81,7 @@ export function windowsRequestAllowed(service, value, method, headers = {}) {
 		if (host === 'graph.microsoft.com') return url.pathname.startsWith('/v1.0/');
 		if (host === 'login.microsoftonline.com') return method === 'POST' && String(value) === 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
 		return method === 'GET' && !new Headers(headers).has('authorization') &&
-			(/^[a-z0-9.-]+\.files\.1drv\.com$/.test(host) || /^[a-z0-9-]+\.sharepoint\.com$/.test(host));
+			(/^[a-z0-9.-]+\.files\.1drv\.com$/.test(host) || /^[a-z0-9-]+\.sharepoint\.com$/.test(host) || /^[a-z0-9-]+\.microsoftpersonalcontent\.com$/.test(host));
 	} catch { return false; }
 }
 function exactId(value) { if (!ID.test(value || '')) refuse('response', 'the native host returned no transfer identity'); return value; }

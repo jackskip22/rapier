@@ -1803,14 +1803,14 @@ body.light .settings-action-btn.rapier-notes-sync-other{background:#d4d4d4;color
 .rapier-notes-sync__when{font-size:var(--text-2xs);line-height:1.3}
 #settings-notes-beside-row{margin-top:var(--space-6);margin-bottom:var(--space-4)}
 
-#settings-save-btn { display: grid; place-items: center; }
-#settings-save-btn .settings-save-word, #settings-save-btn .settings-save-check { grid-area: 1 / 1; }
-#settings-save-btn .settings-save-check { width: 18px; height: 18px; opacity: 0; pointer-events: none; }
-#settings-save-btn[data-save-confirmed="true"] .settings-save-word { animation: rapier-save-word 1250ms ease-in-out both; }
-#settings-save-btn[data-save-confirmed="true"] .settings-save-check { animation: rapier-save-check 1250ms ease-in-out both; }
-@keyframes rapier-save-word { 0%, 8%, 86%, 100% { opacity: 1; } 25%, 68% { opacity: 0; } }
-@keyframes rapier-save-check { 0%, 12%, 82%, 100% { opacity: 0; } 30%, 65% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { #settings-save-btn[data-save-confirmed="true"] .settings-save-word, #settings-save-btn[data-save-confirmed="true"] .settings-save-check { animation: none; } #settings-save-btn[data-save-confirmed="true"] .settings-save-word { opacity: 0; } #settings-save-btn[data-save-confirmed="true"] .settings-save-check { opacity: 1; } }
+#settings-save-btn { display: grid; place-items: center; transition: background-color 90ms ease-out, color 90ms ease-out, transform 90ms ease-out; }
+#settings-save-btn .settings-save-word, #settings-save-btn .settings-save-done { grid-area: 1 / 1; }
+#settings-save-btn .settings-save-done { display: inline-flex; align-items: center; gap: .4em; color: var(--color-accent); visibility: hidden; }
+#settings-save-btn .settings-save-check { width: 18px; height: 18px; flex: none; }
+#settings-save-btn[data-save-pressed="true"] { background: var(--color-accent); color: var(--color-accent-foreground, #fff); transform: scale(.96); }
+#settings-save-btn[data-save-confirmed="true"] .settings-save-word { visibility: hidden; }
+#settings-save-btn[data-save-confirmed="true"] .settings-save-done { visibility: visible; }
+@media (prefers-reduced-motion: reduce) { #settings-save-btn { transition: none; } #settings-save-btn[data-save-pressed="true"] { transform: none; } }
 
 .settings-action-row:not(:has(button:not([hidden]), .open-group:not([hidden]))) { display: none; }
 .notes-sync-body .navigator-outline-filter, .notes-sync-body .navigator-outline-filter:focus { width: 100%; background: var(--color-bg); }

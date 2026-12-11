@@ -1464,8 +1464,8 @@ function _rapierNotesMarkupGlyphs() {
 	}
 }
 const RAPIER_NOTES_ICONS = {
-	trash: ['M3 6h18', 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2', 'M10 11v6', 'M14 11v6'],
-	copy: ['M11 9h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z', 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'],
+	trash: RAPIER_SHARED_GLYPHS.trash,
+	copy: RAPIER_SHARED_GLYPHS.copy,
 	send: ['M22 2 11 13', 'M22 2 15 22 11 13 2 9z'],
 	folder: ['M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'],
 	palette: ['M12 21a9 9 0 0 1 0-18c4.97 0 9 3.582 9 8c0 1.06-.474 2.078-1.318 2.828c-.844.75-1.989 1.172-3.182 1.172h-2.5a2 2 0 0 0-1 3.75a1.3 1.3 0 0 1-1 2.25', 'M7.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M11.5 7.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M15.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0'],
@@ -1714,8 +1714,9 @@ function _rapierNotesSyncPress(options = {}) {
 function _rapierNotesSettingsEl() {
 	const overlay = _rapierNotesEl('dialog', 'settings-overlay rapier-notes-settings-overlay');
 	overlay.id = 'rapier-notes-settings-overlay'; overlay.inert = true; overlay.setAttribute('aria-hidden', 'true');
+	overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-label', 'notes settings');
 	const panel = _rapierNotesEl('div', 'settings-panel'); panel.id = 'rapier-notes-settings-panel';
-	panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-label', 'notes settings'); panel.tabIndex = -1;
+	panel.tabIndex = -1;
 	const header = _rapierNotesEl('div', 'settings-panel__header');
 	const v = String(document.querySelector('meta[name="rapier-version"]')?.content || '').trim();
 	header.appendChild(_rapierNotesEl('div', 'settings-panel__title', 'rapier notes' + (v ? ' v' + v : '')));
@@ -5819,6 +5820,7 @@ async function _rapierNotesAct(act, arg) {
 		try {
 			const T = globalThis.RapierNotesTrash, H = globalThis.RapierNotesIntegrity;
 			if (!T || !H) throw new Error('the Trash model did not load');
+			if (files.includes(state.current)) { await _rapierNotesFlush(); await _rapierNotesBlankDocument(); }
 			await _rapierNotesStore.settle();
 			const proofs = [];
 			for (const file of files) proofs.push([file, await H.sha256(new Uint8Array(await (await _rapierNotesStore.file(file)).arrayBuffer()))]);

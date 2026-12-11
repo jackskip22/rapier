@@ -6,7 +6,7 @@ export const REVOKE_ENDPOINT = null;
 export const SCOPES = 'https://graph.microsoft.com/Files.ReadWrite.AppFolder offline_access';
 export const REVOCATION = Object.freeze({revoked: false, actionRequired: true,
 	personal: 'https://account.live.com/consent/Manage', organization: 'https://myapps.microsoft.com',
-	message: 'this device signed out. remove rapier sync in microsoft’s app permissions page to finish revoking access. work or school accounts may need an administrator.'});
+	message: 'signed out. remove Rapier Sync in your Microsoft account’s app permissions too.'});
 export function authorizeUrl(options = {}) {
 	const params = authorizeParams(options, SCOPES);
 	params.set('response_mode', 'query');

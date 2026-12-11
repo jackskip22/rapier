@@ -2605,12 +2605,12 @@ export class RapierBudget {
       const allowed = window.count < below;
       if (body.peek === true && !takeId) return json({ allowed, remaining: Math.max(0, limit - window.count), resetAt, peeked: true });
       if (!allowed) return json({ allowed, remaining: 0, resetAt, ...(takeId ? { takeId } : {}) });
-      const count = window.count + 1, remaining = Math.max(0, limit - count), step = Math.max(0, Math.ceil(limit / 10) - 1);
+      const count = window.count + 1, remaining = Math.max(0, limit - count), step = takeId ? 0 : Math.max(0, Math.ceil(limit / 10) - 1);
       const base = lease && lease.until > now ? lease : null;
-      const leaseUntil = body.exactWindow === true ? resetAt : Math.max(now + BUDGET_LEASE_MS, resetAt);
+      const leaseUntil = body.exactWindow === true || takeId ? resetAt : Math.max(now + BUDGET_LEASE_MS, resetAt);
       const covered = window.held ? lease?.held?.until >= resetAt && lease.held.reserved >= count && lease.held.start === window.start
         : base && base.until >= resetAt && base.reserved >= count;
-      const next = covered ? lease : window.held
+      const next = covered ? lease : takeId ? {start: window.start, until: resetAt, reserved: count} : window.held
         ? {...(base || {start: window.start, until: leaseUntil, reserved: step}), held: {start: window.start, until: resetAt, reserved: Math.min(limit, count + step)}}
         : {start: window.start, until: leaseUntil, reserved: Math.min(limit, Math.max(base ? base.reserved : 0, count + step))};
       if (!covered || takeId) {

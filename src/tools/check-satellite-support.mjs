@@ -40,7 +40,7 @@ function ownerDeclaration(owner, name) {
   const found = declarationIndex(readFileSync(new URL('../kit/' + owner + '.mjs', import.meta.url), 'utf8'), 'module');
   return found.get(name);
 }
-export const EXTRACTED_PARTS = ['editor/imagetools.js', 'editor/embed-part.js', 'editor/navigator.js', 'editor/parts.js', 'editor/speech.js', 'editor/document-layout.js', 'editor/paste.js', 'editor/review-door.js', 'editor/seen-margin.js', 'editor/format-toolbar.js', 'editor/heavy-window.js', 'editor/agent-bar.js', 'editor/compare-block.js', 'editor/ui-open.js', 'editor/plan-exact.js', 'editor/will-plate.js', 'editor/structure-worker.js', 'editor/share-part.js', 'editor/word-part.js', 'interchange/convert-import.js', 'editor/will-popover.js', 'editor/sheets.js'];
+export const EXTRACTED_PARTS = ['editor/imagetools.js', 'editor/embed-part.js', 'editor/navigator.js', 'editor/parts.js', 'editor/speech.js', 'editor/document-layout.js', 'editor/paste.js', 'editor/review-door.js', 'editor/seen-margin.js', 'editor/format-toolbar.js', 'editor/heavy-window.js', 'editor/agent-bar.js', 'editor/compare-block.js', 'editor/ui-open.js', 'editor/plan-exact.js', 'editor/will-plate.js', 'editor/structure-worker.js', 'editor/share-part.js', 'editor/word-part.js', 'interchange/convert-import.js', 'editor/will-popover.js', 'editor/field-dialog.js', 'editor/sheets.js'];
 function partDeclaration(name) {
   for (const part of EXTRACTED_PARTS) {
     const found = declarationIndex(readFileSync(new URL('../' + part, import.meta.url), 'utf8')).get(name);

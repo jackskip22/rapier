@@ -1075,7 +1075,9 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			return;
 		}
 		if (name === 'parts.changed') {
-			try { window.dispatchEvent(new CustomEvent('rapier:platform-part', { detail: { id: String(detail && detail.id || ''), progress: Number(detail && detail.progress) || 0 } })); } catch (_) {}
+			try { window.dispatchEvent(new CustomEvent('rapier:platform-part', { detail: { id: String(detail && detail.id || ''), progress: Number(detail && detail.progress) || 0,
+				phase: ['waiting', 'downloading', 'confirming', 'installing'].indexOf(detail && detail.phase) >= 0 ? detail.phase : 'downloading',
+				downloaded: Number(detail && detail.downloaded) || 0, total: Number(detail && detail.total) || 0 } })); } catch (_) {}
 			return;
 		}
 		if (name === 'windowInsets.changed') {
@@ -1093,9 +1095,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			return;
 		}
 		if (name === 'document.new') {
-			try {
-				if (typeof _rapierHostNewDocument === 'function') void _rapierHostNewDocument(detail || {});
-			} catch (_) {}
+			try { _nativeHostNewDocument(detail || {}); } catch (_) {}
 			return;
 		}
 		if (name === 'file.openFailed') {
@@ -1254,6 +1254,13 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		if (Number.isSafeInteger(id) && id > 0) {
 			_nativeHostNotify('intake.clear', { intakeId: id });
 		}
+	}
+
+	function _nativeHostNewDocument(detail) {
+		var asked = _nativeIntakeRuntime.generation;
+		if (typeof _rapierHostNewDocument === 'function') void _rapierHostNewDocument(Object.assign({}, detail, {
+			superseded: function () { return _nativeIntakeRuntime.generation !== asked; },
+		}));
 	}
 
 	function _nativeIntakeOnMessage(event) {
@@ -2359,6 +2366,10 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			if (!handle || typeof handle.getFile !== 'function') return null;
 			if (purpose === 'open' && await RapierDocumentClaim.find({handle})) return null;
 			const file = await handle.getFile();
+			if (purpose === 'open' && file.size > 262144) {
+				try { window.dispatchEvent(new CustomEvent('rapier:file-chosen', {detail: {size: file.size, name: file.name}})); } catch (_) {}
+				await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 0))));
+			}
 			const read = purpose === 'open' ? null : await RapierTextCodec.readDocumentRecord(file);
 			const content = read ? {text: read.text, bom: read.bom, encoding: read.encoding} : {blob: file};
 			return {
@@ -4471,7 +4482,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				var packed = _nativeHostRuntime.state.partPacks;
 				return _nativeCapability('partPacks') && Array.isArray(packed) ? function (id, onProgress) {
 					if (packed.indexOf(String(id)) < 0) return null;
-					var follow = function (event) { if (event.detail.id === String(id) && onProgress) onProgress(event.detail.progress); };
+					var follow = function (event) { if (event.detail.id === String(id) && onProgress) onProgress(event.detail); };
 					window.addEventListener('rapier:platform-part', follow);
 					return _nativeHostCall('parts.ensure', { id: String(id) }, 3600000).finally(function () { window.removeEventListener('rapier:platform-part', follow); });
 				} : null;

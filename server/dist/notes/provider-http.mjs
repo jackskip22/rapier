@@ -101,7 +101,7 @@ export function createHTTP(options = {}) {
 			response = await untilAbort(controller.signal, async () => {
 				attempted = true;
 				const received = await fetchFn(url, {method, headers: outgoing, body, signal: controller.signal,
-					redirect: manualRedirects ? 'manual' : 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer'});
+					redirect: 'manual', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer'});
 				if (controller.signal.aborted) { try { void received?.body?.cancel().catch(() => {}); } catch {} }
 				return received;
 			});

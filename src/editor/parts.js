@@ -43,21 +43,32 @@ document.addEventListener('selectionchange', () => {
 });
 function _rapierDrawOffered() { return !!_rapierDrawPart || _rapierPartAvailable('drawing'); }
 function _rapierPartWait(id, said = '') {
-	const noun = said || RapierParts.pin(id)?.label || id, popup = _rapierProgressOpen({label: (said ? 'Downloading ' : 'Loading ') + noun, after: 500});
-	const follow = ({detail: {id: part, status, progress}}) => {
+	const pin = RapierParts.pin(id), immediate = !RapierParts.ready(id) && (pin?.bytes || 0) > 100000;
+	const noun = said || pin?.label || id, popup = _rapierProgressOpen({label: (said ? 'Downloading ' : 'Loading ') + noun, after: immediate ? 0 : 500});
+	const mb = bytes => (bytes / 1e6).toFixed(1);
+	const follow = ({detail: {id: part, status, progress, play}}) => {
 		if (part !== id) return;
-		if (status === 'downloading') popup.set(progress > 0 ? progress : null, 'Downloading ' + noun);
+		if (play) popup.now();
+		if (play?.phase === 'waiting') popup.set(null, 'Waiting for Google Play to send ' + noun);
+		else if (play?.phase === 'confirming') popup.set(null, 'Google Play asks you to confirm the ' + noun + ' download');
+		else if (play?.phase === 'installing') popup.set(null, 'Installing ' + noun);
+		else if (status === 'downloading') popup.set(progress > 0 ? progress : null, 'Downloading ' + noun +
+			(play?.total > 0 ? ' · ' + mb(play.downloaded) + ' of ' + mb(play.total) + ' MB' : ''));
 		else if (status === 'installing') popup.set(null, said ? 'Downloading ' + noun : 'Starting ' + noun);
 	};
 	addEventListener('rapier:part', follow);
-	const needed = id === 'convert' && _rapierPartAvailable('paste')
-		? Promise.all([RapierParts.need(id), RapierParts.need('paste')]).then(([value]) => value)
-		: RapierParts.need(id);
+	const load = async () => {
+		if (immediate) await _rapierProgressPainted();
+		await RapierParts.check(id).catch(() => {});
+		return id === 'convert' && _rapierPartAvailable('paste')
+			? Promise.all([RapierParts.need(id), RapierParts.need('paste')]).then(([value]) => value)
+			: RapierParts.need(id);
+	};
+	const needed = load();
 	return needed.finally(() => { removeEventListener('rapier:part', follow); popup.end(); });
 }
 async function _rapierPartReady(id, said = '') {
 	try {
-		await RapierParts.check(id).catch(() => {});
 		await _rapierPartWait(id, said); return true;
 	}
 	catch (error) {

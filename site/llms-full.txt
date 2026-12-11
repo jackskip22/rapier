@@ -37,7 +37,7 @@ Everything is plain Markdown. Pictures, drawings and paintings are embedded insi
 - **Web:** [rapier.website](https://rapier.website). Add it to your home screen and it works offline.
 - **One HTML file:** [rapier.html](https://github.com/jackskip22/rapier/raw/main/rapier.html) is the whole editor, and
   [rapier-reader.html](https://github.com/jackskip22/rapier/raw/main/rapier-reader.html) just reads. Open either in a browser.
-- **Linux (beta, x86_64):** [rapier-linux](https://github.com/jackskip22/rapier/raw/main/rapier-linux) (version 1.2.73). Run
+- **Linux (beta, x86_64):** [rapier-linux](https://github.com/jackskip22/rapier/raw/main/rapier-linux) (version 1.3.1). Run
   `chmod +x rapier-linux && ./rapier-linux --install` once. [Requirements](src/linux/README.md).
 
 ## More free apps
@@ -2440,7 +2440,7 @@ Page export doesn't publish a website.
 
 ## Screen document starters
 
-For a CV, menu, invitation, lesson card, social post, brief, recipe card or event poster, read the overview and draw guides. Keep words as Markdown and use compact tables plus original, editable SVG document objects. Use the existing tools. `edit` routes drawing fences through `document.draw`. A typical object uses `<!--md-layout:v1 width=30% wrap=around x=100% y=0em-->` directly after its fence. Check 390 px and wide views in light and dark. Carry assets and fonts without network dependencies. Never turn a whole page of text into an image.
+For a CV, menu, invitation, lesson card, social post, brief, recipe card or event poster, read the overview and draw guides. Keep words as Markdown and use compact tables plus original, editable SVG document objects. Use the existing tools. A typical object uses `<!--md-layout:v1 width=30% wrap=around x=100% y=0em-->` directly after its fence. Check 390 px and wide views in light and dark. Carry assets and fonts without network dependencies. Never turn a whole page of text into an image.
 
 For one sheet the person writes on (a poster, card, certificate or social post), open a blank page: `open {text, filename}` with front matter `template: page`, `papersize` (`letter`, `legal`, `tabloid`, `a3`, `a4`, `a5`, or a web size such as `1080x1350px`) and `geometry: margin=1in`. Make any SVG and set it as the page's ground: one picture with `<!--md-layout:v1 width=100% x=50% wrap=behind lock=on-->` on its line fills the whole sheet behind the words. Place other SVGs as ordinary pictures, and leave the text area for the person to write over or inside your SVG. The overview guide, "Make a page", has the whole example. Never turn a long document into a page.
 
@@ -2981,7 +2981,7 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 16.2 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.82 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.33 MB (29.9 MB with `ocr`). `rapier.html`, 56.2 MB. Release 1.3.1.
+Totals: the reader, 9.33 MB (29.9 MB with `ocr`). `rapier.html`, 56.2 MB. Release 1.3.2.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import
@@ -4448,7 +4448,7 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 16.2 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.82 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.33 MB (29.9 MB with `ocr`). `rapier.html`, 56.2 MB. Release 1.3.1.
+Totals: the reader, 9.33 MB (29.9 MB with `ocr`). `rapier.html`, 56.2 MB. Release 1.3.2.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import

@@ -1,6 +1,8 @@
 export const SIZE_BUDGETS = Object.freeze({
 	full: Object.freeze({warn: 1_800_000, refuse: 2_575_000}),
 	reader: Object.freeze({warn: 1_200_000, refuse: 1_250_000}),
+	watercolor: Object.freeze({warn: 1_800_000, refuse: 2_575_000}),
+	'watercolor-strict': Object.freeze({warn: 1_800_000, refuse: 2_575_000}),
 });
 
 // development pack (`RAPIER_PACK=fast`, zlib, refused by every release) is larger by design, so it only warns.

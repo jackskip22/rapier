@@ -12,7 +12,7 @@ const MARKER = '.rapier-sync';
 const fold = value => String(value).normalize('NFC').toLowerCase();
 const OPERATION_ID = /^[0-9a-f]{32}$/;
 const item = id => DRIVE + '/items/' + encodeURIComponent(id);
-const validRevision = rev => typeof rev === 'string' && /^"[\x21\x23-\x7e\x80-\xff]*"(?![\s\S])/.test(rev);
+const validRevision = rev => typeof rev === 'string' && (/^"[\x21\x23-\x7e\x80-\xff]*"(?![\s\S])/.test(rev) || /^[A-Za-z0-9+/=_.{}!~:-]{1,256}$/.test(rev));
 
 export function createOneDrivePlainStore(options = {}) { return oneDrivePlainStore(options); }
 
@@ -62,14 +62,15 @@ function oneDrivePlainStore(options, shared = null) {
 	const internalName = (value, expected) => expected === MARKER && typeof value === 'string' && value.toLowerCase() === MARKER
 		? value : plainProbeName(value, expected, {area: contentArea()});
 	function fileRow(row, parent, expected, listed = false) {
-		if (!row || !row.file || row.folder || row.remoteItem || row.deleted || row.parentReference?.id !== parent || driveId && row.parentReference.driveId !== driveId || !validRevision(row.eTag)) refuse('authority', 'OneDrive returned a file outside the plain-files folder');
+		if (!row || !row.file || row.folder || row.remoteItem || row.deleted || row.parentReference?.id !== parent || driveId && row.parentReference.driveId !== driveId) refuse('authority', 'OneDrive returned a file outside the plain-files folder');
+		if (!validRevision(row.eTag)) refuse('response', 'OneDrive wrote a file revision (eTag) that Rapier cannot send back safely');
 		return {name: listed ? row.name : internalName(row.name, expected), rev: row.eTag, size: byteCount(row.size), id: providerId(row.id)};
 	}
 	const byName = (parent, file, probe) => item(parent) + ':/' + encodeURIComponent(internalName(file, probe));
 	function downloadURL(value) {
 		const url = URL.parse(value); if (!url) refuse('authority', 'OneDrive returned no download address');
 		if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash ||
-			!(/^[a-z0-9.-]+\.files\.1drv\.com$/.test(url.hostname) || /^[a-z0-9-]+\.sharepoint\.com$/.test(url.hostname))) refuse('authority', 'OneDrive returned an unknown download host; nothing was sent there');
+			!(/^[a-z0-9.-]+\.files\.1drv\.com$/.test(url.hostname) || /^[a-z0-9-]+\.sharepoint\.com$/.test(url.hostname) || /^[a-z0-9-]+\.microsoftpersonalcontent\.com$/.test(url.hostname))) refuse('authority', 'OneDrive returned an unknown download host; nothing was sent there');
 		return url;
 	}
 	async function read(file, probe) {
@@ -210,7 +211,10 @@ function oneDrivePlainStore(options, shared = null) {
 		const snapshot = (source = rows, next = deltaLink) => ({deltaLink: next, rows: [...source], proof: true});
 		const link = (value, parent) => {
 			const url = URL.parse(value); if (!url) refuse('cursor', 'OneDrive returned an invalid delta link');
-			if (url.origin !== ONEDRIVE_API_ORIGIN || url.username || url.password || url.hash || url.pathname !== new URL(item(parent) + '/delta').pathname) refuse('cursor', 'OneDrive\'s next page left the plain-files folder');
+			let path = ''; try { path = decodeURIComponent(url.pathname); } catch {  }
+			const own = new RegExp('^/v1\\.0/(?:me/drive|drives/[A-Za-z0-9_.!:-]+)/items/' + parent.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/delta(?:\\(token=\'[^\'/]*\'\\))?$', 'i');
+			const drive = /^\/v1\.0\/(?:me\/drive|drives\/[A-Za-z0-9_.!:-]+)(?:\/root)?\/delta(?:\(token='?[^'/)]*'?\))?$/i;
+			if (url.origin !== ONEDRIVE_API_ORIGIN || url.username || url.password || url.hash || !(own.test(path) || drive.test(path))) refuse('cursor', 'OneDrive\'s next page left the plain-files folder');
 			return url.href;
 		};
 		function listingRow(row) {

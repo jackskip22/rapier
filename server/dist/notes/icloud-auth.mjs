@@ -79,21 +79,22 @@ export function cloudKitDatabaseUrl({containerId, environment = 'production', da
 }
 
 export function readICloudRedirect(search) {
-	const params = new URLSearchParams(String(search ?? '').replace(/^[?#]/, ''));
-	if (params.has('ckError') || params.has('error')) {
-		const code = params.get('ckError') || params.get('error') || '';
+	const found = new Map();
+	for (const part of String(search ?? '').replace(/^[?#]/, '').split(/[&#]/)) {
+		const at = part.indexOf('='), name = at < 0 ? part : part.slice(0, at);
+		if (!found.has(name)) {
+			try { found.set(name, at < 0 ? '' : decodeURIComponent(part.slice(at + 1))); } catch { refuse('code', 'the iCloud sign-in token is invalid'); }
+		}
+	}
+	if (found.has('ckError') || found.has('error')) {
+		const code = found.get('ckError') || found.get('error') || '';
 		if (/cancel|denied/i.test(code)) refuse('denied', 'iCloud sign-in was canceled');
 		refuse('auth', 'iCloud sign-in was not completed');
 	}
-	const keys = [...params.keys()];
-	const sessionValues = params.getAll('ckSession'), tokenValues = params.getAll('ckWebAuthToken');
-	if (keys.some(key => key !== 'ckSession' && key !== 'ckWebAuthToken') ||
-		sessionValues.length + tokenValues.length !== 1) {
-		refuse('code', 'the iCloud sign-in token was not returned');
-	}
-	const token = sessionValues[0] ?? tokenValues[0] ?? '';
-	if (!WEB_TOKEN_PATTERN.test(token)) refuse('code', 'the iCloud sign-in token is invalid');
-	return token;
+	const tokens = [...new Set([found.get('ckSession'), found.get('ckWebAuthToken')].filter(Boolean))];
+	if (!tokens.length) refuse('code', 'the iCloud sign-in token was not returned');
+	if (!tokens.every(token => WEB_TOKEN_PATTERN.test(token))) refuse('code', 'the iCloud sign-in token is invalid');
+	return tokens;
 }
 
 export function readICloudPostMessage(data, origin) {
@@ -109,9 +110,8 @@ export function readICloudPostMessage(data, origin) {
 		if (/cancel|denied/i.test(reason)) refuse('denied', 'iCloud sign-in was canceled');
 		refuse('auth', 'iCloud sign-in was not completed');
 	}
-	const hasSession = typeof payload.ckSession === 'string', hasToken = typeof payload.ckWebAuthToken === 'string';
-	if (hasSession === hasToken) refuse('code', 'the iCloud sign-in token was not returned');
-	const token = hasSession ? payload.ckSession : payload.ckWebAuthToken;
+	const token = typeof payload.ckSession === 'string' ? payload.ckSession : payload.ckWebAuthToken;
+	if (typeof token !== 'string' || !token) refuse('code', 'the iCloud sign-in token was not returned');
 	if (!WEB_TOKEN_PATTERN.test(token)) refuse('code', 'the iCloud sign-in token is invalid');
 	return token;
 }
@@ -155,10 +155,16 @@ export function createOAuthClient(options = {}) {
 	let attempt = 0;
 	const pause = () => { attempt++; http.pause(); };
 	async function exchange({code, webAuthToken} = {}) {
-		const candidate = webAuthToken ?? code;
-		if (typeof candidate !== 'string' || !WEB_TOKEN_PATTERN.test(candidate)) {
+		const candidates = [].concat(webAuthToken ?? code);
+		if (!candidates.length || !candidates.every(value => typeof value === 'string' && WEB_TOKEN_PATTERN.test(value))) {
 			refuse('code', 'the iCloud sign-in token is required');
 		}
+		for (let index = 0; ; index++) {
+			try { return await exchangeOne(candidates[index]); }
+			catch (error) { if (index + 1 >= candidates.length || error?.code !== 'auth' || ![401, 421].includes(error.status)) throw error; }
+		}
+	}
+	async function exchangeOne(candidate) {
 		http.check();
 		const ticket = ++attempt;
 		const url = cloudKitDatabaseUrl({

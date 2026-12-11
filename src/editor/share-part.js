@@ -74,7 +74,6 @@ function _rapierShareEnsureDialog(kind) {
 	if (id === 'export-overlay') {
 		const {dlg, list} = shell('export-overlay', 'export-modal-title', 'export', 'close-export', 'close export choices',
 			_rapierShareInfoBtn('export-info', 'export', 'about exporting'));
-		dlg.querySelector?.('#export-modal-title')?.addEventListener('click', () => document.dispatchEvent(new Event('rapier:arian-tap')));
 		const group = (title, ...rows) => {
 			const box = _rapierShareEl('div', 'export-group');
 			box.append(_rapierShareEl('h3', 'export-group__title', title), ...rows);
@@ -107,7 +106,7 @@ function _rapierShareEnsureDialog(kind) {
 			choice('export-choice', 'txt', 'Text', '(.txt)'));
 		group('web', card,
 			choice('export-choice', 'html-editor', 'Portable editor', '(.rapier.html)', '', 'Rapier with your document inside, in one file. Opens in any browser offline.'),
-			choice('export-choice', 'html-publishing', 'Publishing HTML', '(.html)'));
+			choice('export-choice', 'html-publishing', 'Publishing HTML', '(.html)', '', "To use as a page inside your own website or blog, using your site's styles."));
 		const live = choice('', '', 'Collaborate live', '', 'share-live-document', 'Write or draw together with a private link.');
 		const quote = choice('share-choice', 'card', 'Quote card', '(.png)', 'share-quote-card', 'Turns selected text into a picture.');
 		quote.setAttribute('aria-disabled', 'true');

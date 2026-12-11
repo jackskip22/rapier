@@ -1,39 +1,146 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+export const TRACE_MODES = Object.freeze([
+	'high', 'medium', 'low',
+	'auto', 'auto:small',
+	'photo', 'photo:small',
+	'logo', 'logo:small',
+	'text', 'text:small',
+	'ink', 'ink:small',
+	'sketch', 'sketch:small',
+]);
+
 function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
-	const w = width | 0, h = height | 0, total = w * h;
-	if (!(w > 0 && h > 0) || !rgba || rgba.length < total * 4) {
+	const origW = width | 0, origH = height | 0, origTotal = origW * origH;
+	if (!(origW > 0 && origH > 0) || !rgba || rgba.length < origTotal * 4) {
 		throw new Error('Invalid image buffer for SVG trace.');
 	}
+	const includeShapes = rawOptions.shapes !== false;
 	const detailName = !rawOptions.mode && (rawOptions.detail === 'low' || rawOptions.detail === 'medium') ? rawOptions.detail : 'high';
 	const TRACE_KINDS = {
-		photo: {full: {tolerance: 0.8, speck: 16}, small: {tolerance: 1.6, speck: 40}},
-		logo: {full: {tolerance: 0.24, speck: 16, mergeDe: 0.042, maxAutoColors: 12}, small: {tolerance: 0.8, speck: 5, mergeDe: 0.042, maxAutoColors: 12}},
-		text: {full: {tolerance: 0.24, speck: 16, mergeDe: 0.042, maxAutoColors: 12}, small: {tolerance: 0.45, speck: 5, mergeDe: 0.042, maxAutoColors: 12}},
+		photo: {
+			full: {tolerance: 0.8, speck: 16},
+			small: {maxAutoColors: 17, mergeDe: 0.026, speck: 28, highContrastSpeck: 24, tolerance: 1.05, bilateralPasses: 1, sigmaR: 0.042, minGradArea: 150, crackFree: true, maxSide: 920},
+		},
+		logo: {
+			full: {tolerance: 0.24, speck: 16, mergeDe: 0.042, maxAutoColors: 12},
+			small: {tolerance: 0.75, speck: 12, highContrastSpeck: 6, mergeDe: 0.042, maxAutoColors: 12},
+		},
+		text: {
+			full: {tolerance: 0.24, speck: 16, mergeDe: 0.042, maxAutoColors: 12},
+			small: {tolerance: 0.45, speck: 6, highContrastSpeck: 2, mergeDe: 0.042, maxAutoColors: 12},
+		},
+		ink: {
+			full: {tolerance: 0.24, speck: 2, inkMode: 'ink'},
+			small: {tolerance: 0.65, speck: 10, inkMode: 'ink', crackFree: true},
+		},
+		sketch: {
+			full: {tolerance: 0.28, speck: 3, inkMode: 'sketch'},
+			small: {tolerance: 0.72, speck: 12, inkMode: 'sketch', crackFree: true},
+		},
 	};
-	function classifyPicture() {
-		const seen = new Map(); let counted = 0, edges = 0, texture = 0, pairs = 0;
-		const lum = p => rgba[p * 4] * 0.299 + rgba[p * 4 + 1] * 0.587 + rgba[p * 4 + 2] * 0.114;
-		for (let p = 0; p < total; p++) {
-			if (rgba[p * 4 + 3] < 96) continue;
+
+	function classifyPicture(buf, cw, ch) {
+		const cTotal = cw * ch;
+		const seen = new Int32Array(4096);
+		const lumHist = new Int32Array(256);
+		const chromaHist = new Int32Array(256);
+		let counted = 0, edges = 0, texture = 0, pairs = 0, sameH = 0, pairsH = 0;
+		const lumAt = p => buf[p * 4] * 0.299 + buf[p * 4 + 1] * 0.587 + buf[p * 4 + 2] * 0.114;
+		for (let p = 0; p < cTotal; p++) {
+			const o = p * 4;
+			if (buf[o + 3] < 96) continue;
 			counted++;
-			const key = ((rgba[p * 4] >> 4) << 8) | ((rgba[p * 4 + 1] >> 4) << 4) | (rgba[p * 4 + 2] >> 4);
-			seen.set(key, (seen.get(key) || 0) + 1);
-			const x = p % w;
-			for (const q of [x + 1 < w ? p + 1 : -1, p + w < total ? p + w : -1]) {
-				if (q < 0 || rgba[q * 4 + 3] < 96) continue;
+			const r = buf[o], g = buf[o + 1], b = buf[o + 2];
+			seen[((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)]++;
+			const lv = lumAt(p);
+			lumHist[Math.max(0, Math.min(255, lv | 0))]++;
+			const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+			const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+			chromaHist[mx - mn]++;
+			const x = p % cw;
+			if (x > 0 && buf[o - 1] >= 96) {
+				pairsH++;
+				if (r === buf[o - 4] && g === buf[o - 3] && b === buf[o - 2]) sameH++;
+			}
+			if (x + 1 < cw && buf[o + 7] >= 96) {
 				pairs++;
-				const d = Math.abs(lum(p) - lum(q));
+				const d = Math.abs(lv - lumAt(p + 1));
+				if (d > 24) edges++; else if (d > 3) texture++;
+			}
+			if (p + cw < cTotal && buf[(p + cw) * 4 + 3] >= 96) {
+				pairs++;
+				const d = Math.abs(lv - lumAt(p + cw));
 				if (d > 24) edges++; else if (d > 3) texture++;
 			}
 		}
 		if (!counted || !pairs) return 'logo';
-		const top8 = [...seen.values()].sort((u, v) => v - u).slice(0, 8).reduce((u, v) => u + v, 0) / counted;
+
+		const quantileFromHist = (hist, q) => {
+			const target = Math.floor(counted * q);
+			let acc = 0;
+			for (let i = 0; i < 256; i++) {
+				acc += hist[i];
+				if (acc > target) return i;
+			}
+			return 255;
+		};
+		const p98ChromaDiff = quantileFromHist(chromaHist, 0.98);
+		const flatH = pairsH > 0 ? sameH / pairsH : 0;
+		if (counted === cTotal && p98ChromaDiff <= 18 && flatH < 0.92 && texture / pairs >= 0.004) {
+			const p02L = quantileFromHist(lumHist, 0.02);
+			const p90L = quantileFromHist(lumHist, 0.90);
+			const p98L = quantileFromHist(lumHist, 0.98);
+			if (p90L >= 185 && p98L - p02L >= 60) {
+				const paperFloor = Math.max(0, p90L - 24);
+				let paperCnt = 0;
+				for (let i = paperFloor; i < 256; i++) paperCnt += lumHist[i];
+				if (paperCnt / counted >= 0.55) {
+					const coreCut = Math.max(0, p90L - 105), softHi = Math.max(0, p90L - 18), softLo = Math.max(0, p90L - 85);
+					let softCnt = 0, freeSoftCnt = 0;
+					const stepY = Math.max(1, Math.floor(ch / 256)), stepX = Math.max(1, Math.floor(cw / 256));
+					for (let y = 2; y < ch - 2; y += stepY) {
+						for (let x = 2; x < cw - 2; x += stepX) {
+							const p = y * cw + x, lv = lumAt(p);
+							if (lv >= softLo && lv < softHi) {
+								softCnt++;
+								let nearCore = false;
+								for (let dy = -2; dy <= 2 && !nearCore; dy++) {
+									const row = (y + dy) * cw;
+									for (let dx = -2; dx <= 2; dx++) {
+										if (lumAt(row + x + dx) < coreCut) { nearCore = true; break; }
+									}
+								}
+								if (!nearCore) freeSoftCnt++;
+							}
+						}
+					}
+					const strokeCnt = counted - paperCnt;
+					let softHistCnt = 0;
+					for (let i = softLo; i < softHi; i++) softHistCnt += lumHist[i];
+					const sketchy = softCnt > 0 && softHistCnt / Math.max(1, strokeCnt) >= 0.36 && freeSoftCnt / softCnt >= 0.25;
+					if (sketchy && p02L <= 100 && texture / pairs < 0.15) return 'sketch';
+				}
+			}
+		}
+
+		const top8Arr = new Int32Array(8);
+		for (let i = 0; i < 4096; i++) {
+			const v = seen[i];
+			if (v <= top8Arr[7]) continue;
+			let pos = 7;
+			while (pos > 0 && v > top8Arr[pos - 1]) { top8Arr[pos] = top8Arr[pos - 1]; pos--; }
+			top8Arr[pos] = v;
+		}
+		let top8Sum = 0;
+		for (let i = 0; i < 8; i++) top8Sum += top8Arr[i];
+		const top8 = top8Sum / counted;
 		if (texture / pairs >= 0.10 && top8 < 0.7) return 'photo';
 		return edges / pairs >= 0.025 ? 'text' : 'logo';
 	}
+
 	const modeKnob = rawOptions.mode === 'auto' || (rawOptions.mode && TRACE_KINDS[rawOptions.mode]) ? rawOptions.mode : null;
-	const modeKind = modeKnob === 'auto' ? classifyPicture() : modeKnob;
+	const modeKind = modeKnob === 'auto' ? classifyPicture(rgba, origW, origH) : modeKnob;
 	const modeSize = rawOptions.size === 'small' ? 'small' : 'full';
 	const modeTune = modeKind ? TRACE_KINDS[modeKind][modeSize] : null;
 	const baseCfg = detailName === 'low'
@@ -43,7 +150,34 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 			: {maxAutoColors: 32, mergeDe: 0.013, speck: 2, tolerance: 0.24, bilateralPasses: 1, sigmaR: 0.028, minGradArea: 84};
 	const detailCfg = modeTune || rawOptions.tune ? {...baseCfg, ...modeTune, ...rawOptions.tune} : baseCfg;
 
-	const wantShapes = rawOptions.shapes !== false;
+	let workRgba = rgba, w = origW, h = origH;
+	if (detailCfg.maxSide > 0 && Math.max(origW, origH) > detailCfg.maxSide) {
+		const sc = detailCfg.maxSide / Math.max(origW, origH);
+		w = Math.max(1, Math.round(origW * sc));
+		h = Math.max(1, Math.round(origH * sc));
+		workRgba = new Uint8Array(w * h * 4);
+		for (let y = 0; y < h; y++) {
+			const y0 = Math.floor(y * origH / h), y1 = Math.max(y0 + 1, Math.floor((y + 1) * origH / h));
+			for (let x = 0; x < w; x++) {
+				const x0 = Math.floor(x * origW / w), x1 = Math.max(x0 + 1, Math.floor((x + 1) * origW / w));
+				let r = 0, g = 0, b = 0, a = 0, n = 0;
+				for (let yy = y0; yy < y1; yy++) {
+					const row = yy * origW;
+					for (let xx = x0; xx < x1; xx++) {
+						const o = (row + xx) * 4;
+						r += rgba[o]; g += rgba[o + 1]; b += rgba[o + 2]; a += rgba[o + 3]; n++;
+					}
+				}
+				const dst = (y * w + x) * 4, inv = 1 / n;
+				workRgba[dst] = Math.round(r * inv);
+				workRgba[dst + 1] = Math.round(g * inv);
+				workRgba[dst + 2] = Math.round(b * inv);
+				workRgba[dst + 3] = Math.round(a * inv);
+			}
+		}
+	}
+	const total = w * h;
+
 	const requestedColors = rawOptions.colors === 'auto' || rawOptions.colors == null
 		? 'auto'
 		: Math.max(2, Math.min(64, Math.round(Number(rawOptions.colors) || 16)));
@@ -55,6 +189,18 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 		const v = i / 255;
 		srgbToLin[i] = v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 	}
+	const CBRT_N = 4096;
+	const cbrtLut = new Float32Array(CBRT_N + 1);
+	if (detailCfg.crackFree) {
+		for (let i = 0; i <= CBRT_N; i++) cbrtLut[i] = Math.cbrt(i / CBRT_N);
+	}
+	const fastCbrt = x => {
+		if (x <= 0) return 0;
+		if (x >= 1) return x === 1 ? 1 : Math.cbrt(x);
+		const f = x * CBRT_N, idx = f | 0;
+		return cbrtLut[idx] + (cbrtLut[idx + 1] - cbrtLut[idx]) * (f - idx);
+	};
+	const cbrtFn = detailCfg.crackFree ? fastCbrt : Math.cbrt;
 	const linToSrgbByte = v => {
 		const c = v <= 0 ? 0 : v >= 1 ? 1 : v <= 0.0031308 ? v * 12.92 : 1.055 * (v ** (1 / 2.4)) - 0.055;
 		return Math.max(0, Math.min(255, Math.round(c * 255)));
@@ -72,47 +218,51 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 	let opaqueCount = 0, exactSameNeighbors = 0, neighborPairs = 0;
 
 	for (let p = 0; p < total; p++) {
-		const o = p * 4, a = rgba[o + 3];
+		const o = p * 4, a = workRgba[o + 3];
 		if (a < 96) continue;
 		opaque[p] = 1;
 		opaqueCount++;
-		const r = srgbToLin[rgba[o]], g = srgbToLin[rgba[o + 1]], b = srgbToLin[rgba[o + 2]];
+		const r = srgbToLin[workRgba[o]], g = srgbToLin[workRgba[o + 1]], b = srgbToLin[workRgba[o + 2]];
 		linR[p] = r; linG[p] = g; linB[p] = b;
-		const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-		const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-		const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+		const l = cbrtFn(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+		const m = cbrtFn(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+		const s = cbrtFn(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
 		labL[p] = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
 		labA[p] = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
 		labB[p] = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
 		const x = p % w;
 		if (x > 0 && opaque[p - 1]) {
 			neighborPairs++;
-			if (rgba[o] === rgba[o - 4] && rgba[o + 1] === rgba[o - 3] && rgba[o + 2] === rgba[o - 2]) exactSameNeighbors++;
+			if (workRgba[o] === workRgba[o - 4] && workRgba[o + 1] === workRgba[o - 3] && workRgba[o + 2] === workRgba[o - 2]) exactSameNeighbors++;
 		}
 	}
 
 	if (!opaqueCount) {
 		return {
-			svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" data-rapier-traced="1"/>`,
-			shapes: [], width: w, height: h, stats: {colors: 0, shapes: 0, mode: 'empty'},
+			svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${origW} ${origH}" width="${origW}" height="${origH}" data-rapier-traced="1"/>`,
+			shapes: [], width: origW, height: origH, stats: {colors: 0, shapes: 0, mode: 'empty'},
 		};
 	}
 
 	const stride = Math.max(1, Math.floor(total / 32768));
-	const sampleChroma = [], sampleL = [];
+	const maxSamples = Math.ceil(total / stride) + 1;
+	const sampleChromaBuf = new Float64Array(maxSamples), sampleLBuf = new Float64Array(maxSamples);
+	let sampleLen = 0;
 	for (let p = 0; p < total; p += stride) {
 		if (!opaque[p]) continue;
-		sampleChroma.push(Math.hypot(labA[p], labB[p]));
-		sampleL.push(labL[p]);
+		sampleChromaBuf[sampleLen] = Math.hypot(labA[p], labB[p]);
+		sampleLBuf[sampleLen] = labL[p];
+		sampleLen++;
 	}
-	sampleChroma.sort((a, b) => a - b);
-	sampleL.sort((a, b) => a - b);
-	const p98Chroma = sampleChroma[Math.min(sampleChroma.length - 1, Math.floor(sampleChroma.length * 0.98))] || 0;
-	const p02L = sampleL[Math.floor(sampleL.length * 0.02)] || 0;
-	const p98L = sampleL[Math.min(sampleL.length - 1, Math.floor(sampleL.length * 0.98))] || 1;
+	const sampleChroma = sampleChromaBuf.subarray(0, sampleLen).sort();
+	const sampleL = sampleLBuf.subarray(0, sampleLen).sort();
+	const p98Chroma = sampleChroma[Math.min(sampleLen - 1, Math.floor(sampleLen * 0.98))] || 0;
+	const p02L = sampleL[Math.floor(sampleLen * 0.02)] || 0;
+	const p98L = sampleL[Math.min(sampleLen - 1, Math.floor(sampleLen * 0.98))] || 1;
 	const flatGraphicRatio = neighborPairs > 0 ? exactSameNeighbors / neighborPairs : 0;
-	const isInkScene = opaqueCount === total && (requestedColors === 2 ||
-		(requestedColors === 'auto' && p98Chroma < 0.028 && p98L - p02L > 0.28 && flatGraphicRatio < 0.92));
+	const forcedInkMode = detailCfg.inkMode || null;
+	const isInkScene = Boolean(forcedInkMode) || (opaqueCount === total && (requestedColors === 2 ||
+		(requestedColors === 'auto' && p98Chroma < 0.028 && p98L - p02L > 0.28 && flatGraphicRatio < 0.92)));
 
 	report(0.08);
 
@@ -158,87 +308,110 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 		return s * 0.5;
 	}
 
-	const maxEdges = (w + 3) * (h + 3) * 2;
-	const cEdgeStamp = new Int32Array(maxEdges);
-	const cNextEdge = new Int32Array(maxEdges);
-	const cPtStamp = new Int32Array(maxEdges);
-	const cPtX = new Float32Array(maxEdges);
-	const cPtY = new Float32Array(maxEdges);
-	const cVisitStamp = new Int32Array(maxEdges);
-	const cStarts = new Int32Array(maxEdges);
-	let cGeneration = 0;
+	const maxEdges = (w + 8) * (h + 8) * 2;
+	const edgeLinkMark = new Int32Array(maxEdges);
+	const edgePtMark = new Int32Array(maxEdges);
+	const edgeWalkMark = new Int32Array(maxEdges);
+	const edgeNext = new Int32Array(maxEdges);
+	const edgeStarts = new Int32Array(maxEdges);
+	const edgePtX = new Float64Array(maxEdges);
+	const edgePtY = new Float64Array(maxEdges);
+	let contourEpoch = 0;
 
-	function extractContours(field, bw, bh, bx0, by0, level = 0.5) {
+	function extractContours(field, bw, bh, bx0, by0, level = 0.5, activeCells = null, activeLen = 0) {
 		const W = bw + 2, H = bh + 2;
-		const gen = ++cGeneration;
-		let startCount = 0;
+		const epoch = ++contourEpoch;
+		let startsLen = 0;
 		const edgeKey = (x, y, e) => e === 0 ? (y * W + x) * 2 : e === 2 ? ((y + 1) * W + x) * 2 : e === 3 ? (y * W + x) * 2 + 1 : (y * W + x + 1) * 2 + 1;
-		const storeInterp = (key, x0, y0, x1, y1) => {
-			if (cPtStamp[key] === gen) return;
-			cPtStamp[key] = gen;
+		const setInterp = (k, x0, y0, x1, y1) => {
 			const a = field[y0 * W + x0], b = field[y1 * W + x1];
-			if ((x0 === 0 && x1 === 1 && bx0 === 0 && b >= level) || (x1 === 0 && x0 === 1 && bx0 === 0 && a >= level)) {
-				cPtX[key] = 0; cPtY[key] = by0 + y0 - 0.5; return;
-			}
-			if ((x1 === W - 1 && x0 === bw && bx0 + bw === w && a >= level) || (x0 === W - 1 && x1 === bw && bx0 + bw === w && b >= level)) {
-				cPtX[key] = w; cPtY[key] = by0 + y0 - 0.5; return;
-			}
-			if ((y0 === 0 && y1 === 1 && by0 === 0 && b >= level) || (y1 === 0 && y0 === 1 && by0 === 0 && a >= level)) {
-				cPtX[key] = bx0 + x0 - 0.5; cPtY[key] = 0; return;
-			}
-			if ((y1 === H - 1 && y0 === bh && by0 + bh === h && a >= level) || (y0 === H - 1 && y1 === bh && by0 + bh === h && b >= level)) {
-				cPtX[key] = bx0 + x0 - 0.5; cPtY[key] = h; return;
-			}
+			if (x0 === 0 && x1 === 1 && bx0 === 0 && b >= level) { edgePtX[k] = 0; edgePtY[k] = by0 + y0 - 0.5; return; }
+			if (x1 === 0 && x0 === 1 && bx0 === 0 && a >= level) { edgePtX[k] = 0; edgePtY[k] = by0 + y0 - 0.5; return; }
+			if (x1 === W - 1 && x0 === bw && bx0 + bw === w && a >= level) { edgePtX[k] = w; edgePtY[k] = by0 + y0 - 0.5; return; }
+			if (x0 === W - 1 && x1 === bw && bx0 + bw === w && b >= level) { edgePtX[k] = w; edgePtY[k] = by0 + y0 - 0.5; return; }
+			if (y0 === 0 && y1 === 1 && by0 === 0 && b >= level) { edgePtX[k] = bx0 + x0 - 0.5; edgePtY[k] = 0; return; }
+			if (y1 === 0 && y0 === 1 && by0 === 0 && a >= level) { edgePtX[k] = bx0 + x0 - 0.5; edgePtY[k] = 0; return; }
+			if (y1 === H - 1 && y0 === bh && by0 + bh === h && a >= level) { edgePtX[k] = bx0 + x0 - 0.5; edgePtY[k] = h; return; }
+			if (y0 === H - 1 && y1 === bh && by0 + bh === h && b >= level) { edgePtX[k] = bx0 + x0 - 0.5; edgePtY[k] = h; return; }
 			const t = Math.abs(b - a) > 1e-6 ? Math.max(0.02, Math.min(0.98, (level - a) / (b - a))) : 0.5;
-			cPtX[key] = bx0 + (x0 + (x1 - x0) * t) - 0.5;
-			cPtY[key] = by0 + (y0 + (y1 - y0) * t) - 0.5;
+			edgePtX[k] = bx0 + (x0 + (x1 - x0) * t) - 0.5;
+			edgePtY[k] = by0 + (y0 + (y1 - y0) * t) - 0.5;
 		};
-		const ensureEdgePt = (key, x, y, e) => e === 0 ? storeInterp(key, x, y, x + 1, y) : e === 1 ? storeInterp(key, x + 1, y, x + 1, y + 1) : e === 2 ? storeInterp(key, x, y + 1, x + 1, y + 1) : storeInterp(key, x, y, x, y + 1);
+		const ensurePt = (k, x, y, e) => {
+			if (edgePtMark[k] === epoch) return;
+			edgePtMark[k] = epoch;
+			if (e === 0) setInterp(k, x, y, x + 1, y);
+			else if (e === 1) setInterp(k, x + 1, y, x + 1, y + 1);
+			else if (e === 2) setInterp(k, x, y + 1, x + 1, y + 1);
+			else setInterp(k, x, y, x, y + 1);
+		};
 		const link = (x, y, from, to) => {
 			const ka = edgeKey(x, y, from), kb = edgeKey(x, y, to);
-			cEdgeStamp[ka] = gen;
-			cNextEdge[ka] = kb;
-			cStarts[startCount++] = ka;
-			ensureEdgePt(ka, x, y, from);
-			ensureEdgePt(kb, x, y, to);
+			if (edgeLinkMark[ka] !== epoch) edgeStarts[startsLen++] = ka;
+			edgeLinkMark[ka] = epoch;
+			edgeNext[ka] = kb;
+			ensurePt(ka, x, y, from);
+			ensurePt(kb, x, y, to);
 		};
-		for (let y = 0; y < H - 1; y++) {
-			let row = y * W, nextRow = row + W;
-			for (let x = 0; x < W - 1; x++) {
-				const v0 = field[row + x], v1 = field[row + x + 1], v2 = field[nextRow + x + 1], v3 = field[nextRow + x];
-				const c = (v0 >= level ? 8 : 0) | (v1 >= level ? 4 : 0) | (v2 >= level ? 2 : 0) | (v3 >= level ? 1 : 0);
-				if (c === 0 || c === 15) continue;
-				const center = (v0 + v1 + v2 + v3) * 0.25 >= level;
-				switch (c) {
-					case 1: link(x, y, 3, 2); break;
-					case 2: link(x, y, 2, 1); break;
-					case 3: link(x, y, 3, 1); break;
-					case 4: link(x, y, 1, 0); break;
-					case 6: link(x, y, 2, 0); break;
-					case 7: link(x, y, 3, 0); break;
-					case 8: link(x, y, 0, 3); break;
-					case 9: link(x, y, 0, 2); break;
-					case 11: link(x, y, 0, 1); break;
-					case 12: link(x, y, 1, 3); break;
-					case 13: link(x, y, 1, 2); break;
-					case 14: link(x, y, 2, 3); break;
-					case 5: if (center) { link(x, y, 3, 0); link(x, y, 1, 2); } else { link(x, y, 1, 0); link(x, y, 3, 2); } break;
-					case 10: if (center) { link(x, y, 0, 1); link(x, y, 2, 3); } else { link(x, y, 0, 3); link(x, y, 2, 1); } break;
-				}
+		const stepCell = (x, y) => {
+			const base = y * W + x;
+			const v0 = field[base], v1 = field[base + 1], v2 = field[base + W + 1], v3 = field[base + W];
+			const c = (v0 >= level ? 8 : 0) | (v1 >= level ? 4 : 0) | (v2 >= level ? 2 : 0) | (v3 >= level ? 1 : 0);
+			if (c === 0 || c === 15) return;
+			const center = (v0 + v1 + v2 + v3) * 0.25 >= level;
+			switch (c) {
+				case 1: link(x, y, 3, 2); break;
+				case 2: link(x, y, 2, 1); break;
+				case 3: link(x, y, 3, 1); break;
+				case 4: link(x, y, 1, 0); break;
+				case 6: link(x, y, 2, 0); break;
+				case 7: link(x, y, 3, 0); break;
+				case 8: link(x, y, 0, 3); break;
+				case 9: link(x, y, 0, 2); break;
+				case 11: link(x, y, 0, 1); break;
+				case 12: link(x, y, 1, 3); break;
+				case 13: link(x, y, 1, 2); break;
+				case 14: link(x, y, 2, 3); break;
+				case 5: if (center) { link(x, y, 3, 0); link(x, y, 1, 2); } else { link(x, y, 1, 0); link(x, y, 3, 2); } break;
+				case 10: if (center) { link(x, y, 0, 1); link(x, y, 2, 3); } else { link(x, y, 0, 3); link(x, y, 2, 1); } break;
+			}
+		};
+		if (activeCells) {
+			for (let i = 0; i < activeLen; i++) {
+				const cIdx = activeCells[i], x = cIdx % W, y = (cIdx - x) / W;
+				stepCell(x, y);
+			}
+		} else {
+			for (let y = 0; y < H - 1; y++) {
+				for (let x = 0; x < W - 1; x++) stepCell(x, y);
 			}
 		}
+		const cornerBridge = (a, b) => {
+			if ((a[0] === 0 && b[1] === 0 && a[1] <= 1 && b[0] <= 1) || (a[1] === 0 && b[0] === 0 && a[0] <= 1 && b[1] <= 1)) return [0, 0];
+			if ((a[1] === 0 && b[0] === w && a[0] >= w - 1 && b[1] <= 1) || (a[0] === w && b[1] === 0 && a[1] <= 1 && b[0] >= w - 1)) return [w, 0];
+			if ((a[0] === w && b[1] === h && a[1] >= h - 1 && b[0] >= w - 1) || (a[1] === h && b[0] === w && a[0] >= w - 1 && b[1] >= h - 1)) return [w, h];
+			if ((a[1] === h && b[0] === 0 && a[0] <= 1 && b[1] >= h - 1) || (a[0] === 0 && b[1] === h && a[1] >= h - 1 && b[0] <= 1)) return [0, h];
+			return null;
+		};
 		const rings = [];
-		for (let si = 0; si < startCount; si++) {
-			const start = cStarts[si];
-			if (cVisitStamp[start] === gen) continue;
+		for (let i = 0; i < startsLen; i++) {
+			const start = edgeStarts[i];
+			if (edgeWalkMark[start] === epoch) continue;
 			const ring = [];
-			for (let cur = start; cEdgeStamp[cur] === gen && cVisitStamp[cur] !== gen; cur = cNextEdge[cur]) {
-				cVisitStamp[cur] = gen;
-				const cx = Math.max(0, Math.min(w, cPtX[cur]));
-				const cy = Math.max(0, Math.min(h, cPtY[cur]));
-				if (!ring.length || Math.hypot(cx - ring[ring.length - 1][0], cy - ring[ring.length - 1][1]) > 1e-4) {
-					ring.push([cx, cy]);
+			for (let cur = start; edgeLinkMark[cur] === epoch && edgeWalkMark[cur] !== epoch; cur = edgeNext[cur]) {
+				edgeWalkMark[cur] = epoch;
+				const clamped = [Math.max(0, Math.min(w, edgePtX[cur])), Math.max(0, Math.min(h, edgePtY[cur]))];
+				if (!ring.length || Math.hypot(clamped[0] - ring[ring.length - 1][0], clamped[1] - ring[ring.length - 1][1]) > 1e-4) {
+					if (detailCfg.crackFree && ring.length) {
+						const cb = cornerBridge(ring[ring.length - 1], clamped);
+						if (cb) ring.push(cb);
+					}
+					ring.push(clamped);
 				}
+			}
+			if (detailCfg.crackFree && ring.length >= 2) {
+				const cb = cornerBridge(ring[ring.length - 1], ring[0]);
+				if (cb) ring.push(cb);
 			}
 			if (ring.length >= 3 && Math.abs(ringSignedArea(ring)) >= 0.35) rings.push(ring);
 		}
@@ -262,6 +435,33 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 			const a = unit2(sub2(ring[i], walk(i, -1)));
 			const b = unit2(sub2(walk(i, 1), ring[i]));
 			turns[i] = Math.acos(Math.max(-1, Math.min(1, dot2(a, b)))) * 180 / Math.PI;
+		}
+		if (detailCfg.crackFree) {
+			const borderMask = idx => {
+				const p = ring[idx];
+				return (p[0] <= 0.02 ? 1 : 0) | (p[0] >= w - 0.02 ? 2 : 0) | (p[1] <= 0.02 ? 4 : 0) | (p[1] >= h - 0.02 ? 8 : 0);
+			};
+			const isBorderCorner = new Uint8Array(n);
+			const raw = [];
+			for (let i = 0; i < n; i++) {
+				const bm = borderMask(i);
+				if (bm !== 0 && (bm !== borderMask((i + n - 1) % n) || bm !== borderMask((i + 1) % n))) {
+					isBorderCorner[i] = 1;
+					raw.push(i);
+				} else if (turns[i] >= angleDeg && turns[i] >= turns[(i + n - 1) % n] && turns[i] > turns[(i + 1) % n]) {
+					raw.push(i);
+				}
+			}
+			const kept = [];
+			for (const idx of raw) {
+				if (!kept.length || isBorderCorner[idx] || isBorderCorner[kept[kept.length - 1]] || len2(sub2(ring[idx], ring[kept[kept.length - 1]])) > reach * 0.9) kept.push(idx);
+				else if (turns[idx] > turns[kept[kept.length - 1]]) kept[kept.length - 1] = idx;
+			}
+			if (kept.length > 1 && !isBorderCorner[kept[0]] && !isBorderCorner[kept[kept.length - 1]] && len2(sub2(ring[kept[0]], ring[kept[kept.length - 1]])) <= reach * 0.9) {
+				if (turns[kept[kept.length - 1]] > turns[kept[0]]) kept.shift();
+				else kept.pop();
+			}
+			return kept;
 		}
 		const raw = [];
 		for (let i = 0; i < n; i++) {
@@ -308,96 +508,123 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 		];
 	};
 
-	function chordParams(pts) {
-		const u = new Float64Array(pts.length);
-		for (let i = 1; i < pts.length; i++) u[i] = u[i - 1] + len2(sub2(pts[i], pts[i - 1]));
-		const totalLen = u[pts.length - 1] || 1;
-		for (let i = 1; i < pts.length; i++) u[i] /= totalLen;
-		u[pts.length - 1] = 1;
-		return u;
+	let sharedU = new Float64Array(4096);
+	function chordParamsRange(pts, lo, hi) {
+		const len = hi - lo + 1;
+		if (sharedU.length < len) sharedU = new Float64Array(len * 2);
+		sharedU[0] = 0;
+		for (let i = 1; i < len; i++) {
+			const a = pts[lo + i], b = pts[lo + i - 1];
+			sharedU[i] = sharedU[i - 1] + Math.hypot(a[0] - b[0], a[1] - b[1]);
+		}
+		const totalLen = sharedU[len - 1] || 1;
+		for (let i = 1; i < len; i++) sharedU[i] /= totalLen;
+		sharedU[len - 1] = 1;
+		return sharedU;
 	}
 
-	function generateBezier(pts, u, t1, t2) {
-		const first = pts[0], last = pts[pts.length - 1];
+	function generateBezierRange(pts, lo, hi, u, t1, t2) {
+		const first = pts[lo], last = pts[hi], len = hi - lo + 1;
+		const f0 = first[0], f1 = first[1], l0 = last[0], l1 = last[1];
+		const t1x = t1[0], t1y = t1[1], t2x = t2[0], t2y = t2[1];
 		let c00 = 0, c01 = 0, c11 = 0, x0 = 0, x1 = 0;
-		for (let i = 0; i < pts.length; i++) {
+		for (let i = 0; i < len; i++) {
 			const t = u[i], s = 1 - t, b1 = 3 * s * s * t, b2 = 3 * s * t * t;
-			const a1x = t1[0] * b1, a1y = t1[1] * b1, a2x = t2[0] * b2, a2y = t2[1] * b2;
+			const a1x = t1x * b1, a1y = t1y * b1, a2x = t2x * b2, a2y = t2y * b2;
 			c00 += a1x * a1x + a1y * a1y;
 			c01 += a1x * a2x + a1y * a2y;
 			c11 += a2x * a2x + a2y * a2y;
 			const k0 = s * s * s + b1, k1 = b2 + t * t * t;
-			const tx = pts[i][0] - (first[0] * k0 + last[0] * k1);
-			const ty = pts[i][1] - (first[1] * k0 + last[1] * k1);
+			const p = pts[lo + i];
+			const tx = p[0] - (f0 * k0 + l0 * k1);
+			const ty = p[1] - (f1 * k0 + l1 * k1);
 			x0 += a1x * tx + a1y * ty;
 			x1 += a2x * tx + a2y * ty;
 		}
-		const det = c00 * c11 - c01 * c01, span = len2(sub2(last, first));
+		const det = c00 * c11 - c01 * c01, span = Math.hypot(l0 - f0, l1 - f1);
 		let alpha1 = Math.abs(det) > 1e-9 ? (x0 * c11 - x1 * c01) / det : 0;
 		let alpha2 = Math.abs(det) > 1e-9 ? (c00 * x1 - c01 * x0) / det : 0;
 		if (alpha1 < span * 1e-4 || alpha2 < span * 1e-4 || alpha1 > span * 2.5 || alpha2 > span * 2.5) {
 			alpha1 = alpha2 = span / 3;
 		}
-		return [first, add2(first, mul2(t1, alpha1)), add2(last, mul2(t2, alpha2)), last];
+		return [first, [f0 + t1x * alpha1, f1 + t1y * alpha1], [l0 + t2x * alpha2, l1 + t2y * alpha2], last];
 	}
 
-	function maxBezierError(pts, bez, u) {
-		let maxErr = 0, split = pts.length >> 1;
-		for (let i = 1; i < pts.length - 1; i++) {
-			const q = bezAt(bez, u[i]);
-			const dx = q[0] - pts[i][0], dy = q[1] - pts[i][1], e = dx * dx + dy * dy;
+	function maxBezierErrorRange(pts, lo, hi, bez, u) {
+		let maxErr = 0, split = (hi - lo + 1) >> 1;
+		const len = hi - lo + 1;
+		const b0x = bez[0][0], b0y = bez[0][1], b1x = bez[1][0], b1y = bez[1][1], b2x = bez[2][0], b2y = bez[2][1], b3x = bez[3][0], b3y = bez[3][1];
+		for (let i = 1; i < len - 1; i++) {
+			const t = u[i], s = 1 - t, s2 = s * s, t2 = t * t;
+			const qx = b0x * s2 * s + 3 * b1x * s2 * t + 3 * b2x * s * t2 + b3x * t2 * t;
+			const qy = b0y * s2 * s + 3 * b1y * s2 * t + 3 * b2y * s * t2 + b3y * t2 * t;
+			const p = pts[lo + i], dx = qx - p[0], dy = qy - p[1], e = dx * dx + dy * dy;
 			if (e >= maxErr) { maxErr = e; split = i; }
 		}
-		return [maxErr, split];
+		return [maxErr, lo + split];
 	}
 
 	function newtonStep(b, p, t) {
-		const s = 1 - t;
-		const q = bezAt(b, t);
-		const d1x = 3 * ((b[1][0] - b[0][0]) * s * s + 2 * (b[2][0] - b[1][0]) * s * t + (b[3][0] - b[2][0]) * t * t);
-		const d1y = 3 * ((b[1][1] - b[0][1]) * s * s + 2 * (b[2][1] - b[1][1]) * s * t + (b[3][1] - b[2][1]) * t * t);
-		const d2x = 6 * ((b[2][0] - 2 * b[1][0] + b[0][0]) * s + (b[3][0] - 2 * b[2][0] + b[1][0]) * t);
-		const d2y = 6 * ((b[2][1] - 2 * b[1][1] + b[0][1]) * s + (b[3][1] - 2 * b[2][1] + b[1][1]) * t);
-		const rx = q[0] - p[0], ry = q[1] - p[1];
+		const s = 1 - t, s2 = s * s, t2 = t * t;
+		const b0x = b[0][0], b0y = b[0][1], b1x = b[1][0], b1y = b[1][1], b2x = b[2][0], b2y = b[2][1], b3x = b[3][0], b3y = b[3][1];
+		const qx = b0x * s2 * s + 3 * b1x * s2 * t + 3 * b2x * s * t2 + b3x * t2 * t;
+		const qy = b0y * s2 * s + 3 * b1y * s2 * t + 3 * b2y * s * t2 + b3y * t2 * t;
+		const d1x = 3 * ((b1x - b0x) * s * s + 2 * (b2x - b1x) * s * t + (b3x - b2x) * t * t);
+		const d1y = 3 * ((b1y - b0y) * s * s + 2 * (b2y - b1y) * s * t + (b3y - b2y) * t * t);
+		const d2x = 6 * ((b2x - 2 * b1x + b0x) * s + (b3x - 2 * b2x + b1x) * t);
+		const d2y = 6 * ((b2y - 2 * b1y + b0y) * s + (b3y - 2 * b2y + b1y) * t);
+		const rx = qx - p[0], ry = qy - p[1];
 		const den = d1x * d1x + d1y * d1y + rx * d2x + ry * d2y;
 		return Math.abs(den) > 1e-9 ? Math.max(0, Math.min(1, t - (rx * d1x + ry * d1y) / den)) : t;
 	}
 
-	function fitCubicSpan(pts, t1, t2, tol, out, depth = 0) {
-		if (pts.length <= 2) {
-			const d = len2(sub2(pts[pts.length - 1], pts[0])) / 3;
-			out.push([pts[0], add2(pts[0], mul2(t1, d)), add2(pts[pts.length - 1], mul2(t2, d)), pts[pts.length - 1]]);
+	function fitCubicSpan(pts, t1, t2, tol, out, depth = 0, lo = 0, hi = pts.length - 1) {
+		const count = hi - lo + 1;
+		if (count <= 2) {
+			const a = pts[lo], b = pts[hi], d = Math.hypot(b[0] - a[0], b[1] - a[1]) / 3;
+			out.push([a, [a[0] + t1[0] * d, a[1] + t1[1] * d], [b[0] + t2[0] * d, b[1] + t2[1] * d], b]);
 			return;
 		}
-		const a = pts[0], b = pts[pts.length - 1], chord = len2(sub2(b, a));
+		const a = pts[lo], b = pts[hi], dxAB = b[0] - a[0], dyAB = b[1] - a[1], chord = Math.hypot(dxAB, dyAB);
 		if (chord > 1e-6) {
 			let maxLineOff = 0;
-			for (let i = 1; i < pts.length - 1; i++) {
-				const off = Math.abs((pts[i][0] - a[0]) * (b[1] - a[1]) - (pts[i][1] - a[1]) * (b[0] - a[0])) / chord;
+			for (let i = lo + 1; i < hi; i++) {
+				const off = Math.abs((pts[i][0] - a[0]) * dyAB - (pts[i][1] - a[1]) * dxAB) / chord;
 				if (off > maxLineOff) maxLineOff = off;
 			}
 			if (maxLineOff <= tol * 0.55) {
-				const dir = unit2(sub2(b, a));
-				out.push([a, add2(a, mul2(dir, chord / 3)), add2(b, mul2(dir, -chord / 3)), b]);
+				const dir = unit2([dxAB, dyAB]);
+				const third = chord / 3;
+				out.push([a, [a[0] + dir[0] * third, a[1] + dir[1] * third], [b[0] - dir[0] * third, b[1] - dir[1] * third], b]);
 				return;
 			}
 		}
+		if (detailCfg.crackFree && count > 96) {
+			const mid = (lo + hi) >> 1;
+			const prev = pts[Math.max(lo, mid - 2)], next = pts[Math.min(hi, mid + 2)];
+			const center = unit2(sub2(prev, next));
+			fitCubicSpan(pts, t1, center, tol, out, depth, lo, mid);
+			fitCubicSpan(pts, [-center[0], -center[1]], t2, tol, out, depth, mid, hi);
+			return;
+		}
 		const tol2 = tol * tol;
-		let u = chordParams(pts), bez = generateBezier(pts, u, t1, t2);
-		let [err, split] = maxBezierError(pts, bez, u);
+		const u = chordParamsRange(pts, lo, hi);
+		let bez = generateBezierRange(pts, lo, hi, u, t1, t2);
+		let [err, split] = maxBezierErrorRange(pts, lo, hi, bez, u);
 		if (err <= tol2 || depth >= 12) { out.push(bez); return; }
 		if (err <= tol2 * 16) {
-			for (let iter = 0; iter < 5; iter++) {
-				for (let k = 1; k < pts.length - 1; k++) u[k] = newtonStep(bez, pts[k], u[k]);
-				bez = generateBezier(pts, u, t1, t2);
-				[err, split] = maxBezierError(pts, bez, u);
+			const maxIter = detailCfg.crackFree ? 4 : 5;
+			for (let iter = 0; iter < maxIter; iter++) {
+				for (let k = 1; k < count - 1; k++) u[k] = newtonStep(bez, pts[lo + k], u[k]);
+				bez = generateBezierRange(pts, lo, hi, u, t1, t2);
+				[err, split] = maxBezierErrorRange(pts, lo, hi, bez, u);
 				if (err <= tol2) { out.push(bez); return; }
 			}
 		}
-		const prev = pts[Math.max(0, split - 2)], next = pts[Math.min(pts.length - 1, split + 2)];
+		const prev = pts[Math.max(lo, split - 2)], next = pts[Math.min(hi, split + 2)];
 		const center = unit2(sub2(prev, next));
-		fitCubicSpan(pts.slice(0, split + 1), t1, center, tol, out, depth + 1);
-		fitCubicSpan(pts.slice(split), [-center[0], -center[1]], t2, tol, out, depth + 1);
+		fitCubicSpan(pts, t1, center, tol, out, depth + 1, lo, split);
+		fitCubicSpan(pts, [-center[0], -center[1]], t2, tol, out, depth + 1, split, hi);
 	}
 
 	function fitRingCurves(rawRing, tol) {
@@ -412,6 +639,7 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 				const k = (j + dir + n) % n;
 				d += len2(sub2(ring[k], ring[j]));
 				j = k;
+				if (detailCfg.crackFree && cornerSet.has(k)) break;
 			}
 			return unit2(sub2(ring[j], ring[idx]));
 		};
@@ -529,36 +757,39 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 
 	function curvesToOrnamentPath(subpaths, ox, oy, scale) {
 		let out = '';
-		const join = list => list.map((v, idx) => (idx && v >= 0 ? ' ' : '') + v).join('');
+		const sep = v => (v >= 0 ? ' ' : '') + v;
 		for (const curves of subpaths) {
 			if (!curves.length) continue;
-			let px = Math.round((curves[0][0][0] - ox) * scale);
-			let py = Math.round((curves[0][0][1] - oy) * scale);
-			let segs = '', last = '', count = 0;
+			const x0 = Math.round((curves[0][0][0] - ox) * scale);
+			const y0 = Math.round((curves[0][0][1] - oy) * scale);
+			let px = x0, py = y0, segs = '', last = '', count = 0;
 			for (const [a, b, c, e] of curves) {
 				const ex = Math.round((e[0] - ox) * scale), ey = Math.round((e[1] - oy) * scale);
-				const chord = len2(sub2(e, a));
-				const offB = chord > 1e-6 ? Math.abs((b[0] - a[0]) * (e[1] - a[1]) - (b[1] - a[1]) * (e[0] - a[0])) / chord : 0;
-				const offC = chord > 1e-6 ? Math.abs((c[0] - a[0]) * (e[1] - a[1]) - (c[1] - a[1]) * (e[0] - a[0])) / chord : 0;
-				let cmd, nums;
+				const dxEA = e[0] - a[0], dyEA = e[1] - a[1], chord = Math.hypot(dxEA, dyEA);
+				const offB = chord > 1e-6 ? Math.abs((b[0] - a[0]) * dyEA - (b[1] - a[1]) * dxEA) / chord : 0;
+				const offC = chord > 1e-6 ? Math.abs((c[0] - a[0]) * dyEA - (c[1] - a[1]) * dxEA) / chord : 0;
 				if (offB < 0.09 && offC < 0.09) {
 					if (ex === px && ey === py) continue;
-					cmd = 'l'; nums = [ex - px, ey - py];
+					const n0 = ex - px, n1 = ey - py;
+					segs += (last === 'l' ? (n0 < 0 ? '' : ' ') : 'l') + n0 + sep(n1);
+					last = 'l';
 				} else {
 					const bx = Math.round((b[0] - ox) * scale), by = Math.round((b[1] - oy) * scale);
 					const cx = Math.round((c[0] - ox) * scale), cy = Math.round((c[1] - oy) * scale);
 					if (bx === px && by === py && cx === px && cy === py && ex === px && ey === py) continue;
-					cmd = 'c'; nums = [bx - px, by - py, cx - px, cy - py, ex - px, ey - py];
+					const n0 = bx - px, n1 = by - py, n2 = cx - px, n3 = cy - py, n4 = ex - px, n5 = ey - py;
+					segs += (last === 'c' ? (n0 < 0 ? '' : ' ') : 'c') + n0 + sep(n1) + sep(n2) + sep(n3) + sep(n4) + sep(n5);
+					last = 'c';
 				}
-				segs += (cmd === last ? (nums[0] < 0 ? '' : ' ') : cmd) + join(nums);
-				last = cmd; px = ex; py = ey; count++;
+				px = ex; py = ey; count++;
 			}
 			if (!count) continue;
-			out += 'M' + join([Math.round((curves[0][0][0] - ox) * scale), Math.round((curves[0][0][1] - oy) * scale)]) + segs + 'z';
+			out += 'M' + x0 + sep(y0) + segs + 'z';
 		}
 		return out;
 	}
 
+	const sxOut = origW / w, syOut = origH / h;
 	const defs = [];
 	const svgElements = [];
 	const drawShapes = [];
@@ -575,33 +806,39 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 		if (prim) {
 			if (prim.kind === 'rect') {
 				svgElements.push(`<rect x="${fmt(prim.x)}" y="${fmt(prim.y)}" width="${fmt(prim.w)}" height="${fmt(prim.h)}" ${fillAttr}${opAttr}/>`);
-				if (wantShapes) drawShapes.push({
-					recognized: 'rect', style: 'solid', ink: fillHex, ...(opacity < 0.995 ? {opacity} : {}),
-					geom: {cx: prim.cx, cy: prim.cy, w: Math.max(1, prim.w), h: Math.max(1, prim.h), rot: 0},
-				});
+				if (includeShapes) {
+					drawShapes.push({
+						recognized: 'rect', style: 'solid', ink: fillHex, ...(opacity < 0.995 ? {opacity} : {}),
+						geom: {cx: prim.cx * sxOut, cy: prim.cy * syOut, w: Math.max(1, prim.w * sxOut), h: Math.max(1, prim.h * syOut), rot: 0},
+					});
+				}
 				return;
 			}
 			if (prim.kind === 'circle') {
 				svgElements.push(`<circle cx="${fmt(prim.cx)}" cy="${fmt(prim.cy)}" r="${fmt(prim.r)}" ${fillAttr}${opAttr}/>`);
-				if (wantShapes) drawShapes.push({
-					recognized: 'circle', style: 'solid', ink: fillHex, ...(opacity < 0.995 ? {opacity} : {}),
-					geom: {cx: prim.cx, cy: prim.cy, r: Math.max(0.5, prim.r)},
-				});
+				if (includeShapes) {
+					drawShapes.push({
+						recognized: 'circle', style: 'solid', ink: fillHex, ...(opacity < 0.995 ? {opacity} : {}),
+						geom: {cx: prim.cx * sxOut, cy: prim.cy * syOut, r: Math.max(0.5, prim.r * ((sxOut + syOut) * 0.5))},
+					});
+				}
 				return;
 			}
 			if (prim.kind === 'ellipse') {
 				svgElements.push(`<ellipse cx="${fmt(prim.cx)}" cy="${fmt(prim.cy)}" rx="${fmt(prim.rx)}" ry="${fmt(prim.ry)}" ${fillAttr}${opAttr}/>`);
-				if (wantShapes) drawShapes.push({
-					recognized: 'ellipse', style: 'solid', ink: fillHex, ...(opacity < 0.995 ? {opacity} : {}),
-					geom: {cx: prim.cx, cy: prim.cy, rx: Math.max(0.5, prim.rx), ry: Math.max(0.5, prim.ry), rot: 0},
-				});
+				if (includeShapes) {
+					drawShapes.push({
+						recognized: 'ellipse', style: 'solid', ink: fillHex, ...(opacity < 0.995 ? {opacity} : {}),
+						geom: {cx: prim.cx * sxOut, cy: prim.cy * syOut, rx: Math.max(0.5, prim.rx * sxOut), ry: Math.max(0.5, prim.ry * syOut), rot: 0},
+					});
+				}
 				return;
 			}
 		}
 		const svgD = curvesToSvgPath(subpaths);
 		if (!svgD) return;
 		svgElements.push(`<path d="${svgD}" ${fillAttr}${opAttr} fill-rule="evenodd"/>`);
-		if (!wantShapes) return;
+		if (!includeShapes) return;
 		const ox = bbox[0], oy = bbox[1], bw = Math.max(1, bbox[2] - bbox[0]), bh = Math.max(1, bbox[3] - bbox[1]);
 		const maxSide = Math.max(bw, bh);
 		const scale = Math.max(1, Math.min(16, Math.floor(262144 / maxSide)));
@@ -610,33 +847,98 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 		if (ornD && ornD.length <= 950000) {
 			drawShapes.push({
 				recognized: 'ornament', ink: fillHex, ...(opacity < 0.995 ? {opacity} : {}),
-				geom: {cx: ox + bw / 2, cy: oy + bh / 2, w: bw, h: bh, rot: 0},
+				geom: {cx: (ox + bw / 2) * sxOut, cy: (oy + bh / 2) * syOut, w: bw * sxOut, h: bh * syOut, rot: 0},
 				ornament: {w: ow, h: oh, d: ornD},
 			});
 		}
 	}
 
 	if (isInkScene) {
-		const envRadius = Math.max(18, Math.min(64, Math.floor(Math.min(w, h) / 10)));
-		const pass1 = boxBlurFloat(labL, envRadius);
-		const lifted = new Float32Array(total);
-		for (let p = 0; p < total; p++) lifted[p] = Math.max(labL[p], pass1[p]);
-		const paperL = boxBlurFloat(lifted, Math.max(8, envRadius >> 1));
+		const hiCut = sampleL[Math.floor(sampleLen * 0.72)] || 0.85;
+		const loCut = sampleL[Math.max(0, Math.floor(sampleLen * 0.025))] || 0.2;
+		let paperL;
+		if (forcedInkMode === 'sketch') {
+			const gx = 8, gy = 8, pts = [];
+			let maxCell = 0;
+			const fallbackL = sampleL[Math.floor(sampleLen * 0.80)] || 0.88;
+			for (let cy = 0; cy < gy; cy++) {
+				const y0 = Math.floor(cy * h / gy), y1 = Math.max(y0 + 1, Math.floor((cy + 1) * h / gy));
+				for (let cx = 0; cx < gx; cx++) {
+					const x0 = Math.floor(cx * w / gx), x1 = Math.max(x0 + 1, Math.floor((cx + 1) * w / gx));
+					const vals = [];
+					for (let y = y0; y < y1; y += 2) {
+						const row = y * w;
+						for (let x = x0; x < x1; x += 2) if (opaque[row + x]) vals.push(labL[row + x]);
+					}
+					vals.sort((a, b) => a - b);
+					const v85 = vals.length ? vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.85))] : fallbackL;
+					if (v85 > maxCell) maxCell = v85;
+					pts.push({nx: ((cx + 0.5) / gx) * 2 - 1, ny: ((cy + 0.5) / gy) * 2 - 1, v: v85});
+				}
+			}
+			const paperPts = pts.filter(pt => pt.v >= maxCell - 0.12);
+			const K = 5, mat = Array.from({length: K}, () => new Float64Array(K + 1));
+			for (const pt of (paperPts.length >= 8 ? paperPts : pts)) {
+				const b = [1, pt.nx, pt.ny, pt.nx * pt.nx, pt.ny * pt.ny];
+				for (let i = 0; i < K; i++) {
+					for (let j = 0; j < K; j++) mat[i][j] += b[i] * b[j];
+					mat[i][K] += b[i] * pt.v;
+				}
+			}
+			for (let i = 0; i < K; i++) {
+				let piv = i;
+				for (let r = i + 1; r < K; r++) if (Math.abs(mat[r][i]) > Math.abs(mat[piv][i])) piv = r;
+				const tmp = mat[i]; mat[i] = mat[piv]; mat[piv] = tmp;
+				if (Math.abs(mat[i][i]) < 1e-12) continue;
+				for (let r = 0; r < K; r++) {
+					if (r === i) continue;
+					const f = mat[r][i] / mat[i][i];
+					for (let c = i; c <= K; c++) mat[r][c] -= f * mat[i][c];
+				}
+			}
+			const c0 = Math.abs(mat[0][0]) > 1e-12 ? mat[0][K] / mat[0][0] : fallbackL;
+			const c1 = Math.abs(mat[1][1]) > 1e-12 ? mat[1][K] / mat[1][1] : 0;
+			const c2 = Math.abs(mat[2][2]) > 1e-12 ? mat[2][K] / mat[2][2] : 0;
+			const c3 = Math.abs(mat[3][3]) > 1e-12 ? mat[3][K] / mat[3][3] : 0;
+			const c4 = Math.abs(mat[4][4]) > 1e-12 ? mat[4][K] / mat[4][4] : 0;
+			paperL = new Float32Array(total);
+			const invW = 2 / Math.max(1, w), invH = 2 / Math.max(1, h);
+			for (let y = 0; y < h; y++) {
+				const ny = (y + 0.5) * invH - 1, ny2 = ny * ny, row = y * w;
+				const rowBase = c0 + c2 * ny + c4 * ny2;
+				for (let x = 0; x < w; x++) {
+					const nx = (x + 0.5) * invW - 1;
+					paperL[row + x] = Math.max(0.15, Math.min(1, rowBase + c1 * nx + c3 * nx * nx));
+				}
+			}
+		} else {
+			const envRadius = Math.max(18, Math.min(64, Math.floor(Math.min(w, h) / 10)));
+			const pass1 = boxBlurFloat(labL, envRadius);
+			const lifted = new Float32Array(total);
+			for (let p = 0; p < total; p++) lifted[p] = Math.max(labL[p], pass1[p]);
+			paperL = boxBlurFloat(lifted, Math.max(8, envRadius >> 1));
+		}
 
 		let prSum = 0, pgSum = 0, pbSum = 0, pCnt = 0;
 		let irSum = 0, igSum = 0, ibSum = 0, iCnt = 0;
-		const hiCut = sampleL[Math.floor(sampleL.length * 0.72)] || 0.85;
-		const loCut = sampleL[Math.max(0, Math.floor(sampleL.length * 0.025))] || 0.2;
 		for (let p = 0; p < total; p++) {
+			if (!opaque[p]) continue;
 			if (labL[p] >= hiCut) { prSum += linR[p]; pgSum += linG[p]; pbSum += linB[p]; pCnt++; }
 			if (labL[p] <= loCut) { irSum += linR[p]; igSum += linG[p]; ibSum += linB[p]; iCnt++; }
 		}
-		const pR = pCnt ? prSum / pCnt : 1, pG = pCnt ? pgSum / pCnt : 1, pB = pCnt ? pbSum / pCnt : 1;
-		const iR = iCnt ? irSum / iCnt : 0.05, iG = iCnt ? igSum / iCnt : 0.05, iB = iCnt ? ibSum / iCnt : 0.05;
+		let pR = pCnt ? prSum / pCnt : 1, pG = pCnt ? pgSum / pCnt : 1, pB = pCnt ? pbSum / pCnt : 1;
+		let iR = iCnt ? irSum / iCnt : 0.05, iG = iCnt ? igSum / iCnt : 0.05, iB = iCnt ? ibSum / iCnt : 0.05;
+		const desaturateSketch = forcedInkMode === 'ink' || (forcedInkMode === 'sketch' && p98Chroma >= 0.045);
+		if (desaturateSketch) {
+			const pLum = 0.2126 * pR + 0.7152 * pG + 0.0722 * pB;
+			const iLum = 0.2126 * iR + 0.7152 * iG + 0.0722 * iB;
+			pR = pG = pB = pLum;
+			iR = iG = iB = iLum;
+		}
 		const paperHex = rgbToHex(linToSrgbByte(pR), linToSrgbByte(pG), linToSrgbByte(pB));
 
 		let paperGrad = null;
-		{
+		if (opaqueCount === total && forcedInkMode !== 'ink') {
 			let centerSumR = 0, centerSumG = 0, centerSumB = 0, centerCnt = 0;
 			let cornerSumR = 0, cornerSumG = 0, cornerSumB = 0, cornerCnt = 0;
 			for (let y = 0; y < h; y += 2) {
@@ -649,47 +951,106 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 				}
 			}
 			if (centerCnt > 40 && cornerCnt > 40) {
-				const cHex = rgbToHex(linToSrgbByte(centerSumR / centerCnt), linToSrgbByte(centerSumG / centerCnt), linToSrgbByte(centerSumB / centerCnt));
-				const eHex = rgbToHex(linToSrgbByte(cornerSumR / cornerCnt), linToSrgbByte(cornerSumG / cornerCnt), linToSrgbByte(cornerSumB / cornerCnt));
-				const diff = Math.hypot(centerSumR / centerCnt - cornerSumR / cornerCnt, centerSumG / cornerCnt - cornerSumG / cornerCnt);
+				let cr = centerSumR / centerCnt, cg = centerSumG / centerCnt, cb = centerSumB / centerCnt;
+				let er = cornerSumR / cornerCnt, eg = cornerSumG / cornerCnt, eb = cornerSumB / cornerCnt;
+				if (desaturateSketch) {
+					cr = cg = cb = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
+					er = eg = eb = 0.2126 * er + 0.7152 * eg + 0.0722 * eb;
+				}
+				const cHex = rgbToHex(linToSrgbByte(cr), linToSrgbByte(cg), linToSrgbByte(cb));
+				const eHex = rgbToHex(linToSrgbByte(er), linToSrgbByte(eg), linToSrgbByte(eb));
+				const diff = Math.hypot(cr - er, cg - eg);
 				if (cHex !== eHex && diff > 0.025 && requestedColors !== 2) {
 					paperGrad = gid => `<radialGradient id="${gid}" cx="50%" cy="50%" r="72%"><stop offset="0%" stop-color="${cHex}"/><stop offset="100%" stop-color="${eHex}"/></radialGradient>`;
 				}
 			}
 		}
-		emitShapeRecord({kind: 'rect', x: 0, y: 0, w, h, cx: w / 2, cy: h / 2}, [], paperHex, paperGrad, [0, 0, w, h]);
+		if (opaqueCount === total) {
+			emitShapeRecord({kind: 'rect', x: 0, y: 0, w, h, cx: w / 2, cy: h / 2}, [], paperHex, paperGrad, [0, 0, w, h]);
+		}
 
-		const darkness = new Float32Array(total);
+		let darkness = new Float32Array(total);
 		let midTonePixels = 0, inkPixels = 0;
+		const floorOffset = forcedInkMode === 'sketch' ? 0.014 : 0.028;
 		for (let p = 0; p < total; p++) {
+			if (!opaque[p]) continue;
 			const span = Math.max(0.14, paperL[p] - loCut);
-			const d = Math.max(0, Math.min(1, (paperL[p] - labL[p] - 0.028) / span));
+			const d = Math.max(0, Math.min(1, (paperL[p] - labL[p] - floorOffset) / span));
 			darkness[p] = d;
 			if (d >= 0.18) inkPixels++;
 			if (d >= 0.20 && d <= 0.58) midTonePixels++;
 		}
-		const tonalSketch = requestedColors === 'auto' && inkPixels > 0 && (midTonePixels / inkPixels) > 0.34;
-		const levels = tonalSketch ? [0.22, 0.44, 0.68] : [0.43];
+
+
+
+		let tonalSketch, levels;
+		if (forcedInkMode === 'sketch') {
+			tonalSketch = true;
+			levels = modeSize === 'small' ? [0.07, 0.18, 0.34, 0.54] : [0.045, 0.11, 0.19, 0.29, 0.42, 0.58];
+		} else if (forcedInkMode === 'ink') {
+			tonalSketch = false;
+			const dHist = new Int32Array(128);
+			let nzCnt = 0, nzSum = 0;
+			for (let p = 0; p < total; p++) {
+				const d = darkness[p];
+				if (d <= 0.04) continue;
+				const b = Math.min(127, (d * 127.99) | 0);
+				dHist[b]++; nzCnt++; nzSum += b;
+			}
+			let otsu = 0.40;
+			if (nzCnt > 32) {
+				let wB = 0, sumB = 0, bestVar = -1, bestBin = 50;
+				for (let b = 8; b < 110; b++) {
+					wB += dHist[b];
+					if (!wB) continue;
+					const wF = nzCnt - wB;
+					if (!wF) break;
+					sumB += b * dHist[b];
+					const mB = sumB / wB, mF = (nzSum - sumB) / wF;
+					const between = wB * wF * (mB - mF) * (mB - mF);
+					if (between > bestVar) { bestVar = between; bestBin = b; }
+				}
+				otsu = Math.max(0.24, Math.min(0.50, (bestBin + 0.5) / 128));
+			}
+			levels = [otsu];
+		} else {
+			tonalSketch = requestedColors === 'auto' && inkPixels > 0 && (midTonePixels / inkPixels) > 0.34;
+			levels = tonalSketch ? [0.22, 0.44, 0.68] : [0.43];
+		}
 
 		report(0.45);
+		const field = new Float32Array((w + 2) * (h + 2));
+		const minRingArea = (!forcedInkMode && modeSize !== 'small' && detailName === 'high') ? 1.0 : Math.max(1.0, detailCfg.speck * 0.5);
 		for (let li = 0; li < levels.length; li++) {
 			const lv = levels[li], nextLv = levels[li + 1] ?? 1.01;
-			const field = new Float32Array((w + 2) * (h + 2));
+			field.fill(0);
 			let bandR = 0, bandG = 0, bandB = 0, bandCnt = 0;
 			for (let y = 0; y < h; y++) {
+				const row = y * w, fRow = (y + 1) * (w + 2) + 1;
 				for (let x = 0; x < w; x++) {
-					const p = y * w + x, d = darkness[p];
-					field[(y + 1) * (w + 2) + (x + 1)] = d;
+					const p = row + x, d = darkness[p];
+					field[fRow + x] = d;
 					if (d >= lv && (li === levels.length - 1 || d < nextLv)) {
 						bandR += linR[p]; bandG += linG[p]; bandB += linB[p]; bandCnt++;
 					}
 				}
 			}
-			const layerHex = bandCnt > 0
-				? rgbToHex(linToSrgbByte(bandR / bandCnt), linToSrgbByte(bandG / bandCnt), linToSrgbByte(bandB / bandCnt))
-				: rgbToHex(linToSrgbByte(iR), linToSrgbByte(iG), linToSrgbByte(iB));
+			let layerHex;
+			if (bandCnt > 0) {
+				let lr = bandR / bandCnt, lg = bandG / bandCnt, lb = bandB / bandCnt;
+				if (desaturateSketch) {
+					const lum = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+					lr = lg = lb = lum;
+				}
+				layerHex = rgbToHex(linToSrgbByte(lr), linToSrgbByte(lg), linToSrgbByte(lb));
+			} else {
+				layerHex = rgbToHex(linToSrgbByte(iR), linToSrgbByte(iG), linToSrgbByte(iB));
+			}
+			const layerMinArea = forcedInkMode === 'sketch'
+				? Math.max(1.5, detailCfg.speck * 0.5)
+				: minRingArea;
 			const rings = extractContours(field, w, h, 0, 0, lv)
-				.filter(r => Math.abs(ringSignedArea(r)) >= (detailName === 'high' ? 1.0 : detailCfg.speck * 0.5));
+				.filter(r => Math.abs(ringSignedArea(r)) >= layerMinArea);
 			if (!rings.length) continue;
 			let minX = w, minY = h, maxX = 0, maxY = 0;
 			const subpaths = [];
@@ -707,32 +1068,38 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 		}
 		report(1);
 		const defsMarkup = defs.length ? `<defs>${defs.join('')}</defs>` : '';
-		const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" data-rapier-traced="1">${defsMarkup}${svgElements.join('')}</svg>`;
-		return {svg, shapes: drawShapes, width: w, height: h, stats: {colors: levels.length + 1, shapes: svgElements.length, mode: tonalSketch ? 'sketch' : 'ink', ...(modeKind && {kind: modeKind, size: modeSize})}};
+		const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${origW}" height="${origH}" data-rapier-traced="1">${defsMarkup}${svgElements.join('')}</svg>`;
+		return {svg, shapes: drawShapes, width: origW, height: origH, stats: {colors: levels.length + (opaqueCount === total ? 1 : 0), shapes: svgElements.length, mode: tonalSketch ? 'sketch' : 'ink', ...(modeKind && {kind: modeKind, size: modeSize})}};
 	}
 
 	let fL = labL, fA = labA, fB = labB;
 	if (flatGraphicRatio < 0.65 && detailCfg.bilateralPasses > 0) {
 		fL = new Float32Array(labL); fA = new Float32Array(labA); fB = new Float32Array(labB);
+		const maxD2 = detailCfg.sigmaR * detailCfg.sigmaR * 6;
 		const inv2SigmaR2 = 1 / (2 * detailCfg.sigmaR * detailCfg.sigmaR);
+		const expLut = detailCfg.crackFree ? new Float32Array(257) : null;
+		if (expLut) for (let i = 0; i <= 256; i++) expLut[i] = Math.exp(-(i / 256) * 3);
+		const lutScale = 256 / maxD2;
 		for (let pass = 0; pass < detailCfg.bilateralPasses; pass++) {
 			const nL = new Float32Array(fL), nA = new Float32Array(fA), nB = new Float32Array(fB);
 			for (let y = 1; y < h - 1; y++) {
+				const row = y * w;
 				for (let x = 1; x < w - 1; x++) {
-					const p = y * w + x;
+					const p = row + x;
 					if (!opaque[p]) continue;
 					const cL = fL[p], cA = fA[p], cB = fB[p];
 					let sL = cL, sA = cA, sB = cB, wSum = 1;
 					for (let dy = -1; dy <= 1; dy++) {
+						const qRow = row + dy * w;
 						for (let dx = -1; dx <= 1; dx++) {
 							if (!dx && !dy) continue;
-							const q = (y + dy) * w + (x + dx);
+							const q = qRow + x + dx;
 							if (!opaque[q]) continue;
 							const dL = fL[q] - cL, dA = fA[q] - cA, dB = fB[q] - cB;
 							const d2 = dL * dL + dA * dA + dB * dB;
-							if (d2 > detailCfg.sigmaR * detailCfg.sigmaR * 6) continue;
+							if (d2 > maxD2) continue;
 							const sw = dx && dy ? 0.6 : 0.85;
-							const wt = sw * Math.exp(-d2 * inv2SigmaR2);
+							const wt = sw * (expLut ? expLut[(d2 * lutScale) | 0] : Math.exp(-d2 * inv2SigmaR2));
 							sL += fL[q] * wt; sA += fA[q] * wt; sB += fB[q] * wt; wSum += wt;
 						}
 					}
@@ -745,13 +1112,15 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 
 	const isAA = new Uint8Array(total);
 	for (let y = 1; y < h - 1; y++) {
+		const row = y * w;
 		for (let x = 1; x < w - 1; x++) {
-			const p = y * w + x;
+			const p = row + x;
 			if (!opaque[p]) continue;
 			let minP = p, maxP = p, minVal = fL[p], maxVal = fL[p];
 			for (let dy = -1; dy <= 1; dy++) {
+				const qRow = row + dy * w;
 				for (let dx = -1; dx <= 1; dx++) {
-					const q = (y + dy) * w + (x + dx);
+					const q = qRow + x + dx;
 					if (!opaque[q]) continue;
 					if (fL[q] < minVal) { minVal = fL[q]; minP = q; }
 					if (fL[q] > maxVal) { maxVal = fL[q]; maxP = q; }
@@ -773,20 +1142,21 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 
 	report(0.22);
 
-	const binsMap = new Map();
-	const addPixelToBins = (p) => {
+	const binSlot = new Int32Array(32768).fill(-1);
+	const binCount = new Int32Array(32768);
+	const binSumL = new Float64Array(32768), binSumA = new Float64Array(32768), binSumB = new Float64Array(32768);
+	const binSumR = new Float64Array(32768), binSumG = new Float64Array(32768), binSumBl = new Float64Array(32768);
+	let numBins = 0;
+	const addPixelToBins = p => {
 		const bL = Math.max(0, Math.min(31, (fL[p] * 31.99) | 0));
 		const bA = Math.max(0, Math.min(31, ((fA[p] + 0.4) * 39.99) | 0));
 		const bB = Math.max(0, Math.min(31, ((fB[p] + 0.4) * 39.99) | 0));
 		const key = (bL << 10) | (bA << 5) | bB;
-		let row = binsMap.get(key);
-		if (!row) {
-			row = {count: 0, L: 0, A: 0, B: 0, r: 0, g: 0, b: 0};
-			binsMap.set(key, row);
-		}
-		row.count++;
-		row.L += fL[p]; row.A += fA[p]; row.B += fB[p];
-		row.r += linR[p]; row.g += linG[p]; row.b += linB[p];
+		let s = binSlot[key];
+		if (s < 0) { s = numBins++; binSlot[key] = s; }
+		binCount[s]++;
+		binSumL[s] += fL[p]; binSumA[s] += fA[p]; binSumB[s] += fB[p];
+		binSumR[s] += linR[p]; binSumG[s] += linG[p]; binSumBl[s] += linB[p];
 	};
 	let interiorAdded = 0;
 	for (let p = 0; p < total; p++) {
@@ -795,16 +1165,16 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 	if (interiorAdded < Math.min(64, opaqueCount >> 2)) {
 		for (let p = 0; p < total; p++) if (opaque[p] && isAA[p]) addPixelToBins(p);
 	}
-	const bins = [];
-	for (const row of binsMap.values()) {
-		const inv = 1 / row.count;
-		const chroma = Math.hypot(row.A * inv, row.B * inv);
-		const weight = (row.count ** 0.66) * (1 + 1.8 * chroma);
-		bins.push({
-			count: row.count, weight,
-			L: row.L * inv, A: row.A * inv, B: row.B * inv,
-			r: row.r * inv, g: row.g * inv, b: row.b * inv,
-		});
+	const bins = new Array(numBins);
+	for (let s = 0; s < numBins; s++) {
+		const cnt = binCount[s], inv = 1 / cnt;
+		const chroma = Math.hypot(binSumA[s] * inv, binSumB[s] * inv);
+		const weight = (cnt ** 0.66) * (1 + 1.8 * chroma);
+		bins[s] = {
+			count: cnt, weight,
+			L: binSumL[s] * inv, A: binSumA[s] * inv, B: binSumB[s] * inv,
+			r: binSumR[s] * inv, g: binSumG[s] * inv, b: binSumBl[s] * inv,
+		};
 	}
 	bins.sort((a, b) => b.count - a.count);
 
@@ -863,33 +1233,42 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 		}
 	}
 	const K = centroids.length;
+	const centL = new Float64Array(K), centA = new Float64Array(K), centB = new Float64Array(K);
+	const centR = new Float64Array(K), centG = new Float64Array(K), centBl = new Float64Array(K);
+	for (let c = 0; c < K; c++) {
+		centL[c] = centroids[c].L; centA[c] = centroids[c].A; centB[c] = centroids[c].B;
+		centR[c] = centroids[c].r; centG[c] = centroids[c].g; centBl[c] = centroids[c].b;
+	}
 	const labels = new Int16Array(total).fill(-1);
 	for (let p = 0; p < total; p++) {
 		if (!opaque[p]) continue;
 		let best = 0, bestD = Infinity;
 		const pL = fL[p], pA = fA[p], pB = fB[p];
 		for (let c = 0; c < K; c++) {
-			const dL = pL - centroids[c].L, dA = pA - centroids[c].A, dB = pB - centroids[c].B;
+			const dL = pL - centL[c], dA = pA - centA[c], dB = pB - centB[c];
 			const d = dL * dL + dA * dA + dB * dB;
 			if (d < bestD) { bestD = d; best = c; }
 		}
 		labels[p] = best;
 	}
+	fL = null; fA = null; fB = null;
 
 	if (K > 2) {
 		const nextLabels = new Int16Array(labels);
 		for (let y = 1; y < h - 1; y++) {
+			const row = y * w;
 			for (let x = 1; x < w - 1; x++) {
-				const p = y * w + x;
+				const p = row + x;
 				if (!isAA[p]) continue;
 				let candA = -1, candB = -1, bestDA = Infinity, bestDB = Infinity;
 				for (let dy = -1; dy <= 1; dy++) {
+					const qRow = row + dy * w;
 					for (let dx = -1; dx <= 1; dx++) {
 						if (!dx && !dy) continue;
-						const q = (y + dy) * w + (x + dx);
+						const q = qRow + x + dx;
 						if (!opaque[q] || isAA[q]) continue;
 						const lb = labels[q];
-						const dR = linR[p] - centroids[lb].r, dG = linG[p] - centroids[lb].g, dBl = linB[p] - centroids[lb].b;
+						const dR = linR[p] - centR[lb], dG = linG[p] - centG[lb], dBl = linB[p] - centBl[lb];
 						const d = dR * dR + dG * dG + dBl * dBl;
 						if (lb === candA) { if (d < bestDA) bestDA = d; }
 						else if (lb === candB) { if (d < bestDB) bestDB = d; }
@@ -913,65 +1292,83 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 	for (let start = 0; start < total; start++) {
 		if (labels[start] < 0 || compId[start] >= 0) continue;
 		const id = comps.length, lb = labels[start];
-		let sp = 0, count = 0, x0 = w, y0 = h, x1 = 0, y1 = 0;
+		let sp = 0, count = 0;
 		compId[start] = id; stack[sp++] = start;
 		while (sp > 0) {
 			const p = stack[--sp], x = p % w, y = (p - x) / w;
 			count++;
-			if (x < x0) x0 = x;
-			if (x > x1) x1 = x;
-			if (y < y0) y0 = y;
-			if (y > y1) y1 = y;
 			if (x > 0 && compId[p - 1] < 0 && labels[p - 1] === lb) { compId[p - 1] = id; stack[sp++] = p - 1; }
 			if (x + 1 < w && compId[p + 1] < 0 && labels[p + 1] === lb) { compId[p + 1] = id; stack[sp++] = p + 1; }
 			if (y > 0 && compId[p - w] < 0 && labels[p - w] === lb) { compId[p - w] = id; stack[sp++] = p - w; }
 			if (y + 1 < h && compId[p + w] < 0 && labels[p + w] === lb) { compId[p + w] = id; stack[sp++] = p + w; }
 		}
-		comps.push({id, label: lb, count, x0, y0, x1: x1 + 1, y1: y1 + 1});
+		comps.push({id, label: lb, count});
 	}
 
 	if (detailCfg.speck > 1) {
 		const smallIds = comps.filter(c => c.count < detailCfg.speck).sort((a, b) => a.count - b.count);
 		if (smallIds.length) {
-			const membersByComp = new Map(smallIds.map(c => [c.id, []]));
-			for (let p = 0; p < total; p++) {
-				const arr = membersByComp.get(compId[p]);
-				if (arr) arr.push(p);
+			const slotOfComp = new Int32Array(comps.length).fill(-1);
+			const smallOff = new Int32Array(smallIds.length + 1);
+			for (let i = 0; i < smallIds.length; i++) {
+				slotOfComp[smallIds[i].id] = i;
+				smallOff[i + 1] = smallOff[i] + smallIds[i].count;
 			}
-			for (const c of smallIds) {
-				const pixels = membersByComp.get(c.id);
-				const nbrCounts = new Map();
-				for (const p of pixels) {
-					const x = p % w, y = (p - x) / w;
-					for (const q of [x > 0 ? p - 1 : -1, x + 1 < w ? p + 1 : -1, y > 0 ? p - w : -1, y + 1 < h ? p + w : -1]) {
-						if (q >= 0 && compId[q] !== c.id && labels[q] >= 0) nbrCounts.set(labels[q], (nbrCounts.get(labels[q]) || 0) + 1);
-					}
+			const smallCur = new Int32Array(smallOff);
+			const smallPixels = new Int32Array(smallOff[smallIds.length]);
+			for (let p = 0; p < total; p++) {
+				const cid = compId[p];
+				if (cid >= 0) {
+					const s = slotOfComp[cid];
+					if (s >= 0) smallPixels[smallCur[s]++] = p;
 				}
-				if (!nbrCounts.size) continue;
+			}
+			const nbrCountArr = new Int32Array(K);
+			const nbrOrder = new Int32Array(K);
+			const hcSpeck = modeSize === 'small'
+				? (detailCfg.highContrastSpeck ?? detailCfg.speck)
+				: (detailName === 'high' ? 2 : Infinity);
+			for (let i = 0; i < smallIds.length; i++) {
+				const c = smallIds[i], p0 = smallOff[i], p1 = smallOff[i + 1];
+				let nbrLen = 0;
+				for (let j = p0; j < p1; j++) {
+					const p = smallPixels[j], x = p % w, y = (p - x) / w;
+					if (x > 0) { const q = p - 1; if (compId[q] !== c.id && labels[q] >= 0) { const lb = labels[q]; if (!nbrCountArr[lb]) nbrOrder[nbrLen++] = lb; nbrCountArr[lb]++; } }
+					if (x + 1 < w) { const q = p + 1; if (compId[q] !== c.id && labels[q] >= 0) { const lb = labels[q]; if (!nbrCountArr[lb]) nbrOrder[nbrLen++] = lb; nbrCountArr[lb]++; } }
+					if (y > 0) { const q = p - w; if (compId[q] !== c.id && labels[q] >= 0) { const lb = labels[q]; if (!nbrCountArr[lb]) nbrOrder[nbrLen++] = lb; nbrCountArr[lb]++; } }
+					if (y + 1 < h) { const q = p + w; if (compId[q] !== c.id && labels[q] >= 0) { const lb = labels[q]; if (!nbrCountArr[lb]) nbrOrder[nbrLen++] = lb; nbrCountArr[lb]++; } }
+				}
+				if (!nbrLen) continue;
 				let bestLb = -1, bestCnt = 0;
-				for (const [lb, cnt] of nbrCounts) if (cnt > bestCnt) { bestCnt = cnt; bestLb = lb; }
+				for (let n = 0; n < nbrLen; n++) {
+					const lb = nbrOrder[n], cnt = nbrCountArr[lb];
+					nbrCountArr[lb] = 0;
+					if (cnt > bestCnt) { bestCnt = cnt; bestLb = lb; }
+				}
 				if (bestLb < 0) continue;
 				const contrast = Math.hypot(
-					centroids[c.label].L - centroids[bestLb].L,
-					centroids[c.label].A - centroids[bestLb].A,
-					centroids[c.label].B - centroids[bestLb].B,
+					centL[c.label] - centL[bestLb],
+					centA[c.label] - centA[bestLb],
+					centB[c.label] - centB[bestLb],
 				);
-				if (detailName === 'high' && c.count >= 2 && contrast > 0.16) continue;
-				for (const p of pixels) labels[p] = bestLb;
+				if (c.count >= hcSpeck && contrast > 0.16) continue;
+				for (let j = p0; j < p1; j++) labels[smallPixels[j]] = bestLb;
 			}
 		}
 	}
 
-	compId = new Int32Array(total).fill(-1);
+	compId.fill(-1);
 	comps.length = 0;
+	const compPixelsBuf = new Int32Array(opaqueCount);
+	let compPixCursor = 0;
 	for (let start = 0; start < total; start++) {
 		if (labels[start] < 0 || compId[start] >= 0) continue;
-		const id = comps.length, lb = labels[start], pixels = [];
+		const id = comps.length, lb = labels[start], pixStart = compPixCursor;
 		let sp = 0, x0 = w, y0 = h, x1 = 0, y1 = 0, borderTouches = 0;
 		compId[start] = id; stack[sp++] = start;
 		while (sp > 0) {
 			const p = stack[--sp], x = p % w, y = (p - x) / w;
-			pixels.push(p);
+			compPixelsBuf[compPixCursor++] = p;
 			if (x < x0) x0 = x;
 			if (x > x1) x1 = x;
 			if (y < y0) y0 = y;
@@ -982,6 +1379,7 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 			if (y > 0 && compId[p - w] < 0 && labels[p - w] === lb) { compId[p - w] = id; stack[sp++] = p - w; }
 			if (y + 1 < h && compId[p + w] < 0 && labels[p + w] === lb) { compId[p + w] = id; stack[sp++] = p + w; }
 		}
+		const pixels = compPixelsBuf.subarray(pixStart, compPixCursor);
 		comps.push({id, label: lb, pixels, count: pixels.length, x0, y0, x1: x1 + 1, y1: y1 + 1, borderTouches});
 	}
 
@@ -991,12 +1389,13 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 	const ufFind = a => { while (ufParent[a] !== a) { ufParent[a] = ufParent[ufParent[a]]; a = ufParent[a]; } return a; };
 	const edgeMap = new Map();
 	for (let y = 0; y < h; y++) {
+		const row = y * w;
 		for (let x = 0; x < w; x++) {
-			const p = y * w + x, ca = compId[p];
-			if (ca < 0) continue;
+			const p = row + x, ca = compId[p];
+			if (ca < 0 || comps[ca].count < 20) continue;
 			if (x + 1 < w) {
 				const cb = compId[p + 1];
-				if (cb >= 0 && ca !== cb) {
+				if (cb >= 0 && ca !== cb && comps[cb].count >= 20) {
 					const lo = Math.min(ca, cb), hi = Math.max(ca, cb), key = lo * comps.length + hi;
 					let rec = edgeMap.get(key);
 					if (!rec) { rec = {a: lo, b: hi, len: 0, stepSum: 0}; edgeMap.set(key, rec); }
@@ -1006,7 +1405,7 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 			}
 			if (y + 1 < h) {
 				const cb = compId[p + w];
-				if (cb >= 0 && ca !== cb) {
+				if (cb >= 0 && ca !== cb && comps[cb].count >= 20) {
 					const lo = Math.min(ca, cb), hi = Math.max(ca, cb), key = lo * comps.length + hi;
 					let rec = edgeMap.get(key);
 					if (!rec) { rec = {a: lo, b: hi, len: 0, stepSum: 0}; edgeMap.set(key, rec); }
@@ -1152,27 +1551,32 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 	const regionOfPixel = new Int32Array(total).fill(-1);
 	for (const memberComps of groups.values()) {
 		if (memberComps.length > 1) {
-			const mergedPixels = [];
-			let x0 = w, y0 = h, x1 = 0, y1 = 0, borderTouches = 0;
+			let totalMerged = 0, x0 = w, y0 = h, x1 = 0, y1 = 0, borderTouches = 0;
 			for (const c of memberComps) {
-				for (const p of c.pixels) mergedPixels.push(p);
+				totalMerged += c.count;
 				if (c.x0 < x0) x0 = c.x0;
 				if (c.y0 < y0) y0 = c.y0;
 				if (c.x1 > x1) x1 = c.x1;
 				if (c.y1 > y1) y1 = c.y1;
 				borderTouches += c.borderTouches;
 			}
+			const mergedPixels = new Int32Array(totalMerged);
+			let mOff = 0;
+			for (const c of memberComps) {
+				mergedPixels.set(c.pixels, mOff);
+				mOff += c.count;
+			}
 			const gradFn = fitRegionGradient(mergedPixels, x0, y0, x1, y1);
 			if (gradFn) {
 				const rid = regions.length;
-				for (const p of mergedPixels) regionOfPixel[p] = rid;
-				regions.push({id: rid, pixels: mergedPixels, count: mergedPixels.length, x0, y0, x1, y1, borderTouches, gradFn});
+				for (let i = 0; i < totalMerged; i++) regionOfPixel[mergedPixels[i]] = rid;
+				regions.push({id: rid, pixels: mergedPixels, count: totalMerged, x0, y0, x1, y1, borderTouches, gradFn});
 				continue;
 			}
 		}
 		for (const c of memberComps) {
 			const rid = regions.length;
-			for (const p of c.pixels) regionOfPixel[p] = rid;
+			for (let i = 0; i < c.count; i++) regionOfPixel[c.pixels[i]] = rid;
 			const gradFn = c.count >= detailCfg.minGradArea * 2 ? fitRegionGradient(c.pixels, c.x0, c.y0, c.x1, c.y1) : null;
 			regions.push({id: rid, pixels: c.pixels, count: c.count, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, borderTouches: c.borderTouches, gradFn});
 		}
@@ -1180,11 +1584,13 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 
 	for (const reg of regions) {
 		let sr = 0, sg = 0, sb = 0, cnt = 0;
-		for (const p of reg.pixels) {
+		const px = reg.pixels, n = px.length;
+		for (let i = 0; i < n; i++) {
+			const p = px[i];
 			if (!isAA[p]) { sr += linR[p]; sg += linG[p]; sb += linB[p]; cnt++; }
 		}
 		if (!cnt) {
-			for (const p of reg.pixels) { sr += linR[p]; sg += linG[p]; sb += linB[p]; cnt++; }
+			for (let i = 0; i < n; i++) { const p = px[i]; sr += linR[p]; sg += linG[p]; sb += linB[p]; cnt++; }
 		}
 		reg.r = sr / cnt; reg.g = sg / cnt; reg.b = sb / cnt;
 		reg.hex = rgbToHex(linToSrgbByte(reg.r), linToSrgbByte(reg.g), linToSrgbByte(reg.b));
@@ -1217,126 +1623,285 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 	const orderRank = new Int32Array(regions.length);
 	for (let i = 0; i < ordered.length; i++) orderRank[ordered[i].id] = i;
 
+	const maxGrid = (w + 8) * (h + 8);
 	const stampBuf = new Int32Array(total).fill(-1);
-	let stampCounter = 0;
-	const maxPadded = (w + 2) * (h + 2);
-	const fieldScratch = new Float32Array(maxPadded);
-	const refinedScratch = new Float32Array(maxPadded);
-	const extScratch = new Int32Array(total);
-	const pocketScratch = new Int32Array(total);
-	const qStackScratch = new Int32Array(total);
-	const pocketIdxScratch = new Int32Array(total);
+	const sharedField = new Float32Array(maxGrid);
+	const sharedRefined = new Float32Array(maxGrid);
+	const sharedExt = new Int32Array(total);
+	const sharedPocket = new Int32Array(total);
+	const sharedQ = new Int32Array(total);
+	const sharedCand = new Int32Array(total);
+	const sharedPocketList = new Int32Array(total);
+	const sharedVisit = new Int32Array(maxGrid);
+	const sharedActiveGps = new Int32Array(total);
+	const sharedTouched = new Int32Array(maxGrid);
+	const sharedActiveCells = new Int32Array(maxGrid);
+	const sharedRowMin = new Int32Array(h + 8), sharedRowMax = new Int32Array(h + 8);
+	const sharedColMin = new Int32Array(w + 8), sharedColMax = new Int32Array(w + 8);
+	let stampCounter = 0, visitCounter = 0;
 
 	function traceSingleRegion(reg, rankFloor) {
-		const bx0 = Math.max(0, reg.x0 - 1), by0 = Math.max(0, reg.y0 - 1);
-		const bx1 = Math.min(w, reg.x1 + 1), by1 = Math.min(h, reg.y1 + 1);
+		const underSteps = detailCfg.crackFree && detailCfg.tolerance > 0.3 ? Math.ceil(detailCfg.tolerance * 1.6) : 0;
+		const pad = 1 + underSteps;
+		const bx0 = Math.max(0, reg.x0 - pad), by0 = Math.max(0, reg.y0 - pad);
+		const bx1 = Math.min(w, reg.x1 + pad), by1 = Math.min(h, reg.y1 + pad);
 		const bw = bx1 - bx0, bh = by1 - by0;
-		const W = bw + 2, H = bh + 2, areaPadded = W * H, boxArea = bw * bh;
-		const field = fieldScratch.subarray(0, areaPadded);
-		field.fill(0);
+		const W = bw + 2, H = bh + 2, gridLen = W * H;
+		const field = sharedField, refined = sharedRefined;
 		const myStamp = ++stampCounter;
 
-		for (const p of reg.pixels) {
+		let activeLen = reg.pixels.length;
+		sharedActiveGps.set(reg.pixels, 0);
+
+		for (let i = 0; i < activeLen; i++) {
+			const p = sharedActiveGps[i];
 			stampBuf[p] = myStamp;
 			const lx = (p % w) - bx0 + 1, ly = ((p / w) | 0) - by0 + 1;
-			field[ly * W + lx] = 1;
+			const fIdx = ly * W + lx;
+			field[fIdx] = 1;
+			refined[fIdx] = 1;
 		}
 
-		if (bw >= 6 && bh >= 6) {
-			const ext = extScratch, qStack = qStackScratch;
-			let qsp = 0;
-			const seedExt = (lx, ly) => {
-				const gp = (by0 + ly) * w + (bx0 + lx);
-				if (stampBuf[gp] === myStamp) return;
-				const idx = ly * bw + lx;
-				if (ext[idx] !== myStamp) { ext[idx] = myStamp; qStack[qsp++] = idx; }
-			};
-			for (let x = 0; x < bw; x++) { seedExt(x, 0); seedExt(x, bh - 1); }
-			for (let y = 1; y < bh - 1; y++) { seedExt(0, y); seedExt(bw - 1, y); }
-			while (qsp > 0) {
-				const idx = qStack[--qsp], lx = idx % bw, ly = (idx - lx) / bw;
-				if (lx > 0 && ext[idx - 1] !== myStamp && stampBuf[(by0 + ly) * w + (bx0 + lx - 1)] !== myStamp) { ext[idx - 1] = myStamp; qStack[qsp++] = idx - 1; }
-				if (lx + 1 < bw && ext[idx + 1] !== myStamp && stampBuf[(by0 + ly) * w + (bx0 + lx + 1)] !== myStamp) { ext[idx + 1] = myStamp; qStack[qsp++] = idx + 1; }
-				if (ly > 0 && ext[idx - bw] !== myStamp && stampBuf[(by0 + ly - 1) * w + (bx0 + lx)] !== myStamp) { ext[idx - bw] = myStamp; qStack[qsp++] = idx - bw; }
-				if (ly + 1 < bh && ext[idx + bw] !== myStamp && stampBuf[(by0 + ly + 1) * w + (bx0 + lx)] !== myStamp) { ext[idx + bw] = myStamp; qStack[qsp++] = idx + bw; }
+		if (bw >= 6 && bh >= 6 && reg.pixels.length >= 8) {
+			sharedRowMin.fill(bw, 0, bh); sharedRowMax.fill(-1, 0, bh);
+			sharedColMin.fill(bh, 0, bw); sharedColMax.fill(-1, 0, bw);
+			for (let i = 0; i < activeLen; i++) {
+				const p = sharedActiveGps[i], lx = (p % w) - bx0, ly = ((p / w) | 0) - by0;
+				if (lx < sharedRowMin[ly]) sharedRowMin[ly] = lx;
+				if (lx > sharedRowMax[ly]) sharedRowMax[ly] = lx;
+				if (ly < sharedColMin[lx]) sharedColMin[lx] = ly;
+				if (ly > sharedColMax[lx]) sharedColMax[lx] = ly;
 			}
-			const pocketSeen = pocketScratch;
-			for (let start = 0; start < boxArea; start++) {
-				if (ext[start] === myStamp || pocketSeen[start] === myStamp) continue;
-				const sLx = start % bw, sLy = (start - sLx) / bw;
-				if (field[(sLy + 1) * W + (sLx + 1)] >= 0.5) { pocketSeen[start] = myStamp; continue; }
-				let psp = 0, pocketLen = 0, allHigher = true;
-				pocketSeen[start] = myStamp; qStack[psp++] = start;
-				while (psp > 0) {
-					const idx = qStack[--psp], lx = idx % bw, ly = (idx - lx) / bw;
-					pocketIdxScratch[pocketLen++] = idx;
-					const gp = (by0 + ly) * w + (bx0 + lx), rid = regionOfPixel[gp];
-					if (rid < 0 || orderRank[rid] <= rankFloor) allHigher = false;
-					if (lx > 0 && ext[idx - 1] !== myStamp && pocketSeen[idx - 1] !== myStamp && field[(ly + 1) * W + lx] < 0.5) { pocketSeen[idx - 1] = myStamp; qStack[psp++] = idx - 1; }
-					if (lx + 1 < bw && ext[idx + 1] !== myStamp && pocketSeen[idx + 1] !== myStamp && field[(ly + 1) * W + lx + 2] < 0.5) { pocketSeen[idx + 1] = myStamp; qStack[psp++] = idx + 1; }
-					if (ly > 0 && ext[idx - bw] !== myStamp && pocketSeen[idx - bw] !== myStamp && field[ly * W + lx + 1] < 0.5) { pocketSeen[idx - bw] = myStamp; qStack[psp++] = idx - bw; }
-					if (ly + 1 < bh && ext[idx + bw] !== myStamp && pocketSeen[idx + bw] !== myStamp && field[(ly + 2) * W + lx + 1] < 0.5) { pocketSeen[idx + bw] = myStamp; qStack[psp++] = idx + bw; }
+			let candLen = 0;
+			for (let ly = 1; ly < bh - 1; ly++) {
+				const xA = sharedRowMin[ly] + 1, xB = sharedRowMax[ly] - 1;
+				if (xA > xB) continue;
+				const gyOff = (by0 + ly) * w + bx0, rowOff = ly * bw;
+				for (let lx = xA; lx <= xB; lx++) {
+					if (ly <= sharedColMin[lx] || ly >= sharedColMax[lx]) continue;
+					if (stampBuf[gyOff + lx] === myStamp) continue;
+					const idx = rowOff + lx;
+					sharedPocket[idx] = myStamp;
+					sharedCand[candLen++] = idx;
 				}
-				if (allHigher) {
-					for (let pi = 0; pi < pocketLen; pi++) {
-						const idx = pocketIdxScratch[pi], lx = idx % bw, ly = (idx - lx) / bw;
-						field[(ly + 1) * W + (lx + 1)] = 1;
+			}
+			if (candLen > 0) {
+				let qsp = 0;
+				for (let i = 0; i < candLen; i++) {
+					const idx = sharedCand[i], lx = idx % bw, ly = (idx - lx) / bw;
+					const gp = (by0 + ly) * w + (bx0 + lx);
+					const openLeft = stampBuf[gp - 1] !== myStamp && sharedPocket[idx - 1] !== myStamp;
+					const openRight = stampBuf[gp + 1] !== myStamp && sharedPocket[idx + 1] !== myStamp;
+					const openUp = stampBuf[gp - w] !== myStamp && sharedPocket[idx - bw] !== myStamp;
+					const openDown = stampBuf[gp + w] !== myStamp && sharedPocket[idx + bw] !== myStamp;
+					if (openLeft || openRight || openUp || openDown) {
+						sharedExt[idx] = myStamp;
+						sharedQ[qsp++] = idx;
 					}
 				}
-			}
-		}
-
-		const cr = reg.r, cg = reg.g, cb = reg.b;
-		const refined = refinedScratch.subarray(0, areaPadded);
-		refined.set(field);
-		for (let ly = 0; ly < bh; ly++) {
-			const gy = by0 + ly;
-			for (let lx = 0; lx < bw; lx++) {
-				const gx = bx0 + lx, gp = gy * w + gx;
-				const fIdx = (ly + 1) * W + (lx + 1);
-				const inside = field[fIdx] >= 0.5;
-				let touchesOther = false, touchesOur = false, extRid = -1, higherNeighbor = false;
-				if (gx > 0) {
-					if (lx > 0 && field[fIdx - 1] >= 0.5) touchesOur = true;
-					else { touchesOther = true; const nr = regionOfPixel[gp - 1]; if (nr >= 0) { extRid = nr; if (orderRank[nr] > rankFloor) higherNeighbor = true; } }
+				while (qsp > 0) {
+					const idx = sharedQ[--qsp], lx = idx % bw, ly = (idx - lx) / bw;
+					if (lx > 0 && sharedPocket[idx - 1] === myStamp && sharedExt[idx - 1] !== myStamp) { sharedExt[idx - 1] = myStamp; sharedQ[qsp++] = idx - 1; }
+					if (lx + 1 < bw && sharedPocket[idx + 1] === myStamp && sharedExt[idx + 1] !== myStamp) { sharedExt[idx + 1] = myStamp; sharedQ[qsp++] = idx + 1; }
+					if (ly > 0 && sharedPocket[idx - bw] === myStamp && sharedExt[idx - bw] !== myStamp) { sharedExt[idx - bw] = myStamp; sharedQ[qsp++] = idx - bw; }
+					if (ly + 1 < bh && sharedPocket[idx + bw] === myStamp && sharedExt[idx + bw] !== myStamp) { sharedExt[idx + bw] = myStamp; sharedQ[qsp++] = idx + bw; }
 				}
-				if (gx + 1 < w) {
-					if (lx + 1 < bw && field[fIdx + 1] >= 0.5) touchesOur = true;
-					else { touchesOther = true; const nr = regionOfPixel[gp + 1]; if (nr >= 0) { extRid = nr; if (orderRank[nr] > rankFloor) higherNeighbor = true; } }
-				}
-				if (gy > 0) {
-					if (ly > 0 && field[fIdx - W] >= 0.5) touchesOur = true;
-					else { touchesOther = true; const nr = regionOfPixel[gp - w]; if (nr >= 0) { extRid = nr; if (orderRank[nr] > rankFloor) higherNeighbor = true; } }
-				}
-				if (gy + 1 < h) {
-					if (ly + 1 < bh && field[fIdx + W] >= 0.5) touchesOur = true;
-					else { touchesOther = true; const nr = regionOfPixel[gp + w]; if (nr >= 0) { extRid = nr; if (orderRank[nr] > rankFloor) higherNeighbor = true; } }
-				}
-
-				if (!inside && touchesOur) {
-					const myRid = regionOfPixel[gp];
-					if (myRid >= 0 && orderRank[myRid] > rankFloor) {
-						refined[fIdx] = 0.82;
-					} else if (myRid >= 0 && isAA[gp]) {
-						const er = regions[myRid].r, eg = regions[myRid].g, eb = regions[myRid].b;
-						const vx = cr - er, vy = cg - eg, vz = cb - eb, v2 = vx * vx + vy * vy + vz * vz;
-						if (v2 > 1e-4) {
-							const alpha = ((linR[gp] - er) * vx + (linG[gp] - eg) * vy + (linB[gp] - eb) * vz) / v2;
-							refined[fIdx] = Math.max(0.02, Math.min(0.49, alpha));
+				const seenMark = ++visitCounter;
+				for (let i = 0; i < candLen; i++) {
+					const start = sharedCand[i];
+					if (sharedExt[start] === myStamp || sharedVisit[start] === seenMark) continue;
+					let psp = 0, pocketLen = 0, allHigher = true;
+					sharedVisit[start] = seenMark; sharedQ[psp++] = start;
+					while (psp > 0) {
+						const idx = sharedQ[--psp], lx = idx % bw, ly = (idx - lx) / bw;
+						sharedPocketList[pocketLen++] = idx;
+						const gp = (by0 + ly) * w + (bx0 + lx), rid = regionOfPixel[gp];
+						if (rid < 0 || orderRank[rid] <= rankFloor) allHigher = false;
+						if (lx > 0 && sharedPocket[idx - 1] === myStamp && sharedExt[idx - 1] !== myStamp && sharedVisit[idx - 1] !== seenMark) { sharedVisit[idx - 1] = seenMark; sharedQ[psp++] = idx - 1; }
+						if (lx + 1 < bw && sharedPocket[idx + 1] === myStamp && sharedExt[idx + 1] !== myStamp && sharedVisit[idx + 1] !== seenMark) { sharedVisit[idx + 1] = seenMark; sharedQ[psp++] = idx + 1; }
+						if (ly > 0 && sharedPocket[idx - bw] === myStamp && sharedExt[idx - bw] !== myStamp && sharedVisit[idx - bw] !== seenMark) { sharedVisit[idx - bw] = seenMark; sharedQ[psp++] = idx - bw; }
+						if (ly + 1 < bh && sharedPocket[idx + bw] === myStamp && sharedExt[idx + bw] !== myStamp && sharedVisit[idx + bw] !== seenMark) { sharedVisit[idx + bw] = seenMark; sharedQ[psp++] = idx + bw; }
+					}
+					if (allHigher) {
+						for (let k = 0; k < pocketLen; k++) {
+							const idx = sharedPocketList[k], lx = idx % bw, ly = (idx - lx) / bw;
+							const fIdx = (ly + 1) * W + (lx + 1);
+							field[fIdx] = 1;
+							refined[fIdx] = 1;
+							sharedActiveGps[activeLen++] = (by0 + ly) * w + (bx0 + lx);
 						}
 					}
-				} else if (inside && touchesOther && !higherNeighbor && extRid >= 0 && isAA[gp]) {
-					const er = regions[extRid].r, eg = regions[extRid].g, eb = regions[extRid].b;
+				}
+			}
+		}
+
+		if (underSteps > 0) {
+			const safeCover = gp => {
+				const nr = regionOfPixel[gp];
+				if (!(nr >= 0 && orderRank[nr] > rankFloor)) return false;
+				const x = gp % w, y = (gp - x) / w;
+				if (x > 0) { const r2 = regionOfPixel[gp - 1]; if (stampBuf[gp - 1] !== myStamp && !(r2 >= 0 && orderRank[r2] > rankFloor)) return false; }
+				if (x + 1 < w) { const r2 = regionOfPixel[gp + 1]; if (stampBuf[gp + 1] !== myStamp && !(r2 >= 0 && orderRank[r2] > rankFloor)) return false; }
+				if (y > 0) { const r2 = regionOfPixel[gp - w]; if (stampBuf[gp - w] !== myStamp && !(r2 >= 0 && orderRank[r2] > rankFloor)) return false; }
+				if (y + 1 < h) { const r2 = regionOfPixel[gp + w]; if (stampBuf[gp + w] !== myStamp && !(r2 >= 0 && orderRank[r2] > rankFloor)) return false; }
+				return true;
+			};
+			let fStart = 0, fEnd = activeLen;
+			for (let st = 0; st < underSteps; st++) {
+				const curEnd = fEnd;
+				for (let i = fStart; i < curEnd; i++) {
+					const p = sharedActiveGps[i], gx = p % w, gy = (p - gx) / w;
+					if (gx > 0) {
+						const q = p - 1, qx = gx - 1 - bx0, qy = gy - by0;
+						if (qx >= 0 && qx < bw && qy >= 0 && qy < bh) {
+							const fIdx = (qy + 1) * W + (qx + 1);
+							if (field[fIdx] < 0.5 && safeCover(q)) { field[fIdx] = 1; refined[fIdx] = 1; sharedActiveGps[fEnd++] = q; }
+						}
+					}
+					if (gx + 1 < w) {
+						const q = p + 1, qx = gx + 1 - bx0, qy = gy - by0;
+						if (qx >= 0 && qx < bw && qy >= 0 && qy < bh) {
+							const fIdx = (qy + 1) * W + (qx + 1);
+							if (field[fIdx] < 0.5 && safeCover(q)) { field[fIdx] = 1; refined[fIdx] = 1; sharedActiveGps[fEnd++] = q; }
+						}
+					}
+					if (gy > 0) {
+						const q = p - w, qx = gx - bx0, qy = gy - 1 - by0;
+						if (qx >= 0 && qx < bw && qy >= 0 && qy < bh) {
+							const fIdx = (qy + 1) * W + (qx + 1);
+							if (field[fIdx] < 0.5 && safeCover(q)) { field[fIdx] = 1; refined[fIdx] = 1; sharedActiveGps[fEnd++] = q; }
+						}
+					}
+					if (gy + 1 < h) {
+						const q = p + w, qx = gx - bx0, qy = gy + 1 - by0;
+						if (qx >= 0 && qx < bw && qy >= 0 && qy < bh) {
+							const fIdx = (qy + 1) * W + (qx + 1);
+							if (field[fIdx] < 0.5 && safeCover(q)) { field[fIdx] = 1; refined[fIdx] = 1; sharedActiveGps[fEnd++] = q; }
+						}
+					}
+				}
+				if (fEnd === curEnd) break;
+				fStart = curEnd;
+			}
+			activeLen = fEnd;
+		}
+
+		const sparse = activeLen * 8 < bw * bh;
+		const cr = reg.r, cg = reg.g, cb = reg.b;
+		const refineAt = (lx, ly) => {
+			const gx = bx0 + lx, gy = by0 + ly, gp = gy * w + gx;
+			const fIdx = (ly + 1) * W + (lx + 1);
+			const inside = field[fIdx] >= 0.5;
+			let touchesOther = false, touchesOur = false, extRid = -1, higherNeighbor = false;
+			if (gx > 0) {
+				if (lx > 0 && field[fIdx - 1] >= 0.5) touchesOur = true;
+				else { touchesOther = true; const nr = regionOfPixel[gp - 1]; if (nr >= 0) { extRid = nr; if (orderRank[nr] > rankFloor) higherNeighbor = true; } }
+			}
+			if (gx + 1 < w) {
+				if (lx + 1 < bw && field[fIdx + 1] >= 0.5) touchesOur = true;
+				else { touchesOther = true; const nr = regionOfPixel[gp + 1]; if (nr >= 0) { extRid = nr; if (orderRank[nr] > rankFloor) higherNeighbor = true; } }
+			}
+			if (gy > 0) {
+				if (ly > 0 && field[fIdx - W] >= 0.5) touchesOur = true;
+				else { touchesOther = true; const nr = regionOfPixel[gp - w]; if (nr >= 0) { extRid = nr; if (orderRank[nr] > rankFloor) higherNeighbor = true; } }
+			}
+			if (gy + 1 < h) {
+				if (ly + 1 < bh && field[fIdx + W] >= 0.5) touchesOur = true;
+				else { touchesOther = true; const nr = regionOfPixel[gp + w]; if (nr >= 0) { extRid = nr; if (orderRank[nr] > rankFloor) higherNeighbor = true; } }
+			}
+
+			if (!inside && touchesOur) {
+				const myRid = regionOfPixel[gp];
+				if (myRid >= 0 && orderRank[myRid] > rankFloor) {
+					refined[fIdx] = 0.82;
+				} else if (myRid >= 0 && isAA[gp]) {
+					const er = regions[myRid].r, eg = regions[myRid].g, eb = regions[myRid].b;
 					const vx = cr - er, vy = cg - eg, vz = cb - eb, v2 = vx * vx + vy * vy + vz * vz;
 					if (v2 > 1e-4) {
 						const alpha = ((linR[gp] - er) * vx + (linG[gp] - eg) * vy + (linB[gp] - eb) * vz) / v2;
-						refined[fIdx] = Math.max(0.51, Math.min(0.98, alpha));
+						refined[fIdx] = Math.max(0.02, Math.min(0.49, alpha));
+					}
+				}
+			} else if (inside && touchesOther && !higherNeighbor && extRid >= 0 && isAA[gp]) {
+				const er = regions[extRid].r, eg = regions[extRid].g, eb = regions[extRid].b;
+				const vx = cr - er, vy = cg - eg, vz = cb - eb, v2 = vx * vx + vy * vy + vz * vz;
+				if (v2 > 1e-4) {
+					const alpha = ((linR[gp] - er) * vx + (linG[gp] - eg) * vy + (linB[gp] - eb) * vz) / v2;
+					refined[fIdx] = Math.max(0.51, Math.min(0.98, alpha));
+				}
+			}
+		};
+
+		let touchedLen = 0, activeCellsLen = 0;
+		if (sparse) {
+			const vMark = ++visitCounter;
+			for (let i = 0; i < activeLen; i++) {
+				const p = sharedActiveGps[i], baseLx = (p % w) - bx0, baseLy = ((p / w) | 0) - by0;
+				for (let dy = -1; dy <= 1; dy++) {
+					const ly = baseLy + dy;
+					if (ly < 0 || ly >= bh) continue;
+					for (let dx = -1; dx <= 1; dx++) {
+						const lx = baseLx + dx;
+						if (lx < 0 || lx >= bw) continue;
+						const fIdx = (ly + 1) * W + (lx + 1);
+						if (sharedVisit[fIdx] !== vMark) {
+							sharedVisit[fIdx] = vMark;
+							sharedTouched[touchedLen++] = fIdx;
+							refineAt(lx, ly);
+						}
 					}
 				}
 			}
+			const cMark = ++visitCounter;
+			for (let i = 0; i < touchedLen; i++) {
+				const fIdx = sharedTouched[i];
+				if (refined[fIdx] < 0.5) continue;
+				const vx = fIdx % W, vy = (fIdx - vx) / W;
+				const cy0 = vy > 0 ? vy - 1 : 0, cy1 = vy <= H - 2 ? vy : H - 2;
+				const cx0 = vx > 0 ? vx - 1 : 0, cx1 = vx <= W - 2 ? vx : W - 2;
+				for (let cy = cy0; cy <= cy1; cy++) {
+					for (let cx = cx0; cx <= cx1; cx++) {
+						const cIdx = cy * W + cx;
+						if (sharedVisit[cIdx] !== cMark) {
+							sharedVisit[cIdx] = cMark;
+							sharedActiveCells[activeCellsLen++] = cIdx;
+						}
+					}
+				}
+			}
+			if (activeCellsLen <= 64) {
+				for (let i = 1; i < activeCellsLen; i++) {
+					const v = sharedActiveCells[i];
+					let j = i - 1;
+					while (j >= 0 && sharedActiveCells[j] > v) { sharedActiveCells[j + 1] = sharedActiveCells[j]; j--; }
+					sharedActiveCells[j + 1] = v;
+				}
+			} else {
+				sharedActiveCells.subarray(0, activeCellsLen).sort();
+			}
+		} else {
+			for (let ly = 0; ly < bh; ly++) for (let lx = 0; lx < bw; lx++) refineAt(lx, ly);
 		}
 
-		const rings = extractContours(refined, bw, bh, bx0, by0, 0.5);
+		const rings = extractContours(refined, bw, bh, bx0, by0, 0.5, sparse ? sharedActiveCells : null, activeCellsLen);
+
+		if (sparse) {
+			for (let i = 0; i < activeLen; i++) {
+				const p = sharedActiveGps[i], lx = (p % w) - bx0 + 1, ly = ((p / w) | 0) - by0 + 1;
+				const fIdx = ly * W + lx;
+				field[fIdx] = 0;
+				refined[fIdx] = 0;
+			}
+			for (let i = 0; i < touchedLen; i++) {
+				const fIdx = sharedTouched[i];
+				field[fIdx] = 0;
+				refined[fIdx] = 0;
+			}
+		} else {
+			field.fill(0, 0, gridLen);
+			refined.fill(0, 0, gridLen);
+		}
+
 		if (!rings.length) return null;
 		let minX = w, minY = h, maxX = 0, maxY = 0;
 		for (const ring of rings) {
@@ -1400,8 +1965,8 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 
 	report(1);
 	const defsMarkup = defs.length ? `<defs>${defs.join('')}</defs>` : '';
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" data-rapier-traced="1">${defsMarkup}${svgElements.join('')}</svg>`;
-	return {svg, shapes: drawShapes, width: w, height: h, stats: {colors: K, shapes: svgElements.length, gradients: defs.length, mode: 'color', ...(modeKind && {kind: modeKind, size: modeSize})}};
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${origW}" height="${origH}" data-rapier-traced="1">${defsMarkup}${svgElements.join('')}</svg>`;
+	return {svg, shapes: drawShapes, width: origW, height: origH, stats: {colors: K, shapes: svgElements.length, gradients: defs.length, mode: 'color', ...(modeKind && {kind: modeKind, size: modeSize})}};
 }
 
 export function traceRgbaToSvg(rgba, width, height, options = {}, onProgress = null) {

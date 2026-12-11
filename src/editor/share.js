@@ -110,7 +110,13 @@ async function _rapierPortableChoices(source, options = {}) {
   const optional = new Set(['rapier-builtin-plugins', ...groups.map(group => group.element)]);
   const payloads = _rapierUniquePayloads(Array.from(document.body.children).filter(row => row.tagName === 'SCRIPT' &&
     _RAPIER_PORTABLE_PAYLOAD_TYPES.has(row.type) && row.id !== 'rapier-apps-runtime' && row.id !== 'rapier-first-paint-runtime' &&
-    !optional.has(row.id) && !/^rapier-(?:part|plugin)-/.test(row.id))).map(row => row.outerHTML);
+    !optional.has(row.id) && !/^rapier-(?:part|plugin)-/.test(row.id))).map(row => {
+    if (!row.hasAttribute?.('inert') && !row.hasAttribute?.('aria-hidden')) return row.outerHTML;
+    const copy = row.cloneNode(true);
+    copy.removeAttribute('inert');
+    copy.removeAttribute('aria-hidden');
+    return copy.outerHTML;
+  });
   let historyPart = '', agentMissing = false;
   const absentBaseIds = [], absentContent = [];
   const localOnly = typeof RapierParts !== 'undefined' && Boolean(RapierParts.sealed?.() ||
@@ -437,21 +443,29 @@ function _rapierRenderPageReturn() {
 	status.textContent = _rapierPageReturn.message || 'send this document back to the agent who gave you this page';
 }
 const _rapierQuote = {held: null};
-function _rapierQuoteHold() {
+function _rapierQuoteHold(fallback = null) {
 	_rapierQuote.held = null;
 	const metadata = _rapierGetDocumentMetadata();
 	if (metadata.docKind !== 'markdown') return;
 	const exact = _rapierResolveExactCanonicalSelection() || _rapierQuoteWiden() && _rapierResolveExactCanonicalSelection();
-	if (!exact) return;
 	const source = _rapierGetCanonicalText();
-	if (source.length !== exact.canonicalLength) return;
+	const {frontmatter, bodyOffset} = RapierMarkdownSpec.splitOpeningFrontmatter(source);
+	if (!exact || source.length !== exact.canonicalLength) {
+		const excerpt = String(fallback?.text || '').trim();
+		if (!excerpt) return;
+		_rapierQuote.held = {authority: String(rapier.identity.authority || ''), revision: Number(rapier.revision.settled || 0),
+			generation: Number(rapier.revision.generation || 0),
+			markdown: (frontmatter ? _rapierQuoteLook(frontmatter) : '') + excerpt, picture: fallback?.picture || null,
+			name: _rapierExportStem(metadata.filename)};
+		return;
+	}
 	const plan = _rapierPlanCompleteExcerpt(exact, rapier.semantic.facts, rapier.semantic.index);
 	const excerpt = (plan && _rapierMaterializeCompleteExcerpt(exact, plan, source)?.excerpt) || source.slice(exact.start, exact.end);
 	if (!excerpt.trim()) return;
-	const {frontmatter, bodyOffset} = RapierMarkdownSpec.splitOpeningFrontmatter(source);
 	const selection = window.getSelection(), range = selection?.rangeCount ? selection.getRangeAt(0) : null;
 	_rapierQuote.held = {authority: exact.authority, revision: exact.revision, generation: exact.generation,
-		markdown: (frontmatter && exact.start >= bodyOffset ? _rapierQuoteLook(frontmatter) : '') + excerpt, picture: _rapierQuotePicture(range),
+		markdown: (frontmatter && exact.start >= bodyOffset ? _rapierQuoteLook(frontmatter) : '') + excerpt,
+		picture: fallback?.picture || _rapierQuotePicture(range),
 		name: _rapierExportStem(metadata.filename)};
 }
 function _rapierQuoteLook(frontmatter) {

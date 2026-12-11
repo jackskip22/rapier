@@ -23,7 +23,7 @@ export const PRO_FEATURES = freeze([
 	['focus', 'Sentence focus'], ['readingTime', 'Reading time'], ['typewriter', 'Typewriter scrolling'],
 ].map(([id, name]) => ({id, name})));
 export const ANDROID_WATER_PRO_FEATURES = freeze(['video', 'pigments', 'papers', 'palettes', 'trace']);
-const converterFeatures = [['archive', 'Archive']];
+const converterFeatures = [['archive', 'Archive'], ['hdrCopies', 'HDR share copies']];
 const androidOnly = ['widget', 'icon'];
 const painting = ['video', 'palettes', 'trace', 'watercolorColors', 'watercolorBrushes', 'mixing', 'values'];
 const rapierFree = ['editor', 'notes', 'lockScreenCapture', 'draw', 'jxl', 'export', 'compare.preview'];

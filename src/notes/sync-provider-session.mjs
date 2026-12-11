@@ -9,7 +9,7 @@ import {CLOUDFLARE_SETUP_ORIGIN, CLOUDFLARE_R2_SCOPE, enableCloudflareSyncR2, re
 import {SCOPES as DRIVE_SCOPES} from './drive-oauth.mjs';
 import {SCOPES as DROPBOX_SCOPES} from './dropbox-oauth.mjs';
 import {SCOPES as ONEDRIVE_SCOPES} from './onedrive-oauth.mjs';
-import {SCOPES as GITHUB_SCOPES, beginSignIn as beginGitHubSignIn, readInstallationReturn, discoverSelectedRepository, REVOCATION as GITHUB_REVOCATION} from './github-oauth.mjs';
+import {SCOPES as GITHUB_SCOPES, beginSignIn as beginGitHubSignIn, readInstallationReturn, discoverSelectedRepository} from './github-oauth.mjs';
 import {SCOPES as ICLOUD_SCOPES, CLOUDKIT_API_ORIGIN, ICLOUD_SESSION_SECONDS, readICloudRedirect, isICloudContentOrigin} from './icloud-auth.mjs';
 import {createPlainSession} from './sync-plain-session.mjs';
 import {HISTORY_PROVIDERS} from './sync-history.mjs';
@@ -168,7 +168,7 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
    deviceInspected = true;
    if (restored.pending) {
     needsRevoke = true; locked = true; grantValid = false; stage = 'revocation-pending';
-    notice = 'provider access still needs removal. retry removing access.';
+    notice = 'rapier could not remove its access yet.';
    }
    if (restored.otherActive) throw fail('busy', 'let the current sync finish, or lock sync to stop it.');
    if (!custodyOnly && ticket !== epoch) throw fail('cancelled', 'sync stopped. your notes are kept.');
@@ -185,11 +185,12 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
    restored.binding === binding() && /^[a-f0-9]{64}$/.test(custody?.reauthorization || '')
    ? {proof: custody.reauthorization, revision: restored.revision} : null;
   deviceInspected = true; prune(); rememberDevice = restored.enabled;
-  if (restored.revocationPending && (needsRevoke || restored.revision !== coveredMarkerRevision)) {
+  if (restored.revocationPending && service === 'github' && !rows.length) await device.forget();
+  else if (restored.revocationPending && (needsRevoke || restored.revision !== coveredMarkerRevision)) {
    needsRevoke = true; locked = true; grantValid = false;
    if (restored.revocationUnresolved || !restored.revocationRecoverable && restored.revision !== coveredMarkerRevision) unresolvedRevocation = true;
    stage = 'revocation-pending';
-   notice = 'provider access still needs removal. retry removing access. a record without credentials needs action at the provider.';
+   notice = 'rapier could not remove its access yet.';
   }
   if (custodyOnly) return;
   if (ticket !== epoch) throw fail('cancelled', 'sync stopped. your notes are kept.');
@@ -239,12 +240,6 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
   return pending;
  }
  async function drainIssuances() { while (issuances.size) await Promise.allSettled([...issuances]); }
- async function holdUnconfirmed(error) {
-  if (service !== 'github' || error?.unconfirmed !== true) return;
-  needsRevoke = locked = unresolvedRevocation = true; grantValid = false;
-  announce('revocation-pending', GITHUB_REVOCATION.message);
-  await keepRevocation();
- }
  async function authority(ticket, {forceRefresh = false} = {}) {
   active(ticket);
   if (!grant || locked) throw fail('auth', 'sign in with ' + who + ' first.');
@@ -265,7 +260,6 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
     try { refreshed = native ? await native.refresh(previous) : await client.refresh({refreshToken: previous.refreshToken}); }
     catch (error) {
      if (native) { needsRevoke ||= native.pending(); locked ||= needsRevoke; throw error; }
-     await holdUnconfirmed(error);
      if (needsRevoke) throw error;
      if (issued || ['auth', 'permission', 'scopes', 'response'].includes(error?.code)) {
       active(ticket); await keepDevice(ticket);
@@ -699,12 +693,12 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
     else if (device) await device.forget();
    } catch (error) { removalError = error; }
    if (credentials.size || removalError) {
-    announce('revocation-pending', removalError?.message || 'sync stopped, but the provider has not confirmed revocation. retry removing access.');
+    announce('revocation-pending', removalError?.message || 'rapier could not remove its access yet.');
     throw fail('revoke', notice);
    }
    grant = null; grantValid = false; selectedAccountId = null; selectedRepository = null;
    if (unresolvedRevocation) {
-    needsRevoke = true; announce('revocation-pending', unrevoked || 'sync is stopped. remove this app\'s access at the provider. this device no longer has every credential needed to confirm revocation.');
+    needsRevoke = true; announce('revocation-pending', unrevoked || 'remove rapier\'s access in your ' + who + ' account settings.');
     return {revoked: false, actionRequired: true, message: notice};
    }
    needsRevoke = false;
@@ -928,7 +922,7 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
    announce('signing-in');
    const client = token ? null : oauth(undefined, custody); let received;
    try { received = token || await ownIssuance(() => { active(ticket); return client.exchange({code, verifier: pending.verifier}); }); }
-   catch (error) { await holdUnconfirmed(error); if (issued && !needsRevoke) await keepFailedSignIn(); throw error; }
+   catch (error) { if (issued && !needsRevoke) await keepFailedSignIn(); throw error; }
    finally { client?.pause(); }
    grantValid = false; grant = capture(received, registration, service, family);
    active(ticket);
@@ -1040,7 +1034,7 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
   plainDrivePicker() { return run(async ticket => {
    if (native) throw fail('unavailable', 'Sign in at rapier.website.');
    const kept = await current(ticket);
-   if (service !== 'drive') throw fail('connection', 'connect plain files on Google Drive first.');
+   if (service !== 'drive') throw fail('connection', 'choose google drive in sync first.');
    return plainRun(ticket, kept.place, async (_plain, store) => {
     const folderId = await store.folderId(); active(ticket);
     return Object.freeze({folderId, accessToken: grant.accessToken});

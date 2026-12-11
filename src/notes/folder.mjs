@@ -752,7 +752,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				if (stale) {
 					if (options.settleByAncestry === true && !undo && ledger && proved && ledgerSettledBy(proved, ledger, text, admitted)) throw fail('notes_settled', 'The note\u2019s history already holds this window\u2019s saved acts.');
 					if (undo || options.canonical || !ledger && expectedLedgers.length) throw fail('notes_changed', 'The note changed since its exact source and history were read.');
-					if (proved && text === proved.text) throw fail('notes_changed', 'The note changed since its exact source and history were read.');
+					if (proved && text === proved.text) { result = {ledger: proved.ledger, manifest, unchanged: true}; return {index, historyPreparation: history}; }
 					const stem = destination.replace(/\.[^./\\]*$/, ''), ext = destination.slice(stem.length);
 					const names = [...new Set([...files, ...Object.keys(index.notes)])];
 					const keptName = isCodeFile(destination) ? codeFileName(stem + ' kept' + ext, names, {ascii: store.ascii}) : noteFileName(stem + ' kept', names, {ascii: store.ascii});

@@ -102,7 +102,7 @@ function _rapierWaterCarried(key, value) {
 	const order = globalThis.RapierWatercolorOrder;
 	if (key === 'pigment') return typeof value === 'string' ? order.watercolorCarriedColors(_rapierWaterAllPigments(), host).has(value) : !value?.finish;
 	if (key === 'brush') {
-		const own = typeof _rapierWaterOwn === 'function' && _rapierWaterOwn().some(row => row.id === value);
+		const own = typeof value === 'string' && value.startsWith('water/own-');
 		return own || (typeof value === 'string' && order.watercolorCarriedBrushes(_rapierWaterAllBrushes(), host).has(value));
 	}
 	return true;

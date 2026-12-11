@@ -3108,7 +3108,7 @@ function _rapierDrawLowerFiguresOrFault(figures, existing = [], direction = 'dow
 		const auto = ['x', 'y', 'w', 'h'].every(field => figure[field] == null);
 		let shape;
 		if (kind === 'text') {
-			if (typeof figure.text !== 'string' || !figure.text) return fault(index, 'text', 'the words, a nonempty string');
+			if (typeof figure.text !== 'string' || !figure.text) return fault(index, 'text', 'the words, a nonempty string (kind "text" uses text, not label)');
 			for (const field of ['x', 'y']) if (!auto && !_rapierDrawSpatial(figure[field])) return fault(index, field, 'a number within 65536, or omit all coordinates for layout');
 			shape = { id, recognized: 'text', geom: { cx: auto ? 0 : figure.x, cy: auto ? 0 : figure.y }, label: figure.text };
 			byId.set(id, [shape.geom.cx, shape.geom.cy]);

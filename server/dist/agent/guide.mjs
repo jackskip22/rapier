@@ -31,8 +31,7 @@ are not document ids.
 For “make me a CV” or a menu, invitation, lesson, social card, brief, recipe or poster,
 start with a clear heading, short paragraphs and compact two- or three-column
 Markdown tables. Keep every word as editable text. Use original SVG document objects
-for the design: read guide:"draw", then edit the rapier-draw fence. document.draw is
-its existing owner. Avoid text baked into pictures, fixed page-sized canvases (a page,
+for the design: read guide:"draw", then edit the rapier-draw fence. Avoid text baked into pictures, fixed page-sized canvases (a page,
 below, is the one exception) and remote assets. A person can move and resize these objects in the document.
 Put an md-layout:v1 comment on the next line after a drawing fence, or on the same
 line after an ordinary Markdown image. For example, width=30% wrap=around x=100% y=0em. Leave space for words at 390 px. Check the
@@ -293,6 +292,10 @@ Use a rapier-draw fence with id and alt on its opening line and JSON {figures:[.
 
 Figures use kind, not type: rect, ellipse, circle, triangle, diamond, hexagon,
 cylinder, subroutine, asymmetric, text, line, arrow, group or paint.
+Shapes use id and label, kind "text" uses text (not label), kind "group" uses title
+and members, and arrows or lines use from and to. Colors (fill, stroke, border on
+shapes, color on lines or arrows) use green, red, blue, gold, purple or #rrggbb.
+Coordinates use x, y, w and h (or omit all four for automatic layout).
 In the document the person drags its boxes and retypes labels. Read the block again
 before changing it.
 Vector figures can omit coordinates for automatic layout. direction is down,

@@ -276,7 +276,7 @@
 		const body = make('div', 'rapier-jxl-view__body');
 		const pick = make('label', 'settings-action-btn rapier-jxl-view__pick'), input = make('input'), pickText = C.pickLabel(make('span'));
 		pick.append(pickText, input);
-		input.type = 'file'; input.accept = 'image/*,video/*,.jxl,.exr,.hdr'; input.multiple = true;
+		input.type = 'file'; input.accept = 'image/*,video/*,.jxl,.exr,.hdr,.dng'; input.multiple = true;
 		const group = make('div', 'theme-switcher theme-switcher--joined theme-switcher--onoff');
 		group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', 'Quality');
 		const modes = Object.keys(C.QUALITY).map(mode => {
@@ -402,6 +402,7 @@
 	}
 	function finishPicture(row, blob) {
 		if (row.removed || row.owner !== view) return;
+		if (row.file && undrawable(row.file) && row.thumb) void row.thumb.finish(blob);
 		if (row.file?._rapierAutoSave && (hasWaitingRows(row.owner) || row.owner.batchPending)) return;
 		if (!row.owner.showing) showPicture(row.owner, row);
 		else void row.picture?.finish(blob);
@@ -458,6 +459,12 @@
 		of.line.hidden = !working;
 		of.count.textContent = !total ? '' : (working ? settled + ' of ' + total + ' · ' : doneCount + ' of ' + total + ' converted · ') + (doneCount ? size(before) + ' → ' + size(after) : '');
 		of.cancel.hidden = !of.running;
+		if (working && !of.follow) {
+			const words = (of.to === 'svg' ? 'Tracing ' : 'Converting ') + (total > 1 ? Math.min(settled + 1, total) + ' of ' + total : 'picture');
+			of.box ||= _rapierProgressOpen({label: words, cancel: () => of.cancel.click()});
+			of.box.set(Math.min(1, fraction), words);
+		} else if (of.box) { of.box.end(); of.box = null; }
+		if (of.box) { of.line.hidden = true; of.count.parentElement.hidden = true; } else of.count.parentElement.hidden = false;
 		of.all.hidden = liveDone < 2;
 		of.pick.toggleAttribute('data-filled', !!of.pickPicture || working);
 	}
@@ -650,13 +657,17 @@
 		self.help.textContent = '';
 		const hosted = files.every(f => f?._rapierHosted || f?._rapierAutoSave);
 		const candidates = L && self.to !== 'svg' && !hosted && !(self.side > 0 && self.side <= C.RECOMMENDED_SIDE)
-			&& files.some(f => f && f.size >= 4096 && !/^video\//.test(f.type || '') && !/\.(?:mp4|m4v|mov|webm|ogv|mkv|avi|jxl|gif|svg)$/i.test(f.name || ''));
+			&& files.some(f => f && f.size >= 4096 && !/^video\//.test(f.type || '') && !/\.(?:mp4|m4v|mov|webm|ogv|mkv|avi|jxl|gif|svg|dng)$/i.test(f.name || ''));
 		if (!candidates) { enqueue(self, files, null, 0); return; }
 		void (async () => {
-			const checks = await Promise.all(files.map(async file => {
-				const info = await L.inspectLarge(file);
-				return info ? {file, ...info} : null;
-			}));
+			const reading = _rapierProgressOpen({label: files.length > 1 ? 'Reading pictures' : 'Reading picture'});
+			let checks;
+			try {
+				checks = await Promise.all(files.map(async file => {
+					const info = await L.inspectLarge(file);
+					return info ? {file, ...info} : null;
+				}));
+			} finally { reading.end(); }
 			const large = checks.filter(Boolean);
 			if (view !== self) return;
 			if (!large.length) { enqueue(self, files, null, 0); return; }
@@ -687,7 +698,7 @@
 	function isStillRow(row) {
 		const file = row.file;
 		if (!file || row.result?.frames || row.result?.back) return false;
-		return !/^video\//.test(file.type || '') && !/\.(?:mp4|m4v|mov|webm|ogv|mkv|avi|jxl|gif|svg)$/i.test(file.name || '');
+		return !/^video\//.test(file.type || '') && !/\.(?:mp4|m4v|mov|webm|ogv|mkv|avi|jxl|gif|svg|dng)$/i.test(file.name || '');
 	}
 
 	function openRowDetails(self, row) {
@@ -757,7 +768,7 @@
 			const rawName = nameInput.value.trim().replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_');
 			if (rawName && rawName !== row.outputName) {
 				self.takenNames.delete(row.outputName.toLowerCase());
-				const withExt = rawName.replace(/\.(?:jxl|jpe?g|png|svg)$/i, '') + ext;
+				const withExt = rawName.toLowerCase().endsWith(ext) ? rawName : rawName.replace(/\.(?:jxl|jpe?g|png|svg)$/i, '') + ext;
 				row.outputName = C.outputName(withExt, self.takenNames, ext);
 				row.customName = true;
 				row.nameButton.textContent = row.outputName;
@@ -808,9 +819,12 @@
 		});
 		thumbPaint(row);
 	}
+	const undrawable = file => file.type === 'image/x-exr' || /\.(?:exr|hdr|jxr)$/i.test(file.name || '');
 	function thumbPaint(row) {
 		if (!row.thumb || !row.file) return;
-		if (row.cropPreview) void row.thumb.finish(row.cropPreview); else void row.thumb.source(row.file);
+		if (row.cropPreview) void row.thumb.finish(row.cropPreview);
+		else if (!undrawable(row.file)) void row.thumb.source(row.file);
+		else if (row.state === 'done' && row.result) void row.thumb.finish(row.result.blob);
 	}
 	function thumbHide(self, row, leaving = false) {
 		row.thumb?.close(); row.thumb = null; row.thumbImg?.remove(); row.thumbImg = null;
@@ -1188,7 +1202,7 @@
 		view.textNear?.disconnect(); view.near?.disconnect(); view.thumbsNear?.disconnect(); for (const block of view.clips) block.near?.disconnect(); view.mounted?.unmount();
 		const done = view;
 		view = null;
-		done.follow?.popup.end();
+		done.follow?.popup.end(); done.box?.end(); done.box = null;
 		clearPicture(done); done.following = null;
 		for (const row of done.rows) { row.removed = true; row.shown?.end(); thumbHide(done, row); row.results.clear(); row.result = null; }
 		for (const block of done.clips) block.shown?.end();
@@ -1308,7 +1322,7 @@
 		saveSession(view);
 		return true;
 	}
-	const defaultExt = (of, file) => of.to === 'svg' ? '.svg' : file?.type === 'image/jxl' || /\.jxl$/i.test(file?.name || '') ? '.png' : '.jxl';
+	const defaultExt = (of, file) => of.to === 'svg' ? '.svg' : file?.type === 'image/jxl' || /\.jxl$/i.test(file?.name || '') ? '.png' : /\.dng$/i.test(file?.name || '') ? '.jxl.dng' : '.jxl';
 	const selfTakenDelete = (of, name) => { if (name) of.takenNames?.delete(name.toLowerCase()); };
 	const batchPending = flag => { if (view) view.batchPending = !!flag; };
 	const say = text => { if (view) view.help.textContent = text; };

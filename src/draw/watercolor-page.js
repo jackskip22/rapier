@@ -60,7 +60,7 @@ function _rapierWatercolorPageShow() {
 	paint.addEventListener('click', () => {
 		close();
 		_rapierDrawState.painterNext = true;
-		try { rapierOpenDraw(null, 'water'); } finally { _rapierDrawState.painterNext = false; }
+		try { rapierOpenDraw( null, 'water'); } finally { _rapierDrawState.painterNext = false; }
 	});
 	document.addEventListener('keydown', escape, true);
 	document.body.append(root);

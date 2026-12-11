@@ -156,7 +156,10 @@ export const HINTS = {
   reference_missing: 'This ref is unknown here. read {as:"outline"} or read {query} again for a fresh ref.',
   document_replaced: 'The document was replaced. Read again before editing.',
   document_changed: 'The document changed since this handle was read. Read again and resend.',
-  foreground_hand_wins: 'The person is editing this range. Wait for their hand to settle, then resend the same edit.',
+  foreground_hand_wins: 'The person is editing this range (human typing wins). Wait for their hand to settle, call read for the current text and revision, then edit again.',
+  human_changed_target: 'The person edited this passage (human typing wins). Call read for the current text and revision, then edit again.',
+  whole_document_must_be_alone: 'A whole-document {text} replacement must be the only entry in changes.',
+  change_invalid: 'Each change must be {old, new}, {after, insert} or {text}.',
   invocation_key_collision: 'This operation already has a receipt. Inspect the current document before starting another operation.',
   target_changed: 'The passage changed since it was read. Read again and resend.',
   draw_surface_changed: 'The settled drawing changed. Read its current occurrence again before editing.',
@@ -166,6 +169,7 @@ export const HINTS = {
   change_missing: 'No such change. read lists changes since your last successful observation or supplied cursor.',
   compare_not_open: 'No comparison is open. Use show with target:comparison and text or an act.',
   edits_overlap: 'Two edits cover the same text. Merge them into one edit.',
+  changes_overlap: 'Two changes cover the same text. Merge them into one change.',
   batch_too_large: 'Send fewer edits in one call.',
   draw_shape_limit: 'A drawing holds 1 to 128 shapes. Send fewer.',
   draw_alt_required: 'Give alt, a short caption of the drawing.',
@@ -197,7 +201,7 @@ export const HINTS = {
   WATER_GPU_FAILED: 'The graphics device refused this Water operation. The drawing is unchanged. Reopen the editor before retrying.',
   WATER_DEVICE_LOST: 'The Water graphics device is no longer available. The drawing is unchanged. Reopen the editor before retrying.',
   paint_replay_unavailable: 'This turn cannot be replayed separately from the retained material. The current drawing is unchanged.',
-  figures_invalid: 'Read the draw guide with read {guide:"draw"}. Each figure uses kind from kinds (such as rect, diamond or arrow), id and label or from/to.',
+  figures_invalid: 'Read the draw guide with read {guide:"draw"}. Each figure uses kind from kinds (such as rect, diamond or arrow) and id, with label for shapes, text for kind "text", title and members for "group", or from/to for lines and arrows.',
   recipe_invalid: 'Send figures (see read {guide:"draw"}), or keep the recipe as read returned it.',
   changes_required: 'Pass 1 to 32 changes ({old, new}, {after, insert} or {text}), filename to rename, or note with fields.',
   text_required: 'Pass text as a string.',
@@ -5095,10 +5099,10 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       }
       const scoped = source.slice(scope.start, scope.end);
       for (const [hint, normalize] of [
-        ['line_ends', text => text.replace(/\r\n?/g, '\n')],
-        ['trailing_spaces', text => text.replace(/[ \t]+(?=\r?$)/gm, '')],
-        ['non_breaking_spaces', text => text.replace(/\u00a0/g, ' ')],
-        ['typographic_quotes', text => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"')],
+        ['The text was not found because line endings differ (CRLF vs LF). Call read and copy the exact text, then edit again.', text => text.replace(/\r\n?/g, '\n')],
+        ['The text was not found because trailing spaces differ. Call read and copy the exact text, then edit again.', text => text.replace(/[ \t]+(?=\r?$)/gm, '')],
+        ['The text was not found because non-breaking spaces differ. Call read and copy the exact text, then edit again.', text => text.replace(/\u00a0/g, ' ')],
+        ['The text was not found because quote characters differ (curly vs straight quotes). Call read and copy the exact text, then edit again.', text => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"')],
       ]) if (needle && normalize(scoped).includes(normalize(needle))) {facts.hint = hint; break;}
     }
     return failure(reason, 'conflict', {...facts, context: textContext(source, start, end, 1800, offset => lines.number(offset))});
@@ -5254,7 +5258,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (input.cursor) {
       const held = lookup('cursors', input.cursor, who);
       if (held.outcome) return held;
-      if (held.kind !== 'text-surface' || held.textRevision !== info.revision || held.digest !== sourceDigest()) return surfaceFailure('revision_changed', source, input, {}, targets);
+      if (held.kind !== 'text-surface' || held.textRevision !== info.revision || held.digest !== sourceDigest()) return surfaceFailure('revision_changed', source, input, {hint: 'The document changed while reading. Call read without cursor for the current text and revision.'}, targets);
       if (query !== undefined && query !== held.query)
         return failure('cursor_options_conflict','invalid');
       start = held.start; end = held.end; offset = held.offset;
@@ -5423,8 +5427,8 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       const targetRef = got.resolved === true && typeof got.note_ref === 'string' && got.note_ref ? got.note_ref : input.note;
       const read = noteReads.get(ownerOf(who) + '\u0000' + targetRef) || noteReads.get(ownerOf(who) + '\u0000' + input.note);
       if (!read) return failure('notes_read_required', 'refused');
-      const revision = sha256(got.text), quoted = (failed, plan) => read.source === revision ? surfaceFailure(failed, got.text, input, plan) : failure(failed, 'conflict');
-      if (input.revision !== revision) return {...quoted('revision_changed'), revision};
+      const revision = sha256(got.text), quoted = (failed, plan) => read.source === revision ? surfaceFailure(failed, got.text, input, plan) : failure(failed, 'conflict', plan?.hint ? {hint: plan.hint} : {});
+      if (input.revision !== revision) return {...quoted('revision_changed', {hint: 'The Note changed since that revision. Call read {note} for the current text and revision, then edit again.'}), revision};
       let fieldValues = null;
       if (input.fields) {
         const schema = getOperation('notes.set').inputSchema;
@@ -5438,6 +5442,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       }
       input = sameLineEndings(input, got.text);
       const plan = planTextChanges(got.text, input.changes);
+      if (plan.reason && ['changes_required', 'whole_document_must_be_alone', 'change_invalid', 'scope_conflict', 'changes_overlap'].includes(plan.reason)) return failure(plan.reason, 'invalid', {revision, ...(plan.index !== undefined ? {index: plan.index} : {})});
       if (plan.reason) return {...quoted(plan.reason, plan), revision};
       const sharedTurn = fieldValues ? (input.turn_id || mintId('turn_')) : input.turn_id;
       const result = await notesWrite({target: {kind: 'note', note_ref: targetRef}, text: plan.text, turn_id: sharedTurn, label: input.label}, who, context);
@@ -5469,6 +5474,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       hint: 'old must be existing text. To insert, use {after, insert} (after:"" in an empty document). To replace everything, use {text}.'});
     const moved = input.revision !== surfaceRevision(projection), plan = moved ? untouchedTextPlan(input, projection, targets, who) : planTextChanges(source, input.changes, targets);
     if (!plan) return surfaceFailure('revision_changed', source, input, {}, targets);
+    if (plan.reason && ['changes_required', 'whole_document_must_be_alone', 'change_invalid', 'scope_conflict', 'changes_overlap'].includes(plan.reason)) return failure(plan.reason, 'invalid', {revision: surfaceRevision(projection), ...(plan.index !== undefined ? {index: plan.index} : {})});
     if (plan.reason) return surfaceFailure(plan.reason, source, input, plan, targets);
     const compiled = await compileTextPlan(projection, plan, who, context);
     if (compiled.outcome) return compiled;

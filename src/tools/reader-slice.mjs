@@ -74,7 +74,7 @@ function emit(kept, rewrite = () => null) {
 	return parts.join('\n');
 }
 
-export function link({own, pools, forbid = []}) {
+export function link({own, pools, forbid = [], effects = () => false, names = []}) {
 	const ownAst = acorn.parse(own, {ecmaVersion: 'latest', sourceType: 'script', locations: true});
 	const ownLexical = lexicalBindings(ownAst);
 	const ownScope = ownLexical.scopes.get(ownAst.body[0]) ? (() => { let s = ownLexical.scopes.get(ownAst.body[0]); while (s.parent) s = s.parent; return s; })() : null;
@@ -86,12 +86,14 @@ export function link({own, pools, forbid = []}) {
 		if (!ownLexical.isReference(node) || ownLexical.bindingAt(node.name, node)) continue;
 		if (index.has(node.name)) { roots.add(index.get(node.name)); if (!wanted.has(node.name)) wanted.set(node.name, true); }
 	}
+	for (const name of names) if (index.has(name)) roots.add(index.get(name));
+	for (const pool of pools) for (const unit of pool.units) if (!unit.names.length && effects(unit)) roots.add(unit);
 	for (const pool of pools) for (const [name, owners] of pool.free) if (!ownNames.has(name) && index.has(name) && index.get(name).pool !== pool) for (const owner of owners) owner.edges.add(index.get(name));
 	const kept = reach(roots, unit => unit.names.some(name => ownNames.has(name)));
 	const forbidden = new Set(forbid);
 	for (const unit of kept) for (const name of unit.names) if (forbidden.has(name)) {
 		const through = [...kept].filter(other => other.edges.has(unit)).map(other => other.names.join(',') || '(statement)');
-		throw new Error('Reader link: ' + name + ' (the editor\'s state or interface) is reached through ' + through.slice(0, 6).join(', ') + '. Declare the name in the reader\'s own code or break the edge.');
+		throw new Error('Link: ' + name + ' (a unit this profile must not carry) is reached through ' + through.slice(0, 6).join(', ') + '. Declare the name in the profile\'s own code or break the edge.');
 	}
 	const ordered = [...kept].sort((a, b) => a.order - b.order || a.start - b.start);
 	const readNames = new Set();

@@ -11,7 +11,7 @@ export const REVOKE_ENDPOINT = null;
 const GITHUB_AUTH_RESPONSE_BYTES = 16 * 1024;
 export const REVOCATION = Object.freeze({revoked: false, actionRequired: true,
 	url: 'https://github.com/settings/apps/authorizations',
-	message: 'this device signed out. remove rapier sync in github’s authorized apps settings to finish revoking access.'});
+	message: 'signed out. remove Rapier Sync in GitHub’s authorized apps settings too.'});
 
 export function assertGitHubRegistration(options) {
 	publicOptions(options);
@@ -64,8 +64,7 @@ export function createOAuthClient(options = {}) {
 	const http = createHTTP(options);
 	let attempt = 0;
 	const pause = () => { attempt++; http.pause(); };
-	const unconfirmed = () => fail('authorization_unconfirmed', 'GitHub may have authorized the app, but its reply was not confirmed. ' + REVOCATION.message,
-		{unconfirmed: true, revoked: false, action: REVOCATION});
+	const unconfirmed = () => fail('authorization_unconfirmed', 'GitHub did not finish signing in. sign in again.');
 	async function exchangeAt(endpoint, fields) {
 		http.check();
 		let response, body;

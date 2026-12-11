@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {crc32} from '../images/crc32.mjs';
+import {previewOf} from './dng.mjs';
+
 const videoFile = file => /^video\//.test(file.type) || /\.(?:mp4|m4v|mov|webm|ogv|mkv|avi)$/i.test(file.name || '');
 
 function firstFrame(url, signal) {
@@ -28,6 +31,26 @@ function firstFrame(url, signal) {
 	});
 }
 
+async function hdrPicture(images, bytes, signal) {
+	const {width, height, data} = await images.codec('decode', bytes, {format: 'uint16', unpremultiplyAlpha: true, maxPixels: 268435456,
+		colorSpace: {space: 'rgb', primaries: 'rec2020', transferFunction: 'pq'}}, {signal});
+	const row = width * 8 + 1, raw = new Uint8Array(row * height);
+	for (let y = 0; y < height; y++) for (let x = 0, at = y * row + 1, from = y * width * 4; x < width * 4; x++, at += 2) {
+		const value = data[from + x]; raw[at] = value >> 8; raw[at + 1] = value & 255;
+	}
+	const idat = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+	signal.throwIfAborted();
+	const chunk = (name, body) => {
+		const out = new Uint8Array(body.length + 12), view = new DataView(out.buffer);
+		view.setUint32(0, body.length); for (let i = 0; i < 4; i++) out[4 + i] = name.charCodeAt(i); out.set(body, 8);
+		view.setUint32(8 + body.length, crc32(out.subarray(4, 8 + body.length)));
+		return out;
+	};
+	const ihdr = new Uint8Array(13), head = new DataView(ihdr.buffer);
+	head.setUint32(0, width); head.setUint32(4, height); ihdr[8] = 16; ihdr[9] = 6;
+	return new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('cICP', new Uint8Array([9, 16, 0, 1])), chunk('IDAT', idat), chunk('IEND', new Uint8Array(0))], {type: 'image/png'});
+}
+
 export function createPicture(update) {
 	let current = null, active = null, waiting = null, closed = false;
 	const notify = value => { try { update(value); } catch (_) {} };
@@ -46,9 +69,16 @@ export function createPicture(update) {
 				const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
 				jxl = head[0] === 0xff && head[1] === 0x0a || [0, 0, 0, 12, 74, 88, 76, 32, 13, 10, 135, 10].every((v, i) => head[i] === v);
 			}
+			const head = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+			if (!jxl && (head[0] === 0x49 && head[1] === 0x49 && head[2] === 42 || head[0] === 0x4D && head[1] === 0x4D && head[3] === 42)) {
+				const preview = previewOf(new Uint8Array(await blob.arrayBuffer()));
+				if (preview) blob = new Blob([preview], {type: 'image/jpeg'});
+			}
 			if (jxl) {
-				if (!await images.whenJxlDisplayKnown()) blob = await images.previewBlob(new Uint8Array(await blob.arrayBuffer()), {signal, maxPixels: 268435456});
-				else if (blob.type !== 'image/jxl') blob = new Blob([blob], {type: 'image/jxl'});
+				if (!await images.whenJxlDisplayKnown()) {
+					const bytes = new Uint8Array(await blob.arrayBuffer());
+					blob = globalThis.RapierImageAssets.inspectJPEGXL(bytes).hdr ? await hdrPicture(images, bytes, signal) : await images.previewBlob(bytes, {signal, maxPixels: 268435456});
+				} else if (blob.type !== 'image/jxl') blob = new Blob([blob], {type: 'image/jxl'});
 			}
 			signal.throwIfAborted();
 			url = URL.createObjectURL(blob);

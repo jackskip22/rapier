@@ -13,7 +13,7 @@ const digest = async bytes => hex(await crypto.subtle.digest('SHA-256', bytes));
 const fail = (code, message) => Object.assign(new Error(message), {code});
 const DEVICE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
-export const PLAIN_DETAIL = 'not private: one markdown file per note in this folder. any app or person with access to the folder can read and change them.';
+export const PLAIN_DETAIL = 'This will sync notes and settings in Rapier.';
 
 export async function syncPlainFiles({folder, store, base, device, other, listing, guard = () => {}, now = Date.now}) {
 	if (!folder || !store || !base || typeof base.read !== 'function' || typeof base.write !== 'function') throw fail('config', 'plain-file sync needs a folder, a store and its agreed base.');

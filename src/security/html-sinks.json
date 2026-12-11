@@ -590,12 +590,14 @@
 				"reason": "chevron.innerHTML is _rapierCommandIconMarkup('chevron-down'), a constant icon from the editor's own icon table; no document text."
 			}
 		},
-		"editor/sheets.js": {
+		"editor/field-dialog.js": {
 			"_openFieldDialog": {
 				"count": 1,
 				"kind": "static-template",
 				"reason": "Dialog markup is built with _escHtml/_escAttr escaping every interpolated field label/value/placeholder."
-			},
+			}
+		},
+		"editor/sheets.js": {
 			"_openLinkDialog": {
 				"count": 1,
 				"kind": "static-template",

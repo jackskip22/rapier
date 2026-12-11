@@ -104,7 +104,7 @@ export const PROVIDER_ORIGINS = Object.freeze({
 	github: Object.freeze(['https://api.github.com']),
 	icloud: Object.freeze(['https://api.apple-cloudkit.com', 'https://*.icloud-content.com']),
 	drive: Object.freeze(['https://oauth2.googleapis.com', 'https://www.googleapis.com']),
-	onedrive: Object.freeze(['https://login.microsoftonline.com', 'https://graph.microsoft.com', 'https://*.files.1drv.com', 'https://*.sharepoint.com', 'https://api.onedrive.com']),
+	onedrive: Object.freeze(['https://login.microsoftonline.com', 'https://graph.microsoft.com', 'https://*.files.1drv.com', 'https://*.sharepoint.com', 'https://*.microsoftpersonalcontent.com', 'https://api.onedrive.com']),
 	dropbox: Object.freeze(['https://api.dropboxapi.com', 'https://content.dropboxapi.com', 'https://notify.dropboxapi.com']),
 });
 export function providerConnectOrigins({registrations = OTHER_SYNC, listed = []} = {}) {

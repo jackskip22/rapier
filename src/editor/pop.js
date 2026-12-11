@@ -26,6 +26,7 @@ _rapierPopArrangeAll(document);
 
 const _rapierProgressOpen = (() => {
 	const rows = new Set(), following = new Set();
+	let lastShownEnd = -Infinity;
 	let element = null, returnFocus = null;
 	const restoreFocus = () => _rapierModalReturnFocus(returnFocus);
 	function paint() {
@@ -59,7 +60,9 @@ const _rapierProgressOpen = (() => {
 			bar.setAttribute('aria-labelledby', words.id);
 			bar.className = 'rapier-progress__bar'; bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100');
 			line.append(words); element.append(line, bar);
-			(document.getElementById('toast-root') || document.body).append(element);
+			const root = document.getElementById('toast-root');
+			(root || document.body).append(element);
+			if (root && !document.querySelector('dialog[open][role="alertdialog"]:modal')) root.setAttribute('data-rapier-centered', '');
 		}
 		const label = element.querySelector('.rapier-progress__label'), bar = element.querySelector('.rapier-progress__bar');
 		if (label.textContent !== row.label) label.textContent = row.label;
@@ -78,7 +81,7 @@ const _rapierProgressOpen = (() => {
 			element.querySelector('.rapier-progress__row').append(next);
 			if (ownedFocus) next.focus({preventScroll: true});
 		}
-		const known = typeof row.fraction === 'number';
+		const known = typeof row.fraction === 'number' && row.fraction > 0;
 		bar.toggleAttribute('data-running', !known);
 		if (known) { bar.setAttribute('aria-valuenow', String(Math.round(row.fraction * 100))); bar.style.setProperty('--rapier-progress', String(row.fraction)); }
 		else { bar.removeAttribute('aria-valuenow'); bar.style.removeProperty('--rapier-progress'); }
@@ -86,9 +89,10 @@ const _rapierProgressOpen = (() => {
 	function open({label = '', after = 0, cancel = null, leaves = false} = {}) {
 		const row = {label: String(label), cancel: typeof cancel === 'function' ? cancel : null, fraction: null, timer: 0};
 		const show = () => { row.timer = 0; rows.add(row); paint(); };
-		if (after > 0) row.timer = setTimeout(show, after); else show();
+		const wait = performance.now() - lastShownEnd < 400 ? 0 : Math.min(Number(after) || 0, 150);
+		if (wait > 0) row.timer = setTimeout(show, wait); else show();
 		if (leaves && row.cancel) following.add(row);
-		row.end = () => { clearTimeout(row.timer); row.timer = 0; following.delete(row); if (rows.delete(row)) paint(); };
+		row.end = () => { clearTimeout(row.timer); row.timer = 0; following.delete(row); if (rows.delete(row)) { lastShownEnd = performance.now(); paint(); } };
 		row.now = () => { if (!row.timer) return false; clearTimeout(row.timer); show(); return true; };
 		row.set = (fraction = null, words) => {
 			row.fraction = typeof fraction === 'number' && Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : null;
@@ -175,11 +179,11 @@ function _rapierProgressTask({label = '', current = null, after = 500, size = 0,
 	const controller = new AbortController();
 	const signal = controller.signal;
 	const cancel = () => controller.abort();
-	const ahead = size > RAPIER_PROGRESS_AHEAD, opened = performance.now();
-	const progress = _rapierProgressOpen({label, after: ahead ? 0 : after, cancel, leaves});
+	const ahead = size > RAPIER_PROGRESS_AHEAD, opened = performance.now(), delay = ahead ? 0 : Math.min(Number(after) || 0, 150);
+	const progress = _rapierProgressOpen({label, after: delay, cancel, leaves});
 	if (callerSignal?.aborted) cancel();
 	else callerSignal?.addEventListener('abort', cancel, {once: true});
-	let ended = false, reported = null, needsPaint = ahead;
+	let ended = false, reported = null, needsPaint = ahead, painted = ahead;
 	const check = () => {
 		if (!signal.aborted && current && !current()) cancel();
 		if (signal.aborted) throw new DOMException('Canceled', 'AbortError');
@@ -194,7 +198,7 @@ function _rapierProgressTask({label = '', current = null, after = 500, size = 0,
 	const yieldWork = async (fraction, words) => {
 		check();
 		if (fraction !== undefined || words !== undefined) set(fraction, words);
-		if (performance.now() - opened >= after && progress.now()) needsPaint = true;
+		if (performance.now() - opened >= delay) { progress.now(); if (!painted) { painted = true; needsPaint = true; } }
 		if (needsPaint) { needsPaint = false; await _rapierProgressPainted(); }
 		else await _rapierYieldUserVisibleWork();
 		check();

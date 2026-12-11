@@ -105,8 +105,10 @@ export function createHTTP(options = {}) {
 			if (identityOnly) { delete outgoing['Accept-Encoding']; outgoing['accept-encoding'] = 'identity'; }
 			response = await untilAbort(controller.signal, async () => {
 				attempted = true;
+				// 'manual', never 'error': Cloudflare's runtime throws on redirect 'error', so every Worker exchange (GitHub's
+				// token, Cloudflare setup) failed. A redirect is still refused below (an opaque redirect or a 3xx).
 				const received = await fetchFn(url, {method, headers: outgoing, body, signal: controller.signal,
-					redirect: manualRedirects ? 'manual' : 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer'});
+					redirect: 'manual', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer'});
 				// A client which ignores AbortSignal can resolve after this request already ended.
 				// Release that late body here: the request's finally cannot see it any more.
 				if (controller.signal.aborted) { try { void received?.body?.cancel().catch(() => {}); } catch {} }

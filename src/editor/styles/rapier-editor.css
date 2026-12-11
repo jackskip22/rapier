@@ -919,6 +919,7 @@ body:not(.rapier-notes-mode) .block-wrapper--editing .block-edit { background: l
 .ink-seek > * { grid-area: 1 / 1; }
 .ink-seek__track { height: 2px; background: linear-gradient(var(--color-text), var(--color-text)) 0 0 / max(0px, calc(var(--seek) - var(--seek-join))) 100% no-repeat, linear-gradient(color-mix(in srgb, var(--color-text) 28%, transparent), color-mix(in srgb, var(--color-text) 28%, transparent)) 100% 0 / calc(100% - min(100%, calc(var(--seek) + var(--seek-join)))) 100% no-repeat; pointer-events: none; }
 .ink-seek__head { width: 32px; height: 32px; margin-left: calc(var(--seek) - 16px); fill: none; stroke: var(--color-text); stroke-width: 1.5; pointer-events: none; transition: fill 70ms linear; }
+.ink-seek:has(input:focus-visible) .ink-seek__head { stroke-width: 3; }
 .ink-seek {
 &:active .ink-seek__head { fill: var(--color-text); }& input[type="range"] { appearance: none; width: 100%; height: 48px; margin: 0; background: transparent; cursor: pointer; touch-action: none;
 &::-webkit-slider-runnable-track { height: 48px; background: transparent; }

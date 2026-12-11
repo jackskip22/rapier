@@ -10,7 +10,8 @@ export function inspectJPEGXL(input, prefix = false, {animatedPixels = KEPT_JPEG
   const limits = info.animation && animatedPixels !== KEPT_JPEG_PIXELS ? {bytes: PICTURE_BYTES, pixels: animatedPixels, edge: PICTURE_EDGE} : JPEG_XL_PICTURE_LIMITS;
   const dimensions = boundedDimensions(info.width, info.height, limits);
   for (const size of [info.intrinsicSize, info.preview]) if (size) boundedDimensions(size.width, size.height, limits);
-  return {...dimensions, orientation: info.orientation, animated: !!info.animation, alpha: info.extraChannels.some(c => c.type === 0 || c.type === 'alpha'), reconstruction: info.reconstruction};
+  const curve = info.colorEncoding?.transferFunction, hdr = curve === 'pq' || curve === 'hlg' || (info.toneMapping?.intensityTarget ?? 255) > 255;
+  return {...dimensions, orientation: info.orientation, animated: !!info.animation, alpha: info.extraChannels.some(c => c.type === 0 || c.type === 'alpha'), reconstruction: info.reconstruction, hdr};
 }
 
 export function jxlCodestreamParts(input, prefix = false) {

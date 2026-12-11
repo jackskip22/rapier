@@ -14,12 +14,16 @@ const RAPIER_DRAW_DOOR_AT_BIRTH = (() => { try {
 const RAPIER_DRAW_START_IN_PAINT = (() => { try {
 	return (RAPIER_DRAW_DOOR_AT_BIRTH === 'paint' || RAPIER_DRAW_DOOR_AT_BIRTH === 'watercolor' && window.RapierPlatform?.environment?.app === 'watercolor') && _rapierBareLaunch();
 } catch (_) { return false; } })();
+function _rapierWatercolorOwnAddress() {
+	return window.RapierPlatform?.environment?.app === 'watercolor' && /^#d\/[0-9a-f-]+$/i.test(RAPIER_HASH_AT_BIRTH);
+}
 function _rapierBareLaunch() {
 	try {
-		return window.self === window.top && !RAPIER_HASH_AT_BIRTH && !location.search &&
+		return window.self === window.top && (!RAPIER_HASH_AT_BIRTH || _rapierWatercolorOwnAddress()) && !location.search &&
 			!/^\/(?:notes|draw|watercolor|privacy|commercial|agents|paint|jxl|diff|markdown-to-pdf|markdown-to-word|word-to-markdown|pdf-to-markdown|diagrams|signature)\/?$/.test(String(location.pathname || '')) &&
 			!document.getElementById('rapier-document') && globalThis.RAPIER_APPS_HOST !== true &&
-			typeof globalThis.RAPIER_PAIRED_DOCUMENT !== 'string' && !window.RapierPlatform?.files?.hasPendingBoot?.();
+			typeof globalThis.RAPIER_PAIRED_DOCUMENT !== 'string' &&
+			(window.RapierPlatform?.environment?.app === 'watercolor' || !window.RapierPlatform?.files?.hasPendingBoot?.());
 	} catch (_) { return false; }
 }
 function _rapierExternalFileRoute(startIn, filePending) {
@@ -38,7 +42,7 @@ function _rapierHostFilePending() {
 }
 function _rapierYieldStartToExternalFile() {
 	try {
-		if (_rapierExternalFileRoute(RapierPreferences.read('lastMode'), _rapierHostFilePending()) !== 'editor') return;
+		if (window.RapierPlatform?.environment?.app === 'watercolor' || _rapierExternalFileRoute(RapierPreferences.read('lastMode'), _rapierHostFilePending()) !== 'editor') return;
 	} catch (_) { return; }
 	globalThis._rapierExternalFileToEditor = true;
 	globalThis._rapierDrawDoorYielded = true;
@@ -81,19 +85,19 @@ async function _rapierDrawResumeFinishes() {
 	if (running.busy || !_rapierDrawOffered() || !embedded || !inspect) return;
 	if (typeof _rapierDefaultImageProfile === 'function' && _rapierDefaultImageProfile() !== 'jxl') return;
 	running.busy = true;
-	const scope = rapier.identity.authority, pause = ms => new Promise(done => setTimeout(done, ms));
+	const scope = globalThis.RapierDocumentPort.authority(), pause = ms => new Promise(done => setTimeout(done, ms));
 	const ready = async () => {
 		for (let waited = 0; (_rapierDrawShown() || !embedded.canFinishLater()) && waited <= 600000; waited += 2000) {
-			if (scope !== rapier.identity.authority) return false;
+			if (scope !== globalThis.RapierDocumentPort.authority()) return false;
 			await pause(2000);
 		}
-		return scope === rapier.identity.authority && !_rapierDrawShown() && embedded.canFinishLater();
+		return scope === globalThis.RapierDocumentPort.authority() && !_rapierDrawShown() && embedded.canFinishLater();
 	};
 	try {
 		if (await embedded.whenJxlDisplayKnown?.() === false) return;
 		for (const label of [...embedded.index().index.assets.keys()]) {
 			await pause(0);
-			if (scope !== rapier.identity.authority) return;
+			if (scope !== globalThis.RapierDocumentPort.authority()) return;
 			const record = embedded.index().index.assets.get(label);
 			if (record?.codec !== 'image/svg+xml' || record.status !== 'unverified') continue;
 			let text, recipe, size, paintPixels, resources;
@@ -102,7 +106,7 @@ async function _rapierDrawResumeFinishes() {
 				if (!inspected) continue;
 				({text, recipe, size, paintPixels, resources} = inspected);
 			} catch (_) { continue; }
-			if (scope !== rapier.identity.authority) return;
+			if (scope !== globalThis.RapierDocumentPort.authority()) return;
 			if (embedded.index().index.assets.get(label)?.url !== record.url) continue;
 			_rapierDrawAdoptInspection(resources);
 			const waiting = recipe?.shapes.filter(shape => shape.recognized === 'paint' && shape.raster?.startsWith('data:image/png;')) || [];
@@ -124,19 +128,19 @@ async function _rapierDrawResumeFinishes() {
 	} catch (error) { console.warn('[rapier] resume finish', error); }
 	finally {
 		running.busy = false;
-		if (scope !== rapier.identity.authority) void _rapierDrawResumeFinishes();
+		if (scope !== globalThis.RapierDocumentPort.authority()) void _rapierDrawResumeFinishes();
 	}
 }
 async function _rapierDrawLiquidResume() {
 	const assets = globalThis.RapierImageAssets, embedded = globalThis.RapierEmbeddedImages, core = globalThis.RapierDrawCore;
-	const running = _rapierDrawLiquidResume, scope = rapier.identity.authority;
+	const running = _rapierDrawLiquidResume, scope = globalThis.RapierDocumentPort.authority();
 	const inspect = globalThis.RapierImageInspection?.inspectDrawing;
 	if (running.busy || !_rapierDrawOffered() || !assets || !embedded?.canFinishLater?.() || !inspect) return;
 	running.busy = true;
 	try {
 		for (const label of [...embedded.index().index.assets.keys()]) {
 			await new Promise(resolve => setTimeout(resolve, 0));
-			if (scope !== rapier.identity.authority || _rapierDrawShown()) return;
+			if (scope !== globalThis.RapierDocumentPort.authority() || _rapierDrawShown()) return;
 			const record = embedded.index().index.assets.get(label);
 			if (record?.codec !== 'image/svg+xml') continue;
 			let text, recipe, size, resources;
@@ -145,7 +149,7 @@ async function _rapierDrawLiquidResume() {
 				if (!inspected) continue;
 				({text, recipe, size, resources} = inspected);
 			} catch (_) { continue; }
-			if (scope !== rapier.identity.authority || _rapierDrawShown()) return;
+			if (scope !== globalThis.RapierDocumentPort.authority() || _rapierDrawShown()) return;
 			if (!recipe || embedded.index().index.assets.get(label)?.url !== record.url) continue;
 			_rapierDrawAdoptInspection(resources);
 			core.liquidStillsWanted();

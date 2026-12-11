@@ -187,7 +187,7 @@
 
 	function readDocumentName() {
 		try {
-			if (typeof rapier !== 'undefined' && typeof rapier?.document?.filename === 'string') return rapier.document.filename;
+			if (typeof globalThis.RapierDocumentPort?.filename?.() === 'string') return globalThis.RapierDocumentPort.filename();
 		} catch (_) {}
 		try {
 			if (typeof _rapierWatercolorFile !== 'undefined' && typeof _rapierWatercolorFile?.name === 'string') return _rapierWatercolorFile.name;

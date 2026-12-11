@@ -6,10 +6,13 @@ import {embeddedProfile, avifColors, displayP3Profile, isSrgbProfile} from './pr
 import {mediaKind, convertMedia, mediaNote as framesNote} from './frames.mjs';
 import {readJXL} from '../images/jxl-native.mjs';
 import {jpegWithoutLocation, metadataOf, metadataBytes, withMetadata, encodeRgbaPng, withPngMetadata} from './meta.mjs';
+import {isDng, toJxlDng, rawOf} from './dng.mjs';
+export {toJxlDng, rawOf};
 import {QUALITY, qualityOf, ADVANCED, EFFORT, STILL_EFFORT, SLOW_WORDS, effortOf} from './choices.mjs';
 import {PIXELS, LARGE_PIXELS, RECOMMENDED_SIDE, exhausted, isLargePhoto, recommendedSize, pixelsOf, lossyPng, cropPixels, cropKey} from './large-photo.mjs';
 export {QUALITY, qualityOf, ADVANCED, EFFORT, STILL_EFFORT, SLOW_WORDS, effortOf};
 export {createPicture} from './preview.mjs';
+export {hdrShareCopies} from './ultra-hdr.mjs';
 export {PIXELS, LARGE_PIXELS, RECOMMENDED_SIDE, exhausted, isLargePhoto, recommendedSize, pixelsOf, cropKey};
 
 export const CARRY_BYTES = 256 * 1024 * 1024;
@@ -138,7 +141,7 @@ export function showMade(blob, cls, alt) {
 	return shown;
 }
 
-const PASTED_MEDIA = /\.(?:jpe?g|png|webp|gif|avif|heic|heif|jxl|svg|exr|hdr|bmp|ico|cur|tiff?|mp4|m4v|mov|webm|ogv|mkv|avi)$/i;
+const PASTED_MEDIA = /\.(?:jpe?g|png|webp|gif|avif|heic|heif|jxl|svg|exr|hdr|dng|bmp|ico|cur|tiff?|mp4|m4v|mov|webm|ogv|mkv|avi)$/i;
 export function pastedFiles(clipboard) {
 	const direct = [...clipboard?.files || []];
 	const list = direct.length ? direct : [...clipboard?.items || []].filter(item => item?.kind === 'file').map(item => item.getAsFile()).filter(Boolean);
@@ -154,7 +157,8 @@ export function kindOf(bytes) {
 }
 
 export function outputName(name, taken = new Set(), ext = '.jxl') {
-	const base = String(name || '').replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_').replace(/\.[a-z][a-z0-9]{0,4}$/i, '').trim().replace(/^[.\s]+|[.\s]+$/g, '') || 'picture';
+	const whole = String(name || ''), own = whole.toLowerCase().endsWith(ext.toLowerCase()) ? whole.slice(0, -ext.length) : whole.replace(/\.[a-z][a-z0-9]{0,4}$/i, '');
+	const base = own.replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_').trim().replace(/^[.\s]+|[.\s]+$/g, '') || 'picture';
 	let out = base + ext, n = 2;
 	while (taken.has(out.toLowerCase())) out = base + '-' + n++ + ext;
 	taken.add(out.toLowerCase());
@@ -332,6 +336,12 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 	}
 	const bytes = new Uint8Array(await file.arrayBuffer());
 	const kind = kindOf(bytes), before = bytes.length;
+	if (kind === 'other' && isDng(bytes)) {
+		if (to === 'svg') throw Object.assign(new Error('Choose a still picture to trace to SVG.'), {shown: true});
+		say('Making the DNG');
+		const made = await toJxlDng(bytes, {codec, effort, location, signal, progress});
+		return {...resultOf(made.bytes, 'image/x-adobe-dng'), before, exact: false, mode: 'lossless', ext: '.jxl.dng', width: made.width, height: made.height, located: made.located};
+	}
 	const isSvg = kind === 'other' && /^\s*(?:\uFEFF)?(?:<\?xml[^>]*>\s*)?(?:<!DOCTYPE[^>]*>\s*)*(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(new TextDecoder().decode(bytes.subarray(0, 1024)));
 	if (isSvg) {
 		let svgBytes, svgInfo;

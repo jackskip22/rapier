@@ -21,6 +21,7 @@ html.rapier-draw-open{overscroll-behavior:none}
 .rapier-draw-toolbar>.agent-note{position:absolute;left:0;right:0;top:calc(100% + var(--draw-cell) + 2 * var(--space-1));bottom:auto;max-width:none;height:var(--draw-cell);transform:none}
 .rapier-draw-head{anchor-name:--rapier-draw-head;--draw-history:48px;--draw-canvas-gap:calc((var(--draw-cell) + 2 * var(--space-1)) / 2 - 11.8px - (var(--draw-history) - 24px) / 2 - .2px);--draw-tool-w:clamp(36px,calc((var(--draw-safe-width) - 2 * var(--draw-history)) / 2 - var(--draw-history) - var(--draw-canvas-gap)),72px);display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;height:calc(var(--draw-cell) + 2 * var(--space-1))}
 @media(max-width:359px){.rapier-draw-head{--draw-history:44px}}
+@media(max-width:411px){html.rapier-watercolor-app .rapier-draw-head{--draw-tool-w:60px}html.rapier-watercolor-app .rapier-draw-head-dials{translate:8px 0}}
 .rapier-draw-head-start{display:flex;align-items:center;gap:0;height:100%;min-width:0}
 .rapier-draw-head-start>.rapier-draw-canvas-toggle{margin-left:var(--draw-canvas-gap)}
 .rapier-draw-head-dials{display:flex;align-items:center;height:100%}
@@ -486,6 +487,7 @@ html.rapier-watercolor-app body.rapier-draw-open .settings-overlay{z-index:950}
 html.rapier-watercolor-app .settings-stats-row,html.rapier-watercolor-app .settings-mode-row,html.rapier-watercolor-app #accent-swatches,
 html.rapier-watercolor-app .settings-section__title:has(+ #accent-swatches){display:none}
 html.rapier-watercolor-app .settings-panel__title{font-size:var(--text-xs);line-height:1.25}
+html.rapier-watercolor-app [data-watercolor-hide]{display:none!important}
 .rapier-draw-tool-lock{display:flex;align-items:center;gap:var(--space-2);min-height:36px;padding:0 0 0 var(--space-3);background:color-mix(in srgb,currentColor 14%,transparent);color:inherit;font:var(--fw-regular) var(--text-xs)/1.3 var(--font-sans)}
 .rapier-draw-tool-lock>.rapier-draw-water-lock-offer{margin-left:0;padding:0 var(--space-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rapier-draw-tool-lock>svg{flex:none;width:16px;height:16px}

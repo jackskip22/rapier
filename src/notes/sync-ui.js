@@ -127,7 +127,7 @@ const _rapierNotesSyncUi = (() => {
 	}
 	const accountChoice = (accounts, initial, changed) => joinedChoice('cloudflare account', accounts.map(account => ({value: account.id, name: account.name})), initial, changed);
 	function loading() { const p = node('p', 'export-choice__description', 'Opening sync settings.'); p.setAttribute('role', 'status'); body.append(p); }
-	const WAITS = {'sync now': 'Syncing notes', 'connect plain files': 'Connecting', 'sign out and revoke': 'Signing out', 'keep this version': 'Saving',
+	const WAITS = {'sync now': 'Syncing notes', 'Sync': 'Connecting', 'sign out and revoke': 'Signing out', 'keep this version': 'Saving',
 		'review conflicts': 'Reading notes', 'turn on r2': 'Turning on R2', 'turn limit off': 'Turning the limit off', 'keep this device’s copy': 'Saving', 'keep the other copy': 'Saving', 'devices': 'Loading devices'};
 	const bytesWords = n => typeof _rapierNotesBytesWords === 'function' ? _rapierNotesBytesWords(n)
 		: n >= 1048576 ? (n / 1000000).toLocaleString('en', {maximumSignificantDigits: 4}) + ' MB' : (n / 1000).toLocaleString('en', {maximumSignificantDigits: 4}) + ' kB';
@@ -193,9 +193,9 @@ const _rapierNotesSyncUi = (() => {
 		[['daily_limit'], 'cloudflare hit its free daily limit. your notes are safe here and sync resumes after midnight utc.'],
 		[['collection'], 'choose a folder, not a file.'],
 		[['network_scope'], 'choose lan storage for a server on your own network.'],
-		[['etag', 'conditional', 'conditional_unverified'], "this storage cannot keep other apps' changes safe. your notes are safe here."],
+		[['etag'], 'your storage did not give rapier a strong etag for each file. choose another storage. your notes are safe here.'],
+		[['conditional', 'conditional_unverified'], 'this storage does not refuse an outdated change or removal. choose another storage. your notes are safe here.'],
 		[['unconfirmed', 'upload_unconfirmed', 'download_unconfirmed', 'http', 'batch', 'batch_limit', 'batch_ambiguous'], 'your storage did not confirm the last change. your notes are safe here.'],
-		[['authority', 'response', 'listing', 'cursor', 'operation', 'provider', 'dependency', 'storage', 'protocol', 'digest'], "rapier cannot trust your storage's answer. your notes are safe here."],
 		[['busy', 'rate', 'rate_limited', 'server'], 'your storage is busy and will try again. your notes are safe here.'],
 		[['setup_limit'], 'too many tries. wait a minute and try again. your notes are safe here.'],
 		[['case'], 'two notes differ only in capital letters. rename one.'],
@@ -213,17 +213,22 @@ const _rapierNotesSyncUi = (() => {
 	let newerFolderBlocked = false;
 	const isWholeFolderNewer = run => Array.isArray(run?.attention) && run.attention.some(row => row?.reason === 'newer' && !row.name);
 	const cleanWords = text => String(text || '').replace(/;/g, '.');
-	const said = (error, otherwise) => proRefusal(error) ? PRO_REQUIRED
+	const DISTRUSTED = new Set(['authority', 'response', 'listing', 'cursor', 'operation', 'provider', 'dependency', 'storage', 'protocol', 'digest']);
+	const said = (error, otherwise) => DISTRUSTED.has(error?.code) ? (/\s/.test(String(error?.message || '').trim()) ? cleanWords(error.message).trim().replace(/\.?$/, '.') : 'your storage sent an answer rapier could not read.') + ' your notes are safe here.'
+		: proRefusal(error) ? PRO_REQUIRED
 		: error?.setupLimit === true ? PLAIN.get('setup_limit')
 		: error?.code === 'connection' ? (String(error?.message || '').includes(' ') ? cleanWords(error.message).toLowerCase() : 'sync is waiting for a connection. your notes are safe here.')
 		: PLAIN.get(error?.code) || cleanWords(error?.message || otherwise);
-	async function perform(action, clear = true, words = '') {
+	const passEnded = async () => { for (let at = Date.now(); Date.now() - at < 60000 && (session?.status?.().busy || syncing); ) await new Promise(done => setTimeout(done, 400)); };
+	async function perform(action, clear = true, words = '', again = true) {
 		if (clear) message = ''; acting++;
 		const popup = words && overlay ? (progress ||= _rapierProgressOver(overlay)).open({label: words, after: 500}) : null;
 		activePopup = popup;
 		let ticket = epoch;
 		try { const result = action(); ticket = epoch; paint(); await result; }
-		catch (error) { if (error?.code === 'newer') { newerFolderBlocked = true; clearTimeout(timer); timer = null; dueAt = 0; } if (visible && ticket === epoch) message = said(error, 'that did not finish. your notes are unchanged.'); }
+		catch (error) {
+			if (error?.code === 'busy' && error?.notesSyncStarted !== true) { if (again && visible && ticket === epoch) { acting--; try { await passEnded(); } finally { acting++; } if (visible && ticket === epoch) { acting--; popup?.end(); if (activePopup === popup) activePopup = null; return perform(action, clear, words, false).finally(() => { acting++; }); } } return; }
+			if (error?.code === 'newer') { newerFolderBlocked = true; clearTimeout(timer); timer = null; dueAt = 0; } if (visible && ticket === epoch) message = said(error, 'that did not finish. your notes are unchanged.'); }
 		finally { if (activePopup === popup) activePopup = null; popup?.end(); acting--; refreshWaitingWords(); paint(); renderSettings(); wearBox(); }
 	}
 	function stopChoice(description, forget) {
@@ -379,7 +384,7 @@ const _rapierNotesSyncUi = (() => {
 	}
 	function paintOtherList() {
 		if (plainKept && (proLocked(plainKept.provider) || soonProvider(plainKept.provider))) {
-			notPrivate(plainKept.place, labelOf(plainKept.provider).toLowerCase());
+			notPrivate(plainKept.place, labelOf(plainKept.provider));
 			stopChoice('your notes and the files stay', async () => {
 				const id = plainKept.provider;
 				if (id === 'folder') { await folderOwner().forget(); folderState = await folderSession.status(); folderMode = false; }
@@ -397,7 +402,7 @@ const _rapierNotesSyncUi = (() => {
 			choice(labelOf(id), '', () => pickProvider(id), {enabled: !acting && !status().busy, key: 'provider:' + id, provider: id});
 		}
 		if (FOLDER_CHOICE_SHOWN && folderReachable()) choice('a folder', webSyncPro() ? '' : 'plain files in a folder you choose', async () => { await readFolderPlain(); folderMode = true; }, {enabled: !acting && !status().busy, key: 'plain-folder', provider: 'folder'});
-		for (const id of (api().KEY_PLAIN_PROVIDERS || []).filter(keyReachable)) choice(api().KEY_PLAIN_LABELS[id].toLowerCase(), webSyncPro() ? '' : 'plain files, not private', async () => { await readKeyPlain(); keyId = id; keyDraft = {}; }, {enabled: !acting && !status().busy, key: 'plain-key:' + id, provider: id});
+		for (const id of (api().KEY_PLAIN_PROVIDERS || []).filter(keyReachable)) choice(api().KEY_PLAIN_LABELS[id].toLowerCase(), '', async () => { await readKeyPlain(); keyId = id; keyDraft = {}; }, {enabled: !acting && !status().busy, key: 'plain-key:' + id, provider: id});
 		if (workspaceReady()) choice('cloudflare workspace', webSyncPro() ? '' : 'plain files in your own workspace', () => { workspace = true; }, {enabled: !acting, key: 'workspace', provider: 'workspace'});
 	}
 	const namedConflicts = run => (run?.attention || []).filter(row => row?.reason === 'conflict' && typeof row.name === 'string' && row.name);
@@ -420,14 +425,14 @@ const _rapierNotesSyncUi = (() => {
 		}
 		const conflictWords = (both ? both + (both === 1 ? ' note has' : ' notes have') + ' both versions to review. ' : '')
 			+ (run?.state === 'synced' ? 'notes and files match.' : rows.length ? rows.length + (rows.length === 1 ? ' file waits' : ' files wait') + ' for the next sync: it changed in two places at once.' : '');
-		if (conflictWords) return conflictWords;
-		if (run?.state === 'attention') {
-			const held = (run.attention || []).find(row => HELD_REASONS.has(row?.reason));
-			if (held) return PLAIN.get(held.reason) || null;
-		}
-		return null;
+		const held = run?.state === 'attention' ? (run.attention || []).find(row => HELD_REASONS.has(row?.reason)) : null;
+		const heldWords = held ? PLAIN.get(held.reason) || '' : '';
+		const offline = run?.state !== 'synced' && globalThis.navigator?.onLine === false ? PLAIN.get('offline') : '';
+		return [heldWords, conflictWords].filter(Boolean).join(' ') || offline || null;
 	};
-	const notPrivate = (place, label) => paragraph('plain files in ' + String(place).replace(/^\//, '') + ' on ' + label + '. not private: any app or person with access to that folder can read them.');
+	let heldLine = '';
+	const runWords = run => { const words = plainWords(run); if (run?.state === 'attention') heldLine = words || ''; else if (run?.state === 'synced') heldLine = ''; return words; };
+	const notPrivate = (place, label) => paragraph('plain files in ' + String(place).replace(/^\//, '') + ' on ' + label + '.');
 	const heldFrom = run => { if (run?.media) heldFiles = (run.media.held || []).map(row => row.name).filter(name => typeof name === 'string'); };
 	async function readHeldChoices(own) {
 		if (typeof own.mediaChoice !== 'function') return [];
@@ -566,11 +571,12 @@ const _rapierNotesSyncUi = (() => {
 		choice('not now', '', async () => { r2StepOpen = false; r2StepDismissed = true; }, {key: 'r2-cancel'});
 	}
 	function paintProvider() {
-		const id = providerId, state = status(), label = labelOf(id).toLowerCase();
+		const id = providerId, state = status(), label = labelOf(id);
 		if (!session && acting) { loading(); return; }
 		if (state.notice && state.notice !== message) { const p = node('p', 'export-choice__description', cleanWords(state.notice)); p.setAttribute('role', 'status'); body.append(p); }
 		if (state.revocationPending) {
-			choice('retry removing access', 'sync stays stopped until ' + label + ' confirms', () => session.signOut());
+			choice('remove access again', '', () => session.signOut());
+			paintBack();
 			return;
 		}
 		if (!state.authorized) {
@@ -595,7 +601,7 @@ const _rapierNotesSyncUi = (() => {
 			choice('sync now', waitingWords, async () => {
 				const ticket = epoch, run = await runSync();
 				if (id === 'cloudflare' && visible && !run?.attention?.some(row => row?.reason === 'daily_limit')) await refreshCloudflareStorage(ticket);
-				automatic = true; scheduleAfterRun(run); if (visible) message = plainWords(run);
+				automatic = true; scheduleAfterRun(run); if (visible) message = runWords(run);
 			}, {key: 'sync', provider: id});
 			if (id === 'cloudflare') paintCloudflareStorage();
 			paintDoorGrant(id, () => session);
@@ -608,18 +614,18 @@ const _rapierNotesSyncUi = (() => {
 					open: (url, name, features) => window.open(url, name, features), listen: fn => { addEventListener('message', fn); return () => removeEventListener('message', fn); }});
 				if (!picked) return;
 				active(ticket);
-				const run = await runSync(); if (visible) message = plainWords(run);
+				const run = await runSync(); if (visible) message = runWords(run);
 			}, {key: 'plain-picker', provider: id});
 			paintConflicts(session);
 			if (id === 'cloudflare' && typeof session.cloudflareDevices === 'function') paintDevices(session);
 			stopChoice('your notes and the files stay', async () => { await session.plainForget(); doorGrant = {granted: false, code: null, ownerBound: false, paired: false}; plainKept = null; conflicts = null; cloudflareDevices = null; cloudflareStorage = null; r2StepOpen = false; r2StepDismissed = false; r2LimitConfirm = false; await _rapierNotesFolderChanged(); });
 		} else {
-			paragraph('not private: anyone with access to this folder can read and change your notes.');
+			paragraph(api().PLAIN_DETAIL);
 			const accountField = id === 'cloudflare' && cloudflareAccounts?.length > 1 ? accountChoice(cloudflareAccounts, chosenAccountId, chosen => { chosenAccountId = chosen; }) : null;
 			if (accountField) {
 				chosenAccountId = accountField.value;
 			}
-			choice('connect plain files', 'your notes become files in rapier notes', async () => {
+			choice('Sync', '', async () => {
 				try {
 					const ticket = epoch;
 					if (!admitProvider(id)) return;
@@ -630,7 +636,7 @@ const _rapierNotesSyncUi = (() => {
 					await readSaved(); await _rapierNotesFolderChanged();
 					if (id === 'cloudflare' && visible) await refreshCloudflareStorage(ticket);
 					automatic = true; scheduleIdle();
-					if (visible) message = plainWords(run);
+					if (visible) message = runWords(run);
 				} catch (error) {
 					if (error?.code === 'account_choice_required' && Array.isArray(error.accounts)) {
 						cloudflareAccounts = error.accounts; chosenAccountId = error.accounts[0]?.id || '';
@@ -697,7 +703,7 @@ const _rapierNotesSyncUi = (() => {
 		s3: [['endpoint', 'endpoint'], ['bucket', 'bucket'], ['region', 'region'], ['accessKeyId', 'access key id'], ['secretAccessKey', 'secret access key', true]],
 	};
 	const DAV_PRESETS = [{value: 'other', name: 'other'}, {value: 'nextcloud', name: 'nextcloud'}, {value: 'owncloud', name: 'owncloud'}];
-	const S3_PRESETS = [{value: 'r2', name: 'cloudflare r2'}, {value: 'aws', name: 'aws s3'}, {value: 'tigris', name: 'tigris'}, {value: 'other', name: 'other'}];
+	const S3_PRESETS = [{value: 'aws', name: 'aws s3'}, {value: 'tigris', name: 'tigris'}, {value: 'r2', name: 'cloudflare r2'}, {value: 'other', name: 'other'}];
 	const TIGRIS_ENDPOINT = 'https://t3.storage.dev';
 	const davAddress = (server, user) => {
 		let base = String(server || '').trim();
@@ -861,7 +867,7 @@ const _rapierNotesSyncUi = (() => {
 		replacingKey = true;
 	}
 	function paintKeyPlain() {
-		const id = keyId, label = api().KEY_PLAIN_LABELS[id].toLowerCase(), kept = keyState?.connection;
+		const id = keyId, label = api().KEY_PLAIN_LABELS[id], kept = keyState?.connection;
 		if (kept && kept.provider === id) {
 			notPrivate(kept.place, label);
 			const fields = (keyState.keyHeld || replacingKey) ? null : keyFields(id);
@@ -885,7 +891,7 @@ const _rapierNotesSyncUi = (() => {
 					throw error;
 				} finally { syncing = false; wearBox(); }
 				automatic = true; scheduleAfterRun(run);
-				if (visible) message = plainWords(run);
+				if (visible) message = runWords(run);
 			}, {key: 'sync', provider: id});
 			if (keyState.keyHeld || replacingKey) {
 				if (!replacingKey) {
@@ -903,7 +909,7 @@ const _rapierNotesSyncUi = (() => {
 						const run = await keySession.replaceSettings({settings: next});
 						replacingKey = false; keyDraft = {};
 						keyState = await keySession.status(); await refreshDoorGrant(keySession); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle();
-						if (visible) message = plainWords(run);
+						if (visible) message = runWords(run);
 					}, {key: 'save-replaced-key', provider: id});
 					choice('cancel', '', () => { replacingKey = false; keyDraft = {}; }, {enabled: !acting, key: 'cancel-replace-key'});
 				}
@@ -937,14 +943,14 @@ const _rapierNotesSyncUi = (() => {
 		place.addEventListener('input', () => { plainPlace = place.value; });
 		keyAccess(id);
 		keyRemember();
-		choice('connect plain files', 'checks the storage first, then your notes become files there', async () => {
+		choice('Sync', '', async () => {
 			const ticket = epoch;
 			const settings = fields.values(); fields.clear();
 			await flush(); active(ticket);
 			if (!admitProvider(id)) return;
 			const run = await keySession.connect({provider: id, place: place.value, settings, onProgress: reportUploadProgress});
 			keyState = await keySession.status(); keyDraft = {}; await readSaved(); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle();
-			if (visible) message = plainWords(run);
+			if (visible) message = runWords(run);
 		}, {key: 'plain-connect', provider: id});
 		choice('back', '', () => { others = true; keyId = null; }, {enabled: !acting, key: 'back'});
 	}
@@ -981,7 +987,7 @@ const _rapierNotesSyncUi = (() => {
 				await flush(); await drainLocalHandoffs(ticket);
 				const run = await folderOwner().syncNow({interactive: true, ...(handle ? {handle} : {}), onProgress: reportUploadProgress});
 				folderState = await folderSession.status(); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle();
-				if (visible) message = plainWords(run);
+				if (visible) message = runWords(run);
 			}, {key: 'sync', provider: 'folder'});
 			paintConflicts(folderOwner());
 			stopChoice('your notes and the files stay', async () => {
@@ -990,7 +996,7 @@ const _rapierNotesSyncUi = (() => {
 			return;
 		}
 		paragraph(api().PLAIN_DETAIL);
-		choice('connect plain files', 'choose a folder and your notes become files there', async () => {
+		choice('Sync', '', async () => {
 			const ticket = epoch;
 			if (!admitProvider('folder')) return;
 			let handle;
@@ -1000,7 +1006,7 @@ const _rapierNotesSyncUi = (() => {
 			if (!admitProvider('folder')) return;
 			const run = await folderOwner().connect({handle, onProgress: reportUploadProgress});
 			folderState = await folderSession.status(); await readSaved(); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle();
-			if (visible) message = plainWords(run);
+			if (visible) message = runWords(run);
 		}, {key: 'plain-connect', provider: 'folder'});
 		choice('back', '', () => { folderMode = false; others = true; }, {enabled: !acting, key: 'back'});
 	}
@@ -1016,7 +1022,7 @@ const _rapierNotesSyncUi = (() => {
 		const own = workspaceSession, kept = own?.status().connection;
 		if (kept) {
 			notPrivate(kept.place, 'your workspace');
-			choice('sync now', waitingWords, async () => { const run = await runSync(); if (visible) message = plainWords(run); }, {key: 'sync', provider: 'workspace'});
+			choice('sync now', waitingWords, async () => { const run = await runSync(); if (visible) message = runWords(run); }, {key: 'sync', provider: 'workspace'});
 			paintDoorGrant('workspace', () => own);
 			paintConflicts(own);
 			stopChoice('your notes and the files stay. this device signs out', async () => {
@@ -1027,7 +1033,7 @@ const _rapierNotesSyncUi = (() => {
 		paragraph(api().PLAIN_DETAIL);
 		let saved = ''; try { saved = sessionStorage.getItem(WORKSPACE_ADDRESS) || ''; } catch (_) {}
 		const address = input('workspace address (https://…)', {value: saved});
-		choice('sign in to your workspace', 'cloudflare asks you to sign in, then your notes become files there', async () => {
+		choice('sign in to your workspace', '', async () => {
 			const s = workspaceOwner(); await s.selectWorkspace(address.value.trim());
 			try { sessionStorage.setItem(WORKSPACE_ADDRESS, address.value.trim()); } catch (_) {}
 			const began = await s.signIn(); location.assign(began.url);
@@ -1038,7 +1044,7 @@ const _rapierNotesSyncUi = (() => {
 		if (!companion) { loading(); return; }
 		if (plainKept?.provider === 'companion' && (companion.state === 'pro_required' || proLocked('companion'))) {
 			paragraph(PRO_REQUIRED);
-			choice('sync now', waitingWords, async () => { const run = await runSync(); automatic = true; scheduleAfterRun(run); if (visible) message = plainWords(run); }, {key: 'sync', provider: 'companion'});
+			choice('sync now', waitingWords, async () => { const run = await runSync(); automatic = true; scheduleAfterRun(run); if (visible) message = runWords(run); }, {key: 'sync', provider: 'companion'});
 			stopChoice('your notes and the files stay', async () => { await plainThroughCompanion().forget(); plainKept = null; conflicts = null; await _rapierNotesFolderChanged(); });
 			return;
 		}
@@ -1053,8 +1059,8 @@ const _rapierNotesSyncUi = (() => {
 			return;
 		}
 		if (plainKept?.provider === 'companion') {
-			paragraph('plain files in the folder rapier sync chose. anyone with access to it can read them.');
-			choice('sync now', waitingWords, async () => { const run = await runSync(); automatic = true; scheduleAfterRun(run); if (visible) message = plainWords(run); }, {key: 'sync', provider: 'companion'});
+			paragraph('plain files in the folder rapier sync chose.');
+			choice('sync now', waitingWords, async () => { const run = await runSync(); automatic = true; scheduleAfterRun(run); if (visible) message = runWords(run); }, {key: 'sync', provider: 'companion'});
 			paintConflicts(plainThroughCompanion());
 			choice('rapier sync', 'opens rapier sync, which holds the folder and its sign-in or key', openCompanion, {enabled: true});
 			stopChoice('your notes and the files stay', async () => { await plainThroughCompanion().forget(); plainKept = null; conflicts = null; await _rapierNotesFolderChanged(); });
@@ -1069,7 +1075,7 @@ const _rapierNotesSyncUi = (() => {
 			await flush(); active(ticket);
 			const run = await plainThroughCompanion().connect(place.id);
 			await readSaved(); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle(run?.state === 'waiting');
-			if (visible) message = plainWords(run);
+			if (visible) message = runWords(run);
 		}, {key: 'plain-place:' + place.id});
 		choice('rapier sync', 'opens rapier sync: choose a folder for plain files there', openCompanion, {enabled: true});
 	}
@@ -1285,10 +1291,10 @@ const _rapierNotesSyncUi = (() => {
 			let run;
 			try {
 				run = await runSync();
-				if (run?.state === 'attention') message = plainWords(run) || '';
+				if (run?.state === 'attention') message = runWords(run) || '';
 			}
 			catch (error) {
-				message = said(error, 'sync is waiting for a connection. your notes are safe here.');
+				if (error?.code !== 'busy') message = said(error, 'sync is waiting for a connection. your notes are safe here.');
 				if (['daily_limit', 'auth', 'connection', 'newer'].includes(error?.code)) { automatic = false; return; }
 				if (error?.code === 'batch_pending' && plainKept?.provider === 'companion') run = {state: 'waiting'};
 			}
@@ -1301,7 +1307,7 @@ const _rapierNotesSyncUi = (() => {
 		clearHistoryTimer();
 		if (kind === 'saved') {
 			const ticket = epoch;
-			void handoffLocal().catch(error => { if (ticket === epoch) { message = said(error, 'sync is waiting for a connection.'); paint(); wearBox(); } });
+			void handoffLocal().catch(error => { if (ticket === epoch && error?.code !== 'busy') { message = said(error, 'sync is waiting for a connection.'); paint(); wearBox(); } });
 		}
 		if (syncing || folderSession?.busy?.() || keySession?.busy?.() || session?.status().busy || workspaceSession?.status().busy) { recordMidSyncChange(kind); return; }
 		message = ''; paint();
@@ -1348,6 +1354,7 @@ const _rapierNotesSyncUi = (() => {
 		if ((atOthers || (atProvider && atProvider !== 'cloudflare')) && !environment().native) { others = true; if (!plainKept) { providerId = null; session = null; keyId = null; folderMode = false; workspace = false; } }
 		if (mode() === 'companion') companion = null;
 		const ready = !initialize ? Promise.resolve() : perform(async () => {
+			if (heldLine) message = heldLine;
 			await readSaved();
 			if (mode() === 'companion') { await askCompanion(); if (plainKept?.provider === 'companion' && !syncBlocked()) { automatic = true; schedule(1600); } return; }
 			if (proLocked(plainKept?.provider)) { providerId = null; keyId = null; folderMode = false; workspace = false; others = true; return; }
@@ -1434,12 +1441,12 @@ const _rapierNotesSyncUi = (() => {
 		if (handoff) context = {...context, hash: '', params: new URLSearchParams(handoff.search)};
 		const hash = context.hash || location.hash || '';
 		const fragment = /(?:^#|&)(?:access_token|error)=/.test(hash) && /(?:^#|&)state=/.test(hash) ? hash : '';
-		const icloudReturn = !fragment && (context.params.has('ckSession') || context.params.has('ckWebAuthToken') || context.params.has('ckError'));
+		const raw = (context.search || '') + '&' + hash.replace(/^#/, ''), icloudReturn = !fragment && /(?:^[?&]*|&)(?:ckSession|ckWebAuthToken|ckError)=/.test(raw);
 		if (!fragment && !icloudReturn && !context.params.has('code') && !context.params.has('error') && !(handoff && context.params.has('installation_id'))) return;
 		const returnedState = fragment ? new URLSearchParams(fragment.slice(1)).get('state') : context.params.get('state');
 		let sent = null;
 		try { sent = JSON.parse(sessionStorage.getItem(providerPendingKey())); } catch (_) {}
-		const at = new URL(location.href), search = fragment || context.params.toString(), callback = handoff?.callback || at.origin + at.pathname;
+		const at = new URL(location.href), search = fragment || (icloudReturn ? raw : context.params.toString()), callback = handoff?.callback || at.origin + at.pathname;
 		history.replaceState(null, '', _rapierBootPathAndQuery());
 		if (!fragment && context.params.has('iss') && workspaceReady()) {
 			let selected = ''; try { selected = sessionStorage.getItem(WORKSPACE_ADDRESS) || ''; } catch (_) {}

@@ -7,6 +7,7 @@ import {gunzipSync} from 'node:zlib';
 import {execFile} from 'node:child_process';
 import {searchCacheVersion} from './search-cache-version.mjs';
 import {stripperFor} from './strip-comments.mjs';
+import {hostUseSource} from './host-uses.mjs';
 import {BROTLI_SETTINGS, FAST_PACK} from './zopfli.mjs';
 import vm from 'node:vm';
 import {scriptMinifier, reflectedNames} from './minify.mjs';
@@ -61,14 +62,16 @@ if (process.argv.includes('--ledger')) {
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // Build profiles: `full` is byte-identical with RAPIER_PROFILE unset; `reader` is the read-only viewer, built by
-const PROFILE_PAGES = {full: 'rapier.html', reader: 'rapier-reader.html'};
+const PROFILE_PAGES = {full: 'rapier.html', reader: 'rapier-reader.html', watercolor: 'dist/watercolor/rapier.html', 'watercolor-strict': 'dist/watercolor-strict/rapier.html'};
 const RAPIER_PROFILE_RAW = process.env.RAPIER_PROFILE;
 if (RAPIER_PROFILE_RAW !== undefined && !Object.hasOwn(PROFILE_PAGES, RAPIER_PROFILE_RAW)) {
-  throw new Error('RAPIER_PROFILE must be "full" or "reader"; got ' + JSON.stringify(RAPIER_PROFILE_RAW));
+  throw new Error('RAPIER_PROFILE must be "full", "reader", "watercolor" or "watercolor-strict"; got ' + JSON.stringify(RAPIER_PROFILE_RAW));
 }
 const PROFILE = RAPIER_PROFILE_RAW || 'full';
 const OUTPUT_FILE = PROFILE_PAGES[PROFILE];
-const RAPIER_CARRIED = process.env.RAPIER_CARRIED || '';
+const WATERCOLOR = PROFILE === 'watercolor' || PROFILE === 'watercolor-strict', STRICT = PROFILE === 'watercolor-strict';
+const WATERCOLOR_DIR = dirname(OUTPUT_FILE);
+const RAPIER_CARRIED = process.env.RAPIER_CARRIED || (STRICT ? 'ios' : '');
 if (RAPIER_CARRIED) carriedSets(RAPIER_CARRIED);
 buildPhase('gates');
 await assertModernFoundations(root);
@@ -232,7 +235,7 @@ if (PROFILE !== 'reader') {
 await collisionLaw();
 await captureBuildGateOutputs({root, paths: [...VERSIONED_FILES, 'packages/rapier-embed/README.md', 'mcp/render-assets.mjs',
   ...(PROFILE === 'reader' ? [] : ['tools/engine-ownership.json'])]});
-if (await reuseBuildAssembly({root, profile: PROFILE})) process.exit(0);
+if (!WATERCOLOR && await reuseBuildAssembly({root, profile: PROFILE})) process.exit(0);
 const packedRecord = [];
 const {pack: packedSpans, prepack} = createGroupPacker(packedRecord);
 if (PROFILE === 'full') builtinPlugins(root, prepack).catch(() => {});
@@ -412,7 +415,8 @@ await bundle('draw/font.mjs');
 await bundle('notes/personal.mjs');
 await bundle('spec/document-fonts.mjs');
 await bundle('agent/markdown-headings.mjs');
-if (PROFILE === 'full') for (const part of PARTS) for (const path of [...Object.values(part.globals), ...(part.roots || [])]) await bundle(path);
+const PARTED = PROFILE === 'full' || WATERCOLOR;
+if (PARTED) for (const part of PARTS) for (const path of [...Object.values(part.globals), ...(part.roots || [])]) await bundle(path);
 await bundle('kit/render-core.mjs');
 await bundle('kit/render-styles.mjs');
 await bundle('kit/render-markdown.mjs');
@@ -451,7 +455,8 @@ const shakenExports = {};
     ...await Promise.all([...new Set(satelliteSlots.map(([, path]) => path))].map(async path => ({text: bare(path, await read(path)), module: true}))),
     ...await Promise.all(['shell/platform.js', 'shell/bundle-io.js', 'shell/bundled-plugins.js', 'shell/plugin-loader.js',
       'shell/font-subset-plugin.js', 'shell/parts.js', 'tools/runtime-loader.js', 'tools/startup-rescue.js',
-      'agent/apps.js', 'bench/document.js', 'bench/graphics.js', 'bench/runner.js'].map(async path => ({text: bare(path, await read(path)), module: false})))];
+      'agent/apps.js', 'bench/document.js', 'bench/graphics.js', 'bench/runner.js'].map(async path => ({text: bare(path, await read(path)), module: false}))),
+    {text: hostUseSource(), module: false}];
   const published = new Map();
   for (const [name, path] of [...Object.entries(globals), ...Object.entries(coreGlobalSlices)]) {
     let used = published.get(path) || new Set(), observed = false;
@@ -614,7 +619,7 @@ const codecText = await lean('(() => {\nconst modules = {}, workerFactories = {}
   'decodeBrotli:modules["draw/font-brotli.mjs"].decodeBrotli,crc32:modules["images/crc32.mjs"].crc32});\n})();\n' + runtimeStartupSource, 'rapier-codecs.js');
 const factoryFontText = '';
 let partOf = new Map();
-if (PROFILE === 'full') {
+if (PARTED) {
   const imported = new Set([...DEPS.values()].flat()), partPaths = new Set([...Object.values(partGlobals), ...PARTS.flatMap(part => part.roots || [])]);
   const coreRoots = [...MODULES.keys()].filter(path => !imported.has(path) && !partPaths.has(path))
     .concat(Object.entries(globals).filter(([name]) => !Object.hasOwn(partGlobals, name)).map(([, path]) => path),
@@ -727,12 +732,16 @@ const splitFirstScreen = (markup, label) => {
   if (!head.includes('id="editor-blocks"') || !head.includes('id="btn-find"') || !head.includes('id="btn-overflow"') || rest.includes('id="editor-blocks"')) throw new Error(label + ' first screen must hold the bar and the editor, once');
   return [head, rest];
 };
-const [firstScreenMarkup, deferredUi] = splitFirstScreen(ui, 'The editor interface');
+let [firstScreenMarkup, deferredUi] = splitFirstScreen(ui, 'The editor interface');
 ui = deferredUi;
 if (appsUi !== null) {
   const [appsHead, appsDeferred] = splitFirstScreen(appsUi, 'The Apps interface');
   if (appsHead !== firstScreenMarkup) throw new Error('The first screen must be the same in every profile, and must not carry the commercial sheet');
   appsUi = appsDeferred;
+}
+if (STRICT) {
+  ui = (await import('./watercolor-profile.mjs')).strictMarkup(seoUi);
+  firstScreenMarkup = '';
 }
 const styleRowsAll = JSON.parse(await read('editor/styles.json'));
 const partStyleIds = new Set(PARTS.flatMap(part => part.styles));
@@ -775,7 +784,7 @@ html = html.replace(/(<meta name="rapier-version" content="[^"]+">\n)/, (_, vers
 const seoRegions = [...html.matchAll(seoRegion)], bodyAt = html.indexOf('<body');
 if (seoRegions.length !== 2 || bodyAt < 0 || seoRegions[0].index > bodyAt || seoRegions[1].index < bodyAt || !/<script type="application\/ld\+json">/.test(seoRegions[0][0]) ||
     html.split('<!-- RAPIER_SEO_').length !== 5) throw new Error('The shell must carry its two RAPIER_SEO regions: metadata in the head, the guide in the body');
-html = html.replace(/<title>[^<]*<\/title>/, () => '<title>' + escapeHtml(HOME_TITLE) + '</title>');
+html = html.replace(/<title>[^<]*<\/title>/, () => '<title>' + escapeHtml(WATERCOLOR ? 'Watercolor' : HOME_TITLE) + '</title>');
   const siteAttribute = value => escapeHtml(value).replaceAll('"', '&quot;');
   for (const [attribute, name, value] of [
     ['name', 'description', HOME_DESCRIPTION], ['property', 'og:title', HOME_TITLE],
@@ -938,8 +947,9 @@ if (PARTS.some(part => part.scripts.some(path => !editorScriptsAll.includes(path
 const editorScripts = editorScriptsAll.filter(path => !partScripts.has(path));
 // as ui.html's RAPIER_NOTES markup is.
 const notesInfoMarkup = /\/\* RAPIER_NOTES_BEGIN \*\/([\s\S]*?)\/\* RAPIER_NOTES_END \*\//g;
+const stripNotes = STRICT ? (await import('./watercolor-profile.mjs')).stripNotes : text => text;
 const extensionText = async paths => (await Promise.all(paths.map(async path => {
-  let text = await read(path);
+  let text = stripNotes(await read(path));
   if (path === 'editor/structure-worker.js') {
     const marker = '/* RAPIER_STRUCTURE_MODULE */';
     if (text.split(marker).length !== 2) throw new Error('The structure worker needs its analyzer');
@@ -961,7 +971,8 @@ const extensionText = async paths => (await Promise.all(paths.map(async path => 
   return '/* ' + path + ' */\n' + text;
 }))).join('\n');
 const extensions = await extensionText(editorScripts);
-const partExtensions = await Promise.all(PARTS.map(part => extensionText(part.scripts)));
+const partOnlyScripts = WATERCOLOR ? (await import('./watercolor-profile.mjs')).EDITOR_ONLY_SCRIPTS : [];
+const partExtensions = await Promise.all(PARTS.map(part => extensionText(part.scripts.filter(path => !partOnlyScripts.includes(path)))));
 const benchExtensions = await extensionText(PHONE_BENCH_SCRIPTS);
 for (const text of [extensions, ...partExtensions, benchExtensions]) walk(parse(text), node => {
   if (node.type !== 'VariableDeclarator' || node.id.type !== 'ObjectPattern' || node.init?.type !== 'MemberExpression' ||
@@ -993,11 +1004,18 @@ async function realmSources() {
 }
 const realmInputs = await realmSources();
 const realm = await realmNames(realmInputs);
+let watercolorManifest = null;
+if (WATERCOLOR) {
+  const {linkWatercolor} = await import('./watercolor-build.mjs');
+  const {STRICT_SHELL, STRICT_PORT, STRICT_START} = await import('./watercolor-profile.mjs');
+  const strictScripts = STRICT ? await Promise.all([STRICT_SHELL, STRICT_PORT, STRICT_START].map(async path => [path, stripNotes(await read(path))])) : [];
+  ({text: source, manifest: watercolorManifest} = linkWatercolor({source, parts: PARTS.map((part, at) => [part.id, partExtensions[at]]), reads: STRICT ? [] : realm.read, strict: STRICT, strictScripts}));
+}
 const compiledEditor = await lean("'use strict';\ndocument.currentScript._rapierMountInterface();\n" + source +
   PARTS.filter((_, index) => partExtensions[index] !== undefined).map((part, index) => partMark(part.id) + partExtensions[index]).join('') +
   (PROFILE === 'full' ? partMark('benchmark') + benchExtensions : ''),
   'rapier-editor.js', {toplevel: true, reserved: [...realm.read, ...realm.declared, ...PAGE_GLOBALS_OF_OTHERS]});
-const editorSlices = splitProgram(compiledEditor, PROFILE === 'full' ? [...PART_IDS, 'benchmark'] : []);
+const editorSlices = splitProgram(compiledEditor, PROFILE === 'full' ? [...PART_IDS, 'benchmark'] : PART_IDS);
 source = editorSlices.core;
 if (source !== compiledEditor) lean.symbols['rapier-editor.js'] = prefixSymbols(compiledEditor, lean.symbols['rapier-editor.js'], source);
 prepack('rapier-editor-runtime', 'application/rapier-runtime', [{name: 'rapier-ui.html', source: ui}, {name: 'rapier-shared.js', source: bundleText}, {name: 'rapier-editor.js', source}]);
@@ -1102,6 +1120,7 @@ for (const [at, element] of (await partPacks).entries()) {
   const open = '<script type="application/rapier-runtime" id="rapier-part-' + part.id + '">', body = element.slice(open.length, element.length - '</script>\n'.length);
   const carried = partElement(part.id, body);
   if (carried !== element) throw new Error('A part element is not one inert body: ' + part.id);
+  if (watercolorManifest && !watercolorManifest.parts.includes(part.id)) continue;
   const bytes = Buffer.from(body);
   partFiles.push({id: part.id, element: carried, body, file: 'rapier-' + part.id + '-' + checksum(bytes).slice(0, 16) + '.txt', bytes: bytes.length,
     sri: createHash('sha384').update(bytes).digest('base64')});
@@ -1125,7 +1144,8 @@ const platformSpans = [];
       : path === 'shell/font-subset-plugin.js' ? fillFontSubsetResources(input)
       : path === 'shell/parts.js' ? fillBuiltinSlot(input, '/* RAPIER_PARTS */ null', JSON.stringify(partFiles.map(({id, file, bytes, sri}) => {
         const meta = PARTS.find(part => part.id === id);
-        return {id, label: meta.label, file, bytes, sri, release: VERSION, ...(meta.needs ? {needs: meta.needs} : {})};
+        const needs = meta.needs && (watercolorManifest ? meta.needs.filter(need => watercolorManifest.parts.includes(need)) : meta.needs);
+        return {id, label: meta.label, file, bytes, sri, release: VERSION, ...(needs ? {needs} : {})};
       }))) : input, name);
     platformSpans.push({name, source});
   }
@@ -1315,6 +1335,13 @@ const BUDGET = SIZE_BUDGETS[PROFILE];
   if (FAST_PACK) console.warn('RAPIER_PACK=fast: zlib packing for iteration only; ' + bytes + ' bytes is not a release measurement');
   checkProfileSize(PROFILE, bytes, console.warn, {release: !FAST_PACK});
 }
+if (WATERCOLOR) {
+  const folder = resolve(root, WATERCOLOR_DIR);
+  await rm(folder, {recursive: true, force: true});
+  await mkdir(resolve(folder, PART_DIRECTORY), {recursive: true});
+  for (const part of partFiles) await writeFile(resolve(folder, PART_DIRECTORY, part.file), part.body);
+  await writeFile(resolve(folder, 'manifest.json'), JSON.stringify({...watercolorManifest, page: Buffer.byteLength(html)}, null, 1) + '\n');
+}
 await writeFile(resolve(root, OUTPUT_FILE), html);
 if (PROFILE === 'full') {
   const doorFiles = await writeDoorAssets(root, Buffer.from(siteHtml), await readGuides(resolve(root, '../docs')), firstPaintRecord, firstScreenRecord);
@@ -1450,6 +1477,11 @@ const profileRecord = {path: OUTPUT_FILE, bytes: Buffer.byteLength(html), sha256
 const receipt = {markdownSharing, firstPaint: {key: firstPaintKey, current: firstPaintCurrent}, firstScreen: {key: firstScreenKey, current: !!firstScreenRecord}, phoneBench: phoneBenchReceipt, release: VERSION, builtAt: BUILT_AT, node: process.version, mode: PACK_MODE, packing: PACKING, codecs: profileRecord.codecs, brotli: profileRecord.brotli, validation: 'JavaScript syntax and source assembly only; no runtime or host verification', profile: PROFILE, jxl, profiles: {...priorProfiles, [PROFILE]: profileRecord}, editor: {path: OUTPUT_FILE, bytes: Buffer.byteLength(html), ceiling: BUDGET.refuse, sha256: checksum(html)}, apps: PROFILE === 'full' ? {path: 'dist/chatgpt/rapier-app.html', bytes: appHtmlBytes, sha256: appHtmlSha256, spans: appsSpans, plugins: hostedPlugins, assets: appAssets} : priorReceipt?.apps ?? null, offline: PROFILE === 'full' ? {path: 'dist/chatgpt/rapier.html', bytes: Buffer.byteLength(portableHtml), sha256: checksum(portableHtml), plugins: appPlugins} : priorReceipt?.offline ?? null, shell: PROFILE === 'full' ? {sha256: shellDigest} : priorReceipt?.shell ?? null, htmlSinks: {named: htmlSinks.total, files: htmlSinks.files, inventory: 'security/html-sinks.json'}, tools: TOOLS.map(row => row.name), toolchain: {canonical: toolchainCanonical, node: {expected: toolchain.node.version, actual: process.version}}, unchecked};
 await mkdir(resolve(root, 'dist'), {recursive: true});
 await writeFile(resolve(root, 'dist/runtime-symbols-' + PROFILE + '.json'), JSON.stringify(lean.symbols) + '\n');
+if (WATERCOLOR) {
+  await writeFile(resolve(root, WATERCOLOR_DIR, 'BUILD.json'), JSON.stringify({release: VERSION, profile: PROFILE, page: profileRecord, manifest: WATERCOLOR_DIR + '/manifest.json', unchecked}, null, 2) + '\n');
+  console.log(JSON.stringify({file: OUTPUT_FILE, bytes: profileRecord.bytes, parts: profileRecord.parts.map(({id, bytes}) => [id, bytes]), core: {units: watercolorManifest.units, of: watercolorManifest.of, bytes: watercolorManifest.bytes, poolBytes: watercolorManifest.poolBytes}}));
+  process.exit(0);
+}
 await writeFile(resolve(root, 'dist/BUILD.json'), JSON.stringify(receipt, null, 2) + '\n');
 await writeFile(resolve(root, 'AGENT-TOOLS.json'), JSON.stringify({release: VERSION, core: TOOLS,
   mcp: manifestMcp.map(tool => ({...tool, inputSchema: publishedSchema(tool.inputSchema)}))}, null, 2) + '\n');

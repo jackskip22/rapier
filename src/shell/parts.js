@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const RapierParts = (() => {
 	const PINS = /* RAPIER_PARTS */ null;
-	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.1/';
+	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.2/';
 	const PART_DIRECTORY = 'parts/';
 	const pins = new Map((PINS || []).map((pin, order) => [pin.id, {...pin, order}]));
 	const carriedOnly = Array.isArray(window.__RAPIER_CARRIED_PARTS) ? new Set(window.__RAPIER_CARRIED_PARTS) : null;
 	if (carriedOnly) for (const id of [...pins.keys()]) if (!carriedOnly.has(id)) pins.delete(id);
 	const runs = new Map(), states = new Map(), kept = new Set(), updates = new Map(), noted = new Set();
 	const FORMAT = 1;
-	const local = () => ['android', 'windows', 'ios', 'linux', 'native'].includes(window.RapierPlatform?.environment.id);
+	const local = () => !!carriedOnly || ['android', 'windows', 'ios', 'linux', 'native'].includes(window.RapierPlatform?.environment.id);
 	let cache = null;
 	const store = () => cache ||= RapierBundleIO.store('parts');
-	const say = (id, status, error, progress = null) => {
-		states.set(id, {status, error: error ? String(error.message || error) : null, progress, ...(updates.has(id) ? {update: updates.get(id)} : {})});
+	const say = (id, status, error, progress = null, play = null) => {
+		states.set(id, {status, error: error ? String(error.message || error) : null, progress, ...(play ? {play} : {}), ...(updates.has(id) ? {update: updates.get(id)} : {})});
 		dispatchEvent(new CustomEvent('rapier:part', {detail: {id, ...states.get(id)}}));
 	};
 	const verified = (pin, bytes, source) => RapierBundleIO.verifySha384(bytes, pin.sri,
@@ -80,8 +80,8 @@ const RapierParts = (() => {
 	async function held(pin) {
 		if (sealed()) throw Object.assign(new Error('not in this file'), {code: 'part_not_carried'});
 		if (local()) {
-			const packed = window.RapierPlatform?.resources?.part?.(pin.id, at => say(pin.id, 'downloading', null, at));
-			if (packed) { say(pin.id, 'downloading'); await packed; }
+			const packed = window.RapierPlatform?.resources?.part?.(pin.id, step => say(pin.id, step.phase === 'installing' ? 'installing' : 'downloading', null, step.progress, step));
+			if (packed) { say(pin.id, 'downloading', null, null, {phase: 'waiting'}); await packed; }
 			return fetched(pin);
 		}
 		let bytes = await stored(pin);
@@ -130,6 +130,9 @@ const RapierParts = (() => {
 		const letters = warmNeeds(pin);
 		const text = await body(pin);
 		say(pin.id, 'installing');
+		if ((pin.bytes || 0) > 100000 && document.querySelector('.rapier-progress')) {
+			await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 0))));
+		}
 		const spans = await _rapierInflateVendor('rapier-part-' + pin.id, text);
 		const names = ['-shared.js', '-styles.json', '.js'].map(end => 'rapier-part-' + pin.id + end);
 		if (spans.length !== 3 || spans.some((span, index) => span.name !== names[index])) throw new Error('The ' + pin.id + ' part is incomplete');

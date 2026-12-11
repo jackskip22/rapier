@@ -418,7 +418,7 @@
 <dialog class="settings-overlay" id="settings-overlay" inert aria-hidden="true" role="dialog" aria-labelledby="settings-panel-title">
 
 	<div class="settings-panel" id="settings-panel"
-			 role="dialog" aria-modal="true" aria-labelledby="settings-panel-title" tabindex="-1">
+			 aria-labelledby="settings-panel-title" tabindex="-1">
 
 		<!-- Header: title left, close button right aligned to body content -->
 		<div class="settings-panel__header">
@@ -493,7 +493,7 @@
 				<!-- RAPIER_EDITOR_ONLY_BEGIN -->
 				<div class="settings-action-pair" id="settings-save-pair">
 					<button type="button" class="settings-action-btn" id="settings-save-btn"
-									data-action="save-document"><span class="settings-save-word">save</span><svg class="settings-save-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg></button>
+									data-action="save-document"><span class="settings-save-word">save</span><span class="settings-save-done" aria-hidden="true">saved<svg class="settings-save-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></span></button>
 					<button type="button" class="settings-action-btn" id="settings-save-as-btn" hidden
 									data-action="save-as-document">save as</button>
 				</div>
@@ -634,7 +634,7 @@
 			<div class="swatches" id="accent-swatches" data-switch="accent" role="group" aria-label="accent color" style="margin-bottom:var(--space-4)"></div>
 
 			<!-- Font size — joined strip, no gaps between buttons -->
-			<div class="settings-section__title">text size</div>
+			<div class="settings-section__title" id="settings-text-size-title">text size</div>
 			<div class="theme-switcher theme-switcher--joined" id="switch-font-size" data-switch="fontSize" role="group" aria-label="text size" style="width:100%;margin-bottom:var(--space-4)">
 				<button type="button" class="theme-switcher__btn" data-sz="sm" data-action="switch" data-value="sm" aria-label="small text" style="flex:1;width:auto">S</button>
 				<button type="button" class="theme-switcher__btn" data-sz="md" data-action="switch" data-value="md" aria-label="medium text" style="flex:1;width:auto">M</button>
@@ -2307,6 +2307,7 @@ SOFTWARE.</pre>
 					</button>
 					<button type="button" class="export-choice" data-action="export-choice" data-value="html-publishing">
 						<span class="export-choice__label">Publishing HTML <span class="export-choice__ext">(.html)</span></span>
+						<span class="export-choice__description">To use as a page inside your own website or blog, using your site&#39;s styles.</span>
 					</button>
 				</div>
 				<div class="export-group" id="export-group-copy">
