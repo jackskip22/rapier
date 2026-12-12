@@ -1,18 +1,18 @@
 {
-  "version": "1.3.3",
+  "version": "1.3.4",
   "development": false,
   "chromium": "supplied and exactly pinned by the administrator",
   "profiles": {
     "reader": {
       "path": "rapier-reader.html",
-      "bytes": 435904,
-      "sha256": "41c2485a0666c0f5d1d9b63d20157a031f05719afe84722bd249068fc47450ea",
-      "gzip": 419917,
+      "bytes": 435883,
+      "sha256": "a919d633d65c69918f03567841821ec8d4982efe1672f68a253491926045da34",
+      "gzip": 419638,
       "budget": {
         "warn": 1200000,
         "refuse": 1250000
       },
-      "builtAt": "2026-12-11T21:44:20.977Z",
+      "builtAt": "2026-12-11T23:53:21.383Z",
       "node": "v22.23.4",
       "mode": "release",
       "packing": "zopfli",
@@ -20,20 +20,20 @@
       "parts": {
         "core": {
           "raw": 1111551,
-          "gzip": 356854,
-          "base124": 348738
+          "gzip": 356883,
+          "base124": 349368
         },
         "licenses": {
           "raw": 88138,
-          "gzip": 24862,
-          "base124": 24372
+          "gzip": 24797,
+          "base124": 24343
         }
       }
     },
     "full": {
       "path": "rapier.html",
-      "bytes": 2046022,
-      "sha256": "e4e99f66597c2f10e4cb18cddcf749212dc66260ebf1fda0c20245143cd977e8",
+      "bytes": 2046043,
+      "sha256": "537b29a4f50ce7564a7f4b4f4e944f76c9a3ef10b4a3a3b4e6f68c1b7e2d4ebd",
       "budget": {
         "warn": 1800000,
         "refuse": 2575000
@@ -133,19 +133,19 @@
           "element": "rapier-platform-runtime",
           "name": "rapier-plugin-loader.js",
           "bytes": 28459,
-          "sha256": "ea9051a400047e9532f59c5042f65e3303e11aebed6e5831b360442930195612"
+          "sha256": "c0ebbec180d544275339b93d2095dde47ae657262f1a030097a333b2dfe7d143"
         },
         {
           "element": "rapier-platform-runtime",
           "name": "rapier-font-subset-plugin.js",
           "bytes": 855,
-          "sha256": "0f742cceeb523396deb1b04d824ee97881c3d05af0e9d63d1a22adaa6e690070"
+          "sha256": "bfefad721b4c1ff43d00f44b2100983ff67c49d6893ff87af7ec79d8fcfe4f56"
         },
         {
           "element": "rapier-platform-runtime",
           "name": "rapier-parts.js",
           "bytes": 17850,
-          "sha256": "cd21cccfe4f2d686ce5be1adf642f62027e43beaa9517e281c988cbb3d75006d"
+          "sha256": "f97ceaf19c1f39ca46223765f33c142cafc5ca5897bf186752479c9f199329d1"
         },
         {
           "element": "rapier-styles-runtime",
@@ -323,9 +323,9 @@
         },
         {
           "id": "presets",
-          "file": "rapier-presets-9acc36aeee732e0b.txt",
-          "bytes": 253349,
-          "sri": "iGsl8bpuux1gABaeXrY0Jll9kmauLoCx0npY/HmstWXVqlKpLAYEFfHLLLfypZ1e",
+          "file": "rapier-presets-4d7cdfbdda37aee8.txt",
+          "bytes": 253647,
+          "sri": "evAflbUreMM2dnyZMDKDyNUACRfF2DKSQHdx6+7d0ppGdVR4BN8UpEw1qPsoApMG",
           "scripts": [
             "presets/browser.js",
             "editor/composer.js"
@@ -356,9 +356,9 @@
         },
         {
           "id": "drawing",
-          "file": "rapier-drawing-bc885a89ac7c7a37.txt",
-          "bytes": 813699,
-          "sri": "Oi5+1uDRcGP3jI/LpyubnsPi051pTvTNolBJ5we39hIdW7ArRjq9t5zyS1ahJbFW",
+          "file": "rapier-drawing-e1d17c6e4ce81d77.txt",
+          "bytes": 813846,
+          "sri": "CIHer/r1gk89P/3sGgZEbQMM9y6cUMjYOh0FSaWgZwtxml34naB6pPFi6RsdaXbN",
           "scripts": [
             "draw/flowchart-editor.js",
             "draw/flowchart-touch.js",
@@ -696,9 +696,9 @@
         },
         {
           "id": "pdf",
-          "file": "rapier-pdf-081697572b28d667.txt",
+          "file": "rapier-pdf-360eee2c1bc22de8.txt",
           "bytes": 10002,
-          "sri": "e/iJQbeJaiAItwMXBtDS0nZN1YSaNYQHdGDrTUEzSl158CY+Ux7Q1DLLC8SsUbGO",
+          "sri": "oV0c+9rl/aBfe/MgGBDlHNssM405oqp05IomvWGyWwLYR0yJN2MhfKkIzBGGB5F9",
           "scripts": [
             "interchange/pdf-plugin.js",
             "interchange/pdf-part.js"
@@ -951,9 +951,9 @@
         },
         {
           "id": "notes",
-          "file": "rapier-notes-8561c97c811bf21f.txt",
-          "bytes": 524404,
-          "sri": "80qjx57PXBgYv532tw2oj21vx0LD4ycbdBw9R9WYVth2By+f7778x5mAOPyfE3jV",
+          "file": "rapier-notes-937109a461389c3e.txt",
+          "bytes": 524831,
+          "sri": "Htaa/jCOF5rUu26B4gA4DpGESfc2c1tCTozinwtb+xrlfmY5kTh/STYMflY8pMpq",
           "scripts": [
             "editor/live.js",
             "notes/notes.js",
@@ -3265,7 +3265,7 @@
           }
         }
       },
-      "builtAt": "2026-12-11T21:45:50.713Z",
+      "builtAt": "2026-12-11T23:55:45.466Z",
       "node": "v22.23.4",
       "mode": "release",
       "packing": "zopfli",
@@ -3341,7 +3341,7 @@
     },
     "dist/version.mjs": {
       "bytes": 527,
-      "sha256": "e2ed03392ad5d88832775832721b3a2ad58b495107fc023813e8cb4683a84bb0"
+      "sha256": "e7069575ee9e78a2eda9298323735541ee2dcd5cd8dca4fbb47f362a81246751"
     },
     "dist/agent/visual.mjs": {
       "bytes": 10137,
@@ -4816,8 +4816,8 @@
       "sha256": "754ab9c962f929d2f41602408ef5b3fe8e37ab0743208089c4b154a6ccc7e382"
     },
     "dist/notes/plain-webdav.mjs": {
-      "bytes": 25038,
-      "sha256": "89e08fdf155e1a3496823933569fcc95b2f9c6526de9c9080baf83b327dd0c5c"
+      "bytes": 25592,
+      "sha256": "7c24aa08018716b361b5dea7d12e09430103c4161485bcba7c78b0fbce965b25"
     },
     "dist/notes/webdav-wire.mjs": {
       "bytes": 10542,
@@ -5132,12 +5132,12 @@
       "sha256": "c08addf494279c452116ebd2aca16619f0bca5f9e1d6174a619b501e2597cc50"
     },
     "dist/dist/chatgpt/rapier-app.html": {
-      "bytes": 2370928,
-      "sha256": "76c0af0775e850cac4866b76a83b8a4672d88268ec8df91c6dedbc986ec0ec66"
+      "bytes": 2370949,
+      "sha256": "aeb592fa1ddff2bfb1eab5654c34cf977dc8d42874ef2663c64b10dc2be2ee91"
     },
     "dist/dist/chatgpt/rapier.html": {
-      "bytes": 8080854,
-      "sha256": "d33dadb738a03fac0ae312fa3ec570faaef4eebf509757ed8b7f4e1fb3addd9b"
+      "bytes": 8081747,
+      "sha256": "4f201542eeaee704d550955bd96fe6f1cc29f771ce6a7c7f98183a8fc0d76bb0"
     },
     "dist/dist/chatgpt/icon-192.png": {
       "bytes": 1541,
@@ -5183,17 +5183,17 @@
       "bytes": 43486,
       "sha256": "4217b7e26f423fe9e0b5b0adb24bec7bb216c0438b10c41547eb17d5a7a45c82"
     },
-    "dist/dist/chatgpt/editor-assets/rapier-presets-9acc36aeee732e0b.txt": {
-      "bytes": 253349,
-      "sha256": "9acc36aeee732e0b6471dc9e224105e50f75f365218ec06eea95b102fec1cc41"
+    "dist/dist/chatgpt/editor-assets/rapier-presets-4d7cdfbdda37aee8.txt": {
+      "bytes": 253647,
+      "sha256": "4d7cdfbdda37aee87092a163fe3e471d54b3d90331fa15a92ac8a29dd155483e"
     },
     "dist/dist/chatgpt/editor-assets/rapier-pen-aedf087a6de2214f.txt": {
       "bytes": 11533,
       "sha256": "aedf087a6de2214f64306f470f844ad70d69a971c54f5ce1296ab0628fa4be89"
     },
-    "dist/dist/chatgpt/editor-assets/rapier-drawing-bc885a89ac7c7a37.txt": {
-      "bytes": 813699,
-      "sha256": "bc885a89ac7c7a373887313867fb02dcb96db509001b540b3d228575805498fe"
+    "dist/dist/chatgpt/editor-assets/rapier-drawing-e1d17c6e4ce81d77.txt": {
+      "bytes": 813846,
+      "sha256": "e1d17c6e4ce81d7796382490e867be4de785483db7bdea7d407869813e4073ed"
     },
     "dist/dist/chatgpt/editor-assets/rapier-archive-fa6ab08ce919fae5.txt": {
       "bytes": 10802,
@@ -5223,9 +5223,9 @@
       "bytes": 91007,
       "sha256": "f4e90703e63a309c9a1acec6d4b000ad99b12fb99b729d56a5bc0147ad9c9206"
     },
-    "dist/dist/chatgpt/editor-assets/rapier-pdf-081697572b28d667.txt": {
+    "dist/dist/chatgpt/editor-assets/rapier-pdf-360eee2c1bc22de8.txt": {
       "bytes": 10002,
-      "sha256": "081697572b28d667c661cf34a7ad528523b07a19da3b4d23f54626c882b43451"
+      "sha256": "360eee2c1bc22de8157c9289252a5469d799b217e2c2424975f3d370c38482c8"
     },
     "dist/dist/chatgpt/editor-assets/rapier-ocr-cfae13ecf6c15428.txt": {
       "bytes": 11364,
@@ -5295,9 +5295,9 @@
       "bytes": 73816,
       "sha256": "2b2ae2c94c74c1901404f136fb9fbc21c501236379bfdd893f54653f0c3fae3b"
     },
-    "dist/dist/chatgpt/editor-assets/rapier-notes-8561c97c811bf21f.txt": {
-      "bytes": 524404,
-      "sha256": "8561c97c811bf21f131dcb21bf76da34be0ccd6e244b2a57625615d2205a3172"
+    "dist/dist/chatgpt/editor-assets/rapier-notes-937109a461389c3e.txt": {
+      "bytes": 524831,
+      "sha256": "937109a461389c3e8516b3a12ec7308a26455ab45d93b8334759dc8dc020136f"
     },
     "dist/dist/chatgpt/editor-assets/rapier-agent-0df5d5bb3362fa44.txt": {
       "bytes": 194002,
@@ -5377,7 +5377,7 @@
     },
     "dist/dist/chatgpt/rapier-skills.json": {
       "bytes": 529915,
-      "sha256": "290b0c5168ffa9a74119516acf80ff0e4c96832498bdc615d070c76c3433935b"
+      "sha256": "2cb8509c50c2879528d74162dfd324a887c32b86fe763317150d74256f7a9bdd"
     }
   }
 }

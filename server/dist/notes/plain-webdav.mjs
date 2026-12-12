@@ -7,6 +7,7 @@ import {createPlainDestination} from './plain-destination.mjs';
 
 const te = new TextEncoder();
 const PROP = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:c="http://calendarserver.org/ns/"><d:prop><d:resourcetype/><d:getetag/><d:getcontentlength/><c:getctag/></d:prop></d:propfind>';
+const FILE_ID = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/></d:prop></d:propfind>';
 const CHECK = '.rapier-plain-check';
 const MARKER = '.rapier-sync';
 const CONDITIONAL_PROOF = 2;
@@ -152,10 +153,12 @@ function webDAVPlainStore(options, shared = null) {
 				const del = await request('DELETE', probe, {headers: {'If-Match': wrong}});
 				if (del.status !== 412) unsafe();
 				await unchanged();
+				const found = await request('PROPFIND', probe, {headers: {Depth: '0', 'Content-Type': 'application/xml; charset=utf-8'}, body: FILE_ID, read: true, max: 1024 * 1024});
+				const pinned = found.status === 207 && /fileid(?:\s[^>]*)?>\s*[^<\s]/.test(new TextDecoder().decode(found.bytes)) ? {'X-OC-Mtime': '1000000000'} : {};
 				let sameSecond = false;
 				for (let write = 0; write < 8 && (write < 2 || !sameSecond); write++) {
 					const expected = te.encode(write % 2 ? 'rapier check two' : 'rapier check one');
-					const res = await request('PUT', probe, {headers: {'If-Match': current.rev, 'Content-Type': 'application/octet-stream'}, body: expected});
+					const res = await request('PUT', probe, {headers: {...pinned, 'If-Match': current.rev, 'Content-Type': 'application/octet-stream'}, body: expected});
 					if (![200, 204].includes(res.status)) unsafe();
 					const answerTag = res.headers.get('etag')?.trim();
 					if (!isStrongWebDAVETag(answerTag)) unsafe();
@@ -165,6 +168,7 @@ function webDAVPlainStore(options, shared = null) {
 					if (next.second !== undefined && next.second === current.second) sameSecond = true;
 					stale = current.rev; current = next;
 				}
+				if (pinned['X-OC-Mtime'] && !sameSecond) unsafe();
 				for (const method of ['PUT', 'DELETE']) {
 					const late = await request(method, probe, {headers: {'If-Match': stale, 'Content-Type': 'application/octet-stream'}, ...(method === 'PUT' ? {body: te.encode('rapier check old')} : {})});
 					if (late.status !== 412) unsafe();
