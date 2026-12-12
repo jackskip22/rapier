@@ -1,0 +1,296 @@
+# SPDX-License-Identifier: MIT
+# XcodeGen specification for JPEG XL on iPhone and iPad (bundle id app.jpegxl).
+# Generated on demand in CI (`xcodegen generate`); never commit a hand-kept .xcodeproj.
+name: JPEGXL
+
+configFiles:
+  Debug: build-version.xcconfig
+  Release: build-version.xcconfig
+
+options:
+  bundleIdPrefix: app
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "26.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: YES
+    SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    DEAD_CODE_STRIPPING: YES
+
+targets:
+  JPEGXL:
+    type: application
+    platform: iOS
+    sources:
+      - path: JPEGXL
+        excludes:
+          - "EngineWeb/**"
+          - "DemoLibrary/**"
+          - "Info.plist"
+          - "JPEGXL.entitlements"
+          - "JPEGXLAppIcon.icon/**"
+          - "PrivacyInfo.xcprivacy"
+      # His icon (the owner, 30 Nov), an Icon Composer bundle: one file to Xcode, compiled by actool as the App Icon.
+      - path: JPEGXL/JPEGXLAppIcon.icon
+        type: file
+        buildPhase: resources
+      - path: Shared
+      - path: JPEGXL/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: JPEGXL/EngineWeb
+        type: folder
+        buildPhase: resources
+      # Sample photos for simulator screenshots: Debug builds only.
+      - path: JPEGXL/DemoLibrary
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.jpegxl
+        PRODUCT_NAME: JPEGXL
+        CODE_SIGN_ENTITLEMENTS: JPEGXL/JPEGXL.entitlements
+        MARKETING_VERSION: $(RAPIER_MARKETING_VERSION)
+        CURRENT_PROJECT_VERSION: $(RAPIER_BUILD_NUMBER)
+        ASSETCATALOG_COMPILER_APPICON_NAME: JPEGXLAppIcon
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: JPEGXL/Info.plist
+      configs:
+        Release:
+          EXCLUDED_SOURCE_FILE_NAMES: DemoLibrary
+    info:
+      path: JPEGXL/Info.plist
+      properties:
+        CFBundleDisplayName: JPEG XL
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundlePackageType: APPL
+        CFBundleInfoDictionaryVersion: "6.0"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: ""
+          UIImageName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UIRequiresFullScreen: false
+        UIStatusBarHidden: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        ITSAppUsesNonExemptEncryption: false
+        NSPhotoLibraryUsageDescription: "Select photos to convert to smaller JPEG XL files."
+        NSPhotoLibraryAddUsageDescription: "Save converted JPEG XL images to your Photos library."
+        NSCameraUsageDescription: "Capture overlapping photos to stitch into a panorama."
+        UIBackgroundModes:
+          - processing
+        BGTaskSchedulerPermittedIdentifiers:
+          - app.jpegxl.library-processing
+          - "$(PRODUCT_BUNDLE_IDENTIFIER).convert.*"
+          - "$(PRODUCT_BUNDLE_IDENTIFIER).import.*"
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: false
+        UISupportsDocumentBrowser: false
+        CFBundleURLTypes:
+          - CFBundleURLName: app.jpegxl
+            CFBundleTypeRole: Editor
+            CFBundleURLSchemes:
+              - jpegxl
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: public.jpeg-xl
+            UTTypeDescription: JPEG XL Image
+            UTTypeConformsTo:
+              - public.image
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - jxl
+              public.mime-type:
+                - image/jxl
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: JPEG XL Image
+            LSHandlerRank: Default
+            LSItemContentTypes:
+              - public.jpeg-xl
+          - CFBundleTypeName: Image
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.image
+              - com.adobe.raw-image
+    dependencies:
+      - target: JPEGXLShareExtension
+        embed: true
+      - sdk: WebKit.framework
+      - sdk: Photos.framework
+      - sdk: PhotosUI.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: AppIntents.framework
+      - sdk: CoreSpotlight.framework
+      - sdk: BackgroundTasks.framework
+      - sdk: ImageIO.framework
+      - sdk: CoreImage.framework
+      - sdk: Vision.framework
+      - sdk: CoreMotion.framework
+      - sdk: Accelerate.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
+      - sdk: CryptoKit.framework
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: QuartzCore.framework
+
+  JPEGXLShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: JPEGXLShareExtension
+        excludes:
+          - "Info.plist"
+          - "JPEGXLShareExtension.entitlements"
+          - "PrivacyInfo.xcprivacy"
+      - path: Shared
+      - path: JPEGXLShareExtension/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.jpegxl.share
+        CODE_SIGN_ENTITLEMENTS: JPEGXLShareExtension/JPEGXLShareExtension.entitlements
+        PRODUCT_NAME: JPEGXLShareExtension
+        MARKETING_VERSION: $(RAPIER_MARKETING_VERSION)
+        CURRENT_PROJECT_VERSION: $(RAPIER_BUILD_NUMBER)
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: JPEGXLShareExtension/Info.plist
+    info:
+      path: JPEGXLShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Convert to JPEG XL
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundlePackageType: XPC!
+        CFBundleInfoDictionaryVersion: "6.0"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule: 'SUBQUERY ( extensionItems, $extensionItem, SUBQUERY ( $extensionItem.attachments, $attachment, ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.image" ).@count >= 1 ).@count >= 1'
+    dependencies:
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: CryptoKit.framework
+      - sdk: ImageIO.framework
+
+  JPEGXLTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: JPEGXLTests
+        excludes:
+          - "Fixtures/**"
+      - path: JPEGXLTests/Fixtures
+        type: folder
+        buildPhase: resources
+        optional: true
+      - path: TestFixtures/PanoramaSample
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: JPEGXL
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.jpegxl.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+
+  JPEGXLUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: JPEGXLUITests
+        excludes:
+          - "Info.plist"
+      - path: TestFixtures/PanoramaSample
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: JPEGXL
+      - sdk: Photos.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.jpegxl.uitests
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: JPEGXLUITests/Info.plist
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Add external test pictures to Photos during UI tests."
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "Add external test pictures to Photos during UI tests."
+        TEST_TARGET_NAME: JPEGXL
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: JPEGXLUITests/Info.plist
+      properties:
+        CFBundleDevelopmentRegion: $(DEVELOPMENT_LANGUAGE)
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundlePackageType: BNDL
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        NSPhotoLibraryUsageDescription: "Add external test pictures to Photos during UI tests."
+        NSPhotoLibraryAddUsageDescription: "Add external test pictures to Photos during UI tests."
+
+
+schemes:
+  JPEGXL:
+    build:
+      targets:
+        JPEGXL: all
+        JPEGXLShareExtension: all
+        JPEGXLTests: [test]
+        JPEGXLUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - JPEGXLTests
+        - JPEGXLUITests
+    archive:
+      config: Release
+  # The real-system journey on the Release configuration (ios-ci.sh journey and lab modes): the app, its share extension
+  # and the UI tests only, since the unit tests need testability, which Release leaves off.
+  JPEGXLJourney:
+    build:
+      targets:
+        JPEGXL: all
+        JPEGXLShareExtension: all
+        JPEGXLUITests: [test]
+    run:
+      config: Release
+    test:
+      config: Release
+      gatherCoverageData: false
+      targets:
+        - JPEGXLUITests
+    archive:
+      config: Release

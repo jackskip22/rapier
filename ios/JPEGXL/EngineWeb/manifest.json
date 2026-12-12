@@ -1,0 +1,127 @@
+{
+  "app": "jpegxl",
+  "bundleId": "app.jpegxl",
+  "packageName": "jpegxl",
+  "packageVersion": "8.5.0",
+  "marketingVersion": "8.6.0",
+  "buildNumber": 1,
+  "carriedModules": [
+    "max",
+    "jpeg",
+    "decode",
+    "verify",
+    "metadata",
+    "resumable",
+    "animation",
+    "hdr"
+  ],
+  "hostFiles": [
+    {
+      "path": "encoder.html",
+      "bytes": 391,
+      "sha256": "032a2c0c0a30cdf7f33161da005f3105631c67be5b06619b98063f0ad83c6a2c"
+    },
+    {
+      "path": "page.mjs",
+      "bytes": 10241,
+      "sha256": "7a2d33bbbcc3d50528ed89d713c527e9a804b82d4f1c85e6ec4ab25abe3ce495"
+    },
+    {
+      "path": "encoder.mjs",
+      "bytes": 89251,
+      "sha256": "5fca787e413b9f019ebc3e6d932e2c449d6050e94ec868a6c9978c2709cc92f1"
+    },
+    {
+      "path": "trim.html",
+      "bytes": 1997,
+      "sha256": "ae107aeb455ae3810a3af5ae7d475365da3429ef48f46ca95e768b73dd411896"
+    },
+    {
+      "path": "trim.mjs",
+      "bytes": 3145,
+      "sha256": "89c631c479ff6bd321df18b23369439ec76432f195755fdeaef6a8ce06afcd61"
+    },
+    {
+      "path": "vendor/mediabunny-1.66.5.min.js",
+      "bytes": 760961,
+      "sha256": "36c271a0888166ea2109668d0ae83eadf1494a84bd7cd30aa06d415054e0b71f"
+    },
+    {
+      "path": "vendor/mediabunny-reader.mjs",
+      "bytes": 3414,
+      "sha256": "876e70a00224de009e653f0fbf6707b332040d51fa6826133c6901b2aad3dd28"
+    },
+    {
+      "path": "vendor/video-trim.mjs",
+      "bytes": 43557,
+      "sha256": "3bae75b051d3467c260fda4d7baaa21625813f993938571ba104fff5a9bbd280"
+    }
+  ],
+  "modules": [
+    {
+      "id": "max",
+      "path": "jpegxl/max.mjs",
+      "bytes": 1880950,
+      "sha256": "af8fae476607420af56931bdaea6fe3ec9b14bd77dd80dff99103c3e90367611"
+    },
+    {
+      "id": "jpeg",
+      "path": "jpegxl/jpeg.mjs",
+      "bytes": 588629,
+      "sha256": "e19b0b043db09417063ea655ff8636a006c20edfc3a73b3add986b8d3f50e77e"
+    },
+    {
+      "id": "decode",
+      "path": "jpegxl/decode.mjs",
+      "bytes": 394312,
+      "sha256": "a841ce54c054256f06205dec501448e3dd30d8385256ab690dddc527ce498b34"
+    },
+    {
+      "id": "verify",
+      "path": "jpegxl/verify.mjs",
+      "bytes": 250239,
+      "sha256": "9f663ed732e9cb8c4dad7996adc84d26a98c6f0ee704f7442c8380fa6ce11386"
+    },
+    {
+      "id": "metadata",
+      "path": "jpegxl/metadata.mjs",
+      "bytes": 131931,
+      "sha256": "9769acee859f54aaca985956ff3594019d6efcce7419836921814a1563506eae"
+    },
+    {
+      "id": "resumable",
+      "path": "jpegxl/resumable.mjs",
+      "bytes": 196157,
+      "sha256": "7cf5abfcfd9c7ee37dcede4ac3bc9286e28c82ccfd6d01d5063e89d830dfc90f"
+    },
+    {
+      "id": "animation",
+      "path": "jpegxl/animation.mjs",
+      "bytes": 1832097,
+      "sha256": "5a97bc7cd98b678a8b955e4a2f82f8f415b1a61679dd586b40bf6096301164ff"
+    },
+    {
+      "id": "hdr",
+      "path": "jpegxl/hdr.mjs",
+      "bytes": 39247,
+      "sha256": "aee51c2d168d09d56d2f0b7f35d35c9a2c81844bae431c7632fb9754ae2c3122"
+    }
+  ],
+  "notices": [
+    {
+      "path": "jpegxl/LICENSE",
+      "bytes": 1072,
+      "sha256": "bdce6b3f242b8b4395a967f475d7c84c600399a4c60ebcfe77724a3b8d52c0d0"
+    },
+    {
+      "path": "jpegxl/THIRD_PARTY_NOTICES",
+      "bytes": 3900,
+      "sha256": "bdebb02df441a7d213d4c333d29c4e38d2f2f7e8c6c2a155bb4ab9b97750fd0c"
+    },
+    {
+      "path": "vendor/MPL-2.0.txt",
+      "bytes": 16726,
+      "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
+    }
+  ]
+}
