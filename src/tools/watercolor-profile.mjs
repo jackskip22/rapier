@@ -82,6 +82,7 @@ export const WATERCOLOR_DROPPED_EFFECTS = Object.freeze([
 	{key: "_rapierFormatToolbarStack?.addEventListener('keydown', _rapierHandleFormatToolba", why: "the editor's format toolbar keys"},
 	{key: "queueMicrotask(() => { const label = document.getElementById('linenum-label'); i", why: "the source view's line numbers"},
 	{key: "(function () { if (globalThis.RapierChanges && globalThis.RapierCommentsUI) retu", why: "the editor's review door (changes and comments)"},
+	{key: "(() => { function currentMode() { if (typeof _rapierSignaturePart === 'object' &", why: "Rapier's mode selector; Watercolor opens on the painting"},
 	{key: "(() => { const host = document.getElementById('editor-blocks'); if (!host) retur", why: "typography of the editor's blocks"},
 	{key: "(function () { 'use strict'; if (typeof RapierParts === 'undefined' || !RapierPa", why: "the document zoom part's door; Watercolor does not carry the zoom part"},
 	{key: "if (_rapierPartAvailable('presets')) _rapierGalleryRowsBuild();", why: "the Gallery's rows; Watercolor does not carry the presets part"},

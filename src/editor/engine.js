@@ -31016,6 +31016,7 @@ async function _rapierPublishBootReady(context) {
 	if (_rapierNotesPart) await _rapierBootStep(context, 'notes', () => _rapierNotesPart.state.bootOpening);
 	if (_rapierBootstrapRuntime.failed) return false;
 	_rapierBootNotice(context);
+	_rapierAndroidReinstallNotice();
 	if (_rapierPersistenceRuntime.recoveryHeld) _rapierOfferUnreadRecovery();
 	globalThis.RapierStartupRelease?.ready();
 	_rapierBootWatchdogDone();
@@ -31303,6 +31304,14 @@ async function _rapierBootStep(context, name, run, fallback, {progressCap = 0} =
 	} finally { clearTimeout(timer); }
 }
 
+function _rapierAndroidReinstallNotice() {
+	const key = 'rapier.android-reinstall-notice';
+	try {
+		if (typeof globalThis.__RAPIER_ANDROID_UPDATED !== 'boolean' || localStorage.getItem(key)) return;
+		localStorage.setItem(key, '1');
+		if (globalThis.__RAPIER_ANDROID_UPDATED) showToast('If you are having issues with the Android app, please try uninstalling and reinstalling.', 'success', {stay: true, kind: 'android-reinstall'});
+	} catch (_) {}
+}
 function _rapierBootNotice(context) {
 	if (!context.missed) return;
 	const said = new Set(), steps = _rapierBootSteps();
@@ -41182,7 +41191,7 @@ function _rapierUpdateToastLift() {
 	}
 	const centered = !document.querySelector('dialog[open][role="alertdialog"]:modal') && !!root.querySelector(globalThis.RapierPlatform?.environment?.android === true
 		? ':scope > .toast:not([hidden]), :scope > .rapier-progress, :scope > .restore-notice:not([hidden])'
-		: ':scope > .toast[data-notice-kind="read-only-file"]:not([hidden]), :scope > .rapier-progress');
+		: ':scope > .toast[data-notice-kind="read-only-file"]:not([hidden]), :scope > .toast[data-notice-kind="android-reinstall"]:not([hidden]), :scope > .rapier-progress');
 	root.toggleAttribute('data-rapier-centered', centered);
 	if (centered) { delete root.dataset.rapierTransientState; root.inert = false; root.style.removeProperty('--rapier-toast-lift'); root.style.maxHeight = ''; }
 	if (root._rapierToastSizes) {

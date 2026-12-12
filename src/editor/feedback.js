@@ -2,7 +2,7 @@
 function _rapierMountFeedbackOverlay() {
   if (document.getElementById('feedback-overlay') || typeof document.body?.append !== 'function') return;
   const holder = document.createElement('template');
-  holder.innerHTML = '<dialog class="settings-overlay restore-modal-overlay" id="feedback-overlay" inert aria-hidden="true"\n     aria-labelledby="feedback-title">\n  <div class="settings-panel export-choice-panel feedback-panel">\n    <div class="settings-panel__body">\n      <div class="navigator-title-row">\n        <h2 id="feedback-title" class="settings-section__title">feedback</h2>\n        <button type="button" class="navigator-close" id="feedback-close" aria-label="close feedback">\n          <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>\n        </button>\n      </div>\n      <div class="feedback-kinds" role="radiogroup" aria-label="feedback type">\n        <label><input type="radio" name="feedback-kind" value="bug" checked><span>bug</span></label>\n        <label><input type="radio" name="feedback-kind" value="idea"><span>idea</span></label>\n        <label><input type="radio" name="feedback-kind" value="other"><span>other</span></label>\n      </div>\n      <label class="feedback-label" for="feedback-message">what would you like us to know?</label>\n      <textarea id="feedback-message" rows="5" maxlength="1600" placeholder="Tell us what happened or what could be better."></textarea>\n      <p class="feedback-help" id="feedback-explain">No account needed. Send opens your browser. Your report is recorded to help improve Rapier. Please avoid sensitive information.</p>\n      <p class="feedback-help" id="feedback-status" role="status" aria-live="polite"></p>\n      <div class="settings-action-row">\n        <button type="button" class="settings-action-btn" id="feedback-submit" disabled>send</button>\n      </div>\n    </div>\n  </div>\n</dialog>';
+  holder.innerHTML = '<dialog class="settings-overlay restore-modal-overlay" id="feedback-overlay" inert aria-hidden="true"\n     aria-labelledby="feedback-title">\n  <div class="settings-panel export-choice-panel feedback-panel">\n    <div class="settings-panel__body">\n      <div class="navigator-title-row">\n        <h2 id="feedback-title" class="settings-section__title">feedback</h2>\n        <button type="button" class="navigator-close" id="feedback-close" aria-label="close feedback">\n          <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>\n        </button>\n      </div>\n      <div class="feedback-kinds" role="radiogroup" aria-label="feedback type">\n        <label><input type="radio" name="feedback-kind" value="bug" checked><span>bug</span></label>\n        <label><input type="radio" name="feedback-kind" value="idea"><span>idea</span></label>\n        <label><input type="radio" name="feedback-kind" value="other"><span>other</span></label>\n      </div>\n      <label class="feedback-label" for="feedback-message">what would you like us to know?</label>\n      <textarea id="feedback-message" rows="5" maxlength="1600" placeholder="Tell us what happened or what could be better."></textarea>\n      <p class="feedback-help" id="feedback-explain">No account needed. Send opens your browser. Your report is recorded to help improve Rapier. Please avoid sensitive information.</p>\n      <p class="feedback-help" id="feedback-android-support" hidden>support: hello@rapier.website</p>\n      <p class="feedback-help" id="feedback-android-reinstall" hidden>Please try uninstalling and reinstalling your app if you encounter unexpected issues.</p>\n      <p class="feedback-help" id="feedback-status" role="status" aria-live="polite"></p>\n      <div class="settings-action-row">\n        <button type="button" class="settings-action-btn" id="feedback-submit" disabled>send</button>\n      </div>\n    </div>\n  </div>\n</dialog>';
   document.body.append(holder.content);
 }
   _rapierMountFeedbackOverlay();
@@ -22,10 +22,18 @@ function _rapierMountFeedbackOverlay() {
   if (site) explain.textContent = 'No account needed. Your report is recorded to help improve Rapier. Please avoid sensitive information.';
   const kind = () => overlay.querySelector('input[name="feedback-kind"]:checked')?.value || 'bug';
   const bytes = new TextEncoder();
+  const where = () => {
+    if (site) return 'website';
+    const env = globalThis.RapierPlatform?.environment;
+    const id = typeof globalThis.__RAPIER_ANDROID_UPDATED === 'boolean' ? 'android' :
+      env?.id && env.id !== 'unknown' && env.id !== 'native' ? env.id : env?.id === 'native' ? 'app' : 'browser';
+    const app = id === 'browser' || id === 'web' ? '' : env?.app || globalThis.__RAPIER_NATIVE_APP || 'rapier';
+    return [id, app].filter(Boolean).join('-').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 32) || 'browser';
+  };
   const report = () => ({
     kind: kind(), message: message.value.trim(),
     version: document.querySelector('meta[name="rapier-version"]')?.content || '',
-    source: site ? 'website' : (globalThis.RapierPlatform?.environment?.id || 'browser')
+    source: where()
   });
   const valid = () => {
     const text = message.value.trim();
@@ -44,6 +52,11 @@ function _rapierMountFeedbackOverlay() {
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
   const openFeedback = () => {
+    const android = where().startsWith('android-');
+    for (const id of ['feedback-android-support', 'feedback-android-reinstall']) {
+      const line = document.getElementById(id);
+      if (line) line.hidden = !android;
+    }
     status.dataset.error = '';
     status.textContent = '';
     closeDialog(_rapierUi.refs.settingsOverlay);
