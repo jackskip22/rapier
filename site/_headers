@@ -1,0 +1,170 @@
+/*
+  Content-Security-Policy: default-src 'none'; frame-src 'self'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*; media-src 'self' blob: https:; font-src data:; connect-src 'self' https://rapier.website https://cdn.jsdelivr.net https://*.r2.cloudflarestorage.com https://mcp.rapier.website wss://mcp.rapier.website https://api.github.com https://api.apple-cloudkit.com https://*.icloud-content.com https://*.icloud.com https://login.microsoftonline.com https://graph.microsoft.com https://*.files.1drv.com https://*.sharepoint.com https://*.microsoftpersonalcontent.com https://api.onedrive.com; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+  Cache-Control: no-cache
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), geolocation=(), microphone=(self)
+  Origin-Agent-Cluster: ?1
+  Origin-Trial: AqaoG8LlNjNVk0MZgZgvN01KEPHj+Yi74CiAlMxYFpsSZT4n1v6i3l7loSF27vMu5rtJW4PD9cOoXsd3q3dsIAwAAABheyJvcmlnaW4iOiJodHRwczovL3JhcGllci53ZWJzaXRlOjQ0MyIsImZlYXR1cmUiOiJXZWJNQ1AiLCJleHBpcnkiOjE4MDYzNjQ4MDAsImlzU3ViZG9tYWluIjp0cnVlfQ==
+
+/rapier.html
+  X-Robots-Tag: noindex
+
+/rapier-reader.html
+  X-Robots-Tag: noindex
+
+/rapier-bench.html
+  X-Robots-Tag: noindex
+
+/door-*.html
+  Vary: Accept
+
+/gallery.html
+  Vary: Accept
+
+/svg.html
+  Vary: Accept
+
+/drive-picker.html
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline' https://apis.google.com https://www.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src https: data:; frame-src https://docs.google.com https://drive.google.com https://content.googleapis.com; connect-src https://apis.google.com https://www.googleapis.com https://content.googleapis.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Robots-Tag: noindex
+
+/plain-storage.html
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+  X-Robots-Tag: noindex
+
+/sync-return.html
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Robots-Tag: noindex
+
+/sync/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Robots-Tag: noindex
+
+/quest/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Robots-Tag: noindex
+
+/rapier-editor-*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+/.well-known/assetlinks.json
+  Content-Type: application/json
+  ! Cache-Control
+  Cache-Control: public, max-age=300
+
+/embed/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; frame-src 'self'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*; media-src 'self' blob: https:; font-src data:; connect-src 'self' https://rapier.website https://cdn.jsdelivr.net https://*.r2.cloudflarestorage.com https://mcp.rapier.website wss://mcp.rapier.website https://api.github.com https://api.apple-cloudkit.com https://*.icloud-content.com https://*.icloud.com https://login.microsoftonline.com https://graph.microsoft.com https://*.files.1drv.com https://*.sharepoint.com https://*.microsoftpersonalcontent.com https://api.onedrive.com; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https: http://localhost:* http://127.0.0.1:*
+  X-Robots-Tag: noindex
+
+/embed/rapier.html
+  ! Cache-Control
+  Cache-Control: public, max-age=300
+
+/embed/rapier-reader.html
+  ! Cache-Control
+  Cache-Control: public, max-age=300
+
+/.well-known/mcp.json
+  Content-Type: application/json
+  Access-Control-Allow-Origin: *
+  ! Cache-Control
+  Cache-Control: public, max-age=300
+
+/.well-known/mcp-registry-auth
+  Content-Type: text/plain; charset=utf-8
+  ! Cache-Control
+  Cache-Control: public, max-age=300
+
+/AGENTS.md
+  Content-Type: text/markdown; charset=utf-8
+
+/.well-known/ai-catalog.json
+  Content-Type: application/ai-catalog+json
+  Access-Control-Allow-Origin: *
+  ! Cache-Control
+  Cache-Control: public, max-age=300
+
+/docs/*.md
+  Content-Type: text/markdown; charset=utf-8
+
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+
+/llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+
+/fonts.css
+  Content-Type: text/css; charset=utf-8
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+
+/feedback
+  X-Robots-Tag: noindex, nofollow, noarchive
+  Referrer-Policy: no-referrer
+  Cache-Control: no-store
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+
+/feedback.html
+  X-Robots-Tag: noindex, nofollow, noarchive
+  Referrer-Policy: no-referrer
+  Cache-Control: no-store
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+
+/api/feedback
+  Cache-Control: no-store
+  X-Robots-Tag: noindex
+  Referrer-Policy: no-referrer
+
+/parts/rapier-*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+  Access-Control-Allow-Origin: *
+  Cross-Origin-Resource-Policy: cross-origin
+
+/plugins/*
+  ! Cache-Control
+  Cache-Control: no-cache
+  Access-Control-Allow-Origin: *
+  Cross-Origin-Resource-Policy: cross-origin
+
+/icon-192.png
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+
+/icon-512.png
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+
+/og.png
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+
+/og-*.png
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+
+/watercolor-painting.png
+  ! Cache-Control
+  Cache-Control: public, max-age=86400
+
+/manifest.json
+  ! Cache-Control
+  Cache-Control: public, max-age=300
+
+/robots.txt
+  ! Cache-Control
+  Cache-Control: public, max-age=300
+
+/llms.txt
+  ! Cache-Control
+  Cache-Control: public, max-age=300

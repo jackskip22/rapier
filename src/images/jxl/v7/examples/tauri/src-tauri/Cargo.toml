@@ -1,0 +1,21 @@
+[package]
+name = "rapier-jxl-tauri-example"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+check = []
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+percent-encoding = "2"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

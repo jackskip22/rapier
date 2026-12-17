@@ -1,0 +1,67 @@
+name: release-tag
+on:
+  push:
+    branches: [main, release-tag]
+permissions:
+  contents: write
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          set -eu
+          subject=$(git log -1 --format=%s "$GITHUB_SHA")
+          version=$(printf '%s\n' "$subject" | sed -n 's/^Rapier \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p')
+          if [ -z "$version" ]; then echo "not a release commit: $subject"; exit 0; fi
+          tag="v$version"
+          existing=$(git ls-remote origin "refs/tags/$tag" | cut -f1)
+          if [ -n "$existing" ] && [ "$existing" != "$GITHUB_SHA" ]; then echo "::error::$tag already names $existing, not $GITHUB_SHA"; exit 1; fi
+          if [ "$existing" = "$GITHUB_SHA" ]; then echo "$tag already names $GITHUB_SHA"
+          else
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+            echo "tagged $tag at $GITHUB_SHA"
+          fi
+          for pair in "cdn-paths.txt cdn-$tag" "cdn-gallery-paths.txt cdn-g-$tag"; do
+            list=${pair%% *}; cdn=${pair#* }
+            if ! git cat-file -e "$GITHUB_SHA:$list" 2>/dev/null; then continue; fi
+            index=$(mktemp -u)
+            git show "$GITHUB_SHA:$list" > "$index.paths"
+            git ls-tree -r -z "$GITHUB_SHA" | python3 -I -c 'import sys; keep=open(sys.argv[1]).read().split(); out=sys.stdout.buffer; [out.write(m[0].split()[0]+b" "+m[0].split()[2]+b"\t"+m[1]+b"\0") for m in (r.split(b"\t",1) for r in sys.stdin.buffer.read().split(b"\0") if r) if any(m[1].decode().startswith(p) for p in keep)]' "$index.paths" | GIT_INDEX_FILE="$index" git update-index -z --index-info
+            tree=$(GIT_INDEX_FILE="$index" git write-tree)
+            rm -f "$index" "$index.paths"
+            existing_cdn=$(git ls-remote origin "refs/tags/$cdn" | cut -f1)
+            if [ -n "$existing_cdn" ]; then
+              git fetch --quiet --depth=1 origin "refs/tags/$cdn"
+              if [ "$(git rev-parse FETCH_HEAD^{tree})" != "$tree" ]; then echo "::error::$cdn already holds another tree than $GITHUB_SHA yields"; exit 1; fi
+              echo "$cdn already holds the tree of $GITHUB_SHA"
+            else
+              commit=$(GIT_AUTHOR_NAME=rapier.website GIT_AUTHOR_EMAIL=noreply@rapier.website GIT_COMMITTER_NAME=rapier.website GIT_COMMITTER_EMAIL=noreply@rapier.website git commit-tree "$tree" -p "$GITHUB_SHA" -m "Rapier $version: the files a page fetches from the CDN ($list)")
+              git tag "$cdn" "$commit"
+              git push origin "refs/tags/$cdn"
+              echo "tagged $cdn at $commit"
+            fi
+          done
+          if [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GH_TOKEN:-}" ]; then
+            set --
+            notes=$(git log -1 --format=%B "$GITHUB_SHA" | awk -v v="$version" 'f && /^## /{exit} f{print} $0 == "## " v || index($0, "## " v " ") == 1 {f=1}' | sed -e '/./,$!d')
+            if ! printf '%s' "$notes" | grep -q '[^[:space:]]'; then notes="Rapier $version."; fi
+            if [ -f rapier-linux ] && [ -f rapier-linux.json ]; then
+              built=$(python3 -I -c 'import hashlib,json; d=json.load(open("rapier-linux.json")); b=open("rapier-linux","rb").read(); print(d["version"] if d["sha256"]==hashlib.sha256(b).hexdigest() and d["bytes"]==len(b) else "")')
+              if [ -n "$built" ]; then
+                set -- "$@" rapier-linux
+                if [ "$built" = "$version" ]; then notes=$(printf '%s\n\n%s' "$notes" "rapier-linux: the Linux app (it opens in Chromium or another Chromium-based browser).")
+                else notes=$(printf '%s\n\n%s' "$notes" "rapier-linux: the Linux app, build $built (it opens in Chromium or another Chromium-based browser); the next Linux build replaces it."); fi
+              fi
+            fi
+            if gh release view "$tag" > /dev/null 2>&1; then
+              attached=$(gh release view "$tag" --json assets --jq '.assets[].name')
+              for asset in "$@"; do printf '%s\n' "$attached" | grep -qx "$asset" || gh release upload "$tag" "$asset"; done
+              echo "release $tag lists: $attached $*"
+            else
+              gh release create "$tag" "$@" --verify-tag --latest --title "Rapier $version" --notes "$notes"
+            fi
+          fi

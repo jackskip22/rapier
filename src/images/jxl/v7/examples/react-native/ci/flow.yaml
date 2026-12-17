@@ -1,0 +1,7 @@
+appId: app.rapier.jxlexample.reactnative
+---
+- launchApp
+- extendedWaitUntil:
+    visible: 'SELFTEST (PASS|FAIL)'
+    timeout: 900000
+- assertVisible: 'SELFTEST PASS'

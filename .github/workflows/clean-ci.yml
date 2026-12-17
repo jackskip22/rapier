@@ -1,0 +1,65 @@
+name: Clean CI leftovers
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 * * * *'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Delete finished ci/ branches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVERYTHING: ${{ github.event_name == 'workflow_dispatch' }}
+          SELF: ${{ github.ref_name }}
+        run: |
+          set -u
+          now=$(date -u +%s)
+          busy=""
+          for state in queued in_progress waiting requested pending; do
+            more=$(gh api --paginate "repos/$REPO/actions/runs?status=$state&per_page=100" --jq '.workflow_runs[].head_branch') || exit 1
+            busy=$(printf '%s\n%s' "$busy" "$more")
+          done
+          refs=$(gh api --paginate "repos/$REPO/git/matching-refs/heads/ci/" --jq '.[] | "\(.ref) \(.object.sha)"') || exit 1
+          while read -r ref sha; do
+            [ -n "$ref" ] || continue
+            branch=${ref#refs/heads/}
+            [ "$branch" = "$SELF" ] && continue
+            if [ "$EVERYTHING" != true ]; then
+              pushed=$(gh api "repos/$REPO/commits/$sha" --jq '.commit.committer.date') || exit 1
+              ran=$(gh api -X GET "repos/$REPO/actions/runs" -f branch="$branch" -f per_page=1 --jq '.workflow_runs[0].updated_at // empty') || exit 1
+              last=$(date -u -d "$pushed" +%s)
+              if [ -n "$ran" ] && [ "$(date -u -d "$ran" +%s)" -gt "$last" ]; then last=$(date -u -d "$ran" +%s); fi
+              age=$(( (now - last) / 60 ))
+              if [ "$age" -lt 120 ]; then echo "kept $branch: last used $age minutes ago"; continue; fi
+              if [ "$age" -lt 1440 ] && grep -qxF "$branch" <<< "$busy"; then echo "kept $branch: a run is under way"; continue; fi
+            fi
+            echo "deleting $branch"
+            gh api -X DELETE "repos/$REPO/git/$ref" || echo "could not delete $branch"
+          done <<< "$refs"
+      - name: Delete every artifact
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" --jq '.artifacts[].id' | while read -r id; do
+            echo "deleting artifact $id"
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id"
+          done
+      - name: What is left
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          echo "ci/ branches left: $(gh api "repos/$REPO/git/matching-refs/heads/ci/" --jq 'length')"
+          echo "artifacts left: $(gh api "repos/$REPO/actions/artifacts" --jq '.total_count')"

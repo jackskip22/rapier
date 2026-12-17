@@ -1,0 +1,2773 @@
+{
+  "schema": 1,
+  "release": "1.3.12",
+  "directory": "Put every file in one directory, keeping each file's folder, and give the page its address with `plugins`. The reader and the full editor read the same directory; `builds` says which use a plug-in.",
+  "plugins": [
+    {
+      "name": "flowchart",
+      "rapier": "1.3.12",
+      "adds": "Draws Mermaid flowcharts and graphs natively, in the editor's own style.",
+      "builds": [
+        "reader"
+      ],
+      "files": [
+        {
+          "file": "rapier-flowchart-1.3.12.js",
+          "bytes": 386194,
+          "sha384": "0d3d41966ec2a3ea8d22f790844cadb27af1cd8658d7bd346527dacfe7f1a6f6b9a4da5c6956a363da69cdb6966d1f76",
+          "sri": "DT1Blm7Co+qNIveQhEytsnrxzYZY1700ZSfaz+fxpva5pNpcaVajY9ppzbaWbR92",
+          "url": "https://rapier.website/plugins/flowchart/rapier-flowchart-1.3.12.js"
+        }
+      ]
+    },
+    {
+      "name": "docx",
+      "rapier": "1.3.12",
+      "adds": "Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments.",
+      "builds": [
+        "reader"
+      ],
+      "files": [
+        {
+          "file": "rapier-docx-1.3.12.js",
+          "bytes": 882514,
+          "sha384": "767b2dd6e5e2f57e0bb792c312f40183f320130509a4fd1917d715935b2df498985d353a5c59fccc3a616eaebfde9b50",
+          "sri": "dnst1uXi9X4Lt5LDEvQBg/MgEwUJpP0ZF9cVk1st9JiYXTU6XFn8zDphbq6/3ptQ",
+          "url": "https://rapier.website/plugins/docx/rapier-docx-1.3.12.js"
+        }
+      ]
+    },
+    {
+      "name": "math",
+      "rapier": "1.3.12",
+      "adds": "Typesets TeX math ($...$ and $$...$$) as SVG.",
+      "builds": [
+        "reader",
+        "full"
+      ],
+      "files": [
+        {
+          "file": "rapier-math-3.1.1.js",
+          "bytes": 721889,
+          "sha384": "1bc28136e2ac1bf493ae543ebd7a5a93e646b7e7e88c4c288222782177bbc746a97dd37f8a2d160983e93387c3a66d66",
+          "sri": "G8KBNuKsG/STrlQ+vXpak+ZGt+fojEwogiJ4IXe7x0apfdN/ii0WCYPpM4fDpm1m",
+          "url": "https://rapier.website/plugins/math/rapier-math-3.1.1.js"
+        }
+      ]
+    },
+    {
+      "name": "diagrams",
+      "rapier": "1.3.12",
+      "adds": "Draws every other Mermaid diagram: sequence, class, state, ER, Gantt, pie and more.",
+      "builds": [
+        "reader",
+        "full"
+      ],
+      "files": [
+        {
+          "file": "pele-1.9.0-native-2.js",
+          "bytes": 722820,
+          "sha384": "bcf9bff87008f5f3aa19cd46165f3016fccc7198d73212145d649d776a800155ba7c1aa398ae8da7a315a6bc44f0314a",
+          "sri": "vPm/+HAI9fOqGc1GFl8wFvzMcZjXMhIUXWSdd2qAAVW6fBqjmK6Np6MVprxE8DFK",
+          "url": "https://rapier.website/plugins/pele-1.9.0-native-2.js"
+        },
+        {
+          "file": "rapier-zenuml-svg-4.5.0-2.js",
+          "bytes": 421169,
+          "sha384": "839bdd2135401b2bf10f804975a1498cd64abe54d45f15e5264a9e1727d7444b0956ca29aff887e030bc80f86e1230ca",
+          "sri": "g5vdITVAGyvxD4BJdaFJjNZKvlTUXxXlJkqeFyfXREsJVsopr/iH4DC8gPhuEjDK",
+          "url": "https://rapier.website/plugins/rapier-zenuml-svg-4.5.0-2.js"
+        }
+      ]
+    },
+    {
+      "name": "pdf",
+      "rapier": "1.3.12",
+      "adds": "Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself.",
+      "builds": [
+        "reader",
+        "full"
+      ],
+      "files": [
+        {
+          "file": "rapier-pdf-1.3.12.js",
+          "bytes": 51050,
+          "sha384": "d60726a1e34a091fc6fdc9d8bb1f509e05fa7dbdd2e2d4ac496bd1257aaa7341b439ae954521f43ff6d04c2df53aafbe",
+          "sri": "1gcmoeNKCR/G/cnYux9QngX6fb3S4tSsSWvRJXqqc0G0Oa6VRSH0P/bQTC31Oq++",
+          "url": "https://rapier.website/plugins/pdf/rapier-pdf-1.3.12.js",
+          "builds": [
+            "reader"
+          ]
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/LICENSE",
+          "bytes": 10174,
+          "sha384": "7487c9c79204455c16903c265084e3aba14598e3a2525bafdb8b53da8eafae31295f28d8184fc1223e6bc36e6b48daf4",
+          "sri": "dIfJx5IERVwWkDwmUITjq6FFmOOiUluv24tT2o6vrjEpXyjYGE/BIj5rw25rSNr0",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/LICENSE"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/78-EUC-H.bcmap",
+          "bytes": 2404,
+          "sha384": "f01eaf0fc012064ac4d384c18a19333e849890670554d3290b8468675a9abc62342055d4f977166a42743755d640b5af",
+          "sri": "8B6vD8ASBkrE04TBihkzPoSYkGcFVNMpC4RoZ1qavGI0IFXU+XcWakJ0N1XWQLWv",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/78-EUC-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/78-EUC-V.bcmap",
+          "bytes": 173,
+          "sha384": "af153b518086c3bfd1ee5a9bda9e7188a47452642584d951a8e73e567c46644b175c5ed9b79fb10780ea6e119c93921d",
+          "sri": "rxU7UYCGw7/R7lqb2p5xiKR0UmQlhNlRqOc+VnxGZEsXXF7Zt5+xB4DqbhGck5Id",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/78-EUC-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/78-H.bcmap",
+          "bytes": 2379,
+          "sha384": "3376d053492b453e602239b0cb11c43369722343bfb7e193452a9c64c712fe567184f3daac71d8804a5ccdf20c481607",
+          "sri": "M3bQU0krRT5gIjmwyxHEM2lyI0O/t+GTRSqcZMcS/lZxhPParHHYgEpczfIMSBYH",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/78-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/78-RKSJ-H.bcmap",
+          "bytes": 2398,
+          "sha384": "d9203fb84d2064ee0772e37d8edc9d669098809b4bc361ead8e9f23d4428df31a81dfa5aff5273e5e5df2cc6287038ae",
+          "sri": "2SA/uE0gZO4HcuN9jtydZpCYgJtLw2Hq2OnyPUQo3zGoHfpa/1Jz5eXfLMYocDiu",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/78-RKSJ-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/78-RKSJ-V.bcmap",
+          "bytes": 173,
+          "sha384": "d4b702a7ca092b48852fff876b9833be95ac76cca414afb0f7a9962a92d6833d3cb989d01823ac203a50562d77f8e9d2",
+          "sri": "1LcCp8oJK0iFL/+Ha5gzvpWsdsykFK+w96mWKpLWgz08uYnQGCOsIDpQVi13+OnS",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/78-RKSJ-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/78-V.bcmap",
+          "bytes": 169,
+          "sha384": "3f45723a063815fb288f5b727bcd15219a808fdf7a4958a02460f7ffd9bbe054df028945ba12b5860c4ae87fa52a428d",
+          "sri": "P0VyOgY4Ffsoj1tye80VIZqAj996SVigJGD3/9m74FTfAolFuhK1hgxK6H+lKkKN",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/78-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/78ms-RKSJ-H.bcmap",
+          "bytes": 2651,
+          "sha384": "dc38d12128b246b1035b4eb4377377b2ba2e460a709826c39e25cab342fb796dc9da6f30d5d264abc0f5e53cd0113d10",
+          "sri": "3DjRISiyRrEDW060N3N3srouRgpwmCbDniXKs0L7eW3J2m8w1dJkq8D15TzQET0Q",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/78ms-RKSJ-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/78ms-RKSJ-V.bcmap",
+          "bytes": 290,
+          "sha384": "68a21d4befff1e2b033b7193b4e66bc0cd8645c40aee792778dc9035a431f632ba36e0cede001bda303d36aefa384adb",
+          "sri": "aKIdS+//HisDO3GTtOZrwM2GRcQK7nkneNyQNaQx9jK6NuDO3gAb2jA9Nq76OErb",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/78ms-RKSJ-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/83pv-RKSJ-H.bcmap",
+          "bytes": 905,
+          "sha384": "0f718a3fe18453112a7965f0914832c11d03d50802a5537f87da509cad6f249357128a106d059e0648d8514aeca2b94b",
+          "sri": "D3GKP+GEUxEqeWXwkUgywR0D1QgCpVN/h9pQnK1vJJNXEooQbQWeBkjYUUrsorlL",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/83pv-RKSJ-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/90ms-RKSJ-H.bcmap",
+          "bytes": 721,
+          "sha384": "3e3b4e4cedd6510cbbe0547b48779f5fac6602099d2400ab641b3f8932655f607d7f2bf78054ca47a00f0907a5fa2d5d",
+          "sri": "PjtOTO3WUQy74FR7SHefX6xmAgmdJACrZBs/iTJlX2B9fyv3gFTKR6APCQel+i1d",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/90ms-RKSJ-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/90ms-RKSJ-V.bcmap",
+          "bytes": 290,
+          "sha384": "965329f4b7e3a20dc992e41731d414096d483bb09095b9e3a43a8e75f0bab1784c9c309b9d71b6dff1af0bf9c688f004",
+          "sri": "llMp9Lfjog3JkuQXMdQUCW1IO7CQlbnjpDqOdfC6sXhMnDCbnXG23/GvC/nGiPAE",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/90ms-RKSJ-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/90msp-RKSJ-H.bcmap",
+          "bytes": 715,
+          "sha384": "7386213303d35abe94e756b4d9e22eb415eb34dc9cc303294a7633b318f5a4450645164cbf349da56bde33c173e58c1e",
+          "sri": "c4YhMwPTWr6U51a02eIutBXrNNycwwMpSnYzsxj1pEUGRRZMvzSdpWveM8Fz5Ywe",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/90msp-RKSJ-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/90msp-RKSJ-V.bcmap",
+          "bytes": 291,
+          "sha384": "f00beb07fb17dcc615443075eb1f3957604d1893098260f42152cb8cbac787356c3131db773955d6dc41b7586037f2fc",
+          "sri": "8AvrB/sX3MYVRDB16x85V2BNGJMJgmD0IVLLjLrHhzVsMTHbdzlV1txBt1hgN/L8",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/90msp-RKSJ-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/90pv-RKSJ-H.bcmap",
+          "bytes": 982,
+          "sha384": "494fecb8fdefb031411b9fa97a69fa951c63e5fd16b31d4018fd2f09a7a1c0aedef7c334035382ea53c09eb98aee4046",
+          "sri": "SU/suP3vsDFBG5+pemn6lRxj5f0Wsx1AGP0vCaehwK7e98M0A1OC6lPAnrmK7kBG",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/90pv-RKSJ-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/90pv-RKSJ-V.bcmap",
+          "bytes": 260,
+          "sha384": "e93bd4e68e784ecb642304326b24dd5cb30c76d534f7c1594a0a0d24c09dd42da712ae292ec2e81e5436b6b4043aa33e",
+          "sri": "6TvU5o54TstkIwQyayTdXLMMdtU098FZSgoNJMCd1C2nEq4pLsLoHlQ2trQEOqM+",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/90pv-RKSJ-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Add-H.bcmap",
+          "bytes": 2419,
+          "sha384": "e9bc247cd5f5da095222989fca69d04855c60be833fd10ce52ccb966dfaaa1c260ca6d64089870079f515207cf603b53",
+          "sri": "6bwkfNX12glSIpifymnQSFXGC+gz/RDOUsy5Zt+qocJgym1kCJhwB59RUgfPYDtT",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Add-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Add-RKSJ-H.bcmap",
+          "bytes": 2413,
+          "sha384": "2b68d7a81fcf07f67104f717076828cf54c82c1976aa5ea81ea94486eb692355da263c6ba24ac590d12d2cc5df1414e6",
+          "sri": "K2jXqB/PB/ZxBPcXB2goz1TILBl2ql6oHqlEhutpI1XaJjxrokrFkNEtLMXfFBTm",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Add-RKSJ-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Add-RKSJ-V.bcmap",
+          "bytes": 287,
+          "sha384": "cbeb514b472d0add18d0d1915f5cf48906365546cceefcbb5cabb98ade35de6448000e7aa36a9a5793ae39325954ae5c",
+          "sri": "y+tRS0ctCt0Y0NGRX1z0iQY2VUbM7vy7XKu5it413mRIAA56o2qaV5OuOTJZVK5c",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Add-RKSJ-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Add-V.bcmap",
+          "bytes": 282,
+          "sha384": "e90e3389bcd2e2c6b7f37106ec464dd49a4df6b4716a370e42d94d47312c827dcd883c0093d1c02f6bae04bb6b7e6987",
+          "sri": "6Q4zibzS4sa383EG7EZN1JpN9rRxajcOQtlNRzEsgn3NiDwAk9HAL2uuBLtrfmmH",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Add-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-0.bcmap",
+          "bytes": 317,
+          "sha384": "c717e913c02416bba29faaa98a1edcc1ea80d74e205bff5ee9deaf559a4d1cff772c4ccc00c847b021d2014080a80bbf",
+          "sri": "xxfpE8AkFruin6qpih7cweqA104gW/9e6d6vVZpNHP93LEzMAMhHsCHSAUCAqAu/",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-0.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-1.bcmap",
+          "bytes": 371,
+          "sha384": "b36965e4c0b4ee64cd475b7c2c19831b76d8569bb29d65b93502c3ab9ace7017265b42a3dd14c5c2beb66791f59bfa43",
+          "sri": "s2ll5MC07mTNR1t8LBmDG3bYVpuynWW5NQLDq5rOcBcmW0Kj3RTFwr62Z5H1m/pD",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-1.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-2.bcmap",
+          "bytes": 376,
+          "sha384": "fb887cb070abc8df91793afc3acf8bfae4cec7262465ba454516d77c0864c59236e4e98fb611175f2abc2b665a9ea9eb",
+          "sri": "+4h8sHCryN+ReTr8Os+L+uTOxyYkZbpFRRbXfAhkxZI25OmPthEXXyq8K2Zanqnr",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-2.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-3.bcmap",
+          "bytes": 401,
+          "sha384": "c90131d4e1677b950962103c21d300afeab2d9bd729f186c786e8af6b73a25acdfd8e247b76b96e128027b94630a000e",
+          "sri": "yQEx1OFne5UJYhA8IdMAr+qy2b1ynxhseG6K9rc6Jazf2OJHt2uW4SgCe5RjCgAO",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-3.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-4.bcmap",
+          "bytes": 405,
+          "sha384": "9b013061fa01e8da1af3c871db8c4045b7891acbf4f35e3b4f929f1a99324cfe8bf60a6d88393b0fd251953ebc76ea44",
+          "sri": "mwEwYfoB6Noa88hx24xARbeJGsv08147T5KfGpkyTP6L9gptiDk7D9JRlT68dupE",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-4.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-5.bcmap",
+          "bytes": 406,
+          "sha384": "1d9ea0531c71a2575507a8beefef215bb150729722f21a5a6dabd9ae1fee4c75a05a8a2cc52594b7c32080292fd6282d",
+          "sri": "HZ6gUxxxoldVB6i+7+8hW7FQcpci8hpabavZrh/uTHWgWoosxSWUt8MggCkv1igt",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-5.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-6.bcmap",
+          "bytes": 406,
+          "sha384": "24f30388989d08a29ff2d4d74ccb046b961eaf1800187cf686a4f920f6a85e6227823f7f8f4da16fc4e88063ebd1ae9f",
+          "sri": "JPMDiJidCKKf8tTXTMsEa5YerxgAGHz2hqT5IPaoXmIngj9/j02hb8TogGPr0a6f",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-6.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-UCS2.bcmap",
+          "bytes": 41193,
+          "sha384": "de6fbfaf73087bd1ef254f15116da0d66df611725e6750a0258861dc651e2ad2fd3ae1da073145805fe22daab7a4a341",
+          "sri": "3m+/r3MIe9HvJU8VEW2g1m32EXJeZ1CgJYhh3GUeKtL9OuHaBzFFgF/iLaq3pKNB",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-CNS1-UCS2.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-GB1-0.bcmap",
+          "bytes": 217,
+          "sha384": "f22fdfe6ad99644402a1ca6faeaf10aa05cfaac920a831bccd7d694b6a177c0d99e5e2b2aeff8bc3e2d798538d91ee71",
+          "sri": "8i/f5q2ZZEQCocpvrq8QqgXPqskgqDG8zX1pS2oXfA2Z5eKyrv+Lw+LXmFONke5x",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-GB1-0.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-GB1-1.bcmap",
+          "bytes": 250,
+          "sha384": "d4b78eb859294ff58e20f4a98176628069cfd52ea768921e32a10eeb758f65c747a3936d9b8c364b92927c9ee0d6c18f",
+          "sri": "1LeOuFkpT/WOIPSpgXZigGnP1S6naJIeMqEO63WPZcdHo5Ntm4w2S5KSfJ7g1sGP",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-GB1-1.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-GB1-2.bcmap",
+          "bytes": 465,
+          "sha384": "1ae176fe0d064b4366d1c00fa71f51aa215ab09a3761b15172d6694a0af8fc2f35e676bd910645eaeeccd0b3d25245ba",
+          "sri": "GuF2/g0GS0Nm0cAPpx9RqiFasJo3YbFRctZpSgr4/C815na9kQZF6u7M0LPSUkW6",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-GB1-2.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-GB1-3.bcmap",
+          "bytes": 470,
+          "sha384": "b5310d4087b65585951dcd1d00e0282b5012c33b01722842ac3115458e1ad92a79e6c01519168814cb40bdc2caa20b6b",
+          "sri": "tTENQIe2VYWVHc0dAOAoK1ASwzsBcihCrDEVRY4a2Sp55sAVGRaIFMtAvcLKogtr",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-GB1-3.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-GB1-4.bcmap",
+          "bytes": 601,
+          "sha384": "f809f129664756e2818b6bf8f786ce7394d93ad9ffbc43af36e669dff25621927b25af336ea03b15be2875c285f9064c",
+          "sri": "+AnxKWZHVuKBi2v494bOc5TZOtn/vEOvNuZp3/JWIZJ7Ja8zbqA7Fb4odcKF+QZM",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-GB1-4.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-GB1-5.bcmap",
+          "bytes": 625,
+          "sha384": "30efd688a08162510688f13659c96ad7e58a706e23ca653cf73d2a95abcfb8cc86496587ec5d20f254fd0c02aaef9c07",
+          "sri": "MO/WiKCBYlEGiPE2Wclq1+WKcG4jymU89z0qlavPuMyGSWWH7F0g8lT9DAKq75wH",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-GB1-5.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-GB1-UCS2.bcmap",
+          "bytes": 33974,
+          "sha384": "baf988751577774d82431d9d15177ef317e87bf60cf28b3533699180a1477ef3e34b5ef14487a6ddbda00529b08de5ed",
+          "sri": "uvmIdRV3d02CQx2dFRd+8xfoe/YM8os1M2mRgKFHfvPjS17xRIem3b2gBSmwjeXt",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-GB1-UCS2.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-0.bcmap",
+          "bytes": 225,
+          "sha384": "536d4d9b407ef04edc207a6ad2b0ec933c41a5896e1a1cad0fd6dc4b89504f7cc94beb3ba0d074f2ad29e096b4d577a7",
+          "sri": "U21Nm0B+8E7cIHpq0rDskzxBpYluGhytD9bcS4lQT3zJS+s7oNB08q0p4Ja01Xen",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-0.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-1.bcmap",
+          "bytes": 226,
+          "sha384": "0f0b2727b4b3db07d7df4fb00b11751511b2e32c2ca16a594e2a327144626c8cf2297817dc2ad886187399d6f0db1c26",
+          "sri": "DwsnJ7Sz2wfX30+wCxF1FRGy4ywsoWpZTioycURibIzyKXgX3CrYhhhzmdbw2xwm",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-1.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-2.bcmap",
+          "bytes": 233,
+          "sha384": "aedd0d0f5ad2ff908f61295733af1e1e204ea381d5f8774406df542eab06cec5f663c77118d0ca758dbb80846046d5e4",
+          "sri": "rt0ND1rS/5CPYSlXM68eHiBOo4HV+HdEBt9ULqsGzsX2Y8dxGNDKdY27gIRgRtXk",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-2.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-3.bcmap",
+          "bytes": 242,
+          "sha384": "37e611bb234d582eb8575b63fa4e144d9946e5c24af3d67abbd63508ed2972b58173088037a765e335dd3362fbe963b3",
+          "sri": "N+YRuyNNWC64V1tj+k4UTZlG5cJK89Z6u9Y1CO0pcrWBcwiAN6dl4zXdM2L76WOz",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-3.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-4.bcmap",
+          "bytes": 337,
+          "sha384": "1f63578f74983305542107aded76c13610687dc20d428c0a952f60d4119b787e7ef68711fe12411b7bd642b2a0d1f7b3",
+          "sri": "H2NXj3SYMwVUIQet7XbBNhBofcINQowKlS9g1BGbeH5+9ocR/hJBG3vWQrKg0fez",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-4.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-5.bcmap",
+          "bytes": 430,
+          "sha384": "5875cc8cfe54ffce4fd581cf13066a7074c06afa0d70d50ea6e0c952a246756e600c4331dda4e027fa1272618d1d2141",
+          "sri": "WHXMjP5U/85P1YHPEwZqcHTAavoNcNUOpuDJUqJGdW5gDEMx3aTgJ/oScmGNHSFB",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-5.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-6.bcmap",
+          "bytes": 485,
+          "sha384": "e1247dacb5f180a8d45845fa3e85a68295fc521b2b56e5baeefe2559d4a98a01649287509330ef12d56e94e9d11c34a6",
+          "sri": "4SR9rLXxgKjUWEX6PoWmgpX8UhsrVuW67v4lWdSpigFkkodQkzDvEtVulOnRHDSm",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-6.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-UCS2.bcmap",
+          "bytes": 40951,
+          "sha384": "c12fa2ae4b1d29ead11491e68cd8d71d290b4656685b935f078be407c0e2b7943a8d5871374684da88910965dc3d3376",
+          "sri": "wS+irksdKerRFJHmjNjXHSkLRlZoW5NfB4vkB8Dit5Q6jVhxN0aE2oiRCWXcPTN2",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-Japan1-UCS2.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-Korea1-0.bcmap",
+          "bytes": 241,
+          "sha384": "702d150fef30e8e15ddb4df3594e57190f236011f8a0db57e8366040c26f1e1bb677847dbd9f05fb869917590a302c84",
+          "sri": "cC0VD+8w6OFd203zWU5XGQ8jYBH4oNtX6DZgQMJvHhu2d4R9vZ8F+4aZF1kKMCyE",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-Korea1-0.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-Korea1-1.bcmap",
+          "bytes": 386,
+          "sha384": "603950fe2632797bc3a7155d5fce05b00e923e228c4b241f240522dda12cc0c703d40c74d00757e54ba10e907cc01527",
+          "sri": "YDlQ/iYyeXvDpxVdX84FsA6SPiKMSyQfJAUi3aEswMcD1Ax00AdX5UuhDpB8wBUn",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-Korea1-1.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-Korea1-2.bcmap",
+          "bytes": 391,
+          "sha384": "7d6188e9700810a0f61aeb74bc0b17c43a3365cc4afd33056c569c85d9f65a1e1188e915fb84bfb2338ff3d4f2478374",
+          "sri": "fWGI6XAIEKD2Gut0vAsXxDozZcxK/TMFbFachdn2Wh4RiOkV+4S/sjOP89TyR4N0",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-Korea1-2.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Adobe-Korea1-UCS2.bcmap",
+          "bytes": 23293,
+          "sha384": "afc9f7cc410efd09482de36af9621b30a26cadb6c70b1cb8d6b993b23c098e4bfc6ec66dd2ea46d6f334495e31d4c45d",
+          "sri": "r8n3zEEO/QlILeNq+WIbMKJsrbbHCxy41rmTsjwJjkv8bsZt0upG1vM0SV4x1MRd",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Adobe-Korea1-UCS2.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/B5-H.bcmap",
+          "bytes": 1086,
+          "sha384": "ba35b7887c2791f8ee16ab99cc210226f866b69fe41d2dc71fb90dbfd6faa4c7729a2e4015239cea079fc31c2c184838",
+          "sri": "ujW3iHwnkfjuFquZzCECJvhmtp/kHS3HH7kNv9b6pMdymi5AFSOc6gefwxwsGEg4",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/B5-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/B5-V.bcmap",
+          "bytes": 142,
+          "sha384": "35899fbd54962d9654c13f4cec1defc9ca8dca57f1c0722a7fba9bd7cb794461db93a1b5d7f8e4d2f00187cd226f197f",
+          "sri": "NYmfvVSWLZZUwT9M7B3vycqNylfxwHIqf7qb18t5RGHbk6G11/jk0vABh80ibxl/",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/B5-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/B5pc-H.bcmap",
+          "bytes": 1099,
+          "sha384": "67c4b373741327e19413538128120022e7fbec7b6374b332b5e5b0259ac38408faf68de51dd7343a0c3df1070d7224a1",
+          "sri": "Z8Szc3QTJ+GUE1OBKBIAIuf77HtjdLMyteWwJZrDhAj69o3lHdc0Ogw98QcNciSh",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/B5pc-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/B5pc-V.bcmap",
+          "bytes": 144,
+          "sha384": "473ed57a07db3869ece75bb387e9959b575bd89983fe8df0423cc6da942f2b5928287e5d24bb242a06ac3e23c2e17d09",
+          "sri": "Rz7VegfbOGns51uzh+mVm1db2JmD/o3wQjzG2pQvK1koKH5dJLskKgasPiPC4X0J",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/B5pc-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/CNS-EUC-H.bcmap",
+          "bytes": 1780,
+          "sha384": "c382a028bd7099ebf35d230b0726a65fe329d291a3262603a12b978683741d237e3f470feeecb74e614e0987fb187788",
+          "sri": "w4KgKL1wmevzXSMLByamX+Mp0pGjJiYDoSuXhoN0HSN+P0cP7uy3TmFOCYf7GHeI",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/CNS-EUC-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/CNS-EUC-V.bcmap",
+          "bytes": 1920,
+          "sha384": "08f85fb041a69986bed683d1758456d500a03345bb78dd0fa8f9cb01940f2fc9a28f13ff2d6f4ef9062652e7180ce02a",
+          "sri": "CPhfsEGmmYa+1oPRdYRW1QCgM0W7eN0PqPnLAZQPL8mijxP/LW9O+QYmUucYDOAq",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/CNS-EUC-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/CNS1-H.bcmap",
+          "bytes": 706,
+          "sha384": "9ecb47359ca2728eacfb310bd35207370befc177cf596b1262cdaf66a5f7bda5f3b17d981adf318e57a768ee50838d34",
+          "sri": "nstHNZyico6s+zEL01IHNwvvwXfPWWsSYs2vZqX3vaXzsX2YGt8xjlenaO5Qg400",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/CNS1-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/CNS1-V.bcmap",
+          "bytes": 143,
+          "sha384": "ed479acc84296b236cc8389c0f71815d9f76a6043ea219cb7e41467f5af352e49f30189816fb5443a2307330b54350b1",
+          "sri": "7UeazIQpayNsyDicD3GBXZ92pgQ+ohnLfkFGf1rzUuSfMBiYFvtUQ6IwczC1Q1Cx",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/CNS1-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/CNS2-H.bcmap",
+          "bytes": 504,
+          "sha384": "f3e13ade0a20f9b9308a4ae551da03141fe376bcc135e17a087de3b2977255a1ad6a26d9a223f956643131d8df8772d3",
+          "sri": "8+E63gog+bkwikrlUdoDFB/jdrzBNeF6CH3jspdyVaGtaibZoiP5VmQxMdjfh3LT",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/CNS2-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/CNS2-V.bcmap",
+          "bytes": 93,
+          "sha384": "4d55436b98540abf6926ee48bd30c0e79c2fbb4093f10aeed2df07c011bce047613e4c6bae16933f620bc537e4f26578",
+          "sri": "TVVDa5hUCr9pJu5IvTDA55wvu0CT8Qru0t8HwBG84EdhPkxrrhaTP2ILxTfk8mV4",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/CNS2-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/ETHK-B5-H.bcmap",
+          "bytes": 4426,
+          "sha384": "a2ae5109ada3f37867b6f3933f02883bf0b620bac5c231df3a47c9254af5c96a285fb11e5428fc75494fad2016443e6e",
+          "sri": "oq5RCa2j83hntvOTPwKIO/C2ILrFwjHfOkfJJUr1yWooX7EeVCj8dUlPrSAWRD5u",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/ETHK-B5-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/ETHK-B5-V.bcmap",
+          "bytes": 158,
+          "sha384": "525fe33977b698a5e433dbe002555b4fb871f1fa91219810d77a5f7b5af26749356d4bf33ca75cf92473f9ba5f3c9906",
+          "sri": "Ul/jOXe2mKXkM9vgAlVbT7hx8fqRIZgQ13pfe1ryZ0k1bUvzPKdc+SRz+bpfPJkG",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/ETHK-B5-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/ETen-B5-H.bcmap",
+          "bytes": 1125,
+          "sha384": "d08f28fc51a5e6bf25a8d6c5b805b94ca23cccaead5fda8320cd2e84439b8b6fa75b0bf5d4bada5883209e4b84a25fcf",
+          "sri": "0I8o/FGl5r8lqNbFuAW5TKI8zK6tX9qDIM0uhEObi2+nWwv11LraWIMgnkuEol/P",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/ETen-B5-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/ETen-B5-V.bcmap",
+          "bytes": 158,
+          "sha384": "9c09a6bafdf027cdd299381612486529bbecaaaa1c08c23f3a812130b5e5c4936bbda42d3d59ef91c9c541be7d83c890",
+          "sri": "nAmmuv3wJ83SmTgWEkhlKbvsqqocCMI/OoEhMLXlxJNrvaQtPVnvkcnFQb59g8iQ",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/ETen-B5-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/ETenms-B5-H.bcmap",
+          "bytes": 101,
+          "sha384": "f134280b05fa947a4014cff88feaa5000f1b6082821a4b9588a47fa4bcd11a378f840438e61ebdc3d60c4071ebe183e1",
+          "sri": "8TQoCwX6lHpAFM/4j+qlAA8bYIKCGkuViKR/pLzRGjePhAQ45h69w9YMQHHr4YPh",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/ETenms-B5-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/ETenms-B5-V.bcmap",
+          "bytes": 172,
+          "sha384": "a0441f0262b3f4b19258842eea1825779e4c0186d1cb9114209401a01b6f032256a6ae1b8a6e9ed4c40e138410a847a9",
+          "sri": "oEQfAmKz9LGSWIQu6hgld55MAYbRy5EUIJQBoBtvAyJWpq4bim6e1MQOE4QQqEep",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/ETenms-B5-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/EUC-H.bcmap",
+          "bytes": 578,
+          "sha384": "8e691ca84fb0c0a44bf431a0744c86425d6c12b1444b9c420f67729a8e26667b4e691ed7e5142f71bedd74087b30663c",
+          "sri": "jmkcqE+wwKRL9DGgdEyGQl1sErFES5xCD2dymo4mZntOaR7X5RQvcb7ddAh7MGY8",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/EUC-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/EUC-V.bcmap",
+          "bytes": 170,
+          "sha384": "ddfca80c9919e6ab8eb9ae728c7f695ff80c9cfb37324d35786e24b69b9e063ba933a4afeacae9541310c8db943b4fc0",
+          "sri": "3fyoDJkZ5quOua5yjH9pX/gMnPs3Mk01eG4ktpueBjupM6Sv6srpVBMQyNuUO0/A",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/EUC-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Ext-H.bcmap",
+          "bytes": 2536,
+          "sha384": "dbe1b9b9282bfa402805ba3815a74259320892ff4d25a3bd43267010e6d12fc622d9705b34206f609a5a4e83e296e143",
+          "sri": "2+G5uSgr+kAoBbo4FadCWTIIkv9NJaO9QyZwEObRL8Yi2XBbNCBvYJpaToPiluFD",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Ext-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Ext-RKSJ-H.bcmap",
+          "bytes": 2542,
+          "sha384": "43682323ea64adc4ac787ee6b2d8938f10429bb667c8947940986cc646d3813db7fe91ed26fd234637d210c04c7d6402",
+          "sri": "Q2gjI+pkrcSseH7mstiTjxBCm7ZnyJR5QJhsxkbTgT23/pHtJv0jRjfSEMBMfWQC",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Ext-RKSJ-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Ext-RKSJ-V.bcmap",
+          "bytes": 218,
+          "sha384": "5e7b399b71cccdd7592dfedea90aadbd51a4946765adf47e9e4356e1a15a4f2b95beb897e8a23e60077912034fae161f",
+          "sri": "Xns5m3HMzddZLf7eqQqtvVGklGdlrfR+nkNW4aFaTyuVvriX6KI+YAd5EgNPrhYf",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Ext-RKSJ-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Ext-V.bcmap",
+          "bytes": 215,
+          "sha384": "5476087e3927b1b55302425b79f5334e7a449559e0774840add94ce685f7050ecf930af1ee0b0b68f78cb6eba723b8ca",
+          "sri": "VHYIfjknsbVTAkJbefUzTnpElVngd0hArdlM5oX3BQ7Pkwrx7gsLaPeMtuunI7jK",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Ext-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GB-EUC-H.bcmap",
+          "bytes": 549,
+          "sha384": "a8c5ef6ce26c3140cfafe93f5aa20923bcb2af3c464e3de3a37f65a30f44c4c2c2422ffb35e71585771e58f07755fe42",
+          "sri": "qMXvbOJsMUDPr+k/WqIJI7yyrzxGTj3jo39low9ExMLCQi/7NecVhXceWPB3Vf5C",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GB-EUC-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GB-EUC-V.bcmap",
+          "bytes": 179,
+          "sha384": "d3a0073633c59813397f1cccc168ba72fd4baf1be95371fce662ecace5d7e7373b0ee013423912d071256846355938da",
+          "sri": "06AHNjPFmBM5fxzMwWi6cv1LrxvpU3H85mLsrOXX5zc7DuATQjkS0HElaEY1WTja",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GB-EUC-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GB-H.bcmap",
+          "bytes": 528,
+          "sha384": "9d396544b39b5d9cbcfa44d9bea44dd8ff107632282a70a592420c7e3a85cfcccc8e6aa99b975e7dcef2efcfdeda3a66",
+          "sri": "nTllRLObXZy8+kTZvqRN2P8QdjIoKnClkkIMfjqFz8zMjmqpm5defc7y78/e2jpm",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GB-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GB-V.bcmap",
+          "bytes": 175,
+          "sha384": "6e4fd1e8304434d08f3df80d390e9a726e8a6682bfb605e0044ddb75dfa05f8f010429fd7bf9e9a38539be50aea3074b",
+          "sri": "bk/R6DBENNCPPfgNOQ6acm6KZoK/tgXgBE3bdd+gX48BBCn9e/npo4U5vlCuowdL",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GB-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBK-EUC-H.bcmap",
+          "bytes": 14692,
+          "sha384": "ee05f722cd749be22a6de71aa806a197a89d38a081022a144a7261bde690e55c93484f62a3b244b2b891ae28f99f0a5b",
+          "sri": "7gX3Is10m+IqbecaqAahl6idOKCBAioUSnJhveaQ5VyTSE9io7JEsriRrij5nwpb",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBK-EUC-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBK-EUC-V.bcmap",
+          "bytes": 180,
+          "sha384": "f751b8e744622e90406f6d547948f58f9435343a3596191604b75e3e4e5d346b14e2184360904733ce660bbcb2111e7d",
+          "sri": "91G450RiLpBAb21UeUj1j5Q1NDo1lhkWBLdePk5dNGsU4hhDYJBHM85mC7yyER59",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBK-EUC-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBK2K-H.bcmap",
+          "bytes": 19662,
+          "sha384": "f283cb79782fd0f241d3c8058fef5b290c64133f84c2a3215f16b627a9ffa6050beb4d70885dc2192f821dabe28e5a98",
+          "sri": "8oPLeXgv0PJB08gFj+9bKQxkEz+EwqMhXxa2J6n/pgUL601wiF3CGS+CHavijlqY",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBK2K-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBK2K-V.bcmap",
+          "bytes": 219,
+          "sha384": "e17081605bf38f52a73ad1758689a841866d555847aea37ed9c10ba2b8567fa87be6d59e2502432dfdc7d5e5cfbce309",
+          "sri": "4XCBYFvzj1KnOtF1homoQYZtVVhHrqN+2cELorhWf6h75tWeJQJDLf3H1eXPvOMJ",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBK2K-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBKp-EUC-H.bcmap",
+          "bytes": 14686,
+          "sha384": "596b879a9473a5df63ded9302c3640b0163bdb8a76aef1b4087d2ec7ca7908de6fae0434caa48aa83e0388054bb9dccf",
+          "sri": "WWuHmpRzpd9j3tkwLDZAsBY724p2rvG0CH0ux8p5CN5vrgQ0yqSKqD4DiAVLudzP",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBKp-EUC-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBKp-EUC-V.bcmap",
+          "bytes": 181,
+          "sha384": "5d6f1bbe8d2fe47770a5c2633980dc5ec073b92b2e8aec91bb7bec9efa768cbba0012ae7e2897543972cbd769f77be8b",
+          "sri": "XW8bvo0v5HdwpcJjOYDcXsBzuSsuiuyRu3vsnvp2jLugASrn4ol1Q5csvXafd76L",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBKp-EUC-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBT-EUC-H.bcmap",
+          "bytes": 7290,
+          "sha384": "8647c9318597e0868b0c20f26ea7f408dee3e97ee8809c850121782ba279601d49e5da3f5891586acf531116b81a3060",
+          "sri": "hkfJMYWX4IaLDCDybqf0CN7j6X7ogJyFASF4K6J5YB1J5do/WJFYas9TERa4GjBg",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBT-EUC-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBT-EUC-V.bcmap",
+          "bytes": 180,
+          "sha384": "3fcab035a57b585fde42ec1789fde79815e13cdbd580e0f98450e522b72b55bb578ce6836bfe3f32983cdfd7c1fb12cf",
+          "sri": "P8qwNaV7WF/eQuwXif3nmBXhPNvVgOD5hFDlIrcrVbtXjOaDa/4/Mpg839fB+xLP",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBT-EUC-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBT-H.bcmap",
+          "bytes": 7269,
+          "sha384": "ae57c736a619acccd67c6644d9acd829f185a04f0b40ddb6fdbaa78144fc35b3c8a0dd449887f0b508f4fc19bca5afab",
+          "sri": "rlfHNqYZrMzWfGZE2azYKfGFoE8LQN22/bqngUT8NbPIoN1EmIfwtQj0/Bm8pa+r",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBT-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBT-V.bcmap",
+          "bytes": 176,
+          "sha384": "443d29acd92a4fd08f5a830273ed0d81a5a4df1d257d12f3fb1c8c1366cf2d45c751f5623c7ecec51274f8c1dbf9936b",
+          "sri": "RD0prNkqT9CPWoMCc+0NgaWk3x0lfRLz+xyME2bPLUXHUfViPH7OxRJ0+MHb+ZNr",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBT-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBTpc-EUC-H.bcmap",
+          "bytes": 7298,
+          "sha384": "cc7130e90d0bb95453331d44225dddf8540316c3f3ce4d574b3c7b11e4323e1b4f467374b256613617e0197a46923874",
+          "sri": "zHEw6Q0LuVRTMx1EIl3d+FQDFsPzzk1XSzx7EeQyPhtPRnN0slZhNhfgGXpGkjh0",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBTpc-EUC-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBTpc-EUC-V.bcmap",
+          "bytes": 182,
+          "sha384": "0e2821621299dbc03723c9cbbc45b67c7ab18f061c681c1970778c6c3caa5321c046ab522bd6bb8dab7919a0ecc7954d",
+          "sri": "DighYhKZ28A3I8nLvEW2fHqxjwYcaBwZcHeMbDyqUyHARqtSK9a7jat5GaDsx5VN",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBTpc-EUC-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBpc-EUC-H.bcmap",
+          "bytes": 557,
+          "sha384": "041814c5ad41dc646095f5e9fe4cf75de082a9576a784f727cade139f99957dc454d9b7c6bdf3717b7e3b3bae0a3c39b",
+          "sri": "BBgUxa1B3GRglfXp/kz3XeCCqVdqeE9yfK3hOfmZV9xFTZt8a983F7fjs7rgo8Ob",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBpc-EUC-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/GBpc-EUC-V.bcmap",
+          "bytes": 181,
+          "sha384": "38eb59abf2040720a47944680bc60ef985e1428af32359ceba4e80677fa376621ae575aff4b5aa0d1890652d16b69c7f",
+          "sri": "OOtZq/IEByCkeURoC8YO+YXhQorzI1nOuk6AZ3+jdmIa5XWv9LWqDRiQZS0Wtpx/",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/GBpc-EUC-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/H.bcmap",
+          "bytes": 553,
+          "sha384": "db3dbd6578556ae1dc5a6bc21a23871b9c1f605c664567be16cf7675deb4af2820a88cf844d6070de46c19fa79128227",
+          "sri": "2z29ZXhVauHcWmvCGiOHG5wfYFxmRWe+Fs92dd60ryggqIz4RNYHDeRsGfp5EoIn",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/HKdla-B5-H.bcmap",
+          "bytes": 2654,
+          "sha384": "e031428da6f76971f6f2f17a312bf8bc5cca53529340b7a8c23c4beda4d9928b2c5867a67b416b5cc868f6d456827864",
+          "sri": "4DFCjab3aXH28vF6MSv4vFzKU1KTQLeowjxL7aTZkossWGeme0FrXMho9tRWgnhk",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/HKdla-B5-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/HKdla-B5-V.bcmap",
+          "bytes": 148,
+          "sha384": "e84fe88bd4678be42314c73dbd40219db6cc96eb06a6a81664b7aee642c683b90f212568c22e793d49f7a74e97241366",
+          "sri": "6E/oi9Rni+QjFMc9vUAhnbbMlusGpqgWZLeu5kLGg7kPISVowi55PUn3p06XJBNm",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/HKdla-B5-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/HKdlb-B5-H.bcmap",
+          "bytes": 2414,
+          "sha384": "53bc45ee8966b3d4a46140f5315f255f01442267f7b5bcff6691604a2f79ebab4162c723f58bf4213bae12ff3639e5ec",
+          "sri": "U7xF7olms9SkYUD1MV8lXwFEImf3tbz/ZpFgSi9566tBYscj9Yv0ITuuEv82OeXs",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/HKdlb-B5-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/HKdlb-B5-V.bcmap",
+          "bytes": 148,
+          "sha384": "dc53d88d07f331ad3e257823b34074c80aabaf970219b9e174305cd777597956a601e812ddc413dbb867c531e9ef06ad",
+          "sri": "3FPYjQfzMa0+JXgjs0B0yAqrr5cCGbnhdDBc13dZeVamAegS3cQT27hnxTHp7wat",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/HKdlb-B5-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/HKgccs-B5-H.bcmap",
+          "bytes": 2292,
+          "sha384": "0064555e2302d13693d8f7e4d3b7598c39ecc99e3aae95e8c32fcd662243116efbd947eaa9d0933df428057b2dafc59e",
+          "sri": "AGRVXiMC0TaT2Pfk07dZjDnsyZ46rpXowy/NZiJDEW772UfqqdCTPfQoBXstr8We",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/HKgccs-B5-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/HKgccs-B5-V.bcmap",
+          "bytes": 149,
+          "sha384": "b0a8fb1b0035d404767f33b00182821346f16c2794bd5ff004aafda694a8b71cad619d6a828bf42bae12563b7acaa877",
+          "sri": "sKj7GwA11AR2fzOwAYKCE0bxbCeUvV/wBKr9ppSotxytYZ1qgov0K64SVjt6yqh3",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/HKgccs-B5-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/HKm314-B5-H.bcmap",
+          "bytes": 1772,
+          "sha384": "85b033b47d018d10e59a65b185ea197dd7a9a076225194e69ca11ba4dbb4b97c5a8967a7f686f94a7762dfab2a5d4b26",
+          "sri": "hbAztH0BjRDlmmWxheoZfdepoHYiUZTmnKEbpNu0uXxaiWen9ob5Sndi36sqXUsm",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/HKm314-B5-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/HKm314-B5-V.bcmap",
+          "bytes": 149,
+          "sha384": "bb09f2a566e3fff89b19bd3dc7682868bd6713d8110eed1a394b33d888db5d6dc663a4eb4eddb0d48520864d1747a3f7",
+          "sri": "uwnypWbj//ibGb09x2goaL1nE9gRDu0aOUsz2IjbXW3GY6TrTt2w1IUghk0XR6P3",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/HKm314-B5-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/HKm471-B5-H.bcmap",
+          "bytes": 2171,
+          "sha384": "50eb7dbf94892f082ff9333bd23bc3189ff4122048b43ab3b7460f677ed04a4b80eb71131ed190020d791e2943512699",
+          "sri": "UOt9v5SJLwgv+TM70jvDGJ/0EiBItDqzt0YPZ37QSkuA63ETHtGQAg15HilDUSaZ",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/HKm471-B5-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/HKm471-B5-V.bcmap",
+          "bytes": 149,
+          "sha384": "de7028484ff1d498b24500ff7d7782ea99d20cd1a1d3d7594514901255f3b55a72e1d0142c32ae90a10472625e3a5ad0",
+          "sri": "3nAoSE/x1JiyRQD/fXeC6pnSDNGh09dZRRSQElXztVpy4dAULDKukKEEcmJeOlrQ",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/HKm471-B5-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/HKscs-B5-H.bcmap",
+          "bytes": 4437,
+          "sha384": "8ab657728926e382163d8634d60c8978493dcce9685243dc6f3a7cd4759a4618642e9cdb2665a1351466f6b76b5bc0b9",
+          "sri": "irZXcokm44IWPYY01gyJeEk9zOloUkPcbzp81HWaRhhkLpzbJmWhNRRm9rdrW8C5",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/HKscs-B5-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/HKscs-B5-V.bcmap",
+          "bytes": 159,
+          "sha384": "ae9e8284b1418e1362c8d08cce1120d53c53f585faa8c96e8d22eca2d62acc474dd921131155a3427da2e3d841325288",
+          "sri": "rp6ChLFBjhNiyNCMzhEg1TxT9YX6qMlujSLsotYqzEdN2SETEVWjQn2i49hBMlKI",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/HKscs-B5-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Hankaku.bcmap",
+          "bytes": 132,
+          "sha384": "8d6f9476df85dd3b4fad5b4a3511870420aad2c3eb65966c71808aea3a0e757044047509f334e307f6e9b6e729c4eb63",
+          "sri": "jW+Udt+F3TtPrVtKNRGHBCCq0sPrZZZscYCK6joOdXBEBHUJ8zTjB/bptucpxOtj",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Hankaku.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Hiragana.bcmap",
+          "bytes": 124,
+          "sha384": "ed4a6461b4d88b3ba93a900350d7f6ca45089595eac6403b98911258752eb3a9284e91e170561274b95fb90bf0bec515",
+          "sri": "7UpkYbTYizupOpADUNf2ykUIlZXqxkA7mJESWHUus6koTpHhcFYSdLlfuQvwvsUV",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Hiragana.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/KSC-EUC-H.bcmap",
+          "bytes": 1848,
+          "sha384": "da31631ca726dedfb6ceb5df75e0181466e7c1bb1cb5119f00609e7d3ee05dc9d0b088b8ff061d952edf1ccd298ee093",
+          "sri": "2jFjHKcm3t+2zrXfdeAYFGbnwbsctRGfAGCefT7gXcnQsIi4/wYdlS7fHM0pjuCT",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/KSC-EUC-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/KSC-EUC-V.bcmap",
+          "bytes": 164,
+          "sha384": "f823e7cbb2defdd67c563bb67987179f94d3f6f244ef0f8cf464bae3a0e89a0be3527d4ed9c0fa5cd888dcbf7cabe094",
+          "sri": "+CPny7Le/dZ8Vju2eYcXn5TT9vJE7w+M9GS646DomgvjUn1O2cD6XNiI3L98q+CU",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/KSC-EUC-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/KSC-H.bcmap",
+          "bytes": 1831,
+          "sha384": "312fc6fa3769f615745247685bca0c7229dfc31c74718f9abc2c00b4611f21a4a3d77b3c1dc2b95314800452a57a9515",
+          "sri": "MS/G+jdp9hV0UkdoW8oMcinfwxx0cY+avCwAtGEfIaSj13s8HcK5UxSABFKlepUV",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/KSC-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/KSC-Johab-H.bcmap",
+          "bytes": 16791,
+          "sha384": "f5df11d80badc12e2886ae4d131cc50b23366bb2509a0eb0df6bfb65011d6b87015bde4a17904320df2acfe52b7ba56d",
+          "sri": "9d8R2AutwS4ohq5NExzFCyM2a7JQmg6w32v7ZQEda4cBW95KF5BDIN8qz+Ure6Vt",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/KSC-Johab-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/KSC-Johab-V.bcmap",
+          "bytes": 166,
+          "sha384": "a38587127b5bd1cbdfa9f596a3d8d91043103320e62f5252ebcbe9fcbc0ffb733de31d5a32386692140850ae8bcca35d",
+          "sri": "o4WHEntb0cvfqfWWo9jZEEMQMyDmL1JS68vp/LwP+3M94x1aMjhmkhQIUK6LzKNd",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/KSC-Johab-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/KSC-V.bcmap",
+          "bytes": 160,
+          "sha384": "9778f96e8adab8af3341eef0f0f6324622aa9b6650cc8a6305842999515e79ac705ad6040038d170458463d6e21b22dc",
+          "sri": "l3j5borauK8zQe7w8PYyRiKqm2ZQzIpjBYQpmVFeeaxwWtYEADjRcEWEY9biGyLc",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/KSC-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/KSCms-UHC-H.bcmap",
+          "bytes": 2787,
+          "sha384": "f99039dc8dd8c84d64ea58e6eea153fccb6ae4b8e1ab53dc784f9c71b32ed0a1c4c7a4324c2aaa4d7a3718ed0a3534a5",
+          "sri": "+ZA53I3YyE1k6ljm7qFT/Mtq5Ljhq1PceE+ccbMu0KHEx6QyTCqqTXo3GO0KNTSl",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/KSCms-UHC-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/KSCms-UHC-HW-H.bcmap",
+          "bytes": 2789,
+          "sha384": "779fedb05d5684d9c8a9584c20ef5af39c99a5f9cc563553e35bf1a0c945e0248894dfc0a9a00ef02878906de4403366",
+          "sri": "d5/tsF1WhNnIqVhMIO9a85yZpfnMVjVT41vxoMlF4CSIlN/AqaAO8Ch4kG3kQDNm",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/KSCms-UHC-HW-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/KSCms-UHC-HW-V.bcmap",
+          "bytes": 169,
+          "sha384": "3891f1e17b8062d00a7cf2cc56d7857f8a18cd40b4cce7a12e4e223ddb98cbb9867b7b4588f9a6d4fe7daf61a995bbc7",
+          "sri": "OJHx4XuAYtAKfPLMVteFf4oYzUC0zOehLk4iPduYy7mGe3tFiPmm1P59r2GplbvH",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/KSCms-UHC-HW-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/KSCms-UHC-V.bcmap",
+          "bytes": 166,
+          "sha384": "6caae40a0c9a9f95a5ab139630f07affce8a81e403de425cdfacab8624d85a3b2820185059d8a95645e05fee1e5e202c",
+          "sri": "bKrkCgyan5WlqxOWMPB6/86KgeQD3kJc36yrhiTYWjsoIBhQWdipVkXgX+4eXiAs",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/KSCms-UHC-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/KSCpc-EUC-H.bcmap",
+          "bytes": 2024,
+          "sha384": "0a309e1a1080c70e8b0183767326fdccce776eaa640acf53781f6da02324d5a2006cfd6c3092944e4004c60a9f89695d",
+          "sri": "CjCeGhCAxw6LAYN2cyb9zM53bqpkCs9TeB9toCMk1aIAbP1sMJKUTkAExgqfiWld",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/KSCpc-EUC-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/KSCpc-EUC-V.bcmap",
+          "bytes": 166,
+          "sha384": "b57f4d161531dcf626cf0422644e8d6bdb4688c96b49c56bc111d31aedcb9122f7376e8b20c978af442fe8e96f5881d8",
+          "sri": "tX9NFhUx3PYmzwQiZE6Na9tGiMlrScVrwRHTGu3LkSL3N26LIMl4r0Qv6OlvWIHY",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/KSCpc-EUC-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Katakana.bcmap",
+          "bytes": 100,
+          "sha384": "c5b132c4b6000efcd1dc5d9f3703a902f9256fc8f0feff752f1b433295e006ada19249b36ab04bde82a566c75b2b4ffa",
+          "sri": "xbEyxLYADvzR3F2fNwOpAvklb8jw/v91LxtDMpXgBq2hkkmzarBL3oKlZsdbK0/6",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Katakana.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/LICENSE",
+          "bytes": 2080,
+          "sha384": "e57d24bea61e2540ff865dd83afbcb5a388986bd6b0273c2f043aad8ca4f6e71ae8ce6606530f75d982760416ef35cf7",
+          "sri": "5X0kvqYeJUD/hl3YOvvLWjiJhr1rAnPC8EOq2MpPbnGujOZgZTD3XZgnYEFu81z3",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/LICENSE"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/NWP-H.bcmap",
+          "bytes": 2765,
+          "sha384": "5710a2f996b9c355e2514e446d4e7f8ba043ecc5bb7e5288dc96ed6e42762419c66389b7b5282533f851591f921bf933",
+          "sri": "VxCi+Za5w1XiUU5EbU5/i6BD7MW7flKI3JbtbkJ2JBnGY4m3tSglM/hRWR+SG/kz",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/NWP-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/NWP-V.bcmap",
+          "bytes": 252,
+          "sha384": "6b0912be8147792c72f84a9dbf17de26dafde8d692b175958aae4a3c447622885295b51d1e8ac26a24d7eac447e0b065",
+          "sri": "awkSvoFHeSxy+EqdvxfeJtr96NaSsXWViq5KPER2IohSlbUdHorCaiTX6sRH4LBl",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/NWP-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/RKSJ-H.bcmap",
+          "bytes": 534,
+          "sha384": "2819e21a9dd16c7710b6e01b12645341b2ae4e052ab109eee07a9171eb67d4dfb3ae2a3526ae1f93a8d18d32e14d93b1",
+          "sri": "KBniGp3RbHcQtuAbEmRTQbKuTgUqsQnu4HqRcetn1N+zrio1Jq4fk6jRjTLhTZOx",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/RKSJ-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/RKSJ-V.bcmap",
+          "bytes": 170,
+          "sha384": "d1c4819453482fcd8fd0aec8787e19f2d06970a4e5f00950157c7c7f0a2ced8ecebaf28a3e22487049ded78807954297",
+          "sri": "0cSBlFNIL82P0K7IeH4Z8tBpcKTl8AlQFXx8fwos7Y7OuvKKPiJIcEne14gHlUKX",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/RKSJ-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/Roman.bcmap",
+          "bytes": 96,
+          "sha384": "2d8c9bed0642dd490c0607b52a8630b5ed931d24f3a647bc1868fc98b892398591eb41b781cffe654256ea929e63963d",
+          "sri": "LYyb7QZC3UkMBge1KoYwte2THSTzpke8GGj8mLiSOYWR60G3gc/+ZUJW6pKeY5Y9",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/Roman.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniCNS-UCS2-H.bcmap",
+          "bytes": 48280,
+          "sha384": "790e2cb386b47f44a0288cb0abce75c7b963d06f58e5809fc631277869fe0866914c08e1d2f6d5c78e00f65603b0210c",
+          "sri": "eQ4ss4a0f0SgKIywq851x7lj0G9Y5YCfxjEneGn+CGaRTAjh0vbVx44A9lYDsCEM",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniCNS-UCS2-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniCNS-UCS2-V.bcmap",
+          "bytes": 156,
+          "sha384": "c3e31d94211f19b7d81b6369b888b33ee8f4f3bf7aca17760d2561544c8becc6e85a2ae94f5715b56287a29193beebd2",
+          "sri": "w+MdlCEfGbfYG2NpuIizPuj08796yhd2DSVhVEyL7MboWirpT1cVtWKHopGTvuvS",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniCNS-UCS2-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniCNS-UTF16-H.bcmap",
+          "bytes": 50419,
+          "sha384": "d0f56342bd4e1cdaf535875bb9e472c39bf673118ebb7458cd683bfb47c462ca60428907f926027575317f5399106bcc",
+          "sri": "0PVjQr1OHNr1NYdbueRyw5v2cxGOu3RYzWg7+0fEYspgQokH+SYCdXUxf1OZEGvM",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniCNS-UTF16-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniCNS-UTF16-V.bcmap",
+          "bytes": 156,
+          "sha384": "ca471951fbcb19d5b2d7a40be36bc1602def70c271b29b9e23010efe5aeec76de3cdac7225ae5e4f0c80a4901e0260fd",
+          "sri": "ykcZUfvLGdWy16QL42vBYC3vcMJxspueIwEO/lrux23jzaxyJa5eTwyApJAeAmD9",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniCNS-UTF16-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniCNS-UTF32-H.bcmap",
+          "bytes": 52679,
+          "sha384": "610490da772d91ff582a7e89a1d25562324e170dfeeb35d36fa8603c240b9e13e8f853e7ef38c246251ba127a9459fbc",
+          "sri": "YQSQ2nctkf9YKn6JodJVYjJOFw3+6zXTb6hgPCQLnhPo+FPn7zjCRiUboSepRZ+8",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniCNS-UTF32-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniCNS-UTF32-V.bcmap",
+          "bytes": 160,
+          "sha384": "73041ae67dbfac213b826c85f0c59d0f8404f694dcc72d867bf68f625206a59ee4d9d560bbe76ff1e94953392db10a0a",
+          "sri": "cwQa5n2/rCE7gmyF8MWdD4QE9pTcxy2Ge/aPYlIGpZ7k2dVgu+dv8elJUzktsQoK",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniCNS-UTF32-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniCNS-UTF8-H.bcmap",
+          "bytes": 53629,
+          "sha384": "cd75d8aff192f0f74ac1702afba78762ac54ad930bcd941334278c2ba4974d3effdeb9eb50ea4f54ede84c42dbea0d35",
+          "sri": "zXXYr/GS8PdKwXAq+6eHYqxUrZMLzZQTNCeMK6SXTT7/3rnrUOpPVO3oTELb6g01",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniCNS-UTF8-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniCNS-UTF8-V.bcmap",
+          "bytes": 157,
+          "sha384": "cf4d31e67d200962b949714bdff197cf34bf5140befd4b07fdc9fc7d50d2c57f4fb2cd3e7edbc1bf5c80ed175f408fd2",
+          "sri": "z00x5n0gCWK5SXFL3/GXzzS/UUC+/UsH/cn8fVDSxX9Pss0+ftvBv1yA7RdfQI/S",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniCNS-UTF8-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniGB-UCS2-H.bcmap",
+          "bytes": 43366,
+          "sha384": "267731fa83cb0d3b0c8092ee314c2c54cc6f1fb7b2ef7a600b087a2955acd3827ec5e63f5d2b873c886e214551cb8444",
+          "sri": "Jncx+oPLDTsMgJLuMUwsVMxvH7ey73pgCwh6KVWs04J+xeY/XSuHPIhuIUVRy4RE",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniGB-UCS2-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniGB-UCS2-V.bcmap",
+          "bytes": 193,
+          "sha384": "bc2ef6b1afc77420d4278a9153308a958aa0b608a60df1a72f518c88449fb4fcfde9e12fe09fbc3b4f8441a2f02c8111",
+          "sri": "vC72sa/HdCDUJ4qRUzCKlYqgtgimDfGnL1GMiESftPz96eEv4J+8O0+EQaLwLIER",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniGB-UCS2-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniGB-UTF16-H.bcmap",
+          "bytes": 44086,
+          "sha384": "f0cd40322406b584b37a7a950aceaff8712e9803482449ff223c93d78000ee2878839aa1d63ed517a792ad43bb01bc07",
+          "sri": "8M1AMiQGtYSzenqVCs6v+HEumANIJEn/IjyT14AA7ih4g5qh1j7VF6eSrUO7AbwH",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniGB-UTF16-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniGB-UTF16-V.bcmap",
+          "bytes": 178,
+          "sha384": "2c96813a09386dab2f24b2afe11e816aba7dcf2fa4b8c03f9c5926e0d7a5ec4d8a1260ccd935fcb810cd71a2b229c611",
+          "sri": "LJaBOgk4basvJLKv4R6Barp9zy+kuMA/nFkm4Nel7E2KEmDM2TX8uBDNcaKyKcYR",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniGB-UTF16-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniGB-UTF32-H.bcmap",
+          "bytes": 45738,
+          "sha384": "39d66c1cbfd5141c3ae7cb3d38fc5d9968fdb6e011133cf8075766180f181e7bd76186b9d1b0be9b1925c6af87641715",
+          "sri": "OdZsHL/VFBw658s9OPxdmWj9tuAREzz4B1dmGA8YHnvXYYa50bC+mxklxq+HZBcV",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniGB-UTF32-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniGB-UTF32-V.bcmap",
+          "bytes": 182,
+          "sha384": "6462f4ff1973e79d7f3e643a32341e38e2ff1b46ffcd800b66b3042b7be911cb720921b1118cd2ccc3a69b719e094201",
+          "sri": "ZGL0/xlz551/PmQ6MjQeOOL/G0b/zYALZrMEK3vpEctyCSGxEYzSzMOmm3GeCUIB",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniGB-UTF32-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniGB-UTF8-H.bcmap",
+          "bytes": 46837,
+          "sha384": "4a0cafe7ba3e4b74e835ac33d40faa5087486eb974c86c22266bf385524671321607bd26cc3df8fb80ffa89dbd16b437",
+          "sri": "Sgyv57o+S3ToNawz1A+qUIdIbrl0yGwiJmvzhVJGcTIWB70mzD34+4D/qJ29FrQ3",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniGB-UTF8-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniGB-UTF8-V.bcmap",
+          "bytes": 181,
+          "sha384": "0bf94f638cd2f3e5063a555b9b84b986c4250a9fce20b04e0f97c9d2f690e44d0c99730c9a99c423a38db41d718abbb2",
+          "sri": "C/lPY4zS8+UGOlVbm4S5hsQlCp/OILBOD5fJ0vaQ5E0MmXMMmpnEI6ONtB1xiruy",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniGB-UTF8-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS-UCS2-H.bcmap",
+          "bytes": 25439,
+          "sha384": "170d731a03918f1e3255e41ab63596a50d14774c5e2e427402407222faf752a376f6bbafcb9adcc6311a2262c39b287f",
+          "sri": "Fw1zGgORjx4yVeQatjWWpQ0Ud0xeLkJ0AkByIvr3UqN29ruvy5rcxjEaImLDmyh/",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS-UCS2-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS-UCS2-HW-H.bcmap",
+          "bytes": 119,
+          "sha384": "c9e9e79890fb1758cbc293844e6eb5a8f3ca42b395e3ae0d7d68b052965da4db7fb6316373eaff126d4b0eee7964891e",
+          "sri": "yennmJD7F1jLwpOETm61qPPKQrOV464NfWiwUpZdpNt/tjFjc+r/Em1LDu55ZIke",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS-UCS2-HW-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS-UCS2-HW-V.bcmap",
+          "bytes": 680,
+          "sha384": "946952d4325668493fb34b2776e338d33bed1fd580e0be329f6fe47e083521d10aabe85e0330069d5fc99f48ad8eb3fc",
+          "sri": "lGlS1DJWaEk/s0snduM40zvtH9WA4L4yn2/kfgg1IdEKq+heAzAGnV/Jn0itjrP8",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS-UCS2-HW-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS-UCS2-V.bcmap",
+          "bytes": 664,
+          "sha384": "86807a4bede8d85b37ae96b5d43c066d4a45b68aca8119814d03bba6120de5473b2567a9e8dacff86f0656d2cc2c8c8f",
+          "sri": "hoB6S+3o2Fs3rpa11DwGbUpFtorKgRmBTQO7phIN5Uc7JWep6NrP+G8GVtLMLIyP",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS-UCS2-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS-UTF16-H.bcmap",
+          "bytes": 39443,
+          "sha384": "ced4ff65b4bc84a19ec5ce91c45d51f0a18f83d5a8206a522f050728d53e017970f2c90768863e720265fede367ba1c2",
+          "sri": "ztT/ZbS8hKGexc6RxF1R8KGPg9WoIGpSLwUHKNU+AXlw8skHaIY+cgJl/t42e6HC",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS-UTF16-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS-UTF16-V.bcmap",
+          "bytes": 643,
+          "sha384": "d657e9bf8ea78c6ceae6e8af8dbd7ccef8fc703218ccd8bf8fc28c551fc72c5de238fe19c977a0cc7bea20ac7990e7bc",
+          "sri": "1lfpv46njGzq5uivjb18zvj8cDIYzNi/j8KMVR/HLF3iOP4ZyXegzHvqIKx5kOe8",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS-UTF16-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS-UTF32-H.bcmap",
+          "bytes": 40539,
+          "sha384": "3f007e114b8bc0abf333813891ebf35ad3d4598c538f01f0a855f9ffea7b5d9d8e0e18fb6cdca56f7f39af0e31e023cc",
+          "sri": "PwB+EUuLwKvzM4E4kevzWtPUWYxTjwHwqFX5/+p7XZ2ODhj7bNylb385rw4x4CPM",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS-UTF32-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS-UTF32-V.bcmap",
+          "bytes": 677,
+          "sha384": "04610dfb49ffa383469fc217b2c91391458bcb07c373083af2f8cd36f657448e667b69a8f47b61fe54e66a4968f76e0e",
+          "sri": "BGEN+0n/o4NGn8IXsskTkUWLywfDcwg68vjNNvZXRI5me2mo9Hth/lTmaklo924O",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS-UTF32-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS-UTF8-H.bcmap",
+          "bytes": 41695,
+          "sha384": "da192e5edd9b41dbf2f47b8fd0db7f72362bd5c20638219f04b25cd07605493ceac0a23ee85bf59d7a6072f831ac58c4",
+          "sri": "2hkuXt2bQdvy9HuP0Nt/cjYr1cIGOCGfBLJc0HYFSTzqwKI+6Fv1nXpgcvgxrFjE",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS-UTF8-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS-UTF8-V.bcmap",
+          "bytes": 678,
+          "sha384": "2e9e4d8e0f04bdb15bdcdd9e03d9c8fa5b4cc6d65a1f3d901952bda5f4a4836492d6d26850d4d436f048191d632d61ee",
+          "sri": "Lp5Njg8EvbFb3N2eA9nI+ltMxtZaHz2QGVK9pfSkg2SS1tJoUNTUNvBIGR1jLWHu",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS-UTF8-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS2004-UTF16-H.bcmap",
+          "bytes": 39534,
+          "sha384": "a516d8b3b2ad57518e1a8c22b2c162f43d829bd066e8a874a2b6f80c3ddd19def97901eadd0c5b72519fd77437f73cdd",
+          "sri": "pRbYs7KtV1GOGowissFi9D2Cm9Bm6Kh0orb4DD3dGd75eQHq3QxbclGf13Q39zzd",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS2004-UTF16-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS2004-UTF16-V.bcmap",
+          "bytes": 647,
+          "sha384": "12f6dad3daba87798cca42ec49373d3f41d5b5167c60f24146c377c704df800f952daaafe47966a4da36bb0db80bbd02",
+          "sri": "Evba09q6h3mMykLsSTc9P0HVtRZ8YPJBRsN3xwTfgA+VLaqv5HlmpNo2uw24C70C",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS2004-UTF16-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS2004-UTF32-H.bcmap",
+          "bytes": 40630,
+          "sha384": "81c8effe75ec0347749772babda779a7fff745c21ea85887ab4cddc5afd301a0a4a831850e4920d85aa59b5a629b1246",
+          "sri": "gcjv/nXsA0d0l3K6vad5p//3RcIeqFiHq0zdxa/TAaCkqDGFDkkg2Fqlm1pimxJG",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS2004-UTF32-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS2004-UTF32-V.bcmap",
+          "bytes": 681,
+          "sha384": "f0acd62d00cebf0f6dc093213485eb0dd99aea44efa0cd3f4071e743f1d41cd2962ccb3ab4eba929f3ff6ec55c9c71ff",
+          "sri": "8KzWLQDOvw9twJMhNIXrDdma6kTvoM0/QHHnQ/HUHNKWLMs6tOupKfP/bsVcnHH/",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS2004-UTF32-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS2004-UTF8-H.bcmap",
+          "bytes": 41779,
+          "sha384": "c0260d860d3ac0c084647637893627e3960f44c1f40dde00ee34bdbb04fefadcbd0912fa8e04198a8b457af8efca3234",
+          "sri": "wCYNhg06wMCEZHY3iTYn45YPRMH0Dd4A7jS9uwT++ty9CRL6jgQZiotFevjvyjI0",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS2004-UTF8-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJIS2004-UTF8-V.bcmap",
+          "bytes": 682,
+          "sha384": "de8e59699c86d77f9d51c390249ac73479aeae4398455d53049a3d9bcb12380f0bfb32d833b0df02cdb8b5b25f3fc0b2",
+          "sri": "3o5ZaZyG13+dUcOQJJrHNHmurkOYRV1TBJo9m8sSOA8L+zLYM7DfAs24tbJfP8Cy",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJIS2004-UTF8-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJISPro-UCS2-HW-V.bcmap",
+          "bytes": 705,
+          "sha384": "872d2dad35523ed87655ebf506ceafde177975476cb77cd475c126d437d85ff8dd2f5f9f05c39067a78b2c62d22b9d4a",
+          "sri": "hy0trTVSPth2Vev1Bs6v3hd5dUdst3zUdcEm1DfYX/jdL1+fBcOQZ6eLLGLSK51K",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJISPro-UCS2-HW-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJISPro-UCS2-V.bcmap",
+          "bytes": 689,
+          "sha384": "102b435e94133aee663085af69d93d83fdecaee453c1dd3bac263bbdb4027d4639dfa1047f55df231c3cf7c2ffb0520a",
+          "sri": "ECtDXpQTOu5mMIWvadk9g/3sruRTwd07rCY7vbQCfUY536EEf1XfIxw898L/sFIK",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJISPro-UCS2-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJISPro-UTF8-V.bcmap",
+          "bytes": 726,
+          "sha384": "d8d59662d24993f52d9106089094d2df55047f7fde79a1231e696e57a83b3435f443baf11e3700fb74176242dd9c4107",
+          "sri": "2NWWYtJJk/UtkQYIkJTS31UEf3/eeaEjHmluV6g7NDX0Q7rxHjcA+3QXYkLdnEEH",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJISPro-UTF8-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJISX0213-UTF32-H.bcmap",
+          "bytes": 40517,
+          "sha384": "07db095885c621855d377d347ea86a6817738691624278e42dc038ff7abda93a3489293d879122beeaaaa3ab1ab9a5ee",
+          "sri": "B9sJWIXGIYVdN300fqhqaBdzhpFiQnjkLcA4/3q9qTo0iSk9h5Eivuqqo6sauaXu",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJISX0213-UTF32-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJISX0213-UTF32-V.bcmap",
+          "bytes": 684,
+          "sha384": "1ecc1e56e15049bf78d9f7deb13a7bc1af5fd1f790b33fa4a185df94ce92af298d042fc30c079dbe8b031a5d5c9d04b9",
+          "sri": "HsweVuFQSb942ffesTp7wa9f0feQsz+koYXflM6SrymNBC/DDAedvosDGl1cnQS5",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJISX0213-UTF32-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJISX02132004-UTF32-H.bcmap",
+          "bytes": 40608,
+          "sha384": "3998b2848c52c0b2c227f41d70b153f9e9f818b2619dfc14f0a87788611a5728c940e4cf03b28e969bf2b11c355ac172",
+          "sri": "OZiyhIxSwLLCJ/QdcLFT+en4GLJhnfwU8Kh3iGEaVyjJQOTPA7KOlpvysRw1WsFy",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJISX02132004-UTF32-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniJISX02132004-UTF32-V.bcmap",
+          "bytes": 688,
+          "sha384": "0c46969134c1659bc38452978c7866e9454e257f204b8e3ee733c86c490d083936be525df7037e11cc8f7224ad9ae624",
+          "sri": "DEaWkTTBZZvDhFKXjHhm6UVOJX8gS44+5zPIbEkNCDk2vlJd9wN+EcyPciStmuYk",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniJISX02132004-UTF32-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniKS-UCS2-H.bcmap",
+          "bytes": 25783,
+          "sha384": "ee20425c3fcbcb7f2fe28db59898e886e604e677f4f792bd11575a51806b627a96b5cee13e940da64ea19dae53ce8b28",
+          "sri": "7iBCXD/Ly38v4o21mJjohuYE5nf095K9EVdaUYBrYnqWtc7hPpQNpk6hna5Tzoso",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniKS-UCS2-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniKS-UCS2-V.bcmap",
+          "bytes": 178,
+          "sha384": "eee1f884fe50250bb7a24a396afe419b9855ec67e49c4abdd0a46acca52c01544e63bb21cdf12572926c0c9c1c4c5364",
+          "sri": "7uH4hP5QJQu3oko5av5Bm5hV7GfknEq90KRqzKUsAVROY7shzfElcpJsDJwcTFNk",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniKS-UCS2-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniKS-UTF16-H.bcmap",
+          "bytes": 26327,
+          "sha384": "f20b4290536cbb4ab268b462850e63b6c55e28bedbcfe1250da7f5d9822f8fd6297d7d58d680e5c783fede59b6de808f",
+          "sri": "8gtCkFNsu0qyaLRihQ5jtsVeKL7bz+ElDaf12YIvj9YpfX1Y1oDlx4P+3lm23oCP",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniKS-UTF16-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniKS-UTF16-V.bcmap",
+          "bytes": 164,
+          "sha384": "e0d02f0b4a2097aba69981181fd6ee6a3fabcbcc3c997316c29f68d44fed5dac7d7f7be186a0ae975a84909408ef396e",
+          "sri": "4NAvC0ogl6ummYEYH9buaj+ry8w8mXMWwp9o1E/tXax9f3vhhqCul1qEkJQI7zlu",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniKS-UTF16-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniKS-UTF32-H.bcmap",
+          "bytes": 26451,
+          "sha384": "72a9e7b77168f12c1e8634621b334db342801c1ba54ff6d038a8e3dc3be8daf6e80f58dbb49dab64e0a8e1d93bb5bbf9",
+          "sri": "cqnnt3Fo8SwehjRiGzNNs0KAHBulT/bQOKjj3Dvo2vboD1jbtJ2rZOCo4dk7tbv5",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniKS-UTF32-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniKS-UTF32-V.bcmap",
+          "bytes": 168,
+          "sha384": "353eacff41a86a1228b0b4d7a7920431d3de87ef84fa1f70859400f501d5cb1fd1974348bfd8524fde2a3653f47a955e",
+          "sri": "NT6s/0GoahIosLTXp5IEMdPeh++E+h9whZQA9QHVyx/Rl0NIv9hST94qNlP0epVe",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniKS-UTF32-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniKS-UTF8-H.bcmap",
+          "bytes": 27790,
+          "sha384": "1324a33c3ad19d7004b0987ef3b461fa2156972b1fd6a5cd5b09f865ccdb43ec6c1b15e4d7fc0137d28d8a32c1902fb4",
+          "sri": "EySjPDrRnXAEsJh+87Rh+iFWlysf1qXNWwn4ZczbQ+xsGxXk1/wBN9KNijLBkC+0",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniKS-UTF8-H.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/UniKS-UTF8-V.bcmap",
+          "bytes": 169,
+          "sha384": "7be4189a47dd62f818b9522c3ffbf1e04b8f0af1be876d870f87976d04cd4035d2c3e8b7220e39499d76f769b2bcbeb8",
+          "sri": "e+QYmkfdYvgYuVIsP/vx4EuPCvG+h22HD4eXbQTNQDXSw+i3Ig45SZ1292myvL64",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/UniKS-UTF8-V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/V.bcmap",
+          "bytes": 166,
+          "sha384": "16c6e060253295a790a87966bf3ddeb7a4642502b3128d50368c388541f3097af17090e7cacff5b3a5db7b7e61e9d970",
+          "sri": "FsbgYCUylaeQqHlmvz3et6RkJQKzEo1QNow4hUHzCXrxcJDnys/1s6Xbe35h6dlw",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/V.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/cmaps/WP-Symbol.bcmap",
+          "bytes": 179,
+          "sha384": "c716f700d0550ddc6a28124263838c4c6b9fff8fc6f85dc40b19ee00b86fdf641682a4e11646909a808e1f05d3c639e8",
+          "sri": "xxb3ANBVDdxqKBJCY4OMTGuf/4/G+F3ECxnuALhv32QWgqThFkaQmoCOHwXTxjno",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/cmaps/WP-Symbol.bcmap"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/build/pdf.mjs",
+          "bytes": 860384,
+          "sha384": "d0e8161d97d7a2bfaa7331da8023c29573e15393cd46640737f9cb966f96a12d626b943dd666afbcde509a405536ae85",
+          "sri": "0OgWHZfXor+qczHagCPClXPhU5PNRmQHN/nLlm+WoS1ia5Q91mavvN5QmkBVNq6F",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/build/pdf.mjs"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/build/pdf.worker.mjs",
+          "bytes": 2228489,
+          "sha384": "0337185f6e723cbf915ced5ec465716274ce965298b071fc5a8657fa7f99f827a4962e76509a15e22f1fda70bd2f010b",
+          "sri": "AzcYX25yPL+RXO1exGVxYnTOllKYsHH8WoZX+n+Z+Cekli52UJoV4i8f2nC9LwEL",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/build/pdf.worker.mjs"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/FoxitDingbats.pfb",
+          "bytes": 29513,
+          "sha384": "27a0f4b6e43b852e2bedcdfac382a7abd942bcae5f54d70c552e36c356a427a779d08450a48883507031f69e506aecbb",
+          "sri": "J6D0tuQ7hS4r7c36w4Knq9lCvK5fVNcMVS42w1akJ6d50IRQpIiDUHAx9p5Qauy7",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/FoxitDingbats.pfb"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/FoxitFixed.pfb",
+          "bytes": 17597,
+          "sha384": "1bea5b373bda12a5bd8f951651d2e3a3e0f8f0e4483957f51efb1d118b6878d434ab5ca4e05ad19548d8fd0e9198cfe9",
+          "sri": "G+pbNzvaEqW9j5UWUdLjo+D48ORIOVf1HvsdEYtoeNQ0q1yk4FrRlUjY/Q6RmM/p",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/FoxitFixed.pfb"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/FoxitFixedBold.pfb",
+          "bytes": 18055,
+          "sha384": "e3fb67b61f71500c44601c859504eeaefa31ee1a800f8ea8f0ee1e2392589d98e3cacb577a9a72de5c64d087681c8e3e",
+          "sri": "4/tnth9xUAxEYByFlQTurvox7hqAD46o8O4eI5JYnZjjystXeppy3lxk0IdoHI4+",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/FoxitFixedBold.pfb"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/FoxitFixedBoldItalic.pfb",
+          "bytes": 19151,
+          "sha384": "65c2639b6d2d18cd67bd16bc4d9a8c8455a9df8022a7aa2668b8ad138cb147e88045d68d4ecdfb40848a9cceeff67979",
+          "sri": "ZcJjm20tGM1nvRa8TZqMhFWp34Aip6omaLitE4yxR+iARdaNTs37QISKnM7v9nl5",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/FoxitFixedBoldItalic.pfb"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/FoxitFixedItalic.pfb",
+          "bytes": 18746,
+          "sha384": "75e4ba6f512963c5f5b5cac7d07b0426f6d5986a013db1d54e77b24f64b79410543a332dfba0f2bdbef9dbee85e59efc",
+          "sri": "deS6b1EpY8X1tcrH0HsEJvbVmGoBPbHVTneyT2S3lBBUOjMt+6Dyvb752+6F5Z78",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/FoxitFixedItalic.pfb"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/FoxitSerif.pfb",
+          "bytes": 19469,
+          "sha384": "6131174a34c2f6fb9f038de6791056691e8d41fe0c7de41ae91e1f9510ea982694757e81088b7e742a54e98b7c976f3d",
+          "sri": "YTEXSjTC9vufA43meRBWaR6NQf4MfeQa6R4flRDqmCaUdX6BCIt+dCpU6Yt8l289",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/FoxitSerif.pfb"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/FoxitSerifBold.pfb",
+          "bytes": 19395,
+          "sha384": "99e0074160c1dd6087ff250925874ecbb384121b6a89ecd5f612d6a9b868ca131ee079450248b72fa56df1db19e50a90",
+          "sri": "meAHQWDB3WCH/yUJJYdOy7OEEhtqiezV9hLWqbhoyhMe4HlFAki3L6Vt8dsZ5QqQ",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/FoxitSerifBold.pfb"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/FoxitSerifBoldItalic.pfb",
+          "bytes": 20733,
+          "sha384": "929f832e56ad3910cabc90af1bd2212e1c6b2652756d03bb081d6bcdbfd3bd9cfb41c99919ef90d476fcdf09ccb644c3",
+          "sri": "kp+DLlatORDKvJCvG9IhLhxrJlJ1bQO7CB1rzb/TvZz7QcmZGe+Q1Hb83wnMtkTD",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/FoxitSerifBoldItalic.pfb"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/FoxitSerifItalic.pfb",
+          "bytes": 21227,
+          "sha384": "2e4f3fa7f67f13dffe850ca0217234ce7032be05052e35207c29b9fcbf361a97b60ecf0e8764df4dcbd68c0738ed0534",
+          "sri": "Lk8/p/Z/E9/+hQygIXI0znAyvgUFLjUgfCm5/L82Gpe2Ds8Oh2TfTcvWjAc47QU0",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/FoxitSerifItalic.pfb"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/FoxitSymbol.pfb",
+          "bytes": 16729,
+          "sha384": "d71fae32ee6f9d8a0f6a39e37149d77f16c89c2d62d1738248b296cc6d82d44211f27851caafa9466e6c596b7da2858b",
+          "sri": "1x+uMu5vnYoPajnjcUnXfxbInC1i0XOCSLKWzG2C1EIR8nhRyq+pRm5sWWt9ooWL",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/FoxitSymbol.pfb"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/LICENSE_FOXIT",
+          "bytes": 1553,
+          "sha384": "d5f1e340c9096faaa0217387332027c214156a64ea6afa5e7b35a361e3505672aef7c21219c92109794b9fd344f13092",
+          "sri": "1fHjQMkJb6qgIXOHMyAnwhQVamTqavpeezWjYeNQVnKu98ISGckhCXlLn9NE8TCS",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/LICENSE_FOXIT"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/LICENSE_LIBERATION",
+          "bytes": 22154,
+          "sha384": "ffc172c16f6749df285449f5da9b1dbb78571552b65dce3a0dfa103e687da33020b1ee7e6abc6b2db2981a08f86ffae3",
+          "sri": "/8FywW9nSd8oVEn12psdu3hXFVK2Xc46DfoQPmh9ozAgse5+arxrLbKYGgj4b/rj",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/LICENSE_LIBERATION"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/LiberationSans-Bold.ttf",
+          "bytes": 137052,
+          "sha384": "c3cfd0333de5d57cf99c2c7934f641a9e134216aa6c1b86099c171459a2757fa6b5665beba4bd1f44626f54f556d620a",
+          "sri": "w8/QMz3l1Xz5nCx5NPZBqeE0IWqmwbhgmcFxRZonV/prVmW+ukvR9EYm9U9VbWIK",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/LiberationSans-Bold.ttf"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/LiberationSans-BoldItalic.ttf",
+          "bytes": 135124,
+          "sha384": "a921e1278b2a60f91bdbb80776ff38fce576306e0c2d5e58b86d3f53ff5485868038529c288e3e5be4aa0496102d00dc",
+          "sri": "qSHhJ4sqYPkb27gHdv84/OV2MG4MLV5YuG0/U/9UhYaAOFKcKI4+W+SqBJYQLQDc",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/LiberationSans-BoldItalic.ttf"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/LiberationSans-Italic.ttf",
+          "bytes": 162036,
+          "sha384": "3ab15237ea2bdcfeb6ded38e0a26127aa2677580a73eca67220acff32cd394aa1d7064a8f82c853aa7a9d5e8d9374424",
+          "sri": "OrFSN+or3P623tOOCiYSeqJndYCnPspnIgrP8yzTlKodcGSo+CyFOqep1ejZN0Qk",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/LiberationSans-Italic.ttf"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/standard_fonts/LiberationSans-Regular.ttf",
+          "bytes": 139512,
+          "sha384": "483d6f90d8588258a1d9fc913a1ca68911ea4a9c43cab57250966b774cac673633be0cbb4f01a5606cfce3bbd68ab483",
+          "sri": "SD1vkNhYglih2fyROhymiRHqSpxDyrVyUJZrd0ysZzYzvgy7TwGlYGz847vWirSD",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/standard_fonts/LiberationSans-Regular.ttf"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/wasm/LICENSE_JBIG2",
+          "bytes": 12862,
+          "sha384": "279b405cb994d61937ef1febb67d698c911f76a55887b1201be07a9482b96b0ea4fbd59819ef4cf209b58fe50b89c242",
+          "sri": "J5tAXLmU1hk37x/rtn1pjJEfdqVYh7EgG+B6lIK5aw6k+9WYGe9M8gm1j+ULicJC",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/wasm/LICENSE_JBIG2"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/wasm/LICENSE_OPENJPEG",
+          "bytes": 2112,
+          "sha384": "a318736f909608cd21234712eb1c0e77a95858bb7f8213c376afdbd1a2d963001c1594bbb2ccd7f8bf3b0900104c114a",
+          "sri": "oxhzb5CWCM0hI0cS6xwOd6lYWLt/ghPDdq/b0aLZYwAcFZS7sszX+L87CQAQTBFK",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/wasm/LICENSE_OPENJPEG"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/wasm/LICENSE_PDFJS_JBIG2",
+          "bytes": 555,
+          "sha384": "333d8f937a048819ae13ead74527f4f3cf784a884fce30bee8ad5ade92951ced4e16fb350a722c2e978d4e2495b2ee50",
+          "sri": "Mz2Pk3oEiBmuE+rXRSf08894SohPzjC+6K1a3pKVHO1OFvs1CnIsLpeNTiSVsu5Q",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/wasm/LICENSE_PDFJS_JBIG2"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/wasm/LICENSE_PDFJS_OPENJPEG",
+          "bytes": 1285,
+          "sha384": "eb84b0de40477bdf67ac16adbc4c396a9927a3a0932acf53fce11950037c7835112b4e0163afa42430aeb691bfb584a5",
+          "sri": "64Sw3kBHe99nrBatvEw5apkno6CTKs9T/OEZUAN8eDURK04BY6+kJDCutpG/tYSl",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/wasm/LICENSE_PDFJS_OPENJPEG"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/wasm/jbig2.wasm",
+          "bytes": 104852,
+          "sha384": "9d52746c96098600babe8ed8ea0a046ad3eb7570218283d477059480c3d7a013c5a4e3d2fc98043d4903c0e3ba628af9",
+          "sri": "nVJ0bJYJhgC6vo7Y6goEatPrdXAhgoPUdwWUgMPXoBPFpOPS/JgEPUkDwOO6Yor5",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/wasm/jbig2.wasm"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/wasm/jbig2_nowasm_fallback.js",
+          "bytes": 145703,
+          "sha384": "77d8192322968cb996ad4f2d6b9a414cd44ce2db7ee15712c93575beb555ec11420ad896ba8e487b14bdc1249a1e32f7",
+          "sri": "d9gZIyKWjLmWrU8ta5pBTNRM4tt+4VcSyTV1vrVV7BFCCtiWuo5IexS9wSSaHjL3",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/wasm/jbig2_nowasm_fallback.js"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/wasm/openjpeg.wasm",
+          "bytes": 252032,
+          "sha384": "5b4b33ee3e2e67ffcb04b6787b17d32d1500828d351fcc255d8167335fd19712c3ca581788e4bd640fbb3efd8223831d",
+          "sri": "W0sz7j4uZ//LBLZ4exfTLRUAgo01H8wlXYFnM1/RlxLDylgXiOS9ZA+7Pv2CI4Md",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/wasm/openjpeg.wasm"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/wasm/openjpeg_nowasm_fallback.js",
+          "bytes": 451590,
+          "sha384": "d15b737dc9862bad40cdfd1f46dfb5801e7dff77f70aefbd4945ea5a404e13b205463efcaa8ad206940e1427d7c29573",
+          "sri": "0VtzfcmGK61Azf0fRt+1gB59/3f3Cu+9SUXqWkBOE7IFRj78qorSBpQOFCfXwpVz",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/wasm/openjpeg_nowasm_fallback.js"
+        },
+        {
+          "file": "pdfjs-dist-6.3.289/rapier-pdf-reader-e9a9b1a0f20c9e9e.mjs",
+          "bytes": 75744,
+          "sha384": "c29eefedae186a0e5b225e039551777c0af7d6ff3e437e1de68bc54a01fa001a971df6e92be2780dc65924416fb31700",
+          "sri": "wp7v7a4Yag5bIl4DlVF3fAr31v8+Q34d5ovFSgH6ABqXHfbpK+J4DcZZJEFvsxcA",
+          "url": "https://rapier.website/plugins/pdfjs-dist-6.3.289/rapier-pdf-reader-e9a9b1a0f20c9e9e.mjs"
+        }
+      ]
+    },
+    {
+      "name": "heic",
+      "rapier": "1.3.12",
+      "adds": "Opens HEIC and HEIF photos on hosts without a built-in HEVC decoder (libheif 1.23.7 WebAssembly, LGPL-3.0-or-later).",
+      "builds": [
+        "full"
+      ],
+      "files": [
+        {
+          "file": "libheif-1.23.7.js",
+          "bytes": 91309,
+          "sha384": "04667b614dc2c6b1bd34c0c936ac903517f58fce3d2c80ef48f457e66965d9ba2a90200c10a73f73075d343eee2db59d",
+          "sri": "BGZ7YU3CxrG9NMDJNqyQNRf1j849LIDvSPRX5mll2boqkCAMEKc/cwddND7uLbWd",
+          "url": "https://rapier.website/plugins/libheif-1.23.7.js"
+        },
+        {
+          "file": "libheif-1.23.7.wasm",
+          "bytes": 1456884,
+          "sha384": "45a398eadb600bf8ec17f1a69f4233527abf73bab8b15f9fbe92c75a237e78e1c3723fbf717bb7f4c3d72ca1eb03336e",
+          "sri": "RaOY6ttgC/jsF/Gmn0IzUnq/c7q4sV+fvpLHWiN+eOHDcj+/cXu39MPXLKHrAzNu",
+          "url": "https://rapier.website/plugins/libheif-1.23.7.wasm"
+        }
+      ]
+    },
+    {
+      "name": "ocr",
+      "rapier": "1.3.12",
+      "adds": "Reads the words in pictures on the device (PP-OCRv6 tiny on ONNX Runtime Web), so search finds them. About 21 MB.",
+      "builds": [
+        "reader",
+        "full"
+      ],
+      "files": [
+        {
+          "file": "ort.wasm.bundle.min.mjs",
+          "bytes": 73054,
+          "sha384": "3cb5b3fa71c4547a63c01b0ed1855dbd08fa9f9f35e08bfc1376fc146d11a7fb8802d8c530228ea4feba88fcde76b206",
+          "sri": "PLWz+nHEVHpjwBsO0YVdvQj6n5814Iv8E3b8FG0Rp/uIAtjFMCKOpP66iPzedrIG",
+          "url": "https://rapier.website/plugins/ocr/ort.wasm.bundle.min.mjs"
+        },
+        {
+          "file": "ort-wasm-simd-threaded.wasm",
+          "bytes": 14239897,
+          "sha384": "be3049d73eeaae1913c98b0da8a785e9cecdfa7389494f78733128fadbd972ef06ef92696ab1aaf6407e9139c450d54c",
+          "sri": "vjBJ1z7qrhkTyYsNqKeF6c7N+nOJSU94czEo+tvZcu8G75JparGq9kB+kTnEUNVM",
+          "url": "https://rapier.website/plugins/ocr/ort-wasm-simd-threaded.wasm"
+        },
+        {
+          "file": "ppocrv6-tiny-det.onnx",
+          "bytes": 1780590,
+          "sha384": "cffbb126284a06d48e106f531ea53393946654b02c8f9e15dd41c45448ce1214e57b77c88c837ec384fc27fa12bdbf46",
+          "sri": "z/uxJihKBtSOEG9THqUzk5RmVLAsj54V3UHEVEjOEhTle3fIjIN+w4T8J/oSvb9G",
+          "url": "https://rapier.website/plugins/ocr/ppocrv6-tiny-det.onnx"
+        },
+        {
+          "file": "ppocrv6-tiny-rec.onnx",
+          "bytes": 4462639,
+          "sha384": "4b7917495acf5c5d70fd6a0093a330b4cceb5dd95f93fa0a6e8db4d24f9e73a1667f68e977386330640e93eb1c561c27",
+          "sri": "S3kXSVrPXF1w/WoAk6MwtMzrXdlfk/oKbo200k+ec6Fmf2jpdzhjMGQOk+scVhwn",
+          "url": "https://rapier.website/plugins/ocr/ppocrv6-tiny-rec.onnx"
+        },
+        {
+          "file": "ppocrv6-tiny-dictionary.json",
+          "bytes": 41009,
+          "sha384": "e8d7f904d55ed46abc1f9ddb22afc61b06783c9e4fd6d2d3fbd2aa633b62a3878fffcf70bf728f69eb2c444836e3079f",
+          "sri": "6Nf5BNVe1Gq8H53bIq/GGwZ4PJ5P1tLT+9KqYztio4eP/89wv3KPaessREg24wef",
+          "url": "https://rapier.website/plugins/ocr/ppocrv6-tiny-dictionary.json"
+        },
+        {
+          "file": "ppocrv6-tiny-LICENSE",
+          "bytes": 11358,
+          "sha384": "208f5ed627940e5e40c72895ab7fc57e54ee6b54abd24309db97ba8a61bbad783b4a202c03655e9acbc4a95b0ba8ceff",
+          "sri": "II9e1ieUDl5AxyiVq3/FflTua1Sr0kMJ25e6imG7rXg7SiAsA2VemsvEqVsLqM7/",
+          "url": "https://rapier.website/plugins/ocr/ppocrv6-tiny-LICENSE"
+        },
+        {
+          "file": "ppocrv6-tiny-MODEL-NOTICE.md",
+          "bytes": 311,
+          "sha384": "ff15f9e40dd146dbcf2b0defa858581ff97b0664159400c9486bd903beec79961caab0afc2da8b489a8c26ac68e5779e",
+          "sri": "/xX55A3RRtvPKw3vqFhYH/l7BmQVlADJSGvZA77seZYcqrCvwtqLSJqMJqxo5Xee",
+          "url": "https://rapier.website/plugins/ocr/ppocrv6-tiny-MODEL-NOTICE.md"
+        }
+      ]
+    },
+    {
+      "name": "font-subset",
+      "rapier": "1.3.12",
+      "adds": "Keeps the used characters in fonts embedded in exported pages.",
+      "builds": [
+        "full"
+      ],
+      "files": [
+        {
+          "file": "rapier-font-subset-3.js",
+          "bytes": 1196703,
+          "sha384": "732eb02568244a852d4aaddfc96931a7915878bf2a79286af5600aee102027c56c5b11e574e7cd9ef495911eaf884e25",
+          "sri": "cy6wJWgkSoUtSq3fyWkxp5FYeL8qeShq9WAK7hAgJ8VsWxHldOfNnvSVkR6viE4l",
+          "url": "https://rapier.website/plugins/rapier-font-subset-3.js"
+        }
+      ]
+    },
+    {
+      "name": "letters",
+      "rapier": "1.3.12",
+      "adds": "Draw's ornamental letter sets: Field, Relief, Leaf, Arabesque, Silhouette, Gothic, Sugar, Illuminated 1490, Tuscan 1845, Renaissance alphabet.",
+      "builds": [
+        "full"
+      ],
+      "files": [
+        {
+          "file": "letters-field.json",
+          "bytes": 96902,
+          "sha384": "545b0213fef34ba2a4abf116d7fecd7d81d51a85573549b4a561ddb499b35f085680958148a84d1ee534383b8609aaf4",
+          "sri": "VFsCE/7zS6Kkq/EW1/7NfYHVGoVXNUm0pWHdtJmzXwhWgJWBSKhNHuU0ODuGCar0",
+          "url": "https://rapier.website/plugins/letters/field.json"
+        },
+        {
+          "file": "letters-relief.json",
+          "bytes": 95172,
+          "sha384": "b5072d05a91eda0bbb07fbf9ff58c2e9716de6c995e6e560ed6ec67495ec259059eb665cedcad23f7cd19193e042a82a",
+          "sri": "tQctBake2gu7B/v5/1jC6XFt5smV5uVg7W7GdJXsJZBZ62Zc7crSP3zRkZPgQqgq",
+          "url": "https://rapier.website/plugins/letters/relief.json"
+        },
+        {
+          "file": "letters-leaf.json",
+          "bytes": 134918,
+          "sha384": "0ed48a5ad5a18a2b6534e7e3c7da3925fd0561ca562f0e27996023a3578003714ebecd8e8c1da175d1e54429ebb59ee0",
+          "sri": "DtSKWtWhiitlNOfjx9o5Jf0FYcpWLw4nmWAjo1eAA3FOvs2OjB2hddHlRCnrtZ7g",
+          "url": "https://rapier.website/plugins/letters/leaf.json"
+        },
+        {
+          "file": "letters-arabesque.json",
+          "bytes": 136035,
+          "sha384": "671db3d9b1290f854d90871c2de8dc518ebc7aa005ada3c437b86ab2a91c56a1ce286bec48ca9b2cb8975e496f648365",
+          "sri": "Zx2z2bEpD4VNkIccLejcUY68eqAFraPEN7hqsqkcVqHOKGvsSMqbLLiXXklvZINl",
+          "url": "https://rapier.website/plugins/letters/arabesque.json"
+        },
+        {
+          "file": "letters-silhouette.json",
+          "bytes": 159609,
+          "sha384": "c8916a15a5c96d1d90d75308a5df619bb55f8104e1ded4e0cf34e8d7a744ed70befa83d6e2b8c2f153c6cd02facac1a6",
+          "sri": "yJFqFaXJbR2Q11MIpd9hm7VfgQTh3tTgzzTo16dE7XC++oPW4rjC8VPGzQL6ysGm",
+          "url": "https://rapier.website/plugins/letters/silhouette.json"
+        },
+        {
+          "file": "letters-gothic.json",
+          "bytes": 133989,
+          "sha384": "d59e1355695408114c6e892238ebf46c7fa4a6fe5445bd195dc29589abd6e00cd700f1c91d8530a6d9296ed7b09911ee",
+          "sri": "1Z4TVWlUCBFMbokiOOv0bH+kpv5URb0ZXcKViavW4AzXAPHJHYUwptkpbtewmRHu",
+          "url": "https://rapier.website/plugins/letters/gothic.json"
+        },
+        {
+          "file": "letters-sugar.json",
+          "bytes": 98129,
+          "sha384": "a4a162a430fd12308c8d6813a2e1970fd41bebb09ee9e830126efe23f8d107471e59ca17589a8c15595df1a0e3ad3b68",
+          "sri": "pKFipDD9EjCMjWgTouGXD9Qb67Ce6egwEm7+I/jRB0ceWcoXWJqMFVld8aDjrTto",
+          "url": "https://rapier.website/plugins/letters/sugar.json"
+        },
+        {
+          "file": "letters-illuminated-1490.json",
+          "bytes": 150674,
+          "sha384": "8a9f1146447e975f6ef6b6bbe2195adf04134dbadb6df6b574344493251855b826a58ff76990408e7087569d9008245d",
+          "sri": "ip8RRkR+l19u9ra74hla3wQTTbrbbfa1dDREkyUYVbgmpY/3aZBAjnCHVp2QCCRd",
+          "url": "https://rapier.website/plugins/letters/illuminated-1490.json"
+        },
+        {
+          "file": "letters-tuscan-1845.json",
+          "bytes": 148919,
+          "sha384": "e397344c63d0e5892fd69b75109b24608173966bd30b29ab31f6ae2cdedd5ddcc91d9c0a7e30d436a52bdd2443bb0d8b",
+          "sri": "45c0TGPQ5Ykv1pt1EJskYIFzlmvTCymrMfauLN7dXdzJHZwKfjDUNqUr3SRDuw2L",
+          "url": "https://rapier.website/plugins/letters/tuscan-1845.json"
+        },
+        {
+          "file": "letters-renaissance-alphabet.json",
+          "bytes": 153801,
+          "sha384": "b82d7004e504c9d76f7182ad6459b56499268dc443ff7cd0798a89dc5e83b7523619cbdc20391fd5dbac5330b00a9044",
+          "sri": "uC1wBOUEyddvcYKtZFm1ZJkmjcRD/3zQeYqJ3F6Dt1I2GcvcIDkf1dusUzCwCpBE",
+          "url": "https://rapier.website/plugins/letters/renaissance-alphabet.json"
+        }
+      ]
+    },
+    {
+      "name": "templates",
+      "rapier": "1.3.12",
+      "adds": "Starters' traced page borders: 72 borders from the ornament book.",
+      "builds": [
+        "full"
+      ],
+      "files": [
+        {
+          "file": "templates-border-002.json.gz",
+          "bytes": 44334,
+          "sha384": "21d1a3638332126b74775f2b7bb5c06181d9fd7199d74736f4ff51b954b942ee0cdc47eed9ae3788af907b276c0814fa",
+          "sri": "IdGjY4MyEmt0d18re7XAYYHZ/XGZ10c29P9RuVS5Qu4M3Efu2a43iK+QeydsCBT6",
+          "url": "https://rapier.website/plugins/templates/border-002.json.gz"
+        },
+        {
+          "file": "templates-border-005.json.gz",
+          "bytes": 56489,
+          "sha384": "6fcbcef63204c4ac6066ce11b2014f7afc44d2596be45014d65eb7d01a26870f3afff8a092860f06eee13414b1594a80",
+          "sri": "b8vO9jIExKxgZs4RsgFPevxE0llr5FAU1l630Bomhw86//igkoYPBu7hNBSxWUqA",
+          "url": "https://rapier.website/plugins/templates/border-005.json.gz"
+        },
+        {
+          "file": "templates-border-006.json.gz",
+          "bytes": 121530,
+          "sha384": "78ba0398c851a02200701a1c511d97e4db29974e39e94c6a17be7e0cdcf3e7adc0a22c8af0e0d9865d6f1f0846073e5f",
+          "sri": "eLoDmMhRoCIAcBocUR2X5Nspl0456UxqF75+DNzz563AoiyK8ODZhl1vHwhGBz5f",
+          "url": "https://rapier.website/plugins/templates/border-006.json.gz"
+        },
+        {
+          "file": "templates-border-007.json.gz",
+          "bytes": 249086,
+          "sha384": "9cee62a40d19bbf6ad1d8a23c7a4a5cc8d8b6fa6103147bc01d56b2b3869045b899428dac54931dce971e2be721fa5c4",
+          "sri": "nO5ipA0Zu/atHYojx6SlzI2Lb6YQMUe8AdVrKzhpBFuJlCjaxUkx3Olx4r5yH6XE",
+          "url": "https://rapier.website/plugins/templates/border-007.json.gz"
+        },
+        {
+          "file": "templates-border-019.json.gz",
+          "bytes": 77335,
+          "sha384": "bcd0f4374c4cba17ff78da34eb9cfaa3875b86214b8ea25f71583d1ca7dcc69ba7540601a462bbdfc0a6055d29aa59f9",
+          "sri": "vND0N0xMuhf/eNo065z6o4dbhiFLjqJfcVg9HKfcxpunVAYBpGK738CmBV0pqln5",
+          "url": "https://rapier.website/plugins/templates/border-019.json.gz"
+        },
+        {
+          "file": "templates-border-020.json.gz",
+          "bytes": 18051,
+          "sha384": "78449bd818256876831715eefba4f8e52ca99eda8e46870360c0aaf657f62115d1e3e09e754d0eee218d3867ebdf62fe",
+          "sri": "eESb2BglaHaDFxXu+6T45SypntqORocDYMCq9lf2IRXR4+CedU0O7iGNOGfr32L+",
+          "url": "https://rapier.website/plugins/templates/border-020.json.gz"
+        },
+        {
+          "file": "templates-border-034.json.gz",
+          "bytes": 205365,
+          "sha384": "0d19f2998c0875e28444fc98c7ef84bd92253296ad04f7ee1e988cc41aa3c8f30ce856318127bf1614a7a341aec9517c",
+          "sri": "DRnymYwIdeKERPyYx++EvZIlMpatBPfuHpiMxBqjyPMM6FYxgSe/FhSno0GuyVF8",
+          "url": "https://rapier.website/plugins/templates/border-034.json.gz"
+        },
+        {
+          "file": "templates-border-061.json.gz",
+          "bytes": 105859,
+          "sha384": "08602bc83a2a1f532b148e453c042d00b892568b4971aab52fc7659bcca6c9b616b55a4f3d315286eb8a4b6dda73fbde",
+          "sri": "CGAryDoqH1MrFI5FPAQtALiSVotJcaq1L8dlm8ymybYWtVpPPTFShuuKS23ac/ve",
+          "url": "https://rapier.website/plugins/templates/border-061.json.gz"
+        },
+        {
+          "file": "templates-border-065.json.gz",
+          "bytes": 5288,
+          "sha384": "5d27390219bb3b00e5d345b652ce28d3de924ad1cb20b9939c6acdb09a9252a3ac177a79469a810eb3d17c9919172e11",
+          "sri": "XSc5Ahm7OwDl00W2Us4o096SStHLILmTnGrNsJqSUqOsF3p5RpqBDrPRfJkZFy4R",
+          "url": "https://rapier.website/plugins/templates/border-065.json.gz"
+        },
+        {
+          "file": "templates-border-066.json.gz",
+          "bytes": 4819,
+          "sha384": "a710e9e3e685ec56fc8d9be7b4d413686b15a695a30d5289973b2c87677b7075335de3cde6d1410acf9fb1a2ed30b5bd",
+          "sri": "pxDp4+aF7Fb8jZvntNQTaGsVppWjDVKJlzssh2d7cHUzXePN5tFBCs+fsaLtMLW9",
+          "url": "https://rapier.website/plugins/templates/border-066.json.gz"
+        },
+        {
+          "file": "templates-border-067.json.gz",
+          "bytes": 134436,
+          "sha384": "6f2b7bcdba97b0f3e7e8786a725fa350744e08c5a77c0cd600b92e132ae7fba8f30390327369d3808673bb20f71921c4",
+          "sri": "byt7zbqXsPPn6Hhqcl+jUHROCMWnfAzWALkuEyrn+6jzA5Ayc2nTgIZzuyD3GSHE",
+          "url": "https://rapier.website/plugins/templates/border-067.json.gz"
+        },
+        {
+          "file": "templates-border-068.json.gz",
+          "bytes": 19713,
+          "sha384": "8079f639bfdb13619a098699ae955f7a9636f2fb09a864b59293afaa7b6c9db7f97b9247e73470f3710f86cc8b4b41a3",
+          "sri": "gHn2Ob/bE2GaCYaZrpVfepY28vsJqGS1kpOvqntsnbf5e5JH5zRw83EPhsyLS0Gj",
+          "url": "https://rapier.website/plugins/templates/border-068.json.gz"
+        },
+        {
+          "file": "templates-border-069.json.gz",
+          "bytes": 154303,
+          "sha384": "1d3b737c9a00f46f977de39dc06566d9a85ddc1b7737d6a2a8b8b6ca06512bc40cc1696cd82ac38d035210be21a46868",
+          "sri": "HTtzfJoA9G+XfeOdwGVm2ahd3Bt3N9aiqLi2ygZRK8QMwWls2CrDjQNSEL4hpGho",
+          "url": "https://rapier.website/plugins/templates/border-069.json.gz"
+        },
+        {
+          "file": "templates-border-072.json.gz",
+          "bytes": 35584,
+          "sha384": "0bced80fb6a9fd67e1a8f2a05df5e4b311d2996fe6417ceb442ed339cb1d9068fcc76850c323974456732e64d95ee0cc",
+          "sri": "C87YD7ap/WfhqPKgXfXksxHSmW/mQXzrRC7TOcsdkGj8x2hQwyOXRFZzLmTZXuDM",
+          "url": "https://rapier.website/plugins/templates/border-072.json.gz"
+        },
+        {
+          "file": "templates-border-073.json.gz",
+          "bytes": 27299,
+          "sha384": "e44313fb3a5cb99a75a46c59d00888f515983656975b5e895665f9b52c9c5317022d44f5445dd2c854acd91eaf1427d1",
+          "sri": "5EMT+zpcuZp1pGxZ0AiI9RWYNlaXW16JVmX5tSycUxcCLUT1RF3SyFSs2R6vFCfR",
+          "url": "https://rapier.website/plugins/templates/border-073.json.gz"
+        },
+        {
+          "file": "templates-border-074.json.gz",
+          "bytes": 55194,
+          "sha384": "4b913515a7e5607ccef9ac247ba734a4cac6b4540e117d6d159e03cac9e60c4695132aac01f3bc5eff5f84bd586a9d4f",
+          "sri": "S5E1FaflYHzO+awke6c0pMrGtFQOEX1tFZ4DysnmDEaVEyqsAfO8Xv9fhL1Yap1P",
+          "url": "https://rapier.website/plugins/templates/border-074.json.gz"
+        },
+        {
+          "file": "templates-border-075.json.gz",
+          "bytes": 30669,
+          "sha384": "6bad22eaca576fb41c3fa0a06a7cbcfb5a9a9558fb340a1e7a340240e46097bee9c3bfd8d3bc6bfad0c4599e39fafa15",
+          "sri": "a60i6spXb7QcP6Cgany8+1qalVj7NAoeejQCQORgl77pw7/Y07xr+tDEWZ45+voV",
+          "url": "https://rapier.website/plugins/templates/border-075.json.gz"
+        },
+        {
+          "file": "templates-border-076.json.gz",
+          "bytes": 36378,
+          "sha384": "f7b244c12d9dcb9ec72fd162aa6226007ecc184f6619df963c293abf82bf4e8eca5184816648735419d17334993f2f73",
+          "sri": "97JEwS2dy57HL9FiqmImAH7MGE9mGd+WPCk6v4K/To7KUYSBZkhzVBnRczSZPy9z",
+          "url": "https://rapier.website/plugins/templates/border-076.json.gz"
+        },
+        {
+          "file": "templates-border-077.json.gz",
+          "bytes": 115735,
+          "sha384": "3080d69ae7330e3f49a503956b7d866cbde9c0dea0d456f30281edc7dc7b7c799a1c9b7d5a5b8c0cbc3e6aaabdf0a528",
+          "sri": "MIDWmuczDj9JpQOVa32GbL3pwN6g1FbzAoHtx9x7fHmaHJt9WluMDLw+aqq98KUo",
+          "url": "https://rapier.website/plugins/templates/border-077.json.gz"
+        },
+        {
+          "file": "templates-border-086.json.gz",
+          "bytes": 89057,
+          "sha384": "335f32c823d5c78b68bca58b8226fa8c22b0ec686bc6b3adb9a62898c768298b9e82f757be485f725eaee547dfe69587",
+          "sri": "M18yyCPVx4tovKWLgib6jCKw7GhrxrOtuaYomMdoKYuegvdXvkhfcl6u5Uff5pWH",
+          "url": "https://rapier.website/plugins/templates/border-086.json.gz"
+        },
+        {
+          "file": "templates-border-087.json.gz",
+          "bytes": 156319,
+          "sha384": "84ce956eb28e065973d10a1e1a70596160d979b83718cdd2b59d5f6bd755a0fb84d3c8202d53058b3e574f49338cc859",
+          "sri": "hM6VbrKOBllz0QoeGnBZYWDZebg3GM3StZ1fa9dVoPuE08ggLVMFiz5XT0kzjMhZ",
+          "url": "https://rapier.website/plugins/templates/border-087.json.gz"
+        },
+        {
+          "file": "templates-border-088.json.gz",
+          "bytes": 76900,
+          "sha384": "0b466a5e9c06303efcf7ce16cce2f7067ac7faf45378a5120e88c3a4fce6eee70fd0336b7118a92baa93e970673f70b2",
+          "sri": "C0ZqXpwGMD78984WzOL3BnrH+vRTeKUSDojDpPzm7ucP0DNrcRipK6qT6XBnP3Cy",
+          "url": "https://rapier.website/plugins/templates/border-088.json.gz"
+        },
+        {
+          "file": "templates-border-089.json.gz",
+          "bytes": 79034,
+          "sha384": "18f035737178edaaa7a5644d3a1d1df47ca25c2f8dc4a014d36f97c966d81c5b8380b706f00a403ea32e4e377523c49e",
+          "sri": "GPA1c3F47aqnpWRNOh0d9HyiXC+NxKAU02+XyWbYHFuDgLcG8ApAPqMuTjd1I8Se",
+          "url": "https://rapier.website/plugins/templates/border-089.json.gz"
+        },
+        {
+          "file": "templates-border-090.json.gz",
+          "bytes": 58165,
+          "sha384": "e97d4469b5f723f62a2767533b607e45313658ae666b3b7bca3394a2cc6db21461031a4a41d4d95cfc3d1e13bf878091",
+          "sri": "6X1EabX3I/YqJ2dTO2B+RTE2WK5mazt7yjOUosxtshRhAxpKQdTZXPw9HhO/h4CR",
+          "url": "https://rapier.website/plugins/templates/border-090.json.gz"
+        },
+        {
+          "file": "templates-border-091.json.gz",
+          "bytes": 111759,
+          "sha384": "0bc23df4375303fc2c408628eb07b26eeb6e44e5cc495a8d06473e1156c15e8bff7e0a225600aa777bb8ff1875a03560",
+          "sri": "C8I99DdTA/wsQIYo6weybutuROXMSVqNBkc+EVbBXov/fgoiVgCqd3u4/xh1oDVg",
+          "url": "https://rapier.website/plugins/templates/border-091.json.gz"
+        },
+        {
+          "file": "templates-border-092.json.gz",
+          "bytes": 82341,
+          "sha384": "3397848cc6d4d59351c9fa20ae67aca5c26e40a602ac2c35dafc4d8507d793ebe13c3c04001ed591a964250316054290",
+          "sri": "M5eEjMbU1ZNRyfogrmespcJuQKYCrCw12vxNhQfXk+vhPDwEAB7VkalkJQMWBUKQ",
+          "url": "https://rapier.website/plugins/templates/border-092.json.gz"
+        },
+        {
+          "file": "templates-border-093.json.gz",
+          "bytes": 105895,
+          "sha384": "47223cce959f848a2399321b2623db58ee4c3d26f4a4514239c6ed0170301ba73b5b8853c505d52f456a2d5e8552ab24",
+          "sri": "RyI8zpWfhIojmTIbJiPbWO5MPSb0pFFCOcbtAXAwG6c7W4hTxQXVL0VqLV6FUqsk",
+          "url": "https://rapier.website/plugins/templates/border-093.json.gz"
+        },
+        {
+          "file": "templates-border-094.json.gz",
+          "bytes": 79040,
+          "sha384": "306be1c1839b101fa1bf5941865892be81c571a65129dc80cdba70bfd0bcf378561dc0bd8627eded7e4524924e067929",
+          "sri": "MGvhwYObEB+hv1lBhliSvoHFcaZRKdyAzbpwv9C883hWHcC9hift7X5FJJJOBnkp",
+          "url": "https://rapier.website/plugins/templates/border-094.json.gz"
+        },
+        {
+          "file": "templates-border-095.json.gz",
+          "bytes": 120539,
+          "sha384": "33d845be7450a6a8084f5a208769f99ebe16aec8df27758627dea1e717316c8f90f3cef9a0e5c745e60c02afbae6d9f6",
+          "sri": "M9hFvnRQpqgIT1ogh2n5nr4WrsjfJ3WGJ96h5xcxbI+Q8875oOXHReYMAq+65tn2",
+          "url": "https://rapier.website/plugins/templates/border-095.json.gz"
+        },
+        {
+          "file": "templates-border-096.json.gz",
+          "bytes": 143769,
+          "sha384": "439b6a5988c555da7666be62ccf2ffe854b58f8b222556efca4942e6580da53c846b41ec6cb095a6fceba9ea3aa3d6ab",
+          "sri": "Q5tqWYjFVdp2Zr5izPL/6FS1j4siJVbvyklC5lgNpTyEa0HsbLCVpvzrqeo6o9ar",
+          "url": "https://rapier.website/plugins/templates/border-096.json.gz"
+        },
+        {
+          "file": "templates-border-060.json.gz",
+          "bytes": 84864,
+          "sha384": "6f47a06f93462e6120d36455d2d9a4a9f6d670e8423a6edfc833c02f03ff6471dc7443a3206b0bc878f63e2c297c7b61",
+          "sri": "b0egb5NGLmEg02RV0tmkqfbWcOhCOm7fyDPALwP/ZHHcdEOjIGsLyHj2PiwpfHth",
+          "url": "https://rapier.website/plugins/templates/border-060.json.gz"
+        },
+        {
+          "file": "templates-border-032.json.gz",
+          "bytes": 190538,
+          "sha384": "203aff47a098cf7f9f2a3538118e3e2f4184b2c95650c29f638847566c8c58c03352fd432931806915122a360d6872a4",
+          "sri": "IDr/R6CYz3+fKjU4EY4+L0GEsslWUMKfY4hHVmyMWMAzUv1DKTGAaRUSKjYNaHKk",
+          "url": "https://rapier.website/plugins/templates/border-032.json.gz"
+        },
+        {
+          "file": "templates-border-033.json.gz",
+          "bytes": 40393,
+          "sha384": "24ccb58f927ccd8f0232d0ccc852626fbc92e1926f4f4adb87644dfe3d68f76d95317de13716d04481d42fce669ed99e",
+          "sri": "JMy1j5J8zY8CMtDMyFJib7yS4ZJvT0rbh2RN/j1o922VMX3hNxbQRIHUL85mntme",
+          "url": "https://rapier.website/plugins/templates/border-033.json.gz"
+        },
+        {
+          "file": "templates-border-038.json.gz",
+          "bytes": 77458,
+          "sha384": "4517df9cf62712fd585d352311d810e3fb37144f165398c30cea14c0b20b8a36d21c1b7888cc7ee451e23779dab38394",
+          "sri": "RRffnPYnEv1YXTUjEdgQ4/s3FE8WU5jDDOoUwLILijbSHBt4iMx+5FHiN3nas4OU",
+          "url": "https://rapier.website/plugins/templates/border-038.json.gz"
+        },
+        {
+          "file": "templates-border-039.json.gz",
+          "bytes": 45950,
+          "sha384": "50b9c890d3be9c7e91c47b529fd4986d68dc0a73216576ae1e0540695a539d490a731d675ddaa81bf13b7518709b46b1",
+          "sri": "ULnIkNO+nH6RxHtSn9SYbWjcCnMhZXauHgVAaVpTnUkKcx1nXdqoG/E7dRhwm0ax",
+          "url": "https://rapier.website/plugins/templates/border-039.json.gz"
+        },
+        {
+          "file": "templates-border-022.json.gz",
+          "bytes": 72054,
+          "sha384": "b40327b08bf377ea727d3c628df96984187e4411c3065c5b327b3519401b2eab10614eef7460b8346c211da269e2f704",
+          "sri": "tAMnsIvzd+pyfTxijflphBh+RBHDBlxbMns1GUAbLqsQYU7vdGC4NGwhHaJp4vcE",
+          "url": "https://rapier.website/plugins/templates/border-022.json.gz"
+        },
+        {
+          "file": "templates-border-023.json.gz",
+          "bytes": 22069,
+          "sha384": "798966ccca95df55740126c13a85de33778d9796df521ed1d4cc742698d6eed8a078f9b69927848b8ca6a39fffac475a",
+          "sri": "eYlmzMqV31V0ASbBOoXeM3eNl5bfUh7R1Mx0JpjW7tigePm2mSeEi4ymo5//rEda",
+          "url": "https://rapier.website/plugins/templates/border-023.json.gz"
+        },
+        {
+          "file": "templates-border-028.json.gz",
+          "bytes": 139265,
+          "sha384": "057d884bea3f531379c347e9cfdcca749977b84fb6f2e405a8a212408777103debda49de41bb51e15d81b0ecc853e0ae",
+          "sri": "BX2IS+o/UxN5w0fpz9zKdJl3uE+28uQFqKISQId3ED3r2kneQbtR4V2BsOzIU+Cu",
+          "url": "https://rapier.website/plugins/templates/border-028.json.gz"
+        },
+        {
+          "file": "templates-border-029.json.gz",
+          "bytes": 46496,
+          "sha384": "b58973a86b20abeecbc14af6a8e01e101000473bf65342cfa65ca12ddbe1446d4039c5b762c6d1530fe4bd077e557dbd",
+          "sri": "tYlzqGsgq+7LwUr2qOAeEBAARzv2U0LPplyhLdvhRG1AOcW3YsbRUw/kvQd+VX29",
+          "url": "https://rapier.website/plugins/templates/border-029.json.gz"
+        },
+        {
+          "file": "templates-border-071.json.gz",
+          "bytes": 142274,
+          "sha384": "698f04ad32d15a2f002685682e94539c03c149438fc47375a72cfc220f44001230b5b93dee8607ea24e71ec030a97638",
+          "sri": "aY8ErTLRWi8AJoVoLpRTnAPBSUOPxHN1pyz8Ig9EABIwtbk97oYH6iTnHsAwqXY4",
+          "url": "https://rapier.website/plugins/templates/border-071.json.gz"
+        },
+        {
+          "file": "templates-border-062.json.gz",
+          "bytes": 112279,
+          "sha384": "588380e19ec0e330dee3bf98ff167105d622d1ea25e9d777aa01eaaebad988b16348f802f1f7bfca085b3c2785036154",
+          "sri": "WIOA4Z7A4zDe47+Y/xZxBdYi0eol6dd3qgHqrrrZiLFjSPgC8fe/yghbPCeFA2FU",
+          "url": "https://rapier.website/plugins/templates/border-062.json.gz"
+        },
+        {
+          "file": "templates-border-070.json.gz",
+          "bytes": 17882,
+          "sha384": "e057e644cc048ee2e362ce6fc0808b1803f2ac1633f2a273acd1fad58a4a3a58d8ab3dc4a3d89ebf7052cecebb4db3c6",
+          "sri": "4FfmRMwEjuLjYs5vwICLGAPyrBYz8qJzrNH61YpKOljYqz3Eo9iev3BSzs67TbPG",
+          "url": "https://rapier.website/plugins/templates/border-070.json.gz"
+        },
+        {
+          "file": "templates-border-078.json.gz",
+          "bytes": 64265,
+          "sha384": "c07901830d39cdbd9c702962e1823164de11ebbf9433105c054b53916c87a42fc5f148b821bf02f035034fac2cc6d1ee",
+          "sri": "wHkBgw05zb2ccCli4YIxZN4R67+UMxBcBUtTkWyHpC/F8Ui4Ib8C8DUDT6wsxtHu",
+          "url": "https://rapier.website/plugins/templates/border-078.json.gz"
+        },
+        {
+          "file": "templates-border-085.json.gz",
+          "bytes": 34150,
+          "sha384": "66bc2a95787263a258d5ae55556d79763cdef54d77511f6a9667555e35ea639ab0759c406a375732485123dedc5c6b8b",
+          "sri": "ZrwqlXhyY6JY1a5VVW15djze9U13UR9qlmdVXjXqY5qwdZxAajdXMkhRI97cXGuL",
+          "url": "https://rapier.website/plugins/templates/border-085.json.gz"
+        },
+        {
+          "file": "templates-border-036.json.gz",
+          "bytes": 34629,
+          "sha384": "67303d8fc717d3c8b1e0abe528621bcb207abfb97a9a3f10960c63ca99b3c59d52c96142b6f1f40aec004c65f41bbb91",
+          "sri": "ZzA9j8cX08ix4KvlKGIbyyB6v7l6mj8QlgxjypmzxZ1SyWFCtvH0CuwATGX0G7uR",
+          "url": "https://rapier.website/plugins/templates/border-036.json.gz"
+        },
+        {
+          "file": "templates-border-009.json.gz",
+          "bytes": 123228,
+          "sha384": "f84a5905c5e589208243cab16b5286653cc42945dab89a616ab75a865c37d8ba298ec9a5b153f27180bf578dbd3de969",
+          "sri": "+EpZBcXliSCCQ8qxa1KGZTzEKUXauJphardahlw32LopjsmlsVPycYC/V429Pelp",
+          "url": "https://rapier.website/plugins/templates/border-009.json.gz"
+        },
+        {
+          "file": "templates-border-011.json.gz",
+          "bytes": 194319,
+          "sha384": "9c5db9cdcef65900ea0de0edaf11dd404c8df050b8aab893ca06e23e62f88cf06c92c3286292af0fc112f2c1d8d2e41a",
+          "sri": "nF25zc72WQDqDeDtrxHdQEyN8FC4qriTygbiPmL4jPBsksMoYpKvD8ES8sHY0uQa",
+          "url": "https://rapier.website/plugins/templates/border-011.json.gz"
+        },
+        {
+          "file": "templates-border-013.json.gz",
+          "bytes": 82142,
+          "sha384": "938f755ecd260c4d828dcb27e51efb87d7b6e0418f271dbb5719225694983b1c86e623628a73d383e7aacc623b40e8a9",
+          "sri": "k491Xs0mDE2Cjcsn5R77h9e24EGPJx27VxkiVpSYOxyG5iNiinPTg+eqzGI7QOip",
+          "url": "https://rapier.website/plugins/templates/border-013.json.gz"
+        },
+        {
+          "file": "templates-border-015.json.gz",
+          "bytes": 119056,
+          "sha384": "1581e81fbdb18bf64f203607b7404cae97f5369f32c979789c3ea523f12774782abb4af21b56c52ab18ed7e8a7939958",
+          "sri": "FYHoH72xi/ZPIDYHt0BMrpf1Np8yyXl4nD6lI/EndHgqu0ryG1bFKrGO1+ink5lY",
+          "url": "https://rapier.website/plugins/templates/border-015.json.gz"
+        },
+        {
+          "file": "templates-border-025.json.gz",
+          "bytes": 216258,
+          "sha384": "e832e312326f35b7eff5e1064afcc7c4ca6dde772b571914a4265284ac008cb1eb674c207feb58850ff93574aa847b05",
+          "sri": "6DLjEjJvNbfv9eEGSvzHxMpt3ncrVxkUpCZShKwAjLHrZ0wgf+tYhQ/5NXSqhHsF",
+          "url": "https://rapier.website/plugins/templates/border-025.json.gz"
+        },
+        {
+          "file": "templates-border-017.json.gz",
+          "bytes": 61780,
+          "sha384": "9d162525225c2b59ceb48f620341ede6320e43aa3396c2be76e214ef16eab73aec0196bf21b9182a50b42d0077ff72a4",
+          "sri": "nRYlJSJcK1nOtI9iA0Ht5jIOQ6ozlsK+duIU7xbqtzrsAZa/IbkYKlC0LQB3/3Kk",
+          "url": "https://rapier.website/plugins/templates/border-017.json.gz"
+        },
+        {
+          "file": "templates-border-014.json.gz",
+          "bytes": 130114,
+          "sha384": "7a3ba89424cbe07aeee422a7170ce934dde5d6f16a5cbfbaad24f66f95cf6b192bad68a519d78446640190f3acb29547",
+          "sri": "ejuolCTL4Hru5CKnFwzpNN3l1vFqXL+6rST2b5XPaxkrrWilGdeERmQBkPOsspVH",
+          "url": "https://rapier.website/plugins/templates/border-014.json.gz"
+        },
+        {
+          "file": "templates-border-018.json.gz",
+          "bytes": 98872,
+          "sha384": "daa6d96462d52cb9ac8a8a05d64746e50e1ac24c658c9d3bccf3039217baabca33e81dfe82b14ef7f23764d7c4a83422",
+          "sri": "2qbZZGLVLLmsiooF1kdG5Q4awkxljJ07zPMDkhe6q8oz6B3+grFO9/I3ZNfEqDQi",
+          "url": "https://rapier.website/plugins/templates/border-018.json.gz"
+        },
+        {
+          "file": "templates-border-024.json.gz",
+          "bytes": 120920,
+          "sha384": "6935b84329c9a0952ce6d2811ea6e889dac84b9c947495dccf29ffeeb5dcc26712d63f32ce798ab89d7fa45fe108dd86",
+          "sri": "aTW4QynJoJUs5tKBHqboidrIS5yUdJXczyn/7rXcwmcS1j8yznmKuJ1/pF/hCN2G",
+          "url": "https://rapier.website/plugins/templates/border-024.json.gz"
+        },
+        {
+          "file": "templates-border-027.json.gz",
+          "bytes": 65992,
+          "sha384": "bd6daab48e813e031e392b2dff298e71ed18fa2f7f4767959b85a9fb38dc1eea0d276e9e59d0b3e717bfed717f72177d",
+          "sri": "vW2qtI6BPgMeOSst/ymOce0Y+i9/R2eVm4Wp+zjcHuoNJ26eWdCz5xe/7XF/chd9",
+          "url": "https://rapier.website/plugins/templates/border-027.json.gz"
+        },
+        {
+          "file": "templates-border-026.json.gz",
+          "bytes": 71509,
+          "sha384": "c4383bb958ed7b9d5a0bf9d7f4c147fd6614a01112e6469e86d8ef76e70551b844c8f755df79f820c069c14d0bac59b8",
+          "sri": "xDg7uVjte51aC/nX9MFH/WYUoBES5kaehtjvducFUbhEyPdV33n4IMBpwU0LrFm4",
+          "url": "https://rapier.website/plugins/templates/border-026.json.gz"
+        },
+        {
+          "file": "templates-border-012.json.gz",
+          "bytes": 36566,
+          "sha384": "d47d8f0bfae3075f6809ded8cf6c9acb8ef739bbdae57e49f53347332ce2fd7dd46846727b1578d775cd52fd6deaf577",
+          "sri": "1H2PC/rjB19oCd7Yz2yay473Obva5X5J9TNHMyzi/X3UaEZyexV413XNUv1t6vV3",
+          "url": "https://rapier.website/plugins/templates/border-012.json.gz"
+        },
+        {
+          "file": "templates-border-016.json.gz",
+          "bytes": 99764,
+          "sha384": "5311da8aaa8fe2bcd91b996d89bfe35ecf090ef848d9b74ade63b2708a348fbc62e7f47af4c41074480f7339ac6eae24",
+          "sri": "UxHaiqqP4rzZG5ltib/jXs8JDvhI2bdK3mOycIo0j7xi5/R69MQQdEgPczmsbq4k",
+          "url": "https://rapier.website/plugins/templates/border-016.json.gz"
+        },
+        {
+          "file": "templates-border-010.json.gz",
+          "bytes": 39883,
+          "sha384": "683f4dcf6483798264cb5a515a299dec18e38d7ccd0a4b1a981b784697cdb21f7dc6055407fcf3999c73e6881166108e",
+          "sri": "aD9Nz2SDeYJky1pRWimd7BjjjXzNCksamBt4RpfNsh99xgVUB/zzmZxz5ogRZhCO",
+          "url": "https://rapier.website/plugins/templates/border-010.json.gz"
+        },
+        {
+          "file": "templates-border-021.json.gz",
+          "bytes": 8247,
+          "sha384": "02728d03eb4a9ea2b7a01cd1d85377015f0dee5d7ec9a03fdc20fdbfdaf14cf113c41ab6ec0866240929443d4acd73ca",
+          "sri": "AnKNA+tKnqK3oBzR2FN3AV8N7l1+yaA/3CD9v9rxTPETxBq27AhmJAkpRD1KzXPK",
+          "url": "https://rapier.website/plugins/templates/border-021.json.gz"
+        },
+        {
+          "file": "templates-border-030.json.gz",
+          "bytes": 27516,
+          "sha384": "a01a79c05a5e9a4c014a707dca32dfbcf7770ac91b800d3abfdccfe2e2d37c794eab58150df7b8dc3663c7a6dafd6b7d",
+          "sri": "oBp5wFpemkwBSnB9yjLfvPd3CskbgA06v9zP4uLTfHlOq1gVDfe43DZjx6ba/Wt9",
+          "url": "https://rapier.website/plugins/templates/border-030.json.gz"
+        },
+        {
+          "file": "templates-border-031.json.gz",
+          "bytes": 36369,
+          "sha384": "606b8d832962767bad459db74538ee05b6927d9cc705519a163f576b5a805fcd5694b6303c8084c8e9e992f15c3a0799",
+          "sri": "YGuNgylidnutRZ23RTjuBbaSfZzHBVGaFj9Xa1qAX81WlLYwPICEyOnpkvFcOgeZ",
+          "url": "https://rapier.website/plugins/templates/border-031.json.gz"
+        },
+        {
+          "file": "templates-border-035.json.gz",
+          "bytes": 55012,
+          "sha384": "3104ebaf668373ae4488a957818de509f98312ba64c1ba4d41d5ef091bfc7e23a91cc7bd1972ba456e56607158a99bfb",
+          "sri": "MQTrr2aDc65EiKlXgY3lCfmDErpkwbpNQdXvCRv8fiOpHMe9GXK6RW5WYHFYqZv7",
+          "url": "https://rapier.website/plugins/templates/border-035.json.gz"
+        },
+        {
+          "file": "templates-border-037.json.gz",
+          "bytes": 21258,
+          "sha384": "9fb2a99c40b4be16a3081b97279fee7dc4d65d22ecffe82c83ad34031d84928b021ef1e494195402d2a0b017d02ba230",
+          "sri": "n7KpnEC0vhajCBuXJ5/ufcTWXSLs/+gsg600Ax2EkosCHvHklBlUAtKgsBfQK6Iw",
+          "url": "https://rapier.website/plugins/templates/border-037.json.gz"
+        },
+        {
+          "file": "templates-border-040.json.gz",
+          "bytes": 16405,
+          "sha384": "7f8bc7daf8dba3525e94b18f61fb9bc5cb24a4ab4a1091e6c239a084af31653bf395ce75dd5fd413dc52c9d96d73b743",
+          "sri": "f4vH2vjbo1JelLGPYfubxcskpKtKEJHmwjmghK8xZTvzlc513V/UE9xSydltc7dD",
+          "url": "https://rapier.website/plugins/templates/border-040.json.gz"
+        },
+        {
+          "file": "templates-border-041.json.gz",
+          "bytes": 46133,
+          "sha384": "cf4e6d0b14298907935f54554d0cdd4715bbf518350d936b07abdacc0a139785d9e0e77cbf5c333bd27436c2efad6ae5",
+          "sri": "z05tCxQpiQeTX1RVTQzdRxW79Rg1DZNrB6vazAoTl4XZ4Od8v1wzO9J0NsLvrWrl",
+          "url": "https://rapier.website/plugins/templates/border-041.json.gz"
+        },
+        {
+          "file": "templates-border-079.json.gz",
+          "bytes": 41322,
+          "sha384": "0279a7edbbf6bdde1ead8671ad2193bfdd6389d4fa397491472a7d78025fc1b7c0ad1a9fd91e8370c2add717690f5609",
+          "sri": "Anmn7bv2vd4erYZxrSGTv91jidT6OXSRRyp9eAJfwbfArRqf2R6DcMKt1xdpD1YJ",
+          "url": "https://rapier.website/plugins/templates/border-079.json.gz"
+        },
+        {
+          "file": "templates-border-080.json.gz",
+          "bytes": 33319,
+          "sha384": "d59029c041de3bf51ab6a3c25f8aca84a82d72dd64d99174e9ba45b7532070e9e52d2fd364d485f2a22e38b033aeb9a6",
+          "sri": "1ZApwEHeO/UatqPCX4rKhKgtct1k2ZF06bpFt1MgcOnlLS/TZNSF8qIuOLAzrrmm",
+          "url": "https://rapier.website/plugins/templates/border-080.json.gz"
+        },
+        {
+          "file": "templates-border-081.json.gz",
+          "bytes": 55754,
+          "sha384": "8290eef23e3389ad6f2969105729641d178339690853db2237d15575b2420eae9ae5fc43f25d32b0bfee07e46187bd4a",
+          "sri": "gpDu8j4zia1vKWkQVylkHReDOWkIU9siN9FVdbJCDq6a5fxD8l0ysL/uB+Rhh71K",
+          "url": "https://rapier.website/plugins/templates/border-081.json.gz"
+        },
+        {
+          "file": "templates-border-082.json.gz",
+          "bytes": 44746,
+          "sha384": "a88bd0518f0ac722cbe9f7f8be9b9b4683ce35d23c51d3edbaa3ebe4d17e85bfd877790c9dfc0a3abc3b147aea9d2a7e",
+          "sri": "qIvQUY8KxyLL6ff4vpubRoPONdI8UdPtuqPr5NF+hb/Yd3kMnfwKOrw7FHrqnSp+",
+          "url": "https://rapier.website/plugins/templates/border-082.json.gz"
+        },
+        {
+          "file": "templates-border-083.json.gz",
+          "bytes": 55041,
+          "sha384": "eee93fd4c37ed3594773ce806bda2cc0e1b4fa1e7812940a501f9de5c8ee18e0b5781e87ae7d2d83a3faa512b0a9d90a",
+          "sri": "7uk/1MN+01lHc86Aa9oswOG0+h54EpQKUB+d5cjuGOC1eB6Hrn0tg6P6pRKwqdkK",
+          "url": "https://rapier.website/plugins/templates/border-083.json.gz"
+        },
+        {
+          "file": "templates-border-084.json.gz",
+          "bytes": 75697,
+          "sha384": "f1eae3d2f3a1efe0bf7456d62ead8b78e01f183b472790b836950053d98983a1ba751d26d2f9949322dfe81c1a6432ce",
+          "sri": "8erj0vOh7+C/dFbWLq2LeOAfGDtHJ5C4NpUAU9mJg6G6dR0m0vmUkyLf6BwaZDLO",
+          "url": "https://rapier.website/plugins/templates/border-084.json.gz"
+        }
+      ]
+    },
+    {
+      "name": "elements",
+      "rapier": "1.3.12",
+      "adds": "The Elements sheet's traced ornaments: 3,155 pieces from the ornament book.",
+      "builds": [
+        "full"
+      ],
+      "files": [
+        {
+          "file": "elements-elements-arabesques-1.json.gz",
+          "bytes": 143654,
+          "sha384": "93f7c3cc6a2288412d037319460ea72fe3f819edd96e909afa92001fb47c4d958fa5fcdbfbd21b64fb2cf9d53e29db96",
+          "sri": "k/fDzGoiiEEtA3MZRg6nL+P4Ge3ZbpCa+pIAH7R8TZWPpfzb+9IbZPss+dU+KduW",
+          "url": "https://rapier.website/plugins/elements/elements-arabesques-1.json.gz"
+        },
+        {
+          "file": "elements-elements-arabesques-2.json.gz",
+          "bytes": 378786,
+          "sha384": "1e4c33a5fcc4db797481a98b7dc34c0c1bed1f63b82a6dfaf1e4bc811a8f696e4c1b3bc9b8bd88c75dbf7b1d272864a6",
+          "sri": "HkwzpfzE23l0gamLfcNMDBvtH2O4Km368eS8gRqPaW5MGzvJuL2Ix12/ex0nKGSm",
+          "url": "https://rapier.website/plugins/elements/elements-arabesques-2.json.gz"
+        },
+        {
+          "file": "elements-elements-bands-1.json.gz",
+          "bytes": 376379,
+          "sha384": "2df78cf271d04ae476422a81f15e4f5b56b5cb31690503baa3ecf7946dc03ed7ff379fa10ed19900be5b80937a49a5aa",
+          "sri": "LfeM8nHQSuR2QiqB8V5PW1a1yzFpBQO6o+z3lG3APtf/N5+hDtGZAL5bgJN6SaWq",
+          "url": "https://rapier.website/plugins/elements/elements-bands-1.json.gz"
+        },
+        {
+          "file": "elements-elements-bands-10.json.gz",
+          "bytes": 228337,
+          "sha384": "76138d80f43826f02fd5683f0e72ab9727497290d4157e4ee1cc84db974ddf6498e7e09d3bf3b5b83dcd06c366a75c08",
+          "sri": "dhONgPQ4JvAv1Wg/DnKrlydJcpDUFX5O4cyE25dN32SY5+CdO/O1uD3NBsNmp1wI",
+          "url": "https://rapier.website/plugins/elements/elements-bands-10.json.gz"
+        },
+        {
+          "file": "elements-elements-bands-2.json.gz",
+          "bytes": 377205,
+          "sha384": "a3aa61fc9966e1792e92a5b5ef35baed237e061495b5c774d2be0586834b04f60eab71773e27d055dab0bbccab64cd7f",
+          "sri": "o6ph/Jlm4XkukqW17zW67SN+BhSVtcd00r4FhoNLBPYOq3F3PifQVdqwu8yrZM1/",
+          "url": "https://rapier.website/plugins/elements/elements-bands-2.json.gz"
+        },
+        {
+          "file": "elements-elements-bands-3.json.gz",
+          "bytes": 359928,
+          "sha384": "63a71bbfeb3ef3c260e4805fb1f2b0fee14e2ef0bd19ada467ee65006371a59d0e33c6d5b80917395dfd846f5c9e8421",
+          "sri": "Y6cbv+s+88Jg5IBfsfKw/uFOLvC9Ga2kZ+5lAGNxpZ0OM8bVuAkXOV39hG9cnoQh",
+          "url": "https://rapier.website/plugins/elements/elements-bands-3.json.gz"
+        },
+        {
+          "file": "elements-elements-bands-4.json.gz",
+          "bytes": 370018,
+          "sha384": "20faee4ab6cd15582b534cc1b88f59aaaab19601cd32aed9dd2719ed716216caa54a3c3f3b98265f9e3f6805acc46637",
+          "sri": "IPruSrbNFVgrU0zBuI9ZqqqxlgHNMq7Z3ScZ7XFiFsqlSjw/O5gmX54/aAWsxGY3",
+          "url": "https://rapier.website/plugins/elements/elements-bands-4.json.gz"
+        },
+        {
+          "file": "elements-elements-bands-5.json.gz",
+          "bytes": 361463,
+          "sha384": "d802f0d1975a07528e0800fb482741ac4921ebddd5bbbf258d728b94602aa84028c2bb2d250aa911aebbfd7b9b4a5fca",
+          "sri": "2ALw0ZdaB1KOCAD7SCdBrEkh693Vu78ljXKLlGAqqEAowrstJQqpEa67/XubSl/K",
+          "url": "https://rapier.website/plugins/elements/elements-bands-5.json.gz"
+        },
+        {
+          "file": "elements-elements-bands-6.json.gz",
+          "bytes": 378996,
+          "sha384": "3d4bd5efdc1113e31de5679051c20c5c01058338c57dd10cfd3afc022cacaada03d2f437d3ea472be5b51efb21a62e96",
+          "sri": "PUvV79wRE+Md5WeQUcIMXAEFgzjFfdEM/Tr8AiysqtoD0vQ30+pHK+W1Hvshpi6W",
+          "url": "https://rapier.website/plugins/elements/elements-bands-6.json.gz"
+        },
+        {
+          "file": "elements-elements-bands-7.json.gz",
+          "bytes": 369206,
+          "sha384": "4a9eecf2bfef9dfc655fe18c9fcb3f0d0e2708f42432f9756f4f6bf632db47b4d7060b54c08c3cd26a6b170c64299847",
+          "sri": "Sp7s8r/vnfxlX+GMn8s/DQ4nCPQkMvl1b09r9jLbR7TXBgtUwIw80mprFwxkKZhH",
+          "url": "https://rapier.website/plugins/elements/elements-bands-7.json.gz"
+        },
+        {
+          "file": "elements-elements-bands-8.json.gz",
+          "bytes": 320442,
+          "sha384": "47c0661d69f89dee2afed9aef681c462c79e0c1aadcc7c7f681e7e081afbea354a3df81688ee075db5db374b5644227c",
+          "sri": "R8BmHWn4ne4q/tmu9oHEYseeDBqtzHx/aB5+CBr76jVKPfgWiO4HXbXbN0tWRCJ8",
+          "url": "https://rapier.website/plugins/elements/elements-bands-8.json.gz"
+        },
+        {
+          "file": "elements-elements-bands-9.json.gz",
+          "bytes": 364376,
+          "sha384": "5bee962af77bc06e9b18883e2358584f64a2ff1e37da19c327b6069d81ce855ec55b463abefcd0a68ae8edc2404e6358",
+          "sri": "W+6WKvd7wG6bGIg+I1hYT2Si/x432hnDJ7YGnYHOhV7FW0Y6vvzQporo7cJATmNY",
+          "url": "https://rapier.website/plugins/elements/elements-bands-9.json.gz"
+        },
+        {
+          "file": "elements-elements-cartouches-1.json.gz",
+          "bytes": 375934,
+          "sha384": "239a158cfdfa9054e3e311f2cf19ca3307cb08c80b98ea8b380a80d918e216470c59c001ab131d559d9ab859896f4109",
+          "sri": "I5oVjP36kFTj4xHyzxnKMwfLCMgLmOqLOAqA2RjiFkcMWcABqxMdVZ2auFmJb0EJ",
+          "url": "https://rapier.website/plugins/elements/elements-cartouches-1.json.gz"
+        },
+        {
+          "file": "elements-elements-cartouches-2.json.gz",
+          "bytes": 287661,
+          "sha384": "8ea116609439207624c3d90cc0032af3f51bdb39b3b26d122d72605834b9fa1587738618c1ae655c751f31700b247e6a",
+          "sri": "jqEWYJQ5IHYkw9kMwAMq8/Ub2zmzsm0SLXJgWDS5+hWHc4YYwa5lXHUfMXALJH5q",
+          "url": "https://rapier.website/plugins/elements/elements-cartouches-2.json.gz"
+        },
+        {
+          "file": "elements-elements-corners-1.json.gz",
+          "bytes": 219786,
+          "sha384": "34f19808c179f6c9be5a5866b2c3690ecb550c450724589f33f3f5f5eade443611ee9626dfe5cdc391cd1fad5ffc2bbc",
+          "sri": "NPGYCMF59sm+WlhmssNpDstVDEUHJFifM/P19ereRDYR7pYm3+XNw5HNH61f/Cu8",
+          "url": "https://rapier.website/plugins/elements/elements-corners-1.json.gz"
+        },
+        {
+          "file": "elements-elements-dividers-1.json.gz",
+          "bytes": 374537,
+          "sha384": "406180b74b5a4725ef716b8be15c927722c653b0bfa0b64c9d6bc1a68b7243910d94b1b4f69ddbb7c2f5f705533b36c4",
+          "sri": "QGGAt0taRyXvcWuL4VySdyLGU7C/oLZMnWvBpotyQ5ENlLG09p3bt8L19wVTOzbE",
+          "url": "https://rapier.website/plugins/elements/elements-dividers-1.json.gz"
+        },
+        {
+          "file": "elements-elements-dividers-2.json.gz",
+          "bytes": 375687,
+          "sha384": "c0108e0008bde1ec48d2134eef26e4427db02ca40f28049bdf4c564f59dc00e9c73771fa74b3d9e98f5be185bdd8a31e",
+          "sri": "wBCOAAi94exI0hNO7ybkQn2wLKQPKASb30xWT1ncAOnHN3H6dLPZ6Y9b4YW92KMe",
+          "url": "https://rapier.website/plugins/elements/elements-dividers-2.json.gz"
+        },
+        {
+          "file": "elements-elements-dividers-3.json.gz",
+          "bytes": 55308,
+          "sha384": "99d27a15324f50cb22da00e7eb197e3e693cdc720ab75719df7aace83bfb5ee1748bae972a6a38298fd579772272c74f",
+          "sri": "mdJ6FTJPUMsi2gDn6xl+Pmk83HIKt1cZ33qs6Dv7XuF0i66XKmo4KY/VeXcicsdP",
+          "url": "https://rapier.website/plugins/elements/elements-dividers-3.json.gz"
+        },
+        {
+          "file": "elements-elements-flourishes-1.json.gz",
+          "bytes": 84835,
+          "sha384": "e3f37e1e4dda375c40c626393e59dabafecd0123c52d2ad82243073ec8b5e8ea523210c872eebdae69b120bb9ec0a039",
+          "sri": "4/N+Hk3aN1xAxiY5Plnauv7NASPFLSrYIkMHPsi16OpSMhDIcu69rmmxILuewKA5",
+          "url": "https://rapier.website/plugins/elements/elements-flourishes-1.json.gz"
+        },
+        {
+          "file": "elements-elements-flowers-1.json.gz",
+          "bytes": 51946,
+          "sha384": "597363c286bfcfa83a3b9b2441774c2de5c89142af8037e83c4f51d2e48d046a0e32dc5d91651d3cbf40834d1eee1efb",
+          "sri": "WXNjwoa/z6g6O5skQXdMLeXIkUKvgDfoPE9R0uSNBGoOMtxdkWUdPL9Ag00e7h77",
+          "url": "https://rapier.website/plugins/elements/elements-flowers-1.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-1.json.gz",
+          "bytes": 342223,
+          "sha384": "ca07b249faad54e8c320b36c93789e143cffb8e05377036d340cde1045034bd9c591d4c12547298decae442b868aba20",
+          "sri": "ygeySfqtVOjDILNsk3ieFDz/uOBTdwNtNAzeEEUDS9nFkdTBJUcpjeyuRCuGirog",
+          "url": "https://rapier.website/plugins/elements/elements-frames-1.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-10.json.gz",
+          "bytes": 375099,
+          "sha384": "467f53a86b6c0a68284f81c1d2d9759e70516b27f5cc9f15779380e8aaac7bb4402bbceb73ce99800e6ce3a0ea9840ed",
+          "sri": "Rn9TqGtsCmgoT4HB0tl1nnBRayf1zJ8Vd5OA6Kqse7RAK7zrc86ZgA5s46DqmEDt",
+          "url": "https://rapier.website/plugins/elements/elements-frames-10.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-11.json.gz",
+          "bytes": 356092,
+          "sha384": "bd6b9cb91c7e18481b8d3ba54bcd5a9faa2d61f8d320806807194a769b7abfd7b62ffcf3ea22529ec2e3c026f7900631",
+          "sri": "vWucuRx+GEgbjTulS81an6otYfjTIIBoBxlKdpt6v9e2L/zz6iJSnsLjwCb3kAYx",
+          "url": "https://rapier.website/plugins/elements/elements-frames-11.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-12.json.gz",
+          "bytes": 366318,
+          "sha384": "e36f830cec7f1ffd80d38411426c0ebd5a4277eb29927d19467516a20b9fdb309d443759811cb63d85489fc524d192a0",
+          "sri": "42+DDOx/H/2A04QRQmwOvVpCd+spkn0ZRnUWoguf2zCdRDdZgRy2PYVIn8Uk0ZKg",
+          "url": "https://rapier.website/plugins/elements/elements-frames-12.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-13.json.gz",
+          "bytes": 379205,
+          "sha384": "cfd862cc9f635accfd94aee317113d6a40f436cb7583a74ee13962121c08071a3e874cac7894090241f8431604f8cbc8",
+          "sri": "z9hizJ9jWsz9lK7jFxE9akD0Nst1g6dO4TliEhwIBxo+h0yseJQJAkH4QxYE+MvI",
+          "url": "https://rapier.website/plugins/elements/elements-frames-13.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-14.json.gz",
+          "bytes": 375776,
+          "sha384": "6e1b415eef32378e06a848fbcd261940e017c9cf08813edf2151d0cdd99e6b8970479a70447ac629961fcd788afc7191",
+          "sri": "bhtBXu8yN44GqEj7zSYZQOAXyc8IgT7fIVHQzdmea4lwR5pwRHrGKZYfzXiK/HGR",
+          "url": "https://rapier.website/plugins/elements/elements-frames-14.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-15.json.gz",
+          "bytes": 71519,
+          "sha384": "40e759136929fac5386448566e32f1fafacfdb05d80922ffca90ef7c90dac51fae7a924eb0446a0b36af2e3a140ee057",
+          "sri": "QOdZE2kp+sU4ZEhWbjLx+vrP2wXYCSL/ypDvfJDaxR+uepJOsERqCzavLjoUDuBX",
+          "url": "https://rapier.website/plugins/elements/elements-frames-15.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-2.json.gz",
+          "bytes": 372358,
+          "sha384": "90c706c2f7f5043fc926cdf326c801513fdb1a8d14afa181e84c3275708df46c51a5116b2072aa3c079b36978814db92",
+          "sri": "kMcGwvf1BD/JJs3zJsgBUT/bGo0Ur6GB6EwydXCN9GxRpRFrIHKqPAebNpeIFNuS",
+          "url": "https://rapier.website/plugins/elements/elements-frames-2.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-3.json.gz",
+          "bytes": 373640,
+          "sha384": "13c414218797422df9598ccde6cdcc53e37d1b7d0237034fb004d439c935e83107113f15fe03c6b2e90b193b24f37ca1",
+          "sri": "E8QUIYeXQi35WYzN5s3MU+N9G30CNwNPsATUOck16DEHET8V/gPGsukLGTsk83yh",
+          "url": "https://rapier.website/plugins/elements/elements-frames-3.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-4.json.gz",
+          "bytes": 373104,
+          "sha384": "a5033f6ffbcbd9a77cb6958d3767b4ab5ff55228310fcd831ade0ed19a2a249e4c3a3b6960a51082040942f2aa9879f5",
+          "sri": "pQM/b/vL2ad8tpWNN2e0q1/1UigxD82DGt4O0ZoqJJ5MOjtpYKUQggQJQvKqmHn1",
+          "url": "https://rapier.website/plugins/elements/elements-frames-4.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-5.json.gz",
+          "bytes": 373997,
+          "sha384": "98cacfa15cc9145df5f2b5370f5fc18aa5be6da0384d031018bc598e93bfa9044f984334a939cb42623633413ae9127f",
+          "sri": "mMrPoVzJFF318rU3D1/BiqW+baA4TQMQGLxZjpO/qQRPmEM0qTnLQmI2M0E66RJ/",
+          "url": "https://rapier.website/plugins/elements/elements-frames-5.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-6.json.gz",
+          "bytes": 372554,
+          "sha384": "c3705fce50977564c50ae3eecba23ece1ea0dd49c8fc06b83cc0ad98e27c013476453fc7f6cb88ca810136bd05bce3e9",
+          "sri": "w3BfzlCXdWTFCuPuy6I+zh6g3UnI/Aa4PMCtmOJ8ATR2RT/H9suIyoEBNr0FvOPp",
+          "url": "https://rapier.website/plugins/elements/elements-frames-6.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-7.json.gz",
+          "bytes": 375554,
+          "sha384": "f4531ad3806ea8427fb0d11ac80326c8de62a82b6cb20eb806c0d9f52cd2d6c891c4cfa4aabb55650f5361a78b859f38",
+          "sri": "9FMa04BuqEJ/sNEayAMmyN5iqCtssg64BsDZ9SzS1siRxM+kqrtVZQ9TYaeLhZ84",
+          "url": "https://rapier.website/plugins/elements/elements-frames-7.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-8.json.gz",
+          "bytes": 377280,
+          "sha384": "63b5a7d1d1383efdf576af048aa579faeb0e917013ae655d5a8c68a9b4f39f8a12d6c58b9ee0f7c8705f67a69904f4a4",
+          "sri": "Y7Wn0dE4Pv31dq8EiqV5+usOkXATrmVdWoxoqbTzn4oS1sWLnuD3yHBfZ6aZBPSk",
+          "url": "https://rapier.website/plugins/elements/elements-frames-8.json.gz"
+        },
+        {
+          "file": "elements-elements-frames-9.json.gz",
+          "bytes": 310621,
+          "sha384": "fdca26206e25c0851da6752b0a0463a092f558ebf79db97aaf028e57e0583f9eb6f4db38ec9f14dcf4880dd577a053a1",
+          "sri": "/comIG4lwIUdpnUrCgRjoJL1WOv3nbl6rwKOV+BYP5629Ns47J8U3PSIDdV3oFOh",
+          "url": "https://rapier.website/plugins/elements/elements-frames-9.json.gz"
+        },
+        {
+          "file": "elements-elements-initials-1.json.gz",
+          "bytes": 87468,
+          "sha384": "e3d93cbadd6b45bb316461227f54449703cd39779ad5b4d80c09956b993b1198a21b265b8b6e3eb7237e11a8a772dd7d",
+          "sri": "49k8ut1rRbsxZGEif1RElwPNOXea1bTYDAmVa5k7EZiiGyZbi24+tyN+Eainct19",
+          "url": "https://rapier.website/plugins/elements/elements-initials-1.json.gz"
+        },
+        {
+          "file": "elements-elements-ornaments-1.json.gz",
+          "bytes": 372425,
+          "sha384": "80e964c5dff3474613616b995b0b9419bc0b34ee800c26436c97daa91d6a18d3d305eece0b6b14e3b98dbd95be600d7f",
+          "sri": "gOlkxd/zR0YTYWuZWwuUGbwLNO6ADCZDbJfaqR1qGNPTBe7OC2sU47mNvZW+YA1/",
+          "url": "https://rapier.website/plugins/elements/elements-ornaments-1.json.gz"
+        },
+        {
+          "file": "elements-elements-ornaments-2.json.gz",
+          "bytes": 366993,
+          "sha384": "50988a0a20ed43dc9a7a9dc5af459ecbc30e4de7b8632b6e9c795d447e358d9748094ed1d9eff56a8cb68ad0e5310ab1",
+          "sri": "UJiKCiDtQ9yaep3Fr0Wey8MOTee4YytunHldRH41jZdICU7R2e/1aoy2itDlMQqx",
+          "url": "https://rapier.website/plugins/elements/elements-ornaments-2.json.gz"
+        },
+        {
+          "file": "elements-elements-ornaments-3.json.gz",
+          "bytes": 362223,
+          "sha384": "09e7bc664f32f7121e3e958af09401330b07ca7c435e530fd0c8dae401639adbbaffaa30617580ae5fc2fab0100ab4ee",
+          "sri": "Cee8Zk8y9xIePpWK8JQBMwsHynxDXlMP0Mja5AFjmtu6/6owYXWArl/C+rAQCrTu",
+          "url": "https://rapier.website/plugins/elements/elements-ornaments-3.json.gz"
+        },
+        {
+          "file": "elements-elements-ornaments-4.json.gz",
+          "bytes": 367913,
+          "sha384": "192bf1610b9d553a6650b239e30c08c83a237cb8235d8c545795b89bddfc42c7e72b38efb8115c3566d3d4a2c082b196",
+          "sri": "GSvxYQudVTpmULI54wwIyDojfLgjXYxUV5W4m938QsfnKzjvuBFcNWbT1KLAgrGW",
+          "url": "https://rapier.website/plugins/elements/elements-ornaments-4.json.gz"
+        },
+        {
+          "file": "elements-elements-ornaments-5.json.gz",
+          "bytes": 134764,
+          "sha384": "8d0dcf006c86cfea4c55aa6fe841082fc9ef2ae56edda1b094e3a9cffbee482d6581b7da3ec8d20161db6694c3f81471",
+          "sri": "jQ3PAGyGz+pMVapv6EEIL8nvKuVu3aGwlOOpz/vuSC1lgbfaPsjSAWHbZpTD+BRx",
+          "url": "https://rapier.website/plugins/elements/elements-ornaments-5.json.gz"
+        },
+        {
+          "file": "elements-elements-panels-1.json.gz",
+          "bytes": 289606,
+          "sha384": "30807eb3562ff0b0badaf26c757a2755b44b51adae2522f712bc8a176ddc6d18fc8db54fd272220fb8ea15bc31917c62",
+          "sri": "MIB+s1Yv8LC62vJsdXonVbRLUa2uJSL3EryKF23cbRj8jbVP0nIiD7jqFbwxkXxi",
+          "url": "https://rapier.website/plugins/elements/elements-panels-1.json.gz"
+        },
+        {
+          "file": "elements-elements-panels-2.json.gz",
+          "bytes": 279238,
+          "sha384": "098df430d75834c926bdbd24b2a3e9db1a8ed580d0816a2cad75b87a83a0b7555d9fb14a29429118204e00fbf23c3423",
+          "sri": "CY30MNdYNMkmvb0ksqPp2xqO1YDQgWosrXW4eoOgt1Vdn7FKKUKRGCBOAPvyPDQj",
+          "url": "https://rapier.website/plugins/elements/elements-panels-2.json.gz"
+        },
+        {
+          "file": "elements-elements-panels-3.json.gz",
+          "bytes": 175506,
+          "sha384": "d179509b606053d2140cf3707ff8757fc892092147471c18e49a5a548280951e5479341807d9b02741792a9ba2967642",
+          "sri": "0XlQm2BgU9IUDPNwf/h1f8iSCSFHRxwY5JpaVIKAlR5UeTQYB9mwJ0F5KpuilnZC",
+          "url": "https://rapier.website/plugins/elements/elements-panels-3.json.gz"
+        },
+        {
+          "file": "elements-elements-patterns-1.json.gz",
+          "bytes": 113342,
+          "sha384": "60752f5ac5bffe6f740b37183277aef7cf767ae85350481f5002b1df8c624f02908a6045e5828752ab615ef7ee242b31",
+          "sri": "YHUvWsW//m90CzcYMneu9892euhTUEgfUAKx34xiTwKQimBF5YKHUqthXvfuJCsx",
+          "url": "https://rapier.website/plugins/elements/elements-patterns-1.json.gz"
+        },
+        {
+          "file": "elements-elements-patterns-2.json.gz",
+          "bytes": 375026,
+          "sha384": "17c8f0af59377628d447f54e768e6896dc1cf693464a13353bfa342b63bc76bc556cf860e48acde25fcdd9147e8cfe5a",
+          "sri": "F8jwr1k3dijUR/VOdo5oltwc9pNGShM1O/o0K2O8drxVbPhg5IrN4l/N2RR+jP5a",
+          "url": "https://rapier.website/plugins/elements/elements-patterns-2.json.gz"
+        },
+        {
+          "file": "elements-elements-patterns-3.json.gz",
+          "bytes": 278749,
+          "sha384": "ab04102c7be83873c8d40daed62a96c14ef7e8b7fb973044fd143102c306ae54dd41b40be6ed335dfd1af22dc6281cb6",
+          "sri": "qwQQLHvoOHPI1A2u1iqWwU736Lf7lzBE/RQxAsMGrlTdQbQL5u0zXf0a8i3GKBy2",
+          "url": "https://rapier.website/plugins/elements/elements-patterns-3.json.gz"
+        },
+        {
+          "file": "elements-elements-rosettes-1.json.gz",
+          "bytes": 127949,
+          "sha384": "bdfbe7386f77152d8966e6ad92f9072783058a5a5182cafb15a76827a3a205fc50b4ea04244a632dd020837ef04d2864",
+          "sri": "vfvnOG93FS2JZuatkvkHJ4MFilpRgsr7FadoJ6OiBfxQtOoEJEpjLdAgg37wTShk",
+          "url": "https://rapier.website/plugins/elements/elements-rosettes-1.json.gz"
+        },
+        {
+          "file": "elements-elements-tailpieces-1.json.gz",
+          "bytes": 376641,
+          "sha384": "873770bb327c7060acfd3954e6039aa13fefd0b9943e4ba9af6fc2479347ae13f1137d12de2603784348a2d515c658cd",
+          "sri": "hzdwuzJ8cGCs/TlU5gOaoT/v0LmUPkupr2/CR5NHrhPxE30S3iYDeENIotUVxljN",
+          "url": "https://rapier.website/plugins/elements/elements-tailpieces-1.json.gz"
+        },
+        {
+          "file": "elements-elements-tailpieces-2.json.gz",
+          "bytes": 367894,
+          "sha384": "96839ba8f3d4575a4c0b26c9c37a18831729605352ff7ee7ca82e375c756e2465b7f51e6dfc7fcc0bd03ab60b683d14b",
+          "sri": "loObqPPUV1pMCybJw3oYgxcpYFNS/37nyoLjdcdW4kZbf1Hm38f8wL0Dq2C2g9FL",
+          "url": "https://rapier.website/plugins/elements/elements-tailpieces-2.json.gz"
+        },
+        {
+          "file": "elements-elements-vignettes-1.json.gz",
+          "bytes": 329334,
+          "sha384": "4ac9e5cf89719da717bb2fe29ac96575cfd9865c25feec3af3388c84cc26a1d805dbb93a1b1c6f26c7f9019b2a18b182",
+          "sri": "Ssnlz4lxnacXuy/imslldc/Zhlwl/uw68ziMhMwmodgF27k6GxxvJsf5AZsqGLGC",
+          "url": "https://rapier.website/plugins/elements/elements-vignettes-1.json.gz"
+        }
+      ]
+    },
+    {
+      "name": "lettersets",
+      "rapier": "1.3.12",
+      "adds": "The Gallery's letter sets: 31 sets of ornamental capitals.",
+      "builds": [
+        "full"
+      ],
+      "files": [
+        {
+          "file": "lettersets-andrade.json.gz",
+          "bytes": 86185,
+          "sha384": "6c933d5a235cc09187c60e690e18fb2a717a466cef93093cc21d996a4f281b562652090f0897beb7c62e1d632aa5ff2c",
+          "sri": "bJM9WiNcwJGHxg5pDhj7KnF6Rmzvkwk8wh2Zak8oG1YmUgkPCJe+t8YuHWMqpf8s",
+          "url": "https://rapier.website/plugins/lettersets/andrade.json.gz"
+        },
+        {
+          "file": "lettersets-arabesque-16th.json.gz",
+          "bytes": 57679,
+          "sha384": "c70701cd7baebd041d42c035ae9bf82910518f4697bc9c684ce2c43e9ea947c6b275ff7356aad5ba05212c7fbc0b924e",
+          "sri": "xwcBzXuuvQQdQsA1rpv4KRBRj0aXvJxoTOLEPp6pR8aydf9zVqrVugUhLH+8C5JO",
+          "url": "https://rapier.website/plugins/lettersets/arabesque-16th.json.gz"
+        },
+        {
+          "file": "lettersets-arabesque.json.gz",
+          "bytes": 56764,
+          "sha384": "d6e69e5d8433a102e863b0b4fd0bba99adccca2da71c627972351bada7dfa088dae4923d19e129f0bafca9dd2a91a533",
+          "sri": "1uaeXYQzoQLoY7C0/Qu6ma3Myi2nHGJ5cjUbraffoIja5JI9GeEp8Lr8qd0qkaUz",
+          "url": "https://rapier.website/plugins/lettersets/arabesque.json.gz"
+        },
+        {
+          "file": "lettersets-behrens-1908.json.gz",
+          "bytes": 64403,
+          "sha384": "137b0d26a23e4a8ec64cbe4e94409feae448972180ac2e3684948763f77ee9e20127984c08412ae2ad56cb6668ad6b27",
+          "sri": "E3sNJqI+So7GTL5OlECf6uRIlyGArC42hJSHY/d+6eIBJ5hMCEEq4q1Wy2ZorWsn",
+          "url": "https://rapier.website/plugins/lettersets/behrens-1908.json.gz"
+        },
+        {
+          "file": "lettersets-english-15th.json.gz",
+          "bytes": 23874,
+          "sha384": "90f090063484da0178fb8c3d5e7e7c6e184389fa3c26d25e5d8ce40b2eb32d1e4a92452aa82fa54ea3f01cda70cf6a67",
+          "sri": "kPCQBjSE2gF4+4w9Xn58bhhDifo8JtJeXYzkCy6zLR5KkkUqqC+lTqPwHNpwz2pn",
+          "url": "https://rapier.website/plugins/lettersets/english-15th.json.gz"
+        },
+        {
+          "file": "lettersets-english-decorative.json.gz",
+          "bytes": 65868,
+          "sha384": "a8c44bc0554f06c671d2b074d521cab581d09d4dff86dbc934238926a1712bacfbff7a4975202772249a0620af28f068",
+          "sri": "qMRLwFVPBsZx0rB01SHKtYHQnU3/htvJNCOJJqFxK6z7/3pJdSAnciSaBiCvKPBo",
+          "url": "https://rapier.website/plugins/lettersets/english-decorative.json.gz"
+        },
+        {
+          "file": "lettersets-field.json.gz",
+          "bytes": 41214,
+          "sha384": "4d2ddc7bafb1de68f51724a6355e680a9508d17d579fb96dacd29937a9a2e678f95c424659b254b2da624adfa58e2274",
+          "sri": "TS3ce6+x3mj1FySmNV5oCpUI0X1Xn7ltrNKZN6mi5nj5XEJGWbJUstpiSt+ljiJ0",
+          "url": "https://rapier.website/plugins/lettersets/field.json.gz"
+        },
+        {
+          "file": "lettersets-gothic-1880.json.gz",
+          "bytes": 65145,
+          "sha384": "ed20c8dee6417ac74470a1636a21b7f091326e1990e5ec617ce280ca04a97dee703a510e1589663257dddb1947bbd297",
+          "sri": "7SDI3uZBesdEcKFjaiG38JEybhmQ5exhfOKAygSpfe5wOlEOFYlmMlfd2xlHu9KX",
+          "url": "https://rapier.website/plugins/lettersets/gothic-1880.json.gz"
+        },
+        {
+          "file": "lettersets-gothic.json.gz",
+          "bytes": 50627,
+          "sha384": "5b1baa24a533510b669115dc1abe25c30c2d0cda713182a16e43cd0446761f72e2ecb95aeb0cd604eca79135817b6f78",
+          "sri": "WxuqJKUzUQtmkRXcGr4lwwwtDNpxMYKhbkPNBEZ2H3Li7Lla6wzWBOynkTWBe294",
+          "url": "https://rapier.website/plugins/lettersets/gothic.json.gz"
+        },
+        {
+          "file": "lettersets-illuminated-1490.json.gz",
+          "bytes": 60643,
+          "sha384": "5d408b7492f6a8f6045a4b9f6e7ac3a41618a494f384b5744957044aff8d6b4b539e962cd58c0ca20b5b49d294ea9489",
+          "sri": "XUCLdJL2qPYEWkufbnrDpBYYpJTzhLV0SVcESv+Na0tTnpYs1YwMogtbSdKU6pSJ",
+          "url": "https://rapier.website/plugins/lettersets/illuminated-1490.json.gz"
+        },
+        {
+          "file": "lettersets-leaf.json.gz",
+          "bytes": 56776,
+          "sha384": "24a2678220d589185894411bf6f5ab82b8eb9f3b05c4d2cc14da5f396e02eef9eb9f9c2928124ef0fa4809b40553c7fc",
+          "sri": "JKJngiDViRhYlEEb9vWrgrjrnzsFxNLMFNpfOW4C7vnrn5wpKBJO8PpICbQFU8f8",
+          "url": "https://rapier.website/plugins/lettersets/leaf.json.gz"
+        },
+        {
+          "file": "lettersets-missale-1515.json.gz",
+          "bytes": 100057,
+          "sha384": "002cafb5c996e82d7b30217639c1ca84dca9732cda4d5a42c2d23e34876e29fd2a0921d324e21fe013653779d4e0df07",
+          "sri": "ACyvtcmW6C17MCF2OcHKhNypcyzaTVpCwtI+NIduKf0qCSHTJOIf4BNlN3nU4N8H",
+          "url": "https://rapier.website/plugins/lettersets/missale-1515.json.gz"
+        },
+        {
+          "file": "lettersets-neogothic.json.gz",
+          "bytes": 49645,
+          "sha384": "1e0f23cb3b757947999559bc60ab9f0a711cdd93e48d4267bbecd57f6cfb2412ae0bed351096d09f8d26707c072bc8e1",
+          "sri": "Hg8jyzt1eUeZlVm8YKufCnEc3ZPkjUJnu+zVf2z7JBKuC+01EJbQn40mcHwHK8jh",
+          "url": "https://rapier.website/plugins/lettersets/neogothic.json.gz"
+        },
+        {
+          "file": "lettersets-nouveau-initials.json.gz",
+          "bytes": 116497,
+          "sha384": "682efcdab7b50bbb306cc6e38f5f09d7177412a76c1cd26f09d7c78d2d6808aea0dce3860500dba86cfe672b9fa306dd",
+          "sri": "aC782re1C7swbMbjj18J1xd0EqdsHNJvCdfHjS1oCK6g3OOGBQDbqGz+Zyufowbd",
+          "url": "https://rapier.website/plugins/lettersets/nouveau-initials.json.gz"
+        },
+        {
+          "file": "lettersets-relief.json.gz",
+          "bytes": 39904,
+          "sha384": "50523ce4109dc0726a10ec8891e138eb29bc853098f69953f1145e66fc653089d58c7ee88e845f96ee6d48b840422c4c",
+          "sri": "UFI85BCdwHJqEOyIkeE46ym8hTCY9plT8RReZvxlMInVjH7ojoRflu5tSLhAQixM",
+          "url": "https://rapier.website/plugins/lettersets/relief.json.gz"
+        },
+        {
+          "file": "lettersets-renaissance-alphabet.json.gz",
+          "bytes": 63519,
+          "sha384": "d297d7a4422a1a58c69ae0f06ed937d440d9a4f50e61472692fc3d3f915bd8b33ff2ca5f5303129c6e05128452dec981",
+          "sri": "0pfXpEIqGljGmuDwbtk31EDZpPUOYUcmkvw9P5Fb2LM/8spfUwMSnG4FEoRS3smB",
+          "url": "https://rapier.website/plugins/lettersets/renaissance-alphabet.json.gz"
+        },
+        {
+          "file": "lettersets-schoeffer-1518.json.gz",
+          "bytes": 215486,
+          "sha384": "ef831166ac77203af627916294d5b2f7a19e92d27835c1775a4f3acbad5f2b279fff948e0ca1768c99d06dd3a8033676",
+          "sri": "74MRZqx3IDr2J5FilNWy96GektJ4NcF3Wk86y61fKyef/5SODKF2jJnQbdOoAzZ2",
+          "url": "https://rapier.website/plugins/lettersets/schoeffer-1518.json.gz"
+        },
+        {
+          "file": "lettersets-silhouette.json.gz",
+          "bytes": 60960,
+          "sha384": "9064b690c7a0f9e3ec817db29dc0420f0e3954412ec4adcdbe081cbbf0eae3cdf557317fc9252a9863374cf477c2ea78",
+          "sri": "kGS2kMeg+ePsgX2yncBCDw45VEEuxK3Nvggcu/Dq4831VzF/ySUqmGM3TPR3wup4",
+          "url": "https://rapier.website/plugins/lettersets/silhouette.json.gz"
+        },
+        {
+          "file": "lettersets-sugar.json.gz",
+          "bytes": 40533,
+          "sha384": "80429184ee996d6a25dc816f18e99e6c817ab9609921825903f847ec8d1a08341368ab22cf76d6b8fd5b4cb5566b8324",
+          "sri": "gEKRhO6ZbWol3IFvGOmebIF6uWCZIYJZA/hH7I0aCDQTaKsiz3bWuP1bTLVWa4Mk",
+          "url": "https://rapier.website/plugins/lettersets/sugar.json.gz"
+        },
+        {
+          "file": "lettersets-tendril-1900.json.gz",
+          "bytes": 67844,
+          "sha384": "9791906b2643b8dcdfc01d690d6baa5503ff3abde91c31ad965e23207f4aa795eda87b1525947221e5c943eb4253199b",
+          "sri": "l5GQayZDuNzfwB1pDWuqVQP/Or3pHDGtll4jIH9Kp5XtqHsVJZRyIeXJQ+tCUxmb",
+          "url": "https://rapier.website/plugins/lettersets/tendril-1900.json.gz"
+        },
+        {
+          "file": "lettersets-tuscan-1845.json.gz",
+          "bytes": 59102,
+          "sha384": "d4ee55620349f22861abca960ab0a706034a89d8f6997ff0ab41cc61d29d0c449e9f9b4895732a866851ce6b9c726ddd",
+          "sri": "1O5VYgNJ8ihhq8qWCrCnBgNKidj2mX/wq0HMYdKdDESen5tIlXMqhmhRzmuccm3d",
+          "url": "https://rapier.website/plugins/lettersets/tuscan-1845.json.gz"
+        },
+        {
+          "file": "lettersets-versteegh.json.gz",
+          "bytes": 121601,
+          "sha384": "34dbefc9e8d97ed380c0eb8aee511bb959e578e3054bfc9ba1b9f76fd992eecc372c1b99918df87ee9ee369b8a4ff306",
+          "sri": "NNvvyejZftOAwOuK7lEbuVnleOMFS/ybobn3b9mS7sw3LBuZkY34funuNpuKT/MG",
+          "url": "https://rapier.website/plugins/lettersets/versteegh.json.gz"
+        },
+        {
+          "file": "lettersets-voskens-1654.json.gz",
+          "bytes": 175385,
+          "sha384": "7c1daf73b84b1190e2e8c7377b45526ce6a7fc9ee9ba40d13b0ac89830a23f166d16810eb5c890962555c86944bb4bec",
+          "sri": "fB2vc7hLEZDi6Mc3e0VSbOan/J7pukDROwrImDCiPxZtFoEOtciQliVVyGlEu0vs",
+          "url": "https://rapier.website/plugins/lettersets/voskens-1654.json.gz"
+        },
+        {
+          "file": "lettersets-walthari.json.gz",
+          "bytes": 73818,
+          "sha384": "ee525866320680b909e081cefc8d6254d25695e13c146b3143b4935f1707e3884238e99e9273eb57d9c4ea73e01d9d77",
+          "sri": "7lJYZjIGgLkJ4IHO/I1iVNJWleE8FGsxQ7STXxcH44hCOOmeknPrV9nE6nPgHZ13",
+          "url": "https://rapier.website/plugins/lettersets/walthari.json.gz"
+        },
+        {
+          "file": "lettersets-baroque-1655.json.gz",
+          "bytes": 71476,
+          "sha384": "a1396af46b9720a163bb216222e2b00c6264b54bec1d4d36e69bb4e874cecb2ff7e56974ab01a66f7a40b850baf08bb5",
+          "sri": "oTlq9GuXIKFjuyFiIuKwDGJktUvsHU025pu06HTOyy/35Wl0qwGmb3pAuFC68Iu1",
+          "url": "https://rapier.website/plugins/lettersets/baroque-1655.json.gz"
+        },
+        {
+          "file": "lettersets-baroque-1884.json.gz",
+          "bytes": 39133,
+          "sha384": "f5b439ecf58fc60a054bf9e3b7b92a607eab4d614d81ac098586514d51e62e1d237cc6805418757d6fba0cdbf40104f3",
+          "sri": "9bQ57PWPxgoFS/njt7kqYH6rTWFNgawJhYZRTVHmLh0jfMaAVBh1fW+6DNv0AQTz",
+          "url": "https://rapier.website/plugins/lettersets/baroque-1884.json.gz"
+        },
+        {
+          "file": "lettersets-cross-stitch.json.gz",
+          "bytes": 179171,
+          "sha384": "5c5bf06c0c1c9a2b0f738fc08eb58618581b334f0c7cb5faf898b0f6eb28670be4d00e929b76d8e62447a63d0b1de4dd",
+          "sri": "XFvwbAwcmisPc4/AjrWGGFgbM08MfLX6+Jiw9usoZwvk0A6Sm3bY5iRHpj0LHeTd",
+          "url": "https://rapier.website/plugins/lettersets/cross-stitch.json.gz"
+        },
+        {
+          "file": "lettersets-fine-1532.json.gz",
+          "bytes": 323826,
+          "sha384": "8ea9eeaeee00e705ac9ac4e22ab6a24531b0065a5ec6ed0f63eb38be0a2935db7e8135efd29e34048963e0480400b480",
+          "sri": "jqnuru4A5wWsmsTiKraiRTGwBlpexu0PY+s4vgopNdt+gTXv0p40BIlj4EgEALSA",
+          "url": "https://rapier.website/plugins/lettersets/fine-1532.json.gz"
+        },
+        {
+          "file": "lettersets-german-baroque.json.gz",
+          "bytes": 75702,
+          "sha384": "c2aa44418977e5078ba31ec16f48907a43ef99a46fd8a595a2db7843d898d4f85287771e3dd93a74de913fec174af8a2",
+          "sri": "wqpEQYl35QeLox7Bb0iQekPvmaRv2KWVott4Q9iY1PhSh3cePdk6dN6RP+wXSvii",
+          "url": "https://rapier.website/plugins/lettersets/german-baroque.json.gz"
+        },
+        {
+          "file": "lettersets-late-gothic.json.gz",
+          "bytes": 110175,
+          "sha384": "5d252efd8c812feef5ae4446ef96dec948110392cec45407c6b37979475b3534395590e953111f9083cd7db6c4bd217b",
+          "sri": "XSUu/YyBL+71rkRG75beyUgRA5LOxFQHxrN5eUdbNTQ5VZDpUxEfkIPNfbbEvSF7",
+          "url": "https://rapier.website/plugins/lettersets/late-gothic.json.gz"
+        },
+        {
+          "file": "lettersets-renaissance-19th.json.gz",
+          "bytes": 75400,
+          "sha384": "ea63fdf21979bc8e0c8ea7e30a5cc27959dc8ff918b2628db26bf436bd845f687acf2fbc2b7144d6658b6acdc9128d5c",
+          "sri": "6mP98hl5vI4MjqfjClzCeVncj/kYsmKNsmv0Nr2EX2h6zy+8K3FE1mWLas3JEo1c",
+          "url": "https://rapier.website/plugins/lettersets/renaissance-19th.json.gz"
+        }
+      ]
+    }
+  ]
+}

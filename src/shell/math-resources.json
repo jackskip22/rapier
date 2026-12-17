@@ -1,0 +1,429 @@
+{
+  "bundle": "rapier-math-3.1.1.js",
+  "packageBundle": "dist/rapier-math.js",
+  "version": "3.1.1",
+  "license": "MIT AND LicenseRef-GUST-Font-License",
+  "bytes": 721889,
+  "gzipBytes": 411930,
+  "sha256": "cf8174ca40aec34b52dc74beae467407c83835c3cc09a5d1cc7593581c49d2d2",
+  "sha384": "G8KBNuKsG/STrlQ+vXpak+ZGt+fojEwogiJ4IXe7x0apfdN/ii0WCYPpM4fDpm1m",
+  "sources": [
+    {
+      "file": "math/font.js",
+      "packageFile": "src/math/font.js",
+      "bytes": 446199,
+      "sha256": "590340d98bff0eb77a05485d1f536f07e38e2931043679039b993c64d4a74c87"
+    },
+    {
+      "file": "math/symbols.js",
+      "packageFile": "src/math/symbols.js",
+      "bytes": 9195,
+      "sha256": "bb0d3dc10641f4cc3fe651e6bb3007db32d60d4a8bd178d90119a343ad19b7ed"
+    },
+    {
+      "file": "math/parser.js",
+      "packageFile": "src/math/parser.js",
+      "bytes": 119323,
+      "sha256": "54588e48d48d4ff2daed2c6231621366de973373fd2fba8d4d623344f1f606f7"
+    },
+    {
+      "file": "math/source.js",
+      "packageFile": "src/math/source.js",
+      "bytes": 3348,
+      "sha256": "ece95a9a37c0372e6f4a4ef6992ac1d7acfa55d957c94766d02c778c6fa4eb03"
+    },
+    {
+      "file": "math/variants.js",
+      "packageFile": "src/math/variants.js",
+      "bytes": 2023,
+      "sha256": "479c27255563f15dd37a884b7c2f21090678a70aadad4264047f2fd33ea14e4e"
+    },
+    {
+      "file": "math/layout.js",
+      "packageFile": "src/math/layout.js",
+      "bytes": 50343,
+      "sha256": "c7b2fc4dd14550cfb636485014c7722a4c2770fe07080dfbd0cf4546d6da3e4d"
+    },
+    {
+      "file": "math/fallbacks.js",
+      "packageFile": "src/math/fallbacks.js",
+      "bytes": 8133,
+      "sha256": "bc29b30cefc926a76287dfed2890547bfeca2a64d96ed8864dad107a49bd2c3c"
+    },
+    {
+      "file": "math/responsive.js",
+      "packageFile": "src/math/responsive.js",
+      "bytes": 13674,
+      "sha256": "5ccba5207593c14aff0c0e4988c72cfce546f0bb4fa89523d5c4b253c6e7e698"
+    },
+    {
+      "file": "math/api.js",
+      "packageFile": "src/math/api.js",
+      "bytes": 4877,
+      "sha256": "bad7a36e1ffade932795c3f3cf41c99bb5c7cf1a0ff3aa298d87269f5dc56747"
+    },
+    {
+      "file": "math/browser.js",
+      "packageFile": "src/math/browser.js",
+      "bytes": 10412,
+      "sha256": "0d05f3e842a07f0b5bc1040a02caa612724b029aadb2f2a36742838bcde99510"
+    },
+    {
+      "file": "math/mathml.js",
+      "packageFile": "src/math/mathml.js",
+      "bytes": 32681,
+      "sha256": "575cc513e22ceca35e3bc4ac689154d0f57584c5095d2f3cbe8dc1e8a84c7ea5"
+    },
+    {
+      "file": "math/semantic-api.js",
+      "packageFile": "src/math/semantic-api.js",
+      "bytes": 449,
+      "sha256": "973773cfc5f1066215c9ae4598515e6744dc74789ee5d9d5c1c6fec5058c6c2c"
+    },
+    {
+      "file": "math/combined.js",
+      "packageFile": "src/math/combined.js",
+      "bytes": 489,
+      "sha256": "99f956eb16767a861a69743f768aac23971dcc08cb4f9a0015593bae185b98f0"
+    },
+    {
+      "file": "math/classic.js",
+      "packageFile": "src/math/classic.js",
+      "bytes": 269,
+      "sha256": "471f5c14156fae40b201a1884711c9c5e1a187bd45da636b7bff04dc24604f59"
+    }
+  ],
+  "recipe": [
+    {
+      "file": "math/build-font.py",
+      "packageFile": "src/math/build-font.py",
+      "bytes": 31478,
+      "sha256": "545615e615db61db477e615b41e26d1658b62bf1645d7a88b3d290b78860f652"
+    },
+    {
+      "file": "math/FONT-SOURCE.md",
+      "packageFile": "docs/font-source.md",
+      "bytes": 12635,
+      "sha256": "18d22cc21724f7d150ea4642dc95a280966392303f1b6f42d7a0f407c0178e98"
+    },
+    {
+      "file": "math/FONT-LICENSE.txt",
+      "packageFile": "src/math/FONT-LICENSE.txt",
+      "bytes": 21695,
+      "sha256": "fb1f153e363d003180781b4a043f34ab76d17f1c338de9229c40149b52cfdf2f"
+    },
+    {
+      "file": "math/package-verify.mjs",
+      "packageFile": "tests/verify.mjs",
+      "bytes": 6188,
+      "sha256": "be9e80ba457477e68a71806d6e3d393549e2d696055e317ced2c4b02886314f5"
+    },
+    {
+      "file": "tools/build-math.mjs",
+      "packageFile": "src/tools/build-math.mjs",
+      "bytes": 11545,
+      "sha256": "72fb9e25ae21f1405f4a94b6dc4f1aba65ae7a703963cab2ba12191d129b9be7"
+    },
+    {
+      "file": "math/LICENSE-MIT",
+      "packageFile": "src/math/LICENSE-MIT",
+      "bytes": 1071,
+      "sha256": "a3bc5d619ab9159f4eef2924e48dfb935556f4bc163f5ea61610b66a5915de70"
+    },
+    {
+      "file": "math/adoption-verify.mjs",
+      "packageFile": "tests/adoption.mjs",
+      "bytes": 13969,
+      "sha256": "d14e5872a92124f7c27d2deb64f02e5f5ec51d66b1dba771106fee99874aa4d6"
+    },
+    {
+      "file": "math/package-build.mjs",
+      "packageFile": "src/math/package-build.mjs",
+      "bytes": 1098,
+      "sha256": "3ea2b59eeef412a0441ec448e91d9b54cf2cd2a322f9f35d6c17db72f8543ea8"
+    },
+    {
+      "file": "math/package-layout.mjs",
+      "packageFile": "src/math/package-layout.mjs",
+      "bytes": 921,
+      "sha256": "9a60ef7f3b51255670a0d92d6e4153186179a7f6d566479cb8b8ebcb741820b5"
+    },
+    {
+      "file": "math/package-check.mjs",
+      "packageFile": "tests/check.mjs",
+      "bytes": 8876,
+      "sha256": "695d1c411b18ee984263c1e33d56b50c35820061dbfce914ebb3abde8a1b4324"
+    },
+    {
+      "file": "math/package-readme.mjs",
+      "packageFile": "src/math/package-readme.mjs",
+      "bytes": 2095,
+      "sha256": "a72890e98766f6cebbbc860b1e773debd8e9a04dacff1af75e568c84cbdf579a"
+    },
+    {
+      "file": "math/README.md",
+      "packageFile": "docs/api.md",
+      "bytes": 24296,
+      "sha256": "fed96a04c7c39a71d814344e922e883a8492394aa8fea6ec58a11b283d2946ad"
+    },
+    {
+      "file": "math/SEMANTICS.md",
+      "packageFile": "docs/semantics.md",
+      "bytes": 18413,
+      "sha256": "ead72ea53908d98dc81dc6f12f87b5e4a9498c8d908f3bcada116e990a9b7f98"
+    },
+    {
+      "file": "math/semantic-verify.mjs",
+      "packageFile": "tests/semantics.mjs",
+      "bytes": 26414,
+      "sha256": "701f34b136240eeb8d6055817787413b7b108fb21cd17b82661614df81d80867"
+    },
+    {
+      "file": "math/typeset-verify.mjs",
+      "packageFile": "tests/typeset.mjs",
+      "bytes": 58465,
+      "sha256": "8106f82deca410102d518e08b802348415a3748fd07d52dd8e71bf3d167c8507"
+    },
+    {
+      "file": "math/cli.mjs",
+      "packageFile": "dist/cli.mjs",
+      "bytes": 19061,
+      "sha256": "69c240529c2a9fdb102d5aade6d5b40b33e1481dc4148192792a7d4f594c3d92"
+    },
+    {
+      "file": "math/skills/rapier-math/SKILL.md",
+      "packageFile": "skills/rapier-math/SKILL.md",
+      "bytes": 4916,
+      "sha256": "31a509e5388a15324d98be9b138cef44c53333b8e7280ca97217c393299c4413"
+    }
+  ],
+  "components": [
+    {
+      "name": "Latin Modern Math",
+      "version": "1.959",
+      "license": "LicenseRef-GUST-Font-License",
+      "source": "https://mirror.apps.cam.ac.uk/pub/tex-archive/fonts/lm-math/opentype/latinmodern-math.otf",
+      "sha256": "6075562b771f8b82f0c179e363389684f2dd09de30038269e2628e504bd7be0f",
+      "copyright": "Copyright 2012--2014 for Latin Modern Math OTF by B. Jackowski, P. Strzelczyk and P. Pianowski (on behalf of TeX users groups). This work is released under the GUST Font License -- see http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt for details."
+    },
+    {
+      "name": "Latin Modern Mono",
+      "version": "2.004",
+      "license": "LicenseRef-GUST-Font-License",
+      "source": "https://ftp.riken.jp/CTAN/fonts/lm/fonts/opentype/public/lm/lmmono10-regular.otf",
+      "sha256": "22deb6d3be3ffcb40b33f0e010afb256c677d97c2a2bdee1f5740cdc97751558",
+      "copyright": "Copyright 2003, 2009 B. Jackowski and J. M. Nowacki (on behalf of TeX users groups). This work is released under the GUST Font License --  see http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt for details.",
+      "note": "Monospace text outlines and advances; complete license in math-font-LICENSE.txt"
+    },
+    {
+      "name": "Latin Modern Math Italic10 Regular",
+      "version": "2.003",
+      "license": "LicenseRef-GUST-Font-License",
+      "source": "https://ftp.riken.jp/CTAN/fonts/lm/fonts/type1/public/lm/lmmi10.pfb",
+      "sha256": "c24662506b402f3e0033cc75eb746eb490a1b7477e6b3ef52053f5025ec0fc57",
+      "copyright": "Copyright 2003--2009 by B. Jackowski and J.M. Nowacki (on behalf of TeX USERS GROUPS).",
+      "note": "Small arrow hook outline; the composer supplies its advance; complete license in math-font-LICENSE.txt"
+    }
+  ],
+  "font": {
+    "name": "Latin Modern Math",
+    "version": "1.959",
+    "license": "LicenseRef-GUST-Font-License",
+    "licenseName": "GUST Font License",
+    "source": "https://mirror.apps.cam.ac.uk/pub/tex-archive/fonts/lm-math/opentype/latinmodern-math.otf",
+    "sourceSha256": "6075562b771f8b82f0c179e363389684f2dd09de30038269e2628e504bd7be0f",
+    "copyright": "Copyright 2012--2014 for Latin Modern Math OTF by B. Jackowski, P. Strzelczyk and P. Pianowski (on behalf of TeX users groups). This work is released under the GUST Font License -- see http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt for details.",
+    "licenseSource": "https://mirror.apps.cam.ac.uk/pub/tex-archive/fonts/lm-math/doc/GUST-FONT-LICENSE.txt",
+    "licenseFile": "math/FONT-LICENSE.txt",
+    "licenseSha256": "fb1f153e363d003180781b4a043f34ab76d17f1c338de9229c40149b52cfdf2f",
+    "licenseBytes": 21695
+  },
+  "adoption": [
+    {
+      "file": "math/delimiters.mjs",
+      "packageFile": "dist/delimiters.mjs",
+      "bytes": 3210,
+      "sha256": "be3b8b3d3d264fb2c324a69318ea1f6391003b2e8af32454ae21b571cae38ada"
+    },
+    {
+      "file": "math/markdown-rules.mjs",
+      "packageFile": "dist/markdown-rules.mjs",
+      "bytes": 5814,
+      "sha256": "333e6821f0a45c06f3ad8530b228c2fcc225ef9a96b64e083e2bf32d7da7466a"
+    },
+    {
+      "file": "math/reuse.mjs",
+      "packageFile": "dist/reuse.mjs",
+      "bytes": 4561,
+      "sha256": "2e6636b36d5d6fd0e95dee4080d9cde078fc2ad5e7fe21f2bf6e5656e1f25aa5"
+    },
+    {
+      "file": "math/integration.mjs",
+      "packageFile": "dist/integration.mjs",
+      "bytes": 4517,
+      "sha256": "eceebc1a72fee3a389696540a533ddfb5a9ed1d90140a4aba6be1ebb8418c0cf"
+    },
+    {
+      "file": "math/markdown-it.mjs",
+      "packageFile": "dist/markdown-it.mjs",
+      "bytes": 2679,
+      "sha256": "ef2f5e8f4ade2b36a8f1b804e4f6e0dd0543fd978cb2c56235730ba201f58388"
+    },
+    {
+      "file": "math/rehype.mjs",
+      "packageFile": "dist/rehype.mjs",
+      "bytes": 2631,
+      "sha256": "4f1ea3667aac198e40bd2579a378cac42874ee1aa1b46725dbaf6b2d777fc591"
+    },
+    {
+      "file": "math/stream.mjs",
+      "packageFile": "dist/stream.mjs",
+      "bytes": 3069,
+      "sha256": "b356929f699d332b2d5bc3942c574f17ed7431fc70fcb722b8e13a8f4db65af0"
+    },
+    {
+      "file": "math/accessible.mjs",
+      "packageFile": "dist/accessible.mjs",
+      "bytes": 964,
+      "sha256": "227f4dc331c89a0c92d12237f4a28ba09d2241206e8b560be41870444cd1bc6f"
+    },
+    {
+      "file": "math/accessible.css",
+      "packageFile": "dist/accessible.css",
+      "bytes": 270,
+      "sha256": "ef27e900c08490d36b7c933bcd585b362f8813700cd9f3d728956b8c21d40b42"
+    },
+    {
+      "file": "math/mathml.d.ts",
+      "packageFile": "dist/mathml.d.ts",
+      "bytes": 291,
+      "sha256": "2e9eaad52c9c7ad764db55fd2c95fa7cec434cec865d368c934925f59f9abe31"
+    },
+    {
+      "file": "math/combined.d.ts",
+      "packageFile": "dist/combined.d.ts",
+      "bytes": 226,
+      "sha256": "e369cefded3302ba642266feea27a38572d308adcaf3a3f36a9b8f4830ed60a3"
+    },
+    {
+      "file": "math/accessible.d.ts",
+      "packageFile": "dist/accessible.d.ts",
+      "bytes": 358,
+      "sha256": "d17aa001974bd11b75e4fbd303efdf8a8e46fde4d331cccabf7423354d86463f"
+    },
+    {
+      "file": "math/index.d.ts",
+      "packageFile": "dist/index.d.ts",
+      "bytes": 1780,
+      "sha256": "ecde29d233ba6f6b84520fdd50499005e985ad12d986e97c8e12f21f11aa6d9e"
+    },
+    {
+      "file": "math/classic.d.ts",
+      "packageFile": "dist/classic.d.ts",
+      "bytes": 305,
+      "sha256": "f1bad476b58469beb7feca3f92f5fc6a6f47b8a31c7031c0d027a843c2276182"
+    },
+    {
+      "file": "math/delimiters.d.ts",
+      "packageFile": "dist/delimiters.d.ts",
+      "bytes": 391,
+      "sha256": "dc280219003107a162098ea6a1259cc1f0f46b23b12c0da8194ca953fe8f28a0"
+    },
+    {
+      "file": "math/integration.d.ts",
+      "packageFile": "dist/integration.d.ts",
+      "bytes": 605,
+      "sha256": "58f7bc119eb4db0ef9f08b6b795ce108683319f6e56edcb24a79f54e6fe7dbc9"
+    },
+    {
+      "file": "math/markdown-it.d.ts",
+      "packageFile": "dist/markdown-it.d.ts",
+      "bytes": 641,
+      "sha256": "c8b03ea7d098ce1932bd68d6be7bf9ddf16f3ef08d8a11f13c044bb55b5ee3d7"
+    },
+    {
+      "file": "math/rehype.d.ts",
+      "packageFile": "dist/rehype.d.ts",
+      "bytes": 400,
+      "sha256": "2d0ec2154d84d6f178f066a741007004da11988828ac7f8a9879f23c73497bc9"
+    },
+    {
+      "file": "math/stream.d.ts",
+      "packageFile": "dist/stream.d.ts",
+      "bytes": 1177,
+      "sha256": "b52bbdff2b3c62689210e17fb51522a3ba011eba571db5608471bea39c5b7bf9"
+    },
+    {
+      "file": "math/examples/semantic.mjs",
+      "packageFile": "examples/semantic.mjs",
+      "bytes": 428,
+      "sha256": "e3d5348951382c1b14be129d01f15d130883dcbf4cb4348919fd26da6ffdcaa8"
+    },
+    {
+      "file": "math/examples/accessible.html",
+      "packageFile": "examples/accessible.html",
+      "bytes": 1339,
+      "sha256": "c8d493fe7e66e299ebd90568153b2c44ba1fab31c934056ba233a06697523c9f"
+    },
+    {
+      "file": "math/examples/accessible.mjs",
+      "packageFile": "examples/accessible.mjs",
+      "bytes": 1987,
+      "sha256": "add90dcb89197810102a62a61cd688f881cba2cb6c8b6a664e7b63eba07ddbf4"
+    },
+    {
+      "file": "math/examples/formula.mjs",
+      "packageFile": "examples/formula.mjs",
+      "bytes": 465,
+      "sha256": "a282b0b49ced66db7515adc4336d407ad57d49c21c4ff4d38fc5f8285220a9ef"
+    },
+    {
+      "file": "math/examples/markdown.mjs",
+      "packageFile": "examples/markdown.mjs",
+      "bytes": 974,
+      "sha256": "a5ad81194681606dda25f5680394e6a354383eb1e9bc76d6ac6243aeb41d2983"
+    },
+    {
+      "file": "math/examples/stream.mjs",
+      "packageFile": "examples/stream.mjs",
+      "bytes": 1199,
+      "sha256": "c37b22303ada1acdf560ed317c6c73c10941d4d8194c4ae62a180802178fdbd4"
+    },
+    {
+      "file": "math/examples/unified.mjs",
+      "packageFile": "examples/unified.mjs",
+      "bytes": 1551,
+      "sha256": "02c45a0f8320851813335f6d7033cd2c6500b8cf4a4f73a1b3064cbef702e528"
+    },
+    {
+      "file": "math/examples/browser.html",
+      "packageFile": "examples/browser.html",
+      "bytes": 566,
+      "sha256": "c671541b4a3f1a4cb9e2b2ef2945778db825590f08a11ad48b768d132b5df96f"
+    },
+    {
+      "file": "math/examples/browser.mjs",
+      "packageFile": "examples/browser.mjs",
+      "bytes": 871,
+      "sha256": "233cc4b5396e6a031beeadaeb8a0a21c313d674a35d83c30d993267af6122ae9"
+    },
+    {
+      "file": "math/examples/react.tsx",
+      "packageFile": "examples/react.tsx",
+      "bytes": 686,
+      "sha256": "a9495715de597fcbb2c83c0a8833c74c8bbbfea78dcb8a6c3a48ef382fd76d0e"
+    },
+    {
+      "file": "math/examples/worker.mjs",
+      "packageFile": "examples/worker.mjs",
+      "bytes": 291,
+      "sha256": "6754244b1dba7668fd6721c156542d6937a655fd149f8c7802bfc46d733f12b9"
+    },
+    {
+      "file": "math/examples/README.md",
+      "packageFile": "examples/README.md",
+      "bytes": 2881,
+      "sha256": "fbe6ff6a4424856a9167f39444aa73ad7272fc01c130160ba68a38724cbd86e9"
+    }
+  ]
+}

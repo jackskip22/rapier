@@ -1,0 +1,50 @@
+{
+  "package": "libheif-js",
+  "version": "1.23.7",
+  "license": "LGPL-3.0-or-later",
+  "upstreamRepository": "https://github.com/strukturag/libheif",
+  "upstreamTag": "v1.23.7",
+  "sourceArchive": {
+    "file": "libheif-js-1.23.7.tgz",
+    "bytes": 2791262,
+    "sha256": "58c805ba246597339c3d2bc11a3d76884d1c6bb0d483dbb996d003204d763d1a"
+  },
+  "files": {
+    "libheif.js": {
+      "archivePath": "package/libheif-wasm/libheif.js",
+      "servedFile": "libheif-1.23.7.js",
+      "servedUrl": "https://rapier.website/plugins/libheif-1.23.7.js",
+      "nativeId": "rapier-heic-runtime",
+      "bytes": 91309,
+      "sha256": "ec22b8b60ac056c354d476168e5e27e8f7db92250a0b6f607a96e52ff11db926",
+      "sri": "BGZ7YU3CxrG9NMDJNqyQNRf1j849LIDvSPRX5mll2boqkCAMEKc/cwddND7uLbWd"
+    },
+    "libheif.wasm": {
+      "archivePath": "package/libheif-wasm/libheif.wasm",
+      "servedFile": "libheif-1.23.7.wasm",
+      "servedUrl": "https://rapier.website/plugins/libheif-1.23.7.wasm",
+      "nativeId": "rapier-heic-wasm",
+      "bytes": 1456884,
+      "sha256": "9bf5bc3831018db9c8a44772afe4bdd4580d958564284178de141985606e3ede",
+      "sri": "RaOY6ttgC/jsF/Gmn0IzUnq/c7q4sV+fvpLHWiN+eOHDcj+/cXu39MPXLKHrAzNu"
+    }
+  },
+  "replaceablePaths": [
+    "/plugins/libheif.js",
+    "/plugins/libheif.wasm"
+  ],
+  "licenseFiles": {
+    "LGPL-3.0.txt": {
+      "bytes": 8080,
+      "sha256": "139e46b61b531717d99d5b73f8ae401e19536f55f4f579baca2d5971c69c49d1"
+    },
+    "GPL-3.0.txt": {
+      "bytes": 35199,
+      "sha256": "3c1bb0d62b2a27aa600a1daec14df79ef71ba42c22c7aa9dcee0b51e527d89de"
+    },
+    "NOTICES.txt": {
+      "bytes": 2836,
+      "sha256": "835d72de9def72eaa55441e9d068663a11148051bf1351f04e1496b2aafd60be"
+    }
+  }
+}

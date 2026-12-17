@@ -1,0 +1,51 @@
+{
+  "name": "rapier",
+  "compatibility_date": "2026-08-08",
+  "workers_dev": false,
+  "main": "door-worker.js",
+  "vars": {
+    "GITHUB_CLIENT_ID": "Iv23liOJVS6E01tCaN5Y",
+    "VAPID_PUBLIC_KEY": "",
+    "VAPID_SUBJECT": "mailto:hello@rapier.website"
+  },
+  "assets": {
+    "directory": "./site",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "404-page",
+    "run_worker_first": [
+      "/api/feedback",
+      "/api/pro/webhook",
+      "/api/pro/restore",
+      "/api/sync/cloudflare/*",
+      "/api/github/oauth/token",
+      "/api/github/oauth/refresh",
+      "/pro",
+      "/pro/",
+      "/pro/thanks",
+      "/pro/thanks/",
+      "/pro/redeem",
+      "/pro/redeem/",
+      "/jxl/animated",
+      "/jxl/animated/",
+      "/jxl/xr",
+      "/jxl/xr/",
+      "/jxl/glitch",
+      "/jxl/glitch/",
+      "/jxl/docs",
+      "/jxl/docs/*",
+      "/signature/s/*"
+    ]
+  },
+  "triggers": {
+    "crons": ["17 * * * *"]
+  },
+  "ratelimits": [
+    {"name": "SYNC_SETUP_CALLS", "namespace_id": "1093", "simple": {"limit": 30, "period": 60}},
+    {"name": "GITHUB_OAUTH_CALLS", "namespace_id": "1094", "simple": {"limit": 20, "period": 60}},
+    {"name": "FEEDBACK_CALLS", "namespace_id": "1095", "simple": {"limit": 10, "period": 60}},
+    {"name": "RESTORE_CALLS", "namespace_id": "1096", "simple": {"limit": 20, "period": 60}},
+    {"name": "WEBHOOK_CALLS", "namespace_id": "1097", "simple": {"limit": 120, "period": 60}}
+  ],
+  "d1_databases": [{"binding":"FEEDBACK_DB","database_name":"rapier-feedback","database_id":"e21b2e17-bd85-4b04-80a4-b5ef0aa7513e"}]
+}
