@@ -1,0 +1,58 @@
+{
+  "rebuild": "node tools/jxl-vendor.mjs --write 9.0.0",
+  "version": "9.0.0",
+  "source": {
+    "registry": "https://registry.npmjs.org/jpegxl",
+    "shasum": "e1f0dead083e01c222d3cda207295bf544106dcc",
+    "digest": "21882617e0db0a59b04034a196165f1c2ab8da8f0c3359e17d9b930de25f0e6a"
+  },
+  "sizes": {
+    "upload": 382836
+  },
+  "files": {
+    "rapier.mjs": {
+      "bytes": 1848515,
+      "sha256": "3bae67f156c866554e358e9774d8e8c65abcdf0d74262f15294aa1cd5ca71221"
+    },
+    "rapier.browser.mjs": {
+      "bytes": 52181,
+      "sha256": "662a3d1d4369add33c3239b5673a212f21a20e32fed71d13df2f1b9d8dfb66aa"
+    },
+    "jpeg.mjs": {
+      "bytes": 746292,
+      "sha256": "fde87587706a02c70ae2eee065e37447c0fee6deaec0d8cf4f67c474d418d5e3"
+    },
+    "jpeg.browser.mjs": {
+      "bytes": 30799,
+      "sha256": "e6095815fb9dbeb5f447f76f7b3cfa72140a0bddf043edbd8e21e595969493bd"
+    },
+    "decode.mjs": {
+      "bytes": 447094,
+      "sha256": "f8e7cad39e4c00ac34a0b92a328ad06d4ea6c6f1488c8589e4bf0baa73d4b704"
+    },
+    "decode.browser.mjs": {
+      "bytes": 31940,
+      "sha256": "e0f20927d180455cbe71c9281ff5f8e4d43611f2c4fe426e77781d136d128e8b"
+    },
+    "animation.mjs": {
+      "bytes": 2283949,
+      "sha256": "5bd99eea6a9beaf93f17c315c112e69bacf358d5d557dd94a4e886a7c72cd307"
+    },
+    "animation.browser.mjs": {
+      "bytes": 77137,
+      "sha256": "1ca20ba1175a113c55a85ea87a8467a549a9adef655e14c01db296aa515f1b85"
+    },
+    "max.mjs": {
+      "bytes": 2454468,
+      "sha256": "a84e0110dc3dbb5ed219f695865a1fe07ce0cc08f8ebe8f06aa7ccddb6c823ba"
+    },
+    "max.browser.mjs": {
+      "bytes": 62383,
+      "sha256": "2b0d1e52288d5932b18163917824dbfeee800c3c164d55555bf39e64602201c7"
+    },
+    "hdr.mjs": {
+      "bytes": 38911,
+      "sha256": "57ad18bcc6a1063d4d8e2c9fa6afb425a5bba316ed6d37c15348b21c3fcc7271"
+    }
+  }
+}

@@ -1,0 +1,1230 @@
+{
+  "schema": 1,
+  "version": "9.0.0",
+  "packageExports": {
+    "./animation": {
+      "runtime": "./dist/animation.mjs",
+      "types": "./types/animation.d.mts",
+      "values": [
+        "close",
+        "configure",
+        "configureDecoder",
+        "encode",
+        "prepare",
+        "supported"
+      ],
+      "declaredValues": [
+        "close",
+        "configure",
+        "configureDecoder",
+        "encode",
+        "prepare",
+        "supported"
+      ],
+      "conditions": [
+        "edge-light",
+        "workerd"
+      ]
+    },
+    "./capture": {
+      "runtime": "./dist/capture.mjs",
+      "types": "./types/capture.d.mts",
+      "values": [
+        "capture",
+        "close",
+        "configure",
+        "prepare",
+        "supported"
+      ],
+      "declaredValues": [
+        "capture",
+        "close",
+        "configure",
+        "prepare",
+        "supported"
+      ],
+      "conditions": [
+        "edge-light",
+        "workerd"
+      ]
+    },
+    "./capture-complete": {
+      "runtime": "./dist/capture-complete.mjs",
+      "types": "./types/capture-complete.d.mts",
+      "values": [
+        "capture",
+        "close",
+        "configure",
+        "configureDecoder",
+        "prepare",
+        "supported"
+      ],
+      "declaredValues": [
+        "capture",
+        "close",
+        "configure",
+        "configureDecoder",
+        "prepare",
+        "supported"
+      ],
+      "conditions": [
+        "edge-light",
+        "workerd"
+      ]
+    },
+    "./decode": {
+      "runtime": "./dist/decode.mjs",
+      "types": "./types/decode.d.mts",
+      "values": [
+        "close",
+        "configure",
+        "decode",
+        "prepare",
+        "supported"
+      ],
+      "declaredValues": [
+        "close",
+        "configure",
+        "decode",
+        "prepare",
+        "supported"
+      ],
+      "conditions": [
+        "edge-light",
+        "node",
+        "workerd"
+      ]
+    },
+    "./emdash": {
+      "runtime": "./examples/emdash/index.mjs",
+      "types": "./examples/emdash/index.d.ts",
+      "values": [
+        "jxl"
+      ],
+      "declaredValues": [
+        "jxl"
+      ],
+      "browser": "./examples/emdash/server-only.mjs"
+    },
+    "./format": {
+      "runtime": "./dist/format.mjs",
+      "types": "./types/format.d.mts",
+      "values": [
+        "close",
+        "configure",
+        "configureDecoder",
+        "encode",
+        "format",
+        "prepare",
+        "supported"
+      ],
+      "declaredValues": [
+        "close",
+        "configure",
+        "configureDecoder",
+        "encode",
+        "format",
+        "prepare",
+        "supported"
+      ],
+      "conditions": [
+        "edge-light",
+        "workerd"
+      ]
+    },
+    "./hdr": {
+      "runtime": "./dist/hdr.mjs",
+      "types": "./types/hdr.d.mts",
+      "values": [
+        "read"
+      ],
+      "declaredValues": [
+        "read"
+      ]
+    },
+    "./jpeg": {
+      "runtime": "./dist/jpeg.mjs",
+      "types": "./types/jpeg.d.mts",
+      "values": [
+        "close",
+        "configure",
+        "prepare",
+        "recompress",
+        "restore",
+        "smaller",
+        "supported"
+      ],
+      "declaredValues": [
+        "close",
+        "configure",
+        "prepare",
+        "recompress",
+        "restore",
+        "smaller",
+        "supported"
+      ],
+      "conditions": [
+        "edge-light",
+        "node",
+        "workerd"
+      ]
+    },
+    "./max": {
+      "runtime": "./dist/max.mjs",
+      "types": "./types/max.d.mts",
+      "values": [
+        "close",
+        "configure",
+        "configureDecoder",
+        "encode",
+        "fit",
+        "prepare",
+        "supported",
+        "variants"
+      ],
+      "declaredValues": [
+        "close",
+        "configure",
+        "configureDecoder",
+        "encode",
+        "fit",
+        "prepare",
+        "supported",
+        "variants"
+      ],
+      "conditions": [
+        "edge-light",
+        "workerd"
+      ]
+    },
+    "./metadata": {
+      "runtime": "./dist/metadata.mjs",
+      "types": "./types/metadata.d.mts",
+      "values": [
+        "edit",
+        "header",
+        "inspect",
+        "placeholder",
+        "slice",
+        "sourceMetadata",
+        "stream"
+      ],
+      "declaredValues": [
+        "edit",
+        "header",
+        "inspect",
+        "placeholder",
+        "slice",
+        "sourceMetadata",
+        "stream"
+      ],
+      "conditions": [
+        "node"
+      ]
+    },
+    "./package.json": {
+      "runtime": "./package.json",
+      "values": []
+    },
+    "./page-rects": {
+      "runtime": "./examples/page-rects.js",
+      "types": "./examples/page-rects.d.ts",
+      "values": [
+        "measure",
+        "pageRects"
+      ],
+      "declaredValues": [
+        "measure",
+        "pageRects"
+      ]
+    },
+    "./polyfill": {
+      "runtime": "./dist/polyfill.mjs",
+      "types": "./types/polyfill.d.mts",
+      "values": [
+        "install",
+        "supportsAnimatedJXL",
+        "supportsJXL"
+      ],
+      "declaredValues": [
+        "install",
+        "supportsAnimatedJXL",
+        "supportsJXL"
+      ]
+    },
+    "./polyfill/auto": {
+      "runtime": "./dist/polyfill-auto.mjs",
+      "types": "./types/polyfill-auto.d.mts",
+      "values": [],
+      "declaredValues": []
+    },
+    "./rapier": {
+      "runtime": "./dist/rapier.mjs",
+      "types": "./types/rapier.d.mts",
+      "values": [
+        "close",
+        "configure",
+        "configureDecoder",
+        "encode",
+        "fit",
+        "prepare",
+        "supported",
+        "variants"
+      ],
+      "declaredValues": [
+        "close",
+        "configure",
+        "configureDecoder",
+        "encode",
+        "fit",
+        "prepare",
+        "supported",
+        "variants"
+      ],
+      "conditions": [
+        "edge-light",
+        "workerd"
+      ]
+    },
+    "./resumable": {
+      "runtime": "./dist/resumable.mjs",
+      "types": "./types/resumable.d.mts",
+      "values": [
+        "advance",
+        "finish",
+        "start",
+        "workerAdmission"
+      ],
+      "declaredValues": [
+        "advance",
+        "finish",
+        "start",
+        "workerAdmission"
+      ],
+      "conditions": [
+        "edge-light",
+        "node",
+        "workerd"
+      ]
+    },
+    "./serve": {
+      "runtime": "./dist/serve.mjs",
+      "types": "./types/serve.d.mts",
+      "values": [
+        "acceptsJxl",
+        "serve"
+      ],
+      "declaredValues": [
+        "acceptsJxl",
+        "serve"
+      ],
+      "conditions": [
+        "node"
+      ]
+    },
+    "./svg-jxl": {
+      "runtime": "./examples/svg-jxl.js",
+      "types": "./examples/svg-jxl.d.ts",
+      "values": [
+        "svgJxl"
+      ],
+      "declaredValues": [
+        "svgJxl"
+      ]
+    },
+    "./upload": {
+      "runtime": "./dist/upload.mjs",
+      "types": "./types/upload.d.mts",
+      "values": [
+        "capture",
+        "close",
+        "configure",
+        "configureDecoder",
+        "encode",
+        "fit",
+        "prepare",
+        "supported",
+        "variants"
+      ],
+      "declaredValues": [
+        "capture",
+        "close",
+        "configure",
+        "configureDecoder",
+        "encode",
+        "fit",
+        "prepare",
+        "supported",
+        "variants"
+      ],
+      "conditions": [
+        "edge-light",
+        "workerd"
+      ]
+    },
+    "./verify": {
+      "runtime": "./dist/verify.mjs",
+      "types": "./types/verify.d.mts",
+      "values": [
+        "configureDecoder",
+        "verify"
+      ],
+      "declaredValues": [
+        "configureDecoder",
+        "verify"
+      ],
+      "conditions": [
+        "edge-light",
+        "node",
+        "workerd"
+      ]
+    },
+    "./vite": {
+      "runtime": "./examples/vite/index.mjs",
+      "types": "./examples/vite/index.d.ts",
+      "values": [
+        "default",
+        "jxl"
+      ],
+      "declaredValues": [
+        "default",
+        "jxl"
+      ]
+    },
+    "./vite/client": {
+      "types": "./examples/vite/client.d.ts",
+      "values": [],
+      "declaredValues": [],
+      "typeOnly": true
+    },
+    "./wasm-modules": {
+      "runtime": "./dist/wasm-modules.mjs",
+      "types": "./types/wasm-modules.d.mts",
+      "values": [
+        "provideWasm"
+      ],
+      "declaredValues": [
+        "provideWasm"
+      ]
+    },
+    "./webpack": {
+      "runtime": "./examples/webpack/index.mjs",
+      "types": "./examples/webpack/index.d.ts",
+      "values": [
+        "default",
+        "jxl",
+        "jxlGenerator",
+        "raw"
+      ],
+      "declaredValues": [
+        "default",
+        "jxl",
+        "jxlGenerator",
+        "raw"
+      ]
+    }
+  },
+  "options": {
+    "capture": [
+      "effort",
+      "fidelity",
+      "maxPixels",
+      "onProgress",
+      "readAs",
+      "signal"
+    ],
+    "capture-complete.fidelity": [
+      "exact",
+      "maxError",
+      "quality"
+    ],
+    "codec.config": [
+      "helpers",
+      "maxPendingBytes",
+      "maxPendingJobs",
+      "maxPixels",
+      "webgpu",
+      "workerFactory",
+      "workerStartupTimeout"
+    ],
+    "codec.helpers": [
+      "count",
+      "memoryBytes"
+    ],
+    "decode": [
+      "applyOrientation",
+      "colorSpace",
+      "components",
+      "extraChannels",
+      "firstFrame",
+      "format",
+      "maxBoxes",
+      "maxDimension",
+      "maxFrames",
+      "maxInputBytes",
+      "maxMetadataBytes",
+      "maxPixels",
+      "maxTotalSamples",
+      "onFrame",
+      "onProgress",
+      "partial",
+      "planes",
+      "region",
+      "renderSpotColors",
+      "signal",
+      "unpremultiplyAlpha"
+    ],
+    "edit": [
+      "allowBufferedFrameEnds",
+      "chunkSize",
+      "compress",
+      "compression",
+      "exif",
+      "extended",
+      "fragmentOrder",
+      "frameStarts",
+      "iccBitLength",
+      "jumb",
+      "level",
+      "maxBoxes",
+      "maxInputBytes",
+      "minorVersion",
+      "xmp"
+    ],
+    "encode": [
+      "effort",
+      "fidelity",
+      "firstRegion",
+      "gainMap",
+      "jpeg",
+      "maxPixels",
+      "onProgress",
+      "progressive",
+      "readAs",
+      "signal",
+      "webgpu"
+    ],
+    "encode.fidelity": [
+      "exact",
+      "quality",
+      "ssimulacra2"
+    ],
+    "format": [
+      "atlas",
+      "atlasMode",
+      "atlasSearch",
+      "baseError",
+      "coefficientOrders",
+      "colorEncoding",
+      "colorSpace",
+      "data",
+      "deltaPredictor",
+      "effort",
+      "extraChannels",
+      "fidelity",
+      "filter",
+      "groupSize",
+      "height",
+      "icc",
+      "iccCompression",
+      "intensityTarget",
+      "intrinsicSize",
+      "level",
+      "lfFrames",
+      "maxColorError",
+      "maxDeltaEntries",
+      "maxDimension",
+      "maxPaletteColors",
+      "maxPixels",
+      "maxTransformBytes",
+      "noise",
+      "onProgress",
+      "orientation",
+      "paletteColors",
+      "paletteMode",
+      "passes",
+      "patches",
+      "predictor",
+      "preserveEdges",
+      "preset",
+      "preview",
+      "progressive",
+      "protectedMask",
+      "quality",
+      "quantization",
+      "quantizationAdjustment",
+      "regions",
+      "screenEffort",
+      "signal",
+      "splines",
+      "squeeze",
+      "toneMapping",
+      "transferFunction",
+      "transforms",
+      "undither",
+      "upsampling",
+      "upsamplingWeights",
+      "weightedPredictor",
+      "width"
+    ],
+    "format.kinds": [
+      "atlas",
+      "channels",
+      "graphics",
+      "hybrid",
+      "layers",
+      "palette",
+      "patch-composition",
+      "patches",
+      "photo",
+      "profile",
+      "splines"
+    ],
+    "inspect": [
+      "maxBoxes",
+      "maxDimension",
+      "maxInputBytes",
+      "maxMetadataBytes",
+      "maxPixels"
+    ],
+    "inspect.details": [
+      "layout",
+      "metadata"
+    ],
+    "jpeg.recompress": [
+      "effort",
+      "gainMap",
+      "maxPixels",
+      "onProgress",
+      "signal"
+    ],
+    "jpeg.restore": [
+      "maxPixels",
+      "onProgress",
+      "signal"
+    ],
+    "metadata.stream": [
+      "chunkSize",
+      "level",
+      "maxBoxes",
+      "maxBytes",
+      "signal"
+    ]
+  },
+  "typeFiles": [
+    "examples/emdash/index.d.ts",
+    "examples/page-rects.d.ts",
+    "examples/svg-jxl.d.ts",
+    "examples/vite/client.d.ts",
+    "examples/vite/index.d.ts",
+    "examples/webpack/index.d.ts",
+    "types/animation.d.mts",
+    "types/capture-complete.d.mts",
+    "types/capture.d.mts",
+    "types/codec/animation-atlas.d.mts",
+    "types/codec/animation.d.mts",
+    "types/codec/channels.d.mts",
+    "types/codec/container-advanced.d.mts",
+    "types/codec/container-stream.d.mts",
+    "types/codec/decode.d.mts",
+    "types/codec/delta-palette.d.mts",
+    "types/codec/graphics.d.mts",
+    "types/codec/hybrid.d.mts",
+    "types/codec/icc.d.mts",
+    "types/codec/index.d.mts",
+    "types/codec/jpeg.d.mts",
+    "types/codec/layers.d.mts",
+    "types/codec/metadata.d.mts",
+    "types/codec/patches.d.mts",
+    "types/codec/photo-advanced.d.mts",
+    "types/codec/photo.d.mts",
+    "types/codec/splines.d.mts",
+    "types/codec/writer.d.mts",
+    "types/decode.d.mts",
+    "types/format.d.mts",
+    "types/hdr.d.mts",
+    "types/jpeg.d.mts",
+    "types/max.d.mts",
+    "types/metadata.d.mts",
+    "types/polyfill-auto.d.mts",
+    "types/polyfill.d.mts",
+    "types/preparation-upload.d.mts",
+    "types/rapier.d.mts",
+    "types/result.d.mts",
+    "types/resumable.d.mts",
+    "types/serve.d.mts",
+    "types/types.d.mts",
+    "types/upload.d.mts",
+    "types/verify.d.mts",
+    "types/wasm-modules.d.mts"
+  ],
+  "typeOptions": {
+    "examples/emdash/index.d.ts#HostLimits": [
+      "cpuLimitMs",
+      "emdash",
+      "hooks",
+      "memoryLimitBytes",
+      "name",
+      "plugins",
+      "storage"
+    ],
+    "examples/svg-jxl.d.ts#SvgJxlOptions": [
+      "cache",
+      "codec",
+      "effort",
+      "fidelity",
+      "onProgress",
+      "quality",
+      "signal",
+      "webgpu"
+    ],
+    "examples/vite/index.d.ts#JxlOptions": [
+      "cache",
+      "data",
+      "effort",
+      "fidelity",
+      "folder",
+      "height",
+      "read",
+      "width"
+    ],
+    "examples/webpack/index.d.ts#JxlOptions": [
+      "beside",
+      "cache",
+      "data",
+      "effort",
+      "errors",
+      "fidelity",
+      "filename",
+      "height",
+      "info",
+      "read",
+      "resourcePath",
+      "rootContext",
+      "warnings",
+      "width"
+    ],
+    "types/animation.d.mts#EncodeOptions": [],
+    "types/capture-complete.d.mts#CaptureCompleteOptions": [
+      "effort"
+    ],
+    "types/codec/animation-atlas.d.mts#AnimationAtlasOptions": [
+      "atlas",
+      "atlasMode",
+      "atlasSearch"
+    ],
+    "types/codec/animation-atlas.d.mts#AtlasSearchOptions": [
+      "maxEntries",
+      "maxPixels",
+      "minUses",
+      "strategy",
+      "tileSize"
+    ],
+    "types/codec/animation.d.mts#AnimationOptions": [
+      "effort",
+      "filter",
+      "lossless",
+      "photo",
+      "progress",
+      "signal"
+    ],
+    "types/codec/channels.d.mts#ChannelOptions": [
+      "colorEncoding",
+      "colorSpace",
+      "effort",
+      "groupSize",
+      "height",
+      "icc",
+      "iccCompression",
+      "intensityTarget",
+      "intrinsicSize",
+      "level",
+      "maxDimension",
+      "maxTransformBytes",
+      "orientation",
+      "passes",
+      "predictor",
+      "preview",
+      "progressive",
+      "quality",
+      "squeeze",
+      "toneMapping",
+      "transferFunction",
+      "transforms",
+      "upsampling",
+      "upsamplingWeights",
+      "weightedPredictor",
+      "width"
+    ],
+    "types/codec/container-advanced.d.mts#ContainerBounds": [
+      "maxBoxes",
+      "maxBytes"
+    ],
+    "types/codec/container-advanced.d.mts#ContainerWriteOptions": [
+      "extended",
+      "level"
+    ],
+    "types/codec/container-advanced.d.mts#ReframeOptions": [
+      "allowBufferedFrameEnds",
+      "chunkSize",
+      "fragmentOrder",
+      "frameStarts",
+      "iccBitLength",
+      "minorVersion"
+    ],
+    "types/codec/container-stream.d.mts#ContainerOptions": [
+      "chunkSize",
+      "maxBoxes",
+      "maxBytes",
+      "signal"
+    ],
+    "types/codec/container-stream.d.mts#ContainerStreamOptions": [
+      "level"
+    ],
+    "types/codec/decode.d.mts#DecodeColorTarget": [
+      "gamma",
+      "primaries",
+      "renderingIntent",
+      "space",
+      "transferFunction",
+      "whitePoint"
+    ],
+    "types/codec/decode.d.mts#DecodeLimits": [
+      "maxBoxes",
+      "maxDimension",
+      "maxFeatureBytes",
+      "maxFeatureWork",
+      "maxFrames",
+      "maxInputBytes",
+      "maxMetadataBytes",
+      "maxModularWork",
+      "maxPixels",
+      "maxRetainedSamples",
+      "maxSamples",
+      "maxTotalSamples"
+    ],
+    "types/codec/decode.d.mts#DecodeOptions": [
+      "applyOrientation",
+      "colorSpace",
+      "components",
+      "extraChannels",
+      "firstFrame",
+      "format",
+      "onFrame",
+      "partial",
+      "planes",
+      "region",
+      "renderSpotColors",
+      "unpremultiplyAlpha"
+    ],
+    "types/codec/delta-palette.d.mts#DeltaPaletteOptions": [
+      "colorSpace",
+      "deltaPredictor",
+      "groupSize",
+      "maxDeltaEntries",
+      "maxPaletteColors",
+      "paletteMode",
+      "screenEffort"
+    ],
+    "types/codec/graphics.d.mts#GraphicsOptions": [
+      "maxColorError",
+      "paletteColors",
+      "preserveEdges",
+      "preset",
+      "protectedMask",
+      "undither"
+    ],
+    "types/codec/hybrid.d.mts#HybridOptions": [
+      "colorSpace",
+      "effort",
+      "orientation",
+      "progressive",
+      "quality",
+      "regions"
+    ],
+    "types/codec/icc.d.mts#ProfileOptions": [
+      "colorEncoding",
+      "effort",
+      "icc",
+      "iccCompression",
+      "level",
+      "toneMapping"
+    ],
+    "types/codec/index.d.mts#EncodeOptions": [
+      "alphaPremultiplied",
+      "bitDepth",
+      "colorSpace",
+      "filter",
+      "icc",
+      "iccCompression",
+      "intensityTarget",
+      "photo",
+      "quality",
+      "sampleFormat",
+      "transferFunction"
+    ],
+    "types/codec/index.d.mts#Limits": [
+      "edge",
+      "pixels"
+    ],
+    "types/codec/jpeg.d.mts#TranscodeOptions": [
+      "effort",
+      "icc",
+      "iccCompression"
+    ],
+    "types/codec/layers.d.mts#LayerOptions": [
+      "preview"
+    ],
+    "types/codec/metadata.d.mts#CompressedMetadataOptions": [
+      "compress",
+      "compression"
+    ],
+    "types/codec/metadata.d.mts#MetadataOptions": [
+      "exif",
+      "jumb",
+      "maxBoxes",
+      "maxBytes",
+      "xmp"
+    ],
+    "types/codec/metadata.d.mts#MetadataReadOptions": [
+      "decompress",
+      "maxBoxes",
+      "maxBytes",
+      "maxDecodedBytes"
+    ],
+    "types/codec/patches.d.mts#PatchCompositionOptions": [
+      "preview"
+    ],
+    "types/codec/patches.d.mts#PatchOptions": [
+      "atlas",
+      "baseError",
+      "colorSpace",
+      "data",
+      "effort",
+      "height",
+      "level",
+      "orientation",
+      "patches",
+      "width"
+    ],
+    "types/codec/photo-advanced.d.mts#AdvancedPhotoOptions": [
+      "coefficientOrders",
+      "extraChannels",
+      "level",
+      "lfFrames",
+      "noise",
+      "orientation",
+      "progressive",
+      "quantization",
+      "transforms",
+      "upsampling",
+      "upsamplingWeights"
+    ],
+    "types/codec/photo.d.mts#PhotoOptions": [
+      "effort"
+    ],
+    "types/codec/splines.d.mts#SplineOptions": [
+      "effort",
+      "filter",
+      "level",
+      "orientation",
+      "quality",
+      "quantizationAdjustment",
+      "splines"
+    ],
+    "types/codec/splines.d.mts#SplineStrokeOptions": [
+      "colorXYB",
+      "quantizationAdjustment",
+      "sigma"
+    ],
+    "types/codec/writer.d.mts#ClusterOptions": [
+      "maxClusters",
+      "newClusterCost"
+    ],
+    "types/codec/writer.d.mts#ImageHeaderOptions": [
+      "alphaPremultiplied",
+      "bitDepth",
+      "colorData",
+      "colorSpace",
+      "exponentBits",
+      "iccData",
+      "intensityTarget",
+      "orientation",
+      "toneData",
+      "transferFunction",
+      "transformData",
+      "xyb"
+    ],
+    "types/codec/writer.d.mts#LosslessOptions": [
+      "shape"
+    ],
+    "types/codec/writer.d.mts#LossyOptions": [
+      "contexts",
+      "large",
+      "palette",
+      "quality",
+      "small",
+      "totals"
+    ],
+    "types/codec/writer.d.mts#LZ77Config": [
+      "lengthConfig",
+      "minLength",
+      "minSymbol"
+    ],
+    "types/codec/writer.d.mts#UintConfig": [
+      "lsb",
+      "msb",
+      "split",
+      "splitToken"
+    ],
+    "types/format.d.mts#ByteDescription": [
+      "alphaPremultiplied",
+      "bitDepth",
+      "colorSpace",
+      "icc",
+      "intensityTarget",
+      "sampleFormat",
+      "transferFunction"
+    ],
+    "types/format.d.mts#FormatOptions": [
+      "effort",
+      "fidelity"
+    ],
+    "types/format.d.mts#KindOptions": [
+      "atlas",
+      "channels",
+      "graphics",
+      "hybrid",
+      "iccCompression",
+      "layers",
+      "palette",
+      "patches",
+      "photo",
+      "profile",
+      "splines"
+    ],
+    "types/hdr.d.mts#HdrOptions": [
+      "maxPixels",
+      "window"
+    ],
+    "types/jpeg.d.mts#RecompressOptions": [
+      "gainMap"
+    ],
+    "types/jpeg.d.mts#SmallerOptions": [
+      "method",
+      "progressive",
+      "quality",
+      "subsampling"
+    ],
+    "types/max.d.mts#EncodeOptions": [
+      "effort"
+    ],
+    "types/metadata.d.mts#PlaceholderOptions": [
+      "format"
+    ],
+    "types/metadata.d.mts#SliceOptions": [
+      "maxBytes",
+      "maxWidth",
+      "scale"
+    ],
+    "types/polyfill.d.mts#PolyfillOptions": [
+      "decode",
+      "document",
+      "force",
+      "maxDecodedBytes",
+      "maxInputBytes",
+      "onError",
+      "probeURL",
+      "root",
+      "rootMargin",
+      "workerFactory",
+      "workers"
+    ],
+    "types/preparation-upload.d.mts#UploadFitOptions": [
+      "effort",
+      "firstRegion",
+      "webgpu"
+    ],
+    "types/preparation-upload.d.mts#UploadVariantsOptions": [
+      "outputs"
+    ],
+    "types/rapier.d.mts#EncodeOptions": [
+      "effort",
+      "fidelity"
+    ],
+    "types/rapier.d.mts#FitOptions": [
+      "effort"
+    ],
+    "types/rapier.d.mts#VariantsOptions": [
+      "effort",
+      "fidelity",
+      "outputs"
+    ],
+    "types/result.d.mts#ResultDescription": [
+      "done",
+      "fidelity",
+      "format",
+      "frame",
+      "height",
+      "largerThanOriginal",
+      "measurements",
+      "originalBytes",
+      "otherDecoders",
+      "readAs",
+      "source",
+      "textMarks",
+      "timing",
+      "transform",
+      "unproved",
+      "usedWebGPU",
+      "width"
+    ],
+    "types/resumable.d.mts#AdvanceOptions": [
+      "budget",
+      "ms",
+      "reads",
+      "verify"
+    ],
+    "types/resumable.d.mts#FinishOptions": [
+      "input",
+      "signal"
+    ],
+    "types/resumable.d.mts#ResumableCaptureCompleteOptions": [],
+    "types/resumable.d.mts#ResumableCaptureOptions": [],
+    "types/resumable.d.mts#ResumableJPEGOptions": [],
+    "types/resumable.d.mts#ResumableOptions": [],
+    "types/resumable.d.mts#ResumableRestoreOptions": [],
+    "types/resumable.d.mts#ResumableUploadOptions": [],
+    "types/resumable.d.mts#ResumableVerificationOptions": [
+      "maxPixels",
+      "parts",
+      "result"
+    ],
+    "types/resumable.d.mts#SavedOptions": [],
+    "types/resumable.d.mts#StartOptions": [
+      "input",
+      "options",
+      "verify"
+    ],
+    "types/serve.d.mts#ServeOptions": [
+      "bytes",
+      "cacheControl",
+      "etag",
+      "fallback",
+      "maxBytes",
+      "maxPixels",
+      "responsive",
+      "signal",
+      "type",
+      "width"
+    ],
+    "types/types.d.mts#AnimationOptions": [
+      "effort",
+      "fidelity",
+      "webgpu"
+    ],
+    "types/types.d.mts#CaptureOptions": [
+      "effort",
+      "fidelity",
+      "readAs"
+    ],
+    "types/types.d.mts#CapturePhotoOptions": [
+      "effort",
+      "exactRects",
+      "fidelity",
+      "photoRects",
+      "rects",
+      "textComplete",
+      "withoutText"
+    ],
+    "types/types.d.mts#CodecConfig": [
+      "count",
+      "helpers",
+      "maxPendingBytes",
+      "maxPendingJobs",
+      "maxPixels",
+      "memoryBytes",
+      "webgpu",
+      "workerFactory",
+      "workerStartupTimeout"
+    ],
+    "types/types.d.mts#DecodeOptions": [],
+    "types/types.d.mts#EncodeOptions": [
+      "effort",
+      "fidelity",
+      "firstRegion",
+      "gainMap",
+      "jpeg",
+      "progressive",
+      "readAs",
+      "webgpu"
+    ],
+    "types/types.d.mts#FitOptions": [
+      "fidelity",
+      "maxBytes"
+    ],
+    "types/types.d.mts#HeaderOptions": [],
+    "types/types.d.mts#InspectOptions": [
+      "decompress",
+      "details"
+    ],
+    "types/types.d.mts#JobOptions": [
+      "maxPixels",
+      "onProgress",
+      "signal"
+    ],
+    "types/types.d.mts#JPEGOptions": [
+      "effort"
+    ],
+    "types/types.d.mts#SampleDescription": [
+      "alphaPremultiplied",
+      "bitDepth",
+      "colorEncoding",
+      "colorSpace",
+      "extraChannels",
+      "icc",
+      "intensityTarget",
+      "orientation",
+      "sampleFormat",
+      "transferFunction"
+    ],
+    "types/types.d.mts#UploadCaptureOptions": [
+      "effort"
+    ],
+    "types/types.d.mts#UploadOptions": [
+      "effort",
+      "fidelity",
+      "gainMap",
+      "jpeg",
+      "maxPixels",
+      "progressive",
+      "readAs"
+    ],
+    "types/types.d.mts#VariantsOptions": [
+      "outputs"
+    ],
+    "types/verify.d.mts#VerifyOptions": [
+      "protection"
+    ]
+  },
+  "errorCodes": [
+    "JXL_CLOSED",
+    "JXL_DECODE",
+    "JXL_DIMENSIONS",
+    "JXL_INPUT",
+    "JXL_INTERNAL",
+    "JXL_IO",
+    "JXL_JPEG",
+    "JXL_LIMIT",
+    "JXL_MEMORY",
+    "JXL_OPTIONS",
+    "JXL_PLATFORM",
+    "JXL_RECONSTRUCTION",
+    "JXL_SETUP",
+    "JXL_TARGET",
+    "JXL_UNSUPPORTED",
+    "JXL_WASM",
+    "JXL_WEBGPU",
+    "JXL_WORKER"
+  ]
+}

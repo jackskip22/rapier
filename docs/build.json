@@ -1,0 +1,3973 @@
+{
+  "markdownSharing": {
+    "modules": [
+      "agent/vendor/markdown-runtime.mjs",
+      "agent/vendor/markdown-plugins.mjs"
+    ],
+    "constructor": {
+      "path": "agent/vendor/markdown-runtime.mjs",
+      "prefix": "// MIT; exact embedded Rapier vendor source (tools/entities-vendor.mjs --write). See NOTICE.txt.\n// One lazy constructor serves named browser/worker imports and the default Node facade.\nlet owned = null;\nexport function markdownItConstructor() {\n  if (!owned) {\nconst exports = {}; const module = {exports};\n",
+      "suffix": "\n    owned = module.exports;\n  }\n  return owned;\n}\n",
+      "bodyBytes": 94470,
+      "bodySha256": "09d16498c075e83b0ba986dab07e83f0850f601f6f7551bd4aaf79d3167f7bc4"
+    },
+    "plugins": {
+      "path": "agent/vendor/markdown-plugins.mjs",
+      "prefix": "// Exact pinned plugin bodies; the caller supplies their runtime context. See NOTICE.txt and markdown-plugins.json.\nexport function createMarkdownPlugins(Math) {\nif (!Math || typeof Math.ceil !== 'function' || typeof Math.random !== 'function') throw new TypeError('Markdown plugins need a Math context.');\nconst root = {};\n{\nconst globalThis = root, window = root, global = root, self = root;\nconst exports = undefined, module = undefined, define = undefined;\n",
+      "suffix": "\n}\nreturn Object.freeze(root);\n}\n",
+      "bodyBytes": 23702,
+      "bodySha256": "78e105dbba1e97275141f92253b776a8261c18e20b78f3bf40a6d22873f6b100"
+    },
+    "upstreamLicenses": 6,
+    "pluginBodies": 8,
+    "sharedBodyBytes": 118172,
+    "replacedSpans": [
+      {
+        "name": "markdown-it-15.0.3.es2022.umd.rapier.min.js",
+        "bytes": 94470,
+        "sha256": "09d16498c075e83b0ba986dab07e83f0850f601f6f7551bd4aaf79d3167f7bc4"
+      },
+      {
+        "name": "markdown-it-task-lists-2.1.1.min.js",
+        "bytes": 2702,
+        "sha256": "4f3b23f41bb3787957da2602fbccc4df0d017928c1fce62583159e096b832a81"
+      },
+      {
+        "name": "markdown-it-footnote-4.0.0.min.js",
+        "bytes": 5624,
+        "sha256": "d6fee58a3b56c5742fa18f3e01f1d317cc99975683ebd39c9195cb2aff0c2e42"
+      },
+      {
+        "name": "markdown-it-mark-4.0.0.min.js",
+        "bytes": 1621,
+        "sha256": "68a50a0e42702e482f403eaa7f36446341313dfa6b4c502bc4f4b689a2caa203"
+      },
+      {
+        "name": "markdown-it-sup-2.0.0.min.js",
+        "bytes": 965,
+        "sha256": "6c81de84d54484f1a37c58277db9cc0a92623253159e360ae99246ff08203236"
+      },
+      {
+        "name": "markdown-it-emoji-3.1.0-light.min.js",
+        "bytes": 6394,
+        "sha256": "9f8f1ddfeec004d6e0e4f707ab5d268a3d8d935aaa7068a19712aaafa58e58bb"
+      },
+      {
+        "name": "markdown-it-abbr-2.0.0.min.js",
+        "bytes": 2419,
+        "sha256": "a8866f434296fbb46e6800bbb5356f2472472b3fd10bd5471951dc48daefdcac"
+      },
+      {
+        "name": "markdown-it-ins-4.0.0.min.js",
+        "bytes": 1601,
+        "sha256": "7a04eeab0d2b25e1d6fe6710ce781710d9d40ac2773cb57ec1f06f2252add11a"
+      },
+      {
+        "name": "markdown-it-deflist-4.0.0.min.js",
+        "bytes": 2376,
+        "sha256": "ac514a9a3e285269b6c0381ec7f6a8488982095e07d2268356d4fb657bf16cd7"
+      }
+    ],
+    "bindingBytes": 250,
+    "bindingSha256": "393384c7d73685b2ba7ab8dfbb1922395b353a5149381d3e258bdeae90de8c80"
+  },
+  "firstPaint": {
+    "key": "be600834ef1625b62f4889f04e938da8fd1f0d27ade791c9c4805aa0fa63a8e3",
+    "current": false
+  },
+  "firstScreen": {
+    "key": "1ddc30y:7638273",
+    "current": false
+  },
+  "phoneBench": {
+    "path": "rapier-bench.html",
+    "bytes": 6897915,
+    "sha256": "ccab3a77c9b2ca003b0224950b78d7799d250ba7e581eacd70696f2eb84fd759",
+    "editorPageSha256": "0e663004f62674d58b9acf2bd5a092bd7e786b24a0dd99ad9c5425b8decc96ed",
+    "spans": [
+      {
+        "element": "rapier-phone-bench-runtime",
+        "name": "rapier-phone-bench.js",
+        "bytes": 5687170,
+        "sha256": "49c106fecef1226f8f74c996f72bae385c8d4200b525b656f61362df451d2c97"
+      }
+    ]
+  },
+  "release": "1.3.12",
+  "builtAt": "2026-12-16T18:23:57.221Z",
+  "node": "v22.23.4",
+  "mode": "release",
+  "packing": "zopfli",
+  "codecs": [
+    "gzip",
+    "brotli"
+  ],
+  "brotli": {
+    "quality": 11,
+    "mode": "text",
+    "lgwin": 22,
+    "dictionary": false
+  },
+  "validation": "JavaScript syntax and source assembly only; no runtime or host verification",
+  "profile": "full",
+  "jxl": {
+    "version": "9.0.0",
+    "source": "21882617e0db0a59b04034a196165f1c2ab8da8f0c3359e17d9b930de25f0e6a",
+    "page": {
+      "jpeg.mjs": {
+        "bytes": 746292,
+        "sha256": "fde87587706a02c70ae2eee065e37447c0fee6deaec0d8cf4f67c474d418d5e3"
+      },
+      "rapier.mjs": {
+        "bytes": 1848515,
+        "sha256": "3bae67f156c866554e358e9774d8e8c65abcdf0d74262f15294aa1cd5ca71221"
+      },
+      "jpeg.browser.mjs": {
+        "bytes": 30799,
+        "sha256": "e6095815fb9dbeb5f447f76f7b3cfa72140a0bddf043edbd8e21e595969493bd"
+      },
+      "rapier.browser.mjs": {
+        "bytes": 52181,
+        "sha256": "662a3d1d4369add33c3239b5673a212f21a20e32fed71d13df2f1b9d8dfb66aa"
+      }
+    },
+    "parts": {
+      "jxlcomplete": {
+        "decode.mjs": {
+          "bytes": 447094,
+          "sha256": "f8e7cad39e4c00ac34a0b92a328ad06d4ea6c6f1488c8589e4bf0baa73d4b704"
+        },
+        "animation.mjs": {
+          "bytes": 2283949,
+          "sha256": "5bd99eea6a9beaf93f17c315c112e69bacf358d5d557dd94a4e886a7c72cd307"
+        },
+        "decode.browser.mjs": {
+          "bytes": 31940,
+          "sha256": "e0f20927d180455cbe71c9281ff5f8e4d43611f2c4fe426e77781d136d128e8b"
+        },
+        "animation.browser.mjs": {
+          "bytes": 77137,
+          "sha256": "1ca20ba1175a113c55a85ea87a8467a549a9adef655e14c01db296aa515f1b85"
+        },
+        "hdr.mjs": {
+          "bytes": 38911,
+          "sha256": "57ad18bcc6a1063d4d8e2c9fa6afb425a5bba316ed6d37c15348b21c3fcc7271"
+        }
+      },
+      "jxlmax": {
+        "max.mjs": {
+          "bytes": 2454468,
+          "sha256": "a84e0110dc3dbb5ed219f695865a1fe07ce0cc08f8ebe8f06aa7ccddb6c823ba"
+        },
+        "max.browser.mjs": {
+          "bytes": 62383,
+          "sha256": "2b0d1e52288d5932b18163917824dbfeee800c3c164d55555bf39e64602201c7"
+        }
+      }
+    }
+  },
+  "profiles": {
+    "reader": {
+      "path": "rapier-reader.html",
+      "bytes": 478693,
+      "sha256": "a6284846b2cb8a8c4c5351673108f2a8f7985163cac1655e425dc45b3dae1c77",
+      "gzip": 461328,
+      "budget": {
+        "warn": 1200000,
+        "refuse": 1250000
+      },
+      "builtAt": "2026-12-16T18:22:25.219Z",
+      "node": "v22.23.4",
+      "mode": "release",
+      "packing": "zopfli",
+      "canonical": true,
+      "parts": {
+        "core": {
+          "raw": 1167675,
+          "gzip": 381657,
+          "base124": 373615
+        },
+        "licenses": {
+          "raw": 134555,
+          "gzip": 38136,
+          "base124": 37289
+        }
+      }
+    },
+    "full": {
+      "path": "rapier.html",
+      "bytes": 2135093,
+      "sha256": "0e663004f62674d58b9acf2bd5a092bd7e786b24a0dd99ad9c5425b8decc96ed",
+      "budget": {
+        "warn": 1800000,
+        "refuse": 2575000
+      },
+      "spans": [
+        {
+          "element": "lib-markdownit",
+          "name": "dompurify-3.4.17.es2024.min.js",
+          "bytes": 28402,
+          "sha256": "71a80fcb398ce9d3b320ac2a9b46ffee2ab9dd0750aaa6a400d1d6b214838d20"
+        },
+        {
+          "element": "lib-markdownit",
+          "name": "turndown-7.2.4.es2024.min.js",
+          "bytes": 10463,
+          "sha256": "3290b5aec1114d1523ca99aef6d5a07e5825cdabd9193fb765186856411cb741"
+        },
+        {
+          "element": "lib-markdownit",
+          "name": "rapier-markdown-binding.js",
+          "bytes": 250,
+          "sha256": "393384c7d73685b2ba7ab8dfbb1922395b353a5149381d3e258bdeae90de8c80"
+        },
+        {
+          "element": "lib-gpu-lexer",
+          "name": "gpu-lexer-0.0.7.js",
+          "bytes": 70806,
+          "sha256": "65a19de8f6f1b19abda6568f9fad98af84502914549879b125c5f7088f505195"
+        },
+        {
+          "element": "rapier-jxl-worker",
+          "name": "jpeg.mjs",
+          "bytes": 746292,
+          "sha256": "fde87587706a02c70ae2eee065e37447c0fee6deaec0d8cf4f67c474d418d5e3"
+        },
+        {
+          "element": "rapier-jxl-worker",
+          "name": "rapier.mjs",
+          "bytes": 1848515,
+          "sha256": "3bae67f156c866554e358e9774d8e8c65abcdf0d74262f15294aa1cd5ca71221"
+        },
+        {
+          "element": "rapier-jxl-worker",
+          "name": "jpeg.browser.mjs",
+          "bytes": 30799,
+          "sha256": "e6095815fb9dbeb5f447f76f7b3cfa72140a0bddf043edbd8e21e595969493bd"
+        },
+        {
+          "element": "rapier-jxl-worker",
+          "name": "rapier.browser.mjs",
+          "bytes": 52181,
+          "sha256": "662a3d1d4369add33c3239b5673a212f21a20e32fed71d13df2f1b9d8dfb66aa"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-products.js",
+          "bytes": 3161,
+          "sha256": "617ac3487645d98d3a98798eb7287a4e751256b0bee7243132b0f5c3e1866f53"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-pro-state.js",
+          "bytes": 1761,
+          "sha256": "6930531d00f333ad03c3b6d77853ca267577e51b79584c36b126a7bddd2d6d8b"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-preferences.js",
+          "bytes": 4077,
+          "sha256": "94ae9d90859728092f011a0f4d9a04545a9dfd886837c2f4724dfb8261d1cbff"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-file-bytes.js",
+          "bytes": 1471,
+          "sha256": "c949a747072ec5d30cd6aa24e01978e7629469de945f264410b354d5550803f3"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-platform.js",
+          "bytes": 147171,
+          "sha256": "e14955ce692adb20362d48f61124db3e984b56c3341a578c360ec3bea243579d"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-bundle-io.js",
+          "bytes": 6436,
+          "sha256": "cd30f20c89c3ebab96648be517c1fa2516bcaa63aecae72a27a55a9fb280f78b"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-bundled-plugins.js",
+          "bytes": 4563,
+          "sha256": "3688c426668f700862471b76d09af6c1ad455f831833076ca1c3e1cd189ca1b4"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-plugin-loader.js",
+          "bytes": 33011,
+          "sha256": "c8b3792ee133ea2b1392033dc202ba722da40957f74bef7a857963cdcef5770a"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-font-subset-plugin.js",
+          "bytes": 813,
+          "sha256": "004396784a4621f26bf690c4de5352963724ca0144f45a84b25b4526ceb68b07"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-parts.js",
+          "bytes": 18200,
+          "sha256": "bd5eb936b0ae8618471771577467e09d8fedb563051c0f82d8c084b24957007d"
+        },
+        {
+          "element": "rapier-styles-runtime",
+          "name": "rapier-factory-fonts.js",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "element": "rapier-styles-runtime",
+          "name": "rapier-styles.json",
+          "bytes": 181340,
+          "sha256": "c54da10701cfbcbe0c98d7e1f67cae6597e9003e887b91a7d8da0ae45776fbee"
+        },
+        {
+          "element": "rapier-styles-runtime",
+          "name": "rapier-first-screen.html",
+          "bytes": 38404,
+          "sha256": "0e7744088f764cc5f326c4222b8204f461b613300c474c1e4213b5677f67fd7e"
+        },
+        {
+          "element": "rapier-codec-runtime",
+          "name": "rapier-codecs.js",
+          "bytes": 119021,
+          "sha256": "0f26c96170d92806b652600f75e0bf4a8da96ad7ca40bd432a744199b6e880ab"
+        },
+        {
+          "element": "rapier-editor-runtime",
+          "name": "rapier-ui.html",
+          "bytes": 176054,
+          "sha256": "8c1c61e0dbae4ede20cff7e8dac812bdea88e757b59ba5a35d5ea37093c41c71"
+        },
+        {
+          "element": "rapier-editor-runtime",
+          "name": "rapier-shared.js",
+          "bytes": 1566490,
+          "sha256": "bea73c8e43a49a37d2b56e053c0e306193695da4b7b7287d203fd2c78f1205d7"
+        },
+        {
+          "element": "rapier-editor-runtime",
+          "name": "rapier-editor.js",
+          "bytes": 1803398,
+          "sha256": "f6ee44061cbe61731dc249d1128bbd481e8bb4c12406ff51b74edfb0453b47ef"
+        }
+      ],
+      "parts": [
+        {
+          "id": "acorn",
+          "file": "rapier-acorn-b0a23b7c0f0f677d.txt",
+          "bytes": 30336,
+          "sri": "Uzm+EJJHjnRWW9OQItE7lbY8cBFAm0IPTPli1V5frsO2+8lEqTS6v0jcvR/18tZr",
+          "scripts": [
+            "editor/acorn-part.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "structure",
+          "file": "rapier-structure-a21d967b5c1235eb.txt",
+          "bytes": 18691,
+          "sri": "T3+Hj0rg4iRqZkX0D4qciWt8kA7ODjSVUh2bvNRJ1tmny5aXfEAsOfVdh/8IF9Em",
+          "scripts": [
+            "editor/structure-worker.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "sheets",
+          "file": "rapier-sheets-321bd949143fb294.txt",
+          "bytes": 20738,
+          "sri": "wTPxfGFxO+1XG0ombzWzeVDm/JIb+EYPhFJv8M66tLOhfA2dBCKnN0qm6ZwHKlrw",
+          "scripts": [
+            "editor/sheets.js",
+            "editor/sheets-plugins.js",
+            "editor/sheets-document.js",
+            "editor/info.js",
+            "editor/feedback.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "document",
+          "file": "rapier-document-a7a4990406bdd1cb.txt",
+          "bytes": 905611,
+          "sri": "kF3I43lovmZ31LnRW45I7KcN2Nh5lVPq4tLjozGOMUHa59TrdG++c7phM9gKkqi5",
+          "scripts": [
+            "editor/document-layout.js"
+          ],
+          "modules": [
+            "interchange/clipboard-pictures.mjs"
+          ],
+          "globals": [
+            "RapierClipboardPictures"
+          ]
+        },
+        {
+          "id": "tables",
+          "file": "rapier-tables-e0bad818f1b6375d.txt",
+          "bytes": 18015,
+          "sri": "BxB35FD8Tqn+BQVkqgPwjJUGcm/DSP79uCWu7w++QP4VESuqQU1Q2n7kDKhQ9No4",
+          "scripts": [
+            "editor/tables.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "paste",
+          "file": "rapier-paste-eeddc5f425a371eb.txt",
+          "bytes": 17692,
+          "sri": "3Uc8xvZNSLY84Q955+3rV2YhGjygfTfpOftJy1dM4PVznIhlwBxPSpm3Zq/Bb4cD",
+          "scripts": [
+            "editor/paste.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "imagetools",
+          "file": "rapier-imagetools-cafbd152c86db278.txt",
+          "bytes": 11890,
+          "sri": "CG07Dlz+7YZ76fgGEGzPlnc5d19Mrc4gahKbqyxyfu/i+xtCsiuvW1ydS6RJgRAY",
+          "scripts": [
+            "interchange/raster.js",
+            "editor/imagetools.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "zoom",
+          "file": "rapier-zoom-23b82029685a667e.txt",
+          "bytes": 4858,
+          "sri": "c/G0znl6EIPErHXmRGx58tizNyuF8/P9YWxvonjhjRCOHGQW7naoszZLcdi2BZKU",
+          "scripts": [
+            "editor/pinch-zoom.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "partshared",
+          "file": "rapier-partshared-500f4c254d748776.txt",
+          "bytes": 45278,
+          "sri": "d5e/Yz4kK6A0UQIHtjrT0E+2Y57rRfxV39Wxj0pzDtmZT2TRivXt3fI73MecUIjf",
+          "scripts": [
+            "editor/shared-glyphs.js",
+            "editor/field-dialog.js"
+          ],
+          "modules": [
+            "draw/edit.mjs",
+            "agent/controls.mjs",
+            "draw/watercolor-order.mjs",
+            "notes/integrity.mjs",
+            "kit/rapier-ledger.mjs",
+            "kit/ledger/merge.mjs",
+            "kit/ledger/text-merge.mjs",
+            "kit/ledger/transport.mjs",
+            "signature/box.mjs",
+            "agent/text-surface.mjs",
+            "jxl/choices.mjs",
+            "editor/document-fonts.mjs",
+            "agent/visual-limits.mjs",
+            "kit/pdf-source-digest.mjs"
+          ],
+          "globals": [
+            "RapierDrawEdit",
+            "RapierWatercolorControls",
+            "RapierNotesIntegrity",
+            "RapierLedger",
+            "RapierSignatureBox",
+            "RapierWatercolorOrder"
+          ]
+        },
+        {
+          "id": "presets",
+          "file": "rapier-presets-f3d36b6196c3fc2e.txt",
+          "bytes": 252852,
+          "sri": "IiyWs6InAEz4xDX3z17NHytzzbA6LYY2GAOHrgqW5hfdqe0lbJZvIRtmwaq9MPdV",
+          "scripts": [
+            "presets/browser.js",
+            "editor/composer.js"
+          ],
+          "modules": [
+            "presets/presets.mjs",
+            "presets/ornaments.mjs",
+            "presets/pins.mjs",
+            "presets/gallery-previews.mjs"
+          ],
+          "globals": [
+            "RapierPresets",
+            "RapierOrnaments",
+            "RapierPins",
+            "RapierGalleryPreviews"
+          ]
+        },
+        {
+          "id": "pen",
+          "file": "rapier-pen-0f3591e6e38de6e4.txt",
+          "bytes": 11442,
+          "sri": "YCTKaGcqaUgmiLtu/E23cthX6TI4z6XTMAVgrCYUy4ee3wLOz77Yc9thbOGWTAR5",
+          "scripts": [
+            "editor/ink-pen.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "drawing",
+          "file": "rapier-drawing-f54f01ad45ebd53c.txt",
+          "bytes": 482771,
+          "sri": "7lQsJfBOHt1gdz5WEsWu7TNXTEDJOFu7QFzY9OjV3PdTEli0qwUFOqFmHEU+NtyD",
+          "scripts": [
+            "draw/flowchart-editor.js",
+            "draw/flowchart-touch.js",
+            "draw/draw-document.js",
+            "draw/draw.js",
+            "draw/effects-tool.js",
+            "draw/liquid-live.js",
+            "draw/copier-live.js",
+            "draw/background-tool.js",
+            "draw/paint-tool.js",
+            "draw/water-tool.js",
+            "draw/water-pro.js",
+            "draw/controls.js",
+            "draw/watercolor-page.js"
+          ],
+          "modules": [
+            "draw/flowchart-edit.mjs",
+            "spec/flowchart-edit.mjs",
+            "draw/flowchart-raise.mjs",
+            "draw/refraction-browser.mjs",
+            "draw/refraction-render.mjs",
+            "draw/liquid-sim.mjs",
+            "draw/edit-snap.mjs",
+            "draw/core-edit.mjs",
+            "draw/letter-previews.mjs",
+            "draw/fit.mjs",
+            "draw/water-video.mjs",
+            "draw/paint.mjs",
+            "draw/paint-pigment.mjs",
+            "draw/paint-pigment-data.mjs",
+            "draw/paint-mix.mjs",
+            "draw/oil-material.mjs",
+            "draw/paint-controls.mjs",
+            "draw/paper.mjs",
+            "draw/brushes.mjs",
+            "draw/agent-paint.mjs",
+            "draw/water.mjs",
+            "draw/water-gpu.mjs",
+            "draw/water-shaders.mjs",
+            "draw/water-materials-k.mjs",
+            "draw/water-paper-field.mjs",
+            "draw/water-contact.mjs",
+            "draw/water-fill.mjs",
+            "draw/paint-layer-encoder.mjs",
+            "draw/paint-gpu.mjs",
+            "draw/paint-gpu-flat.mjs",
+            "draw/paint-gpu-wet.mjs",
+            "draw/oil-gpu.mjs",
+            "draw/oil-brush.mjs",
+            "draw/water-paths.mjs",
+            "draw/stroke-letters.mjs",
+            "draw/paint-worker.mjs",
+            "draw/paint-checkpoint.mjs",
+            "draw/paint-parallel.mjs",
+            "draw/worker-client.mjs",
+            "draw/paint-remote.mjs",
+            "draw/liquid-gpu.mjs",
+            "draw/liquid-worker.mjs",
+            "draw/copier-gpu.mjs",
+            "draw/water-worker.mjs"
+          ],
+          "globals": [
+            "RapierFlowchartEdit",
+            "RapierDrawRefractionPart",
+            "RapierDrawLiquidSim",
+            "RapierDrawEditSnap",
+            "RapierDrawCoreEdit",
+            "RapierDrawLetterPreviews",
+            "RapierDrawFit",
+            "RapierDrawWaterVideo",
+            "RapierDrawPaint",
+            "RapierDrawBrushes",
+            "RapierDrawAgentPaint",
+            "RapierDrawPaintWorker",
+            "RapierDrawPaintRows",
+            "RapierDrawPaintRemote",
+            "RapierDrawLiquid",
+            "RapierDrawLiquidWorker",
+            "RapierDrawCopier",
+            "RapierDrawWater",
+            "RapierDrawWaterWorker",
+            "RapierDrawWaterPaths"
+          ]
+        },
+        {
+          "id": "archive",
+          "file": "rapier-archive-ef183947910c5c22.txt",
+          "bytes": 10823,
+          "sri": "JHpn7WJm/rB2PXjJUwTByfQTrqUilr24Hao5AY/u6eB6f6RkGsB4T3peOt/HzgtN",
+          "scripts": [],
+          "modules": [
+            "images/archive.mjs",
+            "images/openraster.mjs",
+            "notes/zip-reader.mjs",
+            "notes/size-words.mjs",
+            "notes/zip-records.mjs"
+          ],
+          "globals": [
+            "RapierImageArchive",
+            "RapierZipRecords",
+            "RapierZipReader"
+          ]
+        },
+        {
+          "id": "largephoto",
+          "file": "rapier-largephoto-19fb066306ca2da8.txt",
+          "bytes": 17064,
+          "sri": "RLfR6s/x6SbK6yhpW+EgjjZ8U9JjfSWS4NrQubK9hDImqT4a9Jpm4BeEVJ9lY0Hj",
+          "scripts": [
+            "jxl/large-photo.js"
+          ],
+          "modules": [
+            "jxl/large-photo.mjs",
+            "images/heic.mjs"
+          ],
+          "globals": [
+            "RapierLargePhoto",
+            "RapierHeic"
+          ]
+        },
+        {
+          "id": "jxl",
+          "file": "rapier-jxl-591b4595ca56549e.txt",
+          "bytes": 68109,
+          "sri": "IGL/DeSyX26+L94DLXtIWFhsQirE6nWuNMWqjp9Gf9jpk857Epx8mzRJWO/xzGY+",
+          "scripts": [
+            "jxl/crop.js",
+            "jxl/maker.js",
+            "jxl/view.js"
+          ],
+          "modules": [
+            "jxl/convert.mjs",
+            "jxl/png.mjs",
+            "jxl/profile.mjs",
+            "jxl/frames.mjs",
+            "jxl/classify.mjs",
+            "jxl/meta.mjs",
+            "jxl/dng.mjs",
+            "jxl/preview.mjs",
+            "jxl/ultra-hdr.mjs",
+            "jxl/maker.mjs"
+          ],
+          "globals": [
+            "RapierJxlConvert",
+            "RapierJxlMaker"
+          ]
+        },
+        {
+          "id": "convert",
+          "file": "rapier-convert-09c9619239012254.txt",
+          "bytes": 10689,
+          "sri": "EBTENHSktrBX3T1Q6uFAlqlkxWnqXOLjLAyWGstlBfQn6o2C/61IWty+7M70Ss+W",
+          "scripts": [
+            "interchange/convert-import.js",
+            "interchange/convert-view.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "diff",
+          "file": "rapier-diff-db58628cb769df0e.txt",
+          "bytes": 20626,
+          "sri": "Z6y54JgHZwPS3E6XQcKgGg/nBkG9gi1YFtHCsbbUgI3zil7exzgXJKijN4FbjCtn",
+          "scripts": [
+            "editor/diff-view.js"
+          ],
+          "modules": [
+            "agent/diff.mjs",
+            "packages/rapier-diff/restore.mjs",
+            "packages/rapier-diff/review.mjs",
+            "agent/diff-structure.mjs",
+            "packages/rapier-diff/markdown.mjs",
+            "packages/rapier-diff/js.mjs"
+          ],
+          "globals": [
+            "RapierDiff",
+            "RapierDiffStructure"
+          ]
+        },
+        {
+          "id": "review",
+          "file": "rapier-review-dcf5f44f8c348da4.txt",
+          "bytes": 27871,
+          "sri": "MGVRCJAsDfkiQMEOigXNqqCAVbF8MscJwflNkpAD52MCtXmd1IOpExF01Qx/nb6j",
+          "scripts": [
+            "agent/comments-ui.js",
+            "editor/changes-draw.js",
+            "editor/changes.js",
+            "editor/seen-margin.js"
+          ],
+          "modules": [
+            "agent/comments.mjs",
+            "agent/comment-index.mjs",
+            "agent/comment-drafts.mjs"
+          ],
+          "globals": [
+            "RapierComments",
+            "RapierCommentDrafts"
+          ]
+        },
+        {
+          "id": "print",
+          "file": "rapier-print-75617656f2071fa7.txt",
+          "bytes": 21543,
+          "sri": "nBXwc71eyZ7YgK2X5YfRz3M5HTYdCF14aGPynUpFzbLWf0AmlVxongxKJPLQYOlH",
+          "scripts": [
+            "editor/print-part.js"
+          ],
+          "modules": [
+            "kit/render-print.mjs",
+            "kit/pdf-vectors.mjs"
+          ],
+          "globals": [
+            "RapierRenderPrint"
+          ]
+        },
+        {
+          "id": "word",
+          "file": "rapier-word-a6d0acc3cb06160d.txt",
+          "bytes": 96369,
+          "sri": "KSHprxG+JJDw01Ih2iN8pdYGmUNYV/8zEHfvuSCINuAfU00wPir2VsTj4Flh59vN",
+          "scripts": [
+            "editor/word-part.js"
+          ],
+          "modules": [
+            "interchange/docx.mjs",
+            "interchange/docx-fonts.mjs",
+            "kit/render-docx.mjs"
+          ],
+          "globals": [
+            "RapierDocxImport"
+          ]
+        },
+        {
+          "id": "pdf",
+          "file": "rapier-pdf-b6eb2d414e308130.txt",
+          "bytes": 8741,
+          "sri": "bxi9dO07yoYfKZCptMtNC1Xed30gI9ln/mh3JiK/d/E0i5e1hn8L3hpV+s4Nmjns",
+          "scripts": [
+            "interchange/pdf-plugin.js",
+            "interchange/pdf-part.js"
+          ],
+          "modules": [
+            "interchange/pdf.mjs",
+            "interchange/pdf-resources.mjs",
+            "interchange/pdf-source.mjs"
+          ],
+          "globals": [
+            "RapierPdf"
+          ]
+        },
+        {
+          "id": "ocr",
+          "file": "rapier-ocr-9b94fc393fe56d0b.txt",
+          "bytes": 35745,
+          "sri": "tCxP7+Cwrx0wy5Wfo+yOPK2uzBN2ej/nlW7w7PJaRCkd/vIEtlxKhAQ4dLhIl5vU",
+          "scripts": [
+            "images/ocr.js"
+          ],
+          "modules": [
+            "images/ocr.mjs"
+          ],
+          "globals": [
+            "RapierOcr"
+          ]
+        },
+        {
+          "id": "trace",
+          "file": "rapier-trace-70f90c0002363122.txt",
+          "bytes": 30237,
+          "sri": "chntLvQMyDMRIJU7qqyyrCbvcZkACtscig2FmqgyodX/5Jus8UsFOlAuN2WcndwL",
+          "scripts": [
+            "images/svg-trace.js"
+          ],
+          "modules": [
+            "images/svg-trace.mjs",
+            "packages/rapier-tracer/index.mjs"
+          ],
+          "globals": [
+            "RapierSvgTrace"
+          ]
+        },
+        {
+          "id": "diagrams",
+          "file": "rapier-diagrams-b30342167670a6e9.txt",
+          "bytes": 6849,
+          "sri": "mh9/AjE0qVke0ihlVeaGufarQLNRBH49CEcRB/mkRRGqm/Sq8qSNCRJsTnccyH19",
+          "scripts": [
+            "diagrams/view.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "diagramtheme",
+          "file": "rapier-diagramtheme-27f5890e53f2629b.txt",
+          "bytes": 7555,
+          "sri": "7TBHJwV9YEX1QhY6v1uKKuO8AaPMS9WOaCtgQ/fa/y84fvYau7c3spwHTc5w6LPF",
+          "scripts": [],
+          "modules": [
+            "shell/diagram-theme.mjs"
+          ],
+          "globals": [
+            "RapierDiagramTheme"
+          ]
+        },
+        {
+          "id": "jxlcomplete",
+          "file": "rapier-jxlcomplete-964eb7c5b01d5e4a.txt",
+          "bytes": 989416,
+          "sri": "HDZaWRxIRh0X0YUUAz/JBJFKEeN7y32n4D5ref1EYAVDQFH7R9zzHwQuwduhnkwu",
+          "scripts": [
+            "jxl/complete.js"
+          ],
+          "modules": [
+            "family/video-trim.mjs"
+          ],
+          "globals": [
+            "RapierVideoTrim"
+          ]
+        },
+        {
+          "id": "mediabunny",
+          "file": "rapier-mediabunny-db4952012b67cd31.txt",
+          "bytes": 174110,
+          "sri": "+pjv3XacTDq6RVJRTAtKg1mwT4AL/HIegCJcm0M5/cz+UajaBYD1dqJrq8B623JT",
+          "scripts": [
+            "jxl/mediabunny-part.js"
+          ],
+          "modules": [
+            "jxl/mediabunny-reader.mjs"
+          ],
+          "globals": [
+            "RapierMediabunnyReader"
+          ]
+        },
+        {
+          "id": "jxlmax",
+          "file": "rapier-jxlmax-5568f8e827ebe500.txt",
+          "bytes": 853886,
+          "sri": "qGYZDh9mciWSUTp1zIDwxI5p29lDH3sv0hXvVmn8bdPa/MYK1uVLnH4zUj+xu/FF",
+          "scripts": [
+            "jxl/max.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "jxlscene",
+          "file": "rapier-jxlscene-07294ee10300f387.txt",
+          "bytes": 6107,
+          "sri": "Bo2mAkkvdfYUCVT87oW6ll+ic7qsPhtueJ8sw5Ue9vR7TSOU5wUx7bX1AjhwVC8k",
+          "scripts": [
+            "jxl/scene.js"
+          ],
+          "modules": [
+            "jxl/scene.mjs"
+          ],
+          "globals": [
+            "RapierJxlScene"
+          ]
+        },
+        {
+          "id": "jxlexample",
+          "file": "rapier-jxlexample-b5e3946b90186773.txt",
+          "bytes": 2662278,
+          "sri": "awc8pegbiH/ryuaJQCESKwoKWMkWWXE+FfDibbOUjIpkS5Ggb42mEbLjnXWsV3lz",
+          "scripts": [],
+          "modules": [
+            "jxl/example.mjs"
+          ],
+          "globals": [
+            "RapierJxlExample"
+          ]
+        },
+        {
+          "id": "jxlclip",
+          "file": "rapier-jxlclip-d42595b47f322f18.txt",
+          "bytes": 535608,
+          "sri": "YMjfoWQNJThTSHEc21jQ2uh7zhWDrKKqnh5j38vIqwlE0VW6IM5OBDJAKrjC3yLP",
+          "scripts": [],
+          "modules": [
+            "jxl/clip.mjs"
+          ],
+          "globals": [
+            "RapierJxlClip"
+          ]
+        },
+        {
+          "id": "jxlglitch",
+          "file": "rapier-jxlglitch-b84fc7a09045530b.txt",
+          "bytes": 314240,
+          "sri": "IWzcmjHtmq6geZ6BBiy4hyaW+6P2DWYMSfCTMRGI23JLqjY11yQfd1nlrqhCV+ea",
+          "scripts": [
+            "jxl/glitch.js"
+          ],
+          "modules": [
+            "jxl/glitch-ring.mjs"
+          ],
+          "globals": [
+            "RapierJxlGlitchRing"
+          ]
+        },
+        {
+          "id": "jxlbig",
+          "file": "rapier-jxlbig-ce5e6a2c99daa0f0.txt",
+          "bytes": 836633,
+          "sri": "WM0PwhU20LQkkIOxqrtdQXzftbNBi7U7HXiUzemJByQiT8Fb5lqc8zf/v2c7hkyp",
+          "scripts": [],
+          "modules": [
+            "jxl/big.mjs"
+          ],
+          "globals": [
+            "RapierJxlBig"
+          ]
+        },
+        {
+          "id": "mathview",
+          "file": "rapier-mathview-fa56b83292e62223.txt",
+          "bytes": 5553,
+          "sri": "05AmByEGgg2amYBixCHDEz5EyFnE+gV1iZMr7ikvytOlWoStfMgznj+gzOcplMKU",
+          "scripts": [
+            "editor/math-view.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "keystrips",
+          "file": "rapier-keystrips-6b771baab16d25c6.txt",
+          "bytes": 3485,
+          "sri": "Bb/JdvRKC2mMQkxmm6QdFH2iNQQ1EftHyWVHFGGgKF0laYkG7F71QS6p5ylmVmnj",
+          "scripts": [
+            "editor/math-keys.js",
+            "editor/code-keys.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "speech",
+          "file": "rapier-speech-d9cd06c89bd67650.txt",
+          "bytes": 2797,
+          "sri": "S7A5nNuf4xs6iMIKSf7VEKPAnbX5Zzq79X5LdcTO9g/3se+NK04JWKlIQlCMz0Xp",
+          "scripts": [
+            "editor/speech.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "find",
+          "file": "rapier-find-15cf950f89394fb3.txt",
+          "bytes": 11836,
+          "sri": "koP5K5ZXcky7XkdyLh6vXmTbpUl+pR4urj9YaCjCf31mDx3ZiGS32BXqGfAZ7umc",
+          "scripts": [
+            "editor/find-controller.js",
+            "images/picture-find.js"
+          ],
+          "modules": [
+            "images/picture-marks.mjs"
+          ],
+          "globals": [
+            "RapierPictureMarks"
+          ]
+        },
+        {
+          "id": "fonts",
+          "file": "rapier-fonts-83c4b083366a4d84.txt",
+          "bytes": 73900,
+          "sri": "Gb9BlR12K78YHddoMr4KaKhBvqpEjr1ElBuoGchDf1QpgipqIJh/XqJbYMwuJIGV",
+          "scripts": [
+            "editor/font-library.js"
+          ],
+          "modules": [
+            "fonts/sheet.mjs",
+            "fonts/previews.mjs",
+            "fonts/catalog.mjs",
+            "fonts/install.mjs",
+            "draw/font-woff2.mjs",
+            "draw/font-brotli-dictionary.mjs"
+          ],
+          "globals": [
+            "RapierFontSheet",
+            "RapierFontCatalog",
+            "RapierFontInstall",
+            "RapierFontWoff2"
+          ]
+        },
+        {
+          "id": "notes",
+          "file": "rapier-notes-81329dda2408cb36.txt",
+          "bytes": 540980,
+          "sri": "W47fvVoqojSmDAPX1f65zW1038/dzveYeJXXvAVtTSU2wQaNPuZx4NcPozXsgs2Q",
+          "scripts": [
+            "editor/live.js",
+            "notes/notes.js",
+            "notes/todo.js",
+            "notes/library.js",
+            "notes/ocr.js",
+            "notes/recorder.js",
+            "notes/sync-ui.js",
+            "notes/attachments.js"
+          ],
+          "modules": [
+            "notes/model.mjs",
+            "notes/json-custody.mjs",
+            "notes/frontmatter.mjs",
+            "notes/library-window.mjs",
+            "notes/library-reads.mjs",
+            "notes/takeout.mjs",
+            "notes/import.mjs",
+            "notes/zip.mjs",
+            "notes/zip-walk.mjs",
+            "notes/import-attachments.mjs",
+            "notes/links.mjs",
+            "notes/attachments.mjs",
+            "notes/sibling-links.mjs",
+            "notes/host-words.mjs",
+            "notes/audio.mjs",
+            "notes/recording-container.mjs",
+            "notes/restore.mjs",
+            "notes/owner.mjs",
+            "notes/delete-intent.mjs",
+            "notes/trash.mjs",
+            "notes/history.mjs",
+            "notes/merge.mjs",
+            "notes/canonical-merge.mjs",
+            "notes/retention.mjs",
+            "notes/sync-state.mjs",
+            "notes/import-storage.mjs",
+            "notes/import-concurrency.mjs",
+            "notes/recording-files.mjs",
+            "notes/backup-format.mjs",
+            "notes/import-receipt.mjs",
+            "notes/import-characters.mjs",
+            "notes/html-md.mjs",
+            "notes/import-notion.mjs",
+            "notes/import-simplenote.mjs",
+            "notes/import-standardnotes.mjs",
+            "notes/import-joplin.mjs",
+            "notes/import-textbundle.mjs",
+            "notes/import-markdown.mjs",
+            "notes/import-dayone.mjs",
+            "notes/import-roam.mjs",
+            "notes/import-logseq.mjs",
+            "notes/import-pictures.mjs",
+            "notes/import-plan.mjs",
+            "notes/search.mjs",
+            "notes/search-cache.mjs",
+            "notes/search-store.mjs",
+            "notes/import-enex.mjs",
+            "notes/import-html.mjs",
+            "notes/backup.mjs",
+            "notes/backup-set.mjs",
+            "notes/backup-stream.mjs",
+            "notes/backup-folder.mjs",
+            "notes/backup-sink.mjs",
+            "notes/backup-lifecycle.mjs",
+            "notes/android-backup.mjs",
+            "notes/native-store.mjs",
+            "notes/opfs-paths.mjs",
+            "notes/backup-worker.mjs",
+            "notes/opfs-worker.mjs",
+            "notes/opfs-read.mjs",
+            "notes/opfs.mjs",
+            "notes/idb-store.mjs",
+            "notes/workspace-store.mjs",
+            "notes/folder.mjs",
+            "notes/recording.mjs",
+            "notes/locked.mjs",
+            "notes/sync-checkpoint.mjs",
+            "notes/plain-store.mjs",
+            "notes/provider-http.mjs",
+            "notes/todo.mjs",
+            "notes/voice.mjs",
+            "notes/sync-api.mjs",
+            "notes/sync-plain.mjs",
+            "notes/sync-plain-conflicts.mjs",
+            "notes/sync-plain-keys.mjs",
+            "notes/sync-plain-session.mjs",
+            "notes/sync-replica-session.mjs",
+            "notes/sync-replica.mjs",
+            "notes/sync-replica-first-upload.mjs",
+            "notes/sync-created-observation.mjs",
+            "notes/sync-case-rename.mjs",
+            "notes/sync-plain-media.mjs",
+            "notes/plain-wiki-pictures.mjs",
+            "notes/sync-history.mjs",
+            "notes/sync-provider-metadata.mjs",
+            "notes/sync-device.mjs",
+            "notes/plain-stores.mjs",
+            "notes/plain-dropbox.mjs",
+            "notes/plain-drive.mjs",
+            "notes/plain-onedrive.mjs",
+            "notes/plain-poll.mjs",
+            "notes/plain-destination.mjs",
+            "notes/plain-webdav.mjs",
+            "notes/webdav-wire.mjs",
+            "notes/plain-s3.mjs",
+            "notes/s3-wire.mjs",
+            "notes/plain-cloudflare.mjs",
+            "notes/workspace-origin.mjs",
+            "notes/plain-github.mjs",
+            "notes/plain-icloud.mjs",
+            "notes/icloud-auth.mjs",
+            "notes/provider-oauth.mjs",
+            "notes/door-grant-client.mjs",
+            "notes/plain-relay.mjs",
+            "notes/sync-plain-folder.mjs",
+            "notes/plain-folder.mjs",
+            "notes/sync-plain-companion.mjs",
+            "notes/plain-companion.mjs",
+            "notes/sync-provider-session.mjs",
+            "notes/sync-config.mjs",
+            "notes/sync-providers.mjs",
+            "notes/drive-oauth.mjs",
+            "notes/onedrive-oauth.mjs",
+            "notes/dropbox-oauth.mjs",
+            "notes/github-oauth.mjs",
+            "notes/cloud-providers.mjs",
+            "notes/cloudflare-oauth.mjs",
+            "notes/cloudflare-setup.mjs",
+            "notes/drive-picker.mjs",
+            "notes/sync-windows.mjs",
+            "notes/onedrive-share-consent.mjs",
+            "notes/qr-code.mjs",
+            "notes/original-folder/index.mjs",
+            "notes/original-folder/core.mjs",
+            "notes/original-folder/browser.mjs",
+            "notes/original-folder/native.mjs",
+            "notes/original-folder/intake.mjs"
+          ],
+          "globals": [
+            "RapierNotesModel",
+            "RapierNotesLibraryWindow",
+            "RapierNotesLibraryReads",
+            "RapierNotesTakeout",
+            "RapierNotesImportNotion",
+            "RapierNotesImportSimplenote",
+            "RapierNotesImportStandardNotes",
+            "RapierNotesImportJoplin",
+            "RapierNotesImportTextBundle",
+            "RapierNotesImportDayOne",
+            "RapierNotesImportRoam",
+            "RapierNotesImportLogseq",
+            "RapierNotesImport",
+            "RapierNotesImportPictures",
+            "RapierNotesImportReceipt",
+            "RapierNotesImportPlan",
+            "RapierNotesFrontMatter",
+            "RapierNotesLinks",
+            "RapierNotesSearch",
+            "RapierNotesSearchCache",
+            "RapierNotesImportMarkdown",
+            "RapierNotesImportEnex",
+            "RapierNotesImportHtml",
+            "RapierNotesTrash",
+            "RapierNotesHistory",
+            "RapierNotesBackup",
+            "RapierNotesBackupWorker",
+            "RapierNotesOPFSWorker",
+            "RapierNotesOPFS",
+            "RapierNotesIdbStore",
+            "RapierNotesWorkspaceStore",
+            "RapierNotesFolder",
+            "RapierNotesTodo",
+            "RapierNotesAudio",
+            "RapierNotesVoice",
+            "RapierNotesAttachments",
+            "RapierNotesHostWords",
+            "RapierNotesSyncSession",
+            "RapierOriginalFolderCore"
+          ]
+        },
+        {
+          "id": "agent",
+          "file": "rapier-agent-6ae2bcee2fe9c743.txt",
+          "bytes": 197579,
+          "sri": "sJsx2Cq/dunqTG3FZV7mHkAUTfePp88SyhgsL9GmnQ2ubWHtUDiMvbpBa7/i3RBd",
+          "scripts": [
+            "editor/agent-bar.js",
+            "agent/presence.js",
+            "editor/will-popover.js",
+            "agent/browser.js"
+          ],
+          "modules": [
+            "agent/kernel.mjs",
+            "agent/clone-source.mjs",
+            "agent/json-value.mjs",
+            "packages/rapier-diff/summary.mjs",
+            "agent/markdown.mjs",
+            "agent/catalog.mjs",
+            "agent/validate-input.mjs",
+            "agent/page-result.mjs",
+            "agent/operation-contracts.mjs",
+            "agent/visual.mjs",
+            "shell/preferences.mjs",
+            "agent/editor.mjs",
+            "agent/guide.mjs",
+            "agent/paint-undo.mjs",
+            "agent/paint-summary.mjs",
+            "agent/edit-passage.mjs",
+            "agent/material.mjs",
+            "editor/page-rules.mjs",
+            "agent/cursor-motion.mjs",
+            "agent/door-identity.mjs",
+            "editor/custody-bridge.mjs",
+            "editor/live-custody.mjs",
+            "mcp/page-door.mjs",
+            "agent/commit-fence.mjs",
+            "mcp/live-session.mjs",
+            "kernel/live-merge.mjs",
+            "kernel/live-act.mjs",
+            "mcp/editor-keys.mjs",
+            "mcp/live-admission.mjs",
+            "kit/json-utf8-bytes.mjs",
+            "mcp/json-record.mjs",
+            "mcp/custody-wire.mjs",
+            "mcp/custody-recovery.mjs",
+            "agent/checkpoint.mjs",
+            "editor/live-session.mjs",
+            "editor/live-ledger.mjs",
+            "editor/live-private.mjs",
+            "kernel/live-private-wire.mjs",
+            "editor/port-socket.mjs"
+          ],
+          "globals": [
+            "RapierKernel",
+            "RapierAgentCatalog",
+            "RapierAgentEditor",
+            "RapierAgentMarkdown",
+            "RapierAgentVisual",
+            "RapierPageRules",
+            "RapierCursorMotion",
+            "RapierDoorIdentity",
+            "RapierCustodyBridge",
+            "RapierLiveMerge",
+            "RapierLiveSession"
+          ]
+        },
+        {
+          "id": "compare",
+          "file": "rapier-compare-65fbf21b4f662013.txt",
+          "bytes": 18720,
+          "sri": "JOYUKZHNz4zJcK5M4KZsEXfNSq9IYJS8tNG3ZkfMy525XOOV+WbR4SbiU3SWr/HG",
+          "scripts": [
+            "editor/compare-block.js"
+          ],
+          "modules": [
+            "packages/rapier-diff/html.mjs"
+          ],
+          "globals": [
+            "RapierDiffHtml"
+          ]
+        },
+        {
+          "id": "share",
+          "file": "rapier-share-e3669780815d20f3.txt",
+          "bytes": 43360,
+          "sri": "a8M21SVIXHqJGLnc+SArExUpDG65916Chculfy4cKaMGYxk8dqx8TlEz/LL516j3",
+          "scripts": [
+            "editor/share-part.js"
+          ],
+          "modules": [
+            "agent/visual-browser.mjs",
+            "editor/export-worker.mjs",
+            "editor/export-dialect.mjs",
+            "editor/export-fonts.mjs",
+            "draw/font-subset.mjs",
+            "kit/pdf-glyphs.mjs",
+            "kit/render-html-export.mjs",
+            "kit/render-ink.mjs"
+          ],
+          "globals": [
+            "RapierVisualCapture",
+            "RapierExportWorker",
+            "RapierExportDialect",
+            "RapierExportFonts"
+          ]
+        },
+        {
+          "id": "sourceview",
+          "file": "rapier-sourceview-5b07e1ea37536f37.txt",
+          "bytes": 9027,
+          "sri": "9TeQSKcBhZvyiTFPcEaVlX2QMy4b2gDvHFTTrIfPcNz0/UsHOlD0RuxqrH8CbMS+",
+          "scripts": [
+            "editor/heavy-window.js",
+            "editor/source-assets.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "embed",
+          "file": "rapier-embed-26b575709ca74a58.txt",
+          "bytes": 18398,
+          "sri": "3ogq6+9RbxMBxmAGS28shCAv2z3OAMVVo7z9dc5bviiZZ2NOh31zbnjgXDBBRKVc",
+          "scripts": [
+            "editor/embed-part.js"
+          ],
+          "modules": [
+            "packages/rapier-embed/contract.mjs"
+          ],
+          "globals": [
+            "RapierEmbedContract"
+          ]
+        },
+        {
+          "id": "navigator",
+          "file": "rapier-navigator-e1dc82581de2ce47.txt",
+          "bytes": 15415,
+          "sri": "uF5w3W9EnLoVUP6SXH+3DBgz08C8LvgkP/VWVDENkrq1MUiTHauxxOghUx7z1N01",
+          "scripts": [
+            "editor/navigator.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "signature",
+          "file": "rapier-signature-161e2e0526a48e97.txt",
+          "bytes": 57993,
+          "sri": "5qRt9lt+FMhzYBOi5g7RC1R2qXypdjkFjuGbicJdmN4byncjgCiYfJGlHhHSFxT/",
+          "scripts": [
+            "signature/view.js"
+          ],
+          "modules": [
+            "signature/runtime.mjs",
+            "signature/detect.mjs",
+            "signature/pdf-writer.mjs",
+            "signature/links.mjs",
+            "signature/apple.mjs",
+            "signature/microsoft.mjs",
+            "signature/cloudflare.mjs"
+          ],
+          "globals": [
+            "RapierSignatureRuntime"
+          ]
+        }
+      ],
+      "coreHeldPartGlobals": [
+        "RapierDrawOrnaments",
+        "RapierDocxFonts"
+      ],
+      "shakenExports": {
+        "skills/rapier-html/wrap.mjs": [
+          "encodeCarried",
+          "decodeCarried",
+          "pagePreview",
+          "CHOICES",
+          "BASE_PARTS",
+          "carry",
+          "portableNeeds"
+        ],
+        "kit/render-sanitize.mjs": [
+          "createInertHtmlSanitizer",
+          "options"
+        ],
+        "signature/microsoft.mjs": [
+          "MICROSOFT_GRAPH_ORIGIN",
+          "MICROSOFT_SHARES_ORIGIN",
+          "ALLOWED_MICROSOFT_TTL_SECONDS",
+          "ownerTagForMicrosoftSender"
+        ],
+        "packages/rapier-embed/contract.mjs": [
+          "LIMITS",
+          "ASSET_TYPES",
+          "coded",
+          "snapshotSettings",
+          "pickDeviceFile",
+          "assetURL",
+          "assetBytes",
+          "bytesHash"
+        ],
+        "kit/render-html-export.mjs": [
+          "createHtmlExportRenderer"
+        ],
+        "draw/font-subset.mjs": [
+          "fontCharacterMap"
+        ],
+        "packages/rapier-diff/html.mjs": [
+          "reviewCSS",
+          "toReview"
+        ],
+        "editor/live-session.mjs": [
+          "createLiveClient"
+        ],
+        "editor/live-private.mjs": [
+          "openPrivate",
+          "privateInitial"
+        ],
+        "kernel/live-private-wire.mjs": [
+          "PRIVATE_LIVE_LIMITS",
+          "privateJsonBytes"
+        ],
+        "mcp/custody-recovery.mjs": [
+          "RECOVERY_LIMIT",
+          "durableCustody",
+          "custodyRecovery",
+          "recoverFrame"
+        ],
+        "agent/checkpoint.mjs": [
+          "CHECKPOINT_LIMITS"
+        ],
+        "mcp/custody-wire.mjs": [
+          "custodyBytes",
+          "relayable",
+          "validAck"
+        ],
+        "mcp/json-record.mjs": [
+          "contentChunks",
+          "jsonChunks"
+        ],
+        "mcp/live-session.mjs": [
+          "LIVE_PROTOCOL",
+          "LIVE_LIMITS",
+          "LIVE_SESSION_PRUNE",
+          "liveRetireBound",
+          "retiredSessions",
+          "jsonBytes",
+          "preflightLiveEditAck",
+          "LIVE_SOCKET_LIMITS",
+          "PRESENCE_FANOUT_MS"
+        ],
+        "mcp/live-admission.mjs": [
+          "LIVE_FRAME_BUDGET",
+          "LiveFrameAdmission",
+          "admitLiveMessage"
+        ],
+        "mcp/editor-keys.mjs": [
+          "CLIENT_SESSION_PATTERN",
+          "EDITOR_SECRET_CANONICAL_BYTES",
+          "classifyEditorSecret",
+          "editorSecretUsable",
+          "editorSecretKeyMaterial",
+          "editorSecretHmacKey",
+          "mintClientSession",
+          "clientSessionApps",
+          "mintEditorTicket",
+          "verifyEditorTicket"
+        ],
+        "kernel/live-merge.mjs": [
+          "sourceEdits",
+          "mergeThreeWay",
+          "rebaseHistory",
+          "trim"
+        ],
+        "agent/door-identity.mjs": [
+          "deriveInvocationKey",
+          "browserPresence",
+          "validateOrigin",
+          "frameAuthority",
+          "sealForEditor"
+        ],
+        "agent/kernel.mjs": [
+          "showTarget",
+          "REVISION_FORMS",
+          "convertAdmission",
+          "revisionNumber",
+          "admitExportArtifact",
+          "HINTS",
+          "waitTimeout",
+          "documentKind",
+          "serializeJson",
+          "expandJournalDrawingPatch"
+        ],
+        "agent/material.mjs": [
+          "MATERIAL_LIMITS"
+        ],
+        "agent/edit-passage.mjs": [
+          "EDIT_PASSAGE_BYTES",
+          "EDIT_PASSAGE_CONTEXT"
+        ],
+        "agent/guide.mjs": [
+          "INSTRUCTIONS",
+          "GUIDE_RESOURCES",
+          "guideResource",
+          "PROMPTS",
+          "promptResult"
+        ],
+        "agent/catalog.mjs": [
+          "HUMAN_MESSAGE_CODE_POINTS",
+          "WATERCOLOR_CONTROLS",
+          "buildWatercolorControls",
+          "watercolorControls",
+          "RAPIER_WATERCOLOR_LOCKED_ACTS",
+          "ICONS",
+          "withoutNulls",
+          "SET_VIEW_SCHEMA",
+          "SET_PREFERENCES_SCHEMA",
+          "READ_ALOUD_SCHEMA",
+          "COPY_SCHEMA",
+          "OPEN_FILE_SCHEMA",
+          "INSTALL_PLUGIN_SCHEMA",
+          "MARK",
+          "UI_RESOURCE",
+          "GUIDE_TOPICS",
+          "FEEDBACK_MAX_TEXT",
+          "FEEDBACK_MAX_HOST",
+          "FEEDBACK_TOOLS",
+          "FEEDBACK_DESCRIPTION",
+          "CONVERT_QUALITIES",
+          "CONVERT_QUALITY_MIN",
+          "CONVERT_QUALITY_MAX",
+          "CONVERT_EFFORT",
+          "CONVERT_LIMITS",
+          "CONVERT_SIDES",
+          "CONVERT_WORDS",
+          "EDITOR_TOOLS",
+          "HUMAN_OPERATIONS",
+          "HOST_TOOLS",
+          "DOOR_ONLY_TOOLS",
+          "OPEN_WORLD",
+          "HOSTED_CONVERT_WORDS",
+          "mcpDescriptors"
+        ],
+        "agent/openai-host.mjs": [
+          "openaiToolMeta",
+          "openaiResourceMeta"
+        ],
+        "agent/operation-contracts.mjs": [
+          "HUMAN_MESSAGE_CODE_POINTS",
+          "UI_RESOURCE",
+          "SET_VIEW_SCHEMA",
+          "READ_ALOUD_SCHEMA",
+          "COPY_SCHEMA",
+          "OPEN_FILE_SCHEMA",
+          "INSTALL_PLUGIN_SCHEMA",
+          "RESULT_SCHEMA",
+          "MARK",
+          "ICONS",
+          "validateInput"
+        ],
+        "agent/editor.mjs": [
+          "editorHoldable",
+          "validPreference",
+          "editorPreferences"
+        ],
+        "shell/preferences.mjs": [
+          "PREFERENCE_ACCENTS"
+        ],
+        "agent/visual.mjs": [
+          "visualDimensions"
+        ],
+        "version.mjs": [
+          "VERSION",
+          "RELEASE_TAG",
+          "PLUGIN_ORIGIN",
+          "CDN_TAG",
+          "CDN_ORIGIN",
+          "GALLERY_TAG",
+          "GALLERY_ORIGIN",
+          "PUBLISHED_NPM_VERSIONS"
+        ],
+        "agent/validate-input.mjs": [
+          "withoutNulls"
+        ],
+        "agent/page-result.mjs": [
+          "parseReply"
+        ],
+        "agent/markdown.mjs": [
+          "_rapierOutlineHeadingLabel",
+          "_rapierOutlineTrimmedEnd",
+          "_rapierSourcePassagesOf",
+          "_rapierScanSourceHeadings",
+          "markdownBlocks"
+        ],
+        "agent/json-value.mjs": [
+          "escapedPart",
+          "jsonStringParts"
+        ],
+        "notes/original-folder/index.mjs": [
+          "handleStore"
+        ],
+        "notes/original-folder/intake.mjs": [
+          "retained"
+        ],
+        "notes/original-folder/core.mjs": [
+          "decode",
+          "encode",
+          "relativeResource"
+        ],
+        "kit/wiki.mjs": [
+          "WIKI_PREFIX"
+        ],
+        "notes/onedrive-share-consent.mjs": [
+          "SHARE_SCOPE",
+          "SHARE_PENDING_KEY"
+        ],
+        "notes/sync-provider-session.mjs": [
+          "readSyncState",
+          "providerAvailability",
+          "providerSoon",
+          "PLAIN_DETAIL"
+        ],
+        "notes/sync-windows.mjs": [
+          "WINDOWS_REDIRECTS",
+          "WINDOWS_MESSAGES",
+          "windowsFailure",
+          "windowsRequestAllowed",
+          "createWindowsFetch",
+          "createWindowsCustody",
+          "createWindowsSignIn"
+        ],
+        "notes/drive-picker.mjs": [
+          "PICKER_PAGE"
+        ],
+        "notes/cloudflare-setup.mjs": [
+          "RAPIER_SYNC_SCRIPT"
+        ],
+        "notes/cloudflare-oauth.mjs": [
+          "AUTHORIZE_ENDPOINT",
+          "TOKEN_ENDPOINT",
+          "REVOKE_ENDPOINT",
+          "ISSUER",
+          "CODE_CHALLENGE_METHOD",
+          "isOAuthRefusal"
+        ],
+        "notes/cloud-providers.mjs": [
+          "listProviders"
+        ],
+        "notes/sync-providers.mjs": [
+          "providerSoon",
+          "PROVIDER_ORIGINS",
+          "providerConnectOrigins"
+        ],
+        "notes/github-oauth.mjs": [
+          "CALLBACK_URI",
+          "AUTHORIZE_ENDPOINT",
+          "TOKEN_ENDPOINT",
+          "REFRESH_ENDPOINT",
+          "REVOKE_ENDPOINT",
+          "authorizeUrl",
+          "checkedGitHubToken"
+        ],
+        "notes/dropbox-oauth.mjs": [
+          "AUTHORIZE_ENDPOINT",
+          "TOKEN_ENDPOINT",
+          "REVOKE_ENDPOINT"
+        ],
+        "notes/onedrive-oauth.mjs": [
+          "REVOKE_ENDPOINT"
+        ],
+        "notes/sync-plain-folder.mjs": [
+          "folderHandleStore"
+        ],
+        "notes/sync-plain-keys.mjs": [
+          "s3AddressingStyle",
+          "plainKeySettings"
+        ],
+        "notes/plain-relay.mjs": [
+          "publicStorageHost"
+        ],
+        "notes/door-grant-client.mjs": [
+          "DEFAULT_DOOR_ORIGIN"
+        ],
+        "notes/plain-icloud.mjs": [
+          "DEFAULT_ZONE_NAME",
+          "RECORD_TYPE",
+          "CLOUDKIT_ASSET_MAX_BYTES",
+          "recordNameForPath"
+        ],
+        "notes/icloud-auth.mjs": [
+          "CALLBACK_URI",
+          "REVOKE_ENDPOINT",
+          "isAppleSignInUrl",
+          "resolveICloudRegistration",
+          "readICloudPostMessage"
+        ],
+        "notes/plain-github.mjs": [
+          "parseRepositorySlug",
+          "parseGitHubPlace",
+          "gitBlobSha"
+        ],
+        "notes/plain-cloudflare.mjs": [
+          "workspaceOrigin",
+          "cloudflareWorkspaceRecovery"
+        ],
+        "notes/sync-plain-session.mjs": [
+          "PLAIN_PROVIDERS",
+          "plainRecord"
+        ],
+        "notes/sync-history.mjs": [
+          "COARSE_DEVICES",
+          "snapshotLeafName",
+          "parseSnapshotLeaf",
+          "mediaLeafName",
+          "parseMediaLeaf",
+          "formatHistorySnapshot",
+          "formatRemovedSnapshot",
+          "parseHistorySnapshot",
+          "parseRemovedSnapshot",
+          "coalesceVersions",
+          "selectNoteVersions"
+        ],
+        "notes/sync-plain-media.mjs": [
+          "syncPlainMedia"
+        ],
+        "notes/sync-replica.mjs": [
+          "readReplicaCheckpoint",
+          "replicaMediaCopies",
+          "lockReplicaCheckpoint"
+        ],
+        "notes/sync-plain.mjs": [
+          "syncPlainFiles",
+          "memoryPlainStore"
+        ],
+        "notes/folder.mjs": [
+          "applyMetadata",
+          "planFolderRename"
+        ],
+        "notes/provider-http.mjs": [
+          "pinnedURL",
+          "untilAbort"
+        ],
+        "notes/opfs-worker.mjs": [
+          "createOPFSWorker"
+        ],
+        "notes/backup-worker.mjs": [
+          "createBackupWorker"
+        ],
+        "notes/android-backup.mjs": [
+          "androidBackupSource"
+        ],
+        "notes/search-cache.mjs": [
+          "SEARCH_CACHE_LIMITS",
+          "searchCacheRowBytes",
+          "takeSearchCacheProjection"
+        ],
+        "notes/import-plan.mjs": [
+          "IMPORT_LANDING_DEFAULTS"
+        ],
+        "notes/import.mjs": [
+          "IMPORT_SOURCES",
+          "IMPORT_MAX_ENTRIES",
+          "IMPORT_MAX_BYTES",
+          "sourceOf",
+          "sniff",
+          "finalizeImport"
+        ],
+        "notes/import-receipt.mjs": [
+          "IMPORT_RECEIPT_LIMIT",
+          "prepareImportWrite",
+          "verifyImportWrite",
+          "importUndoRows"
+        ],
+        "notes/restore.mjs": [
+          "withBackupManifest",
+          "verifyBackup"
+        ],
+        "notes/owner.mjs": [
+          "folderGeneration"
+        ],
+        "notes/history.mjs": [
+          "sha256",
+          "HISTORY_VERSION",
+          "REASONS",
+          "DIFF_LIMITS",
+          "canonicalAct",
+          "carryCanonical"
+        ],
+        "notes/merge.mjs": [
+          "mergeText",
+          "admitIndex",
+          "assignNoteFilenames",
+          "mergeIndex"
+        ],
+        "notes/zip-walk.mjs": [
+          "ZIP_NESTING_LIMIT"
+        ],
+        "notes/zip.mjs": [
+          "ZIP_METADATA_BYTES",
+          "readZip",
+          "ZIP_IO_BYTES",
+          "zipStored"
+        ],
+        "notes/frontmatter.mjs": [
+          "setProperty"
+        ],
+        "fonts/catalog.mjs": [
+          "FONT_CATALOG_SCHEMA",
+          "FONT_CATALOG_ADDITIONS",
+          "FONT_CATALOG_OWNER",
+          "admitFontPreviewDescriptor"
+        ],
+        "fonts/sheet.mjs": [
+          "FONT_LIBRARY_KINDS",
+          "fontPreviewSvg",
+          "fontLibraryDetail"
+        ],
+        "fonts/previews.mjs": [
+          "admitPreviewPath"
+        ],
+        "family/video-trim.mjs": [
+          "VIDEO_RESOLUTIONS",
+          "VIDEO_TRIM_STEPS",
+          "VIDEO_TRIM_STEP_LABELS",
+          "VIDEO_TRIM_CSS",
+          "VIDEO_TRIM_HOST_CSS",
+          "VIDEO_RESOLUTION_BAR_HTML",
+          "VIDEO_TRIM_SHEET_HTML",
+          "clampTrim",
+          "defaultVideoResolution",
+          "videoDimensions",
+          "formatTrimTimeMs",
+          "parseTrimTime",
+          "trimStepSpeech",
+          "setTrimPlayIcon",
+          "bindTrimTapFill",
+          "bindSheetSwipeDown",
+          "mountVideoResolutionBar",
+          "mountVideoTrimSheet",
+          "createVideoTrimElements",
+          "inspectVideoSource",
+          "videoTrimSource"
+        ],
+        "images/svg-trace.mjs": [
+          "TRACE_MODES",
+          "trace",
+          "traceRgbaToSvg"
+        ],
+        "packages/rapier-tracer/index.mjs": [
+          "TRACE_MODES",
+          "trace",
+          "traceRgbaToSvg"
+        ],
+        "interchange/docx.mjs": [
+          "docxPortableHtml",
+          "WORD_PAGE_LIMIT",
+          "wordPage"
+        ],
+        "kit/render-print.mjs": [
+          "applyPrintCapitals"
+        ],
+        "agent/comment-index.mjs": [
+          "commentBodyDigest"
+        ],
+        "packages/rapier-diff/review.mjs": [
+          "blocks"
+        ],
+        "jxl/maker.mjs": [
+          "androidVideoReader",
+          "videoPlan",
+          "SECONDS",
+          "blit",
+          "mixed",
+          "FADE"
+        ],
+        "jxl/convert.mjs": [
+          "jpegWithoutMetadata",
+          "withoutLocation",
+          "embeddedProfile",
+          "isSrgbProfile",
+          "LARGE_PIXELS",
+          "isLargePhoto",
+          "recommendedSize",
+          "ZIP_BYTES",
+          "ZIP_ENTRIES",
+          "pickWords",
+          "resultOf",
+          "isRgbProfile",
+          "animationColors"
+        ],
+        "jxl/dng.mjs": [
+          "md5",
+          "inspect",
+          "digests"
+        ],
+        "jxl/meta.mjs": [
+          "blankLocation"
+        ],
+        "jxl/frames.mjs": [
+          "FPS",
+          "LONG_SIDE",
+          "SHORT_LONG_SIDE",
+          "SECONDS",
+          "PIXEL_RATE",
+          "videoPlan",
+          "androidVideoReader",
+          "oneAtATime"
+        ],
+        "jxl/large-photo.mjs": [
+          "orientRgba",
+          "inscribedValid"
+        ],
+        "notes/zip-records.mjs": [
+          "dataDescriptor",
+          "zip64Entry",
+          "zipBlob"
+        ],
+        "images/archive.mjs": [
+          "unpackFiles",
+          "parseTextBundle"
+        ],
+        "draw/copier-gpu.mjs": [
+          "copierLattice"
+        ],
+        "draw/liquid-gpu.mjs": [
+          "LIQUID_DYE_PIXELS",
+          "LIQUID_OUTPUT_PIXELS"
+        ],
+        "draw/paint-remote.mjs": [
+          "PAINT_BATCH_LIMIT",
+          "paintDigestMatches",
+          "RemotePaintSurface",
+          "RemotePaintBrush"
+        ],
+        "draw/paint-checkpoint.mjs": [
+          "PAINT_HISTORY_INTERVAL",
+          "PAINT_HISTORY_STROKES"
+        ],
+        "draw/agent-paint.mjs": [
+          "PAINT_REPLAY_MAX_BYTES",
+          "AGENT_PAINT_LIMITS",
+          "configurePaintRasterDecoder",
+          "validatePaintRaster",
+          "portablePaintPNG",
+          "AGENT_PAINT_GRAIN",
+          "AGENT_PAINT_WET",
+          "admitAgentStroke",
+          "agentPaintFrame",
+          "replayPaintPixels",
+          "usePaintRasterPort",
+          "encodePaintRaster",
+          "replayWaterFrames"
+        ],
+        "draw/water-paths.mjs": [
+          "WATER_STROKE_SET_ID",
+          "WATER_LETTER_SETS"
+        ],
+        "draw/oil-gpu.mjs": [
+          "OilGpuStroke",
+          "createOilEngine"
+        ],
+        "draw/paint-gpu-wet.mjs": [
+          "wetSolverWGSL",
+          "warmWetPrograms",
+          "WetEngineGpu",
+          "WetSolverGpu"
+        ],
+        "draw/paint-gpu-flat.mjs": [
+          "FLAT_LANES",
+          "FLAT_RING",
+          "FLAT_PIECE_FLOATS",
+          "FlatRecorder",
+          "FLAT_WGSL",
+          "createFlatEngine"
+        ],
+        "draw/paint-gpu.mjs": [
+          "DAB",
+          "GPU_OPS",
+          "paintSoftwareAdapter",
+          "paintGpuShaderSource"
+        ],
+        "draw/water-gpu.mjs": [
+          "WATER_REFERENCE_TEXEL",
+          "waterPrecisionTest",
+          "waterPositionsWorst",
+          "waterPositionsExactOn"
+        ],
+        "draw/water-materials-k.mjs": [
+          "PAPER_KINDS",
+          "BRUSHES"
+        ],
+        "draw/water-paper-field.mjs": [
+          "WATER_PAPER_PERIOD",
+          "WATER_PAPER_BAND",
+          "paperField",
+          "paperTiled",
+          "paperTile",
+          "paperTileImage",
+          "paperTileListen",
+          "paperTileRequest"
+        ],
+        "draw/paint.mjs": [
+          "PAINT_SIZE_DEFAULTS",
+          "PAINT_DIP_MIN",
+          "PAINT_DIP_MAX",
+          "WET_SETTLE_CELLS",
+          "PAINT_INPUTS",
+          "PaintRng",
+          "rgbToHsv",
+          "hsvToRgb",
+          "rgbToSpectral",
+          "spectralToRgb",
+          "paintProbeCount",
+          "encodePNG"
+        ],
+        "draw/paper.mjs": [
+          "step",
+          "XFER_FRACTION",
+          "MAX_XFER_QUANTITY",
+          "EQUAL_PAINT_CUTOFF",
+          "brushTotals"
+        ],
+        "draw/paint-controls.mjs": [
+          "PAINT_SIZE_DEFAULTS"
+        ],
+        "draw/oil-material.mjs": [
+          "oilWeaveAt",
+          "oilVolumeOf",
+          "oilGrooveOf"
+        ],
+        "draw/paint-pigment.mjs": [
+          "writePaintKM"
+        ],
+        "draw/paint-mix.mjs": [
+          "MIX_STRENGTH",
+          "MIX_KEEP",
+          "MIX_DARKEN",
+          "MIX_CANCEL",
+          "MIX_CANCEL_TOP",
+          "MIX_OPPOSED_FROM",
+          "MIX_OPPOSED_TO",
+          "MIX_OPPOSED_MIN",
+          "MIX_WHEEL",
+          "hueToWheel",
+          "wheelToHue",
+          "oklabToLinear",
+          "mixLab",
+          "mixColor",
+          "mixLinear",
+          "linearToHex"
+        ],
+        "draw/water-video.mjs": [
+          "WATER_VIDEO_MAX_BYTES"
+        ],
+        "draw/fit.mjs": [
+          "fitCandidates"
+        ],
+        "draw/liquid-sim.mjs": [
+          "liquidNoise",
+          "liquidDecay",
+          "liquidWave",
+          "liquidFold",
+          "LIQUID_STILL_SIDE",
+          "liquidSource",
+          "LiquidReference"
+        ],
+        "images/jxl-native.mjs": [
+          "readNativeJXL",
+          "jxlNativeTraits"
+        ],
+        "presets/ornaments.mjs": [
+          "borderSVG"
+        ],
+        "presets/presets.mjs": [
+          "passage"
+        ],
+        "kit/ledger/transport.mjs": [
+          "applyBatch"
+        ],
+        "spec/md-comments.mjs": [
+          "commentBodyDigest"
+        ],
+        "packages/rapier-diff/index.mjs": [
+          "merge"
+        ],
+        "packages/rapier-diff/merge.mjs": [
+          "merge"
+        ],
+        "packages/rapier-diff/tokens.mjs": [
+          "SPACELESS"
+        ],
+        "kit/ledger/data.mjs": [
+          "documentBytes"
+        ],
+        "draw/watercolor-order.mjs": [
+          "WATERCOLOR_CARRIED",
+          "APPS_WATERCOLOR_FREE",
+          "WATERCOLOR_FREE"
+        ],
+        "draw/edit.mjs": [
+          "_rapierDrawReleaseAuthorPaint"
+        ],
+        "agent/markdown-headings.mjs": [
+          "_rapierSourcePassagesOf"
+        ],
+        "notes/personal.mjs": [
+          "canonicalPersonalJson",
+          "personalDigest",
+          "PERSONAL_SETTINGS_ASSET_MAX_BYTES",
+          "personalTick",
+          "admitPersonal",
+          "encodePersonalSettings"
+        ],
+        "draw/edit-core.mjs": [
+          "anchorsFor",
+          "replaceAnchors",
+          "_rapierDrawLocalShapeBBox"
+        ],
+        "draw/flowchart-layout.mjs": [
+          "findFeedbackArcSet",
+          "assignRanksNetworkSimplex"
+        ],
+        "draw/ornaments.mjs": [
+          "ORNAMENT_LIMITS"
+        ],
+        "draw/paint-history.mjs": [
+          "PAINT_REPLAY_MAX_BYTES"
+        ],
+        "draw/water-data.mjs": [
+          "WATER_TIME_MAX_SECONDS",
+          "WATER_HAND_SIZE_MAX"
+        ],
+        "draw/paint-limits.mjs": [
+          "WATER_GPU_MAX_BYTES"
+        ],
+        "draw/water-specialty.mjs": [
+          "waterFinishLight",
+          "WATER_FINISH_LIGHT"
+        ],
+        "draw/water-color.mjs": [
+          "BASIS",
+          "WHITE"
+        ],
+        "draw/water-materials.mjs": [
+          "getPaper",
+          "getBrush",
+          "WATER_TIP_SIZE",
+          "PAPER_WGSL"
+        ],
+        "draw/backgrounds.mjs": [
+          "PAPERS",
+          "TEXTURES",
+          "GLYPH_STYLES",
+          "RAYS_FORMS",
+          "RAILS_FORMS",
+          "BACKGROUND_EASINGS",
+          "hexToOklab",
+          "oklabToRgb",
+          "invertColour"
+        ],
+        "draw/paper-field.mjs": [
+          "WATER_PAPER_MM",
+          "WATER_PAPER_SEED",
+          "WATER_PAPER_LEVELS",
+          "paperTiled",
+          "PAPER_TILE_MAX_BYTES",
+          "paperTileSize",
+          "paperTileColour",
+          "PAPER_TILE_VERSION"
+        ],
+        "draw/effects.mjs": [
+          "fillCopier"
+        ],
+        "draw/letters.mjs": [
+          "LETTER_LIMITS"
+        ],
+        "kit/ledger/source.mjs": [
+          "sourceText"
+        ],
+        "draw/font.mjs": [
+          "FONT_LIMITS",
+          "importFont",
+          "subsetFont"
+        ],
+        "draw/font-format.mjs": [
+          "fontChecksum",
+          "fontCompression"
+        ],
+        "images/header.mjs": [
+          "PICTURE_BYTES",
+          "JPEG_XL_LIMITS",
+          "JPEG_XL_PICTURE_LIMITS",
+          "codecError",
+          "byteView",
+          "boundedDimensions"
+        ],
+        "images/jxl/v7/metadata.mjs": [
+          "inspect",
+          "edit",
+          "sourceMetadata",
+          "placeholder",
+          "slice",
+          "stream"
+        ],
+        "images/jxl/v7/source-metadata.mjs": [
+          "sourceMetadata"
+        ],
+        "images/jxl/v7/inspect-edit.mjs": [
+          "inspect",
+          "edit"
+        ],
+        "images/jxl/v7/source-header.mjs": [
+          "isSourceHeader",
+          "inspectSource"
+        ],
+        "images/jxl/jfif.mjs": [
+          "ZIGZAG",
+          "jpegError",
+          "CERTIFIED_SCANS",
+          "profileSpace",
+          "namedEncoding",
+          "profileIntent",
+          "parseJPEG",
+          "parseJPEGSteps",
+          "admitScan",
+          "groupRows",
+          "openScanBands"
+        ],
+        "images/jxl/jpeg-color.mjs": [
+          "jpegYCbCr"
+        ],
+        "images/jxl/jpeg-tables.mjs": [
+          "ZIGZAG",
+          "jpegError"
+        ],
+        "images/jxl/v7/header-intent.mjs": [
+          "lossyProfileEncoding",
+          "sRGBWithIntent",
+          "withRenderingIntent",
+          "sourceColor"
+        ],
+        "images/jxl/jxl-size.mjs": [
+          "invalidJPEGData",
+          "requireJPEG",
+          "JxlBits",
+          "readSize"
+        ],
+        "images/jxl/png-chunks.mjs": [
+          "inflate",
+          "inflateRows",
+          "crc32",
+          "pngColourStatement",
+          "PNG_CHANNELS",
+          "pngWalk"
+        ],
+        "images/jxl/exif-orientation.mjs": [
+          "exifOrientation"
+        ],
+        "images/jxl/v7/container.mjs": [
+          "capture",
+          "read",
+          "write",
+          "inspect",
+          "repack",
+          "edit"
+        ],
+        "images/jxl/container-advanced.mjs": [
+          "readContainer",
+          "readContainerSteps",
+          "containerBoxHeader",
+          "inspectContainer",
+          "reframeContainer",
+          "frameIndexPayload",
+          "withFrameIndex",
+          "readFrameIndex",
+          "gainMapPayload",
+          "withGainMap",
+          "readGainMap"
+        ],
+        "images/jxl/container-read.mjs": [
+          "invalid",
+          "fourcc",
+          "record",
+          "uint",
+          "limit",
+          "boxLimit",
+          "bounded",
+          "byteArray",
+          "joinBytes",
+          "containerStart",
+          "containerNext",
+          "containerSignature",
+          "scanContainer",
+          "readContainer",
+          "readContainerSteps"
+        ],
+        "images/jxl/icc-write.mjs": [
+          "writeLength",
+          "lzICC",
+          "fastICC",
+          "prepareICC",
+          "prepareICCSteps",
+          "iccSpace",
+          "headerOf",
+          "writeImageHeader",
+          "withProfileHeader"
+        ],
+        "images/jxl/icc-transform.mjs": [
+          "P3_TRANSFORM",
+          "linearFromTransformPlanes",
+          "profileTransform",
+          "profileTransformSteps",
+          "linearSrgbProfile",
+          "encodingSpace",
+          "spaceTransform",
+          "profileFields",
+          "lutSamples"
+        ],
+        "images/jxl/color-transform.mjs": [
+          "linearFromTransformPlanes",
+          "P3_TRANSFORM",
+          "REC2020_TRANSFORM",
+          "adaptedTransform",
+          "ln",
+          "power",
+          "OPSIN",
+          "inverse",
+          "times",
+          "SRGB_CURVE"
+        ],
+        "images/jxl/xyb-space.mjs": [
+          "toLinearSrgb",
+          "matrixTimes",
+          "NAMED",
+          "BRADFORD",
+          "apply",
+          "xyz",
+          "rgbToXyz"
+        ],
+        "images/jxl/screen-lz77.mjs": [
+          "screenLZ77",
+          "screenResiduals",
+          "screenMatches",
+          "screenModel"
+        ],
+        "images/jxl/kernel-hooks.mjs": [
+          "kernelHooks",
+          "ensured",
+          "missing",
+          "holdEntropy",
+          "releaseEntropy",
+          "declined"
+        ],
+        "images/jxl/capture-wasm-error.mjs": [
+          "wasmRefused",
+          "wasmRequired"
+        ],
+        "images/jxl/modular.mjs": [
+          "setUiTinyTree",
+          "ZERO_PREDICTOR",
+          "AVERAGE_PREDICTOR",
+          "GRADIENT_PREDICTOR",
+          "PREDICTOR",
+          "MIN_RUN_SYMBOL",
+          "MIN_RUN_LENGTH",
+          "RUN_CONFIG",
+          "LZ77",
+          "RESIDUAL_CONFIG",
+          "ALPHABET",
+          "leaf",
+          "split",
+          "intervals",
+          "channelTree",
+          "treeDepth",
+          "writeTree",
+          "writeTransform",
+          "writeModularHeader",
+          "streamTree",
+          "writeChannelHistograms"
+        ],
+        "images/jxl/color-info.mjs": [
+          "inspectICC",
+          "prepareColorEncoding",
+          "prepareToneMapping"
+        ],
+        "images/jxl/metadata.mjs": [
+          "withMetadata",
+          "readMetadata",
+          "withCompressedMetadata",
+          "METADATA_DECODED_BYTES",
+          "readMetadataAsync"
+        ],
+        "images/jxl/brotli-dictionary.mjs": [
+          "brotliDictionary",
+          "prepareBrotliDictionary"
+        ],
+        "images/jxl/brotli-compress.mjs": [
+          "compressBrotli",
+          "compressBrotliSteps"
+        ],
+        "images/jxl/brotli-read.mjs": [
+          "INSERT_BITS",
+          "COPY_BITS",
+          "INSERT_GROUP",
+          "COPY_GROUP",
+          "INSERT_BASE",
+          "COPY_BASE",
+          "literalContext",
+          "brotliReader",
+          "decompressBrotli",
+          "decompressBrotliSteps"
+        ],
+        "images/jxl/host-memory.mjs": [
+          "hostMemory"
+        ],
+        "images/jxl/population-bits.mjs": [
+          "populationBits"
+        ],
+        "images/jxl/jpeg-kernels.mjs": [
+          "jpegKernels",
+          "compileJpegKernels",
+          "capJpegKernels",
+          "retireJpegKernels",
+          "releaseJpegKernels"
+        ],
+        "images/jxl/kernel-call.mjs": [
+          "U8",
+          "I8",
+          "U16",
+          "I16",
+          "U32",
+          "I32",
+          "F32",
+          "F64",
+          "U8C",
+          "align16",
+          "rows2d",
+          "rowsOut",
+          "lay",
+          "drainBits",
+          "into",
+          "both",
+          "rect",
+          "out",
+          "outUpTo",
+          "room",
+          "made",
+          "kernelCaller",
+          "BAND",
+          "partOut",
+          "bands",
+          "kernelCall"
+        ],
+        "images/jxl/prefix.mjs": [
+          "codeLengths",
+          "canonicalCodes",
+          "buildCode",
+          "priceCode",
+          "compactCode",
+          "priceCodeStats",
+          "prefixHeaderInfo",
+          "prefixCodeBits",
+          "writePrefixCode",
+          "prefixCodeHeaderBits",
+          "uintConfig",
+          "writeUintConfig",
+          "hybridToken",
+          "countToken",
+          "writeHybrid",
+          "smallCoding",
+          "setSmallCoding",
+          "setSmallMap",
+          "hasSmallMap",
+          "jobSmall",
+          "setJobSmall",
+          "priceContextMap",
+          "writeContextMap",
+          "writeCodedContextMap",
+          "writeHistograms",
+          "moveToFront"
+        ],
+        "images/jxl/jpeg-general-rows-bytes.mjs": [
+          "JPEG_GENERAL_ROWS"
+        ],
+        "images/jxl/jpeg-kernels-bytes.mjs": [
+          "JPEG_KERNELS"
+        ],
+        "images/jxl/kernel-runtime.mjs": [
+          "kernelsSupported",
+          "kernelModule",
+          "compileKernels",
+          "SH_ARGS",
+          "SH_LOG2",
+          "SH_SYM",
+          "SH_LOGLEN",
+          "SH_REPEATS",
+          "SH_FREQS",
+          "SH_SCRATCH",
+          "SH_BEST",
+          "SHAPE_END",
+          "kernelInstance",
+          "kernelFlat",
+          "arenaHolder",
+          "dropHolder",
+          "takeArena",
+          "heldExports",
+          "ARENA_FLOOR",
+          "markArena",
+          "ARENA_LIMIT",
+          "arenaEnd",
+          "allocArena",
+          "allocArenaTo",
+          "arenaHandle",
+          "allocPlaneTrio",
+          "setArenaBusy",
+          "retireKernels",
+          "shrinkSharedKernels",
+          "growMemory",
+          "growArena",
+          "tryGrowArena"
+        ],
+        "images/jxl/wasm-modules.mjs": [
+          "provideWasm",
+          "configureModules",
+          "seedModules",
+          "suppliedWasm",
+          "hasWasmModule",
+          "UNPROVIDED",
+          "wasmFailure",
+          "compileWasm"
+        ],
+        "images/jxl/wasm-text.mjs": [
+          "KEY",
+          "storedWasmByte",
+          "storedWasmText"
+        ],
+        "images/jxl/kernels-bytes.mjs": [
+          "SIMD_PROBE"
+        ],
+        "images/jxl/call-scope.mjs": [
+          "withinCall",
+          "withinPicture",
+          "dropTransientPools",
+          "dropPreRebuildPools",
+          "deferRetirement",
+          "withArenaLease"
+        ],
+        "images/jxl/memory-device.mjs": [
+          "WHOLE",
+          "BAND_PIXELS",
+          "COMPACT_WHOLE",
+          "largePhoto",
+          "BANDED_LIMITS",
+          "bandRows",
+          "WHOLE_BYTES",
+          "wholeBudget",
+          "RETAINED_BYTES",
+          "BANDED_BYTES",
+          "ONE_PLANE_BYTES",
+          "BAND_CACHE_BYTES",
+          "retainsWhole",
+          "uploadCacheBudget",
+          "keepsSplitTokens",
+          "nodeMemoryBudget",
+          "smallHost",
+          "coldRealm",
+          "bandRetainCap",
+          "smallHostCountsOn",
+          "smallHostCounts",
+          "smallHostRoom",
+          "admitSmallHost"
+        ],
+        "images/jxl/v7/edit-changes.mjs": [
+          "METADATA",
+          "FRAMING",
+          "BOUNDS",
+          "admitEdit"
+        ],
+        "images/jxl/progressive-slice.mjs": [
+          "placeholder",
+          "slice"
+        ],
+        "images/jxl/vardct-transforms.mjs": [
+          "NAMES",
+          "WIDTHS",
+          "HEIGHTS",
+          "TABLES",
+          "TRANSFORMS"
+        ],
+        "images/jxl/decode-icc-admission.mjs": [
+          "iccProfileLimit",
+          "admitDecodedICC",
+          "admitDecodedICCSteps"
+        ],
+        "images/jxl/v7/bytes.mjs": [
+          "typedName",
+          "typedFields",
+          "arrayBufferBytes",
+          "liveView",
+          "encodedByteLength",
+          "admitSignature",
+          "copyBytes"
+        ],
+        "images/jxl/container-stream.mjs": [
+          "containerChunks",
+          "withContainer",
+          "streamContainer"
+        ],
+        "images/jxl/framing.mjs": [
+          "BLEND_MODES",
+          "readImageSize",
+          "codestreamLevel",
+          "readImageHeader",
+          "codestreamOf",
+          "readFrames",
+          "readStill",
+          "copyBits",
+          "writeStillImageHeader",
+          "writeStillFrame",
+          "writeLFFrameHeader",
+          "writeAnimatedImageHeader",
+          "writeAnimatedFrame",
+          "writeRetimedHeader",
+          "writeRetimedFrame",
+          "metadataKey",
+          "compositionMetadataKey",
+          "frameStarts"
+        ],
+        "images/jxl/frame.mjs": [
+          "GROUP_DIM",
+          "DC_GROUP_DIM",
+          "GROUP_TOKENS",
+          "writeSizeHeader",
+          "writeHeaderFields",
+          "fullFrame",
+          "writeModularFrameHeader",
+          "writeFrameHeaderEnd",
+          "varDCTSectionCount",
+          "writeTOC",
+          "groupLayout",
+          "groupRect",
+          "groupPass",
+          "addCounts",
+          "finishSections",
+          "assembleCodestream",
+          "codestreamFromParts",
+          "assembleByteSections"
+        ],
+        "images/jxl/v7/inspect.mjs": [
+          "firstFrameNoise",
+          "boundedHeader",
+          "boundedHeaderSteps",
+          "headerSource"
+        ],
+        "images/jxl/decode-header.mjs": [
+          "power2",
+          "overLimit",
+          "readDecodeFrameHeader",
+          "readDecodeTOC"
+        ],
+        "images/jxl/v7/header-fields.mjs": [
+          "publicFrameFields",
+          "publicDecoded"
+        ],
+        "images/jxl/decode-icc.mjs": [
+          "context",
+          "readICCSteps",
+          "decodeICC",
+          "decodeICCSteps"
+        ],
+        "images/jxl/icc-profile.mjs": [
+          "inspectICC",
+          "inspectICCSteps",
+          "predictICCPlan",
+          "predictICCPart",
+          "predictICC",
+          "iccContextOf"
+        ],
+        "images/jxl/decode-entropy.mjs": [
+          "readPrefixSymbol",
+          "readPrefixCode",
+          "readUintConfig",
+          "readContextMap",
+          "readEntropyModelSteps",
+          "entropyStream",
+          "modelSizes",
+          "writeModel",
+          "windowBytes",
+          "writeBlock",
+          "streamSizes",
+          "STREAM_BLOCK_BYTES",
+          "HISTORY_BYTES",
+          "syncStream",
+          "readPermutation"
+        ],
+        "images/jxl/decode-tables.mjs": [
+          "float16Bits",
+          "QUANT_FIELD_MAX",
+          "COEFF_FREQ_CONTEXT",
+          "COEFF_NUM_NONZERO_CONTEXT",
+          "reverseAlias"
+        ],
+        "images/jxl/bits.mjs": [
+          "LITTLE_ENDIAN",
+          "BitWriter",
+          "complete",
+          "scaled",
+          "packSigned",
+          "floorLog2",
+          "float16Bits",
+          "FRAME_SIZE"
+        ],
+        "images/jxl/container.mjs": [
+          "EXIF",
+          "XML",
+          "JUMBF",
+          "boxHeader",
+          "fileHeader",
+          "boxWords",
+          "boxCursor",
+          "nextBox",
+          "endBoxes",
+          "boxes",
+          "containerBoxesSteps",
+          "withJPEGReconstruction",
+          "jpegReconstruction",
+          "jpegReconstructionSteps"
+        ],
+        "images/jxl/step-journal.mjs": [
+          "SAVED",
+          "JOURNAL",
+          "JOURNAL_FILE",
+          "JOIN",
+          "FACTS",
+          "journalFact",
+          "journalRequest",
+          "journalNext",
+          "journalJoin",
+          "journalTool",
+          "journalDone",
+          "journaling",
+          "hasActiveJournal",
+          "journalInputScope",
+          "plainJournal",
+          "unit",
+          "PASSED",
+          "carried",
+          "stage",
+          "journalProtocol",
+          "journaled",
+          "Unread",
+          "readAll",
+          "readEach",
+          "lazySource",
+          "lazyValue",
+          "unread",
+          "tiledBytes",
+          "unreadPath",
+          "joinedBytes",
+          "sliceBytes",
+          "encodeValue",
+          "decodeValue"
+        ],
+        "images/jxl/decode-bits.mjs": [
+          "TRUNCATED",
+          "requireSize",
+          "uint32View"
+        ],
+        "images/jxl/v7/options-table.mjs": [
+          "KIND_FN",
+          "KIND_BOOL",
+          "KIND_SIGNAL",
+          "KIND_ENUM",
+          "KIND_INT",
+          "KIND_NUM",
+          "KIND_REFUSE",
+          "FN_RULE",
+          "BOOL_RULE",
+          "SIGNAL_RULE",
+          "POS_INT_RULE",
+          "POS_SAFE_RULE",
+          "NONNEG_INT_RULE",
+          "READ_AS_RULE",
+          "READ_AS_DOOR_RULE",
+          "WEBGPU_RULE",
+          "WEBGPU_CONFIG_RULE",
+          "FULL_MODULE_WORDS",
+          "EFFORT_9_RULE",
+          "EFFORT_RAPIER_RULE",
+          "EFFORT_10_RULE",
+          "QUALITY_RULE",
+          "FINITE_RULE",
+          "MAX_ERROR_RULE",
+          "ENCODE_TABLE",
+          "ENCODE_FEATURES_TABLE",
+          "ENCODE_DOOR_TABLE",
+          "CAPTURE_TABLE",
+          "CAPTURE_RECTS_TABLE",
+          "CAPTURE_DOOR_TABLE",
+          "VARIANT_OUTPUT_TABLE",
+          "SMALLER_TABLE",
+          "CODEC_CONFIG_TABLE",
+          "INPLACE_QUEUE_TABLE",
+          "HELPER_TABLE",
+          "DECODE_TABLE",
+          "admitUnknown",
+          "admitTable"
+        ],
+        "images/jxl/v7/primitives.mjs": [
+          "abortError",
+          "PIXELS",
+          "filePassed",
+          "unknownOption",
+          "unreadInput",
+          "preparedAlone",
+          "lostBlank",
+          "LOST",
+          "gpuDrawn",
+          "proveRead",
+          "isBlob",
+          "plainView",
+          "plainCopy",
+          "isCaller",
+          "callers",
+          "check",
+          "blobHead",
+          "blobBytes",
+          "abortable",
+          "progressOf",
+          "object",
+          "OPTION_SYMBOLS",
+          "optionSymbol",
+          "rejectOptionSymbols",
+          "snapshotArray",
+          "dimensions",
+          "JPEG_ELSEWHERE",
+          "NO_JPEG",
+          "pixelLimit",
+          "bytes",
+          "webgpuSetting",
+          "admitKeys",
+          "callHooks",
+          "bounded",
+          "admitGifStructure",
+          "isGifMime",
+          "isGifTaggedOrMagic"
+        ],
+        "images/jxl/admit.mjs": [
+          "fault",
+          "LIMITS",
+          "FRAMES",
+          "checkInteger",
+          "admitOptions",
+          "admitEdge",
+          "admitStillFrames",
+          "admitFrameCount",
+          "admitPixels",
+          "admitOutputSize",
+          "answer",
+          "guard",
+          "job",
+          "admitPhotoFilter"
+        ],
+        "images/jxl/fault.mjs": [
+          "abortError",
+          "abortReason",
+          "hostShort",
+          "captureRefused"
+        ],
+        "images/jxl/color-signal.mjs": [
+          "signalSpace",
+          "signalFields",
+          "exactSignal",
+          "isSignal"
+        ],
+        "images/jxl/v7/node-floor.mjs": [
+          "oldNode"
+        ],
+        "agent/will.mjs": [
+          "terminatorWidth"
+        ],
+        "spec/html-blocks.mjs": [
+          "HTML_ELEMENTS"
+        ]
+      },
+      "unreadModules": [
+        "images/jxl/color-signal.mjs",
+        "images/jxl/step-journal.mjs",
+        "images/jxl/frame.mjs",
+        "images/jxl/framing.mjs",
+        "images/jxl/container-stream.mjs",
+        "images/jxl/decode-icc-admission.mjs",
+        "images/jxl/vardct-transforms.mjs",
+        "images/jxl/progressive-slice.mjs",
+        "images/jxl/v7/edit-changes.mjs",
+        "images/jxl/jpeg-kernels-bytes.mjs",
+        "images/jxl/jpeg-general-rows-bytes.mjs",
+        "images/jxl/prefix.mjs",
+        "images/jxl/kernel-call.mjs",
+        "images/jxl/population-bits.mjs",
+        "images/jxl/host-memory.mjs",
+        "images/jxl/brotli-compress.mjs",
+        "images/jxl/brotli-dictionary.mjs",
+        "images/jxl/color-info.mjs",
+        "images/jxl/modular.mjs",
+        "images/jxl/capture-wasm-error.mjs",
+        "images/jxl/kernel-hooks.mjs",
+        "images/jxl/screen-lz77.mjs",
+        "images/jxl/xyb-space.mjs",
+        "images/jxl/color-transform.mjs",
+        "images/jxl/icc-transform.mjs",
+        "images/jxl/icc-write.mjs",
+        "images/jxl/container-read.mjs",
+        "images/jxl/container-advanced.mjs",
+        "images/jxl/v7/container.mjs",
+        "images/jxl/exif-orientation.mjs",
+        "images/jxl/png-chunks.mjs",
+        "images/jxl/jxl-size.mjs",
+        "images/jxl/v7/header-intent.mjs",
+        "images/jxl/jpeg-tables.mjs",
+        "images/jxl/jpeg-color.mjs",
+        "images/jxl/jfif.mjs",
+        "images/jxl/v7/source-header.mjs",
+        "images/jxl/v7/inspect-edit.mjs",
+        "images/jxl/v7/source-metadata.mjs",
+        "packages/rapier-diff/merge.mjs",
+        "version.mjs",
+        "agent/openai-host.mjs",
+        "images/jxl/jpeg-kernels.mjs",
+        "images/jxl/metadata.mjs",
+        "images/jxl/kernel-runtime.mjs",
+        "images/jxl/brotli-read.mjs",
+        "images/jxl/brotli-dictionary-word.mjs",
+        "images/jxl/memory-device.mjs",
+        "images/jxl/call-scope.mjs",
+        "images/jxl/kernels-bytes.mjs",
+        "images/jxl/wasm-modules.mjs",
+        "images/jxl/brotli-transforms.mjs",
+        "images/jxl/wasm-text.mjs",
+        "images/jxl/build-version.mjs",
+        "images/jxl/wasm-interfaces.mjs"
+      ],
+      "jxl": {
+        "version": "9.0.0",
+        "source": "21882617e0db0a59b04034a196165f1c2ab8da8f0c3359e17d9b930de25f0e6a",
+        "page": {
+          "jpeg.mjs": {
+            "bytes": 746292,
+            "sha256": "fde87587706a02c70ae2eee065e37447c0fee6deaec0d8cf4f67c474d418d5e3"
+          },
+          "rapier.mjs": {
+            "bytes": 1848515,
+            "sha256": "3bae67f156c866554e358e9774d8e8c65abcdf0d74262f15294aa1cd5ca71221"
+          },
+          "jpeg.browser.mjs": {
+            "bytes": 30799,
+            "sha256": "e6095815fb9dbeb5f447f76f7b3cfa72140a0bddf043edbd8e21e595969493bd"
+          },
+          "rapier.browser.mjs": {
+            "bytes": 52181,
+            "sha256": "662a3d1d4369add33c3239b5673a212f21a20e32fed71d13df2f1b9d8dfb66aa"
+          }
+        },
+        "parts": {
+          "jxlcomplete": {
+            "decode.mjs": {
+              "bytes": 447094,
+              "sha256": "f8e7cad39e4c00ac34a0b92a328ad06d4ea6c6f1488c8589e4bf0baa73d4b704"
+            },
+            "animation.mjs": {
+              "bytes": 2283949,
+              "sha256": "5bd99eea6a9beaf93f17c315c112e69bacf358d5d557dd94a4e886a7c72cd307"
+            },
+            "decode.browser.mjs": {
+              "bytes": 31940,
+              "sha256": "e0f20927d180455cbe71c9281ff5f8e4d43611f2c4fe426e77781d136d128e8b"
+            },
+            "animation.browser.mjs": {
+              "bytes": 77137,
+              "sha256": "1ca20ba1175a113c55a85ea87a8467a549a9adef655e14c01db296aa515f1b85"
+            },
+            "hdr.mjs": {
+              "bytes": 38911,
+              "sha256": "57ad18bcc6a1063d4d8e2c9fa6afb425a5bba316ed6d37c15348b21c3fcc7271"
+            }
+          },
+          "jxlmax": {
+            "max.mjs": {
+              "bytes": 2454468,
+              "sha256": "a84e0110dc3dbb5ed219f695865a1fe07ce0cc08f8ebe8f06aa7ccddb6c823ba"
+            },
+            "max.browser.mjs": {
+              "bytes": 62383,
+              "sha256": "2b0d1e52288d5932b18163917824dbfeee800c3c164d55555bf39e64602201c7"
+            }
+          }
+        }
+      },
+      "builtAt": "2026-12-16T18:23:57.221Z",
+      "node": "v22.23.4",
+      "mode": "release",
+      "packing": "zopfli",
+      "codecs": [
+        "gzip",
+        "brotli"
+      ],
+      "brotli": {
+        "quality": 11,
+        "mode": "text",
+        "lgwin": 22,
+        "dictionary": false
+      },
+      "canonical": true
+    }
+  },
+  "editor": {
+    "path": "rapier.html",
+    "bytes": 2135093,
+    "ceiling": 2575000,
+    "sha256": "0e663004f62674d58b9acf2bd5a092bd7e786b24a0dd99ad9c5425b8decc96ed"
+  },
+  "apps": {
+    "path": "dist/chatgpt/rapier-app.html",
+    "bytes": 2467921,
+    "sha256": "fcc15fba9b1e7d9de23eb73afce0ae28df3103bd45ba8064444d647fa51c744d",
+    "spans": [
+      {
+        "element": "lib-markdownit",
+        "name": "dompurify-3.4.17.es2024.min.js",
+        "bytes": 28402,
+        "sha256": "71a80fcb398ce9d3b320ac2a9b46ffee2ab9dd0750aaa6a400d1d6b214838d20"
+      },
+      {
+        "element": "lib-markdownit",
+        "name": "turndown-7.2.4.es2024.min.js",
+        "bytes": 10463,
+        "sha256": "3290b5aec1114d1523ca99aef6d5a07e5825cdabd9193fb765186856411cb741"
+      },
+      {
+        "element": "lib-markdownit",
+        "name": "rapier-markdown-binding.js",
+        "bytes": 250,
+        "sha256": "393384c7d73685b2ba7ab8dfbb1922395b353a5149381d3e258bdeae90de8c80"
+      },
+      {
+        "element": "lib-gpu-lexer",
+        "name": "gpu-lexer-0.0.7.js",
+        "bytes": 70806,
+        "sha256": "65a19de8f6f1b19abda6568f9fad98af84502914549879b125c5f7088f505195"
+      },
+      {
+        "element": "rapier-jxl-worker",
+        "name": "jpeg.mjs",
+        "bytes": 746292,
+        "sha256": "fde87587706a02c70ae2eee065e37447c0fee6deaec0d8cf4f67c474d418d5e3"
+      },
+      {
+        "element": "rapier-jxl-worker",
+        "name": "rapier.mjs",
+        "bytes": 1848515,
+        "sha256": "3bae67f156c866554e358e9774d8e8c65abcdf0d74262f15294aa1cd5ca71221"
+      },
+      {
+        "element": "rapier-jxl-worker",
+        "name": "jpeg.browser.mjs",
+        "bytes": 30799,
+        "sha256": "e6095815fb9dbeb5f447f76f7b3cfa72140a0bddf043edbd8e21e595969493bd"
+      },
+      {
+        "element": "rapier-jxl-worker",
+        "name": "rapier.browser.mjs",
+        "bytes": 52181,
+        "sha256": "662a3d1d4369add33c3239b5673a212f21a20e32fed71d13df2f1b9d8dfb66aa"
+      },
+      {
+        "element": "rapier-part-partshared",
+        "name": "rapier-part-partshared-shared.js",
+        "bytes": 122148,
+        "sha256": "b59b6e6ebdb3ec5572864c98aebb3fe7f106bb1cdd6d4a0da36a53c7d9771dfb"
+      },
+      {
+        "element": "rapier-part-partshared",
+        "name": "rapier-part-partshared-styles.json",
+        "bytes": 2,
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "element": "rapier-part-partshared",
+        "name": "rapier-part-partshared.js",
+        "bytes": 8138,
+        "sha256": "18828eaa18b448584f301ec7c8fbfbf4d512c47e33e47459814891d330e0e068"
+      },
+      {
+        "element": "rapier-part-diff",
+        "name": "rapier-part-diff-shared.js",
+        "bytes": 40751,
+        "sha256": "a9a183dd02189f33a7846b9f618d7f4762b05f9d7cbb1f8e864fcf0457d9686d"
+      },
+      {
+        "element": "rapier-part-diff",
+        "name": "rapier-part-diff-styles.json",
+        "bytes": 3564,
+        "sha256": "f9bea68d56265d46f2c07c8df1ccc8fe8cfd2790c177a83458169f11c9b23ff2"
+      },
+      {
+        "element": "rapier-part-diff",
+        "name": "rapier-part-diff.js",
+        "bytes": 9204,
+        "sha256": "66b1fd0a97d384152d0f190b800c040208feb8f75221de3d68d8a1496e5fbfa1"
+      },
+      {
+        "element": "rapier-part-review",
+        "name": "rapier-part-review-shared.js",
+        "bytes": 22909,
+        "sha256": "70e2c6a7c2f62230787984d60a285cba6ffaa6295db186cc8b6c32a1323b4964"
+      },
+      {
+        "element": "rapier-part-review",
+        "name": "rapier-part-review-styles.json",
+        "bytes": 4672,
+        "sha256": "96a21f43797480a62785c9e47206f9f2ee05d9a16e29e95e4a1e29b6605f0ea3"
+      },
+      {
+        "element": "rapier-part-review",
+        "name": "rapier-part-review.js",
+        "bytes": 54547,
+        "sha256": "9f2c7f3b298b4d1e7ef9b9e9437e3079f2aaaa12be9fddaec6b9bede5f05719b"
+      },
+      {
+        "element": "rapier-part-agent",
+        "name": "rapier-part-agent-shared.js",
+        "bytes": 524573,
+        "sha256": "3204fdb136d148184a98a0a7a90c31c3345503ac01e8d2f3b33ea372c3d08a05"
+      },
+      {
+        "element": "rapier-part-agent",
+        "name": "rapier-part-agent-styles.json",
+        "bytes": 2,
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "element": "rapier-part-agent",
+        "name": "rapier-part-agent.js",
+        "bytes": 179697,
+        "sha256": "29bb53c0743f91a2d0defa1836d336465adcc2d9ed564da8e8838bff1ee9524d"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-products.js",
+        "bytes": 3161,
+        "sha256": "617ac3487645d98d3a98798eb7287a4e751256b0bee7243132b0f5c3e1866f53"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-pro-state.js",
+        "bytes": 1761,
+        "sha256": "6930531d00f333ad03c3b6d77853ca267577e51b79584c36b126a7bddd2d6d8b"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-preferences.js",
+        "bytes": 4077,
+        "sha256": "94ae9d90859728092f011a0f4d9a04545a9dfd886837c2f4724dfb8261d1cbff"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-file-bytes.js",
+        "bytes": 1471,
+        "sha256": "c949a747072ec5d30cd6aa24e01978e7629469de945f264410b354d5550803f3"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-platform.js",
+        "bytes": 147171,
+        "sha256": "e14955ce692adb20362d48f61124db3e984b56c3341a578c360ec3bea243579d"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-bundle-io.js",
+        "bytes": 6436,
+        "sha256": "cd30f20c89c3ebab96648be517c1fa2516bcaa63aecae72a27a55a9fb280f78b"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-bundled-plugins.js",
+        "bytes": 4563,
+        "sha256": "3688c426668f700862471b76d09af6c1ad455f831833076ca1c3e1cd189ca1b4"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-plugin-loader.js",
+        "bytes": 33011,
+        "sha256": "c8b3792ee133ea2b1392033dc202ba722da40957f74bef7a857963cdcef5770a"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-font-subset-plugin.js",
+        "bytes": 813,
+        "sha256": "004396784a4621f26bf690c4de5352963724ca0144f45a84b25b4526ceb68b07"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-parts.js",
+        "bytes": 18200,
+        "sha256": "bd5eb936b0ae8618471771577467e09d8fedb563051c0f82d8c084b24957007d"
+      },
+      {
+        "element": "rapier-apps-runtime",
+        "name": "rapier-apps.js",
+        "bytes": 118108,
+        "sha256": "0c41c599ccdadb9233ebe93eb68e78be02fec8324324f91df3370e228adfe4a1"
+      },
+      {
+        "element": "rapier-styles-runtime",
+        "name": "rapier-factory-fonts.js",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "element": "rapier-styles-runtime",
+        "name": "rapier-styles.json",
+        "bytes": 181340,
+        "sha256": "c54da10701cfbcbe0c98d7e1f67cae6597e9003e887b91a7d8da0ae45776fbee"
+      },
+      {
+        "element": "rapier-styles-runtime",
+        "name": "rapier-first-screen.html",
+        "bytes": 38404,
+        "sha256": "0e7744088f764cc5f326c4222b8204f461b613300c474c1e4213b5677f67fd7e"
+      },
+      {
+        "element": "rapier-codec-runtime",
+        "name": "rapier-codecs.js",
+        "bytes": 119021,
+        "sha256": "0f26c96170d92806b652600f75e0bf4a8da96ad7ca40bd432a744199b6e880ab"
+      },
+      {
+        "element": "rapier-editor-runtime",
+        "name": "rapier-ui.html",
+        "bytes": 176054,
+        "sha256": "8c1c61e0dbae4ede20cff7e8dac812bdea88e757b59ba5a35d5ea37093c41c71"
+      },
+      {
+        "element": "rapier-editor-runtime",
+        "name": "rapier-shared.js",
+        "bytes": 1566490,
+        "sha256": "bea73c8e43a49a37d2b56e053c0e306193695da4b7b7287d203fd2c78f1205d7"
+      },
+      {
+        "element": "rapier-editor-runtime",
+        "name": "rapier-editor.js",
+        "bytes": 1803398,
+        "sha256": "f6ee44061cbe61731dc249d1128bbd481e8bb4c12406ff51b74edfb0453b47ef"
+      }
+    ],
+    "plugins": [
+      {
+        "id": "math",
+        "delivery": "built-in",
+        "kind": "script",
+        "element": "rapier-plugin-math",
+        "bytes": 721889,
+        "packedBytes": 446775,
+        "files": [
+          {
+            "id": "rapier-math",
+            "name": "rapier-math-3.1.1.js",
+            "version": "3.1.1",
+            "bytes": 721889,
+            "sri": "G8KBNuKsG/STrlQ+vXpak+ZGt+fojEwogiJ4IXe7x0apfdN/ii0WCYPpM4fDpm1m"
+          }
+        ],
+        "asset": {
+          "file": "rapier-plugin-math-388c310e651aa997.txt",
+          "bytes": 446699,
+          "sri": "oLvKGmhkIqk1tl8/h+5tbXtNE7xzSV1wllajcE+LtFc9k9ZVfGD00uV+2otl4GTt"
+        }
+      },
+      {
+        "id": "mermaid",
+        "delivery": "built-in",
+        "kind": "files",
+        "element": "rapier-plugin-mermaid",
+        "bytes": 722820,
+        "packedBytes": 243500,
+        "files": [
+          {
+            "id": "rapier-mermaid-core",
+            "name": "pele-1.9.0-native-2.js",
+            "version": "1.9.0-native-2",
+            "bytes": 722820,
+            "sri": "vPm/+HAI9fOqGc1GFl8wFvzMcZjXMhIUXWSdd2qAAVW6fBqjmK6Np6MVprxE8DFK"
+          }
+        ],
+        "asset": {
+          "file": "rapier-plugin-mermaid-34d89826599fed5a.txt",
+          "bytes": 243421,
+          "sri": "TwaJCVOI0qW4okUHw19X4i0MS86+Bl1z6d8i+YjSYtOE/Ccfnyo91GmsFmJYn6hU"
+        }
+      },
+      {
+        "id": "mermaid-zenuml",
+        "delivery": "built-in",
+        "kind": "files",
+        "element": "rapier-plugin-mermaid-zenuml",
+        "bytes": 421169,
+        "packedBytes": 112578,
+        "files": [
+          {
+            "id": "rapier-mermaid-zenuml",
+            "name": "rapier-zenuml-svg-4.5.0-2.js",
+            "version": "4.5.0-svg-2",
+            "bytes": 421169,
+            "sri": "g5vdITVAGyvxD4BJdaFJjNZKvlTUXxXlJkqeFyfXREsJVsopr/iH4DC8gPhuEjDK"
+          }
+        ],
+        "asset": {
+          "file": "rapier-plugin-mermaid-zenuml-4fc53db2d2fb8097.txt",
+          "bytes": 112492,
+          "sri": "BFk6QDzfkqwwjfFzVkpQEhIIizbSroiRwTzDDJeBwOMNK0+3p0CvJSQM1JFY0leJ"
+        }
+      },
+      {
+        "id": "letters",
+        "delivery": "built-in",
+        "kind": "files",
+        "element": "rapier-plugin-letters",
+        "bytes": 1308148,
+        "packedBytes": 541562,
+        "files": [
+          {
+            "id": "rapier-letters-field",
+            "name": "field.json",
+            "version": "VFsCE/7zS6Kkq/EW1/7NfYHVGoVXNUm0pWHdtJmzXwhWgJWBSKhNHuU0ODuGCar0",
+            "bytes": 96902,
+            "sri": "VFsCE/7zS6Kkq/EW1/7NfYHVGoVXNUm0pWHdtJmzXwhWgJWBSKhNHuU0ODuGCar0"
+          },
+          {
+            "id": "rapier-letters-relief",
+            "name": "relief.json",
+            "version": "tQctBake2gu7B/v5/1jC6XFt5smV5uVg7W7GdJXsJZBZ62Zc7crSP3zRkZPgQqgq",
+            "bytes": 95172,
+            "sri": "tQctBake2gu7B/v5/1jC6XFt5smV5uVg7W7GdJXsJZBZ62Zc7crSP3zRkZPgQqgq"
+          },
+          {
+            "id": "rapier-letters-leaf",
+            "name": "leaf.json",
+            "version": "DtSKWtWhiitlNOfjx9o5Jf0FYcpWLw4nmWAjo1eAA3FOvs2OjB2hddHlRCnrtZ7g",
+            "bytes": 134918,
+            "sri": "DtSKWtWhiitlNOfjx9o5Jf0FYcpWLw4nmWAjo1eAA3FOvs2OjB2hddHlRCnrtZ7g"
+          },
+          {
+            "id": "rapier-letters-arabesque",
+            "name": "arabesque.json",
+            "version": "Zx2z2bEpD4VNkIccLejcUY68eqAFraPEN7hqsqkcVqHOKGvsSMqbLLiXXklvZINl",
+            "bytes": 136035,
+            "sri": "Zx2z2bEpD4VNkIccLejcUY68eqAFraPEN7hqsqkcVqHOKGvsSMqbLLiXXklvZINl"
+          },
+          {
+            "id": "rapier-letters-silhouette",
+            "name": "silhouette.json",
+            "version": "yJFqFaXJbR2Q11MIpd9hm7VfgQTh3tTgzzTo16dE7XC++oPW4rjC8VPGzQL6ysGm",
+            "bytes": 159609,
+            "sri": "yJFqFaXJbR2Q11MIpd9hm7VfgQTh3tTgzzTo16dE7XC++oPW4rjC8VPGzQL6ysGm"
+          },
+          {
+            "id": "rapier-letters-gothic",
+            "name": "gothic.json",
+            "version": "1Z4TVWlUCBFMbokiOOv0bH+kpv5URb0ZXcKViavW4AzXAPHJHYUwptkpbtewmRHu",
+            "bytes": 133989,
+            "sri": "1Z4TVWlUCBFMbokiOOv0bH+kpv5URb0ZXcKViavW4AzXAPHJHYUwptkpbtewmRHu"
+          },
+          {
+            "id": "rapier-letters-sugar",
+            "name": "sugar.json",
+            "version": "pKFipDD9EjCMjWgTouGXD9Qb67Ce6egwEm7+I/jRB0ceWcoXWJqMFVld8aDjrTto",
+            "bytes": 98129,
+            "sri": "pKFipDD9EjCMjWgTouGXD9Qb67Ce6egwEm7+I/jRB0ceWcoXWJqMFVld8aDjrTto"
+          },
+          {
+            "id": "rapier-letters-illuminated-1490",
+            "name": "illuminated-1490.json",
+            "version": "ip8RRkR+l19u9ra74hla3wQTTbrbbfa1dDREkyUYVbgmpY/3aZBAjnCHVp2QCCRd",
+            "bytes": 150674,
+            "sri": "ip8RRkR+l19u9ra74hla3wQTTbrbbfa1dDREkyUYVbgmpY/3aZBAjnCHVp2QCCRd"
+          },
+          {
+            "id": "rapier-letters-tuscan-1845",
+            "name": "tuscan-1845.json",
+            "version": "45c0TGPQ5Ykv1pt1EJskYIFzlmvTCymrMfauLN7dXdzJHZwKfjDUNqUr3SRDuw2L",
+            "bytes": 148919,
+            "sri": "45c0TGPQ5Ykv1pt1EJskYIFzlmvTCymrMfauLN7dXdzJHZwKfjDUNqUr3SRDuw2L"
+          },
+          {
+            "id": "rapier-letters-renaissance-alphabet",
+            "name": "renaissance-alphabet.json",
+            "version": "uC1wBOUEyddvcYKtZFm1ZJkmjcRD/3zQeYqJ3F6Dt1I2GcvcIDkf1dusUzCwCpBE",
+            "bytes": 153801,
+            "sri": "uC1wBOUEyddvcYKtZFm1ZJkmjcRD/3zQeYqJ3F6Dt1I2GcvcIDkf1dusUzCwCpBE"
+          }
+        ],
+        "asset": {
+          "file": "rapier-plugin-letters-baddac16b4c878e6.txt",
+          "bytes": 541483,
+          "sri": "FC1Wp7P1KZGrbCh2ecTkKs9OdOPrsuMjTihTHmCbygo2+lB7L8G0535CgwozVw3I"
+        }
+      },
+      {
+        "id": "font-subset",
+        "delivery": "built-in",
+        "kind": "files",
+        "element": "rapier-plugin-font-subset",
+        "bytes": 1196703,
+        "packedBytes": 435837,
+        "files": [
+          {
+            "id": "rapier-font-subset",
+            "name": "rapier-font-subset-3.js",
+            "version": "3",
+            "bytes": 1196703,
+            "sri": "cy6wJWgkSoUtSq3fyWkxp5FYeL8qeShq9WAK7hAgJ8VsWxHldOfNnvSVkR6viE4l"
+          }
+        ],
+        "asset": {
+          "file": "rapier-plugin-font-subset-a8767b9a0695222b.txt",
+          "bytes": 435754,
+          "sri": "9UxlIrEyFA2Djkxt4tyzpo1OUrFA1NnciD+fF6irf/txgZAj+hlDK3UvmfnjHbnQ"
+        }
+      }
+    ],
+    "assets": [
+      {
+        "id": "acorn",
+        "path": "editor-assets/rapier-acorn-b0a23b7c0f0f677d.txt",
+        "bytes": 30336,
+        "sha256": "b0a23b7c0f0f677d665d9a5ea1ec66eef101def30fadcd62e0f6fb5d8c9dc359",
+        "sri": "Uzm+EJJHjnRWW9OQItE7lbY8cBFAm0IPTPli1V5frsO2+8lEqTS6v0jcvR/18tZr"
+      },
+      {
+        "id": "structure",
+        "path": "editor-assets/rapier-structure-a21d967b5c1235eb.txt",
+        "bytes": 18691,
+        "sha256": "a21d967b5c1235ebdd829cfdf1356f09512743602fd107016382ecdb2e8a4603",
+        "sri": "T3+Hj0rg4iRqZkX0D4qciWt8kA7ODjSVUh2bvNRJ1tmny5aXfEAsOfVdh/8IF9Em"
+      },
+      {
+        "id": "sheets",
+        "path": "editor-assets/rapier-sheets-321bd949143fb294.txt",
+        "bytes": 20738,
+        "sha256": "321bd949143fb294bdb5851590e2d7f087d81be47e3a2ae13f60a54a53f2665f",
+        "sri": "wTPxfGFxO+1XG0ombzWzeVDm/JIb+EYPhFJv8M66tLOhfA2dBCKnN0qm6ZwHKlrw"
+      },
+      {
+        "id": "document",
+        "path": "editor-assets/rapier-document-a7a4990406bdd1cb.txt",
+        "bytes": 905611,
+        "sha256": "a7a4990406bdd1cb3d10179a347bc04677d348b26416bb9b3afbea1a61f43436",
+        "sri": "kF3I43lovmZ31LnRW45I7KcN2Nh5lVPq4tLjozGOMUHa59TrdG++c7phM9gKkqi5"
+      },
+      {
+        "id": "tables",
+        "path": "editor-assets/rapier-tables-e0bad818f1b6375d.txt",
+        "bytes": 18015,
+        "sha256": "e0bad818f1b6375dac189cadb51ded3d42885fe0cbb0720f0b0fd2845b99b81d",
+        "sri": "BxB35FD8Tqn+BQVkqgPwjJUGcm/DSP79uCWu7w++QP4VESuqQU1Q2n7kDKhQ9No4"
+      },
+      {
+        "id": "paste",
+        "path": "editor-assets/rapier-paste-eeddc5f425a371eb.txt",
+        "bytes": 17692,
+        "sha256": "eeddc5f425a371eb17a006f1e79bbcc0cc27e9540b79873dc8ddef85fc315eb4",
+        "sri": "3Uc8xvZNSLY84Q955+3rV2YhGjygfTfpOftJy1dM4PVznIhlwBxPSpm3Zq/Bb4cD"
+      },
+      {
+        "id": "imagetools",
+        "path": "editor-assets/rapier-imagetools-cafbd152c86db278.txt",
+        "bytes": 11890,
+        "sha256": "cafbd152c86db2785c4bf1fa22f99bd771b7dc71652ec576397a89a44b0b00a3",
+        "sri": "CG07Dlz+7YZ76fgGEGzPlnc5d19Mrc4gahKbqyxyfu/i+xtCsiuvW1ydS6RJgRAY"
+      },
+      {
+        "id": "zoom",
+        "path": "editor-assets/rapier-zoom-23b82029685a667e.txt",
+        "bytes": 4858,
+        "sha256": "23b82029685a667ecd9755b674d52de6c935ec37a602e7b969f554f75722da65",
+        "sri": "c/G0znl6EIPErHXmRGx58tizNyuF8/P9YWxvonjhjRCOHGQW7naoszZLcdi2BZKU"
+      },
+      {
+        "id": "partshared",
+        "path": "editor-assets/rapier-partshared-500f4c254d748776.txt",
+        "bytes": 45278,
+        "sha256": "500f4c254d74877644ebdfc9f7c96484478d056be95fae93afd817852dfdcf4a",
+        "sri": "d5e/Yz4kK6A0UQIHtjrT0E+2Y57rRfxV39Wxj0pzDtmZT2TRivXt3fI73MecUIjf"
+      },
+      {
+        "id": "presets",
+        "path": "editor-assets/rapier-presets-f3d36b6196c3fc2e.txt",
+        "bytes": 252852,
+        "sha256": "f3d36b6196c3fc2ea8e1d8b755d8da09b4e5ddadb5282ae2c0053b00372bcb92",
+        "sri": "IiyWs6InAEz4xDX3z17NHytzzbA6LYY2GAOHrgqW5hfdqe0lbJZvIRtmwaq9MPdV"
+      },
+      {
+        "id": "pen",
+        "path": "editor-assets/rapier-pen-0f3591e6e38de6e4.txt",
+        "bytes": 11442,
+        "sha256": "0f3591e6e38de6e438544c515437a1c86219e0adb5ee301856682a1620baa1ed",
+        "sri": "YCTKaGcqaUgmiLtu/E23cthX6TI4z6XTMAVgrCYUy4ee3wLOz77Yc9thbOGWTAR5"
+      },
+      {
+        "id": "drawing",
+        "path": "editor-assets/rapier-drawing-f54f01ad45ebd53c.txt",
+        "bytes": 482771,
+        "sha256": "f54f01ad45ebd53c4c9bdc13aeeb85ada2d552e0aceb1ea56855435fe86e8979",
+        "sri": "7lQsJfBOHt1gdz5WEsWu7TNXTEDJOFu7QFzY9OjV3PdTEli0qwUFOqFmHEU+NtyD"
+      },
+      {
+        "id": "archive",
+        "path": "editor-assets/rapier-archive-ef183947910c5c22.txt",
+        "bytes": 10823,
+        "sha256": "ef183947910c5c224a8f3eee3a6fd5601b92dffb61e81fd887c79f1ee86347bb",
+        "sri": "JHpn7WJm/rB2PXjJUwTByfQTrqUilr24Hao5AY/u6eB6f6RkGsB4T3peOt/HzgtN"
+      },
+      {
+        "id": "largephoto",
+        "path": "editor-assets/rapier-largephoto-19fb066306ca2da8.txt",
+        "bytes": 17064,
+        "sha256": "19fb066306ca2da8b45c3c0bc28d007e0b5ce82c2604c23b3c9a65932c4fc17f",
+        "sri": "RLfR6s/x6SbK6yhpW+EgjjZ8U9JjfSWS4NrQubK9hDImqT4a9Jpm4BeEVJ9lY0Hj"
+      },
+      {
+        "id": "jxl",
+        "path": "editor-assets/rapier-jxl-591b4595ca56549e.txt",
+        "bytes": 68109,
+        "sha256": "591b4595ca56549e0967f0e6eb5cefed55e6d6723b5aef8414cf4663cfcbcfa8",
+        "sri": "IGL/DeSyX26+L94DLXtIWFhsQirE6nWuNMWqjp9Gf9jpk857Epx8mzRJWO/xzGY+"
+      },
+      {
+        "id": "convert",
+        "path": "editor-assets/rapier-convert-09c9619239012254.txt",
+        "bytes": 10689,
+        "sha256": "09c9619239012254b9e0ea19b16b85e94ba839c3f9ce00f1ad5a92f160b31b91",
+        "sri": "EBTENHSktrBX3T1Q6uFAlqlkxWnqXOLjLAyWGstlBfQn6o2C/61IWty+7M70Ss+W"
+      },
+      {
+        "id": "diff",
+        "path": "editor-assets/rapier-diff-db58628cb769df0e.txt",
+        "bytes": 20626,
+        "sha256": "db58628cb769df0e798811136bd4cd996ec6e58997913da9d52e8bfb885c7eca",
+        "sri": "Z6y54JgHZwPS3E6XQcKgGg/nBkG9gi1YFtHCsbbUgI3zil7exzgXJKijN4FbjCtn"
+      },
+      {
+        "id": "review",
+        "path": "editor-assets/rapier-review-dcf5f44f8c348da4.txt",
+        "bytes": 27871,
+        "sha256": "dcf5f44f8c348da4196f2b086d493fed2d7c51abbd13e8316cd15fb1441023a1",
+        "sri": "MGVRCJAsDfkiQMEOigXNqqCAVbF8MscJwflNkpAD52MCtXmd1IOpExF01Qx/nb6j"
+      },
+      {
+        "id": "print",
+        "path": "editor-assets/rapier-print-75617656f2071fa7.txt",
+        "bytes": 21543,
+        "sha256": "75617656f2071fa73a6eca1c904dc767d3cdc233c553bd524dd94e41a7b5d705",
+        "sri": "nBXwc71eyZ7YgK2X5YfRz3M5HTYdCF14aGPynUpFzbLWf0AmlVxongxKJPLQYOlH"
+      },
+      {
+        "id": "word",
+        "path": "editor-assets/rapier-word-a6d0acc3cb06160d.txt",
+        "bytes": 96369,
+        "sha256": "a6d0acc3cb06160d604dd9197c66b15fd31b1ad59eb7b2c0a80a7ca984d1dbf6",
+        "sri": "KSHprxG+JJDw01Ih2iN8pdYGmUNYV/8zEHfvuSCINuAfU00wPir2VsTj4Flh59vN"
+      },
+      {
+        "id": "pdf",
+        "path": "editor-assets/rapier-pdf-b6eb2d414e308130.txt",
+        "bytes": 8741,
+        "sha256": "b6eb2d414e308130b1d80214e4a83bfa9e870cb73af73ed458670349d62d6581",
+        "sri": "bxi9dO07yoYfKZCptMtNC1Xed30gI9ln/mh3JiK/d/E0i5e1hn8L3hpV+s4Nmjns"
+      },
+      {
+        "id": "ocr",
+        "path": "editor-assets/rapier-ocr-9b94fc393fe56d0b.txt",
+        "bytes": 35745,
+        "sha256": "9b94fc393fe56d0b4d5f9e22d1ef0dcc1080daadde5e786ca3012df67a50a200",
+        "sri": "tCxP7+Cwrx0wy5Wfo+yOPK2uzBN2ej/nlW7w7PJaRCkd/vIEtlxKhAQ4dLhIl5vU"
+      },
+      {
+        "id": "trace",
+        "path": "editor-assets/rapier-trace-70f90c0002363122.txt",
+        "bytes": 30237,
+        "sha256": "70f90c00023631225adc2a677b7e11a7fc1ec6ee62f566e6ab58f2ab29503aeb",
+        "sri": "chntLvQMyDMRIJU7qqyyrCbvcZkACtscig2FmqgyodX/5Jus8UsFOlAuN2WcndwL"
+      },
+      {
+        "id": "diagrams",
+        "path": "editor-assets/rapier-diagrams-b30342167670a6e9.txt",
+        "bytes": 6849,
+        "sha256": "b30342167670a6e9962b6b53982599062c569766714f58b52cbd49f55cad298b",
+        "sri": "mh9/AjE0qVke0ihlVeaGufarQLNRBH49CEcRB/mkRRGqm/Sq8qSNCRJsTnccyH19"
+      },
+      {
+        "id": "diagramtheme",
+        "path": "editor-assets/rapier-diagramtheme-27f5890e53f2629b.txt",
+        "bytes": 7555,
+        "sha256": "27f5890e53f2629b5e41db2347badd43ae32370d2b63861cdf537dce40d5c59f",
+        "sri": "7TBHJwV9YEX1QhY6v1uKKuO8AaPMS9WOaCtgQ/fa/y84fvYau7c3spwHTc5w6LPF"
+      },
+      {
+        "id": "jxlcomplete",
+        "path": "editor-assets/rapier-jxlcomplete-964eb7c5b01d5e4a.txt",
+        "bytes": 989416,
+        "sha256": "964eb7c5b01d5e4a03703c56ef9f7be6a0cac6f2a76802aa94674c73a3a2b852",
+        "sri": "HDZaWRxIRh0X0YUUAz/JBJFKEeN7y32n4D5ref1EYAVDQFH7R9zzHwQuwduhnkwu"
+      },
+      {
+        "id": "mediabunny",
+        "path": "editor-assets/rapier-mediabunny-db4952012b67cd31.txt",
+        "bytes": 174110,
+        "sha256": "db4952012b67cd31219250ef3dd94e895b0ac219ba0d2275f8b974313c888e06",
+        "sri": "+pjv3XacTDq6RVJRTAtKg1mwT4AL/HIegCJcm0M5/cz+UajaBYD1dqJrq8B623JT"
+      },
+      {
+        "id": "jxlmax",
+        "path": "editor-assets/rapier-jxlmax-5568f8e827ebe500.txt",
+        "bytes": 853886,
+        "sha256": "5568f8e827ebe5001b042f522de815a89b09ae7d23d0effbf9964d3bfe97edab",
+        "sri": "qGYZDh9mciWSUTp1zIDwxI5p29lDH3sv0hXvVmn8bdPa/MYK1uVLnH4zUj+xu/FF"
+      },
+      {
+        "id": "jxlscene",
+        "path": "editor-assets/rapier-jxlscene-07294ee10300f387.txt",
+        "bytes": 6107,
+        "sha256": "07294ee10300f387249f8f507760cff630df07406d5e5f84fcdefec617481bc8",
+        "sri": "Bo2mAkkvdfYUCVT87oW6ll+ic7qsPhtueJ8sw5Ue9vR7TSOU5wUx7bX1AjhwVC8k"
+      },
+      {
+        "id": "jxlexample",
+        "path": "editor-assets/rapier-jxlexample-b5e3946b90186773.txt",
+        "bytes": 2662278,
+        "sha256": "b5e3946b90186773ba5810cf818fe9a7e4c89ebeaf7324bcb61dfd5b605aead0",
+        "sri": "awc8pegbiH/ryuaJQCESKwoKWMkWWXE+FfDibbOUjIpkS5Ggb42mEbLjnXWsV3lz"
+      },
+      {
+        "id": "jxlclip",
+        "path": "editor-assets/rapier-jxlclip-d42595b47f322f18.txt",
+        "bytes": 535608,
+        "sha256": "d42595b47f322f18dab5796af636acc6b8d09f39c8b118342e2c6f3413844d3a",
+        "sri": "YMjfoWQNJThTSHEc21jQ2uh7zhWDrKKqnh5j38vIqwlE0VW6IM5OBDJAKrjC3yLP"
+      },
+      {
+        "id": "jxlglitch",
+        "path": "editor-assets/rapier-jxlglitch-b84fc7a09045530b.txt",
+        "bytes": 314240,
+        "sha256": "b84fc7a09045530b133cb3d5e28bb84531bc545774eafc001f980a1292de3009",
+        "sri": "IWzcmjHtmq6geZ6BBiy4hyaW+6P2DWYMSfCTMRGI23JLqjY11yQfd1nlrqhCV+ea"
+      },
+      {
+        "id": "jxlbig",
+        "path": "editor-assets/rapier-jxlbig-ce5e6a2c99daa0f0.txt",
+        "bytes": 836633,
+        "sha256": "ce5e6a2c99daa0f058a358ce71608e3e1caf7078b6d88bba1735c14499120757",
+        "sri": "WM0PwhU20LQkkIOxqrtdQXzftbNBi7U7HXiUzemJByQiT8Fb5lqc8zf/v2c7hkyp"
+      },
+      {
+        "id": "mathview",
+        "path": "editor-assets/rapier-mathview-fa56b83292e62223.txt",
+        "bytes": 5553,
+        "sha256": "fa56b83292e62223e0c67aaccd81a1b151422ade31f7158c0a3d40c31f758828",
+        "sri": "05AmByEGgg2amYBixCHDEz5EyFnE+gV1iZMr7ikvytOlWoStfMgznj+gzOcplMKU"
+      },
+      {
+        "id": "keystrips",
+        "path": "editor-assets/rapier-keystrips-6b771baab16d25c6.txt",
+        "bytes": 3485,
+        "sha256": "6b771baab16d25c69a2b1ae70f65b0ccc8438839d66e9de4b1ce8f304cd8c101",
+        "sri": "Bb/JdvRKC2mMQkxmm6QdFH2iNQQ1EftHyWVHFGGgKF0laYkG7F71QS6p5ylmVmnj"
+      },
+      {
+        "id": "speech",
+        "path": "editor-assets/rapier-speech-d9cd06c89bd67650.txt",
+        "bytes": 2797,
+        "sha256": "d9cd06c89bd67650c767c4165e337d6108bb97f15e74555ba2b4f4637af8cdb7",
+        "sri": "S7A5nNuf4xs6iMIKSf7VEKPAnbX5Zzq79X5LdcTO9g/3se+NK04JWKlIQlCMz0Xp"
+      },
+      {
+        "id": "find",
+        "path": "editor-assets/rapier-find-15cf950f89394fb3.txt",
+        "bytes": 11836,
+        "sha256": "15cf950f89394fb3a3608ee3ed83c3bbe16dd5c194a36864e0566491049d9c6e",
+        "sri": "koP5K5ZXcky7XkdyLh6vXmTbpUl+pR4urj9YaCjCf31mDx3ZiGS32BXqGfAZ7umc"
+      },
+      {
+        "id": "fonts",
+        "path": "editor-assets/rapier-fonts-83c4b083366a4d84.txt",
+        "bytes": 73900,
+        "sha256": "83c4b083366a4d845311b651f4de1df365a99eeadd80af69f703c8990779ec84",
+        "sri": "Gb9BlR12K78YHddoMr4KaKhBvqpEjr1ElBuoGchDf1QpgipqIJh/XqJbYMwuJIGV"
+      },
+      {
+        "id": "notes",
+        "path": "editor-assets/rapier-notes-81329dda2408cb36.txt",
+        "bytes": 540980,
+        "sha256": "81329dda2408cb36296802aabf3dee47384db0a6c21671a5346eac07ba0aa78d",
+        "sri": "W47fvVoqojSmDAPX1f65zW1038/dzveYeJXXvAVtTSU2wQaNPuZx4NcPozXsgs2Q"
+      },
+      {
+        "id": "agent",
+        "path": "editor-assets/rapier-agent-6ae2bcee2fe9c743.txt",
+        "bytes": 197579,
+        "sha256": "6ae2bcee2fe9c743efbb7fa73500969bb35b2771618a84ca171d25cbfcbbc8ac",
+        "sri": "sJsx2Cq/dunqTG3FZV7mHkAUTfePp88SyhgsL9GmnQ2ubWHtUDiMvbpBa7/i3RBd"
+      },
+      {
+        "id": "compare",
+        "path": "editor-assets/rapier-compare-65fbf21b4f662013.txt",
+        "bytes": 18720,
+        "sha256": "65fbf21b4f662013c8304c64c45823ec945723f56c451edae9e970ba98ace7f9",
+        "sri": "JOYUKZHNz4zJcK5M4KZsEXfNSq9IYJS8tNG3ZkfMy525XOOV+WbR4SbiU3SWr/HG"
+      },
+      {
+        "id": "share",
+        "path": "editor-assets/rapier-share-e3669780815d20f3.txt",
+        "bytes": 43360,
+        "sha256": "e3669780815d20f3544b9b97b0e7157ad4bdee9c832f03c1dc18eea5a2ba4ac7",
+        "sri": "a8M21SVIXHqJGLnc+SArExUpDG65916Chculfy4cKaMGYxk8dqx8TlEz/LL516j3"
+      },
+      {
+        "id": "sourceview",
+        "path": "editor-assets/rapier-sourceview-5b07e1ea37536f37.txt",
+        "bytes": 9027,
+        "sha256": "5b07e1ea37536f378d4cb0d5c80dc3172547171d12d4c50ec83592d1ee1e95f7",
+        "sri": "9TeQSKcBhZvyiTFPcEaVlX2QMy4b2gDvHFTTrIfPcNz0/UsHOlD0RuxqrH8CbMS+"
+      },
+      {
+        "id": "embed",
+        "path": "editor-assets/rapier-embed-26b575709ca74a58.txt",
+        "bytes": 18398,
+        "sha256": "26b575709ca74a584b840710a62cc420b6fc72372bb6ccdc91cac0e639994f62",
+        "sri": "3ogq6+9RbxMBxmAGS28shCAv2z3OAMVVo7z9dc5bviiZZ2NOh31zbnjgXDBBRKVc"
+      },
+      {
+        "id": "navigator",
+        "path": "editor-assets/rapier-navigator-e1dc82581de2ce47.txt",
+        "bytes": 15415,
+        "sha256": "e1dc82581de2ce477cc5373a66518b79f457a43931acae8451de49dafb8daef3",
+        "sri": "uF5w3W9EnLoVUP6SXH+3DBgz08C8LvgkP/VWVDENkrq1MUiTHauxxOghUx7z1N01"
+      },
+      {
+        "id": "signature",
+        "path": "editor-assets/rapier-signature-161e2e0526a48e97.txt",
+        "bytes": 57993,
+        "sha256": "161e2e0526a48e9770cd84e1a470eb715f7431d243a23b7fcede0d98bac2b174",
+        "sri": "5qRt9lt+FMhzYBOi5g7RC1R2qXypdjkFjuGbicJdmN4byncjgCiYfJGlHhHSFxT/"
+      },
+      {
+        "id": "math",
+        "path": "editor-assets/rapier-plugin-math-388c310e651aa997.txt",
+        "bytes": 446699,
+        "sha256": "388c310e651aa99789f723c6f9f6b9c48c1b78fe6b9a8180f16768a5e543dcbd",
+        "sri": "oLvKGmhkIqk1tl8/h+5tbXtNE7xzSV1wllajcE+LtFc9k9ZVfGD00uV+2otl4GTt"
+      },
+      {
+        "id": "mermaid",
+        "path": "editor-assets/rapier-plugin-mermaid-34d89826599fed5a.txt",
+        "bytes": 243421,
+        "sha256": "34d89826599fed5ac2e9ab6cc1a1e75ecb546118379042265cc440647bf9e048",
+        "sri": "TwaJCVOI0qW4okUHw19X4i0MS86+Bl1z6d8i+YjSYtOE/Ccfnyo91GmsFmJYn6hU"
+      },
+      {
+        "id": "mermaid-zenuml",
+        "path": "editor-assets/rapier-plugin-mermaid-zenuml-4fc53db2d2fb8097.txt",
+        "bytes": 112492,
+        "sha256": "4fc53db2d2fb80973aa1eb9326ff833ddd28ade402724077f969c24aca5c7fa7",
+        "sri": "BFk6QDzfkqwwjfFzVkpQEhIIizbSroiRwTzDDJeBwOMNK0+3p0CvJSQM1JFY0leJ"
+      },
+      {
+        "id": "letters",
+        "path": "editor-assets/rapier-plugin-letters-baddac16b4c878e6.txt",
+        "bytes": 541483,
+        "sha256": "baddac16b4c878e63f57c6d0bd20963f34c42a675ab5a8f802f10bee99dc67a4",
+        "sri": "FC1Wp7P1KZGrbCh2ecTkKs9OdOPrsuMjTihTHmCbygo2+lB7L8G0535CgwozVw3I"
+      },
+      {
+        "id": "font-subset",
+        "path": "editor-assets/rapier-plugin-font-subset-a8767b9a0695222b.txt",
+        "bytes": 435754,
+        "sha256": "a8767b9a0695222b670bdacc952a166e67c75d0e06ac01fff75411b27f687c44",
+        "sri": "9UxlIrEyFA2Djkxt4tyzpo1OUrFA1NnciD+fF6irf/txgZAj+hlDK3UvmfnjHbnQ"
+      }
+    ]
+  },
+  "offline": {
+    "path": "dist/chatgpt/rapier.html",
+    "bytes": 8099038,
+    "sha256": "3b882c4a6f4105e56d41a5193cb381232cfb6385ba6b0aababadfda954d7bc41",
+    "plugins": [
+      {
+        "id": "math",
+        "delivery": "built-in",
+        "kind": "script",
+        "element": "rapier-plugin-math",
+        "bytes": 721889,
+        "packedBytes": 446775,
+        "files": [
+          {
+            "id": "rapier-math",
+            "name": "rapier-math-3.1.1.js",
+            "version": "3.1.1",
+            "bytes": 721889,
+            "sri": "G8KBNuKsG/STrlQ+vXpak+ZGt+fojEwogiJ4IXe7x0apfdN/ii0WCYPpM4fDpm1m"
+          }
+        ]
+      },
+      {
+        "id": "mermaid",
+        "delivery": "built-in",
+        "kind": "files",
+        "element": "rapier-plugin-mermaid",
+        "bytes": 722820,
+        "packedBytes": 243500,
+        "files": [
+          {
+            "id": "rapier-mermaid-core",
+            "name": "pele-1.9.0-native-2.js",
+            "version": "1.9.0-native-2",
+            "bytes": 722820,
+            "sri": "vPm/+HAI9fOqGc1GFl8wFvzMcZjXMhIUXWSdd2qAAVW6fBqjmK6Np6MVprxE8DFK"
+          }
+        ]
+      },
+      {
+        "id": "mermaid-zenuml",
+        "delivery": "built-in",
+        "kind": "files",
+        "element": "rapier-plugin-mermaid-zenuml",
+        "bytes": 421169,
+        "packedBytes": 112578,
+        "files": [
+          {
+            "id": "rapier-mermaid-zenuml",
+            "name": "rapier-zenuml-svg-4.5.0-2.js",
+            "version": "4.5.0-svg-2",
+            "bytes": 421169,
+            "sri": "g5vdITVAGyvxD4BJdaFJjNZKvlTUXxXlJkqeFyfXREsJVsopr/iH4DC8gPhuEjDK"
+          }
+        ]
+      },
+      {
+        "id": "letters",
+        "delivery": "built-in",
+        "kind": "files",
+        "element": "rapier-plugin-letters",
+        "bytes": 1308148,
+        "packedBytes": 541562,
+        "files": [
+          {
+            "id": "rapier-letters-field",
+            "name": "field.json",
+            "version": "VFsCE/7zS6Kkq/EW1/7NfYHVGoVXNUm0pWHdtJmzXwhWgJWBSKhNHuU0ODuGCar0",
+            "bytes": 96902,
+            "sri": "VFsCE/7zS6Kkq/EW1/7NfYHVGoVXNUm0pWHdtJmzXwhWgJWBSKhNHuU0ODuGCar0"
+          },
+          {
+            "id": "rapier-letters-relief",
+            "name": "relief.json",
+            "version": "tQctBake2gu7B/v5/1jC6XFt5smV5uVg7W7GdJXsJZBZ62Zc7crSP3zRkZPgQqgq",
+            "bytes": 95172,
+            "sri": "tQctBake2gu7B/v5/1jC6XFt5smV5uVg7W7GdJXsJZBZ62Zc7crSP3zRkZPgQqgq"
+          },
+          {
+            "id": "rapier-letters-leaf",
+            "name": "leaf.json",
+            "version": "DtSKWtWhiitlNOfjx9o5Jf0FYcpWLw4nmWAjo1eAA3FOvs2OjB2hddHlRCnrtZ7g",
+            "bytes": 134918,
+            "sri": "DtSKWtWhiitlNOfjx9o5Jf0FYcpWLw4nmWAjo1eAA3FOvs2OjB2hddHlRCnrtZ7g"
+          },
+          {
+            "id": "rapier-letters-arabesque",
+            "name": "arabesque.json",
+            "version": "Zx2z2bEpD4VNkIccLejcUY68eqAFraPEN7hqsqkcVqHOKGvsSMqbLLiXXklvZINl",
+            "bytes": 136035,
+            "sri": "Zx2z2bEpD4VNkIccLejcUY68eqAFraPEN7hqsqkcVqHOKGvsSMqbLLiXXklvZINl"
+          },
+          {
+            "id": "rapier-letters-silhouette",
+            "name": "silhouette.json",
+            "version": "yJFqFaXJbR2Q11MIpd9hm7VfgQTh3tTgzzTo16dE7XC++oPW4rjC8VPGzQL6ysGm",
+            "bytes": 159609,
+            "sri": "yJFqFaXJbR2Q11MIpd9hm7VfgQTh3tTgzzTo16dE7XC++oPW4rjC8VPGzQL6ysGm"
+          },
+          {
+            "id": "rapier-letters-gothic",
+            "name": "gothic.json",
+            "version": "1Z4TVWlUCBFMbokiOOv0bH+kpv5URb0ZXcKViavW4AzXAPHJHYUwptkpbtewmRHu",
+            "bytes": 133989,
+            "sri": "1Z4TVWlUCBFMbokiOOv0bH+kpv5URb0ZXcKViavW4AzXAPHJHYUwptkpbtewmRHu"
+          },
+          {
+            "id": "rapier-letters-sugar",
+            "name": "sugar.json",
+            "version": "pKFipDD9EjCMjWgTouGXD9Qb67Ce6egwEm7+I/jRB0ceWcoXWJqMFVld8aDjrTto",
+            "bytes": 98129,
+            "sri": "pKFipDD9EjCMjWgTouGXD9Qb67Ce6egwEm7+I/jRB0ceWcoXWJqMFVld8aDjrTto"
+          },
+          {
+            "id": "rapier-letters-illuminated-1490",
+            "name": "illuminated-1490.json",
+            "version": "ip8RRkR+l19u9ra74hla3wQTTbrbbfa1dDREkyUYVbgmpY/3aZBAjnCHVp2QCCRd",
+            "bytes": 150674,
+            "sri": "ip8RRkR+l19u9ra74hla3wQTTbrbbfa1dDREkyUYVbgmpY/3aZBAjnCHVp2QCCRd"
+          },
+          {
+            "id": "rapier-letters-tuscan-1845",
+            "name": "tuscan-1845.json",
+            "version": "45c0TGPQ5Ykv1pt1EJskYIFzlmvTCymrMfauLN7dXdzJHZwKfjDUNqUr3SRDuw2L",
+            "bytes": 148919,
+            "sri": "45c0TGPQ5Ykv1pt1EJskYIFzlmvTCymrMfauLN7dXdzJHZwKfjDUNqUr3SRDuw2L"
+          },
+          {
+            "id": "rapier-letters-renaissance-alphabet",
+            "name": "renaissance-alphabet.json",
+            "version": "uC1wBOUEyddvcYKtZFm1ZJkmjcRD/3zQeYqJ3F6Dt1I2GcvcIDkf1dusUzCwCpBE",
+            "bytes": 153801,
+            "sri": "uC1wBOUEyddvcYKtZFm1ZJkmjcRD/3zQeYqJ3F6Dt1I2GcvcIDkf1dusUzCwCpBE"
+          }
+        ]
+      },
+      {
+        "id": "font-subset",
+        "delivery": "built-in",
+        "kind": "files",
+        "element": "rapier-plugin-font-subset",
+        "bytes": 1196703,
+        "packedBytes": 435837,
+        "files": [
+          {
+            "id": "rapier-font-subset",
+            "name": "rapier-font-subset-3.js",
+            "version": "3",
+            "bytes": 1196703,
+            "sri": "cy6wJWgkSoUtSq3fyWkxp5FYeL8qeShq9WAK7hAgJ8VsWxHldOfNnvSVkR6viE4l"
+          }
+        ]
+      }
+    ]
+  },
+  "shell": {
+    "sha256": "06c031c6b11724098aeb6c781e54f57581133790116eb710ca2f5b232c788373"
+  },
+  "htmlSinks": {
+    "named": 157,
+    "files": 41,
+    "inventory": "security/html-sinks.json"
+  },
+  "tools": [
+    "open",
+    "read",
+    "edit",
+    "undo",
+    "show",
+    "export",
+    "convert",
+    "feedback"
+  ],
+  "toolchain": {
+    "canonical": true,
+    "node": {
+      "expected": "v22.23.4",
+      "actual": "v22.23.4"
+    }
+  },
+  "unchecked": []
+}

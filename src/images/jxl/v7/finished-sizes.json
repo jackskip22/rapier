@@ -1,0 +1,20 @@
+{
+  "note": "Brotli-11 size in bytes of each module file.",
+  "brotli": {
+    "rapier.mjs": 579225,
+    "max.mjs": 754951,
+    "upload.mjs": 382747,
+    "capture.mjs": 60271,
+    "capture-complete.mjs": 408761,
+    "animation.mjs": 709753,
+    "format.mjs": 722121,
+    "jpeg.mjs": 238764,
+    "decode.mjs": 139550,
+    "verify.mjs": 93020,
+    "serve.mjs": 75554,
+    "resumable.mjs": 65491,
+    "metadata.mjs": 75856,
+    "polyfill.mjs": 31629,
+    "hdr.mjs": 13553
+  }
+}

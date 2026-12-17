@@ -1,0 +1,4975 @@
+{
+  "version": "1.3.12",
+  "development": false,
+  "chromium": "supplied and exactly pinned by the administrator",
+  "profiles": {
+    "reader": {
+      "path": "rapier-reader.html",
+      "bytes": 478693,
+      "sha256": "a6284846b2cb8a8c4c5351673108f2a8f7985163cac1655e425dc45b3dae1c77",
+      "gzip": 461328,
+      "budget": {
+        "warn": 1200000,
+        "refuse": 1250000
+      },
+      "builtAt": "2026-12-16T18:22:25.219Z",
+      "node": "v22.23.4",
+      "mode": "release",
+      "packing": "zopfli",
+      "canonical": true,
+      "parts": {
+        "core": {
+          "raw": 1167675,
+          "gzip": 381657,
+          "base124": 373615
+        },
+        "licenses": {
+          "raw": 134555,
+          "gzip": 38136,
+          "base124": 37289
+        }
+      }
+    },
+    "full": {
+      "path": "rapier.html",
+      "bytes": 2135093,
+      "sha256": "0e663004f62674d58b9acf2bd5a092bd7e786b24a0dd99ad9c5425b8decc96ed",
+      "budget": {
+        "warn": 1800000,
+        "refuse": 2575000
+      },
+      "spans": [
+        {
+          "element": "lib-markdownit",
+          "name": "dompurify-3.4.17.es2024.min.js",
+          "bytes": 28402,
+          "sha256": "71a80fcb398ce9d3b320ac2a9b46ffee2ab9dd0750aaa6a400d1d6b214838d20"
+        },
+        {
+          "element": "lib-markdownit",
+          "name": "turndown-7.2.4.es2024.min.js",
+          "bytes": 10463,
+          "sha256": "3290b5aec1114d1523ca99aef6d5a07e5825cdabd9193fb765186856411cb741"
+        },
+        {
+          "element": "lib-markdownit",
+          "name": "rapier-markdown-binding.js",
+          "bytes": 250,
+          "sha256": "393384c7d73685b2ba7ab8dfbb1922395b353a5149381d3e258bdeae90de8c80"
+        },
+        {
+          "element": "lib-gpu-lexer",
+          "name": "gpu-lexer-0.0.7.js",
+          "bytes": 70806,
+          "sha256": "65a19de8f6f1b19abda6568f9fad98af84502914549879b125c5f7088f505195"
+        },
+        {
+          "element": "rapier-jxl-worker",
+          "name": "jpeg.mjs",
+          "bytes": 746292,
+          "sha256": "fde87587706a02c70ae2eee065e37447c0fee6deaec0d8cf4f67c474d418d5e3"
+        },
+        {
+          "element": "rapier-jxl-worker",
+          "name": "rapier.mjs",
+          "bytes": 1848515,
+          "sha256": "3bae67f156c866554e358e9774d8e8c65abcdf0d74262f15294aa1cd5ca71221"
+        },
+        {
+          "element": "rapier-jxl-worker",
+          "name": "jpeg.browser.mjs",
+          "bytes": 30799,
+          "sha256": "e6095815fb9dbeb5f447f76f7b3cfa72140a0bddf043edbd8e21e595969493bd"
+        },
+        {
+          "element": "rapier-jxl-worker",
+          "name": "rapier.browser.mjs",
+          "bytes": 52181,
+          "sha256": "662a3d1d4369add33c3239b5673a212f21a20e32fed71d13df2f1b9d8dfb66aa"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-products.js",
+          "bytes": 3161,
+          "sha256": "617ac3487645d98d3a98798eb7287a4e751256b0bee7243132b0f5c3e1866f53"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-pro-state.js",
+          "bytes": 1761,
+          "sha256": "6930531d00f333ad03c3b6d77853ca267577e51b79584c36b126a7bddd2d6d8b"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-preferences.js",
+          "bytes": 4077,
+          "sha256": "94ae9d90859728092f011a0f4d9a04545a9dfd886837c2f4724dfb8261d1cbff"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-file-bytes.js",
+          "bytes": 1471,
+          "sha256": "c949a747072ec5d30cd6aa24e01978e7629469de945f264410b354d5550803f3"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-platform.js",
+          "bytes": 147171,
+          "sha256": "e14955ce692adb20362d48f61124db3e984b56c3341a578c360ec3bea243579d"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-bundle-io.js",
+          "bytes": 6436,
+          "sha256": "cd30f20c89c3ebab96648be517c1fa2516bcaa63aecae72a27a55a9fb280f78b"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-bundled-plugins.js",
+          "bytes": 4563,
+          "sha256": "3688c426668f700862471b76d09af6c1ad455f831833076ca1c3e1cd189ca1b4"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-plugin-loader.js",
+          "bytes": 33011,
+          "sha256": "c8b3792ee133ea2b1392033dc202ba722da40957f74bef7a857963cdcef5770a"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-font-subset-plugin.js",
+          "bytes": 813,
+          "sha256": "004396784a4621f26bf690c4de5352963724ca0144f45a84b25b4526ceb68b07"
+        },
+        {
+          "element": "rapier-platform-runtime",
+          "name": "rapier-parts.js",
+          "bytes": 18200,
+          "sha256": "bd5eb936b0ae8618471771577467e09d8fedb563051c0f82d8c084b24957007d"
+        },
+        {
+          "element": "rapier-styles-runtime",
+          "name": "rapier-factory-fonts.js",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "element": "rapier-styles-runtime",
+          "name": "rapier-styles.json",
+          "bytes": 181340,
+          "sha256": "c54da10701cfbcbe0c98d7e1f67cae6597e9003e887b91a7d8da0ae45776fbee"
+        },
+        {
+          "element": "rapier-styles-runtime",
+          "name": "rapier-first-screen.html",
+          "bytes": 38404,
+          "sha256": "0e7744088f764cc5f326c4222b8204f461b613300c474c1e4213b5677f67fd7e"
+        },
+        {
+          "element": "rapier-codec-runtime",
+          "name": "rapier-codecs.js",
+          "bytes": 119021,
+          "sha256": "0f26c96170d92806b652600f75e0bf4a8da96ad7ca40bd432a744199b6e880ab"
+        },
+        {
+          "element": "rapier-editor-runtime",
+          "name": "rapier-ui.html",
+          "bytes": 176054,
+          "sha256": "8c1c61e0dbae4ede20cff7e8dac812bdea88e757b59ba5a35d5ea37093c41c71"
+        },
+        {
+          "element": "rapier-editor-runtime",
+          "name": "rapier-shared.js",
+          "bytes": 1566490,
+          "sha256": "bea73c8e43a49a37d2b56e053c0e306193695da4b7b7287d203fd2c78f1205d7"
+        },
+        {
+          "element": "rapier-editor-runtime",
+          "name": "rapier-editor.js",
+          "bytes": 1803398,
+          "sha256": "f6ee44061cbe61731dc249d1128bbd481e8bb4c12406ff51b74edfb0453b47ef"
+        }
+      ],
+      "parts": [
+        {
+          "id": "acorn",
+          "file": "rapier-acorn-b0a23b7c0f0f677d.txt",
+          "bytes": 30336,
+          "sri": "Uzm+EJJHjnRWW9OQItE7lbY8cBFAm0IPTPli1V5frsO2+8lEqTS6v0jcvR/18tZr",
+          "scripts": [
+            "editor/acorn-part.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "structure",
+          "file": "rapier-structure-a21d967b5c1235eb.txt",
+          "bytes": 18691,
+          "sri": "T3+Hj0rg4iRqZkX0D4qciWt8kA7ODjSVUh2bvNRJ1tmny5aXfEAsOfVdh/8IF9Em",
+          "scripts": [
+            "editor/structure-worker.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "sheets",
+          "file": "rapier-sheets-321bd949143fb294.txt",
+          "bytes": 20738,
+          "sri": "wTPxfGFxO+1XG0ombzWzeVDm/JIb+EYPhFJv8M66tLOhfA2dBCKnN0qm6ZwHKlrw",
+          "scripts": [
+            "editor/sheets.js",
+            "editor/sheets-plugins.js",
+            "editor/sheets-document.js",
+            "editor/info.js",
+            "editor/feedback.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "document",
+          "file": "rapier-document-a7a4990406bdd1cb.txt",
+          "bytes": 905611,
+          "sri": "kF3I43lovmZ31LnRW45I7KcN2Nh5lVPq4tLjozGOMUHa59TrdG++c7phM9gKkqi5",
+          "scripts": [
+            "editor/document-layout.js"
+          ],
+          "modules": [
+            "interchange/clipboard-pictures.mjs"
+          ],
+          "globals": [
+            "RapierClipboardPictures"
+          ]
+        },
+        {
+          "id": "tables",
+          "file": "rapier-tables-e0bad818f1b6375d.txt",
+          "bytes": 18015,
+          "sri": "BxB35FD8Tqn+BQVkqgPwjJUGcm/DSP79uCWu7w++QP4VESuqQU1Q2n7kDKhQ9No4",
+          "scripts": [
+            "editor/tables.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "paste",
+          "file": "rapier-paste-eeddc5f425a371eb.txt",
+          "bytes": 17692,
+          "sri": "3Uc8xvZNSLY84Q955+3rV2YhGjygfTfpOftJy1dM4PVznIhlwBxPSpm3Zq/Bb4cD",
+          "scripts": [
+            "editor/paste.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "imagetools",
+          "file": "rapier-imagetools-cafbd152c86db278.txt",
+          "bytes": 11890,
+          "sri": "CG07Dlz+7YZ76fgGEGzPlnc5d19Mrc4gahKbqyxyfu/i+xtCsiuvW1ydS6RJgRAY",
+          "scripts": [
+            "interchange/raster.js",
+            "editor/imagetools.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "zoom",
+          "file": "rapier-zoom-23b82029685a667e.txt",
+          "bytes": 4858,
+          "sri": "c/G0znl6EIPErHXmRGx58tizNyuF8/P9YWxvonjhjRCOHGQW7naoszZLcdi2BZKU",
+          "scripts": [
+            "editor/pinch-zoom.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "partshared",
+          "file": "rapier-partshared-500f4c254d748776.txt",
+          "bytes": 45278,
+          "sri": "d5e/Yz4kK6A0UQIHtjrT0E+2Y57rRfxV39Wxj0pzDtmZT2TRivXt3fI73MecUIjf",
+          "scripts": [
+            "editor/shared-glyphs.js",
+            "editor/field-dialog.js"
+          ],
+          "modules": [
+            "draw/edit.mjs",
+            "agent/controls.mjs",
+            "draw/watercolor-order.mjs",
+            "notes/integrity.mjs",
+            "kit/rapier-ledger.mjs",
+            "kit/ledger/merge.mjs",
+            "kit/ledger/text-merge.mjs",
+            "kit/ledger/transport.mjs",
+            "signature/box.mjs",
+            "agent/text-surface.mjs",
+            "jxl/choices.mjs",
+            "editor/document-fonts.mjs",
+            "agent/visual-limits.mjs",
+            "kit/pdf-source-digest.mjs"
+          ],
+          "globals": [
+            "RapierDrawEdit",
+            "RapierWatercolorControls",
+            "RapierNotesIntegrity",
+            "RapierLedger",
+            "RapierSignatureBox",
+            "RapierWatercolorOrder"
+          ]
+        },
+        {
+          "id": "presets",
+          "file": "rapier-presets-f3d36b6196c3fc2e.txt",
+          "bytes": 252852,
+          "sri": "IiyWs6InAEz4xDX3z17NHytzzbA6LYY2GAOHrgqW5hfdqe0lbJZvIRtmwaq9MPdV",
+          "scripts": [
+            "presets/browser.js",
+            "editor/composer.js"
+          ],
+          "modules": [
+            "presets/presets.mjs",
+            "presets/ornaments.mjs",
+            "presets/pins.mjs",
+            "presets/gallery-previews.mjs"
+          ],
+          "globals": [
+            "RapierPresets",
+            "RapierOrnaments",
+            "RapierPins",
+            "RapierGalleryPreviews"
+          ]
+        },
+        {
+          "id": "pen",
+          "file": "rapier-pen-0f3591e6e38de6e4.txt",
+          "bytes": 11442,
+          "sri": "YCTKaGcqaUgmiLtu/E23cthX6TI4z6XTMAVgrCYUy4ee3wLOz77Yc9thbOGWTAR5",
+          "scripts": [
+            "editor/ink-pen.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "drawing",
+          "file": "rapier-drawing-f54f01ad45ebd53c.txt",
+          "bytes": 482771,
+          "sri": "7lQsJfBOHt1gdz5WEsWu7TNXTEDJOFu7QFzY9OjV3PdTEli0qwUFOqFmHEU+NtyD",
+          "scripts": [
+            "draw/flowchart-editor.js",
+            "draw/flowchart-touch.js",
+            "draw/draw-document.js",
+            "draw/draw.js",
+            "draw/effects-tool.js",
+            "draw/liquid-live.js",
+            "draw/copier-live.js",
+            "draw/background-tool.js",
+            "draw/paint-tool.js",
+            "draw/water-tool.js",
+            "draw/water-pro.js",
+            "draw/controls.js",
+            "draw/watercolor-page.js"
+          ],
+          "modules": [
+            "draw/flowchart-edit.mjs",
+            "spec/flowchart-edit.mjs",
+            "draw/flowchart-raise.mjs",
+            "draw/refraction-browser.mjs",
+            "draw/refraction-render.mjs",
+            "draw/liquid-sim.mjs",
+            "draw/edit-snap.mjs",
+            "draw/core-edit.mjs",
+            "draw/letter-previews.mjs",
+            "draw/fit.mjs",
+            "draw/water-video.mjs",
+            "draw/paint.mjs",
+            "draw/paint-pigment.mjs",
+            "draw/paint-pigment-data.mjs",
+            "draw/paint-mix.mjs",
+            "draw/oil-material.mjs",
+            "draw/paint-controls.mjs",
+            "draw/paper.mjs",
+            "draw/brushes.mjs",
+            "draw/agent-paint.mjs",
+            "draw/water.mjs",
+            "draw/water-gpu.mjs",
+            "draw/water-shaders.mjs",
+            "draw/water-materials-k.mjs",
+            "draw/water-paper-field.mjs",
+            "draw/water-contact.mjs",
+            "draw/water-fill.mjs",
+            "draw/paint-layer-encoder.mjs",
+            "draw/paint-gpu.mjs",
+            "draw/paint-gpu-flat.mjs",
+            "draw/paint-gpu-wet.mjs",
+            "draw/oil-gpu.mjs",
+            "draw/oil-brush.mjs",
+            "draw/water-paths.mjs",
+            "draw/stroke-letters.mjs",
+            "draw/paint-worker.mjs",
+            "draw/paint-checkpoint.mjs",
+            "draw/paint-parallel.mjs",
+            "draw/worker-client.mjs",
+            "draw/paint-remote.mjs",
+            "draw/liquid-gpu.mjs",
+            "draw/liquid-worker.mjs",
+            "draw/copier-gpu.mjs",
+            "draw/water-worker.mjs"
+          ],
+          "globals": [
+            "RapierFlowchartEdit",
+            "RapierDrawRefractionPart",
+            "RapierDrawLiquidSim",
+            "RapierDrawEditSnap",
+            "RapierDrawCoreEdit",
+            "RapierDrawLetterPreviews",
+            "RapierDrawFit",
+            "RapierDrawWaterVideo",
+            "RapierDrawPaint",
+            "RapierDrawBrushes",
+            "RapierDrawAgentPaint",
+            "RapierDrawPaintWorker",
+            "RapierDrawPaintRows",
+            "RapierDrawPaintRemote",
+            "RapierDrawLiquid",
+            "RapierDrawLiquidWorker",
+            "RapierDrawCopier",
+            "RapierDrawWater",
+            "RapierDrawWaterWorker",
+            "RapierDrawWaterPaths"
+          ]
+        },
+        {
+          "id": "archive",
+          "file": "rapier-archive-ef183947910c5c22.txt",
+          "bytes": 10823,
+          "sri": "JHpn7WJm/rB2PXjJUwTByfQTrqUilr24Hao5AY/u6eB6f6RkGsB4T3peOt/HzgtN",
+          "scripts": [],
+          "modules": [
+            "images/archive.mjs",
+            "images/openraster.mjs",
+            "notes/zip-reader.mjs",
+            "notes/size-words.mjs",
+            "notes/zip-records.mjs"
+          ],
+          "globals": [
+            "RapierImageArchive",
+            "RapierZipRecords",
+            "RapierZipReader"
+          ]
+        },
+        {
+          "id": "largephoto",
+          "file": "rapier-largephoto-19fb066306ca2da8.txt",
+          "bytes": 17064,
+          "sri": "RLfR6s/x6SbK6yhpW+EgjjZ8U9JjfSWS4NrQubK9hDImqT4a9Jpm4BeEVJ9lY0Hj",
+          "scripts": [
+            "jxl/large-photo.js"
+          ],
+          "modules": [
+            "jxl/large-photo.mjs",
+            "images/heic.mjs"
+          ],
+          "globals": [
+            "RapierLargePhoto",
+            "RapierHeic"
+          ]
+        },
+        {
+          "id": "jxl",
+          "file": "rapier-jxl-591b4595ca56549e.txt",
+          "bytes": 68109,
+          "sri": "IGL/DeSyX26+L94DLXtIWFhsQirE6nWuNMWqjp9Gf9jpk857Epx8mzRJWO/xzGY+",
+          "scripts": [
+            "jxl/crop.js",
+            "jxl/maker.js",
+            "jxl/view.js"
+          ],
+          "modules": [
+            "jxl/convert.mjs",
+            "jxl/png.mjs",
+            "jxl/profile.mjs",
+            "jxl/frames.mjs",
+            "jxl/classify.mjs",
+            "jxl/meta.mjs",
+            "jxl/dng.mjs",
+            "jxl/preview.mjs",
+            "jxl/ultra-hdr.mjs",
+            "jxl/maker.mjs"
+          ],
+          "globals": [
+            "RapierJxlConvert",
+            "RapierJxlMaker"
+          ]
+        },
+        {
+          "id": "convert",
+          "file": "rapier-convert-09c9619239012254.txt",
+          "bytes": 10689,
+          "sri": "EBTENHSktrBX3T1Q6uFAlqlkxWnqXOLjLAyWGstlBfQn6o2C/61IWty+7M70Ss+W",
+          "scripts": [
+            "interchange/convert-import.js",
+            "interchange/convert-view.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "diff",
+          "file": "rapier-diff-db58628cb769df0e.txt",
+          "bytes": 20626,
+          "sri": "Z6y54JgHZwPS3E6XQcKgGg/nBkG9gi1YFtHCsbbUgI3zil7exzgXJKijN4FbjCtn",
+          "scripts": [
+            "editor/diff-view.js"
+          ],
+          "modules": [
+            "agent/diff.mjs",
+            "packages/rapier-diff/restore.mjs",
+            "packages/rapier-diff/review.mjs",
+            "agent/diff-structure.mjs",
+            "packages/rapier-diff/markdown.mjs",
+            "packages/rapier-diff/js.mjs"
+          ],
+          "globals": [
+            "RapierDiff",
+            "RapierDiffStructure"
+          ]
+        },
+        {
+          "id": "review",
+          "file": "rapier-review-dcf5f44f8c348da4.txt",
+          "bytes": 27871,
+          "sri": "MGVRCJAsDfkiQMEOigXNqqCAVbF8MscJwflNkpAD52MCtXmd1IOpExF01Qx/nb6j",
+          "scripts": [
+            "agent/comments-ui.js",
+            "editor/changes-draw.js",
+            "editor/changes.js",
+            "editor/seen-margin.js"
+          ],
+          "modules": [
+            "agent/comments.mjs",
+            "agent/comment-index.mjs",
+            "agent/comment-drafts.mjs"
+          ],
+          "globals": [
+            "RapierComments",
+            "RapierCommentDrafts"
+          ]
+        },
+        {
+          "id": "print",
+          "file": "rapier-print-75617656f2071fa7.txt",
+          "bytes": 21543,
+          "sri": "nBXwc71eyZ7YgK2X5YfRz3M5HTYdCF14aGPynUpFzbLWf0AmlVxongxKJPLQYOlH",
+          "scripts": [
+            "editor/print-part.js"
+          ],
+          "modules": [
+            "kit/render-print.mjs",
+            "kit/pdf-vectors.mjs"
+          ],
+          "globals": [
+            "RapierRenderPrint"
+          ]
+        },
+        {
+          "id": "word",
+          "file": "rapier-word-a6d0acc3cb06160d.txt",
+          "bytes": 96369,
+          "sri": "KSHprxG+JJDw01Ih2iN8pdYGmUNYV/8zEHfvuSCINuAfU00wPir2VsTj4Flh59vN",
+          "scripts": [
+            "editor/word-part.js"
+          ],
+          "modules": [
+            "interchange/docx.mjs",
+            "interchange/docx-fonts.mjs",
+            "kit/render-docx.mjs"
+          ],
+          "globals": [
+            "RapierDocxImport"
+          ]
+        },
+        {
+          "id": "pdf",
+          "file": "rapier-pdf-b6eb2d414e308130.txt",
+          "bytes": 8741,
+          "sri": "bxi9dO07yoYfKZCptMtNC1Xed30gI9ln/mh3JiK/d/E0i5e1hn8L3hpV+s4Nmjns",
+          "scripts": [
+            "interchange/pdf-plugin.js",
+            "interchange/pdf-part.js"
+          ],
+          "modules": [
+            "interchange/pdf.mjs",
+            "interchange/pdf-resources.mjs",
+            "interchange/pdf-source.mjs"
+          ],
+          "globals": [
+            "RapierPdf"
+          ]
+        },
+        {
+          "id": "ocr",
+          "file": "rapier-ocr-9b94fc393fe56d0b.txt",
+          "bytes": 35745,
+          "sri": "tCxP7+Cwrx0wy5Wfo+yOPK2uzBN2ej/nlW7w7PJaRCkd/vIEtlxKhAQ4dLhIl5vU",
+          "scripts": [
+            "images/ocr.js"
+          ],
+          "modules": [
+            "images/ocr.mjs"
+          ],
+          "globals": [
+            "RapierOcr"
+          ]
+        },
+        {
+          "id": "trace",
+          "file": "rapier-trace-70f90c0002363122.txt",
+          "bytes": 30237,
+          "sri": "chntLvQMyDMRIJU7qqyyrCbvcZkACtscig2FmqgyodX/5Jus8UsFOlAuN2WcndwL",
+          "scripts": [
+            "images/svg-trace.js"
+          ],
+          "modules": [
+            "images/svg-trace.mjs",
+            "packages/rapier-tracer/index.mjs"
+          ],
+          "globals": [
+            "RapierSvgTrace"
+          ]
+        },
+        {
+          "id": "diagrams",
+          "file": "rapier-diagrams-b30342167670a6e9.txt",
+          "bytes": 6849,
+          "sri": "mh9/AjE0qVke0ihlVeaGufarQLNRBH49CEcRB/mkRRGqm/Sq8qSNCRJsTnccyH19",
+          "scripts": [
+            "diagrams/view.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "diagramtheme",
+          "file": "rapier-diagramtheme-27f5890e53f2629b.txt",
+          "bytes": 7555,
+          "sri": "7TBHJwV9YEX1QhY6v1uKKuO8AaPMS9WOaCtgQ/fa/y84fvYau7c3spwHTc5w6LPF",
+          "scripts": [],
+          "modules": [
+            "shell/diagram-theme.mjs"
+          ],
+          "globals": [
+            "RapierDiagramTheme"
+          ]
+        },
+        {
+          "id": "jxlcomplete",
+          "file": "rapier-jxlcomplete-964eb7c5b01d5e4a.txt",
+          "bytes": 989416,
+          "sri": "HDZaWRxIRh0X0YUUAz/JBJFKEeN7y32n4D5ref1EYAVDQFH7R9zzHwQuwduhnkwu",
+          "scripts": [
+            "jxl/complete.js"
+          ],
+          "modules": [
+            "family/video-trim.mjs"
+          ],
+          "globals": [
+            "RapierVideoTrim"
+          ]
+        },
+        {
+          "id": "mediabunny",
+          "file": "rapier-mediabunny-db4952012b67cd31.txt",
+          "bytes": 174110,
+          "sri": "+pjv3XacTDq6RVJRTAtKg1mwT4AL/HIegCJcm0M5/cz+UajaBYD1dqJrq8B623JT",
+          "scripts": [
+            "jxl/mediabunny-part.js"
+          ],
+          "modules": [
+            "jxl/mediabunny-reader.mjs"
+          ],
+          "globals": [
+            "RapierMediabunnyReader"
+          ]
+        },
+        {
+          "id": "jxlmax",
+          "file": "rapier-jxlmax-5568f8e827ebe500.txt",
+          "bytes": 853886,
+          "sri": "qGYZDh9mciWSUTp1zIDwxI5p29lDH3sv0hXvVmn8bdPa/MYK1uVLnH4zUj+xu/FF",
+          "scripts": [
+            "jxl/max.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "jxlscene",
+          "file": "rapier-jxlscene-07294ee10300f387.txt",
+          "bytes": 6107,
+          "sri": "Bo2mAkkvdfYUCVT87oW6ll+ic7qsPhtueJ8sw5Ue9vR7TSOU5wUx7bX1AjhwVC8k",
+          "scripts": [
+            "jxl/scene.js"
+          ],
+          "modules": [
+            "jxl/scene.mjs"
+          ],
+          "globals": [
+            "RapierJxlScene"
+          ]
+        },
+        {
+          "id": "jxlexample",
+          "file": "rapier-jxlexample-b5e3946b90186773.txt",
+          "bytes": 2662278,
+          "sri": "awc8pegbiH/ryuaJQCESKwoKWMkWWXE+FfDibbOUjIpkS5Ggb42mEbLjnXWsV3lz",
+          "scripts": [],
+          "modules": [
+            "jxl/example.mjs"
+          ],
+          "globals": [
+            "RapierJxlExample"
+          ]
+        },
+        {
+          "id": "jxlclip",
+          "file": "rapier-jxlclip-d42595b47f322f18.txt",
+          "bytes": 535608,
+          "sri": "YMjfoWQNJThTSHEc21jQ2uh7zhWDrKKqnh5j38vIqwlE0VW6IM5OBDJAKrjC3yLP",
+          "scripts": [],
+          "modules": [
+            "jxl/clip.mjs"
+          ],
+          "globals": [
+            "RapierJxlClip"
+          ]
+        },
+        {
+          "id": "jxlglitch",
+          "file": "rapier-jxlglitch-b84fc7a09045530b.txt",
+          "bytes": 314240,
+          "sri": "IWzcmjHtmq6geZ6BBiy4hyaW+6P2DWYMSfCTMRGI23JLqjY11yQfd1nlrqhCV+ea",
+          "scripts": [
+            "jxl/glitch.js"
+          ],
+          "modules": [
+            "jxl/glitch-ring.mjs"
+          ],
+          "globals": [
+            "RapierJxlGlitchRing"
+          ]
+        },
+        {
+          "id": "jxlbig",
+          "file": "rapier-jxlbig-ce5e6a2c99daa0f0.txt",
+          "bytes": 836633,
+          "sri": "WM0PwhU20LQkkIOxqrtdQXzftbNBi7U7HXiUzemJByQiT8Fb5lqc8zf/v2c7hkyp",
+          "scripts": [],
+          "modules": [
+            "jxl/big.mjs"
+          ],
+          "globals": [
+            "RapierJxlBig"
+          ]
+        },
+        {
+          "id": "mathview",
+          "file": "rapier-mathview-fa56b83292e62223.txt",
+          "bytes": 5553,
+          "sri": "05AmByEGgg2amYBixCHDEz5EyFnE+gV1iZMr7ikvytOlWoStfMgznj+gzOcplMKU",
+          "scripts": [
+            "editor/math-view.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "keystrips",
+          "file": "rapier-keystrips-6b771baab16d25c6.txt",
+          "bytes": 3485,
+          "sri": "Bb/JdvRKC2mMQkxmm6QdFH2iNQQ1EftHyWVHFGGgKF0laYkG7F71QS6p5ylmVmnj",
+          "scripts": [
+            "editor/math-keys.js",
+            "editor/code-keys.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "speech",
+          "file": "rapier-speech-d9cd06c89bd67650.txt",
+          "bytes": 2797,
+          "sri": "S7A5nNuf4xs6iMIKSf7VEKPAnbX5Zzq79X5LdcTO9g/3se+NK04JWKlIQlCMz0Xp",
+          "scripts": [
+            "editor/speech.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "find",
+          "file": "rapier-find-15cf950f89394fb3.txt",
+          "bytes": 11836,
+          "sri": "koP5K5ZXcky7XkdyLh6vXmTbpUl+pR4urj9YaCjCf31mDx3ZiGS32BXqGfAZ7umc",
+          "scripts": [
+            "editor/find-controller.js",
+            "images/picture-find.js"
+          ],
+          "modules": [
+            "images/picture-marks.mjs"
+          ],
+          "globals": [
+            "RapierPictureMarks"
+          ]
+        },
+        {
+          "id": "fonts",
+          "file": "rapier-fonts-83c4b083366a4d84.txt",
+          "bytes": 73900,
+          "sri": "Gb9BlR12K78YHddoMr4KaKhBvqpEjr1ElBuoGchDf1QpgipqIJh/XqJbYMwuJIGV",
+          "scripts": [
+            "editor/font-library.js"
+          ],
+          "modules": [
+            "fonts/sheet.mjs",
+            "fonts/previews.mjs",
+            "fonts/catalog.mjs",
+            "fonts/install.mjs",
+            "draw/font-woff2.mjs",
+            "draw/font-brotli-dictionary.mjs"
+          ],
+          "globals": [
+            "RapierFontSheet",
+            "RapierFontCatalog",
+            "RapierFontInstall",
+            "RapierFontWoff2"
+          ]
+        },
+        {
+          "id": "notes",
+          "file": "rapier-notes-81329dda2408cb36.txt",
+          "bytes": 540980,
+          "sri": "W47fvVoqojSmDAPX1f65zW1038/dzveYeJXXvAVtTSU2wQaNPuZx4NcPozXsgs2Q",
+          "scripts": [
+            "editor/live.js",
+            "notes/notes.js",
+            "notes/todo.js",
+            "notes/library.js",
+            "notes/ocr.js",
+            "notes/recorder.js",
+            "notes/sync-ui.js",
+            "notes/attachments.js"
+          ],
+          "modules": [
+            "notes/model.mjs",
+            "notes/json-custody.mjs",
+            "notes/frontmatter.mjs",
+            "notes/library-window.mjs",
+            "notes/library-reads.mjs",
+            "notes/takeout.mjs",
+            "notes/import.mjs",
+            "notes/zip.mjs",
+            "notes/zip-walk.mjs",
+            "notes/import-attachments.mjs",
+            "notes/links.mjs",
+            "notes/attachments.mjs",
+            "notes/sibling-links.mjs",
+            "notes/host-words.mjs",
+            "notes/audio.mjs",
+            "notes/recording-container.mjs",
+            "notes/restore.mjs",
+            "notes/owner.mjs",
+            "notes/delete-intent.mjs",
+            "notes/trash.mjs",
+            "notes/history.mjs",
+            "notes/merge.mjs",
+            "notes/canonical-merge.mjs",
+            "notes/retention.mjs",
+            "notes/sync-state.mjs",
+            "notes/import-storage.mjs",
+            "notes/import-concurrency.mjs",
+            "notes/recording-files.mjs",
+            "notes/backup-format.mjs",
+            "notes/import-receipt.mjs",
+            "notes/import-characters.mjs",
+            "notes/html-md.mjs",
+            "notes/import-notion.mjs",
+            "notes/import-simplenote.mjs",
+            "notes/import-standardnotes.mjs",
+            "notes/import-joplin.mjs",
+            "notes/import-textbundle.mjs",
+            "notes/import-markdown.mjs",
+            "notes/import-dayone.mjs",
+            "notes/import-roam.mjs",
+            "notes/import-logseq.mjs",
+            "notes/import-pictures.mjs",
+            "notes/import-plan.mjs",
+            "notes/search.mjs",
+            "notes/search-cache.mjs",
+            "notes/search-store.mjs",
+            "notes/import-enex.mjs",
+            "notes/import-html.mjs",
+            "notes/backup.mjs",
+            "notes/backup-set.mjs",
+            "notes/backup-stream.mjs",
+            "notes/backup-folder.mjs",
+            "notes/backup-sink.mjs",
+            "notes/backup-lifecycle.mjs",
+            "notes/android-backup.mjs",
+            "notes/native-store.mjs",
+            "notes/opfs-paths.mjs",
+            "notes/backup-worker.mjs",
+            "notes/opfs-worker.mjs",
+            "notes/opfs-read.mjs",
+            "notes/opfs.mjs",
+            "notes/idb-store.mjs",
+            "notes/workspace-store.mjs",
+            "notes/folder.mjs",
+            "notes/recording.mjs",
+            "notes/locked.mjs",
+            "notes/sync-checkpoint.mjs",
+            "notes/plain-store.mjs",
+            "notes/provider-http.mjs",
+            "notes/todo.mjs",
+            "notes/voice.mjs",
+            "notes/sync-api.mjs",
+            "notes/sync-plain.mjs",
+            "notes/sync-plain-conflicts.mjs",
+            "notes/sync-plain-keys.mjs",
+            "notes/sync-plain-session.mjs",
+            "notes/sync-replica-session.mjs",
+            "notes/sync-replica.mjs",
+            "notes/sync-replica-first-upload.mjs",
+            "notes/sync-created-observation.mjs",
+            "notes/sync-case-rename.mjs",
+            "notes/sync-plain-media.mjs",
+            "notes/plain-wiki-pictures.mjs",
+            "notes/sync-history.mjs",
+            "notes/sync-provider-metadata.mjs",
+            "notes/sync-device.mjs",
+            "notes/plain-stores.mjs",
+            "notes/plain-dropbox.mjs",
+            "notes/plain-drive.mjs",
+            "notes/plain-onedrive.mjs",
+            "notes/plain-poll.mjs",
+            "notes/plain-destination.mjs",
+            "notes/plain-webdav.mjs",
+            "notes/webdav-wire.mjs",
+            "notes/plain-s3.mjs",
+            "notes/s3-wire.mjs",
+            "notes/plain-cloudflare.mjs",
+            "notes/workspace-origin.mjs",
+            "notes/plain-github.mjs",
+            "notes/plain-icloud.mjs",
+            "notes/icloud-auth.mjs",
+            "notes/provider-oauth.mjs",
+            "notes/door-grant-client.mjs",
+            "notes/plain-relay.mjs",
+            "notes/sync-plain-folder.mjs",
+            "notes/plain-folder.mjs",
+            "notes/sync-plain-companion.mjs",
+            "notes/plain-companion.mjs",
+            "notes/sync-provider-session.mjs",
+            "notes/sync-config.mjs",
+            "notes/sync-providers.mjs",
+            "notes/drive-oauth.mjs",
+            "notes/onedrive-oauth.mjs",
+            "notes/dropbox-oauth.mjs",
+            "notes/github-oauth.mjs",
+            "notes/cloud-providers.mjs",
+            "notes/cloudflare-oauth.mjs",
+            "notes/cloudflare-setup.mjs",
+            "notes/drive-picker.mjs",
+            "notes/sync-windows.mjs",
+            "notes/onedrive-share-consent.mjs",
+            "notes/qr-code.mjs",
+            "notes/original-folder/index.mjs",
+            "notes/original-folder/core.mjs",
+            "notes/original-folder/browser.mjs",
+            "notes/original-folder/native.mjs",
+            "notes/original-folder/intake.mjs"
+          ],
+          "globals": [
+            "RapierNotesModel",
+            "RapierNotesLibraryWindow",
+            "RapierNotesLibraryReads",
+            "RapierNotesTakeout",
+            "RapierNotesImportNotion",
+            "RapierNotesImportSimplenote",
+            "RapierNotesImportStandardNotes",
+            "RapierNotesImportJoplin",
+            "RapierNotesImportTextBundle",
+            "RapierNotesImportDayOne",
+            "RapierNotesImportRoam",
+            "RapierNotesImportLogseq",
+            "RapierNotesImport",
+            "RapierNotesImportPictures",
+            "RapierNotesImportReceipt",
+            "RapierNotesImportPlan",
+            "RapierNotesFrontMatter",
+            "RapierNotesLinks",
+            "RapierNotesSearch",
+            "RapierNotesSearchCache",
+            "RapierNotesImportMarkdown",
+            "RapierNotesImportEnex",
+            "RapierNotesImportHtml",
+            "RapierNotesTrash",
+            "RapierNotesHistory",
+            "RapierNotesBackup",
+            "RapierNotesBackupWorker",
+            "RapierNotesOPFSWorker",
+            "RapierNotesOPFS",
+            "RapierNotesIdbStore",
+            "RapierNotesWorkspaceStore",
+            "RapierNotesFolder",
+            "RapierNotesTodo",
+            "RapierNotesAudio",
+            "RapierNotesVoice",
+            "RapierNotesAttachments",
+            "RapierNotesHostWords",
+            "RapierNotesSyncSession",
+            "RapierOriginalFolderCore"
+          ]
+        },
+        {
+          "id": "agent",
+          "file": "rapier-agent-6ae2bcee2fe9c743.txt",
+          "bytes": 197579,
+          "sri": "sJsx2Cq/dunqTG3FZV7mHkAUTfePp88SyhgsL9GmnQ2ubWHtUDiMvbpBa7/i3RBd",
+          "scripts": [
+            "editor/agent-bar.js",
+            "agent/presence.js",
+            "editor/will-popover.js",
+            "agent/browser.js"
+          ],
+          "modules": [
+            "agent/kernel.mjs",
+            "agent/clone-source.mjs",
+            "agent/json-value.mjs",
+            "packages/rapier-diff/summary.mjs",
+            "agent/markdown.mjs",
+            "agent/catalog.mjs",
+            "agent/validate-input.mjs",
+            "agent/page-result.mjs",
+            "agent/operation-contracts.mjs",
+            "agent/visual.mjs",
+            "shell/preferences.mjs",
+            "agent/editor.mjs",
+            "agent/guide.mjs",
+            "agent/paint-undo.mjs",
+            "agent/paint-summary.mjs",
+            "agent/edit-passage.mjs",
+            "agent/material.mjs",
+            "editor/page-rules.mjs",
+            "agent/cursor-motion.mjs",
+            "agent/door-identity.mjs",
+            "editor/custody-bridge.mjs",
+            "editor/live-custody.mjs",
+            "mcp/page-door.mjs",
+            "agent/commit-fence.mjs",
+            "mcp/live-session.mjs",
+            "kernel/live-merge.mjs",
+            "kernel/live-act.mjs",
+            "mcp/editor-keys.mjs",
+            "mcp/live-admission.mjs",
+            "kit/json-utf8-bytes.mjs",
+            "mcp/json-record.mjs",
+            "mcp/custody-wire.mjs",
+            "mcp/custody-recovery.mjs",
+            "agent/checkpoint.mjs",
+            "editor/live-session.mjs",
+            "editor/live-ledger.mjs",
+            "editor/live-private.mjs",
+            "kernel/live-private-wire.mjs",
+            "editor/port-socket.mjs"
+          ],
+          "globals": [
+            "RapierKernel",
+            "RapierAgentCatalog",
+            "RapierAgentEditor",
+            "RapierAgentMarkdown",
+            "RapierAgentVisual",
+            "RapierPageRules",
+            "RapierCursorMotion",
+            "RapierDoorIdentity",
+            "RapierCustodyBridge",
+            "RapierLiveMerge",
+            "RapierLiveSession"
+          ]
+        },
+        {
+          "id": "compare",
+          "file": "rapier-compare-65fbf21b4f662013.txt",
+          "bytes": 18720,
+          "sri": "JOYUKZHNz4zJcK5M4KZsEXfNSq9IYJS8tNG3ZkfMy525XOOV+WbR4SbiU3SWr/HG",
+          "scripts": [
+            "editor/compare-block.js"
+          ],
+          "modules": [
+            "packages/rapier-diff/html.mjs"
+          ],
+          "globals": [
+            "RapierDiffHtml"
+          ]
+        },
+        {
+          "id": "share",
+          "file": "rapier-share-e3669780815d20f3.txt",
+          "bytes": 43360,
+          "sri": "a8M21SVIXHqJGLnc+SArExUpDG65916Chculfy4cKaMGYxk8dqx8TlEz/LL516j3",
+          "scripts": [
+            "editor/share-part.js"
+          ],
+          "modules": [
+            "agent/visual-browser.mjs",
+            "editor/export-worker.mjs",
+            "editor/export-dialect.mjs",
+            "editor/export-fonts.mjs",
+            "draw/font-subset.mjs",
+            "kit/pdf-glyphs.mjs",
+            "kit/render-html-export.mjs",
+            "kit/render-ink.mjs"
+          ],
+          "globals": [
+            "RapierVisualCapture",
+            "RapierExportWorker",
+            "RapierExportDialect",
+            "RapierExportFonts"
+          ]
+        },
+        {
+          "id": "sourceview",
+          "file": "rapier-sourceview-5b07e1ea37536f37.txt",
+          "bytes": 9027,
+          "sri": "9TeQSKcBhZvyiTFPcEaVlX2QMy4b2gDvHFTTrIfPcNz0/UsHOlD0RuxqrH8CbMS+",
+          "scripts": [
+            "editor/heavy-window.js",
+            "editor/source-assets.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "embed",
+          "file": "rapier-embed-26b575709ca74a58.txt",
+          "bytes": 18398,
+          "sri": "3ogq6+9RbxMBxmAGS28shCAv2z3OAMVVo7z9dc5bviiZZ2NOh31zbnjgXDBBRKVc",
+          "scripts": [
+            "editor/embed-part.js"
+          ],
+          "modules": [
+            "packages/rapier-embed/contract.mjs"
+          ],
+          "globals": [
+            "RapierEmbedContract"
+          ]
+        },
+        {
+          "id": "navigator",
+          "file": "rapier-navigator-e1dc82581de2ce47.txt",
+          "bytes": 15415,
+          "sri": "uF5w3W9EnLoVUP6SXH+3DBgz08C8LvgkP/VWVDENkrq1MUiTHauxxOghUx7z1N01",
+          "scripts": [
+            "editor/navigator.js"
+          ],
+          "modules": [],
+          "globals": []
+        },
+        {
+          "id": "signature",
+          "file": "rapier-signature-161e2e0526a48e97.txt",
+          "bytes": 57993,
+          "sri": "5qRt9lt+FMhzYBOi5g7RC1R2qXypdjkFjuGbicJdmN4byncjgCiYfJGlHhHSFxT/",
+          "scripts": [
+            "signature/view.js"
+          ],
+          "modules": [
+            "signature/runtime.mjs",
+            "signature/detect.mjs",
+            "signature/pdf-writer.mjs",
+            "signature/links.mjs",
+            "signature/apple.mjs",
+            "signature/microsoft.mjs",
+            "signature/cloudflare.mjs"
+          ],
+          "globals": [
+            "RapierSignatureRuntime"
+          ]
+        }
+      ],
+      "coreHeldPartGlobals": [
+        "RapierDrawOrnaments",
+        "RapierDocxFonts"
+      ],
+      "shakenExports": {
+        "skills/rapier-html/wrap.mjs": [
+          "encodeCarried",
+          "decodeCarried",
+          "pagePreview",
+          "CHOICES",
+          "BASE_PARTS",
+          "carry",
+          "portableNeeds"
+        ],
+        "kit/render-sanitize.mjs": [
+          "createInertHtmlSanitizer",
+          "options"
+        ],
+        "signature/microsoft.mjs": [
+          "MICROSOFT_GRAPH_ORIGIN",
+          "MICROSOFT_SHARES_ORIGIN",
+          "ALLOWED_MICROSOFT_TTL_SECONDS",
+          "ownerTagForMicrosoftSender"
+        ],
+        "packages/rapier-embed/contract.mjs": [
+          "LIMITS",
+          "ASSET_TYPES",
+          "coded",
+          "snapshotSettings",
+          "pickDeviceFile",
+          "assetURL",
+          "assetBytes",
+          "bytesHash"
+        ],
+        "kit/render-html-export.mjs": [
+          "createHtmlExportRenderer"
+        ],
+        "draw/font-subset.mjs": [
+          "fontCharacterMap"
+        ],
+        "packages/rapier-diff/html.mjs": [
+          "reviewCSS",
+          "toReview"
+        ],
+        "editor/live-session.mjs": [
+          "createLiveClient"
+        ],
+        "editor/live-private.mjs": [
+          "openPrivate",
+          "privateInitial"
+        ],
+        "kernel/live-private-wire.mjs": [
+          "PRIVATE_LIVE_LIMITS",
+          "privateJsonBytes"
+        ],
+        "mcp/custody-recovery.mjs": [
+          "RECOVERY_LIMIT",
+          "durableCustody",
+          "custodyRecovery",
+          "recoverFrame"
+        ],
+        "agent/checkpoint.mjs": [
+          "CHECKPOINT_LIMITS"
+        ],
+        "mcp/custody-wire.mjs": [
+          "custodyBytes",
+          "relayable",
+          "validAck"
+        ],
+        "mcp/json-record.mjs": [
+          "contentChunks",
+          "jsonChunks"
+        ],
+        "mcp/live-session.mjs": [
+          "LIVE_PROTOCOL",
+          "LIVE_LIMITS",
+          "LIVE_SESSION_PRUNE",
+          "liveRetireBound",
+          "retiredSessions",
+          "jsonBytes",
+          "preflightLiveEditAck",
+          "LIVE_SOCKET_LIMITS",
+          "PRESENCE_FANOUT_MS"
+        ],
+        "mcp/live-admission.mjs": [
+          "LIVE_FRAME_BUDGET",
+          "LiveFrameAdmission",
+          "admitLiveMessage"
+        ],
+        "mcp/editor-keys.mjs": [
+          "CLIENT_SESSION_PATTERN",
+          "EDITOR_SECRET_CANONICAL_BYTES",
+          "classifyEditorSecret",
+          "editorSecretUsable",
+          "editorSecretKeyMaterial",
+          "editorSecretHmacKey",
+          "mintClientSession",
+          "clientSessionApps",
+          "mintEditorTicket",
+          "verifyEditorTicket"
+        ],
+        "kernel/live-merge.mjs": [
+          "sourceEdits",
+          "mergeThreeWay",
+          "rebaseHistory",
+          "trim"
+        ],
+        "agent/door-identity.mjs": [
+          "deriveInvocationKey",
+          "browserPresence",
+          "validateOrigin",
+          "frameAuthority",
+          "sealForEditor"
+        ],
+        "agent/kernel.mjs": [
+          "showTarget",
+          "REVISION_FORMS",
+          "convertAdmission",
+          "revisionNumber",
+          "admitExportArtifact",
+          "HINTS",
+          "waitTimeout",
+          "documentKind",
+          "serializeJson",
+          "expandJournalDrawingPatch"
+        ],
+        "agent/material.mjs": [
+          "MATERIAL_LIMITS"
+        ],
+        "agent/edit-passage.mjs": [
+          "EDIT_PASSAGE_BYTES",
+          "EDIT_PASSAGE_CONTEXT"
+        ],
+        "agent/guide.mjs": [
+          "INSTRUCTIONS",
+          "GUIDE_RESOURCES",
+          "guideResource",
+          "PROMPTS",
+          "promptResult"
+        ],
+        "agent/catalog.mjs": [
+          "HUMAN_MESSAGE_CODE_POINTS",
+          "WATERCOLOR_CONTROLS",
+          "buildWatercolorControls",
+          "watercolorControls",
+          "RAPIER_WATERCOLOR_LOCKED_ACTS",
+          "ICONS",
+          "withoutNulls",
+          "SET_VIEW_SCHEMA",
+          "SET_PREFERENCES_SCHEMA",
+          "READ_ALOUD_SCHEMA",
+          "COPY_SCHEMA",
+          "OPEN_FILE_SCHEMA",
+          "INSTALL_PLUGIN_SCHEMA",
+          "MARK",
+          "UI_RESOURCE",
+          "GUIDE_TOPICS",
+          "FEEDBACK_MAX_TEXT",
+          "FEEDBACK_MAX_HOST",
+          "FEEDBACK_TOOLS",
+          "FEEDBACK_DESCRIPTION",
+          "CONVERT_QUALITIES",
+          "CONVERT_QUALITY_MIN",
+          "CONVERT_QUALITY_MAX",
+          "CONVERT_EFFORT",
+          "CONVERT_LIMITS",
+          "CONVERT_SIDES",
+          "CONVERT_WORDS",
+          "EDITOR_TOOLS",
+          "HUMAN_OPERATIONS",
+          "HOST_TOOLS",
+          "DOOR_ONLY_TOOLS",
+          "OPEN_WORLD",
+          "HOSTED_CONVERT_WORDS",
+          "mcpDescriptors"
+        ],
+        "agent/openai-host.mjs": [
+          "openaiToolMeta",
+          "openaiResourceMeta"
+        ],
+        "agent/operation-contracts.mjs": [
+          "HUMAN_MESSAGE_CODE_POINTS",
+          "UI_RESOURCE",
+          "SET_VIEW_SCHEMA",
+          "READ_ALOUD_SCHEMA",
+          "COPY_SCHEMA",
+          "OPEN_FILE_SCHEMA",
+          "INSTALL_PLUGIN_SCHEMA",
+          "RESULT_SCHEMA",
+          "MARK",
+          "ICONS",
+          "validateInput"
+        ],
+        "agent/editor.mjs": [
+          "editorHoldable",
+          "validPreference",
+          "editorPreferences"
+        ],
+        "shell/preferences.mjs": [
+          "PREFERENCE_ACCENTS"
+        ],
+        "agent/visual.mjs": [
+          "visualDimensions"
+        ],
+        "version.mjs": [
+          "VERSION",
+          "RELEASE_TAG",
+          "PLUGIN_ORIGIN",
+          "CDN_TAG",
+          "CDN_ORIGIN",
+          "GALLERY_TAG",
+          "GALLERY_ORIGIN",
+          "PUBLISHED_NPM_VERSIONS"
+        ],
+        "agent/validate-input.mjs": [
+          "withoutNulls"
+        ],
+        "agent/page-result.mjs": [
+          "parseReply"
+        ],
+        "agent/markdown.mjs": [
+          "_rapierOutlineHeadingLabel",
+          "_rapierOutlineTrimmedEnd",
+          "_rapierSourcePassagesOf",
+          "_rapierScanSourceHeadings",
+          "markdownBlocks"
+        ],
+        "agent/json-value.mjs": [
+          "escapedPart",
+          "jsonStringParts"
+        ],
+        "notes/original-folder/index.mjs": [
+          "handleStore"
+        ],
+        "notes/original-folder/intake.mjs": [
+          "retained"
+        ],
+        "notes/original-folder/core.mjs": [
+          "decode",
+          "encode",
+          "relativeResource"
+        ],
+        "kit/wiki.mjs": [
+          "WIKI_PREFIX"
+        ],
+        "notes/onedrive-share-consent.mjs": [
+          "SHARE_SCOPE",
+          "SHARE_PENDING_KEY"
+        ],
+        "notes/sync-provider-session.mjs": [
+          "readSyncState",
+          "providerAvailability",
+          "providerSoon",
+          "PLAIN_DETAIL"
+        ],
+        "notes/sync-windows.mjs": [
+          "WINDOWS_REDIRECTS",
+          "WINDOWS_MESSAGES",
+          "windowsFailure",
+          "windowsRequestAllowed",
+          "createWindowsFetch",
+          "createWindowsCustody",
+          "createWindowsSignIn"
+        ],
+        "notes/drive-picker.mjs": [
+          "PICKER_PAGE"
+        ],
+        "notes/cloudflare-setup.mjs": [
+          "RAPIER_SYNC_SCRIPT"
+        ],
+        "notes/cloudflare-oauth.mjs": [
+          "AUTHORIZE_ENDPOINT",
+          "TOKEN_ENDPOINT",
+          "REVOKE_ENDPOINT",
+          "ISSUER",
+          "CODE_CHALLENGE_METHOD",
+          "isOAuthRefusal"
+        ],
+        "notes/cloud-providers.mjs": [
+          "listProviders"
+        ],
+        "notes/sync-providers.mjs": [
+          "providerSoon",
+          "PROVIDER_ORIGINS",
+          "providerConnectOrigins"
+        ],
+        "notes/github-oauth.mjs": [
+          "CALLBACK_URI",
+          "AUTHORIZE_ENDPOINT",
+          "TOKEN_ENDPOINT",
+          "REFRESH_ENDPOINT",
+          "REVOKE_ENDPOINT",
+          "authorizeUrl",
+          "checkedGitHubToken"
+        ],
+        "notes/dropbox-oauth.mjs": [
+          "AUTHORIZE_ENDPOINT",
+          "TOKEN_ENDPOINT",
+          "REVOKE_ENDPOINT"
+        ],
+        "notes/onedrive-oauth.mjs": [
+          "REVOKE_ENDPOINT"
+        ],
+        "notes/sync-plain-folder.mjs": [
+          "folderHandleStore"
+        ],
+        "notes/sync-plain-keys.mjs": [
+          "s3AddressingStyle",
+          "plainKeySettings"
+        ],
+        "notes/plain-relay.mjs": [
+          "publicStorageHost"
+        ],
+        "notes/door-grant-client.mjs": [
+          "DEFAULT_DOOR_ORIGIN"
+        ],
+        "notes/plain-icloud.mjs": [
+          "DEFAULT_ZONE_NAME",
+          "RECORD_TYPE",
+          "CLOUDKIT_ASSET_MAX_BYTES",
+          "recordNameForPath"
+        ],
+        "notes/icloud-auth.mjs": [
+          "CALLBACK_URI",
+          "REVOKE_ENDPOINT",
+          "isAppleSignInUrl",
+          "resolveICloudRegistration",
+          "readICloudPostMessage"
+        ],
+        "notes/plain-github.mjs": [
+          "parseRepositorySlug",
+          "parseGitHubPlace",
+          "gitBlobSha"
+        ],
+        "notes/plain-cloudflare.mjs": [
+          "workspaceOrigin",
+          "cloudflareWorkspaceRecovery"
+        ],
+        "notes/sync-plain-session.mjs": [
+          "PLAIN_PROVIDERS",
+          "plainRecord"
+        ],
+        "notes/sync-history.mjs": [
+          "COARSE_DEVICES",
+          "snapshotLeafName",
+          "parseSnapshotLeaf",
+          "mediaLeafName",
+          "parseMediaLeaf",
+          "formatHistorySnapshot",
+          "formatRemovedSnapshot",
+          "parseHistorySnapshot",
+          "parseRemovedSnapshot",
+          "coalesceVersions",
+          "selectNoteVersions"
+        ],
+        "notes/sync-plain-media.mjs": [
+          "syncPlainMedia"
+        ],
+        "notes/sync-replica.mjs": [
+          "readReplicaCheckpoint",
+          "replicaMediaCopies",
+          "lockReplicaCheckpoint"
+        ],
+        "notes/sync-plain.mjs": [
+          "syncPlainFiles",
+          "memoryPlainStore"
+        ],
+        "notes/folder.mjs": [
+          "applyMetadata",
+          "planFolderRename"
+        ],
+        "notes/provider-http.mjs": [
+          "pinnedURL",
+          "untilAbort"
+        ],
+        "notes/opfs-worker.mjs": [
+          "createOPFSWorker"
+        ],
+        "notes/backup-worker.mjs": [
+          "createBackupWorker"
+        ],
+        "notes/android-backup.mjs": [
+          "androidBackupSource"
+        ],
+        "notes/search-cache.mjs": [
+          "SEARCH_CACHE_LIMITS",
+          "searchCacheRowBytes",
+          "takeSearchCacheProjection"
+        ],
+        "notes/import-plan.mjs": [
+          "IMPORT_LANDING_DEFAULTS"
+        ],
+        "notes/import.mjs": [
+          "IMPORT_SOURCES",
+          "IMPORT_MAX_ENTRIES",
+          "IMPORT_MAX_BYTES",
+          "sourceOf",
+          "sniff",
+          "finalizeImport"
+        ],
+        "notes/import-receipt.mjs": [
+          "IMPORT_RECEIPT_LIMIT",
+          "prepareImportWrite",
+          "verifyImportWrite",
+          "importUndoRows"
+        ],
+        "notes/restore.mjs": [
+          "withBackupManifest",
+          "verifyBackup"
+        ],
+        "notes/owner.mjs": [
+          "folderGeneration"
+        ],
+        "notes/history.mjs": [
+          "sha256",
+          "HISTORY_VERSION",
+          "REASONS",
+          "DIFF_LIMITS",
+          "canonicalAct",
+          "carryCanonical"
+        ],
+        "notes/merge.mjs": [
+          "mergeText",
+          "admitIndex",
+          "assignNoteFilenames",
+          "mergeIndex"
+        ],
+        "notes/zip-walk.mjs": [
+          "ZIP_NESTING_LIMIT"
+        ],
+        "notes/zip.mjs": [
+          "ZIP_METADATA_BYTES",
+          "readZip",
+          "ZIP_IO_BYTES",
+          "zipStored"
+        ],
+        "notes/frontmatter.mjs": [
+          "setProperty"
+        ],
+        "fonts/catalog.mjs": [
+          "FONT_CATALOG_SCHEMA",
+          "FONT_CATALOG_ADDITIONS",
+          "FONT_CATALOG_OWNER",
+          "admitFontPreviewDescriptor"
+        ],
+        "fonts/sheet.mjs": [
+          "FONT_LIBRARY_KINDS",
+          "fontPreviewSvg",
+          "fontLibraryDetail"
+        ],
+        "fonts/previews.mjs": [
+          "admitPreviewPath"
+        ],
+        "family/video-trim.mjs": [
+          "VIDEO_RESOLUTIONS",
+          "VIDEO_TRIM_STEPS",
+          "VIDEO_TRIM_STEP_LABELS",
+          "VIDEO_TRIM_CSS",
+          "VIDEO_TRIM_HOST_CSS",
+          "VIDEO_RESOLUTION_BAR_HTML",
+          "VIDEO_TRIM_SHEET_HTML",
+          "clampTrim",
+          "defaultVideoResolution",
+          "videoDimensions",
+          "formatTrimTimeMs",
+          "parseTrimTime",
+          "trimStepSpeech",
+          "setTrimPlayIcon",
+          "bindTrimTapFill",
+          "bindSheetSwipeDown",
+          "mountVideoResolutionBar",
+          "mountVideoTrimSheet",
+          "createVideoTrimElements",
+          "inspectVideoSource",
+          "videoTrimSource"
+        ],
+        "images/svg-trace.mjs": [
+          "TRACE_MODES",
+          "trace",
+          "traceRgbaToSvg"
+        ],
+        "packages/rapier-tracer/index.mjs": [
+          "TRACE_MODES",
+          "trace",
+          "traceRgbaToSvg"
+        ],
+        "interchange/docx.mjs": [
+          "docxPortableHtml",
+          "WORD_PAGE_LIMIT",
+          "wordPage"
+        ],
+        "kit/render-print.mjs": [
+          "applyPrintCapitals"
+        ],
+        "agent/comment-index.mjs": [
+          "commentBodyDigest"
+        ],
+        "packages/rapier-diff/review.mjs": [
+          "blocks"
+        ],
+        "jxl/maker.mjs": [
+          "androidVideoReader",
+          "videoPlan",
+          "SECONDS",
+          "blit",
+          "mixed",
+          "FADE"
+        ],
+        "jxl/convert.mjs": [
+          "jpegWithoutMetadata",
+          "withoutLocation",
+          "embeddedProfile",
+          "isSrgbProfile",
+          "LARGE_PIXELS",
+          "isLargePhoto",
+          "recommendedSize",
+          "ZIP_BYTES",
+          "ZIP_ENTRIES",
+          "pickWords",
+          "resultOf",
+          "isRgbProfile",
+          "animationColors"
+        ],
+        "jxl/dng.mjs": [
+          "md5",
+          "inspect",
+          "digests"
+        ],
+        "jxl/meta.mjs": [
+          "blankLocation"
+        ],
+        "jxl/frames.mjs": [
+          "FPS",
+          "LONG_SIDE",
+          "SHORT_LONG_SIDE",
+          "SECONDS",
+          "PIXEL_RATE",
+          "videoPlan",
+          "androidVideoReader",
+          "oneAtATime"
+        ],
+        "jxl/large-photo.mjs": [
+          "orientRgba",
+          "inscribedValid"
+        ],
+        "notes/zip-records.mjs": [
+          "dataDescriptor",
+          "zip64Entry",
+          "zipBlob"
+        ],
+        "images/archive.mjs": [
+          "unpackFiles",
+          "parseTextBundle"
+        ],
+        "draw/copier-gpu.mjs": [
+          "copierLattice"
+        ],
+        "draw/liquid-gpu.mjs": [
+          "LIQUID_DYE_PIXELS",
+          "LIQUID_OUTPUT_PIXELS"
+        ],
+        "draw/paint-remote.mjs": [
+          "PAINT_BATCH_LIMIT",
+          "paintDigestMatches",
+          "RemotePaintSurface",
+          "RemotePaintBrush"
+        ],
+        "draw/paint-checkpoint.mjs": [
+          "PAINT_HISTORY_INTERVAL",
+          "PAINT_HISTORY_STROKES"
+        ],
+        "draw/agent-paint.mjs": [
+          "PAINT_REPLAY_MAX_BYTES",
+          "AGENT_PAINT_LIMITS",
+          "configurePaintRasterDecoder",
+          "validatePaintRaster",
+          "portablePaintPNG",
+          "AGENT_PAINT_GRAIN",
+          "AGENT_PAINT_WET",
+          "admitAgentStroke",
+          "agentPaintFrame",
+          "replayPaintPixels",
+          "usePaintRasterPort",
+          "encodePaintRaster",
+          "replayWaterFrames"
+        ],
+        "draw/water-paths.mjs": [
+          "WATER_STROKE_SET_ID",
+          "WATER_LETTER_SETS"
+        ],
+        "draw/oil-gpu.mjs": [
+          "OilGpuStroke",
+          "createOilEngine"
+        ],
+        "draw/paint-gpu-wet.mjs": [
+          "wetSolverWGSL",
+          "warmWetPrograms",
+          "WetEngineGpu",
+          "WetSolverGpu"
+        ],
+        "draw/paint-gpu-flat.mjs": [
+          "FLAT_LANES",
+          "FLAT_RING",
+          "FLAT_PIECE_FLOATS",
+          "FlatRecorder",
+          "FLAT_WGSL",
+          "createFlatEngine"
+        ],
+        "draw/paint-gpu.mjs": [
+          "DAB",
+          "GPU_OPS",
+          "paintSoftwareAdapter",
+          "paintGpuShaderSource"
+        ],
+        "draw/water-gpu.mjs": [
+          "WATER_REFERENCE_TEXEL",
+          "waterPrecisionTest",
+          "waterPositionsWorst",
+          "waterPositionsExactOn"
+        ],
+        "draw/water-materials-k.mjs": [
+          "PAPER_KINDS",
+          "BRUSHES"
+        ],
+        "draw/water-paper-field.mjs": [
+          "WATER_PAPER_PERIOD",
+          "WATER_PAPER_BAND",
+          "paperField",
+          "paperTiled",
+          "paperTile",
+          "paperTileImage",
+          "paperTileListen",
+          "paperTileRequest"
+        ],
+        "draw/paint.mjs": [
+          "PAINT_SIZE_DEFAULTS",
+          "PAINT_DIP_MIN",
+          "PAINT_DIP_MAX",
+          "WET_SETTLE_CELLS",
+          "PAINT_INPUTS",
+          "PaintRng",
+          "rgbToHsv",
+          "hsvToRgb",
+          "rgbToSpectral",
+          "spectralToRgb",
+          "paintProbeCount",
+          "encodePNG"
+        ],
+        "draw/paper.mjs": [
+          "step",
+          "XFER_FRACTION",
+          "MAX_XFER_QUANTITY",
+          "EQUAL_PAINT_CUTOFF",
+          "brushTotals"
+        ],
+        "draw/paint-controls.mjs": [
+          "PAINT_SIZE_DEFAULTS"
+        ],
+        "draw/oil-material.mjs": [
+          "oilWeaveAt",
+          "oilVolumeOf",
+          "oilGrooveOf"
+        ],
+        "draw/paint-pigment.mjs": [
+          "writePaintKM"
+        ],
+        "draw/paint-mix.mjs": [
+          "MIX_STRENGTH",
+          "MIX_KEEP",
+          "MIX_DARKEN",
+          "MIX_CANCEL",
+          "MIX_CANCEL_TOP",
+          "MIX_OPPOSED_FROM",
+          "MIX_OPPOSED_TO",
+          "MIX_OPPOSED_MIN",
+          "MIX_WHEEL",
+          "hueToWheel",
+          "wheelToHue",
+          "oklabToLinear",
+          "mixLab",
+          "mixColor",
+          "mixLinear",
+          "linearToHex"
+        ],
+        "draw/water-video.mjs": [
+          "WATER_VIDEO_MAX_BYTES"
+        ],
+        "draw/fit.mjs": [
+          "fitCandidates"
+        ],
+        "draw/liquid-sim.mjs": [
+          "liquidNoise",
+          "liquidDecay",
+          "liquidWave",
+          "liquidFold",
+          "LIQUID_STILL_SIDE",
+          "liquidSource",
+          "LiquidReference"
+        ],
+        "images/jxl-native.mjs": [
+          "readNativeJXL",
+          "jxlNativeTraits"
+        ],
+        "presets/ornaments.mjs": [
+          "borderSVG"
+        ],
+        "presets/presets.mjs": [
+          "passage"
+        ],
+        "kit/ledger/transport.mjs": [
+          "applyBatch"
+        ],
+        "spec/md-comments.mjs": [
+          "commentBodyDigest"
+        ],
+        "packages/rapier-diff/index.mjs": [
+          "merge"
+        ],
+        "packages/rapier-diff/merge.mjs": [
+          "merge"
+        ],
+        "packages/rapier-diff/tokens.mjs": [
+          "SPACELESS"
+        ],
+        "kit/ledger/data.mjs": [
+          "documentBytes"
+        ],
+        "draw/watercolor-order.mjs": [
+          "WATERCOLOR_CARRIED",
+          "APPS_WATERCOLOR_FREE",
+          "WATERCOLOR_FREE"
+        ],
+        "draw/edit.mjs": [
+          "_rapierDrawReleaseAuthorPaint"
+        ],
+        "agent/markdown-headings.mjs": [
+          "_rapierSourcePassagesOf"
+        ],
+        "notes/personal.mjs": [
+          "canonicalPersonalJson",
+          "personalDigest",
+          "PERSONAL_SETTINGS_ASSET_MAX_BYTES",
+          "personalTick",
+          "admitPersonal",
+          "encodePersonalSettings"
+        ],
+        "draw/edit-core.mjs": [
+          "anchorsFor",
+          "replaceAnchors",
+          "_rapierDrawLocalShapeBBox"
+        ],
+        "draw/flowchart-layout.mjs": [
+          "findFeedbackArcSet",
+          "assignRanksNetworkSimplex"
+        ],
+        "draw/ornaments.mjs": [
+          "ORNAMENT_LIMITS"
+        ],
+        "draw/paint-history.mjs": [
+          "PAINT_REPLAY_MAX_BYTES"
+        ],
+        "draw/water-data.mjs": [
+          "WATER_TIME_MAX_SECONDS",
+          "WATER_HAND_SIZE_MAX"
+        ],
+        "draw/paint-limits.mjs": [
+          "WATER_GPU_MAX_BYTES"
+        ],
+        "draw/water-specialty.mjs": [
+          "waterFinishLight",
+          "WATER_FINISH_LIGHT"
+        ],
+        "draw/water-color.mjs": [
+          "BASIS",
+          "WHITE"
+        ],
+        "draw/water-materials.mjs": [
+          "getPaper",
+          "getBrush",
+          "WATER_TIP_SIZE",
+          "PAPER_WGSL"
+        ],
+        "draw/backgrounds.mjs": [
+          "PAPERS",
+          "TEXTURES",
+          "GLYPH_STYLES",
+          "RAYS_FORMS",
+          "RAILS_FORMS",
+          "BACKGROUND_EASINGS",
+          "hexToOklab",
+          "oklabToRgb",
+          "invertColour"
+        ],
+        "draw/paper-field.mjs": [
+          "WATER_PAPER_MM",
+          "WATER_PAPER_SEED",
+          "WATER_PAPER_LEVELS",
+          "paperTiled",
+          "PAPER_TILE_MAX_BYTES",
+          "paperTileSize",
+          "paperTileColour",
+          "PAPER_TILE_VERSION"
+        ],
+        "draw/effects.mjs": [
+          "fillCopier"
+        ],
+        "draw/letters.mjs": [
+          "LETTER_LIMITS"
+        ],
+        "kit/ledger/source.mjs": [
+          "sourceText"
+        ],
+        "draw/font.mjs": [
+          "FONT_LIMITS",
+          "importFont",
+          "subsetFont"
+        ],
+        "draw/font-format.mjs": [
+          "fontChecksum",
+          "fontCompression"
+        ],
+        "images/header.mjs": [
+          "PICTURE_BYTES",
+          "JPEG_XL_LIMITS",
+          "JPEG_XL_PICTURE_LIMITS",
+          "codecError",
+          "byteView",
+          "boundedDimensions"
+        ],
+        "images/jxl/v7/metadata.mjs": [
+          "inspect",
+          "edit",
+          "sourceMetadata",
+          "placeholder",
+          "slice",
+          "stream"
+        ],
+        "images/jxl/v7/source-metadata.mjs": [
+          "sourceMetadata"
+        ],
+        "images/jxl/v7/inspect-edit.mjs": [
+          "inspect",
+          "edit"
+        ],
+        "images/jxl/v7/source-header.mjs": [
+          "isSourceHeader",
+          "inspectSource"
+        ],
+        "images/jxl/jfif.mjs": [
+          "ZIGZAG",
+          "jpegError",
+          "CERTIFIED_SCANS",
+          "profileSpace",
+          "namedEncoding",
+          "profileIntent",
+          "parseJPEG",
+          "parseJPEGSteps",
+          "admitScan",
+          "groupRows",
+          "openScanBands"
+        ],
+        "images/jxl/jpeg-color.mjs": [
+          "jpegYCbCr"
+        ],
+        "images/jxl/jpeg-tables.mjs": [
+          "ZIGZAG",
+          "jpegError"
+        ],
+        "images/jxl/v7/header-intent.mjs": [
+          "lossyProfileEncoding",
+          "sRGBWithIntent",
+          "withRenderingIntent",
+          "sourceColor"
+        ],
+        "images/jxl/jxl-size.mjs": [
+          "invalidJPEGData",
+          "requireJPEG",
+          "JxlBits",
+          "readSize"
+        ],
+        "images/jxl/png-chunks.mjs": [
+          "inflate",
+          "inflateRows",
+          "crc32",
+          "pngColourStatement",
+          "PNG_CHANNELS",
+          "pngWalk"
+        ],
+        "images/jxl/exif-orientation.mjs": [
+          "exifOrientation"
+        ],
+        "images/jxl/v7/container.mjs": [
+          "capture",
+          "read",
+          "write",
+          "inspect",
+          "repack",
+          "edit"
+        ],
+        "images/jxl/container-advanced.mjs": [
+          "readContainer",
+          "readContainerSteps",
+          "containerBoxHeader",
+          "inspectContainer",
+          "reframeContainer",
+          "frameIndexPayload",
+          "withFrameIndex",
+          "readFrameIndex",
+          "gainMapPayload",
+          "withGainMap",
+          "readGainMap"
+        ],
+        "images/jxl/container-read.mjs": [
+          "invalid",
+          "fourcc",
+          "record",
+          "uint",
+          "limit",
+          "boxLimit",
+          "bounded",
+          "byteArray",
+          "joinBytes",
+          "containerStart",
+          "containerNext",
+          "containerSignature",
+          "scanContainer",
+          "readContainer",
+          "readContainerSteps"
+        ],
+        "images/jxl/icc-write.mjs": [
+          "writeLength",
+          "lzICC",
+          "fastICC",
+          "prepareICC",
+          "prepareICCSteps",
+          "iccSpace",
+          "headerOf",
+          "writeImageHeader",
+          "withProfileHeader"
+        ],
+        "images/jxl/icc-transform.mjs": [
+          "P3_TRANSFORM",
+          "linearFromTransformPlanes",
+          "profileTransform",
+          "profileTransformSteps",
+          "linearSrgbProfile",
+          "encodingSpace",
+          "spaceTransform",
+          "profileFields",
+          "lutSamples"
+        ],
+        "images/jxl/color-transform.mjs": [
+          "linearFromTransformPlanes",
+          "P3_TRANSFORM",
+          "REC2020_TRANSFORM",
+          "adaptedTransform",
+          "ln",
+          "power",
+          "OPSIN",
+          "inverse",
+          "times",
+          "SRGB_CURVE"
+        ],
+        "images/jxl/xyb-space.mjs": [
+          "toLinearSrgb",
+          "matrixTimes",
+          "NAMED",
+          "BRADFORD",
+          "apply",
+          "xyz",
+          "rgbToXyz"
+        ],
+        "images/jxl/screen-lz77.mjs": [
+          "screenLZ77",
+          "screenResiduals",
+          "screenMatches",
+          "screenModel"
+        ],
+        "images/jxl/kernel-hooks.mjs": [
+          "kernelHooks",
+          "ensured",
+          "missing",
+          "holdEntropy",
+          "releaseEntropy",
+          "declined"
+        ],
+        "images/jxl/capture-wasm-error.mjs": [
+          "wasmRefused",
+          "wasmRequired"
+        ],
+        "images/jxl/modular.mjs": [
+          "setUiTinyTree",
+          "ZERO_PREDICTOR",
+          "AVERAGE_PREDICTOR",
+          "GRADIENT_PREDICTOR",
+          "PREDICTOR",
+          "MIN_RUN_SYMBOL",
+          "MIN_RUN_LENGTH",
+          "RUN_CONFIG",
+          "LZ77",
+          "RESIDUAL_CONFIG",
+          "ALPHABET",
+          "leaf",
+          "split",
+          "intervals",
+          "channelTree",
+          "treeDepth",
+          "writeTree",
+          "writeTransform",
+          "writeModularHeader",
+          "streamTree",
+          "writeChannelHistograms"
+        ],
+        "images/jxl/color-info.mjs": [
+          "inspectICC",
+          "prepareColorEncoding",
+          "prepareToneMapping"
+        ],
+        "images/jxl/metadata.mjs": [
+          "withMetadata",
+          "readMetadata",
+          "withCompressedMetadata",
+          "METADATA_DECODED_BYTES",
+          "readMetadataAsync"
+        ],
+        "images/jxl/brotli-dictionary.mjs": [
+          "brotliDictionary",
+          "prepareBrotliDictionary"
+        ],
+        "images/jxl/brotli-compress.mjs": [
+          "compressBrotli",
+          "compressBrotliSteps"
+        ],
+        "images/jxl/brotli-read.mjs": [
+          "INSERT_BITS",
+          "COPY_BITS",
+          "INSERT_GROUP",
+          "COPY_GROUP",
+          "INSERT_BASE",
+          "COPY_BASE",
+          "literalContext",
+          "brotliReader",
+          "decompressBrotli",
+          "decompressBrotliSteps"
+        ],
+        "images/jxl/host-memory.mjs": [
+          "hostMemory"
+        ],
+        "images/jxl/population-bits.mjs": [
+          "populationBits"
+        ],
+        "images/jxl/jpeg-kernels.mjs": [
+          "jpegKernels",
+          "compileJpegKernels",
+          "capJpegKernels",
+          "retireJpegKernels",
+          "releaseJpegKernels"
+        ],
+        "images/jxl/kernel-call.mjs": [
+          "U8",
+          "I8",
+          "U16",
+          "I16",
+          "U32",
+          "I32",
+          "F32",
+          "F64",
+          "U8C",
+          "align16",
+          "rows2d",
+          "rowsOut",
+          "lay",
+          "drainBits",
+          "into",
+          "both",
+          "rect",
+          "out",
+          "outUpTo",
+          "room",
+          "made",
+          "kernelCaller",
+          "BAND",
+          "partOut",
+          "bands",
+          "kernelCall"
+        ],
+        "images/jxl/prefix.mjs": [
+          "codeLengths",
+          "canonicalCodes",
+          "buildCode",
+          "priceCode",
+          "compactCode",
+          "priceCodeStats",
+          "prefixHeaderInfo",
+          "prefixCodeBits",
+          "writePrefixCode",
+          "prefixCodeHeaderBits",
+          "uintConfig",
+          "writeUintConfig",
+          "hybridToken",
+          "countToken",
+          "writeHybrid",
+          "smallCoding",
+          "setSmallCoding",
+          "setSmallMap",
+          "hasSmallMap",
+          "jobSmall",
+          "setJobSmall",
+          "priceContextMap",
+          "writeContextMap",
+          "writeCodedContextMap",
+          "writeHistograms",
+          "moveToFront"
+        ],
+        "images/jxl/jpeg-general-rows-bytes.mjs": [
+          "JPEG_GENERAL_ROWS"
+        ],
+        "images/jxl/jpeg-kernels-bytes.mjs": [
+          "JPEG_KERNELS"
+        ],
+        "images/jxl/kernel-runtime.mjs": [
+          "kernelsSupported",
+          "kernelModule",
+          "compileKernels",
+          "SH_ARGS",
+          "SH_LOG2",
+          "SH_SYM",
+          "SH_LOGLEN",
+          "SH_REPEATS",
+          "SH_FREQS",
+          "SH_SCRATCH",
+          "SH_BEST",
+          "SHAPE_END",
+          "kernelInstance",
+          "kernelFlat",
+          "arenaHolder",
+          "dropHolder",
+          "takeArena",
+          "heldExports",
+          "ARENA_FLOOR",
+          "markArena",
+          "ARENA_LIMIT",
+          "arenaEnd",
+          "allocArena",
+          "allocArenaTo",
+          "arenaHandle",
+          "allocPlaneTrio",
+          "setArenaBusy",
+          "retireKernels",
+          "shrinkSharedKernels",
+          "growMemory",
+          "growArena",
+          "tryGrowArena"
+        ],
+        "images/jxl/wasm-modules.mjs": [
+          "provideWasm",
+          "configureModules",
+          "seedModules",
+          "suppliedWasm",
+          "hasWasmModule",
+          "UNPROVIDED",
+          "wasmFailure",
+          "compileWasm"
+        ],
+        "images/jxl/wasm-text.mjs": [
+          "KEY",
+          "storedWasmByte",
+          "storedWasmText"
+        ],
+        "images/jxl/kernels-bytes.mjs": [
+          "SIMD_PROBE"
+        ],
+        "images/jxl/call-scope.mjs": [
+          "withinCall",
+          "withinPicture",
+          "dropTransientPools",
+          "dropPreRebuildPools",
+          "deferRetirement",
+          "withArenaLease"
+        ],
+        "images/jxl/memory-device.mjs": [
+          "WHOLE",
+          "BAND_PIXELS",
+          "COMPACT_WHOLE",
+          "largePhoto",
+          "BANDED_LIMITS",
+          "bandRows",
+          "WHOLE_BYTES",
+          "wholeBudget",
+          "RETAINED_BYTES",
+          "BANDED_BYTES",
+          "ONE_PLANE_BYTES",
+          "BAND_CACHE_BYTES",
+          "retainsWhole",
+          "uploadCacheBudget",
+          "keepsSplitTokens",
+          "nodeMemoryBudget",
+          "smallHost",
+          "coldRealm",
+          "bandRetainCap",
+          "smallHostCountsOn",
+          "smallHostCounts",
+          "smallHostRoom",
+          "admitSmallHost"
+        ],
+        "images/jxl/v7/edit-changes.mjs": [
+          "METADATA",
+          "FRAMING",
+          "BOUNDS",
+          "admitEdit"
+        ],
+        "images/jxl/progressive-slice.mjs": [
+          "placeholder",
+          "slice"
+        ],
+        "images/jxl/vardct-transforms.mjs": [
+          "NAMES",
+          "WIDTHS",
+          "HEIGHTS",
+          "TABLES",
+          "TRANSFORMS"
+        ],
+        "images/jxl/decode-icc-admission.mjs": [
+          "iccProfileLimit",
+          "admitDecodedICC",
+          "admitDecodedICCSteps"
+        ],
+        "images/jxl/v7/bytes.mjs": [
+          "typedName",
+          "typedFields",
+          "arrayBufferBytes",
+          "liveView",
+          "encodedByteLength",
+          "admitSignature",
+          "copyBytes"
+        ],
+        "images/jxl/container-stream.mjs": [
+          "containerChunks",
+          "withContainer",
+          "streamContainer"
+        ],
+        "images/jxl/framing.mjs": [
+          "BLEND_MODES",
+          "readImageSize",
+          "codestreamLevel",
+          "readImageHeader",
+          "codestreamOf",
+          "readFrames",
+          "readStill",
+          "copyBits",
+          "writeStillImageHeader",
+          "writeStillFrame",
+          "writeLFFrameHeader",
+          "writeAnimatedImageHeader",
+          "writeAnimatedFrame",
+          "writeRetimedHeader",
+          "writeRetimedFrame",
+          "metadataKey",
+          "compositionMetadataKey",
+          "frameStarts"
+        ],
+        "images/jxl/frame.mjs": [
+          "GROUP_DIM",
+          "DC_GROUP_DIM",
+          "GROUP_TOKENS",
+          "writeSizeHeader",
+          "writeHeaderFields",
+          "fullFrame",
+          "writeModularFrameHeader",
+          "writeFrameHeaderEnd",
+          "varDCTSectionCount",
+          "writeTOC",
+          "groupLayout",
+          "groupRect",
+          "groupPass",
+          "addCounts",
+          "finishSections",
+          "assembleCodestream",
+          "codestreamFromParts",
+          "assembleByteSections"
+        ],
+        "images/jxl/v7/inspect.mjs": [
+          "firstFrameNoise",
+          "boundedHeader",
+          "boundedHeaderSteps",
+          "headerSource"
+        ],
+        "images/jxl/decode-header.mjs": [
+          "power2",
+          "overLimit",
+          "readDecodeFrameHeader",
+          "readDecodeTOC"
+        ],
+        "images/jxl/v7/header-fields.mjs": [
+          "publicFrameFields",
+          "publicDecoded"
+        ],
+        "images/jxl/decode-icc.mjs": [
+          "context",
+          "readICCSteps",
+          "decodeICC",
+          "decodeICCSteps"
+        ],
+        "images/jxl/icc-profile.mjs": [
+          "inspectICC",
+          "inspectICCSteps",
+          "predictICCPlan",
+          "predictICCPart",
+          "predictICC",
+          "iccContextOf"
+        ],
+        "images/jxl/decode-entropy.mjs": [
+          "readPrefixSymbol",
+          "readPrefixCode",
+          "readUintConfig",
+          "readContextMap",
+          "readEntropyModelSteps",
+          "entropyStream",
+          "modelSizes",
+          "writeModel",
+          "windowBytes",
+          "writeBlock",
+          "streamSizes",
+          "STREAM_BLOCK_BYTES",
+          "HISTORY_BYTES",
+          "syncStream",
+          "readPermutation"
+        ],
+        "images/jxl/decode-tables.mjs": [
+          "float16Bits",
+          "QUANT_FIELD_MAX",
+          "COEFF_FREQ_CONTEXT",
+          "COEFF_NUM_NONZERO_CONTEXT",
+          "reverseAlias"
+        ],
+        "images/jxl/bits.mjs": [
+          "LITTLE_ENDIAN",
+          "BitWriter",
+          "complete",
+          "scaled",
+          "packSigned",
+          "floorLog2",
+          "float16Bits",
+          "FRAME_SIZE"
+        ],
+        "images/jxl/container.mjs": [
+          "EXIF",
+          "XML",
+          "JUMBF",
+          "boxHeader",
+          "fileHeader",
+          "boxWords",
+          "boxCursor",
+          "nextBox",
+          "endBoxes",
+          "boxes",
+          "containerBoxesSteps",
+          "withJPEGReconstruction",
+          "jpegReconstruction",
+          "jpegReconstructionSteps"
+        ],
+        "images/jxl/step-journal.mjs": [
+          "SAVED",
+          "JOURNAL",
+          "JOURNAL_FILE",
+          "JOIN",
+          "FACTS",
+          "journalFact",
+          "journalRequest",
+          "journalNext",
+          "journalJoin",
+          "journalTool",
+          "journalDone",
+          "journaling",
+          "hasActiveJournal",
+          "journalInputScope",
+          "plainJournal",
+          "unit",
+          "PASSED",
+          "carried",
+          "stage",
+          "journalProtocol",
+          "journaled",
+          "Unread",
+          "readAll",
+          "readEach",
+          "lazySource",
+          "lazyValue",
+          "unread",
+          "tiledBytes",
+          "unreadPath",
+          "joinedBytes",
+          "sliceBytes",
+          "encodeValue",
+          "decodeValue"
+        ],
+        "images/jxl/decode-bits.mjs": [
+          "TRUNCATED",
+          "requireSize",
+          "uint32View"
+        ],
+        "images/jxl/v7/options-table.mjs": [
+          "KIND_FN",
+          "KIND_BOOL",
+          "KIND_SIGNAL",
+          "KIND_ENUM",
+          "KIND_INT",
+          "KIND_NUM",
+          "KIND_REFUSE",
+          "FN_RULE",
+          "BOOL_RULE",
+          "SIGNAL_RULE",
+          "POS_INT_RULE",
+          "POS_SAFE_RULE",
+          "NONNEG_INT_RULE",
+          "READ_AS_RULE",
+          "READ_AS_DOOR_RULE",
+          "WEBGPU_RULE",
+          "WEBGPU_CONFIG_RULE",
+          "FULL_MODULE_WORDS",
+          "EFFORT_9_RULE",
+          "EFFORT_RAPIER_RULE",
+          "EFFORT_10_RULE",
+          "QUALITY_RULE",
+          "FINITE_RULE",
+          "MAX_ERROR_RULE",
+          "ENCODE_TABLE",
+          "ENCODE_FEATURES_TABLE",
+          "ENCODE_DOOR_TABLE",
+          "CAPTURE_TABLE",
+          "CAPTURE_RECTS_TABLE",
+          "CAPTURE_DOOR_TABLE",
+          "VARIANT_OUTPUT_TABLE",
+          "SMALLER_TABLE",
+          "CODEC_CONFIG_TABLE",
+          "INPLACE_QUEUE_TABLE",
+          "HELPER_TABLE",
+          "DECODE_TABLE",
+          "admitUnknown",
+          "admitTable"
+        ],
+        "images/jxl/v7/primitives.mjs": [
+          "abortError",
+          "PIXELS",
+          "filePassed",
+          "unknownOption",
+          "unreadInput",
+          "preparedAlone",
+          "lostBlank",
+          "LOST",
+          "gpuDrawn",
+          "proveRead",
+          "isBlob",
+          "plainView",
+          "plainCopy",
+          "isCaller",
+          "callers",
+          "check",
+          "blobHead",
+          "blobBytes",
+          "abortable",
+          "progressOf",
+          "object",
+          "OPTION_SYMBOLS",
+          "optionSymbol",
+          "rejectOptionSymbols",
+          "snapshotArray",
+          "dimensions",
+          "JPEG_ELSEWHERE",
+          "NO_JPEG",
+          "pixelLimit",
+          "bytes",
+          "webgpuSetting",
+          "admitKeys",
+          "callHooks",
+          "bounded",
+          "admitGifStructure",
+          "isGifMime",
+          "isGifTaggedOrMagic"
+        ],
+        "images/jxl/admit.mjs": [
+          "fault",
+          "LIMITS",
+          "FRAMES",
+          "checkInteger",
+          "admitOptions",
+          "admitEdge",
+          "admitStillFrames",
+          "admitFrameCount",
+          "admitPixels",
+          "admitOutputSize",
+          "answer",
+          "guard",
+          "job",
+          "admitPhotoFilter"
+        ],
+        "images/jxl/fault.mjs": [
+          "abortError",
+          "abortReason",
+          "hostShort",
+          "captureRefused"
+        ],
+        "images/jxl/color-signal.mjs": [
+          "signalSpace",
+          "signalFields",
+          "exactSignal",
+          "isSignal"
+        ],
+        "images/jxl/v7/node-floor.mjs": [
+          "oldNode"
+        ],
+        "agent/will.mjs": [
+          "terminatorWidth"
+        ],
+        "spec/html-blocks.mjs": [
+          "HTML_ELEMENTS"
+        ]
+      },
+      "unreadModules": [
+        "images/jxl/color-signal.mjs",
+        "images/jxl/step-journal.mjs",
+        "images/jxl/frame.mjs",
+        "images/jxl/framing.mjs",
+        "images/jxl/container-stream.mjs",
+        "images/jxl/decode-icc-admission.mjs",
+        "images/jxl/vardct-transforms.mjs",
+        "images/jxl/progressive-slice.mjs",
+        "images/jxl/v7/edit-changes.mjs",
+        "images/jxl/jpeg-kernels-bytes.mjs",
+        "images/jxl/jpeg-general-rows-bytes.mjs",
+        "images/jxl/prefix.mjs",
+        "images/jxl/kernel-call.mjs",
+        "images/jxl/population-bits.mjs",
+        "images/jxl/host-memory.mjs",
+        "images/jxl/brotli-compress.mjs",
+        "images/jxl/brotli-dictionary.mjs",
+        "images/jxl/color-info.mjs",
+        "images/jxl/modular.mjs",
+        "images/jxl/capture-wasm-error.mjs",
+        "images/jxl/kernel-hooks.mjs",
+        "images/jxl/screen-lz77.mjs",
+        "images/jxl/xyb-space.mjs",
+        "images/jxl/color-transform.mjs",
+        "images/jxl/icc-transform.mjs",
+        "images/jxl/icc-write.mjs",
+        "images/jxl/container-read.mjs",
+        "images/jxl/container-advanced.mjs",
+        "images/jxl/v7/container.mjs",
+        "images/jxl/exif-orientation.mjs",
+        "images/jxl/png-chunks.mjs",
+        "images/jxl/jxl-size.mjs",
+        "images/jxl/v7/header-intent.mjs",
+        "images/jxl/jpeg-tables.mjs",
+        "images/jxl/jpeg-color.mjs",
+        "images/jxl/jfif.mjs",
+        "images/jxl/v7/source-header.mjs",
+        "images/jxl/v7/inspect-edit.mjs",
+        "images/jxl/v7/source-metadata.mjs",
+        "packages/rapier-diff/merge.mjs",
+        "version.mjs",
+        "agent/openai-host.mjs",
+        "images/jxl/jpeg-kernels.mjs",
+        "images/jxl/metadata.mjs",
+        "images/jxl/kernel-runtime.mjs",
+        "images/jxl/brotli-read.mjs",
+        "images/jxl/brotli-dictionary-word.mjs",
+        "images/jxl/memory-device.mjs",
+        "images/jxl/call-scope.mjs",
+        "images/jxl/kernels-bytes.mjs",
+        "images/jxl/wasm-modules.mjs",
+        "images/jxl/brotli-transforms.mjs",
+        "images/jxl/wasm-text.mjs",
+        "images/jxl/build-version.mjs",
+        "images/jxl/wasm-interfaces.mjs"
+      ],
+      "jxl": {
+        "version": "9.0.0",
+        "source": "21882617e0db0a59b04034a196165f1c2ab8da8f0c3359e17d9b930de25f0e6a",
+        "page": {
+          "jpeg.mjs": {
+            "bytes": 746292,
+            "sha256": "fde87587706a02c70ae2eee065e37447c0fee6deaec0d8cf4f67c474d418d5e3"
+          },
+          "rapier.mjs": {
+            "bytes": 1848515,
+            "sha256": "3bae67f156c866554e358e9774d8e8c65abcdf0d74262f15294aa1cd5ca71221"
+          },
+          "jpeg.browser.mjs": {
+            "bytes": 30799,
+            "sha256": "e6095815fb9dbeb5f447f76f7b3cfa72140a0bddf043edbd8e21e595969493bd"
+          },
+          "rapier.browser.mjs": {
+            "bytes": 52181,
+            "sha256": "662a3d1d4369add33c3239b5673a212f21a20e32fed71d13df2f1b9d8dfb66aa"
+          }
+        },
+        "parts": {
+          "jxlcomplete": {
+            "decode.mjs": {
+              "bytes": 447094,
+              "sha256": "f8e7cad39e4c00ac34a0b92a328ad06d4ea6c6f1488c8589e4bf0baa73d4b704"
+            },
+            "animation.mjs": {
+              "bytes": 2283949,
+              "sha256": "5bd99eea6a9beaf93f17c315c112e69bacf358d5d557dd94a4e886a7c72cd307"
+            },
+            "decode.browser.mjs": {
+              "bytes": 31940,
+              "sha256": "e0f20927d180455cbe71c9281ff5f8e4d43611f2c4fe426e77781d136d128e8b"
+            },
+            "animation.browser.mjs": {
+              "bytes": 77137,
+              "sha256": "1ca20ba1175a113c55a85ea87a8467a549a9adef655e14c01db296aa515f1b85"
+            },
+            "hdr.mjs": {
+              "bytes": 38911,
+              "sha256": "57ad18bcc6a1063d4d8e2c9fa6afb425a5bba316ed6d37c15348b21c3fcc7271"
+            }
+          },
+          "jxlmax": {
+            "max.mjs": {
+              "bytes": 2454468,
+              "sha256": "a84e0110dc3dbb5ed219f695865a1fe07ce0cc08f8ebe8f06aa7ccddb6c823ba"
+            },
+            "max.browser.mjs": {
+              "bytes": 62383,
+              "sha256": "2b0d1e52288d5932b18163917824dbfeee800c3c164d55555bf39e64602201c7"
+            }
+          }
+        }
+      },
+      "builtAt": "2026-12-16T18:23:57.221Z",
+      "node": "v22.23.4",
+      "mode": "release",
+      "packing": "zopfli",
+      "codecs": [
+        "gzip",
+        "brotli"
+      ],
+      "brotli": {
+        "quality": 11,
+        "mode": "text",
+        "lgwin": 22,
+        "dictionary": false
+      },
+      "canonical": true
+    }
+  },
+  "files": {
+    "dist/server/cli.mjs": {
+      "bytes": 6569,
+      "sha256": "9b7ebf2c2aaab50ce2f7a3a4403393aced0415e97576aa3bdb44396f3cb33d90"
+    },
+    "dist/server/index.mjs": {
+      "bytes": 19535,
+      "sha256": "e34680b5281ed97adbc6bd21166dc234a7d786c5ef7ebc178692b9397ea8dbe1"
+    },
+    "dist/server/store.mjs": {
+      "bytes": 30691,
+      "sha256": "ff87d65f2379f125e4b7cbe8b75885d02aff288007b2a8b2cbe6bf43437e9c69"
+    },
+    "dist/mcp/worker.mjs": {
+      "bytes": 437709,
+      "sha256": "3d29dfacdfb610b9792ade577cb4b759072738eb58a0d01a80c7ce537da64070"
+    },
+    "dist/mcp/use-observation.mjs": {
+      "bytes": 28910,
+      "sha256": "09756e2229d93ed7ea78b208577aec32ade2c96f43a7d517b63370b460d6c3c2"
+    },
+    "dist/mcp/incremental-json.mjs": {
+      "bytes": 21730,
+      "sha256": "d2b3f715835f520e92076b7c5d9a7493246978aeb4cdcb1f8893cb0e51f382fb"
+    },
+    "dist/kit/json-depth.mjs": {
+      "bytes": 1364,
+      "sha256": "a4d9e119cf775984503d3741e4ff65f148f865cb4804b3fbf353420f5a728d1b"
+    },
+    "dist/mcp/json-transport.mjs": {
+      "bytes": 6621,
+      "sha256": "dcc381b2b9f21a67a9cb90be70816fee2f0b43fb994350d1caa450b80dd452ff"
+    },
+    "dist/mcp/json-record.mjs": {
+      "bytes": 10290,
+      "sha256": "f4cda9095af7e8960ddcaddf2bfbf6364a905200f90f7235360f310c18e79a14"
+    },
+    "dist/agent/json-value.mjs": {
+      "bytes": 11771,
+      "sha256": "ee76400949634ae16cc7aa38c68b473d6237673bf4a5af2438b81d149e468733"
+    },
+    "dist/kit/ledger/source.mjs": {
+      "bytes": 17397,
+      "sha256": "39c93f20c5be8f03ed4d553ab102f6d6ef413648396784e61f96523964e08e8e"
+    },
+    "dist/agent/operation-contracts.mjs": {
+      "bytes": 39850,
+      "sha256": "fd5f33c1a7e3b3fb2d307b7c6206812eff9ab8c700e5764135f559351f084e72"
+    },
+    "dist/agent/validate-input.mjs": {
+      "bytes": 11630,
+      "sha256": "21afb108ba983638d054e1a22573b708736fa2db3b36f96c0f690dd020211b8c"
+    },
+    "dist/agent/page-result.mjs": {
+      "bytes": 6994,
+      "sha256": "c183ba1b55c6377fd40326b2776f808ed590cdde7b09016689414ad24c644ca5"
+    },
+    "dist/version.mjs": {
+      "bytes": 592,
+      "sha256": "96d0628b73f39bd1c20e385712226df754f4b80fccb94f2771f49fd7d8336f12"
+    },
+    "dist/agent/visual.mjs": {
+      "bytes": 10137,
+      "sha256": "7d880c142c81c80c30da5cba02f656071c2ea3e09fe644f04c1f3ec465fdbfd2"
+    },
+    "dist/agent/visual-limits.mjs": {
+      "bytes": 501,
+      "sha256": "b3dae6c5ad5038288e58966881dd1525961cdb0e54a822086fb0b23e6ed69e70"
+    },
+    "dist/agent/structure-request.mjs": {
+      "bytes": 1579,
+      "sha256": "48a7c5d1fd2f512e7461e4b059185eba6db8e48be2e1df803fd5acd5f1f4b5c1"
+    },
+    "dist/shell/preferences.mjs": {
+      "bytes": 4680,
+      "sha256": "7910d086946284fa0b90e9afefed73aa7ecd10316dd7a325522fe03601fed380"
+    },
+    "dist/agent/editor.mjs": {
+      "bytes": 10605,
+      "sha256": "16a2f3d98daaa564aca843aacc1c8ae1f2f22d34ad1e8e4e1b3b8eff20eee8dd"
+    },
+    "dist/kit/limits.mjs": {
+      "bytes": 80,
+      "sha256": "9a4bd2f9b025d74cb2d238908d12cda1aac92bc2c8758deed4ffe90ea7c4da83"
+    },
+    "dist/agent/human-message.mjs": {
+      "bytes": 424,
+      "sha256": "64569d2fe71709b1fb385cd53b6ca7cfb08ee14771c62232dc34d281f885391d"
+    },
+    "dist/kit/ledger/transport.mjs": {
+      "bytes": 2459,
+      "sha256": "c9e554fc761a3782615a84160d167d0d07e5994a7553a9a94c0cd07ea0f35e81"
+    },
+    "dist/kit/ledger/hash.mjs": {
+      "bytes": 8538,
+      "sha256": "c1fa72d308d2507eaeeeabcb5cf087919f7c2f5e41e10e38d98fcca44a1a9f4f"
+    },
+    "dist/kit/ledger/data.mjs": {
+      "bytes": 7614,
+      "sha256": "c9c5bec0894e1c9dbcc8b5c2056eca71302e2b186e487939853271436ab1bff7"
+    },
+    "dist/kit/ledger/transport-core.mjs": {
+      "bytes": 22036,
+      "sha256": "7a70db5bb7644320b87ad48f0aea6fff058c2d97feda358193d44629f12babe4"
+    },
+    "dist/kit/ledger/journal-records.mjs": {
+      "bytes": 37288,
+      "sha256": "49653faccbd5c189e6765acad84ad41cae91f075ae2632d5b01187e4779a8af1"
+    },
+    "dist/spec/md-assets.mjs": {
+      "bytes": 36489,
+      "sha256": "531249339e6128479c79360b9afb34d55046f036d3d9b11c7836def7fb10a174"
+    },
+    "dist/spec/word-sidecar.mjs": {
+      "bytes": 236,
+      "sha256": "74d461351c98ac3fd903c8bd2dd786d858090d9963929fbcb7b8805b8d55cd81"
+    },
+    "dist/spec/md-engine.mjs": {
+      "bytes": 27156,
+      "sha256": "85c7e77f009ec1eeb8c7ebcfbdf770dfd62931bd936c38fbb87ea4fa440bd024"
+    },
+    "dist/images/limits.mjs": {
+      "bytes": 1809,
+      "sha256": "ec20b7be563f3d8bf3a338f8de4b215fc66eec665f1ee047c86d64a652f000e8"
+    },
+    "dist/kit/ledger/inverse-source.mjs": {
+      "bytes": 21708,
+      "sha256": "7ceaa3ff3d3514babd7dd0deeb485300ac8e12abfb20aa082b71b5ddff0ef69b"
+    },
+    "dist/kit/ledger/authored-origin.mjs": {
+      "bytes": 1795,
+      "sha256": "748762979e77f56cc21cb2af492f98ae1b904965daf55ebb2e1db6357e82321b"
+    },
+    "dist/packages/rapier-diff/index.mjs": {
+      "bytes": 122,
+      "sha256": "4b1ff8cbe8ba80c173f09641c12321b49ab01a585451e758dd03960d61562788"
+    },
+    "dist/packages/rapier-diff/diff.mjs": {
+      "bytes": 3757,
+      "sha256": "8c116eb0430a7e48ba5557f499b12b8efa89c88996ffe9a2be083b47384eec4f"
+    },
+    "dist/packages/rapier-diff/structure.mjs": {
+      "bytes": 2560,
+      "sha256": "a909ecb76164643b0b2d80868fbb46f552096e88b08b4aa180452664ffc8db2c"
+    },
+    "dist/packages/rapier-diff/tokens.mjs": {
+      "bytes": 3558,
+      "sha256": "1f62a3421e4f8af9a2ae62a024af2c1393a2e8b80d5b58a5a1f976b99383cd6e"
+    },
+    "dist/packages/rapier-diff/matching.mjs": {
+      "bytes": 6436,
+      "sha256": "50b5f6c5f1f2f0c9d3260386aa83d8bc68bae4fd0a1deb6f9820637000382021"
+    },
+    "dist/packages/rapier-diff/walk.mjs": {
+      "bytes": 10827,
+      "sha256": "c7183a458fdee3abcca468bd6b256911977ce14b47fd8c6832298f82d6bca1c3"
+    },
+    "dist/packages/rapier-diff/moves.mjs": {
+      "bytes": 7049,
+      "sha256": "5553c66d540f66f40ab8532d9cb3983726b85c5e7ef8d90528562e08fcc68198"
+    },
+    "dist/packages/rapier-diff/concerns.mjs": {
+      "bytes": 9235,
+      "sha256": "f80f05f42522651b0e8d7eb093e61342dfc8813cff9e13a88e2abc02cc0db3d5"
+    },
+    "dist/packages/rapier-diff/merge.mjs": {
+      "bytes": 11509,
+      "sha256": "0965ae9aa2066b68244a8fea1ea8be1a9f1a3bbdca7f0c299af29ad584510118"
+    },
+    "dist/spec/md-comments.mjs": {
+      "bytes": 21608,
+      "sha256": "eea0a209ccb1b38f9c1e8751c224e04c6acb4b4b15317088c0e425282ba6d7e0"
+    },
+    "dist/spec/md-parser-runtime.mjs": {
+      "bytes": 1093,
+      "sha256": "1e5a43ba635ccd53c26a48038bb862b1862681821e4e1696a593df32c6768106"
+    },
+    "dist/agent/vendor/markdown-runtime.mjs": {
+      "bytes": 94829,
+      "sha256": "147b86b69ee4d0b1237a793b09300342e8c14d149c9e84bb0bea5ed2fa431998"
+    },
+    "dist/agent/vendor/markdown-plugins.mjs": {
+      "bytes": 24196,
+      "sha256": "0081e0e557379cdf908b652124e82e2456e965af365a65464a610b867d350008"
+    },
+    "dist/spec/md-parser-config.mjs": {
+      "bytes": 28699,
+      "sha256": "4ade70d6a4f3b9488f543b14f0f69b0faaf6af0dbd24f6f91a453a5240d9234f"
+    },
+    "dist/spec/md-marks.mjs": {
+      "bytes": 35308,
+      "sha256": "bdaad7c1d6d19a507f5058439e1abcfc28cf64c1381e52458da958aedb3291f9"
+    },
+    "dist/spec/md-source.mjs": {
+      "bytes": 8344,
+      "sha256": "ac6fc7aa227d866a5c04b4657eb1a2563695f73a5e53e38d3f4ffe7fcaec15de"
+    },
+    "dist/spec/frontmatter.mjs": {
+      "bytes": 1229,
+      "sha256": "bba68ded29bc880ad99dbdf0374a9adb7287abb45062b584a00bbdb7eaf62f41"
+    },
+    "dist/math/markdown-rules.mjs": {
+      "bytes": 5814,
+      "sha256": "333e6821f0a45c06f3ad8530b228c2fcc225ef9a96b64e083e2bf32d7da7466a"
+    },
+    "dist/math/delimiters.mjs": {
+      "bytes": 3210,
+      "sha256": "be3b8b3d3d264fb2c324a69318ea1f6391003b2e8af32454ae21b571cae38ada"
+    },
+    "dist/kit/ledger/format.mjs": {
+      "bytes": 23770,
+      "sha256": "6ea87162d445a6c6192d77f9e66bb1a927913c3aab277ed50a440f11a8bb7d98"
+    },
+    "dist/kit/ledger/history.mjs": {
+      "bytes": 23011,
+      "sha256": "a4de996c327f3511335c8e26e3ea0a004377010c756d21c8b88d57b58b4f3069"
+    },
+    "dist/agent/will.mjs": {
+      "bytes": 11589,
+      "sha256": "506e3858deb138831107f3e14a84231f5471e9b237c572a975f02daf4dd391c3"
+    },
+    "dist/agent/kernel.mjs": {
+      "bytes": 426872,
+      "sha256": "71c2a60fcb84ac14b76c530321f030362f163a1700046591dcb1ffdba56ce526"
+    },
+    "dist/agent/clone-source.mjs": {
+      "bytes": 1399,
+      "sha256": "b7e70dc3a1ebe7ea85f6a03cc2309b6aab025e0adbe6d1035bf3189382641067"
+    },
+    "dist/spec/html-blocks.mjs": {
+      "bytes": 62471,
+      "sha256": "d6dc2987397cfcf9c267872dc79f19ae0b9fefb5480328cede5df1fdc111480e"
+    },
+    "dist/images/gif.mjs": {
+      "bytes": 2863,
+      "sha256": "efb980012bb55df1109c95082958026f88496b9efd5b719519b0d48e6fb86ca4"
+    },
+    "dist/images/playback.mjs": {
+      "bytes": 7437,
+      "sha256": "914b3f8dbc0d7a95dc1c09bed0e759387a5b2e92aca5f928ac0ab96491e470c8"
+    },
+    "dist/spec/md-layout.mjs": {
+      "bytes": 12646,
+      "sha256": "079152913daf38298217c05923a74f39c1a47d6b0b003fca82a301bc408d320b"
+    },
+    "dist/kit/ledger/carried.mjs": {
+      "bytes": 9008,
+      "sha256": "3d153c3bc89db8213a7724e66bb61b0e33150eee35828a89b6441a1c52a664fd"
+    },
+    "dist/kit/ledger/authorship.mjs": {
+      "bytes": 3464,
+      "sha256": "80fd169a28fb46236ae2cd0fdd14f103c0065ed7aa36abd9f16a1aec75ba617f"
+    },
+    "dist/kit/ledger/merge.mjs": {
+      "bytes": 17750,
+      "sha256": "2e401b100a80328bdc3956056b000371ac5f6c7a2542b7d921f571b71ce1328f"
+    },
+    "dist/kit/ledger/text-merge.mjs": {
+      "bytes": 52443,
+      "sha256": "c7885ef75adff96e4fdbb4463a47f195df277642b57a8bacf0b472aafccadd8f"
+    },
+    "dist/packages/rapier-diff/summary.mjs": {
+      "bytes": 2035,
+      "sha256": "cb4355d1eec8bb0aebc510bf54f0c93958f973db50801684613f2fb1fddb3790"
+    },
+    "dist/agent/markdown.mjs": {
+      "bytes": 23726,
+      "sha256": "0e3fe3b10ae469813f59cb696b6a2e5bc668d90150d651279186ae0779fa1af2"
+    },
+    "dist/layout/markdown.mjs": {
+      "bytes": 20081,
+      "sha256": "2b11a389253d04da9a435f1384e82eca825af9daf66f60382e38d9539fb822fa"
+    },
+    "dist/images/assets.mjs": {
+      "bytes": 49044,
+      "sha256": "5307ddccad0cf7eb8dedc18fcd455dbae357a68cc3b176c270f95b398209ce6e"
+    },
+    "dist/images/header.mjs": {
+      "bytes": 3587,
+      "sha256": "fd64375c32f182c5eb02ebdaefc9c5198fc2415248caddc59bbb7ae1b6a41473"
+    },
+    "dist/images/jxl/v7/metadata.mjs": {
+      "bytes": 4077,
+      "sha256": "5c1ba11cacaf06215dcdabe74c48f43e898124301f9463426e9e70ecca73333f"
+    },
+    "dist/images/jxl/v7/engines.mjs": {
+      "bytes": 314,
+      "sha256": "c1c826080bf740d7534bc8415fa5772ab8dff0455e4be5b9076c8c017dd88f6c"
+    },
+    "dist/images/jxl/v7/node-floor.mjs": {
+      "bytes": 731,
+      "sha256": "6a633e5589e25210d0b0544b7828cbd6106d502ece93c9af68ab063c76018cd4"
+    },
+    "dist/images/jxl/v7/primitives.mjs": {
+      "bytes": 19086,
+      "sha256": "17aa490d105f345fe72dfc62c5ef8d7c7db4935ed1a19ce4fb2143780180f817"
+    },
+    "dist/images/jxl/admit.mjs": {
+      "bytes": 4984,
+      "sha256": "f7db84eb8bf46f4606636de5bba7cc05f034cb131d0cdb027e17b2bf72a37b1e"
+    },
+    "dist/images/jxl/color-signal.mjs": {
+      "bytes": 870,
+      "sha256": "d82221d298da84f9c87f07f3f030e8424c745e6426c1f3b6a5b532e1150ce1c1"
+    },
+    "dist/images/jxl/limits.mjs": {
+      "bytes": 194,
+      "sha256": "492804b2f142f58528b06fa7fa516b1c7b9094f474a5df8b4ef076c81795434f"
+    },
+    "dist/images/jxl/fault.mjs": {
+      "bytes": 1423,
+      "sha256": "ebc84c3f60ccc054bd90a0d417ba881dde044d11928f802ff51650d4eff4bf28"
+    },
+    "dist/images/jxl/v7/inspect.mjs": {
+      "bytes": 9340,
+      "sha256": "5131d1bf04cd6ba24c52a82d37798474cac36f2801dfbff59bb648912b287fb7"
+    },
+    "dist/images/jxl/v7/options-table.mjs": {
+      "bytes": 6774,
+      "sha256": "55cb2fdb7d4e298e161a977f745ce1a209505e780183c805fb3f08cc10de7793"
+    },
+    "dist/images/jxl/decode-bits.mjs": {
+      "bytes": 4330,
+      "sha256": "d3c392077fdd4e88b647a2feb5bd1fc89987787b02bce231297913313720b12b"
+    },
+    "dist/images/jxl/decode-icc.mjs": {
+      "bytes": 3507,
+      "sha256": "5f1a36c2cebbe3bf570305624aa49415fad31af46e0ae53063e64b2a9cdac00f"
+    },
+    "dist/images/jxl/decode-entropy.mjs": {
+      "bytes": 24723,
+      "sha256": "a1c115771da3634ad07b7207c1760bcd8b9e8ff966fbd11f514c42b394276c58"
+    },
+    "dist/images/jxl/step-journal.mjs": {
+      "bytes": 23584,
+      "sha256": "ab0dd4cb05396f27239596d5a9e556057fb4820706ab1695c29b54e5c905e4cf"
+    },
+    "dist/images/jxl/decode-tables.mjs": {
+      "bytes": 3216,
+      "sha256": "a2689a56a6b160ac11f97c484eff0a43c510f921035ddb78094d57b447ed73f9"
+    },
+    "dist/images/jxl/opsin-defaults.mjs": {
+      "bytes": 580,
+      "sha256": "9374bca3395cc7df2536c5b3f2ecfea74f6bbb4a26abed6d3ad74a53e404e95a"
+    },
+    "dist/images/jxl/container.mjs": {
+      "bytes": 11655,
+      "sha256": "60b8ac431c834d6b4909541642c81aa05cb29245aa8a7a6a2b65566ce27a8701"
+    },
+    "dist/images/jxl/bits.mjs": {
+      "bytes": 4856,
+      "sha256": "17e85168946ccddbe0703b7451a81f9049e9f047db9f968203fe1f7801de4e92"
+    },
+    "dist/images/jxl/icc-profile.mjs": {
+      "bytes": 23534,
+      "sha256": "4af5e9fe02e9594153d575ed09c1ba40954a94cb8d6cf81b75178e1024b79838"
+    },
+    "dist/images/jxl/v7/header-fields.mjs": {
+      "bytes": 2531,
+      "sha256": "7d1c4a0ec41fa1300e9650b6b87bdc9a75fc06d0a42ba607c788500368738eef"
+    },
+    "dist/images/jxl/decode-header.mjs": {
+      "bytes": 14019,
+      "sha256": "c172830b191329bfbeadab4d7f667b1d22cdabda9539d7676bd15c24d186fcf5"
+    },
+    "dist/images/jxl/container-stream.mjs": {
+      "bytes": 7205,
+      "sha256": "4a4aec60d3386f25d91bd8ea3c2024c82ee288e00594dd36c9d3730cb09d5344"
+    },
+    "dist/images/jxl/framing.mjs": {
+      "bytes": 28373,
+      "sha256": "9196a9e4c4593e54b9bb50649f68985a8a82e85ee356429b52d39cb391bee04d"
+    },
+    "dist/images/jxl/frame.mjs": {
+      "bytes": 10140,
+      "sha256": "362928057572a79ed219f7c31001fe05c1e0c9cad9cfb73057355ff993a66539"
+    },
+    "dist/images/jxl/v7/bytes.mjs": {
+      "bytes": 1963,
+      "sha256": "9084c9ab44576888f3ce654523b52bbc53ab4ddf57c6021608784be60b7edc09"
+    },
+    "dist/images/jxl/progressive-slice.mjs": {
+      "bytes": 29634,
+      "sha256": "0786bf04ef27788e7c400a060cb2cba83be7bf734176e6cbf8cce17f8911eaff"
+    },
+    "dist/images/jxl/decode-icc-admission.mjs": {
+      "bytes": 1277,
+      "sha256": "691af5ac5eac6b735f04de562bcae72a8cb0413c156f5680c920ea76bcbb7b11"
+    },
+    "dist/images/jxl/vardct-transforms.mjs": {
+      "bytes": 873,
+      "sha256": "11f0367a89488055117ea88fd301a9b0abe02ed4b6148039ff94d5d8dc647811"
+    },
+    "dist/images/jxl/v7/inspect-edit.mjs": {
+      "bytes": 3652,
+      "sha256": "796710e825d21b19b56dcf8af8b6b2577c7940d3cfb639bc583e0e7611b67684"
+    },
+    "dist/images/jxl/v7/edit-changes.mjs": {
+      "bytes": 2555,
+      "sha256": "6559cd309b85a73a2c5eda31bfeb2ddce29e378649b329663347ce9013cf88d6"
+    },
+    "dist/images/jxl/v7/container.mjs": {
+      "bytes": 3482,
+      "sha256": "314de36e5c7daa6d4e12d0e23491f8b16839f89c537d0e9c2d133f5e025fb8c7"
+    },
+    "dist/images/jxl/metadata.mjs": {
+      "bytes": 12989,
+      "sha256": "674e512d009a392ce473ad446faff081e7035484f302bf1efbe7cd9ff68637cd"
+    },
+    "dist/images/jxl/brotli-compress.mjs": {
+      "bytes": 34049,
+      "sha256": "fb37983fccb5b4332e0720fe4cb85e79853e6248f11f97b14d7f45d09c4aa248"
+    },
+    "dist/images/jxl/jpeg-kernels.mjs": {
+      "bytes": 74987,
+      "sha256": "026efda9ac89019faf9b5d11059e9d308fa02c88287a45cdb16194e4e25d6a8a"
+    },
+    "dist/images/jxl/kernel-runtime.mjs": {
+      "bytes": 6240,
+      "sha256": "b121ec63a3fc9d869ec146bb68399e97dba076bce84e2b8b01e5934b389f3f2e"
+    },
+    "dist/images/jxl/memory-device.mjs": {
+      "bytes": 6400,
+      "sha256": "806f2bc3847e8b719acf4b973c59892c45315e824a6706557f46fbe1c3cd1e5d"
+    },
+    "dist/images/jxl/call-scope.mjs": {
+      "bytes": 4136,
+      "sha256": "a2559e4ac36e34d9b567303f712930545b6d9427bc69b7176298084271c86cba"
+    },
+    "dist/images/jxl/kernels-bytes.mjs": {
+      "bytes": 304927,
+      "sha256": "430a3b54c48dd0cd0e0357dbc87ae3f51a4186c31fc6e8e60f633b3843e40c2a"
+    },
+    "dist/images/jxl/wasm-text.mjs": {
+      "bytes": 2140,
+      "sha256": "59f3898db3f000459c427a4b5c467ae60cdbe6ffa4998be1d1624d1043c09c1e"
+    },
+    "dist/images/jxl/wasm-modules.mjs": {
+      "bytes": 5659,
+      "sha256": "03772dbb68cefaa8dc74bfb524ca0f4e1e4245d401a66c32686325e6be046337"
+    },
+    "dist/images/jxl/build-version.mjs": {
+      "bytes": 141,
+      "sha256": "1228426fb5387d72301b88d4dedab332b2ac64d4354ef3e709b297572f1874ad"
+    },
+    "dist/images/jxl/wasm-interfaces.mjs": {
+      "bytes": 142,
+      "sha256": "6b6c45d9f2999704c94feff96ba11375d59c4c049ab5838b2c106f1b1e79c84e"
+    },
+    "dist/images/jxl/jpeg-kernels-bytes.mjs": {
+      "bytes": 131286,
+      "sha256": "16ecba8ad14b9eecb2d9df57acfa5fe800ec27d058f969cc4cfb9f4869d05328"
+    },
+    "dist/images/jxl/jpeg-general-rows-bytes.mjs": {
+      "bytes": 1841,
+      "sha256": "2da639e1902bb8bad0d91222fa10f0c206ed070b3ca65282031ff248c7038020"
+    },
+    "dist/images/jxl/prefix.mjs": {
+      "bytes": 31319,
+      "sha256": "eb578be8d2d20603636fe3b67ff6660b9e1ef382627519ff29cedc96a8015c93"
+    },
+    "dist/images/jxl/kernel-call.mjs": {
+      "bytes": 5674,
+      "sha256": "621292f07dbb4661d62ced15f4b3ea384703896074d2070528984274bf730366"
+    },
+    "dist/images/jxl/population-bits.mjs": {
+      "bytes": 217,
+      "sha256": "6437ac2977b8d79b9bb8ad971236b5676cc790a16c6eced9ebfd3d70eee9e4d2"
+    },
+    "dist/images/jxl/brotli-read.mjs": {
+      "bytes": 20439,
+      "sha256": "f337719234a6648ae8c6b31ba49f6fe252e7a548f07dcb50a76bf1b4ed80cede"
+    },
+    "dist/images/jxl/host-memory.mjs": {
+      "bytes": 554,
+      "sha256": "8d2b184b612e2f2179922a218ac87dc5f4f85be3a97ace54763415c3d6119e56"
+    },
+    "dist/images/jxl/brotli-dictionary.mjs": {
+      "bytes": 125918,
+      "sha256": "dabd7d0134a767810152febe8e3dc76fe58c819b063baaa119200c49ce82f790"
+    },
+    "dist/images/jxl/brotli-dictionary-word.mjs": {
+      "bytes": 1863,
+      "sha256": "8923b94115fcd69cec7dc67bfeb9bddf9b10496933fce0af34ddb81fc83fbfc0"
+    },
+    "dist/images/jxl/brotli-transforms.mjs": {
+      "bytes": 1960,
+      "sha256": "4cb2c519d1ba8c876bfbbf9f3d8afa489e6fe6b7080ba323eb7428420ea475d8"
+    },
+    "dist/images/jxl/container-advanced.mjs": {
+      "bytes": 17299,
+      "sha256": "e56b98df4950e105870d1b2b9a3a9a6fd2f37af510df9e294304ad8bdb63fe13"
+    },
+    "dist/images/jxl/color-info.mjs": {
+      "bytes": 6392,
+      "sha256": "17e6e46630ac4befe7e1161a88f5b7915b9b0027e9ff43d4de8fe6113920950a"
+    },
+    "dist/images/jxl/icc-write.mjs": {
+      "bytes": 18576,
+      "sha256": "d5e96dd8ed7104a7d5759148690ec2df35ae2e802c9efa4b8505edbb643ecbc7"
+    },
+    "dist/images/jxl/screen-lz77.mjs": {
+      "bytes": 6559,
+      "sha256": "6b646dbf4747bc312d18f28083c2d4bb163df3d89eda76ba1dba782bf76525a9"
+    },
+    "dist/images/jxl/modular.mjs": {
+      "bytes": 9528,
+      "sha256": "601375a7078a297e92802d4e5018c8f1c46d667b43bef13c1ba9b922357119f2"
+    },
+    "dist/images/jxl/kernel-hooks.mjs": {
+      "bytes": 1347,
+      "sha256": "9ae89f05457c49d2f206238626e32cbad7b9bc525e79dfef2d0b4ec72765a9e3"
+    },
+    "dist/images/jxl/capture-wasm-error.mjs": {
+      "bytes": 983,
+      "sha256": "a34786e5e80914d27eba01ce99d7b29c52a85f634cbc8583e178d024240ad7c3"
+    },
+    "dist/images/jxl/icc-transform.mjs": {
+      "bytes": 20917,
+      "sha256": "01f620c6d935763bd89ffc8f938107381e9afcf27ac4aac58ae14f427f81ae78"
+    },
+    "dist/images/jxl/color-transform.mjs": {
+      "bytes": 3422,
+      "sha256": "e65a7b32701bcb8ecc34274ee408a60222625574cac466f60984a1b6ecae1a33"
+    },
+    "dist/images/jxl/xyb-space.mjs": {
+      "bytes": 2348,
+      "sha256": "c4286e3ea0c8a61a1d1a492cbc5efdc4b83bcbdf0c3cf19b596c8af123530a84"
+    },
+    "dist/images/jxl/container-read.mjs": {
+      "bytes": 4741,
+      "sha256": "bcb67f1e7bf87990194622db0d9cfec74f3c9beca9ef602954170fbb9aa5d652"
+    },
+    "dist/images/jxl/v7/source-header.mjs": {
+      "bytes": 9470,
+      "sha256": "92edb14f44e8c978f7371b3a4994d83cd269de70afc648db3a1cf1e6ac4f1761"
+    },
+    "dist/images/jxl/exif-orientation.mjs": {
+      "bytes": 891,
+      "sha256": "81ae377514098dd73767e550c25d1882c3307f26e7509a5d3c8d18bdef684265"
+    },
+    "dist/images/jxl/png-chunks.mjs": {
+      "bytes": 14404,
+      "sha256": "db1e86fb8d36b9d0fc92f4acfb51efbb37520d97b879923e7ead105447536542"
+    },
+    "dist/images/jxl/v7/header-intent.mjs": {
+      "bytes": 9233,
+      "sha256": "febcfa679265ccaea8e7ede6e118bb946f5eab35395f51538d400ef444ad6f52"
+    },
+    "dist/images/jxl/jxl-size.mjs": {
+      "bytes": 2326,
+      "sha256": "077ad0e74230f9e23dd0d36945d9fe36677f03be3e1424df3d2e2e7ad3406762"
+    },
+    "dist/images/jxl/jfif.mjs": {
+      "bytes": 39990,
+      "sha256": "5c18fabcd6c759db3336bb542482e1d2c30825f6cc4f8f6ec531927df622dec2"
+    },
+    "dist/images/jxl/jpeg-tables.mjs": {
+      "bytes": 463,
+      "sha256": "f57dc6d3aefd58a133934fa2575826a5508066c9aec8d0d37aafd7c6a0d76282"
+    },
+    "dist/images/jxl/jpeg-color.mjs": {
+      "bytes": 298,
+      "sha256": "25a40970e79ba0d06d63dbd90bf2b56df8e6ce87734fcbf07243c74a37e17d3e"
+    },
+    "dist/images/jxl/v7/source-metadata.mjs": {
+      "bytes": 4529,
+      "sha256": "95900dd8df431381683daa7aff0f3ff25ff4c2742cf114fda8df8bd450f42e2e"
+    },
+    "dist/images/raster.mjs": {
+      "bytes": 10828,
+      "sha256": "8ee20b00b58a3157873512c7ab6a62b6c34891dac7354f9f4797d4759e143efc"
+    },
+    "dist/draw/font.mjs": {
+      "bytes": 31408,
+      "sha256": "f3bcf768778070e5526cd8928b1f25d08b53cf2bfa03b15a9184ca3b7306a1a8"
+    },
+    "dist/draw/font-format.mjs": {
+      "bytes": 20501,
+      "sha256": "329f4f6a8448bdee06bb1a44e97b4789036d4391a4d57226dbd5f3bd9c42ac1f"
+    },
+    "dist/draw/font-woff2.mjs": {
+      "bytes": 11042,
+      "sha256": "c26742e5a31a81e976112559e8bc1278b45aad30a0e0c41019010ec2a147d347"
+    },
+    "dist/draw/font-brotli-dictionary.mjs": {
+      "bytes": 72096,
+      "sha256": "b51ed92733b41c70b4f05ffaf1b3bf37b112b2178ff83bab64c1693589f9abaf"
+    },
+    "dist/draw/font-brotli.mjs": {
+      "bytes": 13096,
+      "sha256": "8ae0f3645da8b19de00d3fa4712c7867943af30bec8abb4a9d65edddafbb2444"
+    },
+    "dist/draw/font-subset.mjs": {
+      "bytes": 22758,
+      "sha256": "7214449277aac57421462ab915e90b94dd24f64411c390f80543757ed98a40da"
+    },
+    "dist/notes/zip-reader.mjs": {
+      "bytes": 25813,
+      "sha256": "fc68b264d46679985fea2479e0e2e4fd63c9af3ee2ce107ce5e5a08361a6345b"
+    },
+    "dist/images/crc32.mjs": {
+      "bytes": 433,
+      "sha256": "2036284b1f84d7e49ea1088ad256e8f36745eb50aade2855e06a1e0b661bf79e"
+    },
+    "dist/notes/size-words.mjs": {
+      "bytes": 450,
+      "sha256": "eae1fcd420c853820874713fb8801c37278f6e6c24f4e629853e666284f81c33"
+    },
+    "dist/agent/markdown-headings.mjs": {
+      "bytes": 2513,
+      "sha256": "fdff7fc8d4f762ed2c7e0db938305b1c8c2cbadc3fea774e909a41e441c15d83"
+    },
+    "dist/draw/core.mjs": {
+      "bytes": 282161,
+      "sha256": "34226a1a888be3247dcf98dcaa5def2ee98927722ed31d2dd7b767367c60e36a"
+    },
+    "dist/draw/freehand.mjs": {
+      "bytes": 14312,
+      "sha256": "3152aaf9f7c3bd861620579f170cf1b01fa9463ed60abffb40dbfe5fcf1e7d23"
+    },
+    "dist/draw/pen-path.mjs": {
+      "bytes": 4171,
+      "sha256": "1cba09206941105879987aa098d622699b84c2eb66bc7755f611fa08a3e8f562"
+    },
+    "dist/draw/text.mjs": {
+      "bytes": 45562,
+      "sha256": "03fe399e31fb82d9c90bbc4154067a51d995215346a288bd5589f0a0350bdf13"
+    },
+    "dist/draw/grain.mjs": {
+      "bytes": 178,
+      "sha256": "1245f19474a420fe023653c72bc9c25486af5b5fef1e3f72515433d127737870"
+    },
+    "dist/draw/letter-font.mjs": {
+      "bytes": 4357,
+      "sha256": "915ab5f66967a97b38cb18b4171c95d62dec76160c84106337300f422ed5a404"
+    },
+    "dist/draw/letters.mjs": {
+      "bytes": 6269,
+      "sha256": "02ed651d92e39b22c905044a089aa0f16e36bf06f2a7edcfe0ae5c09a067e451"
+    },
+    "dist/layout/line-plan.mjs": {
+      "bytes": 17345,
+      "sha256": "06dcb155e88365ff36c9385f93164bebaa41371d57a835adf65d8fb7f9ce9a51"
+    },
+    "dist/draw/rough.mjs": {
+      "bytes": 6619,
+      "sha256": "d642c0f3b314edd395502ac669302db5e378ad6e89ea8add3d3ad3486dbe2d02"
+    },
+    "dist/draw/effects.mjs": {
+      "bytes": 12513,
+      "sha256": "2b4263172345373eb4beae9e92b5fe1643949cfa9a665f5a150d91e50511bd4f"
+    },
+    "dist/draw/refraction.mjs": {
+      "bytes": 4654,
+      "sha256": "798725ce707e2a534aae9839b661e0c4a84ed8952b290f9f1debc7d04456a261"
+    },
+    "dist/draw/refraction-rendition.mjs": {
+      "bytes": 5239,
+      "sha256": "837d8f31dafc7af132631dff2dc15d0e07fbd17d3ef78ac76622bca2b73d42e3"
+    },
+    "dist/draw/liquid.mjs": {
+      "bytes": 7279,
+      "sha256": "ac579ce61dd2350a748c2e792275898f6f126a6944c82c3f5e583ac066fd64ae"
+    },
+    "dist/editor/colour-math.mjs": {
+      "bytes": 3860,
+      "sha256": "96ab39684e8f83351914e5d0703a2d912fe07e5f42e97dbb49a4d3cc1b459aa2"
+    },
+    "dist/draw/backgrounds.mjs": {
+      "bytes": 52882,
+      "sha256": "928b858ff664012bc3b6de27f235ce2cfb3a781b25074dedc58dad04fcd58032"
+    },
+    "dist/draw/paper-field.mjs": {
+      "bytes": 17749,
+      "sha256": "844e35ae3809376467ff45f3b6e53fee96d31e0af80e37c4fc097a8991ba621d"
+    },
+    "dist/draw/paint-png.mjs": {
+      "bytes": 11766,
+      "sha256": "cac048f735ec81da2683829a1f46c1ee0177aa0934ded0894e084c4d3c949299"
+    },
+    "dist/draw/paint-history.mjs": {
+      "bytes": 10362,
+      "sha256": "1dfe483c6284fc32b99ed3b85eb824dd143a6c0ba8ebcaaf5c2972b3c6bdffb5"
+    },
+    "dist/draw/water-data.mjs": {
+      "bytes": 21788,
+      "sha256": "c917a2d8d6e39c1042410b6974954880786f8c7aeb8e18a450c1b250ff496a63"
+    },
+    "dist/draw/water-pigments.mjs": {
+      "bytes": 2948,
+      "sha256": "b76a2172ab4d9f5d26ec58e80db80ae5683fba5b0009beaa355195cb4fc772bd"
+    },
+    "dist/draw/water-materials.mjs": {
+      "bytes": 18826,
+      "sha256": "36c297dcb77fbbb106e1116f911ffea028cc94109e086127b4a1ace8dc687f2b"
+    },
+    "dist/draw/water-specialty.mjs": {
+      "bytes": 2351,
+      "sha256": "19ef0cf917468f0592b81c913fa111713719a6f665df57adcf13d75ad28ad71a"
+    },
+    "dist/draw/water-color.mjs": {
+      "bytes": 11897,
+      "sha256": "c89a6094ac5e463eeb7a06a5b3486a91325181fa90b1a94a44692a5202c0c853"
+    },
+    "dist/draw/paint-limits.mjs": {
+      "bytes": 882,
+      "sha256": "8a74affc881daafa2e36d43e6d783e482c20185ae27a783111d7b88a4199ab0d"
+    },
+    "dist/draw/ornaments.mjs": {
+      "bytes": 6633,
+      "sha256": "eea0ceb6dfa91356a0cf94c4cfb051aa1a1f4c1aa5bb5fa14520967349083beb"
+    },
+    "dist/draw/flowchart-layout.mjs": {
+      "bytes": 46101,
+      "sha256": "672816f72d947c66de7369c201c62711dcf089962343718b18b471b13cd8a398"
+    },
+    "dist/draw/edit.mjs": {
+      "bytes": 49433,
+      "sha256": "3c9116f956c56cb2691ba69df76b9843ea74c24b71c6179cdfebf344a0cbe101"
+    },
+    "dist/draw/edit-core.mjs": {
+      "bytes": 11138,
+      "sha256": "2e267d110f579037128392c4deab24ec3641668135a4a25e6dc982b740e3b2fc"
+    },
+    "dist/signature/box.mjs": {
+      "bytes": 17307,
+      "sha256": "cceb796ea36ed82b2ea4b100e8eb4e206e5dd7c18499884abb7554d3b43e8629"
+    },
+    "dist/agent/text-surface.mjs": {
+      "bytes": 26484,
+      "sha256": "fe42950cc2e0f5017d964b3ecdd51af57fdedff5d048679137a6555a736838cf"
+    },
+    "dist/agent/catalog.mjs": {
+      "bytes": 18141,
+      "sha256": "a49969f3e11aeffc31a7ad7c4df7f6433ecab41576c922a56eee4965fa301aac"
+    },
+    "dist/agent/openai-host.mjs": {
+      "bytes": 1399,
+      "sha256": "5a13051678710d0efa960541d5052fc413d30ca78133207bcf646e8e96ca65fc"
+    },
+    "dist/jxl/choices.mjs": {
+      "bytes": 1304,
+      "sha256": "9841b4a55075720e65dc8bb7a51d56d59088b9cd54449011afc5b0082dcc258a"
+    },
+    "dist/agent/controls.mjs": {
+      "bytes": 15282,
+      "sha256": "f84c41f94550aae8874f7943b61e09ed4057f4f52c0ec0a19bbe547618982bfc"
+    },
+    "dist/draw/watercolor-order.mjs": {
+      "bytes": 2015,
+      "sha256": "bead35523a4280e0d719f093c7161e2ae4477ffe602f9e1be0f00dd458c9dd9c"
+    },
+    "dist/agent/guide.mjs": {
+      "bytes": 29019,
+      "sha256": "3f03e3a1f9158ae93b7464c2bfe356e4a90005ff5968dd2445b40b6715f2adcd"
+    },
+    "dist/agent/comments.mjs": {
+      "bytes": 32091,
+      "sha256": "27f6836b738c88105c4bd60736b16a537e96c37c652d66cc20add8e055845bf6"
+    },
+    "dist/agent/comment-index.mjs": {
+      "bytes": 8550,
+      "sha256": "db1be0adf94c09a0e6e8866f28cc7c2504bc752994e725f7e0e61ccbcf1e640f"
+    },
+    "dist/agent/paint-undo.mjs": {
+      "bytes": 10016,
+      "sha256": "8adea991b52512b862d681af71ba7d83a3001a8ca17e946600dc9ec706284679"
+    },
+    "dist/agent/paint-summary.mjs": {
+      "bytes": 3767,
+      "sha256": "6a3c20ce826ffb6db500177a26bc15074ab21328096c9a580614c8a60bb3d172"
+    },
+    "dist/agent/edit-passage.mjs": {
+      "bytes": 2419,
+      "sha256": "b0c5af87fb5db7c0d932ab5c2c8db8075b1c4fae19aa96fdc3bbc421f9da81f1"
+    },
+    "dist/agent/material.mjs": {
+      "bytes": 5553,
+      "sha256": "967948a1e8b98321e6576d14beae1be21ec748dc9b4eb64b3c08a1a5ed377e46"
+    },
+    "dist/agent/kernel-core.mjs": {
+      "bytes": 9855,
+      "sha256": "9b09687e114459539e7bde34597beba86f0c07a288178f5a80fe391ad73d155e"
+    },
+    "dist/agent/references.mjs": {
+      "bytes": 6785,
+      "sha256": "c35456bc682b7bd76566bd9ae9d62b1e6a39de1434a0db2ba476ce1f097d798b"
+    },
+    "dist/mcp/letters.mjs": {
+      "bytes": 1962,
+      "sha256": "06ec664c718e1ade23962b61b3e06ec7d42ebe68d2754a1951dab74e6daa58a1"
+    },
+    "dist/draw/letters/field.json": {
+      "bytes": 96902,
+      "sha256": "8a9f81b863183dee9cf394a519ff195c811a20aa78986487123725ee96827dcf"
+    },
+    "dist/draw/letters/relief.json": {
+      "bytes": 95172,
+      "sha256": "75059a482ea82755598c0733370e1e80f33d958f6d25998f207aba4684ca0e48"
+    },
+    "dist/draw/letters/leaf.json": {
+      "bytes": 134918,
+      "sha256": "5cedc2c91a68ad50f7821809665d4eb678e173f1730335083cd87f3172bf3509"
+    },
+    "dist/draw/letters/arabesque.json": {
+      "bytes": 136035,
+      "sha256": "62ac0465f9b07883624e8ea9811f3a9eadbfd9804b0162bbed5e6cfbc49a3bc2"
+    },
+    "dist/draw/letters/silhouette.json": {
+      "bytes": 159609,
+      "sha256": "70e3f8cfb3ae7de3bf2eb347668ffa81bc37d0cee932da7b8136f885c93454e8"
+    },
+    "dist/draw/letters/gothic.json": {
+      "bytes": 133989,
+      "sha256": "1d990cb40922becbcce236479530a733d2b38e728997fe1cd0e7744581868005"
+    },
+    "dist/draw/letters/sugar.json": {
+      "bytes": 98129,
+      "sha256": "86aad901deee1f1e3a66ee342ccab2c5a8e8c15c2a738ff3d2ccd0377227dcfa"
+    },
+    "dist/draw/letters/illuminated-1490.json": {
+      "bytes": 150674,
+      "sha256": "93f1a27f644571033bfdf479d2552d15b3edc3462aa4a9f6620a6caa0d8a3ade"
+    },
+    "dist/draw/letters/tuscan-1845.json": {
+      "bytes": 148919,
+      "sha256": "9e03ef1d1de6ff9020bd3c4619835eb64b6a8c4225c7229e261d38aa559c6e0f"
+    },
+    "dist/draw/letters/renaissance-alphabet.json": {
+      "bytes": 153801,
+      "sha256": "f41c7dc70b972f55c800ccdff633e63f87d9c44bdb17422be68c32856d06d2a5"
+    },
+    "dist/kernel/live-merge.mjs": {
+      "bytes": 30858,
+      "sha256": "8a89672fbbdfbab180c3f6c8778632b589fd87e0b662067ab8a07b82b610a37a"
+    },
+    "dist/draw/agent-paint.mjs": {
+      "bytes": 67935,
+      "sha256": "e3c40ab9c9b107f53942964eedc2daba803c29b0e7d62eb4aad7756792019c0b"
+    },
+    "dist/draw/paint.mjs": {
+      "bytes": 225558,
+      "sha256": "a75c641232eaa2a9db386826d7f5c45612439ff6eab6e84f2dc26c48d1c02b38"
+    },
+    "dist/draw/paint-pigment.mjs": {
+      "bytes": 7616,
+      "sha256": "061e5c95833d132619a730e7bb30a29a64d62718d004aa37c2eee4a021f30818"
+    },
+    "dist/draw/paint-pigment-data.mjs": {
+      "bytes": 5163,
+      "sha256": "353ec12a2e80ad73e0595f6453e9485217863850e31e64000c661e164dedb4b6"
+    },
+    "dist/draw/paint-mix.mjs": {
+      "bytes": 12405,
+      "sha256": "dc9aa218bdeb5d75f666f8b6db4e7626c3e648556a86d74c89bf5dcf615d11a0"
+    },
+    "dist/draw/oil-material.mjs": {
+      "bytes": 8867,
+      "sha256": "3305367264f03ec242f1e62b659e39405324dc6f3a7cfb277f60ff52f3d08037"
+    },
+    "dist/draw/paint-controls.mjs": {
+      "bytes": 1825,
+      "sha256": "3c0b6cff85382cf259c0152852b8aa979856b0fcff47fad87ae3c2fb12f7f469"
+    },
+    "dist/draw/paper.mjs": {
+      "bytes": 23835,
+      "sha256": "eec1c59ff58a4f5cbf1963e0e56dd7aa3224c9ce28f51a78f302520991393b6d"
+    },
+    "dist/draw/brushes.mjs": {
+      "bytes": 80845,
+      "sha256": "336174a7f64b299d5f1010996aa390f1244c0d688b9c640f61ee4ef5c554a377"
+    },
+    "dist/draw/water.mjs": {
+      "bytes": 35805,
+      "sha256": "3834fa1c45dbe7099be6ea52d368e9d49e02aca24db0d101d98c07cf07d032d2"
+    },
+    "dist/draw/water-gpu.mjs": {
+      "bytes": 64917,
+      "sha256": "ecd3ecd4499f05e02b2a533f782a40c0dbe96653ed06c88207baf754a894c11c"
+    },
+    "dist/draw/water-shaders.mjs": {
+      "bytes": 17355,
+      "sha256": "e08c898b71bc35ab5d41744a4d63f986fb56a2b33eb19a6bae47b1d3369d4579"
+    },
+    "dist/draw/water-materials-k.mjs": {
+      "bytes": 6616,
+      "sha256": "1a1adc9293e98367e715d97a1a11cb89afc1fbd16b7770dd818b384ffdaa37c1"
+    },
+    "dist/draw/water-paper-field.mjs": {
+      "bytes": 13173,
+      "sha256": "391b730b92c9e6f9772b7cd23940f020c13082a46f0a7b6c69b54f6dbe4ac010"
+    },
+    "dist/draw/water-contact.mjs": {
+      "bytes": 8248,
+      "sha256": "cc6292fa9c2fa3595549366dbe0dc6b93262e24ff0a0257c399487e44be46c73"
+    },
+    "dist/draw/water-fill.mjs": {
+      "bytes": 4623,
+      "sha256": "79ca3f44688168774a1cdd096bda6394810eaff59a89aa28ce59e844c0580c04"
+    },
+    "dist/notes/integrity.mjs": {
+      "bytes": 7039,
+      "sha256": "740b51838106e1c395f490bc5696c5d9b601bd66fcdc5777055800d9f09d6158"
+    },
+    "dist/shell/worker-execution.mjs": {
+      "bytes": 5490,
+      "sha256": "bb772b761c5b3b3d434442f658c5e3673ee4cf42e9e89349ccb96cc5c3a05b55"
+    },
+    "dist/draw/paint-layer-encoder.mjs": {
+      "bytes": 1386,
+      "sha256": "3906a868a1152e09f90ce7a76685fb515bf0efc55065c06e53751eea75abab28"
+    },
+    "dist/images/jxl/effort-job.mjs": {
+      "bytes": 53159,
+      "sha256": "5f825800c639d03d65fb0462e040e8a32f0bba23f94cb9022ffbdb1970fc00e4"
+    },
+    "dist/images/jxl/offload.mjs": {
+      "bytes": 2206,
+      "sha256": "32118b7194c19592470ae949b11c87bb7fd405f1c44fa0d659a22579678fd425"
+    },
+    "dist/images/jxl/modular-channel.mjs": {
+      "bytes": 6272,
+      "sha256": "138cb3f9dc725819d18defc21210ee94289c82b26455b54fc2ce9661d283923c"
+    },
+    "dist/images/jxl/capture-kernels.mjs": {
+      "bytes": 97438,
+      "sha256": "6cc22977415e5bc584ac3cf14e30f039c8ad08fe3b3edb5f53f030855fa94b77"
+    },
+    "dist/images/jxl/color-bytes.mjs": {
+      "bytes": 3515,
+      "sha256": "bf819947e7ae32d48346a732a849b086af46885668c0a26ff820570a72b3e5b0"
+    },
+    "dist/images/jxl/weighted-policy.mjs": {
+      "bytes": 1141,
+      "sha256": "c46ebf868d1ddce1b1b2e6b6a0da05cd9b8337149b14f81f63fb293ed2b939bd"
+    },
+    "dist/images/jxl/rgb8-thresholds.mjs": {
+      "bytes": 923,
+      "sha256": "d59d53795fc94e205a877d0641ef1d68d8a0b64b22885096fa1a1b26dfd23c75"
+    },
+    "dist/images/jxl/lossless.mjs": {
+      "bytes": 42775,
+      "sha256": "22c92bb20dc3126f62d1beb486e7fed4d6e9c65f7eca0ffb9ea9cd28e66bba4d"
+    },
+    "dist/images/jxl/lossless-coding.mjs": {
+      "bytes": 3676,
+      "sha256": "42d90bfbb2ab786c6b77635d4fdfc2dc99e623ec9d0b47dfbd7d0ffc59897c2a"
+    },
+    "dist/images/jxl/admit-samples.mjs": {
+      "bytes": 2810,
+      "sha256": "be0c587b0c3c42d8b589c1e8547acb2abf17fe9eff7d827384fffaffe6d4c9fc"
+    },
+    "dist/images/jxl/sample-domain.mjs": {
+      "bytes": 5658,
+      "sha256": "46cccf32c50818ea0c2ee67cb5dda6c57767e999d8018c64795e04dd3cadaa4f"
+    },
+    "dist/images/jxl/half-samples.mjs": {
+      "bytes": 879,
+      "sha256": "d388455bf8d99a53226780b3e701ac77bf151a567f0aa982fd97b245a8662092"
+    },
+    "dist/images/jxl/native-modular.mjs": {
+      "bytes": 17785,
+      "sha256": "e10c5a093050dd3cbb8817444531a8516a90e69993fbf0e7aac4d2a57dc115c7"
+    },
+    "dist/images/jxl/capture-trees.mjs": {
+      "bytes": 88335,
+      "sha256": "681380d275301cdb552e51216c3212fe478b87cce783845d9ef6fad5e99b6947"
+    },
+    "dist/images/jxl/screen-samples.mjs": {
+      "bytes": 6668,
+      "sha256": "a2ac82b44753ee27cf56c9cc39c3c0453a5e3f7d581a5a5b915503cf03251920"
+    },
+    "dist/images/jxl/rct-fill.mjs": {
+      "bytes": 758,
+      "sha256": "c96c98e70cf03e80ab1d6e26c136a49d2eabf548edd9e984893006539dd662e8"
+    },
+    "dist/images/jxl/sample-positions.mjs": {
+      "bytes": 953,
+      "sha256": "bc6a1e085d355426c91c7aa3a29ce4cf94685017512382bda123cd464ee7f269"
+    },
+    "dist/images/jxl/capture-modular-stream.mjs": {
+      "bytes": 47985,
+      "sha256": "20946f7f98c400b3989bfa0cdbd76b16adb4b8864d27cb1e20f0461bbd5920de"
+    },
+    "dist/images/jxl/screen-codes.mjs": {
+      "bytes": 873,
+      "sha256": "88820c714a04dfcec11dc68019d67a35bda630b88b9cc9463b343c8db8ad4876"
+    },
+    "dist/images/jxl/capture-headers.mjs": {
+      "bytes": 2310,
+      "sha256": "a3fe61b291254180c02d77a128abbb8e00946934884cd668c79919f8d03d1ed9"
+    },
+    "dist/images/jxl/lossy.mjs": {
+      "bytes": 1292,
+      "sha256": "82eb786ea660708ba6e0e2fc50417bfd85d339fd6c6da4b340a4f35f098621ed"
+    },
+    "dist/images/jxl/lossy-sections.mjs": {
+      "bytes": 7879,
+      "sha256": "aac32ed8d97fcf1cf3b82a8ecb4d642b607f6b82d8bd5c9e0f2beef3bdc214ed"
+    },
+    "dist/images/jxl/squeeze.mjs": {
+      "bytes": 1922,
+      "sha256": "cb9dcebe981582e5602a2426c6e6da79fc715114a9d6d7aecf066adc2f0eeebf"
+    },
+    "dist/images/jxl/photo-job.mjs": {
+      "bytes": 5127,
+      "sha256": "1a1c3324379d51f7a54718e1cb579554a5ff734eb02c00927300f975d83aedac"
+    },
+    "dist/images/jxl/effort-level.mjs": {
+      "bytes": 876,
+      "sha256": "c409b35db87b0cfcba26e91729b8705ec083c0576e8c7845c05aa3e0851de1ff"
+    },
+    "dist/images/jxl/photo-quality-table.mjs": {
+      "bytes": 7677,
+      "sha256": "8276c235608a7b14854da6114043c51b5d65c28025f249ab1291f05bc3927c35"
+    },
+    "dist/images/jxl/photo-dct.mjs": {
+      "bytes": 28395,
+      "sha256": "d37ffcad273f58c37a06ce6c97fcb0cbe081c0592f774ff6e64e59f844851a7e"
+    },
+    "dist/images/jxl/quality-calibration.mjs": {
+      "bytes": 1056,
+      "sha256": "f83ba1be06a18fcbc3ea714569081920ad337f6c4f322643787e7b2eafae71a8"
+    },
+    "dist/images/jxl/vardct-planes.mjs": {
+      "bytes": 6020,
+      "sha256": "e422f98886e216a1a407e833d305f0a83e7cb5eb9ebaa2c2b6a5186a3a544ecd"
+    },
+    "dist/images/jxl/quant-field-block.mjs": {
+      "bytes": 1716,
+      "sha256": "c5c4052141331cbc5e767738c5394f85511a35b2ff9aae87787faa25c1822951"
+    },
+    "dist/images/jxl/screen-photo-kernels.mjs": {
+      "bytes": 5895,
+      "sha256": "f7bd8775343dbe8e0bd2e713ba23b102e779ab9d4dc434f055191f5e7a0be8fd"
+    },
+    "dist/images/jxl/band-scratch.mjs": {
+      "bytes": 594,
+      "sha256": "acdd8b26e910aaf885a7a1054d3f31099cfd422c4380da65f5df5c8a6d309616"
+    },
+    "dist/images/jxl/quantization-math.mjs": {
+      "bytes": 10168,
+      "sha256": "cf8ffab056f8ef7387e9faf8ea40308397dbe16d229ea09af47731272400aa04"
+    },
+    "dist/images/jxl/photo-xyb.mjs": {
+      "bytes": 24452,
+      "sha256": "5b38b1e0d07374bee4b9525272007c219cf2fa0fe2ad5389904645f191551b48"
+    },
+    "dist/images/jxl/reconstruct-dct8.mjs": {
+      "bytes": 5450,
+      "sha256": "fd44187e67a7685cbbbc2dcf854c5ec7845bda5f441cb9de31539056479692e9"
+    },
+    "dist/images/jxl/photo-preference.mjs": {
+      "bytes": 1816,
+      "sha256": "d9bb3474e155c8f61956941f132286c6187b52c2250f2913c3242a0cf8f55991"
+    },
+    "dist/images/jxl/photo-v6.mjs": {
+      "bytes": 17849,
+      "sha256": "e516c3a9c613738a56661f4b30734ee64210404f19acbc898aad6fe5659e0526"
+    },
+    "dist/images/jxl/photo-bands.mjs": {
+      "bytes": 8485,
+      "sha256": "b712b2b1d8f128e85f2aad3f6534d412a690039112f40d8b29529c6dff7a6241"
+    },
+    "dist/images/jxl/photo-split.mjs": {
+      "bytes": 57978,
+      "sha256": "0ebe06e994b74a9baf04bde47e6249a33548e27148bba77c39046b844ffbb812"
+    },
+    "dist/images/jxl/photo-levels.mjs": {
+      "bytes": 2105,
+      "sha256": "a6d4b1fb578957e7abde7dab6342d7e2a4a8715cbb7b9630b90f45f295edf23a"
+    },
+    "dist/images/jxl/photo-v6-settings.mjs": {
+      "bytes": 34218,
+      "sha256": "bf2b7583983d7d3616998d0d8c64bed94f0ab568de28a43102188518f84d2989"
+    },
+    "dist/images/jxl/vardct.mjs": {
+      "bytes": 103869,
+      "sha256": "18cc8725bda5b4bbb586708e4d57286162936baaf2d38d8975ae57d07bdfc8d6"
+    },
+    "dist/images/jxl/photo-shown.mjs": {
+      "bytes": 2267,
+      "sha256": "5ada600f94e715a3bef0c8a763af8053dbba5953f93643e74a94b4298488d2e8"
+    },
+    "dist/images/jxl/stage-trace.mjs": {
+      "bytes": 1741,
+      "sha256": "328b32fed656b6ccc18209ea87544fa7178c8d5279bc5a015ad318ba316f4b49"
+    },
+    "dist/images/jxl/vardct-header.mjs": {
+      "bytes": 9449,
+      "sha256": "b4d1b29734921a0665ff71ff234d042ef857aec32551b9d002996dcbebdbf208"
+    },
+    "dist/images/jxl/dct8-contexts.mjs": {
+      "bytes": 865,
+      "sha256": "2a392f26c1d7ab9cecbcd3e2c31d3b1ee4ec5bec3a24be425ab474a971a3f58c"
+    },
+    "dist/images/jxl/quantization-params.mjs": {
+      "bytes": 13407,
+      "sha256": "3cf93206bbfec2ac4b6086519153ff36c6e59c3a20771a576c2a8ecc60dc1e08"
+    },
+    "dist/images/jxl/quantization-defaults.mjs": {
+      "bytes": 3339,
+      "sha256": "f4e00fd38c66b4175f1433286b4956b081960fd9f1df36ba6c7b5038c714f75f"
+    },
+    "dist/images/jxl/coefficient-layout.mjs": {
+      "bytes": 1599,
+      "sha256": "b555184b086ba4cbd17366149f60c964a947fe36945c3181b691de7969088185"
+    },
+    "dist/images/jxl/vardct-ranks.mjs": {
+      "bytes": 1996,
+      "sha256": "c1865dbd41daeed4bb6f93f37fb18aa1414e43587d093ac48e50982fa6689b3f"
+    },
+    "dist/images/jxl/vardct-progressive.mjs": {
+      "bytes": 6537,
+      "sha256": "3b8674b9237c149be2638ef60155940b995dcc00c1ccf4614cc505a5617235b1"
+    },
+    "dist/images/jxl/coefficient-orders.mjs": {
+      "bytes": 6961,
+      "sha256": "4d99b6e49648225896dd892461b43a983fa3ce72358e545c4ffd082953b24373"
+    },
+    "dist/images/jxl/vardct-contexts.mjs": {
+      "bytes": 13215,
+      "sha256": "1280b00e9cf685175b6949b5806aff9981c8fb8675fee50ebb4fbf89c450a6fb"
+    },
+    "dist/images/jxl/context-map.mjs": {
+      "bytes": 20377,
+      "sha256": "46df7205f0612fd953e186fea295db1edcb093177a74aeb0ab5a13038672c17b"
+    },
+    "dist/images/jxl/entropy.mjs": {
+      "bytes": 51416,
+      "sha256": "97059871a0db34f03c9aebc856de7b94203c0757ca4ef92bda130c9f66b80bc0"
+    },
+    "dist/images/jxl/capture-patches.mjs": {
+      "bytes": 21002,
+      "sha256": "8db5006babb1c0c7de56e7aeb1c973e854b541db3e92754a00943239fab582eb"
+    },
+    "dist/images/jxl/screen-crop.mjs": {
+      "bytes": 10617,
+      "sha256": "4139ac20ad308d00642692dfcb861ce1e4d8e9478a95835f2b1011b734019139"
+    },
+    "dist/images/jxl/ans.mjs": {
+      "bytes": 36115,
+      "sha256": "901be3ef3b162c6706c6674a5b3405b2608e23c5eb86076d0bd0f8a6a6df6609"
+    },
+    "dist/images/jxl/kernels.mjs": {
+      "bytes": 178584,
+      "sha256": "094da090bd04c01fe7fcc115114c655c250291c2477d2a04fd698e22ffb90963"
+    },
+    "dist/images/jxl/arena.mjs": {
+      "bytes": 73,
+      "sha256": "0674e9cd4f0bda416524af6a3e5e42d65c231efc8a0d9a5afc74912eeaa95e8b"
+    },
+    "dist/images/jxl/ans-core.mjs": {
+      "bytes": 11767,
+      "sha256": "2f018e796dbfe6954903b57d695b3e7ee9aaaf2f3af1853bd9ab4b46f0fc681f"
+    },
+    "dist/images/jxl/lf-coding.mjs": {
+      "bytes": 24438,
+      "sha256": "e49f467c72fc2d770e1a110fa140a957950a1d826a032559d892322d75aa3e9c"
+    },
+    "dist/images/jxl/lf-plans.mjs": {
+      "bytes": 587,
+      "sha256": "e8f49a9245c3bd1e69788d1f6f4cbb48d902b9ad0982989a68db7613efb22172"
+    },
+    "dist/images/jxl/capture-ans.mjs": {
+      "bytes": 27165,
+      "sha256": "d9a00a4f76bb1e9feda0b4a2ebaa66372ee32faa9c65954c6f48e00be05d998d"
+    },
+    "dist/images/jxl/lf-options.mjs": {
+      "bytes": 2254,
+      "sha256": "d82d7d7b2252ed7174f28fdccee0341b049607a8e82a012b18f207b622e25da5"
+    },
+    "dist/images/jxl/lf-quick.mjs": {
+      "bytes": 2120,
+      "sha256": "92bcfd4addbd25d1e1f8c175cb0800d9aa43c3803c09588955ebb89697cab6f3"
+    },
+    "dist/images/jxl/coefficient-effort.mjs": {
+      "bytes": 8136,
+      "sha256": "de3c7ddfd7baddab344540e4f504cf0ace7080fe9c1e7bdb1905ab845a19ca4d"
+    },
+    "dist/images/jxl/progressive-mode.mjs": {
+      "bytes": 1364,
+      "sha256": "f1b7d88ee37fc1088bc6f4b774486aa181cf7621815dd0f96ff7f1d03e5a1aaa"
+    },
+    "dist/images/jxl/coefficient-ans.mjs": {
+      "bytes": 53293,
+      "sha256": "72d6fec7fe2d046ceafd9d5e5559c018020b76837036a88bcaf946ce446e6496"
+    },
+    "dist/images/jxl/packed-payload.mjs": {
+      "bytes": 2028,
+      "sha256": "197dfb94c51dae431fa1d75047022937ff28982fdf899aae060a3dd91d053235"
+    },
+    "dist/images/jxl/split-hooks.mjs": {
+      "bytes": 75,
+      "sha256": "d2bd8841c66b01fa0e7633a82b1992896454d82aab79fbcf7eb186436554a9fa"
+    },
+    "dist/images/jxl/photo-v6-planes.mjs": {
+      "bytes": 13828,
+      "sha256": "1e31fdaa0c7349b0a9069c11de1ea5986834c8e76fc88a2b77c7f82001f3390e"
+    },
+    "dist/images/jxl/memory-plan.mjs": {
+      "bytes": 10088,
+      "sha256": "f61bd3f49a05fc752e18989fc01919de5eef70742e2f9eb0a16a7ef67d673881"
+    },
+    "dist/images/jxl/ssimulacra2-memory.mjs": {
+      "bytes": 5254,
+      "sha256": "c79165729ffdb4e93290ed610c2bd156e5c76caffee3c93952ed05180cc5a426"
+    },
+    "dist/images/jxl/ssimulacra2-input.mjs": {
+      "bytes": 3169,
+      "sha256": "16827cef27086b3bcfb4bcfcc90f8c17d61cb14bfba4c6b0626870203a995489"
+    },
+    "dist/images/jxl/band-geometry.mjs": {
+      "bytes": 983,
+      "sha256": "cf00fca9c49e31eac9a333943ff846c3e0854f077fc1bc9553444bdca94c9878"
+    },
+    "dist/images/jxl/v7/intent-quality.mjs": {
+      "bytes": 11750,
+      "sha256": "02aded15de2b9c0e0444754959030960b5bc3d0c62d3f8f5436735b25c5edaed"
+    },
+    "dist/images/jxl/small-palette.mjs": {
+      "bytes": 433,
+      "sha256": "9fa18ad6d93bd9264feba65b1f88868164a838a02084b7496989833b983fadef"
+    },
+    "dist/images/jxl/weighted.mjs": {
+      "bytes": 711,
+      "sha256": "2e74cb086d8fff99c74ca61ba93c7c94c81f9c73eff026cb5b6e12432a294cbd"
+    },
+    "dist/images/jxl/screen.mjs": {
+      "bytes": 8294,
+      "sha256": "85456bbe4c87d6bfcdfec93cbcf8c8d979839eff89019fcee595a62d352931ae"
+    },
+    "dist/images/jxl/core-steps.mjs": {
+      "bytes": 4580,
+      "sha256": "5d47868016103ce9073c135783dcbcd7fe1ae015ccac0b986ad23f6b76ae9f81"
+    },
+    "dist/images/jxl/call-memo.mjs": {
+      "bytes": 1208,
+      "sha256": "8f299f846e72d4d92085eb0f92568a4b5ceb40a3d93c9a7ab057913dd10f95be"
+    },
+    "dist/images/jxl/screen-photo-regions.mjs": {
+      "bytes": 14935,
+      "sha256": "a8271d32ecdb10553114bb50cd3f9c032b94131ca2711c794995982f88b79b19"
+    },
+    "dist/images/jxl/screen-gradient-regions.mjs": {
+      "bytes": 6586,
+      "sha256": "ff4e2d8826aeacf9c2005675b4f00e31103f47b69f0b56e64d8e99c070886270"
+    },
+    "dist/images/jxl/capture-codec.mjs": {
+      "bytes": 201380,
+      "sha256": "3774ce7d8c2937f81d0623bd8460af591dd6bdf1982ce119fd72d06b4be592b3"
+    },
+    "dist/images/jxl/v7/defaults.mjs": {
+      "bytes": 1887,
+      "sha256": "fb12043cf1215a9dda9be7ead0caeeb0985f24520a5b4bdb96e60f94f70ed651"
+    },
+    "dist/images/jxl/turn.mjs": {
+      "bytes": 2553,
+      "sha256": "9f623ebdba93712784e136680105937c34b734ec6a294b8f229c654c4f9d6995"
+    },
+    "dist/images/jxl/prefix-small.mjs": {
+      "bytes": 1880,
+      "sha256": "a7fd880ab1dcbd09fed2ae812e8ef0e1fc7526791c6cd24e2aa8d3117ecc74c2"
+    },
+    "dist/images/jxl/v7/bands.mjs": {
+      "bytes": 2857,
+      "sha256": "bb7ed9d266c65aae4c243ce18fdb87561cded11c67f4368a393fd05f1997ee9a"
+    },
+    "dist/images/jxl/layers-core.mjs": {
+      "bytes": 12656,
+      "sha256": "ae4a71f0d073a1a3900065ef426b051631fdb10109e7cabf28d739447b1595b7"
+    },
+    "dist/images/jxl/icc.mjs": {
+      "bytes": 3183,
+      "sha256": "8d6724e1b0fad898c5b735375a745184ee078b5eea2bb95df0a46487dab90a32"
+    },
+    "dist/images/jxl/v7/band-size.mjs": {
+      "bytes": 461,
+      "sha256": "3db995912ada9a3020e9749be17bba00acc4a674ed552e6d3a7380c8fd553163"
+    },
+    "dist/images/jxl/v7/band-recode.mjs": {
+      "bytes": 2129,
+      "sha256": "3ab36bdf6f643dbd27af6c2f4b16a3ed32f0a005cd167169a86dc9d0398bcdfb"
+    },
+    "dist/images/jxl/v7/low-photo.mjs": {
+      "bytes": 3202,
+      "sha256": "552f49f0654f8ad1c2c7b26a9282248371daab7729510a7e54c6375f148ff528"
+    },
+    "dist/images/jxl/photo-low.mjs": {
+      "bytes": 21513,
+      "sha256": "4c3bf966a127093624fc75ab1388c427cd4189dcca47d1a3df4c665766b516e7"
+    },
+    "dist/images/jxl/v7/drain.mjs": {
+      "bytes": 3692,
+      "sha256": "3435a0c0ea935da6375b2ba3ec494a4994f6716a8f978030c73aca3cff3e8d19"
+    },
+    "dist/images/jxl/screen-photo-mixed.mjs": {
+      "bytes": 3733,
+      "sha256": "7c2574e131fb13cfb9e84526a7d8ec1ec05a971ee5304f4fc794158a6a21ce0e"
+    },
+    "dist/images/jxl/screen-photo-borders.mjs": {
+      "bytes": 5325,
+      "sha256": "39d5de6909be032af3c86db9803618e2020e40a1cd5f3d6ed9152eb28466ed27"
+    },
+    "dist/images/jxl/v7/kernels-ready.mjs": {
+      "bytes": 400,
+      "sha256": "d508cb4bbbf758191dce6084329dc4fc739bf6c59756bae5887509be0555d90a"
+    },
+    "dist/images/jxl/v7/webgpu.mjs": {
+      "bytes": 1097,
+      "sha256": "45d7edfd9e23ff1cca66988715e18372bb0c6d0de983349f5898adf786a86515"
+    },
+    "dist/images/jxl/gpu-gate.mjs": {
+      "bytes": 2870,
+      "sha256": "54e788d4d12b560b14bb062371fd776951abe60bb87980870404e8132a4572fc"
+    },
+    "dist/draw/paint-gpu.mjs": {
+      "bytes": 93418,
+      "sha256": "405230fafb09bf19bfa654d3b8123a8566b16ae98bb46fe24360357500ac6c92"
+    },
+    "dist/draw/paint-gpu-flat.mjs": {
+      "bytes": 29300,
+      "sha256": "25d9eb0b5233d815c77c48b2ee79b3023d9bf2d14efcc4e82ee58be3027e25de"
+    },
+    "dist/draw/paint-gpu-wet.mjs": {
+      "bytes": 67079,
+      "sha256": "815b504b2f13967aca25a5bad9c25f8a04bb7436cfb18d950d764485aaf58f60"
+    },
+    "dist/draw/oil-gpu.mjs": {
+      "bytes": 63769,
+      "sha256": "df871cc1aeacd0b9b477845924c00a09cc4a2c8837c6172e9877aa006f31cb62"
+    },
+    "dist/draw/oil-brush.mjs": {
+      "bytes": 8880,
+      "sha256": "fc75b0c9c1f04153e5d9b687f93dd64c2fb1e60c31f0c981a0ed6a538b3a2729"
+    },
+    "dist/draw/water-paths.mjs": {
+      "bytes": 6620,
+      "sha256": "75099d04c7092dad4e2ffd8136393f639263992ba26e8ae6f5e2ad0ac4c3acec"
+    },
+    "dist/draw/stroke-letters.mjs": {
+      "bytes": 10448,
+      "sha256": "c4b088673730aa3206e78a0ad5ccd3971635e7b4f9b802e87ad62873f9155255"
+    },
+    "dist/images/paint-raster.mjs": {
+      "bytes": 14954,
+      "sha256": "a9b32bda61e02237a662ad43035e402b314e20cdd71ebda95d824bc47cc8f63e"
+    },
+    "dist/images/jxl-native.mjs": {
+      "bytes": 11412,
+      "sha256": "b6d1e8d22f278e217b83d8d871864a61ee819a0086058450efca38fe54944fdc"
+    },
+    "dist/tools/discovery.mjs": {
+      "bytes": 7546,
+      "sha256": "52e3d501af9454a8fb19e329b9127d8de0bd138ed4a817577c75694e9358bf65"
+    },
+    "dist/mcp/convert-door.mjs": {
+      "bytes": 3844,
+      "sha256": "d1fdf09ed4bbd6432ac5c322e23a4f7441a80a8da5a16be2b728108d66bd79df"
+    },
+    "dist/mcp/feedback-door.mjs": {
+      "bytes": 3335,
+      "sha256": "222d9932a26659ac557af3ac060b13e350c7dcdf76e8c1f9ea80ca12a55926a3"
+    },
+    "dist/feedback-mail.js": {
+      "bytes": 1103,
+      "sha256": "cdbde477202dbc2d1a43cfa2d32ee65ac66f83adf645a82ca033d5dfa948c39e"
+    },
+    "dist/skills/rapier-html/return-address.mjs": {
+      "bytes": 1156,
+      "sha256": "6164fe9b974193da00b2edae48dfc544db31c98811b7286a0f05556038a282ca"
+    },
+    "dist/skills/rapier-html/wrap.mjs": {
+      "bytes": 15874,
+      "sha256": "c77acf15b02e3e6613b3ae05e8ffe6343209d35c4dd4cc2c3efaee33dc90e2a2"
+    },
+    "dist/spec/template-page.mjs": {
+      "bytes": 279,
+      "sha256": "eaf1383805b966c8c56fa1d46e694e45688c8d9d2eaec36b7e153610aa2b0c96"
+    },
+    "dist/spec/document-settings.mjs": {
+      "bytes": 24176,
+      "sha256": "89c8207f984432f709e962673f14bba89257aa109f7b1a2489a31d0ecd55ee5a"
+    },
+    "dist/mcp/export-template.mjs": {
+      "bytes": 1215,
+      "sha256": "954686fd41d29474c0283ef6102b08d2dda03265367062e1baabdae5fb74e8f3"
+    },
+    "dist/mcp/water-refusal.mjs": {
+      "bytes": 354,
+      "sha256": "64de63343882d45ee29337b9ed746f7c7d740ccbd8ef55a6f16597e46bd0d2be"
+    },
+    "dist/mcp/browser-where.mjs": {
+      "bytes": 1527,
+      "sha256": "2bc8ce11d250bf131827528cab586afeaa92f0b1fb686dc10e6379687327b71f"
+    },
+    "dist/mcp/governor.mjs": {
+      "bytes": 5117,
+      "sha256": "cf418efcc3a14ab2f0fe5f8028c5dbf10720dd9cbc69a9d7f4c045c9d0612083"
+    },
+    "dist/mcp/editor-keys.mjs": {
+      "bytes": 6744,
+      "sha256": "f4bc802769721a0d08d88dfabf45251ad9f6e7b279ef43963de4b43db204b27b"
+    },
+    "dist/agent/door-identity.mjs": {
+      "bytes": 3774,
+      "sha256": "222f427b5f48b7dfd67dadd33cb757d1f2dad0adc00112be73e8b18c3577695e"
+    },
+    "dist/spec/flowchart.mjs": {
+      "bytes": 426,
+      "sha256": "e96355984f671b309c051cfb59da976e54e275b8c05187a5b34de1844edb724d"
+    },
+    "dist/spec/flowchart-parse.mjs": {
+      "bytes": 20490,
+      "sha256": "986725ca59990c1e59cc713550ff99f2dd08a1fc901857082531f957dd5904e6"
+    },
+    "dist/spec/flowchart-edit.mjs": {
+      "bytes": 21156,
+      "sha256": "d1ad1b18b71d026be1b0cbb4bfd0ba6f6f6f5b3f9b44c3d4cf263dcefc817765"
+    },
+    "dist/agent/structure.mjs": {
+      "bytes": 82311,
+      "sha256": "9ac4ee2a1acd3fd3787f1da09d0b465bbb2f5d1b04e2e9ed128ebeed268a4a42"
+    },
+    "dist/agent/vendor/acorn.mjs": {
+      "bytes": 118146,
+      "sha256": "36c547738aa649f9d75c9000c1f57cbf758b7e118cbbc49c3c0ef5a6f69d3db1"
+    },
+    "dist/agent/markdown-server.mjs": {
+      "bytes": 1177,
+      "sha256": "5b512f3c55f4a4906f90960138ed525da1ef3f1a2b7f4b2fbf80a656503831d9"
+    },
+    "dist/agent/vendor/markdownit.mjs": {
+      "bytes": 185,
+      "sha256": "4008d90418fa781c662149a2498cff6981762804b110a3549466b1e928ec5758"
+    },
+    "dist/agent/markdown-plugins.mjs": {
+      "bytes": 171,
+      "sha256": "028e13f86c0f0a993f611f192b2b7b2684cd335d4ac3934451bbc61cea18153b"
+    },
+    "dist/agent/markdown-spec.mjs": {
+      "bytes": 8119,
+      "sha256": "b155f64ce1ddb1480d3807ab797959bd57a6b4f9d0929e4effb19d9e90e2ee53"
+    },
+    "dist/spec/document-fonts.mjs": {
+      "bytes": 17022,
+      "sha256": "f610df88b03bd0cbccad54cf9d9fcfb321b5cc9c923a29c916a24ee7c3411f39"
+    },
+    "dist/spec/html-reading.mjs": {
+      "bytes": 12659,
+      "sha256": "c11f45fa14e0c7cdb8b50702d203fcf8475d19e8ea63d4f839ac5e35b0aa7171"
+    },
+    "dist/mcp/request-lifetime.mjs": {
+      "bytes": 5039,
+      "sha256": "4312eb3a6a1b974e2d187fc359a1468f65a90595f0eb73fcf35f516ad88c7a0a"
+    },
+    "dist/mcp/task-lifetime.mjs": {
+      "bytes": 11828,
+      "sha256": "062602e6fd58d5b5e52ebbcc4bc9f2a0bb8af074a069b643e217dff051d6266d"
+    },
+    "dist/mcp/memory-storage.mjs": {
+      "bytes": 2485,
+      "sha256": "6e30b8e90758ecf836a280dbcd96d6b549bd96fa456634abc55f9db1e988373c"
+    },
+    "dist/mcp/export-port.mjs": {
+      "bytes": 302,
+      "sha256": "45ec827210666d018b8a9c59b2340cb7a1686362086996e8d8ba32e1402bff78"
+    },
+    "dist/mcp/export-artifact.mjs": {
+      "bytes": 1008,
+      "sha256": "2079892314ba0dd466db6a9f42339cc0222f7c72699041a6e88717022687024c"
+    },
+    "dist/images/archive.mjs": {
+      "bytes": 10394,
+      "sha256": "5164dd5e1c693cf8ee1c30d63fe83280aac65cb8434c3b714e93c1f94058a3e5"
+    },
+    "dist/images/openraster.mjs": {
+      "bytes": 1073,
+      "sha256": "1674d537133a78f5071c89686b67bef56ff46a2441b401e16fb1d6cbc3740792"
+    },
+    "dist/mcp/oauth.mjs": {
+      "bytes": 39675,
+      "sha256": "366d3087abe84b71d85fe90ae8bd9f487584c050a5b54e3329f5bafc830adb13"
+    },
+    "dist/mcp/limits.mjs": {
+      "bytes": 2083,
+      "sha256": "b2e96447c066a53589168d953adb4b919b4816a6030c98a8abea7ebffe73aba6"
+    },
+    "dist/mcp/oauth-store.mjs": {
+      "bytes": 5823,
+      "sha256": "bb98fd2fe24108d76251d539747f614ca6e53c6a9095fc47917468413de85461"
+    },
+    "dist/mcp/oauth-access.mjs": {
+      "bytes": 2852,
+      "sha256": "588bc68ac88ed893e6060c7d80a2503156460ecbd2b6716feed6e111063041a8"
+    },
+    "dist/mcp/oauth-trusted-issuer.mjs": {
+      "bytes": 7229,
+      "sha256": "69cc472a4841ece43764102e774fa7c9068a79f49479ad92d2fb80a457331c6b"
+    },
+    "dist/mcp/notes-grant.mjs": {
+      "bytes": 26317,
+      "sha256": "f149ee762ea3a5658c9f16b03b4a6fc130fa5e5d4aeb105086cd8673c6432cf7"
+    },
+    "dist/mcp/paired.mjs": {
+      "bytes": 5284,
+      "sha256": "d86825a69d42f54e6d5c41f16b4d88be75bc004a5a68f98e89569061377ae886"
+    },
+    "dist/notes/plain-stores.mjs": {
+      "bytes": 2328,
+      "sha256": "a8a8898eff8ddf375c39ce924945b822a3d6ea7d2246a195e5a761bbb04263dc"
+    },
+    "dist/notes/plain-dropbox.mjs": {
+      "bytes": 22340,
+      "sha256": "7e0687f7009557c93bec7d1ac7f5e47cfd62a9ae41f22a534c9a398044437462"
+    },
+    "dist/notes/provider-http.mjs": {
+      "bytes": 14926,
+      "sha256": "ee4e8bba5de07f9befb4b24f805eb9e98180384f1c76ee77f3d9361aab1e40c3"
+    },
+    "dist/notes/plain-store.mjs": {
+      "bytes": 2936,
+      "sha256": "936c3911bb04a4a4f49f3016233a991e2817a2cd0d97dd4e14c2812bf9215f77"
+    },
+    "dist/notes/plain-poll.mjs": {
+      "bytes": 368,
+      "sha256": "beb83d9d7fd78bfc22769d59669473eb5f435f77360d26ebda9f8564b4ce2b5e"
+    },
+    "dist/notes/plain-destination.mjs": {
+      "bytes": 4453,
+      "sha256": "bf29dd31bdcbe0839db3bc3191e966e2c665a9a5049d391ac2fcfe5ceb7712ab"
+    },
+    "dist/notes/plain-drive.mjs": {
+      "bytes": 47023,
+      "sha256": "9cfeb5bbda696f30df092a87e801d2bb32c522d49d19bacb49623efd16037614"
+    },
+    "dist/notes/plain-onedrive.mjs": {
+      "bytes": 26225,
+      "sha256": "40beac377d0148cd1b8d53dc16f6e510e9f72949f12350eba6d707f93b58c17a"
+    },
+    "dist/notes/plain-webdav.mjs": {
+      "bytes": 25679,
+      "sha256": "15618e22bef96a57b9334eeb1f062f61ca591dfda56d2dd7e9b730b0365de820"
+    },
+    "dist/notes/webdav-wire.mjs": {
+      "bytes": 10542,
+      "sha256": "818a9edfc914ddac477a27612ef4e2f37519568cc946ba9ea668f7ec78bc56bf"
+    },
+    "dist/notes/plain-s3.mjs": {
+      "bytes": 18371,
+      "sha256": "7fc279d6d3836c8958b9b98f842bc2503514960cbc0f184daf62a04cad5516d9"
+    },
+    "dist/notes/s3-wire.mjs": {
+      "bytes": 11905,
+      "sha256": "f15842b192385a73161f8f47a7b5faf92e83a9f16b83564c042f514c51d775b5"
+    },
+    "dist/notes/plain-cloudflare.mjs": {
+      "bytes": 22645,
+      "sha256": "64704d0e05e194169b74af2544e3f1d587e8e8101e349447c5c70f36fa00e3c1"
+    },
+    "dist/notes/workspace-origin.mjs": {
+      "bytes": 600,
+      "sha256": "74d7ab4428c3aa3cf8a5f773164c3749573b633d9099a01e80212fc1530c49ea"
+    },
+    "dist/notes/plain-github.mjs": {
+      "bytes": 51345,
+      "sha256": "161ed2b57ee70ccf557095ad0ef7a4bc5485f2445f1ea847f47088d80618be48"
+    },
+    "dist/notes/plain-icloud.mjs": {
+      "bytes": 26680,
+      "sha256": "6ed831ee5ab214f26ca0d4fe4695f587d08ff1327c78fdf5d664bfce2a99fbf0"
+    },
+    "dist/notes/icloud-auth.mjs": {
+      "bytes": 11211,
+      "sha256": "6e313959919bf4525e774ac232ffec27ffb976af4324cd81646a921f9306026b"
+    },
+    "dist/notes/provider-oauth.mjs": {
+      "bytes": 10729,
+      "sha256": "6deda7af5682e0c63910e35b1b7edb63d44ed98386a1d47aec7f31eb0df2a966"
+    },
+    "dist/notes/plain-workspace.mjs": {
+      "bytes": 8657,
+      "sha256": "8ed4405477079aa563ff51025b5941d317dd6d81ce9d5607213b764176e92eaa"
+    },
+    "dist/notes/workspace-oauth.mjs": {
+      "bytes": 13155,
+      "sha256": "5e85f1ce7f64baf9879c4710bbd9d4876e3c324f74a293dec8adbacc009dbbbc"
+    },
+    "dist/notes/cloudflare-oauth.mjs": {
+      "bytes": 8421,
+      "sha256": "658754e52fcdec0175489cad399762072e4ecbc39f6ae52fadc8224737087217"
+    },
+    "dist/notes/sync-providers.mjs": {
+      "bytes": 7954,
+      "sha256": "5c96e9cbc1a3bc4f0ff371005ddff89e10fd3c545c8bfd7e891dbf5320fd0107"
+    },
+    "dist/notes/drive-oauth.mjs": {
+      "bytes": 1187,
+      "sha256": "3395b8138b8949e7615e16c38764b683ce58f896d7668fd0ddd6ada7e19de920"
+    },
+    "dist/notes/onedrive-oauth.mjs": {
+      "bytes": 1836,
+      "sha256": "936ffd5acc7fcff651660e52380463d50d1b52b8fecccd924b47cea1ec44eab8"
+    },
+    "dist/notes/dropbox-oauth.mjs": {
+      "bytes": 1617,
+      "sha256": "b6704659ee305623b32318a09f561b67ad75e8b5c6853645979266b1027289ba"
+    },
+    "dist/notes/github-oauth.mjs": {
+      "bytes": 13005,
+      "sha256": "34063ecd52a58292786fa1b58aab7f3336d23c2ad60aa8995403f712cdc547be"
+    },
+    "dist/notes/sync-config.mjs": {
+      "bytes": 2690,
+      "sha256": "3116d9096910a9505e8f3780326ecc885bf6f116354eecaaaa7841e2d6c8aa64"
+    },
+    "dist/mcp/notes-door.mjs": {
+      "bytes": 26765,
+      "sha256": "4fc8ff8c14a105b10e7bc79d6137796d753307f55ce5b7192d3266bc46d21619"
+    },
+    "dist/notes/model.mjs": {
+      "bytes": 50921,
+      "sha256": "b1b4ae9610bd3eb8bb8ea0b461cacf330c6feadd4656185c2eee12416cba6a04"
+    },
+    "dist/notes/json-custody.mjs": {
+      "bytes": 18084,
+      "sha256": "e1b3228888e91094313d67cbadfc75fd35a46a530631ba1865a40cbda3383720"
+    },
+    "dist/notes/frontmatter.mjs": {
+      "bytes": 12932,
+      "sha256": "aa7864d9cb9d68abf03561e0f81779a911f0c3adda7b23b30f8a490ff785f60d"
+    },
+    "dist/notes/links.mjs": {
+      "bytes": 60631,
+      "sha256": "e32195edb689cc6a6dabaa73e2f74f7f71f6c10f000d646f87f9b0a08099486f"
+    },
+    "dist/editor/source-facts.mjs": {
+      "bytes": 19770,
+      "sha256": "1c3de21439c4e593087d5dae01b5306c503918536efae8af91e145be5ff149e3"
+    },
+    "dist/notes/search.mjs": {
+      "bytes": 84932,
+      "sha256": "257145ba1e3d0ccb518d2b0c824fccd89c1f1582ed9df59a10b1a91838c05c0e"
+    },
+    "dist/notes/audio.mjs": {
+      "bytes": 8452,
+      "sha256": "21f17c1dbb663ad83841cb8aba5bb9e7692e2d668122d6cf8a9bfea253a29770"
+    },
+    "dist/notes/sibling-links.mjs": {
+      "bytes": 2361,
+      "sha256": "ff11f5bd018837726b7ab6f15bacefbfc5864e96f12fa1b69110738f7fa4ed08"
+    },
+    "dist/notes/recording-container.mjs": {
+      "bytes": 9931,
+      "sha256": "6af3938a3b15b7a988c40c112ea6705a05d5b01310d8770956328b8128d7f7c8"
+    },
+    "dist/notes/attachments.mjs": {
+      "bytes": 9028,
+      "sha256": "477dceb69413127c848a311b8b2df11ed98866154cfa3d1c337fd2b68d8e8862"
+    },
+    "dist/notes/zip.mjs": {
+      "bytes": 500,
+      "sha256": "9625f88db580a993f4d4c99e86144fb47717f8bacd604958399630102dcd0c4e"
+    },
+    "dist/notes/zip-records.mjs": {
+      "bytes": 9576,
+      "sha256": "c40ec42006361788d3749f7e3bfd47ddad6d44f957059115e6f31e0c4b0774e0"
+    },
+    "dist/kit/render-work.mjs": {
+      "bytes": 8423,
+      "sha256": "729bfc75d9d9666b4abeb4a0fc965664ab2fb95107a7be59ee5e1410ac3b3ef2"
+    },
+    "dist/notes/host-words.mjs": {
+      "bytes": 811,
+      "sha256": "a7c9b2e4e54f85b8c5b8a5489b7df8979e74f6e9512b7340519ae6d2c5652fb9"
+    },
+    "dist/mcp/waited-read.mjs": {
+      "bytes": 2519,
+      "sha256": "f0ccf40459455f1c1dcf0ce7054ac5bd84f3f63f40c4dffc7c09800fa5dce199"
+    },
+    "dist/mcp/grant-watch.mjs": {
+      "bytes": 3836,
+      "sha256": "c58d192224d590b31eb7ce7e02ea91538793dae811d879fbbcb4c6a858bf5101"
+    },
+    "dist/mcp/pairing-store.mjs": {
+      "bytes": 3434,
+      "sha256": "54b9c832c0253d075e9161670b490f4f88925d42ca08e0691a7ef8e0fea291e7"
+    },
+    "dist/mcp/write-pace.mjs": {
+      "bytes": 1029,
+      "sha256": "2ade32dc26083bc861c2f5c786f3e0cd9dfaa57ecb6305df4095b1a1a84ed92f"
+    },
+    "dist/mcp/live-session.mjs": {
+      "bytes": 45926,
+      "sha256": "498460dd29e000a08d9c8368e206a26daf596ce99c1e240a891e05569a74b926"
+    },
+    "dist/kernel/live-act.mjs": {
+      "bytes": 4409,
+      "sha256": "f4ad8d87033257000c61ed22f5478f06559698c2bdbeaa85de44b10f4b735b70"
+    },
+    "dist/mcp/live-admission.mjs": {
+      "bytes": 2351,
+      "sha256": "aa78cf02bc869ec839de3f77f92f93a0f088795816e3d08034bd5f9542997317"
+    },
+    "dist/kit/json-utf8-bytes.mjs": {
+      "bytes": 1489,
+      "sha256": "4f392b4322fdd094f4ea86538db65d2e653a566d1c3facef4b91518bbb98d3bf"
+    },
+    "dist/agent/commit-fence.mjs": {
+      "bytes": 3281,
+      "sha256": "3d78936ee5ea8f297b209055bb30268689db7c79496128bb93ab2f797dae668d"
+    },
+    "dist/mcp/custody-wire.mjs": {
+      "bytes": 3526,
+      "sha256": "9d6170c34481c0ef1a8524b240435f966ff3d143ee7d6618a3e9ed9ab3030014"
+    },
+    "dist/mcp/page-relay.mjs": {
+      "bytes": 20405,
+      "sha256": "3d06107e5dcb1ef858313dba570b1ad7463ecddf84355fdc4fd0f6a739ebb444"
+    },
+    "dist/mcp/page-door.mjs": {
+      "bytes": 16313,
+      "sha256": "af76cf6720308762ad92a4b5e76c76d16085e8233281d7cfa912256383118af2"
+    },
+    "dist/mcp/custody-recovery.mjs": {
+      "bytes": 2363,
+      "sha256": "7459f956369ac29583c1b5d5e552ab350dd2b048801ab218b75f68eb2d066e7e"
+    },
+    "dist/agent/checkpoint.mjs": {
+      "bytes": 2167,
+      "sha256": "ec1aad63bb7f22e068c9ebc0dc18409b7f49efcc7d7642222fe5f7709bcd3acb"
+    },
+    "dist/mcp/page-queue.mjs": {
+      "bytes": 4700,
+      "sha256": "78f321660e43b31a6e32af5d6b56116f328b00f14c6858d2f6d46d7ccd55741b"
+    },
+    "dist/mcp/page-checkpoint.mjs": {
+      "bytes": 3572,
+      "sha256": "d21c015fa81677a249f839f966ae9ad9047596c9f461cd52aa672daff115627e"
+    },
+    "dist/kernel/live-private-wire.mjs": {
+      "bytes": 2242,
+      "sha256": "7971b6423e110c3b71442a9f568ee9755e22637bd766fe90e51f394a7deb0578"
+    },
+    "dist/mcp/publish.mjs": {
+      "bytes": 16819,
+      "sha256": "d1f4fc65910f31840d5af34db4105a712413b68e8c7d3c09a8c42a81009e0884"
+    },
+    "dist/spec/publish.mjs": {
+      "bytes": 1475,
+      "sha256": "f157b07a53aad4b583869e7af6c8066b7d861b51c46df82641463c38fdbf4f68"
+    },
+    "dist/mcp/publish-android.mjs": {
+      "bytes": 9151,
+      "sha256": "51c103fb9c37af5e91fbe4dc3534ea246efa416c8c42d56b06a7d241c64b6773"
+    },
+    "dist/family/products.mjs": {
+      "bytes": 31847,
+      "sha256": "9ef3304631e2b580774e44d57c25e96b09cdd3bf47b8810730ecc2fd21cd0407"
+    },
+    "dist/mcp/svg-export.mjs": {
+      "bytes": 9210,
+      "sha256": "e41ffe3f9db4004a45b6f02a5b0f1fba68e99fb5e481bb1f50df05cfdf33391e"
+    },
+    "dist/packages/rapier-tracer/index.mjs": {
+      "bytes": 156705,
+      "sha256": "6439fa2a795fa4c366a0653016ffbb51f7b2944ed2911d2913f536beb2f3e8ae"
+    },
+    "dist/mcp/paint-raster.mjs": {
+      "bytes": 1868,
+      "sha256": "3046b48cb17e9348cf85d8298687e904579e92037e1f11125977a6e364025b3c"
+    },
+    "dist/tools/vendor/jxl-oxide/jxl_oxide_wasm.js": {
+      "bytes": 19323,
+      "sha256": "d9a314abc55d167e94e2d995ce6ab5276f86ef9de41f06df11fef3acf55ff6b7"
+    },
+    "dist/images/jxl/jpeg-scaled-decode.mjs": {
+      "bytes": 6172,
+      "sha256": "241aa43dd60a7b9e9c5c128d2643deb621fbc155191eaecc515e3aa8135629b4"
+    },
+    "dist/images/jxl/sample-transforms.mjs": {
+      "bytes": 11419,
+      "sha256": "9891bf7d2ed5ef95f9fef3f953d14c19ee678696af5fa62f105daa430e8e0f13"
+    },
+    "dist/server/bucket-store.mjs": {
+      "bytes": 9863,
+      "sha256": "ea8c61d024dfce7f5d00d73b81b9b25cb2703252f81baf4a68f8cfe66403bbc1"
+    },
+    "dist/server/s3.mjs": {
+      "bytes": 8208,
+      "sha256": "5457f2b4ac05a7a3d8d0de757b3cad067d9fee4d2ee84e76ef7fb452fa6e65f5"
+    },
+    "dist/server/chromium.mjs": {
+      "bytes": 20521,
+      "sha256": "b357e7f652b7a7787f5f95d0ed17c66e0668dbfb03bcfa9892657c704f052077"
+    },
+    "dist/kit/pdf-source.mjs": {
+      "bytes": 9038,
+      "sha256": "612bcfffbd4fe2035e5fc45fdcd93e525b121505ff6bee64a0648812f23dac2c"
+    },
+    "dist/kit/pdf-source-digest.mjs": {
+      "bytes": 563,
+      "sha256": "80428c8d636476f97c309093fa46c20f2df85008ad146bafa828cf301915be72"
+    },
+    "dist/kit/export-fonts.mjs": {
+      "bytes": 24296,
+      "sha256": "45af8e96afdfdb51b6dfd7d182d990e78c0ba6846b3e37c5f868b6a8803e6602"
+    },
+    "dist/server/search.mjs": {
+      "bytes": 3096,
+      "sha256": "65e249ccea35052c01968828ef27dfb9c06c401035b004979146cd7ab99cfa36"
+    },
+    "dist/tools/search-cache-version.mjs": {
+      "bytes": 589,
+      "sha256": "0bd8a2846d48f3582fc07cd559d88e48721ac6b270b14fe90ba705a29c30de86"
+    },
+    "dist/tools/strip-comments.mjs": {
+      "bytes": 4921,
+      "sha256": "f7f2c7b65dac604482570ea6a173aa2691fb2f17e730de79560fcc3c033826a7"
+    },
+    "dist/tools/own-comments.mjs": {
+      "bytes": 28180,
+      "sha256": "d6e411dd9af8d0308bc0db6b8b7bfb9ba1c780de2800e1cb5b92ee36383ef99f"
+    },
+    "dist/agent/feedback-forward.mjs": {
+      "bytes": 1064,
+      "sha256": "1d67204fdd0f0217fd1dbe6c48b3c660b903761b04164c495ec961951b374f02"
+    },
+    "dist/server/stdio.mjs": {
+      "bytes": 6744,
+      "sha256": "474b8ca90660f3f25bb9184914fe0aec5e3c39b6f2490307b3ae4948735e41d1"
+    },
+    "dist/server/test/run.mjs": {
+      "bytes": 392,
+      "sha256": "672bb1785600c8e75455a6ab6d4c3125ae8b46fc2abe333e99795451df76686c"
+    },
+    "dist/server/test/preservation.mjs": {
+      "bytes": 7536,
+      "sha256": "a7a29e50b0225260a78d586a475bcf5f489caada2f0ffeadb1a0017a083d8e9b"
+    },
+    "dist/server/test/integration.mjs": {
+      "bytes": 25017,
+      "sha256": "1923509b83fe5fb815aa91ca84cea015bc52fcdbeece874abf6db03228257c21"
+    },
+    "dist/server/test/render-corpus.mjs": {
+      "bytes": 5094,
+      "sha256": "59816721e98ac1656657e1940e32f25994e400940ccc2d033ca4016e9744f986"
+    },
+    "dist/tools/read-shared-page.mjs": {
+      "bytes": 3417,
+      "sha256": "308e1aadc88a7ce3b802c8d2b6f0c9d9549bdd3ad91cc6c65a30b9c91944ef70"
+    },
+    "dist/server/test/word.mjs": {
+      "bytes": 1333,
+      "sha256": "9afa9dcc55c8fe29be1cd3c58611f4efd89549ac0e9ad90e3638b0d192e28145"
+    },
+    "dist/server/test/bucket.mjs": {
+      "bytes": 19586,
+      "sha256": "ecd5dcaf17af046e25ead01cee5949e466891fb842fd6db7501fc918c67af9ac"
+    },
+    "dist/server/test/fake-s3.mjs": {
+      "bytes": 7446,
+      "sha256": "3aea7d6ba7891a5df71e0d59ba9faac7afc6a67e03af00412e443d68b161ce05"
+    },
+    "dist/server/test/render-corpus.json": {
+      "bytes": 74814,
+      "sha256": "c08addf494279c452116ebd2aca16619f0bca5f9e1d6174a619b501e2597cc50"
+    },
+    "dist/dist/chatgpt/rapier-app.html": {
+      "bytes": 2467921,
+      "sha256": "fcc15fba9b1e7d9de23eb73afce0ae28df3103bd45ba8064444d647fa51c744d"
+    },
+    "dist/dist/chatgpt/rapier.html": {
+      "bytes": 8099038,
+      "sha256": "3b882c4a6f4105e56d41a5193cb381232cfb6385ba6b0aababadfda954d7bc41"
+    },
+    "dist/dist/chatgpt/icon-192.png": {
+      "bytes": 1541,
+      "sha256": "f78d6560280506eee32fb93a62e68f3446b7bb09e27e3f49908330fdb68f51d3"
+    },
+    "dist/dist/chatgpt/icon-512.png": {
+      "bytes": 4210,
+      "sha256": "50b8aa84b051df09cf11b99afc00f160aad6baa43cc7a523f1b49cc3d6f6a75a"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-acorn-b0a23b7c0f0f677d.txt": {
+      "bytes": 30336,
+      "sha256": "b0a23b7c0f0f677d665d9a5ea1ec66eef101def30fadcd62e0f6fb5d8c9dc359"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-structure-a21d967b5c1235eb.txt": {
+      "bytes": 18691,
+      "sha256": "a21d967b5c1235ebdd829cfdf1356f09512743602fd107016382ecdb2e8a4603"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-sheets-321bd949143fb294.txt": {
+      "bytes": 20738,
+      "sha256": "321bd949143fb294bdb5851590e2d7f087d81be47e3a2ae13f60a54a53f2665f"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-document-a7a4990406bdd1cb.txt": {
+      "bytes": 905611,
+      "sha256": "a7a4990406bdd1cb3d10179a347bc04677d348b26416bb9b3afbea1a61f43436"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-tables-e0bad818f1b6375d.txt": {
+      "bytes": 18015,
+      "sha256": "e0bad818f1b6375dac189cadb51ded3d42885fe0cbb0720f0b0fd2845b99b81d"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-paste-eeddc5f425a371eb.txt": {
+      "bytes": 17692,
+      "sha256": "eeddc5f425a371eb17a006f1e79bbcc0cc27e9540b79873dc8ddef85fc315eb4"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-imagetools-cafbd152c86db278.txt": {
+      "bytes": 11890,
+      "sha256": "cafbd152c86db2785c4bf1fa22f99bd771b7dc71652ec576397a89a44b0b00a3"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-zoom-23b82029685a667e.txt": {
+      "bytes": 4858,
+      "sha256": "23b82029685a667ecd9755b674d52de6c935ec37a602e7b969f554f75722da65"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-partshared-500f4c254d748776.txt": {
+      "bytes": 45278,
+      "sha256": "500f4c254d74877644ebdfc9f7c96484478d056be95fae93afd817852dfdcf4a"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-presets-f3d36b6196c3fc2e.txt": {
+      "bytes": 252852,
+      "sha256": "f3d36b6196c3fc2ea8e1d8b755d8da09b4e5ddadb5282ae2c0053b00372bcb92"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-pen-0f3591e6e38de6e4.txt": {
+      "bytes": 11442,
+      "sha256": "0f3591e6e38de6e438544c515437a1c86219e0adb5ee301856682a1620baa1ed"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-drawing-f54f01ad45ebd53c.txt": {
+      "bytes": 482771,
+      "sha256": "f54f01ad45ebd53c4c9bdc13aeeb85ada2d552e0aceb1ea56855435fe86e8979"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-archive-ef183947910c5c22.txt": {
+      "bytes": 10823,
+      "sha256": "ef183947910c5c224a8f3eee3a6fd5601b92dffb61e81fd887c79f1ee86347bb"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-largephoto-19fb066306ca2da8.txt": {
+      "bytes": 17064,
+      "sha256": "19fb066306ca2da8b45c3c0bc28d007e0b5ce82c2604c23b3c9a65932c4fc17f"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-jxl-591b4595ca56549e.txt": {
+      "bytes": 68109,
+      "sha256": "591b4595ca56549e0967f0e6eb5cefed55e6d6723b5aef8414cf4663cfcbcfa8"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-convert-09c9619239012254.txt": {
+      "bytes": 10689,
+      "sha256": "09c9619239012254b9e0ea19b16b85e94ba839c3f9ce00f1ad5a92f160b31b91"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-diff-db58628cb769df0e.txt": {
+      "bytes": 20626,
+      "sha256": "db58628cb769df0e798811136bd4cd996ec6e58997913da9d52e8bfb885c7eca"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-review-dcf5f44f8c348da4.txt": {
+      "bytes": 27871,
+      "sha256": "dcf5f44f8c348da4196f2b086d493fed2d7c51abbd13e8316cd15fb1441023a1"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-print-75617656f2071fa7.txt": {
+      "bytes": 21543,
+      "sha256": "75617656f2071fa73a6eca1c904dc767d3cdc233c553bd524dd94e41a7b5d705"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-word-a6d0acc3cb06160d.txt": {
+      "bytes": 96369,
+      "sha256": "a6d0acc3cb06160d604dd9197c66b15fd31b1ad59eb7b2c0a80a7ca984d1dbf6"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-pdf-b6eb2d414e308130.txt": {
+      "bytes": 8741,
+      "sha256": "b6eb2d414e308130b1d80214e4a83bfa9e870cb73af73ed458670349d62d6581"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-ocr-9b94fc393fe56d0b.txt": {
+      "bytes": 35745,
+      "sha256": "9b94fc393fe56d0b4d5f9e22d1ef0dcc1080daadde5e786ca3012df67a50a200"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-trace-70f90c0002363122.txt": {
+      "bytes": 30237,
+      "sha256": "70f90c00023631225adc2a677b7e11a7fc1ec6ee62f566e6ab58f2ab29503aeb"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-diagrams-b30342167670a6e9.txt": {
+      "bytes": 6849,
+      "sha256": "b30342167670a6e9962b6b53982599062c569766714f58b52cbd49f55cad298b"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-diagramtheme-27f5890e53f2629b.txt": {
+      "bytes": 7555,
+      "sha256": "27f5890e53f2629b5e41db2347badd43ae32370d2b63861cdf537dce40d5c59f"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-jxlcomplete-964eb7c5b01d5e4a.txt": {
+      "bytes": 989416,
+      "sha256": "964eb7c5b01d5e4a03703c56ef9f7be6a0cac6f2a76802aa94674c73a3a2b852"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-mediabunny-db4952012b67cd31.txt": {
+      "bytes": 174110,
+      "sha256": "db4952012b67cd31219250ef3dd94e895b0ac219ba0d2275f8b974313c888e06"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-jxlmax-5568f8e827ebe500.txt": {
+      "bytes": 853886,
+      "sha256": "5568f8e827ebe5001b042f522de815a89b09ae7d23d0effbf9964d3bfe97edab"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-jxlscene-07294ee10300f387.txt": {
+      "bytes": 6107,
+      "sha256": "07294ee10300f387249f8f507760cff630df07406d5e5f84fcdefec617481bc8"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-jxlexample-b5e3946b90186773.txt": {
+      "bytes": 2662278,
+      "sha256": "b5e3946b90186773ba5810cf818fe9a7e4c89ebeaf7324bcb61dfd5b605aead0"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-jxlclip-d42595b47f322f18.txt": {
+      "bytes": 535608,
+      "sha256": "d42595b47f322f18dab5796af636acc6b8d09f39c8b118342e2c6f3413844d3a"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-jxlglitch-b84fc7a09045530b.txt": {
+      "bytes": 314240,
+      "sha256": "b84fc7a09045530b133cb3d5e28bb84531bc545774eafc001f980a1292de3009"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-jxlbig-ce5e6a2c99daa0f0.txt": {
+      "bytes": 836633,
+      "sha256": "ce5e6a2c99daa0f058a358ce71608e3e1caf7078b6d88bba1735c14499120757"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-mathview-fa56b83292e62223.txt": {
+      "bytes": 5553,
+      "sha256": "fa56b83292e62223e0c67aaccd81a1b151422ade31f7158c0a3d40c31f758828"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-keystrips-6b771baab16d25c6.txt": {
+      "bytes": 3485,
+      "sha256": "6b771baab16d25c69a2b1ae70f65b0ccc8438839d66e9de4b1ce8f304cd8c101"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-speech-d9cd06c89bd67650.txt": {
+      "bytes": 2797,
+      "sha256": "d9cd06c89bd67650c767c4165e337d6108bb97f15e74555ba2b4f4637af8cdb7"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-find-15cf950f89394fb3.txt": {
+      "bytes": 11836,
+      "sha256": "15cf950f89394fb3a3608ee3ed83c3bbe16dd5c194a36864e0566491049d9c6e"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-fonts-83c4b083366a4d84.txt": {
+      "bytes": 73900,
+      "sha256": "83c4b083366a4d845311b651f4de1df365a99eeadd80af69f703c8990779ec84"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-notes-81329dda2408cb36.txt": {
+      "bytes": 540980,
+      "sha256": "81329dda2408cb36296802aabf3dee47384db0a6c21671a5346eac07ba0aa78d"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-agent-6ae2bcee2fe9c743.txt": {
+      "bytes": 197579,
+      "sha256": "6ae2bcee2fe9c743efbb7fa73500969bb35b2771618a84ca171d25cbfcbbc8ac"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-compare-65fbf21b4f662013.txt": {
+      "bytes": 18720,
+      "sha256": "65fbf21b4f662013c8304c64c45823ec945723f56c451edae9e970ba98ace7f9"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-share-e3669780815d20f3.txt": {
+      "bytes": 43360,
+      "sha256": "e3669780815d20f3544b9b97b0e7157ad4bdee9c832f03c1dc18eea5a2ba4ac7"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-sourceview-5b07e1ea37536f37.txt": {
+      "bytes": 9027,
+      "sha256": "5b07e1ea37536f378d4cb0d5c80dc3172547171d12d4c50ec83592d1ee1e95f7"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-embed-26b575709ca74a58.txt": {
+      "bytes": 18398,
+      "sha256": "26b575709ca74a584b840710a62cc420b6fc72372bb6ccdc91cac0e639994f62"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-navigator-e1dc82581de2ce47.txt": {
+      "bytes": 15415,
+      "sha256": "e1dc82581de2ce477cc5373a66518b79f457a43931acae8451de49dafb8daef3"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-signature-161e2e0526a48e97.txt": {
+      "bytes": 57993,
+      "sha256": "161e2e0526a48e9770cd84e1a470eb715f7431d243a23b7fcede0d98bac2b174"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-plugin-math-388c310e651aa997.txt": {
+      "bytes": 446699,
+      "sha256": "388c310e651aa99789f723c6f9f6b9c48c1b78fe6b9a8180f16768a5e543dcbd"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-plugin-mermaid-34d89826599fed5a.txt": {
+      "bytes": 243421,
+      "sha256": "34d89826599fed5ac2e9ab6cc1a1e75ecb546118379042265cc440647bf9e048"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-plugin-mermaid-zenuml-4fc53db2d2fb8097.txt": {
+      "bytes": 112492,
+      "sha256": "4fc53db2d2fb80973aa1eb9326ff833ddd28ade402724077f969c24aca5c7fa7"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-plugin-letters-baddac16b4c878e6.txt": {
+      "bytes": 541483,
+      "sha256": "baddac16b4c878e63f57c6d0bd20963f34c42a675ab5a8f802f10bee99dc67a4"
+    },
+    "dist/dist/chatgpt/editor-assets/rapier-plugin-font-subset-a8767b9a0695222b.txt": {
+      "bytes": 435754,
+      "sha256": "a8767b9a0695222b670bdacc952a166e67c75d0e06ac01fff75411b27f687c44"
+    },
+    "dist/LICENSE": {
+      "bytes": 34253,
+      "sha256": "b6d2eebf0cbcd6f2cdd173cd835efd54257904ceb683a33cae22adbb4b41d13b"
+    },
+    "dist/LICENSE-MIT": {
+      "bytes": 5676,
+      "sha256": "7311de87df51642790d8fe5089ff329258da2246ca6fff88bba47fc272b021f5"
+    },
+    "dist/agent/vendor/NOTICE.txt": {
+      "bytes": 2774,
+      "sha256": "61b2e093007cb743ccc3488465313549f679239de6be860df4dcb18eea136058"
+    },
+    "dist/agent/vendor/markdown-plugins.json": {
+      "bytes": 1585,
+      "sha256": "c52a02dd0946e150d4023199ccbd9f1afa93b008797ee5b2c325d9fcd249d4ee"
+    },
+    "dist/agent/vendor/pretext/LICENSE": {
+      "bytes": 11384,
+      "sha256": "b0bc6870efb4e667f911d5f6b52fc9b321d634a0469a17464e35da244c28f128"
+    },
+    "dist/agent/vendor/pretext/NOTICE": {
+      "bytes": 1881,
+      "sha256": "c0867f4217303fa447f1932581335903d1082a4e350bcb6d15fedbe6f796af76"
+    },
+    "dist/agent/vendor/pretext/SOURCE.json": {
+      "bytes": 9174,
+      "sha256": "9517f9d0fb8aae685f0d8ae3b0e1454cdbb929709faeb497cf286a4f04706f39"
+    },
+    "dist/dist/chatgpt/rapier-skills.json": {
+      "bytes": 525861,
+      "sha256": "1a5c26debe058260aeeeae9de99d0a20baa372036de92a95891ecf46c43dfec8"
+    }
+  }
+}

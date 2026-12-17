@@ -1,0 +1,698 @@
+{
+  "name": "rapier",
+  "displayName": "Rapier",
+  "description": "Write Markdown in Rapier inside VS Code: formatted or source view, find and replace, compare, comments, diagrams, math and tables. Saves the file exactly as written.",
+  "version": "0.2.0",
+  "publisher": "rapier",
+  "sponsor": {
+    "url": "https://buymeacoffee.com/rapier"
+  },
+  "icon": "icon.png",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://rapier.website",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jackskip22/rapier.git",
+    "directory": "vscode"
+  },
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other",
+    "Visualization"
+  ],
+  "keywords": [
+    "markdown",
+    "markdown editor",
+    "wysiwyg",
+    "rich text",
+    "writing",
+    "notes",
+    "mermaid",
+    "math",
+    "diagrams",
+    "rapier"
+  ],
+  "browser": "./dist/extension.js",
+  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": true
+  },
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "rapier.markdown",
+        "displayName": "Rapier",
+        "selector": [
+          {
+            "filenamePattern": "*.md"
+          },
+          {
+            "filenamePattern": "*.markdown"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
+    "commands": [
+      {
+        "command": "rapier.open",
+        "title": "Open in Rapier",
+        "category": "Rapier",
+        "icon": "$(edit)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "rapier.open",
+          "when": "resourceLangId == markdown && activeCustomEditorId != rapier.markdown",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "rapier.open",
+          "when": "resourceLangId == markdown",
+          "group": "navigation@20"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "rapier.open",
+          "when": "resourceLangId == markdown && activeCustomEditorId != rapier.markdown"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "rapier.open",
+          "when": "activeCustomEditorId != rapier.markdown"
+        }
+      ]
+    },
+    "languageModelTools": [
+      {
+        "name": "rapier_read",
+        "toolReferenceName": "rapier-read",
+        "displayName": "Read Rapier",
+        "canBeReferencedInPrompt": true,
+        "modelDescription": "Use this when finding or reading Notes (search, note) or a document, outline, image, history or state:true, all with document from open (call open first if none, or guide alone). Not for edits. Acts on the Markdown file open in Rapier in VS Code.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "note": {
+              "type": "string",
+              "maxLength": 160,
+              "minLength": 1,
+              "description": "note_ref or [[Title]]."
+            },
+            "block": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "heading": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "maxItems": 32
+                }
+              ],
+              "description": "Title or path."
+            },
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "1-based [a,b]."
+            },
+            "query": {
+              "type": "string",
+              "maxLength": 2048,
+              "description": "Literal."
+            },
+            "search": {
+              "type": "string",
+              "maxLength": 2048,
+              "description": "Find Notes (empty=all), note_ref."
+            },
+            "as": {
+              "type": "string",
+              "maxLength": 32,
+              "enum": [
+                "text",
+                "image",
+                "outline"
+              ]
+            },
+            "versions": {
+              "type": "boolean",
+              "description": "Note only."
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "cursor": {
+              "type": "string",
+              "maxLength": 256,
+              "description": "next_cursor, alone."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32768
+            },
+            "state": {
+              "type": "boolean"
+            },
+            "preferences": {
+              "type": "boolean",
+              "description": "With state."
+            },
+            "history": {
+              "type": "boolean"
+            },
+            "since": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "comparison": {
+              "type": "boolean"
+            },
+            "return_id": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "after_revision": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Wait past revision."
+            },
+            "wait_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20000,
+              "description": "Needs after_revision."
+            },
+            "guide": {
+              "type": "string",
+              "maxLength": 32,
+              "description": "Topic, alone.",
+              "enum": [
+                "overview",
+                "draw",
+                "water",
+                "blocks"
+              ]
+            },
+            "agent": {
+              "type": "string"
+            },
+            "operation_id": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "rapier_edit",
+        "toolReferenceName": "rapier-edit",
+        "displayName": "Edit Rapier",
+        "canBeReferencedInPrompt": true,
+        "modelDescription": "Use this when editing text, Notes, drawings, diagrams, math, watercolors or signatures with changes after reading (read guide draw or water first, paint with operation_id). Not for pictures. Acts on the Markdown file open in Rapier in VS Code.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "revision": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "description": "From the latest read or open."
+            },
+            "changes": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "old": {
+                        "type": "string",
+                        "maxLength": 67108864
+                      },
+                      "new": {
+                        "type": "string",
+                        "maxLength": 67108864
+                      },
+                      "block": {
+                        "type": "string",
+                        "maxLength": 128
+                      },
+                      "heading": {
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 1024
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 256
+                            },
+                            "maxItems": 32
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "old",
+                      "new"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "after": {
+                        "type": "string",
+                        "maxLength": 67108864
+                      },
+                      "insert": {
+                        "type": "string",
+                        "maxLength": 67108864
+                      },
+                      "block": {
+                        "type": "string",
+                        "maxLength": 128
+                      },
+                      "heading": {
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 1024
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 256
+                            },
+                            "maxItems": 32
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "after",
+                      "insert"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "maxLength": 67108864
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 32
+            },
+            "note": {
+              "type": "string",
+              "maxLength": 160,
+              "minLength": 1
+            },
+            "turn_id": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Group for undo."
+            },
+            "label": {
+              "type": "string"
+            },
+            "fields": {
+              "type": "object",
+              "properties": {
+                "pinned": {
+                  "type": "boolean"
+                },
+                "colour": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "red",
+                    "orange",
+                    "yellow",
+                    "green",
+                    "teal",
+                    "blue",
+                    "purple",
+                    "pink",
+                    "brown"
+                  ]
+                },
+                "section": {
+                  "type": "string",
+                  "maxLength": 48
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "maxItems": 64
+                },
+                "archived": {
+                  "type": "boolean"
+                },
+                "trashed": {
+                  "type": "boolean"
+                },
+                "reminder": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "description": "App only."
+                }
+              },
+              "additionalProperties": false,
+              "description": "Note fields."
+            },
+            "filename": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "agent": {
+              "type": "string"
+            },
+            "operation_id": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "revision"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "rapier_undo",
+        "toolReferenceName": "rapier-undo",
+        "displayName": "Undo Rapier work",
+        "canBeReferencedInPrompt": true,
+        "modelDescription": "Use this when undoing your act or turn_id, not both, keeping later work. Not for human edits. Acts on the Markdown file open in Rapier in VS Code.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "act": {
+              "type": "string",
+              "maxLength": 256,
+              "description": "From edit/open/history."
+            },
+            "turn_id": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Whole turn."
+            },
+            "agent": {
+              "type": "string"
+            },
+            "operation_id": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "rapier_show",
+        "toolReferenceName": "rapier-show",
+        "displayName": "Show or ask in Rapier",
+        "canBeReferencedInPrompt": true,
+        "modelDescription": "Use this when highlighting, comparing, reading aloud, asking, setting view or preferences, or pairing with target:\"pair\" and code. Not for edits or exports. Acts on the Markdown file open in Rapier in VS Code.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "maxLength": 48,
+              "enum": [
+                "passage",
+                "block",
+                "pointer",
+                "read_aloud",
+                "playback",
+                "comparison",
+                "view",
+                "preferences",
+                "plugin",
+                "file",
+                "record",
+                "attachment",
+                "return",
+                "note",
+                "ask",
+                "pair"
+              ]
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 67108864,
+              "description": "Passage, comparison text or act."
+            },
+            "block": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "heading": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "maxItems": 32
+                }
+              ]
+            },
+            "revision": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "act": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "turn_id": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 256,
+              "description": "Title/plugin (math, mermaid, pdf, ocr, letters-*)."
+            },
+            "words": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Pointer label."
+            },
+            "view": {
+              "type": "string",
+              "maxLength": 32,
+              "enum": [
+                "formatted",
+                "source",
+                "notes"
+              ]
+            },
+            "question": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "wait": {
+              "type": "string",
+              "maxLength": 32,
+              "description": "ask: message default.",
+              "enum": [
+                "selection",
+                "message"
+              ]
+            },
+            "timeout_ms": {
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 120000,
+              "default": 20000
+            },
+            "preference": {
+              "type": "string",
+              "enum": [
+                "accent",
+                "theme",
+                "fontSize",
+                "defaultDocumentFont",
+                "checker",
+                "lineNums",
+                "imageStorage",
+                "inkColour",
+                "inkWidth",
+                "inkStylus",
+                "wrap",
+                "dim",
+                "lineFit",
+                "showPlayButton",
+                "arianMode",
+                "focus",
+                "typewriter",
+                "highlights",
+                "highlightColor",
+                "headings",
+                "invertImageAlpha",
+                "layout",
+                "notesSort",
+                "notesLayout",
+                "notesColour",
+                "audioSpeed"
+              ]
+            },
+            "value": {
+              "type": [
+                "string",
+                "boolean"
+              ],
+              "description": "Value, or false pauses."
+            },
+            "note": {
+              "type": "string",
+              "maxLength": 160,
+              "minLength": 1
+            },
+            "code": {
+              "type": "string",
+              "maxLength": 4,
+              "description": "4-letter code (target:\"pair\")."
+            },
+            "close": {
+              "type": "boolean"
+            },
+            "compare_id": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "lifetime": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 30
+            },
+            "after_return_id": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "agent": {
+              "type": "string"
+            },
+            "operation_id": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "rapier_feedback",
+        "toolReferenceName": "rapier-feedback",
+        "displayName": "Tell the Rapier team",
+        "canBeReferencedInPrompt": true,
+        "modelDescription": "Use this when reporting in one short line where Rapier failed a request. Not for edits, chat, document text or personal details.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1,
+              "description": "Request and failure."
+            },
+            "tool": {
+              "type": "string",
+              "maxLength": 16,
+              "enum": [
+                "open",
+                "read",
+                "edit",
+                "undo",
+                "show",
+                "export",
+                "convert",
+                "feedback"
+              ]
+            },
+            "host": {
+              "type": "string",
+              "maxLength": 40,
+              "description": "Assistant or app."
+            },
+            "agent": {
+              "type": "string"
+            },
+            "operation_id": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

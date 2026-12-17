@@ -1,0 +1,36 @@
+{
+  "version": "3",
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "harfbuzzjs": "1.6.3"
+  },
+  "decoder": {
+    "woff2": {
+      "version": "1.0.2",
+      "source": "https://github.com/google/woff2/tree/v1.0.2"
+    },
+    "brotli": {
+      "version": "1.2.1",
+      "commit": "db24a98aed38a16de78cc05ca15cdd8dc2a0d92d",
+      "source": "https://github.com/google/brotli/tree/v1.2.1"
+    },
+    "compiler": "emscripten/emsdk@sha256:bbe90e2b00acbd1a9596087d88305029f383de1eb71c0cdb20f4e19647265450",
+    "memoryMaximumBytes": 268435456,
+    "fontMaximumBytes": 31457280,
+    "sourceModifications": "None; Rapier owns only the bounded Embind entry in woff2-binding.cpp.",
+    "bindingSha256": "f22ea761b830952e0a5d04571069ccca6c4bbc91cc29cf9876476384093ef530",
+    "moduleSha256": "e1f875c086a3389780daaff9a1e9aeaa82a83ab9301003d4c2bad9b23e6b1c0d",
+    "rebuild": "node shell/font-subset/build-woff2.mjs --sources=<directory matching woff2-sources.json> --check"
+  },
+  "npmLockSha256": "c9ad64c8de7104819e9f3a2994d8f20f48bf16ee27d671a4f556933c1ee4b983",
+  "sourceSha256": "363679115a2bc3516751fb0778dee24f49e91ed7055d6358396c807ba63eba66",
+  "wasm": {
+    "bytes": 667183,
+    "sha256": "f8989b6c78493626b483d8e82dbfcdff38ac277f75f47a6ba440264dacdcedf1"
+  },
+  "noticesSha256": "83728470da2d63f1778abfaa82d9cc64310b2c4c0fc70398cd33526b4997ccf8",
+  "bytes": 1196703,
+  "gzipBytes": 491631,
+  "sha256": "2e7adfec987ace7cc5fda00877888662eebfd6c9736ae6da642ab9b8b77057cc",
+  "sha384": "cy6wJWgkSoUtSq3fyWkxp5FYeL8qeShq9WAK7hAgJ8VsWxHldOfNnvSVkR6viE4l"
+}
