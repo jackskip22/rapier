@@ -178,59 +178,146 @@ export async function syncHistoryReferences(store, hashes) {
 	try { await scan.candidates(hashes); return await scan.scan(bytes); }
 	finally { scan.close(); }
 }
-async function eraseNoteHistory({store, index, noteId} = {}) {
-	let own;
-	try { own = 'history/' + manifestName(noteId); } catch (_) { return {erased: true, removed: []}; }
-	if (Object.values(index?.notes || {}).some(entry => entry?.id === noteId)) return {erased: false, kept: 'identity', removed: []};
-	const raw = await store.read(own);
-	if (raw == null) return {erased: true, removed: []};
-	const shared = new Set(), objects = new Map();
-	let visited = 0;
-	for (const folder of ['history/texts', 'history/blobs']) for (const leaf of await listed(store, folder)) {
-		if (++visited % 256 === 0) await historyScanIdle();
-		if (!hex(leaf)) continue;
-		const paths = objects.get(leaf) || []; paths.push(folder + '/' + leaf); objects.set(leaf, paths);
+function createHistoryErasurePass(candidateIds = []) {
+	const candidatePaths = new Set();
+	for (const id of candidateIds) {
+		if (typeof id !== 'string') continue;
+		try { candidatePaths.add('history/' + manifestName(id)); } catch (_) {}
 	}
-	if (objects.size) {
-		const scan = createHistoryReferenceClient();
-		try {
-			await scan.candidates(objects.keys());
-			const named = await scan.scan(scanBytes(raw));
-			for (const hash of objects.keys()) { if (!named.has(hash)) objects.delete(hash); if (++visited % 256 === 0) await historyScanIdle(); }
-			if (objects.size) {
-				await scan.candidates(objects.keys());
-				for (const leaf of await listed(store, 'history/manifests')) {
-					const path = 'history/manifests/' + leaf;
-					if (path === own) continue;
-					await historyScanIdle();
-					const other = await store.read(path);
-					if (other == null) continue;
-					for (const hash of await scan.scan(scanBytes(other))) shared.add(hash);
-					if (shared.size === objects.size) break;
+	let scan = null, scannerMode = '', objects = null, initialized = false;
+	const rawByPath = new Map(), namedByPath = new Map(), holders = new Map(), externalShared = new Set(), settledPaths = new Set();
+	const ensureScanner = () => scan ||= createHistoryReferenceClient();
+	const ensureObjects = async store => {
+		if (objects) return objects;
+		const found = new Map();
+		let visited = 0;
+		for (const folder of ['history/texts', 'history/blobs']) for (const leaf of await listed(store, folder)) {
+			if (++visited % 256 === 0) await historyScanIdle();
+			if (!hex(leaf)) continue;
+			const paths = found.get(leaf) || []; paths.push(folder + '/' + leaf); found.set(leaf, paths);
+		}
+		objects = found;
+		return objects;
+	};
+	const ownNamed = async (store, path, raw) => {
+		if (namedByPath.has(path)) return namedByPath.get(path);
+		const allObjects = await ensureObjects(store);
+		if (!allObjects.size) { const empty = new Set(); namedByPath.set(path, empty); return empty; }
+		const client = ensureScanner();
+		if (scannerMode !== 'objects') { await client.candidates(allObjects.keys()); scannerMode = 'objects'; }
+		const found = await client.scan(scanBytes(raw));
+		const kept = new Set();
+		for (const hash of found) if (allObjects.has(hash)) kept.add(hash);
+		namedByPath.set(path, kept);
+		return kept;
+	};
+	const initializeReferences = async (store, firstPath, firstRaw) => {
+		if (initialized) return;
+		rawByPath.set(firstPath, firstRaw);
+		const firstNamed = await ownNamed(store, firstPath, firstRaw);
+		for (const hash of firstNamed) {
+			let set = holders.get(hash); if (!set) { set = new Set(); holders.set(hash, set); }
+			set.add(firstPath);
+		}
+		for (const path of candidatePaths) {
+			if (path === firstPath || settledPaths.has(path) || rawByPath.has(path)) continue;
+			const bytes = await store.read(path);
+			rawByPath.set(path, bytes);
+			if (bytes == null) continue;
+			const named = await ownNamed(store, path, bytes);
+			for (const hash of named) {
+				let set = holders.get(hash); if (!set) { set = new Set(); holders.set(hash, set); }
+				set.add(path);
+			}
+		}
+		const wanted = [...holders.keys()];
+		if (wanted.length) {
+			const client = ensureScanner();
+			await client.candidates(wanted);
+			scannerMode = 'wanted';
+			const chunk = new Uint8Array(SCAN_BYTES);
+			let chunkLen = 0;
+			const flushChunk = async () => {
+				if (!chunkLen) return;
+				for (const hash of await client.scan(chunk.subarray(0, chunkLen))) externalShared.add(hash);
+				chunkLen = 0;
+			};
+			for (const leaf of await listed(store, 'history/manifests')) {
+				const path = 'history/manifests/' + leaf;
+				if (rawByPath.has(path) || settledPaths.has(path)) continue;
+				const other = await store.read(path);
+				if (other == null) continue;
+				const bytes = scanBytes(other);
+				if (bytes.length >= SCAN_BYTES) {
+					await flushChunk();
+					for (const hash of await client.scan(bytes)) externalShared.add(hash);
+				} else {
+					if (chunkLen && chunkLen + 1 + bytes.length > SCAN_BYTES) await flushChunk();
+					if (chunkLen) chunk[chunkLen++] = 10;
+					chunk.set(bytes, chunkLen);
+					chunkLen += bytes.length;
+				}
+				if (externalShared.size === wanted.length) { chunkLen = 0; break; }
+			}
+			await flushChunk();
+			for (const hash of await syncHistoryReferences(store, wanted)) externalShared.add(hash);
+		}
+		initialized = true;
+	};
+	return {
+		async erase({store, index, noteId} = {}) {
+			await historyScanIdle();
+			let own;
+			try { own = 'history/' + manifestName(noteId); } catch (_) { return {erased: true, removed: []}; }
+			if (Object.values(index?.notes || {}).some(entry => entry?.id === noteId)) return {erased: false, kept: 'identity', removed: []};
+			if (initialized && !candidatePaths.has(own)) return eraseNoteHistory({store, index, noteId});
+			candidatePaths.add(own);
+			const raw = rawByPath.has(own) ? rawByPath.get(own) : await store.read(own);
+			if (raw == null) { settledPaths.add(own); return {erased: true, removed: []}; }
+			const allObjects = await ensureObjects(store);
+			let toRemove = [];
+			if (allObjects.size) {
+				const named = await ownNamed(store, own, raw);
+				if (named.size) {
+					await initializeReferences(store, own, raw);
+					for (const hash of named) holders.get(hash)?.delete(own);
+					toRemove = [...named].filter(hash => !externalShared.has(hash) && !(holders.get(hash)?.size > 0)).sort();
 				}
 			}
-		} finally { scan.close(); }
-	}
-	if (objects.size) for (const hash of await syncHistoryReferences(store, objects.keys())) shared.add(hash);
-	const removed = [];
-	for (const hash of [...objects.keys()].filter(hash => !shared.has(hash)).sort()) {
-		for (const path of objects.get(hash)) {
-			if (await store.read(path) == null) continue;
-			await store.remove(path);
-			if (await store.read(path) != null) throw fail('verify', 'The notes folder did not remove a history object of the deleted note. The rest of its history was kept for the next try.');
-			removed.push(path);
-		}
-	}
-	await store.remove(own);
-	if (await store.read(own) != null) throw fail('verify', 'The notes folder did not remove the deleted note\'s history. It is removed on the next try.');
-	removed.push(own);
-	return {erased: true, removed};
+			const removed = [];
+			for (const hash of toRemove) {
+				for (const path of allObjects.get(hash) || []) {
+					if (await store.read(path) == null) continue;
+					await store.remove(path);
+					if (await store.read(path) != null) throw fail('verify', 'The notes folder did not remove a history object of the deleted note. The rest of its history was kept for the next try.');
+					removed.push(path);
+				}
+			}
+			await store.remove(own);
+			if (await store.read(own) != null) throw fail('verify', 'The notes folder did not remove the deleted note\'s history. It is removed on the next try.');
+			settledPaths.add(own);
+			rawByPath.delete(own);
+			removed.push(own);
+			return {erased: true, removed};
+		},
+		close() {
+			scan?.close();
+			scan = null;
+		},
+	};
+}
+async function eraseNoteHistory({store, index, noteId, historyPass = null} = {}) {
+	if (historyPass) return historyPass.erase({store, index, noteId});
+	const pass = createHistoryErasurePass([noteId]);
+	try { return await pass.erase({store, index, noteId}); }
+	finally { pass.close(); }
 }
 function discardPending(index, opId) { delete index.deletions[opId]; if (!Object.keys(index.deletions).length) delete index.deletions; }
 function appendOutcome(target, source) { for (const key of ['deleted', 'revived', 'missing', 'deferred', 'erased']) target[key].push(...source[key]); target.index = source.index; return target; }
 
-export async function recoverTrash({store, index, commitIndex, clock = Date.now, keep = null} = {}) {
+export async function recoverTrash({store, index, commitIndex, clock = Date.now, keep = null, historyPass = null} = {}) {
 	const commit = committer(commitIndex), result = blankResult(index);
+	const pass = historyPass || createHistoryErasurePass(Object.values(index.deletions || {}).filter(row => row?.history === 'erase').map(row => row.id));
 	try {
 		for (const [opId, pending] of Object.entries(index.deletions || {})) {
 			verifyPending(result.index, opId, pending);
@@ -254,7 +341,7 @@ export async function recoverTrash({store, index, commitIndex, clock = Date.now,
 			if (typeof store.removeThumbnails !== 'function') throw fail('thumbnails', 'The notes store must finish thumbnail cleanup before completing a deletion.');
 			await store.removeThumbnails(row.file);
 			if (row.history === 'erase') {
-				const erased = await eraseNoteHistory({store, index: {notes: Object.fromEntries(Object.entries(next.notes).filter(([file]) => file !== row.file))}, noteId: row.id});
+				const erased = await eraseNoteHistory({store, index: {notes: Object.fromEntries(Object.entries(next.notes).filter(([file]) => file !== row.file))}, noteId: row.id, historyPass: pass});
 				if (erased.erased) result.erased.push(row.file);
 			}
 			const completedAt = clock();
@@ -268,6 +355,7 @@ export async function recoverTrash({store, index, commitIndex, clock = Date.now,
 		}
 		return result;
 	} catch (error) { error.index = result.index; error.partial = result; throw error; }
+	finally { if (!historyPass) pass.close(); }
 }
 
 export async function runTrash({store, index, files, now, deviceId, mode = 'expiry', commitIndex, clock = Date.now, keep = null, expected = null, checkpoint = null, sync = false, pressureDelete = null, admissionGuard = null} = {}) {
@@ -277,16 +365,25 @@ export async function runTrash({store, index, files, now, deviceId, mode = 'expi
 	if (pressureDelete) {
 		if (Object.keys(index.deletions || {}).length) throw fail('pending', 'Finish the previous Trash operation before low-space deletion.');
 		const result = blankResult(index);
-		try { for (const file of [...new Set(files || Object.keys(index.notes).filter(name => index.notes[name].trashed))]) {
+		const chosen = [...new Set(files || Object.keys(index.notes).filter(name => index.notes[name].trashed))];
+		const eligibleIds = chosen.filter(file => {
+			const entry = index.notes[file];
+			if (!entry) return false;
+			if (mode !== 'expiry') return true;
+			return entry.trashed && validTime(entry.trashedAt) && !!trashEvidence(entry) && expiredTrash({notes: {[file]: entry}}, now).includes(file);
+		}).map(file => index.notes[file]?.id).filter(Boolean);
+		const historyPass = createHistoryErasurePass(eligibleIds);
+		try { for (const file of chosen) {
 			let completed = null;
 			const part = await runTrash({store, index: result.index, files: [file], now, deviceId, mode, clock, keep, expected, checkpoint, sync, admissionGuard, commitIndex: async (next, options) => {
 				const pending = Object.entries(next.deletions || {});
-				if (options.kind === 'trash-prepare' && pending.length === 1) { completed = await pressureDelete({index: result.index, prepared: next, opId: pending[0][0], row: pending[0][1]}); return {index: completed.index}; }
+				if (options.kind === 'trash-prepare' && pending.length === 1) { completed = await pressureDelete({index: result.index, prepared: next, opId: pending[0][0], row: pending[0][1], historyPass}); return {index: completed.index}; }
 				return commitIndex(next, options);
 			}});
 			appendOutcome(result, part); if (completed) appendOutcome(result, completed);
 		}
 		return result; } catch (error) { error.index = result.index; error.partial = result; throw error; }
+		finally { historyPass.close(); }
 	}
 	const commit = committer(commitIndex), result = blankResult(index);
 	try {
@@ -333,7 +430,7 @@ export async function runTrash({store, index, files, now, deviceId, mode = 'expi
 }
 
 
-export async function recoverPressureTrash({store, index, intent, commit, keep = null, live = null, admission = null} = {}) {
+export async function recoverPressureTrash({store, index, intent, commit, keep = null, live = null, admission = null, historyPass = null} = {}) {
  const result = blankResult(index); let state = await intent.read(index);
  if (!state.record || state.record.phase === 'idle') return result;
  let row = state.record;
@@ -374,7 +471,7 @@ export async function recoverPressureTrash({store, index, intent, commit, keep =
    if (!await intent.api.removeOwned(path, digest)) throw fail('delete-pending', 'A history object changed. It was kept.');
   }};
   checkKeep();
-  const erased = await eraseNoteHistory({store: guardedHistory, index: next, noteId: row.id});
+  const erased = await eraseNoteHistory({store: guardedHistory, index: next, noteId: row.id, historyPass});
   if (erased.erased) result.erased.push(file);
   if (!row.sync) next.tombstones = inheritJSON({...next.tombstones, [row.id]: [...(next.tombstones?.[row.id] || []), {opId: row.opId, file, revision: 'sha256:' + row.digest, digest: row.digest, device: row.device, at: row.at, deletedAt: row.at, ...(row.checkpoint ? {checkpoint: row.checkpoint} : {})}]}, next.tombstones);
   result.deleted.push(file);
@@ -392,8 +489,8 @@ export async function recoverPressureTrash({store, index, intent, commit, keep =
  return admission ? admission(file, finish) : finish();
 }
 
-export async function admitPressureTrash({store, index, prepared, opId, row, intent, commit, keep = null, baseReceipt = null, admission = null} = {}) {
- if (admission) return admission(row.file, () => admitPressureTrash({store, index, prepared, opId, row, intent, commit, keep, baseReceipt}), () => blankResult(index));
+export async function admitPressureTrash({store, index, prepared, opId, row, intent, commit, keep = null, baseReceipt = null, admission = null, historyPass = null} = {}) {
+ if (admission) return admission(row.file, () => admitPressureTrash({store, index, prepared, opId, row, intent, commit, keep, baseReceipt, historyPass}), () => blankResult(index));
  if (keep && keep(row.file)) return blankResult(index);
  const bytes = await store.read('notes.json');
  if (bytes == null || baseReceipt == null) throw fail('delete-unarmed', 'Low-space deletion needs the existing durable index receipt.');
@@ -419,5 +516,5 @@ export async function admitPressureTrash({store, index, prepared, opId, row, int
  if (await sha256(exactBytes(await store.read('notes.json'))) !== baseDigest) throw fail('changed', 'The folder metadata changed before deletion admission. Nothing was removed.');
  if (keep && keep(row.file)) return blankResult(index);
  await intent.admit(index, record, required);
- return recoverPressureTrash({store, index, intent, commit, keep, live: {token, identity: observation.identity}});
+ return recoverPressureTrash({store, index, intent, commit, keep, live: {token, identity: observation.identity}, historyPass});
 }

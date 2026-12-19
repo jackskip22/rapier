@@ -826,14 +826,6 @@ const _rapierNotesStore = {
 		_rapierNotesTake(snapshot, {readOnly: deferSync === true});
 		return snapshot.name;
 	},
-	historyCommit(job) {
-		return this.queue('history transaction', async () => {
-			await this.kind();
-			const lease = await this.folder.owner.acquire(this.folder.scope);
-			try { this.folder.admitMutation(); return await job(); }
-			finally { await lease.release(); }
-		});
-	},
 	async portFile(name) { const bytes = await this.bytes.read(name); return bytes == null ? null : new File([bytes], name.split('/').pop(), {lastModified: 0}); },
 	async blob(name) { await this.kind(); return this.bytes.readBlob ? this.bytes.readBlob(name) : this.portFile(name); },
 	async file(name) { const file = await this.blob(name); if (!file) throw Object.assign(new Error('no such note'), {name: 'NotFoundError'}); return file; },
@@ -860,32 +852,19 @@ const _rapierNotesStore = {
 		if (pending) await pending;
 		await this.kind(); return this.bytes.read(key);
 	},
-	writeHistory(path, bytes, {immutable = false} = {}) {
-		bytes = globalThis.RapierNotesIntegrity.exactBytes(bytes);
-		const key = this.historyKey(path);
-		return this.queue(key, async () => {
-			await this.kind();
-			const held = immutable ? await this.bytes.read(key) : null;
-			if (held) { if (held.length !== bytes.length || held.some((b, i) => b !== bytes[i])) throw new Error('The retained history object has different bytes; this version is not verified'); return false; }
-			await this.bytes.write(key, bytes); return true;
-		});
-	},
-	removeHistory(path) {
-		const key = this.historyKey(path);
-		return this.queue(key, async () => { await this.kind(); await this.bytes.remove(key); });
-	},
 	async historyNames(sub) {
 		if (!/^(?:manifests|texts|blobs)$/.test(String(sub || ''))) throw new Error('this is not a part of the note history');
 		await this.kind();
 		return (await this.bytes.list('history/' + sub)).filter(n => !n.startsWith('.'));
 	}
 };
-async function _rapierNotesWriteIndex(wanted = _rapierNotes.index, base = _rapierNotes.indexBase, touches = []) {
+async function _rapierNotesWriteIndex(wanted = _rapierNotes.index, base = _rapierNotes.indexBase, touches = [], options = {}) {
 	const store = _rapierNotesStore;
 	await store.kind();
-	return _rapierNotesTake(await store.folder.metadata(base, wanted, {touches}));
+	const fmOpts = options?.writeFrontMatter ? {writeFrontMatter: true, skipFiles: _rapierNotes.current ? [_rapierNotes.current] : null} : {};
+	return _rapierNotesTake(await store.folder.metadata(base, wanted, {touches, ...fmOpts}));
 }
-function _rapierNotesMove(file, at) {
+function _rapierNotesMove(file, at, options = {}) {
 	const state = _rapierNotes, M = _rapierNotesModel(), index = state.index;
 	if (!index.notes[file]) return null;
 	try { if (!M.moveTo(index, file, at)) return null; }
@@ -902,7 +881,7 @@ function _rapierNotesMove(file, at) {
 		}
 		const wanted = _rapierNotesCopyIndex(base);
 		for (const row of orders) if (wanted.notes[row.name]?.id === row.id) wanted.notes[row.name].order = row.order;
-		const saved = await _rapierNotesWriteIndex(wanted, base);
+		const saved = await _rapierNotesWriteIndex(wanted, base, [], options);
 		for (const row of orders) {
 			const before = base.notes[row.name];
 			if (before?.id !== row.id || before.order === row.order) continue;
@@ -930,6 +909,9 @@ function _rapierNotesCopyIndex(index) { return structuredClone(index); }
 function _rapierNotesTake(snapshot, {readOnly = false} = {}) {
 	const state = _rapierNotes;
 	state.indexBase = snapshot.index; state.index = _rapierNotesCopyIndex(snapshot.index);
+	if (snapshot.rewrittenTexts) {
+		for (const [f, t] of Object.entries(snapshot.rewrittenTexts)) if (f !== state.current) _rapierNotesHold(f, t);
+	}
 	if (readOnly) return snapshot;
 	_rapierNotesRemindSync();
 	if (typeof _rapierNotesSyncUi !== 'undefined') _rapierNotesSyncUi.changed('saved');
@@ -1467,7 +1449,7 @@ const RAPIER_NOTES_ICONS = {
 	copy: RAPIER_SHARED_GLYPHS.copy,
 	send: ['M22 2 11 13', 'M22 2 15 22 11 13 2 9z'],
 	folder: ['M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'],
-	palette: ['M12 21a9 9 0 0 1 0-18c4.97 0 9 3.582 9 8c0 1.06-.474 2.078-1.318 2.828c-.844.75-1.989 1.172-3.182 1.172h-2.5a2 2 0 0 0-1 3.75a1.3 1.3 0 0 1-1 2.25', 'M7.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M11.5 7.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M15.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0'],
+	palette: RAPIER_SHARED_GLYPHS.palette,
 	archive: ['M21 8v13H3V8', 'M1 3h22v5H1z', 'M10 12h4'],
 	link: ['M15 7h3a5 5 0 0 1 5 5 5 5 0 0 1-5 5h-3m-6 0H6a5 5 0 0 1-5-5 5 5 0 0 1 5-5h3', 'M8 12h8'],
 	tag: ['M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z', 'M7 7h.01'],
@@ -1532,8 +1514,8 @@ function _rapierNotesBuildSurface() {
 	const popup = _rapierNotesEl('div', 'rapier-notes-popup'); popup.hidden = true; popup.setAttribute('aria-hidden', 'true');
 	const sheet = _rapierNotesEl('div', 'rapier-notes-sheet'); sheet.id = 'rapier-notes-sheet'; sheet.tabIndex = -1; sheet.inert = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-modal', 'true'); sheet.setAttribute('aria-label', 'Note actions');
 	const status = _rapierNotesEl('p', 'sr-only'); status.id = 'rapier-notes-status'; status.setAttribute('data-rapier-announcer', ''); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite'); status.setAttribute('aria-atomic', 'true');
-	const help = _rapierNotesEl('p', 'sr-only', 'Enter opens this note. Space or X selects it. Shift+F10 opens note actions. Arrow keys browse notes. Shift+J and Shift+K move it. F pins, E archives, # deletes, C creates a note, / searches, R sets a reminder in the app, and L chooses a color. R and L use the selection when this card is selected.'); help.id = 'rapier-notes-card-help';
-	const selected = _rapierNotesEl('p', 'sr-only', 'Selected.'); selected.id = 'rapier-notes-selected';
+	const help = _rapierNotesEl('p', 'sr-only', 'Enter opens this note. Space or X selects it. Shift+F10 opens note actions. Arrow keys browse notes. Shift+J and Shift+K move it. F pins, E archives, # deletes, C creates a note, / searches, R sets a reminder in the app, and L chooses a color. R and L use the selection when this card is selected.'); help.id = 'rapier-notes-card-help'; help.hidden = true;
+	const selected = _rapierNotesEl('p', 'sr-only', 'Selected.'); selected.id = 'rapier-notes-selected'; selected.hidden = true;
 	const settings = _rapierNotesSettingsEl();
 	const jump = _rapierNotesJumpEl();
 	const ask = _rapierNotesAskEl();
@@ -1740,7 +1722,7 @@ function _rapierNotesSettingsPaint() {
 	const keep = _rapierNotesKeepFocus(body);
 	body.replaceChildren();
 	const toggle = (label, values, act, key, small) => {
-		const box = _rapierNotesEl('div', 'theme-switcher theme-switcher--joined theme-switcher--onoff' + (small ? ' rapier-notes-switch--four' : '') + ' rapier-notes-switch');
+		const box = _rapierNotesEl('div', 'theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full' + (small ? ' rapier-notes-switch--four' : '') + ' rapier-notes-switch');
 		box.setAttribute('role', 'group'); box.setAttribute('aria-label', label);
 		for (const [value, word] of values) {
 			const b = _rapierNotesEl('button', 'theme-switcher__btn onoff-btn', word);
@@ -2230,17 +2212,31 @@ function _rapierNotesGridBind(grid) {
 		if (card) _rapierNotesGridTabstop(grid, card.dataset.notesFile);
 	});
 }
-function _rapierNotesGridTabstop(grid, file = grid._rapierNotesTabFile) {
-	const cards = [...grid.querySelectorAll('.rapier-notes-card')];
-	const chosen = cards.find(card => card.dataset.notesFile === file) || cards[0];
-	grid._rapierNotesTabFile = chosen?.dataset.notesFile;
-	for (const card of cards) {
-		card.tabIndex = card === chosen ? 0 : -1;
-		for (const control of card.querySelectorAll('button,a[href],input,select,textarea,[tabindex]')) {
-			control._rapierNotesTabIndex ??= control.tabIndex;
-			control.tabIndex = card === chosen ? control._rapierNotesTabIndex : -1;
+function _rapierNotesCardTab(card, active) {
+	if (!card) return;
+	const want = active ? 0 : -1;
+	if (card.tabIndex === want && card._rapierNotesTabReady && card._rapierNotesTabActive === active) return;
+	card.tabIndex = want;
+	card._rapierNotesTabReady = true;
+	card._rapierNotesTabActive = active;
+	for (const control of card.querySelectorAll('button,a[href],input,select,textarea,[tabindex]')) {
+		let saved = control.dataset.notesTab;
+		if (saved === undefined) {
+			saved = String(control.tabIndex);
+			control.dataset.notesTab = saved;
 		}
+		control.tabIndex = active ? Number(saved) : -1;
 	}
+}
+function _rapierNotesGridTabstop(grid, file = grid._rapierNotesTabFile) {
+	const prev = grid._rapierNotesTabCard;
+	const chosen = prev && prev.parentElement === grid && (file ? prev.dataset.notesFile === file : prev === grid.querySelector('.rapier-notes-card'))
+		? prev
+		: (file ? grid.querySelector('.rapier-notes-card[data-notes-file="' + CSS.escape(file) + '"]') : null) || grid.querySelector('.rapier-notes-card');
+	grid._rapierNotesTabFile = chosen?.dataset.notesFile;
+	if (prev && prev !== chosen) _rapierNotesCardTab(prev, false);
+	grid._rapierNotesTabCard = chosen || null;
+	if (chosen) _rapierNotesCardTab(chosen, true);
 }
 function _rapierNotesSectionIds() {
 	const own = (_rapierNotes.index?.sections || []).map(s => s.name);
@@ -2468,6 +2464,11 @@ function _rapierNotesDocumentCard(file, entry) {
 	return el;
 }
 function _rapierNotesCard(file) {
+	const card = _rapierNotesCardBuild(file);
+	_rapierNotesCardTab(card, false);
+	return card;
+}
+function _rapierNotesCardBuild(file) {
 	if (_rapierNotesLockedKey(file)) return _rapierNotesLockedCard(file);
 	const state = _rapierNotes, M = _rapierNotesModel(), entry = state.index.notes[file];
 	if (entry?.kind === 'document') return _rapierNotesDocumentCard(file, entry);
@@ -2967,6 +2968,7 @@ function _rapierNotesPlaceCard(card, row) {
 		setTimeout(() => { delete card.dataset.notesSettling; }, (_rapierNotesSpring() ? RAPIER_NOTES_SPRING_MS : 200) + 20);
 	}
 	else { card.style.setProperty('--x', row.x + 'px'); card.style.setProperty('--y', row.y + 'px'); }
+	card.style.setProperty('--notes-h', row.height + 'px');
 	card.dataset.notesSlot = String(row.column); card.dataset.notesBox = row.x + ',' + row.y + ',' + Math.round(row.width) + ',' + row.height;
 }
 function _rapierNotesWindowCommit(grid, win, cards, items) {
@@ -2978,13 +2980,19 @@ function _rapierNotesWindowCommit(grid, win, cards, items) {
 	if (heights.some(h => !(h > 0))) { for (const card of cards) card.remove(); return false; }
 	bodies.forEach((body, i) => { if (body) body.classList.toggle('rapier-notes-card-body--clamped', clamp[i]); });
 	win.masonry = L.commitMasonry(m, items.map((item, i) => ({key: item.key, revision: item.revision, epoch: m.epoch, context: m.context, width: m.columnWidth, settled: true, height: heights[i]})));
-	const rows = L.masonryRows(win.masonry), from = rows.length - cards.length;
+	const tail = [], blocks = win.masonry.blocks;
+	for (let bi = blocks.length - 1; bi >= 0 && tail.length < cards.length; bi--) {
+		const b = blocks[bi];
+		for (let ri = b.length - 1; ri >= 0 && tail.length < cards.length; ri--) tail.push(b[ri]);
+	}
+	tail.reverse();
+	const from = win.masonry.next - tail.length;
+	for (const card of cards) if (card._rapierNotesInk) _rapierNotesCardInk(card);
 	cards.forEach((card, i) => {
-		_rapierNotesPlaceCard(card, rows[from + i]);
+		_rapierNotesPlaceCard(card, tail[i]);
 		card.setAttribute('aria-posinset', String(from + i + 1));
 		card.setAttribute('aria-setsize', String(win.files.length));
 	});
-	for (const card of cards) if (card._rapierNotesInk) _rapierNotesCardInk(card);
 	return true;
 }
 async function _rapierNotesWindowFill(grid, id, keyboard = null) {
@@ -2993,6 +3001,7 @@ async function _rapierNotesWindowFill(grid, id, keyboard = null) {
 	if (win.filling) { win.again = true; return; }
 	win.filling = true;
 	try {
+		let sliceAt = performance.now();
 		do {
 			win.again = false;
 			const view = win.view || _rapierNotesGridViewport(grid), batch = Math.min(32, win.masonry.columns * 8), made = [];
@@ -3004,7 +3013,9 @@ async function _rapierNotesWindowFill(grid, id, keyboard = null) {
 				if (!plan.derive.length) break;
 				const keys = plan.derive.map(item => item.key);
 				for (const key of keys) state.reads.deriving.add(key);
+				const readAt = performance.now();
 				await _rapierNotesWindowTexts(keys);
+				if (performance.now() - readAt > 2) sliceAt = performance.now();
 				const gone = state.windows[id] !== win || state.drag || !state.open;
 				const stale = !gone && win.masonry !== geometry;
 				const cards = gone || stale ? null : plan.derive.map((item, i) => {
@@ -3015,6 +3026,7 @@ async function _rapierNotesWindowFill(grid, id, keyboard = null) {
 					if (!same) card._rapierNotesPresentation = {source, entry, html};
 					const measured = same && win.measurements?.get(item.key);
 					if (measured && measured.revision === item.revision && !state.repack && document.fonts?.status === 'loaded' && !card._rapierNotesInk && !card.querySelector('img, video, audio, canvas')) win.cached.set(card, measured);
+					else if (same) { delete card.dataset.notesBox; card.style.removeProperty('--notes-h'); }
 					card.style.transition = 'none';
 					const next = grid.children[geometry.next + i];
 					if (next !== card) grid.insertBefore(card, next || null);
@@ -3027,6 +3039,14 @@ async function _rapierNotesWindowFill(grid, id, keyboard = null) {
 				if (!_rapierNotesWindowCommit(grid, win, cards, plan.derive)) break;
 				made.push(...cards);
 				grid.style.height = Math.max(0, win.masonry.extent) + 'px';
+				_rapierNotesFabTrack();
+				if (!win.keyboard && performance.now() - sliceAt > 12) {
+					await new Promise(resolve => requestAnimationFrame(resolve));
+					sliceAt = performance.now();
+					if (state.windows[id] !== win || state.drag || !state.open) return;
+					const live = _rapierNotesGridViewport(grid);
+					view.top = live.top; view.viewportHeight = live.viewportHeight;
+				}
 			}
 			grid.style.height = Math.max(0, win.masonry.extent) + 'px';
 			for (let i = grid.children.length - 1; i >= win.masonry.next; i--) grid.children[i].remove();
@@ -3065,11 +3085,14 @@ function _rapierNotesPack(grid) {
 	const shown = cards.map(c => c.dataset.notesFile), seen = new Set(shown), m = win.masonry;
 	win.epoch++;
 	win.masonry = L.createMasonry({items: _rapierNotesWindowItems([...shown, ...win.files.filter(f => !seen.has(f))]), width: m.width, columns: m.columns, gap: m.gap, context: m.context, epoch: win.epoch});
+	for (const c of cards) { delete c.dataset.notesBox; c.style.removeProperty('--notes-h'); }
 	for (let i = 0; i < cards.length; i += 32) {
 		const batch = cards.slice(i, i + 32);
 		if (!_rapierNotesWindowCommit(grid, win, batch, win.masonry.items.slice(i, i + batch.length))) return;
 	}
 	grid.style.height = Math.max(0, win.masonry.extent) + 'px';
+	_rapierNotesGridTabstop(grid);
+	_rapierNotesFabTrack();
 }
 function _rapierNotesRender() {
 	_rapierNotesScrollQuiet();
@@ -3150,6 +3173,7 @@ function _rapierNotesRender() {
 	if (typeof _rapierNotesLibraryBarPaint === 'function') _rapierNotesLibraryBarPaint();
 	_rapierNotesReorderBarPaint();
 	_rapierNotesBarRoom();
+	state.fabProgress = null;
 	_rapierNotesFabTrack();
 	if (state.query) {
 		const partial = _rapierNotesLibraryPartial();
@@ -3162,7 +3186,8 @@ function _rapierNotesRender() {
 	} else _rapierNotesStatus('');
 	if (starts.length) {
 		const style = getComputedStyle(state.scroll || state.surface), columns = Math.max(1, Number(style.getPropertyValue('--notes-cols')) || 2);
-		const context = [style.font, style.lineHeight, style.letterSpacing, state.surface.className, RapierPreferences.read('notesLayout')].join('|');
+		const rootStyle = getComputedStyle(document.documentElement);
+		const context = [style.font, style.lineHeight, style.letterSpacing, rootStyle.fontSize, rootStyle.zoom || '', document.documentElement.dir || '', state.surface.className, RapierPreferences.read('notesLayout')].join('|');
 		const layouts = starts.map(({grid}) => ({columns, context, width: grid.clientWidth}));
 		for (let i = 0; i < starts.length; i++) {
 			const {grid, id, files} = starts[i];
@@ -3944,6 +3969,10 @@ async function _rapierNotesOpenNote(...args) {
 		state.noteOpening--; if (typeof _rapierBackHold === 'function') _rapierBackHold();
 	}
 }
+function _rapierNotesICloudHold(on) {
+	if (typeof rapierHold !== 'function' || typeof rapierSetReadOnly !== 'function' || !rapier.access || rapierHolds('icloud') === on) return;
+	rapierHold('icloud', on); rapierSetReadOnly(rapier.access.canEdit === 'preference');
+}
 async function _rapierNotesOpenNoteNow(file, capture = false, expectedId = null, under = null, access = null, throwReadError = false, openingScope = null) {
 	const state = _rapierNotes;
 	let transitioned = false;
@@ -4033,6 +4062,7 @@ async function _rapierNotesOpenNoteNow(file, capture = false, expectedId = null,
 		access?.onOpened?.({documentId: String(rapier.identity.authority), epoch: Number(rapier.identity.epoch || 0)});
 	}
 	lift?.bar?.();
+	_rapierNotesICloudHold(opened.index?.notes?.[file]?.readOnlyFrom === 'icloud');
 	_rapierNotesHistory('note');
 	_rapierNotesPublishUrl(file);
 	if (lift) await lift.grown;
@@ -4676,7 +4706,7 @@ function _rapierNotesLeaveNote() {
 	if (typeof _rapierNotesPickerClose === 'function') _rapierNotesPickerClose();
 	state.current = null; state.currentProof = null; state.openedTitle = ''; state.savedReceipt = null; state.savedGen = -1;
 	if (state.autosave) { clearInterval(state.autosave); state.autosave = 0; }
-	if (typeof rapierSetReadOnly === 'function' && rapier.access) { rapierHold('notes-folder', false); rapierSetReadOnly(false); }
+	if (typeof rapierSetReadOnly === 'function' && rapier.access) { rapierHold('notes-folder', false); rapierHold('icloud', false); rapierSetReadOnly(false); }
 	_rapierNotesMode(false);
 }
 
@@ -5328,7 +5358,20 @@ async function _rapierNotesSnackActivate(act) {
 			if (!snack.undo) throw new Error('nothing to undo');
 			if (typeof snack.undo === 'function') again = snack.undo();
 			else for (const was of entries) { const entry = state.index.notes[was.file]; if (entry) for (const [key, value] of Object.entries(was.fields)) if (value === undefined) delete entry[key]; else entry[key] = value; }
-			await _rapierNotesWriteIndex();
+			const writeCardFrontMatter = kept.some(([f, prev]) => {
+				const now = state.index.notes[f];
+				return Boolean(prev && now && ((now.pinned === true) !== (prev.pinned === true) || (now.colour || '') !== (prev.colour || '') || (now.category || '') !== (prev.category || '') || (now.archived === true) !== (prev.archived === true) || (now.order || '') !== (prev.order || '')));
+			});
+			const written = await _rapierNotesWriteIndex(state.index, state.indexBase, [], {writeFrontMatter: writeCardFrontMatter});
+			if (writeCardFrontMatter && state.current && entries.some(was => was.file === state.current) && _rapierNotesDocumentBound() && globalThis.RapierNotesFrontMatter?.setCardProperties) {
+				const curEntry = written.index.notes[state.current];
+				if (curEntry && !curEntry.trashed && _rapierNotesModel().isMarkdownNote(state.current)) {
+					const nextOpen = globalThis.RapierNotesFrontMatter.setCardProperties(_rapierSourceText(), {
+						pin: curEntry.pinned === true, color: curEntry.colour || '', section: curEntry.category || '', archive: curEntry.archived === true,
+					});
+					if (nextOpen !== _rapierSourceText()) await _rapierNotesApplyText(nextOpen, 'notes.controls', 'Properties');
+				}
+			}
 			snack.transient = model.life.stepTransient(snack.transient, {type: 'settle', nowMs: performance.now(), ticket: started.effect.ticket, ok: true}).state;
 			const el = snack.el;
 			_rapierNotesSnackHide();
@@ -5337,7 +5380,7 @@ async function _rapierNotesSnackActivate(act) {
 			el?.remove();
 			return;
 		} catch (error) {
-			for (const [f, e] of kept) if (e && state.index.notes[f]) Object.assign(state.index.notes[f], e);
+			for (const [f, e] of kept) if (e && state.index.notes[f]) state.index.notes[f] = e;
 			if (typeof again === 'function') { again(); _rapierNotesRender(); }
 			snack.transient = model.life.stepTransient(snack.transient, {
 				type: 'settle', nowMs: performance.now(), ticket: started.effect.ticket, ok: false, error: String(error?.message || error),
@@ -5777,7 +5820,7 @@ async function _rapierNotesAct(act, arg) {
 	const flight = act === 'pin' ? _rapierNotesPinFlightFrom(files, !every('pinned')) : null;
 	const before = files.map(f => ({ file: f, fields: Object.fromEntries(['archived', 'trashed', 'trashedAt', 'trashDigest', 'trashRevision'].map(key => [key, state.index.notes[f][key]])) }));
 	const whole = files.map(f => [f, structuredClone(state.index.notes[f])]);
-	const retirement = act === 'trash' ? _rapierNotesRetiredAddress.capture() : null;
+	let retirement = act === 'trash' ? _rapierNotesRetiredAddress.capture() : null;
 	const count = files.length === 1 ? '' : ' ' + files.length;
 	let snack = null;
 	if (act === 'pin') { const on = !every('pinned'); for (const e of entries) e.pinned = on; }
@@ -5830,7 +5873,12 @@ async function _rapierNotesAct(act, arg) {
 		try {
 			const T = globalThis.RapierNotesTrash, H = globalThis.RapierNotesIntegrity;
 			if (!T || !H) throw new Error('the Trash model did not load');
-			if (files.includes(state.current)) { await _rapierNotesFlush(); await _rapierNotesBlankDocument(); }
+			if (files.includes(state.current)) {
+				await _rapierNotesFlush();
+				if (retirement && !_rapierNotesRetiredAddress.same(retirement)) retirement = null;
+				_rapierNotesLeaveNote();
+				if (retirement) retirement = {...retirement, current: null};
+			}
 			await _rapierNotesStore.settle();
 			const proofs = [];
 			for (const file of files) proofs.push([file, await H.sha256(new Uint8Array(await (await _rapierNotesStore.file(file)).arrayBuffer()))]);
@@ -5857,8 +5905,18 @@ async function _rapierNotesAct(act, arg) {
 	if (!wash && !flight) _rapierNotesRender();
 	const touchedGroup = ({pin: 'pinned', 'colour-pick': 'colour', 'section-pick': 'section', 'section-new': 'section', archive: 'archiveTrash', trash: 'archiveTrash', restore: 'archiveTrash'})[act];
 	const touches = touchedGroup ? files.map(file => ({id: state.index.notes[file].id, groups: [touchedGroup]})) : [];
+	const writeCardFrontMatter = ['pin', 'colour-pick', 'section-pick', 'section-new', 'archive'].includes(act);
 	try {
-		const written = await _rapierNotesWriteIndex(state.index, state.indexBase, touches);
+		const written = await _rapierNotesWriteIndex(state.index, state.indexBase, touches, {writeFrontMatter: writeCardFrontMatter});
+		if (writeCardFrontMatter && state.current && files.includes(state.current) && _rapierNotesDocumentBound() && globalThis.RapierNotesFrontMatter?.setCardProperties) {
+			const curEntry = written.index.notes[state.current];
+			if (curEntry && !curEntry.trashed && _rapierNotesModel().isMarkdownNote(state.current)) {
+				const nextOpen = globalThis.RapierNotesFrontMatter.setCardProperties(_rapierSourceText(), {
+					pin: curEntry.pinned === true, color: curEntry.colour || '', section: curEntry.category || '', archive: curEntry.archived === true,
+				});
+				if (nextOpen !== _rapierSourceText()) await _rapierNotesApplyText(nextOpen, 'notes.controls', 'Properties');
+			}
+		}
 		if (retirement) _rapierNotesRetiredAddress.retire(retirement, whole.flatMap(([file, before]) => {
 			const entry = written.index.notes[file];
 			return entry?.id === before.id && entry.trashed === true ? [{file, id: before.id,
@@ -6206,38 +6264,87 @@ function _rapierNotesDropIndex(id, place, file) {
 }
 async function _rapierNotesDropSection(file, id, x, y, height) {
 	const state = _rapierNotes, M = _rapierNotesModel();
-	const entry = state.index.notes[file]; if (!entry || id === 'pinned' || id === 'trash') { _rapierNotesRender(); return; }
 	const place = _rapierNotesDropPlace(id, x, y, file, height);
+	if (state.orderOperation) { try { await state.orderOperation.task; } catch (_) {} }
+	const cur = state.index?.notes?.[file]; if (!cur || id === 'pinned' || id === 'trash') { _rapierNotesRender(); return; }
 	const flag = id === 'skills' ? 'skill' : id === 'archive' ? 'archived' : '';
-	const act = id === 'skills' ? 'skill' : id === 'archive' ? 'archive' : '';
-	const one = () => { state.selected.clear(); state.selected.add(file); };
-	if (M.sectionOf(entry, state.index.sections) === 'pinned') {
-		one(); await _rapierNotesAct('pin');
-		if (state.index.notes[file]?.pinned) { _rapierNotesRender(); return; }
-	}
-	for (const [key, undo] of [['trashed', 'restore'], ['archived', 'archive'], ['skill', 'skill'], ['pinned', 'pin']]) {
+	const sec = flag ? '' : id === 'others' ? '' : id;
+	const isFolderMove = !flag && Boolean(_rapierNotesStore.folder?.moveFiles && (_rapierNotesStore.externalVault === true || file.includes('/') || (sec && Object.keys(state.index.notes).some(f => !state.index.notes[f]?.trashed && f.startsWith(sec + '/')))));
+	const prevIndex = _rapierNotesCopyIndex(state.index), was = structuredClone(cur), wasSection = M.sectionOf(was, prevIndex.sections);
+	const groups = new Set();
+	if (wasSection === 'pinned') { cur.pinned = false; groups.add('pinned'); }
+	for (const key of ['trashed', 'archived', 'skill', 'pinned']) {
 		if (key === flag) break;
-		if (!state.index.notes[file]?.[key]) continue;
-		one(); await _rapierNotesAct(undo);
-		if (state.index.notes[file]?.[key]) { _rapierNotesRender(); return; }
+		if (!cur[key]) continue;
+		if (key === 'trashed') { cur.trashed = false; delete cur.trashedAt; delete cur.trashDigest; delete cur.trashRevision; groups.add('archiveTrash'); }
+		else if (key === 'archived') { cur.archived = false; groups.add('archiveTrash'); }
+		else if (key === 'skill') cur.skill = false;
+		else if (key === 'pinned') { cur.pinned = false; groups.add('pinned'); }
 	}
-	if (flag) { if (!state.index.notes[file]?.[flag]) { one(); await _rapierNotesAct(act); } }
-	else {
-		one(); state.dropping = true;
-		try { await _rapierNotesAct('section-pick', id === 'others' ? '' : id); }
-		catch (error) { state.dropping = false; throw error; }
+	if (id === 'archive') {
+		cur.archived = true; cur.trashed = false;
+		delete cur.trashedAt; delete cur.trashDigest; delete cur.trashRevision;
+		groups.add('archiveTrash');
+	} else if (id === 'skills') {
+		cur.skill = true;
+		if (_rapierNotesClosed('skills')) state.index = M.setCollapsed(state.index, 'skills', false);
+	} else if (!isFolderMove) {
+		state.index = M.setCategory(state.index, file, sec);
+		groups.add('section');
 	}
-	if (!state.index.notes[file] || M.sectionOf(state.index.notes[file], state.index.sections) !== id) {
-		state.dropping = false; state.renderAfterDrag = false; _rapierNotesRender(); return;
-	}
+	state.dropping = true;
 	try {
 		_rapierNotesCloseSheet();
-		const at = _rapierNotesDropIndex(id, place, file);
-		try { await _rapierNotesMove(file, at); }
-		catch (error) { showToast('Couldn’t save the new order.', 'error', null, error); }
-	} finally { state.dropping = false; state.renderAfterDrag = false; }
-	if (Number.isFinite(x) && Number.isFinite(y)) state.landing = {file, x, y, at: performance.now()};
-	_rapierNotesRender();
+		const entry = state.index.notes[file];
+		if (!isFolderMove) {
+			if (!entry || M.sectionOf(entry, state.index.sections) !== id) { state.index = prevIndex; return; }
+			M.moveTo(state.index, file, _rapierNotesDropIndex(id, place, file));
+		}
+		const nextEntry = state.index.notes[file];
+		const changed = ['pinned', 'skill', 'category', 'archived', 'trashed', 'trashedAt', 'trashDigest', 'trashRevision', 'order'].filter(key => nextEntry[key] !== was[key]);
+		const writeCardFrontMatter = (nextEntry.pinned === true) !== (was.pinned === true) || (nextEntry.archived === true) !== (was.archived === true) || (nextEntry.category || '') !== (was.category || '') || (nextEntry.order || '') !== (was.order || '');
+		if (changed.length || state.index.collapsed?.skills !== prevIndex.collapsed?.skills || groups.size) {
+			const touches = groups.size ? [{id: was.id, groups: [...groups]}] : [];
+			const written = await _rapierNotesWriteIndex(state.index, state.indexBase, touches, {writeFrontMatter: writeCardFrontMatter});
+			if (writeCardFrontMatter && state.current === file && _rapierNotesDocumentBound() && globalThis.RapierNotesFrontMatter?.setCardProperties) {
+				const curEntry = written.index.notes[file];
+				if (curEntry && !curEntry.trashed && M.isMarkdownNote(file)) {
+					const nextOpen = globalThis.RapierNotesFrontMatter.setCardProperties(_rapierSourceText(), {
+						pin: curEntry.pinned === true, color: curEntry.colour || '', section: curEntry.category || '', archive: curEntry.archived === true,
+					});
+					if (nextOpen !== _rapierSourceText()) await _rapierNotesApplyText(nextOpen, 'notes.controls', 'Properties');
+				}
+			}
+			if (typeof _rapierNotesLibraryTouch === 'function') _rapierNotesLibraryTouch(file);
+			if (was.trashed && !state.index.notes[file]?.trashed) {
+				try { _rapierNotesTake(await _rapierNotesStore.folder.recordHistory({file, id: was.id, reason: 'untrash'})); }
+				catch (error) { console.warn('[rapier] notes history', error); }
+			}
+		}
+		if (isFolderMove) {
+			const leaf = file.slice(file.lastIndexOf('/') + 1), nextFile = sec ? sec + '/' + leaf : leaf;
+			if (nextFile !== file) {
+				const moved = await _rapierNotesStore.folder.moveFiles([[file, nextFile]]);
+				_rapierNotesApplyMoveResult(moved);
+				file = nextFile;
+			}
+			if (!state.index.notes[file] || M.sectionOf(state.index.notes[file], state.index.sections) !== id) return;
+			const at = _rapierNotesDropIndex(id, place, file);
+			try { await _rapierNotesMove(file, at, {writeFrontMatter: true}); }
+			catch (error) { showToast('Couldn’t save the new order.', 'error', null, error); }
+		}
+		_rapierNotesHeadPaint();
+		const nowEntry = state.index.notes[file];
+		const snack = wasSection === id ? null : id === 'archive' ? 'Archived' : id === 'skills' ? 'Moved to Skills' : was.archived && !nowEntry?.archived ? 'Unarchived' : null;
+		if (snack && changed.length) _rapierNotesSnack(snack, [{file, fields: Object.fromEntries(changed.map(key => [key, was[key]]))}]);
+		if (Number.isFinite(x) && Number.isFinite(y)) state.landing = {file, x, y, at: performance.now()};
+	} catch (error) {
+		state.index = prevIndex;
+		showToast('Couldn’t save the change.', 'error', null, error);
+	} finally {
+		state.dropping = false; state.renderAfterDrag = false;
+		_rapierNotesRender();
+	}
 }
 function _rapierNotesPlace(grid, file, x, y, height, keep = -1) {
 	const L = _rapierNotesWindowModel(), state = _rapierNotes;
@@ -6385,7 +6492,7 @@ async function _rapierNotesPointerUp(evt, cancelled = false) {
 		const shown = [...grid.children].filter(c => c.classList.contains('rapier-notes-card')).map(c => c.dataset.notesFile);
 		const at = _rapierNotesPlaceAmong(drag.file, shown);
 		if (at >= 0) {
-			try { await _rapierNotesMove(drag.file, at); }
+			try { await _rapierNotesMove(drag.file, at, {writeFrontMatter: true}); }
 			catch (error) { showToast('Couldn’t save the new order.', 'error', null, error); _rapierNotesRender(); return; }
 		}
 		if (!deferred) return;
@@ -6741,44 +6848,13 @@ async function _rapierNotesImportFiles(files, source) {
 		await recordFile(file.name, file.bytes);
 		backupSavedFiles++;
 	}
-	await _rapierNotesStore.historyCommit(async () => {
-	const keepHistoryProof = async (past, bytes) => {
-		const created = await _rapierNotesStore.writeHistory(past, bytes, {immutable: true});
-		if (created && record) record = await Receipt.verifyImportHistory(record,
-			[{file: 'history/' + past, bytes, actual: await _rapierNotesStore.readHistory(past)}]);
-	};
-	for (const file of backupFiles) {
-		if (/^imports\/[^/\\]+\.json$/.test(file?.name || '') && file.bytes) continue;
-		if (/^attachments\/[^/\\]+$/.test(file?.name || '') && file.bytes) continue;
-		if (/^audio\/(.+)$/.exec(file?.name || '')?.[1] && file.bytes) continue;
-		if (/^thumbs\/[^/\\]+$/.test(file?.name || '') && file.bytes) continue;
-		const past = /^history\/((?:texts|blobs|manifests)\/[^/]+)$/.exec(file?.name || '')?.[1];
-		if (M.isNoteFile(file.sourcePath)) continue;
-		if (!past || !file.bytes) { if (file?.name) unplaced++; continue; }
-		try {
-			if (past.startsWith('manifests/')) {
-				const H = globalThis.RapierNotesHistory;
-				const noteId = /^manifests\/(.+)\.json$/.exec(past)?.[1]?.replace('!', ':');
-				if (await _rapierNotesStore.readHistory(past) != null) { pastKept++; continue; }
-				if (!H?.materialize) throw new Error('the module that verifies a restored past did not load');
-				const restored = H.parseManifest(file.bytes, {noteId, now: Date.now()});
-				const checked = new Set();
-				for (const version of restored.versions) if (!checked.has(version.hash)) {
-					await H.materialize(restored, version.id, name => _rapierNotesStore.readHistory(name));
-					checked.add(version.hash);
-				}
-				await keepHistoryProof(past, file.bytes);
-				continue;
-			}
-			await keepHistoryProof(past, file.bytes);
-		} catch (error) {
-			if (past.startsWith('manifests/')) {
-				pastFailed++;
-			} else pastObjectsFailed++;
-			pastWhy = pastWhy || String(error?.message || error);
-		}
-	}
-	});
+	const restoredHistory = await _rapierNotesStore.folder.restoreHistory(backupFiles);
+	pastKept += restoredHistory.pastKept;
+	pastFailed += restoredHistory.pastFailed;
+	unplaced += restoredHistory.unplaced;
+	pastObjectsFailed += restoredHistory.pastObjectsFailed;
+	pastWhy = pastWhy || restoredHistory.pastWhy;
+	if (restoredHistory.created.length && record) record = await Receipt.verifyImportHistory(record, restoredHistory.created);
 	if (record && backupFiles.some(file => /^history\//.test(file.name))) await saveReceipt();
 	for (const note of notes) {
 		if (note.exactBackup || M.isCodeFile(note.file)) continue;
@@ -7391,6 +7467,9 @@ async function _rapierNotesBackup() {
 
 function _rapierNotesBarRoom() {
 	const state = _rapierNotes, scroll = state.scroll; if (!scroll) return;
+	const headEl = state.surface?.querySelector('.rapier-notes-head');
+	if (headEl) state.surface.style.setProperty('--notes-head-live-h', headEl.offsetHeight + 'px');
+	if (state.find && !state.find.hidden) state.surface.style.setProperty('--notes-find-live-h', state.find.offsetHeight + 'px');
 	const box = el => (el && !el.hidden ? el.getBoundingClientRect().height : 0);
 	const want = Math.round(box(state.find) + box(document.getElementById('rapier-notes-filters')) + box(state.addsBar));
 	const was = state.barRoom || 0;
@@ -7510,6 +7589,7 @@ async function _rapierNotesDiscardUnseen(file) {
 	} catch (error) { showToast('Couldn’t remove the empty note.', 'error', null, error); }
 }
 let _rapierNotesCatcher = null;
+let _rapierNotesNativeWords = '';
 const RAPIER_NOTES_OPENING_PREFIX = 'rapier-notes-opening:';
 function _rapierNotesCatchKeep(held) {
 	if (held.stale) return false;
@@ -7548,7 +7628,7 @@ function _rapierNotesCatchBegin(record = null, serial = null) {
 	const box = document.createElement('textarea');
 	box.className = 'sr-only'; box.tabIndex = -1; box.setAttribute('aria-hidden', 'true'); box.setAttribute('autocomplete', 'off');
 	record ||= {version: 1, request: crypto.randomUUID(), store: _rapierNotesPending.kind(), text: ''};
-	box.value = record.text;
+	box.value = record.text + _rapierNotesNativeWords; _rapierNotesNativeWords = '';
 	document.body.appendChild(box);
 	try { box.focus({preventScroll: true}); } catch (_) {}
 	const held = {box, record, key: RAPIER_NOTES_OPENING_PREFIX + record.request, serial, late: '', arrived: false};
@@ -7738,14 +7818,45 @@ function _rapierNotesJump(id) {
 	const target = head && head.tagName === 'BUTTON' && !head.hidden ? head : section.querySelector('.rapier-notes-card') || state.surface;
 	target.focus({preventScroll: true});
 }
+function _rapierNotesProjectedScrollHeight() {
+	const state = _rapierNotes, scroll = state.scroll;
+	if (!scroll) return {height: 0, complete: true};
+	let extra = 0;
+	for (const [id, win] of Object.entries(state.windows)) {
+		const m = win?.masonry, grid = state.grids[id];
+		if (!m || !grid || grid.parentElement?.hidden || m.next <= 0 || m.next >= m.items.length || m.extent <= 0) continue;
+		extra += (m.extent / m.next) * (m.items.length - m.next);
+	}
+	return {height: scroll.scrollHeight + extra, complete: extra === 0};
+}
 function _rapierNotesFabTrack() {
 	const state = _rapierNotes, fab = state.fab, scroll = state.scroll; if (!fab || !scroll || !state.open) return;
 	const surface = state.surface.getBoundingClientRect(), head = state.surface.querySelector('.rapier-notes-head').getBoundingClientRect();
 	const filters = document.getElementById('rapier-notes-filters');
 	const barH = (state.find?.hidden ? 0 : state.find.getBoundingClientRect().height) + (state.addsBar?.hidden ? 0 : state.addsBar.getBoundingClientRect().height) + (filters && !filters.hidden ? filters.getBoundingClientRect().height : 0) + (state.reorderBar && !state.reorderBar.hidden ? state.reorderBar.getBoundingClientRect().height : 0);
 	const trackTop = head.height + barH + 16, trackBottom = surface.height - 60 - 16;
-	const range = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
-	const fraction = range ? Math.min(1, Math.max(0, scroll.scrollTop / range)) : 0;
+	const st = scroll.scrollTop, actualRange = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
+	const projected = _rapierNotesProjectedScrollHeight(), projectedRange = Math.max(0, projected.height - scroll.clientHeight);
+	const raw = projectedRange ? Math.min(1, Math.max(0, st / projectedRange)) : 0;
+	let fraction = raw;
+	if (state.fabDrag) {
+		state.fabProgress = null;
+	} else if (st <= 0) {
+		fraction = 0;
+		state.fabProgress = {top: 0, dir: 0, fraction: 0};
+	} else if (projected.complete && actualRange > 0 && st >= actualRange - 1) {
+		fraction = 1;
+		state.fabProgress = {top: st, dir: 1, fraction: 1};
+	} else if (state.fabProgress) {
+		const prev = state.fabProgress;
+		const dir = st > prev.top + 0.5 ? 1 : st < prev.top - 0.5 ? -1 : prev.dir;
+		if (dir > 0 && prev.dir >= 0) fraction = Math.max(prev.fraction, raw);
+		else if (dir < 0 && prev.dir <= 0) fraction = Math.min(prev.fraction, raw);
+		else if (dir === 0) fraction = prev.fraction;
+		state.fabProgress = {top: st, dir, fraction};
+	} else {
+		state.fabProgress = {top: st, dir: 0, fraction};
+	}
 	fab.style.top = Math.round(trackTop + fraction * Math.max(0, trackBottom - trackTop)) + 'px';
 	fab.dataset.notesTrack = trackTop + ',' + trackBottom;
 }
@@ -9010,10 +9121,10 @@ async function _rapierNotesRequestRole() {
 		else showToast('Open Settings > Apps > Default apps > Notes.', 'info');
 	} catch (error) { showToast('Couldn’t set the notes app.', 'error', null, error); }
 }
-function _rapierNotesInstall() {
-	if (globalThis.RapierBenchSession?.active === true) return;
-	_rapierNotesShowDoors();
-	_rapierNotesSyncBoxWear();
+let _rapierNotesControlsBound = false;
+function _rapierNotesBindControls() {
+	if (_rapierNotesControlsBound || globalThis.RapierBenchSession?.active === true) return;
+	_rapierNotesControlsBound = true;
 	document.addEventListener('dragover', evt => {
 		const state = _rapierNotes;
 		if (state.open && state.index && !state.query && !Object.keys(state.index.notes).length && evt.target?.closest?.('#rapier-notes-surface') &&
@@ -9040,6 +9151,12 @@ function _rapierNotesInstall() {
 		if (evt.target.closest?.('#btn-notes-back') && _rapierIsNoteDocument()) { void _rapierLeaveNoteDocument(); return; }
 		void (evt.target.closest?.('#btn-notes-back') ? _rapierNotesBackFromNote() : _rapierNotesOpen());
 	});
+}
+function _rapierNotesInstall() {
+	if (globalThis.RapierBenchSession?.active === true) return;
+	_rapierNotesBindControls();
+	try { _rapierNotesShowDoors(); } catch (_) {}
+	try { _rapierNotesSyncBoxWear(); } catch (_) {}
 	try {
 		const born = /^#n\/([^/]+)/.exec(RAPIER_NOTES_URL_AT_BIRTH);
 		const booted = typeof _rapierBootFactsPublished !== 'undefined' ? _rapierBootFactsPublished : Promise.resolve();
@@ -9082,7 +9199,8 @@ function _rapierNotesInstall() {
 		} else _rapierNotesStartClass(false);
 	} catch (_) { _rapierNotesStartClass(false); }
 }
-_rapierBootFactsPublished.then(_rapierNotesInstall);
+_rapierNotesBindControls();
+_rapierBootFactsPublished.then(_rapierNotesInstall, () => _rapierNotesInstall());
 
 globalThis.rapierNotesStart = function rapierNotesStart(kind, captureToken = null) {
 	const run = _rapierNotes.captureChain.catch(() => {}).then(() => _rapierNotesCapture(kind, captureToken));
@@ -9111,6 +9229,32 @@ globalThis.rapierNotesWidgetOpen = function rapierNotesWidgetOpen(file, id = nul
 		} catch (error) { showToast('Couldn’t open this note.', 'error'); return false; }
 	});
 	_rapierNotes.captureChain = run; return run;
+};
+function _rapierNotesNativeInsert(text, back) {
+	const editor = document.getElementById('editor-blocks'), at = document.activeElement;
+	if (!editor || !(at instanceof Element) || !editor.contains(at)) return false;
+	for (let i = 0; i < back; i++) document.execCommand('delete');
+	text.replace(/\r\n?/g, '\n').split('\n').forEach((line, i) => {
+		if (i) document.execCommand('insertParagraph');
+		if (line) document.execCommand('insertText', false, line);
+	});
+	return true;
+}
+globalThis.rapierNotesNativeText = function rapierNotesNativeText(text, back = 0, end = false) {
+	text = String(text || ''); back = Math.max(0, Math.trunc(Number(back) || 0));
+	const cut = value => { const chars = Array.from(value); return chars.slice(0, Math.max(0, chars.length - back)).join(''); };
+	const held = _rapierNotesCatcher, catching = held && !held.stale && !held.arrived;
+	if (end) {
+		const words = _rapierNotesNativeWords;
+		if (words && catching) { held.box.value += words; held.keep(); _rapierNotesNativeWords = ''; return 'catcher'; }
+		if (words && _rapierNotesNativeInsert(words, 0)) { _rapierNotesNativeWords = ''; return 'note'; }
+		return words ? 'waiting' : 'none';
+	}
+	if (catching) { held.box.value = cut(held.box.value) + text; held.keep(); return 'catcher'; }
+	if (held && !held.stale && held.arrived && !held.delivering && (!back || held.late)) { held.late = cut(held.late) + text; held.keep(); return 'late'; }
+	if (!_rapierNotesNativeWords && _rapierNotesNativeInsert(text, back)) return 'note';
+	_rapierNotesNativeWords = cut(_rapierNotesNativeWords) + text;
+	return 'waiting';
 };
 async function _rapierOpenSharedTextInEditor(host, items) {
 	if (typeof _rapierDrawClose === 'function' && typeof _rapierDrawShown === 'function' && _rapierDrawShown() &&
@@ -9451,3 +9595,5 @@ function _rapierIsolationHolds(node) {
 	const record = (_rapierDialogRuntime.baseline || []).find(row => row.node === node);
 	return !!record && record.inert === false;
 }
+
+if (typeof window !== 'undefined') window.addEventListener('resize', () => { if (_rapierNotes?.open) { _rapierNotes.sizes?.clear?.(); _rapierNotesBarRoom(); _rapierNotesRender(); } });

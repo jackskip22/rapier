@@ -15,9 +15,10 @@ import {coarseDeviceLabel, HISTORY_CAPS, HISTORY_PROVIDERS} from './sync-history
 import {beginShareConsent, isShareReturn, finishShareConsent, SHARE_CHANNEL} from './onedrive-share-consent.mjs';
 import {qrMatrix, qrSvg, encodeJoinPayload, decodeJoinPayload} from './qr-code.mjs';
 import {detectBrowserBlock} from './provider-http.mjs';
+import {readICloudNotes, icloudReadStore} from './sync-icloud-read.mjs';
 export {readSyncState, readSyncStateFrozen, PLAIN_DETAIL, createPlainKeySession, KEY_PLAIN_PROVIDERS, KEY_PLAIN_LABELS, plainCorsRule,
 	createPlainFolderSession, createFolderPlainStore,
 	createPlainCompanionSession, createPlainRelay, createProviderSession, providerGate, PROVIDERS, OTHER_PROVIDERS, isOtherProvider,
 	providerUsesSignIn, openDrivePicker, pickerRegistered, DRIVE_PICKER, createDeviceStorage, createRememberedDevice, deviceLabel, conflictWhenWords, formatConflictSource, pendingSyncWords, uploadProgressWords, windowsProviderGate, OTHER_SYNC, WEB_SYNC_PRO, SYNC_UNAVAILABLE, syncAvailability, createWindowsPlainFetch, createWindowsFolderPicker,
 	ensureCloudflareSyncWorker, listCloudflareAccounts, coarseDeviceLabel, HISTORY_CAPS, HISTORY_PROVIDERS, qrMatrix, qrSvg, encodeJoinPayload, decodeJoinPayload,
-	beginShareConsent, isShareReturn, finishShareConsent, SHARE_CHANNEL, detectBrowserBlock};
+	beginShareConsent, isShareReturn, finishShareConsent, SHARE_CHANNEL, detectBrowserBlock, readICloudNotes, icloudReadStore};

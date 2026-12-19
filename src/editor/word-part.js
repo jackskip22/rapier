@@ -1,30 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 function _rapierEnsureDocxOverlay() {
-	let dlg = document.getElementById('docx-plugin-overlay');
-	if (dlg || typeof document.createElement !== 'function') return dlg;
-	const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text; return el; };
-	dlg = make('dialog', 'settings-overlay restore-modal-overlay');
-	dlg.id = 'docx-plugin-overlay'; dlg.inert = true; dlg.setAttribute('aria-hidden', 'true');
-	dlg.setAttribute('role', 'alertdialog'); dlg.setAttribute('aria-labelledby', 'docx-plugin-title'); dlg.setAttribute('aria-describedby', 'docx-plugin-description');
-	const panel = make('div', 'settings-panel rapier-pop'), body = make('div', 'settings-panel__body');
-	panel.setAttribute('style', 'max-width:440px; margin:auto;');
-	const title = make('div', 'settings-section__title', 'DOCX export portability');
-	title.id = 'docx-plugin-title'; title.setAttribute('style', 'font-size:16px; margin-bottom:var(--space-3)');
-	const desc = make('p', '', ''); desc.id = 'docx-plugin-description'; desc.setAttribute('style', 'margin:0 0 var(--space-3); line-height:1.5;');
-	const error = make('p', '', ''); error.id = 'docx-plugin-error'; error.hidden = true;
-	error.setAttribute('role', 'alert'); error.setAttribute('aria-live', 'assertive');
-	error.setAttribute('style', 'margin:0 0 var(--space-4); color:var(--color-error); font-size:13px; line-height:1.5;');
-	const row = make('div', 'settings-action-row'); row.id = 'docx-warning-row'; row.hidden = true; row.setAttribute('data-pop-row', '');
-	const cont = make('button', 'settings-action-btn', 'continue'); cont.type = 'button'; cont.setAttribute('data-pop', 'affirm'); cont.setAttribute('data-action', 'docx-warning-continue');
-	const cancel = make('button', 'settings-action-btn', 'cancel'); cancel.type = 'button'; cancel.setAttribute('data-pop', 'cancel'); cancel.setAttribute('data-action', 'docx-warning-cancel');
-	row.append(cont, cancel);
-	body.append(title, desc, error, row); panel.append(body); dlg.append(panel);
-	dlg.addEventListener('click', event => { if (event.target === dlg) _rapierUiDocx.dismiss(); });
-	document.body.append(dlg);
+	const dlg = _rapierPopPrompt('docx', () => _rapierUiDocx.dismiss());
 	const refs = _rapierUi?.refs;
-	if (refs) {
-		refs.docxOverlay = dlg; refs.docxTitle = title; refs.docxDescription = desc;
-		refs.docxError = error; refs.docxWarningRow = row;
+	if (dlg && refs) {
+		refs.docxOverlay = dlg;
+		refs.docxTitle = document.getElementById('docx-plugin-title');
+		refs.docxDescription = document.getElementById('docx-plugin-description');
+		refs.docxError = document.getElementById('docx-plugin-error');
+		refs.docxWarningRow = document.getElementById('docx-warning-row');
 	}
 	return dlg;
 }
@@ -113,9 +96,9 @@ async function _rapierBuildDocxHtml(context) {
 	}
 	const plan = _rapierRenderModule('render-print')._rapierWillSentinelPlan(context.canonical, context.metadata.docKind);
 	const willTokens = plan ? plan.markers.map((_, index) => plan.sentinel + index + RAPIER_WILL_SENTINEL_MARK) : [];
-	const work = context.work, renderer = work ? _rapierRenderModule('render-markdown') : null;
+	const work = context.work, renderMod = _rapierRenderModule('render-markdown'), renderer = work ? renderMod : null;
 	const semanticRoot = plan
-		? work ? await renderer._rapierRenderSemanticRootAsync(plan.canonical, context.metadata, {work, authoredTableDirection: true}) : _rapierRenderModule('render-markdown')._rapierRenderSemanticRoot(plan.canonical, context.metadata, {authoredTableDirection: true})
+		? typeof renderMod?._rapierRenderSemanticRootAsync === 'function' ? await renderMod._rapierRenderSemanticRootAsync(plan.canonical, context.metadata, {work, authoredTableDirection: true, parseWork: !work}) : renderMod._rapierRenderSemanticRoot(plan.canonical, context.metadata, {authoredTableDirection: true})
 		: work ? await renderer._rapierCloneRootAsync(context.semanticRoot, work) : context.semanticRoot.cloneNode(true);
 	if (plan) await globalThis.RapierEmbeddedImages.materialize(semanticRoot, plan.canonical, null, {signal: work?.signal, work});
 	if (plan) await _rapierDocumentObjects.materialize(plan.canonical, {root: semanticRoot, signal: work?.signal, strict: true});

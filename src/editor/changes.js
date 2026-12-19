@@ -6,7 +6,7 @@
   let documentId = '', revision = -1, generation = -1, places = [], seen = {keys: new Set(), spans: []};
   let comparison = null, snapshot = null, seenRoot = null, seenKey = {text: null, key: ''};
   let active = null, dirty = true, timer = 0, frame = 0, ticket = 0, viewTicket = 0, running = null, typingUntil = 0;
-  let presenceValue = null, hold = null, swallowedClick = null;
+  let presenceValue = null, hold = null, swallowedClick = null, lastRefresh = null, seenEpoch = 0;
   const marks = new Map();
   const layer = document.createElement('div');
   layer.className = 'rapier-changes-layer';
@@ -71,7 +71,7 @@
       else spans.push({...span});
     }
     combined.spans = spans;
-    seen = combined;
+    seen = combined; seenEpoch++;
     try { localStorage.setItem(prefix + documentId, JSON.stringify({keys: [...combined.keys], spans})); } catch (_) {}
   }
   function groupKey(act) {
@@ -99,7 +99,7 @@
   }
   function reset() {
     ticket++; close(); clearTimeout(timer); timer = 0; running = null;
-    documentId = identity(); revision = generation = -1; seen = stored(documentId); places = []; comparison = snapshot = seenRoot = null;
+    documentId = identity(); revision = generation = -1; seen = stored(documentId); seenEpoch++; places = []; comparison = snapshot = seenRoot = lastRefresh = null;
     dirty = true; presenceValue = null;
     for (const mark of marks.values()) mark.remove();
     marks.clear(); away.toggleAttribute('hidden', true); edge.toggleAttribute('hidden', true);
@@ -251,6 +251,111 @@
     const valid = () => run === ticket && id === identity() && rev === rapier.revision.settled && gen === rapier.revision.generation && !busy();
     running = (async () => {
       const records = rapier.undo.ledger.slice();
+      const metadata = _rapierDocumentMetadata();
+      const earliestRevision = rapier.undo.earliestRevision, earliestRoot = _rapierUndoEarliestHash();
+      const currentSeen = rapier.review?.seen, currentSeenText = currentSeen ? _rapierReviewText(currentSeen) : null;
+      const liveActive = _rapierLive.active();
+      const who = (liveActive ? '1:' : '0:') + String((liveActive ? _rapierLive.author()?.id : (typeof _rapierLocalAuthor === 'function' ? _rapierLocalAuthor().id : 'local')) || '');
+      const hasWordReview = rapier.document.source.contains('<!-- rapier-word:v1\n');
+      const sourceRootId = typeof rapier.document.source?.rootId === 'string' ? rapier.document.source.rootId : null;
+      const tryFastOwn = () => {
+        const prev = lastRefresh;
+        if (!prev || prev.documentId !== id || prev.docKind !== metadata?.docKind || prev.filename !== metadata?.filename ||
+          prev.codeLang !== (rapier.document.codeLang || '') || prev.earliestRevision !== earliestRevision ||
+          prev.earliestRoot !== earliestRoot || prev.seenRef !== currentSeen || prev.seenText !== currentSeenText ||
+          prev.who !== who || prev.hasWordReview || hasWordReview || records.length <= prev.records.length) return null;
+        for (let i = 0; i < prev.records.length; i++) if (records[i] !== prev.records[i]) return null;
+        let prior = prev.revision, expectedRoot = prev.sourceRootId, hasReversion = false;
+        const addedIds = new Set();
+        for (let i = prev.records.length; i < records.length; i++) {
+          const r = records[i], tx = r?.transaction, actor = tx?.actor;
+          if (!tx || typeof tx.id !== 'string' || !tx.id || prev.txIds.has(tx.id) || addedIds.has(tx.id)) return null;
+          if (!actor || actor.kind !== 'human' || otherAuthor(actor)) return null;
+          if (!Number.isSafeInteger(tx.baseRevision) || !Number.isSafeInteger(tx.revision) ||
+            tx.baseRevision !== prior || tx.revision !== prior + 1) return null;
+          if (tx.operation === 'document.restore-change' || tx.operation === 'document.retire-image') return null;
+          if (!(tx.createdAt === null || (Number.isSafeInteger(tx.createdAt) && tx.createdAt >= 0))) return null;
+          if (tx.turnId != null && (typeof tx.turnId !== 'string' || !tx.turnId || tx.turnId.length > 160)) return null;
+          if (r.metadata != null && (typeof r.metadata !== 'object' ||
+            Object.values(r.metadata).some(pair => pair?.before !== pair?.after))) return null;
+          const isRev = !!(tx.reverts || tx.reapplies || tx.sourceTransactionId || tx.sourceTransactionIds?.length);
+          if (isRev) {
+            if (r.splices !== undefined && !Array.isArray(r.splices)) return null;
+            const refs = [tx.reverts, tx.reapplies, tx.sourceTransactionId, ...(Array.isArray(tx.sourceTransactionIds) ? tx.sourceTransactionIds : [])].filter(Boolean);
+            if (!refs.length || refs.some(refId => typeof refId !== 'string' || (!prev.txIds.has(refId) && !addedIds.has(refId)))) return null;
+          } else {
+            if (!Array.isArray(r.splices) || !r.splices.length || Object.hasOwn(r, 'authored')) return null;
+          }
+          const hashed = Object.hasOwn(r, 'beforeHash') || Object.hasOwn(r, 'afterHash');
+          if (hashed) {
+            if (typeof r.beforeHash !== 'string' || typeof r.afterHash !== 'string') return null;
+            if (expectedRoot !== null && r.beforeHash !== expectedRoot) return null;
+            if (Array.isArray(r.splices) && (r.splices.length ? r.beforeHash === r.afterHash : r.beforeHash !== r.afterHash)) return null;
+            expectedRoot = r.afterHash;
+          } else expectedRoot = null;
+          if (isRev) hasReversion = true;
+          addedIds.add(tx.id);
+          prior = tx.revision;
+        }
+        if (prior !== rev || (expectedRoot !== null && sourceRootId !== null && expectedRoot !== sourceRootId)) return null;
+        if (!prev.others && currentSeenText == null) {
+          const nextTxIds = new Set(prev.txIds);
+          for (const tid of addedIds) nextTxIds.add(tid);
+          return {nextPlaces: [], nextTxIds};
+        }
+        if (!prev.others && currentSeenText != null && prev.ownCompleteMatchesSeen && (!hasReversion || !prev.hasPictures)) {
+          const nextTxIds = new Set(prev.txIds);
+          for (const tid of addedIds) nextTxIds.add(tid);
+          return {nextPlaces: [], nextTxIds};
+        }
+        if (prev.others && prev.canShiftPlaces && !hasReversion && prev.seenEpoch === seenEpoch) {
+          if (!places.length) {
+            const nextTxIds = new Set(prev.txIds);
+            for (const tid of addedIds) nextTxIds.add(tid);
+            return {nextPlaces: [], nextTxIds};
+          }
+          if (metadata?.docKind !== 'markdown' || !Array.isArray(rapier.document.blocks)) return null;
+          const shifted = places.map(place => ({from: place.from, to: place.to, place}));
+          for (let i = prev.records.length; i < records.length; i++) {
+            for (const splice of records[i].splices) {
+              const sEnd = splice.pos + splice.removed.length, delta = splice.inserted.length - splice.removed.length;
+              for (let j = 0; j < shifted.length; j++) {
+                const item = shifted[j];
+                if (sEnd < item.from) { item.from += delta; item.to += delta; }
+                else if (splice.pos > item.to) continue;
+                else return null;
+              }
+            }
+          }
+          const wantedIds = new Set(shifted.map(item => item.place.blockId));
+          const liveBlocks = new Map();
+          for (let i = 0; i < rapier.document.blocks.length; i++) {
+            const b = rapier.document.blocks[i];
+            if (wantedIds.has(b.id)) liveBlocks.set(b.id, b);
+          }
+          if (liveBlocks.size !== wantedIds.size) return null;
+          const spans = _rapierExcerptCanonicalBlockSpans([...wantedIds]);
+          for (let j = 0; j < shifted.length; j++) {
+            const item = shifted[j], b = liveBlocks.get(item.place.blockId), sp = spans.get(item.place.blockId);
+            if (!b || !sp || b.raw !== item.place.current || sp.start !== item.from || sp.end !== item.to) return null;
+          }
+          const nextTxIds = new Set(prev.txIds);
+          for (const tid of addedIds) nextTxIds.add(tid);
+          const nextPlaces = shifted.map(({from, to, place}) => from === place.from && to === place.to ? place : {...place, from, to});
+          return {nextPlaces, nextTxIds};
+        }
+        return null;
+      };
+      const fast = tryFastOwn();
+      if (fast) {
+        if (!valid()) { dirty = true; schedule(); return {ok: false, reason: 'document_changed'}; }
+        snapshot = null;
+        places = fast.nextPlaces;
+        revision = rev; generation = gen; seenRoot = currentSeen; dirty = false;
+        lastRefresh = {...lastRefresh, revision: rev, generation: gen, records, txIds: fast.nextTxIds, sourceRootId, seenEpoch};
+        if (active && (!places.some(place => place.key === active.key) || active.revision !== rev)) close();
+        renderMarks(); return summary();
+      }
       const source = _rapierSourceText();
       let blocks = null;
       const blockRows = () => blocks ||= rapier.document.docKind !== 'markdown' ? [{id: null, raw: source, from: 0, to: source.length}] : (() => {
@@ -259,23 +364,31 @@
           id: block.id, raw: block.raw, from: spans.get(block.id)?.start, to: spans.get(block.id)?.end,
         })).filter(block => Number.isSafeInteger(block.from) && Number.isSafeInteger(block.to));
       })();
-      const input = {source, records, revision: rev, earliestRevision: rapier.undo.earliestRevision, earliestRoot: _rapierUndoEarliestHash(),
-        metadata: _rapierDocumentMetadata()};
+      const input = {source, records, revision: rev, earliestRevision, earliestRoot, metadata};
       const others = records.some(record => otherAuthor(record.transaction?.actor));
       const projected = globalThis.RapierLedger.historyPlaces(input, others ? blockRows() : []);
       if (!projected.ok) return projected;
-      const hasWordReview = rapier.document.source.contains('<!-- rapier-word:v1\n');
       if (hasWordReview && !globalThis.RapierDocxImport && typeof RapierParts !== 'undefined') await RapierParts.need('word');
       const word = hasWordReview ? globalThis.RapierDocxImport.wordReview(source) : {body: source, changes: []};
       const fallback = await snapshotPlaces(input, blockRows, id, rev, gen, others ? null : projected), next = fallback.places.filter(place => place.from < word.body.length);
+      const bodyBlocks = blockRows().filter(block => block.from < word.body.length);
       for (const row of word.changes) {
-        const block = blockRows().find(block => block.from <= row.from && row.from < block.to)
-          || blockRows().find(block => block.from >= row.from) || blockRows().filter(block => block.from < word.body.length).at(-1);
-        if (!block) continue;
+        const joinsNext = block => row.from === block.to && row.to > block.to &&
+          (Boolean(row.before) || !bodyBlocks.some(other => other.from > block.to && other.from < row.to));
+        const first = bodyBlocks.find(block => block.from <= row.from && (row.from < block.to || joinsNext(block)))
+          || bodyBlocks.find(block => block.from >= row.from) || bodyBlocks.at(-1);
+        if (!first) continue;
+        const pureGap = row.from === first.to && !bodyBlocks.some(other => other.from > first.to && other.from < row.to);
+        const last = row.to > first.to
+          ? bodyBlocks.filter(block => pureGap ? block.from <= row.to : block.from < row.to).at(-1) || first
+          : first;
+        const spanFrom = first.from, spanTo = last.to, spanRaw = word.body.slice(spanFrom, spanTo);
+        const head = row.from > spanFrom ? word.body.slice(spanFrom, row.from) : '';
+        const tail = row.to < spanTo ? word.body.slice(row.to, spanTo) : '';
         next.push({kind: 'text', key: JSON.stringify(['word', row.id]), wordId: row.id,
-          blockId: block.id, from: block.from, to: block.to, displayAfter: [row.from, row.to],
-          before: source.slice(block.from, row.from) + row.before + source.slice(row.to, block.to),
-          after: block.raw, current: block.raw, actor: {kind: 'human', name: row.author},
+          blockId: first.id, from: spanFrom, to: spanTo, displayAfter: [row.from, row.to],
+          before: head + row.before + tail,
+          after: spanRaw, current: spanRaw, actor: {kind: 'human', name: row.author},
           createdAt: row.date ? Date.parse(row.date) : null});
       }
       if (!valid()) { dirty = true; schedule(); return {ok: false, reason: 'document_changed'}; }
@@ -323,7 +436,22 @@
         return !imageOnlyBlocks.get(place.blockId);
       }), ...drawing]
         .sort((a, b) => a.from - b.from || (a.createdAt || 0) - (b.createdAt || 0) || a.key.localeCompare(b.key));
-      revision = rev; generation = gen; seenRoot = rapier.review?.seen; dirty = false;
+      revision = rev; generation = gen; seenRoot = currentSeen; dirty = false;
+      const ownCompleteMatchesSeen = !others && currentSeenText != null && projected.complete &&
+        projected.acts.length === records.length &&
+        projected.acts.every(act => act.operation !== 'document.restore-change') &&
+        (currentSeenText === source || projected.initialSource === currentSeenText);
+      lastRefresh = {
+        documentId: id, revision: rev, generation: gen, records,
+        txIds: new Set(records.map(r => r?.transaction?.id).filter(Boolean)),
+        earliestRevision, earliestRoot, docKind: metadata?.docKind, filename: metadata?.filename,
+        codeLang: rapier.document.codeLang || '', seenRef: currentSeen, seenText: currentSeenText,
+        seenEpoch, who, hasWordReview, others, ownCompleteMatchesSeen,
+        hasPictures: projected.acts.length !== records.length,
+        canShiftPlaces: !hasWordReview && snapshot === null && currentSeenText == null &&
+          places.every(place => place.kind === 'text' && place.wordId == null && !place.diffIds),
+        sourceRootId,
+      };
       if (active && (!places.some(place => place.key === active.key) || active.revision !== rev)) close();
       renderMarks(); return summary();
     })().catch(error => {
@@ -716,7 +844,7 @@
   window.visualViewport?.addEventListener('resize', scheduleLocate, {passive: true});
   window.addEventListener('storage', event => {
     if (event.key !== prefix + documentId) return;
-    seen = stored(documentId); if (active && isSeen(active.place)) close(); renderMarks();
+    seen = stored(documentId); seenEpoch++; if (active && isSeen(active.place)) close(); renderMarks();
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(); else close(); });
   const settings = document.getElementById('settings-overlay');

@@ -140,7 +140,7 @@ export const DOOR_ERROR_CODES = values(
   'note_fields_invalid', 'note_required', 'notes_act_not_owned', 'notes_act_unavailable', 'notes_changed',
   'notes_controls_unavailable', 'notes_cursor_wrong_kind', 'notes_cursor_wrong_query', 'notes_cursor_wrong_version',
   'notes_destination_changed', 'notes_device_folder_unreachable', 'notes_fields_too_large', 'notes_folder_unreadable',
-  'notes_grant_revoked', 'notes_history_unavailable', 'notes_marker_invalid', 'notes_not_configured', 'notes_not_found',
+  'notes_grant_revoked', 'notes_history_unavailable', 'notes_library_too_large', 'notes_marker_invalid', 'notes_not_configured', 'notes_not_found',
   'notes_not_read', 'notes_open', 'notes_open_currentness_unconfirmed', 'notes_open_unavailable', 'notes_open_unconfirmed',
   'notes_place_invalid', 'notes_provider_unsupported', 'notes_read_required', 'notes_reference_invalid',
   'notes_reference_required', 'notes_reminder_app_only', 'notes_search_incomplete', 'notes_selector', 'notes_set_unconfirmed',
@@ -158,7 +158,7 @@ export const DOOR_ERROR_CODES = values(
   'publication_empty', 'publication_length', 'publication_timeout', 'publication_too_large', 'publication_utf8',
   'query_invalid', 'query_required', 'range_invalid', 'range_splits_character', 'read_kind_mismatch', 'read_selector_conflict',
   'read_snapshot_changed', 'read_target_ambiguous', 'recipe_invalid', 'reference_missing', 'refraction_render_unavailable',
-  'replay_failed', 'representation_unknown', 'result_budget', 'result_over_budget', 'retained_history_limited',
+  'replay_failed', 'replay_limit', 'representation_unknown', 'result_budget', 'result_over_budget', 'retained_history_limited',
   'return_envelopes_full', 'return_read_uses_start_and_limit', 'return_unavailable', 'reveal_unavailable', 'revision_changed',
   'revision_format', 'revision_unavailable', 'revision_unknown', 'route_unavailable', 'save_refused', 'save_unavailable',
   'save_unconfirmed', 'scope_conflict', 'search_changed', 'search_scope_required', 'semantic_patch_in_journal',
@@ -166,7 +166,7 @@ export const DOOR_ERROR_CODES = values(
   'signature_invalid', 'since_unknown', 'source_redacted', 'source_unmapped', 'structure_bounded', 'structure_unavailable',
   'surface_fact_required', 'svg_create_requires_image', 'svg_edit_conflict', 'svg_handle_required', 'svg_node_edit_invalid',
   'svg_node_structure_kept', 'synced', 'target_changed', 'target_over_edit_budget', 'text_ambiguous', 'text_changes_ambiguous',
-  'text_changes_too_complex', 'text_missing', 'text_required', 'turn_ambiguous', 'unconfigured', 'view_unavailable',
+  'text_changes_too_complex', 'text_control_characters', 'text_missing', 'text_required', 'turn_ambiguous', 'unconfigured', 'view_unavailable',
   'visual_capture_expired', 'visual_render_unavailable', 'visual_target_changed', 'wait_already_pending', 'wait_mode_invalid',
   'wait_timed_out', 'wait_unavailable', 'water_pro_unavailable', 'water_video_budget', 'water_video_invalid',
   'water_video_options', 'water_video_source', 'water_video_unavailable', 'water_webgpu_unavailable', 'websocket_required',
@@ -313,7 +313,7 @@ export function createUseObservation(originRoute, options = {}) {
     } catch { return null; }
   };
   const started = clock();
-  let finished = false, emitted = false, holds = 0, agent = 'unknown', auth = 'unknown', product = null;
+  let finished = false, emitted = false, holds = 0, agent = 'unknown', auth = 'unknown';
   const facts = {__proto__: null, method: 'none', rpc_code: 'none', error_code: 'none', protocol: 'none', capabilities: 'none',
     era: 'none', shape: null, prior: 'none', body: 'unknown', task: 'none', apps: 'unknown', agent_kind: 'none',
     pictures: 'none', picture_format: 'none', unpassed: 'none', quality: 'none', effort: 'none', http_method: 'none', accept: 'none'};
@@ -349,7 +349,7 @@ export function createUseObservation(originRoute, options = {}) {
       if ((row.client_family === 'unknown' || row.client_family === 'other') && agent !== 'unknown') row.client_family = agent;
       const ended = clock();
       row.latency_bucket = latencyBucket(started === null || ended === null ? null : ended - started);
-      const line = JSON.stringify({...row, auth, ...(row.rpc_family === 'other' ? {rpc_method: facts.method} : {}), ...(product ? {ua_product: product} : {})});
+      const line = JSON.stringify({__proto__: null, ...row, auth, ...(row.rpc_family === 'other' ? {rpc_method: facts.method} : {})});
       if (line.length <= MAX_USE_OBSERVATION_BYTES) sink(line, row, detail());
     } catch {   }
   };
@@ -382,11 +382,6 @@ export function createUseObservation(originRoute, options = {}) {
     },
     auth(value) { if (!emitted) auth = member(['apps', 'signed_in', 'signed_out'], value, 'unknown'); },
     agentKind(value) { if (!emitted) facts.agent_kind = member(AGENT_KINDS, value, 'other'); },
-    uaProduct(agent) {
-      if (emitted || !['bot', 'other'].includes(facts.agent_kind) || typeof agent !== 'string' || agentFamily(agent) !== 'unknown') return;
-      const token = agent.trim().split(/[\s;(]/, 1)[0].slice(0, 24);
-      product = /^[\x21-\x7e]+$/.test(token) ? token : null;
-    },
     http(method, accept) { if (!emitted) { facts.http_method = httpMethodLabel(method); facts.accept = acceptClass(accept); } },
     pictures(files, count, unpassed, quality, effort) {
       if (emitted) return;

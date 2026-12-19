@@ -1,4 +1,4 @@
-export const VERSION = '1.3.12';
+export const VERSION = '1.3.13';
 export const RELEASE_TAG = 'v' + VERSION;
 export const PLUGIN_ORIGIN = 'https://rapier.website/plugins/';
 export const CDN_TAG = 'cdn-' + RELEASE_TAG;

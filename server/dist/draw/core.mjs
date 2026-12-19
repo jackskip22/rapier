@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {drawingSVGMetadata, drawingTextAlternative as _rapierDrawTextAlternative} from "../images/assets.mjs";
+import {canonicalJSON} from "../kit/ledger/data.mjs";
+import {openDrawingLedger, readDrawingLedger, syncDrawingLedgerRecipe, drawingLedgerRasters} from "../kit/ledger/format.mjs";
+import {drawingSVGMetadata, drawingSVGNamedMetadata, drawingTextAlternative as _rapierDrawTextAlternative} from "../images/assets.mjs";
 import {getStrokePoints} from "./freehand.mjs";
 import {DRAW_PENS, penPath, strokeHasPressure as _rapierDrawStrokeHasPressure} from "./pen-path.mjs";
 import {DRAW_TEXT_MAX, GARDEN_COLOURS, admitText, layoutText, letterInputFont, restoreLetters} from "./text.mjs";
@@ -661,8 +663,8 @@ function _rapierDrawStrokeSamples(pts, step) {
 	}
 	return out;
 }
-function _rapierDrawPenPathD(pts, smooth, last, size, ends, pen) {
-	return penPath(pts, {size, pen, last: !!last, cutStart: !!ends?.cutStart, cutEnd: !!ends?.cutEnd});
+function _rapierDrawPenPathD(pts, smooth, last, size, ends, pen, pointerType = '') {
+	return penPath(pts, {size, pen, last: !!last, cutStart: !!ends?.cutStart, cutEnd: !!ends?.cutEnd, pointerType});
 }
 function _rapierDrawBrushPenPath(shape, recipe) {
 	let pts = _rapierDrawShapePaintsInk(shape, recipe) ? _rapierDrawShapeStroke(shape, recipe).pts : null;
@@ -1649,7 +1651,7 @@ function _rapierDrawRouteChanges(recipe, ids, live = false) {
 	}
 	for (const edge of dirty) {
 		const points = _rapierDrawFindOrthogonalRoute(edge, recipe, [...paths.values()], null, scene, true);
-		if (!points) _rapierDrawRouteBlocked();
+		if (!points) _rapierDrawRouteBlocked(edge);
 		paths.set(edge, points); scene.owner.set(points, edge);
 	}
 	if (!_rapierDrawPlaceConnectorLabels(edges, recipe, [], paths, null, true, scene)) _rapierDrawRouteBlocked();
@@ -1699,7 +1701,7 @@ function _rapierDrawRouteStraighten(shape, points, others, scene) {
 	}
 	return path.length === points.length && path.every((p, k) => p[0] === points[k][0] && p[1] === points[k][1]) ? points : path;
 }
-function _rapierDrawRouteBlocked() { throw Object.assign(new RangeError('There is no clear route between these endpoints'), { code: 'drawing_route_blocked' }); }
+function _rapierDrawRouteBlocked(shape = null) { throw Object.assign(new RangeError('There is no clear route between these endpoints'), { code: 'drawing_route_blocked', ...(shape ? { shapeId: shape.id, from: shape.bind?.start?.to, to: shape.bind?.end?.to } : {}) }); }
 function _rapierDrawRouteUnstick(shape, points, others, scene) {
 	if (!points || points.length < 3) return points;
 	const path = points.map(p => p.slice());
@@ -1789,7 +1791,7 @@ function _rapierDrawFindOrthogonalRoute(shape, recipe, occupied, rail, scene, op
 			p[lo] = Math.max(p[lo], mid);
 		}
 	}
-	const blocked = () => { if (rail || recipe?.routeLabelRails !== undefined) _rapierDrawRouteBlocked(); return [start, end]; };
+	const blocked = () => { if (rail || recipe?.routeLabelRails !== undefined) _rapierDrawRouteBlocked(shape); return [start, end]; };
 	_rapierDrawWorkCount(obstacles.length, 96);
 	const turn = 1000000;
 	const crossed = (a, b, box) => {
@@ -2539,6 +2541,80 @@ function _rapierDrawBackgroundKey(recipe) {
 	for (const ch of JSON.stringify(recipe.background) + JSON.stringify(recipe.canvas)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
 	return (h >>> 0).toString(36);
 }
+const _rapierDrawRecipeLedgers = new WeakMap();
+function _rapierDrawRecipeLedger(recipe) {
+	return (recipe && typeof recipe === 'object' ? _rapierDrawRecipeLedgers.get(recipe) : null) || null;
+}
+function _rapierDrawAttachRecipeLedger(recipe, ledgerState) {
+	if (recipe && typeof recipe === 'object' && ledgerState?.ledger?.format === 'rapier-ledger/2') {
+		_rapierDrawRecipeLedgers.set(recipe, ledgerState);
+	}
+	return recipe;
+}
+function _rapierDrawLedgerSVGMarkup(recipe, keepRasters, renderOptions) {
+	if (renderOptions?.standalone) return '';
+	const attached = renderOptions?.ledger ? {ledger: renderOptions.ledger, rasters: renderOptions.rasters} : _rapierDrawRecipeLedger(recipe);
+	let ledger = attached?.ledger || null;
+	if (ledger && ledger.format === 'rapier-ledger/2') {
+		if (attached?.rasters && !renderOptions?.ledger) {
+			try { ledger = readDrawingLedger(ledger, {rasters: attached.rasters, fonts: recipe.fonts}); } catch (_) {}
+		}
+		ledger = syncDrawingLedgerRecipe(ledger, recipe, {foldIntoHead: true});
+	} else {
+		ledger = openDrawingLedger(recipe, {filename: renderOptions?.filename || 'drawing.svg', docKind: 'svg'});
+	}
+	const allRasters = keepRasters ? {...(attached?.rasters || {}), ...drawingLedgerRasters(ledger)} : {};
+	const activeUrls = new Set((recipe.shapes || []).filter(s => s?.recognized === 'paint' && typeof s.raster === 'string').map(s => s.raster));
+	const extraDefs = [];
+	for (const [ref, url] of Object.entries(allRasters)) {
+		if (!activeUrls.has(url) && typeof url === 'string' && /^data:image\/(?:png|jxl);base64,/.test(url)) {
+			extraDefs.push('<image data-rapier-ledger-raster="' + _rapierDrawEscapeAttr(ref) + '" width="1" height="1" href="' + _rapierDrawEscapeAttr(url) + '"/>');
+		}
+	}
+	return '<metadata id="rapier-ledger">' + _rapierDrawEscapeXML(canonicalJSON(ledger)) + '</metadata>' +
+		(extraDefs.length ? '<defs data-rapier-ledger-rasters="">' + extraDefs.join('') + '</defs>' : '');
+}
+function _rapierDrawReadLedgerFromSVGText(svg, recipe = null) {
+	const rawText = drawingSVGNamedMetadata(svg, 'rapier-ledger');
+	if (rawText == null) return null;
+	try {
+		const parsed = JSON.parse(rawText);
+		const rasters = {};
+		const pattern = /<image\b((?:"[^"]*"|'[^']*'|[^<>"'])*)\/?>/g;
+		for (let match; (match = pattern.exec(svg));) {
+			const attrs = match[1];
+			const refMatch = /\sdata-rapier-ledger-raster\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attrs);
+			const hrefMatch = /\s(?:xlink:)?href\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attrs);
+			if (refMatch && hrefMatch) {
+				rasters[refMatch[1] ?? refMatch[2]] = (hrefMatch[1] ?? hrefMatch[2]).replace(/&amp;/g, '&');
+			}
+		}
+		if (recipe && Array.isArray(recipe.shapes)) {
+			try {
+				const headObj = JSON.parse(parsed?.records?.length ? readDrawingLedger(parsed, {rasters}).start.text : parsed?.start?.text || '{}');
+				void headObj;
+			} catch (_) {}
+			const verified = readDrawingLedger(parsed, {rasters, fonts: recipe.fonts});
+			for (const sh of recipe.shapes) {
+				if (sh?.recognized === 'paint' && typeof sh.raster === 'string') {
+					const headParsed = JSON.parse(
+						verified.records.reduce((src, rec) => {
+							let s = src;
+							for (const sp of rec.splices) s = s.slice(0, sp.pos) + sp.inserted + s.slice(sp.pos + sp.removed.length);
+							return s;
+						}, verified.start.text)
+					);
+					const m = headParsed?.shapes?.find(item => item?.id === sh.id && typeof item.raster === 'string' && item.raster.startsWith('raster:'));
+					if (m) rasters[m.raster] = sh.raster;
+				}
+			}
+		}
+		const ledger = readDrawingLedger(parsed, {rasters, fonts: recipe?.fonts});
+		return {ledger, rasters: drawingLedgerRasters(ledger)};
+	} catch (error) {
+		throw Object.assign(new Error('Drawing ledger could not be read: ' + String(error.message || error)), { code: 'drawing_restore_failed' });
+	}
+}
 function _rapierDrawSerializeSVG(recipe, measure, keepRasters = false, renderOptions) {
 	delete recipe.view;
 	const body = _rapierDrawSceneMarkup(recipe, true, keepRasters, renderOptions);
@@ -2556,7 +2632,7 @@ function _rapierDrawSerializeSVG(recipe, measure, keepRasters = false, renderOpt
 		: '<style>.' + bgId + '-d{display:none}@media (prefers-color-scheme:dark){.' + bgId + '-l{display:none}.' + bgId + '-d{display:inline}}</style>'
 			+ '<g class="' + bgId + '-l">' + backgroundSVG(recipe.background, paper, bgId + '-l', false) + '</g>'
 			+ '<g class="' + bgId + '-d">' + backgroundSVG(recipe.background, paper, bgId + '-d', true) + '</g>';
-	return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + [view.x, view.y, view.w, view.h].map(_rapierDrawFmt).join(' ') + '" width="' + _rapierDrawFmt(view.w) + '" height="' + _rapierDrawFmt(view.h) + '" color="' + RAPIER_DRAW_INK + '" role="img"><title>' + _rapierDrawEscapeXML(_rapierDrawTextAlternative(recipe)) + '</title><metadata id="rapier-draw">' + _rapierDrawEscapeXML(JSON.stringify(_rapierDrawStoredRecipe(_rapierDrawStripRasters(recipe.fonts?.length ? { ...recipe, fonts: fontMetadata(recipe.fonts) } : recipe)))) + '</metadata>' + _rapierDrawDiagramDark(body, recipe) + background + body + '</svg>';
+	return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + [view.x, view.y, view.w, view.h].map(_rapierDrawFmt).join(' ') + '" width="' + _rapierDrawFmt(view.w) + '" height="' + _rapierDrawFmt(view.h) + '" color="' + RAPIER_DRAW_INK + '" role="img"><title>' + _rapierDrawEscapeXML(_rapierDrawTextAlternative(recipe)) + '</title><metadata id="rapier-draw">' + _rapierDrawEscapeXML(JSON.stringify(_rapierDrawStoredRecipe(_rapierDrawStripRasters(recipe.fonts?.length ? { ...recipe, fonts: fontMetadata(recipe.fonts) } : recipe)))) + '</metadata>' + _rapierDrawLedgerSVGMarkup(recipe, keepRasters, renderOptions) + _rapierDrawDiagramDark(body, recipe) + background + body + '</svg>';
 }
 function _rapierDrawStoredRecipe(recipe) {
 	return { ...recipe, shapes: recipe.shapes.map(shape => {
@@ -3075,7 +3151,7 @@ function _rapierDrawLayoutFigures(shapes, automatic, groups, existing, direction
 		}
 		catch (error) { if (error.code !== 'drawing_route_blocked') throw error; }
 	}
-	_rapierDrawRouteBlocked();
+	_rapierDrawRouteBlocked(edges[0]);
 }
 function _rapierDrawDiagramDress(shapes, automatic, groups, captionSize) {
 	const nodes = automatic.filter(shape => shape.recognized !== 'text'), ids = new Set(nodes.map(shape => shape.id));
@@ -3242,7 +3318,7 @@ function _rapierDrawLowerFiguresOrFault(figures, existing = [], direction = 'dow
 		const steps = _rapierDrawDiagramDress(shapes, automatic, groups, captionSize);
 		const placed = options?.places?.size ? {...options, unmoved: new Map()} : options;
 		try { return {shapes: _rapierDrawDiagramSet(_rapierDrawLayoutFigures(shapes, automatic, groups, existing, direction, captionSize, compact, placed), steps, direction, placed?.unmoved)}; }
-		catch (error) { if (/^drawing_(?:geometry_limit|work_limit|route_blocked)/.test(error.code || '')) return fault(-1, 'figures', 'a diagram within the drawing geometry and routing limits'); throw error; }
+		catch (error) { if (options?.onFault) options.onFault(error); if (/^drawing_(?:geometry_limit|work_limit|route_blocked)|^flowchart_layout_constraints$/.test(error.code || '')) return fault(-1, 'figures', 'a diagram within the drawing geometry and routing limits'); throw error; }
 	}
 	_rapierDrawFaceFigureBindings(shapes.filter(shape => shape.bind), {shapes: [...existing, ...shapes], strokes: []});
 	return { shapes };
@@ -3253,6 +3329,10 @@ function _rapierDrawRestoreSVGRecipe(raw, svg, restored) {
 	const recipe = _rapierDrawAdmitRecipe(restoreRefractionRenditions(_rapierDrawRestorePaint(restoreFonts(restoreLetters(raw, svg, restored?.letter), svg), svg), svg));
 	if (!recipe) throw new Error('Invalid drawing recipe');
 	liquidStillsFromSVG(svg, restored?.still);
+	if (typeof svg === 'string' && svg.includes('id="rapier-ledger"') || typeof svg === 'string' && svg.includes("id='rapier-ledger'")) {
+		const ledgerState = _rapierDrawReadLedgerFromSVGText(svg, recipe);
+		if (ledgerState) _rapierDrawAttachRecipeLedger(recipe, ledgerState);
+	}
 	return recipe;
 }
 function _rapierDrawReadRecipeFromSVGText(svg, restored) {
@@ -4025,7 +4105,7 @@ function _rapierDrawTextLayout(shape, recipe, arrowGeometry) {
 			context.path = route.samples;
 			context.insets = { start: Math.max(route.headStart?.length || 0, shape.trimStart || 0, shape.bind?.start ? 8 : 0), end: Math.max(route.headEnd?.length || 0, shape.trimEnd || 0, shape.bind?.end ? 8 : 0) };
 		} else if (shape.labelIn && shapeFrame) {
-			if (!(fitScaleX > 1e-6)) throw Object.assign(new RangeError('This shape has no room for an inside label'), { code: 'drawing_geometry_limit' });
+			if (!(fitScaleX > 1e-6)) throw Object.assign(new RangeError('This shape has no room for an inside label'), { code: 'drawing_geometry_limit', shapeId: shape.id, shapeKind: shape.recognized });
 			context.frame = { ...shapeFrame, w: shapeFrame.w * fitScaleX, h: shapeFrame.h * fitScaleY };
 		} else if (shape.recognized === 'arc') {
 			const a = (g.a0 + g.a1) / 2;
@@ -4063,5 +4143,5 @@ function _rapierDrawShapeContours(shape, recipe) {
 	const marks = !_rapierDrawShapePaintsInk(shape, recipe) && ['cylinder', 'subroutine'].includes(shape.recognized) ? _rapierDrawBoxContours(shape).marks : [];
 	return path?.length ? [path, ...marks.map(points => points.map(p => p.concat(0)))] : [];
 }
-export {DRAW_PENS as RAPIER_DRAW_PENS, RAPIER_DRAW_PAPERS, _rapierDrawPaperListen, _rapierDrawPaperRequest, _rapierDrawShapeFilledOnly, normalizeBackground as _rapierDrawNormalizeBackground, paperShifted as _rapierDrawPaperShifted, backgroundSVG as _rapierDrawBackgroundSVG, BACKGROUND_PRESETS as RAPIER_DRAW_BACKGROUND_PRESETS, _rapierDrawSampleStops, letterInputFont, GARDEN_COLOURS, COPIER_PRESETS, copierPreset, admitCopier, copierPreviewEffect, copierBounds, copierMarkup, REFRACTION_PRESETS, refractionPreset, admitRefraction, LIQUID_PRESETS, LIQUID_PALETTES, liquidPreset, admitLiquid, liquidStillPut, liquidStillHas, liquidStillsWanted, liquidStillsFromSVG, liquidStillKey, fillEffect, admitEffect, effectPreset, effectBounds, effectMarkup, RAPIER_DRAW_DIAGRAM, RAPIER_DRAW_PAINT_INK_FILTER, _rapierDrawUnionView, _rapierDrawDarkRules, _rapierDrawUsedColours, _rapierDrawRouteChanges, _rapierDrawBorderActive, _rapierDrawGrowPolygon, _rapierDrawSpatial, RAPIER_DRAW_POLYGONS, RAPIER_DRAW_HEADS, _rapierDrawRestoreSVGRecipe, _rapierDrawStripRasters, _rapierDrawValidRaster, RAPIER_DRAW_RASTER_MAX, RAPIER_DRAW_RASTER_TOTAL, _rapierDrawNormalizeAgentRecipe, _rapierDrawRecipeFault, backgroundStart as _rapierDrawBackgroundStart, _rapierDrawReadRecipeFromSVGText, _rapierDrawLowerFigures, _rapierDrawFigureFault, _rapierDrawApplyShapesPatch, _rapierDrawTextFrame, _rapierDrawTextLayout, _rapierDrawShapeContours, _rapierDrawArrowHitPolyline, RAPIER_DRAW_LABEL_MAX, _rapierDrawSetLineGeometry, _rapierDrawSceneMarkup, _rapierDrawChangeBackground, RAPIER_DRAW_NIB_DEFAULT, RAPIER_DRAW_NIB_MAX, RAPIER_DRAW_NIB_MIN, RAPIER_DRAW_SMOOTH_DEFAULT, RAPIER_DRAW_VERSION, _rapierDrawAdmitRecipe, _rapierDrawAnchorFrame, _rapierDrawArcEndpoints, _rapierDrawArrowParts, _rapierDrawArrowRoutePoints, _rapierDrawBBox, _rapierDrawBrushMarkup, _rapierDrawBrushesFor, _rapierDrawBuildSVG, _rapierDrawTextAlternative, _rapierDrawClamp, _rapierDrawClosestOnSeg, _rapierDrawDefaultStyle, _rapierDrawDist, _rapierDrawEdgeSnapPoint, _rapierDrawEllipseEdgePoint, _rapierDrawFmt, _rapierDrawInterpolatePoint, _rapierDrawIsClosedStroke, _rapierDrawNextAssetName, _rapierDrawNibLevel, _rapierDrawPaintPad, _rapierDrawPenPathD, _rapierDrawPerimeter, _rapierDrawPointInPolygon, _rapierDrawRDP, _rapierDrawRDPClosed, _rapierDrawRectPolygon, _rapierDrawRelaxStroke, _rapierDrawRerouteBoundArrows, _rapierDrawResamplePolyline, _rapierDrawResolveBindAnchor, _rapierDrawRouteBBoxFromPoints, _rapierDrawShapeBBoxIn, _rapierDrawShapePaintedBBoxIn, _rapierDrawShapeInk, _rapierDrawShapeMarkup, _rapierDrawShapeNib, _rapierDrawShapePaintsInk, _rapierDrawShapePolygon, _rapierDrawShapePolyline, _rapierDrawShapeStroke, _rapierDrawSmoothLevel, _rapierDrawSmoothPathD, _rapierDrawSmoothPlan, _rapierDrawStreamlineStroke, _rapierDrawStrokeHalf, _rapierDrawStrokeHasPressure, _rapierDrawStrokeSamples, _rapierDrawEscapeAttr, _rapierDrawInkView, _rapierDrawStylesFor, _rapierDrawValidInk, _rapierDrawDashActive, _rapierDrawEffectiveWidth, RAPIER_DRAW_INK_WIDTH, RAPIER_DRAW_SHAPE_WIDTH, _rapierDrawObjectFrame, _rapierDrawStippleDots};
+export {DRAW_PENS as RAPIER_DRAW_PENS, RAPIER_DRAW_PAPERS, _rapierDrawPaperListen, _rapierDrawPaperRequest, _rapierDrawShapeFilledOnly, normalizeBackground as _rapierDrawNormalizeBackground, paperShifted as _rapierDrawPaperShifted, backgroundSVG as _rapierDrawBackgroundSVG, BACKGROUND_PRESETS as RAPIER_DRAW_BACKGROUND_PRESETS, _rapierDrawSampleStops, letterInputFont, GARDEN_COLOURS, COPIER_PRESETS, copierPreset, admitCopier, copierPreviewEffect, copierBounds, copierMarkup, REFRACTION_PRESETS, refractionPreset, admitRefraction, LIQUID_PRESETS, LIQUID_PALETTES, liquidPreset, admitLiquid, liquidStillPut, liquidStillHas, liquidStillsWanted, liquidStillsFromSVG, liquidStillKey, fillEffect, admitEffect, effectPreset, effectBounds, effectMarkup, RAPIER_DRAW_DIAGRAM, RAPIER_DRAW_PAINT_INK_FILTER, _rapierDrawUnionView, _rapierDrawDarkRules, _rapierDrawUsedColours, _rapierDrawRouteChanges, _rapierDrawBorderActive, _rapierDrawGrowPolygon, _rapierDrawSpatial, RAPIER_DRAW_POLYGONS, RAPIER_DRAW_HEADS, _rapierDrawRestoreSVGRecipe, _rapierDrawStripRasters, _rapierDrawValidRaster, RAPIER_DRAW_RASTER_MAX, RAPIER_DRAW_RASTER_TOTAL, _rapierDrawNormalizeAgentRecipe, _rapierDrawRecipeFault, backgroundStart as _rapierDrawBackgroundStart, _rapierDrawReadRecipeFromSVGText, _rapierDrawReadLedgerFromSVGText, _rapierDrawRecipeLedger, _rapierDrawAttachRecipeLedger, _rapierDrawLowerFigures, _rapierDrawFigureFault, _rapierDrawApplyShapesPatch, _rapierDrawTextFrame, _rapierDrawTextLayout, _rapierDrawShapeContours, _rapierDrawArrowHitPolyline, RAPIER_DRAW_LABEL_MAX, _rapierDrawSetLineGeometry, _rapierDrawSceneMarkup, _rapierDrawChangeBackground, RAPIER_DRAW_NIB_DEFAULT, RAPIER_DRAW_NIB_MAX, RAPIER_DRAW_NIB_MIN, RAPIER_DRAW_SMOOTH_DEFAULT, RAPIER_DRAW_VERSION, _rapierDrawAdmitRecipe, _rapierDrawAnchorFrame, _rapierDrawArcEndpoints, _rapierDrawArrowParts, _rapierDrawArrowRoutePoints, _rapierDrawBBox, _rapierDrawBrushMarkup, _rapierDrawBrushesFor, _rapierDrawBuildSVG, _rapierDrawTextAlternative, _rapierDrawClamp, _rapierDrawClosestOnSeg, _rapierDrawDefaultStyle, _rapierDrawDist, _rapierDrawEdgeSnapPoint, _rapierDrawEllipseEdgePoint, _rapierDrawFmt, _rapierDrawInterpolatePoint, _rapierDrawIsClosedStroke, _rapierDrawNextAssetName, _rapierDrawNibLevel, _rapierDrawPaintPad, _rapierDrawPenPathD, _rapierDrawPerimeter, _rapierDrawPointInPolygon, _rapierDrawRDP, _rapierDrawRDPClosed, _rapierDrawRectPolygon, _rapierDrawRelaxStroke, _rapierDrawRerouteBoundArrows, _rapierDrawResamplePolyline, _rapierDrawResolveBindAnchor, _rapierDrawRouteBBoxFromPoints, _rapierDrawShapeBBoxIn, _rapierDrawShapePaintedBBoxIn, _rapierDrawShapeInk, _rapierDrawShapeMarkup, _rapierDrawShapeNib, _rapierDrawShapePaintsInk, _rapierDrawShapePolygon, _rapierDrawShapePolyline, _rapierDrawShapeStroke, _rapierDrawSmoothLevel, _rapierDrawSmoothPathD, _rapierDrawSmoothPlan, _rapierDrawStreamlineStroke, _rapierDrawStrokeHalf, _rapierDrawStrokeHasPressure, _rapierDrawStrokeSamples, _rapierDrawEscapeAttr, _rapierDrawInkView, _rapierDrawStylesFor, _rapierDrawValidInk, _rapierDrawDashActive, _rapierDrawEffectiveWidth, RAPIER_DRAW_INK_WIDTH, RAPIER_DRAW_SHAPE_WIDTH, _rapierDrawObjectFrame, _rapierDrawStippleDots};
 export {_rapierDrawWorkCount};

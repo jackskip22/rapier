@@ -16,7 +16,7 @@ export function plainPlace(provider, value) {
 }
 export function plainStore(provider, {place, token, settings, fetch, authorizeEndpoint} = {}) {
 	if (provider === 'github') return createGitHubPlainStore({...settings, fetch, token, folder: place});
-	if (provider === 'icloud') return createICloudPlainStore({...settings, fetch, token, folder: place});
+	if (provider === 'icloud') return createICloudPlainStore({...settings, fetch, token, folder: place, readOnly: settings?.readOnly !== false});
 	if (provider === 'dropbox') return createDropboxPlainStore({...settings, fetch, token, folder: place});
 	if (provider === 'drive') return createDrivePlainStore({...settings, fetch, token, folder: place});
 	if (provider === 'onedrive') return createOneDrivePlainStore({...settings, fetch, token, folder: place});

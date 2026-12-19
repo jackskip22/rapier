@@ -114,6 +114,411 @@ function _rapierEditBlockLayout(wrapper, patch) {
 	return _rapierApplyRawRange(state, [value], {keepEditing: true});
 }
 
+const _rapierWordTemplateProjection = (() => {
+	let cachedRaw = '', cachedModel = null;
+	const W_NS = ['http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'http://purl.oclc.org/ooxml/wordprocessingml/main'];
+	const A_NS = ['http://schemas.openxmlformats.org/drawingml/2006/main', 'http://purl.oclc.org/ooxml/drawingml/main'];
+	const aChild = (el, name) => {
+		if (!el) return null;
+		for (const c of el.children) if (c.nodeType === 1 && A_NS.includes(c.namespaceURI) && (!name || c.localName === name)) return c;
+		return null;
+	};
+	const headingLevelOf = (id, name, pPr) => {
+		const ol = wVal(wChild(pPr, 'outlineLvl'));
+		if (ol != null && /^[0-5]$/.test(ol)) return Number(ol) + 1;
+		for (const tok of [id, name]) {
+			const m = /^(?:Heading|Heading_20_|Titre|Überschrift|Ueberschrift|berschrift|T[íi]tulo|Titolo|Kop|Rubrik)[ _-]*([1-6])$/i.exec(String(tok || '').trim());
+			if (m) return Number(m[1]);
+		}
+		return null;
+	};
+	const cssFontStack = family => {
+		const clean = String(family || '').replace(/["\\\r\n]/g, '').trim();
+		if (!clean) return '';
+		const quoted = /^[a-z0-9-]+$/i.test(clean) ? clean : "'" + clean.replace(/'/g, '') + "'";
+		const low = clean.toLowerCase();
+		const fallback = /^(?:cambria|times new roman|times|georgia|garamond|palatino.*|book antiqua|constantia|liberation serif|noto serif|dejavu serif|caladea)$/.test(low)
+			? "Georgia, 'Times New Roman', serif"
+			: /^(?:consolas|courier.*|lucida console|monaco|menlo|liberation mono|dejavu sans mono|cascadia.*)$/.test(low)
+				? 'ui-monospace, monospace'
+				: 'Calibri, sans-serif';
+		return low === 'calibri' ? 'Calibri, sans-serif' : quoted + ', ' + fallback;
+	};
+	const unitSizeCss = pt => pt > 0 ? 'calc(' + Number((pt / 12).toFixed(6)) + ' * var(--md-unit))' : '';
+	const isW = (el, name) => Boolean(el && el.nodeType === 1 && W_NS.includes(el.namespaceURI) && (!name || el.localName === name));
+	const wChild = (el, name) => {
+		if (!el) return null;
+		for (const c of el.children) if (isW(c, name)) return c;
+		return null;
+	};
+	const wChildren = (el, name) => el ? Array.from(el.children).filter(c => isW(c, name)) : [];
+	const wAttr = (el, name) => {
+		if (!el) return null;
+		for (const ns of W_NS) if (el.hasAttributeNS(ns, name)) return el.getAttributeNS(ns, name);
+		return null;
+	};
+	const wVal = el => wAttr(el, 'val');
+	const parseXml = xml => new DOMParser().parseFromString(xml, 'application/xml').documentElement;
+	const toRoman = n => {
+		if (!(n > 0 && n < 4000)) return String(n);
+		const pairs = [[1000,'m'],[900,'cm'],[500,'d'],[400,'cd'],[100,'c'],[90,'xc'],[50,'l'],[40,'xl'],[10,'x'],[9,'ix'],[5,'v'],[4,'iv'],[1,'i']];
+		let out = '', rem = n;
+		for (const [v, s] of pairs) while (rem >= v) { out += s; rem -= v; }
+		return out;
+	};
+	const toLetters = n => {
+		if (!(n > 0)) return String(n);
+		const idx = (n - 1) % 26, rep = Math.floor((n - 1) / 26) + 1;
+		return String.fromCharCode(97 + idx).repeat(rep);
+	};
+	const toOrdinal = n => {
+		const mod100 = n % 100, mod10 = n % 10;
+		const suf = mod100 >= 11 && mod100 <= 13 ? 'th' : mod10 === 1 ? 'st' : mod10 === 2 ? 'nd' : mod10 === 3 ? 'rd' : 'th';
+		return n + suf;
+	};
+	const formatNumber = (n, fmt) => {
+		if (fmt === 'lowerLetter') return toLetters(n);
+		if (fmt === 'upperLetter') return toLetters(n).toUpperCase();
+		if (fmt === 'lowerRoman') return toRoman(n);
+		if (fmt === 'upperRoman') return toRoman(n).toUpperCase();
+		if (fmt === 'decimalZero') return n < 10 && n >= 0 ? '0' + n : String(n);
+		if (fmt === 'ordinal') return toOrdinal(n);
+		return String(n);
+	};
+	const normalizeBullet = text => {
+		if (!text) return '•';
+		let out = '';
+		for (const ch of text) {
+			const cp = ch.codePointAt(0);
+			if (cp === 0xf0b7) out += '•';
+			else if (cp === 0xf0a7) out += '▪';
+			else if (cp === 0xf0a8 || cp === 0xf06f) out += '◦';
+			else if (cp === 0xf0d8) out += '➢';
+			else if (cp === 0xf0fc) out += '✓';
+			else if (cp >= 0xf000 && cp <= 0xf0ff) out += '•';
+			else out += ch;
+		}
+		return out;
+	};
+	function sidecarRaw() {
+		const blocks = globalThis.rapier?.document?.blocks;
+		if (Array.isArray(blocks)) {
+			for (let i = blocks.length - 1; i >= 0; i--) {
+				const raw = String(blocks[i]?.raw || '');
+				if (raw.startsWith('<!-- rapier-word:v1')) return raw;
+			}
+		}
+		const source = typeof _rapierSourceText === 'function' ? String(_rapierSourceText() || '') : '';
+		const at = source.lastIndexOf('<!-- rapier-word:v1\n');
+		return at >= 0 ? source.slice(at) : '';
+	}
+	function modelOf(raw) {
+		if (!raw) return null;
+		if (raw === cachedRaw) return cachedModel;
+		cachedRaw = raw;
+		const firstNl = raw.indexOf('\n'), endAt = raw.lastIndexOf('\n-->');
+		if (firstNl < 0 || endAt <= firstNl) { cachedModel = null; return null; }
+		let style = null;
+		try { style = JSON.parse(raw.slice(firstNl + 1, endAt))?.style || null; }
+		catch (_) { cachedModel = null; return null; }
+		if (!style || typeof style.styles !== 'string') { cachedModel = null; return null; }
+		const stylesRoot = parseXml(style.styles);
+		const styleMap = new Map();
+		let defaultPStyle = null;
+		for (const node of wChildren(stylesRoot, 'style')) {
+			const id = wAttr(node, 'styleId'), type = wAttr(node, 'type');
+			if (!id) continue;
+			if (type === 'paragraph' && ['1', 'true', 'on'].includes(wAttr(node, 'default'))) defaultPStyle = id;
+			const pPr = wChild(node, 'pPr'), numPr = wChild(pPr, 'numPr');
+			styleMap.set(id, {
+				id,
+				type,
+				name: wVal(wChild(node, 'name')) || '',
+				basedOn: wVal(wChild(node, 'basedOn')),
+				numId: wVal(wChild(numPr, 'numId')),
+				ilvl: wVal(wChild(numPr, 'ilvl')),
+				pPr,
+				rPr: wChild(node, 'rPr'),
+			});
+		}
+		const resolveStyleNum = (id, seen = new Set()) => {
+			if (!id || seen.has(id) || !styleMap.has(id)) return {numId: null, ilvl: null};
+			seen.add(id);
+			const st = styleMap.get(id), base = resolveStyleNum(st.basedOn, seen);
+			return {numId: st.numId ?? base.numId, ilvl: st.ilvl ?? base.ilvl};
+		};
+		const abstracts = new Map(), nums = new Map();
+		if (typeof style.numbering === 'string' && style.numbering) {
+			const numRoot = parseXml(style.numbering);
+			for (const ab of wChildren(numRoot, 'abstractNum')) {
+				const abId = wAttr(ab, 'abstractNumId');
+				if (abId == null) continue;
+				const levels = new Map();
+				for (const lvl of wChildren(ab, 'lvl')) {
+					const ilvl = Number(wAttr(lvl, 'ilvl') ?? 0);
+					levels.set(ilvl, {
+						ilvl,
+						start: Number(wVal(wChild(lvl, 'start')) ?? 1),
+						numFmt: wVal(wChild(lvl, 'numFmt')) || 'decimal',
+						lvlText: wVal(wChild(lvl, 'lvlText')) ?? '',
+						lvlRestart: wChild(lvl, 'lvlRestart') ? Number(wVal(wChild(lvl, 'lvlRestart'))) : null,
+						pStyle: wVal(wChild(lvl, 'pStyle')),
+					});
+				}
+				abstracts.set(String(abId), {levels, link: wVal(wChild(ab, 'numStyleLink'))});
+			}
+			for (const num of wChildren(numRoot, 'num')) {
+				const numId = wAttr(num, 'numId'), abId = wVal(wChild(num, 'abstractNumId'));
+				if (numId == null || abId == null) continue;
+				const overrides = new Map();
+				for (const ov of wChildren(num, 'lvlOverride')) {
+					const ilvl = Number(wAttr(ov, 'ilvl') ?? 0);
+					const startNode = wChild(ov, 'startOverride'), ovLvl = wChild(ov, 'lvl');
+					overrides.set(ilvl, {
+						hasStart: Boolean(startNode),
+						start: startNode ? Number(wVal(startNode) ?? 1) : null,
+						lvl: ovLvl ? {
+							ilvl,
+							start: Number(wVal(wChild(ovLvl, 'start')) ?? 1),
+							numFmt: wVal(wChild(ovLvl, 'numFmt')) || 'decimal',
+							lvlText: wVal(wChild(ovLvl, 'lvlText')) ?? '',
+							lvlRestart: wChild(ovLvl, 'lvlRestart') ? Number(wVal(wChild(ovLvl, 'lvlRestart'))) : null,
+						} : null,
+					});
+				}
+				nums.set(String(numId), {abstractId: String(abId), overrides});
+			}
+		}
+		const resolveLevels = (abId, seen = new Set()) => {
+			const ab = abstracts.get(String(abId));
+			if (!ab) return null;
+			if (!ab.link || seen.has(abId)) return ab.levels;
+			seen.add(abId);
+			const linkedNumId = resolveStyleNum(ab.link).numId;
+			const linkedNum = linkedNumId ? nums.get(String(linkedNumId)) : null;
+			return linkedNum ? resolveLevels(linkedNum.abstractId, seen) : ab.levels;
+		};
+		const counts = new Map(), currentAt = new Map(), restarted = new Set(), listEntries = [];
+		for (const p of Array.isArray(style.paragraphs) ? style.paragraphs : []) {
+			let pStyle = defaultPStyle, directNumId = null, directIlvl = null;
+			if (p?.pr) {
+				const prNode = parseXml('<w:root xmlns:w="' + W_NS[0] + '">' + p.pr + '</w:root>').firstElementChild;
+				pStyle = wVal(wChild(prNode, 'pStyle')) || defaultPStyle;
+				const numPr = wChild(prNode, 'numPr');
+				directNumId = wVal(wChild(numPr, 'numId'));
+				directIlvl = wVal(wChild(numPr, 'ilvl'));
+			}
+			const inheritedNum = resolveStyleNum(pStyle);
+			const numId = directNumId ?? inheritedNum.numId;
+			if (!numId || numId === '0' || !nums.has(String(numId))) continue;
+			const inst = nums.get(String(numId)), levels = resolveLevels(inst.abstractId);
+			if (!levels) continue;
+			let ilvl = directIlvl != null ? Number(directIlvl) : inheritedNum.ilvl != null ? Number(inheritedNum.ilvl) : null;
+			if (ilvl == null) {
+				ilvl = 0;
+				for (const [lv, def] of levels) if (def.pStyle && def.pStyle === pStyle) ilvl = lv;
+			}
+			const ov = inst.overrides.get(ilvl), def = ov?.lvl || levels.get(ilvl);
+			if (!def || def.numFmt === 'none') continue;
+			const start = ov?.hasStart ? ov.start : def.start;
+			const key = inst.abstractId + ':' + ilvl, rKey = numId + ':' + ilvl;
+			const first = Boolean(ov?.hasStart && !restarted.has(rKey));
+			if (first) restarted.add(rKey);
+			const ordinal = first ? start : (counts.get(key) ?? start);
+			counts.set(key, ordinal + 1);
+			currentAt.set(key, ordinal);
+			for (const [deeper, cand] of levels) if (deeper > ilvl) {
+				const restart = cand.lvlRestart;
+				if (restart !== 0 && (restart === null || ilvl < restart)) {
+					counts.delete(inst.abstractId + ':' + deeper);
+					currentAt.delete(inst.abstractId + ':' + deeper);
+					for (const [nId, nRow] of nums) if (nRow.abstractId === inst.abstractId) restarted.delete(nId + ':' + deeper);
+				}
+			}
+			let marker = '';
+			if (def.numFmt === 'bullet') marker = normalizeBullet(def.lvlText);
+			else {
+				const tpl = def.lvlText || ('%' + (ilvl + 1) + '.');
+				marker = tpl.replace(/%([1-9])/g, (_, digit) => {
+					const lv = Number(digit) - 1;
+					const lvDef = inst.overrides.get(lv)?.lvl || levels.get(lv) || def;
+					const valNum = lv === ilvl ? ordinal : (currentAt.get(inst.abstractId + ':' + lv) ?? lvDef.start ?? 1);
+					return formatNumber(valNum, lvDef.numFmt || 'decimal');
+				});
+			}
+			listEntries.push({text: String(p.text || '').trim(), marker, numFmt: def.numFmt, lvlText: def.lvlText, ilvl, ordinal});
+		}
+		const themeFonts = new Map();
+		if (typeof style.theme === 'string' && style.theme) {
+			const themeRoot = parseXml(style.theme);
+			const scheme = aChild(aChild(themeRoot, 'themeElements'), 'fontScheme');
+			for (const level of ['major', 'minor']) {
+				const latin = aChild(aChild(scheme, level + 'Font'), 'latin')?.getAttribute('typeface');
+				if (latin) { themeFonts.set(level + 'Ascii', latin); themeFonts.set(level + 'HAnsi', latin); }
+			}
+		}
+		const extractFont = rPr => {
+			if (!rPr) return {};
+			const out = {};
+			const rf = wChild(rPr, 'rFonts');
+			if (rf) {
+				const themeKey = wAttr(rf, 'asciiTheme') || wAttr(rf, 'hAnsiTheme');
+				const face = (themeKey && themeFonts.get(themeKey)) || wAttr(rf, 'ascii') || wAttr(rf, 'hAnsi') || null;
+				if (face) out.family = face;
+			}
+			const sz = wVal(wChild(rPr, 'sz')) ?? wVal(wChild(rPr, 'szCs'));
+			if (sz != null && /^\d+$/.test(sz) && Number(sz) > 0) out.sizePt = Number(sz) / 2;
+			return out;
+		};
+		const docDefaults = wChild(stylesRoot, 'docDefaults');
+		const defaultFont = extractFont(wChild(wChild(docDefaults, 'rPrDefault'), 'rPr'));
+		const resolveStyleFont = (id, seen = new Set()) => {
+			if (!id || seen.has(id) || !styleMap.has(id)) return {...defaultFont};
+			seen.add(id);
+			const st = styleMap.get(id);
+			return {...resolveStyleFont(st.basedOn, seen), ...extractFont(st.rPr)};
+		};
+		const bodyFont = resolveStyleFont(defaultPStyle);
+		const headingFonts = new Map();
+		for (const [id, st] of styleMap) {
+			if (st.type !== 'paragraph') continue;
+			const level = headingLevelOf(id, st.name, st.pPr);
+			if (level && !headingFonts.has(level)) headingFonts.set(level, resolveStyleFont(id));
+		}
+		const tables = Array.isArray(style.tables) ? style.tables.filter(t => Array.isArray(t?.cols) && t.cols.length) : [];
+		cachedModel = {style, stylesRoot, styleMap, defaultPStyle, listEntries, tables, bodyFont, headingFonts};
+		return cachedModel;
+	}
+	function clearTables(root) {
+		for (const cg of root.querySelectorAll('colgroup[data-docx-cols]')) cg.remove();
+		for (const tbl of root.querySelectorAll('table[data-docx-table-widths]')) {
+			tbl.removeAttribute('data-docx-table-widths');
+			tbl.style.removeProperty('--docx-table-width');
+		}
+	}
+	function clearFonts(root) {
+		root.removeAttribute('data-docx-template-fonts');
+		root.style.removeProperty('--docx-body-font');
+		root.style.removeProperty('--docx-body-size');
+		for (let lv = 1; lv <= 6; lv++) {
+			root.style.removeProperty('--docx-h' + lv + '-font');
+			root.style.removeProperty('--docx-h' + lv + '-size');
+		}
+	}
+	function clear(root) {
+		if (!root) return;
+		for (const li of root.querySelectorAll('li[data-docx-marker]')) li.removeAttribute('data-docx-marker');
+		clearTables(root);
+		clearFonts(root);
+	}
+	function ownItemText(li) {
+		let out = '';
+		for (const child of li.childNodes) {
+			if (child.nodeType === 1 && (child.tagName === 'UL' || child.tagName === 'OL')) continue;
+			out += child.textContent || '';
+		}
+		return out.replace(/\s+/g, ' ').trim();
+	}
+	function apply(root, enabled) {
+		if (!root) return;
+		const model = enabled ? modelOf(sidecarRaw()) : null;
+		if (!model) { clear(root); return; }
+		const authored = globalThis.RapierMarkdownSpec?.readDocumentSettings?.(String(globalThis.rapier?.document?.frontmatter || '')) || null;
+		const customNamedFont = authored?.mainfont && !['serif', 'sans', 'mono', 'hand'].includes(authored.mainfont.stack);
+		let hasTemplateFont = false;
+		if (!customNamedFont && model.bodyFont?.family) {
+			root.style.setProperty('--docx-body-font', cssFontStack(model.bodyFont.family));
+			hasTemplateFont = true;
+		} else root.style.removeProperty('--docx-body-font');
+		if (!authored?.fontsize && model.bodyFont?.sizePt) {
+			root.style.setProperty('--docx-body-size', unitSizeCss(model.bodyFont.sizePt));
+			hasTemplateFont = true;
+		} else root.style.removeProperty('--docx-body-size');
+		for (let lv = 1; lv <= 6; lv++) {
+			const hf = model.headingFonts.get(lv);
+			if (!customNamedFont && hf?.family) {
+				root.style.setProperty('--docx-h' + lv + '-font', cssFontStack(hf.family));
+				hasTemplateFont = true;
+			} else root.style.removeProperty('--docx-h' + lv + '-font');
+			if (!authored?.fontsize && hf?.sizePt) {
+				root.style.setProperty('--docx-h' + lv + '-size', unitSizeCss(hf.sizePt));
+				hasTemplateFont = true;
+			} else root.style.removeProperty('--docx-h' + lv + '-size');
+		}
+		if (hasTemplateFont) root.setAttribute('data-docx-template-fonts', '');
+		else root.removeAttribute('data-docx-template-fonts');
+		const items = Array.from(root.querySelectorAll('.md-render :is(ol, ul) > li:not(.task-list-item)'));
+		const entries = model.listEntries;
+		let cursor = 0;
+		for (const li of items) {
+			const listEl = li.parentElement;
+			const isOl = listEl?.tagName === 'OL';
+			const words = ownItemText(li);
+			let matched = null;
+			for (let j = cursor; j < entries.length; j++) {
+				const cand = entries[j];
+				if ((cand.numFmt === 'bullet') === !isOl && (cand.text === words || words && cand.text.includes(words) || cand.text && words.includes(cand.text))) {
+					matched = cand; cursor = j + 1; break;
+				}
+			}
+			if (!matched && cursor < entries.length && (entries[cursor].numFmt === 'bullet') === !isOl) matched = entries[cursor++];
+			if (matched) {
+				li.setAttribute('data-docx-marker', matched.marker);
+			} else if (isOl) {
+				const siblings = Array.from(listEl.children).filter(el => el.tagName === 'LI');
+				const start = Number(listEl.getAttribute('start') || 1);
+				const ord = (Number.isFinite(start) ? start : 1) + Math.max(0, siblings.indexOf(li));
+				const delim = listEl.getAttribute('data-rapier-list-delimiter') === ')' ? ')' : '.';
+				li.setAttribute('data-docx-marker', ord + delim);
+			} else {
+				li.removeAttribute('data-docx-marker');
+			}
+		}
+		const domTables = Array.from(root.querySelectorAll('.md-render table'));
+		if (!model.tables.length || !domTables.length) { clearTables(root); return; }
+		const countCols = tbl => {
+			const firstRow = tbl.querySelector('tr');
+			if (!firstRow) return 0;
+			let n = 0;
+			for (const cell of firstRow.children) if (cell.tagName === 'TH' || cell.tagName === 'TD') n += Number(cell.getAttribute('colspan') || 1);
+			return n;
+		};
+		let tCursor = 0;
+		for (const tbl of domTables) {
+			const nCols = countCols(tbl);
+			let spec = null;
+			for (let j = tCursor; j < model.tables.length; j++) {
+				if (model.tables[j].cols.length === nCols) { spec = model.tables[j]; tCursor = j + 1; break; }
+			}
+			if (!spec) {
+				tbl.querySelector(':scope > colgroup[data-docx-cols]')?.remove();
+				tbl.removeAttribute('data-docx-table-widths');
+				tbl.style.removeProperty('--docx-table-width');
+				continue;
+			}
+			const doc = tbl.ownerDocument;
+			let cg = tbl.querySelector(':scope > colgroup[data-docx-cols]');
+			const wanted = spec.cols.map(w => Number((w / 15).toFixed(3)) + 'px');
+			const current = cg ? Array.from(cg.children).map(c => c.style.width) : [];
+			if (!cg || current.length !== wanted.length || current.some((w, i) => w !== wanted[i])) {
+				cg?.remove();
+				cg = doc.createElement('colgroup');
+				cg.setAttribute('data-docx-cols', '');
+				for (const w of wanted) {
+					const col = doc.createElement('col');
+					col.style.width = w;
+					cg.appendChild(col);
+				}
+				tbl.insertBefore(cg, tbl.firstChild);
+			}
+			const totalPx = Number((spec.cols.reduce((a, b) => a + b, 0) / 15).toFixed(3)) + 'px';
+			if (tbl.style.getPropertyValue('--docx-table-width') !== totalPx) tbl.style.setProperty('--docx-table-width', totalPx);
+			if (!tbl.hasAttribute('data-docx-table-widths')) tbl.setAttribute('data-docx-table-widths', '');
+		}
+	}
+	return {apply, clear, modelOf, sidecarRaw};
+})();
+
 const _rapierWordView = (() => {
 	let frame = 0, observer = null, active = false;
 	const host = () => document.getElementById('editor-blocks');
@@ -127,6 +532,7 @@ const _rapierWordView = (() => {
 		if (!enabled) {
 			for (const key of ['--docx-sheet', '--docx-margin-top', '--docx-margin-right', '--docx-margin-bottom', '--docx-margin-left', '--docx-scale', '--docx-page', '--rapier-page-zoom']) root.style.removeProperty(key);
 			root.removeAttribute('data-template-page');
+			_rapierWordTemplateProjection.clear(root);
 			_rapierTemplateArea.close();
 			active = false; return;
 		}
@@ -141,6 +547,7 @@ const _rapierWordView = (() => {
 		root.style.setProperty('--docx-scale', String(scale));
 		root.style.setProperty('--docx-page', height + 'px');
 		root.toggleAttribute('data-template-page', _rapierTemplatePage());
+		_rapierWordTemplateProjection.apply(root, true);
 		const pageHeight = Math.max(1, (height - (margins.top + margins.bottom) / 15) * scale);
 		const shown = blocks.filter(block => !block.hidden && !block.classList.contains('block-wrapper--metadata'));
 		const heights = shown.map(block => block.getBoundingClientRect().height);

@@ -30,16 +30,17 @@ function outlinePath(points) {
 	return d + 'Z';
 }
 
-export function strokeHasPressure(pts) {
+export function strokeHasPressure(pts, pointerType = '') {
 	if (!pts || pts.length < 3) return false;
-	let min = Infinity, max = -Infinity;
+	let min = Infinity, max = -Infinity, real = false;
 	for (const p of pts) {
 		const v = p.length > 3 ? p[3] : null;
 		if (typeof v !== 'number' || !(v >= 0)) return false;
 		if (v < min) min = v;
 		if (v > max) max = v;
+		if (v > 0 && Math.abs(v - 0.5) > 1e-4 && (pointerType === 'pen' || (!pointerType && v < 1))) real = true;
 	}
-	return max - min > PRESSURE_VARIANCE;
+	return max - min > PRESSURE_VARIANCE || (real && (!pointerType || pointerType === 'pen'));
 }
 
 function spreadClock(pts) {
@@ -58,12 +59,12 @@ function spreadClock(pts) {
 	return t;
 }
 
-export function penPath(pts, {size, pen, signing = false, last = true, fixedPressure = null, streamline, cutStart = false, cutEnd = false} = {}) {
+export function penPath(pts, {size, pen, signing = false, last = true, fixedPressure = null, streamline, cutStart = false, cutEnd = false, pointerType = ''} = {}) {
 	if (!pts || pts.length < 2) return '';
 	const preset = !signing && pen && Object.hasOwn(DRAW_PENS, pen) ? DRAW_PENS[pen] : DRAW_PENS.ink;
 	const options = signing ? SIGNING_PEN_OPTIONS : preset.options;
 	const fixed = typeof fixedPressure === 'number';
-	const pressured = !fixed && strokeHasPressure(pts);
+	const pressured = !fixed && strokeHasPressure(pts, pointerType);
 	const nib = size || (signing ? SIGNING_PEN_SIZE : preset.size);
 	let length = 0;
 	for (let i = 1; i < pts.length; i++) length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);

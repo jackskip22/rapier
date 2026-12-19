@@ -8,14 +8,41 @@ function _rapierCheckExternalBoundFile() {
 }
 
 (() => {
-	const doc = {authority: '', epoch: 0, loadToken: 0, revision: 0, generation: 0, filename: '', docKind: 'ora', source: ''};
+	const doc = {authority: '', epoch: 0, loadToken: 0, revision: 0, generation: 0, filename: '', docKind: 'ora', source: '', ledger: null};
+	function ledgerMetadata(filename, docKind) {
+		const cleanName = typeof filename === 'string' && filename.trim() ? filename.trim() : (docKind === 'svg' ? 'Painting.svg' : 'Painting.ora');
+		const cleanKind = ['ora', 'svg', 'drawing'].includes(docKind) ? docKind : (/\.svg$/i.test(cleanName) ? 'svg' : 'ora');
+		return {filename: cleanName, docKind: cleanKind};
+	}
 	const KEEP_DB = 'rapier-watercolor', KEEP_STORE = 'current', KEEP_KEY = 'current';
 	let serial = 0, openTicket = 0, closing = false;
-	function load(source = '', filename = '', docKind = 'ora', authority = '') {
+	function load(source = '', filename = '', docKind = 'ora', authority = '', carriedLedger = null) {
 		serial += 1;
 		const nextAuthority = String(authority || '') || ('watercolor:' + Date.now().toString(36) + ':' + serial);
+		const srcText = String(source);
+		let ledger = null;
+		const rl = globalThis.RapierLedger;
+		if (rl?.exportLedger && rl?.readLedger) {
+			const meta = ledgerMetadata(filename, docKind);
+			if (carriedLedger?.format === 'rapier-ledger/2') {
+				try { ledger = rl.readLedger(carriedLedger, srcText).ledger; } catch (_) { ledger = null; }
+			}
+			if (!ledger) {
+				try {
+					ledger = rl.exportLedger({
+						text: srcText,
+						metadata: meta,
+						records: [],
+						documentAuthority: nextAuthority,
+						revision: 0,
+						root: rl.textRoot(srcText),
+						complete: true,
+					});
+				} catch (_) { ledger = null; }
+			}
+		}
 		Object.assign(doc, {authority: nextAuthority, epoch: doc.epoch + 1, loadToken: doc.loadToken + 1,
-			revision: 0, generation: 0, filename: String(filename), docKind, source: String(source)});
+			revision: ledger ? ledger.head.revision : 0, generation: 0, filename: String(filename), docKind, source: srcText, ledger});
 	}
 	load();
 	const stamp = () => Object.freeze({documentEpoch: doc.epoch, documentAuthority: doc.authority, documentRevision: doc.revision,
@@ -198,7 +225,7 @@ function _rapierCheckExternalBoundFile() {
 				await bindOpened(files, picked, name);
 			}
 			try { files?.clearIntake?.(picked); } catch (_) {}
-			await keepSave({authority: doc.authority, filename: doc.filename, docKind: doc.docKind, source: doc.source});
+			await keepSave({authority: doc.authority, filename: doc.filename, docKind: doc.docKind, source: doc.source, ...(doc.ledger ? {ledger: doc.ledger} : {})});
 			publishTitle(name);
 			publishDirty(false);
 		} finally {
@@ -214,7 +241,15 @@ function _rapierCheckExternalBoundFile() {
 	globalThis.RapierDocumentPort = Object.freeze({
 		authority: () => doc.authority, epoch: () => doc.epoch, loadToken: () => doc.loadToken, rootId: () => 'watercolor-' + doc.loadToken,
 		filename: () => doc.filename, docKind: () => doc.docKind, metadata: () => ({filename: doc.filename, docKind: doc.docKind}),
-		blocks: () => [], blockSpans: () => new Map(), imageRecord: () => null, imageInsertionTarget: () => null, history: () => ({branch: [], cursor: 0, ledger: []}),
+		blocks: () => [], blockSpans: () => new Map(), imageRecord: () => null, imageInsertionTarget: () => null,
+		ledger: () => doc.ledger,
+		history: () => {
+			const rl = globalThis.RapierLedger;
+			if (doc.ledger && rl?.historyEnvelope) {
+				try { return rl.historyEnvelope(doc.ledger); } catch (_) {}
+			}
+			return {branch: [], cursor: 0, ledger: doc.ledger?.records || []};
+		},
 		scheduleRenderWindow() {}, backHold,
 		async save(options = {}) {
 			const files = globalThis.RapierPlatform?.files, authority = doc.authority, revision = doc.revision, generation = doc.generation;
@@ -249,7 +284,7 @@ function _rapierCheckExternalBoundFile() {
 				if (result.destinationName && result.destinationName !== doc.filename) doc.filename = String(result.destinationName);
 				try { result.applyBinding?.(); } catch (_) {}
 				if (typeof result.acknowledge === 'function') { try { await result.acknowledge(true); } catch (_) {} }
-				await keepSave({authority: doc.authority, filename: doc.filename || name, docKind: doc.docKind, source: doc.source});
+				await keepSave({authority: doc.authority, filename: doc.filename || name, docKind: doc.docKind, source: doc.source, ...(doc.ledger ? {ledger: doc.ledger} : {})});
 				publishTitle(doc.filename || name);
 				publishDirty(false);
 				if (options.quiet !== true && typeof showToast === 'function') showToast('Saved ' + (doc.filename || name), 'success');
@@ -297,7 +332,7 @@ function _rapierCheckExternalBoundFile() {
 			if (kept && kept.source && (kept.docKind === 'ora' || isPaintingSvg(kept.filename, kept.source))) {
 				const authority = kept.authority && (!boundAuthority || kept.authority === boundAuthority) ? String(kept.authority) : '';
 				const keptKind = kept.docKind === 'ora' || /\.ora$/i.test(String(kept.filename || '')) ? 'ora' : 'svg';
-				load(kept.source, kept.filename, keptKind, authority);
+				load(kept.source, kept.filename, keptKind, authority, kept.ledger || null);
 				publishTitle(kept.filename);
 				publishDirty(false);
 			}
@@ -319,15 +354,64 @@ function _rapierCheckExternalBoundFile() {
 		stamp, stampIsCurrent: value => same(value, stamp()), mutationBlocked: () => false,
 		sourceText: () => doc.source,
 		commitSplices(splices, options = {}) {
-			let text = doc.source;
+			const prevSource = doc.source;
+			let text = prevSource;
+			const cleanSplices = [];
 			for (const splice of splices || []) {
-				if (!splice || text.slice(splice.pos, splice.pos + String(splice.removed ?? '').length) !== String(splice.removed ?? '')) return false;
-				text = text.slice(0, splice.pos) + String(splice.inserted ?? '') + text.slice(splice.pos + String(splice.removed ?? '').length);
+				const removed = String(splice?.removed ?? ''), inserted = String(splice?.inserted ?? '');
+				if (!splice || text.slice(splice.pos, splice.pos + removed.length) !== removed) return false;
+				text = text.slice(0, splice.pos) + inserted + text.slice(splice.pos + removed.length);
+				if (removed.length || inserted.length) cleanSplices.push({pos: splice.pos, removed, inserted});
 			}
 			const metadata = options.metadata || {};
 			if (metadata.filename?.after !== undefined) doc.filename = String(metadata.filename.after);
 			if (metadata.docKind?.after !== undefined) doc.docKind = metadata.docKind.after;
-			doc.source = text; doc.revision += 1; doc.generation += 1;
+			const rl = globalThis.RapierLedger;
+			if (doc.ledger && rl?.exportLedger && rl?.rootAfter) {
+				try {
+					const beforeMeta = doc.ledger.head.metadata;
+					const afterMeta = ledgerMetadata(doc.filename, doc.docKind);
+					const metaEffect = rl._rapierMetadataDelta ? rl._rapierMetadataDelta(beforeMeta, afterMeta) : null;
+					if (cleanSplices.length || metaEffect) {
+						let afterHash = doc.ledger.head.root;
+						for (const sp of cleanSplices) afterHash = rl.rootAfter(afterHash, sp);
+						const nextRev = doc.ledger.head.revision + 1;
+						const rec = {
+							beforeHash: doc.ledger.head.root,
+							afterHash,
+							splices: cleanSplices,
+							...(metaEffect ? {metadata: metaEffect} : {}),
+							...(options.changeSet?.label ? {changeSet: {label: String(options.changeSet.label)}} : {}),
+							transaction: {
+								id: doc.authority.slice(0, 48) + ':wc:' + nextRev,
+								documentAuthority: doc.ledger.documentAuthority,
+								baseRevision: doc.ledger.head.revision,
+								revision: nextRev,
+								actor: {kind: 'human', id: 'local'},
+								transport: 'platform',
+								operation: String(options.operation || 'watercolor.commit'),
+								requestId: null,
+								sourceTransactionId: null,
+								affectedBlockIds: [],
+								parent: doc.ledger.records.at(-1)?.transaction.id ?? null,
+								reverts: null,
+								reapplies: null,
+								createdAt: Date.now(),
+							},
+						};
+						doc.ledger = rl.exportLedger({
+							text,
+							metadata: afterMeta,
+							records: [...doc.ledger.records, rec],
+							documentAuthority: doc.ledger.documentAuthority,
+							revision: nextRev,
+							root: afterHash,
+							complete: doc.ledger.complete,
+						});
+					}
+				} catch (_) {}
+			}
+			doc.source = text; doc.revision = doc.ledger ? doc.ledger.head.revision : (doc.revision + 1); doc.generation += 1;
 			return true;
 		},
 	});

@@ -6,6 +6,11 @@ async function _rapierOpenPresets() {
 	const capture = _rapierCaptureEngineDialogTarget(), stamp = Object.freeze(_rapierMutationStamp());
 	if (await _rapierPartReady('presets') && _rapierMutationStampIsCurrent(stamp)) _rapierPresetPart.open(capture);
 }
+async function _rapierOpenBlankPage() {
+	if (!_rapierSettlePendingDocumentChange()) return;
+	const stamp = Object.freeze(_rapierMutationStamp());
+	if (await _rapierPartReady('presets') && _rapierMutationStampIsCurrent(stamp)) await _rapierPresetPart.blankPage(stamp);
+}
 async function _rapierOpenSpacing() {
 	if (await _rapierPartReady('document')) return _rapierDocumentPart.spacing();
 }
@@ -89,6 +94,7 @@ async function _rapierPartReady(id, said = '') {
 		return _rapierPartRetry(id, error, said);
 	}
 }
+setTimeout(() => { if (globalThis.RapierPlatform?.host?.keepSigningLinks) void _rapierPartReady('signature'); }, 20000);
 async function _rapierFullEditorOnly(feature) {
 	const answer = await rapierConfirm({title: feature, plain: true, confirmLabel: 'Open rapier.website',
 		message: 'This file has no ' + feature + '. Open it at rapier.website.'});
@@ -520,9 +526,11 @@ function _rapierSyncStartersButton() {
 	if (!empty) { box?.remove(); return; }
 	if (!box) {
 		box = document.createElement('div'); box.className = 'rapier-empty-starters'; box.contentEditable = 'false';
-		const button = document.createElement('button'); button.type = 'button'; button.className = 'settings-action-btn rapier-empty-starters__btn'; button.textContent = 'Gallery';
-		button.dataset.action = 'starters';
-		box.append(button);
+		for (const [action, text] of [['page-mode', 'Page mode'], ['starters', 'Gallery']]) {
+			const button = document.createElement('button'); button.type = 'button'; button.className = 'settings-action-btn rapier-empty-starters__btn'; button.textContent = text;
+			button.dataset.action = action;
+			box.append(button);
+		}
 	}
 	const line = host.querySelector(':scope > .block-wrapper');
 	if (line ? line.nextElementSibling !== box : box.parentNode !== host) (line ? line.after(box) : host.append(box));
@@ -589,6 +597,7 @@ function _rapierCommandSet(list) {
 		.map(command => Object.freeze({ ...command, keywords: Object.freeze(command.keywords.slice()) })));
 }
 document.addEventListener('click', event => {
+	if (event.target.closest?.('[data-action="page-mode"]')) return void _rapierOpenBlankPage();
 	if (!event.target.closest?.('[data-action="starters"]')) return;
 	void _rapierOpenPresets();
 });

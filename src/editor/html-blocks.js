@@ -23,7 +23,10 @@ const _rapierDocumentObjects = (() => {
   async function materialize(source, {root = null, signal, strict = false} = {}) {
     const assets = globalThis.RapierImageAssets;
     if (!root) {
-      root = _rapierRenderModule('render-markdown')._rapierRenderSemanticRoot(source, {docKind: 'markdown'});
+      const renderMod = _rapierRenderModule('render-markdown');
+      root = typeof renderMod._rapierRenderSemanticRootAsync === 'function'
+        ? await renderMod._rapierRenderSemanticRootAsync(source, {docKind: 'markdown'}, {parseWork: true})
+        : renderMod._rapierRenderSemanticRoot(source, {docKind: 'markdown'});
       await globalThis.RapierEmbeddedImages.materialize(root, source, null, {compat: false, signal});
     }
     const index = assets.documentAssets(source), labels = new Map(), held = new Set(), issues = [];

@@ -106,7 +106,7 @@ function _rapierNarrowRenderedEdit(before, after) {
 	const until = after.length - outer.tail;
 
 	if (from === to && from === until) return [];
-	const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(before);
+	const graphemes = (_rapierNarrowRenderedEdit._segmenter ||= new Intl.Segmenter(undefined, { granularity: 'grapheme' })).segment(before);
 	const align = span => {
 		const first = graphemes.containing(span.start);
 		if (first && first.index < span.start) {

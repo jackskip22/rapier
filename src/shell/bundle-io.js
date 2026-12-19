@@ -156,6 +156,7 @@ const RapierBundleIO = (function () {
 		});
 	}
 
+	var CACHE_WAIT_MS = 20000;
 	var cacheDb = null, cacheDbKnown = null, cacheDbProbe = null;
 	function cacheExists() {
 		if (cacheDb || cacheDbKnown === true) return Promise.resolve(true);
@@ -192,6 +193,15 @@ const RapierBundleIO = (function () {
 		cacheDb.catch(function () { cacheDb = null; });
 		return cacheDb;
 	}
+	function bounded(promise) {
+		return new Promise(function (resolve, reject) {
+			var timer = setTimeout(function () {
+				cacheDb = null; cacheDbProbe = null;
+				reject(new Error('IndexedDB did not answer'));
+			}, CACHE_WAIT_MS);
+			promise.then(function (value) { clearTimeout(timer); resolve(value); }, function (error) { clearTimeout(timer); reject(error); });
+		});
+	}
 	function store(resource) {
 		var prefix = resource + '/';
 		function run(mode, act) {
@@ -203,7 +213,7 @@ const RapierBundleIO = (function () {
 				});
 			});
 		}
-		return Object.freeze({
+		var rows = {
 			get: function (key) { return cacheExists().then(function (ok) { return ok ? run('readonly', function (s) { return s.get(prefix + key); }).then(function (value) { return value || null; }) : null; }); },
 			has: function (key) { return cacheExists().then(function (ok) { return ok ? run('readonly', function (s) { return s.count(prefix + key); }).then(function (n) { return n > 0; }) : false; }); },
 			put: function (key, value) { return run('readwrite', function (s) { return s.put(value, prefix + key); }).then(function () { return true; }); },
@@ -215,7 +225,10 @@ const RapierBundleIO = (function () {
 						.then(function (rows) { return rows.map(function (row) { return row.slice(prefix.length); }); });
 				});
 			},
-		});
+		};
+		var wrapped = {};
+		Object.keys(rows).forEach(function (name) { wrapped[name] = function () { return bounded(rows[name].apply(null, arguments)); }; });
+		return Object.freeze(wrapped);
 	}
 
 	return Object.freeze({

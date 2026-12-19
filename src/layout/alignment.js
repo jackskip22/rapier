@@ -7,15 +7,44 @@ const _rapierAlignmentIcons = Object.freeze({
   justify: 'M21 10H3M21 6H3M21 14H3M21 18H3',
 });
 
+function _rapierSourceLayoutEnvironment(windowText, source) {
+  if (!windowText.includes('![')) {
+    const refs = rapier.semantic?.references?.linkReferences;
+    return {references: refs || Object.create(null)};
+  }
+  const store = rapier.document?.source;
+  if (!(store && typeof store.contains === 'function' ? store.contains(']:') : source.includes(']:'))) return {references: Object.create(null)};
+  const labels = new Set();
+  for (const match of windowText.matchAll(/\[((?:\\.|[^\]\\\r\n])+)\]/g)) {
+    const norm = match[1].trim().replace(/\s+/g, ' ');
+    if (norm) labels.add(norm);
+  }
+  if (!labels.size) return {references: Object.create(null)};
+  const snippets = [windowText];
+  for (const norm of labels) {
+    const pat = norm.split(' ').map(tok => tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+    const defRe = new RegExp('^[ \\t]{0,3}(?:>[ \\t]*)*\\[' + pat + '\\]:[^\r\n]*(?:\r?\n[ \\t]+[^\r\n]*){0,2}', 'gim');
+    for (const found of source.matchAll(defRe)) snippets.push(found[0]);
+  }
+  return globalThis.RapierImageAssets.imageEnvironment(snippets.join('\n\n'));
+}
+
 function _rapierSelectionAlignment(selection = window.getSelection()) {
   if (rapier.view.mode === 'source') {
     const textarea = document.getElementById('source-textarea');
     if (!textarea) return 'left';
-    const source = _rapierSourceText(), opening = _rapierSplitOpeningFrontmatter(source);
+    const store = rapier.document?.source;
+    if (store && typeof store.contains === 'function' && !store.contains('<!--md-layout:')) return 'left';
+    const source = _rapierSourceText();
+    if (!source.includes('<!--md-layout:')) return 'left';
+    const opening = _rapierSplitOpeningFrontmatter(source);
     const start = _rapierAbsPos(textarea.selectionStart) - opening.bodyOffset,
       end = _rapierAbsPos(textarea.selectionEnd) - opening.bodyOffset;
-    const part = _rapierSourceLayoutWindow(opening.body, start, end), from = start - part.start, to = end - part.start;
-    const target = globalThis.RapierMarkdownLayout.layoutTargets(part.text, md, globalThis.RapierImageAssets.imageEnvironment(source))
+    const part = _rapierSourceLayoutWindow(opening.body, start, end);
+    if (!/md-layout/i.test(part.text)) return 'left';
+    const from = start - part.start, to = end - part.start;
+    const env = _rapierSourceLayoutEnvironment(part.text, source);
+    const target = globalThis.RapierMarkdownLayout.layoutTargets(part.text, md, env)
       .find(row => from === to ? row.start <= from && from <= row.end : row.start < to && row.end > from);
     return target?.layout?.align || 'left';
   }

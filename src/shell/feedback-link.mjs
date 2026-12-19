@@ -6,6 +6,7 @@ export const FEEDBACK_WORDS = Object.freeze({
   ask: 'Report a bug or request a feature', hint: '',
   help: 'Report opens your browser. Please avoid sensitive information.',
   empty: 'Write a few words first.', long: 'This report is too long. Please shorten it.',
+  note: "All feedback is received and actioned, but I cannot reply to these anonymous reports. If you would like a response, or if you have a more serious bug or feature request, please open an issue or discussion on GitHub instead: github.com/jackskip22",
 });
 const LIMIT_CHARS = 1600, LIMIT_BYTES = 3000, LIMIT_FRAGMENT = 3800;
 

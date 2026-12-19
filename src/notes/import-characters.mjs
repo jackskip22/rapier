@@ -48,7 +48,7 @@ export function readImportText(entry, warnings = [], field = entry?.name || 'sou
     let decoder;
     try { decoder = new TextDecoder(charset, {fatal: true, ignoreBOM: true}); }
     catch (_) {
-      warnings.push({code: 'import-charset', field: readable(field), message: 'Unrecognised character encoding ' + readable(charset) + '; decoded as UTF-8. The original source bytes remain in the input.'});
+      warnings.push({code: 'import-charset', field: readable(field), message: 'Unrecognized character encoding ' + readable(charset) + '; decoded as UTF-8. The original source bytes remain in the input.'});
       charset = 'utf-8'; decoder = new TextDecoder(charset, {fatal: true, ignoreBOM: true});
     }
     try { return decoder.decode(bytes); }

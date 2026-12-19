@@ -47,6 +47,18 @@ const _rapierNotesSyncUi = (() => {
 	const PRO_REQUIRED = 'rapier pro is required to sync your notes.';
 	const STOP_FIRST = 'stop syncing the current folder first before connecting another.';
 	const SIGN_OUT_FIRST = 'sign out of the current service first before signing in with another.';
+	const ICLOUD_READ_ONLY_TITLE = 'iCloud is read only here';
+	const ICLOUD_READ_ONLY_LINE = 'Apple lets Rapier sync iCloud only in Rapier for iPhone. You can still read your notes here.';
+	const ICLOUD_EMPTY_LINE = 'Turn on Read these notes on other devices in Rapier for iPhone to see your notes here.';
+	let icloudEmpty = false;
+	async function readICloud() {
+		const own = session;
+		const target = await own?.icloudSignatureTarget?.();
+		if (!target || own !== session) return;
+		const run = await api().readICloudNotes({folder: _rapierNotesStore.folder, store: api().icloudReadStore({target, fetch: window.fetch.bind(window)})});
+		icloudEmpty = run.empty === true;
+		if (run.created || run.updated || run.trashed || run.attachments) await _rapierNotesFolderChanged();
+	}
 	async function signedInElsewhere(id) {
 		if (session?.status?.().authorized && sessionProvider(session) !== id) return session;
 		if (platformId() !== 'web' || typeof api()?.createRememberedDevice !== 'function') return null;
@@ -685,7 +697,12 @@ const _rapierNotesSyncUi = (() => {
 			return;
 		}
 		paragraph(label);
-		if (plainKept?.provider === id && state.hasConnection) {
+		if (id === 'icloud') {
+			paragraph(ICLOUD_READ_ONLY_TITLE);
+			paragraph(icloudEmpty ? ICLOUD_EMPTY_LINE : ICLOUD_READ_ONLY_LINE);
+			choice('read notes', '', () => readICloud(), {key: 'icloud-read', provider: 'icloud'});
+			if (plainKept?.provider === 'icloud') stopChoice('', async () => { await session.plainForget(); plainKept = null; conflicts = null; await _rapierNotesFolderChanged(); });
+		} else if (plainKept?.provider === id && state.hasConnection) {
 			syncedLine();
 			choice('sync now', '', syncNowAction(id), {key: 'sync', provider: id});
 			if (id === 'cloudflare') paintCloudflareStorage();
@@ -1232,6 +1249,7 @@ const _rapierNotesSyncUi = (() => {
 		if (_rapierNotesIsLocked() || noteLocking()) return 'notes_locked';
 		if (!plainKept) return 'notes_sync_not_configured';
 		if (proLocked(plainKept.provider)) return 'pro_required';
+		if (plainKept.provider === 'icloud') return 'icloud_read_only';
 		if (soonProvider(plainKept.provider)) return 'provider_coming_soon';
 		if (plainKept.provider === 'companion') return companionSeam() ? '' : 'notes_sync_not_configured';
 		if (plainKept.provider === 'folder') return folderState?.connection && folderState.handleHeld && folderState.permission === 'granted' ? '' : 'notes_sync_locked';
@@ -1416,8 +1434,14 @@ const _rapierNotesSyncUi = (() => {
 		let failure;
 		const drain = work => pending.push(work.catch(error => { failure ||= error; }));
 		const retire = own => { if (own && !seen.has(own)) { seen.add(own); drain(own.lock()); } };
-		for (const own of [session, opening, folderSession, keySession, plainCompanion]) retire(own);
-		if (workspaceSession) drain(workspaceSession.pause());
+		for (const own of [session, opening, folderSession, keySession, plainCompanion, workspaceSession]) retire(own);
+		let address = workspaceSession?.status().workspace || (plainKept?.provider === 'workspace' ? plainKept.place : '');
+		if (!address) try { address = sessionStorage.getItem(WORKSPACE_ADDRESS) || ''; } catch (_) {}
+		if (!workspaceSession && address && api()?.createWorkspaceSignInSession) drain((async () => {
+			const own = workspaceOwner();
+			if (!own.status().workspace) await own.selectWorkspace(address);
+			return own.lock();
+		})());
 		try {
 			if (api()) {
 				await _rapierNotesReady(); await _rapierNotesStore.kind();
@@ -1697,7 +1721,10 @@ const _rapierNotesSyncUi = (() => {
 				r2StepOpen = false;
 			} else if (providerId === 'cloudflare' && own === session && visible && screen === view) {
 				await refreshCloudflareStorage(ticket);
-			} else if (quiet && own === session && here() && own.status().authorized && !own.status().hasConnection && admitProvider(providerId)) {
+			} else if (quiet && providerId === 'icloud' && own === session && here() && own.status().authorized) {
+				await readICloud();
+				if (own === session && here()) open({initialize: false});
+			} else if (quiet && providerId !== 'icloud' && own === session && here() && own.status().authorized && !own.status().hasConnection && admitProvider(providerId)) {
 				await flush(); active(ticket);
 				const popup = _rapierProgressOpen({label: 'Syncing notes'});
 				activePopup = popup;

@@ -1,6 +1,5 @@
 
 
-<div id="sr-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
 <div class="settings-edge-swipe" id="settings-edge-swipe" aria-hidden="true"></div>
 
@@ -343,7 +342,8 @@
 <div class="editor-area md-render" id="editor-blocks"
 			aria-label="document editor" aria-describedby="editor-keyboard-help" tabindex="0" spellcheck="false"></div>
 </main>
-<span id="editor-keyboard-help" class="sr-only">Press Escape, then Tab to leave the editor. Tab within a table moves between cells; Tab within a list changes its indent. Control or Command with Shift and slash lists every keyboard shortcut.</span>
+<span id="editor-keyboard-help" hidden>Press Escape, then Tab to leave the editor, or Enter to return to the document. Tab within a table moves between cells, and Tab within a list changes its indent. Control or Command with Shift and slash lists every keyboard shortcut.</span>
+<div id="sr-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 <!-- RAPIER_FIRST_SCREEN_END -->
 
 <section class="editor-area editor-area--source" id="source-mode" hidden>
@@ -480,10 +480,10 @@
 				<!-- RAPIER_EDITOR_ONLY_END -->
 			</div>
 
-			<div class="theme-switcher" id="switch-theme" data-switch="theme" role="group" aria-label="theme" style="display:flex;width:100%;margin-top:calc(var(--space-8) + var(--space-4));margin-bottom:calc(var(--space-8) + var(--space-4) - var(--space-3))">
+			<div class="theme-switcher theme-switcher--full" id="switch-theme" data-switch="theme" role="group" aria-label="theme">
 				<button type="button" class="theme-switcher__btn" data-theme-val="system"
 								data-action="switch" data-value="system"
-								title="system" aria-label="system theme" style="flex:1">
+								title="system" aria-label="system theme">
 					<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"
 							 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
 							 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -493,7 +493,7 @@
 				</button>
 				<button type="button" class="theme-switcher__btn" data-theme-val="light"
 								data-action="switch" data-value="light"
-								title="light" aria-label="light theme" style="flex:1">
+								title="light" aria-label="light theme">
 					<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"
 							 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
 							 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -503,7 +503,7 @@
 				</button>
 				<button type="button" class="theme-switcher__btn" data-theme-val="dark"
 								data-action="switch" data-value="dark"
-								title="dark" aria-label="dark theme" style="flex:1">
+								title="dark" aria-label="dark theme">
 					<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"
 							 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
 							 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -571,9 +571,9 @@
 
 			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
 			<div class="settings-section__title">read only</div>
-			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-read-only" data-switch="readOnly" role="group" aria-label="read only" style="width:100%;margin-bottom:var(--space-4)">
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="off" style="flex:1;width:auto">OFF</button>
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="on" style="flex:1;width:auto">ON</button>
+			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-read-only" data-switch="readOnly" role="group" aria-label="read only">
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="off">OFF</button>
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="on">ON</button>
 			</div>
 			<!-- RAPIER_EDITOR_ONLY_END -->
 
@@ -596,31 +596,31 @@
 			<div class="swatches" id="accent-swatches" data-switch="accent" role="group" aria-label="accent color" style="margin-bottom:var(--space-4)"></div>
 
 			<div class="settings-section__title" id="settings-text-size-title">text size</div>
-			<div class="theme-switcher theme-switcher--joined" id="switch-font-size" data-switch="fontSize" role="group" aria-label="text size" style="width:100%;margin-bottom:var(--space-4)">
-				<button type="button" class="theme-switcher__btn" data-sz="sm" data-action="switch" data-value="sm" aria-label="small text" style="flex:1;width:auto">S</button>
-				<button type="button" class="theme-switcher__btn" data-sz="md" data-action="switch" data-value="md" aria-label="medium text" style="flex:1;width:auto">M</button>
-				<button type="button" class="theme-switcher__btn" data-sz="lg" data-action="switch" data-value="lg" aria-label="large text" style="flex:1;width:auto">L</button>
-				<button type="button" class="theme-switcher__btn" data-sz="xl" data-action="switch" data-value="xl" aria-label="extra-large text" style="flex:1;width:auto">XL</button>
+			<div class="theme-switcher theme-switcher--joined theme-switcher--full" id="switch-font-size" data-switch="fontSize" role="group" aria-label="text size">
+				<button type="button" class="theme-switcher__btn" data-sz="sm" data-action="switch" data-value="sm" aria-label="small text">S</button>
+				<button type="button" class="theme-switcher__btn" data-sz="md" data-action="switch" data-value="md" aria-label="medium text">M</button>
+				<button type="button" class="theme-switcher__btn" data-sz="lg" data-action="switch" data-value="lg" aria-label="large text">L</button>
+				<button type="button" class="theme-switcher__btn" data-sz="xl" data-action="switch" data-value="xl" aria-label="extra-large text">XL</button>
 			</div>
 
 			<div class="settings-section__title">read aloud</div>
-			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-read-aloud" data-switch="showPlayButton" role="group" aria-label="read aloud button" style="width:100%;margin-bottom:var(--space-4)">
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="false" style="flex:1;width:auto">OFF</button>
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true" style="flex:1;width:auto">ON</button>
+			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-read-aloud" data-switch="showPlayButton" role="group" aria-label="read aloud button">
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="false">OFF</button>
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true">ON</button>
 			</div>
 
 			<div class="settings-section__title">headings</div>
-			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-headings" data-switch="headings" role="group" aria-label="heading sections" style="width:100%;margin-bottom:var(--space-4)">
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="off" style="flex:1;width:auto">OFF</button>
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="collapsed" style="flex:1;width:auto">COLLAPSE</button>
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="expanded" style="flex:1;width:auto">EXPAND</button>
+			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-headings" data-switch="headings" role="group" aria-label="heading sections">
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="off">OFF</button>
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="collapsed">COLLAPSE</button>
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="expanded">EXPAND</button>
 			</div>
 
 			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
 			<div class="settings-section__title">markdown shortcuts</div>
-			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-markdown-shortcuts" data-switch="markdownShortcuts" role="group" aria-label="markdown shortcuts" style="width:100%;margin-bottom:var(--space-4)">
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="false" style="flex:1;width:auto">OFF</button>
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true" style="flex:1;width:auto">ON</button>
+			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-markdown-shortcuts" data-switch="markdownShortcuts" role="group" aria-label="markdown shortcuts">
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="false">OFF</button>
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true">ON</button>
 			</div>
 			<!-- RAPIER_EDITOR_ONLY_END -->
 
@@ -637,16 +637,16 @@
 				<div class="settings-disclosure" id="settings-layout-controls" data-open="false">
 					<div class="settings-disclosure__inner">
 						<div class="code-toggle-group" style="margin-bottom:var(--space-4)">
-							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-layout" data-switch="layout" role="group" aria-label="layout" style="width:100%">
-								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="rapier" style="flex:1;width:auto">RAPIER</button>
-								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="plain" style="flex:1;width:auto">PLAIN</button>
-								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="docx" style="flex:1;width:auto">DOCX</button>
+							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-layout" data-switch="layout" role="group" aria-label="layout">
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="rapier">RAPIER</button>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="plain">PLAIN</button>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="docx">DOCX</button>
 							</div>
 							<div class="settings-action-row">
 								<button type="button" class="settings-action-btn" data-action="document-spacing" aria-haspopup="dialog">spacing</button>
 							</div>
-							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-invert-image-alpha" data-switch="invertImageAlpha" data-switch-label="Invert image alpha in dark" data-on="true" data-off="false" role="group" aria-label="invert image alpha in dark" style="width:100%">
-								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="false" role="switch" aria-checked="true" style="flex:1;width:auto">INVERT IMAGE ALPHA IN DARK: ON</button>
+							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-invert-image-alpha" data-switch="invertImageAlpha" data-switch-label="Invert image alpha in dark" data-on="true" data-off="false" role="group" aria-label="invert image alpha in dark">
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="false" role="switch" aria-checked="true">INVERT IMAGE ALPHA IN DARK: ON</button>
 							</div>
 						</div>
 					</div>
@@ -669,49 +669,49 @@
 					<div class="settings-disclosure__inner">
 						<div class="code-toggle-group" style="margin-bottom:var(--space-4)">
 
-				<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-highlights" data-switch="highlights" role="group" aria-label="syntax highlights" style="width:100%">
-					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="standard" style="flex:1;width:auto">STANDARD</button>
-					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="accent" style="flex:1;width:auto">ACCENT COLOR</button>
+				<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-highlights" data-switch="highlights" role="group" aria-label="syntax highlights">
+					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="standard">STANDARD</button>
+					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="accent">ACCENT COLOR</button>
 				</div>
 
 				<!-- RAPIER_READER_SKIP_BEGIN -->
 				<div class="settings-switch-stack">
-					<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-wrap" data-switch="wrap" data-switch-label="Wrapping" data-on="true" data-off="false" role="group" aria-label="line wrapping" style="width:100%">
-						<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true" role="switch" aria-checked="false" style="flex:1;width:auto">WRAPPING: OFF</button>
+					<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-wrap" data-switch="wrap" data-switch-label="Wrapping" data-on="true" data-off="false" role="group" aria-label="line wrapping">
+						<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true" role="switch" aria-checked="false">WRAPPING: OFF</button>
 					</div>
 					<div class="settings-disclosure settings-switch-stack__under" id="switch-line-fit-shell" data-open="false">
 						<div class="settings-disclosure__inner">
-							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-line-fit" data-switch="lineFit" role="group" aria-label="long line numbers" style="width:100%">
-								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="truncate" style="flex:1;width:auto">TRUNCATE</button>
-								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="resize" style="flex:1;width:auto">RESIZE</button>
+							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-line-fit" data-switch="lineFit" role="group" aria-label="long line numbers">
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="truncate">TRUNCATE</button>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="resize">RESIZE</button>
 							</div>
 						</div>
 					</div>
 				</div>
 
 				<div class="settings-switch-stack">
-					<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-checker" data-switch="checker" data-switch-label="Checkerboard" data-on="true" data-off="false" role="group" aria-label="checkerboard lines" style="width:100%">
-						<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true" role="switch" aria-checked="false" style="flex:1;width:auto">CHECKERBOARD: OFF</button>
+					<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-checker" data-switch="checker" data-switch-label="Checkerboard" data-on="true" data-off="false" role="group" aria-label="checkerboard lines">
+						<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true" role="switch" aria-checked="false">CHECKERBOARD: OFF</button>
 					</div>
 					<div class="settings-disclosure settings-switch-stack__under" id="switch-dim-shell" data-open="false">
 						<div class="settings-disclosure__inner">
-							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-dim" data-switch="dim" role="group" aria-label="checkerboard contrast" style="width:100%">
-								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="dim" style="flex:1;width:auto">DIM</button>
-								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="full" style="flex:1;width:auto">100%</button>
+							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-dim" data-switch="dim" role="group" aria-label="checkerboard contrast">
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="dim">DIM</button>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="full">100%</button>
 							</div>
 						</div>
 					</div>
 				</div>
 
-				<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-line-numbers" data-switch="lineNums" role="group" aria-label="line numbers" style="width:100%">
-					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="auto" style="flex:1;width:auto">AUTO NUMBERS</button>
-					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="off" style="flex:1;width:auto">NO NUMBERS</button>
-					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="selected" style="flex:1;width:auto">CURRENT NUMBER</button>
-					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="all" style="flex:1;width:auto">ALL NUMBERS</button>
+				<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-line-numbers" data-switch="lineNums" role="group" aria-label="line numbers">
+					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="auto">AUTO NUMBERS</button>
+					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="off">NO NUMBERS</button>
+					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="selected">CURRENT NUMBER</button>
+					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="all">ALL NUMBERS</button>
 				</div>
 
-				<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-assets" data-switch="assets" data-switch-label="Image data" data-on="true" data-off="false" role="group" aria-label="image data in the source view" style="width:100%">
-					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true" role="switch" aria-checked="false" style="flex:1;width:auto">IMAGE DATA: OFF</button>
+				<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-assets" data-switch="assets" data-switch-label="Image data" data-on="true" data-off="false" role="group" aria-label="image data in the source view">
+					<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true" role="switch" aria-checked="false">IMAGE DATA: OFF</button>
 				</div>
 				<!-- RAPIER_READER_SKIP_END -->
 
@@ -738,11 +738,11 @@
 							<div class="settings-action-row" id="pro-status-actions">
 								<button type="button" class="settings-action-btn" data-action="pro-open" aria-haspopup="dialog">get pro</button>
 							</div>
-							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-focus" data-switch="focus" data-switch-label="Sentence focus" data-on="true" data-off="false" role="group" aria-label="sentence focus" style="width:100%" hidden>
-								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true" role="switch" aria-checked="false" style="flex:1;width:auto">SENTENCE FOCUS: OFF</button>
+							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-focus" data-switch="focus" data-switch-label="Sentence focus" data-on="true" data-off="false" role="group" aria-label="sentence focus" hidden>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true" role="switch" aria-checked="false">SENTENCE FOCUS: OFF</button>
 							</div>
-							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff" id="switch-typewriter" data-switch="typewriter" data-switch-label="Typewriter scrolling" data-on="true" data-off="false" role="group" aria-label="typewriter scrolling" style="width:100%" hidden>
-								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true" role="switch" aria-checked="false" style="flex:1;width:auto">TYPEWRITER SCROLLING: OFF</button>
+							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-typewriter" data-switch="typewriter" data-switch-label="Typewriter scrolling" data-on="true" data-off="false" role="group" aria-label="typewriter scrolling" hidden>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="true" role="switch" aria-checked="false">TYPEWRITER SCROLLING: OFF</button>
 							</div>
 							<div class="settings-action-row" id="pro-icon-row" hidden>
 								<button type="button" class="settings-action-btn" id="pro-icon-colour" data-action="icon-colour" aria-haspopup="dialog">app icon color</button>
@@ -921,20 +921,15 @@
 				</button>
 			</div>
 			<template data-rapier-later><div class="licenses-app privacy-words">
-				<p>Free and open source. Works offline. No account, no ads and no tracking. Your files stay on your device until you
-					save, share, back up or sync them. Sync writes your files to the storage you choose. Delete forever removes notes and their history.</p>
-				<p>Feedback you send is recorded to improve Rapier, so leave out anything sensitive. The Android app has no Internet
-					permission and records audio only when you press Record. On iPhone and iPad, Settings, Privacy & Security, App Privacy Report lists every connection an app makes.</p>
-				<p>Rapier never stores your documents and doesn't want them. When your AI assistant joins you through mcp.rapier.website, the door only passes your work between you and keeps nothing, so save your own files. An export link works while the document is open. Documents kept before 16 December 2026 are deleted on the date first promised. Your assistant's host handles the conversation under its own policy.</p>
-				<p>Essential cookies keep connected apps approved for up to 90 days and paired editors for up to 24 hours. Revoke a
-					connected app at <a href="https://mcp.rapier.website/oauth/disconnect" target="_blank" rel="noopener noreferrer">Connected apps</a>.</p>
-				<p>A signing link stores only the locked signature on rapier.website for the chosen time, and nobody, Rapier included, can read it.
-					Purchases and plugin downloads go through Google Play, the App Store, the Microsoft Store or Stripe under their own terms. Cloudflare
-					serves the site and the door.</p>
+				<p>Rapier runs completely offline on your device. It is free and open source, with no ads or tracking. Rapier does not want your data and cannot store it for you - it runs efficiently on Cloudflare's global edge network to serve many users for free. The only exception is for signing links using the Apple sign-in option, which works by using the free iCloud database storage Apple gives to developers. For Apple users, signing documents are stored encrypted for up to 7 days, whereas the Microsoft OneDrive and Cloudflare options do not because those services allow you to share from your own storage. For all signing links, signatures are stored encrypted for up to 7 days and are not readable by Rapier or your chosen storage provider.</p>
+				<p>Rapier recommends using the easy Cloudflare sign-in options to take real control of your data, which gives you up to 15 GB storage for free.</p>
+				<p>When you use Rapier to work with an agent through mcp.rapier.website or the ChatGPT plugin, your documents still stay on your device. If your agent signs in, it keeps the document's name and the local file system path of your own copy for 30 days so that your agent cannot lose your work.</p>
+				<p>Feedback you send through the anonymous feedback tool is kept to improve Rapier. Purchases go through the app stores or Stripe.</p>
+				<p>Connected apps stay approved for up to 90 days. Disconnect them at <a href="https://mcp.rapier.website/oauth/disconnect" target="_blank" rel="noopener noreferrer">Connected apps</a>.</p>
 				<h3 class="licenses-given">terms</h3>
-				<p>Rapier is free software. The editor is AGPL-3.0-only. The Markdown standard and embed helper are MIT.
-					Provided as is, without warranty where law allows. Keep your own copies. The door may change or close.</p>
-				<p><strong>Jack Skipworth · hello@rapier.website · effective 16 December 2026</strong></p>
+				<p>Free and open source. The editor is AGPL-3.0-only.</p>
+				<p>Provided as is. Keep your own copies.</p>
+				<p><strong>Jack Skipworth · hello@rapier.website · effective 18 December 2026</strong></p>
 			</div></template>
 		</div>
 	</div>
@@ -3341,129 +3336,6 @@ Public License instead of this License.  But first, please read
 <!-- RAPIER_NAVIGATOR_END -->
 
 <!-- RAPIER_DEFERRED_UI_BEGIN -->
-<dialog class="settings-overlay restore-modal-overlay" id="math-plugin-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-labelledby="math-plugin-title">
-	<div class="settings-panel rapier-pop" style="max-width:440px; margin:auto;">
-		<div class="settings-panel__body">
-			<div id="math-plugin-title" class="settings-section__title" style="font-size:16px; margin-bottom:var(--space-3)">
-				Install math plug-in?
-			</div>
-			<p style="margin:0 0 var(--space-3); line-height:1.5;" id="math-plugin-body"></p>
-			<p id="math-plugin-progress" hidden aria-live="polite"
-				 style="margin:0 0 var(--space-4); line-height:1.5; font-size:13px;"></p>
-			<p id="math-plugin-error" hidden aria-live="polite"
-				 style="margin:0 0 var(--space-4); color:var(--color-error); font-size:13px; line-height:1.5;"></p>
-			<div class="settings-action-row" data-pop-row>
-				<button type="button" class="settings-action-btn" id="math-plugin-install" data-pop="affirm"
-								data-action="math-install">install now</button>
-				<button type="button" class="settings-action-btn" data-pop="cancel" data-action="math-dismiss">not now</button>
-			</div>
-		</div>
-	</div>
-</dialog>
-
-<dialog class="settings-overlay restore-modal-overlay" id="mermaid-plugin-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-labelledby="mermaid-plugin-title">
-	<div class="settings-panel rapier-pop" style="max-width:440px; margin:auto;">
-		<div class="settings-panel__body">
-			<div id="mermaid-plugin-title" class="settings-section__title" style="font-size:16px; margin-bottom:var(--space-3)">
-				Install diagram plug-in?
-			</div>
-			<p style="margin:0 0 var(--space-3); line-height:1.5;" id="mermaid-plugin-body"></p>
-			<p id="mermaid-plugin-progress" hidden aria-live="polite"
-				 style="margin:0 0 var(--space-4); line-height:1.5; font-size:13px;"></p>
-			<p id="mermaid-plugin-error" hidden aria-live="polite"
-				 style="margin:0 0 var(--space-4); color:var(--color-error); font-size:13px; line-height:1.5;"></p>
-			<div class="settings-action-row" data-pop-row>
-				<button type="button" class="settings-action-btn" id="mermaid-plugin-install" data-pop="affirm"
-								data-action="mermaid-install">install now</button>
-				<button type="button" class="settings-action-btn" data-pop="cancel" data-action="mermaid-dismiss">not now</button>
-			</div>
-		</div>
-	</div>
-</dialog>
-
-<dialog class="settings-overlay restore-modal-overlay" id="ocr-plugin-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-labelledby="ocr-plugin-title">
-	<div class="settings-panel rapier-pop" style="max-width:440px; margin:auto;">
-		<div class="settings-panel__body">
-			<div id="ocr-plugin-title" class="settings-section__title" style="font-size:16px; margin-bottom:var(--space-3)">
-				Install text in pictures plug-in?
-			</div>
-			<p style="margin:0 0 var(--space-3); line-height:1.5;" id="ocr-plugin-body"></p>
-			<p id="ocr-plugin-progress" hidden aria-live="polite"
-				 style="margin:0 0 var(--space-4); line-height:1.5; font-size:13px;"></p>
-			<p id="ocr-plugin-error" hidden aria-live="polite"
-				 style="margin:0 0 var(--space-4); color:var(--color-error); font-size:13px; line-height:1.5;"></p>
-			<div class="settings-action-row" data-pop-row>
-				<button type="button" class="settings-action-btn" id="ocr-plugin-install" data-pop="affirm"
-								data-action="ocr-install-now">install now</button>
-				<button type="button" class="settings-action-btn" data-pop="cancel" data-action="ocr-dismiss">not now</button>
-			</div>
-		</div>
-	</div>
-</dialog>
-
-<!-- RAPIER_NOTES_BEGIN -->
-<dialog class="settings-overlay restore-modal-overlay" id="letters-plugin-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-labelledby="letters-plugin-title">
-	<div class="settings-panel rapier-pop" style="max-width:440px; margin:auto;">
-		<div class="settings-panel__body">
-			<div id="letters-plugin-title" class="settings-section__title" style="font-size:16px; margin-bottom:var(--space-3)"></div>
-			<p style="margin:0 0 var(--space-3); line-height:1.5;" id="letters-plugin-body"></p>
-			<p id="letters-plugin-progress" hidden aria-live="polite"
-				 style="margin:0 0 var(--space-4); line-height:1.5; font-size:13px;"></p>
-			<p id="letters-plugin-error" hidden aria-live="polite"
-				 style="margin:0 0 var(--space-4); color:var(--color-error); font-size:13px; line-height:1.5;"></p>
-			<div class="settings-action-row" data-pop-row>
-				<button type="button" class="settings-action-btn" id="letters-plugin-install" data-pop="affirm"
-								data-action="letters-install">download</button>
-				<button type="button" class="settings-action-btn" data-pop="cancel" data-action="letters-dismiss">not now</button>
-			</div>
-		</div>
-	</div>
-</dialog>
-<!-- RAPIER_NOTES_END -->
-
-<dialog class="settings-overlay restore-modal-overlay" id="plugin-delete-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-labelledby="plugin-delete-title">
-	<div class="settings-panel rapier-pop" style="max-width:440px; margin:auto;">
-		<div class="settings-panel__body">
-			<div id="plugin-delete-title" class="settings-section__title" style="font-size:16px; margin-bottom:var(--space-3)"></div>
-			<p style="margin:0 0 var(--space-3); line-height:1.5;" id="plugin-delete-body"></p>
-			<p id="plugin-delete-error" hidden aria-live="polite"
-				 style="margin:0 0 var(--space-4); color:var(--color-error); font-size:13px; line-height:1.5;"></p>
-			<div class="settings-action-row" data-pop-row>
-				<button type="button" class="settings-action-btn" id="plugin-delete-now" data-pop="destructive"
-								data-action="plugin-delete-now">delete</button>
-				<button type="button" class="settings-action-btn" data-pop="cancel" data-action="plugin-delete-keep">keep</button>
-			</div>
-		</div>
-	</div>
-</dialog>
-
-<!-- RAPIER_EDITOR_ONLY_BEGIN -->
-<dialog class="settings-overlay restore-modal-overlay" id="docx-plugin-overlay" inert aria-hidden="true"
-		 role="alertdialog" aria-labelledby="docx-plugin-title"
-		 aria-describedby="docx-plugin-description">
-	<div class="settings-panel rapier-pop" style="max-width:440px; margin:auto;">
-		<div class="settings-panel__body">
-			<div id="docx-plugin-title" class="settings-section__title" style="font-size:16px; margin-bottom:var(--space-3)">
-				DOCX export portability
-			</div>
-			<p id="docx-plugin-description" style="margin:0 0 var(--space-3); line-height:1.5;"></p>
-			<p id="docx-plugin-error" hidden role="alert" aria-live="assertive"
-				 style="margin:0 0 var(--space-4); color:var(--color-error); font-size:13px; line-height:1.5;"></p>
-
-			<div class="settings-action-row" id="docx-warning-row" data-pop-row hidden>
-				<button type="button" class="settings-action-btn" data-pop="affirm" data-action="docx-warning-continue">continue</button>
-				<button type="button" class="settings-action-btn" data-pop="cancel" data-action="docx-warning-cancel">cancel</button>
-			</div>
-		</div>
-	</div>
-</dialog>
-<!-- RAPIER_EDITOR_ONLY_END -->
-
 
 <dialog class="settings-overlay info-action-overlay" id="icon-colour-overlay" inert aria-hidden="true" role="dialog" aria-label="App icon color">
   <div class="info-action-sheet" tabindex="-1">

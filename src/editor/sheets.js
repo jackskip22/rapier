@@ -164,44 +164,11 @@ function _sheetsEnsureIconColourOverlay() {
 	if (_rapierUi?.refs) { _rapierUi.refs.iconOverlay = dlg; _rapierUi.refs.iconSwatches = swatches; }
 	return dlg;
 }
-function _sheetsEnsurePopPrompt(spec) {
-	let dlg = document.getElementById(spec.id);
-	if (dlg || typeof document.createElement !== 'function') return dlg;
-	dlg = _sheetsDom('dialog', 'settings-overlay restore-modal-overlay');
-	dlg.id = spec.id; dlg.inert = true; dlg.setAttribute('aria-hidden', 'true');
-	dlg.setAttribute('role', 'alertdialog'); dlg.setAttribute('aria-labelledby', spec.titleId);
-	const panel = _sheetsDom('div', 'settings-panel rapier-pop'), body = _sheetsDom('div', 'settings-panel__body');
-	panel.setAttribute('style', 'max-width:440px; margin:auto;');
-	const title = _sheetsDom('div', 'settings-section__title', spec.titleText || '');
-	title.id = spec.titleId; title.setAttribute('style', 'font-size:16px; margin-bottom:var(--space-3)');
-	const copy = _sheetsDom('p', '', ''); copy.id = spec.bodyId; copy.setAttribute('style', 'margin:0 0 var(--space-3); line-height:1.5;');
-	let progress = null;
-	if (spec.progressId) {
-		progress = _sheetsDom('p', '', ''); progress.id = spec.progressId; progress.hidden = true;
-		progress.setAttribute('aria-live', 'polite'); progress.setAttribute('style', 'margin:0 0 var(--space-4); line-height:1.5; font-size:13px;');
-	}
-	const error = _sheetsDom('p', '', ''); error.id = spec.errorId; error.hidden = true;
-	error.setAttribute('aria-live', 'polite'); error.setAttribute('style', 'margin:0 0 var(--space-4); color:var(--color-error); font-size:13px; line-height:1.5;');
-	const row = _sheetsDom('div', 'settings-action-row'); row.setAttribute('data-pop-row', '');
-	const affirm = _sheetsDom('button', 'settings-action-btn', spec.affirmLabel); affirm.type = 'button';
-	if (spec.affirmId) affirm.id = spec.affirmId;
-	affirm.setAttribute('data-pop', spec.affirmPop || 'affirm'); affirm.setAttribute('data-action', spec.affirmAction);
-	const cancel = _sheetsDom('button', 'settings-action-btn', spec.cancelLabel); cancel.type = 'button';
-	cancel.setAttribute('data-pop', 'cancel'); cancel.setAttribute('data-action', spec.cancelAction);
-	row.append(affirm, cancel);
-	body.append(title, copy, ...(progress ? [progress] : []), error, row);
-	panel.append(body); dlg.append(panel);
-	if (spec.onBackdrop) dlg.addEventListener('click', event => { if (event.target === dlg) spec.onBackdrop(); });
-	document.body.append(dlg);
-	return dlg;
+function _sheetsEnsurePopPrompt(key, onBackdrop) {
+	return _rapierPopPrompt(key, onBackdrop);
 }
 function _sheetsEnsureLettersOverlay() {
-	return _sheetsEnsurePopPrompt({
-		id: 'letters-plugin-overlay', titleId: 'letters-plugin-title', titleText: '',
-		bodyId: 'letters-plugin-body', progressId: 'letters-plugin-progress', errorId: 'letters-plugin-error',
-		affirmId: 'letters-plugin-install', affirmLabel: 'download', affirmAction: 'letters-install',
-		cancelLabel: 'not now', cancelAction: 'letters-dismiss',
-	});
+	return _rapierPopPrompt('letters');
 }
 
 

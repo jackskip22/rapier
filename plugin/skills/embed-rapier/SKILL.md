@@ -162,11 +162,11 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 
 | Plug-in | Adds | Size | Pages |
 | --- | --- | --- | --- |
-| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.39 MB | The reader |
-| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 0.88 MB | The reader |
+| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.68 MB | The reader |
+| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 0.99 MB | The reader |
 | `math` | Typesets TeX math ($...$ and $$...$$) as SVG. | 0.72 MB | Both |
 | `diagrams` | Draws every other Mermaid diagram: sequence, class, state, ER, Gantt, pie and more. | 1.14 MB (2 files) | Both |
-| `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.16 MB (198 files) | Both |
+| `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.17 MB (198 files) | Both |
 | `heic` | Opens HEIC and HEIF photos on hosts without a built-in HEVC decoder (libheif 1.23.7 WebAssembly, LGPL-3.0-or-later). | 1.55 MB (2 files) | `rapier.html` |
 | `ocr` | Reads the words in pictures on the device (PP-OCRv6 tiny on ONNX Runtime Web), so search finds them. About 21 MB. | 20.6 MB (7 files) | Both (the reader: only with `--with ocr`) |
 | `font-subset` | Keeps the used characters in fonts embedded in exported pages. | 1.20 MB | `rapier.html` |
@@ -175,7 +175,7 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 15.5 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.69 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.30 MB (29.9 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.12.
+Totals: the reader, 9.71 MB (30.3 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.13.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import

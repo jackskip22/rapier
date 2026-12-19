@@ -191,6 +191,9 @@ body{--diagram-inner-line:color-mix(in srgb,var(--color-text) 12%,var(--color-bg
 .link-dialog__spacer{flex:1}
 html{--notes-beside:clamp(360px,40vw,640px)}
 .link-dialog__choice:has(input:focus-visible){background: var(--color-surface-hover);}
+.theme-switcher{max-width:100%;box-sizing:border-box}
+.theme-switcher__selection{flex-wrap:inherit;align-content:stretch}
+.theme-switcher--full{width:100%;margin-bottom:var(--space-4)}
 body{timeline-scope: --rapier-page;}
 .link-dialog input:not([type="checkbox"]):not([type="radio"]),
 .link-dialog select,
@@ -267,6 +270,9 @@ body{timeline-scope: --rapier-page;}
 .settings-action-btn.rapier-apple,.settings-action-btn.rapier-microsoft,.settings-action-btn.rapier-notes-sync-other{position:relative;justify-content:center;text-align:center}
 .settings-action-btn.rapier-notes-sync-other{background:#3a3a3a;color:#fff}
 body.light .settings-action-btn.rapier-notes-sync-other{background:#d4d4d4;color:#000}
+.theme-switcher--joined{flex-wrap:wrap;max-width:100%}
+.theme-switcher--joined .theme-switcher__btn[data-sz],.theme-switcher--onoff .onoff-btn{height:auto;min-height:48px;padding-block:6px}
+.settings-action-btn.rapier-apple,.settings-action-btn.rapier-microsoft,.settings-action-btn.rapier-cloudflare{padding-inline:40px}
 body{min-height:100dvh}
 button:focus-visible,a:focus-visible,.svg-page__drop:has(input:focus-visible) span{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:.2em}
 .svg-page{max-width:720px;margin:0 auto;padding:calc(var(--space-2) + env(safe-area-inset-top,0px)) max(var(--space-4),env(safe-area-inset-right,0px)) calc(var(--space-8) + env(safe-area-inset-bottom,0px)) max(var(--space-4),env(safe-area-inset-left,0px))}

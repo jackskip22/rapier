@@ -19,7 +19,7 @@ export function validateParts(text, {ledger = null, authorship = null, metadata}
 export function writeParts(text, options) {
   const parts = validateParts(text, options);
   return Object.entries(parts).filter(([, value]) => value !== null).map(([name, value]) =>
-    '<script type="application/json" id="rapier-' + name + '">' + encodeCarried(JSON.stringify(value)) + '</script>\n').join('');
+    '<script type="application/json" id="rapier-' + name + '">' + encodeCarried(canonicalJSON(value)) + '</script>\n').join('');
 }
 export function readParts(text, elements) {
   const parts = {ledger: null, authorship: null};
@@ -50,7 +50,7 @@ const OPEN = '\n\n<!-- rapier-carried/1\n', CLOSE = '\n-->\n';
 export function documentTrailer(text, options) {
   const parts = validateParts(text, options);
   if (!parts.ledger && !parts.authorship) return '';
-  const json = JSON.stringify(parts).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/-/g, '\\u002d');
+  const json = canonicalJSON(parts).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/-/g, '\\u002d');
   return OPEN + json + CLOSE;
 }
 export function writeDocument(text, options) {

@@ -56,11 +56,7 @@ const ENTRIES = [
 		width: 'number',
 	}, [], 'Update Android system-gesture exclusion bounds over the active drawing canvas.'),
 	op('window.requestClose', ALL, {}, [], 'Ask the native host to begin its window or activity close negotiation.'),
-	op('window.closeApproved', ALL, { closeToken: 'number' }, ['closeToken', 'closing', 'cancelled'], 'Confirm that the page has settled state for a close token and may close.', {
-		disagreements: [
-			'standin returns {} instead of {closeToken, closing: true} or {closeToken, cancelled: true} (host.mjs:236 vs RapierBridge.kt:69, rapier.cpp:1284)',
-		],
-	}),
+	op('window.closeApproved', ALL, { closeToken: 'number' }, ['closeToken', 'closing', 'cancelled'], 'Confirm that the page has settled state for a close token and may close.'),
 	op('window.cancelClose', ALL, { closeToken: 'number' }, ['closeToken', 'closing', 'cancelled'], 'Withdraw or cancel a pending native window close negotiation by token.'),
 	op('window.checkpointCompleted', ALL, { checkpoint: 'number', kept: 'boolean' }, [], 'Report completion of a host-requested pause or departure recovery checkpoint.', {
 		disagreements: [
@@ -184,6 +180,7 @@ const ENTRIES = [
 	op('pro.purchase', ANDROID_WINDOWS, {}, PRO_RESULT, 'Start a native store purchase flow for Rapier Pro.'),
 	op('pro.restore', ANDROID_WINDOWS, {}, PRO_RESULT, 'Restore and re-query the user Rapier Pro store entitlement.'),
 	op('pro.redeemPage', WINDOWS, {}, PRO_RESULT, 'Open rapier.website for the second unlock code of a Windows Pro purchase and apply the code it hands back.'),
+	op('signing.pending.save', WINDOWS, { entries: 'array' }, ['count'], 'Keep the sender\'s open signing links so the 15-minute check can ask about each one and tell the sender when one is signed.'),
 	op('pro.refresh', ALL, {}, PRO_RESULT, 'Refresh the cached Rapier Pro entitlement state from the native store.'),
 	op('pro.review', ANDROID, { code: 'string' }, PRO_RESULT, 'Redeem a Google Play review access code on the native entitlement owner.'),
 	op('support.state', ANDROID_STANDIN, {}, [
@@ -512,6 +509,10 @@ const ENTRIES = [
 	op('sync.plain.outbox.retire', ANDROID, {
 		destination: 'string', operationId: 'string', sha256: 'string',
 	}, ['retired', 'operationId', 'sha256'], 'RapierSyncSession durably fences one core-declared operation in PlainOutbox before Lock or Forget.'),
+	op('sync.signing.put', ANDROID, {
+		id: 'string', provider: 'string', origin: 'string', statusToken: 'string', filename: 'string', expiresAt: 'number',
+	}, ['kept', 'id'], 'RapierSyncSession hands one open signing link and its read-only status token to Rapier Sync (IPC 2.6) so it can say when it is signed.'),
+	op('sync.signing.remove', ANDROID, { id: 'string' }, ['kept', 'id'], 'RapierSyncSession tells Rapier Sync a signing link is signed, deleted or expired so it stops checking it.'),
 	op('sync.bootstrap', WINDOWS, {}, ['schema', 'available', 'providers'], 'Read Windows native Sync provider registrations and qualification state.'),
 	op('sync.authorize.listen', WINDOWS, {
 		service: 'string',
@@ -558,6 +559,11 @@ const ENTRIES = [
 	}, ['offset', 'bytes'], 'Read a base64 chunk of the completed Windows Sync HTTP response body.'),
 	op('sync.http.close', WINDOWS, { transfer: 'string' }, ['closed'], 'Close a completed Windows Sync HTTP transfer and release its byte budget.'),
 	op('sync.http.cancel', WINDOWS, { transfer: 'string' }, ['closed'], 'Cancel an active Windows Sync HTTP transfer.'),
+	op('icloud.signIn', WINDOWS, { url: 'string' }, ['opened'], 'Open Apple iCloud sign-in in the system browser on Windows.'),
+	op('icloud.request', WINDOWS, {
+		url: 'string',
+		body: 'string|null?',
+	}, ['status', 'body', 'webAuthToken'], 'Send a TLS CloudKit Web Services request on Windows with Origin https://rapier.website.'),
 ];
 
 export const NATIVE_OPS = Object.freeze(Object.fromEntries(ENTRIES.map(entry => [entry.name, entry])));

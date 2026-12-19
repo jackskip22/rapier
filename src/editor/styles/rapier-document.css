@@ -11,6 +11,16 @@ html[data-layout="docx"] .md-render ol{padding-inline-start:calc(2 * var(--md-te
 html[data-layout="docx"] .md-render ol>li{min-height:0;padding-top:0}
 html[data-layout="docx"] .md-render ol>li::before{content:counter(rapier-ol) ".";display:block;top:0;inset-inline-start:calc(-2 * var(--md-text-body) + var(--md-marker,0px));width:1.5em;height:auto;border:0;border-radius:0;background:none;font:inherit;text-align:left}
 html[data-layout="docx"] .md-render ol>li::after{content:none}
+html[data-layout="docx"] .md-render ul:has(>li[data-docx-marker]){padding-inline-start:calc(2 * var(--md-text-body))}
+html[data-layout="docx"] .md-render :is(ol,ul)>li[data-docx-marker]::before{content:attr(data-docx-marker);display:block;position:absolute;top:0;inset-inline-start:calc(-2 * var(--md-text-body) + var(--md-marker,0px));width:auto;min-width:1.5em;height:auto;border:0;border-radius:0;background:none;font:inherit;text-align:left;white-space:pre}
 html[data-layout="docx"] .md-render pre{padding:0;border:0}
 html[data-layout="docx"] #editor-blocks[data-template-page]{min-height:var(--docx-page);align-self:flex-start}
 html[data-layout="docx"] #editor-blocks[data-template-page] img[data-rapier-image-layout*="wrap%3Dbehind"][data-rapier-image-layout*="lock%3Don"]{position:absolute!important;left:calc(-1 * var(--docx-margin-left))!important;top:calc(-1 * var(--docx-margin-top))!important;width:var(--docx-sheet)!important;height:var(--docx-page)!important;max-width:none!important;margin:0!important;z-index:-1!important;pointer-events:none}
+html[data-layout="docx"] .md-render table[data-docx-table-widths]{table-layout:fixed;width:var(--docx-table-width,auto);max-width:100%}
+html[data-layout="docx"] #editor-blocks[data-docx-template-fonts] .md-render{font-family:var(--docx-body-font,var(--md-font-sans));font-size:var(--docx-body-size,var(--md-text-body))}
+html[data-layout="docx"] #editor-blocks[data-docx-template-fonts] .md-render h1{font-family:var(--docx-h1-font,var(--docx-body-font,var(--md-font-sans)));font-size:var(--docx-h1-size,calc(var(--md-text-body) * 16 / 11))}
+html[data-layout="docx"] #editor-blocks[data-docx-template-fonts] .md-render h2{font-family:var(--docx-h2-font,var(--docx-body-font,var(--md-font-sans)));font-size:var(--docx-h2-size,calc(var(--md-text-body) * 13 / 11))}
+html[data-layout="docx"] #editor-blocks[data-docx-template-fonts] .md-render h3{font-family:var(--docx-h3-font,var(--docx-body-font,var(--md-font-sans)));font-size:var(--docx-h3-size,calc(var(--md-text-body) * 12 / 11))}
+html[data-layout="docx"] #editor-blocks[data-docx-template-fonts] .md-render h4{font-family:var(--docx-h4-font,var(--docx-body-font,var(--md-font-sans)));font-size:var(--docx-h4-size,var(--md-text-body))}
+html[data-layout="docx"] #editor-blocks[data-docx-template-fonts] .md-render h5{font-family:var(--docx-h5-font,var(--docx-body-font,var(--md-font-sans)));font-size:var(--docx-h5-size,var(--md-text-body))}
+html[data-layout="docx"] #editor-blocks[data-docx-template-fonts] .md-render h6{font-family:var(--docx-h6-font,var(--docx-body-font,var(--md-font-sans)));font-size:var(--docx-h6-size,var(--md-text-body))}

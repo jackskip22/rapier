@@ -22,6 +22,24 @@ a[hidden] { display: none; }
 <script>
 (() => {
   const path = location.pathname, query = location.search || (path === '/sync/icloud' && location.hash ? '?' + location.hash.slice(1) : ''), said = document.getElementById('said'), open = document.getElementById('open');
+  if (path === '/sync/icloud-start') {
+    let to = '', windows = '';
+    try {
+      const win = location.hash.match(/^#windows=(rapier|watercolor)&to=([^&]+)$/);
+      if (win) { windows = win[1]; to = decodeURIComponent(win[2]); }
+      else to = decodeURIComponent((location.hash.match(/^#to=([^&]+)$/) || [])[1] || '');
+    } catch (_) {}
+    if (/^https:\/\/(?:idmsa\.apple\.com|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:apple|icloud)\.com|icloud\.com)\/[^\s#]*$/i.test(to)) {
+      try {
+        if (windows) sessionStorage.setItem('rapier:icloud-windows', JSON.stringify({app: windows, at: Date.now()}));
+        else sessionStorage.setItem('rapier:icloud-android', String(Date.now()));
+        location.replace(to);
+        return;
+      } catch (_) {}
+    }
+    said.textContent = windows ? 'Start the sign-in again in Rapier.' : 'Start the sign-in again in Rapier Sync.';
+    return;
+  }
   if (query) history.replaceState(null, '', path);
   if (path === '/sync/github' && location.origin === 'https://rapier.website' && query) {
     try {

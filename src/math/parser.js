@@ -691,7 +691,8 @@ class MathTexParser {
     }
     if (name === 'idotsint') {
       const integral = () => this.literal('∫', {large: true, limits: 'never', class: 'op'});
-      return this.node('style', {class: 'op', limits: 'never', body: this.row([integral(), this.node('space', {width: -1 / 6}), this.node('glyph', MATH_SYMBOLS.cdots), this.node('space', {width: -1 / 6}), integral()])});
+      const dot = () => this.node('glyph', {...MATH_SYMBOLS.cdot, class: 'ord'}), kern = () => this.node('space', {width: 1 / 12});
+      return this.node('style', {class: 'op', limits: 'never', body: this.row([integral(), this.node('style', {class: 'inner', body: this.row([dot(), kern(), dot(), kern(), dot()])}), integral()])});
     }
     if (MATH_TEX_PHYSICS.has(name)) return {...this.physics(name, token), semanticRole: 'physics'};
     if (name === 'mmlToken') return this.mathmlToken(token);
@@ -1137,7 +1138,7 @@ class MathTexParser {
           children.push(this.subparse(this.rawArgument(), true, variant));
         } else if (token.value === '$') {
           flush();
-          children.push(this.nested(() => this.parseRow(item => item.kind === 'char' && item.value === '$')));
+          children.push(this.nested(() => Object.assign(this.parseRow(item => item.kind === 'char' && item.value === '$'), {group: true})));
           this.expect('$');
         } else if (token.value === '}') this.error('unexpected-brace', 'A closing brace has no opening brace.', token);
         else if (token.value === '#' || token.value === '&' || token.value === '_') this.error('invalid-text', 'Escape ' + token.value + ' inside text.', token);
@@ -1154,7 +1155,7 @@ class MathTexParser {
       if (name === '(' || name === '[') {
         flush();
         const end = name === '(' ? ')' : ']';
-        children.push(this.nested(() => this.parseRow(item => item.kind === 'command' && item.value === end)));
+        children.push(this.nested(() => Object.assign(this.parseRow(item => item.kind === 'command' && item.value === end), {group: true})));
         this.expect(end, 'command');
         continue;
       }

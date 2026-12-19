@@ -49,6 +49,7 @@
 .rapier-jxl-tabs__tab[aria-selected="true"]{opacity:1}
 .rapier-jxl-view--alone .rapier-jxl-tabs{height:auto;justify-content:space-between;gap:0;margin:0;padding:24px 0 4px;overflow:visible}
 .rapier-jxl-view--alone .rapier-jxl-tabs__tab{padding:0;font-size:calc(100cqi / 14.45);letter-spacing:-.04em;line-height:1}
+.rapier-jxl-view--alone .rapier-jxl-tabs:has([data-tab="web"]) .rapier-jxl-tabs__tab{font-size:calc(100cqi / 17.2)}
 .rapier-jxl-view--alone .rapier-jxl-tabs__tab:focus-visible{text-decoration:none}
 .rapier-jxl-view--alone .rapier-jxl-view__note--center{text-align:start;color:var(--color-text-muted)}
 .rapier-jxl-view--alone :is(.rapier-jxl-view__links,.rapier-tool-footer),.rapier-jxl-view--alone :is(.rapier-jxl-view__links,.rapier-tool-footer) a:not([href="https://rapier.website/jxl"]){color:var(--color-text-muted)}
@@ -61,3 +62,12 @@
 .rapier-jxl-view--alone .rapier-jxl-view__advanced-title{grid-template-columns:minmax(0,1fr) auto}
 .rapier-jxl-view--alone .rapier-jxl-view__advanced-title .settings-disclosure-title__glyph{display:grid;width:auto;justify-items:end;margin-right:-.045em}
 .rapier-jxl-view--alone .rapier-jxl-view__advanced-title .settings-disclosure-title__glyph::before,.rapier-jxl-view--alone .rapier-jxl-view__advanced-title .settings-disclosure-title__glyph::after{position:static;grid-area:1/1;display:block}
+
+@media (forced-colors: active) {
+  .rapier-jxl-tabs__tab[aria-selected="true"] {
+    forced-color-adjust: none;
+    background: SelectedItem;
+    color: SelectedItemText;
+    border-bottom: 3px solid SelectedItemText;
+  }
+}

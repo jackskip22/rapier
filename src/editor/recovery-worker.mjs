@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createWorkerExecution} from '../shell/worker-execution.mjs';
 import {prepareLedgerAsync, readLedger, historyEnvelope, ledgerWithStart, textRoot} from '../kit/ledger/format.mjs';
-import {jsonPartsKnown, jsonTextAt, plainPrototype} from '../kit/ledger/data.mjs';
+import {jsonPartsKnown, jsonTextAt, ownTable, plainPrototype} from '../kit/ledger/data.mjs';
 import {_rapierRecoveryBomManifest, _rapierRecoveryEncodingManifest, _rapierRecoveryStamp} from './recovery-policy.mjs';
 import {compactRecoveryLedger, recoveryHistoryDigest, recoveryHistoryDigestAsync, recoveryHeaderIntegrity, recoveryHeaderMatches, recoveryBodyParts,
   recoveryRecord, readRecoveryBody, parseRecoveryBody} from './recovery-storage.mjs';
@@ -9,6 +9,15 @@ export {recoveryHistoryDigest, recoveryHistoryDigestAsync, recoveryHeaderIntegri
   recoveryRecord, readRecoveryBody, parseRecoveryBody};
 
 const abort = () => Object.assign(new Error('Canceled'), {name: 'AbortError'});
+let turns = null;
+const waiting = [];
+const nextTurn = () => new Promise(resolve => {
+  if (!turns) {
+    turns = new MessageChannel();
+    turns.port1.onmessage = () => { waiting.shift()?.(); if (!waiting.length) turns.port1.unref?.(); };
+  }
+  waiting.push(resolve); turns.port1.ref?.(); turns.port2.postMessage(0);
+});
 const freeze = value => {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
   for (const child of Object.values(value)) freeze(child);
@@ -64,6 +73,14 @@ export function recoveryRows(rows) {
   settled.add(list);
   return list;
 }
+const facts = new WeakMap();
+export function tableFact(table, key, make) {
+  if (!settled.has(table)) return make();
+  let known = facts.get(table);
+  if (!known) facts.set(table, known = new Map());
+  if (!known.has(key)) known.set(key, make());
+  return known.get(key);
+}
 function place(value, path, text) {
   if (!path.length) return text;
   let parent = value;
@@ -101,7 +118,7 @@ async function sendPacket(port, packed, current = () => true) {
       text += part;
       if (text.length < 65536) continue;
       port.postMessage({operation: 'part', text}); text = '';
-      if (performance.now() - turn >= 4) { await new Promise(resolve => setTimeout(resolve, 0)); turn = performance.now(); }
+      if (performance.now() - turn >= 4) { await nextTurn(); turn = performance.now(); }
     }
     if (!current()) return;
     if (text) port.postMessage({operation: 'part', text});
@@ -124,7 +141,7 @@ async function integrityParts(parts, signal) {
       for (; at < end; at++) { const code = text.charCodeAt(at); fnv = Math.imul(fnv ^ code, 16777619); a += code; b += a; }
       a %= 65521; b %= 65521;
     }
-    if (performance.now() - turn >= 4) { await new Promise(resolve => setTimeout(resolve, 0)); turn = performance.now(); }
+    if (performance.now() - turn >= 4) { await nextTurn(); turn = performance.now(); }
   }
   signal?.throwIfAborted();
   return {chars, fnv: (fnv >>> 0).toString(36), adler: (((b << 16) | a) >>> 0).toString(36)};
@@ -135,7 +152,7 @@ async function recoveryBlob(text, ledger, signal) {
   for (const part of recoveryBodyParts(text, null, ledger)) {
     signal?.throwIfAborted(); pending += part;
     if (pending.length >= 65536) { chunks.push(new Blob([pending])); pending = ''; }
-    if (performance.now() - turn >= 4) { await new Promise(resolve => setTimeout(resolve, 0)); turn = performance.now(); }
+    if (performance.now() - turn >= 4) { await nextTurn(); turn = performance.now(); }
   }
   signal?.throwIfAborted();
   if (pending) chunks.push(new Blob([pending]));
@@ -160,7 +177,7 @@ async function preparation(core, state, signal, reuseLedger = false) {
       let turn = performance.now();
       const prepared = await prepareLedgerAsync(core.input, {signal, yield: () => {
         if (performance.now() - turn < 4) return;
-        return new Promise(resolve => setTimeout(resolve, 0)).then(() => { turn = performance.now(); });
+        return nextTurn().then(() => { turn = performance.now(); });
       }});
       core.ledger = prepared.ledger; core.integrity = integrityFromRoot(prepared.contentRoot);
       core.utf8Bytes = prepared.utf8Bytes;
@@ -171,6 +188,7 @@ async function preparation(core, state, signal, reuseLedger = false) {
     core.ledger = ledgerWithStart(core.ledger, core.input.text);
   core.integrity ||= await integrityParts(textParts(core.input.text), signal);
   const ledger = state.needLedger ? core.ledger : null, integrity = core.integrity;
+  if (state.undo) ownTable(state.undo.segmentIdentity);
   const undo = state.undo ? {...state.undo, ledger: core.input.records} : null;
   if (undo) delete undo.integrity;
   const undoIntegrity = undo ? await integrityParts(jsonPartsKnown(undo, recordText), signal) : null;
@@ -227,6 +245,7 @@ function storeRecords(text, write, db, signal, records = null) {
         const expandedUndo = new WeakMap();
         for (const row of write.records) {
           let value = row.value;
+          if (value?.undo) ownTable(value.undo.segmentIdentity);
           if (row.undoRecords === true) {
             if (!Array.isArray(records) || !value.undo || value.undo.ledger !== null) throw new Error('Recovery records are not this revision\'s');
             let undo = expandedUndo.get(value.undo);
@@ -444,7 +463,7 @@ async function prepareEntry(entry, state, {workerSource, signal} = {}) {
       let encoded = '', turn = performance.now();
       for (const part of parts) {
         signal?.throwIfAborted(); encoded += part;
-        if (performance.now() - turn >= 4) { await new Promise(resolve => setTimeout(resolve, 0)); turn = performance.now(); }
+        if (performance.now() - turn >= 4) { await nextTurn(); turn = performance.now(); }
       }
       value.encoded = encoded;
     }

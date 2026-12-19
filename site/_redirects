@@ -75,6 +75,7 @@
 /sync/github /sync-return.html 200
 /sync/onedrive /sync-return.html 200
 /sync/icloud /sync-return.html 200
+/sync/icloud-start /sync-return.html 200
 /sync/cloudflare /sync-return.html 200
 /sync/workspace /sync-return.html 200
 /reader /rapier-reader.html 308

@@ -1,6 +1,6 @@
 {
   "format": "rapier-markdown-readable/1",
-  "description": "The pinned markdown-it 15.0.3 compiled unminified from its published sources, as the page's copy is, with its runtime dependencies and plugins as published, for the installed helpers. Written by tools/markdown-readable-vendor.mjs; licences in agent/vendor/NOTICE.txt and agent/vendor/markdown-licenses/.",
+  "description": "The pinned markdown-it 15.0.3 compiled unminified from its published sources, as the page's copy is, with its runtime dependencies and plugins as published, for the installed helpers. Written by tools/markdown-readable-vendor.mjs; licenses in agent/vendor/NOTICE.txt and agent/vendor/markdown-licenses/.",
   "packages": [
     {
       "name": "markdown-it",

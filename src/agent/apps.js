@@ -16,7 +16,7 @@
   let staleContexts = 0, staleRevision = null, staleStuck = false;
   let running = null, timer = 0, failures = 0, connecting = null, notice;
   const modeButtons = [];
-  const LIVE_CHECK_MS = 60000, LIVE_HTTP_MS = 600000, LIVE_CATCH_UP_MS = 60000, QUIET_DELAYS = [1500, 5000, 15000, 30000];
+  const LIVE_CHECK_MS = 60000, LIVE_HTTP_MS = 21600000, LIVE_CATCH_UP_MS = 60000, QUIET_DELAYS = [1500, 5000, 15000, 30000, 60000, 120000, 300000];
   const TYPING_CONTEXT_MS = 15000, SETTLED_CONTEXT_MS = 4000;
   let liveNotice = null, syncedNotice = null, syncWanted = Infinity, catchUpAt = Infinity, lastSyncAt = 0, quietSyncs = 0;
   let timerAt = Infinity, checkTimer = 0, checkSentAt = 0, liveReady = '';
@@ -54,7 +54,7 @@
   let imageSupportNoticeStarted = false;
   let withheld = false;
   const pairedId = window.parent === window && typeof globalThis.RAPIER_PAIRED_DOCUMENT === 'string' &&
-    /^ws_[A-Za-z0-9_-]{43}$/.test(globalThis.RAPIER_PAIRED_DOCUMENT) ? globalThis.RAPIER_PAIRED_DOCUMENT : null;
+    /^w[su]_[A-Za-z0-9_-]{43}$/.test(globalThis.RAPIER_PAIRED_DOCUMENT) ? globalThis.RAPIER_PAIRED_DOCUMENT : null;
   let shareable = '', pairDialog = null, pairEscape = null;
   let agentAccess = null;
   let strandedDrafts = [];
@@ -110,7 +110,7 @@
       throw new Error('CANONICAL_HISTORY_DIVERGED');
     return {text, ...metadata};
   }
-  const validToken = value => typeof value === 'string' && (/^rpr_[A-Za-z0-9_-]{43}$/.test(value) || value === pairedId);
+  const validToken = value => typeof value === 'string' && (/^rpr_[A-Za-z0-9_-]{43}(?:[A-Za-z0-9_-]{43})?$/.test(value) || value === pairedId);
   const snapshot = value => object(value) && typeof value.documentId === 'string' &&
     value.documentId.length > 0 && value.documentId.length <= 256 && Number.isSafeInteger(value.revision) &&
     value.revision >= 0 && typeof value.text === 'string' && typeof value.filename === 'string' &&
@@ -125,6 +125,7 @@
     typeof window.openai?.getFileDownloadUrl === 'function';
   const canUpload = () => typeof window.openai?.uploadFile === 'function';
   const activeFile = () => boundFile?.document === token && boundFile.documentId === base?.documentId ? boundFile.store : null;
+  const blockDirty = () => typeof rapier === 'object' && Array.isArray(rapier?.document?.blocks) && rapier.document.blocks.some(block => block?.dirty);
   const fileDirty = () => !!activeFile() && (activeFile().pending || !activeFile().isSaved(base.text));
   const filePreserved = local => !activeFile() || (!activeFile().pending && (activeFile().isSaved(local.text) ||
     (boundFile.savedCopy?.text === local.text && boundFile.savedCopy.filename === local.filename)));
@@ -205,7 +206,8 @@
   }
 
   const LIVE_OFFLINE_MS = 8000, LIVE_RETRY_MS = 60000;
-  let liveDownSince = 0, liveRetryAt = 0;
+  let liveDownSince = 0, liveRetryAt = 0, freshLive = null, restoredNotice = null;
+  let documentForgotten = null;
 
   let heldLedger = null;
   function holdBaseLedger() {
@@ -219,11 +221,21 @@
     if (!link || !base || flight || Date.now() < liveRetryAt || globalThis.RapierWorkerExecution.workerStartupRefused('rapier-live')) return false;
     if (liveJoin) return liveJoin;
     const documentId = base.documentId;
+    const fresh = freshLive === documentId;
+    if (fresh) {
+      if (typeof _rapierSettlePendingDocumentChange === 'function' && !_rapierSettlePendingDocumentChange()) return false;
+      if (_rapierSourceText() !== base.text) return false;
+      heldLedger = null;
+    }
     holdBaseLedger();
     const held = heldLedger?.base === base ? heldLedger.ledger : null;
-    liveJoin = window.Rapier.live.join({...link, documentId, filename: base.filename,
+    if (fresh && !held) return false;
+    liveJoin = window.Rapier.live.join({...link, documentId, filename: base.filename, view: true, ...(fresh ? {fresh: true} : {}),
       baseline: {documentId, gen: base.revision, source: base.text, ...(held ? {ledger: held} : {})}}).then(value =>
-      value?.documentId === documentId && base?.documentId === documentId).finally(() => { liveJoin = null; });
+      value?.documentId === documentId && base?.documentId === documentId).then(joined => {
+      if (joined && fresh && freshLive === documentId) freshLive = null;
+      return joined;
+    }).finally(() => { liveJoin = null; });
     return liveJoin;
   }
 
@@ -312,7 +324,8 @@
     } else if (value === 'offline') {
       cancelEditorRequests('editor_unavailable', {waitingOnly: true});
     }
-    if (value === 'ready') void explainImageSupport();
+    if (value === 'ready') { void explainImageSupport(); keepPairedCopy(); void keepViewCopy(); }
+    if (['unpaired', 'expired'].includes(value)) dropPairedCopy();
     if (!notice) return;
     const strandedText = strandedDrafts.length === 1 ? 'A draft from a document you switched away from is unsaved'
       : strandedDrafts.length > 1 ? `${strandedDrafts.length} drafts from documents you switched away from are unsaved` : '';
@@ -422,14 +435,32 @@
     };
     new MutationObserver(toolBars).observe(document.body, {childList: true});
     toolBars();
-    let firstTouchRefused = false, firstTouchAsking = false;
-    document.addEventListener('pointerdown', event => {
-      if (!event.isTrusted || firstTouchRefused || firstTouchAsking || closed || pairedId || context.displayMode === 'fullscreen') return;
-      if (event.target.closest?.('.rapier-jxl-view, .rapier-app-fullscreen, .rapier-app-pop')) return;
-      firstTouchAsking = true;
-      void requestDisplayMode('fullscreen').then(granted => { if (granted === false) firstTouchRefused = true; })
-        .finally(() => { firstTouchAsking = false; });
-    }, {capture: true, signal: listeners.signal});
+    let swipe = null;
+    document.addEventListener('touchstart', event => {
+      const area = event.touches.length === 1 && context.displayMode !== 'fullscreen' && event.target.closest?.('#editor-blocks');
+      swipe = area ? {area, x: event.touches[0].clientX, y: event.touches[0].clientY, top: area.scrollTop, dx: 0, dy: 0} : null;
+    }, {capture: true, passive: true, signal: listeners.signal});
+    document.addEventListener('touchmove', event => {
+      if (!swipe || event.touches.length !== 1) return;
+      swipe.dx = event.touches[0].clientX - swipe.x; swipe.dy = event.touches[0].clientY - swipe.y;
+    }, {capture: true, passive: true, signal: listeners.signal});
+    const swipeCancelled = () => {
+      const seen = swipe;
+      if (!seen || stepArrows || swipePasses) return;
+      setTimeout(() => {
+        const {area, dx, dy, top} = seen, room = area.scrollHeight - area.clientHeight;
+        if (Math.abs(dy) < 12 || Math.abs(dy) < Math.abs(dx) || area.scrollTop !== top) return;
+        if (dy < 0 ? top < room - 1 : top > 0) showStepArrows(area);
+      }, 250);
+    };
+    document.addEventListener('touchcancel', swipeCancelled, {capture: true, signal: listeners.signal});
+    document.addEventListener('pointercancel', event => { if (event.pointerType === 'touch') swipeCancelled(); }, {capture: true, signal: listeners.signal});
+    document.addEventListener('touchend', () => { swipe = null; }, {capture: true, passive: true, signal: listeners.signal});
+    document.addEventListener('scroll', event => {
+      if (!swipe || event.target !== swipe.area || swipe.area.scrollTop === swipe.top) return;
+      swipePasses = true;
+      if (stepArrows) { stepArrows.up.remove(); stepArrows.down.remove(); stepArrows = null; }
+    }, {capture: true, passive: true, signal: listeners.signal});
     const quiet = document.createElement('style');
     quiet.textContent = '.rapier-live-bar{display:none!important}';
     document.head.append(quiet);
@@ -452,8 +483,66 @@
     }, OPEN_WAIT_MS);
   }
 
+  var stepArrows = null, swipePasses = false;
+  function offerStepArrows() {
+    const area = document.getElementById('editor-blocks');
+    if (!swipePasses && !stepArrows && area && area.scrollHeight > area.clientHeight + 1 && matchMedia('(pointer: coarse)').matches) showStepArrows(area);
+  }
+  function showStepArrows(area) {
+    if (stepArrows || pairedId || context.displayMode === 'fullscreen') return;
+    const make = (direction, points) => {
+      const arrow = document.createElement('button');
+      arrow.type = 'button';
+      arrow.className = 'rapier-app-step';
+      arrow.setAttribute('aria-label', direction < 0 ? 'Scroll up' : 'Scroll down');
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+      for (const [key, value] of Object.entries({width: '22', height: '22', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true'})) svg.setAttribute(key, value);
+      line.setAttribute('points', points);
+      svg.append(line);
+      arrow.append(svg);
+      arrow.style.cssText = 'position:fixed;right:0;width:44px;height:44px;border-radius:50%;border:0;padding:0;display:flex;align-items:center;' +
+        'justify-content:center;background:var(--color-accent);color:var(--color-on-accent,#fff);opacity:0.5;z-index:150;touch-action:none;cursor:pointer';
+      let timer = 0;
+      const step = () => area.scrollBy({top: direction * Math.round(area.clientHeight * 0.8), behavior: 'smooth'});
+      const stop = () => { clearTimeout(timer); timer = 0; };
+      arrow.addEventListener('pointerdown', event => {
+        event.preventDefault();
+        stop(); step();
+        const again = () => { step(); timer = setTimeout(again, 350); };
+        timer = setTimeout(again, 450);
+      });
+      for (const type of ['pointerup', 'pointercancel', 'pointerleave']) arrow.addEventListener(type, stop);
+      arrow.addEventListener('click', event => event.preventDefault());
+      return arrow;
+    };
+    const up = make(-1, '6 15 12 9 18 15'), down = make(1, '6 9 12 15 18 9');
+    document.body.append(up, down);
+    stepArrows = {up, down};
+    const place = () => {
+      if (!stepArrows) return;
+      if (context.displayMode === 'fullscreen') { up.hidden = down.hidden = true; return; }
+      up.hidden = down.hidden = false;
+      const circle = document.getElementById('scroll-fab')?.getBoundingClientRect(), view = area.getBoundingClientRect();
+      const middle = circle && circle.height ? (circle.top + circle.bottom) / 2 : (view.top + view.bottom) / 2, half = circle && circle.height ? circle.height / 2 : 30;
+      up.style.top = Math.max(view.top + 4, Math.round(middle - half - 48)) + 'px';
+      down.style.top = Math.min(view.bottom - 48, Math.round(middle + half + 4)) + 'px';
+    };
+    area.addEventListener('scroll', place, {passive: true, signal: listeners.signal});
+    window.addEventListener('resize', place, {signal: listeners.signal});
+    stepArrows.place = place;
+    place();
+  }
+
   function modeButton() {
-    const made = button('', () => requestDisplayMode(context.displayMode === 'fullscreen' ? 'inline' : 'fullscreen'), 'icon-btn rapier-app-fullscreen');
+    const made = button('', () => {
+      if (context.displayMode === 'fullscreen') return requestDisplayMode('inline');
+      if (!offersFullscreen() && editorPage) return openExternalLink(editorPage);
+      return Promise.resolve(requestDisplayMode('fullscreen')).then(granted => {
+        if (granted !== false) return;
+        fullscreenRefused = true;
+        for (const each of modeButtons) if (each.isConnected) paintModeButton(each);
+      });
+    }, 'icon-btn rapier-app-fullscreen');
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     for (const [key, value] of Object.entries({width: '22', height: '22', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true'})) svg.setAttribute(key, value);
     svg.append(document.createElementNS('http://www.w3.org/2000/svg', 'path'));
@@ -463,11 +552,19 @@
     return made;
   }
 
+  var fullscreenRefused = false, editorPage = '';
+  function offersFullscreen() {
+    return !fullscreenRefused && ((context.availableDisplayModes || []).includes('fullscreen') || typeof window.openai?.requestDisplayMode === 'function');
+  }
+
   function paintModeButton(made) {
-    const expand = context.displayMode !== 'fullscreen';
-    made.setAttribute('aria-label', expand ? 'Expand editor' : 'Exit fullscreen');
+    const expand = context.displayMode !== 'fullscreen', browser = expand && !offersFullscreen() && !!editorPage;
+    made.hidden = !!pairedId || expand && !offersFullscreen() && !editorPage;
+    made.style.display = made.hidden ? 'none' : '';
+    made.setAttribute('aria-label', browser ? 'Open in browser' : expand ? 'Expand editor' : 'Exit fullscreen');
     made.title = made.getAttribute('aria-label');
-    made.querySelector('path').setAttribute('d', expand ? 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5' : 'M3 8h5V3m8 0v5h5M3 16h5v5m8 0v-5h5');
+    made.querySelector('path').setAttribute('d', browser ? 'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'
+      : expand ? 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5' : 'M3 8h5V3m8 0v5h5M3 16h5v5m8 0v-5h5');
   }
 
   function lock() {
@@ -488,13 +585,36 @@
     const fixed = context.displayMode === 'fullscreen' || Number.isFinite(dimensions.height);
     document.documentElement.style.setProperty('--rapier-app-height', fixed ? '100dvh' : `${contentHeight()}px`);
     document.documentElement.classList.toggle('rapier-app-inline', context.displayMode !== 'fullscreen');
+    if (context.displayMode !== 'fullscreen' && initialized) offerStepArrows();
   }
 
   function contentHeight() {
     const dimensions = context.containerDimensions || {};
     const most = Number.isFinite(dimensions.maxHeight) && dimensions.maxHeight > 0 ? dimensions.maxHeight
       : Number.isFinite(window.openai?.maxHeight) && window.openai.maxHeight > 0 ? window.openai.maxHeight : Infinity;
-    return Math.min(most, Math.max(560, toolViewHeight()));
+    const tool = toolViewHeight();
+    if (tool) return Math.min(most, Math.max(560, tool));
+    return Math.min(most, 560, documentHeight() || 560);
+  }
+
+  var watchedArea = null;
+  function documentHeight() {
+    const area = document.getElementById('editor-blocks');
+    if (!area || !area.getClientRects().length) return 0;
+    if (watchedArea !== area) {
+      watchedArea = area;
+      let queued = false;
+      new MutationObserver(() => {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(() => { queued = false; updateFrameLayout(); notifySize(); });
+      }).observe(area, {childList: true, subtree: true, characterData: true});
+    }
+    const top = area.getBoundingClientRect().top, bottoms = [...area.children].map(child => child.getBoundingClientRect())
+      .filter(box => box.height > 0).map(box => box.bottom - top + area.scrollTop);
+    if (!bottoms.length) return 0;
+    const length = Math.max(...bottoms) + (parseFloat(getComputedStyle(area).paddingBottom) || 0);
+    return Math.ceil(document.documentElement.getBoundingClientRect().height - area.clientHeight + Math.min(area.scrollHeight, length));
   }
 
   function toolViewHeight() {
@@ -517,6 +637,7 @@
       document.documentElement.style.colorScheme = context.theme;
     }
     updateFrameLayout();
+    stepArrows?.place?.();
     for (const made of modeButtons) if (made.isConnected) paintModeButton(made);
     modeButtons.splice(0, modeButtons.length, ...modeButtons.filter(made => made.isConnected));
     if (notice) notice.children[3].textContent = object(capabilities.downloadFile) ? 'Download draft' : 'Copy draft';
@@ -556,12 +677,15 @@
   }
 
   let displayModeIntent = {};
+
+  const FULLSCREEN_WAIT_MS = 2500;
   async function requestDisplayMode(mode) {
     if (!['inline', 'fullscreen'].includes(mode)) return false;
     const intent = displayModeIntent = {};
-    let result = await request('ui/request-display-mode', {mode}).catch(() => null);
+    const wait = mode === 'fullscreen' ? FULLSCREEN_WAIT_MS : 20000;
+    let result = await request('ui/request-display-mode', {mode}, wait).catch(() => null);
     if (intent === displayModeIntent && !intent.hostMode && result?.mode !== mode && typeof window.openai?.requestDisplayMode === 'function')
-      result = await window.openai.requestDisplayMode({mode}).catch(() => null) || result;
+      result = await Promise.race([window.openai.requestDisplayMode({mode}), new Promise(resolve => setTimeout(resolve, wait, null))]).catch(() => null) || result;
     if (intent !== displayModeIntent) return;
     if (intent.hostMode) return intent.hostMode === mode ? true : undefined;
     if (['inline', 'fullscreen'].includes(result?.mode)) updateContext({displayMode: result.mode});
@@ -611,6 +735,7 @@
     }
     if (!release && editorContextBusy()) { contextQueued = true; return false; }
     if (closed || !initialized || !token || !base || (!release && switching)) return false;
+    if (!release && documentForgotten && contextEpoch === documentForgotten.epoch) return false;
     if (!release && joinedLive() && visible()) {
       const wait = contextWait(Date.now(), editing(), contextSentBusy, contextSentAt, lastEdit);
       if (wait > 0) { contextQueued = true; contextTimer = setTimeout(() => void publishHumanContext(), wait); return false; }
@@ -704,6 +829,9 @@
       const receipt = result.structuredContent;
       if (receipt?.acknowledged !== true || receipt.contextId !== nonce || receipt.sequence !== args.sequence) return false;
       contextLeaseMs = Number.isFinite(receipt.contextExpiresAt) ? receipt.contextExpiresAt - Date.now() : 0;
+      if (syncedNotice && Number.isSafeInteger(receipt.version) && receipt.version === syncedNotice.version + 1 &&
+          receipt.revision === syncedNotice.revision && syncedNotice.documentId === base?.documentId)
+        syncedNotice = {...syncedNotice, version: receipt.version, at: Date.now()};
       for (const row of args.drawingReceipts || []) if (pendingDrawingReceipts.get(row.transactionId) === row) pendingDrawingReceipts.delete(row.transactionId);
       contextIssue = '';
       const drawingAck = args.drawing && {...args.drawing, recipeReference: !!(args.drawing.recipe || args.drawing.recipeReference)};
@@ -713,18 +841,16 @@
         focus: receipt.revision === source.revision ? args.focus || null : null,
         visible: active, editing: busy, ...(drawingAck ? {drawing: drawingAck} : {})};
       clearTimeout(contextExpiryTimer);
-      if (Number.isFinite(receipt.contextExpiresAt)) contextExpiryTimer = setTimeout(() => {
+      if (Number.isFinite(receipt.contextExpiresAt) && contextLeaseMs <= 120000) contextExpiryTimer = setTimeout(() => {
         contextAck = null;
         void publishModelContext();
-      }, Math.max(0, Math.min(contextLeaseMs > 120000 ? 600000 : 15000, receipt.contextExpiresAt - Date.now())));
+      }, Math.max(0, Math.min(15000, receipt.contextExpiresAt - Date.now())));
       void publishModelContext();
       return true;
     })().catch(() => { contextIssue = 'unavailable'; contextFailures++; void publishModelContext(); return false; }).finally(() => {
       contextFlight = null;
-      if (!closed && !closing && !switching && initialized && base && contextFailures < 3 && visible()) {
-        contextTimer = setTimeout(() => void publishHumanContext(), contextQueued ? 80 :
-          contextLeaseMs > 120000 ? Math.min(300000, contextLeaseMs / 2) : 5000);
-      }
+      if (!closed && !closing && !switching && initialized && base && contextFailures < 3 && visible() && (contextQueued || contextLeaseMs <= 120000))
+        contextTimer = setTimeout(() => void publishHumanContext(), contextQueued ? 80 : 5000);
     });
     return contextFlight;
   }
@@ -776,6 +902,7 @@
       try { fileId = await chatLibrary.save(local.text, fileName, mimeType); } catch (_) { return; }
       if (!fileId) return;
       librarySaved.set(local.documentId, {fileId, fileName, revision: local.revision, text: local.text, at: Date.now()});
+      if (Number.isSafeInteger(local.revision)) call('document.sync', {document: token, saved: {file_id: fileId, revision: local.revision}}).catch(() => {});
       if (typeof rememberHostFile === 'function') rememberHostFile({fileId, fileName, mimeType});
       if (again) modelSent = null;
     })().finally(() => { librarySaving = null; });
@@ -1009,8 +1136,8 @@
         const current = await host.snapshot();
         if (materialFlight !== row || row.settled || !row.args) return;
         if (!visible()) { pauseMaterial(); return; }
-        if (row.controller.signal.aborted || dirty || composing || editing() ||
-            !same(current, row.local) || current.revision !== row.local.revision || current.generation !== row.local.generation ||
+        if (row.controller.signal.aborted || dirty || composing || editEpoch !== row.editEpoch || Date.now() - lastEdit < 1500 ||
+            !same(current, row.local) || current.revision !== row.local.revision ||
             current.drawing?.busy?.human || !materialIntentMatches(row, incoming || base) ||
             !globalThis.RapierKernel.materialMatches(row.request, {...current, revision: row.revision}, current.drawing))
           cancelMaterial('document_changed');
@@ -1044,7 +1171,7 @@
     const intent = base?.materialIntent;
     if (!visible() || !intent || intent.status !== 'pending' || intent.documentId !== base.documentId || intent.revision !== base.revision) return;
     if (materialFlight) { void acknowledgeMaterial(materialFlight); return; }
-    const row = {id: intent.id, job: intent.job, document: token, documentId: intent.documentId, revision: intent.revision,
+    const row = {id: intent.id, job: intent.job, document: token, documentId: intent.documentId, revision: intent.revision, editEpoch,
       expiresAt: intent.expiresAt, request: intent, local, controller: new AbortController(), cancelReason: '',
       args: null, sending: false, dispatched: false, settled: false};
     materialFlight = row;
@@ -1235,6 +1362,9 @@
     const value = toolData(result);
     announceAsk();
     schedule(0);
+    if (value?.delivered === 'queued' && object(capabilities.message))
+      await request('ui/message', {role: 'user', content: [{type: 'text', text: 'The person wrote to you in Rapier. Read this document for their message and answer there.\n' +
+        JSON.stringify({document: token, documentId: base?.documentId})}]}).catch(() => {});
     return object(value) ? value : {outcome: 'refused', reason: 'message_unavailable'};
   }
 
@@ -1324,6 +1454,20 @@
     if (exportWork && heard.version >= version && (heard.revision !== exportWork.revision || heard.waiting === 0))
       cancelExport(heard.revision !== exportWork.revision ? 'document_changed' : 'export_expired');
     liveNotice = heard; checkSentAt = 0;
+    if (heard.forgotten === true) {
+      documentForgotten ??= {epoch: contextEpoch};
+      syncWanted = catchUpAt = Infinity;
+      if (heard.wanted === true && token && editorKeyFor(token) && !restoring) {
+        restoredFor = null;
+        void Promise.resolve(window.Rapier.live.leave?.()).catch(() => {}).then(() => restoreCopy());
+      }
+      return;
+    }
+    documentForgotten = null;
+    const adopted = restoredNotice;
+    restoredNotice = null;
+    if (adopted && heard.documentId === adopted.documentId && heard.version === adopted.version && heard.revision === adopted.revision &&
+        heard.waiting === 0 && heard.pairing !== true && !Number.isFinite(heard.expiry)) { syncedNotice = {...heard, at: Date.now()}; return; }
     if (heard.pairing === true) lookForPairing();
     const [at, lazy] = noticeSyncAt(heard, syncedNotice, joinedLive(), Date.now());
     if (lazy) catchUpAt = Math.min(catchUpAt, at); else syncWanted = Math.min(syncWanted, at);
@@ -1361,6 +1505,8 @@
     failures++;
     lastFailure = {code: String(error?.message || 'UNKNOWN').slice(0, 64), at: Date.now()};
     if (error?.message === 'HOST_UNAVAILABLE' || error?.message === 'PROTOCOL_VERSION') {
+      unsubscribe?.(); unsubscribe = null;
+      unsubscribeContext?.(); unsubscribeContext = null;
       setStatus('unsupported');
       return;
     }
@@ -1374,16 +1520,74 @@
     schedule(Math.min(30000, 1500 * 2 ** (failures - 1)));
   }
 
-  let restoring = false, restoredFor = '';
-  async function restoreCopy() {
-    const held = base;
+  let pairedIdentity = null;
+  function pairedCopies(mode, run) {
+    return new Promise(resolve => {
+      let open;
+      try { open = indexedDB.open('rapier-paired-copy', 1); } catch (_) { resolve(null); return; }
+      open.onupgradeneeded = () => open.result.createObjectStore('copies');
+      open.onerror = () => resolve(null);
+      open.onsuccess = () => {
+        const db = open.result;
+        try {
+          const done = db.transaction('copies', mode), asked = run(done.objectStore('copies'));
+          done.oncomplete = () => { db.close(); resolve(asked?.result ?? null); };
+          done.onerror = done.onabort = () => { db.close(); resolve(null); };
+        } catch (_) { db.close(); resolve(null); }
+      };
+    });
+  }
+  const keepPairedCopy = () => {
+    if (!pairedId || !base || !pairedIdentity || pairedIdentity.empty) return;
+    void pairedCopies('readwrite', store => store.put({documentId: base.documentId, revision: base.revision, filename: base.filename,
+      docKind: base.docKind, text: base.text, identity: pairedIdentity}, pairedId));
+  };
+  const dropPairedCopy = () => { if (pairedId) void pairedCopies('readwrite', store => store.delete(pairedId)); };
+  const VIEW_COPY_MS = 30 * 86400000;
+  const viewCopyKey = async () => token ? 'v:' + Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))),
+    byte => byte.toString(16).padStart(2, '0')).join('') : null;
+  async function keepViewCopy() {
+    if (pairedId || !base || !token || librarySaveFor.has(token)) return;
+    const key = await viewCopyKey();
+    if (key) await pairedCopies('readwrite', store => store.put({documentId: base.documentId, revision: base.revision, filename: base.filename,
+      docKind: base.docKind, text: base.text, keptAt: Date.now()}, key));
+  }
+  async function keptViewCopy() {
+    if (pairedId || !token) return null;
+    const key = await viewCopyKey(), copy = key ? await pairedCopies('readonly', store => store.get(key)) : null;
+    if (!object(copy) || typeof copy.text !== 'string') return null;
+    if (!(copy.keptAt > Date.now() - VIEW_COPY_MS)) { void pairedCopies('readwrite', store => store.delete(key)); return null; }
+    return copy;
+  }
+  async function keptPairedCopy() {
+    const copy = pairedId ? await pairedCopies('readonly', store => store.get(pairedId)) : null;
+    if (!object(copy) || !object(copy.identity) || typeof copy.text !== 'string') return null;
+    if (Number.isSafeInteger(copy.identity.expiresAt) && copy.identity.expiresAt <= Date.now()) { dropPairedCopy(); return null; }
+    return copy;
+  }
+
+  let restoring = false, restoredFor = '', restoredAt = 0;
+  const RESTORE_FLOOR_MS = 5000;
+  async function restoreCopy(kept = null) {
+    const held = kept || base;
     restoring = true;
     restoredFor = held.documentId + ':' + held.revision;
     try {
+      const identity = kept?.identity || (pairedId ? (pairedIdentity && !pairedIdentity.empty ? pairedIdentity : (await keptPairedCopy())?.identity) : null);
+      const {prefix, ownerKey, capabilityHash, bearer} = identity || {};
       const result = await call('document.restore', {document: token, documentId: held.documentId, revision: held.revision,
-        filename: held.filename, ...(held.docKind ? {docKind: held.docKind} : {}), text: held.text});
+        filename: held.filename, ...(held.docKind ? {docKind: held.docKind} : {}), text: held.text,
+        ...(identity ? {identity: {prefix, ownerKey, capabilityHash, ...(bearer === true ? {bearer: true} : {})}} : {})});
       const outcome = result?.structuredContent?.outcome ?? toolData(result)?.outcome;
       if (result?.isError || !['restored', 'held'].includes(outcome)) { failures = 5; setStatus('unavailable'); return; }
+      if (outcome === 'restored') { freshLive = held.documentId; liveRetryAt = 0; liveDownSince = 0; }
+      lastSyncAt = Date.now(); syncWanted = catchUpAt = Infinity; checkSentAt = 0; documentForgotten = null;
+      const restoredData = toolData(result);
+      restoredNotice = Number.isSafeInteger(restoredData?.version) && Number.isSafeInteger(restoredData?.revision)
+        ? {documentId: held.documentId, version: restoredData.version, revision: restoredData.revision} : null;
+      if (outcome === 'restored' && base && base.documentId === held.documentId && restoredNotice) version = viewVersion(restoredData.version) ?? version;
+      if (!base) { captureIncoming(result); await loadIncoming(false, null, true); }
+      restoredFor = null; restoredAt = Date.now();
       failures = 0;
       setStatus('ready');
       schedule(0);
@@ -1393,7 +1597,7 @@
 
   function ensureResult(result) {
     if (!object(result)) throw new Error('INVALID_RESULT');
-    if (!result.isError) return true;
+    if (!result.isError) { if (!restoring) restoredFor = null; return true; }
     const code = result.structuredContent?.code;
     const latest = metadata(result).snapshot, latestVersion = viewVersion(result.structuredContent?.version);
     if (snapshot(latest) && latestVersion !== null && (!base || latest.documentId === base.documentId)) {
@@ -1411,7 +1615,26 @@
       return false;
     }
     if (code === 'DOCUMENT_UNAVAILABLE' && base && token && editorKeyFor(token) && !restoring && restoredFor !== base.documentId + ':' + base.revision) {
-      void restoreCopy();
+      const wait = restoredAt + RESTORE_FLOOR_MS - Date.now();
+      if (wait > 0) schedule(wait); else void restoreCopy();
+      return false;
+    }
+    if (code === 'DOCUMENT_UNAVAILABLE' && !base && pairedId && token && editorKeyFor(token) && !restoring && !restoredFor) {
+      restoring = true;
+      void keptPairedCopy().then(kept => {
+        restoring = false;
+        if (kept) return restoreCopy(kept);
+        failures = 5; setStatus('unavailable');
+      });
+      return false;
+    }
+    if (code === 'DOCUMENT_UNAVAILABLE' && !base && !pairedId && token && editorKeyFor(token) && !restoring && !restoredFor) {
+      restoring = true;
+      void keptViewCopy().then(kept => {
+        restoring = false;
+        if (kept) return restoreCopy(kept);
+        failures = 5; setStatus('unavailable');
+      });
       return false;
     }
     if (code === 'DOCUMENT_UNAVAILABLE') {
@@ -1639,7 +1862,12 @@
       return;
     }
     rememberEditorKey(result);
-    const opened = !result.isError && (data.created === true && data.outcome === 'created' || data.resumed === true && data.outcome === 'resumed') && validToken(data.document);
+    const page = metadata(result).live?.joinUrl;
+    if (!result.isError && typeof page === 'string' && /^https?:\/\/[^/]+\/rapier\.html#live=/.test(page)) {
+      editorPage = page;
+      for (const made of modeButtons) if (made.isConnected) paintModeButton(made);
+    }
+    const opened = !result.isError && (data.created === true && (data.outcome === 'created' || data.outcome === 'pending') || data.resumed === true && (data.outcome === 'resumed' || data.outcome === 'pending')) && validToken(data.document);
     if (opened) {
       if (sequence > latestOpenSequence && pendingFileResult && toolData(pendingFileResult)?.document !== data.document) {
         pendingFileResult = null;
@@ -1759,7 +1987,9 @@
   async function sync(force = false) {
     const args = {document: token}, heard = liveNotice, started = Date.now();
     if (base && !force) { args.afterRevision = base.revision; args.afterVersion = version; }
-    const result = joinedLive()?.custody && await globalThis.RapierLiveCustody?.sync(args) || await call('document.sync', args);
+    const saved = base ? librarySaved.get(base.documentId) : null;
+    const result = joinedLive()?.custody && await globalThis.RapierLiveCustody?.sync(args) || await call('document.sync',
+      saved && Number.isSafeInteger(saved.revision) ? {...args, saved: {file_id: saved.fileId, revision: saved.revision}} : args);
     if (!ensureResult(result)) return false;
     lastSyncAt = started;
     if (heard) syncedNotice = {...heard, at: started};
@@ -1884,11 +2114,12 @@
             liveDownSince = 0; liveRetryAt = Date.now() + LIVE_RETRY_MS; live = null;
           }
         } else liveDownSince = 0;
+        if (live && (live.state === 'live' || live.state === 'syncing') && status === 'reconnecting') setStatus('ready');
         if (live) {
-          dirty = live.pending > 0;
-          if (force && dirty) { if (!await window.Rapier.live.flush()) return false; dirty = false; }
+          dirty = live.pending > 0 || blockDirty();
+          if (force && dirty) { if (!await window.Rapier.live.flush()) return false; dirty = blockDirty() || (joinedLive()?.pending > 0); }
           const now = Date.now();
-          if (live.custody || force || now >= syncWanted || now >= catchUpAt && !editing() || now - lastSyncAt >= LIVE_HTTP_MS) {
+          if (live.custody || force || !documentForgotten && (now >= syncWanted || now >= catchUpAt && !editing() || now - lastSyncAt >= LIVE_HTTP_MS)) {
             if (!await sync(force)) return false;
             await loadIncoming(false, null, force);
             for (let waited = 0; force && incoming && incoming !== heldIncoming && (joinedLive()?.gen ?? Infinity) < incoming.revision &&
@@ -1904,7 +2135,7 @@
             window.Rapier.live.leave?.();
           const local = await host.snapshot();
           if (local.documentId !== base.documentId) { failures = 5; setStatus('detached'); return false; }
-          dirty = !acknowledged(local);
+          dirty = !acknowledged(local) || blockDirty();
           if (flight || dirty) {
             if (composing) return false;
             if (Date.now() < coalesceUntil) { schedule(coalesceUntil - Date.now()); return false; }
@@ -1919,7 +2150,7 @@
       } else {
         const local = await host.snapshot();
         if (local.documentId !== base.documentId) { failures = 5; setStatus('detached'); return false; }
-        dirty = !acknowledged(local);
+        dirty = !acknowledged(local) || blockDirty();
         if (flight || dirty) {
           if (composing) return false;
           if (Date.now() < coalesceUntil) { schedule(coalesceUntil - Date.now()); return false; }
@@ -2017,8 +2248,10 @@
     running = (async () => {
       await publishHumanContext(true);
       const result = await call('open', args);
-      const value = metadata(result).snapshot, nextVersion = viewVersion(toolData(result)?.version);
       const nextToken = toolData(result)?.document;
+      const synced = !result.isError && !snapshot(metadata(result).snapshot) && validToken(nextToken) ? await call('document.sync', {document: nextToken}) : null;
+      const value = metadata(synced && !synced.isError ? synced : result).snapshot;
+      const nextVersion = viewVersion((synced && !synced.isError ? synced.structuredContent : toolData(result))?.version);
       if (result.isError || !snapshot(value) || nextVersion === null || !validToken(nextToken)) throw new Error('OPEN_FAILED');
       const replaced = await host.replaceDocument(value, {
         expectedDocumentId: local.documentId, expectedRevision: local.revision, expectedText: local.text, expectedMetadata: documentMetadata(local)
@@ -2059,9 +2292,10 @@
 
   async function switchDocument(data, result) {
     if (openingSwitch || switching || closed) return false;
-    const value = metadata(result).snapshot;
-    const nextVersion = viewVersion(toolData(result)?.version);
     const nextToken = data.document;
+    const synced = !result.isError && !snapshot(metadata(result).snapshot) && validToken(nextToken) && base ? await call('document.sync', {document: nextToken}) : null;
+    const value = metadata(synced && !synced.isError ? synced : result).snapshot;
+    const nextVersion = viewVersion((synced && !synced.isError ? synced.structuredContent : toolData(result))?.version);
     if (!snapshot(value) || nextVersion === null || !validToken(nextToken) || !base || value.documentId === base.documentId) return false;
     openingSwitch = true;
     cancelMaterial('document_changed');
@@ -2182,7 +2416,7 @@
   }
 
   async function exportFile(blob, filename) {
-    if (!object(capabilities.downloadFile)) {
+    if (!object(capabilities.downloadFile) || typeof globalThis.window?.openai?.uploadFile === 'function') {
       if ((typeof closed !== 'undefined' && closed) || !(blob instanceof Blob) || typeof globalThis.window?.openai?.uploadFile !== 'function') return false;
       const fileName = typeof filename === 'string' && filename ? filename : 'document.txt';
       const mimeType = blob.type || (/\.(?:md|markdown)$/i.test(fileName) ? 'text/markdown'
@@ -2320,7 +2554,7 @@
 
   async function saveFile(blob, filename) {
     if (closed || !(blob instanceof Blob) || typeof filename !== 'string' || !filename) return false;
-    const destination = object(capabilities.downloadFile) ? 'download' : canUpload() ? 'chatgpt_file' : 'unavailable';
+    const destination = canUpload() ? 'chatgpt_file' : object(capabilities.downloadFile) ? 'download' : 'unavailable';
     if (!converterArtifacts.has(blob)) converterArtifacts.set(blob, ++converterArtifact);
     const saving = converterSaving = {artifact: converterArtifacts.get(blob), operation: converterRun, stage: 'made', current_results: 'unverified',
       status: 'pending', destination, name: filename, bytes: blob.size, mimeType: blob.type || 'application/octet-stream'};
@@ -2817,6 +3051,12 @@
     return element;
   }
 
+  async function askedFromPage(asked) {
+    if (!initialized || closed || !base || asked?.documentId !== base.documentId || typeof asked.text !== 'string') return;
+    const value = await sendMessage(asked.text);
+    if (value?.outcome === 'ok') window.Rapier.live.askPosted?.(asked.id);
+  }
+
   async function sendPassageRequest(target, question) {
     const available = () => initialized && !closed && !closing && !switching && !withheld &&
       !!base && target.document === token && target.documentId === base.documentId && object(capabilities.message);
@@ -3108,12 +3348,19 @@
         if (typeof globalThis.RAPIER_EDITOR_KEY !== 'string' && globalThis.RAPIER_EDITOR_ADMISSION) {
           const admitted = await globalThis.RAPIER_EDITOR_ADMISSION;
           if (admitted?.admitted === true && typeof admitted.editorKey === 'string' && admitted.editorKey.length <= 512) {
+            if (object(admitted.identity)) pairedIdentity = admitted.identity;
             globalThis.RAPIER_EDITOR_KEY = admitted.editorKey;
             globalThis.RAPIER_FILE_DOWNLOAD_ORIGINS = Array.isArray(admitted.fileOrigins) ? admitted.fileOrigins.filter(value => typeof value === 'string') : [];
           }
         }
         if (typeof globalThis.RAPIER_EDITOR_KEY !== 'string') { void pair(); return; }
         contextChanged();
+        if (pairedIdentity?.empty === true && !restoring && !restoredFor) {
+          restoring = true;
+          const kept = await keptPairedCopy();
+          restoring = false;
+          if (kept) { void restoreCopy(kept); return; }
+        }
         schedule(0);
         return;
       }
@@ -3369,6 +3616,8 @@
       else { cancelEditorRequests('editor_unavailable', {waitingOnly: true}); pauseMaterial(); cancelExport('editor_unavailable'); clearTimeout(timer); void publishHumanContext(true); void flush(); void saveToLibrary(true).then(() => publishModelContext()); }
     }, {signal: listeners.signal});
     document.addEventListener('rapier:live-changed', event => heardNotice(event.detail), {signal: listeners.signal});
+    document.addEventListener('rapier:live-alive', () => { checkSentAt = 0; }, {signal: listeners.signal});
+    document.addEventListener('rapier:live-asked', event => void askedFromPage(event.detail), {signal: listeners.signal});
     document.addEventListener('rapier:live-state', event => {
       const value = event.detail;
       if (value?.documentId && value.documentId !== base?.documentId) return;
@@ -3378,6 +3627,11 @@
       if (key && key !== liveReady && base && value.documentId === base.documentId) {
         liveReady = key; checkSentAt = 0; contextChanged();
       } else if (!key) liveReady = '';
+      if (value?.state === 'stopped' && value.error === 'document_forgotten' && base && value.documentId === base.documentId && token &&
+          editorKeyFor(token) && !restoring && restoredFor !== base.documentId + ':' + base.revision) {
+        void Promise.resolve(window.Rapier.live.leave?.()).catch(() => {}).then(() => restoreCopy());
+        return;
+      }
       if (base && value?.documentId === base.documentId && liveBindings.has(token)) {
         const delay = joinedLive() ? liveFallbackDelay() : wasReady ? 0 : Infinity;
         if (!failures && Number.isFinite(delay)) scheduleBy(delay);
@@ -3388,7 +3642,7 @@
       cancelMaterial('editor_unavailable', {forget: true});
       cancelExport('editor_unavailable');
     }, {signal: listeners.signal});
-    window.addEventListener('beforeunload', event => { if (dirty || flight || strandedDrafts.length > 0 || fileDirty() || uploadRunning || fileHydrations.size) { event.preventDefault(); event.returnValue = ''; } }, {signal: listeners.signal});
+    window.addEventListener('beforeunload', event => { if (dirty || blockDirty() || joinedLive()?.pending > 0 || flight || strandedDrafts.length > 0 || fileDirty() || uploadRunning || fileHydrations.size) { event.preventDefault(); event.returnValue = ''; } }, {signal: listeners.signal});
     unsubscribe = host.subscribe(event => { if (event?.actor === 'human') humanEdit(); });
     unsubscribeContext = host.subscribeContext(contextChanged);
     observer = new ResizeObserver(notifySize);
@@ -3402,10 +3656,10 @@
     hostOrigin: () => closed ? null : origin,
     get closed() { return closed; },
     get status() { return Object.freeze({state: status, documentId: base?.documentId || null, revision: base?.revision ?? null, version,
-      dirty: dirty || !!flight || fileDirty(),
+      dirty: dirty || blockDirty() || !!(joinedLive()?.pending > 0) || !!flight || fileDirty(),
       file: activeFile() ? Object.freeze({name: activeFile().file.name, writable: activeFile().resource.writable,
         saved: !fileDirty(), issue: activeFile().issue}) : null,
-      agentsDisconnected: withheld, switching,
+      agentsDisconnected: withheld, switching, forgotten: !!documentForgotten,
       ask: base?.askIntent ? Object.freeze({id: base.askIntent.id, question: base.askIntent.question}) : null, messagesQueued: base?.messagesQueued || 0, canDownload: object(capabilities.downloadFile), canImport: canImport(), canUpload: canUpload(),
       failure: lastFailure ? Object.freeze({...lastFailure}) : null}); }
   });

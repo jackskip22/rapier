@@ -81,45 +81,6 @@ self.addEventListener('message', event => {
   }
 });
 
-self.addEventListener('push', event => {
-  let id = '';
-  try {
-    const data = event.data ? event.data.json() : null;
-    if (data && data.status === 'Signed' && typeof data.id === 'string') id = data.id;
-  } catch (_) {}
-  event.waitUntil((async () => {
-    const allClients = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
-    for (const client of allClients) {
-      try { client.postMessage({type: 'rapier:signature-push', status: 'Signed', id}); } catch (_) {}
-    }
-    if (self.registration && typeof self.registration.showNotification === 'function') {
-      await self.registration.showNotification('Signed', {
-        body: 'Document signed.',
-        tag: id ? 'rapier-sig-' + id : 'rapier-sig',
-        data: {id},
-      });
-    }
-  })());
-});
-
-self.addEventListener('notificationclick', event => {
-  event.notification.close();
-  const id = typeof event.notification?.data?.id === 'string' ? event.notification.data.id : '';
-  const targetUrl = new URL('./signature', self.location).href;
-  event.waitUntil((async () => {
-    const allClients = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
-    for (const client of allClients) {
-      if (client.url.includes('/signature') && typeof client.focus === 'function') {
-        try { client.postMessage({type: 'rapier:signature-push-open', id}); } catch (_) {}
-        return client.focus();
-      }
-    }
-    if (typeof self.clients.openWindow === 'function') {
-      return self.clients.openWindow(targetUrl);
-    }
-  })());
-});
-
 
 self.addEventListener('fetch', event => {
   const req = event.request;

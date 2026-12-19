@@ -37,7 +37,7 @@ export class FlatRecorder {
 		return painted;
 	}
 	drawQuad(p0, p1, q1, q0, colFrom, colTo, aFrom, aTo, soft0, soft1, softStart, alpha = 1, wet = 0, edge = .5, outer = null, ref = null) {
-		if (!ref) throw new Error('A GPU Flat piece needs its colour slots');
+		if (!ref) throw new Error('A GPU Flat piece needs its color slots');
 		const sc = this.scale, ax = p0[0] * sc, ay = p0[1] * sc, bx = p1[0] * sc, by = p1[1] * sc, cx = q1[0] * sc, cy = q1[1] * sc, dx = q0[0] * sc, dy = q0[1] * sc;
 		const lx = Math.min(ax, bx, cx, dx), ly = Math.min(ay, by, cy, dy), hx = Math.max(ax, bx, cx, dx), hy = Math.max(ay, by, cy, dy);
 		const pad = 1 + (soft0 || soft1 ? edge + RIBBON_EDGE * wet : 0);
@@ -297,7 +297,7 @@ fn knotLanes(@builtin(local_invocation_index) i: u32) {
 		if (first) { col = vec3f(0.); }
 		if (first) { for (var j = 0u; j < 50u; j++) { holdAt(i, j, 0.); } }
 		carry *= a.w;
-		let k = select(select(m.w, 1. - pow(1. - m.w, ${RIBBON_SMUDGE_LOAD}.), sa > carry), 1., first);
+		let k = select(select(0., 1. - pow(1. - m.w, ${RIBBON_SMUDGE_LOAD}.), sa > carry), 1., first);
 		if (sa > 0.) {
 			let sc = sample.xyz / sa;
 			let f = select(1., m.w * sa / max(1e-9, carry * (1. - m.w) + m.w * sa), carry > 0. && !first);

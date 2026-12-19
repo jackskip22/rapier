@@ -111,7 +111,7 @@
 		});
 	}
 	async function save(blob, name) {
-		if (typeof window.RapierPlatform?.files?.exportArtifact === 'function' && typeof _download === 'function') {
+		if ((typeof window.RapierPlatform?.files?.exportArtifact === 'function' || globalThis.RAPIER_APPS_HOST === true) && typeof _download === 'function') {
 			const place = {}, saved = await _download(blob, name, place);
 			if (saved === null) showToast('Could not save ' + name, 'error');
 			else if (saved === true && place.where) showToast('Saved ' + (place.name || name) + place.where, 'success');

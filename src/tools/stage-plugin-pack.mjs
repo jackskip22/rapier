@@ -79,6 +79,16 @@ export async function readPluginFile(file, path) {
 	if (local && !exact(file, local)) throw new Error('plugin pack: local source is not the pinned file: ' + file.path);
 	const held = path ? await readFile(path).catch(() => null) : null;
 	if (held && exact(file, held)) return {bytes: held, fetched: false};
+	const cached = !local && file.id ? await readFile(join(ROOT, 'dist/plugin-cache', file.id)).catch(() => null) : null;
+	if (cached && exact(file, cached)) {
+		if (path) {
+			const part = path + '.' + process.pid + '.part';
+			await mkdir(dirname(path), {recursive: true});
+			await writeFile(part, cached);
+			await rename(part, path);
+		}
+		return {bytes: cached, fetched: false};
+	}
 	let response = file.path ? null : await fetch(file.url, {redirect: 'follow'});
 	if (response?.status === 404 && file.upstreamUrl) response = await fetch(file.upstreamUrl, {redirect: 'follow'});
 	if (response?.status === 404 && file.url?.startsWith(PLUGIN_ORIGIN)) {

@@ -29,6 +29,49 @@ export function positionNativeDiagram(drawing) {
     left=bounds.left-host.left+(start-view[0])*bounds.width/view[2]-surface.clientWidth/2;
   surface.scrollLeft=Math.max(0,Math.min(surface.scrollWidth-surface.clientWidth,left));
 }
+export function presentNativeFlowchart(drawing) {
+  const winners = new Map();
+  for (const style of drawing.querySelectorAll('style')) {
+    for (const [, body] of String(style.textContent || '').matchAll(/@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/gi)) {
+      for (const [, selectors, declarations] of body.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const pairs = [];
+        for (const entry of declarations.split(';')) {
+          const colon = entry.indexOf(':');
+          if (colon < 0) continue;
+          const property = entry.slice(0, colon).trim().toLowerCase();
+          if (!['fill', 'stroke', 'color', 'stop-color'].includes(property)) continue;
+          const dark = entry.slice(colon + 1).replace(/\s*!important\s*$/i, '').trim();
+          if (dark) pairs.push([property, dark]);
+        }
+        if (!pairs.length) continue;
+        for (const raw of selectors.split(',')) {
+          const selector = raw.trim();
+          if (!selector) continue;
+          const rank = (selector.match(/\[/g) || []).length;
+          const elements = [...(drawing.matches(selector) ? [drawing] : []), ...drawing.querySelectorAll(selector)];
+          for (const element of elements) {
+            let properties = winners.get(element);
+            if (!properties) winners.set(element, properties = new Map());
+            for (const [property, dark] of pairs) {
+              const light = element.getAttribute(property);
+              if (!light || (properties.get(property)?.rank ?? -1) > rank) continue;
+              properties.set(property, {light, dark, rank});
+            }
+          }
+        }
+      }
+    }
+    style.remove();
+  }
+  for (const [element, properties] of winners) for (const [property, pair] of properties)
+    element.style.setProperty(property, 'light-dark(' + pair.light + ', ' + pair.dark + ')', 'important');
+  drawing.classList.add('rapier-native-flowchart');
+  drawing.setAttribute('role', 'img');
+  drawing.setAttribute('aria-roledescription', 'flowchart');
+  drawing.style.width = drawing.getAttribute('width') + 'px';
+  drawing.style.maxWidth = 'none';
+  return drawing;
+}
 
 function createRenderer(runtime) {
 const {RapierLedgerCarried, RapierPageReturnAddress, RapierTextCodec, _rapierArtifactHighlight, _rapierArtifactPreference, _rapierArtifactStyles, _rapierBlobDataUrl, _rapierBuildInterchangeContext, _rapierDocumentNameIsAdmissible, _rapierLedgerParts, _rapierDrawReadSVGRecipe, _rapierDrawShapeProfileFor, _rapierExportFontCss, _rapierFillDiagram, _rapierFinalizeExportCode, _rapierLanguageClass, _rapierLineStartOffsets, _rapierMarkdownEnvironment, _rapierPortableHtml, _rapierPrepareInterchangeContext, _rapierProjectPortableRoot, _rapierProviders, _rapierSourceCharEscaped, _rapierSourceLineSpan, crypto, document, escapeRapierHtmlText, globalThis, sanitizeRapierHtml} = runtime;
@@ -94,7 +137,7 @@ async function _rapierBuildArtifact(options, providedContext) {
 			if (code) for (const element of portableRoot.querySelectorAll('pre,code,kbd,samp'))
 				element.style.fontFamily = code.css || fontFamilyCss(code.family);
 		}
-		if (fontIndex) await requireDocumentFonts(context.canonical, {parser: md, index: fontIndex, root: portableRoot, settings, fontCss, validateFont: runtime.validateFont,
+		if (fontIndex) await requireDocumentFonts(context.canonical, {parser: md, index: fontIndex, root: portableRoot, settings, fontCss, validateFont: runtime.validateFont, work,
 			css: _rapierArtifactStyles('system', false, false, false, '') + '\n' + _rapierDocumentSettingsCss(settings)});
 		const html = work ? await runtime._rapierPortableHtmlAsync(portableRoot, work) : _rapierPortableHtml(portableRoot);
 		return {
@@ -172,12 +215,12 @@ async function _rapierBuildArtifact(options, providedContext) {
 		+ (templatePage ? '\n' + templatePage.css : '');
 	let factoryFontCss = '';
 	if (!opts.print) {
-		if (fontIndex) await requireDocumentFonts(context.canonical, {parser: md, index: fontIndex, root: styledRoot, settings, css, fontCss, validateFont: runtime.validateFont});
+		if (fontIndex) await requireDocumentFonts(context.canonical, {parser: md, index: fontIndex, root: styledRoot, settings, css, fontCss, validateFont: runtime.validateFont, work});
 		if (typeof _rapierExportFontCss === 'function')
-			factoryFontCss = await _rapierExportFontCss(styledRoot, {settings, css, theme, portableFactory: true, customFontCss: fontCss});
+			factoryFontCss = await _rapierExportFontCss(styledRoot, {settings, css, theme, portableFactory: true, customFontCss: fontCss, work});
 		if (factoryFontCss) css += '\n' + factoryFontCss;
 	} else if (opts.kind === 'standalone') {
-		const fonts = await _rapierExportFontCss(styledRoot, {settings, css, theme});
+		const fonts = await _rapierExportFontCss(styledRoot, {settings, css, theme, work});
 		if (fonts) css += '\n' + fonts;
 	}
 	if (fontCss) css += '\n' + fontCss;
@@ -371,7 +414,7 @@ function _rapierPaintCode(el, html) {
 	el.classList.add('tok');
 }
 
-function _rapierPrefixPortableAnchors(root, baseName) { return finish(_rapierPrefixPortableAnchorsSteps(root, baseName)); }
+function _rapierPrefixPortableAnchors(root, baseName, state = null) { return finish(_rapierPrefixPortableAnchorsSteps(root, baseName, state)); }
 
 function _rapierPortableAnchorId(baseName, id) {
 	const slug = String(baseName || 'document').toLowerCase()
@@ -380,9 +423,10 @@ function _rapierPortableAnchorId(baseName, id) {
 	return 'rapier-anchor-' + slug + '-' + (String(id).replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '') || 'anchor');
 }
 
-function* _rapierPrefixPortableAnchorsSteps(root, baseName) {
-	const ids = new Map(), svgIds = new Map();
-	const used = new Set();
+function* _rapierPrefixPortableAnchorsSteps(root, baseName, state = null) {
+	const ids = state?.ids || new Map(), svgIds = new Map();
+	const used = state?.used || new Set();
+	const deferDocumentHrefs = state?.deferDocumentHrefs === true;
 	const scopeOf = element => {
 		if (typeof element?.closest !== 'function') return null;
 		let svg = element.closest('svg');
@@ -421,6 +465,7 @@ function* _rapierPrefixPortableAnchorsSteps(root, baseName) {
 			const mapped = target[0] === '#' && rewriteId(decodeFragment(target.slice(1)));
 			return mapped ? 'url(#' + mapped + ')' : whole;
 		});
+		if (deferDocumentHrefs && !svg) continue;
 		for (const attribute of Array.from(element.attributes)) {
 			const name = attribute.name, value = attribute.value;
 			if (name === 'href' || name === 'xlink:href') {
@@ -1147,6 +1192,7 @@ function _rapierArtifactTypographyScript(root) {
     _rapierDocxRenderStyles: root => docxStyle()._rapierDocxRenderStyles(root),
     _rapierPaintCode,
     _rapierPrefixPortableAnchors,
+    presentNativeFlowchart,
     _rapierDocumentSettingsOf,
     _rapierDocumentSettingsCss,
     _rapierExportedPageCsp,

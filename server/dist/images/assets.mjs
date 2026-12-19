@@ -339,6 +339,27 @@ export function svgElements(text, {visit, inspect = true, allowDoctype = false, 
   if (stack.length || roots !== 1) invalid();
   return {nodes, totalNodes, ids, idCounts, links};
 }
+export function drawingSVGNamedMetadata(svg, targetId = 'rapier-draw') {
+  if (typeof svg !== 'string' || !/^\s*</.test(svg)) return null;
+  const metadata = []; let root;
+  try {
+    svgElements(svg, {inspect: false, visit(node) {
+      if (!node.parentId) root = node;
+      if (node.local === 'metadata' && node.attributes.get('id')?.value === targetId) metadata.push(node);
+    }});
+  } catch { return null; }
+  if (!root || root.local !== 'svg' || root.ns && root.ns !== 'http://www.w3.org/2000/svg') return null;
+  const matches = metadata.filter(node => node.ns === root.ns);
+  if (!matches.length) return null;
+  try {
+    if (matches.length !== 1 || matches[0].children) throw new Error('Invalid drawing metadata');
+    const raw = svg.slice(matches[0].contentStart, matches[0].contentEnd);
+    return raw.split(/(<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>)/).map(part =>
+      part.startsWith('<![CDATA[') ? part.slice(9, -3) : part.startsWith('<!--') || part.startsWith('<?') ? '' : svgXmlValue(part)).join('');
+  } catch (error) {
+    throw Object.assign(new Error('Drawing could not be read: ' + String(error.message || error)), { code: 'drawing_restore_failed' });
+  }
+}
 export function drawingSVGMetadata(svg) {
   if (typeof svg !== 'string' || !/^\s*</.test(svg)) return null;
   const metadata = []; let root;

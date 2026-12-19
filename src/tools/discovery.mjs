@@ -35,12 +35,15 @@ export function mcpServer({endpoint = MCP_DOOR, packageVersion = VERSION} = {}) 
   };
 }
 
+export function serverCard(target) {
+  return {...mcpServer(target), $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json'};
+}
+
 export function aiCatalog(target) {
   return {
     specVersion: '1.0',
     host: {displayName: 'Rapier', documentationUrl: 'https://rapier.website/agents'},
-    entries: [{identifier: 'urn:air:rapier.website:mcp:rapier', type: 'application/mcp-server-card+json',
-      data: {...mcpServer(target), $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json'}}],
+    entries: [{identifier: 'urn:air:rapier.website:mcp:rapier', type: 'application/mcp-server-card+json', data: serverCard(target)}],
   };
 }
 

@@ -6,16 +6,23 @@ const BANDS = [2,4,6,8,10,12,14,16,18,20,22,24,26,28,30,32];
 const DISPLAY = [[-0.0185342828,0.00125732221,0.0376531032],[0.0271172479,-0.0238617237,0.0837836352],[0.061846968,-0.0440301077,0.335918786],[-0.0251876919,-0.0108180897,0.472066175],[-0.0267762715,0.0276227832,0.120893851],[-0.106661141,0.187516329,0.0891664566],[-0.25563284,0.0612033517,-0.0878264444],[0.0553118586,0.637682273,0.0354638566],[-0.00205959884,0.0381634197,-0.054068349],[0.185964066,0.130888366,-0.0141850266],[0.598121274,0.0619969458,-0.00836663414],[0.1810342,-0.0477126035,-0.0176098962],[0.163944723,-0.0328600536,0.0104368538],[0.247336545,0.0775262441,-0.00997468964],[-0.545012194,-0.11495556,0.0179262227],[0.459187138,0.0503811041,-0.0112778998]];
 
 const linearChannel = x => x < .04045 ? x/12.92 : Math.pow((x+.055)/1.055,2.4);
+const srgbChannel = x => x <= .0031308 ? 12.92 * x : 1.055 * Math.max(0, x) ** (1 / 2.4) - .055;
+const clamp01 = x => x < 0 ? 0 : x > 1 ? 1 : x;
 export const WHITE = new Float32Array([0,0,0,0,0,0,0,1]);
 
-export function encodeRgb(srgb) {
- if(!srgb||srgb.length!==3||!Array.from(srgb).every(x=>Number.isFinite(x)&&x>=0&&x<=1))throw new RangeError('Expected three sRGB values between zero and one');
- const rgb=Array.from(srgb,linearChannel),white=Math.min(...rgb),[r,g,b]=rgb.map(x=>x-white);
+function encodeLinear(rgb) {
+ const white=Math.min(...rgb),[r,g,b]=rgb.map(x=>x-white);
  const weight=[Math.min(g,b),Math.min(r,b),Math.min(r,g),Math.max(0,Math.min(r-b,r-g)),Math.max(0,Math.min(g-b,g-r)),Math.max(0,Math.min(b-r,b-g))];
  const absorption=PRIMARY.map(row=>-Math.log(Math.max(.0001,row.reduce((sum,value,j)=>sum+value*weight[j],white))));
  const pigment=new Float32Array(8);
  for(let coordinate=0;coordinate<7;coordinate++)pigment[coordinate]=BASIS[coordinate].reduce((sum,value,i)=>sum+value*absorption[i],0);
+ if(!pigment.some(Boolean))pigment[7]=WHITE[7];
  return pigment;
+}
+
+export function encodeRgb(srgb) {
+ if(!srgb||srgb.length!==3||!Array.from(srgb).every(x=>Number.isFinite(x)&&x>=0&&x<=1))throw new RangeError('Expected three sRGB values between zero and one');
+ return encodeLinear(Array.from(srgb,linearChannel));
 }
 
 export function encodeHex(hex) {
@@ -57,5 +64,172 @@ fn waterColor(a:vec4<f32>,b:vec4<f32>)->vec3<f32>{
  return rgb;
 }
 `;
+
+export const MIX_CHANNELS = 8, MIX_GRAY = 2e-4;
+export const MIX_STRENGTH = 1, MIX_KEEP = .3, MIX_DARKEN = 1.25;
+export const MIX_CANCEL = .2, MIX_CANCEL_TOP = .5;
+export const MIX_OPPOSED_FROM = -.78, MIX_OPPOSED_TO = -.92, MIX_OPPOSED_MIN = .0005;
+export const MIX_WHEEL = [[1, -15], [29, 0], [53, 50], [110, 120], [142, 165], [160, 192], [195, 214], [239, 227], [264, 240], [294, 280], [328, 320], [361, 345]];
+export const MIX_RESCUE_FROM = .1, MIX_RESCUE_TO = .7, MIX_RESCUE_VALUE = .5, MIX_RESCUE_NEUTRAL = .03;
+export const MIX_COMPLEMENT_FROM = .05, MIX_COMPLEMENT_TO = .32, MIX_COMPLEMENT_KEEP = .3;
+export const MIX_LIGHT_FROM = .02, MIX_LIGHT_TO = .08;
+
+const TAU = Math.PI * 2, DEG = Math.PI / 180;
+export const MIX_HUE_RAD = MIX_WHEEL.map(a => a[0] * DEG), MIX_WHEEL_RAD = MIX_WHEEL.map(a => a[1] * DEG);
+const wrap = (x, lo) => { x = (x - lo) % TAU; return (x < 0 ? x + TAU : x) + lo; };
+function piecewise(x, xs, ys) {
+ x = wrap(x, xs[0]);
+ let i = 1;
+ while (i < xs.length - 1 && x > xs[i]) i++;
+ return ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / (xs[i] - xs[i - 1]);
+}
+export const hueToWheel = h => piecewise(h, MIX_HUE_RAD, MIX_WHEEL_RAD);
+export const wheelToHue = w => piecewise(w, MIX_WHEEL_RAD, MIX_HUE_RAD);
+
+export function linearToOklab(r, g, b, out) {
+ const l = Math.cbrt(.4122214708 * r + .5363325363 * g + .0514459929 * b);
+ const m = Math.cbrt(.2119034982 * r + .6806995451 * g + .1073969566 * b);
+ const s = Math.cbrt(.0883024619 * r + .2817188376 * g + .6299787005 * b);
+ out[0] = .2104542553 * l + .793617785 * m - .0040720468 * s;
+ out[1] = 1.9779984951 * l - 2.428592205 * m + .4505937099 * s;
+ out[2] = .0259040371 * l + .7827717662 * m - .808675766 * s;
+ return out;
+}
+export function oklabToLinear(L, a, b, out) {
+ const l1 = L + .3963377774 * a + .2158037573 * b, m1 = L - .1055613458 * a - .0638541728 * b, s1 = L - .0894841775 * a - 1.291485548 * b;
+ const l = l1 * l1 * l1, m = m1 * m1 * m1, s = s1 * s1 * s1;
+ out[0] = 4.0767416621 * l - 3.3077115913 * m + .2309699292 * s;
+ out[1] = -1.2684380046 * l + 2.6097574011 * m - .3413193965 * s;
+ out[2] = -.0041960863 * l - .7034186147 * m + 1.707614701 * s;
+ return out;
+}
+
+const tmpLab = new Float64Array(3), tmpRgb = new Float64Array(3), wlab = new Float64Array(3), kmLab = new Float64Array(3), wheelRgb = new Float64Array(3);
+const za = new Float64Array(MIX_CHANNELS), zb = new Float64Array(MIX_CHANNELS);
+const smooth = (a, b, x) => { x = clamp01((x - a) / (b - a)); return x * x * (3 - 2 * x); };
+const inGamut = (r, g, b) => r >= -1e-7 && g >= -1e-7 && b >= -1e-7 && r <= 1 + 1e-7 && g <= 1 + 1e-7 && b <= 1 + 1e-7;
+
+export function mixState(r, g, b, out, offset = 0, weight = 1) {
+ linearToOklab(clamp01(r), clamp01(g), clamp01(b), tmpLab);
+ const L = tmpLab[0], C0 = Math.sqrt(tmpLab[1] * tmpLab[1] + tmpLab[2] * tmpLab[2]), C = C0 < MIX_GRAY ? 0 : C0, s = Math.exp(-MIX_STRENGTH * L);
+ const w = C > 0 ? hueToWheel(Math.atan2(tmpLab[2], tmpLab[1])) : 0, sc = s * C;
+ out[offset] = weight; out[offset + 1] = weight * L; out[offset + 2] = weight * s;
+ out[offset + 3] = weight * sc * Math.cos(w); out[offset + 4] = weight * sc * Math.sin(w);
+ out[offset + 5] = weight * sc;
+ out[offset + 6] = weight * sc * Math.cos(2 * w); out[offset + 7] = weight * sc * Math.sin(2 * w);
+ return out;
+}
+
+function opposition(z, offset) {
+ const sc = z[offset + 5]; if (!(sc > 0)) return 1;
+ const m1x = z[offset + 3] / sc, m1y = z[offset + 4] / sc, m2x = z[offset + 6] / sc, m2y = z[offset + 7] / sc;
+ const a = 1 - (m1x * m1x + m1y * m1y), b = 1 - (m2x * m2x + m2y * m2y);
+ if (a < MIX_OPPOSED_MIN) return 1;
+ const c = Math.max(-1, Math.min(1, b / (2 * a) - 1));
+ return 1 + (c - 1) * smooth(MIX_OPPOSED_MIN, 4 * MIX_OPPOSED_MIN, a);
+}
+
+export function mixLab(z, out, offset = 0) {
+ const W = z[offset], s = z[offset + 2];
+ let L = W > 0 ? z[offset + 1] / W : 0, C = 0, h = 0;
+ if (s > 0) {
+  const vx = z[offset + 3] / s, vy = z[offset + 4] / s, mean = z[offset + 5] / s;
+  const v = Math.sqrt(vx * vx + vy * vy);
+  if (mean > 1e-9) {
+   const rho = Math.min(1, v / mean), x = Math.min(1, Math.max(0, (rho - MIX_CANCEL) / (MIX_CANCEL_TOP - MIX_CANCEL)));
+   C = mean * Math.pow(rho, MIX_KEEP) * x * x * (3 - 2 * x);
+   L -= MIX_DARKEN * Math.max(0, mean - v);
+   h = wheelToHue(Math.atan2(vy, vx));
+  }
+ }
+ out[0] = clamp01(L); out[1] = C * Math.cos(h); out[2] = C * Math.sin(h);
+ return out;
+}
+
+function labToGamut(L, a, b, out) {
+ oklabToLinear(L, a, b, tmpRgb);
+ if (!inGamut(tmpRgb[0], tmpRgb[1], tmpRgb[2])) {
+  const C = Math.sqrt(a * a + b * b), ca = C > 0 ? a / C : 1, sa = C > 0 ? b / C : 0;
+  let lo = 0, hi = C;
+  for (let i = 0; i < 8; i++) { const m = (lo + hi) / 2; oklabToLinear(L, m * ca, m * sa, tmpRgb); if (inGamut(tmpRgb[0], tmpRgb[1], tmpRgb[2])) lo = m; else hi = m; }
+  oklabToLinear(L, lo * ca, lo * sa, tmpRgb);
+ }
+ out[0] = clamp01(tmpRgb[0]); out[1] = clamp01(tmpRgb[1]); out[2] = clamp01(tmpRgb[2]);
+ return out;
+}
+
+export function mixColor(z, out, offset = 0) { mixLab(z, wlab, offset); return labToGamut(wlab[0], wlab[1], wlab[2], out); }
+
+export function mixRescue(km, z, out, offset = 0) {
+ linearToOklab(clamp01(km[0]), clamp01(km[1]), clamp01(km[2]), kmLab);
+ const ck = Math.sqrt(kmLab[1] * kmLab[1] + kmLab[2] * kmLab[2]), s = z[offset + 2];
+ const bound = s > 0 ? z[offset + 5] / s : 0;
+ const wL = z[offset] > 0 ? z[offset + 1] / z[offset] : kmLab[0];
+ const q = smooth(MIX_OPPOSED_FROM, MIX_OPPOSED_TO, opposition(z, offset));
+ if (q === 0 && kmLab[0] <= wL + MIX_LIGHT_FROM && ck >= (1 - MIX_RESCUE_FROM) * bound) {
+  out[0] = clamp01(km[0]); out[1] = clamp01(km[1]); out[2] = clamp01(km[2]); return out;
+ }
+ mixColor(z, wheelRgb, offset);
+ linearToOklab(wheelRgb[0], wheelRgb[1], wheelRgb[2], tmpLab);
+ const cw = Math.sqrt(tmpLab[1] * tmpLab[1] + tmpLab[2] * tmpLab[2]);
+ const kl = smooth(MIX_LIGHT_FROM, MIX_LIGHT_TO, kmLab[0] - tmpLab[0]);
+ const kChroma = cw > 1e-4 ? smooth(MIX_RESCUE_FROM, MIX_RESCUE_TO, (cw - ck) / cw) * smooth(MIX_RESCUE_NEUTRAL, 2 * MIX_RESCUE_NEUTRAL, cw) : 0;
+ const k = Math.max(kChroma, kl) * (1 - q);
+ let L = kmLab[0] + (tmpLab[0] - kmLab[0]) * Math.max(k * MIX_RESCUE_VALUE, kl);
+ let a = kmLab[1] + (tmpLab[1] - kmLab[1]) * k;
+ let b = kmLab[2] + (tmpLab[2] - kmLab[2]) * k;
+ const rho = bound > 0 ? Math.min(1, Math.sqrt(z[offset + 3] * z[offset + 3] + z[offset + 4] * z[offset + 4]) / z[offset + 5]) : 1;
+ const kc = q * smooth(MIX_COMPLEMENT_FROM, MIX_COMPLEMENT_TO, 1 - rho) * smooth(MIX_RESCUE_NEUTRAL, 2 * MIX_RESCUE_NEUTRAL, bound);
+ if (kc > 0) {
+  if (tmpLab[0] < L) L += (tmpLab[0] - L) * Math.max(kc * MIX_RESCUE_VALUE, kl);
+  const h = rho > 1e-4 ? wheelToHue(Math.atan2(z[offset + 4], z[offset + 3])) : 0;
+  const scale = bound * MIX_COMPLEMENT_KEEP * rho * rho;
+  a += (scale * Math.cos(h) - a) * kc;
+  b += (scale * Math.sin(h) - b) * kc;
+ } else if (kl > 0 && q > 0) {
+  a += (tmpLab[1] - a) * kl;
+  b += (tmpLab[2] - b) * kl;
+ }
+ if (k === 0 && kc === 0 && kl === 0) { out[0] = clamp01(km[0]); out[1] = clamp01(km[1]); out[2] = clamp01(km[2]); return out; }
+ return labToGamut(L, a, b, out);
+}
+
+export function mixLinear(ar, ag, ab, br, bg, bb, t, out) {
+ t = clamp01(t);
+ if (t === 0) { out[0] = ar; out[1] = ag; out[2] = ab; return out; }
+ if (t === 1) { out[0] = br; out[1] = bg; out[2] = bb; return out; }
+ mixState(ar, ag, ab, za); mixState(br, bg, bb, zb);
+ for (let i = 0; i < MIX_CHANNELS; i++) za[i] += (zb[i] - za[i]) * t;
+ return mixColor(za, out);
+}
+
+export const linearToHex = c => '#' + Array.from(c, x => Math.round(srgbChannel(clamp01(x)) * 255).toString(16).padStart(2, '0')).join('');
+
+const PAPER_WHITE = [.96, .955, .94];
+const hexToLinearRgb = hex => [1, 3, 5].map(i => linearChannel(parseInt(hex.slice(i, i + 2), 16) / 255));
+const waterShownLinear = value => {
+ const lin = toLinear(value), white = 1 - Math.exp(-2.2 * Math.max(0, value[7] ?? 0));
+ return lin.map((v, i) => clamp01(v * (1 - white) + PAPER_WHITE[i] * white));
+};
+
+export function mixWaterCoefficients(xCoeffs, xHex, yCoeffs, yHex, amount, swatchPath = .55) {
+ const raw = xCoeffs.map((v, i) => v * (1 - amount) + yCoeffs[i] * amount);
+ if (amount <= 0 || amount >= 1 || xHex === yHex) return raw;
+ const aLin = hexToLinearRgb(xHex), bLin = hexToLinearRgb(yHex);
+ const rawScaled = raw.slice(0, 7).some(Boolean) ? raw.map(v => v * swatchPath) : raw;
+ const rawLin = waterShownLinear(rawScaled);
+ mixState(aLin[0], aLin[1], aLin[2], za); mixState(bLin[0], bLin[1], bLin[2], zb);
+ for (let i = 0; i < MIX_CHANNELS; i++) za[i] += (zb[i] - za[i]) * amount;
+ const rescued = [0, 0, 0];
+ mixRescue(rawLin, za, rescued);
+ if (Math.abs(rescued[0] - rawLin[0]) + Math.abs(rescued[1] - rawLin[1]) + Math.abs(rescued[2] - rawLin[2]) < 1e-6) return raw;
+ const maxCover = Math.min(.85, Math.min(...rescued) * .75 / PAPER_WHITE[0]);
+ const rawCover = 1 - Math.exp(-2.2 * Math.max(0, raw[7] * swatchPath));
+ const cover = Math.min(rawCover, Math.max(0, maxCover));
+ const op = cover > 0 ? -Math.log(1 - cover) / (2.2 * swatchPath) : 0;
+ const trans = rescued.map((v, i) => clamp01((v - PAPER_WHITE[i] * cover) / Math.max(1e-4, 1 - cover)));
+ const enc = encodeLinear(trans);
+ return Array.from(enc, (v, i) => i < 7 ? v / swatchPath : op);
+}
 
 export function waterMixes(srgb,paints,count=3){ return []; }

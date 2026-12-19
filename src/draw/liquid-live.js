@@ -47,6 +47,12 @@ function _rapierDrawLiquidStop() {
 	_rapierLiquid.frame = 0; _rapierLiquid.last = 0;
 	if (!_rapierLiquid.calls?.size) _rapierDrawLiquidEndWorker();
 }
+function _rapierDrawLiquidLost(clear = false) {
+	let lost = false;
+	for (const live of _rapierLiquid.live.values()) if (live.lost || live.renderer?.lost) lost = true;
+	if (clear && lost) _rapierDrawLiquidStop();
+	return lost;
+}
 function _rapierDrawLiquidEndWorker() {
 	_rapierLiquid.worker?.terminate(); _rapierLiquid.worker = null;
 	for (const call of _rapierLiquid.calls?.values() || []) call.reject(new Error('Liquid light still failed'));
@@ -56,7 +62,14 @@ async function _rapierDrawLiquidStart(live) {
 	try {
 		const renderer = await globalThis.RapierDrawLiquid?.createLiquidRenderer(live.canvas);
 		if (live.dropped) { renderer?.destroy(); return; }
-		if (renderer) { live.renderer = renderer; live.canvas.dataset.liquidRenderer = renderer.kind; } else live.failed = true;
+		if (renderer) {
+			live.renderer = renderer; live.canvas.dataset.liquidRenderer = renderer.kind;
+			renderer.whenLost?.then(() => {
+				if (live.dropped || live.renderer !== renderer) return;
+				live.renderer = null; live.lost = true; _rapierDrawLiquidShow(live);
+				if (typeof _rapierDrawGpuLost === 'function') _rapierDrawGpuLost();
+			});
+		} else live.failed = true;
 	} catch (error) { live.failed = true; console.warn('[rapier] liquid light', error); }
 	_rapierDrawLiquidSync();
 }
@@ -105,7 +118,7 @@ function _rapierDrawLiquidSync() {
 			void _rapierDrawLiquidStart(live);
 		}
 		live.group = group; live.effect = effect; live.frame = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-		if (!live.failed) {
+		if (!live.failed && !live.lost) {
 			if (!live.mount || live.mount.parentNode !== group) {
 				live.mount?.remove();
 				live.mount = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
@@ -140,7 +153,7 @@ function _rapierDrawLiquidRun() {
 		let moving = false;
 		for (const live of _rapierLiquid.live.values()) {
 			if (!live.renderer || !live.ready || live.plain) continue;
-			if (live.renderer.lost) { live.renderer = null; live.failed = true; _rapierDrawLiquidShow(live); continue; }
+			if (live.renderer.lost) { live.renderer = null; live.lost = true; _rapierDrawLiquidShow(live); if (typeof _rapierDrawGpuLost === 'function') _rapierDrawGpuLost(); continue; }
 			try {
 				if (reduced) { if (!live.settled) { live.renderer.settle(live.effect.time); live.settled = true; } continue; }
 				if (document.hidden || !live.visible) continue;

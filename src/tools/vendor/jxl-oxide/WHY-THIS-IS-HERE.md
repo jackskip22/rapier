@@ -13,6 +13,6 @@ trusting a signature. `paint-picture-lossless` uses it to prove a painting round
 which is the actual content of "full quality", and the harness's own Chromium (140, and the format
 landed in 145) can never show us.
 
-The provenance hashes and original licence notices remain beside the unmodified
+The provenance hashes and original license notices remain beside the unmodified
 upstream files. The hosted wrapper bounds the image before rendering and returns
 straight pixels through Paint's PNG owner.

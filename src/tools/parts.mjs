@@ -16,7 +16,7 @@ export const PARTS = Object.freeze([
   {id: 'paste', keep: true, label: 'Paste', needs: ['tables'], scripts: ['editor/paste.js'], styles: [], globals: {}},
   {id: 'imagetools', keep: true, label: 'Image tools', scripts: ['interchange/raster.js', 'editor/imagetools.js'], styles: [], globals: {}},
   {id: 'zoom', keep: true, label: 'Zoom', scripts: ['editor/pinch-zoom.js'], styles: [], globals: {}},
-  {id: 'partshared', label: 'Shared', scripts: ['editor/shared-glyphs.js', 'editor/field-dialog.js'], styles: [], roots: ['jxl/choices.mjs', 'editor/document-fonts.mjs', 'agent/visual-limits.mjs', 'kit/pdf-source-digest.mjs'],
+  {id: 'partshared', label: 'Shared', scripts: ['editor/shared-glyphs.js', 'editor/field-dialog.js'], styles: [], roots: ['jxl/choices.mjs', 'editor/document-fonts.mjs', 'agent/visual-limits.mjs', 'kit/pdf-source-digest.mjs', 'notes/plain-icloud.mjs'],
     globals: {RapierDrawEdit: 'draw/edit.mjs', RapierWatercolorControls: 'agent/controls.mjs', RapierNotesIntegrity: 'notes/integrity.mjs', RapierLedger: 'kit/rapier-ledger.mjs', RapierSignatureBox: 'signature/box.mjs'}},
   {id: 'presets', label: 'Gallery', needs: ['partshared'], scripts: ['presets/browser.js', 'editor/composer.js'], styles: ['rapier-composer-style'],
     globals: {RapierPresets: 'presets/presets.mjs', RapierOrnaments: 'presets/ornaments.mjs', RapierPins: 'presets/pins.mjs', RapierGalleryPreviews: 'presets/gallery-previews.mjs', RapierDrawOrnaments: 'draw/ornaments.mjs'}},
@@ -87,7 +87,7 @@ export const PARTS = Object.freeze([
   {id: 'sourceview', keep: true, label: 'Source view', scripts: ['editor/heavy-window.js', 'editor/source-assets.js'], styles: [], globals: {}},
   {id: 'embed', label: 'Embed', scripts: ['editor/embed-part.js'], styles: [], globals: {RapierEmbedContract: 'packages/rapier-embed/contract.mjs'}},
   {id: 'navigator', keep: true, label: 'Navigation', scripts: ['editor/navigator.js'], styles: [], globals: {}},
-  {id: 'signature', label: 'Signature', needs: ['partshared'], scripts: ['signature/view.js'], styles: ['rapier-signature-style'], globals: {RapierSignatureRuntime: 'signature/runtime.mjs'}},
+  {id: 'signature', label: 'Signature', needs: ['partshared', 'archive'], scripts: ['signature/view.js'], styles: ['rapier-signature-style'], globals: {RapierSignatureRuntime: 'signature/runtime.mjs'}},
 ]);
 export const PART_IDS = Object.freeze(PARTS.map(part => part.id));
 

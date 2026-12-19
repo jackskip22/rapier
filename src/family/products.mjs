@@ -125,6 +125,7 @@ export function rapierProFeaturesHere({windows = false, paints = true} = {}) {
 }
 
 export const NATIVE_PLATFORMS = freeze(['android', 'windows', 'ios']);
+export const SIGNING_CHECK_APPS = freeze([]);
 export function nativeProduct(platform, app) {
 	if (!NATIVE_PLATFORMS.includes(platform) || typeof app !== 'string') return null;
 	const row = familyProductForPlatform(platform, app);
@@ -143,9 +144,9 @@ export function mediaAboutFacts({androidAudioConverterPlayLive = ANDROID_AUDIO_C
 	const platformLabel = {android: 'Android', windows: 'Windows'};
 	const heading = 'Other apps from the developer:';
 	const link = row => ({store: row.platform, url: productStoreUrl(row), ...(row.id === 'android-rapier' ? {id: 'about-rapier-play'} : {})});
-	const shells = Object.fromEntries(['android', 'windows'].map(shell => {
+	const shells = Object.fromEntries(['android', 'windows', 'web'].map(shell => {
 		const entries = [];
-		for (const app of ['rapier', 'watercolor', 'videoshrinker', 'opusconverter', 'converter'].filter(app => app !== self)) {
+		for (const app of ['rapier', 'watercolor', 'videoshrinker', 'opusconverter', 'converter'].filter(app => app !== self && shell !== 'web')) {
 			const row = familyProductForPlatform(shell, app);
 			if (isLive(row)) entries.push({app, label: row.name, links: [link(row)]});
 		}
@@ -185,7 +186,7 @@ export function pageProducts() {
 			.map(row => [row.app, nativeProduct(platform, row.app)]))]));
 	const converter = familyProduct('windows-converter');
 	const web = familyProduct('web-rapier').purchase.listPrice;
-	return freeze({PRO_FEATURES, STORES, androidOnly, painting, NATIVE_PRODUCTS,
+	return freeze({PRO_FEATURES, STORES, androidOnly, painting, NATIVE_PRODUCTS, SIGNING_CHECK_APPS,
 		WATERCOLOR_FREE: {
 			rapier: familyProduct('android-rapier').free.watercolor,
 			watercolor: familyProduct('android-watercolor').free.watercolor,

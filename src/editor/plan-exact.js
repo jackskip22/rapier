@@ -1,15 +1,23 @@
 const RAPIER_HIGHLIGHT_COLOR_BY_MARKER = Object.freeze(
 	Object.fromEntries(Object.entries(RAPIER_HIGHLIGHT_COLORS).map(([color, marker]) => [marker, color]))
 );
-function _rapierOverlayHighlightRuns(existing, start, end, color) {
+function _rapierOverlayHighlightRuns(existing, start, end, color, text = '') {
 	const runs = [];
 	(existing || []).forEach(run => {
 		if (run.end <= start || run.start >= end) {
 			runs.push({ ...run });
 			return;
 		}
-		if (run.start < start) runs.push({ ...run, end: start });
-		if (run.end > end) runs.push({ ...run, start: end });
+		if (run.start < start) {
+			let leftEnd = start;
+			if (color === 'none' && text) while (leftEnd > run.start && /\s/.test(text[leftEnd - 1])) leftEnd--;
+			if (leftEnd > run.start) runs.push({ ...run, end: leftEnd });
+		}
+		if (run.end > end) {
+			let rightStart = end;
+			if (color === 'none' && text) while (rightStart < run.end && /\s/.test(text[rightStart])) rightStart++;
+			if (run.end > rightStart) runs.push({ ...run, start: rightStart });
+		}
 	});
 	if (color !== 'none') runs.push({ start, end, color });
 	runs.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -103,12 +111,29 @@ function _rapierPlanExactSourceHighlight(raw, selectedText, color, targetStart, 
 			if (size) { tokens.push(inner.slice(at, at + size)); at += size; } else plain += inner[at++];
 		}
 		if (tokens.length > 3) return;
+		const left = source.slice(0, from), right = source.slice(to);
+		const leftTrail = color === 'none' ? /\s*$/.exec(left)[0] : '';
+		const leftCore = leftTrail ? left.slice(0, left.length - leftTrail.length) : left;
+		const rightLead = color === 'none' ? /^\s*/.exec(right)[0] : '';
+		const rightCore = rightLead ? right.slice(rightLead.length) : right;
 		if (tokens.length) for (let code = 0; code < 3 ** tokens.length; code++) {
 			const side = place => tokens.filter((_, index) => Math.floor(code / 3 ** index) % 3 === place).join('');
-			offer(source.slice(0, from) + side(0) + wrap(plain) + side(1) + source.slice(to), to - from);
+			const s0 = side(0), s1 = side(1);
+			offer(left + s0 + wrap(plain) + s1 + right, to - from);
+			if (color === 'none' && ((s0 && leftTrail) || (s1 && rightLead))) {
+				const lOut = s0 && leftTrail ? (leftCore.endsWith(s0) ? left : leftCore + s0 + leftTrail) : left + s0;
+				const rOut = s1 && rightLead ? (rightCore.startsWith(s1) ? right : rightLead + s1 + rightCore) : s1 + right;
+				offer(lOut + wrap(plain) + rOut, to - from);
+			}
 		}
 		else for (const open of opens) {
-			offer(source.slice(0, from) + (open.startsWith('==') ? '==' : '</mark>') + wrap(inner) + open + source.slice(to), to - from);
+			const close = open.startsWith('==') ? '==' : '</mark>';
+			offer(left + close + wrap(inner) + open + right, to - from);
+			if (color === 'none' && (leftTrail || rightLead)) {
+				const lSplit = leftCore.endsWith(open) ? leftCore.slice(0, -open.length) + leftTrail : leftTrail ? leftCore + close + leftTrail : left + close;
+				const rSplit = rightCore.startsWith(close) ? rightLead + rightCore.slice(close.length) : rightLead ? rightLead + open + rightCore : open + right;
+				offer(lSplit + wrap(inner) + rSplit, to - from);
+			}
 		}
 	};
 
@@ -133,7 +158,7 @@ function _rapierPlanExactSourceHighlight(raw, selectedText, color, targetStart, 
 	const before = _rapierRenderedHighlightProbe(source);
 	const otherBefore = _rapierOtherSemanticsFingerprint(source, 'highlight');
 	if (!before || otherBefore == null || before.text.slice(targetStart, targetEnd) !== selected) return null;
-	const wanted = JSON.stringify(_rapierOverlayHighlightRuns(before.runs, targetStart, targetEnd, color));
+	const wanted = JSON.stringify(_rapierOverlayHighlightRuns(before.runs, targetStart, targetEnd, color, color === 'none' ? before.text : ''));
 	const valid = Array.from(candidates.keys()).filter(next => {
 		if (!next || next === source) return false;
 		const after = _rapierRenderedHighlightProbe(next);
@@ -375,6 +400,22 @@ function _rapierPlanExactClear(raw, selectedText, targetStart, targetEnd, option
 		}
 		return source;
 	};
+	const highlightTouched = source => {
+		const probe = _rapierRenderedHighlightProbe(source);
+		return probe && probe.runs.filter(run => run.start < targetEnd && run.end > targetStart);
+	};
+	const highlightRunByRun = source => {
+		for (let runs = highlightTouched(source), guard = 0; runs && runs.length && guard < 64; runs = highlightTouched(source), guard++) {
+			let from = Math.max(runs[0].start, targetStart), to = Math.min(runs[0].end, targetEnd);
+			const text = _rapierRenderedHighlightProbe(source).text;
+			while (from < to && /\s/.test(text[from])) from++;
+			while (to > from && /\s/.test(text[to - 1])) to--;
+			if (from >= to) return null;
+			source = _rapierPlanExactSourceHighlight(source, text.slice(from, to), 'none', from, to);
+			if (source == null) return null;
+		}
+		return source;
+	};
 	const marks = Object.keys(RAPIER_EXACT_MARKS);
 	const clearMarks = start => {
 		if (start == null) return null;
@@ -390,15 +431,14 @@ function _rapierPlanExactClear(raw, selectedText, targetStart, targetEnd, option
 					if (next == null) continue;
 					current = next; changed = true;
 				}
-				const highlight = _rapierRenderedHighlightProbe(current);
-				if (highlight && highlight.runs.some(run => run.start === targetStart && run.end === targetEnd)) {
-					const next = _rapierPlanExactSourceHighlight(current, selected, 'none', targetStart, targetEnd);
-					if (next == null) return null;
-					current = next; changed = true;
+				const highlights = highlightTouched(current);
+				if (highlights && highlights.length) {
+					const next = _rapierPlanExactSourceHighlight(current, selected, 'none', targetStart, targetEnd) ?? highlightRunByRun(current);
+					if (next != null) { current = next; changed = true; }
 				}
 				if (!changed) break;
 			}
-			if (marks.every(mark => touched(current, mark)?.length === 0)) return current;
+			if (marks.every(mark => touched(current, mark)?.length === 0) && highlightTouched(current)?.length === 0) return current;
 		}
 		return null;
 	};

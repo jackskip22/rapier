@@ -145,7 +145,7 @@
     });
     const listeners = new AbortController();
     active = {diagram, wrapper, shapeId: group.dataset.shapeId, blockId: block.id, authority: rapier.identity.authority, raw: block.raw, openRaw: block.raw,
-      body, bodyStart, target, value: pending ? '' : shape.label, input, texts, listeners, timer: 0, composing: false,
+      body, openBody: body, bodyStart, target, value: pending ? '' : shape.label, openValue: pending ? '' : shape.label, input, texts, listeners, timer: 0, composing: false,
       pending: !!pending, base: pending ? pending.base : null, restore: pending?.restore, created: pending?.created,
       operation: pending?.operation || 'document.edit-diagram-label'};
     const held = active;
@@ -168,7 +168,22 @@
         if (close()) globalThis.RapierFlowchartTouch.add(view, from);
         return;
       }
-      if (event.key === 'Escape' && held.pending) input.value = held.value;
+      if (event.key === 'Escape') {
+        clearTimeout(held.timer);
+        const curBlock = rapier.document.blocks.find(row => row.id === held.blockId);
+        if (held.raw !== held.openRaw && rapier.identity.authority === held.authority && curBlock && curBlock.raw === held.raw &&
+            !_rapierUserMutationBlocked(false) && _rapierCommitBlockEdit(curBlock.id, held.raw, held.openRaw, {operation: held.operation})) {
+          curBlock.raw = held.openRaw;
+          curBlock.rendered = renderBlock(held.openRaw);
+          held.raw = held.openRaw;
+          held.body = held.openBody;
+          held.value = held.openValue;
+          rapierDirty(curBlock.id);
+          _notifyHistoryState();
+          _scheduleStatsUpdate();
+        }
+        input.value = held.value;
+      }
       if (event.key === 'Enter' && !event.shiftKey || event.key === 'Escape') { event.preventDefault(); close(event.key === 'Escape'); }
     }, {signal: listeners.signal});
     input.addEventListener('blur', () => { if (active === held) close(true); }, {signal: listeners.signal});

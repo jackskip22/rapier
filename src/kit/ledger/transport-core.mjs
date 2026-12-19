@@ -4,7 +4,7 @@ import {projectInverseSource} from './inverse-source.mjs';
 import {authoredBasis, authoredPlacement, authoredPlacements} from './authored-origin.mjs';
 import {sha256} from './hash.mjs';
 import {canonicalJSON} from './data.mjs';
-import {parseComments, commentSplices, derivedCommentEdits} from '../../spec/md-comments.mjs';
+import {parseComments, commentThreads, writeComments, commentSplices, derivedCommentEdits, mergeCommentThreads, finalizeMergedComments} from '../../spec/md-comments.mjs';
 export {authoredBasis, authoredPlacement, authoredPlacements};
 
 const whole = text => typeof text === 'string' && !/[\uD800-\uDFFF]/u.test(text);
@@ -68,57 +68,281 @@ export function transposeRecord(base, splices, id, records, derivedCommentIndex)
   return comments || transposeTextRecord(base, splices, id, records);
 }
 
-function commentRecordProof(source, splices, index) {
-  if (typeof source !== 'string' || !source.includes('<!-- md-comments:') ||
-      !Array.isArray(splices) || !Number.isSafeInteger(index) || index !== splices.length - 1) return null;
-  try {
-    const parsed = parseComments(source), proof = derivedCommentEdits(source, splices);
-    if (!parsed.record || parsed.reason || !parsed.current || !proof || proof.edits.length !== index ||
-        canonicalJSON(proof.edits) !== canonicalJSON(splices.slice(0, index))) return null;
-    let start = parsed.record.start;
-    for (const row of proof.edits) {
-      if (row.pos >= start || row.pos + row.removed.length > start) return null;
-      start += row.inserted.length - row.removed.length;
+function trailingNewlineCount(value, eol) {
+  let count = 0, at = value.length;
+  while (at >= eol.length && value.slice(at - eol.length, at) === eol) {
+    count++; at -= eol.length;
+  }
+  return count;
+}
+
+function stripAddedFooterBody(doc, parsed, referenceBase) {
+  if (!parsed.record) return doc;
+  const tail = doc.slice(parsed.record.end);
+  if (tail !== '\n' && tail !== '\r\n' && tail !== '\r') return null;
+  const before = doc.slice(0, parsed.record.start);
+  const wantCount = Math.min(2, trailingNewlineCount(referenceBase, tail));
+  for (const count of [wantCount, 1, 0, 2]) {
+    const maxStrip = Math.max(0, 2 - count);
+    let candidate = before, stripped = 0;
+    while (stripped < maxStrip && candidate.endsWith(tail)) {
+      candidate = candidate.slice(0, -tail.length); stripped++;
     }
-    const derived = commentSplices(source, proof.edits);
-    if (derived.length !== 1 || canonicalJSON(derived[0]) !== canonicalJSON(splices[index])) return null;
-    return {parsed, edits: proof.edits, text: _rapierTransformSplices(source, splices)};
-  } catch (_) { return null; }
+    const prefix = !candidate || /(?:\r\n|\n|\r){2}$/.test(candidate) ? '' : /[\r\n]$/.test(candidate) ? tail : tail + tail;
+    if (candidate + prefix === before) {
+      const actualCount = trailingNewlineCount(candidate, tail);
+      if (count === 2 ? actualCount >= 2 : actualCount === count) return candidate;
+    }
+  }
+  return null;
+}
+
+function decomposeCommentStep(source, splices) {
+  if (typeof source !== 'string' || !Array.isArray(splices)) return null;
+  const after = _rapierTransformSplices(source, splices);
+  if (after === null) return null;
+  const beforeParsed = parseComments(source), afterParsed = parseComments(after);
+  if (beforeParsed.reason || afterParsed.reason) return null;
+  if (beforeParsed.record && !beforeParsed.current || afterParsed.record && !afterParsed.current) return null;
+  if (!beforeParsed.record && !afterParsed.record) {
+    return {
+      beforeParsed,
+      afterParsed,
+      text: after,
+      cleanBefore: source,
+      cleanAfter: after,
+      bodyEdits: splices.map(row => ({...row})),
+      recordPositionBefore: null,
+      recordPositionAfter: null,
+      commentIndex: null,
+      threadsBefore: [],
+      threadsAfter: [],
+    };
+  }
+  if (beforeParsed.record && afterParsed.record) {
+    let start = beforeParsed.record.start, end = beforeParsed.record.end;
+    const bodyEdits = [];
+    let commentIndex = null;
+    for (const [index, row] of splices.entries()) {
+      const stop = row.pos + row.removed.length, delta = row.inserted.length - row.removed.length;
+      if (row.pos < end && stop > start || row.pos > start && row.pos < end) {
+        if (row.pos < start || stop > end) return null;
+        end += delta;
+        commentIndex = index;
+      } else {
+        bodyEdits.push({...row, pos: row.pos >= end ? row.pos - (end - start) : row.pos});
+        if (stop <= start) { start += delta; end += delta; }
+      }
+    }
+    const cleanAfter = _rapierTransformSplices(beforeParsed.body, bodyEdits);
+    if (cleanAfter === null || cleanAfter !== afterParsed.body || start !== afterParsed.record.start) return null;
+    return {
+      beforeParsed,
+      afterParsed,
+      text: after,
+      cleanBefore: beforeParsed.body,
+      cleanAfter,
+      bodyEdits,
+      recordPositionBefore: beforeParsed.record.start,
+      recordPositionAfter: afterParsed.record.start,
+      commentIndex,
+      threadsBefore: commentThreads(source, beforeParsed),
+      threadsAfter: commentThreads(after, afterParsed),
+    };
+  }
+  if (!beforeParsed.record && afterParsed.record && splices.length) {
+    const last = splices.at(-1);
+    const mid = _rapierTransformSplices(source, splices.slice(0, -1));
+    if (mid !== null && !parseComments(mid).record && last.pos === mid.length && !last.removed) {
+      const expected = writeComments(mid, afterParsed.threads);
+      if (expected.pos === last.pos && expected.inserted === last.inserted) {
+        return {
+          beforeParsed,
+          afterParsed,
+          text: after,
+          cleanBefore: source,
+          cleanAfter: mid,
+          bodyEdits: splices.slice(0, -1).map(row => ({...row})),
+          recordPositionBefore: null,
+          recordPositionAfter: null,
+          commentIndex: splices.length - 1,
+          threadsBefore: [],
+          threadsAfter: commentThreads(after, afterParsed),
+        };
+      }
+    }
+    const first = splices[0];
+    if (first.pos === source.length && !first.removed && splices.slice(1).every(row => row.pos + row.removed.length <= source.length)) {
+      const midDesc = _rapierTransformSplices(source, splices.slice(1));
+      if (midDesc !== null && !parseComments(midDesc).record) {
+        const expectedDesc = writeComments(midDesc, afterParsed.threads);
+        if (expectedDesc.inserted === first.inserted && midDesc + first.inserted === after) {
+          return {
+            beforeParsed,
+            afterParsed,
+            text: after,
+            cleanBefore: source,
+            cleanAfter: midDesc,
+            bodyEdits: splices.slice(1).map(row => ({...row})),
+            recordPositionBefore: null,
+            recordPositionAfter: null,
+            commentIndex: 0,
+            threadsBefore: [],
+            threadsAfter: commentThreads(after, afterParsed),
+          };
+        }
+      }
+    }
+    const stripped = stripAddedFooterBody(after, afterParsed, source);
+    if (stripped !== null && !parseComments(stripped).record) {
+      const expectedTail = writeComments(stripped, afterParsed.threads).inserted;
+      for (const idx of [0, splices.length - 1]) {
+        const candidateRow = splices[idx];
+        if (candidateRow.inserted.endsWith(expectedTail)) {
+          const trimmedSplices = splices.map((row, rIdx) => rIdx === idx
+            ? {...row, inserted: row.inserted.slice(0, -expectedTail.length)}
+            : {...row});
+          const filtered = trimmedSplices.filter(row => row.removed.length || row.inserted.length);
+          if (_rapierTransformSplices(source, filtered) === stripped) {
+            return {
+              beforeParsed,
+              afterParsed,
+              text: after,
+              cleanBefore: source,
+              cleanAfter: stripped,
+              bodyEdits: filtered,
+              recordPositionBefore: null,
+              recordPositionAfter: null,
+              commentIndex: idx,
+              threadsBefore: [],
+              threadsAfter: commentThreads(after, afterParsed),
+            };
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function liftBodySplicesToDoc(doc, docParsed, bodySplices, targetText, targetParsed) {
+  if (docParsed.record) {
+    let start = docParsed.record.start;
+    const rows = [];
+    for (const row of bodySplices) {
+      if (row.pos < start && row.pos + row.removed.length > start) return null;
+      const mappedPos = row.pos >= start ? row.pos + docParsed.record.raw.length : row.pos;
+      rows.push({...row, pos: mappedPos});
+      if (row.pos + row.removed.length <= start) start += row.inserted.length - row.removed.length;
+    }
+    const mid = _rapierTransformSplices(doc, rows);
+    if (mid === null || start !== targetParsed.record.start) return null;
+    const footerRows = docParsed.record.raw === targetParsed.record.raw
+      ? []
+      : [{pos: start, removed: docParsed.record.raw, inserted: targetParsed.record.raw}];
+    const all = [...rows, ...footerRows];
+    if (_rapierTransformSplices(doc, all) !== targetText) return null;
+    return {bodyRows: rows, footerRows, splices: all};
+  }
+  const mid = _rapierTransformSplices(doc, bodySplices);
+  if (mid === null) return null;
+  const footerRow = writeComments(mid, targetParsed.threads);
+  const all = [...bodySplices, footerRow];
+  if (_rapierTransformSplices(doc, all) !== targetText) return null;
+  return {bodyRows: bodySplices, footerRows: [footerRow], splices: all};
+}
+
+function transposeCommentPair(base, splices, id, derivedCommentIndex, record) {
+  const local = decomposeCommentStep(base, splices);
+  const remote = decomposeCommentStep(base, record.splices);
+  if (!local || !remote) return null;
+  if (!local.beforeParsed.record && !local.afterParsed.record && !remote.afterParsed.record) return null;
+  const movedBody = transposeTextRecord(local.cleanBefore, local.bodyEdits, id, [{
+    ...record,
+    splices: remote.bodyEdits,
+  }]);
+  const againstBodySplices = movedBody.against[0].splices;
+  let mergedRecordPos = null;
+  if (local.beforeParsed.record) {
+    let pos = remote.recordPositionAfter;
+    for (const row of movedBody.splices) {
+      if (row.pos < pos && row.pos + row.removed.length > pos) throw new RangeError('canonical_act_rebase_conflict');
+      if (row.pos + row.removed.length <= pos) pos += row.inserted.length - row.removed.length;
+    }
+    mergedRecordPos = pos;
+  }
+  const fullMergedBody = local.beforeParsed.record ? movedBody.text : (() => {
+    const eol = /\r\n|\n|\r/.exec(movedBody.text)?.[0] || '\n';
+    const prefix = !movedBody.text || /(?:\r\n|\n|\r){2}$/.test(movedBody.text) ? '' : /[\r\n]$/.test(movedBody.text) ? eol : eol + eol;
+    return movedBody.text + prefix + eol;
+  })();
+  const mergedThreads = mergeCommentThreads(local.threadsBefore, local.threadsAfter, remote.threadsAfter, {
+    leftSplices: againstBodySplices,
+    rightSplices: movedBody.splices,
+    mergedBody: fullMergedBody,
+  });
+  if (!mergedThreads) throw new RangeError('canonical_act_rebase_conflict');
+  const finalized = finalizeMergedComments(movedBody.text, mergedRecordPos, mergedThreads);
+  if (!finalized) throw new RangeError('canonical_act_rebase_conflict');
+  const acceptedLift = liftBodySplicesToDoc(remote.text, remote.afterParsed, movedBody.splices, finalized.text, finalized.parsed);
+  const againstLift = liftBodySplicesToDoc(local.text, local.afterParsed, againstBodySplices, finalized.text, finalized.parsed);
+  if (!acceptedLift || !againstLift) throw new RangeError('canonical_act_rebase_conflict');
+  if (!acceptedLift.splices.length && !splices.some(row => row.removed.length))
+    throw new RangeError('canonical_act_rebase_conflict');
+  if (!againstLift.splices.length && !record.splices.some(row => row.removed.length))
+    throw new RangeError('canonical_act_rebase_conflict');
+  const localFooterIdx = Number.isSafeInteger(local.commentIndex) ? local.commentIndex
+    : Number.isSafeInteger(derivedCommentIndex) && derivedCommentIndex >= 0 && derivedCommentIndex < splices.length ? derivedCommentIndex
+      : (movedBody.sourceIndices.at(-1) ?? 0);
+  return {
+    text: finalized.text,
+    splices: acceptedLift.splices,
+    againstRecord: {...record, splices: againstLift.splices},
+    sourceIndices: [...movedBody.sourceIndices, ...acceptedLift.footerRows.map(() => localFooterIdx)],
+    nextDerivedIdx: acceptedLift.footerRows.length ? acceptedLift.bodyRows.length : undefined,
+    remoteText: remote.text,
+  };
 }
 
 function transposeCommentRecord(base, splices, id, records, derivedCommentIndex) {
-  if (!Array.isArray(records) || !records.length) return null;
-  const local = commentRecordProof(base, splices, derivedCommentIndex);
-  if (!local) return null;
-  const bodyRecords = []; let current = base;
-  for (const record of records) {
-    const proof = commentRecordProof(current, record.splices, record.derivedCommentIndex);
-    if (!proof) return null;
-    bodyRecords.push({...record, splices: proof.edits}); current = proof.text;
+  if (!Array.isArray(records) || !records.length || !Array.isArray(splices) || !splices.length) return null;
+  const localPreview = _rapierTransformSplices(base, splices);
+  if (localPreview === null) return null;
+  let remotePreview = base;
+  for (const rec of records) {
+    remotePreview = _rapierTransformSplices(remotePreview, rec.splices);
+    if (remotePreview === null) return null;
   }
-  const moved = transposeTextRecord(local.parsed.body, local.edits, id, bodyRecords);
-  const derive = (source, rows) => {
-    const parsed = parseComments(source); let start = parsed.record?.start;
-    if (!parsed.record || parsed.reason || !parsed.current) throw new RangeError('canonical_act_rebase_conflict');
-    for (const row of rows) {
-      if (row.pos >= start || row.pos + row.removed.length > start) throw new RangeError('canonical_act_rebase_conflict');
-      start += row.inserted.length - row.removed.length;
-    }
-    const footer = commentSplices(source, rows), splices = [...rows, ...footer];
-    const text = _rapierTransformSplices(source, splices), after = text === null ? null : parseComments(text);
-    if (!after?.record || after.reason || !after.current) throw new RangeError('canonical_act_rebase_conflict');
-    return {text, splices, footer};
-  };
-  const accepted = derive(current, moved.splices);
-  let reciprocal = local.text;
-  const against = moved.against.map(record => {
-    const value = derive(reciprocal, record.splices); reciprocal = value.text;
-    return {...record, splices: value.splices};
-  });
-  if (reciprocal !== accepted.text || parseComments(accepted.text).body !== moved.text)
+  if (!base.includes('<!-- md-comments:') && !localPreview.includes('<!-- md-comments:') && !remotePreview.includes('<!-- md-comments:'))
+    return null;
+  let curBase = base;
+  let curSplices = splices;
+  let curIndices = splices.map((_, index) => index);
+  let curDerived = derivedCommentIndex;
+  const against = [];
+  for (const record of records) {
+    const step = transposeCommentPair(curBase, curSplices, id, curDerived, record);
+    if (!step) return null;
+    curIndices = step.sourceIndices.map(idx => curIndices[idx] ?? curIndices.at(-1) ?? 0);
+    curBase = step.remoteText;
+    curSplices = step.splices;
+    curDerived = step.nextDerivedIdx;
+    against.push(step.againstRecord);
+  }
+  let verifyReciprocal = localPreview;
+  for (const rec of against) {
+    verifyReciprocal = _rapierTransformSplices(verifyReciprocal, rec.splices);
+    if (verifyReciprocal === null) throw new RangeError('canonical_transport_invalid');
+  }
+  const verifyAccepted = _rapierTransformSplices(curBase, curSplices);
+  if (verifyAccepted === null || verifyAccepted !== verifyReciprocal)
     throw new RangeError('canonical_transport_invalid');
-  return {text: accepted.text, splices: accepted.splices, against,
-    sourceIndices: [...moved.sourceIndices, ...accepted.footer.map(() => derivedCommentIndex)]};
+  return {
+    text: verifyAccepted,
+    splices: curSplices,
+    against,
+    sourceIndices: curIndices,
+  };
 }
 
 function transposeTextRecord(base, splices, id, records) {

@@ -252,7 +252,7 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 		return store.put(CARDS_FILE, bytes, cardsRev ? {ifRev: cardsRev} : {ifAbsent: true});
 	}
 
-	return {
+	const host = {
 		notesReadReceipts: readReceipts,
 
 		async notesFind(request = {}) {
@@ -443,7 +443,7 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 				const actId = 'notes-source:' + resolved.note_ref + ':' + crypto.randomUUID();
 				const act = makeAct({id: actId, documentId: resolved.note_ref, operation: 'notes.write', by, turn_id, label});
 				if (changed) {
-					recordUndo({kind: 'source', actId, grantId: session.grantId, authorId: author.id, file: resolved.file, note_ref: resolved.note_ref, beforeText, afterDigest: sha256(text)});
+					recordUndo({kind: 'source', actId, turnId: turn_id ? String(turn_id).slice(0, 160) : undefined, grantId: session.grantId, authorId: author.id, file: resolved.file, note_ref: resolved.note_ref, beforeText, afterDigest: sha256(text)});
 				}
 				const controls = {...M.noteControlsSnapshot(catalog.index, resolved.file, text), ownerEpoch: 1};
 				return {file: resolved.file, note_ref: resolved.note_ref, applied: true, original_changed: changed, created: false, saved: text, controls, act};
@@ -471,6 +471,30 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 				if (idx >= 0) undoLog.splice(idx, 1);
 				return {file: entry.file, note_ref: entry.note_ref, revision: sha256(entry.beforeText), applied, act: receiptAct};
 			});
+		},
+
+		async notesTurnUndo(request = {}) {
+			const {author, turn_id} = request, turn = typeof turn_id === 'string' ? turn_id.slice(0, 160) : '';
+			if (!(author?.kind === 'agent' && typeof author.id === 'string' && author.id)) return {refused: 'notes_author_unavailable'};
+			const rows = undoLog.filter(row => row.turnId && row.turnId === turn && row.grantId === grantId).reverse();
+			if (!rows.length) return {none: true};
+			if (rows.some(row => row.authorId !== author.id)) return {refused: 'notes_act_not_owned'};
+			const stale = await withStore(request.signal, async session => {
+				for (const row of rows) {
+					const current = await session.store.get(row.file);
+					const text = current ? decodeUtf8(current.bytes) : null;
+					if (text === null || sha256(text) !== row.afterDigest) return current ? 'notes_changed' : 'notes_target_missing';
+				}
+				return null;
+			});
+			if (stale) return {refused: stale, undone: 0};
+			let last = null, undone = 0;
+			for (const row of rows) {
+				const next = await (row.kind === 'controls' ? host.notesUndo : host.notesSourceUndo)({...request, act: row.actId});
+				if (next?.refused || next?.outcome) return {...next, undone};
+				last = next; undone++;
+			}
+			return {...last, undone};
 		},
 
 		async notesSet(request = {}) {
@@ -539,7 +563,7 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 				const actId = 'notes-controls:' + afterSnap.id + ':' + crypto.randomUUID();
 				const act = makeAct({id: actId, documentId: resolved.note_ref, operation: 'notes.set', turn_id, label});
 				if (!nextEntry.trashed) {
-					recordUndo({kind: 'controls', actId, grantId: session.grantId, authorId: author.id, file: resolved.file, note_ref: resolved.note_ref, previousFields: previous, afterDigest: sha256(nextText)});
+					recordUndo({kind: 'controls', actId, turnId: turn_id ? String(turn_id).slice(0, 160) : undefined, grantId: session.grantId, authorId: author.id, file: resolved.file, note_ref: resolved.note_ref, previousFields: previous, afterDigest: sha256(nextText)});
 				}
 				return {
 					file: resolved.file,
@@ -560,7 +584,7 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 			const entry = [...undoLog].reverse().find(row => row.kind === 'controls' && row.actId === act && row.grantId === grantId);
 			if (!entry) return {refused: 'notes_act_unavailable'};
 			if (entry.authorId !== author.id) return {refused: 'notes_act_not_owned'};
-			const res = await this.notesSet({...entry.previousFields, note_ref: entry.note_ref, expected: {source: entry.afterDigest}, author, turn_id, label, signal: request.signal});
+			const res = await host.notesSet({...entry.previousFields, note_ref: entry.note_ref, expected: {source: entry.afterDigest}, author, turn_id, label, signal: request.signal});
 			if (res?.act) {
 				res.act = {...res.act, operation: 'notes.undo', reverses: [entry.actId]};
 				const idx = undoLog.indexOf(entry);
@@ -579,4 +603,5 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 			});
 		},
 	};
+	return host;
 }

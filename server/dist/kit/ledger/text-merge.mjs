@@ -2,7 +2,7 @@
 import {parseWill, stripOneTerminator} from '../../agent/will.mjs';
 import {diff} from '../../packages/rapier-diff/index.mjs';
 import {transposeRecord} from './transport.mjs';
-import {parseComments, commentSplices, derivedCommentEdits} from '../../spec/md-comments.mjs';
+import {parseComments, commentThreads, mergeCommentThreads, finalizeMergedComments} from '../../spec/md-comments.mjs';
 import {frontMatterFrame, frontMatterLine} from '../../spec/frontmatter.mjs';
 
 export function willMergeConflict(base, ours, theirs) {
@@ -600,29 +600,101 @@ function textRefineGroup({before, av, bv}, options) {
 	});
 	return singleLine || singleProse ? textRefineLevel(before, av, bv, options, 'word') : null;
 }
+function charDiffSplices(before, after) {
+  const edits = diff(before, after, {_unit: 'char'}).edits;
+  if (edits.some(row => row.coarse)) return null;
+  let delta = 0;
+  const rows = [];
+  for (const row of edits) {
+    const removed = before.slice(...row.before), inserted = after.slice(...row.after);
+    rows.push({pos: row.before[0] + delta, removed, inserted});
+    delta += inserted.length - removed.length;
+  }
+  return rows;
+}
+
+function stripTrailingFooterEnvelope(doc, parsed, referenceBase) {
+  if (!parsed.record) return doc;
+  const tail = doc.slice(parsed.record.end);
+  if (tail !== '\n' && tail !== '\r\n' && tail !== '\r') return null;
+  const before = doc.slice(0, parsed.record.start);
+  let refCount = 0, at = referenceBase.length;
+  while (at >= tail.length && referenceBase.slice(at - tail.length, at) === tail) { refCount++; at -= tail.length; }
+  const want = Math.min(2, refCount);
+  for (const count of [want, 1, 0, 2]) {
+    const maxStrip = Math.max(0, 2 - count);
+    let candidate = before, stripped = 0;
+    while (stripped < maxStrip && candidate.endsWith(tail)) {
+      candidate = candidate.slice(0, -tail.length); stripped++;
+    }
+    const prefix = !candidate || /(?:\r\n|\n|\r){2}$/.test(candidate) ? '' : /[\r\n]$/.test(candidate) ? tail : tail + tail;
+    let candCount = 0, cAt = candidate.length;
+    while (cAt >= tail.length && candidate.slice(cAt - tail.length, cAt) === tail) { candCount++; cAt -= tail.length; }
+    if (candidate + prefix === before && (count === 2 ? candCount >= 2 : candCount === count)) return candidate;
+  }
+  return null;
+}
+
 function mergeDerivedComments(base, ours, theirs, options) {
-  if (!base.includes('<!-- md-comments:')) return null;
+  if (!base.includes('<!-- md-comments:') && !ours.includes('<!-- md-comments:') && !theirs.includes('<!-- md-comments:'))
+    return null;
   try {
-    const parsed = [base, ours, theirs].map(parseComments);
-    if (parsed.some(value => !value.record || value.reason || !value.current)) return null;
-    const edits = [ours, theirs].map(text => {
-      const changed = diff(base, text, {_unit: 'char'}).edits;
-      if (changed.length > 64 || changed.some(row => row.coarse)) return null;
-      const rows = changed.map(row => ({pos: row.before[0], removed: base.slice(...row.before),
-        inserted: text.slice(...row.after)})).reverse();
-      const proof = derivedCommentEdits(base, rows);
-      if (!proof) return null;
-      const footer = commentSplices(base, proof.edits);
-      return footer.length === 1 ? {splices: [...proof.edits, ...footer], derivedCommentIndex: proof.edits.length} : null;
+    const [bParsed, oParsed, tParsed] = [base, ours, theirs].map(parseComments);
+    for (const p of [bParsed, oParsed, tParsed]) {
+      if (p.reason || p.record && !p.current) return null;
+    }
+    if (!oParsed.record && !tParsed.record) return null;
+    let mergedCleanBody, mergedRecordPos = null, fullMergedBody;
+    let oBodyForDiff, tBodyForDiff;
+    if (bParsed.record) {
+      if (!oParsed.record || !tParsed.record) return null;
+      const bBefore = base.slice(0, bParsed.record.start), bAfter = base.slice(bParsed.record.end);
+      const oBefore = ours.slice(0, oParsed.record.start), oAfter = ours.slice(oParsed.record.end);
+      const tBefore = theirs.slice(0, tParsed.record.start), tAfter = theirs.slice(tParsed.record.end);
+      const beforeRes = oBefore === bBefore && tBefore === bBefore
+        ? {text: bBefore, clean: true}
+        : mergeText(bBefore, oBefore, tBefore, options);
+      if (!beforeRes.clean) return null;
+      const afterRes = oAfter === bAfter && tAfter === bAfter
+        ? {text: bAfter, clean: true}
+        : mergeText(bAfter, oAfter, tAfter, options);
+      if (!afterRes.clean) return null;
+      mergedRecordPos = beforeRes.text.length;
+      mergedCleanBody = beforeRes.text + afterRes.text;
+      fullMergedBody = mergedCleanBody;
+      oBodyForDiff = oParsed.body;
+      tBodyForDiff = tParsed.body;
+    } else {
+      const oClean = stripTrailingFooterEnvelope(ours, oParsed, base);
+      const tClean = stripTrailingFooterEnvelope(theirs, tParsed, base);
+      if (oClean === null || tClean === null) return null;
+      const bodyRes = oClean === base && tClean === base
+        ? {text: base, clean: true}
+        : mergeText(base, oClean, tClean, options);
+      if (!bodyRes.clean) return null;
+      mergedCleanBody = bodyRes.text;
+      const eol = /\r\n|\n|\r/.exec(mergedCleanBody)?.[0] || '\n';
+      const prefix = !mergedCleanBody || /(?:\r\n|\n|\r){2}$/.test(mergedCleanBody) ? '' : /[\r\n]$/.test(mergedCleanBody) ? eol : eol + eol;
+      fullMergedBody = mergedCleanBody + prefix + eol;
+      oBodyForDiff = oClean;
+      tBodyForDiff = tClean;
+    }
+    const targetForDiff = bParsed.record ? fullMergedBody : mergedCleanBody;
+    const leftSplices = oBodyForDiff === targetForDiff ? [] : charDiffSplices(oBodyForDiff, targetForDiff);
+    const rightSplices = tBodyForDiff === targetForDiff ? [] : charDiffSplices(tBodyForDiff, targetForDiff);
+    if (!leftSplices || !rightSplices) return null;
+    const baseThreads = bParsed.record ? commentThreads(base, bParsed) : [];
+    const oursThreads = oParsed.record ? commentThreads(ours, oParsed) : [];
+    const theirsThreads = tParsed.record ? commentThreads(theirs, tParsed) : [];
+    const mergedThreads = mergeCommentThreads(baseThreads, oursThreads, theirsThreads, {
+      leftSplices,
+      rightSplices,
+      mergedBody: fullMergedBody,
     });
-    if (edits.some(value => !value)) return null;
-    const body = mergeText(...parsed.map(value => value.body), options);
-    if (!body.clean) return null;
-    const [oursId, theirsId] = textDeviceOptions(options);
-    const moved = transposeRecord(base, edits[1].splices, theirsId,
-      [{...edits[0], transaction: {id: oursId}}], edits[1].derivedCommentIndex);
-    if (parseComments(moved.text).body !== body.text) return null;
-    return {text: moved.text, clean: true, conflicts: []};
+    if (!mergedThreads) return null;
+    const finalized = finalizeMergedComments(mergedCleanBody, mergedRecordPos, mergedThreads);
+    if (!finalized) return null;
+    return {text: finalized.text, clean: true, conflicts: []};
   } catch (_) { return null; }
 }
 
@@ -733,6 +805,10 @@ export function mergeText(base, ours, theirs, options = {}) {
 	canonicalNote(ours); canonicalNote(theirs); if (base !== null) canonicalNote(base);
 	if (ours === theirs) return mergeCore(base, ours, theirs, options);
 	if (willMergeConflict(base, ours, theirs) || base === ours || base === theirs) return mergeCore(base, ours, theirs, options);
+	if (base !== null) {
+		const commented = mergeDerivedComments(base, ours, theirs, options);
+		if (commented) return commented;
+	}
 	const bom = s => s.startsWith('\ufeff'), unbom = s => bom(s) ? s.slice(1) : s;
 	const bBom = base !== null && bom(base), oBom = bom(ours), tBom = bom(theirs);
 	const wantBom = oBom === tBom ? oBom : base === null ? true : !bBom;
@@ -763,7 +839,31 @@ export function mergeText(base, ours, theirs, options = {}) {
 	let res = mergeCore(b0, o0, t0, options);
 	if (stripTrailing && res.clean && res.text.endsWith(nl) && !res.text.endsWith(nl + nl)) res = {...res, text: res.text.slice(0, -nl.length)};
 	if ((targetEol && targetEol !== '\n') || wantBom) res = applyFormatting(res, wantBom, targetEol);
+	if (hasCr && !uniformSame && res.text.includes(TEXT_CONFLICT)) res = refreshConflicts(res, restoreWholeCopies(res.text, options, unbom(ours), unbom(theirs)));
 	return res;
+}
+function refreshConflicts(res, text) {
+	const blocks = res.conflicts.some(c => !c.advisory) ? inspectTextConflicts(text) : [];
+	let idx = 0;
+	const conflicts = res.conflicts.map(c => {
+		if (c.advisory) return c;
+		const b = blocks[idx++];
+		return b ? {...c, variants: b.variants, start: b.start, end: b.end, block: b.block, ...(b.extra ? {extra: b.extra} : {}), ...(b.keys ? {keys: b.keys} : {})} : c;
+	});
+	return {text, clean: conflicts.length === 0 && !text.includes(TEXT_CONFLICT), conflicts};
+}
+function restoreWholeCopies(text, options, oursText, theirsText) {
+	let ids; try { ids = textDeviceOptions(options); } catch { return text; }
+	const lf = value => value.replace(/\r\n|\r/g, '\n'), side = new Map([[ids[0], oursText], [ids[1], theirsText]]);
+	let out = '', at = 0;
+	for (const block of inspectTextConflicts(text)) {
+		out += text.slice(at, block.start) + mapTextConflictVariants(block.block, (value, device) => {
+			const copy = side.get(device);
+			return copy !== undefined && lf(value) === lf(copy) ? copy : value;
+		});
+		at = block.end;
+	}
+	return out + text.slice(at);
 }
 function mergeCore(base, ours, theirs, options = {}) {
 	const unchanged = value => ({text: value, clean: !value.includes(TEXT_CONFLICT), conflicts: value.includes(TEXT_CONFLICT) ? [{kind: 'existing-conflict', advisory: true}] : []});

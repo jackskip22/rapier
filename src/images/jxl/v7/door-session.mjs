@@ -74,7 +74,7 @@ export function admitEncodeDoor(value, ten = false, rapier = false) {
 export function admitUploadDoor(value, preparation = false) {
   const opt = object(value);
   const {effort = UPLOAD_DEFAULTS.effort} = opt;
-  if ('webgpu' in opt) throw fail('JXL_OPTIONS', 'unknown option: webgpu');
+  if ('webgpu' in opt) throw fail('JXL_OPTIONS', `${shownEntry('rapier-jxl/upload')} runs without the GPU: remove webgpu`);
   if (effort === 10) throw fail('JXL_OPTIONS', "effort 10: import {encode} from 'jpegxl/max'");
   const lossy = opt.fidelity === undefined || (opt.fidelity !== 'exact' && opt.fidelity?.quality !== 100);
   const res = admitEncodeDoor({...opt, effort});

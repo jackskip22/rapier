@@ -133,14 +133,47 @@ function fieldValue(h, rows) {
 	return {value: content.length ? undefined : valueOf(h.token), items: []};
 }
 
+const memo = new Map();
+let memoCharge = 0, lastText = null, lastParsed = null;
+const MEMO_LIMIT = 128, MEMO_ENTRY_CHARS = 65536, MEMO_CHARS = 524288;
+
 export function parseFrontMatter(text) {
 	if (typeof text !== 'string') throw new TypeError('Front matter needs text');
+	if (text === lastText) return lastParsed;
+	if (text.length <= MEMO_ENTRY_CHARS) {
+		const cached = memo.get(text);
+		if (cached) {
+			lastText = text;
+			lastParsed = cached;
+			return cached;
+		}
+	}
 	const {bom, opening, closing} = frontMatterFrame(text);
 	const parsed = {present: false, eol: (text.match(/\r\n|\r|\n/) || ['\n'])[0], bom, block: '', body: text, fields: []};
 	const state = {text, opening, closing, spans: [], uncertain: false};
 	const finish = () => {
 		for (const field of parsed.fields) { if (Array.isArray(field.value)) Object.freeze(field.value); Object.freeze(field); }
-		Object.freeze(parsed.fields); return Object.freeze(parsed);
+		Object.freeze(parsed.fields); Object.freeze(parsed);
+		const charge = text.length + parsed.block.length + parsed.fields.length * 32;
+		if (text.length <= MEMO_ENTRY_CHARS && charge <= MEMO_CHARS) {
+			while (memo.size && (memo.size >= MEMO_LIMIT || memoCharge + charge > MEMO_CHARS)) {
+				const [oldKey, oldVal] = memo.entries().next().value;
+				memoCharge -= oldKey.length + oldVal.block.length + oldVal.fields.length * 32;
+				memo.delete(oldKey);
+			}
+			memo.set(text, parsed);
+			memoCharge += charge;
+			lastText = text;
+			lastParsed = parsed;
+		} else if (lastText !== null && !memo.has(lastText)) {
+			lastText = null;
+			lastParsed = null;
+		}
+		if (lastText !== null && !memo.has(lastText)) {
+			lastText = null;
+			lastParsed = null;
+		}
+		return parsed;
 	};
 	records.set(parsed, state);
 	if (!closing) return finish();
@@ -282,4 +315,70 @@ export function setTags(text, tags) {
 	const wanted = names(tags, true), current = tagsOf(text);
 	if (same(current, wanted)) return text;
 	return serializeFrontMatter(parseFrontMatter(text), new Map([['tags', wanted.length ? wanted : undefined], ['tag', undefined]]));
+}
+
+const CARD_COLORS = new Set(['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'brown']);
+const BUILTIN_SECTIONS = new Set(['skills', 'pinned', 'other', 'others', 'archive', 'archived', 'trash', 'deleted']);
+
+export function cardPropertiesOf(text) {
+	const props = propertiesOf(text), out = {hasAny: false};
+	const pick = (a, b) => props.has(a) ? props.get(a) : props.get(b);
+	const pin = pick('pin', 'pinned');
+	if (typeof pin === 'boolean') { out.pin = pin; out.hasAny = true; }
+	if (props.has('color') || props.has('colour')) {
+		const raw = pick('color', 'colour');
+		if (raw === null || raw === '') { out.color = ''; out.hasAny = true; }
+		else if (typeof raw === 'string' && CARD_COLORS.has(raw.trim().toLowerCase())) { out.color = raw.trim().toLowerCase(); out.hasAny = true; }
+	}
+	if (props.has('section') || props.has('category')) {
+		const raw = pick('section', 'category');
+		if (raw === null || raw === '') { out.section = ''; out.hasAny = true; }
+		else if (typeof raw === 'string' && raw.isWellFormed()) {
+			const clean = raw.trim().replace(/\s+/g, ' ');
+			if (!clean) { out.section = ''; out.hasAny = true; }
+			else if ([...clean].length <= 48 && !BUILTIN_SECTIONS.has(clean.toLowerCase())) { out.section = clean; out.hasAny = true; }
+		}
+	}
+	const archive = pick('archive', 'archived');
+	if (typeof archive === 'boolean') { out.archive = archive; out.hasAny = true; }
+	if (props.has('order')) {
+		const raw = props.get('order');
+		if (raw === null || raw === '') { out.order = ''; out.hasAny = true; }
+		else if (typeof raw === 'string' && /^[0-9A-Za-z]+$/.test(raw.trim())) { out.order = raw.trim(); out.hasAny = true; }
+		else if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) { out.order = String(raw).padStart(8, '0'); out.hasAny = true; }
+	}
+	return out;
+}
+
+export function setCardProperties(text, fields = {}) {
+	if (typeof text !== 'string' || !fields || typeof fields !== 'object') return text;
+	const parsed = parseFrontMatter(text);
+	const present = new Set(parsed.fields.map(f => f.key).filter(Boolean));
+	const edits = new Map();
+	if (Object.hasOwn(fields, 'pin')) {
+		edits.set('pin', fields.pin === true ? true : undefined);
+		if (present.has('pinned')) edits.set('pinned', undefined);
+	}
+	if (Object.hasOwn(fields, 'color')) {
+		const c = typeof fields.color === 'string' ? fields.color.trim().toLowerCase() : '';
+		edits.set('color', CARD_COLORS.has(c) ? c : undefined);
+		if (present.has('colour')) edits.set('colour', undefined);
+	}
+	if (Object.hasOwn(fields, 'section')) {
+		const s = typeof fields.section === 'string' && fields.section.isWellFormed() ? fields.section.trim().replace(/\s+/g, ' ') : '';
+		edits.set('section', s && [...s].length <= 48 && !BUILTIN_SECTIONS.has(s.toLowerCase()) ? s : undefined);
+		if (present.has('category')) edits.set('category', undefined);
+	}
+	if (Object.hasOwn(fields, 'archive')) {
+		edits.set('archive', fields.archive === true ? true : undefined);
+		if (present.has('archived')) edits.set('archived', undefined);
+	}
+	if (Object.hasOwn(fields, 'order')) {
+		const o = typeof fields.order === 'string' && /^[0-9A-Za-z]+$/.test(fields.order) ? fields.order : '';
+		edits.set('order', o || undefined);
+	}
+	for (const [k, v] of [...edits]) if (v === undefined && !present.has(k)) edits.delete(k);
+	if (!edits.size) return text;
+	try { return serializeFrontMatter(parsed, edits); }
+	catch (error) { if (error instanceof RangeError) return text; throw error; }
 }

@@ -28,39 +28,60 @@ const K = new Uint32Array([
   0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
 ]);
 const rotate = (x, n) => (x >>> n) | (x << (32 - n));
-export function sha256State() {
-  const h = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
-  const w = new Uint32Array(64), block = new Uint8Array(64);
-  let used = 0, bytes = 0, finished = false;
-  const compress = (input, offset) => {
-    for (let i = 0; i < 16; i++) {
-      const at = offset + i * 4;
-      w[i] = (input[at] << 24) | (input[at + 1] << 16) | (input[at + 2] << 8) | input[at + 3];
-    }
-    for (let i = 16; i < 64; i++) {
-      const x = w[i - 15], y = w[i - 2];
-      w[i] = w[i - 16] + (rotate(x, 7) ^ rotate(x, 18) ^ (x >>> 3)) + w[i - 7] + (rotate(y, 17) ^ rotate(y, 19) ^ (y >>> 10));
-    }
-    let a=h[0], b=h[1], c=h[2], d=h[3], e=h[4], f=h[5], g=h[6], k=h[7];
-    for (let i = 0; i < 64; i++) {
-      const t1 = (k + (rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) >>> 0;
-      const t2 = ((rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
-      k = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
-    }
-    h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=k;
-  };
+const W = new Uint32Array(64), PAD = new Uint8Array(64), PAD_VIEW = new DataView(PAD.buffer), ENCODED = new Uint8Array(65536);
+const FREE_H = [new Uint32Array(8), new Uint32Array(8), new Uint32Array(8), new Uint32Array(8)];
+const FREE_BLOCKS = [new Uint8Array(64), new Uint8Array(64), new Uint8Array(64), new Uint8Array(64)];
+const sharedEncoder = new TextEncoder();
+const hex32 = x => (x >>> 0).toString(16).padStart(8, '0');
+
+function compressBlock(h, input, offset) {
+  const w = W, kTable = K;
+  for (let i = 0; i < 16; i++) {
+    const at = offset + i * 4;
+    w[i] = (input[at] << 24) | (input[at + 1] << 16) | (input[at + 2] << 8) | input[at + 3];
+  }
+  for (let i = 16; i < 64; i++) {
+    const x = w[i - 15], y = w[i - 2];
+    w[i] = (w[i - 16] + (rotate(x, 7) ^ rotate(x, 18) ^ (x >>> 3)) + w[i - 7] + (rotate(y, 17) ^ rotate(y, 19) ^ (y >>> 10))) | 0;
+  }
+  let a = h[0] | 0, b = h[1] | 0, c = h[2] | 0, d = h[3] | 0, e = h[4] | 0, f = h[5] | 0, g = h[6] | 0, k = h[7] | 0;
+  for (let i = 0; i < 64; i++) {
+    const t1 = (k + (rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)) + ((e & f) ^ (~e & g)) + kTable[i] + w[i]) | 0;
+    const t2 = ((rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+    k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+  }
+  h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+  h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + k) | 0;
+}
+
+function initH(h) {
+  h[0] = 0x6a09e667; h[1] = 0xbb67ae85; h[2] = 0x3c6ef372; h[3] = 0xa54ff53a;
+  h[4] = 0x510e527f; h[5] = 0x9b05688c; h[6] = 0x1f83d9ab; h[7] = 0x5be0cd19;
+  return h;
+}
+
+function createByteState() {
+  let h = null, block = null, used = 0, bytes = 0, finished = false;
   const feed = (input, size) => {
+    h ||= initH(FREE_H.pop() || new Uint32Array(8));
     bytes += size;
     let at = 0;
     if (used) {
       const take = Math.min(64 - used, size);
-      block.set(input.subarray(0, take), used); used += take; at = take;
-      if (used === 64) { compress(block, 0); used = 0; }
+      for (let i = 0; i < take; i++) block[used + i] = input[i];
+      used += take; at = take;
+      if (used === 64) { compressBlock(h, block, 0); used = 0; }
     }
-    for (; at + 64 <= size; at += 64) compress(input, at);
-    if (at < size) { block.set(input.subarray(at, size), 0); used = size - at; }
+    for (; at + 64 <= size; at += 64) compressBlock(h, input, at);
+    if (at < size) {
+      block ||= FREE_BLOCKS.pop() || new Uint8Array(64);
+      const rem = size - at;
+      for (let i = 0; i < rem; i++) block[i] = input[at + i];
+      used = rem;
+    }
   };
   return {
+    feed,
     update(input) {
       if (finished || !(input instanceof Uint8Array)) throw new TypeError('SHA-256 needs bytes before finish');
       if (!Number.isSafeInteger(bytes + input.length)) throw new Error('SHA-256 input length is not exact');
@@ -69,25 +90,47 @@ export function sha256State() {
     finish() {
       if (finished) throw new Error('SHA-256 is already finished');
       finished = true;
-      block[used++] = 0x80; block.fill(0, used);
-      if (used > 56) { compress(block, 0); block.fill(0); }
-      const view = new DataView(block.buffer);
-      view.setUint32(56, Math.floor(bytes / 0x20000000)); view.setUint32(60, (bytes * 8) >>> 0);
-      compress(block, 0);
-      return Array.from(h, x => x.toString(16).padStart(8, '0')).join('');
+      h ||= initH(FREE_H.pop() || new Uint32Array(8));
+      for (let i = 0; i < used; i++) PAD[i] = block[i];
+      if (block) {
+        if (FREE_BLOCKS.length < 4) FREE_BLOCKS.push(block);
+        block = null;
+      }
+      PAD[used++] = 0x80;
+      PAD.fill(0, used);
+      if (used > 56) { compressBlock(h, PAD, 0); PAD.fill(0); }
+      PAD_VIEW.setUint32(56, Math.floor(bytes / 0x20000000));
+      PAD_VIEW.setUint32(60, (bytes * 8) >>> 0);
+      compressBlock(h, PAD, 0);
+      const out = hex32(h[0]) + hex32(h[1]) + hex32(h[2]) + hex32(h[3]) + hex32(h[4]) + hex32(h[5]) + hex32(h[6]) + hex32(h[7]);
+      if (FREE_H.length < 4) FREE_H.push(h);
+      h = null;
+      return out;
     },
     get bytes() { return bytes; },
+    get finished() { return finished; },
   };
 }
+
+export function sha256State() {
+  const state = createByteState();
+  return {
+    update(input) { state.update(input); },
+    finish() { return state.finish(); },
+    get bytes() { return state.bytes; },
+  };
+}
+
 export function createSHA256() {
-  const hash = sha256State(), encoded = new Uint8Array(65536), encoder = new TextEncoder();
+  const state = createByteState();
   let high = '', finished = false;
   const write = text => {
     for (let at = 0; at < text.length;) {
       let end = Math.min(text.length, at + 32768);
       if (end < text.length && (text.charCodeAt(end - 1) & 0xfc00) === 0xd800 && (text.charCodeAt(end) & 0xfc00) === 0xdc00) end--;
-      const part = encoder.encodeInto(text.slice(at, end), encoded);
-      hash.update(encoded.subarray(0, part.written)); at += part.read;
+      const part = sharedEncoder.encodeInto(text.slice(at, end), ENCODED);
+      if (!Number.isSafeInteger(state.bytes + part.written)) throw new Error('SHA-256 input length is not exact');
+      state.feed(ENCODED, part.written); at += part.read;
     }
   };
   return {
@@ -101,9 +144,9 @@ export function createSHA256() {
       if (finished) throw new Error('SHA-256 is finished');
       if (high) { write(high); high = ''; }
       finished = true;
-      return hash.finish();
+      return state.finish();
     },
-    get bytes() { return hash.bytes; },
+    get bytes() { return state.bytes; },
   };
 }
 export function sha256Parts(parts) {
@@ -111,7 +154,6 @@ export function sha256Parts(parts) {
   for (const part of parts) hash.update(part);
   return hash.digest();
 }
-const sharedEncoder = new TextEncoder();
 export async function sha256PartsAsync(parts, {yield: yieldWork, signal, byteLength} = {}) {
   if (Array.isArray(parts) && (byteLength !== undefined ? byteLength < 65536 : parts.length <= 16)) {
     let charSum = 0, small = true;

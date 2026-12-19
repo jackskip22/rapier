@@ -415,5 +415,6 @@ _rapierPresetPart = (() => {
     box.setAttribute('aria-label', 'Gallery');
     void run(list);
   }
-  return Object.freeze({open, startPage, savePageTemplate, saveElement});
+  const blankPage = stamp => startText('Page', BLANK_PAGE, stamp);
+  return Object.freeze({open, startPage, blankPage, savePageTemplate, saveElement});
 })();

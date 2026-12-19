@@ -54,19 +54,133 @@ export function recoveryRecord(row, text, undo = null, ledger = null, body = nul
 }
 export async function readRecoveryBody(header, {yield: yieldWork} = {}) {
   if (!recoveryHeaderMatches(header) || !(header.body instanceof Blob)) throw new Error('Saved recovery header could not be admitted');
-  const raw = await header.body.text();
-  if (!yieldWork) return parseRecoveryBody(raw);
-  const body = recoveryBody(raw);
-  let turn = performance.now();
-  for (let at = 0; at < body.text.length;) {
-    let end = Math.min(body.text.length, at + 65536);
-    if (end < body.text.length && (body.text.charCodeAt(end - 1) & 0xfc00) === 0xd800 &&
-        (body.text.charCodeAt(end) & 0xfc00) === 0xdc00) end--;
-    if (!body.text.slice(at, end).isWellFormed()) throw new Error('Saved recovery body could not be admitted');
-    at = end;
-    if (performance.now() - turn >= 4) { await yieldWork(); turn = performance.now(); }
+  if (!yieldWork || typeof header.body.stream !== 'function') {
+    const raw = await header.body.text();
+    if (!yieldWork) return parseRecoveryBody(raw);
+    const body = recoveryBody(raw);
+    let turn = performance.now();
+    for (let at = 0; at < body.text.length;) {
+      let end = Math.min(body.text.length, at + 65536);
+      if (end < body.text.length && (body.text.charCodeAt(end - 1) & 0xfc00) === 0xd800 &&
+          (body.text.charCodeAt(end) & 0xfc00) === 0xdc00) end--;
+      if (!body.text.slice(at, end).isWellFormed()) throw new Error('Saved recovery body could not be admitted');
+      at = end;
+      if (performance.now() - turn >= 4) { await yieldWork(); turn = performance.now(); }
+    }
+    return body;
   }
-  return body;
+  const reader = header.body.stream().getReader();
+  const decoder = new TextDecoder('utf-8', {fatal: true});
+  let turn = performance.now();
+  const maybeYield = async () => {
+    if (performance.now() - turn >= 4) {
+      await yieldWork();
+      turn = performance.now();
+    }
+  };
+  let buf = '', done = false;
+  try {
+    while (!done && buf.length < 9) {
+      const next = await reader.read();
+      done = next.done;
+      buf += done ? decoder.decode() : decoder.decode(next.value, {stream: true});
+      await maybeYield();
+    }
+    if (!buf.startsWith('{"text":"')) {
+      const chunks = [buf];
+      while (!done) {
+        const next = await reader.read();
+        done = next.done;
+        const part = done ? decoder.decode() : decoder.decode(next.value, {stream: true});
+        if (part) chunks.push(part);
+        await maybeYield();
+      }
+      const body = recoveryBody(chunks.join(''));
+      for (let at = 0; at < body.text.length;) {
+        let end = Math.min(body.text.length, at + 65536);
+        if (end < body.text.length && (body.text.charCodeAt(end - 1) & 0xfc00) === 0xd800 &&
+            (body.text.charCodeAt(end) & 0xfc00) === 0xdc00) end--;
+        if (!body.text.slice(at, end).isWellFormed()) throw new Error('Saved recovery body could not be admitted');
+        at = end;
+        await maybeYield();
+      }
+      return body;
+    }
+    buf = buf.slice(9);
+    const textParts = [];
+    let carry = '', scanPos = 0, closed = false, tail = '';
+    const admitPiece = (piece, final) => {
+      const combined = carry + piece;
+      carry = '';
+      if (!combined.length) return;
+      let checkEnd = combined.length;
+      if (!final && (combined.charCodeAt(checkEnd - 1) & 0xfc00) === 0xd800) {
+        carry = combined.slice(-1);
+        checkEnd--;
+      }
+      if (checkEnd > 0 && !combined.slice(0, checkEnd).isWellFormed()) {
+        throw new Error('Saved recovery body could not be admitted');
+      }
+    };
+    while (!closed) {
+      let i = scanPos;
+      while (i < buf.length) {
+        const c = buf.charCodeAt(i);
+        if (c === 92) {
+          if (!done && i + 1 >= buf.length) break;
+          if (buf.charCodeAt(i + 1) === 117) {
+            if (!done && i + 6 > buf.length) break;
+            i += 6;
+          } else {
+            i += 2;
+          }
+          continue;
+        }
+        if (c === 34) {
+          const slice = buf.slice(0, i);
+          const piece = slice ? JSON.parse('"' + slice + '"') : '';
+          admitPiece(piece, true);
+          if (piece) textParts.push(piece);
+          tail = buf.slice(i + 1);
+          buf = '';
+          closed = true;
+          break;
+        }
+        i++;
+      }
+      if (closed) break;
+      scanPos = i;
+      if (scanPos >= 131072) {
+        const seg = buf.slice(0, scanPos);
+        buf = buf.slice(scanPos);
+        scanPos = 0;
+        const piece = JSON.parse('"' + seg + '"');
+        admitPiece(piece, false);
+        if (piece) textParts.push(piece);
+        await maybeYield();
+      }
+      if (done) throw new Error('Saved recovery body could not be admitted');
+      const next = await reader.read();
+      done = next.done;
+      buf += done ? decoder.decode() : decoder.decode(next.value, {stream: true});
+      await maybeYield();
+    }
+    const tailChunks = tail ? [tail] : [];
+    while (!done) {
+      const next = await reader.read();
+      done = next.done;
+      const part = done ? decoder.decode() : decoder.decode(next.value, {stream: true});
+      if (part) tailChunks.push(part);
+      await maybeYield();
+    }
+    const shell = recoveryBody('{"text":""' + tailChunks.join(''));
+    shell.text = textParts.length === 1 ? textParts[0] : textParts.join('');
+    return shell;
+  } catch (error) {
+    try { await reader.cancel(); } catch (_) {}
+    if (error instanceof Error && /could not be admitted/.test(error.message)) throw error;
+    throw new Error('Saved recovery body could not be admitted');
+  }
 }
 function recoveryBody(raw) {
   const body = JSON.parse(raw);

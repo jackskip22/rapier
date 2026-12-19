@@ -5,8 +5,8 @@ const HEADING = /^## (\d+)\.(\d+)\.(\d+) \((\d{4}-\d{2}-\d{2})\)$/;
 const FULL_CHANGELOG = /^\*\*Full Changelog\*\*: https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/compare\/v\d+\.\d+\.\d+\.\.\.v\d+\.\d+\.\d+$/;
 
 export const JXL_HISTORY_BASELINE = Object.freeze({
-	repository: 'jackskip22/rapier-jxl', ref: 'v9.0.0', source: 'GitHub Releases', fixture: 'jxl-published-notes.json',
-	fixtureSha256: 'ca65b3f7ff792edded266acccf98c0e49056111c103f19f61cb03c43560494c3', firstVersion: '8.0.0',
+	repository: 'jackskip22/rapier-jxl', ref: 'v9.1.0', source: 'GitHub Releases', fixture: 'jxl-published-notes.json',
+	fixtureSha256: 'a61163929f5d5def3a9de0580f1112a9c1f36d38246d72df6161a6663c9d4395', firstVersion: '8.0.0',
 	notes: Object.freeze({
 		'8.0.0': 'a05be206c4c444894e94a4042823e6d3278810cbeebb2a12981eaa78c122e34a',
 		'8.0.1': '22c7b47ec1c65b551b4e0a79115a5212fd9fdd2e1f1ef00ef378d3c43c48f0d8',
@@ -22,6 +22,7 @@ export const JXL_HISTORY_BASELINE = Object.freeze({
 		'8.4.1': '5b4df72c55188a1490d4872841d13de67f724d5001ac32bb4ae86dc24225796b',
 		'8.5.0': 'c596316031377aebac87f54426f4e422940f843f97f300d72919fd653825129a',
 		'9.0.0': '303dd4d2d5c17733f8f306e6ac52aad65cfd71e6a6f32bf3b57d5fc3975a7ce2',
+		'9.1.0': '58496e3c1f10666d2d89ab992245e0673a37e921a8bd5c66448b050fcf2fab5e',
 	}),
 });
 

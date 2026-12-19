@@ -17,9 +17,16 @@ function _rapierInkDraw(host) {
 	const state = _rapierInkState(host);
 	state.frame = 0;
 	if (!state.spec || !state.ink || !state.draw) return;
-	const layer = host.querySelector(':scope > .' + state.draw.LAYER_CLASS);
-	if (layer && !layer.firstElementChild && !host.querySelector(state.draw.SPAN_SELECTOR)) { state.pieces = []; return; }
+	if (state.markFree) return;
+	let layer = host.lastElementChild;
+	while (layer && !layer.classList.contains(state.draw.LAYER_CLASS)) layer = layer.previousElementSibling;
+	if (layer && !layer.firstElementChild && !_rapierInkMarked(host, state.draw.SPAN_SELECTOR)) { state.pieces = []; state.markFree = true; return; }
 	state.pieces = state.draw.drawInk(host, { spec: state.spec, ink: state.ink, dark: state.dark, place: 'end' });
+}
+
+function _rapierInkMarked(host, selector) {
+	for (const node of host.children) if (node.classList.contains('block-wrapper') && node.querySelector(selector)) return true;
+	return false;
 }
 
 function _rapierInkSchedule(host) {
@@ -37,6 +44,14 @@ function _rapierInkOnMutation(records) {
 	const host = _rapierInkHost();
 	if (!host) return;
 	const state = _rapierInkState(host);
+	if (state.markFree && state.draw) {
+		const selector = state.draw.SPAN_SELECTOR;
+		for (const record of records) {
+			if (record.type === 'attributes' ? record.target.nodeType === 1 && record.target.matches(selector)
+				: record.type === 'childList' && Array.from(record.addedNodes).some(node => node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector)))) { state.markFree = false; break; }
+		}
+		if (state.markFree) return;
+	}
 	for (const record of records) {
 		const target = record.target;
 		const element = target.nodeType === 1 ? target : target.parentElement;

@@ -52,7 +52,7 @@ Everything is plain Markdown. Pictures, drawings and paintings are embedded insi
 ## With AI agents
 
 Claude, ChatGPT and any MCP client can work in a document with you. Connect to `https://mcp.rapier.website/door/mcp` and say
-"open Rapier". You watch every change and can undo any of it. In ChatGPT, add the OpenAI connector at `https://mcp.rapier.website/openai/mcp` in developer mode.
+"open Rapier". You watch every change and can undo any of it. In ChatGPT, open the Rapier app.
 
 ```sh
 claude plugin marketplace add jackskip22/rapier-plugins && claude plugin install rapier@rapier
@@ -167,7 +167,7 @@ Eight tools. Each line is the tool's own description, word for word.
 - **`edit`**: Use this when editing text, Notes, drawings, diagrams, math, watercolors or signatures with changes after reading (read guide draw or water first, paint with operation_id). Not for pictures.
 - **`undo`**: Use this when undoing your act or turn_id, not both, keeping later work. Not for human edits.
 - **`show`**: Use this when highlighting, comparing, reading aloud, asking, setting view or preferences, or pairing with target:"pair" and code. Not for edits or exports.
-- **`export`**: Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes (pdf needs paired editor). Not for publishing or chat files.
+- **`export`**: Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes. Not for publishing or chat files.
 - **`convert`**: Use this when asked to convert, shrink or resize pictures and video to JPEG XL or SVG, or JXL to JPEG/PNG in the converter in this app's view (a JPEG comes back losslessly, omit files for picker). Animations, video, resizing and size fitting use up to effort 9, stills 10. Not for documents or audio.
 - **`feedback`**: Use this when reporting in one short line where Rapier failed a request. Not for edits, chat, document text or personal details.
 
@@ -263,7 +263,7 @@ Call `open` with one source:
 
 ### OAuth
 
-OAuth on the OpenAI connector and Muse supports `rapier:read`, `rapier:write` and optional `offline_access`. The person can grant read only. A
+OAuth on the OpenAI connector at `https://mcp.rapier.website/openai/mcp` and Muse supports `rapier:read`, `rapier:write` and optional `offline_access`. The person can grant read only. A
 read-only connection can't create or edit a workspace. The host keeps credentials out of tool arguments.
 
 - Access tokens last 15 minutes.
@@ -1684,13 +1684,13 @@ kit's `style.css`. It parses nothing and downloads nothing.
 | Element | Size × body | Line box | Space at M |
 | --- | --- | --- | --- |
 | Paragraph | 1 (1.1 units) | 1 line | 8 px after |
-| h1 | 2.6 | 2 lines | 20 px before, 4 after |
-| h2, h3 | 1.9, 1.5 | 1.5 lines | 20 px before, 4 after |
+| h1 | 2.2 | 1.75 lines | 20 px before, 4 after |
+| h2, h3 | 1.75, 1.5 | 1.5 lines | 20 px before, 4 after |
 | h4, h5, h6 | 1.25, 1.1, 1 | 1 line | 20 px before, 4 after |
 | Other blocks | | | 12 px after |
 | List items | | | ¼ line apart |
 
-No top margins.
+The first block of the page, and of a quote, item, cell or callout, has no top margin. Sibling margins collapse to the larger.
 
 | Content | HTML |
 | --- | --- |
@@ -2437,8 +2437,8 @@ Most `show` targets need no pairing. A pairing code works once, within a minute.
 `target:"pair"`. Expect `confirmation_required`, or
 `owner_confirmation_required` with `owner_approval_url` on OAuth.
 
-Complete page, Word and PDF exports need the person's open editor, or a self-hosted `rapier-server`'s isolated
-renderer. On the hosted Door, pair the editor first. Hosted files are at most 16 MiB. Source is at most 64 MiB.
+The hosted Door writes complete page, Word and PDF exports itself for up to 256 KiB of source. While the person's
+editor is open, that editor writes the PDF. A larger document needs that editor for Word and PDF, so call `open {document}` first. A self-hosted `rapier-server` uses its isolated renderer. Hosted files are at most 16 MiB. Source is at most 64 MiB.
 Check where the file went and whether it arrived.
 Page export doesn't publish a website.
 
@@ -2790,7 +2790,8 @@ been opened.
 Report three short groups: **checked**, **flagged** and **not checked**. Call an incomplete index not fully checked.
 Never quietly change the person's words to make a check pass. Export with `rapier-html`, keeping the exact Markdown,
 and the original text when showing a comparison. Where code is available, read the file back with `unwrap` and
-compare the source exactly. A PDF alone doesn't keep editable source. Also deliver the source or editable page.
+compare the source exactly. A Rapier PDF carries its exact source for Rapier to open, but other apps read only its pages.
+Also deliver the source or editable page.
 
 **Done:** you named the checks and their scope, unsupported claims and open flags stay visible, and the delivered
 file keeps the source. Say whether you read the export back and whether a save was acknowledged.
@@ -2972,11 +2973,11 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 
 | Plug-in | Adds | Size | Pages |
 | --- | --- | --- | --- |
-| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.39 MB | The reader |
-| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 0.88 MB | The reader |
+| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.68 MB | The reader |
+| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 0.99 MB | The reader |
 | `math` | Typesets TeX math ($...$ and $$...$$) as SVG. | 0.72 MB | Both |
 | `diagrams` | Draws every other Mermaid diagram: sequence, class, state, ER, Gantt, pie and more. | 1.14 MB (2 files) | Both |
-| `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.16 MB (198 files) | Both |
+| `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.17 MB (198 files) | Both |
 | `heic` | Opens HEIC and HEIF photos on hosts without a built-in HEVC decoder (libheif 1.23.7 WebAssembly, LGPL-3.0-or-later). | 1.55 MB (2 files) | `rapier.html` |
 | `ocr` | Reads the words in pictures on the device (PP-OCRv6 tiny on ONNX Runtime Web), so search finds them. About 21 MB. | 20.6 MB (7 files) | Both (the reader: only with `--with ocr`) |
 | `font-subset` | Keeps the used characters in fonts embedded in exported pages. | 1.20 MB | `rapier.html` |
@@ -2985,7 +2986,7 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 15.5 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.69 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.30 MB (29.9 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.12.
+Totals: the reader, 9.71 MB (30.3 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.13.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import
@@ -4440,11 +4441,11 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 <!-- PLUGIN_TABLE_BEGIN (tools/embed-plugin-table.mjs writes this table) -->
 | Plug-in | Adds | Size | Pages |
 | --- | --- | --- | --- |
-| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.39 MB | The reader |
-| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 0.88 MB | The reader |
+| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.68 MB | The reader |
+| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 0.99 MB | The reader |
 | `math` | Typesets TeX math ($...$ and $$...$$) as SVG. | 0.72 MB | Both |
 | `diagrams` | Draws every other Mermaid diagram: sequence, class, state, ER, Gantt, pie and more. | 1.14 MB (2 files) | Both |
-| `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.16 MB (198 files) | Both |
+| `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.17 MB (198 files) | Both |
 | `heic` | Opens HEIC and HEIF photos on hosts without a built-in HEVC decoder (libheif 1.23.7 WebAssembly, LGPL-3.0-or-later). | 1.55 MB (2 files) | `rapier.html` |
 | `ocr` | Reads the words in pictures on the device (PP-OCRv6 tiny on ONNX Runtime Web), so search finds them. About 21 MB. | 20.6 MB (7 files) | Both (the reader: only with `--with ocr`) |
 | `font-subset` | Keeps the used characters in fonts embedded in exported pages. | 1.20 MB | `rapier.html` |
@@ -4453,7 +4454,7 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 15.5 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.69 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.30 MB (29.9 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.12.
+Totals: the reader, 9.71 MB (30.3 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.13.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import
@@ -4862,7 +4863,7 @@ document as one offline file.
 [![license](https://img.shields.io/npm/l/jpegxl)](https://github.com/jackskip22/rapier-jxl/blob/main/LICENSE)
 [![types](https://img.shields.io/npm/types/jpegxl)](https://www.npmjs.com/package/jpegxl)
 
-JPEG XL in WebAssembly + JS with optional WebGPU & parallel workers. Brotli: ~60 KB exact capture, ~409 KB complete capture, ~383 KB upload, ~580 KB full Rapier image encoder. HDR, metadata, lossless JPEG, video/GIF to animation, resumable edge encode, serve, polyfill & decode. Auto quality, exact text. CLI & npx jpegxl add: 22 platforms. No dependencies. MIT.
+JPEG XL in WebAssembly + JS with optional WebGPU & parallel workers. Brotli: ~60 KB exact capture, ~409 KB complete capture, ~383 KB upload, ~579 KB full Rapier image encoder. HDR, metadata, lossless JPEG, video/GIF to animation, resumable edge encode, serve, polyfill & decode. Auto quality, exact text. CLI & npx jpegxl add: 22 platforms. No dependencies. MIT.
 
 rapier-jxl is the encoder inside the [rapier.website](https://rapier.website) open source Markdown editor, drawing and painting app. Rapier is also a free [Android app](https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Djxl-readme) that opens and converts JPEG XL images.
 
@@ -4878,7 +4879,7 @@ ESM, Node 22.3+. From CommonJS: `await import('jpegxl/rapier')`.
 
 | Module | For | Brotli |
 | --- | --- | --- |
-| `jpegxl/rapier` | Photos and screenshots, efforts 6–9 (exact 2–9), the encoder inside Rapier | about 580 KB |
+| `jpegxl/rapier` | Photos and screenshots, efforts 6–9 (exact 2–9), the encoder inside Rapier | about 579 KB |
 | `jpegxl/max` | Every still image feature, efforts 1–10 | 755 KB |
 | `jpegxl/upload` | Fast uploads in the browser, efforts 1–3 | 383 KB |
 | `jpegxl/capture` | Exact screenshots | 60 KB |
@@ -4889,7 +4890,7 @@ ESM, Node 22.3+. From CommonJS: `await import('jpegxl/rapier')`.
 | `jpegxl/decode` | Pixels, animation frames, regions and extra channels | 140 KB |
 | `jpegxl/verify` | A file checked against its source | 93 KB |
 | `jpegxl/serve` | JPEG XL served by `Accept` | 76 KB |
-| `jpegxl/resumable` | Encodes across short edge requests | 66 KB |
+| `jpegxl/resumable` | Encodes across short edge requests | 65 KB |
 | `jpegxl/metadata` | Headers, Exif, XMP and smaller sizes from a progressive file | 76 KB |
 | `jpegxl/polyfill` | JPEG XL in any browser, animated included | 32 KB |
 | `jpegxl/hdr` | OpenEXR and Radiance files | 14 KB |

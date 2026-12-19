@@ -165,7 +165,7 @@ function _rapierShareEnsureDialog(kind) {
 }
 
 async function _rapierEditablePageChosen(captured, action, task) {
-	const page = await _rapierPrepareEditablePage(captured, {also: _rapierEditablePageKeeps()});
+	const page = await _rapierPrepareEditablePage(captured, {also: _rapierEditablePageKeeps(), work: task});
 	task.check(); task.end();
 	const overlay = _rapierShareEnsureDialog('editor-file');
 	if (!overlay) return page.write(page.needs);
@@ -407,8 +407,11 @@ async function rapierShare(kind) {
 		task.check();
 		if (kind !== 'web' && kind !== 'editor' && captured.ledger && captured.metadata.docKind !== 'markdown') throw new Error('Choose web page to carry authorship or history with a code or plain-text document.');
 		if (kind !== 'web' && kind !== 'editor') {
-			const sourceName = captured.metadata.saveName.replace(/\.rapier\.html$/i, captured.metadata.docKind === 'markdown' ? '.md' : '.txt');
-			const sourceMime = sourceName === captured.metadata.saveName ? captured.metadata.mime
+			const carriedCode = /\.rapier\.html$/i.test(captured.metadata.saveName) && captured.metadata.docKind === 'code' &&
+				captured.metadata.codeName && !/\.rapier\.html$/i.test(captured.metadata.codeName) ? captured.metadata.codeName : '';
+			const sourceName = carriedCode || captured.metadata.saveName.replace(/\.rapier\.html$/i, captured.metadata.docKind === 'markdown' ? '.md' : '.txt');
+			const sourceMime = carriedCode ? _rapierMediaTypeForFilename(carriedCode)
+				: sourceName === captured.metadata.saveName ? captured.metadata.mime
 				: captured.metadata.docKind === 'markdown' ? 'text/markdown' : 'text/plain';
 			task.check(); task.end();
 			return await _rapierShareFile({

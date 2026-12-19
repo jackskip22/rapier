@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {readFileSync} from 'node:fs';
+import {stripOwn} from './own-comments.mjs';
 import {resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import parseCSS from './vendor/postcss-parse.cjs';
@@ -26,9 +27,9 @@ export async function readerStyles({vocabulary, tokens, reader}) {
 	const known = name => vocabulary.has(name) || prefixes.some(prefix => name.startsWith(prefix));
 	const report = {};
 	const parts = [];
-	for (const path of WHOLE) parts.push(packStyleWhitespace(inlineFonts(stripStyleComments(readFileSync(resolve(root, path), 'utf8')), path)));
+	for (const path of WHOLE) parts.push(packStyleWhitespace(inlineFonts(stripStyleComments(stripOwn(path, readFileSync(resolve(root, path), 'utf8'))), path)));
 	for (const path of CUT) {
-		const tree = parseCSS(stripStyleComments(readFileSync(resolve(root, path), 'utf8')), {from: 'rapier-build.css'});
+		const tree = parseCSS(stripStyleComments(stripOwn(path, readFileSync(resolve(root, path), 'utf8'))), {from: 'rapier-build.css'});
 		let rules = 0, kept = 0;
 		tree.walkRules(rule => {
 			if (rule.parent?.type === 'atrule' && /keyframes$/i.test(rule.parent.name)) return;

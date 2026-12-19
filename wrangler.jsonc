@@ -4,9 +4,7 @@
   "workers_dev": false,
   "main": "door-worker.js",
   "vars": {
-    "GITHUB_CLIENT_ID": "Iv23liOJVS6E01tCaN5Y",
-    "VAPID_PUBLIC_KEY": "",
-    "VAPID_SUBJECT": "mailto:hello@rapier.website"
+    "GITHUB_CLIENT_ID": "Iv23liOJVS6E01tCaN5Y"
   },
   "assets": {
     "directory": "./site",

@@ -4,7 +4,7 @@ const nextTask = environment => {
  if (typeof environment.setTimeout !== 'function') throw new Error('Task scheduling unavailable');
  return new Promise(resolve => environment.setTimeout(resolve, 0));
 };
-const cancelled = () => Object.assign(new Error('Measurement cancelled'), {name: 'AbortError', code: 'BENCH_STOPPED'});
+const cancelled = () => Object.assign(new Error('Measurement canceled'), {name: 'AbortError', code: 'BENCH_STOPPED'});
 
 export function beginMeasurement(environment = globalThis) {
  const clock = environment.performance;

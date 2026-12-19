@@ -615,12 +615,13 @@ fn byteOf(v: f32) -> u32 { return u32(round(pow(clamp(v, 0., 1.), 1. / 2.2) * 25
 			let sh = clamp(1. + Q.diffuse * (ndl - Ld.z) / max(.2, 1. - Ld.z), .6, 1.06);
 			let cav = clamp(1. - max(0., Ak.z - Ak.y) * .3 * Q.cavity, 1. - .28 * Q.cavity, 1.); let crest = clamp((Ak.y - Ak.z) * 1.6, 0., 1.) * clamp((Ak.w - .9) * 10., 0., 1.);
 			let v = Tm[k].w; var gl = Q.glossOil; if (((volume[i] & 65535u) >> 7u) != 0u) { gl = Q.glossAcr; } gl *= clamp(v * 2., 0., 1.);
-			let n2 = ndh * ndh; let n4 = n2 * n2; let n8 = n4 * n4; let spec = u32(round(255. * Q.spec * gl * (${OIL_LOOK.specRidge} * n8 * crest + ${OIL_LOOK.specSheen} * n8 * sqrt(crest))));
+			let n2 = ndh * ndh; let n4 = n2 * n2; let n8 = n4 * n4; let n16 = n8 * n8; let n48 = n16 * n16 * n16;
+			let spec = Q.spec * gl * (1.6 * ${OIL_LOOK.specRidge} * n48 * crest + .25 * ${OIL_LOOK.specSheen} * n16 * n8 * sqrt(crest));
 			let yp = max(0., dot(D.xyz + vec3f(1. - a), vec3f(.2126, .7152, .0722))); let m = 1. - (1. - sh * cav) * (1. - ${OIL_LOOK.lightKeep} * yp); var d = 1.; if (Q.vFull > 0.) { d = max(Q.vFloor, min(Q.vMax, pow(v / Q.vFull, Q.vGamma))); if (v > Q.vFull) { let cw0 = D.xyz + vec3f(1. - a); d = 1. + (d - 1.) * clamp((cw0.z - max(cw0.x, cw0.y)) * 3., 0., 1.); } }
 			let col = D.xyz + vec3f(1. - a);
-			var t = clamp(pow(max(col, vec3f(1e-6)), vec3f(d)) * m, vec3f(0.), vec3f(1.));
+			var t = clamp(pow(max(col, vec3f(1e-6)), vec3f(d)) * m + vec3f(spec) * (vec3f(.82) + .18 * col), vec3f(0.), vec3f(1.));
 			if (a < 1.) { t = clamp(vec3f(1.) - (vec3f(1.) - t) / a, vec3f(0.), vec3f(1.)); }
-			rgb = min(vec3u(255u), vec3u(byteOf(t.x), byteOf(t.y), byteOf(t.z)) + vec3u(spec));
+			rgb = vec3u(byteOf(t.x), byteOf(t.y), byteOf(t.z));
 		}
 		px = rgb.x | (rgb.y << 8u) | (rgb.z << 16u) | (u32(round(clamp(a, 0., 1.) * 255.)) << 24u);
 	}

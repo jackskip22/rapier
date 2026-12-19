@@ -311,13 +311,15 @@ async function _rapierPrepareEditablePage(captured, options = {}) {
 		{docKind: captured.metadata.docKind, base: captured.comparisonBase?.text, also: options.also,
 			agentHistory: captured.ledger?.records?.some(row => row.transaction?.actor?.kind === 'agent')});
 	const text = (captured.metadata.bom ? '\uFEFF' : '') + captured.canonical;
-	const {filename, codeLang} = captured.metadata, ext = codeLang && Object.keys(EXT_TO_LANG).find(e => EXT_TO_LANG[e] === codeLang);
-	const own = document.getElementById('rapier-document')?.dataset.name;
+	const {filename, codeLang, codeName} = captured.metadata, ext = codeLang && Object.keys(EXT_TO_LANG).find(e => EXT_TO_LANG[e] === codeLang);
+	const own = codeName || document.getElementById('rapier-document')?.dataset.name;
+	const ownMatches = own && !/\.rapier\.html$/i.test(own) && (captured.metadata.docKind === 'code'
+		? _langForExt(own) === (codeLang || '') : !ext || own.endsWith('.' + ext));
 	const carrierName = !/\.rapier\.html$/i.test(filename) ? filename
-		: own && !/\.rapier\.html$/i.test(own) && (_rapierEditablePageFilename(own) === _rapierEditablePageFilename(filename) || _rapierCarriedKeep.opened === filename) && (!ext || own.endsWith('.' + ext)) ? own
+		: ownMatches && (codeName === own || _rapierEditablePageFilename(own) === _rapierEditablePageFilename(filename) || _rapierCarriedKeep.opened === filename) ? own
 		: filename.replace(/\.rapier\.html$/i, '.' + (ext || (captured.metadata.docKind === 'text' ? 'txt' : 'md')));
 	const carriedParts = new Map();
-	const readable = _rapierReadableWithoutScripts(captured, readableRoot);
+	const readable = await _rapierReadableWithoutScripts(captured, readableRoot, options.work || captured.work || null);
 	const write = (ids, carried = captured.carried) => {
 		if (!carriedParts.has(carried)) carriedParts.set(carried, _rapierLedgerParts(text, captured.ledger, carried));
 		const parts = carriedParts.get(carried);
@@ -325,7 +327,7 @@ async function _rapierPrepareEditablePage(captured, options = {}) {
 			kind: captured.metadata.docKind, theme, base: captured.comparisonBase || undefined, readable, ...parts,
 		});
 		const blob = new Blob([html], {type: 'text/html; charset=utf-8'});
-		if (blob.size > RapierTextCodec.maxDocumentBytes) throw new Error('This portable editor file exceeds 64 MiB.');
+		if (blob.size > RapierTextCodec.maxDocumentBytes) throw Object.assign(new Error('This portable editor file exceeds 64 MiB.'), {code: 'document_too_large'});
 		const missingParts = portable.missingParts?.(carried) || [];
 		const missingWords = portable.missingWords?.(carried) || '';
 		const noticeWords = [linkedWords, missingWords].filter(Boolean).join(' ');
@@ -335,7 +337,7 @@ async function _rapierPrepareEditablePage(captured, options = {}) {
 	return {choices: portable.choices, needs: portable.needs, write};
 }
 
-function _rapierReadableWithoutScripts(captured, preparedRoot = null) {
+async function _rapierReadableWithoutScripts(captured, preparedRoot = null, work = null) {
 	const {docKind, filename} = captured.metadata;
 	if (docKind !== 'markdown') {
 		const pre = document.createElement('pre');
@@ -343,7 +345,13 @@ function _rapierReadableWithoutScripts(captured, preparedRoot = null) {
 		return pre.outerHTML;
 	}
 	const render = _rapierRenderModule('render-markdown');
-	const root = preparedRoot || render._rapierRenderSemanticRoot(captured.canonical, captured.metadata);
+	const root = preparedRoot || (typeof render._rapierRenderSemanticRootAsync === 'function'
+		? await render._rapierRenderSemanticRootAsync(captured.canonical, captured.metadata, {work, parseWork: true})
+		: render._rapierRenderSemanticRoot(captured.canonical, captured.metadata));
+	if (typeof render._rapierHeldPicturesAsWordsAsync === 'function' && typeof render._rapierProjectPortableRootAsync === 'function') {
+		const held = await render._rapierHeldPicturesAsWordsAsync(root, work);
+		return (await render._rapierProjectPortableRootAsync(held, {baseName: _rapierExportStem(filename), work})).innerHTML;
+	}
 	return render._rapierProjectPortableRoot(render._rapierHeldPicturesAsWords(root), {baseName: _rapierExportStem(filename)}).innerHTML;
 }
 

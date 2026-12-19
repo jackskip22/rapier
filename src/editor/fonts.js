@@ -207,7 +207,7 @@ const _rapierDocumentFonts = (() => {
 		}
 		const parsed = rapier.document.docKind === 'markdown' ? spec.readFontAssets(source, md) : {assets: [], refused: []};
 		const assets = parsed.assets, signature = JSON.stringify([assets.map(asset =>
-			[spec.fontAssetKey(asset), asset.url, asset.sourceId, asset.weightRange, asset.axes]),
+			[spec.fontAssetKey(asset), asset.url, asset.sourceId, asset.weightRange, asset.axes, asset.license, asset.origin, asset.subsetted]),
 			spec.readDocumentSettings(source).defaultfont, parsed.refused]);
 		const state = stateKey();
 		if (refreshSource?.signature === signature && refreshSource.state === state) return;
@@ -274,7 +274,7 @@ const _rapierDocumentFonts = (() => {
 		if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
 		const writer = globalThis.RapierExportFonts[comparison ? 'materializeComparisonFonts' : 'materializeDocumentFonts'];
 		const state = stateKey(), key = documentKey(), catalog = shelf();
-		const fields = ['id', 'format', 'data', 'family', 'name'];
+		const fields = ['id', 'format', 'data', 'family', 'name', 'license', 'origin', 'subsetted'];
 		const matches = (snapshot, values = catalog) => snapshot.length === values.length && snapshot.every((row, index) =>
 			fields.every((field, at) => row[at] === values[index]?.[field]));
 		if (!materialized || materialized.source !== source || materialized.document !== key || materialized.state !== state || !matches(materialized.catalog)) {
@@ -343,7 +343,7 @@ function _rapierPlanTypography(raw, patch, start, end, options = null) {
 	try { wanted = typed.normalize(patch, true); } catch (_) { return null; }
 	const before = _rapierTypographyRuns(source, options), keys = Object.keys(wanted);
 	if (!before || !keys.length || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= end || end > before.text.length) return null;
-	const boundary = at => !(at > 0 && at < before.text.length && /[\ud800-\udbff]/.test(before.text[at - 1]) && /[\udc00-\udfff]/.test(before.text[at]));
+	const boundary = at => !(at > 0 && at < before.text.length && ((/[\ud800-\udbff]/.test(before.text[at - 1]) && /[\udc00-\udfff]/.test(before.text[at])) || /^(?:\p{M}|\u200d)/u.test(before.text.slice(at)) || before.text[at - 1] === '\u200d'));
 	if (!boundary(start) || !boundary(end)) return null;
 	const same = (key, a, b) => key === 'size' ? (a ? typed.size(a).points : null) === (b ? typed.size(b).points : null)
 		: key === 'family' ? (a?.css || null) === (b?.css || null) : (a || null) === (b || null);

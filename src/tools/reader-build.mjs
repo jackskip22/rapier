@@ -4,6 +4,7 @@ import {resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
+import {stripOwn} from './own-comments.mjs';
 import {gzipSync} from 'node:zlib';
 import vm from 'node:vm';
 import acorn from '../agent/vendor/acorn.mjs';
@@ -49,7 +50,7 @@ const PLANNER_EXPORTS = {
 	RapierTextPreparation: ['captureFontAuthority', 'createPreparationScope', 'fontReady', 'invalidateRichMetrics', 'paragraphItems', 'prepareRichParagraph', 'supportsRichStyle'],
 };
 export const READER_CAPABILITIES = Object.freeze(Object.keys(MODULES));
-const BROWSER = new Set(('window document globalThis self location navigator history localStorage sessionStorage console performance crypto Node Element HTMLElement HTMLInputElement ' +
+const BROWSER = new Set(('arguments window document globalThis self location navigator history localStorage sessionStorage console performance crypto Node Element HTMLElement HTMLInputElement ' +
 	'Range Highlight CSS CSSStyleSheet DOMParser URL URLSearchParams TextEncoder TextDecoder Blob Response FontFace Image Event CustomEvent MessageChannel DecompressionStream CompressionStream AbortSignal requestIdleCallback ' +
 	'NodeFilter ResizeObserver IntersectionObserver MutationObserver matchMedia getComputedStyle requestAnimationFrame cancelAnimationFrame setTimeout clearTimeout setInterval clearInterval ' +
 	'queueMicrotask addEventListener removeEventListener postMessage fetch atob btoa structuredClone indexedDB caches isSecureContext DOMException AbortController Promise Math JSON Object ' +
@@ -234,7 +235,7 @@ const wrapModule = (factory, text) => 'const ' + factory + ' = (() => {\n' + tex
 
 export async function buildReader({root = here, unchecked = [], toolchainCanonical = false} = {}) {
 	const started = buildTimingNow(), report = {};
-	const ui = await fillMathLicense(await read('editor/ui.html'), {root});
+	const ui = await fillMathLicense(stripOwn('editor/ui.html', await read('editor/ui.html')), {root});
 	const {markup: blocks, licenses, sprite} = readerBlocks(ui);
 
 	const fragment = async path => '/* ' + path + ' */\n' + await read(path);
@@ -401,7 +402,7 @@ async function checkNotice(notice) {
 	try { shell = await readBuildNotice(here); } catch (_) { return; }
 	const body = text => text.split('\n').slice(3).filter(line => !/^\t(?:Vendored third-party|Full license)/.test(line)).join('\n');
 	const house = /^<!DOCTYPE html>\n<!--\n[\s\S]*?-->\n/.exec(shell)?.[0];
-	if (house && body(house) !== body(notice)) throw new Error('reader/shell.html: the licence notice differs from the one rapier.html carries');
+	if (house && body(house) !== body(notice)) throw new Error('reader/shell.html: the license notice differs from the one rapier.html carries');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await buildReader();

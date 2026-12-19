@@ -229,7 +229,6 @@ body {
 
 html[data-focus] {
 & :is(#editor-blocks, #editor-blocks > .block-sleep-group) > .block-wrapper { transition: opacity 200ms var(--ease-out); }
-& #editor-blocks:has(> .block-wrapper--editing) :is(#editor-blocks > .block-wrapper:not(.block-wrapper--editing), #editor-blocks > .block-sleep-group > .block-wrapper) { opacity: .3; }
 }
 ::highlight(rapier-focus) { color: color-mix(in srgb, var(--color-text) 30%, var(--color-bg)); }
 
@@ -1419,6 +1418,7 @@ span[data-rapier-markdown-image][data-rapier-remote-src]:not(.rapier-remote-imag
 	& #editor-blocks{position:static!important;display:block!important;height:auto!important;max-height:none!important;overflow:visible!important;margin:0!important;flex:none!important}
 	& :is(#editor-blocks, #editor-blocks > .block-sleep-group)>.block-wrapper{height:auto!important;contain:none!important}
 	& .block-wrapper--dormant{height:auto!important}
+	& #editor-blocks>.block-sleep-group{height:auto!important;content-visibility:visible!important}
 	& #editor-blocks::after{height:0!important}
 	& .fence-copy, & .section-fold-btn{display:none!important}
 	& #editor-blocks :is(.diagram-block,.rapier-hscroll--diagram,.diagram-cache){display:contents!important}
@@ -1483,7 +1483,7 @@ span[data-rapier-markdown-image][data-rapier-remote-src]:not(.rapier-remote-imag
 
 #editor-blocks > .block-sleep-group { contain: layout style; }
 
-.rapier-empty-starters {display:flex;justify-content:flex-start;max-width:var(--md-measure,39.6rem);margin-inline:auto;padding-block:var(--space-3);
+.rapier-empty-starters {display:flex;justify-content:flex-start;gap:var(--space-2);max-width:var(--md-measure,39.6rem);margin-inline:auto;padding-block:var(--space-3);
 &>.rapier-empty-starters__btn{width:auto;min-width:10rem;justify-content:center;text-align:center}
 }
 
@@ -1532,3 +1532,14 @@ span[data-rapier-markdown-image][data-rapier-remote-src]:not(.rapier-remote-imag
 .editor-area input[type="checkbox"]:focus-visible {
 	transform: scale(0.85);
 }
+
+@media (max-width: 22rem) {
+.top-bar{height:auto;min-height:calc(var(--top-bar-h) + var(--native-inset-top,env(safe-area-inset-top,0px)));flex-wrap:wrap}
+.top-bar__left{min-width:min(100%,9rem);overflow:visible}
+.top-bar__actions{margin-inline-start:auto}
+.filename-btn{height:auto;min-height:48px;padding-block:4px;overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere;text-align:start}
+}
+
+#btn-undo{margin-right:0;margin-inline-end:-2px}
+.block-wrapper--heading>.block-read{padding-inline-end:24px}
+html[dir="rtl"] .block-wrapper:has(>.fence-copy) pre{padding-left:48px}

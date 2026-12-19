@@ -322,7 +322,7 @@
 	text-indent: calc(-16px - var(--md-space-1) - var(--md-task-space));
 }
 & :where(*) { text-indent: 0; }
-&:has(> input[type="checkbox"]:first-child) > :is(p, ul, ol, pre, blockquote, table, div, dl, details, figure, hr) {
+& > input[type="checkbox"]:first-child ~ :is(p, ul, ol, pre, blockquote, table, div, dl, details, figure, hr) {
 	margin-inline-start: calc(-16px - var(--md-space-1) - var(--md-task-space));
 }
 
@@ -330,7 +330,7 @@
 	--md-task-box: clamp(14px, .92em, 24px);
 	color: inherit;
 	position: relative;
-	left: calc(-1 * var(--md-space-5));
+	left: calc(var(--md-task-box) * 5 / 9 - 8px - var(--md-space-5));
 	margin: -16px calc(var(--md-space-1) - 16px) -16px -16px;
 	width: 48px; height: 48px;
 	font: inherit;
@@ -343,6 +343,12 @@
 	vertical-align: -3px;
 	touch-action: manipulation;
 }
+}
+}
+@media (pointer: coarse), screen and (max-width: 600px) {
+.md-render .task-list-item input[type="checkbox"] {
+	margin-block: 0;
+	vertical-align: -19px;
 }
 }
 :root,.md-render {
@@ -366,11 +372,11 @@
 	&::before, &:checked::after { background: CanvasText; }
 }
 }
-.md-render {& .task-list-item input[type="checkbox"]:checked: {
-&:before {
+.md-render {& .task-list-item input[type="checkbox"]:checked {
+&::before {
 	mask-image: var(--md-glyph-task-open);
 }
-&:after {
+&::after {
 	mask-image: var(--md-glyph-task-tick);
 }
 }
@@ -499,7 +505,7 @@
 .md-render {
 & strong{font-weight:var(--md-fw-semibold)}
 & em{font-style:italic}
-& :not(pre)>code{line-height:1}
+& :not(pre)>code{line-height:1;unicode-bidi:isolate}
 & code{font-family:var(--md-font-mono);font-size:0.85em;
 	background:var(--md-color-inset);border:var(--md-hair) solid var(--md-color-border);padding:var(--md-hair) calc(5 * var(--md-hair))}
 & pre{margin:0 0 var(--md-gap-block);padding:var(--md-space-3) var(--md-space-4);

@@ -3,6 +3,9 @@
 const _rapierShellPort = (function () {
 'use strict';
 
+function _rapierSegmenter(granularity) {
+	return _rapierReadProjectionRuntime.segmenters[granularity] ||= new Intl.Segmenter(undefined, { granularity });
+}
 function srAnnounce(msg) {
 	const el = _rapierAnnouncementTarget();
 	if (!el) return;
@@ -52,7 +55,7 @@ const _rapierReadProjectionRuntime = Object.seal({
 	navigationCache: new WeakMap(), navigationDOM: null,
 	navigationState: null, navigationPlan: null,
 	diagramCache: new Map(), diagramChars: 0, diagramState: null, diagramObserver: null,
-	evictedFacts: new WeakMap(), anchorOriginalIds: new WeakMap(), fontLoads: -1,
+	evictedFacts: new WeakMap(), anchorOriginalIds: new WeakMap(), fontLoads: -1, segmenters: Object.create(null),
 });
 function renderBlock(raw, referenceIndex = null) {
 	const special = _rapierRenderBlockSpecial(raw);
@@ -175,19 +178,19 @@ function _rapierCheckpointEdit(editDiv, command = false) {
 		delete block._rapierCompositionWindow;
 		for (const row of removed) {
 			if (row === block) continue;
-			const old = document.querySelector('.block-wrapper[data-block-id="' + row.id + '"]');
+			const old = _rapierBlockWrapperById(row.id);
 			if (old) _rapierRemoveBlockWrapper(old);
 			rapier.autosave.dirty.delete(row.id);
 		}
 		if (removed.length && !removing) {
 			_rapierWysiwygLedgerSync(rapier.document.blocks);
-			if (rebuildReferenceIndex(rapier.document.blocks)) _rapierRefreshReferenceConsumers();
+			if (rebuildReferenceIndex(rapier.document.blocks, pending.blocksBefore, ending)) _rapierRefreshReferenceConsumers();
 			_bumpDocGeneration();
 		}
 		if (removing) {
 			_rapierRemoveBlockWrapper(wrapper);
 			_rapierWysiwygLedgerSync(rapier.document.blocks);
-			if (rebuildReferenceIndex(rapier.document.blocks)) _rapierRefreshReferenceConsumers();
+			if (rebuildReferenceIndex(rapier.document.blocks, pending.blocksBefore, ending)) _rapierRefreshReferenceConsumers();
 			rapier.autosave.dirty.delete(block.id);
 			_clearActiveBlock(block.id);
 			_setBlockEditability(editDiv, false);
@@ -477,7 +480,8 @@ async function _rapierWithSettledExternalDocument(read, options = null) {
 }
 function _notifyHistoryState() {
 	renderHistory();
-	_rapierWebMcpSync();
+	if (globalThis.RapierAgentBrowser) globalThis.RapierAgentBrowser.checkpoint?.();
+	else _rapierWebMcpSync();
 	_rapierSinceOpenRefresh();
 	_rapierNotesPart?.autosaveSoon?.();
 }
@@ -663,7 +667,7 @@ function _rapierCaptureEditorViewport(preferredNode = null, withSource = true, i
 		const line = host.clientHeight * _RAPIER_VIEW_ANCHOR_RATIO;
 		let y = line;
 		const prior = Number.isSafeInteger(revealAfter) && _rapierBlockAtSourceOffset(_rapierBodyOffsetOfCanonical(revealAfter));
-		const wrapper = prior && document.querySelector('.block-wrapper[data-block-id="' + prior.block.id + '"]');
+		const wrapper = prior && _rapierBlockWrapperById(prior.block.id);
 		if (wrapper && !wrapper.hidden) {
 
 			const surface = wrapper.querySelector(wrapper.classList.contains('block-wrapper--editing')
@@ -772,8 +776,7 @@ function updateStats(options = null) {
 	_rapierSyncStartersButton();
 	const preparing = _rapierPendingSource();
 	if (preparing) { if (preparing.stats !== true) preparing.stats = options?.deferCount ? 'later' : true; return; }
-	if (rapier.document.docKind !== 'markdown' || rapier.document.projection?.wysiwyg === 'unavailable') {
-		if (rapier.document.docKind === 'markdown') _rapierStatsRuntime.pending = false;
+	if (rapier.document.docKind !== 'markdown') {
 		const source = rapier.document.source;
 		rapier.stats.words = source.wordCount;
 		rapier.stats.chars = source.length;
@@ -782,7 +785,18 @@ function updateStats(options = null) {
 		_notifyHistoryState();
 		return;
 	}
-	if (options?.deferCount) {
+	if (rapier.document.projection?.wysiwyg === 'unavailable' || (rapier.view.mode === 'source' && _rapierSourceRuntime.flatDirty)) {
+		_rapierStatsRuntime.pending = false;
+		const source = rapier.document.source;
+		rapier.stats.words = _rapierCountWords(_rapierSplitOpeningFrontmatter(source.read()).body);
+		rapier.stats.chars = source.length;
+		rapier.stats.lines = source.lineCount;
+		renderStats();
+		_notifyHistoryState();
+		return;
+	}
+	const sheet = _rapierUi.refs?.settingsOverlay;
+	if (options?.deferCount || !(sheet && _rapierUiDialogIsOpen(sheet))) {
 		const later = () => (typeof requestIdleCallback === 'function' ? requestIdleCallback : fn => setTimeout(fn, 400))(_rapierStatsCurrent, {timeout: 3000});
 		if (!_rapierStatsRuntime.pending) { if (_rapierBootstrapRuntime.complete) later(); else _rapierBootFactsPublished.then(later, later); }
 		_rapierStatsRuntime.pending = true;
@@ -791,8 +805,23 @@ function updateStats(options = null) {
 }
 
 function _rapierStatsCurrent() {
-	if (_rapierStatsRuntime.pending && rapier.document.docKind === 'markdown' && rapier.document.projection?.wysiwyg !== 'unavailable' &&
-			!_rapierPendingSource()) _rapierCountStats();
+	if (_rapierStatsRuntime.pending && !_rapierPendingSource()) {
+		if (rapier.document.docKind !== 'markdown') {
+			_rapierStatsRuntime.pending = false;
+			const source = rapier.document.source;
+			rapier.stats.words = source.wordCount;
+			rapier.stats.chars = source.length;
+			rapier.stats.lines = source.lineCount;
+			renderStats();
+		} else if (rapier.document.projection?.wysiwyg === 'unavailable' || (rapier.view.mode === 'source' && _rapierSourceRuntime.flatDirty)) {
+			_rapierStatsRuntime.pending = false;
+			const source = rapier.document.source;
+			rapier.stats.words = _rapierCountWords(_rapierSplitOpeningFrontmatter(source.read()).body);
+			rapier.stats.chars = source.length;
+			rapier.stats.lines = source.lineCount;
+			renderStats();
+		} else _rapierCountStats();
+	}
 	return rapier.stats;
 }
 
@@ -852,9 +881,9 @@ function _bumpDocGeneration(options = null) {
 	_rapierEmbed.fileOpen?.check();
 	_rapierMarkSemanticFactsStale();
 	_rapierApplyDocumentSettings();
-	_rapierDirtyMarkOwner.refresh();
+	const dirty = _rapierDirtyMarkOwner.refresh();
 	_rapierNotesPart?.autosaveSoon?.();
-	if (_rapierIsDirty()) {
+	if (dirty) {
 		try { window.dispatchEvent(new CustomEvent('rapier:kept-edited')); } catch (_) {}
 	}
 	return rapier.revision.generation;
@@ -918,7 +947,8 @@ function rapierFlushDirty(opts) {
 	}
 
 	opts = opts || {};
-	if (_rapierPersistenceCaptureBlocked(opts.mutationOwner)) {
+	const composing = _rapierSettleComposingWord();
+	if (_rapierPersistenceCaptureBlocked(opts.mutationOwner, composing)) {
 		rapier.autosave.deferred = true;
 		if (opts.durable) rapier.autosave.deferredDurable = true;
 		if (opts.snapshot) rapier.autosave.deferredSnapshot = true;
@@ -930,8 +960,8 @@ function rapierFlushDirty(opts) {
 		_rapierWarnNewerRecovery(false);
 		return Promise.resolve(false);
 	}
-	if (!opts.persistenceSnapshot && (!_rapierSettlePendingDocumentChange() ||
-			_rapierPersistenceCaptureBlocked(opts.mutationOwner) || !_rapierHistoryIsComplete())) {
+	if (!opts.persistenceSnapshot && (!composing && !_rapierSettlePendingDocumentChange() ||
+			_rapierPersistenceCaptureBlocked(opts.mutationOwner, composing) || !_rapierHistoryIsComplete())) {
 		rapier.autosave.deferred = true;
 		if (opts.durable) rapier.autosave.deferredDurable = true;
 		if (opts.snapshot) rapier.autosave.deferredSnapshot = true;
@@ -968,6 +998,7 @@ function rapierFlushDirty(opts) {
 		virtualDocumentKind: persistence.virtualDocumentKind,
 		saveAsRequired: persistence.saveAsRequired === true,
 		docKind: persistence.docKind,
+		...(persistence.codeName ? {codeName: String(persistence.codeName)} : {}),
 		generation,
 		documentRevision,
 		savedGeneration,
@@ -1134,7 +1165,7 @@ function rapierFlushDirty(opts) {
 				historyComplete, savedGeneration, persistence.documentAuthority,
 				persistence.virtualDocumentKind, persistence.saveAsRequired, persistence.docKind,
 				persistence.nextBlockId, persistence.segmentIdentity, recoveryLedger, persistence.bom, savedBaseline, snapshotSequence, prepared,
-				persistence.encoding,
+				persistence.encoding, persistence.codeName,
 			);
 			const platform = window.RapierPlatform;
 			if (platform && platform.recovery.ownsStore === true) {
@@ -1234,8 +1265,33 @@ function rapierFlushDirty(opts) {
 					_rapierWarnNewerRecovery(true);
 					return false;
 				}
-				if (browserStored) _rapierPersistenceRuntime.recoveryBase = _rapierRecoveryStamp({ generation, canonicalIntegrity: documentRecord.integrity,
-					bom: persistence.bom === true, bomIntegrity, encoding: recoveryState.encoding, encodingIntegrity, historyDigest: prepared.historyDigest });
+				if (browserStored) {
+					_rapierPersistenceRuntime.recoveryBase = _rapierRecoveryStamp({ generation, canonicalIntegrity: documentRecord.integrity,
+						bom: persistence.bom === true, bomIntegrity, encoding: recoveryState.encoding, encodingIntegrity, historyDigest: prepared.historyDigest });
+					const draftKey = String(persistence.documentAuthority || '').trim() || 'unidentified';
+					const draftGeneration = _rapierPersistenceRuntime.downloadDrafts instanceof Map
+						? _rapierPersistenceRuntime.downloadDrafts.get(draftKey)
+						: undefined;
+					if (draftGeneration !== undefined && generation > draftGeneration) {
+						try {
+							const db = await openRapierDB();
+							await new Promise((resolve, reject) => {
+								const tx = _rapierDbTransaction(db, ['checkpoints'], 'readwrite', 'relaxed');
+								const store = tx.objectStore('checkpoints');
+								const slot = RAPIER_DOWNLOAD_DRAFT_PREFIX + draftKey;
+								const req = store.get(slot);
+								req.onsuccess = () => {
+									if (req.result && Number(req.result.generation || 0) < generation) store.delete(slot);
+								};
+								tx.oncomplete = resolve;
+								tx.onerror = tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+							});
+							if (_rapierPersistenceRuntime.downloadDrafts.get(draftKey) === draftGeneration) {
+								_rapierPersistenceRuntime.downloadDrafts.delete(draftKey);
+							}
+						} catch (_) {}
+					}
+				}
 				if (nativeReceipt) for (const old of nativeReceipt.older) {
 					try { await nativeReceipt.state.store.remove(old._nativeBody + '.header'); await nativeReceipt.state.store.remove(old._nativeBody + '.body'); }
 					catch (_) {   }
@@ -1286,7 +1342,7 @@ function _liveBlockEl(wrapper) {
 	return _blockSurfaceEl(wrapper);
 }
 function _enterBlockEditAtOffset(blockId, charOffset, tableCell = null) {
-	const wrapper = document.querySelector('[data-block-id="' + blockId + '"]');
+	const wrapper = _rapierBlockWrapperById(blockId);
 	if (!wrapper) return;
 	_rapierRevealSectionForWrapper(wrapper);
 	const block   = rapier.document.blocks.find(b => b.id === blockId);
@@ -1294,12 +1350,13 @@ function _enterBlockEditAtOffset(blockId, charOffset, tableCell = null) {
 	return enterBlockEdit(block, wrapper, tableCell ? {charOffset, tableCell} : {charOffset});
 }
 const _rapierWysiwygLedger = {
-	order: [], entries: new Map(), indexById: new Map(), cumulative: [0], total: 0,
+	order: [], entries: new Map(), indexById: new Map(), sums: null, total: 0,
 	pending: new Map(), raf: 0, dragging: false, observer: null, version: 0, window: null,
 	materialized: new Set(),
 	sleptChars: 0,
 };
-const _rapierCommandRuntime = Object.seal({ palette: null });
+const _rapierCommandRuntime = _rapierInitCommandRuntime();
+function _rapierInitCommandRuntime() { return Object.seal({ palette: null, label: null }); }
 const _rapierSourceRuntime = _rapierCreateSourceRuntime();
 function _rapierCreateSourceRuntime() {
 	return Object.seal({
@@ -1449,7 +1506,13 @@ function _rapierBookkeepingSteps(fromGeneration, fromRevision, allowNotesRename 
 async function _rapierConfirmDirtyTransition(options = {}) {
 	if (typeof _rapierUntouchedEdge === 'function' && _rapierUntouchedEdge()) _rapierLeaveEdgeParagraph();
 	const decisionGuard = Object.freeze(_rapierMutationStamp());
-	if (!_rapierIsDirty()) return decisionGuard;
+	if (!_rapierIsDirty()) {
+		if (typeof _rapierEnsureUnconfirmedDownloadDraft === 'function' && !await _rapierEnsureUnconfirmedDownloadDraft()) {
+			showToast('Couldn’t back up. Save first.', 'error');
+			return null;
+		}
+		return decisionGuard;
+	}
 	const choice = await rapierConfirm({
 		title: String(options.title || 'unsaved changes'),
 		message: String(options.message || 'Save your changes before continuing?'),
@@ -1800,7 +1863,8 @@ function renderToast(msg, type = 'success', action = null) {
 		const notes = _rapierNotesPart?.state;
 		notesRaising = notes?.open === true || notes?.opening === true;
 	}
-	toast.dataset.noticeView = notesRaising ? 'notes' : 'editor';
+	const drawRaising = document.body.classList.contains('rapier-draw-open') || (typeof _rapierDrawState !== 'undefined' && _rapierDrawState?.open === true);
+	toast.dataset.noticeView = drawRaising ? 'draw' : notesRaising ? 'notes' : 'editor';
 	if (typeof _rapierNoticeView === 'function') toast.dataset.noticeAt = _rapierNoticeView();
 	if (action && action.outlive === 'save-failed') toast.dataset.noticeKind = 'save-failed';
 	else if (action && action.kind) toast.dataset.noticeKind = String(action.kind);
@@ -2060,26 +2124,57 @@ function _rapierMarkdownEnvironment(index = rapier.semantic.references) {
 	return { references: Object.assign(Object.create(null), index.linkReferences), rapierWikiLinks: !!(globalThis.RapierOriginalFolderCore?.currentOriginal?.() || (typeof _rapierNotesOwnTheDocument === 'function' && _rapierNotesOwnTheDocument())) };
 }
 function _rapierBuildReferenceIndex(blocks, sourceText = null) {
-	const source = typeof sourceText === 'string' ? sourceText : _rapierMarkdownBodyFromBlocks(blocks);
-	const linkReferences = blocks?._rapierLinkReferences || globalThis.RapierImageAssets.parseAssets(source).references;
+	const preloaded = blocks?._rapierLinkReferences || null;
 	if (blocks) delete blocks._rapierLinkReferences;
-	const facts = blocks && Array.isArray(blocks._rapierFacts) ? blocks._rapierFacts : null;
-	if (facts && typeof sourceText === 'string') {
+	if (typeof sourceText === 'string') {
+		const linkReferences = preloaded || globalThis.RapierImageAssets.parseAssets(sourceText).references;
+		const facts = blocks && Array.isArray(blocks._rapierFacts) ? blocks._rapierFacts : null;
+		if (facts) {
+			const defs = new Map();
+			const abbreviationDefs = new Map();
+			for (const fact of facts) {
+				const start = Number(fact.sourceStart);
+				const end = Number(fact.sourceEnd);
+				if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || end > sourceText.length) continue;
+				const raw = sourceText.slice(start, end);
+				if (fact.kind === 'footnote-definition') {
+					const key = String(fact.normalizedKey || '');
+					if (key) defs.set(key, raw);
+				} else if (fact.kind === 'abbreviation-definition') {
+					const key = String(fact.normalizedKey || '');
+					if (key && !abbreviationDefs.has(key)) abbreviationDefs.set(key, raw);
+				}
+			}
+			return {
+				footnoteDefs: defs,
+				linkReferences,
+				abbreviationDefs: Array.from(abbreviationDefs.values()).join('\n'),
+			};
+		}
 		const defs = new Map();
 		const abbreviationDefs = new Map();
-		for (const fact of facts) {
-			const start = Number(fact.sourceStart);
-			const end = Number(fact.sourceEnd);
-			if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || end > source.length) continue;
-			const raw = source.slice(start, end);
-			if (fact.kind === 'footnote-definition') {
-				const key = String(fact.normalizedKey || '');
-				if (key) defs.set(key, raw);
-			} else if (fact.kind === 'abbreviation-definition') {
-				const key = String(fact.normalizedKey || '');
-				if (key && !abbreviationDefs.has(key)) abbreviationDefs.set(key, raw);
+		(blocks || []).forEach(b => {
+			const raw = b.raw || '';
+			if (globalThis.RapierImageAssets.isAssetBlock(raw)) return;
+			const dLines = raw.split('\n');
+			let curLabel = null, curBuf = [];
+			const flush = () => {
+				if (curLabel !== null) defs.set(curLabel, curBuf.join('\n'));
+				curLabel = null; curBuf = [];
+			};
+			for (let li = 0; li < dLines.length; li++) {
+				const dm = /^\s*\[\^([^\]\s]+)\]:/.exec(dLines[li]);
+				if (dm) { flush(); curLabel = dm[1]; curBuf = [dLines[li]]; }
+				else if (curLabel !== null) curBuf.push(dLines[li]);
 			}
-		}
+			flush();
+			let rm;
+			ABBR_DEF_RE.lastIndex = 0;
+			while ((rm = ABBR_DEF_RE.exec(raw)) !== null) {
+				const label = rm[1].trim();
+				if (!abbreviationDefs.has(label)) abbreviationDefs.set(label, rm[0]);
+			}
+		});
 		return {
 			footnoteDefs: defs,
 			linkReferences,
@@ -2087,30 +2182,185 @@ function _rapierBuildReferenceIndex(blocks, sourceText = null) {
 		};
 	}
 
+	const sem = typeof rapier === 'object' && rapier?.semantic ? rapier.semantic : null;
+	let cache = sem && sem.referenceCache;
+	if (!cache) {
+		cache = { byBlock: new WeakMap(), byRaw: new Map(), chunks: new Map() };
+		if (sem) sem.referenceCache = cache;
+	}
+	const isClosedText = text => {
+		if (!text.includes('```') && !text.includes('~~~') && !text.includes('$$') && !text.includes('\\[') && !text.includes('<')) return true;
+		if (!/(?:^|\n)[ \t>0-9.)\-+*]*(`{3,}|~{3,})|\$\$|\\\[|<(?:!--|\?|![A-Z]|!\[CDATA\[|(?:script|pre|style|textarea)\b)/i.test(text)) return true;
+		if (!/\$\$|\\\[|<(?:!--|\?|![A-Z]|!\[CDATA\[|(?:script|pre|style|textarea)\b)/i.test(text)) {
+			const fm = /^(`{3,}|~{3,})[^\n`~]*\n([\s\S]*?)\n(\1)[ \t]*$/.exec(text);
+			if (fm && !fm[2].includes(fm[1].slice(0, 3))) return true;
+		}
+		const parser = globalThis.RapierImageAssets.markdownParser(), tokens = [];
+		parser.block.parse(text + '\n\n\uE000\n\n$$\n\n\\]', parser, {}, tokens);
+		for (let ti = tokens.length - 3; ti >= 0; ti--) {
+			if (tokens[ti].type === 'inline' && tokens[ti].content === '\uE000') {
+				return ti > 0 && tokens[ti - 1].type === 'paragraph_open' && tokens[ti - 1].level === 0 &&
+					tokens[ti + 1]?.type === 'paragraph_close';
+			}
+		}
+		return false;
+	};
+	const ROW_INFO_CHARS = 16384;
+	const buildRowInfo = raw => {
+		let fnDefs = null, abbrDefs = null;
+		if ((raw.includes('[^') || raw.includes('*[')) && !globalThis.RapierImageAssets.isAssetBlock(raw)) {
+			if (raw.includes('[^')) {
+				const dLines = raw.split('\n');
+				let curLabel = null, curBuf = [];
+				const flush = () => {
+					if (curLabel !== null) (fnDefs ||= []).push([curLabel, curBuf.join('\n')]);
+					curLabel = null; curBuf = [];
+				};
+				for (let li = 0; li < dLines.length; li++) {
+					const dm = /^\s*\[\^([^\]\s]+)\]:/.exec(dLines[li]);
+					if (dm) { flush(); curLabel = dm[1]; curBuf = [dLines[li]]; }
+					else if (curLabel !== null) curBuf.push(dLines[li]);
+				}
+				flush();
+			}
+			if (raw.includes('*[')) {
+				let rm;
+				ABBR_DEF_RE.lastIndex = 0;
+				while ((rm = ABBR_DEF_RE.exec(raw)) !== null) {
+					(abbrDefs ||= []).push([rm[1].trim(), rm[0]]);
+				}
+			}
+		}
+		return {
+			hasRefSyntax: raw.includes(']:'),
+			attachesAny: /^[ \t]|^[ ]{0,3}[:~](?:[ \t]|$)/.test(raw),
+			startsList: /^(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(raw),
+			mayEndList: raw.length <= ROW_INFO_CHARS ? /(?:^|\n)(?:[ \t]|[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(raw) : /^(?:[ \t]|[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(raw) || raw.includes('\n-') || raw.includes('\n*') || raw.includes('\n+') || raw.includes('\n ') || raw.includes('\n\t') || /\n\d{1,9}[.)](?:[ \t]|$)/.test(raw),
+			closed: isClosedText(raw),
+			fnDefs,
+			abbrDefs,
+			singleRefs: undefined,
+		};
+	};
+	const rows = Array.isArray(blocks) ? blocks : [];
+	const len = rows.length;
+	const infos = new Array(len);
+	for (let i = 0; i < len; i++) {
+		const b = rows[i], raw = String(b?.raw ?? '');
+		const hit = b && typeof b === 'object' ? cache.byBlock.get(b) : null;
+		if (hit && hit.raw === raw) {
+			infos[i] = hit.info;
+			continue;
+		}
+		let info = raw.length <= ROW_INFO_CHARS ? cache.byRaw.get(raw) : undefined;
+		if (!info) {
+			info = buildRowInfo(raw);
+			if (raw.length <= ROW_INFO_CHARS) {
+				if (cache.byRaw.size >= 2048) cache.byRaw.delete(cache.byRaw.keys().next().value);
+				cache.byRaw.set(raw, info);
+			}
+		}
+		if (b && typeof b === 'object') cache.byBlock.set(b, { raw, info });
+		infos[i] = info;
+	}
 	const defs = new Map();
 	const abbreviationDefs = new Map();
-	(blocks || []).forEach(b => {
-		const raw = b.raw || '';
-		if (globalThis.RapierImageAssets.isAssetBlock(raw)) return;
-		const dLines = raw.split('\n');
-		let curLabel = null, curBuf = [];
-		const flush = () => {
-			if (curLabel !== null) defs.set(curLabel, curBuf.join('\n'));
-			curLabel = null; curBuf = [];
+	for (let i = 0; i < len; i++) {
+		const info = infos[i];
+		if (info.fnDefs) {
+			for (let j = 0; j < info.fnDefs.length; j++) defs.set(info.fnDefs[j][0], info.fnDefs[j][1]);
+		}
+		if (info.abbrDefs) {
+			for (let j = 0; j < info.abbrDefs.length; j++) {
+				const pair = info.abbrDefs[j];
+				if (!abbreviationDefs.has(pair[0])) abbreviationDefs.set(pair[0], pair[1]);
+			}
+		}
+	}
+	if (preloaded) {
+		return {
+			footnoteDefs: defs,
+			linkReferences: preloaded,
+			abbreviationDefs: Array.from(abbreviationDefs.values()).join('\n'),
 		};
-		for (let li = 0; li < dLines.length; li++) {
-			const dm = /^\s*\[\^([^\]\s]+)\]:/.exec(dLines[li]);
-			if (dm) { flush(); curLabel = dm[1]; curBuf = [dLines[li]]; }
-			else if (curLabel !== null) curBuf.push(dLines[li]);
+	}
+	const linkReferences = Object.create(null);
+	const prefix = String(rapier?.document?.markdownPrefix ?? '');
+	const tail = String(rapier?.document?.markdownTail ?? '');
+	const parseChunkRefs = text => {
+		if (!text.includes(']:')) return null;
+		if (text.length <= 32768 && cache.chunks.has(text)) return cache.chunks.get(text);
+		const refs = globalThis.RapierImageAssets.parseAssets(text).references;
+		const keys = Object.keys(refs);
+		const list = keys.length ? keys.map(k => [k, { href: refs[k].href, title: refs[k].title }]) : null;
+		if (text.length <= 32768) {
+			if (cache.chunks.size >= 256) cache.chunks.delete(cache.chunks.keys().next().value);
+			cache.chunks.set(text, list);
 		}
-		flush();
-		let rm;
-		ABBR_DEF_RE.lastIndex = 0;
-		while ((rm = ABBR_DEF_RE.exec(raw)) !== null) {
-			const label = rm[1].trim();
-			if (!abbreviationDefs.has(label)) abbreviationDefs.set(label, rm[0]);
+		return list;
+	};
+	if (len === 0) {
+		if (prefix || tail) {
+			const pairs = parseChunkRefs(prefix + tail);
+			if (pairs) for (let j = 0; j < pairs.length; j++) if (!Object.hasOwn(linkReferences, pairs[j][0])) linkReferences[pairs[j][0]] = { ...pairs[j][1] };
 		}
-	});
+	} else {
+		for (let start = 0; start < len;) {
+			let end = start;
+			let hasOpenRow = !infos[start].closed || (start === 0 && prefix !== '');
+			let hasRefCandidate = infos[start].hasRefSyntax || (start === 0 && prefix.includes(']:'));
+			let hasNoNewlineSep = false;
+			while (end + 1 < len) {
+				const nextRow = rows[end + 1];
+				const sep = typeof nextRow?.leading === 'string' ? nextRow.leading : '\n\n';
+				const sepBlank = sep === '\n\n' || /^(?:[ \t]*\r?\n){2,}$/.test(sep);
+				const nextAttaches = infos[end + 1].attachesAny || (infos[end + 1].startsList && infos[end].mayEndList);
+				let chunkClosed = !hasOpenRow;
+				if (!chunkClosed && sepBlank && !nextAttaches) {
+					const probeText = _rapierMarkdownBodyFromRows(rows.slice(start, end + 1), start === 0 ? prefix : '', '');
+					chunkClosed = isClosedText(probeText);
+				}
+				if (sepBlank && chunkClosed && !nextAttaches) break;
+				end++;
+				if (!infos[end].closed) hasOpenRow = true;
+				if (infos[end].hasRefSyntax) hasRefCandidate = true;
+				if (!sep.includes('\n')) hasNoNewlineSep = true;
+			}
+			if (end + 1 === len && tail.includes(']:')) hasRefCandidate = true;
+			const isIsolated = start === end && (start > 0 || !prefix) && (end + 1 < len || !tail);
+			if (isIsolated) {
+				const info = infos[start];
+				if (info.singleRefs === undefined) {
+					if (!info.hasRefSyntax) info.singleRefs = null;
+					else {
+						const refs = globalThis.RapierImageAssets.parseAssets(String(rows[start]?.raw ?? '')).references;
+						const keys = Object.keys(refs);
+						info.singleRefs = keys.length ? keys.map(k => [k, { href: refs[k].href, title: refs[k].title }]) : null;
+					}
+				}
+				if (info.singleRefs) {
+					for (let j = 0; j < info.singleRefs.length; j++) {
+						const [k, def] = info.singleRefs[j];
+						if (!Object.hasOwn(linkReferences, k)) linkReferences[k] = { href: def.href, title: def.title };
+					}
+				}
+			} else if (hasRefCandidate || hasNoNewlineSep || (start === 0 && prefix !== '') || (end + 1 === len && tail !== '')) {
+				const chunkText = _rapierMarkdownBodyFromRows(
+					rows.slice(start, end + 1),
+					start === 0 ? prefix : '',
+					end + 1 === len ? tail : '',
+				);
+				const pairs = parseChunkRefs(chunkText);
+				if (pairs) {
+					for (let j = 0; j < pairs.length; j++) {
+						const [k, def] = pairs[j];
+						if (!Object.hasOwn(linkReferences, k)) linkReferences[k] = { href: def.href, title: def.title };
+					}
+				}
+			}
+			start = end + 1;
+		}
+	}
 	return {
 		footnoteDefs: defs,
 		linkReferences,
@@ -2174,8 +2424,8 @@ function _rapierApplyReferenceIndex(index) {
 function _rapierReferenceNeutralRows(rows) {
 	return Array.isArray(rows) && rows.every(row => {
 		const raw = String(row?.raw ?? '');
-		return !/[\r\[<\\>]/.test(raw) && !/^\s/.test(raw) &&
-			!/^([-+*]|\d+[.)])\s|^(`{3,}|~{3,})/.test(raw) &&
+		return !/[\r<\\>$]/.test(raw) && !/(?:^|\n)[ \t]*\*?\[/.test(raw) && !/^\s/.test(raw) &&
+			!/(?:^|\n)[ \t]*(?:[-+*~:]|\d+[.)])\s|(?:^|\n)[ \t]*(?:`{3,}|~{3,})/.test(raw) &&
 			(row.leading == null || /^\n{2,}$/.test(String(row.leading).replace(/\r\n?/g, '\n')));
 	});
 }
@@ -2309,7 +2559,7 @@ function _rapierRerenderBlocks(blocks, includes) {
 	blocks.forEach(function (block) {
 		if (!includes(block)) return;
 		block.rendered = null;
-		const wrapper = document.querySelector('.block-wrapper[data-block-id="' + block.id + '"]');
+		const wrapper = _rapierBlockWrapperById(block.id);
 		if (!wrapper || wrapper._rapierUnrendered) return;
 		if (_rapierProjectionRefreshBlocked(wrapper)) {
 			_rapierDeferProjectionRefresh(block.id);
@@ -2661,7 +2911,7 @@ function _rapierNormalizeReadProjectionText(root) {
 			const end = run.index + run[0].length;
 			for (let cut = run.index + chunk; cut < end; cut += chunk) {
 				if (text.charCodeAt(cut - 1) > 127 || text.charCodeAt(cut) > 127) {
-					graphemes ||= new Intl.Segmenter(undefined, {granularity: 'grapheme'}).segment(text);
+					graphemes ||= _rapierSegmenter('grapheme').segment(text);
 					const cluster = graphemes.containing(cut);
 					if (cluster.index < cut) cut = cluster.index + cluster.segment.length;
 					if (cut >= end) break;
@@ -2822,7 +3072,7 @@ function _rapierShapeRenderedTables(root) {
 	const host = root.closest && root.closest('.block-wrapper');
 	const block = host && _rapierBoundBlock(host);
 	if (block) _rapierTableWidths(root, block.raw);
-	const number = /^[(\-+\u2212]?[$\u20ac\u00a3\u00a5\u20b9]?\s?\d[\d,.\u00a0\u202f ]*(?:%|[kKmMbB]n?)?\)?$/;
+	const number = /^[(\-+\u2212]?[$\u20ac\u00a3\u00a5\u20b9]?\s?[\d\u0660-\u0669\u06f0-\u06f9][\d\u0660-\u0669\u06f0-\u06f9,.\u066b\u066c\u00a0\u202f ]*(?:[%\u066a]|[kKmMbB]n?)?\)?$/;
 	root.querySelectorAll('table').forEach(table => {
 		const rows = Array.from(table.rows || []);
 		if (rows.length >= 2) {
@@ -2854,7 +3104,7 @@ function _rapierEnhanceRenderedContent(root) {
 	_rapierWillPlateDecorate(root);
 	_rapierShapeRenderedTables(root);
 	root.querySelectorAll('img').forEach((image, index) => {
-		image.loading = 'lazy';
+		if (image.dataset.rapierAssetState !== 'ready') image.loading = 'lazy';
 		image.decoding = 'async';
 		image.dataset.rapierImageIndex = String(index);
 		image.draggable = false;
@@ -3386,7 +3636,8 @@ async function splitMarkdownBlocksAsync(markdown, options = null) {
 	for (let attempt = 0; attempt < 2; attempt++) {
 		try {
 			const twoPhase = !plainText && options?.twoPhase === true && projection.source.length >= _RAPIER_TWO_PHASE_SPLIT_CHARS;
-			const split = await _splitMarkdownBlocksViaWorker(projection.source, null, {plainText, references: projection.references, twoPhase, signal: options?.signal});
+			const mergedReferences = options?.references ? Object.assign(Object.create(null), options.references, projection.references) : projection.references;
+			const split = await _splitMarkdownBlocksViaWorker(projection.source, null, {plainText, references: mergedReferences, twoPhase, signal: options?.signal});
 			try { performance.mark('rapier:load:worker', { detail: split?.blocks?._rapierProjectionMetrics?.timing || null }); } catch (_) { _rapierLoadMark('worker'); }
 			const parsed = _rapierRestoreImageDefinitionParse(split, projection, admitted, plainText);
 			if (!plainText) globalThis.RapierRenderMarkdown.mergeHtmlObjectBlocks(parsed.blocks, parsed.source);
@@ -3448,8 +3699,12 @@ function _rapierMarkDocumentChecksStale() {
 }
 
 function _rapierPublishDocumentChecks(sourceText) {
-	const source = String(sourceText == null ? '' : sourceText);
-	const issues = _rapierBuildDocumentIssues(rapier.semantic.facts, source, _rapierLineStartOffsets(source)).map(issue => Object.freeze({
+	const store = typeof rapier === 'object' ? rapier.document?.source : null;
+	const source = sourceText == null ? (store && typeof store.read === 'function' ? store.read() : '') : String(sourceText);
+	const lineStarts = store && typeof store.lineStarts === 'function' && (sourceText == null || store.read() === source)
+		? store.lineStarts()
+		: _rapierLineStartOffsets(source);
+	const issues = _rapierBuildDocumentIssues(rapier.semantic.facts, source, lineStarts).map(issue => Object.freeze({
 		...issue,
 		documentAuthority: String(rapier.identity.authority || ''),
 		documentRevision: Number(rapier.revision.settled || 0),
@@ -3490,6 +3745,7 @@ function _rapierResetSemanticFacts(state = 'inactive') {
 	if (typeof rapier === 'undefined') return;
 	rapier.semantic.facts = [];
 	rapier.semantic.index = null;
+	if (rapier.semantic.referenceCache) rapier.semantic.referenceCache.factBase = null;
 	_rapierSemanticRuntime.excerptCandidate = null;
 	rapier.semantic.factState = state;
 	rapier.semantic.factAuthority = '';
@@ -3516,57 +3772,308 @@ function _rapierCurrentBodyBlockSpans(blockIds = null) {
 	const blocks = Array.isArray(rapier.document.blocks) ? rapier.document.blocks : [];
 	const prefix = String(rapier.document.markdownPrefix ?? '').length;
 	const wanted = blockIds == null ? null : new Set(Array.from(blockIds, Number));
-	if (wanted && !wanted.size) return [];
 	let cache = rapier.document.bodySpans;
 	if (!cache || cache.blocks !== blocks || cache.length !== blocks.length || cache.prefix !== prefix) {
-		const spans = [], ids = [], byId = new Map();
-		let indexed = 0, valid = 0, snapshot = null;
+		let cap = Math.max(16, 1 << (32 - Math.clz32(Math.max(1, blocks.length))));
+		let bit = new Float64Array(cap + 1), weights = new Float64Array(cap);
+		let lead = new Int32Array(cap), rawLen = new Int32Array(cap), spanGen = new Uint32Array(cap);
+		const refs = [], spans = [], ids = [], byId = new Map();
+		let size = blocks.length, topBit = size > 1 ? (1 << (31 - Math.clz32(size - 1))) : 1;
+		let filled = 0, totalFilled = 0, indexed = 0, gen = 1, snapshot = null;
+		const grow = needed => {
+			if (needed <= cap) return;
+			let next = cap;
+			while (next < needed) next <<= 1;
+			const nBit = new Float64Array(next + 1), nWeights = new Float64Array(next);
+			const nLead = new Int32Array(next), nRaw = new Int32Array(next), nGen = new Uint32Array(next);
+			nBit.set(bit); nWeights.set(weights); nLead.set(lead); nRaw.set(rawLen); nGen.set(spanGen);
+			bit = nBit; weights = nWeights; lead = nLead; rawLen = nRaw; spanGen = nGen;
+			cap = next;
+		};
+		const setSlot = (i, l, r) => {
+			lead[i] = l;
+			rawLen[i] = r;
+			const w = l + r, delta = w - weights[i];
+			if (!delta) return false;
+			weights[i] = w;
+			totalFilled += delta;
+			for (let k = i + 1; k <= size; k += k & -k) bit[k] += delta;
+			return true;
+		};
+		const bitPrefix = count => {
+			let sum = 0;
+			for (let k = count; k > 0; k &= k - 1) sum += bit[k];
+			return sum;
+		};
+		const rebuildBit = () => {
+			grow(size);
+			bit.fill(0, 0, size + 1);
+			let sum = 0;
+			for (let i = 0; i < size; i++) {
+				const w = i < filled ? lead[i] + rawLen[i] : 0;
+				weights[i] = w;
+				sum += w;
+				const idx = i + 1;
+				bit[idx] += w;
+				const parent = idx + (idx & -idx);
+				if (parent <= size) bit[parent] += bit[idx];
+			}
+			totalFilled = sum;
+			topBit = size > 1 ? (1 << (31 - Math.clz32(size - 1))) : 1;
+		};
+		const ensureIndexed = limit => {
+			const stop = Math.min(blocks.length, limit);
+			if (ids.length > blocks.length) {
+				for (let i = blocks.length; i < ids.length; i++) {
+					if (byId.get(ids[i]) === i) byId.delete(ids[i]);
+				}
+				ids.length = blocks.length;
+			}
+			while (indexed < stop) {
+				const id = ids[indexed] = Number(blocks[indexed].id);
+				if (!byId.has(id)) byId.set(id, indexed);
+				indexed++;
+			}
+		};
+		const ensureThrough = last => {
+			const target = Math.min(blocks.length - 1, last);
+			if (target < filled) return;
+			grow(blocks.length);
+			while (filled <= target) {
+				const i = filled, b = blocks[i];
+				if (indexed === i) {
+					const id = ids[i] = Number(b.id);
+					if (!byId.has(id)) byId.set(id, i);
+					indexed = i + 1;
+				}
+				const l = i ? String(b.leading ?? '\n\n').length : 0;
+				const r = String(b.raw || '').length;
+				refs[i] = b;
+				setSlot(i, l, r);
+				spanGen[i] = 0;
+				filled++;
+			}
+		};
+		const spanAt = index => {
+			if (index < 0 || index >= blocks.length) return undefined;
+			ensureThrough(index);
+			if (spanGen[index] === gen && spans[index]?.id === blocks[index].id) return spans[index];
+			const end = prefix + bitPrefix(index + 1);
+			const s = Object.freeze({id: blocks[index].id, start: end - rawLen[index], end});
+			spans[index] = s;
+			spanGen[index] = gen;
+			return s;
+		};
+		const syncRange = (startIndex, beforeCount, afterCount) => {
+			const newSize = blocks.length;
+			const at = Math.max(0, Math.min(newSize, Number(startIndex) || 0));
+			const delta = afterCount - beforeCount;
+			if (at < indexed) {
+				if (delta === 0) {
+					const stopIdx = Math.min(indexed, at + afterCount);
+					for (let k = at; k < stopIdx; k++) {
+						const oldId = ids[k], newId = Number(blocks[k].id);
+						if (oldId !== newId) {
+							if (byId.get(oldId) === k) byId.delete(oldId);
+							ids[k] = newId;
+							if (!byId.has(newId) || byId.get(newId) > k) byId.set(newId, k);
+						}
+					}
+				} else {
+					const delStop = Math.min(indexed, at + beforeCount);
+					for (let k = at; k < delStop; k++) {
+						if (byId.get(ids[k]) === k) byId.delete(ids[k]);
+					}
+					if (at + beforeCount <= indexed) {
+						const insIds = new Array(afterCount);
+						for (let k = 0; k < afterCount; k++) insIds[k] = Number(blocks[at + k].id);
+						ids.splice(at, beforeCount, ...insIds);
+						indexed = Math.min(newSize, indexed + delta);
+						for (let k = at; k < indexed; k++) byId.set(ids[k], k);
+					} else {
+						ids.length = at;
+						indexed = at;
+					}
+				}
+			}
+			if (delta === 0 && newSize === size) {
+				const stop = Math.min(filled, at + afterCount + 1);
+				let changed = false;
+				for (let i = at; i < stop; i++) {
+					const b = blocks[i];
+					const l = i ? String(b.leading ?? '\n\n').length : 0;
+					const r = i < at + afterCount ? String(b.raw || '').length : rawLen[i];
+					if (refs[i] !== b) { refs[i] = b; spanGen[i] = 0; }
+					if (setSlot(i, l, r)) changed = true;
+				}
+				if (changed) gen++;
+				cache.length = newSize;
+				snapshot = null;
+				return;
+			}
+			grow(newSize);
+			if (at < filled) {
+				if (at + beforeCount <= filled) {
+					const oldFilled = filled, nextFilled = oldFilled + delta;
+					if (delta > 0) {
+						lead.copyWithin(at + afterCount, at + beforeCount, oldFilled);
+						rawLen.copyWithin(at + afterCount, at + beforeCount, oldFilled);
+					} else {
+						lead.copyWithin(at + afterCount, at + beforeCount, oldFilled);
+						rawLen.copyWithin(at + afterCount, at + beforeCount, oldFilled);
+					}
+					refs.splice(at, beforeCount, ...new Array(afterCount));
+					filled = nextFilled;
+					refs.length = filled;
+					ensureIndexed(filled);
+					for (let i = at; i < at + afterCount; i++) {
+						const b = blocks[i];
+						refs[i] = b;
+						lead[i] = i ? String(b.leading ?? '\n\n').length : 0;
+						rawLen[i] = String(b.raw || '').length;
+					}
+					if (at + afterCount < filled) {
+						const sIdx = at + afterCount;
+						lead[sIdx] = sIdx ? String(blocks[sIdx].leading ?? '\n\n').length : 0;
+					}
+				} else {
+					filled = at;
+					refs.length = at;
+				}
+			}
+			size = newSize;
+			cache.length = newSize;
+			rebuildBit();
+			gen++;
+			snapshot = null;
+		};
 		cache = rapier.document.bodySpans = {
 			blocks, prefix, length: blocks.length,
+			invalidateRange(startIndex, count) {
+				const newSize = blocks.length, delta = newSize - size;
+				const afterCount = Math.max(0, Number(count) || 0);
+				const beforeCount = afterCount - delta;
+				if (beforeCount < 0) {
+					this.invalidateFrom(startIndex);
+					return;
+				}
+				syncRange(startIndex, beforeCount, afterCount);
+			},
 			invalidateFrom(index) {
-				valid = Math.min(valid, index); indexed = Math.min(indexed, index);
-				this.length = blocks.length; snapshot = null;
+				const at = Math.max(0, Number(index) || 0);
+				const newSize = blocks.length, delta = newSize - size;
+				if (delta > 0 && at <= filled && (at === filled || refs[at] === blocks[at + delta])) {
+					syncRange(at, 0, delta);
+					return;
+				}
+				if (delta < 0 && at - delta <= filled && (at - delta === filled || refs[at - delta] === blocks[at])) {
+					syncRange(at, -delta, 0);
+					return;
+				}
+				if (indexed > at) {
+					for (let k = at; k < ids.length; k++) {
+						if (byId.get(ids[k]) === k) byId.delete(ids[k]);
+					}
+					ids.length = at;
+					indexed = at;
+				}
+				const nextFilled = Math.min(filled, at, newSize);
+				if (newSize !== size) {
+					filled = nextFilled;
+					refs.length = filled;
+					size = newSize;
+					this.length = newSize;
+					rebuildBit();
+				} else if (nextFilled < filled) {
+					if ((filled - nextFilled) * 16 <= size) {
+						for (let i = nextFilled; i < filled; i++) setSlot(i, 0, 0);
+						filled = nextFilled;
+						refs.length = filled;
+					} else {
+						filled = nextFilled;
+						refs.length = filled;
+						rebuildBit();
+					}
+				}
+				gen++;
+				snapshot = null;
 			},
 			invalidateBlock(id) {
-				const index = byId.get(Number(id));
-				if (index == null || index >= valid) return;
-				const block = blocks[index], span = spans[index];
-				const start = index ? spans[index - 1].end + String(block.leading ?? '\n\n').length : prefix;
-				if (span.id === block.id && span.start === start && span.end === start + String(block.raw || '').length) return;
-				valid = index; snapshot = null;
+				const numId = Number(id);
+				const index = byId.get(numId);
+				if (index == null || index >= filled) return;
+				const b = blocks[index];
+				if (!b || Number(b.id) !== numId) return;
+				const l = index ? String(b.leading ?? '\n\n').length : 0;
+				const r = String(b.raw || '').length;
+				if (refs[index] === b && lead[index] === l && rawLen[index] === r) return;
+				refs[index] = b;
+				spanGen[index] = 0;
+				if (setSlot(index, l, r)) gen++;
+				snapshot = null;
 			},
 			read(requested) {
-				if (indexed !== blocks.length || ids.length !== blocks.length) {
-					for (let index = indexed; index < ids.length; index++) {
-						if (byId.get(ids[index]) === index) byId.delete(ids[index]);
-					}
-					ids.length = blocks.length;
-					for (; indexed < blocks.length; indexed++) {
-						const id = ids[indexed] = Number(blocks[indexed].id);
-						if (!byId.has(id)) byId.set(id, indexed);
-					}
+				if (requested) {
+					ensureIndexed(blocks.length);
+					const indices = Array.from(requested, id => byId.get(id)).filter(index => index != null).sort((a, b) => a - b);
+					if (!indices.length) return Object.freeze([]);
+					ensureThrough(indices[indices.length - 1]);
+					return Object.freeze(indices.map(index => spanAt(index)));
 				}
-				const indices = requested && Array.from(requested, id => byId.get(id)).filter(index => index != null).sort((a, b) => a - b);
-				const last = indices ? indices.at(-1) ?? -1 : blocks.length - 1;
-				let cursor = valid ? spans[valid - 1].end : prefix;
-				for (; valid <= last; valid++) {
-					const block = blocks[valid];
-					if (valid) cursor += String(block.leading ?? '\n\n').length;
+				if (snapshot) return snapshot;
+				const n = blocks.length;
+				ensureThrough(n - 1);
+				let cursor = prefix;
+				for (let i = 0; i < n; i++) {
+					cursor += lead[i];
 					const start = cursor;
-					cursor += String(block.raw || '').length;
-					spans[valid] = Object.freeze({id: block.id, start, end: cursor});
+					cursor += rawLen[i];
+					const cur = spans[i];
+					if (!cur || cur.id !== blocks[i].id || cur.start !== start || cur.end !== cursor) {
+						spans[i] = Object.freeze({id: blocks[i].id, start, end: cursor});
+					}
+					spanGen[i] = gen;
 				}
-				if (indices) return Object.freeze(indices.map(index => spans[index]));
-				return snapshot ||= Object.freeze(spans.slice(0, blocks.length));
+				return snapshot = Object.freeze(spans.slice(0, n));
+			},
+			through(last) {
+				return spanAt(last);
+			},
+			atOffset(targetOffset) {
+				const n = blocks.length;
+				if (!n) return null;
+				const target = Math.max(0, Number(targetOffset) || 0);
+				while (filled < n && prefix + totalFilled < target) ensureThrough(filled);
+				if (!filled) ensureThrough(0);
+				const rel = target - prefix;
+				let idx = 0, acc = 0;
+				if (rel > 0) {
+					for (let step = topBit; step > 0; step >>= 1) {
+						const next = idx + step;
+						if (next < filled && acc + bit[next] < rel) {
+							idx = next;
+							acc += bit[next];
+						}
+					}
+				}
+				const end = prefix + acc + lead[idx] + rawLen[idx];
+				const start = end - rawLen[idx];
+				let s = spans[idx];
+				if (!s || spanGen[idx] !== gen || s.id !== blocks[idx].id || s.start !== start || s.end !== end) {
+					s = spans[idx] = Object.freeze({id: blocks[idx].id, start, end});
+					spanGen[idx] = gen;
+				}
+				return {index: idx, span: s};
 			},
 		};
 	}
+	if (wanted && !wanted.size) return [];
 	return cache.read(wanted);
 }
 
 /* RAPIER_SOURCE_FACT_INDEX_MODULE */
 
-function _rapierPublishSemanticFacts(facts, bodyOffset = 0, rebindToCurrentBlocks = false, sourceText = null) {
+function _rapierPublishSemanticFacts(facts, bodyOffset = 0, rebindToCurrentBlocks = false, sourceText = null, complete = false) {
 	const offset = Math.max(0, Number(bodyOffset) || 0);
 	const spans = rebindToCurrentBlocks ? _rapierCurrentBodyBlockSpans() : null;
 	const next = [];
@@ -3608,6 +4115,18 @@ function _rapierPublishSemanticFacts(facts, bodyOffset = 0, rebindToCurrentBlock
 	rapier.semantic.factRevision = Number(rapier.revision.settled || 0);
 	rapier.semantic.factGeneration = Number(rapier.revision.generation || 0);
 	_rapierPublishDocumentChecks(sourceText == null ? _rapierGetCanonicalText() : sourceText);
+	const store = rapier.document?.source;
+	if (!complete) {
+		if (rapier.semantic.referenceCache) rapier.semantic.referenceCache.factBase = null;
+	} else if (store && typeof store.view === 'function') {
+		(rapier.semantic.referenceCache ||= { byBlock: new WeakMap(), byRaw: new Map(), chunks: new Map() }).factBase = {
+			authority: rapier.semantic.factAuthority,
+			view: store.view(),
+			bodyOffset: offset,
+			facts: rapier.semantic.facts,
+			references: rapier.semantic.references,
+		};
+	}
 	requestAnimationFrame(() => { if (typeof refreshFormatToolbar === 'function') refreshFormatToolbar(); });
 	return rapier.semantic.facts;
 }
@@ -3633,19 +4152,141 @@ function _rapierScheduleSemanticFactRefresh() {
 
 		const admitted = await _rapierWithSettledExternalDocument(() => {
 			if (!current()) return null;
-			return _rapierGetCanonicalText();
+			_rapierSettlePendingDocumentChange();
+			const store = rapier.document?.source;
+			return store && typeof store.view === 'function' && typeof store.readSlice === 'function'
+				? { store, view: store.view(), text: null }
+				: { store: null, view: null, text: _rapierGetCanonicalText() };
 		}, { quiet: true, passive: true });
 		if (!admitted.settled || admitted.value == null || !current()) return;
 		rapier.semantic.factState = 'scanning';
 		rapier.semantic.checkState = 'scanning';
 		_rapierRefreshDocumentCheckUI();
-		const canonical = admitted.value;
+		const { store, view: nextView } = admitted.value, base = rapier.semantic.referenceCache?.factBase || null;
+		const sameStoreLineage = Boolean(base?.view?.spans?.length && nextView?.spans?.length &&
+			(base.view.spans[0][0] === nextView.spans[0][0] || base.view.spans.at(-1)[0] === nextView.spans.at(-1)[0]));
+		if (base && store && nextView && base.view && sameStoreLineage && base.authority === String(rapier.identity.authority || '')) {
+			const sliceView = (v, from, to) => {
+				if (to <= from) return '';
+				let out = '', at = 0;
+				for (let i = 0; i < v.spans.length && at < to; i++) {
+					const [buf, s, c] = v.spans[i], lo = Math.max(at, from), hi = Math.min(at + c, to);
+					if (lo < hi) out += buf.slice(s + lo - at, s + hi - at);
+					at += c;
+				}
+				return out;
+			};
+			const isClosed = text => {
+				if (!text || (!text.includes('```') && !text.includes('~~~') && !text.includes('$$') && !text.includes('\\[') && !text.includes('<'))) return true;
+				if (!/(?:^|\r|\n)[ \t>0-9.)\-+*]*(`{3,}|~{3,})|\$\$|\\\[|<(?:!--|\?|![A-Z]|!\[CDATA\[|(?:script|pre|style|textarea|svg|math|details)\b)/i.test(text)) return true;
+				const p = globalThis.RapierImageAssets?.markdownParser?.(), toks = [];
+				if (!p) return false;
+				p.block.parse(text + '\n\n\uE000\n\n$$\n\n\\]', p, {}, toks);
+				for (let ti = toks.length - 3; ti >= 0; ti--) if (toks[ti].type === 'inline' && toks[ti].content === '\uE000') return ti > 0 && toks[ti - 1].type === 'paragraph_open' && toks[ti - 1].level === 0 && toks[ti + 1]?.type === 'paragraph_close';
+				return false;
+			};
+			const mayReach = text => Boolean(text) && (text.includes(']:') || text.includes('*[') || /^[ ]{0,3}#{1,6}(?:[ \t\r]|$)|^[ ]{0,3}(?:=+|-+)[ \t\r]*$/m.test(text) || !isClosed(text));
+			const change = nextView === base.view ? { start: base.bodyOffset, removed: 0, inserted: '' } : nextView.changeFrom(base.view);
+			const fmSafe = base.bodyOffset > 0 ? change.start > base.bodyOffset : !(change.start < 4 && /^(?:---|\+\+\+)/.test(store.readSlice(0, 16)));
+			if (fmSafe) {
+				const docLen = store.length, delta = change.inserted.length - change.removed, newEnd = change.start + change.inserted.length, reach = 32768;
+				const contRe = /^(?:[ \t\r\n>:|]|[-*+](?:[ \t\r\n]|$)|\d{1,9}[.)](?:[ \t\r\n]|$))/;
+				const blankBefore = (str, idx) => /(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)$/.test(str.slice(Math.max(0, idx - 64), idx));
+				const lo = Math.max(base.bodyOffset, change.start - reach), leftStr = store.readSlice(lo, Math.min(docLen, change.start + 32));
+				let nwStart = -1;
+				for (let rel = change.start - lo; rel > 0; rel--) {
+					const ch = leftStr.charCodeAt(rel - 1);
+					if ((ch === 10 || ch === 13) && lo + rel < change.start && blankBefore(leftStr, rel) && !contRe.test(leftStr.slice(rel, rel + 16))) { nwStart = lo + rel; break; }
+				}
+				if (nwStart < 0 && lo === base.bodyOffset) nwStart = base.bodyOffset;
+				const hi = Math.min(docLen, newEnd + reach), rBase = Math.max(base.bodyOffset, newEnd - 2), rightStr = store.readSlice(rBase, Math.min(docLen, hi + 32));
+				let nwEnd = -1;
+				for (let rel = newEnd - rBase + 1; rel <= hi - rBase; rel++) {
+					const ch = rightStr.charCodeAt(rel - 1);
+					if ((ch === 10 || ch === 13) && blankBefore(rightStr, rel) && (!rightStr.slice(rel, rel + 16).length || !contRe.test(rightStr.slice(rel, rel + 16)))) {
+						let trim = rel;
+						while (trim > newEnd - rBase && /[ \t\r\n]/.test(rightStr[trim - 1])) trim--;
+						nwEnd = rBase + trim; break;
+					}
+				}
+				if (nwEnd < 0 && hi === docLen) nwEnd = docLen;
+				if (nwStart >= base.bodyOffset && nwEnd >= nwStart) {
+					let owStart = nwStart, owEnd = nwEnd - delta, priorReach = false;
+					for (const f of base.facts) {
+						if (f && f.kind === 'fence' && f.evidence?.closed && f.sourceEnd - f.sourceStart <= reach && f.sourceStart < owEnd && f.sourceEnd > owStart) {
+							if (f.sourceStart < owStart) { owStart = f.sourceStart; nwStart = owStart; }
+							if (f.sourceEnd > owEnd) { owEnd = f.sourceEnd; nwEnd = owEnd + delta; }
+						}
+					}
+					for (const f of base.facts) {
+						if (!f || f.kind === 'frontmatter' || f.sourceEnd <= owStart || f.sourceStart >= owEnd) continue;
+						if (f.sourceStart < owStart || f.sourceEnd > owEnd || f.kind === 'heading' || f.kind === 'link-definition' || f.kind === 'footnote-definition' || f.kind === 'abbreviation-definition' || (f.kind === 'fence' && !f.evidence?.closed)) { priorReach = true; break; }
+					}
+					const oldSlice = priorReach ? '' : sliceView(base.view, owStart, owEnd), newSlice = priorReach ? '' : store.readSlice(nwStart, nwEnd);
+					const htmlHaz = /<!--|-->|<\/?(?:pre|script|style|textarea|svg|math|details)\b|\$\$/i;
+					if (!priorReach && !htmlHaz.test(oldSlice) && !htmlHaz.test(newSlice) && !mayReach(oldSlice) && !mayReach(newSlice)) {
+						const abbr = String(base.references?.abbreviationDefs || '');
+						let rawLocal = [];
+						if (abbr || _rapierBodyMayProduceSemanticFacts(newSlice, null)) {
+							let lp;
+							try { lp = await splitMarkdownBlocksAsync(abbr ? newSlice + '\n\n' + abbr : newSlice, { references: base.references?.linkReferences }); }
+							catch (_) { if (current()) { rapier.semantic.factState = 'unsupported'; _rapierResetDocumentChecks('unsupported'); } return; }
+							if (!current()) return;
+							rawLocal = (lp._rapierFacts || []).filter(f => f && Number(f.sourceEnd) <= newSlice.length);
+						}
+						const rebind = Boolean(rapier.revision.liveSourceDirty) && delta !== 0;
+						const spans = rawLocal.length || rebind ? _rapierCurrentBodyBlockSpans() : null;
+						const ownerFor = (cs, ce) => {
+							if (!spans || !spans.length) return null;
+							const ls = cs - base.bodyOffset, le = ce - base.bodyOffset;
+							let l = 0, h = spans.length;
+							while (l < h) { const m = (l + h) >>> 1; if (ls > spans[m].end || (ls === spans[m].end && le > spans[m].end)) l = m + 1; else h = m; }
+							const o = spans[l];
+							return o && ls >= o.start && le <= o.end && Number.isSafeInteger(o.id) ? o.id : null;
+						};
+						const shiftEv = (ev, d) => {
+							if (!d || !ev || (!Number.isSafeInteger(ev.openingStart) && !Number.isSafeInteger(ev.openingEnd))) return ev;
+							const cp = { ...ev };
+							if (Number.isSafeInteger(cp.openingStart)) cp.openingStart += d;
+							if (Number.isSafeInteger(cp.openingEnd)) cp.openingEnd += d;
+							return Object.freeze(cp);
+						};
+						const merged = [];
+						for (const f of base.facts) if (f && (f.kind === 'frontmatter' || f.sourceEnd <= owStart)) merged.push(f);
+						for (const f of rawLocal) {
+							const cs = Number(f.sourceStart) + nwStart, ce = Number(f.sourceEnd) + nwStart;
+							if (!Number.isFinite(cs) || !Number.isFinite(ce) || cs < base.bodyOffset || ce < cs) continue;
+							const { spanIndex: _ps, ...pub } = f;
+							merged.push(Object.freeze({ ...pub, blockId: ownerFor(cs, ce), sourceStart: cs, sourceEnd: ce, evidence: shiftEv(Object.freeze({ ...(f.evidence || {}) }), nwStart - base.bodyOffset) }));
+						}
+						for (const f of base.facts) {
+							if (!f || f.kind === 'frontmatter' || f.sourceStart < owEnd) continue;
+							if (!delta && !rebind) { merged.push(f); continue; }
+							const cs = f.sourceStart + delta, ce = f.sourceEnd + delta;
+							merged.push(Object.freeze({ ...f, ...(rebind ? { blockId: ownerFor(cs, ce) } : {}), sourceStart: cs, sourceEnd: ce, evidence: shiftEv(f.evidence, delta) }));
+						}
+						merged.sort((a, b) => a.sourceStart - b.sourceStart || a.sourceEnd - b.sourceEnd);
+						rapier.semantic.facts = Object.freeze(merged);
+						rapier.semantic.index = _rapierBuildSemanticFactIndex(rapier.semantic.facts);
+						rapier.semantic.factState = 'current';
+						rapier.semantic.factAuthority = String(rapier.identity.authority || '');
+						rapier.semantic.factRevision = Number(rapier.revision.settled || 0);
+						rapier.semantic.factGeneration = Number(rapier.revision.generation || 0);
+						_rapierPublishDocumentChecks(null);
+						(rapier.semantic.referenceCache ||= { byBlock: new WeakMap(), byRaw: new Map(), chunks: new Map() }).factBase = { authority: rapier.semantic.factAuthority, view: store.view(), bodyOffset: base.bodyOffset, facts: rapier.semantic.facts, references: rapier.semantic.references };
+						requestAnimationFrame(() => { if (typeof refreshFormatToolbar === 'function') refreshFormatToolbar(); });
+						return;
+					}
+				}
+			}
+		}
+		const canonical = admitted.value.text == null ? _rapierGetCanonicalText() : admitted.value.text;
 		const parts = _rapierSplitOpeningFrontmatter(canonical);
 		const priorFacts = Array.isArray(rapier.semantic.facts) ? rapier.semantic.facts : [];
 		const priorBodyFacts = priorFacts.filter(fact => fact && fact.kind !== 'frontmatter');
 		if (!priorBodyFacts.length && !_rapierBodyMayProduceSemanticFacts(parts.body, priorFacts)) {
 			if (!current()) return;
-			_rapierPublishSemanticFacts([], parts.bodyOffset, true, canonical);
+			_rapierPublishSemanticFacts([], parts.bodyOffset, true, canonical, true);
 			return;
 		}
 		let parsed;
@@ -3661,7 +4302,7 @@ function _rapierScheduleSemanticFactRefresh() {
 		const previousReferenceRevision = rapier.semantic.referenceRevision;
 		const referenceIndex = _rapierBuildReferenceIndex(parsed, parts.body);
 		_rapierApplyReferenceIndex(referenceIndex);
-		_rapierPublishSemanticFacts(parsed._rapierFacts, parts.bodyOffset, true, canonical);
+		_rapierPublishSemanticFacts(parsed._rapierFacts, parts.bodyOffset, true, canonical, true);
 		if (previousReferenceRevision !== rapier.semantic.referenceRevision) {
 			_rapierRefreshReferenceConsumers(new Set());
 			assignHeadingSlugs();
@@ -3814,6 +4455,7 @@ function _rapierInitialDocument() {
 		filename: 'untitled.md',
 		docKind: 'markdown',
 		codeLang: '',
+		codeName: '',
 		frontmatter: null,
 		markdownPrefix: '',
 		markdownTail: '',
@@ -3880,8 +4522,9 @@ const rapier = {
 		},
 		async undoAct(target) {
 			if (_rapierReadOnlyBlocked()) return {outcome: 'refused', reason: 'read_only'};
-			const draw = _rapierDrawPart?.state, drawing = target?.drawingActId != null && draw
-				? {session: draw.session, selective: true, entry: draw.undoStack.find(entry =>
+			const draw = _rapierDrawPart?.state, drawEntries = draw ? (typeof RapierLedger !== 'undefined' && draw.ledger ? RapierLedger.drawingUndoEntries(draw) : (draw.undoStack || [])) : [];
+			const drawing = target?.drawingActId != null && draw
+				? {session: draw.session, selective: true, entry: drawEntries.find(entry =>
 					(entry.agent?.transactionId || entry.act?.id) === target.drawingActId)} : null;
 			if (target?.drawingActId != null && (!drawing?.entry || (target.session != null && target.session !== drawing.session))) {
 				return {outcome: 'conflict', reason: 'act_unavailable'};
@@ -3939,6 +4582,7 @@ const rapier = {
 		facts: Object.freeze([]),
 		index: null,
 		references: Object.seal(_rapierEmptyReferenceIndex()),
+		referenceCache: null,
 		referenceRevision: 0,
 		referenceDelta: Object.freeze({
 			changed: false, footnotes: false, links: false, abbreviations: false,
@@ -4129,7 +4773,7 @@ function rapierHolds(reason) { return rapier.access.holds[reason] === true; }
 
 function rapierSetReadOnly(enabled) {
 
-	const h = rapier.access.holds, reason = h.host ? 'host' : h['notes-folder'] ? 'notes-folder'
+	const h = rapier.access.holds, reason = h.host ? 'host' : h['notes-folder'] ? 'notes-folder' : h.icloud ? 'icloud'
 		: h['other-window'] && !_rapierNotesOwnTheDocument() ? 'other-window' : enabled ? 'preference' : 'yes', next = reason !== 'yes';
 	if (next && !rapier.access.readOnly) {
 		_leaveOtherEditingBlocks(null);
@@ -4171,8 +4815,11 @@ function _rapierRawIsBlank(raw) { const text = String(raw == null ? '' : raw).tr
 function _rapierEmptyParagraphRaw(count) { return count > 1 ? '&nbsp;' : ''; }
 
 function _reassignOrderForRange(startIndex, count) {
-	rapier.document.bodySpans?.invalidateFrom(startIndex);
-	if (count <= 0) return;
+	if (count <= 0) {
+		if (rapier.document.bodySpans?.invalidateRange) rapier.document.bodySpans.invalidateRange(startIndex, 0);
+		else rapier.document.bodySpans?.invalidateFrom(startIndex);
+		return;
+	}
 	const before = rapier.document.blocks[startIndex - 1];
 	const after  = rapier.document.blocks[startIndex + count];
 	const lo = (before && typeof before.order === 'number') ? before.order : 0;
@@ -4189,6 +4836,8 @@ function _reassignOrderForRange(startIndex, count) {
 			b.leading = _rapierBlockSeparator();
 		}
 	}
+	if (rapier.document.bodySpans?.invalidateRange) rapier.document.bodySpans.invalidateRange(startIndex, count);
+	else rapier.document.bodySpans?.invalidateFrom(startIndex);
 }
 
 
@@ -4548,10 +5197,36 @@ function createTurndown() {
 	});
 	turndown.addRule('definitionList', {
 		filter: ['dl'],
-		replacement: (_content, node) => '\n\n' + globalThis.RapierMarkdownSpec.definitionList(Array.from(node.children || [], child =>
-			child.nodeName === 'DT' ? {term: child._rapierDefMd ?? ''}
-				: child.nodeName === 'DD' ? {definition: child._rapierDefMd ?? ''} : {})
-			.filter(part => part.term != null || part.definition != null)) + '\n\n',
+		replacement: (_content, node) => {
+			const raw = String(node.closest?.('.block-edit')?._rapierHistoryBaselineRaw || '');
+			const hints = [];
+			if (raw) {
+				const lines = raw.split(/\r?\n/);
+				let sawBlank = false, afterDd = false;
+				for (const line of lines) {
+					if (!line.trim()) { sawBlank = true; continue; }
+					const m = /^ {0,3}([:~])(?:[ \t]|$)/.exec(line);
+					if (m) {
+						hints.push({marker: m[1], leadBlank: !afterDd && sawBlank, tight: afterDd && !sawBlank});
+						afterDd = true; sawBlank = false;
+					} else if (!/^ {2,}|^\t/.test(line)) {
+						afterDd = false; sawBlank = false;
+					}
+				}
+			}
+			const fallbackMarker = hints.some(h => h.marker === '~') && !hints.some(h => h.marker === ':') ? '~' : ':';
+			const fallbackTight = hints.length > 1 && hints.every(h => !h.leadBlank);
+			let ddAt = 0;
+			const parts = [];
+			for (const child of node.children || []) {
+				if (child.nodeName === 'DT') parts.push({term: child._rapierDefMd ?? ''});
+				else if (child.nodeName === 'DD') {
+					const h = hints[ddAt++];
+					parts.push({definition: child._rapierDefMd ?? '', marker: h ? h.marker : fallbackMarker, leadBlank: h ? h.leadBlank : false, tight: h ? h.tight : fallbackTight});
+				}
+			}
+			return '\n\n' + globalThis.RapierMarkdownSpec.definitionList(parts) + '\n\n';
+		},
 	});
 
 	turndown.addRule('calloutLabel', {
@@ -4833,8 +5508,38 @@ function createTurndown() {
 			}).join('\n\n') + '\n\n';
 		},
 	});
+	turndown.addRule('rapierObjectSurface', {
+		filter: node => node.nodeType === 1 && (
+			node.hasAttribute('data-rapier-html-preview') ||
+			node.hasAttribute('data-rapier-object-preview') ||
+			node.hasAttribute('data-rapier-playback-control')
+		),
+		replacement: () => '',
+	});
+	turndown.addRule('rapierHtmlBlock', {
+		filter: node => node.nodeType === 1 && (
+			(node.nodeName === 'P' && node.classList?.contains('rapier-html-block')) ||
+			(node.nodeName === 'IMG' && node.hasAttribute('data-rapier-html') && !node.closest('p.rapier-html-block'))
+		),
+		replacement: (_content, node) => {
+			const img = node.nodeName === 'IMG' ? node : node.querySelector('img[data-rapier-html]');
+			const encoded = img && img.getAttribute('data-rapier-html');
+			if (!encoded) return '';
+			const payload = JSON.parse(decodeURIComponent(encoded));
+			const info = String(payload.info || 'html').trim();
+			const rawBody = String(payload.body ?? '');
+			const body = rawBody.endsWith('\n') ? rawBody : (rawBody ? rawBody + '\n' : '');
+			const fenceChar = String(payload.fence || '```')[0] === '~' ? '~' : '`';
+			let fence = payload.fence && String(payload.fence).length >= 3 ? String(payload.fence) : fenceChar.repeat(3);
+			const runs = rawBody.match(new RegExp(fenceChar === '~' ? '~+' : '`+', 'g')) || [];
+			for (const run of runs) while (fence.length <= run.length) fence += fenceChar;
+			const tail = payload.marker ? '\n' + payload.marker : '';
+			return '\n\n' + fence + info + '\n' + body + fence + tail + '\n\n';
+		},
+	});
 	turndown.addRule('markdownLayout', {
 		filter: node => /^(P|H[1-6])$/.test(node.nodeName) &&
+			!node.classList?.contains('rapier-html-block') &&
 			!!globalThis.RapierMarkdownLayout.parseLayoutAttribute(node.getAttribute('data-md-layout')),
 		replacement: (content, node) => {
 			const marker = globalThis.RapierMarkdownLayout.decodeLayoutAttribute(node.getAttribute('data-md-layout'));
@@ -5243,8 +5948,8 @@ async function rapierLoad(content, filename, options) {
 		const preparation = {signal: control?.signal || work.signal, yield: prepareYield,
 			onProgress: fraction => { if (!opening?.owned) work.set(0.05 * fraction); },
 			...(opening ? {onReady: source => _rapierFinishSourcePreparation(opening, source)} : {})};
-		const prepared = opening ? globalThis.RapierSourceStore.createPending(incomingText, preparation)
-			: await globalThis.RapierSourceStore.createAsync(incomingText, preparation);
+		const prepared = loadOptions.preparedSource || (opening ? globalThis.RapierSourceStore.createPending(incomingText, preparation)
+			: await globalThis.RapierSourceStore.createAsync(incomingText, preparation));
 		if (opening) { opening.store = prepared; loadOptions.sourceOpening = opening; }
 		if (!opening && prepared.utf8Bytes > RapierTextCodec.maxDocumentBytes) {
 			if (rapier.identity.loadToken === loadToken) rapier.identity.loadToken = loadToken - 1;
@@ -5441,21 +6146,24 @@ function _rapierLoadResult(options, receipt) {
 
 function _rapierSegmentIdentity(value, ceiling = null) {
 	if (!Array.isArray(value)) return null;
-	const kept = Object.isFrozen(value) && value.every(row => Array.isArray(row) && Object.isFrozen(row) && row.length === 5 &&
-		typeof row[0] === 'number' && typeof row[1] === 'string' && typeof row[2] === 'number' && typeof row[3] === 'number' &&
-		typeof row[4] === 'string');
-	const rows = kept ? value : value.map(row => Array.isArray(row) && row.length === 5
-		? [Number(row[0]), String(row[1] || ''), Number(row[2]), Number(row[3]), String(row[4] || '')] : null);
-	if (rows.some(row => !row)) return null;
-	const ids = rows.map(row => row[0]);
-
+	const check = () => {
+		const kept = Object.isFrozen(value) && value.every(row => Array.isArray(row) && Object.isFrozen(row) && row.length === 5 &&
+			typeof row[0] === 'number' && typeof row[1] === 'string' && typeof row[2] === 'number' && typeof row[3] === 'number' &&
+			typeof row[4] === 'string');
+		const rows = kept ? value : value.map(row => Array.isArray(row) && row.length === 5
+			? [Number(row[0]), String(row[1] || ''), Number(row[2]), Number(row[3]), String(row[4] || '')] : null);
+		if (rows.some(row => !row)) return null;
+		const ids = rows.map(row => row[0]);
+		return rows.every((row, index) => Number.isSafeInteger(row[0]) && row[0] >= 0 &&
+				row[1].length <= 64 && Number.isSafeInteger(row[2]) && Number.isSafeInteger(row[3]) &&
+				row[2] >= 0 && row[3] >= row[2] && (!index || row[2] >= rows[index - 1][3]) &&
+				row[4].length > 0 && row[4].length <= 16) && new Set(ids).size === ids.length
+			? {rows, top: ids.reduce((most, id) => Math.max(most, id), -1)} : null;
+	};
+	const owner = globalThis.RapierRecoveryWorker;
+	const checked = owner?.tableFact ? owner.tableFact(value, 'rows', check) : check();
 	const limit = ceiling === null || ceiling === undefined ? NaN : Number(ceiling);
-	return rows.every((row, index) => Number.isSafeInteger(row[0]) && row[0] >= 0 &&
-			row[1].length <= 64 && Number.isSafeInteger(row[2]) && Number.isSafeInteger(row[3]) &&
-			row[2] >= 0 && row[3] >= row[2] && (!index || row[2] >= rows[index - 1][3]) &&
-			row[4].length > 0 && row[4].length <= 16) &&
-		(!Number.isSafeInteger(limit) || ids.every(id => id < limit)) &&
-		new Set(ids).size === ids.length ? rows : null;
+	return checked && (!Number.isSafeInteger(limit) || checked.top < limit) ? checked.rows : null;
 }
 
 function _rapierBlockRawHash(block) {
@@ -5547,7 +6255,10 @@ async function _loadFlatDoc(content, filename, kind, loadToken, options) {
 	if (filename) rapier.document.filename = filename;
 	rapier.document.docKind = kind;
 	_rapierResetSemanticFacts('unsupported');
-	rapier.document.codeLang = (kind === 'code') ? _langForExt(options.codeName || filename || rapier.document.filename) : '';
+	const activeName = filename || rapier.document.filename;
+	rapier.document.codeName = options.codeName && !/\.rapier\.html$/i.test(options.codeName) ? String(options.codeName)
+		: options.sameDocument && /\.rapier\.html$/i.test(activeName) ? String(rapier.document.codeName || '') : '';
+	rapier.document.codeLang = (kind === 'code') ? _langForExt(rapier.document.codeName || activeName) : '';
 
 	rapier.document.frontmatter = null;
 	rapier.document.markdownPrefix = '';
@@ -5691,6 +6402,8 @@ async function _rapierPrepareMarkdownProjection(blocks, sourceLength, loadToken,
 			if (old) {
 				const prior = old._rapierBlock;
 				block.rendered = old._rapierUnrendered ? null : prior?.rendered ?? null;
+				const navigation = prior && _rapierReadProjectionRuntime.navigationCache.get(prior);
+				if (navigation && navigation.raw === String(block.raw || '')) _rapierReadProjectionRuntime.navigationCache.set(block, navigation);
 				old._rapierBlock = block;
 				retained.add(old); order.push(old);
 				continue;
@@ -5774,7 +6487,7 @@ function _rapierRemoveBlockWrapper(wrapper) {
 	_rapierWysiwygLedgerUnobserve(wrapper);
 	const parent = wrapper.parentElement;
 	wrapper.remove();
-	if (parent?.classList.contains('block-sleep-group') && !parent.firstChild) parent.remove();
+	if (parent?.classList.contains('block-sleep-group')) { if (!parent.firstChild) parent.remove(); else _rapierSleepGroupFit(parent); }
 }
 
 function _rapierInstallMarkdownProjection(fragment, blocks, options = null) {
@@ -5817,7 +6530,8 @@ function _rapierInstallMarkdownProjection(fragment, blocks, options = null) {
 	if (!sameDocument) _rapierWysiwygLedger.sleptChars = 0;
 	_rapierWysiwygLedger.order = [];
 	_rapierWysiwygLedger.indexById = new Map();
-	_rapierWysiwygLedger.cumulative = [0];
+	_rapierWysiwygLedger.heights = new Float64Array(0);
+	_rapierWysiwygLedger.sums = null;
 	_rapierWysiwygLedger.total = 0;
 
 	const timing = {}; let at = _rapierNow();
@@ -5825,7 +6539,7 @@ function _rapierInstallMarkdownProjection(fragment, blocks, options = null) {
 	_rapierWysiwygConfigureVirtualization(container, blocks);
 	if (!staged && !reused) _rapierWysiwygInvalidateHeightWidth();
 	lap('configure');
-	let scope = null;
+	let scope = null, grouped = null;
 	if (reused) {
 		if (_rapierPlaceKeptWrappers(container, fragment._rapierOrder, reused)) {
 			for (const wrapper of inserted) {
@@ -5836,7 +6550,10 @@ function _rapierInstallMarkdownProjection(fragment, blocks, options = null) {
 				edges: [...edges].filter(wrapper => wrapper?.isConnected), ranges: []};
 		}
 	}
-	else container.insertBefore(fragment, container.firstChild);
+	else {
+		if (container.classList.contains('editor-area--virtualized')) grouped = _rapierGroupFragmentShells(fragment);
+		container.insertBefore(fragment, container.firstChild);
+	}
 	lap('insert');
 	if (!staged) {
 		for (const wrapper of scope ? inserted : _blockWrapperChildren(container))
@@ -5845,8 +6562,9 @@ function _rapierInstallMarkdownProjection(fragment, blocks, options = null) {
 	_rapierLoadLap = lap;
 	try {
 		if (scope) _rapierWysiwygLedgerSyncSplice(blocks, scope);
-		else _rapierWysiwygLedgerSync(blocks, {keepGroups: !!reused});
+		else _rapierWysiwygLedgerSync(blocks, {keepGroups: true});
 	} finally { _rapierLoadLap = null; }
+	grouped?.forEach(_rapierSleepGroupFit);
 	if (!sameDocument) container.scrollTop = 0;
 	_rapierSyncStartersButton();
 	assignHeadingSlugs(scope);
@@ -5895,6 +6613,7 @@ async function _rapierLoadMarkdownSourceOnly(sourceMarkdown, filename, loadToken
 	if (filename) rapier.document.filename = filename;
 	rapier.document.docKind = 'markdown';
 	rapier.document.codeLang = '';
+	rapier.document.codeName = '';
 	const opening = _rapierSplitOpeningFrontmatter(sourceMarkdown);
 	rapier.document.frontmatter = opening.frontmatter;
 	rapier.document.markdownPrefix = '';
@@ -6056,6 +6775,7 @@ async function _loadMarkdownDoc(markdown, filename, loadToken, options) {
 	if (filename) rapier.document.filename = filename;
 	rapier.document.docKind = 'markdown';
 	rapier.document.codeLang = '';
+	rapier.document.codeName = '';
 	rapier.document.projection.wysiwyg = 'available';
 	rapier.document.projection.reason = '';
 	rapier.document.projection.observed = 0;
@@ -6126,15 +6846,69 @@ async function _loadMarkdownDoc(markdown, filename, loadToken, options) {
 	}
 	if (!options.sameDocument) _rapierResetHeadingFoldsForMode();
 	else if (sourceChanged && outgoingFoldAnchors.length) _rapierRestoreFoldAnchors(outgoingFoldAnchors);
-	_rapierPublishSemanticFacts(parsedBlocks._rapierFacts, opening.bodyOffset, false, sourceMarkdown);
+	const initialSemanticView = rapier.document?.source?.view?.() || null;
+	_rapierPublishSemanticFacts(parsedBlocks._rapierFacts, opening.bodyOffset, false, sourceMarkdown, !parsed._rapierLateFacts);
 	if (parsed._rapierLateFacts) {
 		const bodyOffset = opening.bodyOffset;
+		const initialReferences = rapier.semantic.references;
+		const initialTable = new Int32Array(parsedBlocks.length * 3);
+		let initialCursor = String(rapier.document.markdownPrefix ?? '').length;
+		for (let bi = 0; bi < parsedBlocks.length; bi++) {
+			const blk = parsedBlocks[bi];
+			if (bi) initialCursor += String(blk.leading ?? '\n\n').length;
+			const bs = initialCursor;
+			initialCursor += String(blk.raw || '').length;
+			initialTable[bi * 3] = Number(blk.id);
+			initialTable[bi * 3 + 1] = bs;
+			initialTable[bi * 3 + 2] = initialCursor;
+		}
 		parsed._rapierLateFacts.then(facts => {
 			if (!Array.isArray(facts) || loadToken !== rapier.identity.loadToken || rapier.document.blocks !== parsedBlocks) return;
 			const recovered = (parsedBlocks._rapierFacts || []).filter(fact => fact && fact.evidence && fact.evidence.recovery);
 			const merged = facts.concat(recovered);
 			parsedBlocks._rapierFacts = merged;
-			_rapierPublishSemanticFacts(merged, bodyOffset, true, sourceMarkdown);
+			if (rapier.document?.source?.view?.() === initialSemanticView) {
+				_rapierPublishSemanticFacts(merged, bodyOffset, true, sourceMarkdown, true);
+			} else if (initialSemanticView && !rapier.semantic.referenceCache?.factBase) {
+				const findId = (ls, le) => {
+					let lo = 0, hi = parsedBlocks.length;
+					while (lo < hi) {
+						const mid = (lo + hi) >>> 1, end = initialTable[mid * 3 + 2];
+						if (ls > end || (ls === end && le > end)) lo = mid + 1;
+						else hi = mid;
+					}
+					if (lo >= parsedBlocks.length) return null;
+					return ls >= initialTable[lo * 3 + 1] && le <= initialTable[lo * 3 + 2] ? initialTable[lo * 3] : null;
+				};
+				const seeded = [];
+				for (const fact of merged) {
+					const ls = Number(fact?.sourceStart), le = Number(fact?.sourceEnd);
+					if (!Number.isFinite(ls) || !Number.isFinite(le) || ls < 0 || le < ls) continue;
+					const { spanIndex: _parseSpan, ...published } = fact;
+					seeded.push(Object.freeze({
+						...published,
+						blockId: findId(ls, le),
+						sourceStart: ls + bodyOffset,
+						sourceEnd: le + bodyOffset,
+						evidence: Object.freeze({ ...(fact.evidence || {}) }),
+					}));
+				}
+				if (bodyOffset > 0) {
+					seeded.unshift(Object.freeze({
+						kind: 'frontmatter', normalizedKey: null, blockId: null,
+						sourceStart: 0, sourceEnd: bodyOffset,
+						label: 'frontmatter', evidence: Object.freeze({ parser: 'opening-frontmatter', closed: true }),
+					}));
+				}
+				seeded.sort((a, b) => a.sourceStart - b.sourceStart || a.sourceEnd - b.sourceEnd);
+				(rapier.semantic.referenceCache ||= { byBlock: new WeakMap(), byRaw: new Map(), chunks: new Map() }).factBase = {
+					authority: String(rapier.identity.authority || ''),
+					view: initialSemanticView,
+					bodyOffset,
+					facts: Object.freeze(seeded),
+					references: initialReferences,
+				};
+			}
 		}).catch(() => {});
 	}
 	globalThis.RapierEmbeddedImages?.schedule();
@@ -6467,37 +7241,7 @@ function _rapierDiagramKeepsItsWidth(svg) {
 }
 
 function _rapierPresentNativeFlowchart(drawing) {
-	const winners = new Map();
-	for (const style of drawing.querySelectorAll('style')) {
-		const sheet = new CSSStyleSheet(); sheet.replaceSync(style.textContent);
-		for (const media of Array.from(sheet.cssRules)) {
-			if (String(media.conditionText || '').replace(/\s/g, '') !== '(prefers-color-scheme:dark)') continue;
-			for (const rule of Array.from(media.cssRules || [])) {
-				if (!rule.selectorText || !rule.style) continue;
-				for (const selector of rule.selectorText.split(',')) {
-					const rank = (selector.match(/\[/g) || []).length;
-					const elements = [...(drawing.matches(selector) ? [drawing] : []), ...drawing.querySelectorAll(selector)];
-					for (const element of elements) {
-						let properties = winners.get(element);
-						if (!properties) winners.set(element, properties = new Map());
-						for (const property of ['fill', 'stroke', 'color', 'stop-color']) {
-							const dark = rule.style.getPropertyValue(property), light = element.getAttribute(property);
-							if (!dark || !light || (properties.get(property)?.rank ?? -1) > rank) continue;
-							properties.set(property, {light, dark, rank});
-						}
-					}
-				}
-			}
-		}
-		style.remove();
-	}
-	for (const [element, properties] of winners) for (const [property, pair] of properties)
-		element.style.setProperty(property, 'light-dark(' + pair.light + ', ' + pair.dark + ')', 'important');
-	drawing.classList.add('rapier-native-flowchart');
-	drawing.setAttribute('role', 'img');
-	drawing.setAttribute('aria-roledescription', 'flowchart');
-	drawing.style.width = drawing.getAttribute('width') + 'px';
-	drawing.style.maxWidth = 'none';
+	return (globalThis.RapierRender?.presentNativeFlowchart || _rapierRenderModule('render').presentNativeFlowchart)(drawing);
 }
 
 function _rapierApplyDiagramSvg(host, svg, native = false) {
@@ -7029,6 +7773,24 @@ function _rapierBlockOffsetTop(wrapper) {
 	return wrapper.offsetTop + (wrapper.parentElement?.classList.contains('block-sleep-group') ? wrapper.parentElement.offsetTop : 0);
 }
 
+function _rapierSleepGroupFit(group) {
+	if (!group?.classList.contains('block-sleep-group')) return;
+	let height = 0;
+	for (let shell = group.firstElementChild; shell; shell = shell.nextElementSibling)
+		if (!shell.hidden && !shell.classList.contains('block-wrapper--metadata')) height += shell._rapierShellHeight ?? 80;
+	group._rapierFitHeight = height;
+	const written = height.toFixed(2) + 'px';
+	if (group.style.height !== written) group.style.height = written;
+	if (group.style.contentVisibility !== 'auto') group.style.contentVisibility = 'auto';
+}
+function _rapierSleepGroupShellHeight(wrapper, height) {
+	const before = wrapper._rapierShellHeight ?? 80, group = wrapper.parentElement;
+	wrapper._rapierShellHeight = height;
+	if (before === height || !group?.classList.contains('block-sleep-group') || wrapper.hidden || group._rapierFitHeight == null) return;
+	group._rapierFitHeight += height - before;
+	group.style.height = group._rapierFitHeight.toFixed(2) + 'px';
+}
+
 function _rapierUnpackSleepGroup(group, only = null) {
 	if (!group?.classList.contains('block-sleep-group')) return;
 	const host = group.parentElement;
@@ -7057,9 +7819,11 @@ function _rapierUnpackSleepGroup(group, only = null) {
 		host.insertBefore(split, after ? group.nextSibling : group);
 		if (after) { while (only.nextSibling) split.appendChild(only.nextSibling); host.insertBefore(only, split); }
 		else { while (group.firstChild !== only) split.appendChild(group.firstChild); host.insertBefore(only, group); }
+		_rapierSleepGroupFit(split);
 	} else if (only) host.insertBefore(only, group);
 	else while (group.firstChild) host.insertBefore(group.firstChild, group);
 	if (!group.firstChild) group.remove();
+	else _rapierSleepGroupFit(group);
 	if (ends) {
 		const point = end => end.target
 			? [end.target.parentNode, Array.prototype.indexOf.call(end.target.parentNode.childNodes, end.target) + Number(end.after)]
@@ -7076,16 +7840,18 @@ function _rapierUnpackSleepGroups(host) {
 
 function _rapierGroupSleepingBlocks(host, first, last, held) {
 	let group = null, band = -1;
+	const touched = new Set();
 	for (const node of Array.from(host.children)) {
 		if (node.classList.contains('block-sleep-group')) {
 			if (group && band === node._rapierSleepBand) {
 				if (node.childNodes.length > group.childNodes.length) {
 					while (group.lastChild) node.insertBefore(group.lastChild, node.firstChild);
-					group.remove(); group = node;
+					touched.delete(group); group.remove(); group = node;
 				} else {
 					while (node.firstChild) group.appendChild(node.firstChild);
 					node.remove();
 				}
+				touched.add(group);
 			} else { group = node; band = node._rapierSleepBand; }
 			continue;
 		}
@@ -7101,7 +7867,32 @@ function _rapierGroupSleepingBlocks(host, first, last, held) {
 			host.insertBefore(group, node);
 		}
 		group.appendChild(node);
+		touched.add(group);
 	}
+	for (const fitted of touched) _rapierSleepGroupFit(fitted);
+}
+
+function _rapierGroupFragmentShells(fragment) {
+	let index = 0, group = null;
+	const groups = [];
+	for (let node = fragment.firstElementChild; node; ) {
+		const next = node.nextElementSibling;
+		if (node.classList.contains('block-wrapper')) {
+			const band = Math.floor(index++ / 64);
+			if (node._rapierUnrendered) {
+				if (!group || group._rapierSleepBand !== band) {
+					group = document.createElement('div');
+					group.className = 'block-sleep-group';
+					group._rapierSleepBand = band;
+					fragment.insertBefore(group, node);
+					groups.push(group);
+				}
+				group.appendChild(node);
+			} else group = null;
+		} else group = null;
+		node = next;
+	}
+	return groups;
 }
 
 function _beginBlockDOMSplice(startIndex, oldCount) {
@@ -7112,7 +7903,7 @@ function _beginBlockDOMSplice(startIndex, oldCount) {
 	const removedIds = removed.map(wrapper => wrapper.dataset.blockId);
 	globalThis.RapierImageFlow?.prepareRetire?.(removed);
 	removed.forEach(_rapierRemoveBlockWrapper);
-	const ref = _blockWrapperChildren(container)[startIndex] || null;
+	const ref = before[startIndex + oldCount] || null;
 	if (ref && ref.parentElement !== container) _rapierUnpackSleepGroup(ref.parentElement);
 	return { container, ref, removedIds, startIndex, oldCount };
 }
@@ -7216,9 +8007,52 @@ function _rapierRawEditorReason(raw, referenceIndex = null) {
 		}
 		return parsedValueTokens;
 	};
+	const isHtmlPreviewFence = token => token?.type === 'fence' && token.meta?.rapierFenceClosed !== false &&
+		(token.content || '').length <= 1048576 &&
+		(/^html\s+\{[^{}]*\}\s*$/i.test(String(token.info || '').trim()) || Boolean(token.meta?.mdLayout)) &&
+		Boolean(globalThis.RapierRenderMarkdown?.htmlImageRecord
+			? globalThis.RapierRenderMarkdown.htmlImageRecord('```' + (token.info || '') + '\n\n```')
+			: /^html\s+\{[^{}]*\}\s*$/i.test(String(token.info || '').trim()));
+	const hasHtmlPreviewFence = rows => Array.isArray(rows) && rows.some(token =>
+		isHtmlPreviewFence(token) || (Array.isArray(token.children) && hasHtmlPreviewFence(token.children)));
+	const maskFenceBodies = source => {
+		if (!/(?:`{3,}|~{3,})/.test(source) || !md || typeof md.parse !== 'function') return source;
+		let tokens;
+		try { tokens = parseValue(source); } catch (_) { return source; }
+		const fences = [];
+		const collectFences = rows => (rows || []).forEach(token => {
+			if (token.type === 'fence' && Array.isArray(token.map) && !isHtmlPreviewFence(token)) fences.push(token);
+			if (Array.isArray(token.children)) collectFences(token.children);
+		});
+		collectFences(tokens);
+		if (!fences.length) return source;
+		const lines = source.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g) || [];
+		if (lines.length && lines.at(-1) === '') lines.pop();
+		for (const token of fences) {
+			const content = String(token.content || '');
+			if (!content) continue;
+			const openerLead = /^(?:[ \t]*>[ \t]*)*[ \t]*/.exec(lines[token.map[0]] || '')?.[0] || '';
+			const bodyCount = content.replace(/\r?\n$/, '').split(/\r?\n/).length;
+			const from = token.map[0] + 1, to = Math.min(lines.length, Math.min(token.map[1], from + bodyCount));
+			for (let index = from; index < to; index++) {
+				const rawLine = lines[index];
+				const eol = /(?:\r\n|\r|\n)$/.exec(rawLine)?.[0] || '';
+				const body = rawLine.slice(0, rawLine.length - eol.length);
+				const prefix = body.startsWith(openerLead) ? openerLead : (/^(?:[ \t]*>[ \t]*)*[ \t]*/.exec(body)?.[0] || '');
+				lines[index] = prefix + 'a'.repeat(Math.max(0, body.length - prefix.length)) + eol;
+			}
+		}
+		return lines.join('');
+	};
+	let outside = maskFenceBodies(value);
+	const spliceValueRanges = edits => {
+		if (!edits.length) return;
+		for (const edit of edits.sort((a, b) => b.start - a.start)) value = value.slice(0, edit.start) + edit.text + value.slice(edit.end);
+		outside = maskFenceBodies(value);
+	};
 
 	const inkSpec = globalThis.RapierMarkdownSpec;
-	const inkMarkers = inkSpec && value.includes('<!--') ? inkSpec.scanInkMarkers(value) : [];
+	const inkMarkers = inkSpec && outside.includes('<!--') ? inkSpec.scanInkMarkers(outside) : [];
 	if (inkMarkers.length) {
 		let parsed = 0;
 		try {
@@ -7228,30 +8062,28 @@ function _rapierRawEditorReason(raw, referenceIndex = null) {
 			}
 		} catch (_) { return 'html-comment'; }
 		if (parsed !== inkMarkers.length) return 'html-comment';
-		value = inkSpec.stripInkMarkers(value);
+		spliceValueRanges(inkMarkers.map(marker => ({start: marker.start, end: marker.end, text: ''})));
 	}
 
-	if (value.includes('<!--md-layout:') && md) {
+	if (outside.includes('<!--md-layout:') && md) {
 		try {
 			const markers = globalThis.RapierMarkdownLayout.layoutTargets(value, md, _rapierMarkdownEnvironment(referenceIndex || rapier.semantic.references))
-				.filter(target => target.marker && !target.reason).map(target => target.marker);
-			for (const marker of markers.sort((a, b) => b.start - a.start)) {
-				value = value.slice(0, marker.start) + value.slice(marker.end);
-			}
+				.filter(target => target.marker && !target.reason && target.kind !== 'html').map(target => target.marker);
+			spliceValueRanges(markers.map(marker => ({start: marker.start, end: marker.end, text: ''})));
 		} catch (_) {}
 	}
 
-	if (/<span(?=[\s>])/i.test(value) && md) {
+	if (/<span(?=[\s>])/i.test(outside) && md) {
 		try {
 			const pairs = inkSpec.typographySourceRanges(value, md), admitted = pairs.filter(pair => inkSpec.typography.parseOpen(
 				value.slice(pair.start, pair.innerStart), text => md.utils.unescapeAll(text.replace(/\\/g, '\\\\')), true));
 			if (admitted.length !== pairs.length) return 'raw-html';
-			const cuts = admitted.flatMap(pair => [{start: pair.start, end: pair.innerStart}, {start: pair.innerEnd, end: pair.end}]);
-			for (const cut of cuts.sort((a, b) => b.start - a.start)) value = value.slice(0, cut.start) + value.slice(cut.end);
+			const cuts = admitted.flatMap(pair => [{start: pair.start, end: pair.innerStart, text: ''}, {start: pair.innerEnd, end: pair.end, text: ''}]);
+			spliceValueRanges(cuts);
 		} catch (_) { return 'raw-html'; }
 	}
 
-	if (/<(?:mark style="background-color:#|u>|sub>|sup>)/.test(value) && md) {
+	if (/<(?:mark style="background-color:#|u>|sub>|sup>)/.test(outside) && md) {
 		try {
 			const tags = [];
 			const collect = rows => (rows || []).forEach(token => { if (token.type === 'html_inline') tags.push(token.content); else collect(token.children); });
@@ -7259,18 +8091,24 @@ function _rapierRawEditorReason(raw, referenceIndex = null) {
 			const pairs = [...Object.keys(RAPIER_HIGHLIGHT_HEX).map(colour => [highlightOpen(colour), '</mark>']),
 				['<u>', '</u>'], ['<sub>', '</sub>'], ['<sup>', '</sup>']];
 			const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-			let admitted = value, found = 0;
+			let admitted = outside, found = 0;
+			const edits = [];
 			for (const [open, close] of pairs) {
 				const pattern = new RegExp(escape(open) + '([^<]*)' + escape(close), 'g');
-				admitted = admitted.replace(pattern, (whole, inner) => { found++; return inner; });
+				let match;
+				while ((match = pattern.exec(outside)) !== null) {
+					found++;
+					edits.push({start: match.index, end: match.index + match[0].length, text: match[1]});
+				}
+				admitted = admitted.replace(pattern, (_whole, inner) => inner);
 			}
 			const wanted = new Set(pairs.flat());
-			if (found && tags.filter(tag => wanted.has(tag)).length === found * 2 && !pairs.flat().some(tag => admitted.includes(tag))) value = admitted;
+			if (found && tags.filter(tag => wanted.has(tag)).length === found * 2 && !pairs.flat().some(tag => admitted.includes(tag))) spliceValueRanges(edits);
 		} catch (_) {}
 	}
 
 	const colorMarkerAnywhere = /<!--(?:c (?:#[0-9a-f]{6}|green|red|blue|gold|purple)|\/c)-->/;
-	if (colorMarkerAnywhere.test(value)) {
+	if (colorMarkerAnywhere.test(outside)) {
 		let inert = true;
 		if (md && typeof md.parse === 'function') {
 			try {
@@ -7282,7 +8120,11 @@ function _rapierRawEditorReason(raw, referenceIndex = null) {
 			} catch (_) { inert = true; }
 		}
 		if (inert) return 'html-comment';
-		value = value.replace(/<!--(?:c (?:#[0-9a-f]{6}|green|red|blue|gold|purple)|\/c)-->/g, '');
+		const colorGlobal = /<!--(?:c (?:#[0-9a-f]{6}|green|red|blue|gold|purple)|\/c)-->/g;
+		const edits = [];
+		let match;
+		while ((match = colorGlobal.exec(outside)) !== null) edits.push({start: match.index, end: match.index + match[0].length, text: ''});
+		spliceValueRanges(edits);
 	}
 	const trimmed = value.trim();
 	if (!trimmed) return '';
@@ -7307,11 +8149,11 @@ function _rapierRawEditorReason(raw, referenceIndex = null) {
 		return Array.isArray(tokens) && tokens.some(token => token.type === type && token.level === 0);
 	};
 
-	if (/^[ ]{0,3}\[[^\^\]\n]+\]:/m.test(value)) {
+	if (/^[ ]{0,3}\[[^\^\]\n]+\]:/m.test(outside)) {
 		if (hasTopLevelToken('reference_definition')) return 'link-definition';
 		if (sourceParseFailed) return 'link-definition';
 	}
-	if (/^[ ]{0,3}\*\[[^\]\n]+\]:\s*.+$/m.test(value)) return 'abbreviation-definition';
+	if (/^[ ]{0,3}\*\[[^\]\n]+\]:\s*.+$/m.test(outside)) return 'abbreviation-definition';
 	const collectPlainText = (tokens, into) => (tokens || []).forEach(token => {
 		if (token.type === 'text' || token.type === 'rapier_escape') into.push(token.content);
 		else if (token.children) collectPlainText(token.children, into);
@@ -7337,9 +8179,9 @@ function _rapierRawEditorReason(raw, referenceIndex = null) {
 		if (sourceParseFailed) return 'indented-code';
 	}
 
-	if (value.indexOf('<!-- will') >= 0 && _rapierWillMarkerOf(value)) return 'will-marker';
+	if (outside.indexOf('<!-- will') >= 0 && _rapierWillMarkerOf(outside)) return 'will-marker';
 
-	if (value.indexOf('[^') >= 0) {
+	if (outside.indexOf('[^') >= 0) {
 		const footnoteDefs = (referenceIndex && referenceIndex.footnoteDefs)
 			|| ((rapier && rapier.semantic.references.footnoteDefs) || new Map());
 		let resolved = null;
@@ -7358,17 +8200,17 @@ function _rapierRawEditorReason(raw, referenceIndex = null) {
 		} else {
 			const scan = new RegExp(FOOTNOTE_REF_RE.source, 'g');
 			let match;
-			while ((match = scan.exec(value)) !== null) {
+			while ((match = scan.exec(outside)) !== null) {
 				if (!footnoteDefs.has(match[2])) return 'unresolved-footnote';
 			}
 		}
 	}
 
-	if (/\\\r?\n/.test(value)) return 'explicit-hard-break';
+	if (/\\\r?\n/.test(outside)) return 'explicit-hard-break';
 	const htmlComment = /<!--[\s\S]*?-->/;
 	const htmlTag = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^>]*)?>/;
 	const entity = /&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]+);/i;
-	if (/^<table(?:\s|>)/i.test(trimmed) && !htmlComment.test(value)) {
+	if (/^<table(?:\s|>)/i.test(trimmed) && !htmlComment.test(outside)) {
 		const inert = document.implementation.createHTMLDocument(''), root = inert.createElement('div');
 		root.appendChild(_rapierRenderModule('render-sanitize').sanitizeRapierFragment(trimmed, 'source'));
 		const table = root.firstElementChild;
@@ -7385,6 +8227,8 @@ function _rapierRawEditorReason(raw, referenceIndex = null) {
 			cells.every(cell => only(cell, /^P$/) || !cell.querySelector('p'));
 		if (regular && typeof _rapierHtmlTableSource === 'function' && _rapierHtmlTableSource(table) === trimmed) return '';
 	}
+	parsedTokens();
+	value = outside;
 	const stack = [];
 	let hasDetails = false, balancedDetails = true;
 	const detailsBody = md && /<details>/i.test(value) ? _rapierRenderModule('render-markdown')._rapierRawHtmlFragment(value, tag => {
@@ -7396,6 +8240,7 @@ function _rapierRawEditorReason(raw, referenceIndex = null) {
 	}, md) : value;
 	const supportedDetails = hasDetails && balancedDetails && !stack.length &&
 		!htmlComment.test(detailsBody) && !htmlTag.test(detailsBody) && !entity.test(detailsBody);
+	if (!supportedDetails && hasHtmlPreviewFence(parsedTokens())) return 'raw-html';
 	if (!supportedDetails && htmlComment.test(value)) return 'html-comment';
 	if (!supportedDetails && htmlTag.test(value)) {
 		const tokens = parsedTokens();
@@ -7428,8 +8273,7 @@ function _rapierRawEditorReason(raw, referenceIndex = null) {
 			}
 			return (token.type === 'html_block' && htmlTag.test(token.content || '')) ||
 			(token.type === 'code_block' && htmlTag.test(token.content || '')) ||
-			(token.type === 'fence' && token.meta?.rapierFenceClosed !== false && (token.content || '').length <= 1048576 &&
-				Boolean(globalThis.RapierRenderMarkdown?.htmlImageRecord ? globalThis.RapierRenderMarkdown.htmlImageRecord('```' + (token.info || '') + '\n\n```') : /^html(?:\s+\{[^{}]*\})?\s*$/i.test(token.info || ''))) ||
+			(token.level === 0 && isHtmlPreviewFence(token)) ||
 			(Array.isArray(token.children) && needsRawHtml(token.children));
 		});
 		if (needsRawHtml(tokens)) return 'raw-html';
@@ -8635,7 +9479,7 @@ function _rapierInitBlockInteractionRouter() {
 	};
 	const gapPress = event => {
 		const target = event.target;
-		if (target === gutterArea) return _activeBlockEditContext() ? handleZoneSurface(event.clientX, event.clientY) : null;
+		if (target === gutterArea && gutterArea !== host) return _activeBlockEditContext() ? handleZoneSurface(event.clientX, event.clientY) : null;
 		if (target === host || target?.classList?.contains('block-sleep-group'))
 			return _activeBlockEditContext() ? handleZoneSurface(event.clientX, event.clientY) : nearestSurface(event.clientX, event.clientY);
 		return target?.classList?.contains('block-wrapper') && host.contains(target) ? nearestSurface(event.clientX, event.clientY) : null;
@@ -9338,10 +10182,15 @@ function _removeBlockById(blockId, commit = _rapierCommitDeletedBlock) {
 
 	rapier.document.blocks.splice(index, 1);
 	rapier.document.bodySpans?.invalidateFrom(index);
-	const wrapper = document.querySelector('[data-block-id="' + blockId + '"]');
+	const wrapper = _rapierBlockWrapperById(blockId);
 	if (wrapper && wrapper.parentNode) _rapierRemoveBlockWrapper(wrapper);
 	_rapierWysiwygLedgerSync(rapier.document.blocks);
-	const referenceIndexChanged = rebuildReferenceIndex(rapier.document.blocks);
+	const nextFirst = index === 0 ? rapier.document.blocks[0] : null;
+	const referenceIndexChanged = rebuildReferenceIndex(
+		rapier.document.blocks,
+		nextFirst ? [snapshot.block, nextFirst] : [snapshot.block],
+		nextFirst ? [nextFirst] : [],
+	);
 	if (referenceIndexChanged) _rapierRefreshReferenceConsumers();
 
 	rapier.autosave.dirty.delete(blockId);
@@ -10060,7 +10909,7 @@ function _rapierScheduleEditCheckpoint(editDiv, event) {
 	const chars = Number(editDiv._rapierHistoryBurstChars || 0);
 	const atomicBoundary = _rapierAtomicHistoryBoundary(inputType);
 	const wordBoundary = inputType === 'insertText' &&
-		/[\s.,;:!?…)]$/.test(data) && !!editDiv._rapierHistoryHasText;
+		/[\s.,;:!?…)。、！？،؟।]$/.test(data) && !!editDiv._rapierHistoryHasText;
 	const burstCeiling = elapsed >= 1100 || chars >= 20;
 	const boundary = atomicBoundary || wordBoundary || burstCeiling;
 	editDiv._rapierHistoryBoundaryPending = boundary;
@@ -10134,7 +10983,7 @@ function _rapierPrepareSemanticEditProjection(editDiv, raw = null) {
 	});
 	_rapierRememberEditNbsp(editDiv, null, raw);
 	editDiv.querySelectorAll(
-		'.callout__label, .footnote-ref, .footnote-backref, .footnotes-sep, .rapier-source-token, .math-rendered[data-math-src]'
+		'.callout__label, .footnote-ref, .footnote-backref, .footnotes-sep, .rapier-source-token, .math-rendered[data-math-src], .diagram-block, p.rapier-html-block'
 	).forEach(element => {
 		element.setAttribute('contenteditable', 'false');
 		element.setAttribute('spellcheck', 'false');
@@ -10336,7 +11185,7 @@ function leaveBlockEdit(block, wrapper, readDiv, editDiv, options = null) {
 	}
 	const rebuildReadProjection = hadDirtyContent || wasMathSource || wasRawSource ||
 		!!editDiv.querySelector('details');
-	wrapper.classList.remove('block-wrapper--math-source', 'block-wrapper--source-edit');
+	wrapper.classList.remove('block-wrapper--editing', 'block-wrapper--math-source', 'block-wrapper--source-edit');
 	_rapierDetachDiagramPreview(wrapper);
 	if (rebuildReadProjection) {
 		_rapierDiscardEditProjection(editDiv);
@@ -10352,7 +11201,6 @@ function leaveBlockEdit(block, wrapper, readDiv, editDiv, options = null) {
 		});
 	}
 	wrapper._rapierBlockRaw = block.raw;
-	wrapper.classList.remove('block-wrapper--editing');
 	if (diagramReadScroll) {
 		const diagram = readDiv?.querySelector('.diagram-block');
 		if (diagram) {
@@ -10550,7 +11398,7 @@ function _rapierRecordEditOpening(editDiv, wrapper) {
 }
 
 function _rapierHistoryIsComplete() {
-	if (rapier.composition.block || rapier.composition.source) return false;
+	if (rapier.composition.block && !_rapierPersistenceRuntime.composingCapture || rapier.composition.source) return false;
 	if (rapier.document.docKind !== 'markdown' || rapier.view.mode === 'source') {
 		return !rapier.undo.flatBurstOpen;
 	}
@@ -10596,7 +11444,7 @@ function _rapierProjectBlockEditInPlace(record, redo) {
 			!Array.isArray(transaction.affectedBlockIds) || transaction.affectedBlockIds.length !== 1 ||
 			!Array.isArray(record.splices) || record.splices.length !== 1) return false;
 	const block = rapier.document.blocks.find(row => row.id === transaction.affectedBlockIds[0]);
-	const wrapper = block && document.querySelector('[data-block-id="' + block.id + '"]');
+	const wrapper = block && _rapierBlockWrapperById(block.id);
 	if (!wrapper) return false;
 	const row = record.splices[0];
 	const from = redo ? row.removed : row.inserted;
@@ -10604,6 +11452,52 @@ function _rapierProjectBlockEditInPlace(record, redo) {
 	block.raw = redo ? row.inserted : row.removed;
 	block.rendered = renderBlock(block.raw);
 	_rapierRefreshEditedBlock(block, wrapper);
+	updateStats();
+	return true;
+}
+
+function _rapierProjectSplicesInPlace(splices) {
+	if (rapier.view.mode === 'source' || rapier.document.projection?.wysiwyg !== 'available' || !splices?.length || splices.length > 64) return false;
+	const blocks = rapier.document.blocks, head = String(rapier.document.frontmatter || '').length;
+	if (!blocks.length) return false;
+	_rapierCurrentBodyBlockSpans([]);
+	const bodySpans = rapier.document.bodySpans;
+	const useThrough = bodySpans && typeof bodySpans.through === 'function' && bodySpans.blocks === blocks && bodySpans.length === blocks.length;
+	const fallbackSpans = useThrough ? null : _rapierCurrentBodyBlockSpans();
+	const edits = new Map();
+	const start = index => {
+		let at = useThrough ? bodySpans.through(index).start : fallbackSpans[index].start;
+		for (const [edited, raw] of edits) if (edited < index) at += raw.length - String(blocks[edited].raw || '').length;
+		return at;
+	};
+	for (const row of splices) {
+		const pos = row.pos - head;
+		if (!(pos >= 0)) return false;
+		let low = 0, high = blocks.length - 1;
+		while (low < high) { const mid = (low + high + 1) >> 1; if (start(mid) <= pos) low = mid; else high = mid - 1; }
+		const raw = edits.get(low) ?? String(blocks[low].raw || ''), at = pos - start(low);
+		if (at < 0 || at + row.removed.length > raw.length || raw.slice(at, at + row.removed.length) !== row.removed) return false;
+		edits.set(low, raw.slice(0, at) + row.inserted + raw.slice(at + row.removed.length));
+	}
+	const words = (raw, heading) => _rapierReferenceNeutralRows([{raw}]) && raw.length > 0 && !/^\n|\n$|\n[ \t]*\n|[|]|!\[/.test(raw) &&
+		!/(?:^|\n) {0,3}(?:=+|-+)[ \t]*(?:\n|$)|(?:^|\n) {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*(?:\n|$)/.test(raw) &&
+		(heading ? /^#{1,6}(?:[ \t]|$)/.test(raw) && !raw.includes('\n') : !/(?:^|\n) {0,3}#{1,6}(?:[ \t]|$)/.test(raw));
+	const targets = [];
+	for (const [index, raw] of edits) {
+		const block = blocks[index], next = blocks[index + 1], heading = block.type === 'heading';
+		if (!heading && block.type !== 'paragraph' || !words(String(block.raw || ''), heading) || !words(raw, heading) ||
+				!(index === 0 || /^\n{2,}$/.test(String(block.leading ?? ''))) || next && !/^\n{2,}$/.test(String(next.leading ?? ''))) return false;
+		const wrapper = _rapierBlockWrapperById(block.id);
+		if (!wrapper || wrapper.classList.contains('block-wrapper--editing')) return false;
+		targets.push([index, block, wrapper, raw]);
+	}
+	for (const [index, block, wrapper, raw] of targets) {
+		block.raw = raw;
+		if (rapier.document.bodySpans?.invalidateBlock) rapier.document.bodySpans.invalidateBlock(block.id);
+		else rapier.document.bodySpans?.invalidateFrom(index);
+		block.rendered = null;
+		_rapierRefreshEditedBlock(block, wrapper);
+	}
 	updateStats();
 	return true;
 }
@@ -10777,8 +11671,10 @@ async function _rapierProjectHistoryCommit(record, redo) {
 	if (!_rapierRecordSplices(record, rapier.undo.ledger).length) return true;
 	const selection = redo ? record.selectionAfter : record.selectionBefore;
 	if (rapier.document.docKind === 'markdown' && rapier.view.mode !== 'source') {
+		const rows = _rapierRecordSplices(record, rapier.undo.ledger) || [];
+		const steps = redo ? rows : rows.slice().reverse().map(row => ({pos: row.pos, removed: row.inserted, inserted: row.removed}));
 		if (!_rapierProjectBlockEditInPlace(record, redo) && !_rapierProjectBlockRangeInPlace(record, redo) &&
-				!_rapierProjectBlockRangesInPlace(record, redo)) {
+				!_rapierProjectBlockRangesInPlace(record, redo) && !_rapierProjectSplicesInPlace(steps)) {
 			const source = _rapierSourceText();
 			const restored = await rapierLoad(source, rapier.document.filename, {
 				sameDocument: true,
@@ -10888,7 +11784,7 @@ async function _rapierTraverseHistory(redo, context = null, burst = null) {
 		}
 		const affectedIds = target.transaction.affectedBlockIds || [];
 		for (const id of affectedIds) {
-			const wrapper = document.querySelector('.block-wrapper[data-block-id="' + id + '"]');
+			const wrapper = _rapierBlockWrapperById(id);
 			if (wrapper) {
 				_rapierRevealSectionForWrapper(wrapper);
 				break;
@@ -11445,7 +12341,8 @@ function _rapierCaptureEarlyInput(row, event) {
 		return false;
 	}
 	event?.preventDefault?.();
-	queued.push({...row, authority: String(rapier.identity?.authority || '')});
+	const seq = globalThis._rapierEarlyKeySeq = (Number(globalThis._rapierEarlyKeySeq) || 0) + 1;
+	queued.push({...row, seq, authority: String(rapier.identity?.authority || '')});
 	return true;
 }
 function _rapierHoldEarlyKey(event) {
@@ -11487,12 +12384,17 @@ function _rapierFlushEarlyKeys() {
 		if (String(row.authority || '') !== authority) { again.push(row); continue; }
 		if (row.kind === 'ime') { _rapierReportEarlyKeys(); continue; }
 		try {
+			const beforeRow = typeof _rapierMutationStamp === 'function' ? Object.freeze(_rapierMutationStamp()) : null;
 			_rapierRouteStrayEditingKey({
 				key: row.kind === 'text' ? '' : row.key, shiftKey: row.shiftKey === true, keyCode: row.keyCode || 0,
 				rapierReplay: true, rapierText: row.kind === 'text' ? row.text : '',
 				isTrusted: true, isComposing: false, ctrlKey: false, metaKey: false, altKey: false,
 				target: host, preventDefault() {}, stopImmediatePropagation() {},
 			});
+			if (beforeRow && typeof _rapierSettlePendingDocumentChange === 'function') _rapierSettlePendingDocumentChange();
+			if (beforeRow && typeof _rapierMutationStampIsCurrent === 'function' && !_rapierMutationStampIsCurrent(beforeRow)) {
+				globalThis._rapierEarlyEditedSeq = Math.max(Number(globalThis._rapierEarlyEditedSeq) || 0, Number(row.seq) || 0);
+			}
 		} catch (error) {
 			console.warn('[rapier] early key was not typed', error);
 			again.push(row);
@@ -11650,7 +12552,7 @@ function _rapierHistoryPictureLanding(splices) {
 	const offset = _rapierHistoryPictureOffset(splices, 'inserted');
 	if (offset == null) return null;
 	const location = _rapierBlockAtSourceOffset(_rapierBodyOffsetOfCanonical(offset));
-	const span = location && _rapierExcerptCanonicalBlockSpans().get(location.block.id);
+	const span = location && _rapierExcerptCanonicalBlockSpans([location.block.id]).get(location.block.id);
 	if (!span) return null;
 	const images = _rapierRenderModule('render')._rapierScanMarkdownImages(String(location.block.raw || '')), local = offset - span.start;
 	let index = images.findIndex(image => image.start <= local && local < (image.tokenEnd ?? image.end));
@@ -11663,7 +12565,7 @@ function _rapierHistoryPictureWrapper(splices, side) {
 	if (offset == null) return null;
 	const location = _rapierBlockAtSourceOffset(_rapierBodyOffsetOfCanonical(offset));
 
-	const wrapper = location && _rapierWysiwygWake(document.querySelector('.block-wrapper[data-block-id="' + location.block.id + '"]'));
+	const wrapper = location && _rapierWysiwygWake(_rapierBlockWrapperById(location.block.id));
 	return wrapper?.querySelector('.block-read [data-rapier-markdown-image]') ? {wrapper, block: location.block, offset} : null;
 }
 
@@ -11803,7 +12705,7 @@ function _rapierHistoryActionLabel(entry, fallback) {
 		'document.flip-diagram': 'diagram direction',
 		'document.replace-range': 'typing',
 		'document.replace-source-range': 'typing',
-		'document.replace-block-range': 'block change',
+		'document.replace-block-range': 'change',
 		'document.delete-block': 'delete block',
 		'document.apply-edits': 'agent edit',
 		'document.undo-agent-change': 'undo agent edit',
@@ -11945,7 +12847,7 @@ function _rapierFlushDeferredProjectionRefresh() {
 	let anchorsChanged = false;
 	for (const blockId of Array.from(_rapierProjectionRefreshRuntime.pending)) {
 		const block = rapier.document.blocks.find(candidate => candidate.id === blockId);
-		const wrapper = document.querySelector('.block-wrapper[data-block-id="' + blockId + '"]');
+		const wrapper = _rapierBlockWrapperById(blockId);
 		if (!block || !wrapper) {
 			_rapierProjectionRefreshRuntime.pending.delete(blockId);
 			continue;
@@ -12019,7 +12921,7 @@ function _rapierRefreshReferenceConsumers(excludedIds) {
 		}
 		if (!_rapierBlockNeedsReferenceRefresh(block, delta)) return;
 		block.rendered = null;
-		const wrapper = document.querySelector(`[data-block-id="${block.id}"]`);
+		const wrapper = _rapierBlockWrapperById(block.id);
 		if (!wrapper || wrapper._rapierUnrendered) return;
 		if (_rapierProjectionRefreshBlocked(wrapper)) {
 			_rapierDeferProjectionRefresh(block.id);
@@ -12041,7 +12943,7 @@ function _rapierRefreshPlainLayoutConsumers() {
 	for (const block of rapier.document.blocks) {
 		if (!_RAPIER_MD_LAYOUT_MARKER_RE.test(block.raw || '')) continue;
 		block.rendered = null;
-		const wrapper = container.querySelector('[data-block-id="' + block.id + '"]');
+		const wrapper = _rapierBlockWrapperById(block.id, container);
 		if (!wrapper || wrapper._rapierUnrendered) continue;
 		if (_rapierProjectionRefreshBlocked(wrapper)) { _rapierDeferProjectionRefresh(block.id); continue; }
 		anchorsChanged = _writeBlockDOM(
@@ -12664,7 +13566,7 @@ function _replaceOneBlockWithRawSet(block, rawList, caretTargetIndex, caretOffse
 	const replaced = rapier.document.blocks.slice(blockIndex, blockIndex + replaceCount);
 	const blocksBefore = replaced.map(_rapierHistoryBlock);
 	const clean = rawList.map(raw => options.preserveRaw ? String(raw ?? '') : _rapierEmptyTaskSpace(String(raw || '').trim())).filter((raw, idx) => raw || (options.keepEmpty && (idx > 0 || rawList.length === 1)))
-		.map((raw, idx) => options.preserveRaw ? raw : _rapierReconcileMarkdownEditRaw(idx === 0 ? block.raw : '', raw));
+		.map((raw, idx) => options.preserveRaw ? raw : _rapierReconcileMarkdownEditRaw(idx === 0 ? block.raw : '', raw, block.raw));
 	if (!clean.length) return false;
 	let nextBlockId = _rapierBlockIdCeiling(rapier.document.blocks);
 	const newBlocks = clean.map((raw, idx) => ({
@@ -12896,6 +13798,9 @@ function _rapierUpdateListToolbarContext(selection, editDiv) {
 }
 
 function rapierListDepth(direction, options) {
+	const _prevCommandLabel = _rapierCommandRuntime.label;
+	if (!_prevCommandLabel) _rapierCommandRuntime.label = Number(direction) < 0 ? 'Outdent list' : 'Indent list';
+	try {
 	if (_rapierUserMutationBlocked()) return false;
 	_rapierRestoreToolbarSelection();
 	const editDiv = _rapierActiveEditDiv();
@@ -12938,6 +13843,8 @@ function rapierListDepth(direction, options) {
 	requestAnimationFrame(refreshFormatToolbar);
 	_rapierRestoreEditorViewport(viewport);
 	return true;
+}
+	finally { _rapierCommandRuntime.label = _prevCommandLabel; }
 }
 
 const _rapierTransactionRuntime = Object.seal({ formatting: false, context: null, compound: null });
@@ -13310,7 +14217,7 @@ function _rapierAdvanceDocumentRevision(options = null, label = undefined) {
 	});
 	rapier.revision.settled = revision;
 
-	queueMicrotask(() => globalThis.RapierAgentBrowser?.refresh({actor: transaction.actor.kind, principal: transaction.actor.id, transport: transaction.transport}));
+	queueMicrotask(() => (globalThis.RapierAgentBrowser?.checkpoint || globalThis.RapierAgentBrowser?.refresh)?.({actor: transaction.actor.kind, principal: transaction.actor.id, transport: transaction.transport}));
 	_rapierSeenRecordTransaction(transaction);
 	queueMicrotask(() => {
 		if (authority === String(rapier.identity.authority || '') &&
@@ -13456,7 +14363,7 @@ function _rapierCommitBlockLayoutInPlace(blockId, before, after, operation) {
 
 	if (!_rapierSettlePendingDocumentChange()) return false;
 	const block = rapier.document.blocks.find(row => row.id === blockId);
-	const wrapper = block && document.querySelector('[data-block-id="' + block.id + '"]');
+	const wrapper = block && _rapierBlockWrapperById(block.id);
 	if (!block || !wrapper || String(block.raw || '') !== before) return false;
 
 	const blockIndex = rapier.document.blocks.indexOf(block);
@@ -13548,6 +14455,7 @@ function _rapierCommitBlockRangeReceipt(startIndex, blocksBefore, blocksAfter, o
 		operation: 'document.replace-block-range',
 		affectedBlockIds: ids,
 		...(!tail || tail.before === tail.after ? {blockRange} : {}),
+		...(_rapierCommandRuntime.label && !config.changeSet ? {changeSet: {label: _rapierCommandRuntime.label}} : {}),
 		...config,
 	});
 }
@@ -13598,7 +14506,7 @@ function _rapierRetireImageProjection(rows) {
 		block.raw = ''; block.rendered = ''; block.dirty = true;
 		rapier.document.bodySpans?.invalidateBlock(block.id);
 		rapier.autosave.dirty.add(block.id);
-		const wrapper = document.querySelector('.block-wrapper[data-block-id="' + block.id + '"]');
+		const wrapper = _rapierBlockWrapperById(block.id);
 		if (wrapper) { wrapper._rapierBlockRaw = ''; wrapper.querySelector('.block-read')?.replaceChildren(); }
 	}
 }
@@ -13627,7 +14535,7 @@ function _rapierRetireInkProjection(rows) {
 			block.raw = raw; block.rendered = renderBlock(raw); block.dirty = true;
 			rapier.document.bodySpans?.invalidateBlock(block.id);
 			rapier.autosave.dirty.add(block.id);
-			const wrapper = document.querySelector('.block-wrapper[data-block-id="' + block.id + '"]');
+			const wrapper = _rapierBlockWrapperById(block.id);
 			if (!wrapper) continue;
 			wrapper._rapierBlockRaw = raw;
 			const edit = wrapper.querySelector('.block-edit');
@@ -13664,7 +14572,8 @@ function _rapierApplyDocumentMetadata(metadata) {
 	const before = _rapierDocumentMetadata();
 	rapier.document.filename = metadata.filename;
 	rapier.document.docKind = metadata.docKind;
-	rapier.document.codeLang = metadata.docKind === 'code' ? _langForExt(metadata.filename) : '';
+	if (!/\.rapier\.html$/i.test(metadata.filename) || metadata.docKind !== 'code') rapier.document.codeName = '';
+	rapier.document.codeLang = metadata.docKind === 'code' ? _langForExt(rapier.document.codeName || metadata.filename) : '';
 	if (before.filename !== metadata.filename || before.docKind !== metadata.docKind) {
 		rapier.identity.saveAsRequired = true;
 		_bumpDocGeneration();
@@ -14041,7 +14950,7 @@ async function _rapierWithCompoundTransaction(context, action, options = null) {
 	const snapshot = {
 		source: rapier.document.source.capture(),
 		metadata: _rapierDocumentMetadata(),
-		codeLang: rapier.document.codeLang, bom: rapier.document.bom,
+		codeLang: rapier.document.codeLang, codeName: rapier.document.codeName, bom: rapier.document.bom,
 		encoding: rapier.document.encoding === 'windows-1252' ? 'windows-1252' : 'utf-8',
 		saveAsRequired: rapier.identity.saveAsRequired, virtualKind: rapier.identity.virtualKind,
 		sourceStore: rapier.document.source,
@@ -14128,7 +15037,7 @@ async function _rapierWithCompoundTransaction(context, action, options = null) {
 		};
 		if (carried) {
 			_rapierSeenRecordTransaction(transaction);
-			queueMicrotask(() => globalThis.RapierAgentBrowser?.refresh());
+			queueMicrotask(() => (globalThis.RapierAgentBrowser?.checkpoint || globalThis.RapierAgentBrowser?.refresh)?.());
 			_rapierScheduleSemanticFactRefresh();
 		}
 		if (normalizedContext.actor.kind === 'agent') outcome.commitObservation = _rapierCaptureCommitObservation(
@@ -14143,7 +15052,7 @@ async function _rapierWithCompoundTransaction(context, action, options = null) {
 		_rapierTransactionRuntime.compound = null;
 		rapier.document.source = snapshot.sourceStore;
 		snapshot.source.restore();
-		Object.assign(rapier.document, snapshot.metadata, {codeLang: snapshot.codeLang, bom: snapshot.bom,
+		Object.assign(rapier.document, snapshot.metadata, {codeLang: snapshot.codeLang, codeName: snapshot.codeName || '', bom: snapshot.bom,
 			encoding: snapshot.encoding === 'windows-1252' ? 'windows-1252' : 'utf-8'});
 		rapier.identity.saveAsRequired = snapshot.saveAsRequired;
 		rapier.identity.virtualKind = snapshot.virtualKind;
@@ -14436,7 +15345,7 @@ function _rapierCommitInlineFormat(state) {
 function _rapierSimpleBlockBody(raw) {
 	let value = String(raw || '').trim();
 	if (!value || value === '&nbsp;') return '';
-	if (/^(?:`{3,}|~{3,}|\|\s*[^\n]*\||!\[[^\]]*\]\(|(?:[-*_]\s*){3,}$)/.test(value)) return null;
+	if (_isTableBlock(value) || /^(?:`{3,}|~{3,}|!\[[^\]]*\]\(|(?:[-*_]\s*){3,}$)/.test(value)) return null;
 	if (/^(?:\s*[-*+]\s+|\s*\d+[.)]\s+)/m.test(value)) return null;
 	const heading = _rapierHeadingShape(value);
 	if (heading) return heading.body;
@@ -14458,21 +15367,29 @@ function _rapierHeadingShape(raw) {
 function _rapierApplyCrossBlockStyle(cmd, state) {
 	if (!state || state.wrappers.length < 2) return false;
 	const bodies = state.blocksBefore.map(snapshot => _rapierSimpleBlockBody(snapshot.raw));
-	if (bodies.some(body => body == null)) return _rapierFormatCantGoHere();
+	if (bodies[0] == null || bodies.at(-1) == null ||
+			bodies.some((body, index) => body == null && !_isTableBlock(state.blocksBefore[index].raw))) {
+		return _rapierFormatCantGoHere();
+	}
 
-	const allQuoted = state.blocksBefore.every(snapshot => /^>\s?/m.test(String(snapshot.raw || '').trim()));
+	const targets = state.blocksBefore.filter((_, index) => bodies[index] != null);
+	const allQuoted = targets.every(snapshot => /^>\s?/m.test(String(snapshot.raw || '').trim()));
 	const level = /^h[1-6]$/.test(cmd) ? Number(cmd[1]) : 0;
-	const allAtLevel = level > 0 && state.blocksBefore.every(snapshot =>
+	const allAtLevel = level > 0 && targets.every(snapshot =>
 		new RegExp('^#{' + level + '}\\s+').test(String(snapshot.raw || '').trim())
 	);
-	const nextRaw = bodies.map(body => {
+	const nextRaw = bodies.map((body, index) => {
+		if (body == null) return String(state.blocksBefore[index].raw ?? '');
+		let out = body;
 		if (cmd === 'quote') {
-			return allQuoted ? body : body.split('\n').map(line => '> ' + line).join('\n');
+			out = allQuoted ? body : body.split('\n').map(line => '> ' + line).join('\n');
+		} else if (cmd === 'p' || allAtLevel) {
+			out = body;
+		} else if (level) {
+			out = '#'.repeat(level) + ' ' + body.replace(/[ \t]*\n+[ \t]*/g, ' ');
 		}
-		if (cmd === 'p' || allAtLevel) return body;
-		if (level) return '#'.repeat(level) + ' ' + body.replace(/[ \t]*\n+[ \t]*/g, ' ');
-		return body;
-	}).map(raw => raw || _rapierEmptyParagraphRaw(rapier.document.blocks.length));
+		return out || _rapierEmptyParagraphRaw(rapier.document.blocks.length);
+	});
 	return _rapierApplyRawRange(state, nextRaw);
 }
 
@@ -14608,8 +15525,23 @@ function _rapierReplaceSelectedBlocks(state, raw) {
 	if (!_rapierCommitBlockRange(startIndex, state.blocksBefore, [_rapierHistoryBlock(merged)])) return false;
 	_rapierInstallBlockRange(startIndex, removed.length, [merged]);
 	_clearActiveBlock();
-	window.getSelection()?.removeAllRanges();
-	hideFormatToolbar();
+	const wrapper = document.querySelector(`.block-wrapper[data-block-id="${merged.id}"]`);
+	if (wrapper) _rapierRevealSectionForWrapper(wrapper);
+	const surface = wrapper && _liveBlockEl(wrapper);
+	const selection = window.getSelection && window.getSelection();
+	const backward = _rapierSelectionIsBackward(state.selection);
+	let restored = false;
+	if (surface && selection) {
+		const range = document.createRange();
+		range.selectNodeContents(surface);
+		restored = _rapierInstallSelectionRange(selection, range, backward) && !selection.isCollapsed;
+		if (restored) _rapierRememberToolbarSelection(selection, null);
+	}
+	if (restored) requestAnimationFrame(refreshFormatToolbar);
+	else {
+		selection?.removeAllRanges();
+		hideFormatToolbar();
+	}
 	return true;
 }
 
@@ -14922,7 +15854,7 @@ function _rapierClearHasWork(raw, start, end) {
 	const codeProbe = _rapierRenderedMarkProbe(raw, 'bold');
 	if (codeProbe && _rapierMarkTouches(_rapierMarkRuns(codeProbe.root, ':not(pre) > code'), start, end)) return true;
 	const highlightProbe = _rapierRenderedHighlightProbe(raw);
-	return !!(highlightProbe && highlightProbe.runs.some(run => run.start === start && run.end === end));
+	return !!(highlightProbe && _rapierMarkTouches(highlightProbe.runs, start, end));
 }
 
 function _rapierApplyExactMark(cmd, state) {
@@ -15302,6 +16234,9 @@ function _rapierApplyExactBlockClear(state) {
 	const range = _rapierSnapRangeToAtoms(state.range.cloneRange(), live, true);
 	if (!_nodeInside(live, range.startContainer) || !_nodeInside(live, range.endContainer)) return null;
 	const text = String(live.textContent || '');
+	let firstWord = 0, lastWord = text.length;
+	while (firstWord < lastWord && /\s/.test(text.charAt(firstWord))) firstWord++;
+	while (lastWord > firstWord && /\s/.test(text.charAt(lastWord - 1))) lastWord--;
 	let start = _charOffsetForRangePoint(live, range.startContainer, range.startOffset);
 	let end = _charOffsetForRangePoint(live, range.endContainer, range.endOffset);
 	if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return null;
@@ -15321,16 +16256,22 @@ function _rapierApplyExactBlockClear(state) {
 
 	let raw = beforeRaw, touched = false;
 
-	if (start === 0 && end === text.length) {
+	if (start === firstWord && end === lastWord) {
 		const heading = _rapierHeadingShape(raw);
 		const body = heading ? heading.body : _rapierSimpleBlockBody(raw);
 		const quoted = /^>\s?/m.test(raw.trim());
 		if (body != null && (heading || quoted)) { raw = body; touched = true; }
 	}
 
-	const selected = text.slice(start, end);
-	if (_rapierClearHasWork(raw, start, end)) {
-		const cleared = _rapierPlanExactClear(raw, selected, start, end);
+	let planStart = start, planEnd = end;
+	const projected = _rapierProjectionText(raw);
+	if (projected != null) {
+		planStart = _rapierProjectionOffset(text, projected, start);
+		planEnd = Math.max(planStart, _rapierProjectionOffset(text, projected, end));
+	}
+	const selected = (projected ?? text).slice(planStart, planEnd);
+	if (_rapierClearHasWork(raw, planStart, planEnd)) {
+		const cleared = _rapierPlanExactClear(raw, selected, planStart, planEnd);
 		if (cleared == null) return null;
 		raw = cleared; touched = true;
 	}
@@ -15513,8 +16454,8 @@ function _rapierSelectionBookmark(state, segments) {
 
 function _rapierRestoreSelectionBookmark(bookmark) {
 	if (!bookmark) return false;
-	const startWrapper = document.querySelector(`.block-wrapper[data-block-id="${bookmark.startId}"]`);
-	const endWrapper = document.querySelector(`.block-wrapper[data-block-id="${bookmark.endId}"]`);
+	const startWrapper = _rapierBlockWrapperById(bookmark.startId);
+	const endWrapper = _rapierBlockWrapperById(bookmark.endId);
 	if (!startWrapper || !endWrapper) return false;
 	_rapierRevealSectionForWrapper(startWrapper);
 	_rapierRevealSectionForWrapper(endWrapper);
@@ -15636,6 +16577,9 @@ const _rapierEditingRuntime = Object.seal({
 	},
 });
 function rapierHighlight(requestedColor) {
+	const _prevCommandLabel = _rapierCommandRuntime.label;
+	if (!_prevCommandLabel) _rapierCommandRuntime.label = 'Highlight';
+	try {
 	if (_rapierUserMutationBlocked()) return false;
 	const color = _rapierHighlightColor(requestedColor || _rapierEditingRuntime.lastHighlightColor);
 	if (!color) return false;
@@ -15696,6 +16640,8 @@ function rapierHighlight(requestedColor) {
 		requestAnimationFrame(refreshFormatToolbar);
 		return changed;
 	} finally { if (word) _rapierRestoreWordCaret(word); }
+}
+	finally { _rapierCommandRuntime.label = _prevCommandLabel; }
 }
 
 function _rapierColorRuns(root) {
@@ -15809,7 +16755,10 @@ function rapierApplyColor(requestedHex) {
 }
 
 function rapierTextColor(hexOrNone) {
-	return rapierApplyColor(hexOrNone);
+	const previousLabel = _rapierCommandRuntime.label;
+	if (!previousLabel) _rapierCommandRuntime.label = 'Text color';
+	try { return rapierApplyColor(hexOrNone); }
+	finally { _rapierCommandRuntime.label = previousLabel; }
 }
 
 function _rapierRenderedInkProbe(raw) {
@@ -15897,7 +16846,7 @@ function _rapierSelectWordAroundCaret(selection) {
 	if (!line) return null;
 	const text = line.map(part => part.data).join('');
 	const at = line.slice(0, line.indexOf(node)).reduce((length, part) => length + part.data.length, 0) + range.startOffset;
-	const around = at > 0 && at < text.length ? new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text).containing(at) : null;
+	const around = at > 0 && at < text.length ? _rapierSegmenter('word').segment(text).containing(at) : null;
 	if (!around?.isWordLike || around.index === at) return null;
 	const from = around.index, to = around.index + around.segment.length;
 	const pointAt = (offset, startOfNext) => {
@@ -15927,34 +16876,93 @@ function _rapierRestoreWordCaret(word) {
 
 function _rapierHtmlScriptProbe(raw, tag) {
 	const probe = _rapierRenderedMarkProbe(raw, 'bold');
-	return probe ? {text: probe.text, runs: _rapierMarkRuns(probe.root, tag)} : null;
+	if (!probe) return null;
+	const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+	const html = renderBlock(String(raw || '')), stack = [];
+	let ok = true;
+	for (const m of html.matchAll(/<\/?([a-z0-9]+)\b[^>]*>/gi)) {
+		const name = m[1].toLowerCase();
+		if (voidTags.has(name) || m[0].endsWith('/>')) continue;
+		if (m[0][1] === '/') { if (stack.pop() !== name) { ok = false; break; } }
+		else stack.push(name);
+	}
+	return {text: probe.text, runs: _rapierMarkRuns(probe.root, tag), root: probe.root, balanced: ok && !stack.length};
 }
 function _rapierPlanHtmlScript(raw, selectedText, tag, targetStart, targetEnd) {
-	const source = String(raw || '');
-	const selected = String(selectedText || '').replace(/\u2060/g, '\n');
+	const source = String(raw || ''), selected = String(selectedText || '').replace(/\u2060/g, '\n');
 	if (!selected || targetStart >= targetEnd) return null;
 	const before = _rapierHtmlScriptProbe(source, tag);
 	if (!before || before.text.slice(targetStart, targetEnd) !== selected) return null;
 	const open = '<' + tag + '>', close = '</' + tag + '>';
 	const exact = before.runs.some(run => run.start === targetStart && run.end === targetEnd);
-	const others = _rapierOtherSemanticsFingerprint(source, tag);
-	const candidates = [];
+	const merge = runs => runs.slice().sort((a, b) => a.start - b.start || a.end - b.end).reduce((acc, r) => {
+		const p = acc.at(-1), k = r.color ?? r.attr ?? '';
+		if (p && (p.color ?? p.attr ?? '') === k && r.start <= p.end) p.end = Math.max(p.end, r.end);
+		else acc.push({...r});
+		return acc;
+	}, []);
+	const sig = root => {
+		const typed = globalThis.RapierMarkdownSpec.typography, paint = typed.runs(root).paint;
+		return [...Object.entries(RAPIER_EXACT_MARKS).map(([m, s]) => m + ':' + merge(_rapierMarkRuns(root, s.selector)).map(r => r.start + '-' + r.end).join(',')),
+			'code:' + _rapierMarkRuns(root, 'code').map(r => r.start + '-' + r.end).sort().join(','),
+			(tag === 'sub' ? 'sup:' : 'sub:') + merge(_rapierMarkRuns(root, tag === 'sub' ? 'sup' : 'sub')).map(r => r.start + '-' + r.end).join(','),
+			'link:' + _rapierMarkRuns(root, 'a[href]', 'href').map(r => r.start + '-' + r.end + '-' + r.attr).sort().join(','),
+			'hl:' + merge(_rapierHighlightRuns(root)).map(r => r.start + '-' + r.end + '-' + r.color).join(','),
+			JSON.stringify(paint.map(s => [s.family?.css || null, s.color || null, s.size ? typed.size(s.size).points : null]))].join('|');
+	};
+	const others = sig(before.root), outside = before.runs.filter(r => r.end <= targetStart || r.start >= targetEnd);
+	const inlineTag = /^<\/?(?:sub|sup|u|ins|del|s|em|i|strong|b|mark|span)\b[^<>\n]*>/i;
+	const skipAt = (text, at) => (text[at] === '<' && inlineTag.exec(text.slice(at))?.[0].length) || (typeof _rapierZeroWidthTokenAt === 'function' ? _rapierZeroWidthTokenAt(text, at) : 0);
+	const pairs = [...Object.values(RAPIER_EXACT_MARKS).flatMap(s => s.pairs), ['==', '=='],
+		...Object.values(RAPIER_HIGHLIGHT_COLORS).filter(Boolean).map(m => ['==' + m, '==']), ['<mark>', '</mark>'],
+		...Array.from(new Set(source.match(/<mark\b[^<>\n]*>/gi) || [])).map(m => [m, '</mark>'])];
+	const candidates = new Map(), offer = (next, w) => { if (next && next !== source) candidates.set(next, Math.max(candidates.get(next) ?? -1, w)); };
 	if (exact) {
-		const wrapped = open + selected + close;
-		for (let at = source.indexOf(wrapped); at >= 0; at = source.indexOf(wrapped, at + wrapped.length))
-			candidates.push(source.slice(0, at) + selected + source.slice(at + wrapped.length));
+		for (let s = source.indexOf(open); s >= 0; s = source.indexOf(open, s + 1)) {
+			for (let at = s + open.length, w = ''; at <= source.length;) {
+				if (w === selected && source.startsWith(close, at)) {
+					const inner = source.slice(s + open.length, at), end = at + close.length, base = source.slice(0, s) + inner + source.slice(end);
+					offer(base, end - s);
+					for (const [dO, dC] of pairs) for (const seam of [s, s + inner.length])
+						if (seam >= dC.length && base.slice(seam - dC.length, seam) === dC && base.slice(seam, seam + dO.length) === dO)
+							offer(base.slice(0, seam - dC.length) + base.slice(seam + dO.length), end - s + 1);
+					break;
+				}
+				const skip = skipAt(source, at);
+				if (skip && !source.startsWith(close, at)) { at += skip; continue; }
+				if (w.length >= selected.length || source[at] !== selected[w.length]) break;
+				w += source[at++];
+			}
+		}
 	} else {
-		for (let at = source.indexOf(selected); at >= 0; at = source.indexOf(selected, at + selected.length))
-			candidates.push(source.slice(0, at) + open + selected + close + source.slice(at + selected.length));
+		for (let from = 0; from < source.length; from++) {
+			if (source[from] !== selected[0] && !skipAt(source, from)) continue;
+			for (let at = from, w = ''; at <= source.length;) {
+				if (w === selected) {
+					const inner = source.slice(from, at), width = at - from;
+					offer(source.slice(0, from) + open + inner + close + source.slice(at), width);
+					for (const [dO, dC] of pairs) {
+						const kC = inner.indexOf(dC), kO = inner.indexOf(dO);
+						if (kC > 0 && kC + dC.length <= inner.length)
+							offer(source.slice(0, from) + dC + open + dO + inner.slice(0, kC) + dC + inner.slice(kC + dC.length) + close + source.slice(at), width);
+						if (kO >= 0 && kO + dO.length < inner.length)
+							offer(source.slice(0, from) + open + inner.slice(0, kO) + dO + inner.slice(kO + dO.length) + dC + close + dO + source.slice(at), width);
+					}
+				}
+				const skip = skipAt(source, at);
+				if (skip) { at += skip; continue; }
+				if (w.length >= selected.length || source[at] !== selected[w.length]) break;
+				w += source[at++];
+			}
+		}
 	}
-	const valid = candidates.filter(next => {
+	const valid = Array.from(candidates.keys()).filter(next => {
 		const after = _rapierHtmlScriptProbe(next, tag);
-		if (!after || after.text !== before.text || _rapierOtherSemanticsFingerprint(next, tag) !== others) return false;
-		return exact
-			? !after.runs.some(run => run.start < targetEnd && run.end > targetStart)
-			: after.runs.some(run => run.start === targetStart && run.end === targetEnd);
-	});
-	return valid.length === 1 ? valid[0] : null;
+		if (!after || (before.balanced && !after.balanced) || after.text !== before.text || sig(after.root) !== others) return false;
+		if (!outside.every(r => after.runs.some(a => a.start === r.start && a.end === r.end))) return false;
+		return exact ? !after.runs.some(r => r.start < targetEnd && r.end > targetStart) : after.runs.some(r => r.start === targetStart && r.end === targetEnd);
+	}).sort((a, b) => candidates.get(b) - candidates.get(a));
+	return valid.length <= 1 ? (valid[0] ?? null) : (candidates.get(valid[0]) > candidates.get(valid[1]) ? valid[0] : null);
 }
 function _rapierApplyHtmlScript(tag) {
 	if (_rapierUserMutationBlocked()) return false;
@@ -15985,6 +16993,9 @@ function _rapierScriptCommands() {
 	];
 }
 function rapierFmt(cmd, value) {
+	const _prevCommandLabel = _rapierCommandRuntime.label;
+	if (!_prevCommandLabel) _rapierCommandRuntime.label = ({bold: 'Bold', italic: 'Italic', strike: 'Strikethrough', code: 'Inline code', highlight: 'Highlight', h1: 'Heading 1', h2: 'Heading 2', h3: 'Heading 3', h4: 'Heading 4', h5: 'Heading 5', h6: 'Heading 6', p: 'Paragraph', blockquote: 'Quote', ul: 'Bulleted list', ol: 'Numbered list', checklist: 'Checklist', task: 'Checklist', clear: 'Clear formatting'})[String(arguments[0] || '').toLowerCase()] || 'Format';
+	try {
 	if (_rapierUserMutationBlocked()) return false;
 	const viewport = _rapierCaptureEditorViewport();
 	let wordCaret = null;
@@ -16054,11 +17065,11 @@ function rapierFmt(cmd, value) {
 		return _rapierApplyCrossBlockClear(state);
 	}
 
-	if (!crossBlock && editDiv && /^(h[1-6]|p|quote|ul|ol)$/.test(cmd)) {
+	if (!crossBlock && (editDiv || state) && /^(h[1-6]|p|quote|ul|ol)$/.test(cmd)) {
 		const single = _rapierSingleBlockFormatState();
 		const exact = single ? _rapierApplyExactBlock(cmd, single) : null;
 		if (exact != null) return exact || _rapierFormatCantGoHere();
-		if (editDiv.closest('.block-wrapper--editing.block-wrapper--table')) {
+		if (editDiv && editDiv.closest('.block-wrapper--editing.block-wrapper--table')) {
 			return _rapierFormatCantGoHere();
 		}
 	}
@@ -16106,6 +17117,8 @@ function rapierFmt(cmd, value) {
 		if (wordCaret) _rapierRestoreWordCaret(wordCaret);
 		_rapierRestoreEditorViewport(viewport);
 	}
+}
+	finally { _rapierCommandRuntime.label = _prevCommandLabel; }
 }
 
 function _toggleActiveListItemTask(checked = false) {
@@ -16217,7 +17230,7 @@ function _toggleTaskCheckbox(blockId, checkbox) {
 	updateStats();
 	_notifyHistoryState();
 
-	const wrapper = document.querySelector(`[data-block-id="${blockId}"]`);
+	const wrapper = _rapierBlockWrapperById(blockId);
 	if (wrapper && !wrapper.classList.contains('block-wrapper--editing')) {
 		_writeBlockDOM(wrapper, b);
 	}
@@ -16300,13 +17313,21 @@ function _rapierNavigationRenderState(referenceIndex = rapier.semantic.reference
 	}
 	return _rapierReadProjectionRuntime.navigationState = {
 		parser: md, plain, remote, math, mathStatus: math?.status, mathRender: math?.renderToString,
+		byRaw: new Map(),
 		references: { footnoteDefs: new Map(references.footnoteDefs || []), linkReferences: links,
 			abbreviationDefs: String(references.abbreviationDefs || '') },
 	};
 }
 
 function _rapierNavigationCandidate(block) {
-	const raw = String(block?.raw || '');
+	const raw = String(block?.raw || ''), held = block && typeof block === 'object' ? block._navCandidate : null;
+	if (held && held.raw === raw && held.type === block.type) return held.found;
+	const found = _rapierNavigationCandidateOf(block, raw);
+	if (block && typeof block === 'object' && Object.isExtensible(block))
+		Object.defineProperty(block, '_navCandidate', {value: {raw, type: block.type, found}, writable: true, configurable: true});
+	return found;
+}
+function _rapierNavigationCandidateOf(block, raw) {
 	if (!raw || globalThis.RapierImageAssets?.isAssetBlock(raw)) return false;
 	if (block.type === 'heading' || block.type === 'html_block' || block.type === 'footnote_reference') return true;
 	return /#|<[A-Za-z]|\[\^|\^\[|\$|(?:^|[\r\n])[ \t>]*[-=]+[ \t]*(?=$|[\r\n])/.test(raw);
@@ -16323,10 +17344,24 @@ function _rapierBlockNavigation(block, referenceIndex = rapier.semantic.referenc
 	state = state || _rapierNavigationRenderState(referenceIndex);
 	const held = _rapierReadProjectionRuntime.navigationCache.get(block);
 	if (held && held.raw === raw && held.state === state) return held;
-	const controls = raw.includes('|') && _isTableBlock(raw)
+	const cached = state.byRaw?.get(raw);
+	if (cached) {
+		const controls = cached.table ? [{ originalId: 'table-toolbar-' + block.id, id: 'table-toolbar-' + block.id, control: 'table-toolbar', level: 0 }] : [];
+		if (!cached.candidate && !controls.length) return _RAPIER_EMPTY_BLOCK_NAVIGATION;
+		const points = cached.points.map(point => ({ ...point }));
+		const found = { raw, state, points, controls, heading: points.find(point => point.direct) || null, label: cached.label };
+		_rapierReadProjectionRuntime.navigationCache.set(block, found);
+		return found;
+	}
+	const table = raw.includes('|') && _isTableBlock(raw);
+	const controls = table
 		? [{ originalId: 'table-toolbar-' + block.id, id: 'table-toolbar-' + block.id, control: 'table-toolbar', level: 0 }]
 		: [];
 	if (!_rapierNavigationCandidate(block)) {
+		if (state.byRaw) {
+			if (state.byRaw.size >= 8192) state.byRaw.delete(state.byRaw.keys().next().value);
+			state.byRaw.set(raw, { table, candidate: false, points: [], label: '' });
+		}
 		if (!controls.length) return _RAPIER_EMPTY_BLOCK_NAVIGATION;
 		const found = { raw, state, points: [], controls, heading: null, label: '' };
 		_rapierReadProjectionRuntime.navigationCache.set(block, found);
@@ -16355,20 +17390,31 @@ function _rapierBlockNavigation(block, referenceIndex = rapier.semantic.referenc
 	});
 	const found = { raw, state, points, controls, heading: points.find(point => point.direct) || null,
 		label: _rapierOutlineHeadingLevel(raw) ? String(root.textContent || '').split('\n', 1)[0].slice(0, 256) : '' };
+	if (state.byRaw) {
+		if (state.byRaw.size >= 8192) state.byRaw.delete(state.byRaw.keys().next().value);
+		state.byRaw.set(raw, { table, candidate: true, points: points.map(point => ({ ...point })), label: found.label });
+	}
 	_rapierReadProjectionRuntime.navigationCache.set(block, found);
 	return found;
 }
 
 function _rapierRenderNavigation(blocks, referenceIndex, state) {
-	const pending = [];
+	const pending = [], seen = new Set();
 	for (const block of blocks) {
-		const held = block && _rapierReadProjectionRuntime.navigationCache.get(block);
-		if (held && held.raw === String(block.raw || '') && held.state === state) continue;
-		if (_rapierNavigationCandidate(block)) pending.push(block);
-		else _rapierBlockNavigation(block, referenceIndex, state);
+		if (!block) continue;
+		const raw = String(block.raw || '');
+		const held = _rapierReadProjectionRuntime.navigationCache.get(block);
+		if (held && held.raw === raw && held.state === state) continue;
+		if (state.byRaw?.has(raw) || !_rapierNavigationCandidate(block)) _rapierBlockNavigation(block, referenceIndex, state);
+		else if (!seen.has(raw)) { seen.add(raw); pending.push(block); }
 	}
 	const projections = pending.length ? _rapierRenderBlocksBatched(pending, state.references, null, true) : [];
 	pending.forEach((block, at) => _rapierBlockNavigation(block, referenceIndex, state, projections[at]));
+	for (const block of blocks) {
+		if (!block) continue;
+		const held = _rapierReadProjectionRuntime.navigationCache.get(block);
+		if (!held || held.raw !== String(block.raw || '') || held.state !== state) _rapierBlockNavigation(block, referenceIndex, state);
+	}
 }
 
 function _rapierNavigationDOM() {
@@ -16391,8 +17437,9 @@ function _rapierNavigationOutsideChanges(records) {
 			continue;
 		}
 		if (editor?.contains(record.target) && record.target.closest('.block-read,.block-edit')) continue;
-		for (const node of record.removedNodes)
-			if (node.nodeType === 1 && (node.id || node.querySelector('[id]'))) return true;
+		const ownsOutsideId = node => node.nodeType === 1 && [node, ...node.querySelectorAll('[id]')]
+			.some(element => element.id && !element.closest('.block-read,.block-edit') && !element.classList.contains('table-toolbar'));
+		for (const node of record.removedNodes) if (ownsOutsideId(node)) return true;
 		for (const node of record.addedNodes) {
 			if (node.nodeType !== 1) continue;
 			if (node.id && outside(node)) return true;
@@ -16597,7 +17644,7 @@ function _rapierWakeAnchorTarget(editor, id) {
 	const target = plan.byId.get(id) || plan.byName.get(id);
 	if (!target) return null;
 	const wrapper = _rapierWysiwygLedger.entries.get(String(target.block.id))?.wrapper ||
-		editor.querySelector('.block-wrapper[data-block-id="' + target.block.id + '"]');
+		_rapierBlockWrapperById(target.block.id, editor);
 	if (!wrapper || _rapierBoundBlock(wrapper) !== target.block) return null;
 	_rapierWysiwygWake(wrapper);
 	const read = wrapper.querySelector(':scope > .block-read');
@@ -16661,6 +17708,8 @@ function _rapierSyncSectionFoldControl(wrapper, readDiv, controlHost = wrapper, 
 	const fact = read ? null : _rapierBlockNavigation(_rapierBoundBlock(wrapper), rapier.semantic.references, state).heading;
 	let button = empty && controlHost === wrapper ? null : controlHost.querySelector(':scope > .section-fold-btn');
 	if (!heading && !fact) {
+		if (!wrapper._rapierHeadingMarked) { button?.remove(); return; }
+		wrapper._rapierHeadingMarked = false;
 		if (wrapper.classList.contains('block-wrapper--heading')) wrapper.classList.remove('block-wrapper--heading');
 		if (data.headingLevel !== undefined) delete data.headingLevel;
 		if (data.folded !== undefined) delete data.folded;
@@ -16672,6 +17721,7 @@ function _rapierSyncSectionFoldControl(wrapper, readDiv, controlHost = wrapper, 
 	const level = heading ? Number(heading.tagName.slice(1)) || 1 : fact.level;
 	const collapsible = _rapierHeadingHasSectionContent(wrapper, level, state);
 	const folded = Number.isSafeInteger(blockId) && rapier.view.foldedHeadingIds.has(blockId);
+	wrapper._rapierHeadingMarked = true;
 	if (!wrapper.classList.contains('block-wrapper--heading')) wrapper.classList.add('block-wrapper--heading');
 	const headingLevel = String(level), foldedValue = folded && collapsible ? 'true' : 'false';
 	const collapsibleValue = collapsible ? 'true' : 'false';
@@ -16724,11 +17774,17 @@ function _rapierApplySectionFolds(unfolded = null) {
 	const host = document.getElementById('editor-blocks');
 	if (!host || !(rapier.view.foldedHeadingIds instanceof Set)) return;
 	if (unfolded && !rapier.view.foldedHeadingIds.size) {
+		_rapierSpliceRuntime.unfoldedBlocks = rapier.document.blocks;
 		for (const wrapper of unfolded) {
 			if (wrapper.hidden) wrapper.hidden = false;
 			if (wrapper.dataset.foldedBy !== undefined) delete wrapper.dataset.foldedBy;
 		}
 		_rapierWysiwygLedgerApplyFoldVisibility(unfolded);
+		_rapierScheduleRenderWindow();
+		return;
+	}
+	if (!unfolded && !rapier.view.foldedHeadingIds.size && !_rapierWysiwygLedgerAnyFolded()) {
+		_rapierSpliceRuntime.unfoldedBlocks = rapier.document.blocks;
 		_rapierScheduleRenderWindow();
 		return;
 	}
@@ -16757,6 +17813,7 @@ function _rapierApplySectionFolds(unfolded = null) {
 	Array.from(rapier.view.foldedHeadingIds).forEach(id => {
 		if (!validHeadingIds.has(id)) rapier.view.foldedHeadingIds.delete(id);
 	});
+	_rapierSpliceRuntime.unfoldedBlocks = plan.some(entry => entry.hiddenBy.length) ? null : rapier.document.blocks;
 	_rapierWysiwygLedgerApplyFoldVisibility(wrappers);
 	_rapierScheduleRenderWindow();
 }
@@ -16773,7 +17830,7 @@ function _rapierRevealSectionForWrapper(wrapper) {
 
 function _rapierToggleSectionFold(blockId) {
 	if (!Number.isSafeInteger(blockId)) return false;
-	const wrapper = document.querySelector('.block-wrapper[data-block-id="' + blockId + '"]');
+	const wrapper = _rapierBlockWrapperById(blockId);
 	if (!wrapper || !wrapper.dataset.headingLevel || wrapper.dataset.sectionCollapsible !== 'true') return false;
 	const willFold = !rapier.view.foldedHeadingIds.has(blockId);
 	if (willFold) {
@@ -17723,6 +18780,7 @@ function _rapierResetHeadingFoldsForMode() {
 	if (rapier.document.docKind !== 'markdown' || rapier.view.mode === 'source') return false;
 	const editor = document.getElementById('editor-blocks');
 	if (!editor) return false;
+	const wasEmpty = !rapier.view.foldedHeadingIds.size;
 	rapier.view.foldedHeadingIds.clear();
 	if (rapier.view.headingMode === 'collapsed') {
 		assignHeadingSlugs();
@@ -17731,6 +18789,8 @@ function _rapierResetHeadingFoldsForMode() {
 			.forEach(wrapper => rapier.view.foldedHeadingIds.add(Number(wrapper.dataset.blockId)));
 	}
 	_rapierSuppressScrollFabs();
+	if (wasEmpty && !rapier.view.foldedHeadingIds.size && _rapierSpliceRuntime.unfoldedBlocks === rapier.document.blocks &&
+			_rapierHeadingPassCurrent()) return true;
 	_rapierApplySectionFolds();
 	return true;
 }
@@ -18646,35 +19706,44 @@ function _rapierSettleEditorViewport() {
 }
 
 function _rapierBlockSourceStart(index) {
-	const spans = _rapierCurrentBodyBlockSpans();
-	const safeIndex = Math.max(0, Math.min(spans.length - 1, Number(index) || 0));
-	return spans[safeIndex]?.start ?? String(rapier.document.markdownPrefix || '').length;
+	const blocks = rapier.document.blocks;
+	if (!blocks.length) return String(rapier.document.markdownPrefix || '').length;
+	_rapierCurrentBodyBlockSpans([]);
+	return rapier.document.bodySpans.through(Math.max(0, Math.min(blocks.length - 1, Number(index) || 0))).start;
 }
 
 function _rapierBlockAtSourceOffset(offset) {
 	const target = Math.max(0, Number(offset) || 0);
-	const spans = _rapierCurrentBodyBlockSpans();
-	if (!spans.length) return null;
-
-	let lo = 0;
-	let hi = spans.length - 1;
-	while (lo < hi) {
-		const mid = (lo + hi) >> 1;
-		if (target <= spans[mid].end) hi = mid;
-		else lo = mid + 1;
+	const blocks = rapier.document.blocks;
+	if (!Array.isArray(blocks) || !blocks.length) return null;
+	_rapierCurrentBodyBlockSpans([]);
+	const bodySpans = rapier.document.bodySpans;
+	let index, span;
+	if (bodySpans && typeof bodySpans.atOffset === 'function' && bodySpans.blocks === blocks && bodySpans.length === blocks.length) {
+		const found = bodySpans.atOffset(target);
+		if (!found) return null;
+		index = found.index;
+		span = found.span;
+	} else {
+		const spans = _rapierCurrentBodyBlockSpans();
+		if (!spans.length) return null;
+		let lo = 0, hi = spans.length - 1;
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1;
+			if (target <= spans[mid].end) hi = mid;
+			else lo = mid + 1;
+		}
+		index = lo;
+		if (target > spans[index].end && index + 1 < spans.length) index++;
+		span = spans[index];
 	}
-	let index = lo;
-	if (target > spans[index].end && index + 1 < spans.length) index++;
-	const span = spans[index];
-	const block = rapier.document.blocks[index];
+	const block = blocks[index];
+	const len = span.end - span.start;
 	return {
 		block,
 		index,
-
-		offset: _rapierClamp(target - span.start, 0, block.raw.length),
-		ratio: block.raw.length
-			? _rapierClamp((target - span.start) / block.raw.length, 0, 1)
-			: 0,
+		offset: _rapierClamp(target - span.start, 0, len),
+		ratio: len ? _rapierClamp((target - span.start) / len, 0, 1) : 0,
 	};
 }
 
@@ -19080,7 +20149,7 @@ function _rapierRestoreFoldAnchors(anchors) {
 		const block = location.block, heading = plan.byBlock.get(String(block.id))?.navigation.heading;
 		if (!heading || heading.level !== Number(anchor.level) || !_rapierIntegrityMatches(anchor.textIntegrity, heading.textIntegrity)) continue;
 		const wrapper = _rapierWysiwygLedger.entries.get(String(block.id))?.wrapper ||
-			document.querySelector('.block-wrapper[data-block-id="' + block.id + '"]');
+			_rapierBlockWrapperById(block.id);
 		if (wrapper?.dataset.sectionCollapsible === 'true') rapier.view.foldedHeadingIds.add(block.id);
 	}
 	_rapierApplySectionFolds();
@@ -19092,7 +20161,7 @@ function _rapierRestoreEditingContinuity(record, body) {
 	const location = Number.isSafeInteger(sourcePoint) ? _rapierBlockAtSourceOffset(sourcePoint) : null;
 	if (!location || !location.block) return false;
 	const wrapper = _rapierWysiwygWake(
-		document.querySelector('.block-wrapper[data-block-id="' + location.block.id + '"]'));
+		_rapierBlockWrapperById(location.block.id));
 	const read = wrapper && wrapper.querySelector(':scope > .block-read');
 	if (!wrapper || !read || !_rapierIntegrityMatches(record.textIntegrity, String(read.textContent || ''))) return false;
 	const editDiv = enterBlockEdit(location.block, wrapper, {charOffset: record.start});
@@ -19540,7 +20609,7 @@ function _rapierTravelRestorePosition(position) {
 	const block = resolved.kind === 'travel-block'
 		? resolved.block : (region && rapier.document.blocks[region.first]);
 	const index = block ? rapier.document.blocks.findIndex(item => item.id === block.id) : -1;
-	const wrapper = block && document.querySelector('[data-block-id="' + block.id + '"]');
+	const wrapper = block && _rapierBlockWrapperById(block.id);
 	if (!wrapper || index < 0) return false;
 	_rapierRevealSectionForWrapper(wrapper);
 	rapier.view.pendingWysiwygAnchor = {
@@ -19744,18 +20813,13 @@ function _readTextProjection(container) {
 	return {text, runs, positions};
 }
 
-function _rapierCountWords(text) {
-	if (typeof text === 'string' && /^[A-Za-z][A-Za-z0-9 ,.\t]*$/.test(text))
-		return text.match(/[A-Za-z0-9][^ \t]*/g).length;
-	let words = 0;
-	for (const run of text.replace(/<!--[\s\S]*?-->|<\/?[a-z][\w-]*(?=[\s/>])[^>]*>|&#?\w+;|!\[[^\]]*\]\([^)]*\)|\[\^[^\]\s]+\]:?|^[\t >]*(?:\d+[.)]|[-*+] \[[ x]\]|```.*|~~~.*)(?!\S)/gim, '').split(/\s+/)) if (/[\p{L}\p{N}]/u.test(run)) words += /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u.test(run)
-		? Math.max(1, _readSegmentWords(run).length) : 1;
-	return words;
+function _rapierCountWords(text, markdown = true) {
+	return globalThis.RapierSourceStore.countWords(text, markdown);
 }
 
 function _readSegmentWords(text) {
 	const words = [];
-	for (const s of new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text)) {
+	for (const s of _rapierSegmenter('word').segment(text)) {
 		if (s.isWordLike) words.push({ start: s.index, end: s.index + s.segment.length });
 	}
 	return words;
@@ -19794,10 +20858,19 @@ function _readClearHighlight() {
 	if (CSS.highlights) CSS.highlights.delete('rapier-read-word');
 }
 
+function _rapierFocusDimSet(on) {
+	if (!('adoptedStyleSheets' in document) || typeof CSSStyleSheet !== 'function') return;
+	const others = document.adoptedStyleSheets.filter(sheet => !sheet.cssRules[0]?.cssText.startsWith('html[data-focus]'));
+	if (!on) { document.adoptedStyleSheets = others; return; }
+	const sheet = new CSSStyleSheet();
+	sheet.replaceSync('html[data-focus] #editor-blocks:has(> .block-wrapper--editing) :is(#editor-blocks > .block-wrapper:not(.block-wrapper--editing), #editor-blocks > .block-sleep-group > .block-wrapper) { opacity: .3; }');
+	document.adoptedStyleSheets = [...others, sheet];
+}
 function _rapierFocusApply(on) {
 	const root = document.documentElement;
 	if (on === root.hasAttribute('data-focus')) return;
 	root.toggleAttribute('data-focus', on);
+	_rapierFocusDimSet(on);
 	if (on) {
 		document.addEventListener('selectionchange', _rapierFocusSchedule);
 		_rapierFocusSchedule();
@@ -19815,7 +20888,7 @@ function _rapierFocusPaint() {
 	const open = _activeBlockEditContext(), selection = window.getSelection();
 	const projection = open && selection?.rangeCount && _nodeInside(open.editDiv, selection.focusNode) ? _readTextProjection(open.editDiv) : null;
 	const caret = projection && _readOffsetForNode(open.editDiv, selection.focusNode, selection.focusOffset, projection);
-	const sentence = caret != null && projection.text && new Intl.Segmenter(undefined, {granularity: 'sentence'})
+	const sentence = caret != null && projection.text && _rapierSegmenter('sentence')
 		.segment(projection.text).containing(Math.min(caret, projection.text.length - 1));
 	if (!sentence) { CSS.highlights.delete('rapier-focus'); return; }
 	const end = sentence.index + sentence.segment.length;
@@ -20365,10 +21438,8 @@ async function _rapierOpenFileInputChanged(event) {
 	event.target.value = '';
 	if (!file || _rapierEmbed.active) return;
 	let work = null;
-	for (let waited = 0; !(_rapierBootstrapRuntime.complete || _rapierBootstrapRuntime.failed) && waited < 600; waited++) await new Promise(done => setTimeout(done, 50));
 	try {
-		if (_rapierUntouchedEdge()) _rapierLeaveEdgeParagraph();
-		_rapierSettlePendingDocumentChange();
+		if (!await _rapierOpenBootWaitSteps()) return;
 		const openEpoch = ++rapier.identity.userLoadEpoch;
 		const expectedMutationStamp = Object.freeze(_rapierMutationStamp());
 		const picture = typeof _rapierLaunchPicture === 'function' ? _rapierLaunchPicture(file) : _rapierIsVectorFile(file) ? file : null;
@@ -20401,6 +21472,34 @@ async function _rapierOpenFileInputChanged(event) {
 		showToast(_rapierDocumentReadError(error), 'error');
 	} finally { work?.end(); }
 }
+async function _rapierOpenBootWaitSteps(payload = null) {
+	const booting = typeof _rapierBootstrapRuntime === 'object' && _rapierBootstrapRuntime !== null &&
+		_rapierBootstrapRuntime.complete === false && !_rapierBootstrapRuntime.failed;
+	const seqAtStart = Number(globalThis._rapierEarlyKeySeq) || 0;
+	const publishEditAtStart = Number(globalThis._rapierBootPublishEditSeq) || 0;
+	if (booting) {
+		for (let waited = 0; !(_rapierBootstrapRuntime.complete || _rapierBootstrapRuntime.failed) && waited < 600; waited++) {
+			await new Promise(done => setTimeout(done, 50));
+		}
+	}
+	if (typeof _rapierUntouchedEdge === 'function' && _rapierUntouchedEdge()) _rapierLeaveEdgeParagraph();
+	if (typeof _rapierSettlePendingDocumentChange === 'function') _rapierSettlePendingDocumentChange();
+	if (booting) {
+		const bootStamp = globalThis._rapierBootReadyStamp;
+		const editedAfterReady = !!bootStamp && typeof _rapierMutationStampIsCurrent === 'function' &&
+			bootStamp.documentEpoch === Number(rapier?.identity?.epoch || 0) &&
+			bootStamp.documentAuthority === String(rapier?.identity?.authority || '') &&
+			!_rapierMutationStampIsCurrent(bootStamp);
+		if ((Number(globalThis._rapierEarlyEditedSeq) || 0) > seqAtStart ||
+				(Number(globalThis._rapierBootPublishEditSeq) || 0) > publishEditAtStart ||
+				editedAfterReady) {
+			if (payload) try { globalThis.RapierPlatform?.files?.clearIntake?.(payload); } catch (_) {}
+			showToast('Document changed. Open the file again.', 'info');
+			return false;
+		}
+	}
+	return true;
+}
 document.getElementById('file-input').addEventListener('change', _rapierOpenFileInputChanged);
 
 async function _rapierWatercolorRefusesFile(payload) {
@@ -20425,6 +21524,7 @@ async function _rapierWatercolorRefusesFile(payload) {
 }
 async function rapierOpenPlatformPayload(payload, opts = {}) {
 	if (window.RapierPlatform?.environment?.app === 'watercolor' && await _rapierWatercolorRefusesFile(payload)) return false;
+	if (opts.openEpoch == null && !await _rapierOpenBootWaitSteps(payload)) return false;
 	const builtIn = _rapierNormalizeVirtualDocumentKind(opts.virtualDocumentKind) === 'welcome';
 	const openedFileName = String(payload?.name || '');
 	let openedEditablePage = false;
@@ -21380,16 +22480,30 @@ function _rapierFromLfProjection(previousValue, editedValue, preferredNewline) {
 }
 
 function _rapierSharedRuns(a, b, limit) {
-	const n = a.length, m = b.length, max = Math.min(n + m, limit), off = max + 1, v = new Int32Array(2 * max + 3), trace = [];
+	const totalN = a.length, totalM = b.length;
+	let head = 0, tail = 0;
+	while (head < totalN && head < totalM && a[head] === b[head]) head++;
+	while (tail < totalN - head && tail < totalM - head && a[totalN - 1 - tail] === b[totalM - 1 - tail]) tail++;
+	if (head + tail === totalN && head + tail === totalM) return totalN ? [[0, 0, totalN]] : [];
+	const n = totalN - head - tail, m = totalM - head - tail;
+	if (!n || !m) return [[0, 0, head], [totalN - tail, totalM - tail, tail]].filter(run => run[2]);
+	const max = Math.min(n + m, limit), off = max + 1, v = new Int32Array(2 * max + 3), trace = [];
 	for (let d = 0; d <= max; d++) {
 		trace.push(v.slice());
 		for (let k = -d; k <= d; k += 2) {
 			let x = k === -d || k !== d && v[off + k - 1] < v[off + k + 1] ? v[off + k + 1] : v[off + k - 1] + 1, y = x - k;
-			while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+			while (x < n && y < m && a[head + x] === b[head + y]) { x++; y++; }
 			v[off + k] = x;
 			if (x < n || y < m) continue;
 			const runs = [];
-			const keep = (x0, y0, length) => { if (length > 0) runs.unshift([x0, y0, length]); };
+			const keep = (x0, y0, length) => {
+				if (length <= 0) return;
+				const ax = head + x0, by = head + y0;
+				if (runs.length && ax + length === runs[0][0] && by + length === runs[0][1]) {
+					runs[0][0] = ax; runs[0][1] = by; runs[0][2] += length;
+				} else runs.unshift([ax, by, length]);
+			};
+			if (tail > 0) runs.unshift([totalN - tail, totalM - tail, tail]);
 			for (let step = d; step > 0; step--) {
 				const w = trace[step], j = x - y, back = j === -step || j !== step && w[off + j - 1] < w[off + j + 1] ? j + 1 : j - 1;
 				const px = w[off + back], py = px - back, snake = Math.min(x - (back === j + 1 ? px : px + 1), y - (back === j + 1 ? py + 1 : py));
@@ -21397,13 +22511,15 @@ function _rapierSharedRuns(a, b, limit) {
 				x = px; y = py;
 			}
 			keep(0, 0, x);
+			if (head > 0) {
+				if (runs.length && runs[0][0] === head && runs[0][1] === head) {
+					runs[0][0] = 0; runs[0][1] = 0; runs[0][2] += head;
+				} else runs.unshift([0, 0, head]);
+			}
 			return runs;
 		}
 	}
-	let head = 0, tail = 0;
-	while (head < n && head < m && a[head] === b[head]) head++;
-	while (tail < n - head && tail < m - head && a[n - 1 - tail] === b[m - 1 - tail]) tail++;
-	return [[0, 0, head], [n - tail, m - tail, tail]].filter(run => run[2]);
+	return [[0, 0, head], [totalN - tail, totalM - tail, tail]].filter(run => run[2]);
 }
 
 function _rapierInkStrays(raw) {
@@ -21445,30 +22561,97 @@ function _rapierReconcileMarkdownEditRaw(previousRaw, editedRaw, tildeSource = p
 		const single = marks.size === 1 && marks.has('~') ? edited.replace(/(^|[^~\\])~~(?=[^~\s])([^\n]*?[^~\s\\])~~(?!~)/g, '$1~$2~') : edited;
 		if (single !== edited && render(single) === render(edited)) edited = single;
 	}
-	if (md && source && edited && source !== edited && source.length + edited.length <= 131072) {
-		const plain = raw => {
-			const text = [], at = [];
-			for (let index = 0; index < raw.length;) {
-				const entity = raw[index] === '&' ? /^&(amp|lt|gt|quot|#39);/.exec(raw.slice(index, index + 6)) : null;
-				at.push(index);
-				if (raw[index] === '\\' && /[!-/:-@[-`{-~]/.test(raw[index + 1] || '')) { text.push(raw[index + 1]); index += 2; }
-				else if (entity) { text.push({amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'"}[entity[1]]); index += entity[0].length; }
-				else { text.push(raw[index]); index += 1; }
-			}
-			at.push(raw.length);
-			return { text, at };
+	if (md && source && edited && source !== edited && source.length + edited.length <= 131072 &&
+			(/[\\&]/.test(source) || /[\\&]/.test(edited))) {
+		const entities = {amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'"};
+		const asciiPunct = ch => {
+			if (!ch) return false;
+			const c = ch.charCodeAt(0);
+			return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126);
 		};
-		const was = plain(source), now = plain(edited);
-		let spelled = '', b = 0;
-		for (const [from, to, length] of _rapierSharedRuns(was.text, now.text, 64)) {
-			spelled += edited.slice(now.at[b], now.at[to]) + source.slice(was.at[from], was.at[from + length]);
-			b = to + length;
+		const stepFwd = (raw, idx, lim) => {
+			const c = raw[idx];
+			if (c === '\\' && idx + 1 < lim && asciiPunct(raw[idx + 1])) return [raw[idx + 1], idx + 2];
+			if (c === '&') {
+				const m = /^&(amp|lt|gt|quot|#39);/.exec(raw.slice(idx, Math.min(lim, idx + 6)));
+				if (m) return [entities[m[1]], idx + m[0].length];
+			}
+			return [c, idx + 1];
+		};
+		const stepBack = (raw, idx, floor) => {
+			if (raw[idx - 1] === ';' && idx - floor >= 4) {
+				const start = Math.max(floor, idx - 6), sub = raw.slice(start, idx), amp = sub.lastIndexOf('&');
+				if (amp >= 0) {
+					const cand = sub.slice(amp);
+					const key = cand === '&amp;' ? 'amp' : cand === '&lt;' ? 'lt' : cand === '&gt;' ? 'gt' : cand === '&quot;' ? 'quot' : cand === '&#39;' ? '#39' : null;
+					if (key) {
+						const pos = start + amp;
+						let bs = 0;
+						while (pos - 1 - bs >= floor && raw.charCodeAt(pos - 1 - bs) === 92) bs++;
+						if ((bs & 1) === 0) return [entities[key], pos];
+					}
+				}
+			}
+			if (idx - floor >= 2 && asciiPunct(raw[idx - 1])) {
+				let bs = 0;
+				while (idx - 2 - bs >= floor && raw.charCodeAt(idx - 2 - bs) === 92) bs++;
+				if ((bs & 1) === 1) return [raw[idx - 1], idx - 2];
+			}
+			return [raw[idx - 1], idx - 1];
+		};
+		let rawHead = 0;
+		while (rawHead < source.length && rawHead < edited.length && source.charCodeAt(rawHead) === edited.charCodeAt(rawHead)) rawHead++;
+		for (let back = Math.max(0, rawHead - 5); back < rawHead; back++) {
+			if (source.charCodeAt(back) === 38) { rawHead = back; break; }
 		}
-		spelled += edited.slice(now.at[b], now.at[now.text.length]);
-		const reads = raw => render(raw)
-			.replace(/<span class="rapier-source-token rapier-source-token--escape" data-rapier-source="[^"]*" data-rapier-visible="[^"]*">([^<]*)<\/span>/g, '$1');
-		if (spelled !== edited && reads(spelled) === reads(edited) && _rapierInkStrays(spelled) <= _rapierInkStrays(edited) &&
-			_rapierSpanStrays(spelled) <= _rapierSpanStrays(edited)) edited = spelled;
+		while (rawHead > 0 && source.charCodeAt(rawHead - 1) === 92) rawHead--;
+		let rawTail = 0;
+		while (rawTail < source.length - rawHead && rawTail < edited.length - rawHead &&
+				source.charCodeAt(source.length - 1 - rawTail) === edited.charCodeAt(edited.length - 1 - rawTail)) rawTail++;
+		for (let step = 0; step < 6 && rawTail > 0; step++) {
+			const sAt = source.length - rawTail, eAt = edited.length - rawTail;
+			if (source.charCodeAt(sAt - 1) === 92 || edited.charCodeAt(eAt - 1) === 92 ||
+					source.slice(Math.max(rawHead, sAt - 5), Math.min(source.length, sAt + 5)).includes('&') ||
+					edited.slice(Math.max(rawHead, eAt - 5), Math.min(edited.length, eAt + 5)).includes('&')) rawTail--;
+			else break;
+		}
+		while (rawTail > 0 && (source.charCodeAt(source.length - rawTail - 1) === 92 || edited.charCodeAt(edited.length - rawTail - 1) === 92)) rawTail--;
+		let sLo = rawHead, eLo = rawHead, sHi = source.length - rawTail, eHi = edited.length - rawTail;
+		if (/[\\&]/.test(source.slice(sLo, sHi)) || /[\\&]/.test(edited.slice(eLo, eHi))) {
+			while (sLo < sHi && eLo < eHi) {
+				const [cs, ns] = stepFwd(source, sLo, sHi), [ce, ne] = stepFwd(edited, eLo, eHi);
+				if (cs !== ce) break;
+				sLo = ns; eLo = ne;
+			}
+			while (sHi > sLo && eHi > eLo) {
+				const [cs, ps] = stepBack(source, sHi, sLo), [ce, pe] = stepBack(edited, eHi, eLo);
+				if (cs !== ce) break;
+				sHi = ps; eHi = pe;
+			}
+			const plain = (raw, from, to) => {
+				const text = [], at = [];
+				for (let index = from; index < to;) {
+					at.push(index);
+					const [ch, next] = stepFwd(raw, index, to);
+					text.push(ch);
+					index = next;
+				}
+				at.push(to);
+				return { text, at };
+			};
+			const was = plain(source, sLo, sHi), now = plain(edited, eLo, eHi);
+			let midSpelled = '', b = 0;
+			for (const [from, to, length] of _rapierSharedRuns(was.text, now.text, 64)) {
+				midSpelled += edited.slice(now.at[b], now.at[to]) + source.slice(was.at[from], was.at[from + length]);
+				b = to + length;
+			}
+			midSpelled += edited.slice(now.at[b], now.at[now.text.length]);
+			const spelled = source.slice(0, sLo) + midSpelled + source.slice(sHi);
+			const reads = raw => render(raw)
+				.replace(/<span class="rapier-source-token rapier-source-token--escape" data-rapier-source="[^"]*" data-rapier-visible="[^"]*">([^<]*)<\/span>/g, '$1');
+			if (spelled !== edited && reads(spelled) === reads(edited) && _rapierInkStrays(spelled) <= _rapierInkStrays(edited) &&
+				_rapierSpanStrays(spelled) <= _rapierSpanStrays(edited)) edited = spelled;
+		}
 	}
 	if (md && source && edited && source !== edited && source.length + edited.length <= 131072) {
 		const drawn = new Map(), html = raw => drawn.get(raw) ?? drawn.set(raw, renderBlock(raw)).get(raw);
@@ -21566,6 +22749,7 @@ function _rapierGetDocumentMetadata() {
 		documentRevision: Number(rapier.revision.settled || 0),
 		docKind: kind,
 		codeLang,
+		codeName: String(rapier.document.codeName || ''),
 		mime: /\.rapier\.html$/i.test(saveName) ? 'text/html' : kind === 'markdown' ? 'text/markdown' : _rapierMediaTypeForFilename(saveName),
 		saveName,
 		bom: rapier.document.bom === true,
@@ -22078,8 +23262,9 @@ async function _rapierPerformSaveWork(options) {
 		}
 		if (result.status === 'dispatched') {
 			if (typeof _rapierCarriedKeepSettled === 'function') _rapierCarriedKeepSettled();
+			const draftRecord = platform?.recovery?.ownsStore === true ? null : await recoveryWithLedger();
 			const draftRetained = platform?.recovery?.ownsStore === true ? await recoveryGuard === true
-				: await _rapierPersistDownloadDraft(await recoveryWithLedger(), captured.value.recovery.generation, captured.value.recovery.documentRevision);
+				: await _rapierPersistDownloadDraft(draftRecord, captured.value.recovery.generation, captured.value.recovery.documentRevision);
 			if (!draftRetained) {
 				if (options.quiet !== true) {
 					showToast('Download started. Still marked unsaved.', 'warning', {outlive: 'save-failed'});
@@ -22090,17 +23275,42 @@ async function _rapierPerformSaveWork(options) {
 				showToast(rawResult?.downloadName ? 'Downloaded ' + rawResult.downloadName + (linkedWords ? '. ' + linkedWords : '')
 					: 'Downloaded. Check the file.', 'info');
 			}
-			const exactDownload = ownsRequested() && (rapier.revision.generation === saveGeneration && rapier.revision.settled === saveRevision || rewoundUntouchedEdge()) &&
+			const exactDownload = !(typeof _rapierPersistenceRuntime === 'object' && _rapierPersistenceRuntime.recoveryHeld) &&
+				ownsRequested() && (rapier.revision.generation === saveGeneration && rapier.revision.settled === saveRevision || rewoundUntouchedEdge()) &&
 				_rapierSourceText() === persistenceSnapshot.canonicalText && rapier.document.docKind === metadata.docKind;
 			if (exactDownload) {
 				try {
-					await _rapierClearDownloadDraft(saveAuthority);
-					const acknowledged = await _markSavedGeneration(saveGeneration, true, persistenceSnapshot.canonicalText, saveRevision, null, {
+					const settledGeneration = Number(rapier.revision.generation || 0);
+					const settledRevision = Number(rapier.revision.settled || 0);
+					const acknowledged = await _markSavedGeneration(settledGeneration, true, persistenceSnapshot.canonicalText, settledRevision, null, {
 						settled: true, expectedEpoch: saveEpoch, expectedAuthority: saveAuthority, expectedLoadToken: requested.loadToken,
 						sourceRootId: persistenceSnapshot.sourceRootId, sourceContentId: persistenceSnapshot.sourceContentId,
 						savedDocKind: metadata.docKind,
+						clearVirtualDocumentKind: options.clearVirtualDocumentKindOnSuccess === true,
 					});
 					if (acknowledged) {
+						acknowledgedGeneration = settledGeneration;
+						acknowledgedRevision = settledRevision;
+						if (draftRecord) {
+							const refreshedLedger = settledRevision === captured.value.recovery.documentRevision
+								? draftRecord.carriedLedger
+								: await _rapierPrepareLedger(_rapierEmbedLedgerInput({
+									...draftRecord,
+									generation: settledGeneration,
+									documentRevision: settledRevision,
+								}));
+							await _rapierPersistDownloadDraft({
+								...draftRecord,
+								virtualDocumentKind: rapier.identity.virtualKind,
+								saveAsRequired: rapier.identity.saveAsRequired === true,
+								savedGeneration: settledGeneration,
+								savedBaseline: rapier.revision.savedBaseline,
+								nextBlockId: Number(rapier.identity.nextBlockId || draftRecord.nextBlockId || 1),
+								segmentIdentity: typeof _rapierCurrentSegmentIdentity === 'function' ? _rapierCurrentSegmentIdentity() : draftRecord.segmentIdentity,
+								historyComplete: typeof _rapierHistoryIsComplete === 'function' ? _rapierHistoryIsComplete() : draftRecord.historyComplete,
+								carriedLedger: refreshedLedger,
+							}, settledGeneration, settledRevision);
+						}
 						_notifyDirtyState();
 						updateFilenameDisplay();
 						return settle('downloaded', true, {...result, draftRetained: true}, rawResult?.downloadName || metadata.saveName);
@@ -22269,7 +23479,9 @@ async function _rapierPerformSaveWork(options) {
 					? 'Not saved. Install xdg-desktop-portal.'
 				: (error && (error.code === 'native_transfer_failed' || error.nativeRejected === true)
 					? 'Not saved: ' + String(error.message || 'the write did not reach Android') + '. Try Save As.'
-					: 'Couldn’t save. Try Save As.')))), 'error', {outlive: 'save-failed'});
+				: (error && (error.code === 'document_too_large' || error.code === 'too_large' || /64 MiB/i.test(String(error.message || '')))
+					? (/64 MiB/i.test(String(error.message || '')) ? String(error.message) : 'Too large to save (64 MiB max).')
+					: 'Couldn’t save. Try Save As.'))))), 'error', {outlive: 'save-failed'});
 		}
 		if (error?.nativeRejected === true && typeof error.code !== 'string') return settle('failed', false, {errorCode: 'native_refused', reason: String(error.message || '')});
 		return settle('failed', false, typeof error?.code === 'string' ? {errorCode: error.code,
@@ -22338,10 +23550,12 @@ async function _rapierApplyRecoveredNativeSave(receipt) {
 		rapier.document.encoding = resume.encoding;
 		rapier.document.bom = resume.bom === true;
 	}
-	return await _markSavedGeneration(generation, true, source,
+	const marked = await _markSavedGeneration(generation, true, source,
 		revision, boundOverwrite ? resume.filename : destinationName || resume.saveName, {settled: true, savedDocKind: resume.docKind,
 			expectedEpoch: requested.documentEpoch, expectedAuthority: intent.documentAuthority, expectedLoadToken: requested.loadToken,
 			clearVirtualDocumentKind: resume.clearVirtualDocumentKind === true});
+	if (marked) await _rapierClearDownloadDraft(intent.documentAuthority);
+	return marked;
 }
 function _rapierReceiveRecoveredNativeSave(event) {
 	if (typeof event.detail?.waitUntil !== 'function') return;
@@ -22434,7 +23648,10 @@ function rapierSave(options = {}) {
 				requestOptions.forceSaveAs === true;
 			const files = globalThis.RapierPlatform?.files, authority = String(rapier.identity.authority || '');
 			const hasFile = !!(_rapierBoundSaveDocument(files, authority) || files?.hasWritable?.(authority) || files?.hasOriginal?.(authority));
-			if (!forced && (hasFile || requestOptions.quiet === true) && !_rapierMutationBarrierActive() &&
+			const unconfirmedDownload = typeof _rapierPersistenceRuntime === 'object' &&
+				_rapierPersistenceRuntime.downloadDrafts instanceof Map &&
+				_rapierPersistenceRuntime.downloadDrafts.get(authority.trim() || 'unidentified') === Number(rapier.revision.generation || 0);
+			if (!forced && !unconfirmedDownload && (hasFile || requestOptions.quiet === true) && !_rapierMutationBarrierActive() &&
 					!rapier.composition.block && !rapier.composition.source && !_rapierIsDirty() &&
 					_rapierDocumentFonts.isPrepared(_rapierSourceText())) {
 				if (requestOptions.quiet !== true) showToast('Already saved.', 'info');
@@ -22503,20 +23720,23 @@ function _rapierArtifactHighlight(code, lang) {
 function _rapierSettleListContinuations(host) {
 	host._rapierListSettle = 0;
 	const names = ['data-rapier-list-continues', 'data-rapier-list-through'], wanted = new Map();
-	const blocks = [];
-	let previous = null;
-	for (const read of host.querySelectorAll(':is(:scope, :scope > .block-sleep-group) > .block-wrapper:not(.block-wrapper--editing) > .block-read')) {
-		const wrapper = read.parentElement;
-		if (wrapper === previous) continue;
-		if (previous && _rapierAdjacentBlockWrapper(previous, 1) !== wrapper) blocks.push(null);
+	const blocks = [], awake = [];
+	let previous = null, between = false;
+	for (const node of host.children) {
+		const wrapper = node.classList.contains('block-wrapper') ? node : null;
+		if (!wrapper) { if (node.classList.contains('block-sleep-group')) between = true; continue; }
+		if (!wrapper._rapierUnrendered) awake.push(wrapper);
+		const read = wrapper.classList.contains('block-wrapper--editing') ? null : wrapper.querySelector(':scope > .block-read');
+		if (!read) { between = true; continue; }
+		if (previous && between) blocks.push(null);
 		blocks.push(read.childElementCount === 1 ? read.firstElementChild : null);
-		previous = wrapper;
+		previous = wrapper; between = false;
 	}
 	_rapierRenderModule('render-markdown')._rapierMarkListContinuations(blocks, (element, name) => {
 		if (!wanted.has(element)) wanted.set(element, new Set());
 		wanted.get(element).add(name);
 	});
-	host.querySelectorAll('[data-rapier-list-continues],[data-rapier-list-through]').forEach(element => {
+	for (const wrapper of awake) wrapper.querySelectorAll('[data-rapier-list-continues],[data-rapier-list-through]').forEach(element => {
 		for (const name of names) if (element.hasAttribute(name) && !wanted.get(element)?.has(name)) element.removeAttribute(name);
 	});
 	for (const [element, marks] of wanted) for (const name of marks) if (!element.hasAttribute(name)) element.setAttribute(name, '');
@@ -22834,7 +24054,9 @@ function _rapierApplyDocumentSettings() {
 	const host = document.getElementById('editor-blocks');
 	if (!host) return;
 	const header = String(rapier.document.frontmatter || '');
-	const authored = _rapierRenderModule('render')._rapierDocumentSettingsOf(header);
+	const authored = host._rapierDocumentSettingsAuthoredHeader === header
+		? host._rapierDocumentSettingsAuthored
+		: (host._rapierDocumentSettingsAuthoredHeader = header, host._rapierDocumentSettingsAuthored = _rapierRenderModule('render')._rapierDocumentSettingsOf(header));
 	const layout = _rapierWordPage() ? 'docx' : RapierPreferences.read('layout');
 	if (document.documentElement.dataset.layout !== layout) { document.documentElement.dataset.layout = layout; _rapierSyncDocumentMode(); }
 	const settings = layout === 'docx' ? globalThis.RapierMarkdownSpec.wordDocumentSettings(authored) : authored;
@@ -22970,7 +24192,14 @@ function _rapierExportOutcome(result, place = null) {
 	return result.confirmed === true || result.status === 'dispatched';
 }
 
+async function _rapierAppsHostSave(blob, filename) {
+	if (globalThis.RAPIER_APPS_HOST !== true || typeof window.RapierMcpApp?.exportFile !== 'function') return undefined;
+	try { return await window.RapierMcpApp.exportFile(blob, filename) ? true : null; } catch (_) { return null; }
+}
+
 async function _download(blob, filename, place = null) {
+	const handed = await _rapierAppsHostSave(blob, filename);
+	if (handed !== undefined) return handed;
 	try {
 		const files = window.RapierPlatform && window.RapierPlatform.files;
 		const exportFile = files && (
@@ -22995,7 +24224,7 @@ async function _download(blob, filename, place = null) {
 		setTimeout(() => {
 			try { document.body.removeChild(a); } catch (_) {}
 			try { URL.revokeObjectURL(url); } catch (_) {}
-		}, 1000);
+		}, 60000);
 		return true;
 	} catch (error) {
 		console.warn('[rapier] download fallback failed', error);
@@ -23051,6 +24280,7 @@ async function rapierNewDocument(filename = 'untitled.md') {
 		_rapierHeavyWindowReset();
 		rapier.document.docKind = 'markdown';
 		rapier.document.codeLang = '';
+	rapier.document.codeName = '';
 		rapier.autosave.dirty.clear();
 		_rapierClearRichSurface();
 
@@ -23196,6 +24426,7 @@ function _rapierDownloadDraftSlot(documentAuthority) {
 }
 function _rapierRecoverySnapshotKey() { return RapierStorage.recoverySnapshot; }
 function _rapierCreatePersistenceRuntime() { return Object.seal({
+	composingCapture: false,
 	storageAsked: false,
 	storageBase: null,
 	dbPromise: null,
@@ -23218,6 +24449,7 @@ function _rapierCreatePersistenceRuntime() { return Object.seal({
 	recoveryRetry: null,
 	historyUnavailable: false,
 	tabSlotReady: false,
+	downloadDrafts: new Map(),
 }); }
 const _rapierPersistenceRuntime = _rapierCreatePersistenceRuntime();
 
@@ -23342,11 +24574,23 @@ function _rapierNotesOwnTheDocument() {
 	catch (_) { return false; }
 }
 
-function _rapierPersistenceCaptureBlocked(mutationOwner = null) {
+function _rapierSettleComposingWord() {
+	if (!rapier.composition.block || rapier.composition.source || _rapierEditingRuntime.nativeInput) return false;
+	if (rapier.document.docKind !== 'markdown' || rapier.view.mode === 'source') return false;
+	const edit = document.querySelector('.block-wrapper--editing .block-edit');
+	if (!edit || edit.closest('.block-wrapper--source-edit') || edit.closest('.block-wrapper')?.dataset.blockId == null) return false;
+	rapier.composition.block = false;
+	try { _rapierCheckpointEdit(edit); } finally { rapier.composition.block = true; }
+	_rapierPersistenceRuntime.composingCapture = true;
+	queueMicrotask(() => { _rapierPersistenceRuntime.composingCapture = false; });
+	return true;
+}
+
+function _rapierPersistenceCaptureBlocked(mutationOwner = null, composing = false) {
 	return _rapierNotesOwnTheDocument() || _rapierMutationBarrierActive() &&
 		!(mutationOwner && mutationOwner === rapier.bindingTransition && _rapierMutationBarrierOwnedBy(mutationOwner)) ||
 		_rapierEditingRuntime.inputDraining ||
-		rapier.composition.block || rapier.composition.source;
+		composing === false && rapier.composition.block || rapier.composition.source;
 }
 
 
@@ -23653,7 +24897,8 @@ function _rapierArmAutosave() {
 	}
 	rapier.autosave.deferred = false;
 	clearTimeout(rapier.autosave.debounceTimer);
-	rapier.autosave.debounceTimer = setTimeout(rapierFlushDirty, _rapierEmbed.active || window.RapierPlatform?.environment.id === 'linux' ? 250 : 2000);
+	rapier.autosave.debounceTimer = setTimeout(rapierFlushDirty, _rapierEmbed.active || window.RapierPlatform?.environment.id === 'linux' ? 250
+		: (rapier.document.source?.length || 0) > 262144 ? 1200 : 2000);
 	if (!rapier.autosave.maxWaitTimer) {
 		rapier.autosave.maxWaitTimer = setTimeout(() => {
 			rapier.autosave.maxWaitTimer = null;
@@ -23709,6 +24954,7 @@ function _rapierCreatePersistenceSnapshot(options = null) {
 		documentRevision: Number(rapier.revision.settled || 0),
 		historyComplete,
 		docKind: String(rapier.document.docKind || 'markdown'),
+		...(rapier.document.codeName ? {codeName: String(rapier.document.codeName)} : {}),
 		canonicalText: source, ...(view ? {canonicalView: view} : {}), history,
 		sourceRootId: rapier.document.source.rootId,
 		sourceContentId: store.contentId,
@@ -23757,10 +25003,17 @@ function _rapierCreateHostUndoCheckpoint(options = null) {
 
 
 
-function _rapierRecoveryStateManifest(value) {
+function _rapierRecoveryStateManifest(value) { return _rapierRecoveryStateEntry(value).manifest; }
+
+function _rapierRecoveryStateIntegrity(value) {
+	const entry = _rapierRecoveryStateEntry(value);
+	return entry.integrity ??= _rapierTextIntegrity(entry.manifest);
+}
+
+function _rapierRecoveryStateEntry(value) {
 	const state = value && typeof value === 'object' ? value : {};
 	const filename = String(state.filename || 'untitled.md');
-	return _rapierRecoveryStateFields({
+	const fields = {
 		filename,
 		documentAuthority: String(state.documentAuthority || ''),
 		virtualDocumentKind: _rapierNormalizeVirtualDocumentKind(state.virtualDocumentKind),
@@ -23773,11 +25026,11 @@ function _rapierRecoveryStateManifest(value) {
 		nextBlockId: Number(state.nextBlockId || 1),
 		historyComplete: state.historyComplete === true,
 		segmentIdentity: _rapierSegmentIdentity(state.segmentIdentity),
-	});
-}
-
-function _rapierRecoveryStateIntegrity(value) {
-	return _rapierTextIntegrity(_rapierRecoveryStateManifest(value));
+	};
+	const make = () => ({manifest: _rapierRecoveryStateFields(fields)});
+	const owner = globalThis.RapierRecoveryWorker;
+	return owner?.tableFact && fields.segmentIdentity
+		? owner.tableFact(fields.segmentIdentity, 'state:' + _rapierRecoveryStateFields({...fields, segmentIdentity: null}), make) : make();
 }
 
 function _rapierRecoveryStateIntegrityMatches(value) {
@@ -23818,6 +25071,7 @@ function _rapierDownloadDraftRecord(persistence, generation, documentRevision) {
 		virtualDocumentKind: persistence.virtualDocumentKind,
 		saveAsRequired: persistence.saveAsRequired === true,
 		docKind: persistence.docKind,
+		...(persistence.codeName ? {codeName: String(persistence.codeName)} : {}),
 		generation: Number(generation || 0),
 		documentRevision: Number(documentRevision || 0),
 		savedGeneration: typeof persistence.savedGeneration === 'number' ? persistence.savedGeneration : null,
@@ -23857,6 +25111,9 @@ async function _rapierPersistDownloadDraft(persistence, generation, documentRevi
 			tx.oncomplete = resolve;
 			tx.onerror = tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction failed'));
 		}));
+		if (typeof _rapierPersistenceRuntime === 'object' && _rapierPersistenceRuntime.downloadDrafts instanceof Map) {
+			_rapierPersistenceRuntime.downloadDrafts.set(String(persistence.documentAuthority || '').trim() || 'unidentified', Number(generation || 0));
+		}
 		return true;
 	} catch (error) {
 		console.warn('[rapier] could not retain the downloaded document as a recovery draft', error);
@@ -23875,8 +25132,53 @@ async function _rapierClearDownloadDraft(documentAuthority) {
 			tx.oncomplete = resolve;
 			tx.onerror = tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction failed'));
 		}));
+		if (typeof _rapierPersistenceRuntime === 'object' && _rapierPersistenceRuntime.downloadDrafts instanceof Map) {
+			_rapierPersistenceRuntime.downloadDrafts.delete(String(documentAuthority || '').trim() || 'unidentified');
+		}
 	} catch (error) {
 		console.warn('[rapier] could not clear the downloaded-document recovery draft', error);
+	}
+}
+
+async function _rapierEnsureUnconfirmedDownloadDraft(state = null) {
+	const authorityKey = String((state ? state.documentAuthority : rapier?.identity?.authority) || '').trim() || 'unidentified';
+	const generation = Number((state ? state.generation : rapier?.revision?.generation) || 0);
+	if (typeof _rapierPersistenceRuntime !== 'object' ||
+			!(_rapierPersistenceRuntime.downloadDrafts instanceof Map) ||
+			_rapierPersistenceRuntime.downloadDrafts.get(authorityKey) !== generation) return true;
+	if ((window.RapierPlatform && window.RapierPlatform.recovery?.ownsStore === true) ||
+			_rapierEmbed.active || authorityKey.startsWith('notes:') ||
+			(typeof _rapierNotesOwnTheDocument === 'function' && _rapierNotesOwnTheDocument())) return true;
+	const expectedText = state ? state.canonicalText : _rapierSourceText();
+	try {
+		const db = await openRapierDB();
+		const slot = _rapierDownloadDraftSlot(authorityKey);
+		const row = await new Promise((resolve, reject) => {
+			const tx = _rapierDbTransaction(db, ['checkpoints'], 'readonly', 'relaxed');
+			const req = tx.objectStore('checkpoints').get(slot);
+			let value;
+			req.onsuccess = () => { value = req.result; };
+			req.onerror = () => reject(req.error || new Error('IndexedDB read failed'));
+			tx.oncomplete = () => resolve(value);
+			tx.onerror = tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+		});
+		if (row && Number(row.generation || 0) === generation) {
+			const admitted = await _rapierReadRecoveryCandidate({kind: 'checkpoint', record: row}).catch(() => null);
+			if (admitted && admitted.text === expectedText) return true;
+		}
+	} catch (_) {}
+	try {
+		const snapshot = state
+			? {...state}
+			: _rapierRecoveryBeforeUntouchedEdge(_rapierCreatePersistenceSnapshot({includeCanonical: true}));
+		if (!snapshot.carriedLedger) {
+			snapshot.carriedLedger = typeof _rapierPrepareLedger === 'function'
+				? await _rapierPrepareLedger(_rapierEmbedLedgerInput(snapshot))
+				: _rapierEmbedCaptureLedger(snapshot);
+		}
+		return await _rapierPersistDownloadDraft(snapshot, snapshot.generation, snapshot.documentRevision);
+	} catch (_) {
+		return false;
 	}
 }
 
@@ -24004,6 +25306,7 @@ function _writeLocalSnapshot(
 	snapshotSequence = null,
 	prepared = null,
 	encoding = 'utf-8',
+	codeName = '',
 ) {
 	  if (globalThis.RAPIER_APPS_HOST === true) return false;
 
@@ -24024,6 +25327,7 @@ function _writeLocalSnapshot(
 			virtualDocumentKind: _rapierNormalizeVirtualDocumentKind(virtualDocumentKind),
 			saveAsRequired: saveAsRequired === true,
 			docKind: String(docKind || _classifyDocKind(filename)),
+			...(codeName ? {codeName: String(codeName)} : {}),
 			generation: Number(generation || 0),
 			documentRevision: Number(documentRevision || 0),
 			savedGeneration: typeof savedGeneration === 'number' ? savedGeneration : null,
@@ -24203,7 +25507,7 @@ function _fmtRelativeTs(ms) {
 	return Math.round(delta / 86400000) + ' d ago';
 }
 
-async function _restoreCanonicalDocument(text, filename, generation, documentRevision, nextBlockId, savedGeneration, documentAuthority, virtualDocumentKind, saveAsRequired, segmentIdentity, docKind, carriedLedger = null, bom = false, savedBaseline, encoding = 'utf-8') {
+async function _restoreCanonicalDocument(text, filename, generation, documentRevision, nextBlockId, savedGeneration, documentAuthority, virtualDocumentKind, saveAsRequired, segmentIdentity, docKind, carriedLedger = null, bom = false, savedBaseline, encoding = 'utf-8', codeName = '', preparedSource = null) {
 	if (!_rapierSavedBaselineValid(savedBaseline)) return false;
 	const expectedMutationStamp = _rapierMutationStamp();
 	const opening = await _rapierProgressAhead(String(text ?? '').length, {label: 'Opening document'});
@@ -24211,7 +25515,9 @@ async function _restoreCanonicalDocument(text, filename, generation, documentRev
 	try { loaded = await rapierLoad(text, filename, {
 		restore: true,
 		documentKind: docKind,
+		...(codeName ? {codeName} : {}),
 		...(carriedLedger ? {carriedLedger} : {}),
+		...(preparedSource ? {preparedSource} : {}),
 		expectedMutationStamp,
 		documentAuthority: String(documentAuthority || ''),
 		virtualDocumentKind: _rapierNormalizeVirtualDocumentKind(virtualDocumentKind),
@@ -24290,7 +25596,7 @@ function _rapierValidateIdbDocument(meta) {
 		(meta.segmentIdentity == null ||
 			!!_rapierSegmentIdentity(meta.segmentIdentity, Number(meta.nextBlockId || 1))) &&
 		_rapierDocumentNameIsAdmissible(String(meta.filename || 'untitled.md')) &&
-		_rapierIntegrityMatches(meta.canonicalIntegrity, canonical) &&
+		_rapierIntegrityMatches(meta.canonicalIntegrity, meta._preverified?.text === canonical ? meta._preverified.integrity : canonical) &&
 		_rapierRecoveryStateIntegrityMatches(meta);
 	return {
 		valid: shapeOk,
@@ -24333,7 +25639,7 @@ function _rapierCheckpointCandidate(record) {
 	if (!record || record.docId !== RAPIER_DOC_ID
 			|| typeof record.canonicalText !== 'string'
 			|| !Number.isSafeInteger(record.generation) || record.generation < 0
-			|| !_rapierIntegrityMatches(record.integrity, record.canonicalText)) return null;
+			|| !_rapierIntegrityMatches(record.integrity, record._preverified?.text === record.canonicalText ? record._preverified.integrity : record.canonicalText)) return null;
 	if (record.integritySchema !== 6) return null;
 	const stateVerified = _rapierRecoveryStateIntegrityMatches(record);
 	if (!stateVerified) return null;
@@ -24352,6 +25658,7 @@ function _rapierCheckpointCandidate(record) {
 		segmentIdentity: _rapierSegmentIdentity(record.segmentIdentity),
 		docKind: filenameAdmissible
 			? String(record.docKind || _classifyDocKind(originalFilename)) : 'text',
+		...(filenameAdmissible && record.codeName ? {codeName: String(record.codeName)} : {}),
 		savedGeneration: filenameAdmissible && typeof record.savedGeneration === 'number'
 			? record.savedGeneration : null,
 		savedBaseline: filenameAdmissible ? _rapierSavedBaseline(record.savedBaseline) : null,
@@ -24385,6 +25692,7 @@ function _rapierAdmitRecoveryRecords(dbState, snapshot) {
 			nextBlockId: Number(dbState.meta.nextBlockId || 1),
 			segmentIdentity: _rapierSegmentIdentity(dbState.meta.segmentIdentity),
 			docKind: String(dbState.meta.docKind || _classifyDocKind(dbState.meta.filename)),
+			...(dbState.meta.codeName ? {codeName: String(dbState.meta.codeName)} : {}),
 			savedGeneration: typeof dbState.meta.savedGeneration === 'number'
 				? dbState.meta.savedGeneration : null,
 			savedBaseline: _rapierSavedBaseline(dbState.meta.savedBaseline),
@@ -24414,6 +25722,7 @@ function _rapierAdmitRecoveryRecords(dbState, snapshot) {
 			nextBlockId: Number(snapshot.nextBlockId || 1),
 			segmentIdentity: _rapierSegmentIdentity(snapshot.segmentIdentity),
 			docKind: String(snapshot.docKind || _classifyDocKind(snapshot.filename)),
+			...(snapshot.codeName ? {codeName: String(snapshot.codeName)} : {}),
 			savedGeneration: typeof snapshot.savedGeneration === 'number'
 				? snapshot.savedGeneration : null,
 			savedBaseline: _rapierSavedBaseline(snapshot.savedBaseline),
@@ -24465,10 +25774,16 @@ function _rapierAdmitRecoveryRecords(dbState, snapshot) {
 			metadataVerified: false,
 		});
 	}
+	const preMeta = dbState.meta?._preverified, preSnap = snapshot?._preverified;
+	const preCheck = (dbState.checkpoints || []).find(r => r?._preverified)?._preverified;
 	for (const candidate of candidates) {
+		const pre = candidate.kind === 'idb' ? preMeta : candidate.kind === 'checkpoint' ? preCheck : preSnap;
 		candidate.carriedLedger = _rapierRecoveryLedger(candidate, candidate.undo || dbState.undo, RapierLedger);
-		candidate.sourceContentId = globalThis.RapierSourceStore.contentIdOf(candidate.text);
-		if (candidate.carriedLedger) candidate.historyDigest = globalThis.RapierRecoveryWorker.recoveryHistoryDigest(RapierLedger.historyEnvelope(candidate.carriedLedger));
+		candidate.sourceContentId = pre?.text === candidate.text && pre.contentId
+			? pre.contentId : globalThis.RapierSourceStore.contentIdOf(candidate.text);
+		if (candidate.carriedLedger && !(pre?.text === candidate.text && pre.skipSyncDigest)) {
+			candidate.historyDigest = globalThis.RapierRecoveryWorker.recoveryHistoryDigest(RapierLedger.historyEnvelope(candidate.carriedLedger));
+		}
 	}
 	const idbEvidence = !!currentMeta;
 	return { candidates, idb, idbEvidence };
@@ -24495,6 +25810,7 @@ function _rapierRecoveryHeaderCandidate(record, kind) {
 		savedGeneration: record.savedGeneration, savedBaseline: _rapierSavedBaseline(record.savedBaseline),
 		nextBlockId: record.nextBlockId,
 		segmentIdentity: record.segmentIdentity || [], docKind: record.docKind,
+		...(record.codeName ? {codeName: String(record.codeName)} : {}),
 		historyComplete: record.historyComplete === true,
 		virtualDocumentKind: _rapierNormalizeVirtualDocumentKind(record.virtualDocumentKind),
 		saveAsRequired: record.saveAsRequired === true, seenCurrent: record.seenCurrent === true,
@@ -24505,21 +25821,51 @@ function _rapierRecoveryHeaderCandidate(record, kind) {
 async function _rapierReadRecoveryCandidate(header) {
 	await _rapierNativeRecoveryBody(header.record);
 	const owner = globalThis.RapierRecoveryWorker, record = header.record;
+	const yieldWork = typeof _rapierYieldUserVisibleWork === 'function' ? _rapierYieldUserVisibleWork : null;
+	let turn = typeof performance !== 'undefined' ? performance.now() : 0;
+	const yieldSlice = yieldWork ? async () => {
+		if (typeof performance !== 'undefined' && performance.now() - turn < 6) return;
+		await yieldWork();
+		if (typeof performance !== 'undefined') turn = performance.now();
+	} : null;
 	let body;
 	if (header.kind === 'local') {
 		if (!owner.recoveryHeaderMatches(record) || !record.bodyKey?.startsWith(_rapierRecoverySnapshotKey() + ':body:')) return null;
 		body = owner.parseRecoveryBody(localStorage.getItem(record.bodyKey));
 		if (record.charCount !== body.text.length || !_rapierIntegrityMatches(record.integrity, body.text)) return null;
-	} else body = await owner.readRecoveryBody(record);
-	const restored = {...record, canonicalText: body.text, undo: body.undo,
-		ledger: body.ledger ? RapierLedger.ledgerWithStart(body.ledger, body.text) : null};
+	} else body = await owner.readRecoveryBody(record, yieldWork ? {yield: yieldWork} : undefined);
+	let preparedSource = null, preverified = null;
+	if (yieldSlice && body.text.length >= 65536 && typeof globalThis.RapierSourceStore?.createAsync === 'function') {
+		preparedSource = await globalThis.RapierSourceStore.createAsync(body.text, {yield: yieldSlice});
+		preverified = {
+			text: body.text,
+			integrity: preparedSource.integrity(),
+			contentId: preparedSource.contentId,
+			skipSyncDigest: typeof owner.recoveryHistoryDigestAsync === 'function',
+		};
+	}
+	let ledger = body.ledger ? RapierLedger.ledgerWithStart(body.ledger, body.text) : null;
+	if (ledger && yieldSlice && typeof RapierLedger.readLedgerAsync === 'function') {
+		try {
+			ledger = (await RapierLedger.readLedgerAsync(ledger, body.text,
+				{filename: record.filename, docKind: record.docKind}, {yield: yieldSlice})).ledger;
+		} catch (_) {
+			return null;
+		}
+	}
+	const restored = {...record, canonicalText: body.text, undo: body.undo, ledger, ...(preverified ? {_preverified: preverified} : {})};
 	if (header.kind === 'local') { restored.markdown = body.text; restored.metadataVerified = true; }
 	const admission = _rapierAdmitRecoveryRecords({meta: header.kind === 'idb' ? restored : null,
 		undo: body.undo, checkpoints: header.kind === 'checkpoint' ? [restored] : []}, header.kind === 'local' ? restored : null);
 	const candidate = admission.candidates.find(row => row.kind === header.kind);
-	if (!candidate?.carriedLedger || owner.recoveryHistoryDigest(RapierLedger.historyEnvelope(candidate.carriedLedger)) !== record.historyDigest)
-		return null;
-	return {...candidate, undo: body.undo};
+	if (!candidate?.carriedLedger) return null;
+	const env = RapierLedger.historyEnvelope(candidate.carriedLedger);
+	const digest = typeof owner.recoveryHistoryDigestAsync === 'function' && yieldSlice
+		? await owner.recoveryHistoryDigestAsync(env, {yield: yieldSlice})
+		: owner.recoveryHistoryDigest(env);
+	if (digest !== record.historyDigest) return null;
+	candidate.historyDigest = digest;
+	return {...candidate, undo: body.undo, ...(preparedSource ? {preparedSource} : {})};
 }
 
 async function _rapierParkRecoveryHeader(header) {
@@ -24923,12 +26269,13 @@ function _rapierOfferUnreadRecovery() {
 }
 
 async function _rapierRetryUnreadRecoveryQuietly() {
+	if (window.RapierBootAttempts?.state()?.held) return false;
 	try {
 		const recovery = await _rapierReadBootRecovery({}, {manual: true});
-		if (!_rapierPersistenceRuntime.recoveryHeld || recovery.selection.candidate || !recovery.readable || _rapierPersistenceRuntime.historyUnavailable) return false;
-		if (_rapierHeldRecoveries(await _rapierReadDbState(await openRapierDB(), 'held')).length || !_rapierPersistenceRuntime.recoveryHeld) return false;
+		if (window.RapierBootAttempts?.state()?.held || !_rapierPersistenceRuntime.recoveryHeld || recovery.selection.candidate || !recovery.readable || _rapierPersistenceRuntime.historyUnavailable) return false;
+		if (_rapierHeldRecoveries(await _rapierReadDbState(await openRapierDB(), 'held')).length || !_rapierPersistenceRuntime.recoveryHeld || window.RapierBootAttempts?.state()?.held) return false;
 		_rapierPersistenceRuntime.recoveryHeld = false;
-		window.RapierBootAttempts?.release();
+		window.RapierBootAttempts?.settle();
 		for (const element of document.querySelectorAll('#toast-root [data-rapier-unread-offer]')) element.remove();
 		_rapierScheduleToastLift();
 		return true;
@@ -24978,6 +26325,14 @@ async function _rapierReadBootRecovery(context, {manual = false} = {}) {
 		try {
 			const recoveryBase = _rapierPersistenceRuntime.recoveryBase;
 			dbState = await _rapierReadDbState(await openRapierDB(), 'recovery');
+			if (typeof _rapierPersistenceRuntime === 'object' && _rapierPersistenceRuntime.downloadDrafts instanceof Map) {
+				for (const row of dbState.checkpoints) {
+					const slot = String(row?.slot || '');
+					if (slot.startsWith(RAPIER_DOWNLOAD_DRAFT_PREFIX)) {
+						_rapierPersistenceRuntime.downloadDrafts.set(slot.slice(RAPIER_DOWNLOAD_DRAFT_PREFIX.length), Number(row.generation || 0));
+					}
+				}
+			}
 			_rapierBootProgress(context);
 			if (_rapierPersistenceRuntime.recoveryBase === recoveryBase) _rapierPersistenceRuntime.recoveryBase = _rapierRecoveryStamp(dbState.meta);
 		} catch (error) {
@@ -25037,7 +26392,7 @@ async function _rapierReadBootRecovery(context, {manual = false} = {}) {
 			const index = candidates.findIndex(row => row.record === chosen.candidate.record);
 			const header = candidates.splice(index, 1)[0];
 			let candidate = null;
-			if (header.record._nativeBody) context.extendStep?.(header.contentIntegrity.chars / 100);
+			if (header.record._nativeBody || header.contentIntegrity?.chars > 0) context.extendStep?.(header.contentIntegrity.chars / 100);
 			try { candidate = await _rapierReadRecoveryCandidate(header); }
 			catch (error) { console.warn('[rapier] saved recovery body could not be admitted', error); }
 			_rapierBootProgress(context);
@@ -25070,7 +26425,7 @@ async function _rapierReadBootRecovery(context, {manual = false} = {}) {
 		}
 		if (selection.candidate && !selection.candidate.seenCurrent && dbState.seen) {
 			try {
-				const body = await globalThis.RapierRecoveryWorker.readRecoveryBody(dbState.seen);
+				const body = await globalThis.RapierRecoveryWorker.readRecoveryBody(dbState.seen, typeof _rapierYieldUserVisibleWork === 'function' ? {yield: _rapierYieldUserVisibleWork} : undefined);
 				dbState.seen = {...dbState.seen, canonicalText: body.text};
 			} catch (_) { dbState.seen = {unreadable: true}; }
 		} else dbState.seen = null;
@@ -25144,6 +26499,8 @@ async function rapierTryRestore(context) {
 			candidate.bom,
 			candidate.savedBaseline,
 			candidate.encoding,
+			candidate.codeName,
+			candidate.preparedSource || null,
 		);
 		if (restoreEpoch !== rapier.identity.userLoadEpoch) return 'superseded';
 		if (!restored) return await _rapierHoldBootRecovery(candidate);
@@ -25570,7 +26927,10 @@ function _rapierDepartureFlush(event) {
 		String(rapier.document.filename || ''),
 		_rapierHistoryIsComplete() ? 1 : 0,
 	].join(':');
-	if (_rapierPersistenceRuntime.departureFlush && _rapierPersistenceRuntime.departureFlush.token === token) {
+	const unconfirmedDownload = typeof _rapierPersistenceRuntime === 'object' &&
+		_rapierPersistenceRuntime.downloadDrafts instanceof Map &&
+		_rapierPersistenceRuntime.downloadDrafts.get(String(rapier.identity.authority || '').trim() || 'unidentified') === Number(rapier.revision.generation || 0);
+	if (!unconfirmedDownload && _rapierPersistenceRuntime.departureFlush && _rapierPersistenceRuntime.departureFlush.token === token) {
 		return checkpoint(_rapierPersistenceRuntime.departureFlush);
 	}
 	let state = null;
@@ -25598,6 +26958,7 @@ function _rapierDepartureFlush(event) {
 				null,
 				null,
 				state.encoding,
+				state.codeName,
 			);
 		} catch (_) { state = null; }
 	}
@@ -25611,7 +26972,14 @@ function _rapierDepartureFlush(event) {
 	} catch (_) {
 		completion = Promise.resolve(false);
 	}
-	const receipt = Object.freeze({ token, captured, completion });
+	if (unconfirmedDownload && typeof _rapierEnsureUnconfirmedDownloadDraft === 'function') {
+		const snapshotForDraft = state;
+		completion = completion.then(
+			() => _rapierEnsureUnconfirmedDownloadDraft(snapshotForDraft),
+			() => _rapierEnsureUnconfirmedDownloadDraft(snapshotForDraft)
+		);
+	}
+	const receipt = Object.freeze({ token, captured: unconfirmedDownload ? false : captured, completion });
 	_rapierPersistenceRuntime.departureFlush = receipt;
 	if (!captured) completion.then(kept => { if (!kept && _rapierPersistenceRuntime.departureFlush === receipt) _rapierPersistenceRuntime.departureFlush = null; });
 	return checkpoint(receipt);
@@ -25669,7 +27037,7 @@ function _rapierBlockTemplate(type) {
 function _rapierInsertionAnchorBlockId() {
 	const wrapper = document.querySelector('.block-wrapper--editing') ||
 		(rapier.view.lastActiveBlockId != null
-			? document.querySelector('[data-block-id="' + rapier.view.lastActiveBlockId + '"]')
+			? _rapierBlockWrapperById(rapier.view.lastActiveBlockId)
 			: null);
 	if (!wrapper) return null;
 	const blockId = parseInt(wrapper.dataset.blockId, 10);
@@ -25678,6 +27046,9 @@ function _rapierInsertionAnchorBlockId() {
 }
 
 function rapierInsertBlock(type, options) {
+	const _prevCommandLabel = _rapierCommandRuntime.label;
+	if (!_prevCommandLabel) _rapierCommandRuntime.label = ({hr: 'Divider', code: 'Code block', table: 'Table', math: 'Math block', callout: 'Callout', details: 'Details', mermaid: 'Diagram', diagram: 'Diagram'})[String(type || '').toLowerCase()] || 'Insert block';
+	try {
 	if (_rapierUserMutationBlocked()) return;
 	_rapierRestoreToolbarSelection();
 	if (type === 'table' && typeof _rapierTableFromSelection !== 'function') {
@@ -25710,6 +27081,8 @@ function rapierInsertBlock(type, options) {
 	if (_rapierInsertAtCaret(raw, merged)) return;
 	const id = _insertBlockAfter(_rapierInsertionAnchorBlockId(), raw, merged);
 	if (past && id != null) requestAnimationFrame(() => _rapierCaretPastBlock(id));
+}
+	finally { _rapierCommandRuntime.label = _prevCommandLabel; }
 }
 
 function _rapierCaretPastBlock(id, following = null) {
@@ -25790,7 +27163,7 @@ function _rapierInsertAtCaret(raw, options) {
 		if (options && options.past) { _rapierCaretPastBlock(placed.id, after); return; }
 		if (after && after !== placed) { _enterBlockEditAtOffset(after.id, 0); return; }
 		if (options && options.noEdit) return;
-		const el = document.querySelector('[data-block-id="' + placed.id + '"]');
+		const el = _rapierBlockWrapperById(placed.id);
 		if (el && _rapierBoundBlock(el) === placed) enterBlockEdit(placed, el, options && options.selectWord ? { selectWord: options.selectWord } : null);
 	});
 	return true;
@@ -25839,7 +27212,7 @@ function _rapierDetailsSource(content) {
 }
 
 function _rapierSelectDetailsSummary(blockId) {
-	const wrapper = document.querySelector('[data-block-id="' + blockId + '"]');
+	const wrapper = _rapierBlockWrapperById(blockId);
 	const editDiv = wrapper ? _liveBlockEl(wrapper) : null;
 	const summary = editDiv && editDiv.querySelector('summary');
 	const selection = window.getSelection && window.getSelection();
@@ -25951,7 +27324,7 @@ function rapierInsertCallout(requestedType) {
 	} catch (_) {}
 	wrapper = wrapper || document.querySelector('.block-wrapper--editing');
 	if (!wrapper && rapier.view.lastActiveBlockId != null) {
-		wrapper = document.querySelector('[data-block-id="' + rapier.view.lastActiveBlockId + '"]');
+		wrapper = _rapierBlockWrapperById(rapier.view.lastActiveBlockId);
 	}
 	const blockId = Number(wrapper?.dataset?.blockId);
 	if (!Number.isSafeInteger(blockId)) {
@@ -25961,7 +27334,7 @@ function rapierInsertCallout(requestedType) {
 
 	_leaveAllEditingBlocks();
 	const block = rapier.document.blocks.find(candidate => candidate.id === blockId);
-	wrapper = document.querySelector('[data-block-id="' + blockId + '"]');
+	wrapper = _rapierBlockWrapperById(blockId);
 	if (!block || !wrapper) return false;
 	const before = String(block.raw || '');
 	const after = _rapierCalloutSource(before, type);
@@ -26211,13 +27584,13 @@ function _rapierImageCaretTarget(range, wrapper) {
 	if (!_nodeInside(editDiv, range.startContainer)) return null;
 	if (editDiv.querySelector('table, pre, img, video, audio')) return null;
 	if (_rapierRawIsBlank(block.raw)) {
-		const blank = _rapierExcerptCanonicalBlockSpans().get(block.id);
+		const blank = _rapierExcerptCanonicalBlockSpans([block.id]).get(block.id);
 		return blank ? { sourceSelection: { start: blank.start, end: blank.end } } : null;
 	}
 	_rapierCheckpointEdit(editDiv);
 	if (block.dirty) { block.rendered = renderBlock(block.raw); block.dirty = false; }
 	wrapper._rapierBlockRaw = block.raw;
-	const span = _rapierExcerptCanonicalBlockSpans().get(block.id);
+	const span = _rapierExcerptCanonicalBlockSpans([block.id]).get(block.id);
 	if (!span) return null;
 	const committed = _rapierSourceText();
 	const wholeRaw = committed.slice(span.start, span.end);
@@ -26270,7 +27643,7 @@ function _rapierWordEndRange(range, root) {
 	const word = flat.slice(from, end);
 	if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(word)) {
 		end = caret;
-		for (const part of new Intl.Segmenter(undefined, {granularity: 'word'}).segment(word)) {
+		for (const part of _rapierSegmenter('word').segment(word)) {
 			const start = from + part.index, stop = start + part.segment.length;
 			if (start < caret && caret < stop) end = stop;
 			else if (start === end && start >= caret && !part.isWordLike) end = stop;
@@ -26407,8 +27780,9 @@ function _insertBlockAfter(afterId, raw, options) {
 	const first = insertIndex === 0 ? rapier.document.blocks[0] : null;
 	const firstBefore = first ? [_rapierHistoryBlock(first)] : [];
 	if (first) newBlock.leading = typeof first.leading === 'string' ? first.leading : null;
+	const firstAfter = [_rapierHistoryBlock(newBlock)].concat(first ? [{ ...firstBefore[0], leading: _rapierBlockSeparator() }] : []);
 	if (!_rapierCommitBlockRange(
-		insertIndex, firstBefore, [_rapierHistoryBlock(newBlock)].concat(first ? [{ ...firstBefore[0], leading: _rapierBlockSeparator() }] : []),
+		insertIndex, firstBefore, firstAfter,
 		{ operation: 'document.insert-block' },
 	)) { releasePin(); return null; }
 	rapier.identity.nextBlockId = newBlock.id + 1;
@@ -26422,7 +27796,7 @@ function _insertBlockAfter(afterId, raw, options) {
 	updateStats();
 	_rapierSyncStartersButton();
 	_rapierWysiwygLedgerSync(rapier.document.blocks);
-	const referenceIndexChanged = rebuildReferenceIndex(rapier.document.blocks);
+	const referenceIndexChanged = rebuildReferenceIndex(rapier.document.blocks, firstBefore, firstAfter);
 	if (referenceIndexChanged) _rapierRefreshReferenceConsumers(new Set([newBlock.id]));
 	assignHeadingSlugs();
 	activationGuard = Object.freeze(_rapierMutationStamp());
@@ -26707,7 +28081,7 @@ function _rapierCaretBoundary(text, offset, forward = false) {
 	if (left >= 0x20 && left <= 0x7E && right >= 0x20 && right <= 0x7E) return at;
 	const from = value.lastIndexOf('\n', at - 1) + 1, to = value.indexOf('\n', at);
 	const line = to < 0 ? value.slice(from) : value.slice(from, to + 1);
-	const segment = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(line).containing(at - from);
+	const segment = _rapierSegmenter('grapheme').segment(line).containing(at - from);
 	return from + segment.index + (forward && segment.index < at - from ? segment.segment.length : 0);
 }
 
@@ -26740,7 +28114,7 @@ function _rapierWholeAccentBackspace(editDiv, event) {
 	if (!selection?.rangeCount || !selection.isCollapsed) return false;
 	const node = selection.anchorNode, at = selection.anchorOffset;
 	if (node?.nodeType !== Node.TEXT_NODE || !editDiv.contains(node) || at < 2) return false;
-	const segments = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(node.data.slice(Math.max(0, at - 32), at))];
+	const segments = [..._rapierSegmenter('grapheme').segment(node.data.slice(Math.max(0, at - 32), at))];
 	const [base, ...marks] = Array.from(segments.pop()?.segment || '');
 	if (!marks.length || accent.test(base) || !marks.every(mark => accent.test(mark))) return false;
 	selection.setBaseAndExtent(node, at - base.length - marks.join('').length, node, at);
@@ -27462,7 +28836,7 @@ function _deferredLeaveBlockEdit(block, wrapper, readDiv, editDiv) {
 
 function _isRawInlineSafe(raw) {
 	const s = (raw || '').trim();
-	if (!s) return false;
+	if (!s || _isTableBlock(s)) return false;
 	return !/^(#{1,6}(?:\s|$)|`{3,}|~{3,}|>|\d+[.)](?:\s|$)|[*\-+](?:\s|$)|---+$|___+$|\*\*\*+$|\|)/.test(s);
 }
 
@@ -27647,7 +29021,20 @@ function _rapierBlockHalfRaw(wrapper, block, range, atEnd, { given = null, comme
 	const kind = value => md.parse(value, _rapierMarkdownEnvironment()).filter(token => token.nesting).map(token => token.tag + token.nesting).join();
 	const comments = keepComments && atEnd ? _rapierLeadingComments(cut) : '';
 	const lead = text => comments ? text.replace(/^[ \t]+/, '') : text;
-	return kind(lead(cut.slice(comments.length))) === kind(lead(read)) ? cut : read;
+	const targetKind = kind(lead(read));
+	if (kind(lead(cut.slice(comments.length))) === targetKind) return cut;
+	if (!given && !keepComments) {
+		if (atEnd) {
+			const prefix = /^( {0,3}(?:#{1,6}[ \t]+|(?:>[ \t]?)+|(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?))/.exec(raw);
+			const framed = prefix ? prefix[1] + cut.replace(/^[ \t]+/, '') : '';
+			if (framed && kind(framed) === targetKind) return framed;
+		} else {
+			const suffix = /(\r?\n {0,3}(?:=+|-+)[ \t]*)$/.exec(raw);
+			const framed = suffix ? cut.replace(/[ \t]+$/, '') + suffix[1] : '';
+			if (framed && kind(framed) === targetKind) return framed;
+		}
+	}
+	return read;
 }
 
 function _rapierCommentsAtParagraphEnd(raw, comments) {
@@ -28054,21 +29441,148 @@ function _rapierWysiwygRememberedHeight(raw) {
 }
 function _rapierWysiwygWrapsAround(entry) {
 	const text = String(entry?.raw || '');
-	return /^\s*!\[/.test(text) && /<!--\s*md-layout:v1\b[^>]*\bwrap=around\b/i.test(text);
+	return /^(?:\s*<!--\s*md-layout:v1\b[^>]*-->\s*)*!\[/.test(text) && /<!--\s*md-layout:v1\b[^>]*\bwrap=around\b/i.test(text);
+}
+function _rapierWysiwygPictureEstimate(text) {
+	const direct = /!\[[^\]]*\]\((data:image\/[^)\s]+|https?:[^)\s]+)/i.exec(text)?.[1];
+	let href = direct || '';
+	if (!href) {
+		const refMatch = /!\[([^\]]*)\](?:\[([^\]]*)\])?/.exec(text);
+		const label = (refMatch?.[2] || refMatch?.[1] || '').trim().replace(/\s+/g, ' ').toUpperCase();
+		href = (label && rapier.semantic?.references?.linkReferences?.[label]?.href) || '';
+	}
+	const size = globalThis.RapierEmbeddedImages?.geometry?.(href) ||
+		globalThis.RapierImageAssets?.imagePlaceholderDimensions?.(href);
+	if (!(size?.width > 0 && size?.height > 0)) return 360;
+	const host = typeof document !== 'undefined' ? document.getElementById('editor-blocks') : null;
+	let column = host?.clientWidth || 0;
+	if (column > 0 && typeof getComputedStyle === 'function') {
+		const style = getComputedStyle(host);
+		column -= (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+	}
+	if (!(column > 0)) column = 680;
+	const marker = /<!--\s*md-layout:v1\b[^>]*-->/i.exec(text)?.[0] || '';
+	const parsed = marker && globalThis.RapierMarkdownLayout?.parseLayout?.(marker);
+	const pctMatch = /\bwidth=(\d+(?:\.\d+)?)%/i.exec(marker);
+	const pct = parsed?.width ? parseFloat(parsed.width) : (pctMatch ? parseFloat(pctMatch[1]) : 0);
+	const drawWidth = pct > 0 ? column * (pct / 100) : Math.min(column, size.width);
+	return Math.max(48, Math.min(6000, Math.round(drawWidth * size.height / size.width) + 28));
+}
+function _rapierWysiwygEstimateKind(raw) {
+	const text = String(raw || '');
+	if (/^(?:\s*<!--\s*md-layout:v1\b[^>]*-->\s*)*!\[[^\]]*\](?:\((?:data:image\/|https?:)|\[[^\]]*\])/i.test(text)) return 'picture';
+	if (_isTableBlock(text)) return 'table';
+	if (/^\s*(?:```|~~~)/.test(text)) return 'code';
+	if (/^\s*<details\b|^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION|INFO|DANGER)\]/i.test(text)) return 'callout';
+	if (/^\s*(?:[-+*]|\d+[.)]|>)\s/m.test(text)) return 'list';
+	if (/^#{1,6}\s/.test(text)) return 'heading';
+	return 'paragraph';
 }
 function _rapierWysiwygEstimate(raw) {
 	const text = String(raw || '');
 	const lines = _rapierLineCount(text);
-	if (/^\s*!\[[^\]]*\](?:\((?:data:image\/|https?:)|\[[^\]]*\])/i.test(text)) {
-		if (/<!--\s*md-layout:v1\b[^>]*\bwrap=around\b/i.test(text) && !/\n\s*\S/.test(text.trim())) return 24;
-		return 360;
+	const kind = _rapierWysiwygEstimateKind(text);
+	if (kind === 'picture') {
+		if (/<!--\s*md-layout:v1\b[^>]*\bwrap=around\b/i.test(text) && !/\n\s*\S/.test(text.replace(/<!--\s*md-layout:v1\b[^>]*-->/ig, '').trim())) return 24;
+		return _rapierWysiwygPictureEstimate(text);
 	}
-	if (_isTableBlock(text)) return Math.min(6000, 88 + lines * 42);
-	if (/^\s*(?:```|~~~)/.test(text)) return Math.min(6000, 72 + lines * 23);
-	if (/^\s*<details\b|^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION|INFO|DANGER)\]/i.test(text)) return Math.min(6000, 92 + lines * 28);
-	if (/^\s*(?:[-+*]|\d+[.)]|>)\s/m.test(text)) return Math.min(6000, 54 + lines * 25);
-	if (/^#{1,6}\s/.test(text)) return 76;
+	if (kind === 'table') return Math.min(6000, 88 + lines * 42);
+	if (kind === 'code') return Math.min(6000, 72 + lines * 23);
+	if (kind === 'callout') return Math.min(6000, 92 + lines * 28);
+	if (kind === 'list') return Math.min(6000, 54 + lines * 25);
+	if (kind === 'heading') return 76;
 	return Math.min(6000, 58 + Math.ceil(text.length / 60) * 28);
+}
+function _rapierWysiwygCalibrationKey(raw) {
+	const kind = _rapierWysiwygEstimateKind(raw);
+	return kind === 'heading' && /^#\s/.test(raw) ? 'heading1' : kind;
+}
+function _rapierWysiwygCalibratedEstimate(raw) {
+	const guess = _rapierWysiwygEstimate(raw), calibration = _rapierWysiwygLedger.calibration;
+	if (!calibration || calibration.width !== _rapierWysiwygHeightWidthNow()) return guess;
+	const key = _rapierWysiwygCalibrationKey(raw);
+	const fit = calibration.factors.get(key) || (key === 'heading1' ? calibration.factors.get('heading') : null);
+	if (!fit) return guess;
+	return fit.line ? Math.min(6000, Math.max(24, fit.line[0] + fit.line[1] * String(raw).length)) : guess * fit.scale;
+}
+function _rapierWysiwygHeightWidthNow() {
+	const host = document.getElementById('editor-blocks');
+	return host ? host.clientWidth : 0;
+}
+function _rapierWysiwygCalibrate(fresh) {
+	const ledger = _rapierWysiwygLedger, host = document.getElementById('editor-blocks');
+	if (!host || host.clientHeight <= 0 || !ledger.order.length) return false;
+	const width = host.clientWidth, token = String(rapier.identity.authority || '') + ':' + rapier.identity.userLoadEpoch;
+	let calibration = ledger.calibration;
+	if (!calibration || calibration.width !== width || calibration.token !== token) {
+		let measured = 0;
+		for (const entry of ledger.entries.values()) if (entry.measured && !entry.renderHidden && !entry.foldedHidden) measured++;
+		calibration = ledger.calibration = {width, token, factors: new Map(), stage: 0, measured};
+	} else calibration.measured += fresh || 0;
+	const stage = 12 * 4 ** calibration.stage;
+	if (calibration.stage > 3 || calibration.measured < stage) return false;
+	calibration.stage++;
+	const sums = new Map(), seenText = new Set();
+	for (const entry of ledger.entries.values()) {
+		if (!entry.measured || entry.renderHidden || entry.foldedHidden || seenText.has(entry.raw)) continue;
+		seenText.add(entry.raw);
+		const kind = _rapierWysiwygCalibrationKey(entry.raw);
+		if (kind === 'picture') continue;
+		const row = sums.get(kind) || {guess: 0, seen: 0, count: 0, x: 0, xx: 0, xy: 0};
+		const length = String(entry.raw).length;
+		row.guess += _rapierWysiwygEstimate(entry.raw); row.seen += entry.measured; row.count++;
+		row.x += length; row.xx += length * length; row.xy += length * entry.measured;
+		sums.set(kind, row);
+	}
+	const factors = new Map();
+	for (const [kind, row] of sums) {
+		if (row.count < 3 || row.guess <= 0) continue;
+		const fit = {scale: Math.min(2, Math.max(0.5, row.seen / row.guess)), line: null};
+		const spread = row.count * row.xx - row.x * row.x;
+		if (kind === 'paragraph' && row.count >= 6 && spread > 0) {
+			const slope = (row.count * row.xy - row.x * row.seen) / spread, base = (row.seen - slope * row.x) / row.count;
+			if (slope >= 0.1 && slope <= 3 && base >= 0 && base <= 240) fit.line = [base, slope];
+		}
+		factors.set(kind, fit);
+	}
+	const before = calibration.factors;
+	let moved = false;
+	for (const [kind, fit] of factors) {
+		const old = before.get(kind);
+		if (!old || Math.abs(fit.scale - old.scale) > 0.01 || !!fit.line !== !!old.line ||
+			(fit.line && (Math.abs(fit.line[0] - old.line[0]) > 2 || Math.abs(fit.line[1] - old.line[1]) > 0.02))) moved = true;
+	}
+	if (!moved) return false;
+	const scrollTop = host.scrollTop, index = scrollTop > 0 ? _rapierWysiwygLedgerIndexAtOffset(scrollTop) : -1;
+	const anchorOffset = index >= 0 ? scrollTop - _rapierWysiwygLedgerOffset(index) : 0;
+	calibration.factors = factors;
+	const groups = new Set();
+	let carry = 0;
+	for (const entry of ledger.entries.values()) {
+		if (entry.measured || entry.renderHidden || entry.foldedHidden) continue;
+		const key = _rapierWysiwygCalibrationKey(entry.raw);
+		if (!factors.has(key) && !(key === 'heading1' && factors.has('heading'))) continue;
+		const wrapper = entry.wrapper, estimate = _rapierWysiwygCalibratedEstimate(entry.raw);
+		if (wrapper && wrapper.isConnected && wrapper._rapierShellClass && _rapierShellClassesReady()) {
+			entry.estimate = _rapierShellQuantize(estimate + carry) || 24;
+			carry = Math.max(-8, Math.min(8, estimate + carry - entry.estimate));
+			const height = _rapierWysiwygLedgerEntryHeight(entry), cls = 'rapier-shell-' + _RAPIER_SHELL_LADDER.indexOf(height);
+			if (wrapper._rapierShellClass !== cls) { _rapierShellRelease(wrapper); wrapper.classList.add(cls); wrapper._rapierShellClass = cls; }
+			wrapper._rapierShellHeight = height;
+			entry.intrinsic = height;
+			if (wrapper.parentElement?.classList.contains('block-sleep-group')) groups.add(wrapper.parentElement);
+		} else {
+			entry.estimate = estimate;
+			if (wrapper && wrapper.isConnected) {
+				const intrinsic = Math.max(1, _rapierWysiwygLedgerEntryHeight(entry));
+				if (entry.intrinsic !== intrinsic) { _rapierWysiwygWriteIntrinsic(wrapper, intrinsic); entry.intrinsic = intrinsic; }
+			}
+		}
+	}
+	for (const group of groups) _rapierSleepGroupFit(group);
+	_rapierWysiwygLedgerRebuild();
+	if (index >= 0) host.scrollTop = _rapierWysiwygLedgerOffset(index) + anchorOffset;
+	return true;
 }
 function _rapierWysiwygMeasuredHeight(wrapper) {
 	const host = document.getElementById('editor-blocks');
@@ -28135,7 +29649,9 @@ function _rapierShellRelease(wrapper) {
 }
 function _rapierWysiwygWriteIntrinsic(wrapper, intrinsic) {
 	_rapierShellRelease(wrapper);
-	wrapper.style.setProperty('--rapier-intrinsic-height', intrinsic.toFixed(1) + 'px');
+	const written = intrinsic.toFixed(1);
+	wrapper.style.setProperty('--rapier-intrinsic-height', written + 'px');
+	_rapierSleepGroupShellHeight(wrapper, Number(written));
 }
 function _rapierWysiwygRenderHidden(block) {
 	if (!block) return false;
@@ -28150,7 +29666,7 @@ function _rapierWysiwygLedgerPrepare(wrapper, block, shell = wrapper._rapierUnre
 	const renderHidden = _rapierWysiwygRenderHidden(block);
 	let entry = entries.get(id);
 	if (!entry) {
-		entry = { estimate: renderHidden ? 0 : _rapierWysiwygEstimate(block.raw), measured: renderHidden ? 0 : _rapierWysiwygRememberedHeight(block.raw),
+		entry = { estimate: renderHidden ? 0 : _rapierWysiwygCalibratedEstimate(block.raw), measured: renderHidden ? 0 : _rapierWysiwygRememberedHeight(block.raw),
 			foldedHidden: false, renderHidden, wrapper, raw: block.raw };
 		entries.set(id, entry);
 	} else {
@@ -28158,13 +29674,14 @@ function _rapierWysiwygLedgerPrepare(wrapper, block, shell = wrapper._rapierUnre
 		entry.wrapper = wrapper;
 
 		if (entry.raw !== block.raw) { entry.raw = block.raw; entry.measured = renderHidden ? 0 : _rapierWysiwygRememberedHeight(block.raw); }
-		if (!entry.measured) entry.estimate = renderHidden ? 0 : _rapierWysiwygEstimate(block.raw);
+		if (!entry.measured) entry.estimate = renderHidden ? 0 : _rapierWysiwygCalibratedEstimate(block.raw);
 	}
 	if (shell && !entry.measured && !entry.foldedHidden && !entry.renderHidden && _rapierShellClassesReady()) {
 		entry.estimate = _rapierShellQuantize(entry.estimate) || 24;
 		const height = _rapierWysiwygLedgerEntryHeight(entry);
 		const cls = 'rapier-shell-' + _RAPIER_SHELL_LADDER.indexOf(height);
 		if (wrapper._rapierShellClass !== cls) { _rapierShellRelease(wrapper); wrapper.classList.add(cls); wrapper._rapierShellClass = cls; }
+		_rapierSleepGroupShellHeight(wrapper, height);
 		entry.intrinsic = height;
 		return;
 	}
@@ -28203,23 +29720,69 @@ function _rapierWysiwygLedgerVisibleIndex(candidate) {
 	}
 	return -1;
 }
-function _rapierWysiwygLedgerRebuild() {
-	const cumulative = [0], order = _rapierWysiwygLedger.order;
-	let total = 0;
-	for (const id of order) {
-		total += _rapierWysiwygLedgerEntryHeight(_rapierWysiwygLedger.entries.get(id));
-		cumulative.push(total);
+function _rapierLedgerUnits(height) {
+	return Math.round(height * 64);
+}
+function _rapierLedgerSums(units) {
+	const size = units.length, tree = new Float64Array(size + 1);
+	for (let index = 1; index <= size; index++) {
+		tree[index] += units[index - 1];
+		const parent = index + (index & -index);
+		if (parent <= size) tree[parent] += tree[index];
 	}
-	if (_rapierWysiwygLedger.indexedOrder !== order) {
-		_rapierWysiwygLedger.indexById = new Map(order.map((id, index) => [id, index]));
-		_rapierWysiwygLedger.indexedOrder = order;
+	let top = 1;
+	while (top * 2 <= size) top *= 2;
+	return {
+		size,
+		add(index, delta) { for (let at = index + 1; at <= size; at += at & -at) tree[at] += delta; },
+		prefix(count) { let sum = 0; for (let at = count; at > 0; at -= at & -at) sum += tree[at]; return sum / 64; },
+		leading(target, strict = false) {
+			let at = 0, rest = target * 64;
+			for (let step = top; step; step >>= 1) {
+				const next = at + step;
+				if (next <= size && (strict ? tree[next] < rest : tree[next] <= rest)) { at = next; rest -= tree[next]; }
+			}
+			return at;
+		},
+	};
+}
+function _rapierWysiwygLedgerOffset(index) {
+	const sums = _rapierWysiwygLedger.sums;
+	return sums && Number.isInteger(index) && index >= 0 && index <= sums.size ? sums.prefix(index) : index === 0 ? 0 : undefined;
+}
+function _rapierWysiwygLedgerRebuild(changedIds = null) {
+	const ledger = _rapierWysiwygLedger, order = ledger.order;
+	if (changedIds && ledger.sums && ledger.indexedOrder === order && ledger.sums.size === order.length) {
+		for (const id of changedIds) {
+			const index = ledger.indexById.get(String(id));
+			if (index == null) continue;
+			const units = _rapierLedgerUnits(_rapierWysiwygLedgerEntryHeight(ledger.entries.get(String(id)))), delta = units - ledger.heights[index];
+			if (!delta) continue;
+			ledger.heights[index] = units;
+			ledger.sums.add(index, delta);
+		}
+		ledger.total = ledger.sums.prefix(order.length);
+		ledger.version++;
+		return;
 	}
-	_rapierWysiwygLedger.cumulative = cumulative;
-	_rapierWysiwygLedger.total = total;
-	_rapierWysiwygLedger.version++;
+	const heights = new Float64Array(order.length);
+	for (let index = 0; index < order.length; index++) heights[index] = _rapierLedgerUnits(_rapierWysiwygLedgerEntryHeight(ledger.entries.get(order[index])));
+	if (ledger.indexedOrder !== order) {
+		ledger.indexById = new Map(order.map((id, index) => [id, index]));
+		ledger.indexedOrder = order;
+	}
+	ledger.heights = heights;
+	ledger.sums = _rapierLedgerSums(heights);
+	ledger.total = ledger.sums.prefix(order.length);
+	ledger.version++;
+}
+function _rapierWysiwygLedgerAnyFolded() {
+	for (const entry of _rapierWysiwygLedger.entries.values()) if (entry.foldedHidden) return true;
+	return false;
 }
 function _rapierWysiwygLedgerApplyFoldVisibility(wrappers) {
 	let changed = false;
+	const groups = new Set(), ids = [];
 	(wrappers || []).forEach(wrapper => {
 		const id = wrapper && wrapper.dataset ? String(wrapper.dataset.blockId) : '';
 		const entry = id ? _rapierWysiwygLedger.entries.get(id) : null;
@@ -28228,10 +29791,13 @@ function _rapierWysiwygLedgerApplyFoldVisibility(wrappers) {
 		if (!!entry.foldedHidden === foldedHidden) return;
 		entry.foldedHidden = foldedHidden;
 		changed = true;
+		ids.push(id);
+		if (wrapper.parentElement?.classList.contains('block-sleep-group')) groups.add(wrapper.parentElement);
 	});
+	for (const group of groups) _rapierSleepGroupFit(group);
 	if (!changed) return false;
 	_rapierSyncDocumentRhythm();
-	_rapierWysiwygLedgerRebuild();
+	_rapierWysiwygLedgerRebuild(ids);
 	_rapierRefreshScrollFabs();
 	return true;
 }
@@ -28242,7 +29808,7 @@ function _rapierWysiwygLedgerEntrySync(block) {
 	const entry = _rapierWysiwygLedger.entries.get(id);
 	if (entry?.wrapper?._rapierUnrendered) block.rendered = null;
 	if (!entry) _rapierWysiwygLedger.entries.set(id, {
-		estimate: renderHidden ? 0 : _rapierWysiwygEstimate(block.raw), measured: renderHidden ? 0 : _rapierWysiwygRememberedHeight(block.raw),
+		estimate: renderHidden ? 0 : _rapierWysiwygCalibratedEstimate(block.raw), measured: renderHidden ? 0 : _rapierWysiwygRememberedHeight(block.raw),
 		foldedHidden: false, renderHidden, wrapper: null, raw: block.raw,
 	});
 	else {
@@ -28250,7 +29816,7 @@ function _rapierWysiwygLedgerEntrySync(block) {
 		entry.renderHidden = renderHidden;
 		if (!same) {
 			if (entry.raw !== block.raw) { entry.raw = block.raw; entry.measured = renderHidden ? 0 : _rapierWysiwygRememberedHeight(block.raw); }
-			if (!entry.measured) entry.estimate = renderHidden ? 0 : _rapierWysiwygEstimate(block.raw);
+			if (!entry.measured) entry.estimate = renderHidden ? 0 : _rapierWysiwygCalibratedEstimate(block.raw);
 		}
 		if (entry.wrapper?.isConnected) {
 			const intrinsic = Math.max(1, _rapierWysiwygLedgerEntryHeight(entry));
@@ -28313,17 +29879,10 @@ function _rapierWysiwygLedgerSync(blocks, {keepGroups = false} = {}) {
 	if (lap) lap('ledger.fabs');
 }
 function _rapierWysiwygLedgerIndexAtOffset(offset) {
-	const cumulative = _rapierWysiwygLedger.cumulative;
-	const count = Math.max(0, cumulative.length - 1);
+	const sums = _rapierWysiwygLedger.sums, count = sums ? sums.size : 0;
 	if (!count) return -1;
 	const target = Math.max(0, Number(offset) || 0);
-	let low = 0, high = count - 1;
-	while (low < high) {
-		const mid = (low + high) >> 1;
-		if (cumulative[mid + 1] <= target) low = mid + 1;
-		else high = mid;
-	}
-	return _rapierWysiwygLedgerVisibleIndex(low);
+	return _rapierWysiwygLedgerVisibleIndex(Math.min(count - 1, sums.leading(target)));
 }
 
 const _RAPIER_APPROACH_VIEWPORTS = 2;
@@ -28466,8 +30025,8 @@ function _rapierWysiwygRenderWindowNow(centerIndex, approachViewports) {
 	const bearing = previous ? entryAt(previous[0]) : null;
 	const padTop = parseFloat(getComputedStyle(host).paddingTop) || 0;
 	const drift = bearing?.wrapper?.isConnected
-		? _rapierBlockOffsetTop(bearing.wrapper) - padTop - (_rapierWysiwygLedger.cumulative[previous[0]] || 0) : 0;
-	const top = explicit ? (_rapierWysiwygLedger.cumulative[Math.max(0, Math.min(count - 1, centerIndex))] || 0)
+		? _rapierBlockOffsetTop(bearing.wrapper) - padTop - (_rapierWysiwygLedgerOffset(previous[0]) || 0) : 0;
+	const top = explicit ? (_rapierWysiwygLedgerOffset(Math.max(0, Math.min(count - 1, centerIndex))) || 0)
 		: Math.max(0, host.scrollTop - padTop - drift);
 	let first = Math.max(0, _rapierWysiwygLedgerIndexAtOffset(top - reach));
 	let last = Math.min(count - 1, Math.max(first, _rapierWysiwygLedgerIndexAtOffset(top + view + reach)));
@@ -28599,19 +30158,21 @@ function _rapierWysiwygLedgerFlushMeasurements() {
 		_rapierWysiwygLedger.pending.clear();
 		return;
 	}
-	let changed = false;
+	const changed = []; let fresh = 0;
 	_rapierWysiwygLedger.pending.forEach((height, id) => {
 		const entry = _rapierWysiwygLedger.entries.get(id);
 		if (!entry || Math.abs((entry.measured || entry.estimate) - height) < 0.5) return;
+		if (!entry.measured && !entry.renderHidden && !entry.foldedHidden) fresh++;
 		entry.measured = height;
 		_rapierWysiwygRememberHeight(entry.raw, height);
-		changed = true;
+		changed.push(id);
 
 	});
 	_rapierWysiwygLedger.pending.clear();
 
-	if (!changed) return;
-	_rapierWysiwygLedgerRebuild();
+	if (!changed.length) return;
+	_rapierWysiwygLedgerRebuild(changed);
+	_rapierWysiwygCalibrate(fresh);
 	if (!_rapierApplyEditorViewport() && !rapier.view.editorViewport)
 		rapier.view.editorViewport = _rapierCaptureEditorViewport(null, false);
 	_rapierScrollRuntime.place?.();
@@ -28682,8 +30243,8 @@ function _rapierWysiwygFabVirtual() {
 		const viewportTop = h.getBoundingClientRect().top + g.paddingTop;
 		const rect = anchor.element.getBoundingClientRect();
 		const local = Math.min(1, Math.max(0, (viewportTop - rect.top) / Math.max(1, rect.height)));
-		const start = _rapierWysiwygLedger.cumulative[anchor.index] || 0;
-		const end = _rapierWysiwygLedger.cumulative[anchor.index + 1] || start;
+		const start = _rapierWysiwygLedgerOffset(anchor.index) || 0;
+		const end = _rapierWysiwygLedgerOffset(anchor.index + 1) || start;
 		const logical = Math.min(g.max, Math.max(0, g.paddingTop + start + (end - start) * local));
 		return { index: anchor.index, local, logical, max: g.max };
 	}
@@ -28716,12 +30277,7 @@ function _rapierWysiwygFabVirtual() {
 			const g = geometry(h);
 			const targetScroll = Math.min(1, Math.max(0, frac)) * g.max;
 			const target = Math.max(0, targetScroll - g.paddingTop);
-			let lo = 0, hi = _rapierWysiwygLedger.order.length;
-			while (lo < hi) {
-				const mid = (lo + hi) >> 1;
-				if ((_rapierWysiwygLedger.cumulative[mid + 1] || 0) < target) lo = mid + 1;
-				else hi = mid;
-			}
+			const lo = _rapierWysiwygLedger.sums ? _rapierWysiwygLedger.sums.leading(target, true) : 0;
 			const index = _rapierWysiwygLedgerVisibleIndex(
 				Math.min(_rapierWysiwygLedger.order.length - 1, lo)
 			);
@@ -28740,24 +30296,24 @@ function _rapierWysiwygFabVirtual() {
 	};
 	function drift(g) {
 		const w = _rapierWysiwygLedger.window, e = w && _rapierWysiwygLedger.entries.get(_rapierWysiwygLedger.order[w[0]]);
-		return e?.wrapper?.isConnected ? _rapierBlockOffsetTop(e.wrapper) - g.paddingTop - (_rapierWysiwygLedger.cumulative[w[0]] || 0) : 0;
+		return e?.wrapper?.isConnected ? _rapierBlockOffsetTop(e.wrapper) - g.paddingTop - (_rapierWysiwygLedgerOffset(w[0]) || 0) : 0;
 	}
 	function land(h, index, target, final) {
 			const id = _rapierWysiwygLedger.order[index];
-			let wrapper = h.querySelector('[data-block-id="' + id + '"]');
+			let wrapper = _rapierBlockWrapperById(id, h);
 			if (wrapper && !wrapper.getClientRects().length) {
 				wrapper = null;
 				for (let step = 1; step < _rapierWysiwygLedger.order.length && !wrapper; step++) {
 					for (const at of [index - step, index + step]) {
 						if (at < 0 || at >= _rapierWysiwygLedger.order.length) continue;
-						const near = h.querySelector('[data-block-id="' + _rapierWysiwygLedger.order[at] + '"]');
+						const near = _rapierBlockWrapperById(_rapierWysiwygLedger.order[at], h);
 						if (near && near.getClientRects().length) { wrapper = near; break; }
 					}
 				}
 			}
 			if (!wrapper) { cancelInteraction(); return; }
-			const start = _rapierWysiwygLedger.cumulative[index] || 0;
-			const span = Math.max(1, (_rapierWysiwygLedger.cumulative[index + 1] || start) - start);
+			const start = _rapierWysiwygLedgerOffset(index) || 0;
+			const span = Math.max(1, (_rapierWysiwygLedgerOffset(index + 1) || start) - start);
 			const local = Math.min(1, Math.max(0, (target - start) / span));
 
 			_rapierWysiwygRenderWindow(index);
@@ -28974,7 +30530,7 @@ function _rapierJumpToRenderedHeading(targetId, blockId, travelTicket = null) {
 			if (wrapper && wrapper.classList.contains('block-wrapper--dormant')) {
 				const ledgerIndex = _rapierWysiwygLedger.indexById.get(String(blockId));
 				if (Number.isSafeInteger(ledgerIndex)) _rapierWysiwygRenderWindow(ledgerIndex);
-				wrapper = document.querySelector('[data-block-id="' + blockId + '"]');
+				wrapper = _rapierBlockWrapperById(blockId);
 			}
 			if (wrapper) {
 				_rapierWysiwygWake(wrapper);
@@ -29647,7 +31203,11 @@ function rapierRunCommand(commandId, event = null) {
 	const recent = _rapierCommandRecents.get(command.id) || { count: 0, at: 0 };
 	_rapierCommandRecents.set(command.id, { count: recent.count + 1, at: Date.now() });
 	try {
-		const result = command.run(event);
+		const previousLabel = _rapierCommandRuntime.label;
+		if (!previousLabel && command.mutates && command.label) _rapierCommandRuntime.label = command.label;
+		let result;
+		try { result = command.run(event); }
+		finally { _rapierCommandRuntime.label = previousLabel; }
 		if (result && typeof result.then === 'function') {
 			result.catch(error => showToast('That didn’t work. Try again.', 'error', null, error))
 				.finally(() => { if (commandWrapper) globalThis.RapierImageFlow?.layoutNow?.(commandWrapper); });
@@ -29698,7 +31258,7 @@ function _rapierFastScrollLabelState(scrollEl) {
 		const entry = _rapierWysiwygLedger.entries.get(String(span.id));
 		if (_rapierWysiwygLedgerEntryHeight(entry) <= 0) return;
 		checkpoints.push({
-			progress: _rapierClamp((paddingTop + (_rapierWysiwygLedger.cumulative[index] || 0)) / max, 0, 1),
+			progress: _rapierClamp((paddingTop + (_rapierWysiwygLedgerOffset(index) || 0)) / max, 0, 1),
 
 			label: path[level - 1] || '',
 			level,
@@ -30390,7 +31950,9 @@ async function _rapierBootOutgoingAtStake(context, incomingText) {
 	if (context.documentConsumed || context.handledShortcut) return false;
 	if (recovery.outcome === 'blocked') return true;
 	const candidate = recovery.selection.candidate;
-	if (!candidate || !_rapierCandidateIsDirty(candidate)) return false;
+	const draftSlot = candidate ? RAPIER_DOWNLOAD_DRAFT_PREFIX + (String(candidate.documentAuthority || '').trim() || 'unidentified') : '';
+	const retainedDownload = !!candidate && recovery.dbState.checkpoints.some(row => row?.slot === draftSlot && Number(row.generation || 0) === Number(candidate.generation || 0));
+	if (!candidate || (!_rapierCandidateIsDirty(candidate) && !retainedDownload)) return false;
 	const candidateText = String(candidate.text || '');
 	if (incomingText != null && candidateText === String(incomingText)) return false;
 	return !(_rapierRecoveryIsUntouchedWelcome(candidate) || candidateText === rapierWelcomeMarkdown());
@@ -30401,7 +31963,9 @@ async function _rapierBootSetAside(context, incomingText) {
 	if (context.documentConsumed || context.handledShortcut) return true;
 	if (recovery.outcome === 'blocked') return true;
 	const candidate = recovery.selection.candidate;
-	if (!candidate || !_rapierCandidateIsDirty(candidate)) return false;
+	const draftSlot = candidate ? RAPIER_DOWNLOAD_DRAFT_PREFIX + (String(candidate.documentAuthority || '').trim() || 'unidentified') : '';
+	const retainedDownload = !!candidate && recovery.dbState.checkpoints.some(row => row?.slot === draftSlot && Number(row.generation || 0) === Number(candidate.generation || 0));
+	if (!candidate || (!_rapierCandidateIsDirty(candidate) && !retainedDownload)) return false;
 
 	const candidateText = String(candidate.text || '');
 	if (incomingText != null && candidateText === String(incomingText)) return false;
@@ -30856,14 +32420,22 @@ async function _rapierConsumeShortcut(context) {
 async function _rapierBootDraftOfCarried(context, carried) {
 	const recovery = await _rapierReadBootRecovery(context);
 	const candidate = recovery.outcome === 'blocked' ? null : recovery.selection?.candidate;
-	if (!candidate || !_rapierCandidateIsDirty(candidate) || _rapierRecoveryIsUntouchedWelcome(candidate) ||
+	if (!candidate || _rapierRecoveryIsUntouchedWelcome(candidate) ||
 			String(candidate.documentAuthority || '').startsWith('notes:')) return false;
 	const baseline = candidate.savedBaseline;
-	return !!baseline && (candidate.bom === true) === (carried.bom === true) &&
-		baseline.contentId === globalThis.RapierSourceStore.contentIdOf(carried.text);
+	if (!baseline || (candidate.bom === true) !== (carried.bom === true)) return false;
+	if (_rapierCandidateIsDirty(candidate)) return baseline.contentId === globalThis.RapierSourceStore.contentIdOf(carried.text);
+	const draftSlot = RAPIER_DOWNLOAD_DRAFT_PREFIX + (String(candidate.documentAuthority || '').trim() || 'unidentified');
+	return String(candidate.filename || '') === String(carried.name || '') &&
+		String(candidate.text || '') !== String(carried.text || '') &&
+		recovery.dbState.checkpoints.some(row => row?.slot === draftSlot && Number(row.generation || 0) === Number(candidate.generation || 0));
 }
 function _rapierBootCarriedRestored(carried) {
 	const filename = String(rapier.document.filename || '');
+	if (/\.rapier\.html$/i.test(filename) && carried?.name && !rapier.document.codeName) {
+		rapier.document.codeName = String(carried.name);
+		if (rapier.document.docKind === 'code') { rapier.document.codeLang = _langForExt(carried.name); renderDocumentKind(); _rapierSyncSourceLayers(); }
+	}
 	if (/\.rapier\.html$/i.test(filename) && typeof _rapierCarriedKeep !== 'undefined') { _rapierCarriedKeep.authority = String(rapier.identity.authority || ''); _rapierCarriedKeep.opened = filename; }
 	_rapierBindPageReturn(carried.return, _rapierMutationStamp(), carried.return_expires_at);
 }
@@ -30897,7 +32469,7 @@ async function _rapierRestoreBootDocument(context) {
 	if (restored !== 'opened' && restored !== 'history_unavailable') {
 		if (carried && restored !== 'blocked') {
 			const filename = _rapierOwnPageFilename() || _rapierEditablePageFilename(carried.name), kind = carried.kind || _classifyDocKind(carried.name);
-			const loaded = await rapierLoad(carried.text, filename, {documentKind: kind, ..._rapierLedgerAdmission(carried.text, carried, {filename, docKind: kind}), returnReceipt: true, opensClean: true});
+			const loaded = await rapierLoad(carried.text, filename, {documentKind: kind, codeName: carried.name, ..._rapierLedgerAdmission(carried.text, carried, {filename, docKind: kind}), returnReceipt: true, opensClean: true});
 			if (loaded === false) return false;
 			rapier.document.bom = carried.bom === true;
 			rapier.document.encoding = carried.encoding === 'windows-1252' ? 'windows-1252' : 'utf-8';
@@ -31012,8 +32584,12 @@ async function _rapierPublishBootReady(context) {
 		_yieldToIdle(() => _rapierMarkWelcomeDocumentSaved(false).catch(() => {}));
 	}
 	updateReadAloudButton();
+	if (typeof _rapierMutationStampIsCurrent === 'function' && !_rapierMutationStampIsCurrent(resumeGuard)) {
+		globalThis._rapierBootPublishEditSeq = (Number(globalThis._rapierBootPublishEditSeq) || 0) + 1;
+	}
 	_rapierBootstrapRuntime.complete = true;
 	_rapierFlushEarlyKeys();
+	if (typeof _rapierMutationStamp === 'function') globalThis._rapierBootReadyStamp = Object.freeze(_rapierMutationStamp());
 	if (globalThis.RapierBenchSession?.active === true) {
 		_rapierPublishBootFacts();
 		globalThis.RapierBenchSession.ready?.();
@@ -31347,7 +32923,7 @@ function _rapierBootNotice(context) {
 		else if (words && !said.has(words)) showToast(words, 'error');
 		said.add(words);
 	}
-	if ((context.missed.has('recovery') || context.missed.has('restore')) && !context.missed.has('lease') && !rapierHolds('other-window')) {
+	if (!context.recoveryAttempt?.held && !window.RapierBootAttempts?.state()?.held && (context.missed.has('recovery') || context.missed.has('restore')) && !context.missed.has('lease') && !rapierHolds('other-window')) {
 		const behind = context.late?.get('restore');
 		context.recoveryRetry = _rapierPersistenceRuntime.recoveryRetry = (behind
 			? Promise.race([Promise.resolve(behind).catch(() => undefined), new Promise(done => setTimeout(done, 30000))]) : Promise.resolve())
@@ -32122,7 +33698,7 @@ function _rapierCrossBlockReplace(type, text, composing = false) {
 			if (rapier.document.blocks.includes(previous.block) && previous.wrapper.isConnected) {
 				previous.editDiv._rapierHistoryBaselineRaw = previous.block.raw;
 				previous.editDiv._rapierCheckpointFresh = true;
-				_leaveOtherEditingBlocks(document.querySelector('.block-wrapper[data-block-id="' + block.id + '"]'),
+				_leaveOtherEditingBlocks(_rapierBlockWrapperById(block.id),
 					{ preserveEmptyBlock: true, preserveComposition: true });
 			}
 		}
@@ -32160,7 +33736,7 @@ function _rapierCrossBlockReplace(type, text, composing = false) {
 		trimTaskPrefix: type === 'insertParagraph' || /^deleteContent(?:Backward|Forward)$/.test(type) });
 	if (!join) return false;
 	if (join.caretAfterAtom || join.caretBeforeAtom) {
-		const wrapper = document.querySelector('[data-block-id="' + join.blockId + '"]'), selection = window.getSelection();
+		const wrapper = _rapierBlockWrapperById(join.blockId), selection = window.getSelection();
 		if (wrapper && selection) {
 			_rapierFocusEditingHost(_editorHostEl());
 			const caret = document.createRange();
@@ -33269,7 +34845,7 @@ function _rapierHandleEmptyBlockBackspace() {
 
 	_rapierPushDeletedBlock(snapshot);
 	if (_rapierWholeBlock(previousBlock) || _rapierIsRuleBlock(previousBlock)) {
-		const wrapper = document.querySelector('[data-block-id="' + previousBlock.id + '"]');
+		const wrapper = _rapierBlockWrapperById(previousBlock.id);
 		if (wrapper && sel) {
 			_rapierFocusEditingHost(_editorHostEl());
 			const caret = document.createRange();
@@ -33404,7 +34980,7 @@ function _rapierPictureLeadBlock(block) {
 }
 
 function _rapierLiftPictureLead(block) {
-	const lead = _rapierPictureLeadBlock(block), span = _rapierExcerptCanonicalBlockSpans().get(block.id);
+	const lead = _rapierPictureLeadBlock(block), span = _rapierExcerptCanonicalBlockSpans([block.id]).get(block.id);
 	const blockIndex = rapier.document.blocks.indexOf(block);
 	if (!lead || !span || blockIndex < 0) return null;
 	const source = block.raw, rows = lead.pieces.map((raw, index) => ({
@@ -33522,7 +35098,8 @@ function _rapierJoinIntoContainer(container, paragraph, paragraphWrapper, paragr
 	if (_rapierWholeBlock(container) || _rapierWholeBlock(paragraph)) return false;
 	const raw = String(container.raw || ''), lines = raw.split('\n'), last = lines.at(-1);
 	const list = !!_rapierListItemSpans(raw)[0]?.marker, quote = lines.every(line => /^ {0,3}>/.test(line));
-	if (!(list || quote) || !last.trim() || /^[ \t>]*(?:`{3,}|~{3,}|\||<)/.test(last)) return false;
+	if (!(list || quote) || !last.trim() || /^[ \t>]*(?:`{3,}|~{3,}|\||<)/.test(last) ||
+			md.parse(raw, {}).some(token => token.type === 'table_open' && token.map?.[1] === lines.length)) return false;
 	const surface = _rapierMergeableSurface(paragraph, paragraphWrapper, paragraphEditDiv);
 	const words = surface ? _rapierReconcileMarkdownEditRaw(_rapierHeadingShape(paragraph.raw)?.body ?? String(paragraph.raw || ''),
 		_markdownFromEditHTML('<p>' + surface.innerHTML + '</p>')) : '';
@@ -33545,7 +35122,8 @@ function _rapierJoinFromContainer(paragraph, paragraphWrapper, paragraphEditDiv,
 	const list = !!items[0]?.marker, quote = lines.every(line => /^ {0,3}>/.test(line));
 	if (!(list || quote) || (quote && /^ {0,3}>[ \t]*(?:\[!\w+\]|$)/.test(lines[0]))) return false;
 	const words = list ? items[0].firstLineRest : lines[0].replace(/^ {0,3}>[ \t]?/, '');
-	if (/^\s*(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|>|`{3,}|~{3,}|\|)/.test(words)) return false;
+	if (/^\s*(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|>|`{3,}|~{3,}|\|)/.test(words) ||
+			(quote && _isTableBlock(lines.slice(0, 2).map(line => line.replace(/^ {0,3}>[ \t]?/, '')).join('\n')))) return false;
 	if (list) {
 		const tokens = md.parse(raw, {}), first = tokens.findIndex(token => token.type === 'list_item_open');
 		if (first < 0 || tokens[first + 1]?.type !== 'paragraph_open') return false;
@@ -33861,7 +35439,7 @@ function _rapierHandleBlockBoundaryDelete(direction) {
 		const snapshot = _removeBlockById(block.id);
 		if (_rapierPushDeletedBlock(snapshot)) {
 			const neighbour = following;
-			const nextWrapper = document.querySelector('[data-block-id="' + neighbour.id + '"]');
+			const nextWrapper = _rapierBlockWrapperById(neighbour.id);
 			if ((_rapierWholeBlock(neighbour) || _rapierIsRuleBlock(neighbour)) && nextWrapper) {
 				_rapierFocusEditingHost(_editorHostEl());
 				const caret = document.createRange();
@@ -33879,7 +35457,7 @@ function _rapierHandleBlockBoundaryDelete(direction) {
 	}
 
 	if (!neighbour) return true;
-	const neighbourWrapper = document.querySelector('[data-block-id="' + neighbour.id + '"]');
+	const neighbourWrapper = _rapierBlockWrapperById(neighbour.id);
 	if (!neighbourWrapper) return true;
 
 	if (_rapierRawIsBlank(neighbour.raw) || _rapierIsRuleBlock(neighbour)) {
@@ -33891,7 +35469,7 @@ function _rapierHandleBlockBoundaryDelete(direction) {
 
 	if (backward && _rapierSelectsBeforeDelete(neighbour)) {
 		if (!_rapierCommitLiveBoundaryBlock(context)) return true;
-		const object = document.querySelector('[data-block-id="' + neighbour.id + '"]');
+		const object = _rapierBlockWrapperById(neighbour.id);
 		if (!object) return true;
 		_rapierFocusEditingHost(_editorHostEl());
 		const whole = document.createRange();
@@ -33963,7 +35541,7 @@ function _rapierHandleMathIslandKeydown(e) {
 	const bare        = !e.ctrlKey && !e.metaKey && !e.altKey;
 	const isBackspace = bare && e.key === 'Backspace';
 	const isDelete    = bare && e.key === 'Delete';
-	const isChar      = bare && e.key.length === 1;
+	const isChar      = bare && [...e.key].length === 1;
 	if (!isBackspace && !isDelete && !isChar) return false;
 
 	const host = _editorHostEl();
@@ -34821,9 +36399,8 @@ function _rapierPasteTextIntoSource(event, payload, sourceTextarea) {
 	_rapierHeavyRuntime.restoreSelection();
 
 	const flavors = payload || {};
-	let inserted = '';
+	let inserted = '', plainStep = '';
 	if (rapier.document.docKind !== 'markdown') {
-
 		if (String(flavors.plain || '') !== '') {
 			inserted = String(flavors.plain);
 		} else if (String(flavors.markdown || '') !== '') {
@@ -34837,16 +36414,48 @@ function _rapierPasteTextIntoSource(event, payload, sourceTextarea) {
 		inserted = !resolved ? String(flavors.plain || '') : resolved.fenced || resolved.kind === 'html'
 			? _rapierPasteOnOwnLines(String(resolved.markdown || ''), before, sourceTextarea.value.slice(sourceTextarea.selectionEnd), resolved.kind === 'html')
 			: String(resolved.markdown || '');
+		if (resolved?.text) plainStep = String(resolved.text.markdown || '');
 	}
 	if (!inserted) return true;
+	if (plainStep === inserted) plainStep = '';
 
 	try {
+		if (plainStep) {
+			_rapierValidateSourceInsertion(
+				sourceTextarea, plainStep, sourceTextarea.selectionStart, sourceTextarea.selectionEnd
+			);
+		}
 		_rapierValidateSourceInsertion(
 			sourceTextarea, inserted, sourceTextarea.selectionStart, sourceTextarea.selectionEnd
 		);
 	} catch (error) {
 		showToast('Couldn’t paste.', 'error', null, error);
 		return true;
+	}
+
+	if (plainStep) {
+		rapier.undo.flushTypingBurst?.();
+		const selStart = sourceTextarea.selectionStart, selEnd = sourceTextarea.selectionEnd;
+		const genBefore = Number(rapier.revision?.generation || 0);
+		const firstBefore = new InputEvent('beforeinput', {
+			bubbles: true, cancelable: true, inputType: 'insertFromPaste', data: plainStep,
+		});
+		if (!sourceTextarea.dispatchEvent(firstBefore)) {
+			if (Number(rapier.revision?.generation || 0) !== genBefore && typeof _rapierReplaceCanonicalSourceRange === 'function') {
+				const curEnd = _rapierHeavyRuntime.selection(sourceTextarea).end;
+				const plainLen = plainStep.replace(/\r\n?/g, '\n').length;
+				_rapierReplaceCanonicalSourceRange(Math.max(0, curEnd - plainLen), curEnd, inserted, 'forward');
+				const step = rapier.undo.branch?.[rapier.undo.cursor - 1];
+				showToast('Pasted as a table', 'info', {label: 'Undo', fn: () => rapier.undo.branch?.[rapier.undo.cursor - 1] === step && rapierUndo()});
+			}
+			return true;
+		}
+		sourceTextarea.setRangeText(plainStep, selStart, selEnd, 'end');
+		sourceTextarea.dispatchEvent(new InputEvent('input', {
+			bubbles: true, inputType: 'insertFromPaste', data: plainStep,
+		}));
+		rapier.undo.flushTypingBurst?.();
+		sourceTextarea.setSelectionRange(selStart, sourceTextarea.selectionEnd);
 	}
 
 	const beforeInput = new InputEvent('beforeinput', {
@@ -34862,6 +36471,11 @@ function _rapierPasteTextIntoSource(event, payload, sourceTextarea) {
 	sourceTextarea.dispatchEvent(new InputEvent('input', {
 		bubbles: true, inputType: 'insertFromPaste', data: inserted,
 	}));
+	if (plainStep) {
+		rapier.undo.flushTypingBurst?.();
+		const step = rapier.undo.branch?.[rapier.undo.cursor - 1];
+		showToast('Pasted as a table', 'info', {label: 'Undo', fn: () => rapier.undo.branch?.[rapier.undo.cursor - 1] === step && rapierUndo()});
+	}
 	_rapierPastePart?.foldPictures(sourceTextarea, inserted);
 	return true;
 }
@@ -36002,8 +37616,8 @@ function _rapierSourceGraphemeCut(text, k, segmenter) {
 
 function _rapierSourceSegmentEdge(source, at, backward, word = false) {
 	if (backward ? at <= 0 : at >= source.length) return at;
-	const segmenter = new Intl.Segmenter(undefined, {granularity: word ? 'word' : 'grapheme'});
-	const graphemes = word ? new Intl.Segmenter(undefined, {granularity: 'grapheme'}) : segmenter;
+	const segmenter = _rapierSegmenter(word ? 'word' : 'grapheme');
+	const graphemes = word ? _rapierSegmenter('grapheme') : segmenter;
 	for (let radius = word ? 256 : 64; ; radius *= 2) {
 		const base = Math.max(0, at - 2 * radius);
 		const hi = _rapierHeavyRuntime.safeCut(source, Math.min(source.length, at + radius), 1);
@@ -36092,7 +37706,7 @@ function _rapierSourceVisualOffset(ta, source, at, key) {
 		if (from + next < 0 || from + next > value.length) return null;
 		const other = layout.row(next), lineStart = text.lastIndexOf('\n', other.start - 1) + 1;
 		let best = other.start, distance = Infinity;
-		const segments = new Intl.Segmenter(undefined, {granularity: 'grapheme'}).segment(text.slice(lineStart, other.end + 1));
+		const segments = _rapierSegmenter('grapheme').segment(text.slice(lineStart, other.end + 1));
 		for (const segment of segments) {
 			const pos = lineStart + segment.index;
 			if (pos < other.start) continue;
@@ -36682,19 +38296,7 @@ function _rapierPromoteVisibleSlabs() {
 }
 
 function _rapierPrefixSuffixDiff(a, b) {
-	const aLen = a.length, bLen = b.length, chunk = 16384;
-	const minLen = Math.min(aLen, bLen);
-	let p = 0;
-	while (p + chunk <= minLen && a.startsWith(b.substring(p, p + chunk), p)) p += chunk;
-	while (p < minLen && a.charCodeAt(p) === b.charCodeAt(p)) p++;
-	if (p && p < minLen && (a.charCodeAt(p - 1) & 0xFC00) === 0xD800) p--;
-	const room = minLen - p;
-	let tail = 0;
-	while (tail + chunk <= room && a.endsWith(b.substring(bLen - tail - chunk, bLen - tail), aLen - tail)) tail += chunk;
-	while (tail < room && a.charCodeAt(aLen - 1 - tail) === b.charCodeAt(bLen - 1 - tail)) tail++;
-	let sA = aLen - tail, sB = bLen - tail;
-	if (sA < aLen && (a.charCodeAt(sA) & 0xFC00) === 0xDC00) { sA++; sB++; }
-	return { pos: p, removed: a.substring(p, sA), inserted: b.substring(p, sB) };
+	return RapierLedger.minimalHistorySplice(a, b);
 }
 
 async function _rapierApplyCanonicalSplices(splices, options = null) {
@@ -36703,20 +38305,7 @@ async function _rapierApplyCanonicalSplices(splices, options = null) {
 	if (!committed) return false;
 	const selection = committed.selectionAfter || config.selectionAfter || null;
 	if (rapier.document.docKind === 'markdown' && rapier.view.mode !== 'source') {
-		const owner = _rapierMutationBarrierOwner();
-		const source = _rapierSourceText();
-		const restored = await rapierLoad(source, rapier.document.filename, {
-			sameDocument: true,
-			preserveHistory: true,
-			deferFlush: true,
-			mutationOwner: owner,
-			sourceSplices: committed.splices,
-		});
-		if (!restored) {
-			rapierSetMode('source', { mutationOwner: owner });
-		} else if (config.keepSourceMode) {
-			rapierSetMode('source', { mutationOwner: owner });
-		}
+		if (config.keepSourceMode || !_rapierProjectSplicesInPlace(committed.splices)) await _rapierReloadSplicedProjection(committed, config);
 	} else {
 		_rapierProjectSourceSurface(selection);
 	}
@@ -36724,6 +38313,17 @@ async function _rapierApplyCanonicalSplices(splices, options = null) {
 	_rapierArmAutosave();
 	_notifyHistoryState();
 	return committed;
+}
+async function _rapierReloadSplicedProjection(committed, config) {
+	const owner = _rapierMutationBarrierOwner();
+	const restored = await rapierLoad(_rapierSourceText(), rapier.document.filename, {
+		sameDocument: true,
+		preserveHistory: true,
+		deferFlush: true,
+		mutationOwner: owner,
+		sourceSplices: committed.splices,
+	});
+	if (!restored || config.keepSourceMode) rapierSetMode('source', { mutationOwner: owner });
 }
 
 function _rapierSyncSingleLineHighlight() {
@@ -37120,7 +38720,7 @@ function _rapierSyncSingleLineHighlight() {
 		const data = typeof event?.data === 'string' ? event.data : '';
 		const atomicBoundary = _rapierAtomicHistoryBoundary(inputType);
 		const wordBoundary = inputType === 'insertText' &&
-			/[\s.,;:!?…)]$/.test(data) && _burstHasText;
+			/[\s.,;:!?…)。、！？،؟।]$/.test(data) && _burstHasText;
 		const ceiling = _rapierNow() - _burstStartedAt >= 1100 || _burstChars >= 20;
 		if (!atomicBoundary && !wordBoundary && !ceiling) return;
 		_burstBoundaryPending = true;
@@ -37876,6 +39476,36 @@ function _rapierExcerptCanonicalBlockSpans(blockIds = null) {
 	return map;
 }
 
+function _rapierCanonicalBlocksTouching(start, end) {
+	if (typeof rapier !== 'undefined' && Array.isArray(rapier.document?.blocks)) {
+		_rapierCurrentBodyBlockSpans([]);
+	}
+	const bodySpans = typeof rapier !== 'undefined' ? rapier.document?.bodySpans : null;
+	let count, spanAt;
+	if (bodySpans && typeof bodySpans.through === 'function' && bodySpans.blocks === rapier.document.blocks && bodySpans.length === rapier.document.blocks.length) {
+		count = bodySpans.length;
+		spanAt = index => bodySpans.through(index);
+	} else {
+		const spans = _rapierCurrentBodyBlockSpans();
+		count = spans.length;
+		spanAt = index => spans[index];
+	}
+	const empty = start === end, ids = [];
+	const edge = (index, side) => _rapierCanonicalOffsetOfBody(spanAt(index)[side]);
+	let low = 0, high = count;
+	while (low < high) {
+		const middle = (low + high) >>> 1, last = edge(middle, 'end');
+		if (empty ? last >= start : last > start) high = middle;
+		else low = middle + 1;
+	}
+	for (let index = low; index < count; index++) {
+		const first = edge(index, 'start');
+		if (empty ? first > start : first >= end) break;
+		ids.push(Number(spanAt(index).id));
+	}
+	return ids;
+}
+
 function _rapierRangeShows(from, to) {
 	try {
 		const probe = document.createRange();
@@ -38051,7 +39681,7 @@ function _rapierResolvePoint(offset, last, blockIds = null) {
 	for (const block of rapier.document.blocks) {
 		const span = spans.get(block.id);
 		if (!span || offset < span.start || offset > span.end) continue;
-		const wrapper = document.querySelector('[data-block-id="' + block.id + '"]');
+		const wrapper = _rapierBlockWrapperById(block.id);
 		const live = wrapper && _liveBlockEl(wrapper);
 		if (!live) continue;
 		const walk = document.createTreeWalker(live, NodeFilter.SHOW_TEXT);
@@ -38391,7 +40021,7 @@ function _rapierBlockLiveText(blockId, block = null, sleeping = null) {
 
 	const held = _rapierWysiwygLedger.entries.get(String(blockId))?.wrapper;
 	const wrapper = held?.isConnected ? held
-		: document.querySelector('[data-block-id="' + blockId + '"]');
+		: _rapierBlockWrapperById(blockId);
 	let live = wrapper && _blockSurfaceEl(wrapper);
 	let inert = false, read = null;
 	if (!live) {
@@ -38951,7 +40581,7 @@ async function _rapierKeptForDeparture(verb) {
 	const exact = _rapierBookkeepingSteps(Number(saved?.generation), Number(saved?.documentRevision), notes);
 	const named = saved?.saved === true && _rapierMutationStampSharesDocument(currentGuard) &&
 		currentGuard.loadToken === Number(rapier.identity.loadToken || 0) && !_rapierIsDirty() && _rapierSourceText() === text;
-	if (saved?.saved !== true ||
+	if (saved?.saved !== true || saved?.status === 'downloaded' || saved?.confirmed === false || saved?.verified === false ||
 		!_rapierMutationStampSharesDocument(currentGuard) || currentGuard.loadToken !== Number(rapier.identity.loadToken || 0) ||
 		String(saved.documentAuthority || '') !== String(rapier.identity.authority || '') ||
 		!(exact || named)) return false;
@@ -39086,8 +40716,8 @@ function _rapierBackHold() {
 }
 
 function _rapierSelectResolvedMarkdownRange(resolved) {
-	const startWrapper = document.querySelector('[data-block-id="' + resolved.startBlock.id + '"]');
-	const endWrapper = document.querySelector('[data-block-id="' + resolved.endBlock.id + '"]');
+	const startWrapper = _rapierBlockWrapperById(resolved.startBlock.id);
+	const endWrapper = _rapierBlockWrapperById(resolved.endBlock.id);
 	if (!startWrapper || !endWrapper) return false;
 	if (startWrapper === endWrapper) {
 		let editDiv = startWrapper.querySelector(':scope > .block-edit');
@@ -39900,7 +41530,7 @@ function renderFilenameExtBaseline() {
 		return top;
 	};
 	const delta = Math.round((baseline(refs.filenameBtn) - baseline(refs.filenameExtText)) * 4) / 4;
-	if (Math.abs(delta) >= 0.25) refs.filenameExtBtn.style.transform = 'translateY(' + delta + 'px)';
+	if (Math.abs(delta) >= 0.25 && Math.abs(delta) <= 8) refs.filenameExtBtn.style.transform = 'translateY(' + delta + 'px)';
 }
 window.addEventListener('resize', renderFilenameExtBaseline, { passive: true });
 window.addEventListener('rapier:preview-layout', renderFilenameExtBaseline);
@@ -40672,6 +42302,10 @@ async function _rapierStorageClearTemporary() {
 async function _rapierStorageOpenAndroid() {
 	const host = _rapierStorageHost();
 	if (!host || typeof host.openAppStorage !== 'function') return;
+	if (typeof _rapierEnsureUnconfirmedDownloadDraft === 'function' && !await _rapierEnsureUnconfirmedDownloadDraft()) {
+		showToast('Couldn’t back up. Save first.', 'error');
+		return;
+	}
 	const accepted = await rapierConfirm({
 		title: 'clear all app data?',
 		message: 'This deletes notes, paintings and settings on this device. Android asks first.',
@@ -40871,7 +42505,7 @@ function _rapierUiSetSettingsOpen(open, reason = '') {
 	_rapierNotesPart?.settingsGiveBack();
 	_leaveAllEditingBlocks();
 	if (quoteSelection?.sameBlockId != null && rapier.view.mode !== 'source') {
-		const read = document.querySelector(`#editor-blocks .block-wrapper[data-block-id="${CSS.escape(quoteSelection.sameBlockId)}"] > .block-read`);
+		const read = _rapierBlockWrapperById(quoteSelection.sameBlockId)?.querySelector(':scope > .block-read');
 		if (read) {
 			const full = read.textContent || '', idx = full.indexOf(quoteSelection.text);
 			if (idx >= 0) {
@@ -41483,7 +43117,7 @@ function _rapierUiPickCustomColor(hex) {
 
 function _rapierCfConsumeCallback(context) {
 	const tokenReturn = /(?:^#|&)(?:access_token|error)=/.test(context.hash) && /(?:^#|&)state=/.test(context.hash);
-	const icloudReturn = /(?:^[?#]?|&)(?:ckSession|ckWebAuthToken|ckError)=/.test(context.search) || /(?:^#|&)(?:ckSession|ckWebAuthToken|ckError)=/.test(context.hash);
+	const icloudReturn = (!/^\/signature\/?$/.test(String(globalThis.location?.pathname || '')) || globalThis.RapierReturnAtBirth?.icloudSent?.() === true) && (/(?:^[?#]?|&)(?:ckSession|ckWebAuthToken|ckError)=/.test(context.search) || /(?:^#|&)(?:ckSession|ckWebAuthToken|ckError)=/.test(context.hash));
 	const icloudHashError = globalThis.RapierReturnAtBirth?.icloudSent?.() === true && !tokenReturn && !icloudReturn && /(?:^#|&)error=/.test(context.hash) && !/(?:^#|&)(?:access_token|id_token|refresh_token|token|code|state)=/.test(context.hash);
 	if (!tokenReturn && !icloudReturn && !icloudHashError && /(?:^#|&)(?:access_token|id_token|refresh_token|token|code|state|error)=/.test(context.hash)) { history.replaceState(null, '', _rapierBootPathAndQuery()); return; }
 	if (context.hash !== '#sync-verify' && !context.hash.startsWith('#join=') && !tokenReturn && !icloudReturn && !icloudHashError && !context.params.has('code') && !context.params.has('error')) return;

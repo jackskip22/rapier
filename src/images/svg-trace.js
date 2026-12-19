@@ -21,13 +21,16 @@
 		if (!mod || typeof mod.svgTraceWorkerSource !== 'function') {
 			throw new Error('SVG trace module is unavailable.');
 		}
-		const url = URL.createObjectURL(new Blob([mod.svgTraceWorkerSource()], {type: 'text/javascript'}));
-		const worker = new Worker(url, {name: 'rapier-svg-trace'});
-		URL.revokeObjectURL(url);
+		let url = URL.createObjectURL(new Blob([mod.svgTraceWorkerSource()], {type: 'text/javascript'}));
+		const release = () => { if (!url) return; const held = url; url = ''; URL.revokeObjectURL(held); };
+		let worker;
+		try { worker = new Worker(url, {name: 'rapier-svg-trace'}); }
+		catch (error) { release(); throw error; }
 		const waiting = new Map();
 		let serial = 0, closed = null;
 
 		const failAll = error => {
+			release();
 			closed = error;
 			for (const [, entry] of waiting) {
 				clearTimeout(entry.timer);
@@ -40,6 +43,7 @@
 		};
 
 		worker.onmessage = event => {
+			release();
 			const data = event.data || {};
 			const entry = waiting.get(data.id);
 			if (!entry) return;

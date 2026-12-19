@@ -52,6 +52,15 @@ function _rapierWaterSet(key, value) {
 	const settings = _rapierWaterState();
 	if (key === 'size') value = _rapierWaterEngine().waterHandSize(value);
 	settings[key] = value;
+	if (key === 'pigment') {
+		const ink = _rapierWaterEngine().waterPigmentColour(value);
+		if (ink) {
+			if (typeof _rapierPaintHeadClear === 'function') _rapierPaintHeadClear(false);
+			_rapierDrawState.ink = ink;
+			_rapierDrawState.inkChosen = true;
+			if (typeof _rapierDrawUpdateInkBtn === 'function') _rapierDrawUpdateInkBtn(false);
+		}
+	}
 	if (key === 'brush') {
 		const brush = _rapierWaterEngine().WATER_BRUSHES.find(row => row.id === value);
 		if (brush) { settings.size = _rapierWaterEngine().waterHandSize(brush.size); settings.angle = brush.angle; settings.follow = brush.follow; settings.tip = null; settings.tipKey = null; settings.tipName = ''; }
@@ -124,7 +133,7 @@ function _rapierWaterPanelsHTML() {
 		'<div class="rapier-draw-dip-firmness"><span>Strength</span><div class="rapier-draw-dip-firmness-choices" role="radiogroup" aria-label="Strength">' + _rapierWaterEngine().WATER_STRENGTHS.map(stop =>
 			'<button type="button" class="rapier-draw-chip" role="radio" data-water-mix="' + stop.id + '" aria-checked="false" tabindex="-1">' + stop.name + '</button>').join('') + '</div></div>' +
 		'</div>' +
-		'<input type="file" data-water-tip-input accept="image/png,image/jpeg,image/webp,application/json,.json" hidden>' +
+		'<input type="file" data-water-tip-input aria-label="Import watercolor brush" accept="image/png,image/jpeg,image/webp,application/json,.json" hidden>' +
 		'<div class="rapier-draw-water-lock" data-water-lock role="status" hidden>' + RAPIER_DRAW_ICONS.lock + '<span data-water-lock-name></span>' +
 		'<button type="button" class="rapier-draw-water-lock-offer" data-water-lock-offer></button></div>';
 }
@@ -447,6 +456,7 @@ async function _rapierWaterSaveBrush() {
 		if (reserved===null) return false;
 		if (typeof reserved==='function') { await reserved(blob,{}); return true; }
 	}
+	if (typeof _rapierAppsHostSave==='function') { const handed=await _rapierAppsHostSave(blob,name); if (handed!==undefined) return handed===true; }
 	const url=URL.createObjectURL(blob), link=document.createElement('a'); link.href=url; link.download=name; link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
 	return true;
 }

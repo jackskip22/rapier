@@ -19,7 +19,9 @@
   let comparisonOwner = null, comparisonKernelId = null, comparisonGeneration = -1, remoteComparison = null;
   let personActs = 0, personPlace = null, committing = 0, contextSequence = 0, humanSequence = 0, checkpointedSequence = -1, contextQueued = false, contextTimer = 0, lastInputAt = 0, lastPointerAt = 0;
   let retainedPointer = null, projecting = 0, viewFlight = null;
-  let pointerFrame = 0;
+  let pointerFrame = 0, checkpointFrame = 0;
+  const listening = () => subscribers.size > 0 || contextSubscribers.size > 0 ||
+    (typeof _rapierAgentConnected === 'function' && _rapierAgentConnected());
   let visualFlight = null, materialFlight = null;
   let drawingNavigationSequence = 0;
   let pendingView = null, viewTimer = 0;
@@ -65,7 +67,8 @@
 
   const visible = () => document.visibilityState !== 'hidden';
   const composing = () => !!(rapier.composition.source || rapier.composition.block);
-  const editing = (settled = false) => composing() || _rapierMutationBarrierActive() ||
+  const remoteProjecting = () => replacing || projecting > 0 || globalThis._rapierLive?.projecting?.() === true;
+  const editing = (settled = false) => composing() || (!remoteProjecting() && _rapierMutationBarrierActive()) ||
     (!settled && (globalThis.RapierFlowchartEditor?.editing() === true ||
       humanSequence !== checkpointedSequence && rapier.document.blocks.some(block => block.dirty))) ||
     Date.now() - lastInputAt < 900 ||
@@ -124,7 +127,7 @@
   function rememberPointer(automatic = false) {
     if (automatic) {
       const observed = () => contextSubscribers.size > 0 || _rapierAgentConnected();
-      if (pointerFrame || !observed()) return;
+      if (pointerFrame || (typeof checkpointFrame !== 'undefined' && checkpointFrame && typeof subscribers !== 'undefined' && subscribers.size) || !observed()) return;
       pointerFrame = requestAnimationFrame(() => {
         pointerFrame = 0;
         if (observed()) rememberPointer();
@@ -153,8 +156,10 @@
     contextQueued = true;
     queueMicrotask(() => {
       contextQueued = false;
-      const value = {sequence: contextSequence, visible: visible(), editing: editing(), reason};
-      for (const notify of contextSubscribers) { try { notify(value); } catch (_) {} }
+      if (contextSubscribers.size) {
+        const value = {sequence: contextSequence, visible: visible(), editing: editing(), reason};
+        for (const notify of contextSubscribers) { try { notify(value); } catch (_) {} }
+      }
       if (pendingView?.status === 'pending') void drainView();
       if (!apps && kernel && ['drawing', 'drawing_presentation', 'drawing_navigation', 'visibility', 'playback'].includes(reason)) reconcileDrawingSoon();
     });
@@ -649,9 +654,13 @@
   function capturePlace() {
     if (globalThis.RapierPlatform?.host?.lockedNotes === true) throw Object.assign(new Error('Locked notes stay on this phone'), {code: 'notes_locked'});
     const capture = _rapierCaptureForegroundSelection([]);
-    const spans = _rapierExcerptCanonicalBlockSpans();
-    const blocks = new Map(rapier.document.blocks.map((block, index) => [block.id,
-      {...spans.get(block.id), raw: block.raw, index}]));
+    const named = capture?.kind === 'wysiwyg' ? [capture.start?.blockId, capture.end?.blockId, capture.activeBlockId].filter(id => id != null) : [];
+    const spans = named.length ? _rapierExcerptCanonicalBlockSpans(new Set(named)) : new Map();
+    const blocks = new Map();
+    for (const id of named) {
+      const index = rapier.document.blocks.findIndex(block => block.id === id);
+      if (index >= 0) blocks.set(id, {...spans.get(id), raw: rapier.document.blocks[index].raw, index});
+    }
     const scrollers = [document.getElementById('editor-blocks'), document.getElementById('source-textarea')]
       .filter(Boolean).map(node => ({node, top: node.scrollTop, left: node.scrollLeft}));
     const pointer = livePointer();
@@ -862,13 +871,10 @@
         abort(request);
         if (admission()) throw Object.assign(new Error('host_not_connected'), {code: 'host_not_connected'});
         if (!applied || _rapierSourceText() !== request.text) throw Object.assign(new Error('splice_integrity_failure'), {code: 'splice_integrity_failure'});
-        const spans = _rapierExcerptCanonicalBlockSpans();
         request.splices.forEach((row, index) => {
           const rest = request.splices.slice(index + 1);
           const start = movedPoint(row.pos, rest, true), end = movedPoint(row.pos + row.inserted.length, rest, true);
-          for (const [id, span] of spans) {
-            if (start === end ? span.start <= start && span.end >= end : span.start < end && span.end > start) compound.affectedBlockIds.add(id);
-          }
+          for (const id of _rapierCanonicalBlocksTouching(start, end)) compound.affectedBlockIds.add(id);
         });
         if (_rapierWillProofFails(proof)) throw Object.assign(new Error('document_law'), {code: 'document_law'});
         if (!hidden && !restorePlace(place, request.splices)) throw Object.assign(new Error('selection_restore_failed'), {code: 'selection_restore_failed'});
@@ -1438,53 +1444,153 @@
       return refuse('visual_target_changed');
     if (['focus', 'selection'].includes(request.scope) && (!target || target.end <= target.start))
       return refuse('visual_target_missing');
-    const sequence = humanSequence, generation = hand.generation, text = hand.text;
-    const geometry = [root.scrollLeft, root.scrollTop, root.clientWidth, root.clientHeight];
-    const rootRect = root.getBoundingClientRect();
-    let clip;
-    if (request.scope === 'page') clip = {x: 0, y: 0, width: root.clientWidth, height: root.scrollHeight};
-    else if (request.scope === 'viewport') clip = {x: root.scrollLeft, y: root.scrollTop, width: root.clientWidth, height: root.clientHeight};
-    else {
-      const held = request.scope === 'focus' && request.named !== true ? root.querySelector('img[data-rapier-image-selected]') : null;
-      let bounds = held?.getBoundingClientRect();
-      if (!bounds && request.scope === 'selection') {
-        const selection = window.getSelection();
-        const selected = selection?.rangeCount && selection.getRangeAt(0);
-        if (selected && root.contains(selected.commonAncestorContainer)) bounds = selected.getBoundingClientRect();
-      }
-      if (!bounds && request.scope === 'focus') {
-        const spans = _rapierExcerptCanonicalBlockSpans();
-        const wrappers = _blockWrapperChildren(root).filter(wrapper => {
-          const span = spans.get(_rapierBoundBlock(wrapper)?.id);
-          return span && span.start < target.end && span.end > target.start;
-        });
-        if (wrappers.length && !wrappers.some(wrapper => wrapper._rapierUnrendered === true)) {
-          const boxes = wrappers.map(wrapper => wrapper.getBoundingClientRect());
-          bounds = {left: Math.min(...boxes.map(box => box.left)), right: Math.max(...boxes.map(box => box.right)),
-            top: Math.min(...boxes.map(box => box.top)), bottom: Math.max(...boxes.map(box => box.bottom))};
-          bounds.width = bounds.right - bounds.left; bounds.height = bounds.bottom - bounds.top;
-        }
-      }
-      if (!bounds?.width || !bounds?.height) return refuse('visual_target_unavailable');
-      clip = {x: bounds.left - rootRect.left + root.scrollLeft, y: bounds.top - rootRect.top + root.scrollTop,
-        width: bounds.width, height: bounds.height};
-    }
     if (visualFlight) return refuse('visual_capture_busy');
+    const sequence = humanSequence, generation = hand.generation, text = hand.text;
     const controller = new AbortController(), abortCapture = () => controller.abort(request.signal?.reason);
     request.signal?.addEventListener('abort', abortCapture, {once: true});
     if (request.signal?.aborted) abortCapture();
     visualFlight = controller;
-    const current = () => visible() && !admission() && !hostFence() && !editing() && humanSequence === sequence &&
+    const sameDocument = () => visible() && !admission() && !hostFence() && !editing() && humanSequence === sequence &&
       String(rapier.identity.authority) === hand.documentId && Number(rapier.revision.settled) === localRevision &&
-      Number(rapier.revision.generation) === generation && _rapierSourceText() === text &&
-      geometry.every((value, index) => value === [root.scrollLeft, root.scrollTop, root.clientWidth, root.clientHeight][index]);
+      Number(rapier.revision.generation) === generation && _rapierSourceText() === text;
+    let savedScroll = null;
     try {
+      let clip;
+      if (request.scope === 'page') clip = {x: 0, y: 0, width: root.clientWidth, height: root.scrollHeight};
+      else if (request.scope === 'viewport') clip = {x: root.scrollLeft, y: root.scrollTop, width: root.clientWidth, height: root.clientHeight};
+      else {
+        const held = request.scope === 'focus' && request.named !== true ? root.querySelector('img[data-rapier-image-selected]') : null;
+        let bounds = held?.getBoundingClientRect();
+        if (!bounds && request.scope === 'selection') {
+          const selection = window.getSelection();
+          const selected = selection?.rangeCount && selection.getRangeAt(0);
+          if (selected && root.contains(selected.commonAncestorContainer)) bounds = selected.getBoundingClientRect();
+        }
+        if (!bounds && request.scope === 'focus') {
+          const spans = _rapierExcerptCanonicalBlockSpans();
+          const wrappers = _blockWrapperChildren(root).filter(wrapper => {
+            const span = spans.get(_rapierBoundBlock(wrapper)?.id);
+            return span && span.start < target.end && span.end > target.start;
+          });
+          const liveWrappers = wrappers.filter(wrapper => !wrapper.hidden);
+          if (liveWrappers.length && liveWrappers.some(wrapper => wrapper._rapierUnrendered === true)) {
+            savedScroll = {
+              top: root.scrollTop,
+              left: root.scrollLeft,
+              pin: root._rapierScrollPin || null,
+              viewport: rapier.view.editorViewport ? {...rapier.view.editorViewport} : null,
+              token: rapier.view.restoreToken
+            };
+            root._rapierScrollPin = null;
+            const firstWrapper = liveWrappers[0];
+            const moveIntoView = () => {
+              const rootBox = root.getBoundingClientRect();
+              const firstBox = firstWrapper.getBoundingClientRect();
+              if (firstBox.top < rootBox.top || firstBox.top > rootBox.top + Math.max(48, root.clientHeight * 0.35)) {
+                if (typeof _rapierNoteViewportWrite === 'function') _rapierNoteViewportWrite();
+                const padTop = parseFloat(getComputedStyle(root).paddingTop) || 0;
+                const destTop = typeof _rapierBlockOffsetTop === 'function'
+                  ? Math.max(0, _rapierBlockOffsetTop(firstWrapper) - padTop)
+                  : Math.max(0, root.scrollTop + firstBox.top - rootBox.top);
+                root.scrollTop = destTop;
+              }
+            };
+            moveIntoView();
+            const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+            let settledFrames = 0;
+            for (let step = 0; step < 36; step++) {
+              if (controller.signal.aborted) return refuse('cancelled');
+              if (!sameDocument()) return refuse('document_changed');
+              moveIntoView();
+              if (typeof _rapierNoteViewportWrite === 'function') _rapierNoteViewportWrite();
+              if (typeof _rapierWysiwygRenderWindow === 'function') _rapierWysiwygRenderWindow();
+              for (const wrapper of liveWrappers) {
+                if (wrapper._rapierUnrendered === true) {
+                  if (typeof _rapierHydrateBlockEl === 'function') _rapierHydrateBlockEl(wrapper);
+                  else if (typeof _rapierWysiwygWake === 'function') _rapierWysiwygWake(wrapper);
+                }
+              }
+              await nextFrame();
+              if (!liveWrappers.some(wrapper => wrapper._rapierUnrendered === true)) {
+                settledFrames++;
+                if (settledFrames >= 2) break;
+              } else {
+                settledFrames = 0;
+              }
+            }
+            if (controller.signal.aborted) return refuse('cancelled');
+            if (!sameDocument()) return refuse('document_changed');
+            if (globalThis.RapierEmbeddedImages?.prepareView)
+              await globalThis.RapierEmbeddedImages.prepareView(() => !controller.signal.aborted && sameDocument());
+            if (controller.signal.aborted) return refuse('cancelled');
+            if (!sameDocument()) return refuse('document_changed');
+            for (const wrapper of liveWrappers) {
+              if (wrapper._rapierUnrendered === true) {
+                if (typeof _rapierHydrateBlockEl === 'function') _rapierHydrateBlockEl(wrapper);
+                else if (typeof _rapierWysiwygWake === 'function') _rapierWysiwygWake(wrapper);
+              }
+              wrapper.classList.remove('block-wrapper--woke');
+            }
+            for (const node of root.querySelectorAll('.block-wrapper--woke')) node.classList.remove('block-wrapper--woke');
+            if (rapier.view.viewportFrame) {
+              cancelAnimationFrame(rapier.view.viewportFrame);
+              rapier.view.viewportFrame = 0;
+            }
+            const place = () => [root.scrollTop, root.scrollLeft, Math.round(firstWrapper.getBoundingClientRect().top - root.getBoundingClientRect().top)].join();
+            let last = place(), steady = 0;
+            for (let step = 0; step < 60 && steady < 2; step++) {
+              await nextFrame();
+              if (controller.signal.aborted) return refuse('cancelled');
+              if (!sameDocument()) return refuse('document_changed');
+              const now = place();
+              steady = now === last ? steady + 1 : 0;
+              last = now;
+            }
+          }
+          if (liveWrappers.length && !liveWrappers.some(wrapper => wrapper._rapierUnrendered === true)) {
+            const boxes = liveWrappers.map(wrapper => wrapper.getBoundingClientRect());
+            bounds = {left: Math.min(...boxes.map(box => box.left)), right: Math.max(...boxes.map(box => box.right)),
+              top: Math.min(...boxes.map(box => box.top)), bottom: Math.max(...boxes.map(box => box.bottom))};
+            bounds.width = bounds.right - bounds.left; bounds.height = bounds.bottom - bounds.top;
+          }
+        }
+        if (!bounds?.width || !bounds?.height) return refuse('visual_target_unavailable');
+        const rootRect = root.getBoundingClientRect();
+        clip = {x: bounds.left - rootRect.left + root.scrollLeft, y: bounds.top - rootRect.top + root.scrollTop,
+          width: bounds.width, height: bounds.height};
+      }
+      const geometry = [root.scrollLeft, root.scrollTop, root.clientWidth, root.clientHeight];
+      const current = () => sameDocument() &&
+        geometry.every((value, index) => value === [root.scrollLeft, root.scrollTop, root.clientWidth, root.clientHeight][index]);
       const image = await globalThis.RapierVisualCapture.captureVisual({root, clip, signal: controller.signal, current, imageBudget: request.imageBudget});
       if (!current()) return refuse('document_changed');
       return {...identity, outcome: 'ok', image, ...(target ? {sourceRange: {start: target.start, end: target.end}} : {})};
     } catch (error) {
       return refuse(request.signal?.aborted ? 'cancelled' : error?.code || 'visual_render_unavailable');
     } finally {
+      if (savedScroll) {
+        if (rapier.view.viewportFrame) {
+          cancelAnimationFrame(rapier.view.viewportFrame);
+          rapier.view.viewportFrame = 0;
+        }
+        root._rapierScrollPin = null;
+        rapier.view.restoreToken = savedScroll.token;
+        rapier.view.editorViewport = savedScroll.viewport;
+        if (typeof _rapierNoteViewportWrite === 'function') _rapierNoteViewportWrite();
+        root.scrollTop = savedScroll.top;
+        root.scrollLeft = savedScroll.left;
+        if (typeof _rapierWysiwygRenderWindow === 'function') _rapierWysiwygRenderWindow();
+        for (const node of root.querySelectorAll('.block-wrapper--woke')) node.classList.remove('block-wrapper--woke');
+        if (rapier.view.viewportFrame) {
+          cancelAnimationFrame(rapier.view.viewportFrame);
+          rapier.view.viewportFrame = 0;
+        }
+        rapier.view.editorViewport = savedScroll.viewport;
+        if (typeof _rapierNoteViewportWrite === 'function') _rapierNoteViewportWrite();
+        root.scrollTop = savedScroll.top;
+        root.scrollLeft = savedScroll.left;
+        root._rapierScrollPin = savedScroll.pin;
+      }
       request.signal?.removeEventListener('abort', abortCapture);
       if (visualFlight === controller) visualFlight = null;
     }
@@ -1659,8 +1765,7 @@
       const captured = await _rapierCaptureSettledExternalDocument();
       if (!captured || captured.canonical !== source) return {reason: 'document_changed'};
       if (request.format === 'txt') {
-        bytes = new TextEncoder().encode(_rapierRenderModule('render-markdown')._rapierPlainTextFile(_rapierBuildInterchangeContext({format: 'txt'},
-          request.text === source ? captured : {...captured, canonical: request.text, comparisonBase: null, wordComparison: null})));
+        { const __cap = request.text === source ? captured : {...captured, canonical: request.text, comparisonBase: null, wordComparison: null}; const __rm = _rapierRenderModule('render-markdown'); const __root = __cap.metadata?.docKind === 'markdown' && typeof __rm._rapierRenderSemanticRootAsync === 'function' ? await __rm._rapierRenderSemanticRootAsync(__cap.canonical, __cap.metadata, {parseWork: true}) : null; bytes = new TextEncoder().encode(__rm._rapierPlainTextFile(_rapierBuildInterchangeContext({format: 'txt'}, __cap, __root))); }
         mimeType = 'text/plain; charset=utf-8';
       } else if (request.format === 'svg') {
         const assets = globalThis.RapierImageAssets, embedded = globalThis.RapierEmbeddedImages;
@@ -2086,7 +2191,8 @@
   async function undoDrawingChange(entry, session) {
     await ready;
     const drawing = typeof _rapierDrawState === 'object' ? _rapierDrawState : null;
-    if (!drawing?.open || drawing.session !== session || !drawing.undoStack.includes(entry)) return false;
+    const drawEntries = drawing ? (typeof RapierLedger !== 'undefined' && drawing.ledger ? RapierLedger.drawingUndoEntries(drawing) : (drawing.undoStack || [])) : [];
+    if (!drawing?.open || drawing.session !== session || !drawEntries.includes(entry)) return false;
     const id = entry?.agent?.transactionId;
     const row = id && current().journal.find(row => row.id === id);
     if (!row || row.actor !== 'agent' || row.operation !== 'document.draw') return false;
@@ -2178,7 +2284,28 @@
     if (typeof _rapierRetireWebMcpStub === 'function') _rapierRetireWebMcpStub();
   }
 
-  async function refresh(recovery) {
+  function checkpoint() {
+    if (editorCard && !editorCurrent(editorCard)) cancelEditorRequest(editorCard.request.id, 'document_changed');
+    releaseExports(String(rapier.identity.authority));
+    if (!listening()) return;
+    if (subscribers.size && pointerFrame && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(pointerFrame);
+      pointerFrame = 0;
+    }
+    if (checkpointFrame) return;
+    const run = () => {
+      checkpointFrame = 0;
+      if (!listening()) return;
+      if (subscribers.size && pointerFrame && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(pointerFrame);
+        pointerFrame = 0;
+      }
+      void refresh(undefined, true);
+    };
+    checkpointFrame = typeof requestAnimationFrame === 'function' ? (requestAnimationFrame(run) || -1) : (queueMicrotask(run), -1);
+  }
+
+  async function refresh(recovery, framed = false) {
     if (_rapierBootstrapRuntime.failed) {
       retire();
       if (!readyDone) readyReject(new Error('bootstrap_failed'));
@@ -2189,7 +2316,7 @@
     if (editorCard && !editorCurrent(editorCard)) cancelEditorRequest(editorCard.request.id, 'document_changed');
     if (refreshing) { refreshAgain = true; return refreshing; }
     refreshing = (async () => {
-      if (kernel && subscribers.size) await new Promise(done => {
+      if (!framed && kernel && subscribers.size) await new Promise(done => {
         const timer = setTimeout(done, 100);
         if (typeof requestAnimationFrame === 'function' && visible()) {
           requestAnimationFrame(() => setTimeout(() => { clearTimeout(timer); done(); }, 0));
@@ -2233,12 +2360,19 @@
               actor: tx.actor.kind,
               principal: transactionPrincipals.get(tx.id)?.principal || (tx.actor.kind === 'agent' ? 'unverified:' + doorSession : tx.actor.id),
             })) : [];
-        if (!events.length) events.push({actor: replacing ? 'system' : 'human', principal: replacing ? 'mcp' : 'local'});
-        for (const entry of events) for (const notify of admission() ? [] : subscribers) {
+        if (!events.length) events.push({actor: remoteProjecting() ? 'system' : 'human', principal: replacing ? 'mcp' : remoteProjecting() ? 'live' : 'local'});
+        const delivered = framed ? events.filter((entry, idx) => !idx || entry.actor !== events[idx - 1].actor || entry.principal !== events[idx - 1].principal) : events;
+        for (const entry of delivered) for (const notify of admission() ? [] : subscribers) {
           try { notify({actor: entry.actor, principal: entry.principal, snapshot: value}); } catch (_) {}
         }
         if (value.documentId !== prior.documentId || !pointerCurrent()) retainedPointer = null;
-        if (events.some(entry => entry.actor === 'human') && Date.now() - lastPointerAt < 1500) rememberPointer(true);
+        if (events.some(entry => entry.actor === 'human') && Date.now() - lastPointerAt < 1500) {
+          if (framed && subscribers.size && (value.selection || value.focus) && visible() && !projecting && !replacing && !composing() && !_rapierMutationBarrierActive()) {
+            retainedPointer = {documentId: String(rapier.identity.authority), revision: Number(rapier.revision.settled),
+              generation: Number(rapier.revision.generation), selection: value.selection && {...value.selection, active: false},
+              focus: value.focus && {...value.focus, active: false}};
+          } else rememberPointer(true);
+        }
         contextChanged('document');
       }
       await register();
@@ -2856,7 +2990,7 @@
     return sheet;
   }
 
-  globalThis.RapierAgentBrowser = Object.freeze({ready, snapshot, invoke, refresh, status,
+  globalThis.RapierAgentBrowser = Object.freeze({ready, snapshot, invoke, refresh, checkpoint, status,
     appToolList, callAppTool,
     executeWebMcp: (name, args, options) => registrations.get(name)?.execute ? registrations.get(name).execute(args, options) : Promise.resolve({outcome: 'refused', reason: 'host_not_connected'}),
     undoDrawingChange, undoHistoryAct,
@@ -2877,7 +3011,7 @@
     importCurrent: result => !result.importStamp || _rapierMutationStampIsCurrent(result.importStamp),
     reconcile: (value, ctx) => kernel.reconcile(value, ctx),
     subscribeContext: notify => { if (globalThis.RapierPlatform?.host?.lockedNotes === true) throw Object.assign(new Error('Locked notes stay on this phone'), {code: 'notes_locked'}); contextSubscribers.add(notify); return () => contextSubscribers.delete(notify); },
-    subscribe: notify => { if (globalThis.RapierPlatform?.host?.lockedNotes === true) throw Object.assign(new Error('Locked notes stay on this phone'), {code: 'notes_locked'}); subscribers.add(notify); return () => subscribers.delete(notify); }});
+    subscribe: notify => { if (globalThis.RapierPlatform?.host?.lockedNotes === true) throw Object.assign(new Error('Locked notes stay on this phone'), {code: 'notes_locked'}); if (!subscribers.size && previous && previous.documentId === String(rapier.identity.authority)) previous = {...previous, revision: Number(rapier.revision.settled)}; subscribers.add(notify); return () => subscribers.delete(notify); }});
   for (const type of ['pointerdown', 'pointerup', 'keydown', 'keyup', 'beforeinput', 'input', 'compositionstart', 'compositionend']) {
     document.addEventListener(type, humanActivity, {capture: true, passive: true});
   }

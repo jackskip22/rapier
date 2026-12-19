@@ -26,13 +26,34 @@ export function ocrCore() {
 		const scale = Math.min(1, limit / Math.sqrt(w * h), 4 * limit / Math.max(w, h));
 		const tw = Math.max(32, Math.round(w * scale / 32) * 32), th = Math.max(32, Math.round(h * scale / 32) * 32);
 		const data = new Float32Array(3 * tw * th), plane = tw * th, sx = w / tw, sy = h / th;
+		if (sx > 1 || sy > 1) {
+			for (let y = 0; y < th; y++) {
+				const ya = y * sy, yb = Math.min(h, ya + sy), y0 = ya | 0, y1 = Math.min(h - 1, Math.max(y0, Math.ceil(yb) - 1));
+				for (let x = 0; x < tw; x++) {
+					const xa = x * sx, xb = Math.min(w, xa + sx), x0 = xa | 0, x1 = Math.min(w - 1, Math.max(x0, Math.ceil(xb) - 1));
+					let r = 0, g = 0, b = 0, area = 0;
+					for (let yy = y0; yy <= y1; yy++) {
+						const wy = Math.min(yb, yy + 1) - Math.max(ya, yy), row = yy * w;
+						for (let xx = x0; xx <= x1; xx++) {
+							const wxy = wy * (Math.min(xb, xx + 1) - Math.max(xa, xx)), idx = (row + xx) * 4;
+							r += rgba[idx] * wxy; g += rgba[idx + 1] * wxy; b += rgba[idx + 2] * wxy; area += wxy;
+						}
+					}
+					const inv = area > 0 ? 1 / (255 * area) : 0, o = y * tw + x;
+					data[o] = (b * inv - MEAN[0]) / STD[0];
+					data[plane + o] = (g * inv - MEAN[1]) / STD[1];
+					data[2 * plane + o] = (r * inv - MEAN[2]) / STD[2];
+				}
+			}
+			return {data, tw, th, sx, sy};
+		}
 		for (let y = 0; y < th; y++) {
-			const fy = Math.min(h - 1.001, Math.max(0, (y + .5) * sy - .5)), y0 = fy | 0, dy = fy - y0;
+			const fy = h <= 1 ? 0 : Math.min(h - 1, Math.max(0, (y + .5) * sy - .5)), y0 = Math.min(h - 1, fy | 0), y1 = Math.min(h - 1, y0 + 1), dy = fy - y0;
 			for (let x = 0; x < tw; x++) {
-				const fx = Math.min(w - 1.001, Math.max(0, (x + .5) * sx - .5)), x0 = fx | 0, dx = fx - x0;
-				const i00 = (y0 * w + x0) * 4, i10 = i00 + w * 4, o = y * tw + x;
+				const fx = w <= 1 ? 0 : Math.min(w - 1, Math.max(0, (x + .5) * sx - .5)), x0 = Math.min(w - 1, fx | 0), x1 = Math.min(w - 1, x0 + 1), dx = fx - x0;
+				const i00 = (y0 * w + x0) * 4, i01 = (y0 * w + x1) * 4, i10 = (y1 * w + x0) * 4, i11 = (y1 * w + x1) * 4, o = y * tw + x;
 				for (let c = 0; c < 3; c++) {
-					const v = (rgba[i00 + c] * (1 - dx) + rgba[i00 + 4 + c] * dx) * (1 - dy) + (rgba[i10 + c] * (1 - dx) + rgba[i10 + 4 + c] * dx) * dy;
+					const v = (rgba[i00 + c] * (1 - dx) + rgba[i01 + c] * dx) * (1 - dy) + (rgba[i10 + c] * (1 - dx) + rgba[i11 + c] * dx) * dy;
 					const k = 2 - c;
 					data[k * plane + o] = (v / 255 - MEAN[k]) / STD[k];
 				}
@@ -114,10 +135,11 @@ export function ocrCore() {
 			if (turned) { const t = u; u = 1 - v; v = t; }
 			const px = tl[0] + (tr[0] - tl[0]) * u + (bl[0] - tl[0]) * v + (br[0] - tr[0] - bl[0] + tl[0]) * u * v;
 			const py = tl[1] + (tr[1] - tl[1]) * u + (bl[1] - tl[1]) * v + (br[1] - tr[1] - bl[1] + tl[1]) * u * v;
-			const fx = Math.min(w - 1.001, Math.max(0, px - .5)), fy = Math.min(h - 1.001, Math.max(0, py - .5));
-			const x0 = fx | 0, y0 = fy | 0, dx = fx - x0, dy = fy - y0, i00 = (y0 * w + x0) * 4, i10 = i00 + w * 4, o = y * width + x;
+			const fx = w <= 1 ? 0 : Math.min(w - 1, Math.max(0, px - .5)), fy = h <= 1 ? 0 : Math.min(h - 1, Math.max(0, py - .5));
+			const x0 = Math.min(w - 1, fx | 0), x1 = Math.min(w - 1, x0 + 1), y0 = Math.min(h - 1, fy | 0), y1 = Math.min(h - 1, y0 + 1);
+			const dx = fx - x0, dy = fy - y0, i00 = (y0 * w + x0) * 4, i01 = (y0 * w + x1) * 4, i10 = (y1 * w + x0) * 4, i11 = (y1 * w + x1) * 4, o = y * width + x;
 			for (let c = 0; c < 3; c++) {
-				const val = (rgba[i00 + c] * (1 - dx) + rgba[i00 + 4 + c] * dx) * (1 - dy) + (rgba[i10 + c] * (1 - dx) + rgba[i10 + 4 + c] * dx) * dy;
+				const val = (rgba[i00 + c] * (1 - dx) + rgba[i01 + c] * dx) * (1 - dy) + (rgba[i10 + c] * (1 - dx) + rgba[i11 + c] * dx) * dy;
 				data[(2 - c) * plane + o] = val / 127.5 - 1;
 			}
 		}
@@ -310,9 +332,24 @@ export function ocrCore() {
 	async function read(rgba, w, h, runDet, runRec, dict, {limit = 960, thresh = .2, boxThresh = .4, unclip = 1.4, floor = .5, batch = 6, trie = null, lexicon = null, userWords = null} = {}) {
 		const t0 = Date.now();
 		flatten(rgba);
-		const input = detInput(rgba, w, h, limit);
-		const prob = await runDet(input.data, input.th, input.tw);
-		const boxes = detBoxes(prob, input.tw, input.th, input.sx, input.sy, {thresh, boxThresh, unclip});
+		const boxes = [];
+		const tileH = h > limit * 2 && h > w * 2 ? Math.min(h, Math.max(w * 2, limit * 2)) : h;
+		const overlap = tileH < h ? Math.min(240, Math.max(64, tileH >> 3)) : 0, step = Math.max(1, tileH - overlap);
+		for (let y0 = 0; y0 < h; y0 += step) {
+			const sh = Math.min(tileH, h - y0);
+			const slice = y0 === 0 && sh === h ? rgba : rgba.subarray(y0 * w * 4, (y0 + sh) * w * 4);
+			const input = detInput(slice, w, sh, limit);
+			const prob = await runDet(input.data, input.th, input.tw);
+			for (const b of detBoxes(prob, input.tw, input.th, input.sx, input.sy, {thresh, boxThresh, unclip})) {
+				const quad = y0 ? b.quad.map(([x, y]) => [x, y + y0]) : b.quad;
+				const ys = quad.map(pt => pt[1]), xs = quad.map(pt => pt[0]);
+				const bt = Math.min(...ys), bb = Math.max(...ys), bl = Math.min(...xs), br = Math.max(...xs);
+				const dup = overlap ? boxes.findIndex(e => Math.min(e.bb, bb) - Math.max(e.bt, bt) > .5 * Math.min(e.bb - e.bt, bb - bt) && Math.min(e.br, br) - Math.max(e.bl, bl) > .5 * Math.min(e.br - e.bl, br - bl)) : -1;
+				if (dup < 0) boxes.push({quad, score: b.score, bt, bb, bl, br});
+				else if (b.score > boxes[dup].score) boxes[dup] = {quad, score: b.score, bt, bb, bl, br};
+			}
+			if (y0 + sh >= h) break;
+		}
 		const t1 = Date.now();
 		const lex = trie || (lexicon ? buildLexicon(lexicon) : null);
 		const userLex = buildUserLexicon(userWords);
@@ -554,7 +591,12 @@ function oneEditWord(a, b) {
 function isFuzzyWord(word) {
 	return /^[\p{L}']+$/u.test(word) && (word.includes("'") ? word.replace(/'/g, '').length : word.length) >= 5;
 }
-export function pictureMarks(reading, needle, fold = s => String(s).toLowerCase(), limit = Infinity) {
+const ACCENTED = /([\p{sc=Latin}\p{sc=Greek}\p{sc=Cyrillic}\p{sc=Arabic}\p{sc=Hebrew}])\p{M}+/gu;
+export function pictureFold(s) {
+	s = String(s ?? '');
+	return /[^\x00-\x7f]/.test(s) ? s.normalize('NFD').replace(ACCENTED, '$1').toLowerCase().replace(/[‘’]/g, "'").replace(/ß/g, 'ss') : s.toLowerCase();
+}
+export function pictureMarks(reading, needle, fold = pictureFold, limit = Infinity) {
 	const want = fold(needle), marks = [];
 	if (!want || !(limit > 0) || !reading || !Array.isArray(reading.lines)) return marks;
 	const lines = reading.lines, from = [];

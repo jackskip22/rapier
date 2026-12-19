@@ -22,6 +22,12 @@ export function installExportWorker(scope) {
     _rapierSourceCharEscaped: sourceCharEscaped,
     _rapierHighlightAdmitted: () => false,
     _rapierProviders: {math: null, mermaid: null},
+    escapeRapierHtmlText: value => String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;'),
   };
   scope.RapierMarkdownSpec = {parseInkBody, fontFamilyCss, typography};
   scope.RapierImageAssets = {installMarkdownImages, configureParser() {}, dataImage};
@@ -29,14 +35,21 @@ export function installExportWorker(scope) {
   const owner = createMarkdownRenderer(runtime);
   owner.initMarkdownIt();
   const parser = owner.parser();
-  let tokens = null, value = null, input = null, parts = [], at = 0;
+  let tokens = null, segments = null, value = null, input = null, parts = [], at = 0;
   const weight = token => (token.content?.length || 0) + (token.attrs || []).reduce((sum, pair) => sum + String(pair[1]).length, 0) +
     (token.children || []).reduce((sum, child) => sum + weight(child), 0);
+  const segWeight = seg => typeof seg === 'string' ? seg.length : (seg.tokens || []).reduce((sum, t) => sum + weight(t), 0);
   const send = () => {
     if (value !== null) {
       if (at >= value.length) { scope.postMessage({done: true, value: true}); value = null; return; }
       const start = at; at = Math.min(value.length, at + 65536);
       scope.postMessage({text: value.slice(start, at), fraction: at / value.length}); return;
+    }
+    if (segments !== null) {
+      if (at >= segments.length) { scope.postMessage({done: true, assembled: true}); segments = null; return; }
+      const start = at; let chars = 0;
+      do { chars += segWeight(segments[at++]); } while (at < segments.length && at - start < 256 && chars < 32768);
+      scope.postMessage({segments: segments.slice(start, at), fraction: at / segments.length}); return;
     }
     if (at >= tokens.length) { scope.postMessage({done: true}); tokens = null; return; }
     const start = at; let chars = 0;
@@ -54,7 +67,7 @@ export function installExportWorker(scope) {
     work.signal?.throwIfAborted();
     try {
       let data = event.data || {};
-      if (data.next) { if (tokens || value !== null) send(); return; }
+      if (data.next) { if (tokens || segments !== null || value !== null) send(); return; }
       if (data.operation === 'begin') { input = data; parts = []; return; }
       if (data.operation === 'part') { if (input) parts.push(data.text); return; }
       if (data.operation === 'finish') { if (!input) return; data = {...input, source: parts.join('')}; parts = []; input = null; }
@@ -78,11 +91,20 @@ export function installExportWorker(scope) {
         scope.postMessage({result: reader._rapierImageDestinations(source, url => !!dataImage(url))}); return;
       }
       const env = data.page ? {rapierPage: true} : {};
-      tokens = await parse(source, env);
+      const parsedTokens = await parse(source, env);
       if (env.footnotes?.list) env.footnotes.list = env.footnotes.list.map(({tokens, ...note}) => note);
       delete env.__rapierInlineCandidates;
       delete env.__rapierFootnoteDefinitions;
-      scope.postMessage({env, count: tokens.length});
+      if (data.assemble) {
+        const renderEnv = {...env, rapierImagePresentation: data.imagePresentation === true, rapierPassive: data.passive === true};
+        segments = owner._rapierAssembleWorkerBlocks(parsedTokens, renderEnv);
+        tokens = null;
+        scope.postMessage({env, count: segments.length, assembled: true});
+      } else {
+        segments = null;
+        tokens = parsedTokens;
+        scope.postMessage({env, count: tokens.length});
+      }
     } catch (error) { scope.postMessage({error: String(error?.message || error)}); }
   };
 }

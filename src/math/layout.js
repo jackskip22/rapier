@@ -637,7 +637,16 @@ function mathLayout(n,c) {
     case 'style': {
       const style={...c};if(n.variant)style.variant=n.variant;if(n.absoluteSize!==undefined)style.size=n.absoluteSize;if(n.size!==undefined)style.size*=n.size;
       if(n.mathStyle) {style.level=({display:0,text:0,script:1,scriptscript:2})[n.mathStyle];style.display=n.mathStyle==='display';style.cramped=false;}
-      const b=mathLayout(n.body,style);if(n.class)b.class=n.class;if(n.limits)b.limits=n.limits;
+      let b=mathLayout(n.body,style);if(n.class)b.class=n.class;if(n.limits)b.limits=n.limits;
+      if(n.class==='op' && !b.large) {
+        let cur=n.body;
+        while(cur && (cur.type==='row' && cur.children.length===1 || cur.type==='style' && !cur.class && cur.width===undefined && !cur.border && !cur.background))
+          cur=cur.type==='row'?cur.children[0]:cur.body;
+        if(cur?.type==='glyph' && !cur.large && [...cur.value].length===1) {
+          const shift=(b.h-b.d)/2-mathConstant('AxisHeight',style,0.25);
+          b=mathCompose([[{...b},0,shift]],b.w,{class:b.class,limits:b.limits,italic:b.italic,accent:b.accent});
+        }
+      }
       if(n.smashOperator) {
         const op=mathLayout(n.body.type==='scripts'?n.body.base:n.body,style),extra=Math.max(0,(b.w-op.w)/2),left=n.smashOperator.includes('l')?extra:0;
         Object.assign(b,mathCompose([[{...b},-left,0]],b.w-left-(n.smashOperator.includes('r')?extra:0),{class:b.class}));

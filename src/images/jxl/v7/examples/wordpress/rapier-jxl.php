@@ -122,6 +122,7 @@ function rapier_jxl_render_feedback() {
 			<span id="rapier-jxl-feedback-status" role="status" style="margin-left:8px;"></span>
 		</p>
 		<p class="description">Report opens your browser. Please avoid sensitive information.</p>
+		<p class="description" id="rapier-jxl-feedback-note">All feedback is received and actioned, but I cannot reply to these anonymous reports. If you would like a response, or if you have a more serious bug or feature request, please open an issue or discussion on GitHub instead: <a href="https://github.com/jackskip22" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;">github.com/jackskip22</a></p>
 	</fieldset>
 	<?php
 }

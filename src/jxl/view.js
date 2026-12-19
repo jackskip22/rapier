@@ -966,7 +966,7 @@
 			if (meta?.sourceName) link.dataset.sourceName = meta.sourceName;
 			if (meta?.custom) link.dataset.customName = '1';
 			document.body.append(link); link.click(); link.remove();
-			setTimeout(() => URL.revokeObjectURL(url), 4000);
+			setTimeout(() => URL.revokeObjectURL(url), /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1 ? 60000 : 4000);
 			return;
 		}
 		const place = {}, saved = await _download(blob, name, place);

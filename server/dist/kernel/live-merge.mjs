@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {diff, merge} from '../packages/rapier-diff/index.mjs';
-import {transformPair} from '../kit/ledger/transport.mjs';
+import {transformPair, transposeRecord} from '../kit/ledger/transport.mjs';
 import {parseComments, commentSplices, derivedCommentEdits} from '../spec/md-comments.mjs';
 import {_rapierTransformSplices as transformSplices, _rapierHistoryEffects as historyEffects, journalOperations} from '../kit/ledger/journal-records.mjs';
 import {projectInverseSource} from '../kit/ledger/inverse-source.mjs';
@@ -143,24 +143,46 @@ export function mergeSource(base, edits, client, log) {
 		const parsed = parseComments(text); return parsed.record && !parsed.reason;
 	})) {
 		const local = derivedCommentEdits(base, edits);
-		let merged, initial = [], correction;
-		if (local) {
-			merged = mergeSourceText(base, local.edits, client, log);
-			correction = commentSplices(current, merged.splices);
-			initial = asLog(local.restore, client);
-		} else {
-			const remote = derivedCommentEdits(base, sequentialSource(base, log));
-			if (!remote) throw new RangeError('source_comments_conflict');
-			merged = mergeSourceText(base, edits, client, asLog(remote.edits, client));
-			correction = commentSplices(submitted, sequentialSource(submitted, merged.remote));
-			merged.splices.unshift(...remote.restore);
+		const remoteSeq = sequentialSource(base, log);
+		const remote = derivedCommentEdits(base, remoteSeq);
+		if (local || remote) {
+			let merged, initial = [], correction;
+			if (local) {
+				merged = mergeSourceText(base, local.edits, client, log);
+				correction = commentSplices(current, merged.splices);
+				initial = asLog(local.restore, client);
+			} else {
+				merged = mergeSourceText(base, edits, client, asLog(remote.edits, client));
+				correction = commentSplices(submitted, sequentialSource(submitted, merged.remote));
+				merged.splices.unshift(...remote.restore);
+			}
+			const text = transformSplices(merged.text, correction);
+			const splices = [...merged.splices, ...correction];
+			const remoteOut = [...initial, ...merged.remote, ...asLog(correction, client)];
+			if (text === null || transformSplices(current, splices) !== text || replay(submitted, remoteOut) !== text)
+				throw new RangeError('source_replay_mismatch');
+			return {text, splices, remote: remoteOut};
 		}
-		const text = transformSplices(merged.text, correction);
-		const splices = [...merged.splices, ...correction];
-		const remote = [...initial, ...merged.remote, ...asLog(correction, client)];
-		if (text === null || transformSplices(current, splices) !== text || replay(submitted, remote) !== text)
+		let stepSource = base;
+		const records = log.map((entry, idx) => {
+			const rows = sequentialSource(stepSource, [entry]).map(({pos, removed, inserted}) => ({pos, removed, inserted}));
+			stepSource = transformSplices(stepSource, rows);
+			return {
+				client: entry.client ?? client,
+				splices: rows,
+				transaction: {id: String(entry.actId || entry.client || ('remote_' + idx))},
+			};
+		});
+		let moved;
+		try {
+			moved = transposeRecord(base, edits, String(client || 'local'), records);
+		} catch (_) {
+			throw new RangeError('source_comments_conflict');
+		}
+		const remoteAck = moved.against.flatMap(rec => asLog(rec.splices, rec.client));
+		if (transformSplices(current, moved.splices) !== moved.text || replay(submitted, remoteAck) !== moved.text)
 			throw new RangeError('source_replay_mismatch');
-		return {text, splices, remote};
+		return {text: moved.text, splices: moved.splices, remote: remoteAck};
 	}
 	return mergeSourceText(base, edits, client, log);
 }

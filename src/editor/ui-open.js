@@ -124,8 +124,9 @@ function _rapierUiOpenLicenses() {
 	openDialog(_rapierUi.refs.licensesOverlay, { panel: '.licenses-panel' });
 }
 
-function _rapierUiOpenPlatformPayload(payload) {
-	return payload ? rapierOpenPlatformPayload(payload) : false;
+async function _rapierUiOpenPlatformPayload(payload) {
+	if (!payload || !await _rapierOpenBootWaitSteps(payload)) return false;
+	return rapierOpenPlatformPayload(payload);
 }
 async function _rapierUiOpenWelcome() {
 	closeDialog(_rapierUi.refs.settingsOverlay);

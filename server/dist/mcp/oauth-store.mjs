@@ -81,7 +81,8 @@ export async function oauthStoreRequest(ctx, {op, key, value, metadata, expirati
     }
     return {keys, gone};
   }
-  if (op !== 'put' && op !== 'delete' && op !== 'claim' && op !== 'swap') throw new TypeError('Unknown OAuth store operation');
+  if (op !== 'put' && op !== 'delete' && op !== 'claim' && op !== 'swap' && op !== 'import') throw new TypeError('Unknown OAuth store operation');
+  if (op === 'import' && kv.get('o:' + key)) return {state: 'held'};
   if (op === 'claim') {
     const held = kv.get('o:' + key);
     if (held && !held.gone && live(held)) return {state: 'present'};
@@ -114,4 +115,24 @@ export async function oauthStoreRequest(ctx, {op, key, value, metadata, expirati
   if (extend) await ctx.storage.setAlarm(until + DAY_MS);
   else if (lasting && resetAt !== undefined) await ctx.storage.deleteAlarm();
   return {state: op !== 'delete' ? 'stored' : 'gone'};
+}
+
+export async function copyKvRecords(kv, objects) {
+  const counts = {listed: 0, imported: 0, held: 0, skipped: 0};
+  let cursor;
+  do {
+    const page = await kv.list({...(cursor ? {cursor} : {})});
+    for (const {name, expiration} of page.keys) {
+      counts.listed++;
+      if (!/^(?:client|grant|token):/.test(name)) { counts.skipped++; continue; }
+      const value = await kv.get(name);
+      if (value === null) { counts.skipped++; continue; }
+      const response = await objects.get(objects.idFromName(storeShard(name))).fetch(new Request('https://rapier.internal/oauth-store',
+        {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({op: 'import', key: name, value, ...(expiration ? {expiration} : {})})}));
+      const answer = response.ok ? await response.json() : {state: 'failed'};
+      if (answer.state === 'stored') counts.imported++; else if (answer.state === 'held') counts.held++; else counts.skipped++;
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return counts;
 }

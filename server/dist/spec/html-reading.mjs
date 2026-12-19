@@ -129,15 +129,27 @@ export function scriptRun(text, tag) {
 
 export function definitionList(parts) {
 	const groups = [];
-	let terms = [];
-	for (const {term, definition} of parts) {
-		if (term != null) { if (term) terms.push(term); continue; }
-		const head = terms.length ? terms.join('\n') + '\n' : '';
-		groups.push(head + definition.split('\n').map((line, index) => (index ? '  ' : ': ') + line).join('\n'));
-		terms = [];
+	let terms = [], current = null;
+	for (const part of parts) {
+		const {term, definition} = part;
+		if (term != null) { if (term) { terms.push(term); current = null; } continue; }
+		const mark = part.marker === '~' ? '~' : ':';
+		const body = definition.split('\n').map((line, index) => (index ? '  ' : mark + ' ') + line).join('\n');
+		if (terms.length) {
+			for (let i = 0; i < terms.length - 1; i++) groups.push(terms[i] + '\n' + mark);
+			const gap = part.leadBlank ? '\n\n' : '\n';
+			current = {lines: [terms[terms.length - 1] + gap + body]};
+			groups.push(current);
+			terms = [];
+		} else if (current && part.tight) {
+			current.lines.push(body);
+		} else {
+			current = {lines: [body]};
+			groups.push(current);
+		}
 	}
 	if (terms.length) groups.push(terms.join('\n'));
-	return groups.join('\n\n');
+	return groups.map(group => typeof group === 'string' ? group : group.lines.join('\n')).join('\n\n');
 }
 
 export function detailsBlock(summary, body) {

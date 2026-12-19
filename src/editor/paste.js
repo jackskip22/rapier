@@ -362,7 +362,8 @@ function _rapierPrepareInkPasteContent(content, payload) {
 }
 function _rapierPasteCellsText(content, value) {
 	if (_rapierPasteIsWordHtml(value && value.html)) return content;
-	return content && !content.plainText && /^(?:\||<table\b)/.test(String(content.markdown || '').trim()) && _rapierTableDelimitedGrid(String(value.plain || ''))
+	const markdown = String(content && content.markdown || '').trim();
+	return content && !content.plainText && (/^(?:\||<table\b)/.test(markdown) || (markdown.includes('|') && _isTableBlock(markdown))) && _rapierTableDelimitedGrid(String(value.plain || ''))
 		? {...content, text: _rapierPasteContent('plain', value)} : content;
 }
 function _rapierPasteSheetTables(prepared, original) {
@@ -1369,6 +1370,7 @@ async function _rapierMountPastePlan(plan, isCurrent) {
 			const block = plan.blocks[blockIndex + offset];
 			if (block) _rapierWysiwygLedgerPrepare(wrapper, block);
 		});
+		for (const node of new Set(wrappers.map(wrapper => wrapper.parentElement))) _rapierSleepGroupFit(node);
 		_rapierSyncDocumentRhythm(splice.container, null, wrappers);
 		blockIndex += wrappers.length;
 		batchCount++;
@@ -1641,7 +1643,7 @@ async function _rapierRunLargeSourcePaste(event, payload, sourceTextarea) {
 		_rapierSetPasteBusy(job, true);
 		await _rapierYieldUserVisibleWork();
 		if (job.cancelled) return false;
-		let inserted = '';
+		let inserted = '', plainStep = '';
 		if (rapier.document.docKind !== 'markdown') {
 			inserted = await _rapierResolveLargeFlatPastePayload(payload, job);
 		} else {
@@ -1650,8 +1652,10 @@ async function _rapierRunLargeSourcePaste(event, payload, sourceTextarea) {
 			inserted = !content ? '' : content.fenced || content.kind === 'html'
 				? _rapierPasteOnOwnLines(String(content.markdown || ''), before, sourceTextarea.value.slice(sourceTextarea.selectionEnd), content.kind === 'html')
 				: String(content.markdown || '');
+			if (content?.text) plainStep = String(content.text.markdown || '');
 		}
 		if (!inserted || job.cancelled) return false;
+		if (plainStep === inserted) plainStep = '';
 
 		const current = () => _rapierMutationStampIsCurrent(guard) &&
 			guard.docKind === String(rapier.document.docKind || '') &&
@@ -1661,13 +1665,49 @@ async function _rapierRunLargeSourcePaste(event, payload, sourceTextarea) {
 			guard.windowPrefixLength === (_rapierHeavyWindowed() ? _rapierHeavyRuntime.window.startChar : -1);
 		if (!current()) throw new Error('paste target changed');
 
+		if (plainStep) {
+			_rapierValidateSourceInsertion(
+				sourceTextarea, plainStep, guard.selectionStart, guard.selectionEnd
+			);
+		}
 		_rapierValidateSourceInsertion(
 			sourceTextarea, inserted, guard.selectionStart, guard.selectionEnd
 		);
 		await _rapierYieldUserVisibleWork();
 		if (job.cancelled || !current()) throw new Error('paste target changed');
 
-		const generationBefore = Number(rapier.revision.generation || 0);
+		let replaceStart = guard.selectionStart, replaceEnd = guard.selectionEnd;
+		if (plainStep) {
+			rapier.undo.flushTypingBurst?.();
+			const genFirst = Number(rapier.revision?.generation || 0);
+			const firstBefore = new InputEvent('beforeinput', {
+				bubbles: true, cancelable: true, inputType: 'insertFromPaste', data: plainStep,
+			});
+			job.commitEvent = firstBefore;
+			let firstAccepted = false;
+			try { firstAccepted = sourceTextarea.dispatchEvent(firstBefore); }
+			finally { job.commitEvent = null; }
+			if (!firstAccepted) {
+				job.committed = Number(rapier.revision?.generation || 0) !== genFirst;
+				if (job.committed && typeof _rapierReplaceCanonicalSourceRange === 'function') {
+					const curEnd = _rapierHeavyRuntime.selection(sourceTextarea).end;
+					const plainLen = plainStep.replace(/\r\n?/g, '\n').length;
+					_rapierReplaceCanonicalSourceRange(Math.max(0, curEnd - plainLen), curEnd, inserted, 'forward');
+					const step = rapier.undo.branch?.[rapier.undo.cursor - 1];
+					showToast('Pasted as a table', 'info', {label: 'Undo', fn: () => rapier.undo.branch?.[rapier.undo.cursor - 1] === step && rapierUndo()});
+				}
+				return job.committed;
+			}
+			sourceTextarea.setRangeText(plainStep, replaceStart, replaceEnd, 'end');
+			sourceTextarea.dispatchEvent(new InputEvent('input', {
+				bubbles: true, inputType: 'insertFromPaste', data: plainStep,
+			}));
+			rapier.undo.flushTypingBurst?.();
+			replaceEnd = sourceTextarea.selectionEnd;
+			sourceTextarea.setSelectionRange(replaceStart, replaceEnd);
+		}
+
+		const generationBefore = Number(rapier.revision?.generation || 0);
 		const beforeInput = new InputEvent('beforeinput', {
 			bubbles: true, cancelable: true, inputType: 'insertFromPaste', data: inserted,
 		});
@@ -1676,15 +1716,19 @@ async function _rapierRunLargeSourcePaste(event, payload, sourceTextarea) {
 		try { inputAccepted = sourceTextarea.dispatchEvent(beforeInput); }
 		finally { job.commitEvent = null; }
 		if (!inputAccepted) {
-			job.committed = Number(rapier.revision.generation || 0) !== generationBefore;
+			job.committed = Boolean(plainStep) || Number(rapier.revision?.generation || 0) !== generationBefore;
 			return job.committed;
 		}
-		sourceTextarea.setRangeText(inserted, guard.selectionStart, guard.selectionEnd, 'end');
+		sourceTextarea.setRangeText(inserted, replaceStart, replaceEnd, 'end');
 		sourceTextarea.dispatchEvent(new InputEvent('input', {
 			bubbles: true, inputType: 'insertFromPaste', data: inserted,
 		}));
 		rapier.undo.flushTypingBurst();
 		job.committed = true;
+		if (plainStep) {
+			const step = rapier.undo.branch?.[rapier.undo.cursor - 1];
+			showToast('Pasted as a table', 'info', {label: 'Undo', fn: () => rapier.undo.branch?.[rapier.undo.cursor - 1] === step && rapierUndo()});
+		}
 		_rapierPastePart?.foldPictures(sourceTextarea, inserted);
 		srAnnounce('Paste complete.');
 		return true;

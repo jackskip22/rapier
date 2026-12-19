@@ -445,6 +445,27 @@ const _rapierImageFlow = (() => {
     return null;
   }
 
+  function _graphemeUnsafeBreak(str, at) {
+    if (at <= 0 || at >= str.length) return false;
+    const prev = str.charCodeAt(at - 1), curr = str.charCodeAt(at);
+    if (prev >= 0xd800 && prev <= 0xdbff && curr >= 0xdc00 && curr <= 0xdfff) return true;
+    if (prev === 0x200d || curr === 0x200d) return true;
+    const cp = curr >= 0xd800 && curr <= 0xdbff ? str.codePointAt(at) : curr;
+    return /^(?:\p{M}|\p{Emoji_Modifier})/u.test(String.fromCodePoint(cp));
+  }
+
+  function _safeGraphemePrefix(a, b, len) {
+    while (len > 0 && (_graphemeUnsafeBreak(a, len) || _graphemeUnsafeBreak(b, len))) len--;
+    return len;
+  }
+
+  function _safeGraphemeSuffix(a, b, head, tail) {
+    const cap = Math.min(a.length, b.length) - head;
+    if (tail > cap) tail = cap;
+    while (tail > 0 && (_graphemeUnsafeBreak(a, a.length - tail) || _graphemeUnsafeBreak(b, b.length - tail))) tail--;
+    return tail;
+  }
+
   function spliceComposedRun(mapping, newText, insertion = null) {
     const oldText = mapping.text ?? '';
     if (oldText === newText) return null;
@@ -453,9 +474,11 @@ const _rapierImageFlow = (() => {
     let prefix = 0;
     const capPrefix = Math.min(oldText.length, newText.length);
     while (prefix < capPrefix && oldText[prefix] === newText[prefix]) prefix++;
+    prefix = _safeGraphemePrefix(oldText, newText, prefix);
     let suffix = 0;
     const capSuffix = Math.min(oldText.length, newText.length) - prefix;
     while (suffix < capSuffix && oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]) suffix++;
+    suffix = _safeGraphemeSuffix(oldText, newText, prefix, suffix);
     if (insertion) {
       if (oldText.slice(0, insertion.offset) + insertion.text + oldText.slice(insertion.offset) !== newText) return null;
       prefix = insertion.offset; suffix = oldText.length - prefix;
@@ -874,7 +897,9 @@ const _rapierImageFlow = (() => {
         if (before !== after) {
           let head = 0, tail = 0;
           while (head < Math.min(before.length, after.length) && before[head] === after[head]) head++;
+          head = _safeGraphemePrefix(before, after, head);
           while (tail < Math.min(before.length, after.length) - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+          tail = _safeGraphemeSuffix(before, after, head, tail);
           current.replaceData(head, before.length - head - tail, after.slice(head, after.length - tail));
         }
         endpoints.set(current, endpoints.get(next));

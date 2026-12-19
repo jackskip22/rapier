@@ -257,7 +257,7 @@ export function htmlPlaceholder(token, escape) {
   const attrs = htmlAttributes(token.info); if (!attrs || token.content.length > 1048576 || token.meta?.rapierFenceClosed === false) return null;
   const layout = token.meta?.mdLayout?.layout || HTML_FLOW, marker = encodeURIComponent(formatLayout(layout));
   const height = attrs.height && attrs.height !== 'auto' ? attrs.height : 8;
-  const source = encodeURIComponent(JSON.stringify({info: token.info, body: token.content, attrs, layout}));
+  const source = encodeURIComponent(JSON.stringify({info: token.info, body: token.content, attrs, layout, ...(token.markup ? {fence: token.markup} : {}), ...(token.meta?.mdLayout?.layout ? {marker: formatLayout(layout)} : {})}));
   const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
   return '<p class="rapier-html-block" data-md-layout="' + escape(marker) + '"><img data-rapier-markdown-image="" data-rapier-image-index="0" data-rapier-html="' + escape(source) + '" data-rapier-image-layout="' + escape(marker) + '" src="' + pixel + '" alt="' + escape(attrs.id || 'HTML block') + '" style="' + imageStyle(layout) + ';height:calc(' + height + ' * var(--md-line, 1.6em));object-fit:fill" /></p>\n';
 }
@@ -427,8 +427,41 @@ const posterLabel = (object, layout, width = 640) => {
   return 'rapier-poster-v1-' + sha256('rapier-object-poster-v1\nlight\n' + value);
 };
 
-export function retiredPosterSplices(before, after, splices, retired = []) {
+const MEDIA_AT = /data:image\/(?:gif|jxl);base64,[A-Za-z0-9+/]+={0,2}/iy, HTML_OPEN_AT = /[ ]{0,3}```html(?=[\s{]|$)[^\r\n]*\r?\n/y;
+const CLOSE_AFTER = /^ {0,3}`{3,}[ \t]*(?:\r?\n|$)/gm;
+function windowTouchesObject(text, from, to) {
+  if (text.includes('````') || text.includes('~~~') || /(?!data:image\/)[dD][aA][tT][aA]:[iI][mM][aA][gG][eE]\//.test(text)) return null;
+  for (let at = text.lastIndexOf('data:image/', to); at >= 0; at = text.lastIndexOf('data:image/', at - 1)) {
+    MEDIA_AT.lastIndex = at;
+    const found = MEDIA_AT.exec(text);
+    if (!found) continue;
+    if (at + found[0].length >= from) return true;
+    break;
+  }
+  for (let at = text.lastIndexOf('```', to + 3); at >= 0; at = text.lastIndexOf('```', at - 1)) {
+    let line = at;
+    while (line > 0 && text[line - 1] === ' ' && at - line < 3) line--;
+    if (line > 0 && text[line - 1] !== '\n') continue;
+    HTML_OPEN_AT.lastIndex = line;
+    const open = HTML_OPEN_AT.exec(text);
+    if (!open || line > to) continue;
+    CLOSE_AFTER.lastIndex = HTML_OPEN_AT.lastIndex;
+    const closing = CLOSE_AFTER.exec(text);
+    if (!closing) return line <= to;
+    let end = closing.index + closing[0].length;
+    const marker = /^<!--md-layout:v1[^\r\n]*-->(?:\r?\n)?/.exec(text.slice(end, end + 1024)); if (marker) end += marker[0].length;
+    return end >= from;
+  }
+  return false;
+}
+
+export function retiredPosterSplices(before, after, splices, retired = [], {full = false} = {}) {
   if (!splices.length || !after.includes('rapier-poster-v1-')) return [];
+  if (!full && splices.length === 1 && !retired.length) {
+    const start = splices[0].pos, removedEnd = start + splices[0].removed.length, insertedEnd = start + splices[0].inserted.length;
+    const was = windowTouchesObject(before, start, removedEnd), now = was === false ? windowTouchesObject(after, start, insertedEnd) : was;
+    if (was === false && now === false) return [];
+  }
   let start = 0, endBefore = before.length, endAfter = after.length;
   if (splices.length === 1) {start = splices[0].pos; endBefore = start + splices[0].removed.length; endAfter = start + splices[0].inserted.length;}
   else {
@@ -624,7 +657,9 @@ export function mountHtmlBlocks(doc, options = {}) {
       if (!noticed) {noticed = true; options.notice?.(owned.size >= 64 ? 'Only 64 objects play at once; the rest show their box' : 'Objects past 32 MB show their box');}
       image.dataset.rapierContour = 'budget-box'; return;
     }
-    const parent = image.closest('.block-read') || image.parentElement?.parentElement; if (!parent) return;
+    const wrapper = image.closest('.block-wrapper'), hostParent = wrapper && root.contains(wrapper) ? wrapper : null;
+    const parent = hostParent || image.closest('.block-read') || image.parentElement?.parentElement; if (!parent) return;
+    if (hostParent && win.getComputedStyle(hostParent).position === 'static') hostParent.style.position = 'relative';
     const row = {image, key, parent, id: prefix + '-' + ++sequence, generation: 0, attrs: {}, visible: !visibility, paused: local.get(key) ?? reduced.matches};
     try {
       if (html || /^data:image\/svg\+xml[;,]/i.test(key)) {
@@ -749,8 +784,8 @@ export function mountHtmlBlocks(doc, options = {}) {
   const shown = () => {scan(); for (const row of owned.values()) {const box = row.image.getBoundingClientRect();
     row.visible = box.bottom > 0 && box.top < win.innerHeight && box.right > 0 && box.left < win.innerWidth; applyPlayback(row);}};
   const changedMotion = () => {if (reduced.matches) for (const row of owned.values()) {row.paused = true; applyPlayback(row);}};
-  const observer = new win.MutationObserver(records => {if (records.some(record => record.type === 'childList' && !_rapierHtmlCodePaint(record) || record.target.matches?.('img[data-rapier-html],img[data-rapier-animation]'))) scan();});
-  observer.observe(root, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-rapier-html','data-rapier-animation','style']});
+  const observer = new win.MutationObserver(records => {if (records.some(record => record.type === 'childList' && !_rapierHtmlCodePaint(record) || record.target.matches?.('img[data-rapier-html],img[data-rapier-animation]'))) scan(); else if (records.some(record => record.type === 'attributes' && record.attributeName === 'class' && record.target.classList?.contains('block-wrapper'))) schedule();});
+  observer.observe(root, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-rapier-html','data-rapier-animation','style','class']});
   win.addEventListener('message', receive); win.addEventListener('resize', schedule); doc.addEventListener('scroll', schedule, true);
   doc.addEventListener('visibilitychange', changedVisibility); reduced.addEventListener('change', changedMotion);
   const api = {playback(image, playing) {return setPlayback(owned.get(image), playing);},

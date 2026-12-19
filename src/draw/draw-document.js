@@ -468,7 +468,9 @@ async function _rapierDrawFinishWith(row) {
 		if (!state.open || !sameSession()) return;
 		if (row) { row.cancel = null; row.set(null); }
 		given();
-		let svgText = await _rapierPainterSVG(recipe, undefined, {paperImage});
+		const activeLedger = state.ledger?.format === 'rapier-ledger/2' ? globalThis.RapierLedger?.syncDrawingLedgerRecipe?.(state.ledger, recipe, {foldIntoHead: true}) || state.ledger : null;
+		if (activeLedger) state.ledger = activeLedger;
+		let svgText = await _rapierPainterSVG(recipe, undefined, {paperImage, ledger: activeLedger});
 		given();
 		if (!svgText) throw new Error('Couldn’t prepare the drawing.');
 		let svgBytes = new TextEncoder().encode(svgText);
@@ -481,7 +483,9 @@ async function _rapierDrawFinishWith(row) {
 			}
 			await _rapierDrawLiquidStills(recipe);
 			if (globalThis.RapierDrawRefraction.hasRefraction(recipe)) recipe = await keeping(work => globalThis.RapierDrawRefraction.prepare(recipe, {...work, displayRaster: url => _rapierPaintShownAs.get(url)}), false);
-			const smallerText = await _rapierPainterSVG(recipe, undefined, {paperImage}), smallerBytes = new TextEncoder().encode(smallerText);
+			const reencodedLedger = state.ledger?.format === 'rapier-ledger/2' ? globalThis.RapierLedger?.syncDrawingLedgerRecipe?.(state.ledger, recipe, {foldIntoHead: true}) || state.ledger : null;
+			if (reencodedLedger) state.ledger = reencodedLedger;
+			const smallerText = await _rapierPainterSVG(recipe, undefined, {paperImage, ledger: reencodedLedger}), smallerBytes = new TextEncoder().encode(smallerText);
 			given();
 			if (smallerBytes.length > _rapierDrawAssetBudget()) {
 				await _rapierDrawTooLarge(session);
@@ -571,7 +575,9 @@ async function _rapierDrawDownload(session) {
 		if (!state.open || state.session !== session) return;
 		recipe = await _rapierDrawEffectStills(recipe);
 		if (!state.open || state.session !== session) return;
-		const svgText = await _rapierPainterSVG(recipe, undefined, {paperImage});
+		const activeLedger = state.ledger?.format === 'rapier-ledger/2' ? globalThis.RapierLedger?.syncDrawingLedgerRecipe?.(state.ledger, recipe, {foldIntoHead: true}) || state.ledger : null;
+		if (activeLedger) state.ledger = activeLedger;
+		const svgText = await _rapierPainterSVG(recipe, undefined, {paperImage, ledger: activeLedger});
 		check();
 		if (!svgText) throw new Error('Couldn’t prepare the drawing.');
 		const svgBytes = new TextEncoder().encode(svgText);
@@ -662,7 +668,14 @@ async function _rapierEditDrawing() {
 
 	const currentAlt = _rapierRenderModule('render-markdown')._rapierImageAltText(_rapierRenderModule('render-markdown')._rapierImageAltSourceParts(record.image.altSource).alt);
 	const asset = imageEl.getAttribute('data-rapier-asset') || record.image.reference || '';
-	_rapierDrawOpenSurface({ recipe, editing: { blockId: record.block.id, imageIndex: record.imageIndex, title: currentAlt, asset, sourceUrl: drawing.url }, notes: _rapierDrawInANote() });
+	let persisted = drawing?.ledger || globalThis.RapierDrawCore?._rapierDrawRecipeLedger?.(recipe) || null;
+	if (!persisted && typeof drawing?.url === 'string' && /^data:image\/svg\+xml/i.test(drawing.url)) {
+		try {
+			const svgSource = new TextDecoder().decode(globalThis.RapierImageAssets.decodeDataImage(drawing.url));
+			persisted = globalThis.RapierDrawCore?._rapierDrawReadLedgerFromSVGText?.(svgSource, recipe) || null;
+		} catch (_) { persisted = null; }
+	}
+	_rapierDrawOpenSurface({ recipe, ledger: persisted?.ledger || null, rasters: persisted?.rasters || null, editing: { blockId: record.block.id, imageIndex: record.imageIndex, title: currentAlt, asset, sourceUrl: drawing.url }, notes: _rapierDrawInANote() });
 	globalThis.RapierDocumentPort.closeImageTools();
 }
 

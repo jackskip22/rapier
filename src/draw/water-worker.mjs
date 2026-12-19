@@ -3,7 +3,7 @@ import {WaterSurface,WaterBrush,paintWaterBrushPreview,waterError,waterReady,wat
 import {sha256Yielding} from '../notes/integrity.mjs';
 import {createWorkerClient} from './worker-client.mjs';
 export {createWorkerClient};
-import {paintAgentStrokes,replayAgentPainting,sampleAgentPainting,agentPaintReplayRun,restoreWaterReplay} from './agent-paint.mjs';
+import {paintAgentStrokes,replayAgentPainting,sampleAgentPainting,agentPaintReplayRun,restoreWaterReplay,replayWaterFrames} from './agent-paint.mjs';
 const hash=data=>sha256Yielding(new Uint8Array(data.buffer,data.byteOffset,data.byteLength));
 const integer=n=>Number.isSafeInteger(n)&&n>0;
 const transferOf=value=>{const result=new Set();const walk=v=>{if(!v||typeof v!=='object')return;if(ArrayBuffer.isView(v)){if(v.buffer instanceof ArrayBuffer)result.add(v.buffer);return;}for(const item of Object.values(v))walk(item);};walk(value);return [...result];};
@@ -11,7 +11,7 @@ const brushState=b=>b.snapshot();
 const restoreBrushes=(checkpoint,brushes)=>{for(const [id,state]of checkpoint.brushes||[])brushes.get(id)?.fromSnapshot(state);};
 const yieldWork=()=>new Promise(resolve=>setTimeout(resolve,0));
 export function createWaterWorker({postMessage}={}){
- const surfaces=new Map(),brushes=new Map(),checkpoints=new Map(),runs=new Map(),jobs=new Map(),queued=new Set(),displayed=new Map(),displays=new Map();let serial=0,chain=Promise.resolve(),completed=0,closed=false,device=null,slowTest=1;
+ const surfaces=new Map(),brushes=new Map(),checkpoints=new Map(),runs=new Map(),videos=new Map(),jobs=new Map(),queued=new Set(),displayed=new Map(),displays=new Map();let serial=0,videoSerial=0,chain=Promise.resolve(),completed=0,closed=false,device=null,slowTest=1;
  const watchDevice=next=>{if(device===next)return;device=next;next.lost.then(()=>{if(!closed&&device===next)postMessage({failure:{name:'Error',code:'WATER_DEVICE_LOST',message:'The GPU stopped. The last published painting is safe; reopen Water to continue.'}});});};
  const releaseDisplay=display=>{if(display){display.context.unconfigure();display.canvas.width=display.canvas.height=0;}};
  const dropDisplay=id=>{const display=displays.get(id);if(display){releaseDisplay(display.previous);releaseDisplay(display);displays.delete(id);}};
@@ -169,22 +169,70 @@ export function createWaterWorker({postMessage}={}){
    if(!run)throw waterError('WATER_INPUT','The Water replay cannot be restored');surfaces.set(request.surfaceId,run.surface);runs.set(request.surfaceId,run);return state(request.surfaceId);
   }
   if(op==='replay'){const run=need(runs,request.surfaceId),count=await run.run((stroke,point)=>stroke>request.stroke||stroke===request.stroke&&point>=request.point);return {count,done:run.done,surface:await state(request.surfaceId)};}
+  if(op==='waterVideoOpen'){
+   const {replay,entries,total,view,first,last,frame}=request;
+   if(!Array.isArray(entries)||!integer(total)||!view||![view.x,view.y,view.width,view.height,first,last,frame].every(Number.isSafeInteger)||view.width<1||view.height<1||first<0||last<first)throw waterError('WATER_INPUT','The Water video replay is not valid');
+   const ready=await waterReady();watchDevice(ready);
+   let currentFrame=frame,entryIndex=0,entryAnchor=null,readyFrame=null,finished=false,failure=null,resumeReplay=null,wakePull=null;
+   const controller=new AbortController(),notify=()=>{const wake=wakePull;wakePull=null;wake?.();};
+   const stop=()=>{if(!controller.signal.aborted)controller.abort();const resume=resumeReplay;resumeReplay=null;resume?.();notify();};
+   const emit=async item=>{
+    if(controller.signal.aborted)throw Object.assign(new Error('Water painting canceled'),{name:'AbortError',code:'WATER_CANCELLED'});
+    readyFrame=item;notify();
+    await new Promise(resolve=>{if(controller.signal.aborted){resolve();return;}resumeReplay=resolve;});
+    if(controller.signal.aborted)throw Object.assign(new Error('Water painting canceled'),{name:'AbortError',code:'WATER_CANCELLED'});
+   };
+   const task=replayWaterFrames(replay,{signal:controller.signal,
+    async onEntry({surface:live,index}){entryIndex=index;entryAnchor=live.origin.slice();},
+    async onStep({surface:live,index,action,step:at,complete}){
+     const laid=entries[index]?.actions?.[action];if(!laid?.units)return;
+     const units=complete?laid.units:Number.isSafeInteger(at?.path)&&Number.isSafeInteger(at?.point)?laid.paths.slice(0,at.path).reduce((n,count)=>n+count,0)+at.point+1:0;
+     const count=first+Math.floor((laid.start+units)/total*(last-first));
+     if(count<=currentFrame)return;
+     currentFrame=count;
+     const placement=entries[entryIndex],x=placement.x+live.origin[0]-entryAnchor[0]-view.x,y=placement.y+live.origin[1]-entryAnchor[1]-view.y;
+     const x0=Math.max(0,-x),y0=Math.max(0,-y),x1=Math.min(live.width,view.width-x),y1=Math.min(live.height,view.height-y);
+     const pixels=x1>x0&&y1>y0?await live.gpu.read({box:[x0,y0,x1,y1]}):null;
+     await emit({done:false,count,x:x+x0,y:y+y0,width:x1-x0,height:y1-y0,pixels});
+    }}).then(()=>{finished=true;notify();},cause=>{failure=cause;finished=true;notify();});
+   const videoId=++videoSerial;
+   videos.set(videoId,{
+    async next(signal){
+     const onAbort=()=>stop();signal?.addEventListener('abort',onAbort,{once:true});
+     try{
+      while(!readyFrame&&!finished&&!signal?.aborted)await new Promise(resolve=>{wakePull=resolve;});
+      if(signal?.aborted){await this.close();throw Object.assign(new Error('Water painting canceled'),{name:'AbortError',code:'WATER_CANCELLED'});}
+      if(readyFrame){const item=readyFrame;readyFrame=null;const resume=resumeReplay;resumeReplay=null;resume?.();return item;}
+      if(failure)throw failure;
+      return {done:true};
+     }finally{signal?.removeEventListener('abort',onAbort);}
+    },
+    async close(){stop();await task;}
+   });
+   return {videoId};
+  }
+  if(op==='waterVideoNext'){
+   const video=need(videos,request.videoId);
+   try{const item=await video.next(jobs.get(request.id)?.signal);if(item.done){videos.delete(request.videoId);await video.close();}return item;}
+   catch(error){videos.delete(request.videoId);await video.close().catch(()=>{});throw error;}
+  }
+  if(op==='waterVideoClose'){const video=videos.get(request.videoId);videos.delete(request.videoId);await video?.close();return {};}
   if(op==='drop'){for(const id of request.surfaceIds||[]){dropDisplay(id);surfaces.get(id)?.dispose();surfaces.delete(id);checkpoints.delete(id);runs.delete(id);displayed.delete(id);}for(const id of request.brushIds||[])brushes.delete(id);return {};}
   throw waterError('WATER_INPUT','The Water operation is not valid');
  }
  const receive=request=>{
   if(request?.operation==='cancel'){jobs.get(request.requestId)?.abort();return Promise.resolve(true);}
-  if(['agent','replayAgent','sampleAgent'].includes(request?.operation))jobs.set(request.id,new AbortController());
+  if(['agent','replayAgent','sampleAgent','waterVideoOpen','waterVideoNext'].includes(request?.operation))jobs.set(request.id,new AbortController());
   queued.add(request);
   const run=async()=>{
    queued.delete(request);const id=request?.id;
    try{
     if(!integer(id)||id<=serial)throw waterError('WATER_INPUT','The Water request is out of order');serial=id;
-    if(jobs.get(id)?.signal.aborted)throw Object.assign(new Error('Water painting cancelled'),{name:'AbortError',code:'WATER_CANCELLED'});
+    if(jobs.get(id)?.signal.aborted)throw Object.assign(new Error('Water painting canceled'),{name:'AbortError',code:'WATER_CANCELLED'});
     const started=performance.now(),value=await execute(request);
     if(waterTiming.on)waterTiming.busy=(waterTiming.busy||0)+performance.now()-started;
     if(slowTest>1)await new Promise(resolve=>setTimeout(resolve,(performance.now()-started)*(slowTest-1)));
-    if(jobs.get(id)?.signal.aborted)throw Object.assign(new Error('Water painting cancelled'),{name:'AbortError',code:'WATER_CANCELLED'});
+    if(jobs.get(id)?.signal.aborted)throw Object.assign(new Error('Water painting canceled'),{name:'AbortError',code:'WATER_CANCELLED'});
     postMessage({id,value},transferOf(value));
    }catch(error){
     const strokeWork=request?.operation==='batch'||['WATER_GPU_MEMORY','WATER_GPU_FAILED','WATER_DEVICE_LOST'].includes(error.code);
@@ -195,13 +243,13 @@ export function createWaterWorker({postMessage}={}){
      checkpoints.set(sid,{id:cp.id,error});
     }
     const reopen=['WATER_GPU_MEMORY','WATER_GPU_FAILED','WATER_DEVICE_LOST'].includes(error.code);
-    if(reopen){for(const id of displays.keys())dropDisplay(id);for(const surface of surfaces.values())surface.dispose();surfaces.clear();brushes.clear();checkpoints.clear();runs.clear();displayed.clear();}
+    if(reopen){for(const video of videos.values())void video.close().catch(()=>{});videos.clear();for(const id of displays.keys())dropDisplay(id);for(const surface of surfaces.values())surface.dispose();surfaces.clear();brushes.clear();checkpoints.clear();runs.clear();displayed.clear();}
     postMessage({id,error:{name:error.name||'Error',code:error.code||'WATER_INPUT',message:String(error.message||error)},recoverable:!reopen&&error.recoverable!==false});
    }finally{jobs.delete(id);}
   };
   chain=chain.then(run,run);return chain;
  };
- receive.close=async()=>{closed=true;await Promise.resolve();for(const job of jobs.values())job.abort();await chain;for(const id of displays.keys())dropDisplay(id);for(const surface of surfaces.values())surface.dispose();surfaces.clear();brushes.clear();checkpoints.clear();runs.clear();displayed.clear();};
+ receive.close=async()=>{closed=true;await Promise.resolve();for(const job of jobs.values())job.abort();for(const video of videos.values())await video.close().catch(()=>{});videos.clear();await chain;for(const id of displays.keys())dropDisplay(id);for(const surface of surfaces.values())surface.dispose();surfaces.clear();brushes.clear();checkpoints.clear();runs.clear();displayed.clear();};
  return receive;
 }
 export function createWaterWorkerClient({postMessage,terminate=()=>{}}){
@@ -212,7 +260,7 @@ export function createWaterWorkerClient({postMessage,terminate=()=>{}}){
   request(operation,payload={},transfer=[],onProgress=null,{signal}={}){
    if(failure)return Promise.reject(failure);
    if(closed)return Promise.reject(new Error('Water is closed'));
-   if(signal?.aborted)return Promise.reject(Object.assign(new Error('Water painting cancelled'),{name:'AbortError'}));
+   if(signal?.aborted)return Promise.reject(Object.assign(new Error('Water painting canceled'),{name:'AbortError'}));
    const id=++serial;return new Promise((resolve,reject)=>{
     const abort=()=>postMessage({operation:'cancel',requestId:id}),cleanup=()=>signal?.removeEventListener('abort',abort);
     pending.set(id,{resolve,reject,onProgress,cleanup,abort});signal?.addEventListener('abort',abort,{once:true});

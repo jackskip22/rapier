@@ -32,7 +32,7 @@ export const COMPARE = Object.freeze({
 		'rapier-jxl keeps text exact inside a picture while still compressing the photos around it.',
 		'A JPEG becomes a smaller JPEG XL that restores the original exactly.',
 		'It keeps HDR, transparency and metadata, and turns videos and GIFs into animated JPEG XL.',
-		'At the same look, efforts 7 to 9 make files about 5 to 11% smaller than libjxl 0.13.0 in the same processor time. Lossless effort 10 makes files about 1.3% smaller than libjxl\'s effort 11, about 15 times faster.']),
+		'At the same look, efforts 7 to 9 make files about 5 to 11% smaller than libjxl 0.13.0. Lossless effort 10 makes files about 1.3% smaller than libjxl\'s effort 11, about 15 times faster.']),
 	basis: 'Measured on 81 photos from quality 90 to 98 with SSIMULACRA 2 and ColorVideoVDP.'});
 export const SCENE = Object.freeze({
 	title: 'Save a 3D scene',

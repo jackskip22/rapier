@@ -49,6 +49,7 @@ function* dataParts(value, depth, active, sorted, known = null) {
   if (value === null || typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value) && !Object.is(value, -0)) {
     yield JSON.stringify(value); return;
   }
+  if (depth <= 62 && ownedTables.has(value)) { yield JSON.stringify(value); return; }
   const text = known?.(value, depth);
   if (text !== undefined) { yield text; return; }
   const {array, descriptors, keys} = fields(value, depth, active, sorted);
@@ -83,6 +84,15 @@ export function ownLedger(ledger) {
   return ledger;
 }
 export function isOwnedLedger(ledger) { return !!ledger && ownedLedgers.has(ledger); }
+const ownedTables = new WeakSet();
+const tableCell = value => value === null || typeof value === 'boolean' || typeof value === 'string' && value.isWellFormed() ||
+  typeof value === 'number' && Number.isFinite(value) && !Object.is(value, -0);
+const tableRow = row => Array.isArray(row) && Object.getPrototypeOf(row) === Array.prototype && Object.keys(row).length === row.length && row.every(tableCell);
+export function ownTable(rows) {
+  if (Array.isArray(rows) && !ownedTables.has(rows) && Object.getPrototypeOf(rows) === Array.prototype &&
+      Object.keys(rows).length === rows.length && rows.every(tableRow)) { freezeData(rows); ownedTables.add(rows); }
+  return rows;
+}
 const rowText = new WeakMap();
 function canonicalRow(row, depth) {
   if (!ownedRows.has(row)) return canonicalJSON(row, depth);

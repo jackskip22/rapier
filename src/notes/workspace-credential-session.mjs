@@ -425,6 +425,6 @@ export function createWorkspaceSignInSession({folder = null, fetch: fetchFn, dev
 				return doorClient.revoke({connection: kept, doorOrigin});
 			})();
 		},
-		signOut,
+		signOut, lock: signOut,
 	});
 }

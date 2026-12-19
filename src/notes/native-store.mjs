@@ -243,7 +243,6 @@ export function createNativeNotesLocks({call, token = () => crypto.randomUUID(),
 		signal?.addEventListener('abort', cancel, {once: true});
 		try {
 			const result = await call('notes.store.lock.acquire', {id, name, ifAvailable});
-			if (signal?.aborted) throw new DOMException('Notes lease canceled', 'AbortError');
 			if (result?.acquired === false && ifAvailable) return await run(null);
 			if (result?.acquired !== true) throw fail('protocol', 'The native folder did not grant its lease.');
 			return await run({name, mode: 'exclusive'});

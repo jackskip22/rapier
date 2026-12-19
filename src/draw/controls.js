@@ -211,7 +211,7 @@
 		if (state.resize) return true;
 		const layer = state.paintLayer;
 		return !!(
-			state.undoStack?.length ||
+			(typeof RapierLedger !== 'undefined' && state.ledger ? RapierLedger.drawingUndoCount(state) : state.undoStack?.length) ||
 			state.waterAction ||
 			layer?.pendingOverflow ||
 			layer?.pendingLift ||
@@ -225,7 +225,7 @@
 	function readCanRedo() {
 		const state = drawState();
 		if (!state?.open || state.finishing || state.resize) return false;
-		return !!(state.redoStack?.length > 0);
+		return !!((typeof RapierLedger !== 'undefined' && state.ledger ? RapierLedger.drawingRedoCount(state) : state.redoStack?.length) > 0);
 	}
 
 	function readBusy() {
@@ -452,7 +452,6 @@
 			const all = typeof _rapierWaterAllPigments === 'function' ? _rapierWaterAllPigments() : (engine.WATER_PIGMENTS || []);
 			const ordered = globalThis.RapierWatercolorOrder ? globalThis.RapierWatercolorOrder.watercolorOrdered(all) : all;
 			paints = ordered.filter(row =>
-				row.id !== 'white-gouache' &&
 				!choiceLocked('pigment', row.id) &&
 				engine.waterPigmentById(row.id)
 			).map(row => ({
@@ -470,7 +469,7 @@
 				index,
 				label: words.say,
 				detail: words.detail,
-				hex: pigmentHex(engine, {coefficients: mix.coefficients}),
+				hex: pigmentHex(engine, {coefficients: mix.coefficients, source: 'raster'}),
 			};
 		});
 		return {
@@ -551,7 +550,7 @@
 		}
 		if (currentDraw.finishing) return null;
 		if (currentDraw.open) {
-			if (currentDraw.editing || currentDraw.undoStack?.length || currentDraw.redoStack?.length) return null;
+			if (currentDraw.editing || (typeof RapierLedger !== 'undefined' && currentDraw.ledger ? RapierLedger.drawingHasHistory(currentDraw) : (currentDraw.undoStack?.length || currentDraw.redoStack?.length))) return null;
 			try {
 				if (typeof _rapierDrawCanvasBlank === 'function' && !_rapierDrawCanvasBlank(true)) return null;
 			} catch (_) {}
@@ -1170,16 +1169,18 @@
 						return {ok: false, reason: 'invalid'};
 					}
 					const mix = lastFindMix.mixes[index];
-					const [a, b] = mix.amounts;
-					const chosen = mix.paints[1]
-						? engine.mixWaterPigments(mix.paints[0].pigment, mix.paints[1].pigment, b / (a + b))
-						: structuredClone(mix.paints[0].pigment);
+					const [a, b] = mix.amounts, total = a + (b || 0);
+					const base = mix.paints[1]
+						? engine.mixWaterPigments(mix.paints[0].pigment, mix.paints[1].pigment, total > 0 ? b / total : 0.5)
+						: engine.mixWaterPigments(mix.paints[0].pigment, mix.paints[0].pigment, 0);
+					const chosen = {...base, coefficients: mix.coefficients.map((v, i) => i < 7 ? Math.max(-10000, Math.min(10000, v / 0.45)) : 0)};
 					if (typeof _rapierWaterProChoose === 'function') {
-						const ok = await _rapierWaterProChoose('pigment', chosen);
+						const ok = await _rapierWaterProChoose('pigment', chosen, false);
 						if (!ok) return {ok: false, reason: 'rejected'};
 					} else if (typeof _rapierWaterSet === 'function') {
 						_rapierWaterSet('pigment', chosen);
 					}
+					if (typeof _rapierWaterStrength === 'function') _rapierWaterStrength('cream');
 					lastFindMix = null;
 					notify();
 					return {ok: true, value: state().values.pigment};
@@ -1999,7 +2000,7 @@
 					if (typeof _rapierDrawRequestClear !== 'function') return {ok: false, reason: 'unavailable'};
 					const alreadyBlank = typeof _rapierDrawCanvasBlank === 'function' &&
 						_rapierDrawCanvasBlank() &&
-						!(currentDraw?.undoStack?.length || currentDraw?.redoStack?.length);
+						!(typeof RapierLedger !== 'undefined' && currentDraw?.ledger ? RapierLedger.drawingHasHistory(currentDraw) : (currentDraw?.undoStack?.length || currentDraw?.redoStack?.length));
 					if (!alreadyBlank) {
 						const task = Promise.resolve(_rapierDrawRequestClear()).finally(() => notify());
 						if (!pendingConfirm) await task;
@@ -2368,8 +2369,11 @@
 					_rapierPaintReleaseStroke(gesture, true);
 				} else if (gesture.before && typeof _rapierDrawRestoreRecipe === 'function') {
 					currentDraw.recipe = _rapierDrawRestoreRecipe(gesture.before);
-					if (gesture.beforeUndo) currentDraw.undoStack = gesture.beforeUndo;
-					if (gesture.beforeRedo) currentDraw.redoStack = gesture.beforeRedo;
+					if (gesture.beforeBranch && typeof RapierLedger !== 'undefined') RapierLedger.drawingRestoreBranch(currentDraw, gesture.beforeBranch);
+					else {
+						if (gesture.beforeUndo) currentDraw.undoStack = gesture.beforeUndo;
+						if (gesture.beforeRedo) currentDraw.redoStack = gesture.beforeRedo;
+					}
 				}
 				if (typeof _rapierDrawCancelGesture === 'function') _rapierDrawCancelGesture();
 			}

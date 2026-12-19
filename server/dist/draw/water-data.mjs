@@ -4,6 +4,7 @@ export const WATER_BANDS = 8;
 export const WATER_TIME_MAX_SECONDS = Number.MAX_SAFE_INTEGER / 256;
 export const waterTimeFits = seconds => Number.isFinite(seconds) && seconds >= 0 && seconds <= WATER_TIME_MAX_SECONDS;
 import {WATER_PIGMENT_DATA} from './water-pigments.mjs';
+import {toLinear,mixWaterCoefficients} from './water-color.mjs';
 import {PAPER_KINDS,PRO_PAPER_KINDS,BRUSHES,CUSTOM_PARAMS} from './water-materials.mjs';
 import {WATER_SPECIALTY_PIGMENTS,waterSpecialtyById,admitWaterFinish,waterPigmentFinish,isWaterSpecialtyPigment} from './water-specialty.mjs';
 export {WATER_SPECIALTY_PIGMENTS,waterSpecialtyById,waterPigmentFinish,isWaterSpecialtyPigment};
@@ -60,10 +61,14 @@ export function admitWaterPigment(raw){
  const finish=raw.finish==null?null:admitWaterFinish(raw.finish);if(raw.finish!=null&&!finish)return null;
  return {coefficients:raw.coefficients.slice(),granulation:raw.granulation??.4,staining:raw.staining??.5,...(raw.source?{source:raw.source}:{}),...(finish?{finish}:{})};
 }
+export const WATER_SWATCH_PATH=.55;
+const rgbChannel=v=>Math.max(0,Math.min(1,v<=.0031308?12.92*v:1.055*Math.max(0,v)**(1/2.4)-.055));
+export function waterPigmentRGB(value){const linear=toLinear(value),white=1-Math.exp(-2.2*Math.max(0,value[7]??0));return linear.map((v,i)=>rgbChannel(v*(1-white)+[.96,.955,.94][i]*white));}
+export function waterPigmentColour(value){const pigment=admitWaterPigment(value);if(!pigment)return null;if(typeof pigment==='string')return waterPigmentById(pigment).colour;const c=pigment.coefficients,path=pigment.source==='raster'?1:WATER_SWATCH_PATH,ink=c.slice(0,7).some(Boolean);return '#'+waterPigmentRGB(c.map((v,i)=>i<7||ink?v*path:v)).map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join('');}
 export function mixWaterPigments(left,right,amount=.5){
  const a=admitWaterPigment(left),b=admitWaterPigment(right);if(!a||!b||!unit(amount))throw waterError('WATER_INPUT','The pigment mixture is invalid.');
  const x=typeof a==='string'?waterPigmentById(a):a,y=typeof b==='string'?waterPigmentById(b):b,mix=(u,v)=>u*(1-amount)+v*amount;
- const out={coefficients:x.coefficients.map((value,i)=>mix(value,y.coefficients[i])),granulation:mix(x.granulation,y.granulation),staining:mix(x.staining,y.staining),source:'pigment'};
+ const out={coefficients:mixWaterCoefficients(x.coefficients,waterPigmentColour(a),y.coefficients,waterPigmentColour(b),amount,WATER_SWATCH_PATH),granulation:mix(x.granulation,y.granulation),staining:mix(x.staining,y.staining),source:'pigment'};
  const f=waterPigmentFinish(x),g=waterPigmentFinish(y);
  if(f||g)out.finish={settling:mix(f?.settling??0,g?.settling??0),sheen:[0,1,2].map(i=>mix(f?.sheen[i]??0,g?.sheen[i]??0)),iridescence:mix(f?.iridescence??0,g?.iridescence??0)};
  return out;

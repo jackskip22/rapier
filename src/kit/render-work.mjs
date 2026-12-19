@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+export const PART_CHARS = 16000;
+
 export function finish(iterator) {
   let next;
   do { next = iterator.next(); } while (!next.done);
@@ -85,14 +87,15 @@ export async function finishAsync(iterator, work) {
 }
 
 export function* cloneTree(root) {
-  const copy = root.cloneNode(false), stack = [{source: root, target: copy, at: 0}];
+  const copy = root.cloneNode(false), stack = [{target: copy, child: root.firstChild}];
   while (stack.length) {
-    const top = stack.at(-1), source = top.source.childNodes[top.at++];
+    const top = stack.at(-1), source = top.child;
     if (!source) { stack.pop(); continue; }
+    top.child = source.nextSibling;
     const node = source.cloneNode(false);
     top.target.appendChild(node);
-    const children = source.content || source, target = node.content || node;
-    if (children.childNodes.length) stack.push({source: children, target, at: 0});
+    const children = source.content || source;
+    if (children.firstChild) stack.push({target: node.content || node, child: children.firstChild});
     yield;
   }
   return copy;
@@ -178,9 +181,9 @@ export function admitHtml(root, html, sanitize, fragment = null, context = 'expo
   }
 }
 
-export function* cleanTree(root, sanitize, context = 'export', fragment = null) {
+export function* cleanTree(root, sanitize, context = 'export', fragment = null, consume = false) {
   const clean = root.ownerDocument.createElement('div');
-  for (const html of htmlParts(root)) {
+  for (const html of htmlParts(root, PART_CHARS, consume)) {
     if (html !== null) admitHtml(clean, html, sanitize, fragment, context);
     yield;
   }

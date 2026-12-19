@@ -167,6 +167,11 @@ export function sliceFactory(source, factoryName, keep, {file = ''} = {}) {
 		while (at && !owner) { owner = byNode.get(at) || null; at = lexical.parents.get(at); }
 		if (owner && kept.has(owner)) entry.edges.add(moduleUnits.byName.get(node.name));
 	}
+	for (const name of keep) {
+		const value = returned.get(name);
+		if (value && !byName.has(value) && moduleUnits.byName.has(value)) entry.edges.add(moduleUnits.byName.get(value));
+		if (value === null) { const row = rows.get(name).value; for (const node of lexical.nodes) if (node.start >= row.start && node.end <= row.end && lexical.isReference(node) && lexical.bindingAt(node.name, node)?.scope !== scope && moduleUnits.byName.has(node.name)) entry.edges.add(moduleUnits.byName.get(node.name)); }
+	}
 	const keptOuter = [...reach([entry])].sort((a, b) => a.start - b.start);
 	return {text: emit(keptOuter, unit => unit === entry ? factory : null), kept: ordered, outer: keptOuter};
 }

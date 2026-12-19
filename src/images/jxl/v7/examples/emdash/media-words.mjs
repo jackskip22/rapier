@@ -43,6 +43,7 @@ export const WORDS = {
   feedbackReport: 'Report',
   feedbackEmpty: 'Write a few words first.',
   feedbackLong: 'This report is too long. Please shorten it.',
+  feedbackNote: "All feedback is received and actioned, but I cannot reply to these anonymous reports. If you would like a response, or if you have a more serious bug or feature request, please open an issue or discussion on GitHub instead: github.com/jackskip22",
   originals: 'Keep original JPEG files',
   originalsInfo: 'JPEGs are kept as JPEG XL, then converted back losslessly when needed. Other formats always keep the original file.',
   originalsPaid: 'Needs the Workers Paid plan.',

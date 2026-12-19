@@ -3,10 +3,11 @@ import {UPLOAD_DEFAULTS} from './defaults.mjs';
 import {encodeOptions} from './encode-options.mjs';
 import {fail, object} from './primitives.mjs';
 import {featureless} from './first-region-option.mjs';
+import {shownEntry} from './entry-name.mjs';
 
 export function uploadOptions(value, preparation = false) {
   const options = featureless(object(value)), fields = {...options}, {effort = UPLOAD_DEFAULTS.effort} = options;
-  if ('webgpu' in options) throw fail('JXL_OPTIONS', 'unknown option: webgpu');
+  if ('webgpu' in options) throw fail('JXL_OPTIONS', `${shownEntry('rapier-jxl/upload')} runs without the GPU: remove webgpu`);
   if (effort === 10) throw fail('JXL_OPTIONS', "effort 10: import {encode} from 'jpegxl/max'");
   const read = encodeOptions({...fields, effort});
   if (read.effort > 3) throw fail('JXL_UNSUPPORTED', preparation ? 'effort 4-9: use jpegxl/max'

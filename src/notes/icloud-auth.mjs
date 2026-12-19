@@ -22,8 +22,7 @@ export const REVOCATION = Object.freeze({
 });
 
 export function isICloudContentOrigin(origin) {
-	return typeof origin === 'string' && (/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.icloud-content\.com$/i.test(origin) ||
-		/^https:\/\/p[0-9]{1,4}-contentws\.icloud\.com$/i.test(origin));
+	return typeof origin === 'string' && /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.icloud-content\.com$/i.test(origin);
 }
 
 export function isAppleSignInUrl(value) {

@@ -161,7 +161,8 @@ been opened.
 Report three short groups: **checked**, **flagged** and **not checked**. Call an incomplete index not fully checked.
 Never quietly change the person's words to make a check pass. Export with `rapier-html`, keeping the exact Markdown,
 and the original text when showing a comparison. Where code is available, read the file back with `unwrap` and
-compare the source exactly. A PDF alone doesn't keep editable source. Also deliver the source or editable page.
+compare the source exactly. A Rapier PDF carries its exact source for Rapier to open, but other apps read only its pages.
+Also deliver the source or editable page.
 
 **Done:** you named the checks and their scope, unsupported claims and open flags stay visible, and the delivered
 file keeps the source. Say whether you read the export back and whether a save was acknowledged.

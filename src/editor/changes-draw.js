@@ -190,15 +190,16 @@ globalThis.RapierChangesDraw = (() => {
     const state = drawState();
     if (!state) {liveCache = null; return places;}
     const matched = places.filter(place => state.editing && place.blockId === state.editing.blockId && place.imageIndex === state.editing.imageIndex);
-    if (liveCache && liveCache.session === state.session && liveCache.stack === state.undoStack && liveCache.head === state.undoStack.at(-1) &&
+    const undoEntries = typeof RapierLedger !== 'undefined' && state.ledger ? RapierLedger.drawingUndoEntries(state) : (state.undoStack || []);
+    if (liveCache && liveCache.session === state.session && liveCache.ledger === (state.ledger || undoEntries) && liveCache.head === undoEntries.at(-1) &&
       liveCache.recipe === state.recipe && liveCache.source.length === matched.length && matched.every((place, index) => liveCache.source[index] === place)) return liveCache.rows;
-    const entries = new Map(state.undoStack.filter(row => row.agent).map(row => [row.agent.transactionId, row]));
+    const entries = new Map(undoEntries.filter(row => row.agent).map(row => [row.agent.transactionId, row]));
     const rows = matched.map(place => {
       const entry = entries.get(place.actId);
       return {...place, live: true, session: state.session, currentRecipe: state.recipe,
         ...(entry ? {drawingActId: place.actId} : {})};
     });
-    liveCache = {session: state.session, stack: state.undoStack, head: state.undoStack.at(-1), recipe: state.recipe, source: matched, rows};
+    liveCache = {session: state.session, ledger: state.ledger || undoEntries, head: undoEntries.at(-1), recipe: state.recipe, source: matched, rows};
     return rows;
   }
   function valid(place) {

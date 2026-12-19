@@ -118,9 +118,9 @@ function _rapierNotesLibrarySearchIndex() {
 	return lib.sidx;
 }
 function _rapierNotesLibraryWorker() {
-	const S = _rapierNotesSearchModule(), parser = typeof _rapierParseRuntime !== 'undefined' && _rapierParseRuntime.markdownSource;
-	if (typeof Worker !== 'function' || typeof S?.workerSource !== 'function' || !parser) throw new Error('Search worker is unavailable');
-	return globalThis.RapierWorkerExecution.createWorkerExecution({source: () => parser + '\n' + S.workerSource(), name: 'rapier-notes-search'});
+	const S = _rapierNotesSearchModule();
+	if (typeof Worker !== 'function' || typeof S?.workerSource !== 'function' || !globalThis.RapierWorkerExecution?.createWorkerExecution) throw new Error('Search worker is unavailable');
+	return globalThis.RapierWorkerExecution.createWorkerExecution({source: S.workerSource, name: 'rapier-notes-search'});
 }
 function _rapierNotesLibraryRunner() {
 	const lib = _rapierNotesLib, state = _rapierNotes, from = state.texts, gen = state.loadGen;
@@ -942,8 +942,8 @@ function _rapierNotesPickerCaret() {
 	const before = String(node.nodeValue || '').slice(0, sel.focusOffset);
 	const m = /\[\[([^[\]|#\n]*)$/.exec(before);
 	const wiki = m && before[m.index - 1] !== '!' ? m : null;
-	const tag = !wiki && /(?:^|\s)#([\p{L}\p{N}_/-]+)$/u.exec(before);
-	if (tag) return {node, offset: sel.focusOffset, query: tag[1], span: tag[1].length + 1, tag: true};
+	const tag = !wiki && /(?:^|\s)#([\p{L}\p{M}\p{N}_/-]+(?:[ \u00a0][\p{L}\p{M}\p{N}_/-]+)*[ \u00a0]?)$/u.exec(before);
+	if (tag) return {node, offset: sel.focusOffset, query: tag[1].replace(/\u00a0/g, ' '), span: tag[1].length + 1, tag: true};
 	if (!wiki) return null;
 	return {node, offset: sel.focusOffset, query: wiki[1], span: wiki[0].length};
 }
@@ -953,7 +953,7 @@ function _rapierNotesTagChoices(query, max = RAPIER_NOTES_PICKER_MAX) {
 		if (_rapierNotes.index?.notes[file]?.trashed) continue;
 		for (const tag of note.tags || []) {
 			const key = tag.toLowerCase();
-			if (key.startsWith(q) && key !== q && !/\s/.test(key)) { const row = counts.get(key); if (row) row.count++; else counts.set(key, {tag, count: 1}); }
+			if (key.startsWith(q) && !/[#\r\n]/.test(key) && (/\s/.test(key) || key !== q)) { const row = counts.get(key); if (row) row.count++; else counts.set(key, {tag, count: 1}); }
 		}
 	}
 	return [...counts.values()].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag)).slice(0, max);
@@ -1121,7 +1121,7 @@ async function _rapierNotesPickerChoose(index) {
 		const range = document.createRange(), sel = window.getSelection();
 		range.setStart(caret.node, caret.offset - caret.span); range.setEnd(caret.node, caret.offset);
 		sel.removeAllRanges(); sel.addRange(range);
-		document.execCommand('insertText', false, '#' + tag + ' ');
+		document.execCommand('insertText', false, '#' + tag + (/\s/.test(tag) ? '# ' : ' '));
 		return;
 	}
 	const caret = _rapierNotesPickerCaret() || picker.caret;
@@ -1244,7 +1244,11 @@ async function _rapierNotesHydrateWikiEmbeds() {
 		span.setAttribute('data-notes-embedded', found.file);
 		const wrap = _rapierNotesEl('a', 'rapier-wiki-embed-card');
 		wrap.href = rawHref;
-		if (typeof _rapierRenderSemanticRoot === 'function') {
+		const renderMod = typeof _rapierRenderModule === 'function' ? _rapierRenderModule('render-markdown') : null;
+		if (typeof renderMod?._rapierRenderSemanticRootAsync === 'function') {
+			try { wrap.appendChild(await renderMod._rapierRenderSemanticRootAsync(excerpt, {docKind: 'markdown'}, {wikiEmbedding: true, parseWork: true})); }
+			catch (_) { wrap.textContent = excerpt.trim(); }
+		} else if (typeof _rapierRenderSemanticRoot === 'function') {
 			try { wrap.appendChild(_rapierRenderSemanticRoot(excerpt, {wikiEmbedding: true})); }
 			catch (_) { wrap.textContent = excerpt.trim(); }
 		} else wrap.textContent = excerpt.trim();

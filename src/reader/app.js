@@ -144,10 +144,10 @@ async function readerRenderDocumentRun(progress) {
 	const streaming = reader.source.length > READER_STREAM_CHARS;
 	const plan = streaming && reader.docKind === 'markdown' ? readerPartPlan(reader.source) : null;
 	if (plan) return readerRenderParts(plan, progress, generation);
-	const work = streaming ? {yield: readerTurn, onProgress: fraction => progress?.set(fraction * .5), check() { if (generation !== reader.render) throw Object.assign(new Error('replaced'), {name: 'AbortError'}); }} : null;
+	const parseTurnWork = {yield: readerTurn, onProgress: streaming ? fraction => progress?.set(fraction * .5) : undefined, check() { if (generation !== reader.render) throw Object.assign(new Error('replaced'), {name: 'AbortError'}); }};
+	const work = streaming ? parseTurnWork : null;
 	try {
-		const semantic = streaming ? await markdownRender._rapierRenderSemanticRootAsync(reader.source, metadata, {imagePresentation: true, maxNesting: READER_MAX_NESTING, closeDetails: true, codeBudget: READER_CODE_COLOR_CHARS, work})
-			: markdownRender._rapierRenderSemanticRoot(reader.source, metadata, {imagePresentation: true, maxNesting: READER_MAX_NESTING, closeDetails: true, codeBudget: READER_CODE_COLOR_CHARS});
+		const semantic = await markdownRender._rapierRenderSemanticRootAsync(reader.source, metadata, {imagePresentation: true, maxNesting: READER_MAX_NESTING, closeDetails: true, codeBudget: READER_CODE_COLOR_CHARS, work: parseTurnWork, parseWork: true});
 		if (_rapierPlainLayout()) _rapierStripPlainLayoutFacts(semantic);
 		for (const diagram of semantic.querySelectorAll('.diagram-block[data-diagram-src]')) await _rapierFillDiagram(diagram, true);
 		if (generation !== reader.render) return false;
@@ -365,11 +365,30 @@ function readerPartFactsNext(parts) {
 	}
 	parts.factsNext++;
 }
+async function readerPartFactsNextAsync(parts) {
+	const index = parts.factsNext, part = parts.list[index];
+	if (parts.notes) { part.noteBase = parts.noteLabels.length; part.noteBefore = new Map(); }
+	const work = {yield: readerTurn, check() { if (parts !== reader.parts) throw Object.assign(new Error('replaced'), {name: 'AbortError'}); }};
+	part.facts = part.stateful ? await readerFootnoteSeeded(parts, index, () => _rapierRenderModule('render-markdown')._rapierReadPartDecorationsAsync(
+		readerPartSource(parts, index), parts.metadata,
+		{imagePresentation: true, maxNesting: READER_MAX_NESTING, closeDetails: true, carry: parts.carry, work, parseWork: true}), true)
+		: {headingIds: null, captionStart: 0};
+	if (parts.notes) {
+		await readerFootnoteSeeded(parts, index, () => _rapierRenderModule('render-markdown')._rapierParseMarkdownAsync(
+			_rapierSplitOpeningFrontmatter(readerPartSource(parts, index)).body,
+			{rapierImagePresentation: true, rapierPassive: true},
+			{maxNesting: READER_MAX_NESTING, work}
+		), true);
+		readerFootnoteRecord(parts, part);
+	}
+	parts.factsNext++;
+}
 async function readerPartFacts(parts, index) {
 	let began = performance.now();
 	while (parts.factsNext <= index) {
 		if (parts !== reader.parts) return false;
-		readerPartFactsNext(parts);
+		try { await readerPartFactsNextAsync(parts); }
+		catch (error) { if (error?.name === 'AbortError') return false; throw error; }
 		if (parts.factsNext <= index && performance.now() - began >= 8) { await readerTurn(); began = performance.now(); }
 	}
 	return parts === reader.parts;
@@ -1621,8 +1640,14 @@ function readerIsolate() {
 	}
 }
 
+function readerEnsurePop(key) {
+	return _rapierPopPrompt(key);
+}
+
 function readerOpenDialog(overlay, panelSelector) {
-	if (readerDialogs.some(row => row.overlay === overlay)) return;
+	if (!overlay || readerDialogs.some(row => row.overlay === overlay)) return;
+	for (const box of overlay.querySelectorAll('.rapier-pop [data-pop="cancel"][data-action$="dismiss"]')) box.dataset.pop = 'affirm';
+	_rapierPopArrangeAll(overlay);
 	const active = document.activeElement;
 	const opener = active instanceof HTMLElement && active !== document.body && !overlay.contains(active) ? active : null;
 	_rapierUiRaise(overlay, true);
@@ -1821,6 +1846,7 @@ function readerPlugin(key, label, noun) {
 			return 'INSTALL ' + label;
 		},
 		render() {
+			if (!$(key + '-plugin-overlay')) return;
 			const status = this.status, name = noun[0].toUpperCase() + noun.slice(1), pair = this.together?.length > 1 && status !== 'error';
 			$(key + '-plugin-title').textContent = pair ? (status === 'downloading' ? 'Plug-ins downloading' : status === 'installing' ? 'Plug-ins installing' : 'Install math and diagram plug-ins?') : status === 'downloading' ? name + ' plug-in downloading' : status === 'installing' ? name + ' plug-in installing' : status === 'error' ? name + ' plug-in unavailable' : 'Install ' + noun + ' plug-in?';
 			$(key + '-plugin-body').textContent = status === 'error' ? 'Rapier could not reach or verify the ' + noun + ' renderer. Check your internet connection and tap retry.' : '• Shows the ' + (key === 'math' ? 'math' : 'diagrams') + ' in this document.\n• ' + (readerPluginSize(_rapierProviders[key]?.downloadBytes) + ', once.') + '\n• Works offline.';
@@ -1843,6 +1869,7 @@ function readerPluginsAsk() {
 		const asking = [_rapierUiMath, _rapierUiDiagram].filter(view => view.wanted && !view.installed() && !view.dismissed && !view.busy());
 		if (!asking.length) return;
 		for (const view of asking) { view.together = asking; view.wanted = false; }
+		readerEnsurePop(asking[0].key);
 		asking[0].render();
 		readerOpenDialog($(asking[0].key + '-plugin-overlay'));
 	}, 80);
@@ -1864,6 +1891,7 @@ function readerHeld(key) {
 }
 function readerAskDelete(key) {
 	if (!readerHeld(key)) return;
+	readerEnsurePop('delete');
 	readerDeleting = key;
 	$('plugin-delete-title').textContent = 'Delete the ' + (key === 'pdf' ? 'PDF reader' : key + ' plugin') + '?';
 	$('plugin-delete-body').textContent = '• Removes ' + READER_PLUGIN_WORDS[key][0] + '.\n• ' + READER_PLUGIN_WORDS[key][1];
@@ -1915,6 +1943,7 @@ function readerPdfProgress(message) {
 }
 
 function readerPdfAsk(bytes) {
+	readerEnsurePop('pdf');
 	$('pdf-plugin-title').textContent = 'Install PDF reader?';
 	$('pdf-plugin-body').textContent = '• ' + (bytes / 1e6).toFixed(1) + ' MB PDF reader, once.\n• Works offline.\n• Your file stays here.';
 	$('pdf-plugin-body').style.whiteSpace = 'pre-line';
@@ -2251,11 +2280,18 @@ function readerPlainText() {
 	return _rapierRenderModule('render-markdown')._rapierPortablePlainText(_rapierRenderModule('render-markdown')._rapierProjectPortableRoot(markdownRender._rapierHeldPicturesAsWords(root), {baseName: readerBaseName()}));
 }
 
+async function readerPlainTextAsync() {
+	if (reader.docKind !== 'markdown') return reader.source;
+	const markdownRender = _rapierRenderModule('render-markdown'), root = await markdownRender._rapierRenderSemanticRootAsync(reader.source, readerMetadata(), {parseWork: true});
+	return markdownRender._rapierPortablePlainText(markdownRender._rapierProjectPortableRoot(markdownRender._rapierHeldPicturesAsWords(root), {baseName: readerBaseName()}));
+}
+
 async function readerCopy(kind) {
 	const markdown = reader.docKind === 'markdown', say = (ok, words) => { readerToast(ok ? words : 'Couldn’t copy. Select all and copy.', ok ? 'success' : 'error'); return ok; };
 	if (kind === 'markdown') return say(await _rapierWriteTextClipboard(markdown && readerPandoc() ? _rapierPandocDialectExportText(reader.source) : reader.source), markdown ? 'copied Markdown' : 'copied source');
-	if (kind === 'plain' || !markdown) return say(await _rapierWriteTextClipboard(readerPlainText()), 'copied plain text');
-	const root = _rapierRenderModule('render-markdown')._rapierProjectPortableRoot(_rapierRenderModule('render-markdown')._rapierRenderSemanticRoot(reader.source, readerMetadata()), {baseName: readerBaseName()});
+	if (kind === 'plain' || !markdown) return say(await _rapierWriteTextClipboard(await readerPlainTextAsync()), 'copied plain text');
+	const semantic = await _rapierRenderModule('render-markdown')._rapierRenderSemanticRootAsync(reader.source, readerMetadata(), {parseWork: true});
+	const root = _rapierRenderModule('render-markdown')._rapierProjectPortableRoot(semantic, {baseName: readerBaseName()});
 	let held = 0;
 	for (const image of root.querySelectorAll('img[data-rapier-asset],img[data-rapier-image-url],img[src^="data:image/jxl"]')) {
 		const label = String(image.getAttribute('alt') || 'image').trim() || 'image', stand = document.createElement('span');
@@ -2263,7 +2299,7 @@ async function readerCopy(kind) {
 		image.replaceWith(stand);
 		held++;
 	}
-	const copied = await _rapierWriteFormattedClipboard(_rapierRenderModule('render-markdown')._rapierPortableHtml(root), readerPlainText(), reader.source);
+	const copied = await _rapierWriteFormattedClipboard(_rapierRenderModule('render-markdown')._rapierPortableHtml(root), await readerPlainTextAsync(), reader.source);
 	return say(copied === true, held ? 'copied formatted, without ' + (held === 1 ? 'one picture' : held + ' pictures') : 'copied formatted document');
 }
 

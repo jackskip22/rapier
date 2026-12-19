@@ -12,8 +12,15 @@ import {
 
 export const DEFAULT_ZONE_NAME = 'RapierNotes';
 export const RECORD_TYPE = 'RapierFile';
+export const ICLOUD_READ_ONLY_TITLE = 'iCloud is read only here';
+export const ICLOUD_READ_ONLY_LINE = 'Apple lets Rapier sync iCloud only in Rapier for iPhone.';
+export const ICLOUD_EMPTY_LINE = 'Turn on Read these notes on other devices in Rapier for iPhone to see your notes here.';
 export const CLOUDKIT_ASSET_MAX_BYTES = 50 * 1024 * 1024;
+export const CHUNK_BYTES = 512 * 1024;
+const CHUNK_WRITE_BYTES = 3 * CHUNK_BYTES;
+const CHUNK_READ_RECORDS = 3;
 const CLOUDKIT_JSON_MAX_BYTES = 8 * 1024 * 1024;
+const CLOUDKIT_HEAD_JSON_BYTES = 2 * 1024 * 1024;
 const CLOUDKIT_SMALL_JSON_BYTES = 256 * 1024;
 const RESULTS_LIMIT = 200;
 const MAX_LIST_ROWS = 100000;
@@ -27,6 +34,7 @@ const WEB_TOKEN_PATTERN = /^[^\x00-\x20\x7f]{8,4096}$/;
 const RECORD_NAME_PATTERN = /^rf_[a-f0-9]{64}$/;
 const REV_PATTERN = /^[^\x00-\x1f\x7f]{1,256}$/;
 const HEX64 = /^[a-f0-9]{64}$/;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 const te = new TextEncoder();
 
@@ -34,6 +42,21 @@ async function sha256Hex(bytes) {
 	const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
 	return Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
 }
+
+export function toBase64(bytes) {
+	let text = '';
+	for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+	return btoa(text);
+}
+export function fromBase64(value) {
+	if (typeof value !== 'string' || value.length % 4 !== 0 || !BASE64.test(value)) refuse('response', 'icloud sent unreadable file bytes. try syncing again');
+	const text = atob(value), bytes = new Uint8Array(text.length);
+	for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+	return bytes;
+}
+export const chunkCount = size => Math.max(1, Math.ceil(size / CHUNK_BYTES));
+export const chunkName = (recordName, hash, index) => 'rc_' + recordName.slice(3) + '_' + hash.slice(0, 16) + '_' + index;
+const chunkNames = (recordName, hash, size) => Array.from({length: chunkCount(size) - 1}, (_, i) => chunkName(recordName, hash, i + 1));
 
 export async function recordNameForPath(fullPath) {
 	if (typeof fullPath !== 'string' || !fullPath) refuse('authority', 'a file path is required');
@@ -85,11 +108,52 @@ function checkedAssetUrl(value, leafName = null) {
 	return url;
 }
 
+const API_HOST = new URL(CLOUDKIT_API_ORIGIN).hostname;
+const rowEvidence = row => ({serverErrorCode: row.serverErrorCode, reason: typeof row.reason === 'string' ? row.reason.slice(0, 200) : ''});
+async function atStep(step, host, run, status = () => undefined) {
+	try { return await run(); }
+	catch (error) {
+		if (error && typeof error === 'object' && !Object.isFrozen(error) && error.step === undefined) {
+			Object.assign(error, {step, host: error.host ?? host});
+			if (error.status === undefined && status() !== undefined) error.status = status();
+		}
+		throw error;
+	}
+}
+
 export function createICloudPlainStore(options = {}) {
 	return icloudPlainStore(options);
 }
 
-function icloudPlainStore(options, shared = null, area = null) {
+export function createICloudFileStore(options = {}) {
+	let zoneKnown = false, ensure = () => Promise.resolve();
+	const store = icloudPlainStore({...options, readOnly: false}, {
+		http: null,
+		destination: {
+			place: '',
+			marker: null,
+			beforeWrite: () => ensure(),
+			beginPass() {},
+			endPass() {},
+		},
+		destinationIdentity: async () => null,
+		connect: async () => true,
+		check() {},
+		poll: {begin: async () => {}, end() {}, read: async () => {}},
+		rows: () => new Map(),
+		zonePresent: () => zoneKnown,
+		markZonePresent: () => { zoneKnown = true; },
+	}, null, fn => { ensure = fn; });
+	return Object.freeze({
+		get: store.get,
+		stat: store.stat,
+		put: store.put,
+	});
+}
+
+function icloudPlainStore(options, shared = null, area = null, bindEnsure = null) {
+	const readOnly = options.readOnly === true;
+	const refuseWrite = () => refuse('read_only', ICLOUD_READ_ONLY_LINE);
 	const {fetch: fetchFn, signal} = options;
 	if (typeof fetchFn !== 'function') refuse('fetch', 'an injected fetch is required');
 	const identity = icloudIdentity(options);
@@ -120,7 +184,11 @@ function icloudPlainStore(options, shared = null, area = null) {
 		}
 	}
 
-	async function ckPost(subpath, payload, {safe = false, max = CLOUDKIT_SMALL_JSON_BYTES} = {}) {
+	function ckPost(subpath, payload, options) {
+		let seen;
+		return atStep(subpath, new URL(CLOUDKIT_API_ORIGIN).hostname, () => ckPostOnce(subpath, payload, options, status => { seen = status; }), () => seen);
+	}
+	async function ckPostOnce(subpath, payload, {safe = false, max = CLOUDKIT_SMALL_JSON_BYTES} = {}, saw) {
 		const bodyBytes = te.encode(JSON.stringify(payload));
 		const res = await http.retry(() => {
 			const url = cloudKitDatabaseUrl({
@@ -138,6 +206,7 @@ function icloudPlainStore(options, shared = null, area = null) {
 				maxBytes: max,
 			});
 		}, response => {
+			saw(response.status);
 			rotateToken(response);
 			if (response.status === 429) {
 				let retrySeconds;
@@ -156,6 +225,10 @@ function icloudPlainStore(options, shared = null, area = null) {
 		if (res.bytes.length) parsed = jsonBody(res);
 		const topError = typeof parsed?.serverErrorCode === 'string' ? parsed.serverErrorCode : null;
 		classifyCloudKitError(topError, res.status);
+		if (topError === 'BAD_REQUEST' || topError === 'LIMIT_EXCEEDED') {
+			throw fail('http', 'iCloud refused the request (HTTP ' + res.status + '); the note is kept',
+				{status: res.status, serverErrorCode: topError, reason: typeof parsed.reason === 'string' ? parsed.reason.slice(0, 200) : ''});
+		}
 		return {status: res.status, body: parsed, serverErrorCode: topError};
 	}
 
@@ -167,14 +240,14 @@ function icloudPlainStore(options, shared = null, area = null) {
 		return file;
 	};
 
-	async function lookupRecord(fullPath, {includeAsset = true} = {}) {
+	async function lookupRecord(fullPath, {includeBytes = true} = {}) {
 		const recordName = await recordNameForPath(fullPath);
-		const desiredKeys = includeAsset ? ['path', 'hash', 'size', 'mtime', 'asset'] : ['path', 'hash', 'size', 'mtime'];
+		const desiredKeys = includeBytes ? ['path', 'hash', 'size', 'mtime', 'data', 'asset'] : ['path', 'hash', 'size', 'mtime'];
 		const {status, body, serverErrorCode} = await ckPost('records/lookup', {
 			zoneID,
 			records: [{recordName}],
 			desiredKeys,
-		}, {safe: true});
+		}, {safe: true, max: includeBytes ? CLOUDKIT_HEAD_JSON_BYTES : CLOUDKIT_SMALL_JSON_BYTES});
 		if (serverErrorCode === 'ZONE_NOT_FOUND' || serverErrorCode === 'NOT_FOUND' || status === 404) {
 			return {zoneMissing: serverErrorCode === 'ZONE_NOT_FOUND', record: null};
 		}
@@ -198,24 +271,58 @@ function icloudPlainStore(options, shared = null, area = null) {
 		}
 		const size = parseSafeInt(fields?.size?.value);
 		if (size > CLOUDKIT_ASSET_MAX_BYTES) refuse('too_large', 'the file exceeds the CloudKit Asset size limit');
-		return {zoneMissing: false, record: item, size, hash: fields.hash.value};
+		return {zoneMissing: false, record: item, recordName, size, hash: fields.hash.value};
+	}
+
+	async function readChunks(recordName, hash, size) {
+		const names = chunkNames(recordName, hash, size), parts = [];
+		for (let at = 0; at < names.length; at += CHUNK_READ_RECORDS) {
+			const batch = names.slice(at, at + CHUNK_READ_RECORDS);
+			const {status, body} = await ckPost('records/lookup', {zoneID, records: batch.map(name => ({recordName: name})), desiredKeys: ['data']},
+				{safe: true, max: CLOUDKIT_JSON_MAX_BYTES});
+			if (status !== 200 || !Array.isArray(body?.records) || body.records.length !== batch.length) {
+				refuse('response', 'icloud sent an unreadable reply while reading a file. try syncing again');
+			}
+			for (const [i, item] of body.records.entries()) {
+				if (item?.recordName !== batch[i] || typeof item.serverErrorCode === 'string') {
+					if (item?.serverErrorCode && item.serverErrorCode !== 'NOT_FOUND') classifyCloudKitError(item.serverErrorCode, status);
+					refuse('response', 'a file changed in icloud while it was read. try syncing again');
+				}
+				parts.push(fromBase64(item.fields?.data?.value ?? ''));
+			}
+		}
+		return parts;
 	}
 
 	async function read(file, {statOnly = false} = {}) {
 		const fullPath = pathOf(file);
-		const found = await lookupRecord(fullPath, {includeAsset: !statOnly});
+		const found = await lookupRecord(fullPath, {includeBytes: !statOnly});
 		if (!found.record) return null;
 		if (statOnly) return {rev: found.record.recordChangeTag, size: found.size, hash: found.hash};
+		const fields = found.record.fields;
+		if (fields?.data !== undefined || fields?.asset?.value?.downloadURL === undefined) {
+			const parts = [fromBase64(fields?.data?.value ?? ''), ...await readChunks(found.recordName, found.hash, found.size)];
+			const bytes = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+			let at = 0; for (const part of parts) { bytes.set(part, at); at += part.length; }
+			if (bytes.length !== found.size || await sha256Hex(bytes) !== found.hash) {
+				refuse('response', 'a file read from icloud did not match what was saved. try syncing again');
+			}
+			return {bytes, rev: found.record.recordChangeTag};
+		}
 		const leaf = fullPath.slice(fullPath.lastIndexOf('/') + 1);
 		const downloadUrl = checkedAssetUrl(found.record.fields?.asset?.value?.downloadURL, leaf);
-		const assetRes = await http.retry(() => http.request(downloadUrl.href, {
-			origin: downloadUrl.origin,
-			method: 'GET',
-			maxBytes: CLOUDKIT_ASSET_MAX_BYTES,
-		}), response => response.status === 429 || response.status >= 500
-			? {error: fail(response.status === 429 ? 'rate' : 'server', 'iCloud asset download is busy; notes are kept', {status: response.status}), delay: retryAfter(response)}
-			: null, true);
-		if (assetRes.status !== 200) refuse('http', 'iCloud did not return the file bytes (HTTP ' + assetRes.status + ')');
+		let downloadStatus;
+		const assetRes = await atStep('asset download', downloadUrl.hostname, async () => {
+			const got = await http.retry(() => http.request(downloadUrl.href, {
+				origin: downloadUrl.origin,
+				method: 'GET',
+				maxBytes: CLOUDKIT_ASSET_MAX_BYTES,
+			}), response => { downloadStatus = response.status; return response.status === 429 || response.status >= 500
+				? {error: fail(response.status === 429 ? 'rate' : 'server', 'iCloud asset download is busy; notes are kept', {status: response.status}), delay: retryAfter(response)}
+				: null; }, true);
+			if (got.status !== 200) throw fail('http', 'iCloud did not return the file bytes (HTTP ' + got.status + ')', {status: got.status});
+			return got;
+		}, () => downloadStatus);
 		if (assetRes.bytes.length !== found.size || await sha256Hex(assetRes.bytes) !== found.hash) {
 			refuse('response', 'a file downloaded from icloud did not match what was saved. try syncing again');
 		}
@@ -244,8 +351,10 @@ function icloudPlainStore(options, shared = null, area = null) {
 		}
 		shared.markZonePresent();
 	}
+	bindEnsure?.(ensureZone);
 
 	async function write(file, bytes, condition) {
+		if (readOnly) refuseWrite();
 		plainBytes(bytes, CLOUDKIT_ASSET_MAX_BYTES);
 		const create = condition.ifAbsent === true;
 		const operationType = create ? 'create' : REV_PATTERN.test(condition.ifRev || '') ? 'replace'
@@ -254,42 +363,35 @@ function icloudPlainStore(options, shared = null, area = null) {
 		else await ensureZone();
 		const fullPath = pathOf(file);
 		const [recordName, fileHash] = await Promise.all([recordNameForPath(fullPath), sha256Hex(bytes)]);
-		const uploadReq = await ckPost('assets/upload', {
-			zoneID,
-			tokens: [{recordName, recordType: RECORD_TYPE, fieldName: 'asset'}],
-		});
-		if (uploadReq.serverErrorCode === 'ZONE_NOT_FOUND') {
-			refuse('connection', 'your icloud sync folder was removed. stop syncing, then connect again.');
+		const before = await lookupRecord(fullPath, {includeBytes: false});
+		if (create ? before.record : !before.record || before.record.recordChangeTag !== condition.ifRev) throw plainConflict();
+		const parts = Array.from({length: chunkCount(bytes.length)}, (_, i) => bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES));
+		const names = chunkNames(recordName, fileHash, bytes.length);
+		for (let at = 0; at < names.length;) {
+			const operations = [];
+			for (let sent = 0; at < names.length && (sent === 0 || sent + parts[at + 1].length <= CHUNK_WRITE_BYTES); at++) {
+				sent += parts[at + 1].length;
+				operations.push({operationType: 'forceReplace', record: {recordName: names[at], recordType: RECORD_TYPE,
+					fields: {data: {value: toBase64(parts[at + 1]), type: 'BYTES'}}}});
+			}
+			const staged = await ckPost('records/modify', {zoneID, operations, desiredKeys: []}, {max: CLOUDKIT_JSON_MAX_BYTES});
+			if (staged.serverErrorCode === 'ZONE_NOT_FOUND') refuse('connection', 'your icloud sync folder was removed. stop syncing, then connect again.');
+			const rows = staged.body?.records;
+			if (staged.status !== 200 || !Array.isArray(rows) || rows.length !== operations.length) {
+				refuse('http', 'iCloud did not confirm part of a file (HTTP ' + staged.status + '); the note is kept');
+			}
+			for (const row of rows) {
+				if (typeof row?.serverErrorCode === 'string') {
+					classifyCloudKitError(row.serverErrorCode, staged.status);
+					throw fail('provider', 'icloud could not save part of that file right now. try syncing again', rowEvidence(row));
+				}
+			}
 		}
-		if (uploadReq.status !== 200 || !Array.isArray(uploadReq.body?.tokens) || uploadReq.body.tokens.length !== 1) {
-			refuse('response', 'icloud did not start the file upload. try syncing again');
-		}
-		const tokenRow = uploadReq.body.tokens[0];
-		if (typeof tokenRow?.serverErrorCode === 'string') {
-			if (tokenRow.serverErrorCode === 'ZONE_NOT_FOUND') refuse('connection', 'your icloud sync folder was removed. stop syncing, then connect again.');
-			classifyCloudKitError(tokenRow.serverErrorCode, uploadReq.status);
-			refuse('provider', 'icloud could not upload that file right now. try syncing again');
-		}
-		const uploadUrl = checkedAssetUrl(tokenRow?.url);
-		const uploaded = await http.request(uploadUrl.href, {
-			origin: uploadUrl.origin,
-			method: 'POST',
-			headers: {},
-			body: bytes,
-			maxBytes: CLOUDKIT_SMALL_JSON_BYTES,
-		});
-		if (uploaded.status === 413 || uploaded.status === 507) {
-			refuse('quota', 'your iCloud storage reached its limit; the note is kept');
-		}
-		if (uploaded.status !== 200 && uploaded.status !== 201) {
-			refuse('http', 'iCloud did not confirm the asset upload (HTTP ' + uploaded.status + '); the note is kept');
-		}
-		const singleFile = jsonBody(uploaded)?.singleFile;
-		if (!singleFile || typeof singleFile !== 'object' || Array.isArray(singleFile)) {
-			refuse('response', 'icloud did not confirm the uploaded file. try syncing again');
-		}
+		const kept = new Set(names);
+		const stale = before.record ? chunkNames(recordName, before.hash, before.size).filter(name => !kept.has(name)) : [];
 		const modified = await ckPost('records/modify', {
 			zoneID,
+			atomic: true,
 			operations: [{
 				operationType,
 				record: {
@@ -301,10 +403,11 @@ function icloudPlainStore(options, shared = null, area = null) {
 						hash: {value: fileHash, type: 'STRING'},
 						size: {value: bytes.length, type: 'INT64'},
 						mtime: {value: clock(), type: 'TIMESTAMP'},
-						asset: {value: singleFile, type: 'ASSET'},
+						data: {value: toBase64(parts[0]), type: 'BYTES'},
 					},
 				},
-			}],
+				desiredKeys: [],
+			}, ...stale.map(name => ({operationType: 'forceDelete', record: {recordName: name, recordType: RECORD_TYPE}}))],
 		});
 		if (modified.serverErrorCode === 'CONFLICT' || modified.serverErrorCode === 'EXISTS' ||
 			(!create && modified.serverErrorCode === 'NOT_FOUND')) {
@@ -313,7 +416,7 @@ function icloudPlainStore(options, shared = null, area = null) {
 		if (modified.serverErrorCode === 'ZONE_NOT_FOUND') {
 			refuse('connection', 'your icloud sync folder was removed. stop syncing, then connect again.');
 		}
-		if (modified.status !== 200 || !Array.isArray(modified.body?.records) || modified.body.records.length !== 1) {
+		if (modified.status !== 200 || !Array.isArray(modified.body?.records) || modified.body.records.length !== 1 + stale.length) {
 			refuse('http', 'iCloud did not confirm the record save (HTTP ' + modified.status + '); the note is kept');
 		}
 		const saved = modified.body.records[0];
@@ -324,7 +427,8 @@ function icloudPlainStore(options, shared = null, area = null) {
 			}
 			if (saved.serverErrorCode === 'ZONE_NOT_FOUND') refuse('connection', 'your icloud sync folder was removed. stop syncing, then connect again.');
 			classifyCloudKitError(saved.serverErrorCode, modified.status);
-			refuse('provider', 'icloud could not save that file right now. try syncing again');
+			const cause = modified.body.records.find(row => typeof row?.serverErrorCode === 'string' && row.serverErrorCode !== 'ATOMIC_ERROR') || saved;
+			throw fail('provider', 'icloud could not save that file right now. try syncing again', rowEvidence(cause));
 		}
 		if (saved?.recordName !== recordName || !REV_PATTERN.test(saved.recordChangeTag || '')) {
 			refuse('response', 'icloud did not return a file version after saving. try syncing again');
@@ -418,7 +522,8 @@ function icloudPlainStore(options, shared = null, area = null) {
 					continue;
 				}
 				if (zoneErr === 'ZONE_NOT_FOUND') {
-					held = Object.assign(new Error('the sync destination changed'), {code: 'connection'});
+					held = readOnly ? Object.assign(new Error(ICLOUD_EMPTY_LINE), {code: 'icloud_empty'})
+						: Object.assign(new Error('the sync destination changed'), {code: 'connection'});
 					throw held;
 				}
 				if (zoneErr) {
@@ -480,6 +585,7 @@ function icloudPlainStore(options, shared = null, area = null) {
 		}
 		async function destinationIdentity({create = false} = {}) {
 			check();
+			if (create && readOnly) refuseWrite();
 			await destination.connect({create});
 			await connect();
 			return Object.freeze({
@@ -544,38 +650,50 @@ function icloudPlainStore(options, shared = null, area = null) {
 					!plainIgnoredName(row.path.slice(relative.length)))
 				.map(({path, rev, size}) => ({name: path.slice(relative.length), rev, size}));
 		},
+		async stat(file) {
+			checkedName(file);
+			await shared.connect();
+			return atStep('records/lookup', API_HOST, () => read(file, {statOnly: true}));
+		},
 		async get(file) {
 			checkedName(file);
 			await shared.connect();
-			return read(file);
+			return atStep('records/lookup', API_HOST, () => read(file));
 		},
 		async put(file, bytes, condition = {}) {
+			if (readOnly) refuseWrite();
 			noteName(file);
 			await shared.connect();
 			shared.destination.beginPass();
-			try { return await write(file, bytes, condition); }
+			try { return await atStep('records/modify', API_HOST, () => write(file, bytes, condition)); }
 			finally { shared.destination.endPass(); }
 		},
 		async remove(file, {ifRev} = {}) {
+			if (readOnly) refuseWrite();
 			noteName(file);
 			await shared.connect();
 			if (!REV_PATTERN.test(ifRev || '')) refuse('conditional', 'a file is removed only at the recordChangeTag last read');
 			shared.destination.beginPass();
-			try {
+			try { return await atStep('records/modify', API_HOST, async () => {
 				await shared.destination.beforeWrite();
 				const fullPath = pathOf(file);
 				const recordName = await recordNameForPath(fullPath);
+				const before = await lookupRecord(fullPath, {includeBytes: false});
+				if (!before.record) return false;
+				if (before.record.recordChangeTag !== ifRev) throw plainConflict();
+				const chunks = chunkNames(recordName, before.hash, before.size);
 				const modified = await ckPost('records/modify', {
 					zoneID,
+					atomic: true,
 					operations: [{
 						operationType: 'delete',
 						record: {recordName, recordType: RECORD_TYPE, recordChangeTag: ifRev},
-					}],
+					}, ...chunks.map(name => ({operationType: 'forceDelete', record: {recordName: name, recordType: RECORD_TYPE}}))],
 				});
 				if (modified.serverErrorCode === 'NOT_FOUND') return false;
 				if (modified.serverErrorCode === 'CONFLICT') throw plainConflict();
 				if (modified.serverErrorCode === 'ZONE_NOT_FOUND') refuse('connection', 'your icloud sync folder was removed. stop syncing, then connect again.');
-				if (modified.status !== 200 || !Array.isArray(modified.body?.records) || modified.body.records.length !== 1) {
+				if (modified.status !== 200 || !Array.isArray(modified.body?.records) || modified.body.records.length !== 1 + chunks.length) {
 					refuse('http', 'iCloud did not confirm the deletion (HTTP ' + modified.status + ')');
 				}
 				const removed = modified.body.records[0];
@@ -590,7 +708,7 @@ function icloudPlainStore(options, shared = null, area = null) {
 					refuse('response', 'icloud did not confirm removing that file. try syncing again');
 				}
 				return true;
-			} finally { shared.destination.endPass(); }
+			}); } finally { shared.destination.endPass(); }
 		},
 	});
 }

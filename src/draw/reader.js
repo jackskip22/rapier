@@ -20,11 +20,12 @@ function _rapierDrawAdoptInspection(resources) {
 	for (const row of resources?.letters || []) globalThis.RapierDrawLetters?.keepLetterGlyph(row.set, row.letter, row.path);
 	for (const row of resources?.stills || []) globalThis.RapierDrawCore?.liquidStillPut(row.key, row.href);
 }
-function _rapierDrawPrimeImageRecipe(imageEl, url, recipe, error, resources) {
+function _rapierDrawPrimeImageRecipe(imageEl, url, recipe, error, resources, ledger = null) {
 	if (!imageEl) return null;
 	_rapierDrawAdoptInspection(resources);
+	if (recipe && ledger) globalThis.RapierDrawCore?._rapierDrawAttachRecipeLedger?.(recipe, ledger);
 	const cached = _rapierDrawRecipeCache.get(imageEl), record = cached?.url === url ? cached : {url, pending: null};
-	Object.assign(record, {recipe: recipe || null, error: error ? Object.assign(new Error(error.message || String(error)), {code: error.code}) : null, ready: true});
+	Object.assign(record, {recipe: recipe || null, ledger: ledger || globalThis.RapierDrawCore?._rapierDrawRecipeLedger?.(recipe) || null, error: error ? Object.assign(new Error(error.message || String(error)), {code: error.code}) : null, ready: true});
 	_rapierDrawRecipeCache.set(imageEl, record);
 	return record;
 }
@@ -33,14 +34,14 @@ function _rapierDrawImageRecipe(imageEl) {
 	const url = _rapierDrawImageDataUrl(imageEl), cached = _rapierDrawRecipeCache.get(imageEl);
 	if (cached?.url === url) return cached;
 	const prepared = globalThis.RapierEmbeddedImages?.cachedDrawing?.(url);
-	if (prepared) return _rapierDrawPrimeImageRecipe(imageEl, url, prepared.recipe, prepared.recipeError, prepared.resources);
+	if (prepared) return _rapierDrawPrimeImageRecipe(imageEl, url, prepared.recipe, prepared.recipeError, prepared.resources, prepared.ledger);
 	const record = {url, recipe: null, error: null, pending: null, ready: false};
 	_rapierDrawRecipeCache.set(imageEl, record);
 	const inspect = globalThis.RapierImageInspection?.inspectDrawing;
 	if (!/^data:image\/svg\+xml(?:;base64)?,/i.test(url || '') || !inspect) return record;
 	record.pending = inspect(url, {kind: 'recipe'}).then(value => {
 		if (!record.ready && _rapierDrawRecipeCache.get(imageEl) === record && _rapierDrawImageDataUrl(imageEl) === url)
-			_rapierDrawPrimeImageRecipe(imageEl, url, value?.recipe, null, value?.resources);
+			_rapierDrawPrimeImageRecipe(imageEl, url, value?.recipe, null, value?.resources, value?.ledger);
 	}, error => {
 		if (!record.ready && _rapierDrawRecipeCache.get(imageEl) === record && _rapierDrawImageDataUrl(imageEl) === url)
 			_rapierDrawPrimeImageRecipe(imageEl, url, null, error);

@@ -114,8 +114,11 @@ export function createPlainKeySession({folder, fetch: fetchFn, device = null, do
 		if (saved) held = {provider: plain.provider, place: plain.place, connectionId: plain.connectionId, typed: typedOf(plain.provider, saved), settings: plainKeySettings(plain.provider, saved)};
 	}
 	async function keep(plain, ticket = epoch) {
-		if (!device || !remember || !held) return;
-		if (!inspected) { await device.read(binding(plain, await identity())); active(ticket); inspected = true; }
+		if (!device || !remember || !held || locked) return;
+		if (!inspected) {
+			const read = await device.read(binding(plain, await identity())); active(ticket); inspected = true; remember = read.enabled;
+			if (!remember || locked) return;
+		}
 		try { active(ticket); await device.keep(binding(plain, await identity()), {settings: held.typed}); active(ticket); }
 		catch (error) { if (error.code === 'cancelled') throw error; throw fail('device', 'this device could not remember the storage key. your notes are kept. try again or turn off remember this device.'); }
 	}
@@ -327,6 +330,7 @@ export function createPlainKeySession({folder, fetch: fetchFn, device = null, do
 		},
 		async setRememberDevice(enabled) {
 			if (!device || device.available === false || typeof device.remember !== 'function' || typeof enabled !== 'boolean') throw fail('device', 'this device cannot remember sync.');
+			if (locked) throw fail('credential', 'type the storage key again to change this.');
 			const plain = await kept(), owned = plain ? binding(plain, await identity()) : null;
 			const {kept: sealed} = await device.remember(owned, enabled); inspected = true; remember = enabled;
 			if (enabled && plain && !sealed) await keep(plain);

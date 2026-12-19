@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {dataImage, decodeDataImageBytes, imageDimensions} from '../images/assets.mjs';
-import {_rapierDrawReadRecipeFromSVGText} from './core.mjs';
+import {_rapierDrawReadRecipeFromSVGText, _rapierDrawRecipeLedger} from './core.mjs';
 import {createPaintPNGCodec} from './paint-png.mjs';
 
 export async function inspectDrawingSource(url, {kind = 'recipe'} = {}) {
@@ -32,5 +32,6 @@ export async function inspectDrawingBytes(bytes, {kind = 'recipe'} = {}) {
 		}
 	}
 	const resources = letters.size || stills.size ? {letters: [...letters.values()], stills: [...stills.values()]} : null;
-	return {recipe, size, ...(resources ? {resources} : {}), ...(kind === 'recipe' ? {} : {text}), ...(paintPixels ? {paintPixels} : {})};
+	const ledger = _rapierDrawRecipeLedger(recipe);
+	return {recipe, size, ...(ledger ? {ledger} : {}), ...(resources ? {resources} : {}), ...(kind === 'recipe' ? {} : {text}), ...(paintPixels ? {paintPixels} : {})};
 }

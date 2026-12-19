@@ -14,7 +14,7 @@ export const OIL_MEDIA = {
 export const OIL_CANVAS = {contact: .12, relief: .2};
 export const OIL_LOOK = {valueJitter: .35, landSpan: .1, settleLen: .65, liftLen: .25, landPile: 0, bodyLight: 3, volumeLight: 2, ridgeFade: .1, bumpRandom: .3, loadVar: .3,
 	gSpread: .6, landBehind: .2, swellLen: .2, swellHair: 1, depSwell: .5, gateSpan: .15, landRound: .7,
-	vFull: 2, vGamma: 1, vMax: 1.5, diffuse: .7, spec: 1, cavity: .6,
+	vFloor: .94, vFull: 2, vGamma: 1, vMax: 1.5, diffuse: .7, spec: 1, cavity: .6,
 	fine: 2.5, fineW: 2.6, fineLen: 140, fineFloor: .35, fineSharp: .22, fineTurn: .3, fineTake: .05, dryStreak: .45, dryLen: .9, wander: .03, wanderLen: 2, lightOver: .75, specRidge: .25, specSheen: .04, grayWet: .4, clumpVar: .25, clumpPx: 10, clumpLoad: .25, landDots: 1.2, dashPx: 9, pickShare: .02, lightKeep: .25, curlWander: 40, curlFlat: .8, hairW: .8, colourK: 4, loadCover: 4, volSat: 1, hairPx: 1.6, pickFade: .95, edgeDots: .08, hairSoft: 1.2,
 	dryTrack: .6, dryReach: 1.35, dryPow: .7, drySoft: .35, dryThin: .2, fleck: .25, fleckPx: 6, fleckShare: .3, hairVal: .3, liftLip: .3, wobPx: .4, wobLen: 30};
 export const OIL_FOOTPRINT = [[-.86, -.12, .07], [-.74, .25, .2], [-.57, .05, .11], [-.27, -.01, .2], [.04, .05, .13], [.02, -.36, .11],
@@ -85,14 +85,14 @@ export function shadeOil(surface, out, box, byte) {
 		const shade = clamp(1 + L.diffuse * (ndl - lz) / Math.max(.2, 1 - lz), .6, 1.06);
 		const cav = clamp(1 - Math.max(0, Hb[k] - H[k]) * .3 * L.cavity, 1 - .28 * L.cavity, 1), crest = clamp((H[k] - Hb[k]) * 1.6) * clamp((Pb[k] - .9) * 10);
 		const v = Vv[k], gloss = (VO && VO[i] >> 7 ? OIL_MEDIA.acrylic.gloss : OIL_MEDIA.oil.gloss) * clamp(v * 2);
-		const n2 = ndh * ndh, n4 = n2 * n2, n8 = n4 * n4;
-		const spec = Math.round(255 * L.spec * gloss * (L.specRidge * n8 * crest + L.specSheen * n8 * Math.sqrt(crest)));
+		const n2 = ndh * ndh, n4 = n2 * n2, n8 = n4 * n4, n16 = n8 * n8, n48 = n16 * n16 * n16;
+		const spec = L.spec * gloss * (1.6 * L.specRidge * n48 * crest + .25 * L.specSheen * n16 * n8 * Math.sqrt(crest));
 		const yp = Math.max(0, .2126 * (D[i * 4] + 1 - a) + .7152 * (D[i * 4 + 1] + 1 - a) + .0722 * (D[i * 4 + 2] + 1 - a));
 		const cr = D[i * 4] + 1 - a, cg2 = D[i * 4 + 1] + 1 - a, cb = D[i * 4 + 2] + 1 - a, dk = clamp((cb - Math.max(cr, cg2)) * 3),
 		 m = 1 - (1 - shade * cav) * (1 - L.lightKeep * yp), d = L.vFull > 0 ? 1 + (Math.max(L.vFloor ?? 0, Math.min(L.vMax, (v / L.vFull) ** L.vGamma)) - 1) * (v > L.vFull ? dk : 1) : 1, q = ((y - box.y0) * ow + (x - box.x0)) * 4;
 		for (let ch = 0; ch < 3; ch++) {
-			const col = D[i * 4 + ch] + 1 - a, t = clamp((d === 1 ? col : col ** d) * m);
-			out[q + ch] = Math.min(255, byte(a >= 1 ? t : clamp(1 - (1 - t) / a)) + spec);
+			const col = D[i * 4 + ch] + 1 - a, t = clamp((d === 1 ? col : col ** d) * m + spec * (.82 + .18 * col));
+			out[q + ch] = byte(a >= 1 ? t : clamp(1 - (1 - t) / a));
 		}
 	}
 }

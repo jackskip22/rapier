@@ -677,7 +677,10 @@ export function Feedback() {
       onChange: event => { setMessage(event.target.value); setProblem(''); }}),
     h('p', {className: 'text-sm text-kumo-subtle'}, WORDS.feedbackHelp),
     problem && h('p', {role: 'alert'}, problem),
-    h('div', {style: line}, h(Button, {variant: 'secondary', onClick: report}, WORDS.feedbackReport)));
+    h('div', {style: line}, h(Button, {variant: 'secondary', onClick: report}, WORDS.feedbackReport)),
+    h('p', {id: 'rapier-feedback-note', className: 'text-sm text-kumo-subtle'},
+      WORDS.feedbackNote.split('github.com/jackskip22')[0],
+      h('a', {href: 'https://github.com/jackskip22', target: '_blank', rel: 'noopener noreferrer', style: {color: 'inherit', textDecoration: 'underline'}}, 'github.com/jackskip22')));
 }
 
 function ImportExport({open, setOpen, ready, refresh, setImportBusy, blocked}) {

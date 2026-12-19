@@ -559,10 +559,13 @@ export function linkRemovalEnd(text, link) {
 }
 
 export function scanLinks(text) {
-	const s = String(text ?? ''), mask = linkMask(s), tags = maskedHtml, defs = collectDefs(s, mask), out = [], media = [];
+	const s = String(text ?? '');
+	if (s.indexOf('[') < 0 && s.indexOf('<') < 0) return [];
+	const start = frontMatterEnd(s);
+	if (s.indexOf('[', start) < 0 && s.indexOf('<', start) < 0) return [];
+	const mask = linkMask(s), tags = maskedHtml, defs = collectDefs(s, mask), out = [], media = [];
 	const usedDef = new Set(), definitionEnds = new Map(defs.ranges.map(row => [row.start, row.end]));
-	let i = 0;
-	if (s[0] === '\uFEFF') i = 1;
+	let i = Math.max(s[0] === '\uFEFF' ? 1 : 0, start);
 	while (i < s.length) {
 		if (tags.has(i)) { const tag = tags.get(i), link = htmlLink(s, tag, media); if (link) out.push(link); i = tag.end; continue; }
 		if (mask[i]) { i++; continue; }
@@ -801,7 +804,7 @@ function resolutionNames(files, aliases) {
 	return {folded, named, tails};
 }
 
-function resolveLinkWithNames(link, {from, files, sourceFiles = false, noteNames = false, aliases} = {}, names = null) {
+function resolveLinkWithNames(link, {from, files, sourceFiles = false, aliases} = {}, names = null) {
 	if (!link) return {unresolved: 'missing'};
 	if (link.unresolvedDecode) return {unresolved: 'entity_decoder_unavailable'};
 	if (link.kind === 'autolink') return {unresolved: 'outside'};
@@ -818,9 +821,9 @@ function resolveLinkWithNames(link, {from, files, sourceFiles = false, noteNames
 	if (asset && !sourceFiles) return {unresolved: 'notNote'};
 	const list = files instanceof Set ? files : new Set(files || []);
 	const wiki = link.kind === 'wikilink' || link.kind === 'embed';
-	const named = wiki || noteNames && !/[\\/]/.test(dest);
+	const named = wiki || (link.kind === 'inline' || link.kind === 'reference') && !link.image;
 	const vaultPath = () => {
-		if (!wiki || /^(?:\.{1,2})(?:[\\/]|$)/.test(dest)) return null;
+		if (!named || !wiki && sourceFiles || /^(?:\.{1,2})(?:[\\/]|$)/.test(dest)) return null;
 		const rootPath = normalizeSourcePath(dest).path;
 		const candidates = unique([rootPath, /\.md$/i.test(rootPath) || asset ? rootPath : rootPath + '.md']);
 		for (const name of candidates) if (list.has(name)) return {file: name, anchor: link.anchor || ''};
@@ -840,9 +843,9 @@ function resolveLinkWithNames(link, {from, files, sourceFiles = false, noteNames
 		}
 		return matches.length === 1 ? {file: matches[0], anchor: link.anchor || ''} : matches.length > 1 ? {unresolved: 'ambiguous'} : null;
 	};
-	if (/[\\/]/.test(dest)) { const target = vaultPath(); if (target) return target; }
+	if (wiki && /[\\/]/.test(dest)) { const target = vaultPath(); if (target) return target; }
 	const want = named
-		? unique([path, /\.md$/i.test(path) ? path : path + '.md'])
+		? unique([path, /\.md$/i.test(path) || asset ? path : path + '.md'])
 		: unique([path]);
 	for (const w of want) if (list.has(w)) return {file: w, anchor: link.anchor || ''};
 	const hits = [];
@@ -853,7 +856,7 @@ function resolveLinkWithNames(link, {from, files, sourceFiles = false, noteNames
 	}
 	if (hits.length === 1) return {file: hits[0], anchor: link.anchor || ''};
 	if (hits.length > 1) return {unresolved: 'ambiguous'};
-	if (!/[\\/]/.test(dest)) { const target = vaultPath(); if (target) return target; }
+	if (!wiki || !/[\\/]/.test(dest)) { const target = vaultPath(); if (target) return target; }
 	if (asset) return {unresolved: 'notNote'};
 	if (named && !/[\\/]/.test(dest) && !/\.md$/i.test(dest)) {
 		const name = dest.normalize('NFC').toLowerCase(), targets = names ? names.named.get(name) || [] : [];
@@ -1237,8 +1240,8 @@ export function escapeRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\
 export function unlinkedMentions(index, texts, file, {titles, minLength = 4} = {}) {
 	const map = asMap(texts);
 	const own = map.get(file) || '';
-	const names = (titles && titles.length ? titles : [noteFileName(own, []).replace(/\.md$/i, '')])
-		.filter(t => t && t.length >= minLength);
+	const names = unique((titles && titles.length ? titles : [noteFileName(own, []).replace(/\.md$/i, '')])
+		.filter(t => t && t.length >= minLength));
 	const hits = [];
 	if (!names.length) return hits;
 	const patterns = names.map(title => new RegExp('(?<![\\p{L}\\p{N}_])' + escapeRe(title) + '(?![\\p{L}\\p{N}_])', 'gu'));
@@ -1249,7 +1252,7 @@ export function unlinkedMentions(index, texts, file, {titles, minLength = 4} = {
 		const covered = (pos, len) => {
 			mask ||= linkMask(src);
 			for (let k = 0; k < len; k++) if (mask[pos + k]) return true;
-			for (const L of links) if (pos < L.end && pos + len > L.start) return true;
+			for (const L of links) if (pos < L.end && pos + len > L.start || L.definition && pos < L.definition.end && pos + len > L.definition.start) return true;
 			return false;
 		};
 		for (const re of patterns) {

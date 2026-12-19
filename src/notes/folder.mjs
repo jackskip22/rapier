@@ -2,12 +2,13 @@ import {cloneJSON, equalJSON, equalJSONFields, inheritJSON, inheritJSONField} fr
 import {deleteIdleScratch} from './delete-intent.mjs';
 import {encodeImportReceipt, isImportReceiptFile, importReceiptMembers} from './import-storage.mjs';
 import {mapImportBatch} from './import-concurrency.mjs';
-import {createOwner, OWNER_JOURNAL_FILE} from './owner.mjs';
+import {createOwner, OWNER_JOURNAL_FILE, isStagingFile} from './owner.mjs';
 import {SYNC_STATE_FILE, readSyncStateBytes, syncStateWrite, decodeSyncState, encodeSyncState} from './sync-state.mjs';
 import {createRecordings} from './recording.mjs';
 import {planAttachment, rewriteAttachmentNames, attachmentIntake, attachmentsOf, attachmentLine, ATTACHMENT_MAX_BYTES} from './attachments.mjs';
 import {exactBytes, sha256, storedFileDigest, checkByteAbort, blobByteChunks, digestByteChunks} from './integrity.mjs';
-import {NOTES_INDEX_FILE, isNoteFile, isMarkdownNote, isCodeFile, codeFileName, isAttachmentName, attachmentFileName, reconcile, noteFileName, admitIdentities, parseIndex, serializeIndex, addSection, isBuiltinSectionName, setCollapsed, orderAfter, noteControlValues, setNoteControls, noteControlGroups, noteControlsSnapshot, stampNoteControls, NOTE_CONTROL_GROUPS} from './model.mjs';
+import {NOTES_INDEX_FILE, isNoteFile, isMarkdownNote, isCodeFile, codeFileName, isAttachmentName, attachmentFileName, reconcile, noteFileName, admitIdentities, parseIndex, serializeIndex, addSection, admitSection, isBuiltinSectionName, setCollapsed, orderAfter, noteControlValues, setNoteControls, noteControlGroups, noteControlsSnapshot, stampNoteControls, NOTE_CONTROL_GROUPS} from './model.mjs';
+import {cardPropertiesOf, setCardProperties} from './frontmatter.mjs';
 import {recoverTrash, runTrash, markTrashed, reviveTrashed, deletionRefusal, syncHistoryReferences, createHistoryReferenceClient} from './trash.mjs';
 import {buildLinkIndex, resolveLinkIndex, renameLinks, renameFiles, scanLinks} from './links.mjs';
 const leafFilename = f => typeof f === 'string' && f.includes('/') ? f.slice(f.lastIndexOf('/') + 1) : f;
@@ -102,6 +103,70 @@ function inverseMediaRelocations(expected, actual) {
 	return result;
 }
 const reserved = new Set(['deleteOwner', 'deleteCheckpoint', 'folderGeneration', 'folderDeviceId', 'ownerNotice', 'transaction', 'noteCounters', 'deletions', 'tombstones', 'assetTombstones', 'assetRevivals', 'missingFiles', 'imports']);
+
+function applyCardFromText(index, file, text, {priorText = null, explicitExtra = null, authoritative = false} = {}) {
+	if (!isMarkdownNote(file) || typeof text !== 'string' || !index.notes[file]) return {index, changed: false};
+	const card = cardPropertiesOf(text);
+	if (!authoritative && priorText === null && !card.hasAny) return {index, changed: false};
+	const prior = priorText === null ? null : cardPropertiesOf(priorText);
+	let next = index, entry = next.notes[file], changed = false;
+	const own = key => explicitExtra && Object.hasOwn(explicitExtra, key);
+	const mut = () => {
+		if (entry === index.notes[file]) {
+			entry = inheritJSON({...entry}, entry);
+			next = inheritJSON({...next, notes: inheritJSON({...next.notes, [file]: entry}, next.notes)}, next);
+		}
+		changed = true;
+	};
+	if (authoritative || (prior ? card.pin !== prior.pin : card.pin !== undefined && !own('pinned'))) {
+		const want = card.pin === true;
+		if (entry.pinned !== want) { mut(); entry.pinned = want; }
+	}
+	if (authoritative || (prior ? card.color !== prior.color : card.color !== undefined && !own('colour'))) {
+		const want = card.color || '';
+		if ((entry.colour || '') !== want) { mut(); entry.colour = want; }
+	}
+	if (authoritative || (prior ? card.archive !== prior.archive : card.archive !== undefined && !own('archived'))) {
+		const want = card.archive === true;
+		if (entry.archived !== want) {
+			mut(); entry.archived = want;
+			if (want) { entry.trashed = false; delete entry.trashedAt; delete entry.trashDigest; delete entry.trashRevision; }
+		}
+	}
+	const checkSection = authoritative ? (card.section !== undefined || !file.includes('/')) : (prior ? card.section !== prior.section : card.section !== undefined && !own('category'));
+	if (checkSection) {
+		const raw = card.section || '';
+		if (raw) {
+			const admitted = admitSection(next, raw);
+			if (admitted.name && (admitted.added || (entry.category || '') !== admitted.name)) {
+				next = admitted.index;
+				if (entry === index.notes[file]) entry = inheritJSON({...entry}, entry);
+				entry.category = admitted.name;
+				next = inheritJSON({...next, notes: inheritJSON({...next.notes, [file]: entry}, next.notes)}, next);
+				changed = true;
+			}
+		} else if (entry.category) {
+			mut(); entry.category = '';
+		}
+	}
+	if (authoritative ? Boolean(card.order) : (prior ? (card.order !== prior.order && Boolean(card.order)) : (Boolean(card.order) && !own('order')))) {
+		if (entry.order !== card.order) { mut(); entry.order = card.order; }
+	}
+	return {index: next, changed};
+}
+
+function projectEntryToText(text, beforeEntry, afterEntry) {
+	if (typeof text !== 'string' || !afterEntry) return text;
+	const priorCard = cardPropertiesOf(text);
+	const orderChanged = Boolean(beforeEntry && beforeEntry.order && afterEntry.order && beforeEntry.order !== afterEntry.order);
+	return setCardProperties(text, {
+		pin: afterEntry.pinned === true,
+		color: afterEntry.colour || '',
+		section: afterEntry.category || '',
+		archive: afterEntry.archived === true,
+		...((orderChanged || priorCard.order !== undefined) && afterEntry.order ? {order: afterEntry.order} : {}),
+	});
+}
 
 export function applyMetadata(base, wanted, fresh) {
 	const out = copy(fresh);
@@ -209,6 +274,7 @@ export async function planFolderRename({index, files, bodies}, {file, id, expect
 export function createFolder({store, scope = 'notes', locks, channel, shared = true, timeoutMs = 1500, onInvalidate, onPending, admissionGuard, keep = null, clock = Date.now, namespace = () => crypto.randomUUID().replace(/-/g, '')} = {}) {
 	const isShared = () => typeof shared === 'function' ? !!shared() : !!shared;
 	let deviceId = '';
+	const vaultSeenRevs = new Map();
 	const identify = index => {
 		const previous = index.folderDeviceId;
 		deviceId = index.folderDeviceId || namespace();
@@ -220,14 +286,42 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		const repaired = await recoverTrash({...args, clock, keep: file => owner.keepDeletion(file)});
 		const listing = await store.list();
 		const names = [...new Set([...Object.keys(repaired.index.notes), ...listing.filter(isNoteFile)])];
-		const fixed = reconcile(repaired.index, names), index = fixed.index;
+		const fixed = reconcile(repaired.index, names);
+		let index = fixed.index, frontMatterChanged = false;
+		const addedSet = new Set(fixed.added);
+		for (const file of fixed.added) if (isMarkdownNote(file)) {
+			const bytes = await store.read(file);
+			if (!bytes) continue;
+			let text = null; try { text = decode(bytes); } catch (_) {}
+			if (text !== null) {
+				const applied = applyCardFromText(index, file, text);
+				if (applied.changed) { index = applied.index; frontMatterChanged = true; }
+			}
+			if (store.externalVault) vaultSeenRevs.set(file, 'sha256:' + await sha256(bytes));
+		}
+		if (store.externalVault) {
+			for (const [file, entry] of Object.entries(index.notes)) {
+				if (addedSet.has(file) || entry?.trashed || !isMarkdownNote(file)) continue;
+				const bytes = await store.read(file);
+				if (!bytes) continue;
+				const rev = 'sha256:' + await sha256(bytes);
+				if (vaultSeenRevs.get(file) !== rev && entry.revision !== rev) {
+					let text = null; try { text = decode(bytes); } catch (_) {}
+					if (text !== null) {
+						const applied = applyCardFromText(index, file, text, {authoritative: true});
+						if (applied.changed) { index = applied.index; frontMatterChanged = true; }
+					}
+				}
+				vaultSeenRevs.set(file, rev);
+			}
+		}
 		let ranks = false;
 		for (const [file, entry] of Object.entries(index.notes)) {
 			if (!entry.id) index.notes[file] = inheritJSON({...entry}, entry);
 			if (entry.order !== repaired.index.notes[file]?.order) ranks = true;
 		}
 		const identities = identify(index);
-		if (fixed.added.length || ranks || identities) return args.commitIndex(index, {kind: 'identity', reconcileFiles: true});
+		if (fixed.added.length || ranks || identities || frontMatterChanged) return args.commitIndex(index, {kind: 'identity', reconcileFiles: true});
 		return {index, listing};
 	}});
 	const inputReceipts = new Map();
@@ -255,14 +349,15 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		try { return await job(lease); } finally { await lease.release(); }
 	});
 	const owned = (job, options) => underLease(async lease => job(lease, await lease.read()), options);
-	const createEntry = (index, name, extra = {}) => {
-		const next = reconcile(index, [...Object.keys(index.notes), name]).index;
+	const createEntry = (index, name, extra = {}, text = null) => {
+		let next = reconcile(index, [...Object.keys(index.notes), name]).index;
 		const merged = inheritJSON({...next.notes[name], ...extra}, next.notes[name], extra);
 		if (merged.pulledFrom && typeof merged.pulledFrom === 'object') {
 			if (!Object.hasOwn(merged.pulledFrom, 'order')) merged.pulledFrom = {...merged.pulledFrom, order: merged.order || ''};
 			if (merged.category && !Object.hasOwn(merged.pulledFrom, 'category')) merged.pulledFrom = {...merged.pulledFrom, category: merged.category};
 		}
 		next.notes[name] = merged;
+		if (typeof text === 'string') next = applyCardFromText(next, name, text, {explicitExtra: extra}).index;
 		const arrived = typeof extra.id === 'string' && extra.id && !Object.entries(next.notes).some(([other, entry]) => other !== name && entry.id === extra.id);
 		if (!arrived) delete next.notes[name].id;
 		identify(next);
@@ -273,7 +368,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		let last = '';
 		for (const [file, entry] of Object.entries(scanned.notes)) if (!fresh.has(file)) { notes[file] = entry; if (entry.order > last) last = entry.order; }
 		const held = new Set(Object.values(notes).map(entry => entry.id).filter(Boolean));
-		for (const {name, extra = {}} of rows) {
+		for (const {name, text = null, extra = {}} of rows) {
 			const entry = inheritJSON({...scanned.notes[name], order: orderAfter(last), ...extra}, scanned.notes[name], extra);
 			if (entry.pulledFrom && typeof entry.pulledFrom === 'object') {
 				if (!Object.hasOwn(entry.pulledFrom, 'order')) entry.pulledFrom = {...entry.pulledFrom, order: entry.order || ''};
@@ -283,7 +378,8 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			if (entry.order > last) last = entry.order;
 			notes[name] = entry;
 		}
-		const next = inheritJSON({...scanned, notes}, scanned);
+		let next = inheritJSON({...scanned, notes}, scanned);
+		for (const {name, text = null, extra = {}} of rows) if (typeof text === 'string') next = applyCardFromText(next, name, text, {explicitExtra: extra}).index;
 		identify(next);
 		return next;
 	};
@@ -331,16 +427,62 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		deviceId = renewed;
 		return snapshot;
 	});
-	const metadata = (base, wanted, {touches = [], guard} = {}) => tracked(() => owner.transact(scope, ({index}) => {
+	const checkMetadataTouches = (base, wanted, index, touches) => {
 		for (const row of touches) {
 			const file = Object.keys(base.notes).find(file => base.notes[file].id === row.id);
 			if (!file || index.notes[file]?.id !== row.id || wanted.notes[file]?.id !== row.id) throw fail('changed', 'This note moved before its choice was saved.');
 			const before = noteControlGroups(base.notes[file]), after = noteControlGroups(wanted.notes[file]), fresh = noteControlGroups(index.notes[file]);
 			for (const group of row.groups) if (canonicalJSON(fresh[group]) !== canonicalJSON(before[group]) && canonicalJSON(fresh[group]) !== canonicalJSON(after[group])) throw fail('changed', 'This choice changed in another page. Open the cards again.');
 		}
-		return {kind: 'metadata', index: applyMetadata(base, wanted, index), controlTouches: touches};
-	}, {admissionGuard: guard}));
-	const controls = ({file, id, fields, expected, undo}, {signal, app = false, guard = () => {}, canonical, sourceGuard, sourceInverseGuard, inverseGuard} = {}) => underLease(async lease => {
+	};
+	const metadata = (base, wanted, {touches = [], guard, writeFrontMatter, skipFiles = null} = {}) => {
+		if (!(writeFrontMatter ?? Boolean(store.externalVault))) {
+			return tracked(() => owner.transact(scope, ({index}) => {
+				checkMetadataTouches(base, wanted, index, touches);
+				return {kind: 'metadata', index: applyMetadata(base, wanted, index), controlTouches: touches};
+			}, {admissionGuard: guard}));
+		}
+		return underLease(async lease => {
+			const rewrittenTexts = {};
+			const snapshot = await lease.transact(async ({index, readBodies}) => {
+				checkMetadataTouches(base, wanted, index, touches);
+				let next = applyMetadata(base, wanted, index);
+				const skip = skipFiles ? new Set(skipFiles) : null;
+				const changedFiles = Object.keys(next.notes).filter(file => {
+					if (!isMarkdownNote(file) || skip?.has(file)) return false;
+					const b = index.notes[file], a = next.notes[file];
+					if (!b || !a || a.trashed) return false;
+					return (b.pinned === true) !== (a.pinned === true) || (b.colour || '') !== (a.colour || '') ||
+						(b.category || '') !== (a.category || '') || (b.archived === true) !== (a.archived === true) ||
+						(b.order || '') !== (a.order || '');
+				});
+				if (!changedFiles.length) return {kind: 'metadata', index: next, controlTouches: touches};
+				const bodies = await readBodies(changedFiles), writes = [], canonical = [], now = clock();
+				for (const file of changedFiles) {
+					const priorBytes = bodies.get(file);
+					if (!priorBytes) continue;
+					let priorText; try { priorText = decode(priorBytes); } catch (_) { continue; }
+					const nextText = projectEntryToText(priorText, index.notes[file], next.notes[file]);
+					if (nextText === priorText) continue;
+					rewrittenTexts[file] = nextText;
+					const priorDigest = await sha256(priorBytes), nextBytes = exactBytes(nextText), nextDigest = await sha256(nextBytes);
+					const entry = next.notes[file], mPath = 'history/' + manifestName(entry.id);
+					if (entry.canonicalHistory && await store.read(mPath) != null) {
+						const planned = await planCanonicalChange(next, {file, current: priorText, next: nextText, operation: 'notes.controls', now});
+						writes.push({file, bytes: nextBytes, expectedDigest: priorDigest}, ...planned.writes);
+						canonical.push(...planned.canonical);
+					} else {
+						next.notes[file] = inheritJSON({...entry, revision: 'sha256:' + nextDigest, modified: now}, entry);
+						writes.push({file, bytes: nextBytes, expectedDigest: priorDigest});
+					}
+					if (store.externalVault) vaultSeenRevs.set(file, 'sha256:' + nextDigest);
+				}
+				return {kind: 'metadata', index: next, controlTouches: touches, ...(writes.length ? {writes} : {}), ...(canonical.length ? {canonical} : {})};
+			}, {admissionGuard: guard});
+			return Object.keys(rewrittenTexts).length ? {...snapshot, rewrittenTexts} : snapshot;
+		});
+	};
+	const controls = ({file, id, fields, expected, undo}, {signal, app = false, guard = () => {}, canonical, sourceGuard, sourceInverseGuard, inverseGuard, writeFrontMatter} = {}) => underLease(async lease => {
 		const active = () => { checkByteAbort(signal); guard(); };
 		const history = createHistoryPreparation({signal});
 		await prepareMutation(active);
@@ -409,6 +551,9 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				const planned = setNoteControls(index, file, fields, {text: priorText, app});
 				index = planned.index; nextText = planned.text;
 			}
+			if ((writeFrontMatter ?? Boolean(store.externalVault)) && isMarkdownNote(file) && !index.notes[file].trashed) {
+				nextText = projectEntryToText(nextText, previousEntry, index.notes[file]);
+			}
 			if (nextText !== priorText) await sourceGuard?.(priorText, nextText); active();
 			const values = noteControlValues(index, file, nextText), changed = {}, previous = {};
 			for (const name of Object.keys(values)) if (!eq(beforeValues[name], values[name])) { changed[name] = values[name]; previous[name] = beforeValues[name]; }
@@ -416,7 +561,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			if (exactBytes(JSON.stringify({changed, previous})).length > 8192) throw fail('notes_receipt_too_large', 'These choices cannot fit an exact change receipt. Change fewer fields.');
 			const content = await sha256(nextText); active();
 			if (index.notes[file].trashed && (!previousEntry.trashed || nextText !== priorText)) index = markTrashed(index, file, {digest: content, now});
-			if (nextText !== priorText) index.notes[file] = inheritJSON({...index.notes[file], revision: 'sha256:' + content, modified: now}, index.notes[file]);
+			if (nextText !== priorText) { index.notes[file] = inheritJSON({...index.notes[file], revision: 'sha256:' + content, modified: now}, index.notes[file]); if (store.externalVault) vaultSeenRevs.set(file, 'sha256:' + content); }
 			const path = manifestName(id); await loadPast();
 			appended ||= await history.appendCanonical(past, {text: nextText, ...context, requestDigest}); active();
 			stampNoteControls(previousEntry, index.notes[file], (index.folderGeneration || 0) + 1);
@@ -494,8 +639,13 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		const appended = appendCanonical(proved.manifest, {text: next, metadata: proved.metadata, author: canonicalAuthor(), operation, now,
 			...(wholeReferences ? {spans: source => scanLinks(source).flatMap(row => row.definition
 				? [[row.start, row.end], [row.definition.start, row.definition.end]] : [[row.start, row.end]])} : {})});
-		const source = exactBytes(appended.text ?? next);
-		index.notes[file] = inheritJSON({...entry, revision: 'sha256:' + await sha256(source), modified: now, canonicalHistory: appended.ledger.sha256}, entry);
+		const source = exactBytes(appended.text ?? next), nextSha = await sha256(source);
+		if (operation !== 'notes.controls') {
+			const applied = applyCardFromText(index, file, appended.text ?? next, {priorText: current});
+			if (applied.changed) { index.sections = applied.index.sections; index.notes[file] = applied.index.notes[file]; }
+		}
+		index.notes[file] = inheritJSON({...index.notes[file], revision: 'sha256:' + nextSha, modified: now, canonicalHistory: appended.ledger.sha256}, index.notes[file]);
+		if (store.externalVault) vaultSeenRevs.set(file, 'sha256:' + nextSha);
 		const writes = await canonicalWrites(appended.manifest, {file, text: next, entry: index.notes[file], prior, now, reason: 'merge'});
 		return {writes, canonical: [canonicalProof(file, entry.id, appended.ledger)]};
 	};
@@ -595,19 +745,22 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				return {index};
 			}
 			file = available(wanted, text, files);
-			const now = clock(), next = createEntry(media ? reviveMedia(index, media.path, media.digest) : index, file, inheritJSON({created: now, modified: now, ...extra, ...(request ? {createdByRequest: request} : {})}, extra));
+			const now = clock(), next = createEntry(media ? reviveMedia(index, media.path, media.digest) : index, file, inheritJSON({created: now, modified: now, ...extra, ...(request ? {createdByRequest: request} : {})}, extra), text);
+			if (store.externalVault && isMarkdownNote(file)) text = projectEntryToText(text, {order: extra.order ? '' : next.notes[file].order}, next.notes[file]);
 			const id = next.notes[file].id, manifest = freshCanonical(parseManifest(null, {noteId: id, now}), {filename: leafFilename(file), docKind: isCodeFile(file) ? 'code' : 'markdown'});
 			result = appendCanonical(manifest, {text, ...context, requestDigest});
+			const createdSha = await sha256(text);
 			next.notes[file].canonicalHistory = result.ledger.sha256;
-			next.notes[file].revision = 'sha256:' + await sha256(text);
+			next.notes[file].revision = 'sha256:' + createdSha;
+			if (store.externalVault) vaultSeenRevs.set(file, 'sha256:' + createdSha);
 			const writes = await canonicalWrites(result.manifest, {file, text, entry: next.notes[file], prior: null, now});
 			await active();
 			return {kind: 'canonical-create', index: next, writes: [{file, bytes: exactBytes(text), createOnly: true}, ...writes], canonical: [canonicalProof(file, id, result.ledger)]};
-		}), {admissionGuard: () => prepareMutation(active)});
+		}), {admissionGuard: () => prepareMutation(active), ordinaryCreate: !request && !media});
 		const proved = await readCanonicalOwned(lease, {file, id: snapshot.index.notes[file]?.id, checkpoint: true});
 		return {...snapshot, file, id: proved.id, text: proved.text, digest: proved.digest, ledger: proved.ledger, act: result.act, replayed: !!result.replayed};
 	};
-	const create = (text, wanted, extra = {}, request, options) => owned(lease => createOwned(lease, text, wanted, extra, request, null, options));
+	const create = (text, wanted, extra = {}, request, options) => underLease(lease => createOwned(lease, text, wanted, extra, request, null, options));
 	const createPulledBatch = (items, options = {}) => owned(async lease => {
 		if (!Array.isArray(items) || !items.length) return lease.read();
 		const active = async () => { checkByteAbort(options.signal); await options.guard?.(); checkByteAbort(options.signal); };
@@ -660,7 +813,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			if (proved.ledger.sha256 !== entry.canonicalHistory) throw fail('notes_history_unavailable', 'The note in Trash does not prove its history.');
 			const retained = appendCanonical(proved.manifest, {text: current, metadata: {...proved.metadata, filename: leafFilename(kept)}, author: canonicalAuthor(), operation: 'notes.rename.links', now});
 			index.notes[kept] = inheritJSON({...entry, canonicalHistory: retained.ledger.sha256}, entry); delete index.notes[file];
-			const next = createEntry(index, file, {created: now, modified: now}), freshId = next.notes[file].id;
+			const next = createEntry(index, file, {created: now, modified: now}, text), freshId = next.notes[file].id;
 			const arrived = appendCanonical(freshCanonical(parseManifest(null, {noteId: freshId, now}), {filename: leafFilename(file), docKind: isCodeFile(file) ? 'code' : 'markdown'}),
 				{text, author: canonicalAuthor(), operation: 'notes.sync.pull', now});
 			next.notes[file].canonicalHistory = arrived.ledger.sha256; next.notes[file].revision = 'sha256:' + await sha256(exactBytes(text));
@@ -724,7 +877,9 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			await prepareMutation(active);
 			const admitted = Array.isArray(expectedDigest) ? expectedDigest : [expectedDigest];
 			const expectedLedgers = expectedLedger == null ? [] : Array.isArray(expectedLedger) ? expectedLedger : [expectedLedger];
+			const askedId = id, askedText = text;
 			const snapshot = await lease.transact(({index, files, readBodies}) => prepareMutation(async () => {
+				id = askedId; text = askedText; destination = undefined; result = undefined; targetIndex = undefined; inputReceipt = undefined; copied = false;
 				await active();
 				const matches = id ? Object.keys(index.notes).filter(name => index.notes[name].id === id) : [];
 				const found = matches.length === 1 ? matches[0] : !id && index.notes[file] ? file : null;
@@ -789,7 +944,9 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				await options.sourceGuard?.(proved.text, text, proved.metadata); await active();
 				const source = await history.source(text), nextDigest = source.hash, now = clock();
 				if (index.notes[destination].trashed) index = reviveTrashed(index, destination, nextDigest);
+				index = applyCardFromText(index, destination, text, {priorText: proved.text}).index;
 				index.notes[destination] = inheritJSON({...index.notes[destination], revision: 'sha256:' + nextDigest, modified: now, canonicalHistory: result.ledger.sha256}, index.notes[destination]);
+				if (store.externalVault) vaultSeenRevs.set(destination, 'sha256:' + nextDigest);
 				const writes = await canonicalWrites(result.manifest, {file: destination, text, entry: index.notes[destination], prior, now, reason: options.reason || 'save', restoredFrom: options.restoredFrom, history});
 				await active();
 				return {kind: 'canonical-save', index, writes: [{file: destination, bytes: source.bytes, expectedDigest: actual}, ...writes], canonical: [canonicalProof(destination, id, result.ledger)], historyPreparation: history};
@@ -837,6 +994,42 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		if (snapshot.dropped?.length) throw fail('notes_changed', 'The note history changed before its checkpoint could be recorded.');
 		await readCanonicalOwned(lease, {file, id, checkpoint: true}, history);
 		return {...snapshot, version: recorded.version, unchanged: recorded.unchanged};
+	});
+	const writeHistory = (path, value, options) => {
+		const bytes = exactBytes(value);
+		return underLease(lease => lease.writeHistory(path, bytes, options));
+	};
+	const restoreHistory = (files = []) => underLease(async lease => {
+		admissionGuard?.();
+		let pastKept = 0, pastFailed = 0, unplaced = 0, pastWhy = '', pastObjectsFailed = 0;
+		const created = [];
+		const writePast = async (past, bytes) => {
+			if (await lease.writeHistory(past, bytes, {immutable: true}))
+				created.push({file: 'history/' + past, bytes, actual: await store.read('history/' + past)});
+		};
+		for (const file of files) {
+			if (/^(?:imports\/[^/\\]+\.json|attachments\/[^/\\]+|audio\/.+|thumbs\/[^/\\]+)$/.test(file?.name || '') && file.bytes) continue;
+			const past = /^history\/((?:texts|blobs|manifests)\/[^/]+)$/.exec(file?.name || '')?.[1];
+			if (isNoteFile(file?.sourcePath)) continue;
+			if (!past || !file.bytes) { if (file?.name) unplaced++; continue; }
+			try {
+				if (past.startsWith('manifests/')) {
+					const noteId = /^manifests\/(.+)\.json$/.exec(past)?.[1]?.replace('!', ':');
+					if (await store.read('history/' + past) != null) { pastKept++; continue; }
+					const restored = parseManifest(file.bytes, {noteId, now: clock()});
+					const checked = new Set();
+					for (const version of restored.versions) if (!checked.has(version.hash)) {
+						await materialize(restored, version.id, name => store.read('history/' + name));
+						checked.add(version.hash);
+					}
+				}
+				await writePast(past, file.bytes);
+			} catch (error) {
+				if (past.startsWith('manifests/')) pastFailed++; else pastObjectsFailed++;
+				pastWhy = pastWhy || String(error?.message || error);
+			}
+		}
+		return {pastKept, pastFailed, unplaced, pastWhy, pastObjectsFailed, created};
 	});
 	const historyInventory = async (includeBytes = false, index) => {
 		index ||= (await owner.read(scope)).index;
@@ -1148,11 +1341,11 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		}
 		const checked = new Map(), owners = new Map();
 		for (const name of Object.keys(before.index.notes)) if (!owners.has(before.index.notes[name].id)) owners.set(before.index.notes[name].id, name);
-		for (const leaf of (await store.list('history/manifests')).filter(name => !/^\..*\.tmp$/.test(name)).sort()) {
+		for (const leaf of (await store.list('history/manifests')).filter(name => !isStagingFile(name)).sort()) {
 			checkByteAbort(signal);
 			const id = leaf.replace(/\.json$/, '').replace('!', ':'); let manifest;
 			try {
-				if (manifestName(id) !== 'manifests/' + leaf) throw new Error('unrecognised manifest name');
+				if (manifestName(id) !== 'manifests/' + leaf) throw new Error('unrecognized manifest name');
 				const raw = await store.read('history/manifests/' + leaf); if (raw === null) throw new Error('missing manifest');
 				manifest = parseManifest(raw, {noteId: id, now: clock()});
 			} catch (error) { throw fail('unreadable', 'Retained history ' + leaf + ' could not be checked. No file was deleted.'); }
@@ -1423,21 +1616,28 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				const entry = inheritJSON({...index.notes[note.file]}, index.notes[note.file]), id = entry.id, path = 'history/' + manifestName(id);
 				const prior = writes.get(path)?.bytes || await store.read(path), now = clock();
 				let text; try { text = decode(writes.get(note.file).bytes); } catch (_) { return null; }
-				let manifest, ledger;
+				let manifest, ledger = null, sameRestored = false;
 				if (prior != null) {
-					manifest = historyPreparation.parseManifest(prior, {noteId: id, now}); ledger = historyPreparation.readCanonical(manifest, text).ledger;
+					manifest = historyPreparation.parseManifest(prior, {noteId: id, now});
+					if (manifest.canonical !== null) ledger = historyPreparation.readCanonical(manifest, text).ledger;
+					else if (entry.canonicalHistory) throw fail('notes_history_unavailable', 'The imported note is missing its canonical history.');
+					if (manifest.file === note.file && manifest.current !== null) {
+						const currentText = (await historyPreparation.materialize(manifest, manifest.current, name => store.read('history/' + name))).text;
+						sameRestored = currentText === text;
+					}
 				} else {
 					if (entry.canonicalHistory) throw fail('notes_history_unavailable', 'The imported note is missing its canonical history.');
 					manifest = historyPreparation.freshCanonical(historyPreparation.parseManifest(null, {noteId: id, now}), {filename: leafFilename(note.file), docKind: isCodeFile(note.file) ? 'code' : 'markdown'});
 					const created = await historyPreparation.appendCanonical(manifest, {text, author: canonicalAuthor(), operation: 'notes.import', now});
 					manifest = created.manifest; ledger = created.ledger;
 				}
-				entry.canonicalHistory = ledger.sha256; entry.revision = 'sha256:' + await sha256(text);
-				if (entry.trashed && !note.exactBackup) {
+				if (ledger) entry.canonicalHistory = ledger.sha256;
+				entry.revision = 'sha256:' + await sha256(text);
+				if (entry.trashed && !note.exactBackup && prior == null) {
 					Object.assign(entry, markTrashed({notes: {[note.file]: entry}}, note.file, {digest: entry.revision.slice(7), now: entry.trashedAt ?? now}).notes[note.file]);
 				}
-				const history = await canonicalWrites(manifest, {file: note.file, text, entry, prior, now, reason: 'import', history: historyPreparation});
-				return {note, entry, history, proof: canonicalProof(note.file, id, ledger)};
+				const history = sameRestored ? [] : await canonicalWrites(manifest, {file: note.file, text, entry, prior, now, reason: 'import', history: historyPreparation});
+				return {note, entry, history, proof: ledger ? canonicalProof(note.file, id, ledger) : null};
 			});
 			for (const preparedNote of prepared) {
 				if (!preparedNote) continue;
@@ -1448,7 +1648,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 					historyTargets.set(row.file, row);
 					if (row.expectedDigest === null) createdHistory.set(row.file, row);
 				}
-				canonical.push(proof);
+				if (proof) canonical.push(proof);
 			}
 
 			for (const section of result.sectionsAdded || []) {
@@ -1532,11 +1732,11 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			});
 		}
 		const refs = record.createdFiles?.length ? await scanReferences(before) : null, removes = [], kept = [], shared = new Set();
-		for (const leaf of (await store.list('history/manifests')).filter(name => name.endsWith('.json') && !name.startsWith('.'))) {
+		for (const leaf of (await store.list('history/manifests')).filter(name => !isStagingFile(name))) {
 			const bytes = await store.read('history/manifests/' + leaf);
 			if (bytes == null) throw fail('changed', 'Retained history changed during import undo. Its files were kept.');
 			let manifest;
-			try { manifest = parseManifest(bytes, {noteId: leaf.replace(/\.json$/, '').replace('!', ':'), now: clock()}); }
+			try { const id = leaf.replace(/\.json$/, '').replace('!', ':'); if (manifestName(id) !== 'manifests/' + leaf) throw new Error('unrecognized manifest name'); manifest = parseManifest(bytes, {noteId: id, now: clock()}); }
 			catch (_) { throw fail('unreadable', 'Retained history could not be verified during import undo. Its files were kept.'); }
 			for (const [hash, object] of Object.entries(manifest.objects)) { shared.add(hash); for (const blob of object.blobs) shared.add(blob.hash); }
 		}
@@ -1675,11 +1875,11 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			if (from && to && from !== to) pairs.push([from, to]);
 		}
 		if (!pairs.length) return lease.read();
-		for (const [from] of pairs) {
-			const snap = await lease.read();
-			if (snap.index.notes[from]?.id) {
-				try { await readCanonicalOwned(lease, {file: from, id: snap.index.notes[from].id}); }
-				catch (err) { if (err?.code === 'notes_history_unavailable') await admitHistory(lease, {file: from, id: snap.index.notes[from].id}); else throw err; }
+		const snap = await lease.read();
+		for (const [file, entry] of Object.entries(snap.index.notes)) {
+			if (entry?.id && !entry.trashed && (!entry.canonicalHistory || pairs.some(([from]) => from === file))) {
+				try { await readCanonicalOwned(lease, {file, id: entry.id}); }
+				catch (err) { if (err?.code === 'notes_history_unavailable') await admitHistory(lease, {file, id: entry.id}); else throw err; }
 			}
 		}
 		const moveMap = new Map(pairs), patchedFiles = [], movedTexts = [];
@@ -1723,11 +1923,6 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				const entry = nextNotes[p.file];
 				if (!entry || !bodies.has(p.file)) continue;
 				const curText = decode(bodies.get(p.file));
-				if (!entry.canonicalHistory) {
-					const adm = appendCanonical(freshCanonical(parseManifest(null, {noteId: entry.id, now}), {filename: leafFilename(p.file), docKind: 'markdown'}), {text: curText, author: canonicalAuthor(), operation: 'notes.admit', now});
-					entry.canonicalHistory = adm.ledger.sha256;
-					for (const hw of await canonicalWrites(adm.manifest, {file: p.file, text: curText, entry, prior: null, now})) await store.write(hw.file, hw.bytes);
-				}
 				const changed = await planCanonicalChange({notes: nextNotes}, {file: p.file, current: curText, next: p.text, operation: 'notes.rename.links', now});
 				writes.push({file: p.file, bytes: exactBytes(p.text), expectedDigest: await sha256(bodies.get(p.file))});
 				for (const hw of changed.writes) writes.push(hw);
@@ -1740,5 +1935,5 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		return {...result, moves: pairs, movedTexts, patchedFiles};
 	});
 	return {moveFiles, beginRecording: recordingCustody.begin, recoverRecordings: recordingCustody.recover, openRecording: recordingCustody.open, readRecording: recordingCustody.preview, acknowledgeRecording: recordingCustody.acknowledge,
-		admitOpen: owner.admitOpen, admitMutation: () => admissionGuard?.(), captureDeletionRecovery: () => owner.captureDeletion(scope), owner, store, scope, locks, read, readCanonical: readCanonicalNote, planCanonicalChange, checkEditorInverse, rebuildIndex, metadata, controls, controlsUndo, reminderActions, reminderChange, leaveVault, create, createPulledBatch, createShared, receiveOverTrash, save, recordHistory, historyInventory, tidyHistory, rename, trash, lockNote, resumeLock, discardEmpty, mark, createAudio, createAttachment, createPulledMediaBatch, attachmentReferences, fileReferences, reviewAttachmentDeletion, deleteAttachment, relocateSyncMedia, removeSyncedMedia, reviewRecordingDeletion, deleteRecording, asset, discardAudio, importBatch, checkpointImportReceipt, readImportReceipt, restoreSnapshot, previewImportUndo, undoImport, backupSnapshot, capture, readFile, settle, get deviceId() { return deviceId; }, get pending() { return pending.size + owner.pending; }, close: () => { recordingCustody.close(); owner.close(); channel?.close?.(); }};
+		admitOpen: owner.admitOpen, admitMutation: () => admissionGuard?.(), captureDeletionRecovery: () => owner.captureDeletion(scope), owner, store, scope, locks, read, readCanonical: readCanonicalNote, planCanonicalChange, checkEditorInverse, rebuildIndex, metadata, controls, controlsUndo, reminderActions, reminderChange, leaveVault, create, createPulledBatch, createShared, receiveOverTrash, save, writeHistory, restoreHistory, recordHistory, historyInventory, tidyHistory, rename, trash, lockNote, resumeLock, discardEmpty, mark, createAudio, createAttachment, createPulledMediaBatch, attachmentReferences, fileReferences, reviewAttachmentDeletion, deleteAttachment, relocateSyncMedia, removeSyncedMedia, reviewRecordingDeletion, deleteRecording, asset, discardAudio, importBatch, checkpointImportReceipt, readImportReceipt, restoreSnapshot, previewImportUndo, undoImport, backupSnapshot, capture, readFile, settle, get deviceId() { return deviceId; }, get pending() { return pending.size + owner.pending; }, close: () => { recordingCustody.close(); owner.close(); channel?.close?.(); }};
 }

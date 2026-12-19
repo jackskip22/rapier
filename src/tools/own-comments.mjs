@@ -6,7 +6,7 @@ import {join} from 'node:path';
 
 export const LICENSE = /SPDX-License-Identifier|@licen[cs]e\b|\b(?:MPL|L?GPL|AGPL|Apache|BSD|OFL)-\d|\bcopyright\b|\(c\)\s*\d{4}|©|\blicen[cs]ed under\b|\ball rights reserved\b/i;
 const MARKER = new RegExp('^(?:' + [
-	'#![^\\n]*', '/\\*\\s*[#@]__(?:PURE|NO_SIDE_EFFECTS|INLINE|NOINLINE|KEY)__\\s*\\*/', '/\\*\\s*@vite-ignore\\s*\\*/',
+	'#![^\\n]*', '//[ \\t]*swift-tools-version:[^\\n]*', '/\\*\\s*[#@]__(?:PURE|NO_SIDE_EFFECTS|INLINE|NOINLINE|KEY)__\\s*\\*/', '/\\*\\s*@vite-ignore\\s*\\*/',
 	'/\\*\\s*webpack[A-Za-z]+:\\s*[^*\\n]{1,80}\\*/', '//[#@] source(?:Mapping)?URL=\\S+', '///\\s*<reference [^>\\n]*/>',
 	'//\\s*@ts-(?:ignore|expect-error|nocheck)', '/[/*]\\s*eslint-(?:disable|enable)(?:-next-line|-line)?(?:\\s+[@\\w/,-]+)*\\s*(?:\\*/)?',
 	'/\\* RAPIER_[A-Z0-9_]+(?: [^*\\n]*)? \\*/', '<!-- [A-Z][A-Z0-9_-]*[A-Z0-9] -->', '/\\* [A-Z][A-Z0-9_]*[A-Z0-9] \\*/', '//[ \\t]*(?:begin |end )?RAPIER_[A-Z0-9_<>]+(?: (?:begin|end|start|stop))?', '<!--\\[if [^\\]]*\\]>[\\s\\S]*<!\\[endif\\]-->',

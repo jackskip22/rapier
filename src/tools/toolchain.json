@@ -26,7 +26,7 @@
     "platform": "android-37.0",
     "buildTools": "36.0.0",
     "compileSdk": 37,
-    "minSdk": 26,
+    "minSdk": 29,
     "why": "platform/build-tools installed by .github/workflows/rapier.yml's sdkmanager step; compileSdk/minSdk from android/app/build.gradle.kts must match"
   },
   "windows": {

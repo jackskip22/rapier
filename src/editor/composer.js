@@ -240,11 +240,13 @@ const _rapierOrnamentSVG = image => { image.src = 'data:image/svg+xml;base64,' +
 function _rapierOrnamentPaint(image, rect, done) {
 	const piece = image._rapierPiece, ratio = Math.min(3, window.devicePixelRatio || 1), painter = _rapierOrnamentPainter;
 	if (!painter.broken && !painter.worker) {
+		let url = '';
+		const release = () => { if (!url) return; const held = url; url = ''; URL.revokeObjectURL(held); };
 		try {
-			const url = URL.createObjectURL(new Blob([_RAPIER_ORNAMENT_PAINT], {type: 'text/javascript'}));
+			url = URL.createObjectURL(new Blob([_RAPIER_ORNAMENT_PAINT], {type: 'text/javascript'}));
 			painter.worker = new Worker(url);
-			URL.revokeObjectURL(url);
 			painter.worker.onmessage = ({data: {id, blob, error}}) => {
+				release();
 				const waiting = painter.pending.get(id);
 				painter.pending.delete(id);
 				if (!waiting) return;
@@ -253,11 +255,12 @@ function _rapierOrnamentPaint(image, rect, done) {
 				waiting.done?.();
 			};
 			painter.worker.onerror = () => {
+				release();
 				painter.broken = true;
 				for (const waiting of painter.pending.values()) { _rapierOrnamentSVG(waiting.image); waiting.done?.(); }
 				painter.pending.clear();
 			};
-		} catch (_) { painter.broken = true; }
+		} catch (_) { release(); painter.broken = true; }
 	}
 	const width = Math.round((rect?.width || image.clientWidth) * ratio), height = Math.round((rect?.height || image.clientHeight) * ratio);
 	if (painter.broken || width < 1 || height < 1) { _rapierOrnamentSVG(image); done?.(); return; }

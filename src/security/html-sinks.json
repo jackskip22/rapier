@@ -17,7 +17,7 @@
 			"_rapierDrawReplayPaint": {
 				"count": 2,
 				"kind": "static-template",
-				"reason": "The replay's nib layer: one write clears it to '' between steps, the other assigns _rapierDrawReplayNibMarkup, a fixed SVG template whose only interpolations are _rapierDrawFmt numbers and two colours passed through _rapierDrawEscapeAttr. The agent's name never reaches HTML: the tag's text is set via textContent."
+				"reason": "The replay's nib layer: one write clears it to '' between steps, the other assigns _rapierDrawReplayNibMarkup, a fixed SVG template whose only interpolations are _rapierDrawFmt numbers and two colors passed through _rapierDrawEscapeAttr. The agent's name never reaches HTML: the tag's text is set via textContent."
 			},
 			"_rapierDrawReplayEnd": {
 				"count": 1,
@@ -52,7 +52,7 @@
 			"_rapierDrawUpdatePenBtn": {
 				"count": 1,
 				"kind": "static-template",
-				"reason": "btn.innerHTML is looked up from the RAPIER_DRAW_ICONS table: constant markup, or a glyph the editor or Notes also draws, read from its one source (the editor's static markup, _RAPIER_COMMAND_ICONS, RAPIER_NOTES_ICONS) by _rapierDrawSourceGlyph -- never document text; the second site clears a colour row to '' when hiding it."
+				"reason": "btn.innerHTML is looked up from the RAPIER_DRAW_ICONS table: constant markup, or a glyph the editor or Notes also draws, read from its one source (the editor's static markup, _RAPIER_COMMAND_ICONS, RAPIER_NOTES_ICONS) by _rapierDrawSourceGlyph -- never document text; the second site clears a color row to '' when hiding it."
 			},
 			"_rapierDrawUpdateShapeRow": {
 				"count": 1,
@@ -117,7 +117,7 @@
 			"_rapierDrawOpenDropper": {
 				"count": 1,
 				"kind": "static-template",
-				"reason": "pad.innerHTML is fixed markup -- the dropper's swatch, the hex button with its chip, the copy glyph and the check it turns to (RAPIER_DRAW_ICONS.copy and .check, read from Notes' and the editor's constant tables), the hint, Use colour and Cancel -- with nothing else interpolated. The sampled colour reaches the DOM only through style.background, textContent and an aria-label attribute."
+				"reason": "pad.innerHTML is fixed markup -- the dropper's swatch, the hex button with its chip, the copy glyph and the check it turns to (RAPIER_DRAW_ICONS.copy and .check, read from Notes' and the editor's constant tables), the hint, Use color and Cancel -- with nothing else interpolated. The sampled color reaches the DOM only through style.background, textContent and an aria-label attribute."
 			},
 			"_rapierDrawRenderTextFontPanel": {
 				"count": 1,
@@ -139,7 +139,7 @@
 			"_rapierDrawBrushRoot": {
 				"count": 1,
 				"kind": "probe",
-				"reason": "group.innerHTML = markup is the drawing engine's own brush markup (_rapierDrawBrushMarkup): numeric SVG geometry and admitted colours, with no document text, IDs or external resources. The call-local cover batch attaches each unchanged hidden SVG root only for native getBBox(), then removes the roots in a finally block."
+				"reason": "group.innerHTML = markup is the drawing engine's own brush markup (_rapierDrawBrushMarkup): numeric SVG geometry and admitted colors, with no document text, IDs or external resources. The call-local cover batch attaches each unchanged hidden SVG root only for native getBBox(), then removes the roots in a finally block."
 			},
 			"_rapierDrawBrushExtent": {
 				"count": 1,
@@ -228,12 +228,12 @@
 			"_rapierRenderedColorProbe": {
 				"count": 1,
 				"kind": "probe",
-				"reason": "Detached div's innerHTML is renderBlock(raw) (sanitized) used only to compute colour run positions; never attached to the page."
+				"reason": "Detached div's innerHTML is renderBlock(raw) (sanitized) used only to compute color run positions; never attached to the page."
 			},
 			"_rapierOtherSemanticsFingerprint": {
 				"count": 1,
 				"kind": "probe",
-				"reason": "Detached div's innerHTML is renderBlock(raw) (sanitized) used only to read back the runs of every mark/code/link/highlight/colour not being planned, to prove a mark candidate left them untouched; never attached."
+				"reason": "Detached div's innerHTML is renderBlock(raw) (sanitized) used only to read back the runs of every mark/code/link/highlight/color not being planned, to prove a mark candidate left them untouched; never attached."
 			},
 			"_rapierSyncSectionFoldControl": {
 				"count": 1,
@@ -372,7 +372,7 @@
 			"readerOpenLicenses": {
 				"count": 1,
 				"kind": "static-template",
-				"reason": "document.body.insertAdjacentHTML receives the licences sheet the build packed apart from the interface (editor/ui.html's licences markup and the notices of what the file carries), inflated on first open; no document or network text ever reaches it."
+				"reason": "document.body.insertAdjacentHTML receives the licenses sheet the build packed apart from the interface (editor/ui.html's licenses markup and the notices of what the file carries), inflated on first open; no document or network text ever reaches it."
 			}
 		},
 		"tools/runtime-loader.js": {
@@ -401,7 +401,7 @@
 			"_rapierPaintCode": {
 				"count": 1,
 				"kind": "static-template",
-				"reason": "el.innerHTML is _rapierTokensHtml's output and nothing else: the element's own text (the CPU reading of editor/code-tokens.mjs, or the GPU lexer's spans once they are checked for order and coverage) escaped for &, < and >, inside fixed `<span class=\"tok-<type>\">` markup whose type is one of eight fixed names. Callers: the idle colour queue, the GPU pass, and the export projection, whose whole styled root is then re-sanitized; on the reader sanitized path each fence receives sanitizeRapierHtml(colored, 'export') output."
+				"reason": "el.innerHTML is _rapierTokensHtml's output and nothing else: the element's own text (the CPU reading of editor/code-tokens.mjs, or the GPU lexer's spans once they are checked for order and coverage) escaped for &, < and >, inside fixed `<span class=\"tok-<type>\">` markup whose type is one of eight fixed names. Callers: the idle color queue, the GPU pass, and the export projection, whose whole styled root is then re-sanitized; on the reader sanitized path each fence receives sanitizeRapierHtml(colored, 'export') output."
 			},
 			"_rapierReadSharedDocument": {
 				"count": 1,
@@ -418,7 +418,7 @@
 			"_rapierInertParse": {
 				"count": 1,
 				"kind": "untrusted-parse",
-				"reason": "Copy's interior blocks: the Markdown renderer's markup of source with no authored HTML, parsed by DOMParser into a document without a browsing context, so nothing runs or loads. The engine builds the clipboard tree in that document and never attaches it; its text becomes text/plain and its HTML flavour is sanitizeRapierHtml('render') output."
+				"reason": "Copy's interior blocks: the Markdown renderer's markup of source with no authored HTML, parsed by DOMParser into a document without a browsing context, so nothing runs or loads. The engine builds the clipboard tree in that document and never attaches it; its text becomes text/plain and its HTML flavor is sanitizeRapierHtml('render') output."
 			},
 			"_rapierRemoveCalloutMarker": {
 				"count": 1,
@@ -452,19 +452,19 @@
 			"_rapierBgSyncPanel": {
 				"count": 2,
 				"kind": "static-template",
-				"reason": "The preset swatches and the band bar's strip: The engine's own background SVG (draw/backgrounds.mjs backgroundSVG): it renders only a background that normalizeBackground admitted (kinds from a fixed list, hex colours matched by /^#[0-9a-f]{6}$/, numbers range-checked), formatted numbers and fixed element names; ids are sanitised to [A-Za-z0-9_-]. Preset indexes are integers from the constant preset list."
+				"reason": "The preset swatches and the band bar's strip: The engine's own background SVG (draw/backgrounds.mjs backgroundSVG): it renders only a background that normalizeBackground admitted (kinds from a fixed list, hex colors matched by /^#[0-9a-f]{6}$/, numbers range-checked), formatted numbers and fixed element names; ids are sanitized to [A-Za-z0-9_-]. Preset indexes are integers from the constant preset list."
 			},
 			"_rapierBgSyncHandles": {
 				"count": 2,
 				"kind": "static-template",
-				"reason": "The on-canvas handles: cleared to '' or fixed circle/line markup whose only interpolations are numbers computed here and colours taken from an admitted background's points (hex only)."
+				"reason": "The on-canvas handles: cleared to '' or fixed circle/line markup whose only interpolations are numbers computed here and colors taken from an admitted background's points (hex only)."
 			}
 		},
 		"draw/water-tool.js": {
 			"_rapierWaterUpdate": {
 				"count": 5,
 				"kind": "static-template",
-				"reason": "The four Water strip writes build fixed button markup. Brush, tool and paper chip ids and names, including imported brush names, pass through _rapierDrawEscapeAttr. Brush image sources come only from the local Paint PNG codec encoding CPU Water previews. Pigment ids and hex swatch colours come from the immutable WATER_PIGMENTS catalog; pigment names are escaped. The fifth write shows the selected tool's trusted static icon and fixed label on its toolbar button. Icons come from the existing Draw glyph table and fixed Water glyphs. Selected states are booleans; material, imported JSON and typed words never become raw markup."
+				"reason": "The four Water strip writes build fixed button markup. Brush, tool and paper chip ids and names, including imported brush names, pass through _rapierDrawEscapeAttr. Brush image sources come only from the local Paint PNG codec encoding CPU Water previews. Pigment ids and hex swatch colors come from the immutable WATER_PIGMENTS catalog; pigment names are escaped. The fifth write shows the selected tool's trusted static icon and fixed label on its toolbar button. Icons come from the existing Draw glyph table and fixed Water glyphs. Selected states are booleans; material, imported JSON and typed words never become raw markup."
 			}
 		},
 		"kit/render-work.mjs": {
@@ -525,7 +525,7 @@
 			"update": {
 				"count": 1,
 				"kind": "sanitized-document",
-				"reason": "preview.innerHTML receives sanitizeRapierHtml()'s own output for the verified maths plug-in's SVG of the formula at the caret, or ''."
+				"reason": "preview.innerHTML receives sanitizeRapierHtml()'s own output for the verified math plug-in's SVG of the formula at the caret, or ''."
 			}
 		},
 		"editor/math-view.js": {
@@ -537,7 +537,7 @@
 			"draw": {
 				"count": 1,
 				"kind": "sanitized-document",
-				"reason": "preview.innerHTML receives sanitizeRapierHtml()'s own output for the verified maths plug-in's SVG of the typed formula."
+				"reason": "preview.innerHTML receives sanitizeRapierHtml()'s own output for the verified math plug-in's SVG of the typed formula."
 			}
 		},
 		"editor/document-layout.js": {

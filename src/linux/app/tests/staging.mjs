@@ -50,7 +50,7 @@ try {
   await assert.rejects(verifyLinuxArtifact(file),/resources differ/);
   note('wrong resource inventory refuses');
   await writeFile(manifest,originalManifest);
-  for(const path of ['linux/app/src/main.rs','rapier.html']){
+  for(const path of ['linux/app/src/main.c','rapier.html']){
     const full=join(repo,path),bytes=await readFile(full);
     try {
       await writeFile(full,Buffer.concat([bytes,Buffer.from('\n')]));

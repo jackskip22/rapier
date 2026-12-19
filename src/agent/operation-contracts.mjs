@@ -52,7 +52,7 @@ const editBatch = object({edits: {type: 'array', minItems: 1, maxItems: 16, item
   context_handle: ref, text: editText, placement: {type: 'string', enum: ['replace', 'before', 'after']}}, ['context_handle', 'text'])},
   label: string(120), note: string(240), turn_id}, ['edits']);
 const EXPORT_FORMATS = ['markdown', 'html', 'txt', 'page', 'docx', 'pdf', 'svg'];
-const document = string(64);
+const document = string(128);
 export const RESULT_SCHEMA = {type: 'object', properties: {outcome: {type: 'string'}, reason: {type: 'string'}}, additionalProperties: true};
 const flag = {type: 'boolean'};
 const rows = item => ({type: 'array', items: item});
@@ -243,7 +243,7 @@ const editorFact = object({kind: {type: 'string', const: 'editor'}, documentId: 
   operation: {type: 'string', enum: ['editor.set_preferences', 'document.device_action']}, receipt: editorReceipt},
   ['kind', 'documentId', 'revision', 'operation', 'receipt']);
 export const HOST_TOOLS = Object.freeze([
-  {...tool('document.sync', 'Refresh the editor', "Resumes prepared authorized material work, then returns the editor's workspace snapshot, or unchanged while afterRevision and afterVersion still hold.", 'write', object({document, editorKey, afterRevision: integer(0, Number.MAX_SAFE_INTEGER), afterVersion: integer(0, Number.MAX_SAFE_INTEGER)}, ['document', 'editorKey'])), visibility: ['app']},
+  {...tool('document.sync', 'Refresh the editor', "Resumes prepared authorized material work, then returns the editor's workspace snapshot, or unchanged while afterRevision and afterVersion still hold.", 'write', object({document, editorKey, afterRevision: integer(0, Number.MAX_SAFE_INTEGER), afterVersion: integer(0, Number.MAX_SAFE_INTEGER), saved: object({file_id: string(128), revision}, ['file_id', 'revision'])}, ['document', 'editorKey'])), visibility: ['app']},
   {...tool('document.commit', 'Save the person’s edits', "Commits the editor's source edits from its acknowledged revision, rebasing over concurrent changes while preserving both authors' insertions.", 'write', object({document, editorKey, expectedRevision: integer(0, Number.MAX_SAFE_INTEGER), text,
     splices: {...rows(canonicalSplice), maxItems: 65536},
     acts: {...rows(canonicalAct), minItems: 1, maxItems: 1024},
@@ -262,7 +262,8 @@ export const HOST_TOOLS = Object.freeze([
   {...tool('document.pair_pending', 'List waiting browsers', "Lists the browsers waiting to pair with this document: each request's id, code and expiry. Returns no secret.", 'read', object({document, editorKey}, ['document', 'editorKey'])), visibility: ['app']},
   {...tool('document.pair_confirm', 'Approve a waiting browser', "Approves offering this document to the one waiting browser named by its request id and code. That browser's own allow then collects edit access for a day. This grants nothing by itself.", 'write', object({document, editorKey, requestId: {type: 'string', pattern: '^[a-f0-9]{64}$'}, code: {type: 'string', pattern: '^[A-HJ-NP-Z]{4}$'}}, ['document', 'editorKey', 'requestId', 'code'])), visibility: ['app']},
   {...tool('document.pair_status', 'Manage browser pairing', "Returns pairing state or collects allow/cancel. Owner approval and the target browser's allow are required before issuing browser access. Polling grants no session.", 'destructive', object({document, decision: {type: 'string', enum: ['allow', 'cancel']}}, ['document'])), visibility: ['app']},
-  {...tool('document.restore', 'Hand the editor\u2019s copy back', "Gives a Door object that holds no copy of this document the open editor's own copy, at the editor's revision.", 'write', object({document, editorKey, documentId: string(256), revision, filename: string(512), docKind: kinds, text}, ['document', 'editorKey', 'documentId', 'revision', 'filename', 'text'])), visibility: ['app']},
+  {...tool('document.restore', 'Hand the editor\u2019s copy back', "Gives a Door object that holds no copy of this document the open editor's own copy, at the editor's revision.", 'write', object({document, editorKey, documentId: string(256), revision, filename: string(512), docKind: kinds, text,
+    identity: object({prefix: string(64), ownerKey: string(64), capabilityHash: string(64), bearer: {type: 'boolean'}}, ['prefix', 'ownerKey', 'capabilityHash'])}, ['document', 'editorKey', 'documentId', 'revision', 'filename', 'text'])), visibility: ['app']},
   {...tool('document.delete', 'Delete this workspace', "Permanently deletes the workspace and its history when the person chooses Delete in the editor.", 'destructive', object({document, editorKey}, ['document', 'editorKey'])), visibility: ['app']},
 ]);
 export const getTool = name => TOOLS.find(entry => entry.name === name) || HOST_TOOLS.find(entry => entry.name === name);

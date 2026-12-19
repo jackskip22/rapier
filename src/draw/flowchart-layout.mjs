@@ -998,7 +998,7 @@ function settleNodePositions(nodes, pins, across, margin) {
 		if (!settled.some(other => intersects(node, other))) { settled.push(node); continue; }
 		if (pins?.has(node.id)) {
 			const error = new RangeError('Pinned flowchart boxes overlap.');
-			error.code = 'flowchart_layout_constraints'; throw error;
+			error.code = 'flowchart_layout_constraints'; error.nodeId = node.id; throw error;
 		}
 		const intervals = settled.filter(other => node[along] < other[along] + other[depth] + margin && node[along] + node[depth] + margin > other[along])
 			.map(other => [other[side] - node[breadth] - margin, other[side] + other[breadth] + margin]).sort((a, b) => a[0] - b[0]);

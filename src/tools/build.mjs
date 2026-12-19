@@ -7,6 +7,7 @@ import {gunzipSync} from 'node:zlib';
 import {execFile} from 'node:child_process';
 import {searchCacheVersion} from './search-cache-version.mjs';
 import {stripperFor} from './strip-comments.mjs';
+import {identityStyles} from './bench-identity.mjs';
 import {hostUseSource} from './host-uses.mjs';
 import {BROTLI_SETTINGS, FAST_PACK} from './zopfli.mjs';
 import vm from 'node:vm';
@@ -22,6 +23,7 @@ import {assertModernFoundations} from './check-modern-foundations.mjs';
 import {csp} from '../security/csp.mjs';
 import {checkHtmlSinks} from './html-sinks.mjs';
 import {checkToolchain} from './check-toolchain.mjs';
+import {buildSiteSurfaces} from './build-site-surfaces.mjs';
 import {createGroupPacker} from './packed-group.mjs';
 import {SIZE_BUDGETS, checkProfileSize} from './profile-budgets.mjs';
 import {inlineFonts, keepsComment, stripStyleComments, styleText} from './style-text.mjs';
@@ -79,6 +81,7 @@ const WATERCOLOR_APP = WATERCOLOR && !STRICT && RAPIER_CARRIED !== 'ios';
 const RAPIER_NATIVE_APPS = isNativeAppsEnabled(process.env) || IOS_RAPIER;/* RAPIER_IOS_END */
 buildPhase('gates');
 await assertModernFoundations(root);
+await buildSiteSurfaces(root, {check: true});
 const toolchain = JSON.parse(await readBuildInput({root, path: 'tools/toolchain.json'}));
 const NODE_MAJOR_MIN = toolchain.nodeFloor.major;
 if (Number(process.versions.node.split('.')[0]) < NODE_MAJOR_MIN) throw new Error('Rapier builds on Node ' + NODE_MAJOR_MIN + '+; this is ' + process.version);
@@ -175,7 +178,7 @@ async function markConventionViolations(dir = '') {
 const markConventionFindings = await markConventionViolations();
 if (markConventionFindings.length) throw new Error('Convention owner gate: only ' + MARK_CONVENTION_OWNER +
   ' may spell out the text-colour/page-break/ink comment markers; every other owner must call it instead ' +
-  '(docs/markdown-standard.md, "Text colour", "Page break", "Ink"):\n' + markConventionFindings.map(row => '  ' + row).join('\n'));
+  '(docs/markdown-standard.md, "Text color", "Page break", "Ink"):\n' + markConventionFindings.map(row => '  ' + row).join('\n'));
 
 const manifestMcp = mcpDescriptors({uiResource: UI_RESOURCE});
 if (absentFromTree('mcp/worker.mjs').length) unchecked.push('MCP descriptor projection law: mcp/worker.mjs not in this tree');
@@ -311,7 +314,7 @@ const SHEET_NOTICES = new Map([
 const sheetNotices = new Map();
 function withoutSheetNotice(path, source) {
   const notice = /^\/\*!?([\s\S]*?)\*\/\n?/.exec(source);
-  if (!notice || !notice[1].includes(SHEET_NOTICES.get(path))) throw new Error('Expected the licence notice at the head of ' + path);
+  if (!notice || !notice[1].includes(SHEET_NOTICES.get(path))) throw new Error('Expected the license notice at the head of ' + path);
   sheetNotices.set(path, notice[1]);
   return source.slice(notice[0].length);
 }
@@ -601,8 +604,8 @@ const runtimeParts = (await read('tools/runtime-loader.js')).split('// RAPIER_PA
 if (runtimeParts.length !== 2) throw new Error('Packed startup marker must occur once');
 let runtimeLoaderBody = runtimeParts[0];
 runtimeLoaderBody = runtimeLoaderBody.replace(
-  'const head = document.head.innerHTML',
-  'const head = document.head.innerHTML.replace(/<link\\b[^>]*data-rapier-runtime-preload[^>]*>\\n?/g, "")'
+  'const head = keptHead.innerHTML',
+  'const head = keptHead.innerHTML.replace(/<link\\b[^>]*data-rapier-runtime-preload[^>]*>\\n?/g, "")'
 );
 const continuationNodes = parse(runtimeParts[1]).body;
 if (continuationNodes.some(node => node.type !== 'FunctionDeclaration'))
@@ -644,7 +647,7 @@ let html = await readBuildShell(root);
 {
   const notice = /^<!DOCTYPE html>\n<!--\n[\s\S]*?\tFull license, no-warranty terms, and exact source download: Settings → Licenses\.\n/.exec(html);
   const close = notice ? html.indexOf('-->', notice[0].length) : -1;
-  if (close < 0) throw new Error('The shell must open with its licence notice');
+  if (close < 0) throw new Error('The shell must open with its license notice');
   html = notice[0] + html.slice(close);
 }
 {
@@ -708,7 +711,7 @@ ui = ui.replace('<div class="licenses-list"><template data-rapier-later>', () =>
     .replaceAll('&quot;', '"').replaceAll('&#x27;', "'").replaceAll('&amp;', '&'));
   if (sheetNotices.size !== SHEET_NOTICES.size) throw new Error('A notice the sheet carries was not met in the bundle: ' + [...SHEET_NOTICES.keys()].filter(path => !sheetNotices.has(path)).join(', '));
   for (const [path, notice] of sheetNotices) if (!sheet.includes(words(notice.slice(notice.indexOf(SHEET_NOTICES.get(path)))).trim()))
-    throw new Error('The Licences sheet does not carry the notice of ' + path + ', which the shared runtime no longer repeats');
+    throw new Error('The Licenses sheet does not carry the notice of ' + path + ', which the shared runtime no longer repeats');
 }
 if (/<script\b/i.test(ui)) throw new Error('Editor interface markup must not contain scripts');
 const seoUi = dropIndentation(stripMarkupComments(ui.replace(/<!-- RAPIER_(?:COMMERCIAL|DEFERRED_UI)_(?:BEGIN|END) -->\n?/g, '')));
@@ -1131,7 +1134,7 @@ if (editorSlices.parts.has('fonts')) {
     throw new Error('fonts/catalog-pin.json is not a pinned catalog address');
   editorSlices.parts.set('fonts', slice.replace(mark, () => JSON.stringify({url: pin.url, bytes: pin.bytes, sri: pin.sri})));
 }
-if (editorSlices.parts.has('drawing')) {
+ if (!IOS_RAPIER && editorSlices.parts.has('drawing')) {/* RAPIER_IOS_END */
   const slice = editorSlices.parts.get('drawing'), mark = /JSON\.parse\((['"])RAPIER_WATERCOLOR_APPS_BADGES\1\)/g;
   if ((slice.match(mark) || []).length !== 1) throw new Error('The drawing part has no one RAPIER_WATERCOLOR_APPS_BADGES mark');
   editorSlices.parts.set('drawing', slice.replace(mark, () => JSON.stringify(watercolorAppBadges())));
@@ -1224,7 +1227,7 @@ let phoneBenchReceipt = null;
   const added = [...MODULES].filter(([path]) => !before.has(path));
   if (added.some(([path]) => !path.startsWith('bench/'))) throw new Error('Phone benchmark introduced an external runtime dependency');
   const benchAdapters = editorSlices.parts.get('benchmark');
-  const identity = {version: VERSION, build: checksum(JSON.stringify({editor: source, shared: bundleText, factoryFonts: factoryFontText, platform: platformSpans, codec: jxlWorker, ui, styles, benchmark: added.map(([path, text]) => [path, stripperFor(path)?.(text) ?? text]), benchAdapters}))};
+  const identity = {version: VERSION, build: checksum(JSON.stringify({editor: source, shared: bundleText, factoryFonts: factoryFontText, platform: platformSpans, codec: jxlWorker, ui, styles: identityStyles(styles), benchmark: added.map(([path, text]) => [path, stripperFor(path)?.(text) ?? text]), benchAdapters}))};
   const benchSource = '(() => {const modules = {};\n' + added.map(([,text]) => text).join('\n') +
     '\nglobalThis.RapierPhoneBenchCore = Object.freeze({...modules["bench/fixtures.mjs"],...modules["bench/manifest.mjs"],...modules["bench/results.mjs"],...modules["bench/measure.mjs"]});' +
     '\nglobalThis.RapierPhoneBenchGraphicsFixtures = modules["bench/graphics-fixtures.mjs"];' +

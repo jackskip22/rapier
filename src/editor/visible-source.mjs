@@ -107,22 +107,40 @@ function* inlineSourceSteps(source, parser, environment, tokens, lineStarts, cel
 			if (cells?.has(token)) jobs.push({content: token.content, rawOffset: cells.get(token)});
 			continue;
 		}
-		const rawLines = token.content.split('\n'), offsets = [], localStarts = [0];
+		const rawLines = token.content.split('\n'), offsets = [], floors = [], localStarts = [0];
 		let valid = true;
 		for (let i = 0; i < rawLines.length; i++) {
 			const start = lineStarts[token.map[0] + i] ?? source.length;
 			const end = lineStarts[token.map[0] + i + 1] ?? source.length;
-			const at = source.slice(start, end).indexOf(rawLines[i]);
-			if (at < 0) { valid = false; break; }
-			offsets.push(start + at);
+			const lineSlice = source.slice(start, end).replace(/\r?\n$/, '');
+			const at = lineSlice.indexOf(rawLines[i]);
+			if (at >= 0) {
+				offsets.push(start + at);
+				floors.push(start + at);
+			} else {
+				let matched = false;
+				for (let pad = 1; pad <= 3 && !matched && rawLines[i].startsWith(' '.repeat(pad)); pad++) {
+					const rest = rawLines[i].slice(pad);
+					for (let tabIdx = 0; tabIdx < lineSlice.length; tabIdx++) {
+						if (lineSlice[tabIdx] !== '\t' || !/^[ \t>0-9.)\-+*]*$/.test(lineSlice.slice(0, tabIdx))) continue;
+						if (lineSlice.startsWith(rest, tabIdx + 1) && /^[ \t]*$/.test(lineSlice.slice(tabIdx + 1 + rest.length))) {
+							offsets.push(start + tabIdx + 1 - pad);
+							floors.push(start + tabIdx);
+							matched = true;
+							break;
+						}
+					}
+				}
+				if (!matched) { valid = false; break; }
+			}
 			localStarts.push(localStarts[i] + rawLines[i].length + 1);
 		}
-		if (valid) jobs.push({ content: token.content, offsets, localStarts });
+		if (valid) jobs.push({ content: token.content, offsets, floors, localStarts });
 		else for (let line = token.map[0]; line < token.map[1]; line++) fallbackLines.add(line);
 	}
 	for (const line of fallbackLines) {
 		const start = lineStarts[line], end = lineStarts[line + 1] ?? source.length;
-		jobs.push({ content: source.slice(start, end).replace(/\r?\n$/, ''), offsets: [start], localStarts: [0] });
+		jobs.push({ content: source.slice(start, end).replace(/\r?\n$/, ''), offsets: [start], floors: [start], localStarts: [0] });
 	}
 	for (const job of jobs) {
 		yield;
@@ -131,7 +149,7 @@ function* inlineSourceSteps(source, parser, environment, tokens, lineStarts, cel
 		const rawOffset = job.rawOffset || (pos => {
 			let row = job.localStarts.length - 1;
 			while (row > 0 && (row >= job.offsets.length || job.localStarts[row] > pos)) row--;
-			return job.offsets[row] + pos - job.localStarts[row];
+			return Math.max(job.floors[row], job.offsets[row] + pos - job.localStarts[row]);
 		});
 		for (const record of records) {
 			const add = (a, b, kind) => { if (b > a) ranges.push({ start: rawOffset(a), end: rawOffset(b), kind }); };
@@ -226,14 +244,102 @@ function _rapierFindPatternHits(text, pattern, limit = Infinity, hidden = null) 
 	return { hits, overflow };
 }
 
+const _RAPIER_FOLD_MARKS = /([\p{sc=Latin}\p{sc=Greek}\p{sc=Cyrillic}\p{sc=Arabic}\p{sc=Hebrew}])\p{M}+|[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u0610-\u061a\u0640\u064b-\u065f\u0670\u06d6-\u06ed]/gu;
+const _RAPIER_FOLD_MAP = {'\u2018': "'", '\u2019': "'", 'ß': 'ss', 'ٱ': 'ا', 'ى': 'ي', 'ی': 'ي', 'ة': 'ه', 'ک': 'ك', 'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ'};
+const _RAPIER_FOLD_CHARS = /[\u2018\u2019ßٱىیةکךםןףץ]/g;
+
+function _rapierUnicodeFold(value) {
+	const s = String(value ?? '');
+	if (!/[^\x00-\x7f]/.test(s)) return s.toLowerCase();
+	return s.normalize('NFD').replace(_RAPIER_FOLD_MARKS, '$1').toLowerCase().replace(_RAPIER_FOLD_CHARS, ch => _RAPIER_FOLD_MAP[ch]);
+}
+
+function _rapierFoldedTextMap(text) {
+	const spans = [];
+	const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+	let folded = '', at = 0;
+	while (at < text.length) {
+		if (text.charCodeAt(at) < 0x80) {
+			let end = at + 1;
+			while (end < text.length && text.charCodeAt(end) < 0x80) end++;
+			const safeEnd = end < text.length ? end - 1 : end;
+			if (safeEnd > at) {
+				const chunk = text.slice(at, safeEnd).toLowerCase();
+				spans.push({ fStart: folded.length, fEnd: folded.length + chunk.length, sStart: at, sEnd: safeEnd, ascii: true });
+				folded += chunk;
+				at = safeEnd;
+				continue;
+			}
+		}
+		let end = at + 1;
+		while (end < text.length && (text.charCodeAt(end) >= 0x80 || (end + 1 < text.length && text.charCodeAt(end + 1) >= 0x80))) end++;
+		for (const { segment, index } of seg.segment(text.slice(at, end))) {
+			const part = _rapierUnicodeFold(segment);
+			spans.push({ fStart: folded.length, fEnd: folded.length + part.length, sStart: at + index, sEnd: at + index + segment.length, ascii: false });
+			folded += part;
+		}
+		at = end;
+	}
+	return { folded, spans };
+}
+
+function _rapierFindFoldedPatternHits(text, pattern, limit = Infinity, hidden = null, prebuilt = null) {
+	const { folded, spans } = prebuilt || _rapierFoldedTextMap(text);
+	const hits = [];
+	let match, cursor = 0;
+	const locateStart = fPos => {
+		let lo = 0, hi = spans.length;
+		while (lo < hi) { const mid = (lo + hi) >> 1; if (spans[mid].fEnd <= fPos) lo = mid + 1; else hi = mid; }
+		const sp = spans[lo];
+		if (!sp) return -1;
+		if (sp.ascii) return sp.sStart + (fPos - sp.fStart);
+		return fPos === sp.fStart ? sp.sStart : -1;
+	};
+	const locateEnd = fPos => {
+		let lo = 0, hi = spans.length;
+		while (lo < hi) { const mid = (lo + hi) >> 1; if (spans[mid].fEnd < fPos) lo = mid + 1; else hi = mid; }
+		const sp = spans[lo];
+		if (!sp) return -1;
+		if (sp.ascii) return sp.sStart + (fPos - sp.fStart);
+		return fPos === sp.fEnd ? sp.sEnd : -1;
+	};
+	while (hits.length <= limit && (match = pattern.exec(folded)) !== null) {
+		const length = String(match[0] || '').length;
+		if (!length) { pattern.lastIndex++; continue; }
+		const sStart = locateStart(match.index), sEnd = locateEnd(match.index + length);
+		if (sStart < 0 || sEnd <= sStart) continue;
+		if (hidden) {
+			while (cursor < hidden.length && hidden[cursor].end <= sStart) cursor++;
+			if (cursor < hidden.length && hidden[cursor].start < sEnd) continue;
+		}
+		hits.push({ start: sStart, end: sEnd });
+	}
+	const overflow = hits.length > limit;
+	if (overflow) hits.length = limit;
+	return { hits, overflow };
+}
+
 function _rapierFindLiteralHits(textValue, queryValue, limit = Infinity, hidden = null) {
 	const text = String(textValue == null ? '' : textValue);
 	const query = String(queryValue == null ? '' : queryValue);
 	if (!query) return { hits: [], overflow: false };
+	if (!/[^\x00-\x7f]/.test(text) && !/[^\x00-\x7f]/.test(query)) {
+		let pattern;
+		try { pattern = new RegExp(_rapierEscapeRegExp(query), 'giu'); }
+		catch (_) { pattern = new RegExp(_rapierEscapeRegExp(query), 'gi'); }
+		return _rapierFindPatternHits(text, pattern, limit, hidden);
+	}
+	const foldedQuery = _rapierUnicodeFold(query);
+	if (!foldedQuery) {
+		let pattern;
+		try { pattern = new RegExp(_rapierEscapeRegExp(query), 'giu'); }
+		catch (_) { pattern = new RegExp(_rapierEscapeRegExp(query), 'gi'); }
+		return _rapierFindPatternHits(text, pattern, limit, hidden);
+	}
 	let pattern;
-	try { pattern = new RegExp(_rapierEscapeRegExp(query), 'giu'); }
-	catch (_) { pattern = new RegExp(_rapierEscapeRegExp(query), 'gi'); }
-	return _rapierFindPatternHits(text, pattern, limit, hidden);
+	try { pattern = new RegExp(_rapierEscapeRegExp(foldedQuery), 'gu'); }
+	catch (_) { pattern = new RegExp(_rapierEscapeRegExp(foldedQuery), 'g'); }
+	return _rapierFindFoldedPatternHits(text, pattern, limit, hidden);
 }
 
 function _rapierFindFlexibleSeparatorHits(textValue, queryValue, limit = Infinity, hidden = null) {
@@ -243,12 +349,21 @@ function _rapierFindFlexibleSeparatorHits(textValue, queryValue, limit = Infinit
 	const separatorSource = String.raw`[\t \u00a0_.:/\\\-\u2010-\u2015]+`;
 	const parts = query.split(new RegExp(separatorSource, 'u')).filter(Boolean);
 	if (parts.length < 2) return { ...exact, flexible: false };
-	const source = parts.map(_rapierEscapeRegExp).join(separatorSource);
-	let pattern;
-	try { pattern = new RegExp(source, 'giu'); }
-	catch (_) { pattern = new RegExp(source, 'gi'); }
 	const text = String(textValue == null ? '' : textValue);
-	const { hits, overflow } = _rapierFindPatternHits(text, pattern, limit, hidden);
+	if (!/[^\x00-\x7f]/.test(text) && !/[^\x00-\x7f]/.test(query)) {
+		const source = parts.map(_rapierEscapeRegExp).join(separatorSource);
+		let pattern;
+		try { pattern = new RegExp(source, 'giu'); }
+		catch (_) { pattern = new RegExp(source, 'gi'); }
+		const { hits, overflow } = _rapierFindPatternHits(text, pattern, limit, hidden);
+		return { hits, overflow, flexible: hits.length > 0 };
+	}
+	const foldedParts = parts.map(part => _rapierUnicodeFold(part) || part.toLowerCase());
+	const source = foldedParts.map(_rapierEscapeRegExp).join(separatorSource);
+	let pattern;
+	try { pattern = new RegExp(source, 'gu'); }
+	catch (_) { pattern = new RegExp(source, 'g'); }
+	const { hits, overflow } = _rapierFindFoldedPatternHits(text, pattern, limit, hidden);
 	return { hits, overflow, flexible: hits.length > 0 };
 }
 
@@ -401,5 +516,5 @@ function _rapierPlanVisibleReplacement(sourceText, matches, replacement, markdow
 }
 
 export { hiddenSourceSteps, inlineSourceSteps, visibleSourceProjectionWork, _rapierHiddenSourceRanges, _rapierInlineSourceRanges, _rapierVisibleHits, _rapierFindPatternHits,
-	_rapierFindLiteralHits, _rapierFindFlexibleSeparatorHits, _rapierEscapeRegExp, _rapierHiddenMarkPairs, _rapierHiddenSpanPairs,
+	_RAPIER_FOLD_MARKS, _RAPIER_FOLD_MAP, _RAPIER_FOLD_CHARS, _rapierUnicodeFold, _rapierFoldedTextMap, _rapierFindFoldedPatternHits, _rapierFindLiteralHits, _rapierFindFlexibleSeparatorHits, _rapierEscapeRegExp, _rapierHiddenMarkPairs, _rapierHiddenSpanPairs,
 	_rapierPairMarks, _rapierVisibleMarkText, _rapierVisibleSourceProjection, _rapierPairSplices, _rapierPlanVisibleReplacement };

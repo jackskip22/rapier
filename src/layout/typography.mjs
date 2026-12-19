@@ -543,7 +543,7 @@ export function createTypography() {
     return Math.abs(inner - job.plan.lines.length * job.beside.lineHeight) < 1;
   }
 
-  function apply(root, {all=false, editing=false}={}) {
+  function apply(root, {all=false, editing=false, list=null}={}) {
     const started = performance.now();
     const generation = captureFontAuthority(root?.ownerDocument || globalThis.document);
     for (const paragraph of live) {
@@ -551,7 +551,15 @@ export function createTypography() {
       if (!paragraph.isConnected || state && state.generation !== generation) clear(paragraph);
     }
     const jobs=[];let pending=false,changed=0,released=0,preparedCount=0;
-    for (const paragraph of paragraphs(root)) {
+    const targetParagraphs = Array.isArray(list)
+      ? list.filter(p => p?.matches?.(candidates))
+      : (root?.id === 'editor-blocks' && root.children
+        ? Array.from(root.children).flatMap(child => child._rapierUnrendered || child.classList?.contains('block-sleep-group') || child.classList?.contains('block-wrapper--dormant')
+          ? []
+          : paragraphs(child))
+        : paragraphs(root));
+    for (const paragraph of targetParagraphs) {
+      if (paragraph._rapierUnrendered || paragraph.closest?.('.block-sleep-group, .block-wrapper--dormant')) continue;
       if (paragraph.dataset.rapierFlow==='true') continue;
       if (paragraph.closest('table,pre,code,h1,h2,h3,h4,h5,h6')) {clear(paragraph);continue;}
       if (paragraph.closest('.block-edit')) {
@@ -609,7 +617,7 @@ export function createTypography() {
       const state=stateFor(job);
       if (job.reusable && job.prior) for (const name of ['properties','moves','projection','plan']) state[name]=job.prior[name];
       state.pending=true;state.html=job.paragraph.innerHTML;
-      states.set(job.paragraph,state);live.add(job.paragraph);job.paragraph.setAttribute(mark,'');pending=true;
+      states.set(job.paragraph,state);live.add(job.paragraph);if (!job.paragraph.hasAttribute(mark)) job.paragraph.setAttribute(mark,'');pending=true;
     }
     for (let jobIndex = 0; jobIndex < jobs.length; jobIndex++) {
       if (!all && jobIndex && performance.now() - started >= 8) {pending=true;break;}
@@ -647,7 +655,7 @@ export function createTypography() {
       const {paragraph,view,hanging,cap,justified,ragged}=job;
       if (!cap && !hanging && !justified && !ragged) {restoreSelection(paragraph,job.selected);continue;}
       const state=stateFor(job);
-      states.set(paragraph,state);live.add(paragraph);paragraph.setAttribute(mark,'');
+      states.set(paragraph,state);live.add(paragraph);if (!paragraph.hasAttribute(mark)) paragraph.setAttribute(mark,'');
       if (cap || hanging) protectInitial(paragraph);
       if (cap && !paragraph.hasAttribute(protectedInitial)) {
         const initial=initialRange(paragraph),letter=initial && [...segment(initial.text)].at(-1);

@@ -314,8 +314,12 @@
     if (value.type === 'project') { await project(value); return; }
     if (value.type === 'changed') {
       document.dispatchEvent(new CustomEvent('rapier:live-changed', {detail: {documentId: binding?.authority || null, ...value.notice}}));
+      if (binding?.handsBack && typeof _rapierAgentBarRender === 'function') _rapierAgentBarRender({inFlight: value.notice?.agent ? 1 : 0, pointers: []});
       return;
     }
+    if (value.type === 'alive') { document.dispatchEvent(new CustomEvent('rapier:live-alive')); return; }
+    if (value.type === 'asked') { document.dispatchEvent(new CustomEvent('rapier:live-asked', {detail: {documentId: binding?.authority || null, id: value.id, text: value.text, selection: value.selection, revision: value.revision}})); return; }
+    if (value.type === 'ask-state') { document.dispatchEvent(new CustomEvent('rapier:live-ask-state', {detail: {id: value.id, state: value.state}})); return; }
     if (value.type === 'door-context') {
       const finish = doorContextRequests.get(value.sequence); doorContextRequests.delete(value.sequence);
       finish?.(value.unsent ? null : {isError: value.isError, structuredContent: value.structuredContent});
@@ -394,7 +398,7 @@
     if (!['wss:', 'ws:'].includes(url.protocol) || url.username || url.password || url.hash || url.search ||
         (url.protocol === 'ws:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) ||
         typeof options?.key !== 'string' || !options.key) throw new Error('Use a live document link.');
-    if (binding?.url === url.href && (own() || loading)) {
+    if (binding?.url === url.href && (options.documentId || null) === binding.requestedId && (options.private?.id || null) === (binding.private?.id || null) && (own() || loading)) {
       if (options.joinUrl) binding.joinUrl = options.joinUrl;
       if (binding.key !== options.key) { binding.key = options.key; send({type: 'credential', key: options.key}); }
       if (options.stopKey) binding.stopKey = options.stopKey;
@@ -411,20 +415,28 @@
     binding = {url: url.href, key: options.key, name: personName(options.name),
       filename: options.filename || 'Shared.md', requestedId: options.documentId || null, authority: null,
       joinUrl: options.joinUrl || publicPage(), baseline: options.baseline || null, resumeAuthority,
-      ...(options.private ? {private: {...options.private}} : {}), ...(options.stopKey ? {stopKey: options.stopKey} : {}),
+      ...(options.private ? {private: {...options.private}} : {}), ...(options.stopKey ? {stopKey: options.stopKey} : {}), ...(options.handsBack ? {handsBack: true} : {}), ...(options.view ? {view: true} : {}),
       ...(!options.private && typeof options.custodyKey === 'string' && options.custodyKey ? {custodyKey: options.custodyKey} : {})};
     loading = true; serial = 0; peers = []; state = {state: 'connecting', ready: false, pending: 0, gen: 0};
     joining = new Promise((resolve, reject) => { resolveJoin = resolve; rejectJoin = reject; });
     navigationProvider(true);
     let slot;
     const scope = globalThis.RapierStorage?.scope || location.pathname;
-    const slotKey = 'rapier:live:' + url.href;
+    const slotKey = 'rapier:live:' + JSON.stringify([scope, url.href, binding.requestedId || null, binding.private?.id || null]);
     try {
+      if (options.fresh === true) {
+        try { localStorage.removeItem(slotKey); } catch (_) {}
+        if (slotClaims.has(slotKey)) {
+          const held = slotClaims.get(slotKey); slotClaims.delete(slotKey);
+          try { (await held).release(); } catch (_) {}
+        }
+      }
       if (!slotClaims.has(slotKey)) {
         let preferred;
-        try { preferred = sessionStorage.getItem(slotKey); } catch (_) {}
+        try { preferred = localStorage.getItem(slotKey); } catch (_) {}
         const claim = globalThis.RapierLiveSession.claimLiveSlot({indexedDB, locks: navigator.locks,
-          name: scope + ':live', url: url.href, preferred, documentId: binding.requestedId, privateId: binding.private?.id});
+          name: scope + ':live', url: url.href, preferred, documentId: binding.requestedId, privateId: binding.private?.id,
+          ...(options.fresh === true ? {fresh: true} : {})});
         slotClaims.set(slotKey, claim);
         claim.catch(() => { if (slotClaims.get(slotKey) === claim) slotClaims.delete(slotKey); });
       }
@@ -433,7 +445,7 @@
       if (String(rapier.identity.authority) !== selectedAuthority || Number(rapier.identity.epoch || 0) !== selectedEpoch) {
         await leave();return false;
       }
-      try { sessionStorage.setItem(slotKey, slot); } catch (_) {}
+      try { localStorage.setItem(slotKey, slot); } catch (_) {}
     } catch (error) {
       if (epoch === currentEpoch) await leave();
       throw error;
@@ -734,6 +746,7 @@
     }
   }
   function drawSoon() { if (!frame) frame = requestAnimationFrame(draw); }
+  function onScroll() { if (own() || (list && !list.hidden) || layer?.firstChild) drawSoon(); }
   function endpoint() {
     const url = new URL(globalThis.RAPIER_DOOR || 'https://mcp.rapier.website/mcp');
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password ||
@@ -869,7 +882,7 @@
   }
   for (const type of ['beforeinput', 'input', 'compositionstart', 'compositionend']) document.addEventListener(type, input, {capture: true, passive: true});
   document.addEventListener('selectionchange', presenceSoon, {passive: true});
-  document.addEventListener('scroll', drawSoon, {capture: true, passive: true});
+  document.addEventListener('scroll', onScroll, {capture: true, passive: true});
   window.addEventListener('resize', drawSoon, {passive: true});
   window.addEventListener('blur', () => { latestInput = 0; heldPresence = null; if (lastPresence) send({type: 'presence', ...lastPresence, composing: false}); });
   window.addEventListener('online', () => send({type: 'reconnect'}));
@@ -883,11 +896,13 @@
     void (async () => {
       const url = fragment.get('live'), privateKey = fragment.get('private');
       if (fragment.has('private') && !privateKey) throw new Error('Use a live document link.');
-      return join({url, key: fragment.get('key'), name: personName(),
+      return join({url, key: fragment.get('key'), name: personName(), handsBack: true,
         ...(privateKey ? {private: {id: /\/live\/([a-f0-9]{32})\/socket$/.exec(new URL(url).pathname)?.[1], key: privateKey}} : {})});
     })().catch(error => showToast(_rapierErrorWords(error, 'Couldn’t join the live document.'), 'error'));
   });
   function check() { if (own() && state.ready) send({type: 'check'}); }
+  function ask(text, selection = null) { if (!own() || !state.ready || !binding?.handsBack || typeof text !== 'string' || !text.trim()) return null; const id = crypto.randomUUID(); send({type: 'ask', id, text, selection}); return id; }
+  function askPosted(id) { if (own() && state.ready) send({type: 'ask', id, state: 'posted'}); }
   function doorContext(args) {
     if (!own() || !state.ready || !Number.isSafeInteger(args?.sequence) || doorContextRequests.has(args.sequence)) return Promise.resolve(null);
     return new Promise(resolve => {
@@ -899,10 +914,12 @@
   }
   globalThis.RapierLiveCustody = Object.freeze({context, sync: custodySync, rules: custodyRules});
   return Object.freeze({join, leave, restored, observe, canonicalRows, prepareRecord, undo, flush, status: snapshot, copyLink, link, share, stop, rename, color, openJoin,
-    check, doorContext,
+    check, ask, askPosted, doorContext,
     redo: () => undo(undefined, true),
     active: () => !!own(),
-    author: () => own() ? state.author || null : null,
+    projecting: () => preparing || applying,
+    author: () => own() ? state.author || null : binding && loading && !state.ready
+      ? {kind: 'human', id: 'local', ...(binding.name ? {name: binding.name} : {})} : null,
     changing: authority => {
       if (resumeReady && resumeCandidate && authority !== resumeCandidate.documentId) cancelResume();
       if (!loading && binding && authority !== binding.authority) void leave();

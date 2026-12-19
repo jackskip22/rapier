@@ -298,7 +298,7 @@ function splitPlatformJs(text) {
 	]) out = dropObjectMethod(out, methodHeader);
 	out = mustReplace(
 		out,
-		/\tconst appPreferences = new Map\(\);[\s\S]*?\tObject\.freeze\(rawPlatform\);/,
+		/\tconst appPreferences = new Map\(\);[\s\S]*?\n\t(?:if \([^\n]*\) )?Object\.freeze\(rawPlatform\);/,
 		'\tconst rawPlatform = _createNativePlatform();\n\tObject.freeze(rawPlatform);',
 		'platform:rawPlatform'
 	);
@@ -322,6 +322,7 @@ function splitStartupRelease() {
 
 function splitPluginLoader(text) {
 	let out = neutraliseAppsAndBenchFlags(text);
+	out = mustReplace(out, "var MERMAID_FONT_FAMILY = 'Geist, system-ui, sans-serif';", "var MERMAID_FONT_FAMILY = '-apple-system, BlinkMacSystemFont, system-ui, sans-serif';", 'plugin-loader:mermaidFont');
 	out = out.replace(/var storeUrl = 'https:\/\/apps\.microsoft\.com\/detail\/[^']+';/g, "var storeUrl = '';");
 	out = out.replace(/var playUrl = 'https:\/\/play\.google\.com\/store\/apps\/details\?id=[^']+';/g, "var playUrl = '';");
 	out = out.replace(/if \(typeof location !== 'undefined' && location\.origin === 'https:\/\/rapier\.website' && typeof navigator !== 'undefined' && navigator\.serviceWorker[\s\S]*?\n\t\t\}/, '');
@@ -362,8 +363,6 @@ export function iosSplitUiHtml(ui) {
 	out = out.replace(/<div class="license-row" id="licenses-android-billing"[^>]*>[\s\S]*?<\/div>\n?/g, '');
 	out = out.replace(/<a[^>]*\bid="licenses-commercial"[^>]*>[\s\S]*?<\/a>\.?\n?/g, '');
 	out = out.replace(' Lifetime commercial licenses offer alternative terms.', '');
-	out = out.replace(/<p>On iPhone and iPad, Settings, Privacy & Security, App Privacy Report lists every connection an app makes\.<\/p>\s*/g, '');
-	out = out.replace(/\s*On iPhone and iPad, Settings, Privacy & Security, App Privacy Report lists every connection an app makes\./g, '');
 	out = out.replace(/<p>[^<]*mcp\.rapier\.website[\s\S]*?<\/p>\s*/g, '');
 	out = out.replace(/<p>[^<]*<a href="https:\/\/mcp\.rapier\.website\/oauth\/disconnect"[\s\S]*?<\/p>\s*/g, '');
 	out = out.replace(/<button[^>]*\bid="share-live-document"[^>]*>[\s\S]*?<\/button>\s*/g, '');
@@ -461,6 +460,18 @@ function splitEngineJs(text) {
 		'',
 		'engine:uiRefsAndroid'
 	);
+	out = mustReplace(
+		out,
+		"\t['licensesAndroidUi', _rapierUiAndroid],\n\t['licensesAndroidBilling', _rapierUiAndroid],\n\t// Store apps link to no outside purchase (Play and App Store rules).\n\t['licensesCommercial', _rapierUiSells],\n",
+		'',
+		'engine:uiVisibleAndroid'
+	);
+	out = mustReplace(
+		out,
+		"\trefs.proIconBtn = refs.proControls.querySelector('[data-action=\"icon-colour\"]');\n\trefs.proIconRow = refs.proIconBtn.parentElement;\n",
+		'',
+		'engine:mountProIcon'
+	);
 	out = out.replace("\twindow.addEventListener('rapier:launcher-icon-changed', event => _rapierUiPro.applyIconState(event.detail));\n", '');
 	out = out.replace("\twindow.addEventListener('rapier:pro-changed', () => _rapierUiPro.apply());\n", '');
 	out = out.replace("\twindow.rapierProOpen = feature => _rapierUiOpenProSheet({ feature: String(feature || ''), source: 'native' });\n", '');
@@ -470,6 +481,7 @@ function splitEngineJs(text) {
 
 function splitSheetsJs(text) {
 	let out = neutraliseAppsAndBenchFlags(text);
+	out = mustReplace(out, /const _sheetsWindowsProTerms = app => `[^`]+`;/, "const _sheetsWindowsProTerms = () => '';", 'sheets:windowsProTerms');
 	out = out.replace(/const _RAPIER_COMMERCIAL_CONFIG = [^\n]+;\n/, 'const _RAPIER_COMMERCIAL_CONFIG = null;\n');
 	for (const fn of ['_sheetsEnsureProOverlay', '_sheetsEnsureCommercialOverlay', '_sheetsEnsureIconColourOverlay']) {
 		if (findFn(out, fn)) out = replaceFnBody(out, fn, '{ return null; }');
@@ -556,7 +568,8 @@ function splitDrawFiles(rel, text) {
 		out = replaceFnBody(out, '_rapierWatercolorBuy', '{ return true; }');
 		out = replaceFnBody(out, '_rapierWatercolorProOffer', '{}');
 	} else if (rel === 'draw/water-tool.js') {
-		out = out.replace('globalThis.RapierProducts?.WATERCOLOR_APPS || {}', '{}');
+		out = replaceFnBody(out, '_rapierWaterWebSite', '{ return false; }');
+		out = replaceFnBody(out, '_rapierWaterMoreInApps', '{ return null; }');
 	} else if (rel === 'draw/watercolor-order.mjs') {
 		out = out.replace('globalThis.RapierProducts?.WATERCOLOR_FREE?.[app] || WATERCOLOR_FREE[app]', 'WATERCOLOR_FREE[app]');
 	} else if (rel === 'draw/watercolor-page.js') {
@@ -581,6 +594,18 @@ function splitNotesDoorJs(text) {
 		"(_rapierBareLaunch() && RapierPreferences.read('lastMode') === 'notes')",
 		"(_rapierBareLaunch() && (RapierPreferences.read('lastMode') === 'notes' || !RapierPreferences.chosen('lastMode')))",
 		'notes-door:firstLaunch'
+	);
+	out = mustReplace(
+		out,
+		"const sync = document.getElementById('notes-sync-btn'); if (sync) sync.hidden = !reachable;",
+		"const sync = document.getElementById('notes-sync-btn'); if (sync) sync.hidden = true;",
+		'notes-door:hideUnregisteredCloudflareBeforeBoot'
+	);
+	out = mustReplace(
+		out,
+		"const beta = document.getElementById('notes-sync-beta'); if (beta) beta.hidden = android;",
+		"const beta = document.getElementById('notes-sync-beta'); if (beta) beta.hidden = true;",
+		'notes-door:hideBetaCaption'
 	);
 	return out;
 }
@@ -607,6 +632,18 @@ function splitNotesJs(text) {
 	out = out.replaceAll(
 		"syncAvailability?.({url: location.href, native: false,",
 		"syncAvailability?.({url: 'https://rapier.website/notes', native: false,"
+	);
+	out = mustReplace(
+		out,
+		"b.hidden = !_rapierNotesSyncShown();",
+		"b.hidden = !_rapierNotesSyncShown() || (!facts.connected && globalThis.RapierNotesSyncSession?.syncAvailability?.({url: 'https://rapier.website/notes', native: false, framed: false, verification: typeof _rapierNotesSyncUi === 'object' && _rapierNotesSyncUi?.verification?.() === true})?.ready !== true);",
+		'notes:hideUnregisteredCloudflareBox'
+	);
+	out = mustReplace(
+		out,
+		/    if \(typeof host\?\.scheduleReminder !== 'function'\) \{ showToast\(set, 'info', null\); return; \}[\s\S]*?        showToast\('Reminder set\. Check Rapier’s notifications\.', 'info'\);\n    \}/,
+		"    showToast(set, 'info', null);",
+		'notes:androidReminderToast'
 	);
 	out = mustReplace(
 		out,
@@ -668,9 +705,12 @@ function from64(text, expected) {
 function headerObject(value, address) {
 	const source = new Headers(value), result = {};
 	for (const [name, content] of source) {
-		const githubOAuthOrigin = name === 'origin' && content === 'https://rapier.website' &&
-			address?.origin === 'https://rapier.website' && address?.pathname?.startsWith('/api/github/oauth/');
-		if (content.length > 16384 || (!githubOAuthOrigin && ['cookie', 'cookie2', 'host', 'connection', 'content-length', 'proxy-authorization', 'referer', 'origin', 'transfer-encoding', 'upgrade', 'te'].includes(name))) refuse('authority', 'the native request contains a browser-owned header');
+		const allowedWebOrigin = name === 'origin' && content === 'https://rapier.website' && (
+			(address?.origin === 'https://rapier.website' && address?.pathname?.startsWith('/api/github/oauth/')) ||
+			(address?.origin === 'https://api.apple-cloudkit.com' && address?.pathname?.startsWith('/database/1/iCloud.website.rapier/')) ||
+			(address?.origin === 'https://login.microsoftonline.com' && address?.pathname === '/common/oauth2/v2.0/token')
+		);
+		if (content.length > 16384 || (!allowedWebOrigin && ['cookie', 'cookie2', 'host', 'connection', 'content-length', 'proxy-authorization', 'referer', 'origin', 'transfer-encoding', 'upgrade', 'te'].includes(name))) refuse('authority', 'the native request contains a browser-owned header');
 		result[name] = content;
 	}
 	if (Object.keys(result).length > 64) refuse('authority', 'the native request contains too many headers');
@@ -733,7 +773,11 @@ export function createNativeSyncFetch({call, timeoutMs = 30000} = {}) {
 			const isRedirect = answer.status >= 300 && answer.status < 400 && answer.status !== 304 &&
 				!(answer.status === 308 && !receivedHeaders.has('location'));
 			if (isRedirect) {
-				if (options.redirect === 'manual') return Object.freeze({status: 0, type: 'opaqueredirect', redirected: false, url: '', headers: new Headers(), body: null});
+				if (options.redirect === 'manual') {
+					const response = new Response(null, {status: answer.status, headers: receivedHeaders});
+					Object.defineProperty(response, 'url', {value: answer.url});
+					return response;
+				}
 				refuse('redirect', 'the storage server redirected; credentials were not forwarded');
 			}
 			if (([204, 205, 304].includes(answer.status) || method === 'HEAD') && answer.size)
@@ -955,7 +999,7 @@ function splitDoorGrantConsumer(text) {
 
 function splitSyncUiJs(text) {
 	let out = text;
-	out = out.replace("const PRO_REQUIRED = 'Rapier Pro is required to sync your notes.';", "const PRO_REQUIRED = '';");
+	out = mustReplace(out, /const PRO_REQUIRED = '[^']+';/, "const PRO_REQUIRED = '';", 'sync-ui:proRequired');
 	out = mustReplace(
 		out,
 		/const proLocked = provider => [\s\S]*?_rapierFeatureAllowed\('sync'\)\)\);/,
@@ -1029,6 +1073,18 @@ function splitSyncUiJs(text) {
 	out = dropFn(out, 'paintCompanion');
 	out = out.replace("\t\tif (plainKept.provider === 'companion') return companionSeam() ? '' : 'notes_sync_not_configured';\n", '');
 	out = out.replace("\t\tif (provider === 'companion') return plainThroughCompanion();\n", '');
+	out = mustReplace(
+		out,
+		"heading.textContent = mode() === 'start' && !others || mode() === 'provider' && providerId === 'cloudflare' ? 'cloudflare beta' : 'sync beta';",
+		"heading.textContent = mode() === 'start' && !others || mode() === 'provider' && providerId === 'cloudflare' ? 'cloudflare' : 'sync';",
+		'sync-ui:noBetaHeading'
+	);
+	out = mustReplace(
+		out,
+		"if (gate.soon) { choice(labelOf(id), 'coming soon', () => comingSoon(gate), {enabled: !acting && !status().busy, key: 'provider:' + id, muted: true}); continue; }",
+		"if (gate.soon) continue;",
+		'sync-ui:omitUnregisteredComingSoonRows'
+	);
 	out = mustReplace(out, "platformId() === 'web' ? Object.keys(api().PROVIDERS) : api().OTHER_PROVIDERS", 'Object.keys(api().PROVIDERS)', 'sync-ui:allProvidersListed');
 	out = mustReplace(out, "platformId() === 'web' && id === 'cloudflare'", "id === 'cloudflare'", 'sync-ui:cfDirect');
 	out = mustReplace(out, "if (visible || platformId() !== 'web' || typeof id !== 'string' || id === 'cloudflare') return sheet();", "if (visible || typeof id !== 'string' || id === 'cloudflare') return sheet();", 'sync-ui:directSignIn');
@@ -1069,6 +1125,18 @@ function splitSyncUiJs(text) {
 	out = out.replace('fetch: window.fetch.bind(window),\n\t\t\tdoorStorage: doorStorage(),', 'fetch: plainFetch,');
 	out = mustReplace(
 		out,
+		'api().detectBrowserBlock(request, {fetch: window.fetch.bind(window), pageOrigin: location.origin})',
+		"api().detectBrowserBlock(request, {fetch: plainFetch, pageOrigin: 'https://rapier.website'})",
+		'sync-ui:detectBrowserBlock'
+	);
+	out = mustReplace(
+		out,
+		'api().icloudReadStore({target, fetch: window.fetch.bind(window)})',
+		'api().icloudReadStore({target, fetch: plainFetch})',
+		'sync-ui:icloudReadFetch'
+	);
+	out = mustReplace(
+		out,
 		"const at = new URL(location.href), search = fragment || (icloudCallback ? raw : context.params.toString()), callback = handoff?.callback || at.origin + at.pathname;",
 		"const search = fragment || (icloudCallback ? raw : context.params.toString()), callback = handoff?.callback || 'https://rapier.website/notes';",
 		'sync-ui:consumeCallback'
@@ -1080,9 +1148,27 @@ export function iosSplitSource(rel, text) {
 	return iosSplitPluginUrls(_iosSplitSourceInner(rel, text));
 }
 
+function splitAgentControlsMjs(text) {
+	let out = mustReplace(
+		text,
+		"\t\t{id: 'pro', label: 'Watercolor Pro', symbol: 'sparkles'},\n",
+		'',
+		'agent-controls:proGroup'
+	);
+	out = mustReplace(
+		out,
+		/\t\twithIcon\(\{\n\t\t\tid: 'pro\.buy',[\s\S]*?id: 'pro\.restore',[\s\S]*?\}, 'unlock'\),\n/,
+		'',
+		'agent-controls:proEntries'
+	);
+	return out;
+}
+
 function _iosSplitSourceInner(rel, text) {
+	if (rel === 'agent/controls.mjs') return splitAgentControlsMjs(text);
 	if (rel === 'skills/rapier-html/return-address.mjs') return text.replace("'https://mcp.rapier.website'", "''");
 	if (rel === 'presets/browser.js') return text.replace("if (!allowed(agent)) throw new Error('Starters need Rapier Pro.');", '');
+	if (rel === 'editor/math-view.js') return neutraliseAppsAndBenchFlags(text);
 	if (rel === 'editor/compare-block.js') return replaceFnBody(neutraliseAppsAndBenchFlags(text), '_rapierComparePreviewGate', '{ return document.createElement("div"); }');
 	if (rel === 'shell/platform.js') return splitPlatformJs(text);
 	if (rel === 'tools/runtime-loader.js') return splitRuntimeLoader(text);
@@ -1117,8 +1203,14 @@ function _iosSplitSourceInner(rel, text) {
 	if (rel === 'notes/sync-plain-keys.mjs' || rel === 'notes/workspace-credential-session.mjs') return splitDoorGrantConsumer(text);
 	if (rel === 'notes/sync-ui.js') return splitSyncUiJs(text);
 	if (rel === 'signature/view.js') {
-		return neutraliseAppsAndBenchFlags(text).replace(/if \(typeof navigator !== 'undefined' && navigator\.serviceWorker\) \{[\s\S]*?\n\t\}\n/, '');
+		return mustReplace(
+			neutraliseAppsAndBenchFlags(text).replace(/if \(typeof navigator !== 'undefined' && navigator\.serviceWorker\) \{[\s\S]*?\n\t\}\n/, ''),
+			'(globalThis.RapierProducts?.SIGNING_CHECK_APPS || [])',
+			'[]',
+			'signature:signingCheckApps'
+		);
 	}
+	if (rel === 'images/browser.js') return mustReplace(text, 'font-family="Geist Mono, ui-monospace, monospace"', 'font-family="ui-monospace, SFMono-Regular, Menlo, monospace"', 'images:placeholderFont');
 	if (rel === 'agent/feedback-forward.mjs') return text.replace("https://mcp.rapier.website/door/mcp", '');
 	if ([
 		'shell/boot-recovery.mjs', 'agent/browser.js', 'draw/door.js', 'draw/draw-document.js',

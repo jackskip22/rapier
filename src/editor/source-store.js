@@ -1,10 +1,165 @@
 globalThis.RapierSourceStore = (() => {
 
 const MAX_BYTES = 64 * 1024 * 1024;
-const sourceEncoder = new TextEncoder();
-const utf8Length = text => typeof text === 'string' && !/[^\x00-\x7f]/.test(text) ? text.length : sourceEncoder.encode(text).length;
+const sourceEncoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+const utf8Length = text => {
+	if (typeof text === 'string' && !/[^\x00-\x7f]/.test(text)) return text.length;
+	if (sourceEncoder) return sourceEncoder.encode(text).length;
+	const str = String(text == null ? '' : text);
+	return scanSpan(str, 0, str.length, scanState(), true).bytes;
+};
 const PIECE_CHARS = 65536;
 const MERGE_CHARS = 4096;
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+const WORD_SEGMENT_SCRIPT = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}\p{sc=Ethiopic}\p{sc=Tibetan}]/u;
+const CHAR_CLASS = (() => {
+	const table = new Uint8Array(65536);
+	for (let code = 0; code < 65536; code++) {
+		if (code >= 0xd800 && code <= 0xdfff) { table[code] = 4; continue; }
+		const ch = String.fromCharCode(code);
+		if (code === 0x1361 || /\s/.test(ch)) table[code] = 1;
+		else if (WORD_CHAR.test(ch)) table[code] = WORD_SEGMENT_SCRIPT.test(ch) ? 3 : 2;
+	}
+	return table;
+})();
+const MARKDOWN_SYNTAX_HINT = /[<$&[`~:\d]/;
+const MARKDOWN_ORDERED_HINT = /\d[.)]/;
+const MARKDOWN_ORDERED_RE = /^[\t >]*\d+[.)](?!\S)/gm;
+const MARKDOWN_SHORTCODE_HINT = /:[A-Za-z+-]/;
+const MARKDOWN_REF_DEF_RE = /^[ \t]{0,3}(?:>[ \t]*)*\[(?!\^)(?:\\.|[^\]\\\r\n])+\]:[ \t]*(?:<[^>\r\n]*>|[^\s<>]+|\r?\n[ \t]+(?:<[^>\r\n]*>|[^\s<>]+))(?:(?:[ \t]+|\r?\n[ \t]*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\((?:\\.|[^()])*\)))?[ \t]*$/gm;
+const MARKDOWN_STRIP_RE = /<!--[\s\S]*?-->|<\/?[a-z][\w-]*(?=[\s/>])[^>]*>|&#?\w+;|!\[[^\]]*\](?:\((?:[^()\r\n]|\([^()\r\n]*\))*\)|\[[^\]\r\n]*\])|\[\^[^\]\s]+\]:?|^[\t >]*(?:[-*+] \[[ x]\](?!\S)|```.*|~~~.*)/gim;
+const MARKDOWN_LINK_RE = /\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\((?:[ \t]*\r?\n)?[ \t]*(?:<[^>\r\n]*>|[^\s()<][^\s()]*(?:\([^\s()]*\)[^\s()]*)*)?(?:(?:[ \t]*\r?\n)?[ \t]+(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\((?:\\.|[^()])*\)))?(?:[ \t]*\r?\n)?[ \t]*\)/g;
+const MARKDOWN_REF_LINK_RE = /\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\[[^\]\r\n]*\]/g;
+const MARKDOWN_SHORTCODE_RE = /(?<![A-Za-z0-9_:/`]):(?:[a-z][a-z0-9_+-]*|[+-]1):(?![A-Za-z0-9_:/`])/gi;
+let wordSegmenter = null;
+function stripMathSpans(text) {
+	let out = '', last = 0, i = 0, noBlockClose = false;
+	const len = text.length;
+	while (i < len) {
+		if (text.charCodeAt(i) !== 36) { i++; continue; }
+		let slashes = 0;
+		for (let k = i - 1; k >= 0 && text.charCodeAt(k) === 92; k--) slashes++;
+		if (slashes & 1) { i++; continue; }
+		let run = 1;
+		while (i + run < len && text.charCodeAt(i + run) === 36) run++;
+		if (run > 2) { i += run; continue; }
+		if (run === 2) {
+			if (noBlockClose) { i += 2; continue; }
+			let close = -1;
+			for (let j = i + 2; j + 1 < len; j++) {
+				if (text.charCodeAt(j) !== 36 || text.charCodeAt(j + 1) !== 36) continue;
+				let bs = 0;
+				for (let k = j - 1; k >= i + 2 && text.charCodeAt(k) === 92; k--) bs++;
+				if (bs & 1) continue;
+				let crun = 2;
+				while (j + crun < len && text.charCodeAt(j + crun) === 36) crun++;
+				if (crun === 2) { close = j; break; }
+				j += crun - 1;
+			}
+			if (close > i + 2) {
+				out += text.slice(last, i) + ' ';
+				i = close + 2;
+				last = i;
+				continue;
+			}
+			if (close < 0) noBlockClose = true;
+			i += 2;
+			continue;
+		}
+		if (i + 1 >= len || CHAR_CLASS[text.charCodeAt(i + 1)] === 1) { i++; continue; }
+		let close = -1;
+		for (let j = i + 1; j < len; j++) {
+			const c = text.charCodeAt(j);
+			if (c === 10 || c === 13) break;
+			if (c !== 36) continue;
+			let bs = 0;
+			for (let k = j - 1; k > i && text.charCodeAt(k) === 92; k--) bs++;
+			if (bs & 1) continue;
+			if (j + 1 < len && text.charCodeAt(j + 1) === 36) {
+				while (j + 1 < len && text.charCodeAt(j + 1) === 36) j++;
+				continue;
+			}
+			if (CHAR_CLASS[text.charCodeAt(j - 1)] === 1) continue;
+			const next = j + 1 < len ? text.charCodeAt(j + 1) : 0;
+			if (next >= 48 && next <= 57) continue;
+			close = j;
+			break;
+		}
+		if (close > i + 1) {
+			out += text.slice(last, i) + ' ';
+			i = close + 1;
+			last = i;
+			continue;
+		}
+		i++;
+	}
+	return last === 0 ? text : out + text.slice(last);
+}
+function countPlainSpan(text, from, to) {
+	let words = 0, i = from;
+	while (i < to) {
+		while (i < to && CHAR_CLASS[text.charCodeAt(i)] === 1) i++;
+		if (i >= to) break;
+		const start = i;
+		let mask = 0;
+		while (i < to) {
+			const kind = CHAR_CLASS[text.charCodeAt(i)];
+			if (kind === 1) break;
+			mask |= 1 << kind;
+			i++;
+		}
+		if ((mask & 24) === 0) {
+			if (mask & 4) words++;
+			continue;
+		}
+		const run = text.slice(start, i);
+		if ((mask & 12) === 0 && !WORD_CHAR.test(run)) continue;
+		if ((mask & 8) !== 0 || WORD_SEGMENT_SCRIPT.test(run)) {
+			const seg = wordSegmenter || (wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' }));
+			let n = 0;
+			for (const part of seg.segment(run)) if (part.isWordLike) n++;
+			words += n > 0 ? n : 1;
+		} else {
+			words++;
+		}
+	}
+	return words;
+}
+function measurePieceWords(text, from, to) {
+	let first = -1;
+	for (let i = from; i < to; i++) {
+		if (CHAR_CLASS[text.charCodeAt(i)] === 1) { first = i; break; }
+	}
+	if (first < 0) return { whole: text.slice(from, to), head: '', tail: '', midWords: 0 };
+	let last = to - 1;
+	while (last > first && CHAR_CLASS[text.charCodeAt(last)] !== 1) last--;
+	return {
+		whole: null,
+		head: first > from ? text.slice(from, first) : '',
+		tail: last + 1 < to ? text.slice(last + 1, to) : '',
+		midWords: last > first + 1 ? countPlainSpan(text, first + 1, last) : 0,
+	};
+}
+function countWords(value, markdown = true) {
+	let text = typeof value === 'string' ? value : String(value == null ? '' : value);
+	if (!text.length) return 0;
+	if (markdown && MARKDOWN_SYNTAX_HINT.test(text)) {
+		if (text.indexOf('$') >= 0) text = stripMathSpans(text);
+		const hasBracket = text.indexOf('[') >= 0;
+		if (hasBracket && text.indexOf(']:') >= 0) text = text.replace(MARKDOWN_REF_DEF_RE, ' ');
+		if (text.indexOf('<') >= 0 || text.indexOf('&') >= 0 || text.indexOf('```') >= 0 || text.indexOf('~~~') >= 0 ||
+				(hasBracket && (text.indexOf('![') >= 0 || text.indexOf('[^') >= 0 || text.indexOf(' [') >= 0))) {
+			text = text.replace(MARKDOWN_STRIP_RE, '');
+		}
+		if (MARKDOWN_ORDERED_HINT.test(text)) text = text.replace(MARKDOWN_ORDERED_RE, '');
+		if (hasBracket) {
+			if (text.indexOf('](') >= 0) text = text.replace(MARKDOWN_LINK_RE, '$1');
+			if (text.indexOf('][') >= 0) text = text.replace(MARKDOWN_REF_LINK_RE, '$1');
+		}
+		if (text.indexOf(':') >= 0 && MARKDOWN_SHORTCODE_HINT.test(text)) text = text.replace(MARKDOWN_SHORTCODE_RE, ' ');
+	}
+	return countPlainSpan(text, 0, text.length);
+}
 
 const CONTENT_STEP = 256, CONTENT_BASE_A = 65537, CONTENT_BASE_B = 65539;
 const CONTENT_PRIME_A = 2147483647, CONTENT_PRIME_B = 2147483629;
@@ -173,7 +328,10 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 	let cachedIntegrityValue = snapshot ? (snapshot.cachedIntegrityValue ?? null) : null;
 	let rootId = snapshot ? snapshot.rootId : (restoredRootId || null);
 	let cacheKey = snapshot ? snapshot.cacheKey : Object.freeze({});
+	let mutationEpoch = 0;
 	let cachedIntegrityKey = snapshot ? (snapshot.cachedIntegrityKey ?? null) : null;
+	let cachedWords = snapshot ? (snapshot.cachedWords ?? null) : null;
+	let cachedWordsKey = snapshot ? (snapshot.cachedWordsKey ?? null) : null;
 	let coalescing = null;
 	let initialRoot = snapshot ? (snapshot.initialRoot ?? null) : (restoredRootId || null);
 	const rootNow = () => {
@@ -193,39 +351,49 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		}
 		return utf8Bytes;
 	};
-	const wordsBefore = (index, at) => {
-		const slot = Math.floor(at / 1024), start = slot * 1024;
-		const text = index.text.slice(start, at), runs = /\S+/g;
-		let words = index.checkpoints[slot];
-		while (runs.exec(text)) words++;
-		if (text.length && start > 0 && /\S/.test(index.text[start - 1]) && /^\S/.test(text)) words--;
-		return words;
+	const readWordCount = () => {
+		if (cachedWordsKey !== cacheKey || cachedWords == null) {
+			let total = 0, carry = '';
+			for (let b = 0; b < buckets.length; b++) {
+				const rows = buckets[b].rows;
+				for (let index = 0; index < rows.length; index++) {
+					const piece = rows[index];
+					const facts = piece.wordFacts || (piece.wordFacts = measurePieceWords(buffers[piece.buffer], piece.start, piece.start + piece.length));
+					if (facts.whole !== null) {
+						carry += facts.whole;
+						continue;
+					}
+					const seam = carry + facts.head;
+					if (seam.length) total += countPlainSpan(seam, 0, seam.length);
+					total += facts.midWords;
+					carry = facts.tail;
+				}
+			}
+			if (carry.length) total += countPlainSpan(carry, 0, carry.length);
+			cachedWords = total;
+			cachedWordsKey = cacheKey;
+		}
+		return cachedWords;
 	};
 	const makePiece = (buffer, start, pieceLength) => {
 		const text = buffers[buffer].slice(start, start + pieceLength);
 		const content = contentIndex(text);
-		const ends = [], crlfEnds = [], projectedEnds = [], checkpoints = new Uint32Array(Math.ceil(text.length / 1024) + 1);
-		let words = 0, next = 1, word = false;
-		if (text.length && !/\s/.test(text)) words = 1;
-		else for (let at = 0; at < text.length; at++) {
-			const code = text.charCodeAt(at);
-			if (code === 10 || code === 13) {
-				if (code === 13 && text.charCodeAt(at + 1) === 10) {
-					at++; ends.push(at + 1); crlfEnds.push(at + 1); projectedEnds.push(at + 1 - crlfEnds.length);
-				} else ends.push(at + 1);
-				word = false;
-			} else if (SPACE[code] === 1) word = false;
-			else if (!word) {
-				word = true;
-				while (next * 1024 <= at) checkpoints[next++] = words;
-				words++;
+		const ends = [], crlfEnds = [], projectedEnds = [];
+		if (text.indexOf('\r') < 0) {
+			for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) ends.push(at + 1);
+		} else {
+			for (let at = 0; at < text.length; at++) {
+				const code = text.charCodeAt(at);
+				if (code === 10 || code === 13) {
+					if (code === 13 && text.charCodeAt(at + 1) === 10) {
+						at++; ends.push(at + 1); crlfEnds.push(at + 1); projectedEnds.push(at + 1 - crlfEnds.length);
+					} else ends.push(at + 1);
+				}
 			}
 		}
-		while (next < checkpoints.length) checkpoints[next++] = words;
 		return { buffer, start, length: pieceLength, projected: pieceLength - crlfEnds.length, breaks: ends.length,
 			lineEnds: new Uint32Array(ends), crlfEnds: new Uint32Array(crlfEnds), projectedEnds: new Uint32Array(projectedEnds),
-			wordIndex: {text, checkpoints, words, content}, wordOffset: 0, words, headWord: /^\S/.test(text), tailWord: /\S$/.test(text),
-			...contentRange(content, 0, text.length) };
+			wordFacts: null, contentIndex: content, contentOffset: 0, ...contentRange(content, 0, text.length) };
 	};
 	const chunk = (buffer, start, span) => {
 		const rows = [];
@@ -239,34 +407,156 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		}
 		return rows;
 	};
-	let pieces = snapshot ? snapshot.pieces.map(piece => ({ ...piece }))
-		: initial && !preparation ? chunk(0, 0, initial.length) : [];
-	let sourceStarts = [], projectionStarts = [], breakStarts = [], totalProjected = 0, totalBreaks = 0, totalWords = 0, contentId = '';
-	const reindex = () => {
-		sourceStarts = new Array(pieces.length);
-		projectionStarts = new Array(pieces.length);
-		breakStarts = new Array(pieces.length);
-		let source = 0, projection = 0, breaks = 0, words = 0, tailWord = false, contentA = 0, contentB = 0;
-		for (let index = 0; index < pieces.length; index++) {
-			sourceStarts[index] = source;
-			projectionStarts[index] = projection;
-			breakStarts[index] = breaks;
-			source += pieces[index].length;
-			projection += pieces[index].projected;
-			breaks += pieces[index].breaks;
-			words += pieces[index].words - (tailWord && pieces[index].headWord ? 1 : 0);
-			tailWord = pieces[index].tailWord;
-			contentA = (contentProduct(contentA, pieces[index].powerA, CONTENT_PRIME_A) + pieces[index].contentA) % CONTENT_PRIME_A;
-			contentB = (contentProduct(contentB, pieces[index].powerB, CONTENT_PRIME_B) + pieces[index].contentB) % CONTENT_PRIME_B;
+	const BUCKET_TARGET = 8, BUCKET_MAX = 16, BUCKET_MIN = 4;
+	const makeBucket = rows => {
+		let srcSum = 0, projSum = 0, brkSum = 0, cA = 0, cB = 0, pA = 1, pB = 1;
+		for (let i = 0; i < rows.length; i++) {
+			const p = rows[i];
+			srcSum += p.length;
+			projSum += p.projected;
+			brkSum += p.breaks;
+			cA = (contentProduct(cA, p.powerA, CONTENT_PRIME_A) + p.contentA) % CONTENT_PRIME_A;
+			cB = (contentProduct(cB, p.powerB, CONTENT_PRIME_B) + p.contentB) % CONTENT_PRIME_B;
+			pA = contentProduct(pA, p.powerA, CONTENT_PRIME_A);
+			pB = contentProduct(pB, p.powerB, CONTENT_PRIME_B);
 		}
-		totalProjected = projection;
-		totalBreaks = breaks;
-		totalWords = words;
-		contentId = contentKey(source, contentA, contentB);
+		return {rows, length: srcSum, projected: projSum, breaks: brkSum, contentA: cA, contentB: cB, powerA: pA, powerB: pB};
+	};
+	const bucketsFromPieces = list => {
+		const out = [];
+		for (let i = 0; i < list.length; i += BUCKET_TARGET) {
+			out.push(makeBucket(list.slice(i, Math.min(list.length, i + BUCKET_TARGET))));
+		}
+		return out;
+	};
+	const makeFenwick = () => {
+		let bit = new Float64Array(17), vals = new Float64Array(16), cap = 16, count = 0, total = 0, topBit = 1;
+		const self = {
+			lastStart: 0,
+			get length() { return count; },
+			get total() { return total; },
+			build(items, key) {
+				count = items.length;
+				if (count > cap) {
+					cap = Math.max(16, 1 << (32 - Math.clz32(count)));
+					bit = new Float64Array(cap + 1);
+					vals = new Float64Array(cap);
+				}
+				bit.fill(0, 0, count + 1);
+				let sum = 0;
+				for (let i = 0; i < count; i++) {
+					const v = items[i][key];
+					vals[i] = v;
+					sum += v;
+					const idx = i + 1;
+					bit[idx] += v;
+					const parent = idx + (idx & -idx);
+					if (parent <= count) bit[parent] += bit[idx];
+				}
+				total = sum;
+				topBit = count > 1 ? (1 << (31 - Math.clz32(count - 1))) : 1;
+			},
+			set(index, value) {
+				const delta = value - vals[index];
+				if (!delta) return;
+				vals[index] = value;
+				total += delta;
+				for (let i = index + 1; i <= count; i += i & -i) bit[i] += delta;
+			},
+			at(index) {
+				let sum = 0;
+				for (let i = index; i > 0; i &= i - 1) sum += bit[i];
+				return sum;
+			},
+			seek(offset) {
+				let idx = 0, acc = 0;
+				for (let step = topBit; step > 0; step >>= 1) {
+					const next = idx + step;
+					if (next < count && acc + bit[next] <= offset) {
+						idx = next;
+						acc += bit[next];
+					}
+				}
+				self.lastStart = acc;
+				return idx;
+			},
+			seekLower(target) {
+				let idx = 0, acc = 0;
+				for (let step = topBit; step > 0; step >>= 1) {
+					const next = idx + step;
+					if (next < count && acc + bit[next] < target) {
+						idx = next;
+						acc += bit[next];
+					}
+				}
+				self.lastStart = acc;
+				return idx;
+			},
+		};
+		return self;
+	};
+	let buckets = snapshot
+		? (snapshot.buckets ? snapshot.buckets.slice() : bucketsFromPieces(snapshot.pieces))
+		: initial && !preparation ? bucketsFromPieces(chunk(0, 0, initial.length)) : [];
+	let pieceCount = buckets.reduce((sum, b) => sum + b.rows.length, 0);
+	const sourceStarts = makeFenwick(), projectionStarts = makeFenwick(), breakStarts = makeFenwick();
+	let segCap = 16, segSize = 1;
+	let segA = new Uint32Array(32), segB = new Uint32Array(32), segPA = new Uint32Array(32), segPB = new Uint32Array(32);
+	let totalProjected = 0, totalBreaks = 0, contentId = '';
+	const updateSegNode = k => {
+		const l = k << 1, r = l + 1;
+		segA[k] = (contentProduct(segA[l], segPA[r], CONTENT_PRIME_A) + segA[r]) % CONTENT_PRIME_A;
+		segB[k] = (contentProduct(segB[l], segPB[r], CONTENT_PRIME_B) + segB[r]) % CONTENT_PRIME_B;
+		segPA[k] = contentProduct(segPA[l], segPA[r], CONTENT_PRIME_A);
+		segPB[k] = contentProduct(segPB[l], segPB[r], CONTENT_PRIME_B);
+	};
+	const setBucketSeg = (index, bucket) => {
+		let k = segSize + index;
+		segA[k] = bucket.contentA;
+		segB[k] = bucket.contentB;
+		segPA[k] = bucket.powerA;
+		segPB[k] = bucket.powerB;
+		for (k >>= 1; k >= 1; k >>= 1) updateSegNode(k);
+	};
+	const reindex = (withContent = true) => {
+		const n = buckets.length;
+		sourceStarts.build(buckets, 'length');
+		projectionStarts.build(buckets, 'projected');
+		breakStarts.build(buckets, 'breaks');
+		totalProjected = projectionStarts.total;
+		totalBreaks = breakStarts.total;
+		if (!withContent) return;
+		let s = 1;
+		while (s < n) s <<= 1;
+		if (s > segCap) {
+			segCap = Math.max(16, s);
+			segA = new Uint32Array(segCap * 2);
+			segB = new Uint32Array(segCap * 2);
+			segPA = new Uint32Array(segCap * 2);
+			segPB = new Uint32Array(segCap * 2);
+		}
+		segSize = s;
+		for (let i = 0; i < n; i++) {
+			const b = buckets[i], k = s + i;
+			segA[k] = b.contentA;
+			segB[k] = b.contentB;
+			segPA[k] = b.powerA;
+			segPB[k] = b.powerB;
+		}
+		for (let i = n; i < s; i++) {
+			const k = s + i;
+			segA[k] = 0;
+			segB[k] = 0;
+			segPA[k] = 1;
+			segPB[k] = 1;
+		}
+		for (let k = s - 1; k >= 1; k--) updateSegNode(k);
+		contentId = contentKey(sourceStarts.total, n ? segA[1] : 0, n ? segB[1] : 0);
 	};
 	reindex();
 	const pieceText = piece => buffers[piece.buffer].slice(piece.start, piece.start + piece.length);
 	const pieceAt = (starts, offset) => {
+		if (typeof starts.seek === 'function') return starts.seek(offset);
 		let low = 0, high = starts.length;
 		while (low < high) {
 			const middle = (low + high) >>> 1;
@@ -289,37 +579,34 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 			return makePiece(piece.buffer, offset + start, end - start);
 		const cut = ends => ends.slice(countThrough(ends, start), countThrough(ends, end)).map(value => value - start);
 		const lineEnds = cut(piece.lineEnds), crlfEnds = cut(piece.crlfEnds);
-		const wordOffset = piece.wordOffset + start, stop = piece.wordOffset + end, index = piece.wordIndex;
-		const words = end <= start ? 0 : wordsBefore(index, stop) - wordsBefore(index, wordOffset) +
-			(wordOffset > 0 && /\S/.test(index.text[wordOffset - 1]) && /\S/.test(index.text[wordOffset]) ? 1 : 0);
+		const contentOffset = piece.contentOffset + start, stop = piece.contentOffset + end;
 		return {buffer: piece.buffer, start: offset + start, length: end - start, projected: end - start - crlfEnds.length,
 			breaks: lineEnds.length, lineEnds, crlfEnds, projectedEnds: crlfEnds.map((value, at) => value - at - 1),
-			wordIndex: index, wordOffset, words, headWord: end > start && /\S/.test(index.text[wordOffset]),
-			tailWord: end > start && /\S/.test(index.text[stop - 1]), ...contentRange(index.content, wordOffset, stop)};
+			wordFacts: null, contentIndex: piece.contentIndex, contentOffset, ...contentRange(piece.contentIndex, contentOffset, stop)};
 	};
 	const merge = rows => {
 		const out = [];
 		for (const source of rows) {
 			if (!source.length) continue;
-			const row = { ...source };
 			const prior = out.at(-1);
-			if (prior && prior.length + row.length <= MERGE_CHARS) {
-				const text = pieceText(prior) + pieceText(row);
+			if (prior && prior.length + source.length <= MERGE_CHARS) {
+				const text = pieceText(prior) + pieceText(source);
 				const buffer = addBuffer(text);
 				out[out.length - 1] = makePiece(buffer, 0, text.length);
-			} else out.push(row);
+			} else out.push(source);
 		}
-
 		for (let index = 1; index < out.length; index++) {
 			const prior = out[index - 1], row = out[index];
 			if (buffers[prior.buffer].charCodeAt(prior.start + prior.length - 1) !== 13 ||
 					buffers[row.buffer].charCodeAt(row.start) !== 10) continue;
-			Object.assign(prior, slicePiece(prior, 0, prior.length - 1));
-			Object.assign(row, slicePiece(row, 1, row.length));
+			const nextPrior = slicePiece(prior, 0, prior.length - 1);
+			const nextRow = slicePiece(row, 1, row.length);
 			const buffer = addBuffer('\r\n');
+			out[index - 1] = nextPrior;
+			out[index] = nextRow;
 			out.splice(index, 0, makePiece(buffer, 0, 2));
-			if (!prior.length) { out.splice(index - 1, 1); index--; }
-			if (!row.length) out.splice(index + 1, 1);
+			if (!nextPrior.length) { out.splice(index - 1, 1); index--; }
+			if (!nextRow.length) out.splice(index + 1, 1);
 		}
 		return out.filter(row => row.length);
 	};
@@ -327,17 +614,41 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		const from = pieceAt(sourceStarts, start), to = pieceAt(sourceStarts, stop);
 		const left = pieces.slice(0, from), right = pieces.slice(to + 1);
 		const first = pieces[from], last = pieces[to];
-		if (first && start > sourceStarts[from]) left.push(start === sourceStarts[from] + first.length
-			? first : slicePiece(first, 0, start - sourceStarts[from]));
-		if (last && stop < sourceStarts[to] + last.length) right.unshift(stop === sourceStarts[to]
-			? last : slicePiece(last, stop - sourceStarts[to], last.length));
+		if (first && start > sourceStarts[from]) {
+			const firstLen = first.length;
+			left.push(start === sourceStarts[from] + firstLen ? first : slicePiece(first, 0, start - sourceStarts[from]));
+		}
+		if (last) {
+			const lastLen = last.length;
+			if (stop < sourceStarts[to] + lastLen) right.unshift(stop === sourceStarts[to] ? last : slicePiece(last, stop - sourceStarts[to], lastLen));
+		}
 		return [left, right];
 	};
+	let locB = 0, locP = 0, locStart = 0;
+	const locateSource = offset => {
+		const b = sourceStarts.seek(offset);
+		let acc = sourceStarts.lastStart;
+		const rows = buckets[b].rows;
+		let p = 0;
+		while (p + 1 < rows.length && acc + rows[p].length <= offset) {
+			acc += rows[p].length;
+			p++;
+		}
+		locB = b;
+		locP = p;
+		locStart = acc;
+	};
 	const read = () => {
-		if (cached == null) cached = pieces.map(pieceText).join('');
+		if (cached == null) {
+			const parts = [];
+			for (let b = 0; b < buckets.length; b++) {
+				const rows = buckets[b].rows;
+				for (let i = 0; i < rows.length; i++) parts.push(pieceText(rows[i]));
+			}
+			cached = parts.join('');
+		}
 		return cached;
 	};
-
 	const integrity = () => {
 		if (cachedIntegrityKey !== cacheKey) {
 			cachedIntegrityValue = textIntegrity(read());
@@ -348,18 +659,20 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 	const integrityAsync = async ({yield: yieldWork, signal, onProgress} = {}) => {
 		if (signal?.aborted) throw Object.assign(new Error('Canceled'), {name: 'AbortError'});
 		if (cachedIntegrityKey === cacheKey) return cachedIntegrityValue;
-		const pending = pieces, chars = length, state = scanState();
+		const pendingKey = cacheKey, pendingEpoch = mutationEpoch, pendingBuckets = buckets.slice(), chars = length, state = scanState();
 		let processed = 0;
-		for (const piece of pending) {
-			const text = buffers[piece.buffer], end = piece.start + piece.length;
-			for (let start = piece.start; start < end;) {
-				const stop = Math.min(end, start + PIECE_CHARS);
-				scanSpan(text, start, stop, state);
-				processed += stop - start; start = stop;
-				onProgress?.(processed / chars);
-				if (yieldWork && processed < chars) await yieldWork();
-				if (signal?.aborted) throw Object.assign(new Error('Canceled'), {name: 'AbortError'});
-				if (pieces !== pending) return null;
+		for (const bucket of pendingBuckets) {
+			for (const piece of bucket.rows) {
+				const text = buffers[piece.buffer], end = piece.start + piece.length;
+				for (let start = piece.start; start < end;) {
+					const stop = Math.min(end, start + PIECE_CHARS);
+					scanSpan(text, start, stop, state);
+					processed += stop - start; start = stop;
+					onProgress?.(processed / chars);
+					if (yieldWork && processed < chars) await yieldWork();
+					if (signal?.aborted) throw Object.assign(new Error('Canceled'), {name: 'AbortError'});
+					if (cacheKey !== pendingKey || mutationEpoch !== pendingEpoch) return null;
+				}
 			}
 		}
 		cachedIntegrityKey = cacheKey;
@@ -370,46 +683,66 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		const from = Math.max(0, Math.min(length, Number(start) || 0));
 		const to = Math.max(from, Math.min(length, Number(end) || 0));
 		if (cached != null) return cached.slice(from, to);
-		let index = pieces.length ? pieceAt(sourceStarts, from) : 0, out = '';
-		while (index < pieces.length && sourceStarts[index] < to) {
-			const piece = pieces[index];
-			const localStart = piece.start + Math.max(0, from - sourceStarts[index]);
-			const localEnd = piece.start + Math.min(piece.length, to - sourceStarts[index]);
-			out += buffers[piece.buffer].slice(localStart, localEnd);
-			index++;
+		if (!buckets.length || from === to) return '';
+		locateSource(from);
+		let b = locB, p = locP, atOffset = locStart, out = '';
+		while (b < buckets.length && atOffset < to) {
+			const rows = buckets[b].rows;
+			while (p < rows.length && atOffset < to) {
+				const piece = rows[p];
+				const localStart = piece.start + Math.max(0, from - atOffset);
+				const localEnd = piece.start + Math.min(piece.length, to - atOffset);
+				out += buffers[piece.buffer].slice(localStart, localEnd);
+				atOffset += piece.length;
+				p++;
+			}
+			b++;
+			p = 0;
 		}
 		return out;
 	};
 	const lineAt = value => {
 		const offset = Math.max(0, Math.min(length, Number(value) || 0));
-		if (!pieces.length || offset === length) return totalBreaks;
-		const index = pieceAt(sourceStarts, offset);
-		const ends = pieces[index].lineEnds, local = offset - sourceStarts[index];
+		if (!buckets.length || offset === length) return totalBreaks;
+		locateSource(offset);
+		const b = locB, p = locP, local = offset - locStart;
+		const rows = buckets[b].rows;
+		let breaksBefore = breakStarts.at(b);
+		for (let i = 0; i < p; i++) breaksBefore += rows[i].breaks;
+		const ends = rows[p].lineEnds;
 		let low = 0, high = ends.length;
 		while (low < high) {
 			const middle = (low + high) >>> 1;
 			if (ends[middle] <= local) low = middle + 1; else high = middle;
 		}
-		return breakStarts[index] + low;
+		return breaksBefore + low;
 	};
 	const lineStart = value => {
 		const line = Math.max(0, Math.floor(Number(value) || 0));
 		if (!line) return 0;
 		if (line > totalBreaks) return length;
-		let low = 0, high = pieces.length;
-		while (low < high) {
-			const middle = (low + high) >>> 1;
-			if (breakStarts[middle] + pieces[middle].breaks < line) low = middle + 1;
-			else high = middle;
+		const b = breakStarts.seekLower(line);
+		let breaksAcc = breakStarts.lastStart;
+		let srcAcc = sourceStarts.at(b);
+		const rows = buckets[b].rows;
+		let p = 0;
+		while (p + 1 < rows.length && breaksAcc + rows[p].breaks < line) {
+			breaksAcc += rows[p].breaks;
+			srcAcc += rows[p].length;
+			p++;
 		}
-		return sourceStarts[low] + pieces[low].lineEnds[line - breakStarts[low] - 1];
+		return srcAcc + rows[p].lineEnds[line - breaksAcc - 1];
 	};
 	const lineStarts = () => {
 		const starts = new Uint32Array(totalBreaks + 1);
-		let at = 1;
-		for (let index = 0; index < pieces.length; index++) {
-			const ends = pieces[index].lineEnds, offset = sourceStarts[index];
-			for (let row = 0; row < ends.length; row++) starts[at++] = offset + ends[row];
+		let at = 1, offset = 0;
+		for (let b = 0; b < buckets.length; b++) {
+			const rows = buckets[b].rows;
+			for (let i = 0; i < rows.length; i++) {
+				const piece = rows[i], ends = piece.lineEnds;
+				for (let row = 0; row < ends.length; row++) starts[at++] = offset + ends[row];
+				offset += piece.length;
+			}
 		}
 		return starts;
 	};
@@ -438,10 +771,13 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		entry = {needle, pattern: ignoreCase ? new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi') : null, count: 0};
 		let tail = '';
 		if (cached != null) entry.count = literalCount(cached, entry);
-		else for (let index = 0; index < pieces.length; index++) {
-			const text = tail + pieceText(pieces[index]);
-			entry.count += literalCount(text, entry);
-			tail = needle.length > 1 ? text.slice(1 - needle.length) : '';
+		else for (let b = 0; b < buckets.length; b++) {
+			const rows = buckets[b].rows;
+			for (let i = 0; i < rows.length; i++) {
+				const text = tail + pieceText(rows[i]);
+				entry.count += literalCount(text, entry);
+				tail = needle.length > 1 ? text.slice(1 - needle.length) : '';
+			}
 		}
 		if (needle.length <= 256) {
 			if (presence.size === 8) presence.delete(presence.keys().next().value);
@@ -461,31 +797,54 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 	};
 	const projectionAtSource = sourceOffset => {
 		const offset = Math.max(0, Math.min(length, Number(sourceOffset) || 0));
-		if (!pieces.length || offset === length) return totalProjected;
-		const index = pieceAt(sourceStarts, offset);
-		const local = offset - sourceStarts[index];
-		return projectionStarts[index] + local - countThrough(pieces[index].crlfEnds, local);
+		if (!buckets.length || offset === length) return totalProjected;
+		locateSource(offset);
+		const b = locB, p = locP, local = offset - locStart;
+		const rows = buckets[b].rows;
+		let projAcc = projectionStarts.at(b);
+		for (let i = 0; i < p; i++) projAcc += rows[i].projected;
+		return projAcc + local - countThrough(rows[p].crlfEnds, local);
 	};
 	const sourceAtProjection = projectionOffset => {
 		const offset = Math.max(0, Math.min(totalProjected, Number(projectionOffset) || 0));
-		if (!pieces.length || offset === totalProjected) return length;
-		const index = pieceAt(projectionStarts, offset);
-		const target = offset - projectionStarts[index];
-		return sourceStarts[index] + target + countThrough(pieces[index].projectedEnds, target);
+		if (!buckets.length || offset === totalProjected) return length;
+		const b = projectionStarts.seek(offset);
+		let projAcc = projectionStarts.lastStart;
+		let srcAcc = sourceStarts.at(b);
+		const rows = buckets[b].rows;
+		let p = 0;
+		while (p + 1 < rows.length && projAcc + rows[p].projected <= offset) {
+			projAcc += rows[p].projected;
+			srcAcc += rows[p].length;
+			p++;
+		}
+		const target = offset - projAcc;
+		return srcAcc + target + countThrough(rows[p].projectedEnds, target);
 	};
 	const capture = (options = null) => {
 		const coalesce = options?.coalesce === true;
 		const savedBuffers = buffers.slice();
-		const savedPieces = pieces.map(piece => ({ ...piece }));
+		const savedBuckets = buckets.slice();
+		const savedPieceCount = pieceCount;
 		const savedPresence = Array.from(presence, ([key, entry]) => [key, {...entry}]);
 		const savedCacheKey = cacheKey;
 		const savedCoalescing = coalescing;
 		const savedLength = length, savedBytes = utf8Bytes, savedRoot = rootNow(), savedInitialRoot = initialRootNow(), savedContentId = contentId;
 		let savedText = cached;
 		let savedIntegrityValue = cachedIntegrityKey === savedCacheKey ? cachedIntegrityValue : null;
+		let savedWords = cachedWordsKey === savedCacheKey ? cachedWords : null;
 		const savedRead = () => {
-			if (savedText == null) savedText = savedPieces.map(piece =>
-				savedBuffers[piece.buffer].slice(piece.start, piece.start + piece.length)).join('');
+			if (savedText == null) {
+				const parts = [];
+				for (let b = 0; b < savedBuckets.length; b++) {
+					const rows = savedBuckets[b].rows;
+					for (let i = 0; i < rows.length; i++) {
+						const piece = rows[i];
+						parts.push(savedBuffers[piece.buffer].slice(piece.start, piece.start + piece.length));
+					}
+				}
+				savedText = parts.join('');
+			}
 			return savedText;
 		};
 		const saved = {
@@ -494,26 +853,29 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 			read: savedRead,
 			reuseText() {
 				if (length !== savedLength) return false;
-				let left = 0, right = 0, leftOffset = 0, rightOffset = 0;
-				while (left < pieces.length && right < savedPieces.length) {
-					const a = pieces[left], b = savedPieces[right];
-					const count = Math.min(a.length - leftOffset, b.length - rightOffset);
+				let bA = 0, pA = 0, offA = 0, bB = 0, pB = 0, offB = 0;
+				while (bA < buckets.length && bB < savedBuckets.length) {
+					const a = buckets[bA].rows[pA], b = savedBuckets[bB].rows[pB];
+					const count = Math.min(a.length - offA, b.length - offB);
 					const aText = buffers[a.buffer], bText = savedBuffers[b.buffer];
-					const aStart = a.start + leftOffset, bStart = b.start + rightOffset;
+					const aStart = a.start + offA, bStart = b.start + offB;
 					if (!(aText === bText && aStart === bStart) &&
 							aText.slice(aStart, aStart + count) !== bText.slice(bStart, bStart + count)) return false;
-					leftOffset += count; rightOffset += count;
-					if (leftOffset === a.length) { left++; leftOffset = 0; }
-					if (rightOffset === b.length) { right++; rightOffset = 0; }
+					offA += count; offB += count;
+					if (offA === a.length) { offA = 0; if (++pA === buckets[bA].rows.length) { bA++; pA = 0; } }
+					if (offB === b.length) { offB = 0; if (++pB === savedBuckets[bB].rows.length) { bB++; pB = 0; } }
 				}
 				if (savedText != null) cached = savedText;
 				if (savedIntegrityValue != null) {
 					cachedIntegrityValue = savedIntegrityValue;
 					cachedIntegrityKey = cacheKey;
 				}
+				if (savedWords != null) {
+					cachedWords = savedWords;
+					cachedWordsKey = cacheKey;
+				}
 				return true;
 			},
-
 			integrity() {
 				if (savedIntegrityValue == null) savedIntegrityValue = textIntegrity(savedRead());
 				return savedIntegrityValue;
@@ -521,12 +883,16 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 			restore() {
 				buffers.length = 0; buffers.push(...savedBuffers);
 				bufferChars = savedBuffers.reduce((total, buffer) => total + buffer.length, 0);
-				pieces = savedPieces.map(piece => ({ ...piece }));
+				buckets = savedBuckets.slice();
+				pieceCount = savedPieceCount;
 				length = savedLength; utf8Bytes = savedBytes; cached = savedText; rootId = savedRoot; initialRoot = savedInitialRoot;
 				cacheKey = savedCacheKey;
+				mutationEpoch++;
 				coalescing = savedCoalescing && !savedCoalescing.lifecycle.closed ? savedCoalescing : null;
 				cachedIntegrityValue = savedIntegrityValue;
 				cachedIntegrityKey = savedIntegrityValue == null ? null : savedCacheKey;
+				cachedWords = savedWords;
+				cachedWordsKey = savedWords == null ? null : savedCacheKey;
 				presence.clear();
 				for (const [key, entry] of savedPresence) presence.set(key, {...entry});
 				reindex();
@@ -554,8 +920,9 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		return Object.freeze(saved);
 	};
 	const fork = (restoredRootId = '') => create('', restoredRootId || rootNow(), {
-		buffers, pieces, length, utf8Bytes, cached, rootId: restoredRootId || rootId, cacheKey,
+		buffers, buckets, length, utf8Bytes, cached, rootId: restoredRootId || rootId, cacheKey,
 		initialRoot: restoredRootId || initialRootNow(), cachedIntegrityKey, cachedIntegrityValue,
+		cachedWords, cachedWordsKey,
 		presence: Array.from(presence, ([key, entry]) => [key, {...entry}]),
 	});
 	const preview = () => {
@@ -576,7 +943,6 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		const to = Math.max(from, Math.min(length, Number(end) || 0));
 		const requested = Math.max(0, Number(projectionOffset) || 0);
 		if (!requested || from === to) return from;
-
 		const leadingLf = from > 0 && readSlice(from - 1, from + 1) === '\r\n';
 		const target = Math.min(projectionAtSource(to), projectionAtSource(from) +
 			requested - (leadingLf ? 1 : 0));
@@ -598,25 +964,127 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		}
 		const nextBytes = spliceBytes(at, oldText, newText, length, readSlice, bytesNow);
 		const priorRoot = rootNow();
-		const [left, right] = split(at, at + oldText.length);
 		const insertedPieces = newText ? chunk(addBuffer(newText), 0, newText.length) : [];
 		transportPresence(at, oldText, newText);
-		pieces = merge(left.concat(insertedPieces, right));
-		length += newText.length - oldText.length;
-		utf8Bytes = nextBytes;
+		if (!buckets.length) {
+			const merged = merge(insertedPieces);
+			buckets = bucketsFromPieces(merged);
+			pieceCount = merged.length;
+			length += newText.length - oldText.length;
+			utf8Bytes = nextBytes;
+			cached = null;
+			reindex();
+		} else {
+			const stop = at + oldText.length;
+			locateSource(at);
+			const bFrom = locB, pFrom = locP, fromStart = locStart;
+			locateSource(stop);
+			const bTo = locB, pTo = locP, toStart = locStart;
+			let bStart = (pFrom === 0 && bFrom > 0) ? bFrom - 1 : bFrom;
+			let bEnd = (pTo + 1 >= buckets[bTo].rows.length && bTo + 1 < buckets.length) ? bTo + 1 : bTo;
+			let localBeforeCount = 0;
+			const prefixKeep = [], suffixKeep = [], midCandidates = [];
+			for (let b = bStart; b <= bEnd; b++) localBeforeCount += buckets[b].rows.length;
+			for (let b = bStart; b < bFrom; b++) prefixKeep.push(...buckets[b].rows);
+			for (let i = 0; i < pFrom; i++) prefixKeep.push(buckets[bFrom].rows[i]);
+			if (prefixKeep.length) midCandidates.push(prefixKeep.pop());
+			const first = buckets[bFrom].rows[pFrom];
+			if (first && at > fromStart) {
+				midCandidates.push(at === fromStart + first.length ? first : slicePiece(first, 0, at - fromStart));
+			}
+			for (let i = 0; i < insertedPieces.length; i++) midCandidates.push(insertedPieces[i]);
+			const last = buckets[bTo].rows[pTo];
+			if (last && stop < toStart + last.length) {
+				midCandidates.push(stop === toStart ? last : slicePiece(last, stop - toStart, last.length));
+			}
+			for (let i = pTo + 1; i < buckets[bTo].rows.length; i++) suffixKeep.push(buckets[bTo].rows[i]);
+			for (let b = bTo + 1; b <= bEnd; b++) suffixKeep.push(...buckets[b].rows);
+			if (suffixKeep.length) midCandidates.push(suffixKeep.shift());
+			let mergedMid = merge(midCandidates);
+			while (mergedMid.length && (prefixKeep.length || bStart > 0)) {
+				if (!prefixKeep.length) {
+					bStart--;
+					localBeforeCount += buckets[bStart].rows.length;
+					prefixKeep.push(...buckets[bStart].rows);
+				}
+				const leftEdge = prefixKeep[prefixKeep.length - 1], rightEdge = mergedMid[0];
+				const joins = leftEdge.length + rightEdge.length <= MERGE_CHARS ||
+					(buffers[leftEdge.buffer].charCodeAt(leftEdge.start + leftEdge.length - 1) === 13 &&
+						buffers[rightEdge.buffer].charCodeAt(rightEdge.start) === 10);
+				if (!joins) break;
+				prefixKeep.pop();
+				mergedMid = merge([leftEdge, ...mergedMid]);
+			}
+			while (mergedMid.length && (suffixKeep.length || bEnd + 1 < buckets.length)) {
+				if (!suffixKeep.length) {
+					bEnd++;
+					localBeforeCount += buckets[bEnd].rows.length;
+					suffixKeep.push(...buckets[bEnd].rows);
+				}
+				const leftEdge = mergedMid[mergedMid.length - 1], rightEdge = suffixKeep[0];
+				const joins = leftEdge.length + rightEdge.length <= MERGE_CHARS ||
+					(buffers[leftEdge.buffer].charCodeAt(leftEdge.start + leftEdge.length - 1) === 13 &&
+						buffers[rightEdge.buffer].charCodeAt(rightEdge.start) === 10);
+				if (!joins) break;
+				suffixKeep.shift();
+				mergedMid = merge([...mergedMid, rightEdge]);
+			}
+			const combined = [...prefixKeep, ...mergedMid, ...suffixKeep];
+			pieceCount += combined.length - localBeforeCount;
+			length += newText.length - oldText.length;
+			utf8Bytes = nextBytes;
+			cached = null;
+			const oldBucketSpan = bEnd - bStart + 1;
+			let newBuckets = [];
+			if (combined.length > 0) {
+				if (oldBucketSpan === 1 && combined.length >= BUCKET_MIN && combined.length <= BUCKET_MAX) {
+					newBuckets = [makeBucket(combined)];
+				} else if (oldBucketSpan === 2 && combined.length >= BUCKET_MIN * 2 && combined.length <= BUCKET_MAX * 2) {
+					const half = combined.length >>> 1;
+					newBuckets = [makeBucket(combined.slice(0, half)), makeBucket(combined.slice(half))];
+				} else {
+					for (let i = 0; i < combined.length; i += BUCKET_TARGET) {
+						const rem = combined.length - i;
+						if (rem > BUCKET_TARGET && rem < BUCKET_TARGET + BUCKET_MIN) {
+							const half = rem >>> 1;
+							newBuckets.push(makeBucket(combined.slice(i, i + half)));
+							newBuckets.push(makeBucket(combined.slice(i + half)));
+							break;
+						}
+						newBuckets.push(makeBucket(combined.slice(i, Math.min(combined.length, i + BUCKET_TARGET))));
+					}
+				}
+			}
+			if (newBuckets.length === oldBucketSpan) {
+				for (let k = 0; k < oldBucketSpan; k++) {
+					const idx = bStart + k, nb = newBuckets[k];
+					buckets[idx] = nb;
+					sourceStarts.set(idx, nb.length);
+					projectionStarts.set(idx, nb.projected);
+					breakStarts.set(idx, nb.breaks);
+					setBucketSeg(idx, nb);
+				}
+				totalProjected = projectionStarts.total;
+				totalBreaks = breakStarts.total;
+				contentId = contentKey(length, buckets.length ? segA[1] : 0, buckets.length ? segB[1] : 0);
+			} else {
+				buckets.splice(bStart, oldBucketSpan, ...newBuckets);
+				reindex();
+			}
+		}
 
-		cached = null;
-		reindex();
-
-		if (buffers.length > pieces.length * 4 + 64 ||
+		if (buffers.length > pieceCount * 4 + 64 ||
 				bufferChars > length + Math.max(1024 * 1024, Math.ceil(length / 2))) {
 			const live = [];
-			for (const piece of pieces) {
-				const text = pieceText(piece);
-				piece.buffer = live.length;
-				piece.start = 0;
-				live.push(text);
-			}
+			buckets = buckets.map(bucket => ({
+				...bucket,
+				rows: bucket.rows.map(piece => {
+					const text = pieceText(piece);
+					const next = {...piece, buffer: live.length, start: 0};
+					live.push(text);
+					return next;
+				}),
+			}));
 			buffers.length = 0;
 			buffers.push(...live);
 			bufferChars = live.reduce((total, buffer) => total + buffer.length, 0);
@@ -624,6 +1092,7 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		const row = {pos: at, removed: oldText, inserted: newText};
 		rootId = rootAfter(priorRoot, row);
 		cacheKey = Object.freeze({});
+		mutationEpoch++;
 		if (owner) {
 			const tail = owner.tail, last = tail?.row;
 			let next = row, previous = tail;
@@ -642,7 +1111,7 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 	const warmAsync = async ({yield: yieldWork, signal, onProgress} = {}) => {
 		if (signal?.aborted) throw Object.assign(new Error('Canceled'), {name: 'AbortError'});
 		if (cachedIntegrityKey === cacheKey && utf8Bytes != null && rootId != null) return true;
-		const pending = cacheKey;
+		const pending = cacheKey, pendingEpoch = mutationEpoch;
 		const text = read(), countBytes = utf8Bytes == null, state = scanState();
 		for (let start = 0; start < text.length;) {
 			if (signal?.aborted) throw Object.assign(new Error('Canceled'), {name: 'AbortError'});
@@ -651,10 +1120,10 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 			start = end;
 			if (onProgress) onProgress(start / text.length);
 			if (yieldWork) await yieldWork();
-			if (cacheKey !== pending) return false;
+			if (cacheKey !== pending || mutationEpoch !== pendingEpoch) return false;
 		}
 		if (signal?.aborted) throw Object.assign(new Error('Canceled'), {name: 'AbortError'});
-		if (cacheKey !== pending) return false;
+		if (cacheKey !== pending || mutationEpoch !== pendingEpoch) return false;
 		cachedIntegrityKey = pending;
 		cachedIntegrityValue = finishIntegrity(text.length, state);
 		if (countBytes) utf8Bytes = state.bytes;
@@ -664,7 +1133,15 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 	let lastView = null;
 	const view = () => {
 		if (lastView?.cacheKey === cacheKey) return lastView;
-		const spans = Object.freeze(pieces.map(piece => Object.freeze([buffers[piece.buffer], piece.start, piece.length])));
+		const spanRows = [];
+		for (let b = 0; b < buckets.length; b++) {
+			const rows = buckets[b].rows;
+			for (let i = 0; i < rows.length; i++) {
+				const piece = rows[i];
+				spanRows.push(Object.freeze([buffers[piece.buffer], piece.start, piece.length]));
+			}
+		}
+		const spans = Object.freeze(spanRows);
 		const viewLength = length, viewKey = cacheKey, viewRoot = rootNow();
 		let text = cached, integrityValue = cachedIntegrityKey === cacheKey ? cachedIntegrityValue : null;
 		const readView = () => {
@@ -741,7 +1218,7 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		projectionOffsetFromSource, warm, warmAsync,
 		get length() { return length; },
 		get lineCount() { return totalBreaks + 1; },
-		get wordCount() { return totalWords; },
+		get wordCount() { return readWordCount(); },
 		get utf8Bytes() { return bytesNow(); },
 		get rootId() { return rootNow(); },
 		get contentId() { return contentId; },
@@ -763,16 +1240,32 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		if (failure) throw failure;
 		if (!finished && preparation.signal?.aborted) { cancel(); throw failure; }
 	};
+	let prepTail = [];
+	const flushPrepTail = () => {
+		if (!prepTail.length) return;
+		buckets.push(makeBucket(prepTail));
+		prepTail = [];
+	};
 	const advance = () => {
 		check();
 		let end = Math.min(initial.length, cursor + PIECE_CHARS);
 		if (end < initial.length && initial.charCodeAt(end - 1) === 13 && initial.charCodeAt(end) === 10) end++;
-		pieces.push(makePiece(0, cursor, end - cursor));
+		const piece = makePiece(0, cursor, end - cursor);
+		pieceCount++;
+		prepTail.push(piece);
+		if (prepTail.length >= BUCKET_TARGET) flushPrepTail();
 		scanSpan(initial, cursor, end, state, true); cursor = end;
+	};
+	const syncPendingBuckets = () => {
+		const savedLen = buckets.length;
+		if (prepTail.length) buckets.push(makeBucket(prepTail));
+		reindex(false);
+		if (buckets.length > savedLen) buckets.length = savedLen;
 	};
 	const finish = () => {
 		if (finished) return;
 		check();
+		flushPrepTail();
 		utf8Bytes = state.bytes;
 		cachedIntegrityKey = cacheKey;
 		cachedIntegrityValue = finishIntegrity(length, state);
@@ -811,15 +1304,15 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 	try {
 		check();
 		if (cursor < initial.length) advance();
-		if (preparation.pending === true) reindex();
+		if (preparation.pending === true) syncPendingBuckets();
 		if (cursor === initial.length) finish();
 	} catch (error) { fail(error); }
 	Promise.resolve().then(async () => {
 		try {
 			while (!finished) {
 				check();
-				do { advance(); } while (cursor < initial.length && pieces.length % 4);
-				if (preparation.pending === true) reindex();
+				do { advance(); } while (cursor < initial.length && pieceCount % 4);
+				if (preparation.pending === true) syncPendingBuckets();
 				preparation.onProgress?.(cursor / initial.length);
 				if (cursor === initial.length) finish();
 				if (!finished && preparation.yield) await Promise.race([preparation.yield(), complete]);
@@ -832,7 +1325,7 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 return Object.freeze({
 	create, createAsync: (value, options = {}) => create(value, '', null, options),
 	createPending: (value, options = {}) => create(value, '', null, {...options, pending: true}),
-	textIntegrity, fnv1a32, rootAfter, contentIdOf, utf8Length, PIECE_CHARS, MAX_BYTES,
+	textIntegrity, fnv1a32, rootAfter, contentIdOf, utf8Length, countWords, PIECE_CHARS, MAX_BYTES,
 	encoder: sourceEncoder,
 });
 

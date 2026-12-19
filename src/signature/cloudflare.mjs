@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {decryptPathwayTwoSignedCopy} from './links.mjs';
+import {classifySignatureFormat, signedFilenameFor} from './formats.mjs';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', {fatal: true});
@@ -26,15 +27,8 @@ function targetInfo(target) {
 	return {origin: new URL(rawEndpoint).origin, token};
 }
 
-function sanitizeSignedName(filename) {
-	const cleaned = String(filename || 'document')
-		.replace(/[\\/:*?"<>|\u0000-\u001f\u007f-\u009f]+/g, '-')
-		.replace(/^\.+/, '')
-		.replace(/[. ]+$/, '')
-		.trim()
-		.slice(0, 100) || 'document';
-	const stem = cleaned.replace(/\.[^.]+$/, '') || 'document';
-	return stem.endsWith('-signed') ? stem + '.pdf' : stem + '-signed.pdf';
+function sanitizeSignedName(filename, kind = '') {
+	return signedFilenameFor(filename, kind);
 }
 
 async function resolveWorkspaceId(info, fetchFn, refresh = false) {
@@ -119,6 +113,7 @@ function cleanEntry(raw, fallbackOrigin = '') {
 		key: typeof raw.key === 'string' ? raw.key : '',
 		senderToken: typeof raw.senderToken === 'string' ? raw.senderToken : '',
 		workerOrigin: typeof raw.workerOrigin === 'string' && raw.workerOrigin ? raw.workerOrigin : fallbackOrigin,
+		kind: typeof raw.kind === 'string' ? raw.kind : '',
 		filename: typeof raw.filename === 'string' && raw.filename ? raw.filename : 'document.pdf',
 		signedFilename: typeof raw.signedFilename === 'string' ? raw.signedFilename : '',
 		signedPath: typeof raw.signedPath === 'string' ? raw.signedPath : '',
@@ -189,6 +184,7 @@ function mergeEntries(remoteLinks, localLinks, origin) {
 			...prev,
 			key: prev.key || clean.key,
 			senderToken: prev.senderToken || clean.senderToken,
+			kind: prev.kind || clean.kind,
 			filename: prev.filename || clean.filename,
 			signedFilename: prev.signedFilename || clean.signedFilename,
 			signedPath: prev.signedPath || clean.signedPath,
@@ -252,6 +248,7 @@ export async function recordCloudflareSentLink({
 	key,
 	senderToken,
 	workerOrigin = '',
+	kind = '',
 	filename = 'document.pdf',
 	expiresAt = 0,
 	fetch: fetchFn = globalThis.fetch,
@@ -266,6 +263,7 @@ export async function recordCloudflareSentLink({
 		key,
 		senderToken,
 		workerOrigin: workerOrigin ? new URL(workerOrigin).origin : info.origin,
+		kind: kind || classifySignatureFormat(filename) || 'pdf',
 		filename,
 		createdAt: nowMs,
 		expiresAt: Number(expiresAt) || (nowMs + 604800 * 1000),
@@ -277,6 +275,16 @@ export async function recordCloudflareSentLink({
 	else state.links.push(entry);
 	await saveState({info, links: state.links, etag: state.etag, fetchFn, storage});
 	return summarize(state.links);
+}
+
+export async function listCloudflarePendingLinks({
+	target,
+	fetch: fetchFn = globalThis.fetch,
+	storage = globalThis.localStorage,
+	now = Date.now,
+} = {}) {
+	const state = await loadState({info: targetInfo(target), fetchFn, storage});
+	return state.links.filter(link => link.status === 'open' && link.senderToken && link.key && Number(link.expiresAt) > now());
 }
 
 export async function syncCloudflareSignedCopies({
@@ -324,15 +332,18 @@ export async function syncCloudflareSignedCopies({
 			id: link.id,
 			encryptedBytes: encBytes,
 		});
-		const signedFilename = sanitizeSignedName(decrypted.filename || link.filename);
+		const resolvedKind = decrypted.kind || link.kind || classifySignatureFormat(decrypted.filename || link.filename) || 'pdf';
+		const signedFilename = sanitizeSignedName(decrypted.filename || link.filename, resolvedKind);
 		const signedPath = `signatures/${link.id}/${signedFilename}`;
+		const payloadBytes = decrypted.signedBytes || decrypted.signedPdfBytes;
 		await putWorkspaceFile({
 			info,
 			path: signedPath,
-			bytes: decrypted.signedPdfBytes,
+			bytes: payloadBytes,
 			contentType: 'application/octet-stream',
 			fetchFn,
 		});
+		link.kind = resolvedKind;
 		link.status = 'signed';
 		link.signedAt = decrypted.signedAt || statusData.signedAt || new Date(nowMs).toISOString();
 		link.signedFilename = signedFilename;
@@ -386,12 +397,16 @@ export async function readCloudflareSignedCopy({
 	const res = await workspaceRequest({info, path: entry.signedPath, method: 'GET', fetchFn});
 	if (res.status === 404) return null;
 	if (!res.ok) throw fail('provider', 'Could not read your Cloudflare.', {status: res.status});
+	const bytes = new Uint8Array(await res.arrayBuffer());
+	const outName = entry.signedFilename || sanitizeSignedName(entry.filename, entry.kind);
 	return {
 		id: entry.id,
-		filename: entry.signedFilename || sanitizeSignedName(entry.filename),
+		kind: entry.kind || classifySignatureFormat(outName) || 'pdf',
+		filename: outName,
 		signedAt: entry.signedAt,
 		documentSha256: entry.documentSha256,
-		signedPdfBytes: new Uint8Array(await res.arrayBuffer()),
+		signedBytes: bytes,
+		signedPdfBytes: bytes,
 	};
 }
 

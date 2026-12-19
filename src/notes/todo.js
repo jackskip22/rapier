@@ -260,12 +260,18 @@ function _rapierTodoDeleteAcrossRows(evt) {
 		while (words.length && words[0].nodeType === Node.TEXT_NODE && !words[0].data.trim()) words.shift().remove();
 		if (words.length && words[0].nodeType === Node.TEXT_NODE) words[0].data = words[0].data.replace(/^\s+/, '');
 		const ending = _rapierTodoRowLast(upper);
-		for (const node of words) upper.insertBefore(node, ending && ending.nodeName === 'BR' ? ending : null);
+		const before = ending && ending.nodeName === 'BR' ? ending : null;
+		const needsSpace = words.length && ending && ending.nodeName !== 'BR' && !/\s$/.test(ending.textContent || '');
+		if (needsSpace) upper.insertBefore(document.createTextNode(' '), before);
+		for (const node of words) upper.insertBefore(node, before);
 		if (ending && ending.nodeName === 'BR') ending.remove();
 		lower.remove();
-		place = document.createRange();
-		if (words[0].nodeType === Node.TEXT_NODE) place.setStart(words[0], 0); else place.setStartBefore(words[0]);
-		place.collapse(true);
+		if (!words.length) place = _rapierTodoRowEnd(_rapierTodoLastLine(upper));
+		else {
+			place = document.createRange();
+			if (words[0].nodeType === Node.TEXT_NODE) place.setStart(words[0], 0); else place.setStartBefore(words[0]);
+			place.collapse(true);
+		}
 	}
 	selection.removeAllRanges(); selection.addRange(place);
 	if (typeof _markEditDivDirty === 'function') _markEditDivDirty(edit);

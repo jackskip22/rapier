@@ -50,15 +50,19 @@ export function createMediaPlayback(win, inspectGIF) {
           }
           active.set(canvas, size.width * size.height);
           next = 0; duration = 0; due = 0;
-          decoder = new win.ImageDecoder({data, type, preferAnimation: true});
-          const current = decoder; await settle(current.tracks.ready);
+          const current = decoder = new win.ImageDecoder({data, type, preferAnimation: true});
+          current.completed?.catch(() => {});
+          const ready = current.tracks.ready;
+          ready?.catch(() => {});
+          const waiting = inflight = Promise.resolve(ready).then(() => {}, () => {}).then(() => {if (inflight === waiting) inflight = null;});
+          await settle(ready);
           if (closed || paused || stamp !== ticket || decoder !== current) return;
           const track = current.tracks.selectedTrack;
           if (!track || track.frameCount < 1 || track.frameCount > FRAMES || info && track.frameCount !== info.frames) throw new Error('Animation frame budget or container mismatch');
           state.frames = track.frameCount; state.animated = track.animated;
         }
         const current = decoder, decoding = current.decode({frameIndex: next, completeFramesOnly: true});
-        const settled = inflight = decoding.then(() => {}, () => {}).then(() => {if (inflight === settled) inflight = null;});
+        const prior = inflight, settled = inflight = (prior ? Promise.allSettled([prior, decoding]) : decoding.then(() => {}, () => {})).then(() => {if (inflight === settled) inflight = null;});
         decoding.then(result => {if (closed || stamp !== ticket) result.image.close();}, () => {});
         const result = await settle(decoding);
         const frame = result.image;

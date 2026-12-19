@@ -7,7 +7,14 @@ const FLOWCHART_SHAPES = Object.freeze({rect: {kind: 'rect'}, round: {kind: 'rec
   circle: {kind: 'circle'}, diamond: {kind: 'diamond'}, cylinder: {kind: 'cylinder'}, subroutine: {kind: 'subroutine'},
   asymmetric: {kind: 'asymmetric'}, hexagon: {kind: 'hexagon', flat: true}});
 const FLOWCHART_DIRECTIONS = Object.freeze({TD: 'down', BT: 'up', LR: 'across', RL: 'back'});
-const flowchartFailure = () => ({ok: false, accepted: true, code: 'flowchart_layout', reason: 'This flowchart is too large or complex to draw. Shorten its labels or split it into smaller diagrams.'});
+const FLOWCHART_DEFAULT_REASON = 'This flowchart is too large or complex to draw. Shorten its labels or split it into smaller diagrams.';
+const flowchartFailure = (reason = FLOWCHART_DEFAULT_REASON, detail = null) => ({ok: false, accepted: true, code: 'flowchart_layout', reason, ...(detail ? {detail} : {})});
+const flowchartFaultFromError = error => {
+  if (error?.nodeId) return flowchartFailure(`Node ${error.nodeId} overlaps another pinned box.`, {kind: 'node', id: error.nodeId});
+  if (error?.from && error?.to) return flowchartFailure(`Edge ${error.from} -> ${error.to} has no clear route.`, {kind: 'edge', from: error.from, to: error.to, ...(error.shapeId ? {id: error.shapeId} : {})});
+  if (error?.shapeId) return flowchartFailure(`Shape ${error.shapeId} could not fit its label or geometry.`, {kind: 'shape', id: error.shapeId, ...(error.shapeKind ? {shape: error.shapeKind} : {})});
+  return flowchartFailure();
+};
 const _renderedLayouts = new Map();
 const _editLineage = new Map();
 const normSource = s => typeof s === 'string' ? s.replace(/\r\n?/g, '\n').trim() : '';
@@ -102,11 +109,15 @@ function lowerFlowchart(graph, options = null) {
   const maxLabelChars = FLOWCHART_LIMITS?.labelChars || FLOWCHART_LAYOUT_LIMITS.labelChars;
   const maxTextChars = FLOWCHART_LIMITS?.textChars || FLOWCHART_LAYOUT_LIMITS.textChars;
   if (!graph || !Object.hasOwn(FLOWCHART_DIRECTIONS, graph.direction) || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges) || !Array.isArray(graph.groups) ||
-      (!graph.nodes.length && !graph.groups.length) || graph.nodes.length + graph.edges.length + 2 * graph.groups.length > maxFigures || graph.nodes.length + graph.groups.length > maxObstacles) return flowchartFailure();
+      (!graph.nodes.length && !graph.groups.length)) return flowchartFailure();
+  if (graph.nodes.length + graph.edges.length + 2 * graph.groups.length > maxFigures || graph.nodes.length + graph.groups.length > maxObstacles) return flowchartFailure();
   const ids = new Set(), figures = [], labels = Object.create(null), parts = Object.create(null);
   let text = 0;
   for (const node of graph.nodes) {
-    if (!node || typeof node.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(node.id) || ids.has(node.id) || !Object.hasOwn(FLOWCHART_SHAPES, node.shape) || typeof node.label !== 'string' || !node.label || node.label.length > maxLabelChars) return flowchartFailure();
+    const nid = typeof node?.id === 'string' && node.id ? node.id : 'unknown';
+    if (!node || typeof node.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(node.id) || ids.has(node.id)) return flowchartFailure(`Node ${nid} has an invalid or duplicate id.`, {kind: 'node', id: nid});
+    if (!Object.hasOwn(FLOWCHART_SHAPES, node.shape)) return flowchartFailure(`Node ${node.id} uses unsupported shape ${String(node.shape)}.`, {kind: 'shape', id: node.id, shape: String(node.shape)});
+    if (typeof node.label !== 'string' || !node.label || node.label.length > maxLabelChars) return flowchartFailure(`Node ${node.id} has an empty or oversized label.`, {kind: 'node', id: node.id});
     text += node.label.length; ids.add(node.id);
     figures.push({...FLOWCHART_SHAPES[node.shape], id: node.id, label: node.label, ...(node.style ? {authorStyle: node.style} : {})});
     labels[node.id] = {kind: 'node', id: node.id};
@@ -114,14 +125,16 @@ function lowerFlowchart(graph, options = null) {
   }
   const nodes = new Set(ids);
   for (const group of graph.groups) {
-    if (!group || typeof group.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(group.id) || ids.has(group.id) || typeof group.title !== 'string' || !group.title || group.title.length > maxLabelChars) return flowchartFailure();
+    const gid = typeof group?.id === 'string' && group.id ? group.id : 'unknown';
+    if (!group || typeof group.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(group.id) || ids.has(group.id) || typeof group.title !== 'string' || !group.title || group.title.length > maxLabelChars) return flowchartFailure(`Subgraph ${gid} has an invalid id or title.`, {kind: 'group', id: gid});
     text += group.title.length;
     ids.add(group.id); figures.push({kind: 'group', id: group.id, title: group.title, members: group.members});
   }
   let serial = 0;
   for (const [index, edge] of graph.edges.entries()) {
-    if (!edge || !nodes.has(edge.from) || !nodes.has(edge.to) || !['arrow', 'line'].includes(edge.kind) || !['headStart', 'headEnd', 'dash', 'thick'].every(key => typeof edge[key] === 'boolean')) return flowchartFailure();
-    if (edge.label != null) { if (typeof edge.label !== 'string' || !edge.label || edge.label.length > maxLabelChars) return flowchartFailure(); text += edge.label.length; }
+    const from = String(edge?.from || '?'), to = String(edge?.to || '?');
+    if (!edge || !nodes.has(edge.from) || !nodes.has(edge.to) || !['arrow', 'line'].includes(edge.kind) || !['headStart', 'headEnd', 'dash', 'thick'].every(key => typeof edge[key] === 'boolean')) return flowchartFailure(`Edge ${from} -> ${to} references a missing node or invalid connector.`, {kind: 'edge', from, to});
+    if (edge.label != null) { if (typeof edge.label !== 'string' || !edge.label || edge.label.length > maxLabelChars) return flowchartFailure(`Edge ${from} -> ${to} has an empty or oversized label.`, {kind: 'edge', from, to}); text += edge.label.length; }
     let id; do { id = 'mermEdge' + serial++; } while (ids.has(id)); ids.add(id);
     if (edge.label) labels[id] = {kind: 'edge', id: index};
     parts[id] = {kind: 'edge', id: index};
@@ -138,19 +151,20 @@ function lowerFlowchart(graph, options = null) {
       for (const match of bare.matchAll(/[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*/g)) if (nodes.has(match[0]) && !written.has(match[0])) written.set(match[0], written.size);
     }
     const places = new Map([...flowchartPlaces(graph._source)].filter(([id]) => nodes.has(id)));
+    let lastFault = null;
     const lay = prior => _rapierDrawNormalizeAgentRecipe({
       figures,
       direction: FLOWCHART_DIRECTIONS[graph.direction],
       ...(prior ? {prior} : {})
-    }, {flowchart: true, written, ...(places.size ? {places} : {})});
+    }, {flowchart: true, written, onFault: err => { lastFault = err; }, ...(places.size ? {places} : {})});
     let recipe = (autoPrior && lay(autoPrior)) || (autoPrior && places.size ? null : lay(null));
     if (recipe) for (const group of graph.groups) {
       const title = recipe.shapes.find(shape => shape.group === group.id && shape.recognized === 'text');
       if (title) { labels[title.id] = {kind: 'group', id: group.id}; parts[title.id] = {kind: 'group', id: group.id}; }
     }
-    return recipe ? {ok: true, recipe, labels, parts} : flowchartFailure();
+    return recipe ? {ok: true, recipe, labels, parts} : flowchartFaultFromError(lastFault);
   } catch (error) {
-    if (/^drawing_/.test(error.code || '')) return flowchartFailure();
+    if (/^(?:drawing_|flowchart_layout_constraints)/.test(error.code || '')) return flowchartFaultFromError(error);
     throw error;
   }
 }
@@ -177,7 +191,7 @@ function renderFlowchart(source, options = null) {
     if (key && recipe) rememberFlowchartLayout(source, recipe, parsed.graph);
     return {ok: true, graph: parsed.graph, recipe, labels: lowered.labels, parts: lowered.parts, svg: flowchartAccessibleSVG(built, parsed.graph)};
   } catch (error) {
-    if (/^drawing_/.test(error.code || '')) return flowchartFailure();
+    if (/^(?:drawing_|flowchart_layout_constraints)/.test(error.code || '')) return flowchartFaultFromError(error);
     throw error;
   }
 }

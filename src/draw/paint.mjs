@@ -246,7 +246,7 @@ const RAPIER_RIBBON_PICK_STREAK = .9;
 const RAPIER_RIBBON_SMUDGE_REACH = .7, RAPIER_RIBBON_SMUDGE_HOLD = 2.2;
 const RAPIER_RIBBON_SMUDGE_UNDER = .1;
 const RAPIER_RIBBON_SMUDGE_LOAD = 6;
-const RAPIER_RIBBON_SMUDGE_SPEND = .8;
+const RAPIER_RIBBON_SMUDGE_SPEND = 10;
 const RAPIER_KEYS = {rapier_pressure: [.5, 2],rapier_bristles: [0, 40], rapier_bristle_width: [.05, 1], rapier_bristle_depth: [0, 1], rapier_bristle_jitter: [0, 1], rapier_bristle_load: [0, 400], rapier_hold: [0, 1], rapier_bristle_lean: [0, 1], rapier_bristle_turn: [0, 1], rapier_bristle_axis: [0, 1], rapier_tooth: [0, 1], rapier_tooth_fill: [0, 1], rapier_thinners: [0, 1], rapier_body: [0, 2], rapier_load: [0, 400], rapier_op: [0, 8], rapier_carry: [0, 20], rapier_comb: [0, 1], rapier_soft: [0, 1], rapier_blade: [0, 1], rapier_pickup: [0, 1], rapier_feed: [0, 1], rapier_feather: [0, 1], rapier_ragged: [0, 1], rapier_stroke_cap: [0, 1], rapier_tap_stamp: [0, 1], rapier_bell: [0, 1], rapier_airbrush: [0, 1], rapier_ribbon: [0, 1], rapier_wet: [0, 1], rapier_ribbon_smudge: [0, 1]};
 const RAPIER_OPS = ['', 'water', 'smear', 'erase', 'blend', 'dissolve', 'erode', 'pull', 'posterize'];
 const RAPIER_TOOTH_GRAIN = 2.5, RAPIER_TOOTH_CONTRAST = 2.2, RAPIER_TOOTH_TILE = 64;
@@ -256,7 +256,7 @@ const GPU_DAB = Object.freeze({COLOUR: 1, RESAMPLE: 2, LEGACY: 4, MOVER: 8, SMUD
 export const RAPIER_WET_RIM = 0.9, RAPIER_WET_RIM_SPAN = 3, RAPIER_WET_BELLY_MAX = 0.35;
 const RAPIER_THIN_K = 3.5, RAPIER_THIN_BLEND = 0.65;
 const RAPIER_DRY_TOOTH = 0.55, RAPIER_DRY_FLOOR = 0.18;
-export const RAPIER_LIGHT = [-0.52, -0.62, 0.59], RAPIER_BODY_UNIT = 46, RAPIER_RELIEF = 1.0, RAPIER_GLOSS = 0.45;
+export const RAPIER_LIGHT = [-0.52, -0.62, 0.59], RAPIER_BODY_UNIT = 46, RAPIER_RELIEF = 1.0, RAPIER_GLOSS = 0.34;
 const RAPIER_OIL_UNIT = 64;
 const RAPIER_OIL_KEYS = {rapier_engine: [0, 2], rapier_oil: [0, 64], rapier_ridge: [0, 8], rapier_oil_pickup: [0, 1], rapier_oil_feed: [0, 1]};
 const OIL_WEAVE = (() => { const t = new Float32Array(4096), hash = (a, b) => { let n = Math.imul(a, 374761393) ^ Math.imul(b, 668265263); n = Math.imul(n ^ n >>> 13, 1274126177); return ((n ^ n >>> 16) >>> 0) / 4294967295; };
@@ -424,6 +424,7 @@ export class PaintBrush {
 		ST_[ST.x] += dx; ST_[ST.y] += dy; ST_[ST.actual_x] += dx; ST_[ST.actual_y] += dy;
 		if (this.skip > 0.001) { this.skipLastX += dx; this.skipLastY += dy; }
 		for (const at of [this.holdAt, this.loadAt, this.oilAt, this.bristleAt]) if (at) { at[0] += dx; at[1] += dy; }
+		if (this.bristles) for (const c of this.bristles) if (c.has) { c.hx += dx; c.hy += dy; }
 		if (this.oilStroke) this.oilStroke.rebase(dx * this.oilStroke.brushScale, dy * this.oilStroke.brushScale);
 		if (this.opHas) { this.opX += dx; this.opY += dy; }
 		if (this.blade?.has || this.blade?.seen) { this.blade.cx += dx; this.blade.cy += dy; for (const c of this.blade.hairs) if (c.has) { c.px += dx; c.py += dy; } for (const k of this.blade.knots || []) { k.x += dx; k.y += dy; } if (this.blade.at && !this.blade.knots?.includes(this.blade.at)) { this.blade.at.x += dx; this.blade.at.y += dy; } for (const e of this.blade.edges || []) { e[0] += dx; e[1] += dy; } }
@@ -652,7 +653,7 @@ export class PaintBrush {
 						if (!(paintFactor > 0)) { c.smPigment = null; c.smLum = 0; }
 					}
 				}
-				const k = !prior ? 1 : sa > spent ? 1 - Math.pow(1 - rate, RAPIER_RIBBON_SMUDGE_LOAD) : rate;
+				const k = !prior ? 1 : sa > spent ? 1 - Math.pow(1 - rate, RAPIER_RIBBON_SMUDGE_LOAD) : 0;
 				c.carry = spent + (sa - spent) * k; knot.ca[i] = c.carry;
 			}
 			blade.smRun = (prior ? blade.smRun || 0 : 0) + run; knot.sk = smudge * (t => t * t * (3 - 2 * t))(clamp(blade.smRun / Math.max(.5, L * .5), 0, 1));
@@ -980,10 +981,35 @@ export class PaintBrush {
 			if (c.spend && step) c.fuel = Math.max(0, c.fuel - step * c.spend);
 			const carry = c.a * wave * (c.spend ? .38 + .62 * c.fuel : 1) * (turn ? clamp(1 - turn * c.u * .5, .5, 1.5) : 1);
 			if (carry <= .01) continue;
-			const hx = x + px * c.u * reach + dx * c.v * radius, hy = y + py * c.u * reach + dy * c.v * radius;
+			const tx = x + px * c.u * reach + dx * c.v * radius, ty = y + py * c.u * reach + dy * c.v * radius;
+			const turnFollow = clamp(this.rapier.rapier_bristle_turn ?? 1, 0, 1);
+			let hx = tx, hy = ty, hairAngle = angle;
+			if (!this.holdsAngle && turnFollow > 0) {
+				const leash = Math.max(.4, radius * (.35 + .75 * Math.abs(c.u)) * turnFollow);
+				if (!c.has) { c.hx = tx; c.hy = ty; c.dx = dx; c.dy = dy; c.has = true; }
+				else if (step > 1e-4) {
+					const ax = tx + dx * leash, ay = ty + dy * leash;
+					const vx = ax - c.hx, vy = ay - c.hy, dist = Math.hypot(vx, vy);
+					const nx = dist > 1e-6 ? vx / dist : dx, ny = dist > 1e-6 ? vy / dist : dy;
+					let nhx = dist > leash ? ax - nx * leash : c.hx + vx * Math.min(.25, moved / (leash * 4));
+					let nhy = dist > leash ? ay - ny * leash : c.hy + vy * Math.min(.25, moved / (leash * 4));
+					let mx = nhx - c.hx, my = nhy - c.hy;
+					const proj = mx * dx + my * dy;
+					if (proj < 0) { mx -= proj * dx; my -= proj * dy; nhx = c.hx + mx; nhy = c.hy + my; }
+					const ml = Math.hypot(mx, my);
+					if (ml > .05) {
+						const ux = mx / ml, uy = my / ml, k = clamp(ml / Math.max(.5, radius * .35), .18, .85);
+						const ndx = c.dx * (1 - k) + ux * k, ndy = c.dy * (1 - k) + uy * k, nl = Math.hypot(ndx, ndy) || 1;
+						c.dx = ndx / nl; c.dy = ndy / nl;
+					}
+					c.hx = nhx; c.hy = nhy;
+				}
+				hx = c.hx; hy = c.hy;
+				hairAngle = angle + DEGREES(Math.atan2(dx * c.dy - dy * c.dx, dx * c.dx + dy * c.dy));
+			}
 			const hr = Math.max(.1, radius * width * c.r);
 			if (this.op) {
-				if (surface.applyOp(this.op, hx, hy, hr, hardness, softness, aspect, angle, clamp(opaque * carry * share, 0, 1),
+				if (surface.applyOp(this.op, hx, hy, hr, hardness, softness, aspect, hairAngle, clamp(opaque * carry * share, 0, 1),
 					this.opDX, this.opDY, this.paperSeed, c.opBucket || (c.opBucket = this._opLoad()))) painted = true;
 				continue;
 			}
@@ -991,7 +1017,7 @@ export class PaintBrush {
 			surface.bite = this._bite(opaque * carry); surface.body = this.erasing ? 0 : this.rapier?.rapier_body || 0;
 			if (surface.drawDab(hx, hy, hr,
 				clamp(cr * c.tr, 0, 1), clamp(cg * c.tg, 0, 1), clamp(cb * c.tb, 0, 1),
-				clamp(opaque * carry, 0, 1), hardness, softness, targetAlpha, aspect, angle, lockAlpha, colorize, posterize, posterizeNum, paintFactor)) painted = true;
+				clamp(opaque * carry, 0, 1), hardness, softness, targetAlpha, aspect, hairAngle, lockAlpha, colorize, posterize, posterizeNum, paintFactor)) painted = true;
 		}
 		if (surface.hold) surface.hold = null;
 		return painted;
@@ -1201,8 +1227,14 @@ export class PaintBrush {
 			const sampled = surface.getColor(px, py, smudgeRadius, legacy ? -1 : paintFactor, this.rng);
 			r = sampled[0]; g = sampled[1]; b = sampled[2]; a = sampled[3];
 			const lim = V[S.smudge_transparency];
-			if ((lim > 0 && a < lim) || (lim < 0 && a > -lim)) return true;
-			B[at + PREV_COL_R] = r; B[at + PREV_COL_G] = g; B[at + PREV_COL_B] = b; B[at + PREV_COL_A] = a;
+			if ((lim > 0 && a < lim) || (lim < 0 && a > -lim)) {
+				if (lim > 0 && V[S.smudge] > 0 && B[at + SMUDGE_A] > WGM_EPSILON * 10) {
+					B[at + PREV_COL_A] = 0;
+					r = B[at + SMUDGE_R]; g = B[at + SMUDGE_G]; b = B[at + SMUDGE_B]; a = 0;
+				} else return true;
+			} else {
+				B[at + PREV_COL_R] = r; B[at + PREV_COL_G] = g; B[at + PREV_COL_B] = b; B[at + PREV_COL_A] = a;
+			}
 		} else { r = B[at + PREV_COL_R]; g = B[at + PREV_COL_G]; b = B[at + PREV_COL_B]; a = B[at + PREV_COL_A]; }
 		if (legacy) {
 			const facOld = updateFactor, facNew = (1 - updateFactor) * a;
@@ -1213,7 +1245,7 @@ export class PaintBrush {
 		} else if (a > WGM_EPSILON * 10) {
 			const mixed = mixColors(B[at + SMUDGE_R], B[at + SMUDGE_G], B[at + SMUDGE_B], B[at + SMUDGE_A], r, g, b, a, updateFactor, paintFactor);
 			B[at + SMUDGE_R] = mixed[0]; B[at + SMUDGE_G] = mixed[1]; B[at + SMUDGE_B] = mixed[2]; B[at + SMUDGE_A] = mixed[3];
-		} else B[at + SMUDGE_A] = (B[at + SMUDGE_A] + a) / 2;
+		} else B[at + SMUDGE_A] = B[at + SMUDGE_A] * updateFactor + a * (1 - updateFactor);
 		return false;
 	}
 	_applySmudge(at, smudgeValue, legacy, paintFactor, color) {
@@ -2099,21 +2131,28 @@ export class PaintSurface {
 		const V = this.volume, O = this.oil;
 		const D = this.data, W = this.width, H = this.height, f = this.toothTiles ? this : null;
 		const [lx, ly, lz] = RAPIER_LIGHT;
+		const hl = Math.hypot(lx, ly, lz + 1) || 1, hx = lx / hl, hy = ly / hl, hz = (lz + 1) / hl;
 		const at = (x, y) => V[y * W + x] / 255 + (f ? f._toothTile(x, y) / 255 * .25 : 0);
 		const w = box.x1 - box.x0 + 1;
 		for (let y = Math.max(1, box.y0); y <= Math.min(H - 2, box.y1); y++) {
 			for (let x = Math.max(1, box.x0); x <= Math.min(W - 2, box.x1); x++) {
 				const i = (y * W + x) * 4;
 				const a = D[i + 3]; if (a <= 0) continue;
-				if (!V[y * W + x] || O && O[y * W + x]) continue;
+				const rawV = V[y * W + x];
+				if (!rawV || O && O[y * W + x]) continue;
 				const h = at(x, y); if (h <= 0) continue;
 				const nx = at(x - 1, y) - at(x + 1, y), ny = at(x, y - 1) - at(x, y + 1), nz = .16;
 				const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
 				const dot = (nx * lx + ny * ly + nz * lz) / len;
-				const lit = 1 + RAPIER_RELIEF * dot;
-				const spec = dot > 0 ? RAPIER_GLOSS * Math.pow(dot, 12) * Math.min(1, h * 2) : 0;
+				const ndh = Math.max(0, (nx * hx + ny * hy + nz * hz) / len);
+				const v = rawV / 255, ridge = Math.min(1, (nx * nx + ny * ny) * 28);
+				const lit = clamp(1 + RAPIER_RELIEF * (dot - lz), .58, 1.22);
+				const spec = ndh > 0 ? RAPIER_GLOSS * Math.min(1, v * v * 3.2) * ridge * Math.pow(ndh, 48) : 0;
 				const q = ((y - box.y0) * w + (x - box.x0)) * 4;
-				for (let c = 0; c < 3; c++) out[q + c] = byte(clamp(D[i + c] / a * lit + spec, 0, 1));
+				for (let c = 0; c < 3; c++) {
+					const p = D[i + c] / a;
+					out[q + c] = byte(clamp(p * lit + spec * (.78 + .22 * p), 0, 1));
+				}
 			}
 		}
 	}

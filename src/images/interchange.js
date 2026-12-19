@@ -41,7 +41,12 @@ async function _rapierPrepareInterchangeContext(options, captured, progress = nu
       if (token.children) visit(token.children);
     }};
     const body = _rapierSplitOpeningFrontmatter(snapshot.canonical).body;
-    parsed = work ? await _rapierExportParse(body, {work}) : {tokens: md.parse(body, _rapierMarkdownEnvironment())};
+    const renderModForParse = _rapierRenderModule('render-markdown');
+    const parseEnv = _rapierMarkdownEnvironment();
+    parsed = work ? await _rapierExportParse(body, {work})
+      : typeof renderModForParse?._rapierParseMarkdownAsync === 'function'
+        ? {tokens: await renderModForParse._rapierParseMarkdownAsync(body, parseEnv), env: parseEnv}
+        : {tokens: md.parse(body, parseEnv), env: parseEnv};
     visit(parsed.tokens);
     await Promise.all([...needed].map(async key => {
       const provider = _rapierProviders[key];
@@ -50,8 +55,9 @@ async function _rapierPrepareInterchangeContext(options, captured, progress = nu
       if (provider.status !== 'ready') throw new Error('The ' + key + ' renderer could not start.');
     }));
   }
-  const preparedRoot = work ? await _rapierRenderModule('render-markdown')._rapierRenderSemanticRootAsync(
-    snapshot.canonical, snapshot.metadata, {work, parsed, authoredTableDirection: options?.format === 'docx'}) : null;
+  const renderMod = _rapierRenderModule('render-markdown');
+  const preparedRoot = snapshot.metadata?.docKind === 'markdown' && typeof renderMod?._rapierRenderSemanticRootAsync === 'function'
+    ? await renderMod._rapierRenderSemanticRootAsync(snapshot.canonical, snapshot.metadata, {work, parsed, authoredTableDirection: options?.format === 'docx', parseWork: !work}) : null;
   const context = _rapierBuildInterchangeContext(options, snapshot, preparedRoot);
   context.imageSubstitutions = new Map();
   await globalThis.RapierEmbeddedImages.materialize(context.semanticRoot, context.canonical, context.imageSubstitutions,

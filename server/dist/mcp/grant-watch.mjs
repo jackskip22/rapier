@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {grantRecordCurrent, oauthGrantCurrent, validGrantReference} from './oauth.mjs';
 import {storeShard} from './oauth-store.mjs';
+import {DOCUMENT_ADDRESS, documentObject} from './document-address.mjs';
 
 export const GRANT_VERDICT_MS = 60_000;
 const WATCHERS = 64;
-const ADDRESS = /^[a-f0-9]{64}$/;
+const ADDRESS = DOCUMENT_ADDRESS;
 const grantKey = reference => 'grant:' + reference.ownerId + ':' + reference.grantId;
 
 export class GrantVerdicts {
@@ -67,7 +68,7 @@ export async function tellRevoked(ctx, env, key) {
   kv.delete(row);
   if (!env?.DOCUMENTS?.get) return 0;
   const now = Date.now();
-  const told = await Promise.allSettled(watchers.filter(watcher => watcher.until > now).map(({address}) => env.DOCUMENTS.get(env.DOCUMENTS.idFromName(address))
+  const told = await Promise.allSettled(watchers.filter(watcher => watcher.until > now).map(({address}) => documentObject(env, address)
     .fetch(new Request('https://rapier.internal/grant-revoked', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key})}))));
   return told.filter(row => row.status === 'fulfilled' && row.value.ok).length;
 }

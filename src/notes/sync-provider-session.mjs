@@ -265,6 +265,12 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
     catch (error) {
      if (native) { needsRevoke ||= native.pending(); locked ||= needsRevoke; throw error; }
      if (needsRevoke) throw error;
+     if (service === 'github' && !issued && (error?.code === 'authorization_unconfirmed' || error?.unconfirmed === true)) {
+      for (const [key, row] of credentials) if (row.family === previous.family) credentials.delete(key);
+      grant = null; grantValid = false;
+      try { await eraseRemembered(); } catch {}
+      throw error;
+     }
      if (issued || ['auth', 'permission', 'scopes', 'response'].includes(error?.code)) {
       active(ticket); await keepDevice(ticket);
      } else {
@@ -505,7 +511,7 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
      store = plainStore(service, {place: where, token, fetch: storeFetch,
       settings: {...(selected || {}), binding: kept?.binding, place: kept?.binding?.storePlace,
        disk: metadata.disk, operations: metadata.operations, ...(detectBlock ? {detectBlock} : {}),
-       ...(service === 'icloud' ? {containerId: registration.containerId, environment: registration.environment, authorizedFetch: true, now} : {})}}); transports.add(store);
+       ...(service === 'icloud' ? {containerId: registration.containerId, environment: registration.environment, authorizedFetch: true, now, ...(registration.readOnly === false ? {readOnly: false} : {})} : {})}}); transports.add(store);
      const identity = await store.destinationIdentity({create: connect && !kept});
      await checkConnection();
      destination = await sha256(JSON.stringify([service, identity]));

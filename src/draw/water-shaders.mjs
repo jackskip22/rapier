@@ -176,7 +176,7 @@ const body = {
  }`,
  pigment: `
  fn mobility(w:f32)->f32{return smoothstep(0.02,0.45,w);}
- fn bounded(v:vec4<f32>)->vec4<f32>{return select(vec4<f32>(0),clamp(v,vec4<f32>(-48),vec4<f32>(48)),v==v);}
+ fn bounded(v:vec4<f32>)->vec4<f32>{return select(vec4<f32>(0),v,abs(v)<vec4<f32>(65504));}
  @fragment fn fragment(@builtin(position) p:vec4<f32>) -> Pair {
   let q=uv(p);let pix=vec2<i32>(px(p));
   let water=loadTexel(t3,pix).r;let m=mobility(water);
@@ -207,7 +207,10 @@ const body = {
     lowA=min(lowA,na);highA=max(highA,na);lowB=min(lowB,nb);highB=max(highB,nb);
    }
   }
-  resultA=bounded(clamp(resultA,lowA,highA));resultB=bounded(clamp(resultB,lowB,highB));resultB.a=max(resultB.a,0.0);
+  resultA=bounded(clamp(resultA,lowA,highA));resultB=bounded(clamp(resultB,lowB,highB));
+  let mag=sqrt(dot(resultA,resultA)+dot(resultB.xyz,resultB.xyz));
+  if(mag>1024.0){let scale=1024.0/mag;resultA*=scale;resultB=vec4<f32>(resultB.xyz*scale,resultB.a);}
+  resultB.a=clamp(resultB.a,0.0,1024.0);
   return Pair(resultA*keep,resultB*keep);
  }`,
  mask: `@fragment fn fragment(@builtin(position) p:vec4<f32>) -> @location(0) vec4<f32> {

@@ -491,13 +491,18 @@ async function _rapierPrintTextPages(main, pageWidth, count, check, origin = mai
 		if (node.nodeType === 1 && !formula || node.nodeType === 3 && element.closest('.math-rendered[data-math-src]')) continue;
 		let value;
 		if (formula) {
-			value = formula.getAttribute('aria-label') || '';
+			const encoded = node.getAttribute('data-math-src') || '';
+			try { value = decodeURIComponent(encoded); } catch (_) { value = ''; }
+			if (!value) {
+				const mark = node.closest('.math-display-wrap') ? '$$' : '$';
+				value = mark + (formula.getAttribute('aria-label') || '') + mark;
+			}
 		} else value = node.data;
 		const style = into.defaultView.getComputedStyle(element);
 		const carrier = element.closest('.rapier-will-carrier');
 		if (style.visibility === 'hidden' || style.visibility === 'collapse') { if (carrier) markerLost(); continue; }
 		const preserve = /pre|break-spaces/.test(style.whiteSpace);
-		const block = element.closest('p,h1,h2,h3,h4,h5,h6,li,pre,td,th,figcaption,blockquote,.rapier-will-carrier') || element;
+		const block = element.closest('p,h1,h2,h3,h4,h5,h6,li,pre,td,th,figcaption,caption,blockquote,.math-display-wrap,.rapier-will-carrier') || element;
 		const native = nativeNodes?.get(node);
 		let characters = null;
 		const pageOf = x => Math.max(0, Math.min(count - 1, Math.floor((x - origin.left + .01) / pageWidth)));
@@ -523,8 +528,14 @@ async function _rapierPrintTextPages(main, pageWidth, count, check, origin = mai
 			let right = Math.max(...rects.map(rect => rect.right)) - origin.left - page * pageWidth;
 			if (carrier && right === x) right += Array.from(text).length * markerMetrics.advance * markerMetrics.size / 1000;
 			const bottom = Math.max(...rects.map(rect => rect.bottom)) - origin.top;
+			let formulaBaseline;
+			if (formula && !node.closest('.math-display-wrap')) {
+				const fStyle = into.defaultView.getComputedStyle(formula), rawAlign = fStyle.verticalAlign || '';
+				const alignPx = rawAlign.endsWith('px') ? parseFloat(rawAlign) : rawAlign.endsWith('em') ? parseFloat(rawAlign) * (parseFloat(fStyle.fontSize) || parseFloat(style.fontSize) || 16) : NaN;
+				if (Number.isFinite(alignPx)) formulaBaseline = bottom + alignPx;
+			}
 			let parts = native ? native.filter(item => item.start >= start && item.end <= end && item.text).map(item => ({...item, rtl: style.direction === 'rtl'}))
-                : [{text, x, y, width: right - x, height: bottom - y, rtl: style.direction === 'rtl'}];
+                : [{text, x, y, width: right - x, height: bottom - y, ...(formulaBaseline !== undefined ? {baseline: formulaBaseline} : {}), rtl: style.direction === 'rtl'}];
             if (native) {
                 const joined = [];
                 for (const part of parts) {
@@ -555,7 +566,7 @@ async function _rapierPrintTextPages(main, pageWidth, count, check, origin = mai
 			const lines = [];
 			for (const part of native) {
 				const last = lines.at(-1);
-				if (last && last[0].page === part.page && Math.abs(last[0].y - part.y) < .5) last.push(part);
+				if (last && last[0].page === part.page && (Math.abs(last[0].y - part.y) < .5 || part.x >= last.at(-1).x - 1 && Math.min(last[0].y + last[0].height, part.y + part.height) - Math.max(last[0].y, part.y) > Math.min(last[0].height, part.height) * .5)) last.push(part);
 				else lines.push([part]);
 			}
 			for (const line of lines) visit(line[0].start, line.at(-1).end, line);
@@ -577,13 +588,13 @@ async function _rapierPrintTextPages(main, pageWidth, count, check, origin = mai
 			prev = run;
 		}
 	}
-	const ROLES = {TABLE: 'Table', TR: 'TR', TD: 'TD', TH: 'TH', UL: 'L', OL: 'L', LI: 'LI', BLOCKQUOTE: 'BlockQuote', P: 'P', PRE: 'Code', FIGCAPTION: 'Caption',
+	const ROLES = {TABLE: 'Table', TR: 'TR', TD: 'TD', TH: 'TH', UL: 'L', OL: 'L', LI: 'LI', BLOCKQUOTE: 'BlockQuote', P: 'P', PRE: 'Code', FIGCAPTION: 'Caption', CAPTION: 'Caption',
 		H1: 'H1', H2: 'H2', H3: 'H3', H4: 'H4', H5: 'H5', H6: 'H6'};
 	const bodies = new WeakMap(), labels = new WeakMap();
 	const tags = (block, marker) => {
 		const chain = [];
 		for (let node = block; node && node !== main; node = node.parentElement)
-			if (ROLES[node.tagName] || node === block && node.matches('.rapier-will-carrier')) chain.unshift({node, role: ROLES[node.tagName] || 'P'});
+			if (ROLES[node.tagName] || node === block && node.matches('.math-display-wrap,.rapier-will-carrier')) chain.unshift({node, role: node.tagName === 'P' && (node.classList.contains('rapier-table-caption') || node.classList.contains('rapier-figure-caption')) ? 'Caption' : ROLES[node.tagName] || 'P'});
 		const out = [];
 		chain.forEach((entry, at) => {
 			const note = entry.node.localName === 'li' && entry.node.classList.contains('footnote-item');
@@ -771,7 +782,7 @@ async function writeRasterPdf({pages, textPages, linkPages = [], vectorPages = [
 		const face = entry.font, scale = 1000 / face.units;
 		if (!fontNames.has(face)) {
 			const prefix = face.asset.subset ? fontNames.size.toString(26).padStart(6, '0').replace(/[0-9a-p]/g, c => String.fromCharCode(65 + parseInt(c, 26))) + '+' : '';
-			fontNames.set(face, prefix + (face.asset.postscriptName || 'Rapier' + entry.name.slice(1) + '-' + face.asset.family).replace(/[^a-z0-9-]/gi, ''));
+			fontNames.set(face, prefix + (face.asset.postscriptName || 'Rapier' + entry.name.slice(1) + '-' + face.asset.family + (face.weight >= 550 || /bold/i.test(face.asset.style || '') ? '-Bold' : '')).replace(/[^a-z0-9-]/gi, ''));
 		}
 		const name = fontNames.get(face);
 		let unicode = '/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /' + name + 'Unicode def\n/CMapType 2 def\n1 begincodespacerange\n' + (face.type3 ? '<00> <ff>' : '<0000> <ffff>') + '\nendcodespacerange\n';
@@ -865,6 +876,7 @@ async function writeRasterPdf({pages, textPages, linkPages = [], vectorPages = [
 			const element = structOf(run.tags || []);
 			if (element) {element.kids.push({page: index, mcid: marked.length}); commands += `/${element.role} << /MCID ${marked.length} >> BDC\n`; marked.push(element);}
 			commands += 'q\n';
+			const lineBaseline = run.parts?.find(item => item.font && Number.isFinite(item.baseline))?.baseline;
 			const groups = [];
 			for (const part of run.parts || [run]) {
 				if (part.font && !part.unicode) continue;
@@ -886,7 +898,7 @@ async function writeRasterPdf({pages, textPages, linkPages = [], vectorPages = [
 					const characters = fallbackCharacters(part, run.carrier); if (!characters.length) continue;
 					const {slots, count} = _rapierPrintSlots(part.text, part.rtl);
 					const advance = part.width * .75 / count;
-					const baseline = decimal(height - margins.top - (part.baseline ?? part.y + part.height * .8) * .75);
+					const baseline = decimal(height - margins.top - (!run.carrier && lineBaseline !== undefined ? lineBaseline : part.baseline ?? part.y + part.height * .8) * .75);
 					for (let letter = 0; letter < characters.length; letter++) {
 						const size = Math.max(.1, advance * 2 * [...characters[letter].replace(/\n/g, '')].length), scaleY = Math.max(.1, part.height * .75) / size;
 						const value = (codes.get(characters[letter]) || codes.get(characters[letter].codePointAt(0))).toString(16).padStart(4, '0');

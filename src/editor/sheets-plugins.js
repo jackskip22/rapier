@@ -2,15 +2,8 @@
 (() => {
 const popPrompt = globalThis.RapierSheetsShared.popPrompt;
 function _sheetsEnsurePluginOverlay(key) {
-	const math = key === 'math';
-	const prefix = math ? 'math' : 'mermaid';
-	const dlg = popPrompt({
-		id: prefix + '-plugin-overlay', titleId: prefix + '-plugin-title',
-		titleText: math ? 'Install math plug-in?' : 'Install diagram plug-in?',
-		bodyId: prefix + '-plugin-body', progressId: prefix + '-plugin-progress', errorId: prefix + '-plugin-error',
-		affirmId: prefix + '-plugin-install', affirmLabel: 'install now', affirmAction: prefix + '-install',
-		cancelLabel: 'not now', cancelAction: prefix + '-dismiss',
-	});
+	const prefix = key === 'math' ? 'math' : 'mermaid';
+	const dlg = popPrompt(prefix);
 	const refs = _rapierUi?.refs;
 	if (dlg && refs) {
 		refs[prefix + 'Overlay'] = dlg;
@@ -23,12 +16,7 @@ function _sheetsEnsurePluginOverlay(key) {
 	return dlg;
 }
 function _sheetsEnsurePluginDeleteOverlay() {
-	return popPrompt({
-		id: 'plugin-delete-overlay', titleId: 'plugin-delete-title', titleText: '',
-		bodyId: 'plugin-delete-body', progressId: '', errorId: 'plugin-delete-error',
-		affirmId: 'plugin-delete-now', affirmLabel: 'delete', affirmPop: 'destructive', affirmAction: 'plugin-delete-now',
-		cancelLabel: 'keep', cancelAction: 'plugin-delete-keep', onBackdrop: _rapierPluginDeleteKeep,
-	});
+	return popPrompt('delete', _rapierPluginDeleteKeep);
 }
 
 const _rapierPluginDelete = {asking: null, busy: false, bound: false};

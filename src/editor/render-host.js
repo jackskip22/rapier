@@ -134,20 +134,56 @@ function _rapierBindRenderOwner(kind) {
 }
 
 async function _rapierExportParse(source, options = {}) {
-  if (typeof RapierParts !== 'undefined' && RapierParts.has('share') && !RapierParts.ready('share')) await RapierParts.need('share');
+  if (typeof RapierParts !== 'undefined' && RapierParts.has('share') && !RapierParts.ready('share')) { try { await RapierParts.need('share'); } catch (_) {} }
+  if (!globalThis.RapierExportWorker) return null;
   const work = options.work || options;
   if (work.signal?.aborted) throw Object.assign(new Error('The operation was canceled.'), {name: 'AbortError', code: 'cancelled'});
-  const tokens = [], text = [], prototype = new md.core.State('', md, {}).Token.prototype;
-  const worker = globalThis.RapierWorkerExecution.createWorkerExecution({name: 'rapier-export',
-    source: () => globalThis.RapierExportWorker.workerSource(),
-    install: globalThis.RapierExportWorker.installExportWorker});
-  let env = {};
+  const tokens = [], segments = [], text = [], prototype = new md.core.State('', md, {}).Token.prototype;
+  let pooled = _rapierRenderOwners._exportWorker;
+  let worker;
+  if (pooled && !pooled.busy) {
+    pooled.busy = true;
+    if (pooled.timer) { clearTimeout(pooled.timer); pooled.timer = null; }
+    worker = pooled.worker;
+  } else {
+    worker = globalThis.RapierWorkerExecution.createWorkerExecution({name: 'rapier-export',
+      source: () => globalThis.RapierExportWorker.workerSource(),
+      install: globalThis.RapierExportWorker.installExportWorker});
+    pooled = {worker, busy: true, timer: null};
+    if (!_rapierRenderOwners._exportWorker) _rapierRenderOwners._exportWorker = pooled;
+  }
+  let env = {}, assembled = false;
   return new Promise((resolve, reject) => {
-    let settled = false;
+    let settled = false, lastYield = performance.now();
+    const releaseWorker = broken => {
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
+      if (broken) {
+        if (_rapierRenderOwners._exportWorker === pooled) _rapierRenderOwners._exportWorker = null;
+        worker.terminate();
+        return;
+      }
+      if (_rapierRenderOwners._exportWorker && _rapierRenderOwners._exportWorker !== pooled) {
+        worker.terminate();
+        return;
+      }
+      pooled.busy = false;
+      _rapierRenderOwners._exportWorker = pooled;
+      const timer = setTimeout(() => {
+        if (_rapierRenderOwners._exportWorker === pooled && !pooled.busy) {
+          _rapierRenderOwners._exportWorker = null;
+          worker.terminate();
+        }
+      }, 30000);
+      timer?.unref?.();
+      pooled.timer = timer;
+    };
     const finish = (value, error) => {
       if (settled) return;
       settled = true;
-      worker.terminate(); work.signal?.removeEventListener('abort', abort);
+      work.signal?.removeEventListener('abort', abort);
+      releaseWorker(!!error);
       if (error) reject(error); else resolve(value);
     };
     const abort = () => finish(null, Object.assign(new Error('The operation was canceled.'), {name: 'AbortError', code: 'cancelled'}));
@@ -163,22 +199,40 @@ async function _rapierExportParse(source, options = {}) {
         if (data.error) return finish(null, new Error(data.error));
         if (data.progress != null) { work.onProgress?.(.05 + data.progress * .1); return; }
         if (data.result) return finish(data.result);
-        if (data.done) return finish(data.value ? text.join('') : {tokens, env});
+        if (data.done) return finish(data.value ? text.join('') : assembled ? {segments, env} : {tokens, env});
         if (data.value) { worker.postMessage({next: true}); return; }
-        if (data.fraction != null && !data.tokens && data.text === undefined) { work.onProgress?.(data.fraction); return; }
-        if (data.env) { env = data.env; worker.postMessage({next: true}); return; }
+        if (data.fraction != null && !data.tokens && !data.segments && data.text === undefined) { work.onProgress?.(data.fraction); return; }
+        if (data.env) { env = data.env; assembled = data.assembled === true; worker.postMessage({next: true}); return; }
         for (const token of data.tokens || []) { restore(token); tokens.push(token); }
+        if (data.segments) {
+          for (const seg of data.segments) {
+            if (seg && typeof seg === 'object' && Array.isArray(seg.tokens)) {
+              for (const token of seg.tokens) restore(token);
+            }
+            segments.push(seg);
+          }
+        }
         if (data.text !== undefined) text.push(data.text);
         work.onProgress?.(data.text !== undefined ? .7 + data.fraction * .25 : .15 + data.fraction * .15);
-        if (work.yield) await work.yield();
-        else await new Promise(done => setTimeout(done, 0));
+        if (performance.now() - lastYield >= 8) {
+          if (work.yield) await work.yield();
+          else await new Promise(done => setTimeout(done, 0));
+          lastYield = performance.now();
+        }
         if (settled) return;
         if (work.signal?.aborted) return abort();
         worker.postMessage({next: true});
       } catch (error) { finish(null, error); }
     };
     void (async () => {
-      worker.postMessage({operation: 'begin', kind: options.kind, page: options.page === true});
+      worker.postMessage({
+        operation: 'begin',
+        kind: options.kind,
+        page: options.page === true,
+        assemble: options.assembleBlocks === true,
+        imagePresentation: options.imagePresentation === true,
+        passive: options.passive === true,
+      });
       let began = performance.now();
       for (let at = 0; at < source.length; at += 65536) {
         if (settled) return;
@@ -249,10 +303,13 @@ async function _rapierServerRenderDocument({source, filename = 'document.md', fo
     return _rapierRenderModule('render').render(source, {filename, docKind});
   }
   if (format === 'txt') {
-    const context = _rapierBuildInterchangeContext({format: 'txt'}, captured);
+    const preparedRoot = captured.metadata?.docKind === 'markdown'
+      ? await _rapierRenderModule('render-markdown')._rapierRenderSemanticRootAsync(canonical, captured.metadata, {parseWork: true})
+      : null;
+    const context = _rapierBuildInterchangeContext({format: 'txt'}, captured, preparedRoot);
     return {text: _rapierRenderModule('render-markdown')._rapierPlainTextFile(context), filename: context.baseName + '.txt'};
   }
-  if (format === 'semantic') return {html: _rapierRenderModule('render-markdown')._rapierRenderSemanticRoot(canonical, captured.metadata, {providers: false}).innerHTML};
+  if (format === 'semantic') return {html: (await _rapierRenderModule('render-markdown')._rapierRenderSemanticRootAsync(canonical, captured.metadata, {providers: false, parseWork: true})).innerHTML};
   if (format === 'pdf') {
     if (typeof _rapierBuildPrintArtifact !== 'function' && typeof RapierParts !== 'undefined') await RapierParts.need('print');
     const artifact = await _rapierBuildPrintArtifact(captured);

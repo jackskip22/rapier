@@ -138,8 +138,9 @@ function _findOverlayRoot() {
 }
 
 function _findClearFallbackMarkers(keep = null) {
-	document.querySelectorAll('.block-wrapper.rapier-find-current-fallback')
-		.forEach(element => { if (element !== keep) element.classList.remove('rapier-find-current-fallback'); });
+	for (const element of Array.from(document.getElementsByClassName('rapier-find-current-fallback'))) {
+		if (element !== keep) element.classList.remove('rapier-find-current-fallback');
+	}
 }
 
 function _findClearVisualOverlay(removeRoot) {
@@ -209,16 +210,23 @@ function _findRefreshOverlayGeometry() {
 	_findNudgeStableReveal();
 }
 
+function _findOnScroll() {
+	if (!_rapierFindOwnsCurrentDocument() &&
+			!document.getElementById('rapier-find-overlay')?.firstChild &&
+			!document.getElementsByClassName('rapier-find-current-fallback').length) return;
+	_findScheduleOverlay();
+}
+
 function _findBindOverlayGeometry() {
 	if (_rapierFindRuntime.overlayBound) return;
 	_rapierFindRuntime.overlayBound = true;
 	const editor = document.getElementById('editor-blocks');
-	editor?.addEventListener('scroll', _findScheduleOverlay, { capture: true, passive: true });
+	editor?.addEventListener('scroll', _findOnScroll, { capture: true, passive: true });
 	editor?.addEventListener('pointerdown', _findCancelStableReveal, { passive: true });
 	editor?.addEventListener('wheel', _findCancelStableReveal, { passive: true });
 	window.addEventListener('resize', _findRefreshOverlayGeometry, { passive: true });
 	window.visualViewport?.addEventListener('resize', _findRefreshOverlayGeometry, { passive: true });
-	window.visualViewport?.addEventListener('scroll', _findRefreshOverlayGeometry, { passive: true });
+	window.visualViewport?.addEventListener('scroll', () => { if (_rapierFindOwnsCurrentDocument()) _findRefreshOverlayGeometry(); }, { passive: true });
 }
 
 const _rapierFindRuntime = globalThis._rapierFindRuntime = Object.seal({

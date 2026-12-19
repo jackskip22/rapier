@@ -34,7 +34,7 @@ export const READER_UNREAD_EFFECTS = new Set([
 // copyright line.
 export async function mitNotice(root, keep = entry => !/gpu-lexer|acorn|Turndown|collapse-whitespace/.test(entry)) {
 	const found = /const RAPIER_MIT_NOTICE = `([^`$\\]*)`;/.exec(await readFile(resolve(root, 'editor/engine.js'), 'utf8'));
-	if (!found) throw new Error('editor/engine.js has no RAPIER_MIT_NOTICE the licences sheet can carry');
+	if (!found) throw new Error('editor/engine.js has no RAPIER_MIT_NOTICE the licenses sheet can carry');
 	const notice = found[1], mark = 'copyright notice:\n\n', start = notice.indexOf(mark) + mark.length, end = notice.indexOf('\n\nPermission is hereby');
 	if (start < mark.length || end < start) throw new Error('editor/engine.js: RAPIER_MIT_NOTICE no longer has a header, a list and the terms');
 	const entries = [];

@@ -2,7 +2,7 @@
 import {base64url, fromBase64url} from '../agent/door-identity.mjs';
 import {editorSecretKeyMaterial, editorSecretUsable} from './editor-keys.mjs';
 
-export const PAIRED_PATH = /^\/d\/(ws_[A-Za-z0-9_-]{43})$/;
+export const PAIRED_PATH = /^\/d\/(w[su]_[A-Za-z0-9_-]{43})$/;
 export const PAIR_CODE = /^[A-HJ-NP-Z]{4}$/;
 export const PAIR_CODE_MS = 60000, PAIR_SESSION_MS = 86400000;
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -58,7 +58,7 @@ export const PAIRED_SHELL_HEADERS = '/d/*\n  Cache-Control: no-cache\n  X-Conten
 export const PAIRED_PREVIEW = '<meta property="og:title" content="Rapier">\n<meta property="og:description" content="A shared document in Rapier: open it to see and edit it live with the agent.">\n';
 
 export function pairedShell(html) {
-  const prelude = " (() => { const id = /^\\/d\\/(ws_[A-Za-z0-9_-]{43})$/.exec(location.pathname)?.[1]; if (!id) return;" +
+  const prelude = " (() => { const id = /^\\/d\\/(w[su]_[A-Za-z0-9_-]{43})$/.exec(location.pathname)?.[1]; if (!id) return;" +
     " globalThis.RAPIER_PAIRED_DOCUMENT = id; globalThis.RAPIER_DOOR = '/editor/' + id;" +
     " globalThis.RAPIER_ASSET_BASE = new URL('/editor-assets/', location.href).href;" +
     " globalThis.RAPIER_EDITOR_ADMISSION = fetch('/editor/' + id + '/admit', {method: 'POST', credentials: 'same-origin', cache: 'no-store'," +

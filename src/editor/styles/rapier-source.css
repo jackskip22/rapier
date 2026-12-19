@@ -1838,3 +1838,28 @@ html[data-arian-mode] :is(#document-main, input, textarea, [contenteditable="tru
 	color: var(--color-text);
 	background: var(--color-surface-hover);
 }
+
+@media (max-width: 22rem){.filename-normal{flex-wrap:wrap;overflow:visible}}
+.filename-ext-dot{margin-right:0;margin-inline-end:0}
+.settings-panel{width:min(22.5rem,calc(100% - var(--native-inset-left,env(safe-area-inset-left,0px)) - var(--native-inset-right,env(safe-area-inset-right,0px))));max-height:calc(100% - var(--native-inset-top,env(safe-area-inset-top,0px)) - var(--native-inset-bottom,env(safe-area-inset-bottom,0px)))}
+.settings-panel.rapier-pop{max-width:calc(100% - var(--space-4))}
+.settings-panel__header{height:auto;min-height:52px;padding-block:var(--space-1);gap:var(--space-2)}
+.settings-panel__header,.settings-panel__body{padding-inline:min(var(--space-6),8%)}
+.settings-panel__title{min-width:0;line-height:1.15;overflow-wrap:anywhere}
+.settings-stats-row{flex-wrap:wrap}
+.theme-switcher--joined{flex-wrap:wrap;max-width:100%}
+.theme-switcher--joined .theme-switcher__btn[data-sz],.theme-switcher--onoff .onoff-btn{height:auto;min-height:48px;padding-block:6px}
+#switch-theme,#switch-text-size{flex-wrap:wrap}
+#switch-theme>.theme-switcher__btn,#switch-text-size>.theme-switcher__btn{flex:1 1 auto;min-width:38px}
+.code-toggle-group .onoff-btn{flex:1 1 auto;min-width:min(100%,7ch);overflow-wrap:anywhere}
+#switch-line-numbers .onoff-btn{flex:1 1 auto;min-width:min(100%,8.5ch);overflow-wrap:anywhere}
+.settings-section__title{max-width:100%;overflow-wrap:break-word}
+.settings-disclosure-title{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;column-gap:var(--space-2)}
+.settings-disclosure-title>span:first-child{flex:1 1 auto;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.settings-disclosure-title>.settings-disclosure-title__glyph{flex:0 0 .72em;width:.72em;margin-inline-start:auto}
+.settings-disclosure-title--split{flex-wrap:wrap}
+.settings-disclosure-word{flex:0 1 auto;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.mode-switch{grid-auto-flow:row;grid-template-columns:repeat(auto-fit,minmax(min(100%,4.6em),1fr))}
+.mode-switch__btn{height:auto;min-height:64px;padding:4px 2px;white-space:normal;text-align:center;overflow-wrap:anywhere}
+.settings-action-btn,.settings-text-action{height:auto;min-height:48px;padding-block:8px;white-space:normal;overflow-wrap:anywhere}
+.settings-action-btn.rapier-apple,.settings-action-btn.rapier-microsoft,.settings-action-btn.rapier-cloudflare{padding-inline:40px}

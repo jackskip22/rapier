@@ -782,7 +782,7 @@
       "role": "overlay",
       "interactive": false,
       "edge": "all",
-      "reason": "The whole-page colour: a pointer-transparent layer of an open coloured note's colour under the whole screen, z-index -1, below the bar and the editor that stand clear over it; paint, never a control or an obstacle."
+      "reason": "The whole-page color: a pointer-transparent layer of an open colored note's color under the whole screen, z-index -1, below the bar and the editor that stand clear over it; paint, never a control or an obstacle."
     },
     {
       "id": "notes-snack",
@@ -2282,7 +2282,7 @@
         ]
       },
       "owner": ".rapier-draw-dip",
-      "reason": "The paint field fills a colour control inside the menu; the menu owns its reserved area."
+      "reason": "The paint field fills a color control inside the menu; the menu owns its reserved area."
     },
     {
       "id": "dip-knob",
@@ -2354,7 +2354,7 @@
         ]
       },
       "owner": ".rapier-draw-colour-custom",
-      "reason": "The native colour input fills a menu control; it is checked with its containing menu."
+      "reason": "The native color input fills a menu control; it is checked with its containing menu."
     },
     {
       "id": "section-fold-control",
@@ -2431,7 +2431,7 @@
         ]
       },
       "owner": ".block-wrapper",
-      "reason": "The fold control's and the move handle's block-start offset centres each on its heading's first line, not on a viewport-bottom surface."
+      "reason": "The fold control's and the move handle's block-start offset centers each on its heading's first line, not on a viewport-bottom surface."
     },
     {
       "id": "section-fold-control-h2-h3",
@@ -2450,7 +2450,7 @@
         ]
       },
       "owner": ".block-wrapper",
-      "reason": "The fold control's and the move handle's block-start offset centres each on its heading's first line, not on a viewport-bottom surface."
+      "reason": "The fold control's and the move handle's block-start offset centers each on its heading's first line, not on a viewport-bottom surface."
     },
     {
       "id": "section-fold-control-h4-h6",
@@ -2469,7 +2469,7 @@
         ]
       },
       "owner": ".block-wrapper",
-      "reason": "The fold control's and the move handle's block-start offset centres each on its heading's first line, not on a viewport-bottom surface."
+      "reason": "The fold control's and the move handle's block-start offset centers each on its heading's first line, not on a viewport-bottom surface."
     },
     {
       "id": "section-move-handle",
@@ -2647,7 +2647,7 @@
         ]
       },
       "owner": ".rapier-notes-lift",
-      "reason": "The plate inside the lift: a non-interactive full-screen layer of the card's colour that only transforms -- scaled from the card's box to the bar's, or to the whole screen for a plain note, and back -- so the motion runs on the compositor while the note loads."
+      "reason": "The plate inside the lift: a non-interactive full-screen layer of the card's color that only transforms -- scaled from the card's box to the bar's, or to the whole screen for a plain note, and back -- so the motion runs on the compositor while the note loads."
     },
     {
       "id": "notes-lift-glide",
@@ -3303,6 +3303,35 @@
       },
       "owner": ".md-render li",
       "reason": "Word layout uses the existing item marker coordinate without the Rapier circle."
+    },
+    {
+      "id": "docx-carried-marker",
+      "file": "editor/styles/rapier-document.css",
+      "selector": "html[data-layout=\"docx\"] .md-render :is(ol,ul)>li[data-docx-marker]::before",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "position",
+            "value": "absolute",
+            "important": false
+          },
+          {
+            "property": "top",
+            "value": "0",
+            "important": false
+          },
+          {
+            "property": "inset-inline-start",
+            "value": "calc(-2 * var(--md-text-body) + var(--md-marker,0px))",
+            "important": false
+          }
+        ]
+      },
+      "owner": ".md-render li",
+      "reason": "A carried Word list string sits at the existing item marker coordinate."
     },
     {
       "id": "navigator-outline-grip",

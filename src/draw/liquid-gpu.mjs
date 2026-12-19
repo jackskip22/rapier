@@ -245,13 +245,13 @@ class LiquidBase {
 
 let liquidDevice = null;
 function sharedDevice() {
-	liquidDevice ??= (async () => {
+	const task = (liquidDevice ??= (async () => {
 		const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'low-power' });
 		const device = adapter ? await adapter.requestDevice() : null;
-		device?.lost.then(() => { liquidDevice = null; });
+		device?.lost.then(() => { if (liquidDevice === task) liquidDevice = null; });
 		return device;
-	})().catch(() => { liquidDevice = null; return null; });
-	return liquidDevice;
+	})().catch(() => { if (liquidDevice === task) liquidDevice = null; return null; }));
+	return task;
 }
 
 class LiquidWebGPU extends LiquidBase {
@@ -264,7 +264,7 @@ class LiquidWebGPU extends LiquidBase {
 		const self = new LiquidWebGPU(canvas);
 		self.device = device; self.context = context; self.format = navigator.gpu.getPreferredCanvasFormat();
 		context.configure({ device, format: self.format, alphaMode: 'premultiplied' });
-		device.lost.then(() => { self.lost = true; });
+		self.whenLost = device.lost.then(() => { self.lost = true; });
 		self.build();
 		return self;
 	}

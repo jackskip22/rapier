@@ -6,17 +6,47 @@ import {canonicalJSON} from './data.mjs';
 import {diff} from '../../packages/rapier-diff/index.mjs';
 
 const historyFailure = reason => ({ok: false, reason});
-const historyBoundary = (source, at) => Number.isSafeInteger(at) && at >= 0 && !Object.is(at, -0) && at <= source.length &&
-	!(at > 0 && at < source.length && (source.charCodeAt(at - 1) & 0xFC00) === 0xD800 &&
-	(source.charCodeAt(at) & 0xFC00) === 0xDC00);
+let historyGraphemes;
+const historyClusterStart = (source, at) => {
+	if (at <= 0 || at >= source.length) return at;
+	if (source.charCodeAt(at - 1) === 0x0D && source.charCodeAt(at) === 0x0A) return at - 1;
+	if ((source.charCodeAt(at - 1) & 0xFC00) === 0xD800 && (source.charCodeAt(at) & 0xFC00) === 0xDC00) return at - 1;
+	if (source.charCodeAt(at - 1) < 0x80 && source.charCodeAt(at) < 0x80) return at;
+	const lo = Math.max(0, at - 32), hi = Math.min(source.length, at + 32);
+	const hit = (historyGraphemes ||= new Intl.Segmenter(undefined, {granularity: 'grapheme'})).segment(source.slice(lo, hi)).containing(at - lo);
+	return hit && lo + hit.index < at ? lo + hit.index : at;
+};
+const historyClusterEnd = (source, at) => {
+	if (at <= 0 || at >= source.length) return at;
+	if (source.charCodeAt(at - 1) === 0x0D && source.charCodeAt(at) === 0x0A) return at + 1;
+	if ((source.charCodeAt(at - 1) & 0xFC00) === 0xD800 && (source.charCodeAt(at) & 0xFC00) === 0xDC00) return at + 1;
+	if (source.charCodeAt(at - 1) < 0x80 && source.charCodeAt(at) < 0x80) return at;
+	const lo = Math.max(0, at - 32), hi = Math.min(source.length, at + 32);
+	const hit = (historyGraphemes ||= new Intl.Segmenter(undefined, {granularity: 'grapheme'})).segment(source.slice(lo, hi)).containing(at - lo);
+	return hit && lo + hit.index < at ? lo + hit.index + hit.segment.length : at;
+};
 
 export function minimalHistorySplice(before, after, pos = 0) {
-	let first = 0, a = before.length, b = after.length;
-	while (first < a && first < b && before[first] === after[first]) first++;
-	if (!historyBoundary(before, first) || !historyBoundary(after, first)) first--;
-	while (a > first && b > first && before[a - 1] === after[b - 1]) { a--; b--; }
-	if (!historyBoundary(before, a) || !historyBoundary(after, b)) { a++; b++; }
-	return {pos: pos + first, removed: before.slice(first, a), inserted: after.slice(first, b)};
+	const aLen = before.length, bLen = after.length, minLen = Math.min(aLen, bLen), chunk = 12288;
+	let first = 0;
+	while (first + chunk <= minLen && before.startsWith(after.substring(first, first + chunk), first)) first += chunk;
+	while (first < minLen && before.charCodeAt(first) === after.charCodeAt(first)) first++;
+	for (let i = 0; i < 3 && first > 0; i++) {
+		const next = Math.min(historyClusterStart(before, first), historyClusterStart(after, first));
+		if (next === first) break;
+		first = next;
+	}
+	const room = minLen - first;
+	let tail = 0;
+	while (tail + chunk <= room && before.endsWith(after.substring(bLen - tail - chunk, bLen - tail), aLen - tail)) tail += chunk;
+	while (tail < room && before.charCodeAt(aLen - 1 - tail) === after.charCodeAt(bLen - 1 - tail)) tail++;
+	for (let i = 0; i < 3 && tail > 0; i++) {
+		const a = aLen - tail, b = bLen - tail;
+		const drop = Math.min(tail, Math.max(historyClusterEnd(before, a) - a, historyClusterEnd(after, b) - b));
+		if (!drop) break;
+		tail -= drop;
+	}
+	return {pos: pos + first, removed: before.slice(first, aLen - tail), inserted: after.slice(first, bLen - tail)};
 }
 
 function historyHunks(row) {

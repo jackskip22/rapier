@@ -259,17 +259,93 @@ function _rapierWhenRuntime(id) {
 
 function _rapierBootFailureShow() {
   const later = document.getElementById('rapier-boot-failure-later');
-  if (later) later.replaceWith(later.content);
+  if (later) later.replaceWith(typeof later.content?.cloneNode === 'function' ? later.content.cloneNode(true) : later.content);
 }
 
 function _rapierKeepPortableTemplate() {
   if (globalThis.RAPIER_APPS_HOST === true || globalThis.RapierBenchRoute === true || globalThis.RapierBenchSession?.active === true) return;
   const loader = document.currentScript, screen = document.getElementById('rapier-first-screen');
   if (!loader || !screen) return;
-  const head = document.head.innerHTML;
-  const failure = document.querySelector('body > .rapier-boot-failure') || document.querySelector('body > #rapier-boot-failure-later');
-  const first = (failure ? failure.outerHTML + '\n' : '') + screen.outerHTML + '\n' + loader.outerHTML;
-  globalThis.RapierPortableShell = Object.freeze({head, first});
+  const snap = node => {
+    if (!node || typeof node.nodeType !== 'number') return node;
+    if (node.nodeType === 3 || node.nodeType === 8) return {type: node.nodeType, data: node.data};
+    if (node.nodeType !== 1) return {type: 1, node};
+    const attrs = [];
+    if (node.attributes) {
+      for (let i = 0; i < node.attributes.length; i++) {
+        const a = node.attributes[i];
+        attrs.push([a.name, a.value]);
+      }
+    }
+    const tag = node.tagName;
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEMPLATE' || tag === 'META' || tag === 'LINK') {
+      return {type: 1, node, attrs};
+    }
+    const kids = [];
+    for (let c = node.firstChild; c; c = c.nextSibling) kids.push(snap(c));
+    return {type: 1, tag: node.localName || String(tag || '').toLowerCase(), attrs, kids};
+  };
+  let rawHead = document.head;
+  let snapHead = null;
+  if (rawHead && typeof rawHead.nodeType === 'number') {
+    snapHead = [];
+    for (let c = rawHead.firstChild; c; c = c.nextSibling) snapHead.push(snap(c));
+  }
+  let snapFailure = snap(document.querySelector('body > .rapier-boot-failure') || document.querySelector('body > #rapier-boot-failure-later'));
+  let snapScreen = snap(screen);
+  let snapLoader = snap(loader);
+  let cached;
+  let assigned = false;
+  const materialize = desc => {
+    if (!desc) return null;
+    if (desc.type === undefined) return desc;
+    if (desc.type === 3) return document.createTextNode(desc.data);
+    if (desc.type === 8) return document.createComment(desc.data);
+    if (desc.node) {
+      const copy = typeof desc.node.cloneNode === 'function' ? desc.node.cloneNode(true) : desc.node;
+      if (desc.attrs && copy.attributes) {
+        while (copy.attributes.length) copy.removeAttribute(copy.attributes[0].name);
+        for (let i = 0; i < desc.attrs.length; i++) copy.setAttribute(desc.attrs[i][0], desc.attrs[i][1]);
+      }
+      return copy;
+    }
+    const el = document.createElement(desc.tag);
+    for (let i = 0; i < desc.attrs.length; i++) el.setAttribute(desc.attrs[i][0], desc.attrs[i][1]);
+    for (let i = 0; i < desc.kids.length; i++) {
+      const child = materialize(desc.kids[i]);
+      if (child) el.appendChild(child);
+    }
+    return el;
+  };
+  Object.defineProperty(globalThis, 'RapierPortableShell', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      if (!assigned && cached === undefined) {
+        let keptHead = rawHead;
+        if (snapHead) {
+          keptHead = document.createElement('head');
+          for (let i = 0; i < snapHead.length; i++) {
+            const child = materialize(snapHead[i]);
+            if (child) keptHead.appendChild(child);
+          }
+        }
+        const keptFailure = materialize(snapFailure);
+        const keptScreen = materialize(snapScreen);
+        const keptLoader = materialize(snapLoader);
+        const head = keptHead.innerHTML;
+        const first = (keptFailure ? keptFailure.outerHTML + '\n' : '') + keptScreen.outerHTML + '\n' + keptLoader.outerHTML;
+        rawHead = snapHead = snapFailure = snapScreen = snapLoader = null;
+        cached = Object.freeze({head, first});
+      }
+      return cached;
+    },
+    set(value) {
+      assigned = true;
+      rawHead = snapHead = snapFailure = snapScreen = snapLoader = null;
+      cached = value;
+    }
+  });
 }
 
 function _rapierRetireSiteHeading() {
@@ -280,7 +356,9 @@ function _rapierRetireSiteHeading() {
 }
 (function _rapierWatchSiteHeading() {
   if (!_rapierRetireSiteHeading()) return;
-  const observer = new MutationObserver(() => { if (!_rapierRetireSiteHeading()) observer.disconnect(); });
+  const addsHeading = records => records.some(record => Array.prototype.some.call(record.addedNodes, node =>
+    node.nodeType === 1 && (node.localName === 'h1' || !!node.querySelector('h1'))));
+  const observer = new MutationObserver(records => { if (addsHeading(records) && !_rapierRetireSiteHeading()) observer.disconnect(); });
   observer.observe(document.documentElement, {childList: true, subtree: true});
 })();
 
@@ -419,7 +497,7 @@ function _rapierExecuteBootSource({name, source, bytes}, mountInterface) {
   return new Promise((resolve, reject) => {
     const element = document.createElement('script');
     element._rapierExecuted = false;
-    const url = URL.createObjectURL(new Blob(['//# allFunctionsCalledOnLoad\n', bytes, '\n;document.currentScript._rapierExecuted = true;\n//# sourceURL=' + name], {type: 'text/javascript;charset=utf-8'}));
+    const url = URL.createObjectURL(new Blob([bytes, '\n;document.currentScript._rapierExecuted = true;\n//# sourceURL=' + name], {type: 'text/javascript;charset=utf-8'}));
     let thrown = null;
     const caught = event => {
       if (document.currentScript === element || event.filename === name || event.filename === url)
@@ -619,15 +697,15 @@ async function _rapierStartRuntime() {
       pending.catch(() => {});
       return pending;
     };
-    const platformPending = unpack('rapier-platform-runtime');
     const stylesPending = unpack('rapier-styles-runtime');
+    const platformPending = unpack('rapier-platform-runtime');
     const editorPending = unpack('rapier-editor-runtime', globalThis.RAPIER_APPS_HOST !== true);
-    for (const {name, source} of await platformPending) _rapierExecuteVendorSource(name, source);
     const {sheets, fonts} = await _rapierLoadPaintStyles(true, stylesPending);
     const shown = document.getElementById('rapier-first-early')
       ? _rapierShowFirstEarly(fonts).catch(error => console.warn('[rapier] early first screen skipped', error))
       : _rapierShowFirstPaint(fonts).catch(error => console.warn('[rapier] first picture skipped', error));
     _rapierRuntimeFiles?.begin(shown);
+    for (const {name, source} of await platformPending) _rapierExecuteVendorSource(name, source);
     const editor = await editorPending;
     if (editor.length !== 3 || editor[0].name !== 'rapier-ui.html' || editor[1].name !== 'rapier-shared.js' || editor[2].name !== 'rapier-editor.js')
       throw new Error('Editor runtime records are invalid');

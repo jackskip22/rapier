@@ -11,7 +11,7 @@ Eight tools. Each line is the tool's own description, word for word.
 - **`edit`**: Use this when editing text, Notes, drawings, diagrams, math, watercolors or signatures with changes after reading (read guide draw or water first, paint with operation_id). Not for pictures.
 - **`undo`**: Use this when undoing your act or turn_id, not both, keeping later work. Not for human edits.
 - **`show`**: Use this when highlighting, comparing, reading aloud, asking, setting view or preferences, or pairing with target:"pair" and code. Not for edits or exports.
-- **`export`**: Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes (pdf needs paired editor). Not for publishing or chat files.
+- **`export`**: Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes. Not for publishing or chat files.
 - **`convert`**: Use this when asked to convert, shrink or resize pictures and video to JPEG XL or SVG, or JXL to JPEG/PNG in the converter in this app's view (a JPEG comes back losslessly, omit files for picker). Animations, video, resizing and size fitting use up to effort 9, stills 10. Not for documents or audio.
 - **`feedback`**: Use this when reporting in one short line where Rapier failed a request. Not for edits, chat, document text or personal details.
 
@@ -107,7 +107,7 @@ Call `open` with one source:
 
 ### OAuth
 
-OAuth on the OpenAI connector and Muse supports `rapier:read`, `rapier:write` and optional `offline_access`. The person can grant read only. A
+OAuth on the OpenAI connector at `https://mcp.rapier.website/openai/mcp` and Muse supports `rapier:read`, `rapier:write` and optional `offline_access`. The person can grant read only. A
 read-only connection can't create or edit a workspace. The host keeps credentials out of tool arguments.
 
 - Access tokens last 15 minutes.

@@ -34,7 +34,7 @@ Markdown tables. Keep every word as editable text. Use original SVG document obj
 for the design: read guide:"draw", then edit the rapier-draw fence. Avoid text baked into pictures, fixed page-sized canvases (a page,
 below, is the one exception) and remote assets. A person can move and resize these objects in the document.
 Put an md-layout:v1 comment on the next line after a drawing fence, or on the same
-line after an ordinary Markdown image. For example, width=30% wrap=around x=100% y=0em. Leave space for words at 390 px. Check stored pictures, drawings and flowcharts with read {as:"image", block:"id"} (full-page prose layout views and PDF print export need an open editor; Word .docx, standalone web page, HTML, Markdown, plain text and SVG export directly on the Door). Also inspect wide and narrow, light and dark views.
+line after an ordinary Markdown image. For example, width=30% wrap=around x=100% y=0em. Leave space for words at 390 px. Check stored pictures, drawings and flowcharts with read {as:"image", block:"id"} (full-page prose layout views need an open editor. Word .docx, PDF, standalone web page, HTML, Markdown, plain text and SVG export directly on the Door). Also inspect wide and narrow, light and dark views.
 Use front matter mainfont and linestretch for portable presentation. Keep custom
 fonts embedded. Use real sample copy, no executable placeholders or template code.
 Read the draw guide first: its recipe becomes editable SVG through edit. Do not
@@ -162,7 +162,9 @@ operation_id alone doesn't deduplicate workspace creation.
 
 ## Show
 
-show reveals work, opens a comparison or asks for an editor or device action. A
+show reveals work, opens a comparison or asks for an editor or device action.
+show {block:"id"} reveals a drawing, painting or fenced block in the editor, and
+show {act} reveals a painting or compares a text edit. A
 comparison leaves source unchanged. close:true closes it. Ask waits once for a reply
 or selection. It is never edit approval or an ongoing subscription. A person's
 message freezes the selection or drawing they pointed at and its revision. If that
@@ -206,10 +208,9 @@ stay the person's decisions.
 ## Export
 
 Export makes an independent file. html carries the offline editor with the plug-ins
-the document displays with, named in fidelity.carries, not Draw or Notes. Complete pages,
-Word and PDF need the person's paired, open editor on the hosted Door. A self-hosted
-server can provide an isolated renderer instead. Without either they return
-editor_unavailable. Saving uses the bound location. Check destination
+the document displays with, named in fidelity.carries, not Draw or Notes. The hosted Door
+makes complete pages, Word and PDF itself for up to 256 KiB of source. While the person's editor is open, that editor
+writes the PDF. A larger document needs that editor for Word and PDF, so call open {document} first. A self-hosted server can provide an isolated renderer. Saving uses the bound location. Check destination
 and verified. Clipboard copying uses an exact passage. plain, formatted and complete
 formats apply only there, and a complete copy needs inspected context.
 A resource_link is the download. Resources/read can retrieve its complete bytes.

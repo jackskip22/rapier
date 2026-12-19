@@ -28,9 +28,9 @@ const yieldPaint = () => new Promise(resolve => {
 });
 export function createPaintWorker({postMessage, spawnRows, isolated = false} = {}) {
  const surfaces=new Map(), brushes=new Map(), runs=new Map(), checkpoints=new Map(), refusedStrokes=new Map();
- const agentJobs=new Map(), displays=new Map(), histories=new Map(), definitions=new Map(), historyBrushes=new Map(), resumedBrushes=new Map();
+ const agentJobs=new Map(), displays=new Map(), histories=new Map(), definitions=new Map(), historyBrushes=new Map(), resumedBrushes=new Map(), importedViews=new Map();
  const gpuSheets=new Map(); let gpuMode='off', gpuDevice=null, gpuTask=null, gpuLost=null;
- const gpuReady=(attempt=0)=>{ if(gpuMode==='off')return Promise.resolve(null); return gpuTask??=openPaintDevice({software:gpuMode==='software',timeoutMs:20000}).then(d=>{gpuDevice=d;setPaintReplayGpu(d);d.lost?.then(info=>{gpuLost=d.paintLost=info||{reason:'unknown'};gpuDevice=null;for(const g of gpuSheets.values())g.lost=gpuLost;});return d;},error=>{
+ const gpuReady=(attempt=0)=>{ if(gpuMode==='off')return Promise.resolve(null); return gpuTask??=openPaintDevice({software:gpuMode==='software',timeoutMs:20000}).then(d=>{gpuDevice=d;gpuLost=null;setPaintReplayGpu(d);d.lost?.then(info=>{gpuLost=d.paintLost=info||{reason:'unknown'};if(gpuDevice===d){gpuDevice=null;gpuTask=null;setPaintReplayGpu(null);}for(const g of gpuSheets.values())g.lost=gpuLost;});return d;},error=>{
   if(attempt>=3||gpuMode==='off'||['No WebGPU.','No WebGPU adapter.','Only a software adapter.'].includes(error?.message))return null;
   return new Promise(r=>setTimeout(r,2000*(attempt+1))).then(()=>{gpuTask=null;return gpuReady(attempt+1);}); }); };
  const oilBrush=brush=>!!brush?.oilEngine&&!brush.erasing;
@@ -281,7 +281,7 @@ export function createPaintWorker({postMessage, spawnRows, isolated = false} = {
      else if(c.method==='grow')ws._wetEngine.shift(Math.max(0,Math.ceil(args[0]||0)),Math.max(0,Math.ceil(args[1]||0)));
     }}
     const surface=need(surfaces,c.id); let full=changed.get(c.id)||false, value, recorded=null;
-    if(c.method==='historyStart'){await historyFor(c.id).begin(args[0],c.history);values.push(null);replayWork.push(null);return;}
+    if(c.method==='historyStart'){const held=importedViews.get(c.id);importedViews.delete(c.id);const initView=held&&held.revision===surface.revision&&held.width===surface.width&&held.height===surface.height&&held.toothOX===surface.toothOX&&held.toothOY===surface.toothOY?held.view:null;await historyFor(c.id).begin(args[0],c.history,initView);values.push(null);replayWork.push(null);return;}
     if(c.method==='set') { if(!properties.has(args[0])) throw new Error('Unknown paint property'); surface[args[0]]=args[1]; }
     else if(c.method==='fromHistory') {const restored=await need(histories,args[0]).material(args[1]);pool?.detach(surface);surfaces.set(c.id,restored.surface);pool?.attach(restored.surface);gpuSheets.get(c.id)?.attach(restored.surface);restored.surface.revision=Math.max(restored.surface.revision,surface.revision+1);const held=restored.resumed||(restored.brushId!=null?{brush:restored.brushes.get(restored.brushId),definition:restored.definitions.get(restored.brushId)}:null);if(held)resumedBrushes.set(c.id,held);value=metaOf(restored.surface);full=true;}
     else if(c.method==='beginStroke') {
@@ -291,7 +291,7 @@ export function createPaintWorker({postMessage, spawnRows, isolated = false} = {
       if(c.history&&histories.has(c.id))histories.get(c.id).record({target:'wash',snapshot:snap});
       installWetState(surface,snap,false); ws.discardWet();
      }}}
-     if(c.history)await historyFor(c.id).begin(args[0],c.history);
+     if(c.history){const held=importedViews.get(c.id);importedViews.delete(c.id);const initView=held&&held.revision===surface.revision&&held.width===surface.width&&held.height===surface.height&&held.toothOX===surface.toothOX&&held.toothOY===surface.toothOY?held.view:null;await historyFor(c.id).begin(args[0],c.history,initView);}
      refusedStrokes.delete(c.id);checkpoints.set(c.id,{id:args[0],value:surface.beginStroke(),gpu:c.gpu===true||oil.has(c.id)||flat.has(c.id),oil:oil.has(c.id),flat:flat.has(c.id)});
     }
     else if(c.method==='endStroke') { const cp=checkpoints.get(c.id);
@@ -321,7 +321,7 @@ export function createPaintWorker({postMessage, spawnRows, isolated = false} = {
     const firstImport=completed===request.commands.length-1 && c.target==='surface' && c.method==='fromRGBA8' && s?.revision===0 && !s.volume && !s.oil && !s.wetState && !s._wetWork && !s.wetPending && !sheet?.stroke && !sheet?.wetState && !checkpoints.has(c.id) && !histories.has(c.id) &&
      (bytes instanceof Uint8Array || bytes instanceof Uint8ClampedArray) && bytes.buffer instanceof ArrayBuffer && bytes.byteOffset===0 && bytes.byteLength===bytes.buffer.byteLength && Number.isInteger(width) && Number.isInteger(height) && width>0 && height>0 && bytes.length===width*height*4 && Number.isInteger(x0) && Number.isInteger(y0) && x0>=0 && y0>=0 && x0+width<=s.width && y0+height<=s.height && (a[5]===undefined || a[5]===true);
     await apply(c); completed++;
-    if(firstImport)imported={id:c.id,box:{x0,y0,x1:x0+width-1,y1:y0+height-1},pixels:{width,height,data:new Uint8ClampedArray(bytes.buffer,bytes.byteOffset,bytes.byteLength)}};
+    if(firstImport){imported={id:c.id,box:{x0,y0,x1:x0+width-1,y1:y0+height-1},pixels:{width,height,data:new Uint8ClampedArray(bytes.buffer,bytes.byteOffset,bytes.byteLength)}};const b=s.bounds();let px=null;if(b){if(b.x0===x0&&b.y0===y0&&b.x1===x0+width-1&&b.y1===y0+height-1)px=imported.pixels;else{const bw=b.x1-b.x0+1,bh=b.y1-b.y0+1,out=new Uint8ClampedArray(bw*bh*4);for(let ry=0;ry<bh;ry++){const off=((b.y0-y0+ry)*width+(b.x0-x0))*4;out.set(imported.pixels.data.subarray(off,off+bw*4),ry*bw*4);}px={width:bw,height:bh,data:out};}}importedViews.set(c.id,{revision:s.revision,width:s.width,height:s.height,toothOX:s.toothOX,toothOY:s.toothOY,view:snapshotPaintState({box:b,pixels:px,meta:metaOf(s)})});}
     if(request.progress===true && completed<request.commands.length && performance.now()-turn>=PAINT_SLICE_MS) {
      if(performance.now()-shown>=PAINT_PREVIEW_MS) {
       const value=await reply(false); postMessage({id:request.id,progress:true,value},transfer(value));
@@ -424,7 +424,7 @@ export function createPaintWorker({postMessage, spawnRows, isolated = false} = {
    const tile=await paperTile(request.paper,{density:request.density,strength:request.strength});
    return tile&&{width:tile.width,height:tile.height,paper:tile.paper,rgb:tile.rgb,strength:tile.strength};
   }
-  if(operation==='drop') { for(const id of request.surfaceIds||[]) { const surface=surfaces.get(id); if(surface) pool?.detach(surface); dropDisplay(id); gpuSheets.get(id)?.destroy(); gpuSheets.delete(id); surfaces.delete(id); checkpoints.delete(id);refusedStrokes.delete(id);runs.get(id)?.disposeGpu();runs.delete(id);historyBrushes.delete(id);resumedBrushes.delete(id); if(!histories.get(id)?.retained)histories.delete(id); } for(const id of request.brushIds||[]){brushes.delete(id);definitions.delete(id);} return {}; }
+  if(operation==='drop') { for(const id of request.surfaceIds||[]) { const surface=surfaces.get(id); if(surface) pool?.detach(surface); dropDisplay(id); gpuSheets.get(id)?.destroy(); gpuSheets.delete(id); surfaces.delete(id); checkpoints.delete(id);refusedStrokes.delete(id);runs.get(id)?.disposeGpu();runs.delete(id);historyBrushes.delete(id);resumedBrushes.delete(id);importedViews.delete(id); if(!histories.get(id)?.retained)histories.delete(id); } for(const id of request.brushIds||[]){brushes.delete(id);definitions.delete(id);} return {}; }
   throw new Error('Unknown paint operation');
  }
  const receive = request => {
@@ -452,7 +452,7 @@ export function createPaintWorker({postMessage, spawnRows, isolated = false} = {
   };
   chain=chain.then(run); return chain;
  };
- receive.close=async()=>{failed=paintAbort();for(const job of agentJobs.values())job.abort();await chain;await pool?.close();for(const id of displays.keys())dropDisplay(id);for(const run of runs.values())run.disposeGpu();for(const g of gpuSheets.values())g.destroy();gpuSheets.clear();surfaces.clear();brushes.clear();runs.clear();checkpoints.clear();refusedStrokes.clear();histories.clear();definitions.clear();historyBrushes.clear();resumedBrushes.clear();};
+ receive.close=async()=>{failed=paintAbort();for(const job of agentJobs.values())job.abort();await chain;await pool?.close();for(const id of displays.keys())dropDisplay(id);for(const run of runs.values())run.disposeGpu();for(const g of gpuSheets.values())g.destroy();gpuSheets.clear();surfaces.clear();brushes.clear();runs.clear();checkpoints.clear();refusedStrokes.clear();histories.clear();definitions.clear();historyBrushes.clear();resumedBrushes.clear();importedViews.clear();};
  return receive;
 }
 

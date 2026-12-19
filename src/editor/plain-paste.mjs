@@ -15,12 +15,12 @@ function _rapierPlainPasteLineKind(line) {
 }
 
 function _rapierPasteEndsSentence(line) {
-	return /(?:[.!?…]|[。！？])(?:["'”’»）)\]}]*)$/.test(String(line || '').trim());
+	return /(?:[.!?…]|[。！？؟۔।॥။።፧፨։])(?:["'”’»）)\]\}」』】》〉]*)$/u.test(String(line || '').trim());
 }
 function _rapierPasteFirstCharacter(line) {
 	const stripped = String(line || '')
 		.trim()
-		.replace(/^["'“‘«（([\{]+/u, '')
+		.replace(/^["'“‘«（([\{「『【《〈]+/u, '')
 		.trimStart();
 	const [first = ''] = stripped;
 	return first;
@@ -32,10 +32,10 @@ function _rapierPasteStartsSentence(line) {
 }
 function _rapierPasteLooksProse(text, minimumLength = 240) {
 	const s = String(text || '');
-	const compactScript = /[\u3040-\u30ff\u3400-\u9fff\u0e00-\u0eff\u1780-\u17ff]/u.test(s);
+	const compactScript = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af\u0e00-\u0eff\u1000-\u109f\u1200-\u137f\u1780-\u17ff\u{20000}-\u{2fa1f}]/u.test(s);
 	const requiredLength = compactScript ? Math.min(minimumLength, 12) : minimumLength;
 	if (s.length < requiredLength) return false;
-	const kept = s.replace(/[^\p{L}\p{N}]+/gu, '');
+	const kept = s.replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 	const letters = kept.length - (kept.match(/[\uD800-\uDBFF]/g) || []).length;
 	const spaces  = s.length - s.replace(/\s+/g, '').length;
 	return letters / Math.max(1, s.length) > 0.52 &&

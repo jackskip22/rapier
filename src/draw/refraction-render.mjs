@@ -208,9 +208,18 @@ export async function renderRefraction(source, effect, options = {}) {
 	const state = job(source, effect, options);
 	abort(options);
 	if (state.identity) return result(state, 'identity');
-	const owner = await gpu();
+	let owner = await gpu();
 	await consumeAsync(prepare(state), options); await consumeAsync(optics(state), options); abort(options);
-	const start = clock(); state.data = await webgpu(state, owner); state.stats.renderMs = clock() - start;
+	const start = clock();
+	if (owner.lost) owner = await gpu();
+	try { state.data = await webgpu(state, owner); }
+	catch (error) {
+		abort(options);
+		if (!owner.lost && gpuOwner) throw error;
+		if (gpuOwner && (await gpuOwner.catch(() => null)) === owner) gpuOwner = null;
+		state.data = await webgpu(state, await gpu());
+	}
+	state.stats.renderMs = clock() - start;
 	abort(options);
 	return result(state, 'webgpu-f32');
 }
@@ -301,22 +310,25 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
 let gpuOwner;
 async function gpu() {
-	if (!gpuOwner) gpuOwner = (async () => {
-		if (!globalThis.navigator?.gpu) throw new Error('WebGPU is unavailable');
-		const adapter = await navigator.gpu.requestAdapter();
-		if (!adapter) throw new Error('No WebGPU adapter');
-		const device = await adapter.requestDevice(), module = device.createShaderModule({code: WGSL});
-		const layout = device.createBindGroupLayout({entries: [
-			{binding: 0, visibility: 4, texture: {sampleType: 'unfilterable-float'}},
-			{binding: 1, visibility: 4, texture: {sampleType: 'unfilterable-float'}},
-			{binding: 2, visibility: 4, buffer: {type: 'read-only-storage'}},
-			{binding: 3, visibility: 4, buffer: {type: 'uniform'}},
-			{binding: 4, visibility: 4, buffer: {type: 'storage'}},
-		]});
-		const pipeline = await device.createComputePipelineAsync({layout: device.createPipelineLayout({bindGroupLayouts: [layout]}), compute: {module, entryPoint: 'main'}});
-		device.lost.then(() => { gpuOwner = null; });
-		return {device, pipeline, layout};
-	})().catch(error => { gpuOwner = null; throw Object.assign(new Error(error.message || String(error)), {code: 'refraction_webgpu_unavailable'}); });
+	if (!gpuOwner) {
+		const task = gpuOwner = (async () => {
+			if (!globalThis.navigator?.gpu) throw new Error('WebGPU is unavailable');
+			const adapter = await navigator.gpu.requestAdapter();
+			if (!adapter) throw new Error('No WebGPU adapter');
+			const device = await adapter.requestDevice(), module = device.createShaderModule({code: WGSL});
+			const layout = device.createBindGroupLayout({entries: [
+				{binding: 0, visibility: 4, texture: {sampleType: 'unfilterable-float'}},
+				{binding: 1, visibility: 4, texture: {sampleType: 'unfilterable-float'}},
+				{binding: 2, visibility: 4, buffer: {type: 'read-only-storage'}},
+				{binding: 3, visibility: 4, buffer: {type: 'uniform'}},
+				{binding: 4, visibility: 4, buffer: {type: 'storage'}},
+			]});
+			const pipeline = await device.createComputePipelineAsync({layout: device.createPipelineLayout({bindGroupLayouts: [layout]}), compute: {module, entryPoint: 'main'}});
+			const owner = {device, pipeline, layout, lost: false};
+			device.lost.then(() => { owner.lost = true; if (gpuOwner === task) gpuOwner = null; });
+			return owner;
+		})().catch(error => { if (gpuOwner === task) gpuOwner = null; throw Object.assign(new Error(error.message || String(error)), {code: 'refraction_webgpu_unavailable'}); });
+	}
 	return gpuOwner;
 }
 
@@ -345,11 +357,11 @@ async function webgpu(state, owner) {
 		const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
 		pass.setPipeline(pipeline); pass.setBindGroup(0, group); pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8)); pass.end();
 		encoder.copyBufferToBuffer(output, 0, readback, 0, width * height * 4); device.queue.submit([encoder.finish()]);
-		const pending = [device.popErrorScope(), device.popErrorScope()]; scopes = false;
+		const pending = [device.popErrorScope().catch(() => null), device.popErrorScope().catch(() => null)]; scopes = false;
 		const errors = await Promise.all(pending); if (errors.some(Boolean)) throw new Error(errors.find(Boolean).message);
 		await readback.mapAsync(1);
 		const bytes = new Uint8ClampedArray(readback.getMappedRange().slice(0)); readback.unmap();
 		return bytes;
-	} finally { if (scopes) await Promise.all([device.popErrorScope(), device.popErrorScope()]); for (const value of resources) value.destroy(); }
+	} finally { if (scopes) await Promise.all([device.popErrorScope().catch(() => null), device.popErrorScope().catch(() => null)]); for (const value of resources) try { value.destroy(); } catch (_) {} }
 }
 

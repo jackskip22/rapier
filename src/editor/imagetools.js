@@ -15,7 +15,7 @@ function _rapierCommitImageSource(blockId, imageIndex, replacement, preservePlac
 	block.rendered = renderBlock(after);
 	block.dirty = false;
 	rapierDirty(block.id);
-	const referenceIndexChanged = rebuildReferenceIndex(rapier.document.blocks);
+	const referenceIndexChanged = rebuildReferenceIndex(rapier.document.blocks, [{ ...block, raw: before }], [block]);
 	const wrapper = document.querySelector('[data-block-id="' + block.id + '"]');
 	if (wrapper) _writeBlockDOM(wrapper, block, { exitEditing: true });
 	if (referenceIndexChanged) _rapierRefreshReferenceConsumers(new Set([block.id]));

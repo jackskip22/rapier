@@ -53,14 +53,14 @@ export function carriedParts() { return [...new Set([...rootScripts({strict: tru
 
 export const STRICT_MARKUP = Object.freeze({
 	copied: Object.freeze(['id="btn-undo"', 'id="btn-redo"']),
-	shown: Object.freeze(['id="letters-plugin-overlay"']),
+	shown: Object.freeze([]),
 });
 export const WATERCOLOR_APP_MARKUP = Object.freeze({
 	copied: Object.freeze(['id="btn-undo"', 'id="btn-redo"', 'id="btn-overflow"']),
-	shown: Object.freeze(['id="letters-plugin-overlay"', 'id="privacy-overlay"', 'id="licenses-overlay"', 'id="confirm-overlay"']),
+	shown: Object.freeze(['id="privacy-overlay"', 'id="licenses-overlay"', 'id="confirm-overlay"']),
 });
 export const STRICT_ABSENT_IDS = Object.freeze(['editor-blocks', 'btn-overflow', 'toast-root', 'settings-panel', 'switch-theme', 'settings-about-section']);
-export const WATERCOLOR_APP_ABSENT_IDS = Object.freeze(['editor-blocks', 'toast-root', 'feedback-overlay', 'feedback-close', 'feedback-message', 'feedback-submit', 'feedback-explain', 'feedback-status', 'feedback-android-support', 'feedback-android-reinstall']);
+export const WATERCOLOR_APP_ABSENT_IDS = Object.freeze(['editor-blocks', 'toast-root', 'feedback-overlay', 'feedback-close', 'feedback-message', 'feedback-submit', 'feedback-explain', 'feedback-status', 'feedback-android-support', 'feedback-android-reinstall', 'feedback-note']);
 
 function takeElement(markup, attribute) {
 	const open = new RegExp('<([a-z][a-z0-9-]*)\\b[^>]*\\b' + attribute.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[^>]*>').exec(markup);

@@ -391,8 +391,31 @@
 .rapier-signature-doc p,
 .rapier-signature-doc ul,
 .rapier-signature-doc ol,
-.rapier-signature-doc pre {
+.rapier-signature-doc pre,
+.rapier-signature-doc blockquote {
 	margin: 0;
+}
+.rapier-signature-doc pre {
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-family: var(--font-mono);
+	font-size: 14px;
+}
+.rapier-signature-doc blockquote {
+	padding-left: 14px;
+	opacity: 0.86;
+}
+.rapier-signature-doc hr {
+	width: 100%;
+	border: 0;
+	height: 1px;
+	background: color-mix(in srgb, var(--color-text) 16%, transparent);
+	margin: 4px 0;
+}
+.rapier-signature-doc-img {
+	display: block;
+	max-width: 100%;
+	height: auto;
 }
 .rapier-signature-doc table {
 	width: 100%;
@@ -563,8 +586,7 @@
 	z-index: 2;
 	cursor: nwse-resize;
 }
-.rapier-signature-view[data-client-link="true"] .rapier-signature-move,
-.rapier-signature-view[data-client-link="true"] .rapier-signature-resize {
+.rapier-signature-view[data-client-link="true"] .rapier-signature-topbar {
 	display: none;
 }
 .rapier-signature-view[data-flow="sign-own"] .rapier-signature-move,
@@ -850,7 +872,8 @@
 	.rapier-signature-stage {
 		padding: 20px 14px 32px;
 	}
-	.rapier-signature-view[data-mode="pdf"] .rapier-signature-stage {
+	.rapier-signature-view[data-mode="pdf"] .rapier-signature-stage,
+	.rapier-signature-view[data-mode="ora"] .rapier-signature-stage {
 		padding: 0 0 32px;
 	}
 	.rapier-signature-pages {

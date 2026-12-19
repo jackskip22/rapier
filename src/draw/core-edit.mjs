@@ -1743,7 +1743,7 @@ function _findBalancedGroupEnd(xml, openAt) {
 
 function _rapierDrawCleanSVG(svg) {
 	if (typeof svg !== 'string' || !svg) return '';
-	let out = svg.replace(/<metadata\b[^>]*id=["']rapier-draw["'][^>]*>[\s\S]*?<\/metadata>/g, '');
+	let out = svg.replace(/<metadata\b[^>]*id=["']rapier-(?:draw|ledger)["'][^>]*>[\s\S]*?<\/metadata>/g, '').replace(/<defs\b[^>]*data-rapier-ledger-rasters=[^>]*>[\s\S]*?<\/defs>/g, '');
 	const bgStyleRe = /<style>\.(rapier-bg-[A-Za-z0-9_-]+)-d\{display:none\}@media\s*\(prefers-color-scheme:dark\)\{[^<]*\}<\/style>/g;
 	let bm;
 	while ((bm = bgStyleRe.exec(out)) !== null) {

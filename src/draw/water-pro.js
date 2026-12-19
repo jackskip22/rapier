@@ -150,14 +150,14 @@ function _rapierWaterProRefuseAgent(actions, options = {}) {
 	if (_rapierWaterEngine().waterProFeature(actions, options.paper))
 		throw Object.assign(new Error('Specialty pigments, Pro papers and Trace are Android-only.'), {code:'water_pro_unavailable'});
 }
-async function _rapierWaterProChoose(key, value) {
+async function _rapierWaterProChoose(key, value, mix = true) {
 	const state = _rapierDrawState, session = state.session, engine = _rapierWaterEngine();
 	const choice = state.waterProChoice = (state.waterProChoice || 0) + 1;
 	if (!_rapierWaterCarried(key, value)) { _rapierWaterMoreInRapier(); return false; }
 	if (!_rapierWaterProFree(key, value)) { _rapierWaterProLocked(key === 'pigment' ? 'watercolorColors' : 'watercolorBrushes'); return false; }
 	try {
 		if (key === 'pigment' && engine.isWaterSpecialtyPigment(value)) await _rapierWaterProAuthorize('pigments');
-		if (key === 'pigment' && state.waterMixing && _rapierWaterProAvailable()) { await _rapierWaterProAuthorize('pigments'); value = engine.mixWaterPigments(_rapierWaterState().pigment,value,.25); }
+		if (key === 'pigment' && mix && state.waterMixing && _rapierWaterProAvailable()) { await _rapierWaterProAuthorize('pigments'); value = engine.mixWaterPigments(_rapierWaterState().pigment,value,.25); }
 		if (key === 'paper' && engine.waterPaperById(value)?.pro) await _rapierWaterProAuthorize('papers');
 		if (key === 'brush') {
 			const water = _rapierWaterOwn().find(row => row.id === value)?.water;
@@ -227,7 +227,14 @@ function _rapierWaterProScene(recipe, {width: W, height: H}) {
 			steps.push({kind: 'reveal', box: {x: x0, y: y0, w: x1 - x0, h: y1 - y0}, image});
 		} else steps.push({kind: 'mark', line: travel.line.map(at), colour: _rapierDrawShapeInk(shape), width: Math.max(1, _rapierDrawStrokeHalf(shape, recipe) * 2 * s), image});
 	}
-	return {steps, ground, final: () => render(recipe)};
+	const waterClient = typeof _rapierDrawPaintClient === 'function' ? async () => {
+		const client = await _rapierDrawPaintClient('human', 'water');
+		return client && {request: (op, payload, signal) => client.request(op, payload, [], null, signal ? {signal} : undefined).catch(error => {
+			if (error?.name !== 'AbortError' && !error?.recoverable && typeof _rapierDrawPaintRelease === 'function') _rapierDrawPaintRelease(client);
+			throw error;
+		})};
+	} : null;
+	return {steps, ground, final: () => render(recipe), ...(waterClient ? {waterClient} : {})};
 }
 function _rapierWaterProPlay(session) { return null; }
 function _rapierWaterProRecipe(mix) { return null; }

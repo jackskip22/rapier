@@ -98,7 +98,7 @@ export const TOOLS = Object.freeze([
     preference: SET_PREFERENCES_SCHEMA.properties.preference, value: {type: ['string', 'boolean'], description: 'Value, or false pauses.'}, note: noteRef, code: string(4, '4-letter code (target:"pair").'),
     close: flag, compare_id: string(128), lifetime: integer(1, 30), after_return_id: string(128),
   }, [], {allOf: [{if: {required: ['target'], properties: {target: {type: 'string', const: 'playback'}}}, then: {required: ['revision', 'value'], properties: {value: {type: 'boolean'}}}}]}),
-  tool('export', 'Save or export Rapier', 'Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes (pdf needs paired editor). Not for publishing or chat files.', 'durable', {
+  tool('export', 'Save or export Rapier', 'Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes. Not for publishing or chat files.', 'durable', {
     format: {...string(32), enum: ['markdown', 'html', 'page', 'txt', 'docx', 'pdf', 'plain', 'formatted', 'complete', 'svg']}, to: {...string(32), enum: ['file', 'save', 'clipboard', 'sync']}, text, ...scope, revision, compare_id: string(128),
   }, [], {allOf: [{if: {required: ['to'], properties: {to: {type: 'string', const: 'sync'}}},
     then: lacking(['text', 'block', 'heading', 'revision', 'compare_id'])}]}),
@@ -149,9 +149,9 @@ function hostedSchema(entry) {
       file: {type: 'object', properties: {name: string(256), resourceUri: string(8192), file_id: {type: 'string'}}}},
     oneOf: [
       lacking(['document', 'name', 'url', 'file', 'note', 'title']),
-      {required: ['document'], ...lacking(['name', 'url', 'file', 'filename', 'createToken']),
+      {required: ['document'], ...lacking(['name', 'url', 'file', 'createToken']),
         if: {required: ['note'], properties: {note: {type: 'string', const: 'new'}}}, then: present('text'),
-        else: lacking(['text', 'title'])},
+        else: lacking(['title'])},
       {required: ['name'], ...lacking(['document', 'url', 'file', 'text', 'filename', 'note', 'title', 'createToken'])},
       {required: ['file'], ...lacking(['document', 'name', 'url', 'text', 'filename', 'note', 'title'])},
       {required: ['url'], ...lacking(['document', 'name', 'file', 'text', 'filename', 'note', 'title', 'createToken'])},

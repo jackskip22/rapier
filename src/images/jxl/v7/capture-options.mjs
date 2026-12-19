@@ -8,7 +8,7 @@ import {refuseDescription} from './describe.mjs';
 
 export function admitCapture(options = {}, carried = null) {
   refuseDescription(options);
-  if (options.webgpu !== undefined && !(carried?.gpu ?? true)) throw fail('JXL_OPTIONS', `${shownEntry(carried.module)} runs without the GPU: remove webgpu`);
+  if (Object.hasOwn(options, 'webgpu') && !(carried?.gpu ?? true)) throw fail('JXL_OPTIONS', `${shownEntry(carried.module)} runs without the GPU: remove webgpu`);
   for (const key of Object.keys(options)) if (!Object.hasOwn(CAPTURE_TABLE, key) && key !== 'exactRects' && key !== 'photoRects' && !(key === 'webgpu' && (carried?.gpu ?? true))) throw unknownOption(key, options);
   admitTable(options, CAPTURE_TABLE, null);
   if (carried && options.effort > carried.top) throw fail('JXL_UNSUPPORTED', `${shownEntry(carried.module)} effort: 1-${carried.top}, or use ${carried.next}`);

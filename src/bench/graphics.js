@@ -356,9 +356,10 @@
   const layer = _rapierPaintLayer();
   if (layer) {
    for (const key of ['raf', 'holdRaf', 'dryRaf']) if (layer[key]) cancelAnimationFrame(layer[key]);
-   if (layer.pngWorker) { layer.pngWorker.worker.terminate(); URL.revokeObjectURL(layer.pngWorker.url); layer.pngWorker = null; }
+   if (layer.pngWorker) { layer.pngWorker.closed = true; layer.pngWorker.jobs?.clear(); if (_rapierDrawState.paintPngWorker === layer.pngWorker) _rapierDrawState.paintPngWorker = null; layer.pngWorker.worker.terminate(); URL.revokeObjectURL(layer.pngWorker.url); layer.pngWorker = null; }
    try { _rapierPaintFinishClose(layer); } catch (_) {}
   }
+  if (_rapierDrawState.paintPngWorker) { _rapierDrawState.paintPngWorker.closed = true; _rapierDrawState.paintPngWorker.jobs?.clear(); _rapierDrawState.paintPngWorker.worker.terminate(); URL.revokeObjectURL(_rapierDrawState.paintPngWorker.url); _rapierDrawState.paintPngWorker = null; }
   try { state.surface?.drop(); state.baselineSurface?.drop(); } catch (_) {}
   const closing = [];
   for (const holder of _rapierPaintPainters.values()) if (holder.remote) closing.push(Promise.resolve(holder.remote.close()).catch(() => {}));

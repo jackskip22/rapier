@@ -542,4 +542,8 @@ p.rapier-wc-pro-copy{padding-left:0;line-height:1.45}
 .rapier-draw-wand-zoom[hidden] {
 	display: none;
 }
+.rapier-draw-wand-zoom [aria-pressed="true"] {
+	background: var(--color-text);
+	color: var(--color-bg);
+}
 .rapier-draw-save [data-jxl-quality][aria-pressed="true"] { background: var(--color-text); color: var(--color-bg); border-color: var(--color-text); }

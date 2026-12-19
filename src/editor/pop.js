@@ -22,6 +22,75 @@ function _rapierPopArrangeAll(root) {
 	for (const row of (root || document).querySelectorAll('[data-pop-row]')) _rapierPopArrange(row);
 }
 
+const _RAPIER_POP_PROMPTS = Object.freeze({
+	math: Object.freeze({id: 'math-plugin-overlay', titleId: 'math-plugin-title', title: 'Install math plug-in?', bodyId: 'math-plugin-body', progressId: 'math-plugin-progress', errorId: 'math-plugin-error', affirmId: 'math-plugin-install', affirm: 'install now', affirmAction: 'math-install', cancel: 'not now', cancelAction: 'math-dismiss'}),
+	mermaid: Object.freeze({id: 'mermaid-plugin-overlay', titleId: 'mermaid-plugin-title', title: 'Install diagram plug-in?', bodyId: 'mermaid-plugin-body', progressId: 'mermaid-plugin-progress', errorId: 'mermaid-plugin-error', affirmId: 'mermaid-plugin-install', affirm: 'install now', affirmAction: 'mermaid-install', cancel: 'not now', cancelAction: 'mermaid-dismiss'}),
+	ocr: Object.freeze({id: 'ocr-plugin-overlay', titleId: 'ocr-plugin-title', title: 'Install text in pictures plug-in?', bodyId: 'ocr-plugin-body', progressId: 'ocr-plugin-progress', errorId: 'ocr-plugin-error', affirmId: 'ocr-plugin-install', affirm: 'install now', affirmAction: 'ocr-install-now', cancel: 'not now', cancelAction: 'ocr-dismiss'}),
+	letters: Object.freeze({id: 'letters-plugin-overlay', titleId: 'letters-plugin-title', title: '', bodyId: 'letters-plugin-body', progressId: 'letters-plugin-progress', errorId: 'letters-plugin-error', affirmId: 'letters-plugin-install', affirm: 'download', affirmAction: 'letters-install', cancel: 'not now', cancelAction: 'letters-dismiss'}),
+	delete: Object.freeze({id: 'plugin-delete-overlay', titleId: 'plugin-delete-title', title: '', bodyId: 'plugin-delete-body', progressId: '', errorId: 'plugin-delete-error', affirmId: 'plugin-delete-now', affirm: 'delete', affirmPop: 'destructive', affirmAction: 'plugin-delete-now', cancel: 'keep', cancelAction: 'plugin-delete-keep'}),
+	docx: Object.freeze({id: 'docx-plugin-overlay', titleId: 'docx-plugin-title', title: 'DOCX export portability', bodyId: 'docx-plugin-description', describedBy: true, progressId: '', errorId: 'docx-plugin-error', alertError: true, rowId: 'docx-warning-row', rowHidden: true, affirmId: '', affirm: 'continue', affirmAction: 'docx-warning-continue', cancel: 'cancel', cancelAction: 'docx-warning-cancel'}),
+	pdf: Object.freeze({id: 'pdf-plugin-overlay', titleId: 'pdf-plugin-title', title: 'Install PDF reader?', bodyId: 'pdf-plugin-body', progressId: 'pdf-plugin-progress', errorId: 'pdf-plugin-error', affirmId: 'pdf-plugin-install', affirm: 'install now', affirmAction: 'pdf-install', cancel: 'not now', cancelAction: 'pdf-dismiss'}),
+});
+
+function _rapierPopPrompt(key, onBackdrop) {
+	const spec = typeof key === 'string' ? _RAPIER_POP_PROMPTS[key] : key;
+	if (!spec) return null;
+	let dlg = document.getElementById(spec.id);
+	if (dlg || typeof document.createElement !== 'function') return dlg;
+	const make = (tag, cls, text) => {
+		const el = document.createElement(tag);
+		if (cls) el.className = cls;
+		if (text !== undefined) el.textContent = text;
+		return el;
+	};
+	dlg = make('dialog', 'settings-overlay restore-modal-overlay');
+	dlg.id = spec.id;
+	dlg.inert = true;
+	dlg.setAttribute('aria-hidden', 'true');
+	dlg.setAttribute('role', 'alertdialog');
+	dlg.setAttribute('aria-labelledby', spec.titleId);
+	if (spec.describedBy) dlg.setAttribute('aria-describedby', spec.bodyId);
+	const panel = make('div', 'settings-panel rapier-pop rapier-pop--prompt');
+	const body = make('div', 'settings-panel__body');
+	const title = make('div', 'settings-section__title rapier-pop__title', spec.title ?? spec.titleText ?? '');
+	title.id = spec.titleId;
+	const copy = make('p', 'rapier-pop__copy', '');
+	copy.id = spec.bodyId;
+	let progress = null;
+	if (spec.progressId) {
+		progress = make('p', 'rapier-pop__status', '');
+		progress.id = spec.progressId;
+		progress.hidden = true;
+		progress.setAttribute('aria-live', 'polite');
+	}
+	const error = make('p', 'rapier-pop__error', '');
+	error.id = spec.errorId;
+	error.hidden = true;
+	if (spec.alertError) error.setAttribute('role', 'alert');
+	error.setAttribute('aria-live', spec.alertError ? 'assertive' : 'polite');
+	const row = make('div', 'settings-action-row');
+	if (spec.rowId) row.id = spec.rowId;
+	if (spec.rowHidden) row.hidden = true;
+	row.setAttribute('data-pop-row', '');
+	const affirm = make('button', 'settings-action-btn', spec.affirm ?? spec.affirmLabel);
+	affirm.type = 'button';
+	if (spec.affirmId) affirm.id = spec.affirmId;
+	affirm.setAttribute('data-pop', spec.affirmPop || 'affirm');
+	affirm.setAttribute('data-action', spec.affirmAction);
+	const cancel = make('button', 'settings-action-btn', spec.cancel ?? spec.cancelLabel);
+	cancel.type = 'button';
+	cancel.setAttribute('data-pop', 'cancel');
+	cancel.setAttribute('data-action', spec.cancelAction);
+	row.append(affirm, cancel);
+	body.append(title, copy, ...(progress ? [progress] : []), error, row);
+	panel.append(body);
+	dlg.append(panel);
+	const backdrop = onBackdrop || spec.onBackdrop;
+	if (backdrop) dlg.addEventListener('click', event => { if (event.target === dlg) backdrop(); });
+	document.body.append(dlg);
+	return dlg;
+}
+
 _rapierPopArrangeAll(document);
 
 const _rapierProgressOpen = (() => {

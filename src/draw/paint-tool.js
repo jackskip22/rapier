@@ -582,16 +582,30 @@ function _rapierPaintPainterLost(holder, error) {
 	try { if (typeof _rapierDrawPaintRelease === 'function') _rapierDrawPaintRelease(holder.remote?.client); } catch (_) {}
 	if (!state.open || state.paintLayer && state.paintLayer.mode !== holder.mode) return;
 	const said = _rapierPaintLossSaid(error);
-	if (holder.mode === 'water' && ['WATER_DEVICE_LOST', 'WATER_GPU_FAILED', 'WATER_GPU_MEMORY'].includes(error?.code)) state.waterLost = {session: state.session, error};
 	const gpuLost = holder.mode === 'water' && ['WATER_DEVICE_LOST', 'WATER_GPU_FAILED'].includes(error?.code);
-	if (!said) (console.error(error), showToast(gpuLost ? 'The GPU stopped. Paint again to continue.' : "Couldn't save the painting. It's still open.", 'error'));
-	const gesture = state.gesture, saved = gesture?.paintRollback;
-	if (gesture?.kind === 'paint') {
+	const gesture = state.gesture, active = gesture?.kind === 'paint' ? gesture : state.activeWaterGesture;
+	let publishedActive = false;
+	for (const layer of _rapierPaintRevisionLayers()) for (const job of layer.revisions || []) if (job.px && !job.empty && state.session === job.session) publishedActive = true;
+	const retry = gpuLost && !publishedActive && !(typeof document !== 'undefined' && document.hidden) && active?.waterQueued && !active.waterQueued.retried && !active.waterQueued.discarded && !active.paint?.discarded && state.session === active.waterQueued.session && (typeof _rapierDrawTool !== 'function' || _rapierDrawTool() === active.waterQueued.tool) ? active : null;
+	if (retry) retry.waterRetrying = true;
+	if (!retry && holder.mode === 'water' && ['WATER_DEVICE_LOST', 'WATER_GPU_FAILED', 'WATER_GPU_MEMORY'].includes(error?.code)) state.waterLost = {session: state.session, error};
+	const quiet = !!retry || (gpuLost && ((typeof document !== 'undefined' && document.hidden) || (typeof performance !== 'undefined' && !!state.gpuResumeAt && performance.now() - state.gpuResumeAt < 1500)));
+	if (!said && !quiet) (console.error(error), showToast(gpuLost ? 'The GPU stopped. Paint again to continue.' : "Couldn't save the painting. It's still open.", 'error'));
+	if (retry) {
+		const saved = retry.paintRollback;
+		if (saved) {
+			delete retry.paintRollback;
+			state.recipe = _rapierDrawRestoreRecipe(saved.recipe); RapierLedger.drawingRestoreBranch(state, saved.branch); state.view = saved.view;
+		}
+		const q = retry.waterQueued; q.retried = true; q.pending = true; q.discarded = false; retry.paint = q;
+	} else if (gesture?.kind === 'paint') {
+		const saved = gesture.paintRollback;
 		if (gesture.paint) gesture.paint.discarded = true;
+		delete gesture.waterQueued; if (state.activeWaterGesture === gesture) state.activeWaterGesture = null;
 		if (gesture.waterStroke) _rapierPaintWaterFinish(gesture);
 		if (saved) {
 			delete gesture.paintRollback;
-			state.recipe = _rapierDrawRestoreRecipe(saved.recipe); state.undoStack = saved.undo; state.redoStack = saved.redo; state.view = saved.view;
+			state.recipe = _rapierDrawRestoreRecipe(saved.recipe); RapierLedger.drawingRestoreBranch(state, saved.branch); state.view = saved.view;
 		}
 		if (typeof _rapierDrawEndGesture === 'function') _rapierDrawEndGesture(); else { state.gesture = null; state.pointerId = null; }
 	}
@@ -607,7 +621,8 @@ function _rapierPaintPainterLost(holder, error) {
 		for (const key of ['raf', 'holdRaf', 'dryRaf']) { if (layer[key]) cancelAnimationFrame(layer[key]); layer[key] = 0; }
 		layer.dryFinishing = false; layer.dryBusy = false;
 		for (const ok of layer.wetWaiters?.splice(0) || []) ok();
-		if (layer.pngWorker) { try { layer.pngWorker.worker.terminate(); URL.revokeObjectURL(layer.pngWorker.url); } catch (_) {} layer.pngWorker = null; }
+		if (layer.pngWorker) { try { layer.pngWorker.closed = true; layer.pngWorker.jobs?.clear(); layer.pngWorker.worker.terminate(); URL.revokeObjectURL(layer.pngWorker.url); } catch (_) {} if (state.paintPngWorker === layer.pngWorker) state.paintPngWorker = null; layer.pngWorker = null; }
+		if (gpuLost && layer.gpuDisplay) layer.lost = true;
 		if (layer.mode === 'water' && layer.gpuDisplay && layer.displayReady && layer.canvas?.style.visibility !== 'hidden' &&
 			!_rapierPaintOverlayLost(layer) && _rapierDrawShapeById(layer.id)?.raster) closing.push(layer);
 		else {
@@ -616,7 +631,9 @@ function _rapierPaintPainterLost(holder, error) {
 		}
 		layer.previousFlip = layer.nextFlip = null;
 	}
+	if (state.paintPngWorker) { try { state.paintPngWorker.closed = true; state.paintPngWorker.jobs?.clear(); state.paintPngWorker.worker.terminate(); URL.revokeObjectURL(state.paintPngWorker.url); } catch (_) {} state.paintPngWorker = null; }
 	state.paintLayer = null; state.paintSetting = false; state.paintFlipping = false;
+	if (gpuLost && typeof _rapierPaintClosing !== 'undefined') for (const [closingLayer, leave] of [..._rapierPaintClosing]) if (closingLayer.mode === holder.mode) leave();
 	if (state.paintBrushes) state.paintBrushes.clear();
 	_rapierPaintSyncPaper();
 	_rapierDrawRenderAll();
@@ -626,6 +643,14 @@ function _rapierPaintPainterLost(holder, error) {
 		state.svg?.querySelector('[data-shape-id="' + layer.id + '"]')?.setAttribute('data-paint-live', '');
 		_rapierPaintFinishClose(layer);
 	}
+	if (retry) {
+		delete state.waterLost; state.paintRehydrateFailed = null;
+		const q = retry.waterQueued;
+		void _rapierPaintWaterRun(retry, async () => {
+			retry.waterRetrying = false;
+			await _rapierPaintStart(q.downEvt, retry, q, state.paintTiming || {begin: typeof performance !== 'undefined' ? performance.now() : 0, layer: 0, brush: 0, seat: 0, blit: 0, opened: false});
+		}).catch(e => { retry.waterRetrying = false; _rapierPaintStrokeFailed(retry, e); });
+	} else if (gpuLost && typeof _rapierDrawGpuLost === 'function') _rapierDrawGpuLost();
 }
 function _rapierPaintStrokeFailed(gesture, error) {
 	if (gesture?.waterStroke) _rapierPaintWaterFinish(gesture);
@@ -1262,7 +1287,7 @@ async function _rapierPaintSetLayer({ auto = false, kib = 0 } = {}) {
 						const again = layer.id != null ? _rapierDrawShapeById(layer.id) : null;
 						if (again && state.paintLayer === currentLayer) {
 							shape = again; kept = { url: again.raster, options: { lossless: true } }; pieces = null;
-							void _rapierPaintEncodeShapeLater(again.id, again.raster, null, { entry: state.undoStack.at(-1) });
+							void _rapierPaintEncodeShapeLater(again.id, again.raster, null, { entry: RapierLedger.drawingHeadEntry(state) });
 						}
 					}
 				}
@@ -1287,7 +1312,7 @@ async function _rapierPaintSetLayer({ auto = false, kib = 0 } = {}) {
 			else _rapierDrawRenderShapes([shape.id]);
 			_rapierDrawSealHistory();
 			if (layer.mode === 'water' && pieces.length === 1) _rapierPaintHandBack(layer, [shape.id]);
-			if (behind && pieces.length === 1) void _rapierPaintEncodeShapeLater(shape.id, kept.url, null, { entry: state.undoStack.at(-1) });
+			if (behind && pieces.length === 1) void _rapierPaintEncodeShapeLater(shape.id, kept.url, null, { entry: RapierLedger.drawingHeadEntry(state) });
 			}
 		}
 		if (!auto && layer.mode === 'water' && (!pieces || pieces.length === 1) &&
@@ -1462,7 +1487,7 @@ async function _rapierPaintObserveDrawing({recipe = _rapierDrawSettledRecipe(), 
 	const state = _rapierDrawState, session = state.session, agentSession = state.agentSession;
 	const changed = () => Object.assign(new Error('The drawing changed while its painting was being observed.'), {code:'drawing_changed'});
 	const check = () => {
-		if (signal?.aborted) throw new DOMException('The drawing observation was cancelled.', 'AbortError');
+		if (signal?.aborted) throw new DOMException('The drawing observation was canceled.', 'AbortError');
 		if (!state.open || state.session !== session || state.agentSession !== agentSession || current && !current()) throw changed();
 	};
 	check();
@@ -1536,7 +1561,7 @@ function _rapierPaintRetireRevisionLayer(layer) {
 	if (next.previousFlip === layer) next.previousFlip = layer.previousFlip || null;
 	if (layer.previousFlip) layer.previousFlip.nextFlip = next;
 	layer.previousFlip = layer.nextFlip = null;
-	if (layer.pngWorker) { layer.pngWorker.worker.terminate(); URL.revokeObjectURL(layer.pngWorker.url); layer.pngWorker = null; }
+	layer.pngWorker = null;
 	layer.mount?.remove();
 	if (layer.canvas && !layer.gpuDisplay) layer.canvas.width = layer.canvas.height = 0;
 	_rapierPaintReleaseSurface(layer);
@@ -1573,32 +1598,52 @@ function _rapierPaintSealRevision(layer, stroke, priorShift, grown) {
 }
 function _rapierPaintWorker(layer) {
 	if (typeof Worker !== 'function') return null;
-	let owner = layer.pngWorker;
+	const state = _rapierDrawState;
+	let owner = layer.pngWorker && !layer.pngWorker.closed ? layer.pngWorker : state.paintPngWorker && !state.paintPngWorker.closed ? state.paintPngWorker : null;
 	if (!owner) {
 		let url;
 		try {
 			url = URL.createObjectURL(new Blob(['const codec = (' + globalThis.RapierDrawPaint.createPaintPNGCodec.toString() + ')(); self.onmessage = async e => { const {id, stored, px, cancel} = e.data; if (cancel) return; try { const raster = stored ? codec.encode(px) : await codec.compressed(px); let shown = null; if (stored) { try { shown = await codec.compressed(px); } catch (_) {} } self.postMessage({id, raster, shown}); } catch (e) { self.postMessage({id, error: String(e.message || e)}); } };'], {type: 'text/javascript'}));
-			owner = layer.pngWorker = {worker: new Worker(url), url, snapshots: new Map()};
+			owner = state.paintPngWorker = {worker: new Worker(url), url, serial: 0, closed: false, snapshots: new Map(), jobs: new Map()};
 		} catch (_) { if (url) URL.revokeObjectURL(url); return null; }
 		const worker = owner.worker;
 		worker.onmessage = event => {
+			if (owner.closed) return;
 			const snapshot = owner.snapshots.get(event.data.id);
 			if (snapshot) { snapshot.finish(event.data.raster || null); return; }
-			const job = (layer.revisions || []).find(item => item.id === event.data.id);
+			let target = owner.jobs.get(event.data.id) || null;
+			owner.jobs.delete(event.data.id);
+			if (!target) {
+				const candidates = typeof _rapierPaintRevisionLayers === 'function' ? _rapierPaintRevisionLayers() : [state.paintLayer].filter(Boolean);
+				target = candidates.find(item => (item.revisions || []).some(row => row.id === event.data.id)) || null;
+			}
+			const job = target && (target.revisions || []).find(item => item.id === event.data.id);
 			if (!job || job.raster) return;
 			try { job.raster = event.data.raster || _rapierPaintPNG.encode(job.px); }
-			catch (error) { _rapierPaintNotKept(layer, error); return; }
+			catch (error) { _rapierPaintNotKept(target, error); return; }
 			job.shown = event.data.shown || null;
-			_rapierPaintDrainRevisions(layer);
+			_rapierPaintDrainRevisions(target);
 		};
-		worker.onerror = worker.onmessageerror = () => { _rapierPaintDropSnapshots(layer); const wait = _rapierPaintFlushRevision(layer); wait?.catch(error => _rapierPaintNotKept(layer, error)); };
+		worker.onerror = worker.onmessageerror = () => {
+			if (owner.closed) return;
+			const targets = new Set([...(typeof _rapierPaintRevisionLayers === 'function' ? _rapierPaintRevisionLayers() : []), state.paintLayer, ...owner.jobs.values()].filter(Boolean));
+			owner.jobs.clear();
+			for (const target of targets) {
+				_rapierPaintDropSnapshots(target);
+				const wait = _rapierPaintFlushRevision(target);
+				wait?.catch(error => _rapierPaintNotKept(target, error));
+			}
+		};
 	}
+	layer.pngWorker = owner;
 	return owner;
 }
 function _rapierPaintEncodeRevision(layer, keep = false, {retire = false, release = false, custody = false, compressor = true, peek = false} = {}) {
 	const state = _rapierDrawState, owner = compressor ? _rapierPaintWorker(layer) : null;
-	layer.pngSerial = (layer.pngSerial || 0) + 1;
-	const job = {id: layer.pngSerial, keep, custody, retire, release, place: _rapierPaintPlace(layer), px: null, box: null, raster: null, shown: null, empty: false, revision: 0, read: null, replay: peek ? _rapierPaintPeekReplay(layer.surface) : layer.surface.takeReplay?.() ?? null,
+	const jobId = state.paintPngSerial = Math.max(state.paintPngSerial || 0, layer.pngSerial || 0) + 1;
+	layer.pngSerial = jobId;
+	owner?.jobs?.set(jobId, layer);
+	const job = {id: jobId, keep, custody, retire, release, place: _rapierPaintPlace(layer), px: null, box: null, raster: null, shown: null, empty: false, revision: 0, read: null, replay: peek ? _rapierPaintPeekReplay(layer.surface) : layer.surface.takeReplay?.() ?? null,
 		stored: !!layer.nextFlip, stroke: layer.flipStroke, brushId: layer.brushId, worker: owner?.worker, url: owner?.url, session: state.session,
 		...Promise.withResolvers()};
 	job.promise.catch(() => {});
@@ -1644,6 +1689,7 @@ function _rapierPaintRevisionRead(layer, job, result) {
 }
 function _rapierPaintDropRevision(layer, job, error = null) {
 	job.read = null;
+	layer.pngWorker?.jobs?.delete(job.id); _rapierDrawState.paintPngWorker?.jobs?.delete(job.id);
 	const queue = layer.revisions || [], at = queue.indexOf(job);
 	if (at >= 0) queue.splice(at, 1);
 	layer.pendingCommit = queue[0] || null;
@@ -1668,7 +1714,8 @@ function _rapierPaintTask(update, failed = null) {
 function _rapierPaintDropSnapshots(layer) {
 	let dropped = false;
 	if (layer?.recoveryCapture?.cancel) { dropped = true; layer.recoveryCapture.cancel(); }
-	for (const job of layer?.pngWorker?.snapshots?.values() || []) { dropped = true; job.finish(null); }
+	const owner = layer?.pngWorker || _rapierDrawState.paintPngWorker;
+	for (const job of owner?.snapshots?.values() || []) if (!layer || !job.layer || job.layer === layer) { dropped = true; job.finish(null); }
 	return dropped;
 }
 function _rapierPaintCaptureSnapshot(layer, owner, held) {
@@ -1678,7 +1725,9 @@ function _rapierPaintCaptureSnapshot(layer, owner, held) {
 	let started = false, finished = false, resolve;
 	const promise = new Promise(ok => { resolve = ok; });
 	const release = () => { if (layer.recoveryCapture === capture) layer.recoveryCapture = null; };
-	const job = {id: layer.pngSerial = (layer.pngSerial || 0) + 1, worker: owner?.worker};
+	const snapId = state.paintPngSerial = Math.max(state.paintPngSerial || 0, layer.pngSerial || 0) + 1;
+	layer.pngSerial = snapId;
+	const job = {id: snapId, layer, worker: owner?.worker};
 	job.finish = raster => {
 		if (finished) return;
 		finished = true; owner?.snapshots.delete(job.id); clearTimeout(job.timer);
@@ -1733,13 +1782,15 @@ function _rapierPaintFinishRevision(layer, raster, cancel = false) {
 	layer.revisions = queue;
 	layer.pendingCommit = queue[0] || null;
 	clearTimeout(job.timer);
-	if (cancel && !queue.length) { _rapierPaintDropSnapshots(layer); try { job.worker.terminate(); } catch (_) {} try { URL.revokeObjectURL(job.url); } catch (_) {} layer.pngWorker = null; }
+	layer.pngWorker?.jobs?.delete(job.id); _rapierDrawState.paintPngWorker?.jobs?.delete(job.id);
+	if (cancel && !queue.length) { _rapierPaintDropSnapshots(layer); const owner = layer.pngWorker; if (owner) { owner.closed = true; owner.jobs?.clear(); if (_rapierDrawState.paintPngWorker === owner) _rapierDrawState.paintPngWorker = null; } try { job.worker.terminate(); } catch (_) {} try { URL.revokeObjectURL(job.url); } catch (_) {} layer.pngWorker = null; }
 	try {
 		if (_rapierDrawState.session !== job.session || !_rapierPaintRevisionLayers().includes(layer)) {
 			_rapierPaintDropSnapshots(layer);
-			for (const abandoned of queue) { clearTimeout(abandoned.timer); abandoned.resolve(); }
+			for (const abandoned of queue) { clearTimeout(abandoned.timer); layer.pngWorker?.jobs?.delete(abandoned.id); abandoned.resolve(); }
 			queue.length = 0; layer.pendingCommit = null;
-			if (layer.pngWorker) { layer.pngWorker.worker.terminate(); URL.revokeObjectURL(layer.pngWorker.url); layer.pngWorker = null; }
+			if (_rapierDrawState.session !== job.session && layer.pngWorker) { layer.pngWorker.closed = true; layer.pngWorker.jobs?.clear(); if (_rapierDrawState.paintPngWorker === layer.pngWorker) _rapierDrawState.paintPngWorker = null; layer.pngWorker.worker.terminate(); URL.revokeObjectURL(layer.pngWorker.url); }
+			layer.pngWorker = null;
 			const next = _rapierPaintRetireRevisionLayer(layer);
 			if (next) _rapierPaintDrainRevisions(next);
 			return;
@@ -1769,8 +1820,8 @@ function _rapierPaintPublishFrozen(layer, job, raster) {
 	const stroke = job.stroke || layer.flipStroke;
 	const history=stroke?.histories?.find(h=>h.surfaceId===layer.surface.id)||stroke?.history;
 	if(history&&job.history)history.after=job.history;
-	const joins = !!stroke?.entry && stroke.entry === state.undoStack.at(-1);
-	const priorShift = joins ? state.undoStack.at(-1)?.shift : null;
+	const joins = !!stroke?.entry && stroke.entry === RapierLedger.drawingHeadEntry(state);
+	const priorShift = joins ? RapierLedger.drawingHeadEntry(state)?.shift : null;
 	const replay = layer.mode === 'water' ? _rapierPaintWaterReplay(layer, job.waterCapture, job.box, job.waterSheet) : _rapierPaintReplayAt(layer, job.replay, job.box);
 	_rapierDrawSnapshot(undefined, joins);
 	if (layer.mode === 'water' && typeof _rapierWaterAdoptPaper === 'function') _rapierWaterAdoptPaper();
@@ -1832,6 +1883,9 @@ async function _rapierPaintFlushLayers(layers, keepWorker = false) {
 		}
 		const owner = pending.pngWorker;
 		if (owner) {
+			owner.closed = true; owner.jobs?.clear();
+			if (_rapierDrawState.paintPngWorker === owner) _rapierDrawState.paintPngWorker = null;
+			for (const other of layers) if (other.pngWorker === owner) other.pngWorker = null;
 			owner.worker.onmessage = owner.worker.onerror = owner.worker.onmessageerror = null;
 			try { owner.worker.terminate(); } catch (_) {}
 			try { URL.revokeObjectURL(owner.url); } catch (_) {}
@@ -2002,7 +2056,7 @@ function _rapierPaintFinishClose(layer) {
 	const state = _rapierDrawState;
 	state.paintLayer = null;
 	if (state.paintSetting?.layer === layer) { state.paintSetting = false; _rapierPaintUpdateStrip(); }
-	if (layer?.pngWorker) { layer.pngWorker.worker.terminate(); URL.revokeObjectURL(layer.pngWorker.url); layer.pngWorker = null; }
+	if (layer) { _rapierPaintDropSnapshots(layer); layer.pngWorker = null; }
 	if (layer?.raf) cancelAnimationFrame(layer.raf);
 	if (layer?.holdRaf) cancelAnimationFrame(layer.holdRaf);
 	if (layer?.dryRaf) cancelAnimationFrame(layer.dryRaf);
@@ -2186,7 +2240,7 @@ function _rapierPaintOpenLayer(scale = _rapierPaintLayerScale(), atShapeId = nul
 	const mount = _rapierPaintMountLive(canvas, atShapeId);
 	if (!Object.getOwnPropertyDescriptor(state.surface, 'rapierPaintFacts')) Object.defineProperty(state.surface, 'rapierPaintFacts', { enumerable: false, get: _rapierPaintFacts });
 	surface.tilt(_rapierPaintTilt.gx, _rapierPaintTilt.gy); _rapierPaintTiltOn();
-	const layer = { mode, gpuDisplay:!ctx, displayReady:!!ctx, liveWanted:!ctx ? atShapeId == null : undefined, waterPaper: mode === 'water' ? _rapierWaterState().paper : null, session: state.session, surface, canvas, mount, ctx, scale, id: null, raster: null, geom: null, brush: null, brushId: null, raf: 0, holdRaf: 0, dryRaf: 0, dryAt: 0, frame: null, origin: [union.x0, union.y0], setPending: true, liveBox: null };
+	const layer = { mode, gpuDisplay:!ctx, displayReady:!!ctx, liveWanted:!ctx ? atShapeId == null || mode === 'water' : undefined, waterPaper: mode === 'water' ? _rapierWaterState().paper : null, session: state.session, surface, canvas, mount, ctx, scale, id: null, raster: null, geom: null, brush: null, brushId: null, raf: 0, holdRaf: 0, dryRaf: 0, dryAt: 0, frame: null, origin: [union.x0, union.y0], setPending: true, liveBox: null };
 	surface.display = reply => _rapierPaintDisplay(layer, reply);
 	state.paintLayer = layer;
 	if (layer.gpuDisplay) _rapierPaintShowLive(layer.liveWanted,layer);
@@ -2206,7 +2260,7 @@ function _rapierPaintOpenLocalLayer(frame, atShapeId = null, mode = _rapierPaint
 	const mount = _rapierPaintMountLive(canvas, atShapeId);
 	if (!Object.getOwnPropertyDescriptor(state.surface, 'rapierPaintFacts')) Object.defineProperty(state.surface, 'rapierPaintFacts', { enumerable: false, get: _rapierPaintFacts });
 	surface.tilt(_rapierPaintTilt.gx, _rapierPaintTilt.gy); _rapierPaintTiltOn();
-	const layer = { mode, gpuDisplay:!ctx, displayReady:!!ctx, liveWanted:!ctx ? false : undefined, waterPaper: mode === 'water' ? _rapierWaterState().paper : null, session: state.session, surface, canvas, mount, ctx, scale: frame.scale, id: null, raster: null, geom: null, brush: null, brushId: null, raf: 0, holdRaf: 0, dryRaf: 0, dryAt: 0, frame: { ...frame, pad }, setPending: true, liveBox: null };
+	const layer = { mode, gpuDisplay:!ctx, displayReady:!!ctx, liveWanted:!ctx ? mode === 'water' : undefined, waterPaper: mode === 'water' ? _rapierWaterState().paper : null, session: state.session, surface, canvas, mount, ctx, scale: frame.scale, id: null, raster: null, geom: null, brush: null, brushId: null, raf: 0, holdRaf: 0, dryRaf: 0, dryAt: 0, frame: { ...frame, pad }, setPending: true, liveBox: null };
 	surface.display = reply => _rapierPaintDisplay(layer, reply);
 	state.paintLayer = layer;
 	_rapierPaintWatchOverlay(layer);
@@ -2348,10 +2402,12 @@ const _rapierWaterInkWaiting = new Map();
 function _rapierWaterInkAsync(bitmap) {
 	if (!_rapierWaterInkWorker) {
 		const source = 'let c, x; onmessage = e => { const {id, bitmap} = e.data; try { if (!c) { c = new OffscreenCanvas(32, 32); x = c.getContext("2d", {willReadFrequently: true}); } x.globalCompositeOperation = "copy"; x.drawImage(bitmap, 0, 0, 32, 32); postMessage({id, data: x.getImageData(0, 0, 32, 32).data}); } catch (error) { postMessage({id, error: String(error)}); } finally { bitmap.close(); } };';
-		const url = URL.createObjectURL(new Blob([source], {type: 'text/javascript'}));
-		const worker = new Worker(url); URL.revokeObjectURL(url);
-		worker.onmessage = e => { const wait = _rapierWaterInkWaiting.get(e.data.id); _rapierWaterInkWaiting.delete(e.data.id); if (wait) e.data.data ? wait.ok(_rapierWaterInkOf(e.data.data)) : wait.no(new Error(e.data.error)); };
-		worker.onerror = () => { for (const wait of _rapierWaterInkWaiting.values()) wait.no(new Error('ink worker')); _rapierWaterInkWaiting.clear(); };
+		let url = URL.createObjectURL(new Blob([source], {type: 'text/javascript'}));
+		const release = () => { if (!url) return; const held = url; url = ''; URL.revokeObjectURL(held); };
+		let worker;
+		try { worker = new Worker(url); } catch (error) { release(); throw error; }
+		worker.onmessage = e => { release(); const wait = _rapierWaterInkWaiting.get(e.data.id); _rapierWaterInkWaiting.delete(e.data.id); if (wait) e.data.data ? wait.ok(_rapierWaterInkOf(e.data.data)) : wait.no(new Error(e.data.error)); };
+		worker.onerror = () => { release(); for (const wait of _rapierWaterInkWaiting.values()) wait.no(new Error('ink worker')); _rapierWaterInkWaiting.clear(); };
 		_rapierWaterInkWorker = worker;
 	}
 	return new Promise((ok, no) => { const id = (_rapierWaterInkAsync.next = (_rapierWaterInkAsync.next || 0) + 1); _rapierWaterInkWaiting.set(id, {ok, no}); try { _rapierWaterInkWorker.postMessage({id, bitmap}); } catch (error) { _rapierWaterInkWaiting.delete(id); no(error); } });
@@ -2363,7 +2419,7 @@ function _rapierWaterGuardDrops(layer, bitmap, meta, known) {
 	let ink;
 	try { ink = known ?? _rapierWaterInk(bitmap); } catch (_) { return true; }
 	if (!Number.isFinite(ink) || ink < 0 || ink > 1) return true;
-	const redo = state.redoStack.length, shapes = state.recipe?.shapes.length ?? 0, sheet = layer.surface?.id, guard = layer.waterGuard;
+	const redo = RapierLedger.drawingRedoCount(state), shapes = state.recipe?.shapes.length ?? 0, sheet = layer.surface?.id, guard = layer.waterGuard;
 	const lowers = !!state.gesture && (_rapierDrawTool() === 'erase' || ['lift', 'water'].includes(_rapierWaterState().tool) || !!state.gesture.paint?.erasing);
 	const acted = !guard || lowers || state.paintSetting || guard.redo !== redo || shapes < guard.shapes || guard.sheet !== sheet;
 	seen.last = {ink, meta};
@@ -2681,7 +2737,7 @@ function _rapierPaintLeaveWash(current, finish = false) {
 	layer.dryFinishing = false; layer.dryBox = null;
 	const close = () => {
 		if (!live()) return resume();
-		if (layer.pendingLift || layer.pendingCommit || layer.pendingOverflow || layer.flipStroke?.entry !== state.undoStack.at(-1)) return _rapierPaintCloseLayer(live);
+		if (layer.pendingLift || layer.pendingCommit || layer.pendingOverflow || layer.flipStroke?.entry !== RapierLedger.drawingHeadEntry(state)) return _rapierPaintCloseLayer(live);
 		_rapierPaintDropSnapshots(layer); _rapierPaintDropNextSheet(layer); _rapierPaintFinishClose(layer);
 		return null;
 	};
@@ -2735,7 +2791,7 @@ function _rapierPaintDepart() {
 function _rapierPaintDeparting() { return _rapierDrawState.paintDeparture?.promise || null; }
 function _rapierPaintAmendDeparted(layer, stroke, geom, raster, paint) {
 	const state = _rapierDrawState, entry = stroke?.entry, canvas = state.recipe.canvas, shape = layer.id != null ? _rapierDrawShapeById(layer.id) : null;
-	if (!layer.departing || !shape || !entry || entry === state.undoStack.at(-1) || layer.retire?.length) return null;
+	if (!layer.departing || !shape || !entry || entry === RapierLedger.drawingHeadEntry(state) || layer.retire?.length) return null;
 	if (geom.cx - geom.w / 2 < 0 || geom.cy - geom.h / 2 < 0 || geom.cx + geom.w / 2 > canvas.w || geom.cy + geom.h / 2 > canvas.h) return null;
 	if (!_rapierDrawStepAmendable(entry, [shape.id])) return null;
 	shape.geom = geom; shape.raster = raster; shape.paint = paint;
@@ -2782,8 +2838,9 @@ function _rapierPaintFitFinger(def, finger) {
 		if (finger.gain > 1) { const o = def.settings[at['opaque']]; o.base = Math.min(1, o.base * finger.gain); changed.push('one pass lays ink you can see'); }
 		if (finger.fatten > 0) { def.settings[at['radius_logarithmic']].base += finger.fatten; changed.push('the mark is wide enough for a finger'); }
 	}
-	const gate = def.settings[at['smudge_transparency']];
-	if (gate && (gate.base > 0 || Object.keys(gate.inputs).length)) { gate.base = 0; gate.inputs = {}; changed.push('it can paint on bare paper'); }
+	const gate = def.settings[at['smudge_transparency']], sm = def.settings[at['smudge']];
+	const pureSmudge = sm && sm.base >= 1 && Object.values(sm.inputs || {}).every(pts => !pts || pts.every(q => sm.base + q[1] >= 1));
+	if (gate && !pureSmudge && (gate.base > 0 || Object.keys(gate.inputs).length)) { gate.base = 0; gate.inputs = {}; changed.push('it can paint on bare paper'); }
 	const perRadius = def.settings[at['dabs_per_actual_radius']], perBasic = def.settings[at['dabs_per_basic_radius']], perSecond = def.settings[at['dabs_per_second']];
 	const sparse = perRadius.base < 1.2 && perBasic.base < 1.2 && perSecond.base <= 0;
 	if (sparse) { perRadius.base = RAPIER_PAINT_FINGER_DABS; changed.push('one pass is a stroke, not a row of dots'); }
@@ -2961,13 +3018,14 @@ async function _rapierPaintStrokeCheckpoint(gesture, layer, settings = {}) {
 	const props = {};
 	for (const key of ['id', 'raster', 'geom', 'origin', 'frame', 'retire', 'checkpoint', 'pendingOverflow', 'setPending', 'paintVersion', 'paintReplay', 'waterCapture', 'waterSheet', 'waterPaper', 'waterResume']) props[key] = _rapierDrawHistoryCopy(layer[key]);
  const input={tool:settings.brushId || layer.brushId, color:settings.water?.pigment || settings.color, strength:settings.water ? globalThis.RapierDrawWater.waterStrengthOf(settings.water.load,settings.water.water) : settings.strength, paper:settings.water?.paper || surface.paper, time:performance.now(), seed:settings.seed};
-	gesture.paintRollback = {layer, props, previousStroke, pixels: surface.beginStroke({record: !!layer.paintReplay, history: input}), recipe: _rapierDrawHistoryRecipe(), undo: state.undoStack.slice(), redo: state.redoStack.slice(), view: {..._rapierDrawView()}};
+	gesture.paintRollback = {layer, props, previousStroke, pixels: surface.beginStroke({record: !!layer.paintReplay, history: input}), recipe: _rapierDrawHistoryRecipe(), branch: RapierLedger.drawingCaptureBranch(state), view: {..._rapierDrawView()}};
  const before={meta:{...surface.meta},place:_rapierPaintPlace(layer),box:surface.bounds(),replay:gesture.paintRollback.pixels.replay,...previousStroke?.history?.after,stroke:gesture.paintRollback.pixels.id,before:true};
  const history={remote:surface.remote,surfaceId:surface.id,before,after:null,input};
  layer.flipStroke={entry:null,history,histories:[history]};
 }
 function _rapierPaintReleaseStroke(gesture, cancel = false) {
 	const saved = gesture.paintRollback, state = _rapierDrawState;
+	if (cancel) { delete gesture.waterQueued; if (state.activeWaterGesture === gesture) state.activeWaterGesture = null; }
 	const unstarted = !gesture.paint || gesture.paint.pending || gesture.paint.discarded;
 	if (gesture.paint?.brush) gesture.paint.brush.inStroke = false;
 	if (!gesture.paint?.mouse) _rapierPaintHeadHide();
@@ -2989,7 +3047,7 @@ function _rapierPaintReleaseStroke(gesture, cancel = false) {
 		for (const job of layer.revisions || []) { clearTimeout(job.timer); job.resolve(); }
 		layer.revisions = []; layer.pendingCommit = null; layer.dryBusy = false;
 		_rapierPaintDropSnapshots(layer);
-		if (layer.pngWorker) { layer.pngWorker.worker.terminate(); URL.revokeObjectURL(layer.pngWorker.url); layer.pngWorker = null; }
+		if (layer.pngWorker) { layer.pngWorker.closed = true; layer.pngWorker.jobs?.clear(); if (state.paintPngWorker === layer.pngWorker) state.paintPngWorker = null; layer.pngWorker.worker.terminate(); URL.revokeObjectURL(layer.pngWorker.url); layer.pngWorker = null; }
 		layer.previousFlip = layer.nextFlip = null; layer.flipStroke = null;
 		layer.mount?.remove();
 		if (layer !== saved.layer) { _rapierPaintReleaseSurface(layer); if (layer.canvas && !layer.gpuDisplay) layer.canvas.width = layer.canvas.height = 0; }
@@ -2999,16 +3057,17 @@ function _rapierPaintReleaseStroke(gesture, cancel = false) {
 	if (!saved.restored) layer.surface.endStroke(saved.pixels, true);
 	Object.assign(layer, saved.props); layer.flipStroke = saved.previousStroke;
 	state.paintLayer = layer; state.recipe = _rapierDrawRestoreRecipe(saved.recipe);
-	state.undoStack = saved.undo; state.redoStack = saved.redo; state.view = saved.view;
+	RapierLedger.drawingRestoreBranch(state, saved.branch); state.view = saved.view;
  _rapierPaintTrimHistory();
 	if (!layer.surface || layer.surface.gone || layer.surface.failure) return;
 	layer.surface.display = reply => _rapierPaintDisplay(layer, reply);
-	if (layer.gpuDisplay) { layer.displayReady = false; _rapierPaintShowLive(layer.liveWanted,layer); }
+	if (layer.gpuDisplay) layer.displayReady = false;
 	else { layer.canvas.width = layer.surface.width; layer.canvas.height = layer.surface.height; }
+	_rapierPaintShowLive(false, layer);
 	layer.liveBox = null;
 	layer.mount = _rapierPaintMountLive(layer.canvas, layer.id);
 	_rapierPaintPlaceLive(); _rapierPaintRepaintAll(layer);
-	layer.surface.sync().then(() => { if (state.paintLayer === layer && layer.surface?.wetState) _rapierPaintScheduleDry(layer); }, () => {});
+	layer.surface.sync().then(() => { if (state.paintLayer === layer && layer.surface?.wetState) { _rapierPaintShowLive(true, layer); _rapierPaintScheduleDry(layer); } }, () => {});
 }
 function _rapierPaintOpenGestureLayer(evt, settings, geom) {
 	if (settings.mode !== 'water') return _rapierPaintOpenLayer(undefined, null, null, null, settings.mode || 'paint');
@@ -3044,7 +3103,7 @@ async function _rapierPaintInitStroke(evt, gesture, settings, geom) {
 	delete layer.warmView;
 	layer.mount?.removeAttribute?.('data-paint-warm');
 	layer.setPending = true;
-	if (gesture.trail && !('base' in gesture.trail)) { gesture.trail.base = _rapierDrawHistoryRecipe(); gesture.trail.top = state.undoStack.at(-1); }
+	if (gesture.trail && !('base' in gesture.trail)) { gesture.trail.base = _rapierDrawHistoryRecipe(); gesture.trail.top = RapierLedger.drawingHeadEntry(state); }
 	const id = settings.brushId, brush = _rapierPaintBrushFor(layer, id, settings);
 	brush.inStroke = true;
 	const timing = _rapierDrawState.paintTiming;
@@ -3103,6 +3162,7 @@ function _rapierPaintQueueFallback(gesture) {
 	return _rapierPaintApplyQueued(gesture).catch(() => {});
 }
 function _rapierPaintDiscardChangedTarget(gesture) {
+	delete gesture?.waterQueued; if (_rapierDrawState.activeWaterGesture === gesture) _rapierDrawState.activeWaterGesture = null;
 	if (gesture?.waterStroke) _rapierPaintWaterFinish(gesture);
 	const paint = gesture?.paint;
 	if (!paint || paint.discarded) return;
@@ -3204,6 +3264,15 @@ function _rapierPaintRehydrateFor(target, pendingGesture = null, forMaterial = f
 			}
 			else if(mode==='water' && !group.length && !native && !history)layer.waterMaterial={replay:_rapierDrawHistoryCopy(layer.paintReplay),session:_rapierWaterSession()};
 			layer.retire = group.map(shape => shape.id);
+			if (!restoring && !group.length) {
+				if (typeof layer.surface.sync === 'function') {
+					restoring = layer.surface.sync().then(() => {
+						if (state.paintLayer === layer && state.session === session) layer.checkpoint = layer.published = {revision: layer.surface.revision, raster: layer.raster};
+					});
+				} else {
+					layer.checkpoint = layer.published = {revision: layer.surface.revision, raster: layer.raster};
+				}
+			}
 			if (restoring) await restoring;
 			for (const g of waiters) await _rapierPaintApplyQueued(g).catch(() => {});
 		} catch (error) { state.paintRehydrateFailed = key; try { _rapierPaintCloseLayer(); } catch (_) {}
@@ -3285,7 +3354,7 @@ async function _rapierPaintEraseFanRun(gesture, trail, session) {
 	const state = _rapierDrawState, alive = () => state.open && state.session === session;
 	if (gesture.kind === 'paint' && !await _rapierPaintSettled(gesture, alive)) return;
 	if (!alive()) return;
-	if (!('base' in trail)) { trail.base = _rapierDrawHistoryRecipe(); trail.top = state.undoStack.at(-1); }
+	if (!('base' in trail)) { trail.base = _rapierDrawHistoryRecipe(); trail.top = RapierLedger.drawingHeadEntry(state); }
 	const first = new Set(), layer = _rapierPaintLayer();
 	if (gesture.kind === 'paint' && layer?.id != null) first.add(layer.id);
 	if (trail.vector) { const cut = _rapierDrawEraseWith(trail.vector); if (cut && typeof cut.then === 'function') await cut; if (!alive()) return; }
@@ -3314,7 +3383,7 @@ async function _rapierPaintEraseFanRun(gesture, trail, session) {
 	if (alive()) _rapierPaintEraseOneStep(trail);
 }
 function _rapierPaintEraseOneStep(trail) {
-	const state = _rapierDrawState, stack = state.undoStack, at = trail.top ? stack.lastIndexOf(trail.top) : -1;
+	const state = _rapierDrawState, stack = RapierLedger.drawingUndoEntries(state), at = trail.top ? stack.lastIndexOf(trail.top) : -1;
 	if (trail.top && at < 0) return;
 	const mine = stack.slice(at + 1);
 	if (mine.length < 2 || !trail.base || mine.some(entry => entry.agent)) return;
@@ -3326,7 +3395,7 @@ function _rapierPaintEraseOneStep(trail) {
  const parts=new Map();
  for(const row of mine)for(const part of row.paintHistory?.parts||[]){const key=part.remote._identity+':'+part.surfaceId,prior=parts.get(key);parts.set(key,{...part,before:prior?.before||part.before});}
  if(parts.size)Object.defineProperty(entry,'paintHistory',{value:{parts:[...parts.values()]},configurable:true});
-	state.undoStack = stack.slice(0, at + 1).concat(entry);
+	RapierLedger.drawingCoalesceFrom(state, trail.top || null, entry, state.recipe);
 	for (const layer of _rapierPaintRevisionLayers()) {
 		if (mine.includes(layer.flipStroke?.entry)) layer.flipStroke.entry = entry;
 	}
@@ -3348,6 +3417,7 @@ function _rapierPaintWaterFinish(gesture) {
 	if (!receipt) return;
 	receipt.finished = true;
 	if (receipt.running) return;
+	if (_rapierDrawState.activeWaterGesture === gesture && !gesture.waterRetrying) _rapierDrawState.activeWaterGesture = null;
 	const queue = _rapierDrawState.waterStrokes, at = queue?.indexOf(receipt) ?? -1;
 	if (at >= 0) queue.splice(at, 1);
 	receipt.resolve();
@@ -3377,6 +3447,7 @@ function _rapierPaintBegin(evt, gesture) {
 	let start;
 	if (settings.mode === 'water') {
 		if (!gesture.fanReplay && _rapierDrawState.waterLost?.session === queued.session) delete _rapierDrawState.waterLost;
+		if (!gesture.fanReplay) { gesture.waterQueued = queued; _rapierDrawState.activeWaterGesture = gesture; }
 		const queue = _rapierDrawState.waterStrokes || (_rapierDrawState.waterStrokes = []);
 		let resolve;
 		const receipt = gesture.waterStroke = {gesture, session: queued.session, tool: queued.tool, before: queue.at(-1)?.promise, promise: new Promise(ok => { resolve = ok; }), resolve: () => resolve(), running: 0, finished: false, ended: false};
@@ -3586,7 +3657,7 @@ async function _rapierPaintEncodeShapeLater(shapeId, was, captured = null, strok
 		if (!pieces || !state.open || state.session !== session) return;
 		const shape = _rapierDrawShapeById(shapeId);
 		if (!shape || shape.raster !== was) return;
-		if (stroke && stroke.entry !== state.undoStack.at(-1)) return;
+		if (stroke && stroke.entry !== RapierLedger.drawingHeadEntry(state)) return;
 		if (stroke) _rapierDrawSnapshot(undefined, true);
 		_rapierPaintRememberFast(state.paintFastSources || (state.paintFastSources = new Map()), pieces, was);
 		if (exactSource && shape.paint?.mode === 'water' && pieces.length === 1) {
@@ -3625,6 +3696,7 @@ function _rapierPaintMove(events, gesture) {
 	const paint = gesture.paint;
 	if (!paint || paint.discarded) return;
 	if (paint.pending) { paint.moveEvents.push(...events); return; }
+	if (gesture.waterQueued && !gesture.waterQueued.retried) gesture.waterQueued.moveEvents.push(...events);
 	if (!layer) return;
 	for (const sample of events) {
 		layer = _rapierPaintLayer() || layer;
@@ -3654,6 +3726,7 @@ function _rapierPaintEnd(evt, gesture) {
 	const layer = _rapierPaintLayer(), paint = gesture.paint;
 	if (!paint || paint.discarded) { if (gesture.waterStroke) _rapierPaintWaterFinish(gesture); return; }
 	if (paint.pending) { paint.ended = true; paint.endEvt = evt; return; }
+	if (gesture.waterQueued && !gesture.waterQueued.retried) { gesture.waterQueued.ended = true; gesture.waterQueued.endEvt = evt; }
 	paint.lifted = true;
 	if (!layer) { if (gesture.waterStroke) _rapierPaintWaterFinish(gesture); return; }
 	if (layer.holdRaf) { cancelAnimationFrame(layer.holdRaf); layer.holdRaf = 0; }
@@ -3667,11 +3740,11 @@ function _rapierPaintEnd(evt, gesture) {
 		if (receipt) receipt.running++;
 		void _rapierWaterPreflight(layer).then(() => {
 			_rapierPaintReleaseStroke(gesture); layer.paintVersion = (layer.paintVersion || 0) + 1;
-			return layer.surface.sync().then(() => { _rapierPaintEndDecide(layer,held); return held.promise; });
+			return layer.surface.sync().then(() => { _rapierPaintEndDecide(layer,held); return held.promise; }).then(() => { if (!gesture.waterRetrying) { delete gesture.waterQueued; if (_rapierDrawState.activeWaterGesture === gesture) _rapierDrawState.activeWaterGesture = null; } });
 		}).catch(error => {
 			if (layer.pendingLift === held) layer.pendingLift = null; held.decide(); held.resolve();
-			_rapierPaintStrokeFailed(gesture,error);
-		}).finally(() => { if (receipt) { receipt.running--; _rapierPaintWaterFinish(gesture); } });
+			if (!gesture.waterRetrying) _rapierPaintStrokeFailed(gesture,error);
+		}).finally(() => { if (receipt) { receipt.running--; if (!gesture.waterRetrying) _rapierPaintWaterFinish(gesture); } });
 		_rapierPaintScheduleBlit(); return;
 	}
 	paint.tail.push({ p, dt: _rapierDrawClamp((p.t - paint.last) / 1000, 0.0005, 0.5), press: 0, at: paint.travel });
@@ -3699,7 +3772,7 @@ function _rapierPaintEndDecide(layer, held) {
 			if (_rapierDrawState.paintLayer === layer && !layer.surface?.gone && layer.surface?.wetState) {
 				_rapierPaintShowLive(true); _rapierPaintScheduleDry(layer);
 			}
-		}, error => _rapierPaintNotKept(layer,error)).finally(() => held.resolve());
+		}, error => { if (!_rapierDrawState.activeWaterGesture?.waterRetrying) _rapierPaintNotKept(layer,error); }).finally(() => held.resolve());
 		return;
 	}
 	if (layer.surface.wetState && !_rapierDrawState.paintSetting?.auto) {
@@ -3807,6 +3880,8 @@ function _rapierPaintLayerSnapshot(defer = false) {
 function _rapierPaintSnapshotOf(layer, surface, defer) {
 	if (_rapierPaintLayer() !== layer || layer.surface !== surface) return null;
 	if (layer.mode === 'water') {
+		const existing = layer.id != null ? _rapierDrawShapeById(layer.id) : null;
+		if (existing && surface.settled && !surface._wetWork && !layer.waterMaterial && layer.published?.revision === surface.revision && layer.published.raster === existing.raster) return {id: existing.id, geom: existing.geom, raster: existing.raster, encode: null, paint: existing.paint, retire: layer.retire?.slice()};
 		const place = _rapierPaintPlace(layer), session = _rapierDrawState.session;
 		return surface.readBounds().then(result => {
 			if (!result.box || session !== _rapierDrawState.session) return null;
@@ -3905,8 +3980,8 @@ function _rapierPaintPublish(layer, keep, kept, custody, synced = false, record 
 	}
 	const built = _rapierPaintGeomOf(layer, box), pw = built.pw, ph = built.ph, s = built.s, geom = built.geom;
 	const stroke = layer.flipStroke;
-	const joins = !!stroke?.entry && stroke.entry === state.undoStack.at(-1);
-	const priorShift = custody || joins ? state.undoStack.at(-1)?.shift : null;
+	const joins = !!stroke?.entry && stroke.entry === RapierLedger.drawingHeadEntry(state);
+	const priorShift = custody || joins ? RapierLedger.drawingHeadEntry(state)?.shift : null;
 	const replay = layer.mode === 'water' ? _rapierPaintWaterReplay(layer, waterRead?.waterCapture || layer.waterCapture, box, waterRead?.waterSheet || layer.waterSheet) : _rapierPaintReplayAt(layer, record || surface.takeReplay?.() || null, box);
 	const amended = !joins && !custody && !pieces && _rapierPaintAmendDeparted(layer, stroke, geom, raster, _rapierPaintMetadata(layer, layer.brushId, pw, ph, s, replay));
 	if (amended) {
@@ -4015,7 +4090,8 @@ function _rapierPaintWarmTarget() {
 
 
 function _rapierPaintTrimHistory() {
- const state=_rapierDrawState,entries=state.open?[...state.undoStack,...state.redoStack]:[];
+ const state=_rapierDrawState,entries=state.open?RapierLedger.drawingAllEntries(state):[];
+ if(!state.open&&state.paintPngWorker){const owner=state.paintPngWorker;state.paintPngWorker=null;owner.closed=true;owner.jobs?.clear();try{owner.worker.terminate();}catch(_){}try{URL.revokeObjectURL(owner.url);}catch(_){}}
  const parts=entries.flatMap(entry=>entry.paintHistory?.parts||[]);
  if(state.open)for(const layer of _rapierPaintRevisionLayers())for(const stroke of [layer.flipStroke,...(layer.revisions||[]).map(job=>job.stroke)])parts.push(...(stroke?.histories||[]));
  for(const {remote}of _rapierPaintPainters.values()) {
@@ -4036,7 +4112,7 @@ function _rapierPaintReplayHistory(entry,side) {
 }
 
 function _rapierPaintHistoryFor(shape) {
- for(const entry of [..._rapierDrawState.undoStack,..._rapierDrawState.redoStack])for(const h of entry.paintHistory?.parts||[]){
+ for(const entry of RapierLedger.drawingAllEntries(_rapierDrawState))for(const h of entry.paintHistory?.parts||[]){
   if(!h.shown||h.remote.failure||h.shapeId!==shape.id)continue;
   const kept=entry.delta?.shapes?.[shape.id]?.[h.shown],point=h[h.shown];
   if(point?.place&&point.meta&&kept?.raster===shape.raster&&JSON.stringify(kept.geom)===JSON.stringify(shape.geom)&&JSON.stringify(kept.paint)===JSON.stringify(shape.paint))return {...h,point,geom:shape.geom};
@@ -4045,7 +4121,7 @@ function _rapierPaintHistoryFor(shape) {
 }
 function _rapierPaintHistoryWalk(entry,side) {
  const parts=entry?.paintHistory?.parts||[],ids=new Set(parts.map(h=>h.shapeId));
- for(const row of [..._rapierDrawState.undoStack,..._rapierDrawState.redoStack])for(const part of row.paintHistory?.parts||[])if(ids.has(part.shapeId))delete part.shown;
+ for(const row of RapierLedger.drawingAllEntries(_rapierDrawState))for(const part of row.paintHistory?.parts||[])if(ids.has(part.shapeId))delete part.shown;
  for(const part of parts)part.shown=side;
 }
 function _rapierPaintOpenHistoryLayer(history,id,mode) {

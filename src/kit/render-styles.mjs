@@ -9,10 +9,12 @@ html[data-rapier-theme="dark"]{color-scheme:dark}
 html[data-rapier-theme="light"]{color-scheme:light}
 html[data-rapier-theme="system"]{color-scheme:light dark}
 *{box-sizing:border-box}
-html{font-size:16px;-webkit-text-size-adjust:100%;background:var(--md-color-bg)}
-body{
+html{
 	--color-text:var(--md-color-text);--color-text-secondary:var(--md-color-text-secondary);
 	--color-text-subtle:var(--md-color-text-subtle);--color-accent-text:var(--md-color-accent-text);
+	font-size:16px;-webkit-text-size-adjust:100%;background:var(--md-color-bg)
+}
+body{
 	margin:0;background:var(--md-color-bg);color:var(--md-color-text);font-family:var(--md-font-sans);-webkit-font-smoothing:antialiased
 }
 .rapier-page{width:min(100%,calc(var(--md-measure,39.6rem) + 32px));margin:0 auto;padding:48px 16px 72px;isolation:isolate}

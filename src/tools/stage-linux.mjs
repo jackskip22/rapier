@@ -15,9 +15,9 @@ import {digestRecords, treeRecords} from './release-digest.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-const release = 'https://raw.githubusercontent.com/jackskip22/rapier/v' + VERSION + '/';
-const cargo = (...args) => execFileSync('cargo', args, {encoding: 'utf8', maxBuffer: 16 * 1024 * 1024});
-const manifest = join(root, 'linux/app/Cargo.toml');
+const appDir = join(root, 'linux/app');
+const ccBin = () => process.env.CC || 'cc';
+const CC_FLAGS = ['-pipe', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-fstack-protector-strong', '-D_FORTIFY_SOURCE=3'];
 const record = file => [file.name, file.bytes.length, sha256(file.bytes)];
 const buildId = payload => {
   try { return execFileSync('git', ['-C', root, 'rev-parse', '--short=10', 'HEAD'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim(); }
@@ -53,7 +53,7 @@ async function pluginFiles() {
 }
 
 async function nativeSources() {
-  const records = (await treeRecords(join(root, 'linux/app'), {exclude: ['target', 'tests', 'examples']}))
+  const records = (await treeRecords(join(root, 'linux/app'), {exclude: ['build', 'target', 'tests', 'examples']}))
     .map(([path, ...rest]) => ['linux/app/' + path, ...rest]);
   for (const path of ['tools/stage-linux.mjs', 'linux/rapier', 'linux/rapier.desktop', 'linux/rapier-mime.xml']) {
     const bytes = await readFile(join(root, path));
@@ -63,22 +63,10 @@ async function nativeSources() {
 }
 
 async function licenses() {
-  const metadata = JSON.parse(cargo('metadata', '--locked', '--format-version', '1',
-    '--filter-platform', 'x86_64-unknown-linux-gnu', '--manifest-path', manifest));
-  const notices = ['Rapier for Linux\n\n' + await readFile(join(root, 'LICENSE'), 'utf8')];
-  for (const pkg of metadata.packages.filter(p => p.source).sort((a, b) => (a.name + a.version).localeCompare(b.name + b.version))) {
-    const dir = dirname(pkg.manifest_path);
-    const names = (await readdir(dir)).filter(name => /^(?:LICENSE|COPYING|NOTICE)(?:[.-]|$)/i.test(name));
-    if (pkg.license_file && !names.includes(pkg.license_file)) names.push(pkg.license_file);
-    const texts = [];
-    for (const name of names.sort()) {
-      try { texts.push(name + '\n' + await readFile(join(dir, name), 'utf8')); }
-      catch (error) { if (error.code !== 'EISDIR') throw error; }
-    }
-    if (!texts.length) throw new Error('refused: missing dependency license text: ' + pkg.name);
-    notices.push(pkg.name + ' ' + pkg.version + ' (' + pkg.license + ')\n' + texts.join('\n\n'));
-  }
-  notices.push('libheif 1.23.7 (LGPL-3.0-or-later)\n' + await readFile(join(root, 'images/vendor/libheif/NOTICES.txt'), 'utf8') + '\n\n' + await readFile(join(root, 'images/vendor/libheif/LGPL-3.0.txt'), 'utf8') + '\n\n' + await readFile(join(root, 'images/vendor/libheif/GPL-3.0.txt'), 'utf8'));
+  const notices = [
+    'Rapier for Linux\n\n' + await readFile(join(root, 'LICENSE'), 'utf8'),
+    'libheif 1.23.7 (LGPL-3.0-or-later)\n' + await readFile(join(root, 'images/vendor/libheif/NOTICES.txt'), 'utf8') + '\n\n' + await readFile(join(root, 'images/vendor/libheif/LGPL-3.0.txt'), 'utf8') + '\n\n' + await readFile(join(root, 'images/vendor/libheif/GPL-3.0.txt'), 'utf8'),
+  ];
   return Buffer.from(notices.join('\n\n------------------------------------------------------------\n\n') + '\n');
 }
 
@@ -131,7 +119,7 @@ export async function stageLinuxPublic(out, file = join(root, 'dist/linux/rapier
 }
 
 export async function stageLinuxSingle(file) {
-  if (process.platform !== 'linux' || process.arch !== 'x64' || process.env.CARGO_BUILD_TARGET)
+  if (process.platform !== 'linux' || process.arch !== 'x64')
     throw new Error('refused: build and qualify natively on Linux x86_64 without a cross target');
   file = resolve(file);
   await mkdir(dirname(file), {recursive: true});
@@ -140,7 +128,8 @@ export async function stageLinuxSingle(file) {
   try {
     const app = join(dir, 'app');
     const page = await pageFiles(), plugins = await pluginFiles(), sources = await nativeSources();
-    const files = [...page.files, ...plugins, {name: 'LICENSES.txt', bytes: await licenses()}];
+    const licenseBytes = await licenses();
+    const files = [...page.files, ...plugins, {name: 'LICENSES.txt', bytes: licenseBytes}];
     for (const [name, path] of [['rapier.desktop', 'linux/rapier.desktop'], ['rapier-mime.xml', 'linux/rapier-mime.xml'], ['rapier.png', 'icon-512.png']])
       files.push({name, bytes: await readFile(join(root, path))});
     files.sort((a, b) => a.name.localeCompare(b.name));
@@ -153,29 +142,54 @@ export async function stageLinuxSingle(file) {
     const names = join(dir, 'names');
     await writeFile(names, files.map(f => f.name).sort().join('\n') + '\n');
     const tar = execFileSync('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '--mode=0644', '--format=gnu', '-C', app, '-cf', '-', '-T', names], {maxBuffer: 512 * 1024 * 1024});
-    const payload = gzipSync(tar, {level: 9}), tarball = join(dir, 'payload.tar.gz');
+    await rm(app, {recursive: true, force: true});
+    const payload = gzipSync(tar, {level: 9}), tarball = join(dir, 'payload.tar.gz'), contentsFile = join(dir, 'CONTENTS.json');
+    const payloadSha = sha256(payload), build = buildId(payload);
     await writeFile(tarball, payload);
-    const target = join(root, 'dist/linux/cargo-target');
-    execFileSync('cargo', ['build', '--release', '--locked', '--bin', 'rapier-linux', '--manifest-path', manifest], {
-      env: {...process.env, RAPIER_PAYLOAD: tarball, RAPIER_CONTENTS: join(app, 'CONTENTS.json'), RAPIER_VERSION: VERSION, RAPIER_BUILD: buildId(payload), CARGO_TARGET_DIR: target}, stdio: 'inherit'});
-    const candidate = join(target, 'release/rapier-linux'), bytes = await readFile(candidate);
+    await writeFile(contentsFile, inventory);
+    const cSources = (await readdir(join(appDir, 'src'))).filter(name => name.endsWith('.c')).sort().map(name => join('src', name));
+    const payloadObj = join(dir, 'payload.o');
+    const candidate = join(dir, 'rapier-linux');
+    const cc = ccBin();
+    const defines = [
+      '-DRAPIER_PAYLOAD=' + JSON.stringify(tarball),
+      '-DRAPIER_CONTENTS=' + JSON.stringify(contentsFile),
+      '-DRAPIER_VERSION=' + JSON.stringify(VERSION),
+      '-DRAPIER_BUILD=' + JSON.stringify(build),
+    ];
+    execFileSync(cc, [...CC_FLAGS, ...defines, '-c', 'src/payload.c', '-o', payloadObj], {cwd: appDir, stdio: 'inherit'});
+    await rm(tarball, {force: true});
+    await rm(contentsFile, {force: true});
+    execFileSync(cc, [
+      ...CC_FLAGS,
+      ...defines,
+      ...cSources.filter(src => src !== 'src/payload.c'),
+      payloadObj,
+      '-o', candidate,
+      '-lz', '-ldl', '-lpthread', '-lm',
+    ], {cwd: appDir, stdio: 'inherit'});
+    await rm(payloadObj, {force: true});
+    const bytes = await readFile(candidate);
     const runtime = elfInfo(bytes);
     const versions = execFileSync('readelf', ['--version-info', candidate], {encoding: 'utf8'});
     const glibc = [...versions.matchAll(/\bGLIBC_([\d.]+)/g)].map(m => m[1]).sort((a, b) => {
       const x = a.split('.').map(Number), y = b.split('.').map(Number);
-      for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+      for (let i = 0; i < Math.max(x.length, y.length, 0); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
       return 0;
     }).at(-1);
     const built = {schema: 'rapier-linux/1', version: VERSION, file: basename(file), bytes: bytes.length, sha256: sha256(bytes),
-      payload: sha256(payload), pageCertificate: page.certificate, page: page.files.map(record), resources: plugins.map(record),
+      payload: payloadSha, pageCertificate: page.certificate, page: page.files.map(record), resources: plugins.map(record),
       sourceDigest: digestRecords(sources), sources, runtime: {...runtime, glibc, kernel: '5.6 or newer (openat2)',
         browser: 'installed Chromium-compatible browser', portal: 'session D-Bus and xdg-desktop-portal with a desktop backend for file choosers'},
-      toolchain: {rustc: execFileSync('rustc', ['--version'], {encoding: 'utf8'}).trim(), cargo: cargo('--version').trim(), node: process.version}};
+      toolchain: {cc: execFileSync(cc, ['--version'], {encoding: 'utf8'}).split('\n')[0].trim(), node: process.version}};
     if (digestRecords(await nativeSources()) !== built.sourceDigest || (await pageFiles()).certificate !== page.certificate)
       throw new Error('refused: inputs changed during the Linux build');
-    await copyFile(candidate, file + '.part'); await chmod(file + '.part', 0o755); await rename(file + '.part', file);
+    await copyFile(candidate, file + '.part');
+    await rm(candidate, {force: true});
+    await chmod(file + '.part', 0o755);
+    await rename(file + '.part', file);
     await writeFile(join(dirname(file), 'BUILT.json'), JSON.stringify(built, null, 2) + '\n');
-    await writeFile(join(dirname(file), 'LICENSES.txt'), files.find(f => f.name === 'LICENSES.txt').bytes);
+    await writeFile(join(dirname(file), 'LICENSES.txt'), licenseBytes);
     await writeFile(join(dirname(file), 'CONTENTS.json'), inventory);
     return built;
   } finally { await rm(dir, {recursive: true, force: true}); }

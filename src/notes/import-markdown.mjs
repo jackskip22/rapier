@@ -1,7 +1,7 @@
 import {orderAfter} from './model.mjs';
 import {readZipEntries, zipOversizeSkip} from './zip.mjs';
 import {headingAnchors, linkMask} from './links.mjs';
-import {propertiesOf, tagsOf, aliasesOf, parseFrontMatter} from './frontmatter.mjs';
+import {propertiesOf, tagsOf, aliasesOf, parseFrontMatter, cardPropertiesOf} from './frontmatter.mjs';
 import {importTags, importDate, literalInline, literalBlock, importNames} from './import.mjs';
 import {readImportText, reportCharacterChange, finishImportCharacters} from './import-characters.mjs';
 
@@ -136,8 +136,9 @@ export async function importMarkdown(entries, options) {
 			}
 			const title = projectionTitle || (plain ? '' : headingAnchors(raw)[0]?.text) || fileTitle;
 			const file = allocate('# ' + title);
-			const entry = {order: '', pinned: false, skill: false, archived: false, trashed: false, colour: ''};
-			const category = labelsOf(tags)[0] || leftoverFolder(name);
+			const card = plain ? {hasAny: false} : cardPropertiesOf(raw);
+			const entry = {order: card.order || '', pinned: card.pin === true, skill: false, archived: card.archive === true, trashed: false, colour: card.color || ''};
+			const category = card.section !== undefined ? card.section : (labelsOf(tags)[0] || leftoverFolder(name));
 			if (category) {
 				const key = category.toLowerCase();
 				if (!spelled.has(key)) { spelled.set(key, category); sections.push(category); }
@@ -152,7 +153,8 @@ export async function importMarkdown(entries, options) {
 		} catch (error) { refuse('could not be read: ' + String(error?.message || error)); }
 	}
 	let last = lastOrder;
+	for (const n of notes) if (n.entry.order && n.entry.order > last) last = n.entry.order;
 	const byNewest = notes.slice().sort((a, b) => (b.entry.created ?? -Infinity) - (a.entry.created ?? -Infinity));
-	for (const n of byNewest) { last = orderAfter(last); n.entry.order = last; }
+	for (const n of byNewest) if (!n.entry.order) { last = orderAfter(last); n.entry.order = last; }
 	return finishImportCharacters({notes, skipped, sections, pictures, warnings: formatWarnings});
 }

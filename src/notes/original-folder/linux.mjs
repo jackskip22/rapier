@@ -8,7 +8,7 @@ export function check(signal) { if (signal?.aborted) throw failure('cancelled');
 
 export async function linuxTree(rootPath) {
   const broker = globalThis.process.env.RAPIER_FOLDER_BROKER ||
-    fileURLToPath(new URL('../../linux/app/target/debug/examples/folder-broker', import.meta.url));
+    fileURLToPath(new URL('../../dist/linux/examples/folder-broker', import.meta.url));
   const process = spawn(broker, [rootPath],
     {stdio: ['pipe', 'pipe', 'pipe']});
   let serial = 0, closed = false;

@@ -2110,13 +2110,13 @@
       "95735f1cdc7a8bd8cd200673834d68490cbfe5dce57cfbc9460b0b434fbad9aa"
     ]
   ],
-  "sourceDigest": "a7c909c16bc446ffcff25e2c8d912b5390b33de29cf95a515c93d826e8d53bd6",
+  "sourceDigest": "71884632fbdddf956e9c1bb86f11f5c62d311dcdb77c84ec938bc22990031610",
   "sources": [
     [
       "linux/app/Cargo.lock",
       420,
-      26552,
-      "da7ac9b933768325398b3474f5f0f3a55a43e687cf16ed4aaa6a554b882de2f6"
+      26643,
+      "c861ad1a89262f8a9eab7f6fddeba92bae5c38fe970f66d568c6e378238876c0"
     ],
     [
       "linux/app/Cargo.toml",
@@ -2127,73 +2127,73 @@
     [
       "linux/app/src/attachment_open.rs",
       420,
-      21577,
-      "efaf1684dac31ae1a65bc78523d8dacd34153dfb58ca97fe324dfb771ddb42e5"
+      22781,
+      "01b4d799f67eeab895b03a985ebd96b2b238fb3e47ef49cdfc11748530c8414a"
     ],
     [
       "linux/app/src/files.rs",
       420,
-      14825,
-      "b8db2284bfd3cfda25ffe7f4a6893c433d54f4f782e46ff4e0354df0582eb622"
+      16711,
+      "c23160cf77043d5dee4ed3435ee125b8a7006fbdc12925eca1c3e5ddc5bdbe73"
     ],
     [
       "linux/app/src/folder.rs",
       420,
-      49569,
-      "4781f34cf58640f93cf10e6ce52990d1f2d269cd84e7b37dd79dd3d965577b6d"
+      51173,
+      "db6985a7f1907fe7753b2078fa3c8090f65562f01b41c9cc0fb480f67959ebe4"
     ],
     [
       "linux/app/src/host.rs",
       420,
-      113004,
-      "63ef58404950dc436a6689b16deaea9abbf6f92c281fa563df6d8a0a90241039"
+      132736,
+      "580b2cc7572bc5a90c86732369b0e493f0e9cdeec6383db98c2f75dbb8bcf33a"
     ],
     [
       "linux/app/src/main.rs",
       420,
-      21014,
-      "c93939162fabc91b2f88e54591a2f8764ba98ba34cf126196693b8bfb8fa73d1"
+      27046,
+      "363561817144e36600c5d86fb6c545f936c3d6d714e51194714e69048bd497b5"
     ],
     [
       "linux/app/src/note_shortcuts.rs",
       420,
-      6026,
-      "4f04f73b0533099208df92d4d29c5828417c62eb0e28ae41f7eb6628af62861c"
+      6225,
+      "8cd9b88e3f1973f6f55d5fde812fc92f77f3e78671a34f31daf20ad1a0bce7c7"
     ],
     [
       "linux/app/src/payload.rs",
       420,
-      10405,
-      "c024f316ec7f59a9b694427fe7055eedcc135fb1002b44fc4c8286d60fdea963"
+      11839,
+      "841bd1d09b9f57d19ffd7fa1aebffe0f62d8e49ed0ab9602a1c15f0d1ca83f24"
     ],
     [
       "linux/app/src/portal.rs",
       420,
-      18594,
-      "42eac7a570f42d4de8fece1e3ec59f5175a6eed71a5354386914c06df6cc0dfe"
+      22914,
+      "8a76c9bf74c79a5772547a566a058ead759c58459868455d0d4168405d160411"
     ],
     [
       "linux/app/src/profile.rs",
       420,
-      5711,
-      "1e6c8556bc01889350863c15f4d9fcdc4d88ef7e83f6f1feb9437e457eaaeaa8"
+      6197,
+      "4c13d1da852344f2c1d3f6d471309e3abf2a3bb18633b0261c585c3065f3cb64"
     ],
     [
       "linux/app/src/theme.rs",
       420,
-      9663,
-      "60f64691c6cb2e88993838bce851bba35b317682f2b0922b8b5db25def3d01a2"
+      10936,
+      "a7b72c215c2aa7c4ba036e15832b767b0647d145fd21b25a6e6b6ddb27e36cdd"
     ],
     [
       "linux/app/src/wm.rs",
       420,
-      4756,
-      "485b0e67c0ba38e60437b59b32af7e42de44a912ed66e6cbf0325c71ac5ad5de"
+      5474,
+      "b218f7c865dc91fb1762fe36e9fb43556dc1203a4d2199a22a376596850b40a2"
     ],
     [
       "linux/rapier",
       493,
-      86,
+      159,
       "022fb81572d6ae38446b9eff18a57bc2ab36cb234cc872799423e045aaff0c8f"
     ],
     [
@@ -2211,8 +2211,8 @@
     [
       "tools/stage-linux.mjs",
       420,
-      18196,
-      "5500da97cbb21a0b0d657b804531cade7583a2ad722eaf5a9a3dc1b97d135c3b"
+      20311,
+      "914275e5a4ece4df4fad787df4579b236c72de7677154154eb17b8e9f0675684"
     ]
   ],
   "runtime": {

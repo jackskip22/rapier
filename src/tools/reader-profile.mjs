@@ -90,8 +90,8 @@ export function dropElements(markup, test) {
 	return markup;
 }
 
-const BLOCKS = ['sr-live', 'embed-refused', 'top-bar', 'find-bar', 'document-main', 'scroll-fab', 'scroll-fab-label', 'settings-overlay', 'navigator-overlay',
-	'math-plugin-overlay', 'mermaid-plugin-overlay', 'ocr-plugin-overlay', 'plugin-delete-overlay', 'export-overlay', 'share-overlay', 'privacy-overlay', 'licenses-overlay', 'info-overlay', 'toast-root', 'file-input'];
+const BLOCKS = ['embed-refused', 'top-bar', 'find-bar', 'document-main', 'sr-live', 'scroll-fab', 'scroll-fab-label', 'settings-overlay', 'navigator-overlay',
+	'export-overlay', 'share-overlay', 'privacy-overlay', 'licenses-overlay', 'info-overlay', 'toast-root', 'file-input'];
 const CUT = [
 	'layout-info', 'code-info', 'share-info', 'export-info', 'scroll-fab-acorn',
 	'filename-input', 'filename-dirty', 'filename-ext-wrap',
@@ -132,7 +132,7 @@ export function readerBlocks(ui) {
 		if (!row) throw new Error('editor/ui.html has no block ' + key);
 		return ui.slice(row.start, row.end);
 	};
-	const markup = BLOCKS.filter(key => key !== 'licenses-overlay').map(pick).join('\n') + '\n' + pick('mermaid-plugin-overlay').replaceAll('mermaid-', 'pdf-');
+	const markup = BLOCKS.filter(key => key !== 'licenses-overlay').map(pick).join('\n');
 	const present = new Set(elements(markup).map(row => row.id));
 	const cut = dropElements(withoutIds(markup, CUT.filter(id => present.has(id))), (row, text) => /\bexport-group\b/.test(row.cls) && /id="export-group-(?:web|more)"/.test(text.slice(0, text.indexOf('>') + 1)) || /\bexport-choice-card\b/.test(row.cls) || /\bexport-choice\b/.test(row.cls) && /data-action="(?:share-choice"[^>]*data-value="(?:editor|web|card|return|agent)|export-choice"[^>]*data-value="(?:docx|md))"/.test(text.slice(0, text.indexOf('>') + 1)) || /\bsettings-action-row\b/.test(row.cls) && /data-action="document-spacing"/.test(text) || /\bsettings-info-btn\b/.test(row.cls) || /\bexport-choice-toggle\b/.test(row.cls) && /data-(?:action="share-image-compat"|ledger-choice)/.test(text));
 	const named = cut.replace(/<button type="button" class="filename-btn" id="filename-btn" data-action="rename"\s+aria-label="rename file">([^<]*)<\/button>/,

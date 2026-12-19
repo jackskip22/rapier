@@ -75,7 +75,7 @@ async function inspectImageBytes({bytes, codec, size, canonical, containerDamage
   if (codec === 'image/jxl' && animated) {
     if (typeof ImageDecoder === 'function' && await ImageDecoder.isTypeSupported(codec)) {
       if (size.width * size.height > PLAYBACK_PIXELS) throw new Error('Animated JPEG XL exceeds the pixel budget');
-      const decoder = new ImageDecoder({data: canonical, type: codec, preferAnimation: true});
+      const decoder = new ImageDecoder({data: canonical, type: codec, preferAnimation: true}); decoder.completed?.catch(() => {}); decoder.tracks?.ready?.catch(() => {});
       try {
         const first = await decoder.decode({frameIndex: 0, completeFramesOnly: true}).catch(error => { if (error?.name === 'EncodingError') return null; throw error; });
         if (!first) { blob = new Blob([], {type: 'image/png'}); playbackUnavailable = true; }

@@ -1,5 +1,5 @@
 const _rapierRhythmRuntime = { key: null };
-const _rapierSpliceRuntime = { slugState: null };
+const _rapierSpliceRuntime = { slugState: null, unfoldedBlocks: null };
 function _rapierSyncDocumentRhythm(host = document.getElementById('editor-blocks'), changed = null, spliced = null) {
 	if (!host) return;
 	const spec = globalThis.RapierMarkdownSpec;
@@ -38,13 +38,12 @@ function _rapierSyncDocumentRhythm(host = document.getElementById('editor-blocks
 		return;
 	}
 	_rapierRhythmRuntime.key = key;
-	let previous = null;
-	for (const wrapper of _blockWrapperChildren(host)) {
-		if (!visible(wrapper)) continue;
-		if (previous) setGap(previous, wrapper);
-		previous = wrapper;
+	for (const wrapper of host.querySelectorAll(':scope > .block-wrapper')) {
+		if (wrapper._rapierUnrendered || !visible(wrapper)) continue;
+		let next = _rapierAdjacentBlockWrapper(wrapper, 1);
+		while (next && !visible(next)) next = _rapierAdjacentBlockWrapper(next, 1);
+		setGap(wrapper, next);
 	}
-	if (previous) setGap(previous, null);
 }
 
 function _rapierReadBlockRhythm(wrapper, readDiv) {

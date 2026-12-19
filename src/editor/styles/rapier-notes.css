@@ -503,9 +503,7 @@ body.rapier-recording-now-on #editor-blocks,body.rapier-recording-now-on .rapier
 .rapier-notes-fab--tracking,.rapier-notes-fab:focus-visible,.rapier-notes-fab[aria-expanded="true"]{opacity:.82;pointer-events:auto}
 
 .rapier-notes-settings-overlay{z-index:30}
-.rapier-notes-switch {width:100%;margin-bottom:var(--space-4);
-& .onoff-btn{flex:1 1 0;width:auto;min-width:0}
-}
+.rapier-notes-switch .onoff-btn{flex:1 1 0;min-width:0}
 .rapier-notes-switch--four .onoff-btn{font-size:11px;letter-spacing:.02em;padding:0 2px;white-space:nowrap}
 .rapier-notes-settings-first .rapier-notes-theme {flex:1 1 auto;min-width:0;
 & .theme-switcher__btn{min-width:0}
@@ -707,4 +705,26 @@ body.rapier-note-document #settings-save-btn .settings-save-word--note{display:i
 .rapier-notes-recording-play:focus-visible,
 .rapier-recording-play:focus-visible {
 	background: color-mix(in srgb, var(--color-text) 14%, transparent);
+}
+
+.rapier-notes-head{height:auto;min-height:var(--notes-head-h);flex-wrap:wrap;padding-bottom:2px}
+.rapier-notes-wordmark{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.15;padding-block:4px}
+.rapier-notes-find,.rapier-notes-addsbar{top:var(--notes-head-live-h,var(--notes-head-h))}
+.rapier-notes-filters{top:calc(var(--notes-head-live-h,var(--notes-head-h)) + var(--notes-find-live-h,var(--find-bar-h)))}
+.rapier-notes-addsbar__row{flex-wrap:wrap}
+.rapier-notes-addsbar__row .rapier-notes-add{flex:1 1 auto;min-width:max-content;height:auto;padding:6px var(--space-2);white-space:normal;overflow-wrap:anywhere}
+.rapier-notes-filter-row--kinds .rapier-notes-chip{height:auto;padding-block:4px;white-space:normal;overflow-wrap:anywhere;text-align:center}
+.rapier-search-toggle{height:auto;padding-block:4px;white-space:normal;overflow-wrap:anywhere}
+.rapier-notes-settings-first{flex-wrap:wrap}
+.rapier-notes-theme{flex-wrap:wrap}
+.rapier-notes-theme>.theme-switcher__btn{flex:1 1 auto;min-width:38px}
+.rapier-notes-switch{flex-wrap:wrap}
+.rapier-notes-switch .onoff-btn,.rapier-notes-switch--four .onoff-btn{flex:1 1 auto;min-width:min(100%,6.5ch);height:auto;min-height:48px;padding:6px 4px;white-space:normal;line-height:1.1;text-align:center;overflow-wrap:anywhere}
+@container (max-width:280px){.rapier-notes-scroll{--notes-cols:1}.rapier-notes-card{width:var(--notes-card-w,100%)}}
+.rapier-notes-grid {
+	contain: layout style;
+}
+.rapier-notes-grid > .rapier-notes-card[data-notes-box]:not(.rapier-notes-card--held):not(.rapier-notes-card--dragging):not(.rapier-notes-card--pending):not([data-notes-settling]) {
+	content-visibility: auto;
+	height: var(--notes-h, auto);
 }

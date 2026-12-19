@@ -20,7 +20,7 @@ async function frameRGBA(frame, limit) {
 export async function readNativeJXL(bytes, route, {limit = LIMIT, pixels = true, signal} = {}) {
 	if (route === 'decoder') {
 		signal?.throwIfAborted();
-		const decoder = new ImageDecoder({data: bytes, type: 'image/jxl', premultiplyAlpha: 'none'}), stop = () => decoder.close();
+		const decoder = new ImageDecoder({data: bytes, type: 'image/jxl', premultiplyAlpha: 'none'}), stop = () => decoder.close(); decoder.completed?.catch(() => {}); decoder.tracks?.ready?.catch(() => {});
 		signal?.addEventListener('abort', stop, {once: true});
 		try {
 			const {image} = await decoder.decode({completeFramesOnly: true}).catch(refusal);

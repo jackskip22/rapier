@@ -209,3 +209,4 @@ html:not(.rapier-app-inline) .rapier-jxl-view--alone .rapier-jxl-view__pick[data
 #rapier-jxl-panel-archive .rapier-jxl-view__list{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}
 html:has(.rapier-jxl-view--alone) .rapier-video-trim-backdrop a{text-decoration:none}
 @media (max-width:440px){.link-dialog .theme-switcher__btn{padding:0 2px;font-size:11px;letter-spacing:.02em}.link-dialog .theme-switcher__btn:first-child{flex-grow:1.4}}
+#rapier-converter-feedback .pro-sheet__detail a{color:inherit;text-decoration:underline;text-underline-offset:.18em}

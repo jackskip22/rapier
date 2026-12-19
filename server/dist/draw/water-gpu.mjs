@@ -590,10 +590,17 @@ export class WaterGPU {
   this.submit();await this._pace();return true;
  }
  _trimStart(){
-  this._draw('mask',this.mask,this.wet.read,this._parameters(this.mask.w,this.mask.h));
-  const w=this.mask.w,h=this.mask.h,stride=w*4,pitch=Math.ceil(stride/256)*256,buffer=this._buffer(pitch*h,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ);
-  this._command().copyTextureToBuffer({texture:this.mask.texture},{buffer,bytesPerRow:pitch},[w,h]);this.submit();
-  const read=this.maskRead={buffer,w,h,stride,pitch,epoch:this.trimEpoch,state:'pending',due:this.frame+2};
+  const a=this.active;if(!a)return;
+  const mw=this.mask.w,mh=this.mask.h;
+  const x0=clamp(Math.min(Math.floor((a[0]-24)/16),Math.floor((a[0]-1)*mw/this.width)),0,mw);
+  const y0=clamp(Math.min(Math.floor((a[1]-24)/16),Math.floor((a[1]-1)*mh/this.height)),0,mh);
+  const x1=clamp(Math.max(Math.ceil((a[2]+24)/16),Math.ceil((a[2]+1)*mw/this.width)),x0,mw);
+  const y1=clamp(Math.max(Math.ceil((a[3]+24)/16),Math.ceil((a[3]+1)*mh/this.height)),y0,mh);
+  const w=x1-x0,h=y1-y0;if(!w||!h)return;
+  this._draw('mask',this.mask,this.wet.read,this._parameters(mw,mh),[x0,y0,x1,y1]);
+  const stride=w*4,pitch=Math.ceil(stride/256)*256,buffer=this._buffer(pitch*h,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ);
+  this._command().copyTextureToBuffer({texture:this.mask.texture,origin:[x0,y0]},{buffer,bytesPerRow:pitch},[w,h]);this.submit();
+  const read=this.maskRead={buffer,x0,y0,w,h,stride,pitch,epoch:this.trimEpoch,state:'pending',due:this.frame+2};
   read.mapped=buffer.mapAsync(GPUMapMode.READ).then(()=>{read.state='ready';},()=>{read.state='failed';});
  }
  async _trimFinish(){
@@ -603,16 +610,18 @@ export class WaterGPU {
   let pixels=null;
   try{if(read.state==='ready'&&read.epoch===this.trimEpoch&&!this.painting&&this.active){const source=new Uint8Array(read.buffer.getMappedRange());pixels=new Uint8Array(read.stride*read.h);for(let y=0;y<read.h;y++)pixels.set(source.subarray(y*read.pitch,y*read.pitch+read.stride),y*read.stride);}}
   finally{if(read.buffer.mapState==='mapped')read.buffer.unmap();this._dropBuffer(read.buffer);}
-  if(pixels)this._trim(pixels);
+  if(pixels)this._trim(pixels,read);
  }
- _trim(pixels){
+ _trim(pixels,read={x0:0,y0:0,w:this.mask.w,h:this.mask.h}){
   const previous=this.active;if(!previous)return;
   let x0=this.mask.w,y0=this.mask.h,x1=-1,y1=-1;
-  for(let y=0;y<this.mask.h;y++)for(let x=0;x<this.mask.w;x++)if(pixels[(y*this.mask.w+x)*4]){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}
+  for(let y=0;y<read.h;y++)for(let x=0;x<read.w;x++)if(pixels[(y*read.w+x)*4]){const mx=read.x0+x,my=read.y0+y;x0=Math.min(x0,mx);y0=Math.min(y0,my);x1=Math.max(x1,mx);y1=Math.max(y1,my);}
   const next=x1>=0?[Math.max(previous[0],x0*16-24),Math.max(previous[1],y0*16-24),Math.min(previous[2],(x1+1)*16+24),Math.min(previous[3],(y1+1)*16+24)]:null;
   if(next&&next.every((v,i)=>v===previous[i]))return;
-  for(const pair of [this.ink,this.wet])pair.read.forEach((t,i)=>this._copy(t,pair.write[i],previous));
-  if(next&&next[2]>next[0]&&next[3]>next[1])this.active=next;else this.sleep();
+  if(!next||next[2]<=next[0]||next[3]<=next[1]){this.sleep();return;}
+  const retired=[[previous[0],previous[1],previous[2],next[1]],[previous[0],next[3],previous[2],previous[3]],[previous[0],next[1],next[0],next[3]],[next[2],next[1],previous[2],next[3]]].filter(r=>r[2]>r[0]&&r[3]>r[1]);
+  for(const r of retired)for(const pair of [this.ink,this.wet])pair.read.forEach((t,i)=>this._copy(t,pair.write[i],r));
+  this.active=next;
  }
  sleep(){
   this.trimEpoch++;

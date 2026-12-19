@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+export {handSigningLinkToApps, dropSigningLinkFromApps} from './hand-over.mjs';
+
 export {
   SIGNING_PEN_SIZE,
   SIGNING_PEN_OPTIONS,
@@ -42,6 +44,22 @@ export {
   renderMarkdownBasePdf,
   buildSignedMarkdownPdf,
 } from './pdf-writer.mjs';
+
+export {
+  SIGNATURE_KINDS,
+  isSignatureKind,
+  classifySignatureFormat,
+  defaultFilenameForKind,
+  mimeForSignatureFormat,
+  sanitizeSignatureFilename,
+  signedFilenameFor,
+  encodePngRgba,
+  decodePngRgba,
+  renderSignaturePng,
+  parseMarkupTree,
+  inspectSignatureDocument,
+  buildSignedDocument,
+} from './formats.mjs';
 
 export {
   MAX_SIGNING_LINK_LENGTH,
@@ -92,7 +110,6 @@ export {
   ESTIMATED_PUBLIC_RECORD_DB_BYTES,
   APPLE_CLOUDKIT_GUARD_LIMITS,
   APPLE_SIGNING_WORDS,
-  isICloudContentOrigin,
   publicRecordNameForId,
   privateRecordNameForPath,
   ownerTagForSender,
@@ -105,6 +122,9 @@ export {
   submitAppleClientSignature,
   checkAndPickupAppleSignature,
   deleteAppleSigningLink,
+  readICloudRedirect,
+  beginAppleSigningAuth,
+  completeAppleSigningAuth,
 } from './apple.mjs';
 
 export {
@@ -130,3 +150,9 @@ export {
   readCloudflareSignedCopy,
   deleteCloudflareSignedCopy,
 } from './cloudflare.mjs';
+
+export {MAX_PENDING_CHECKS, checkPendingSigning} from './pending.mjs';
+export {listApplePendingLinks} from './apple.mjs';
+export {listMicrosoftPendingLinks} from './microsoft.mjs';
+export {listCloudflarePendingLinks} from './cloudflare.mjs';
+export {handPendingToHost} from './native-check.mjs';

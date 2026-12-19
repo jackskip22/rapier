@@ -8,6 +8,11 @@ import {
 	removeMarkdownSignatureBox,
 } from './box.mjs';
 import {detectMarkdownSignatures, applyDetectedMarkdownBoxes} from './detect.mjs';
+import {
+	isSignatureKind,
+	classifySignatureFormat,
+	defaultFilenameForKind,
+} from './formats.mjs';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', {fatal: true});
@@ -19,7 +24,7 @@ export const SIGNATURE_DAILY_LIMIT_WORDS = 'Daily free signing limit reached. Tr
 export const SIGNATURE_OFFLINE_WORDS = 'Offline. Sends when back online.';
 export const SIGNATURE_PRIVACY_WORDS = 'The signature waits locked on rapier.website for the chosen time and nobody, Rapier included, can read it.';
 export const SIGNATURE_APPLE_PRIVACY_WORDS = 'Your file stays in your iCloud. A locked copy waits up to 7 days until signed, and nobody, Rapier included, can read it.';
-export const SIGNATURE_MICROSOFT_PRIVACY_WORDS = 'Your file stays in your OneDrive. A locked copy waits up to 7 days until signed, and nobody, Rapier included, can read it.';
+export const SIGNATURE_MICROSOFT_PRIVACY_WORDS = 'Your file stays in your OneDrive. The signature is stored encrypted for up to 7 days and is not readable by Rapier or OneDrive.';
 export const SIGNATURE_IPHONE_HOMESCREEN_WORDS = 'Add Rapier to your Home Screen first.';
 
 export const SIGNATURE_EXPIRY_SECONDS = Object.freeze({
@@ -309,14 +314,33 @@ async function unpackEncryptedBinaryEnvelope({key, id, encryptedBytes, maxBytes 
 	return {meta, binaryBytes};
 }
 
-export async function encryptPathwayTwoDocument({key, id, kind, filename, markdown = '', pdfBytes = null, boxes = [], documentSha256}) {
-	if (kind !== 'pdf' && kind !== 'markdown') throw new TypeError('Unsupported Pathway 2 document kind');
+export async function encryptPathwayTwoDocument({
+	key,
+	id,
+	kind,
+	filename,
+	bytes = null,
+	markdown = '',
+	pdfBytes = null,
+	boxes = [],
+	documentSha256,
+}) {
+	const resolvedKind = isSignatureKind(kind) ? kind : classifySignatureFormat(filename);
+	if (!isSignatureKind(resolvedKind)) throw new TypeError('Unsupported Pathway 2 document kind');
+	const rawBytes = bytes != null
+		? (bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))
+		: resolvedKind === 'pdf'
+			? (pdfBytes instanceof Uint8Array ? pdfBytes : new Uint8Array(pdfBytes || 0))
+			: resolvedKind === 'markdown'
+				? encoder.encode(String(markdown || ''))
+				: new Uint8Array(0);
+	const digest = documentSha256 ? String(documentSha256).toLowerCase() : await sha256Hex(rawBytes);
 	const meta = {
 		v: 2,
 		role: 'document',
-		kind,
-		filename: String(filename || (kind === 'pdf' ? 'document.pdf' : 'document.md')).slice(0, 180),
-		documentSha256: String(documentSha256 || '').toLowerCase(),
+		kind: resolvedKind,
+		filename: String(filename || defaultFilenameForKind(resolvedKind)).slice(0, 180),
+		documentSha256: digest,
 		boxes: (boxes || []).map(b => ({
 			id: b.id,
 			label: b.label || '',
@@ -330,37 +354,56 @@ export async function encryptPathwayTwoDocument({key, id, kind, filename, markdo
 			widthPct: b.widthPct ?? 60,
 			offsetPct: b.offsetPct ?? 0,
 		})),
-		...(kind === 'markdown' ? {markdown: String(markdown || '')} : {}),
 	};
 	return packEncryptedBinaryEnvelope({
 		key,
 		id,
 		meta,
-		binaryBytes: kind === 'pdf' ? (pdfBytes || new Uint8Array(0)) : new Uint8Array(0),
+		binaryBytes: rawBytes,
 	});
 }
 
 export async function decryptPathwayTwoDocument({key, id, encryptedBytes}) {
 	const {meta, binaryBytes} = await unpackEncryptedBinaryEnvelope({key, id, encryptedBytes});
-	if (!meta || meta.v !== 2 || meta.role !== 'document' || (meta.kind !== 'pdf' && meta.kind !== 'markdown')) {
+	if (!meta || meta.v !== 2 || meta.role !== 'document' || !isSignatureKind(meta.kind)) {
 		throw Object.assign(new Error('Encrypted document is invalid.'), {code: 'invalid_payload'});
 	}
+	const mdText = meta.kind === 'markdown'
+		? (binaryBytes.byteLength ? decoder.decode(binaryBytes) : String(meta.markdown || ''))
+		: '';
+	const payloadBytes = binaryBytes.byteLength || meta.kind !== 'markdown'
+		? binaryBytes
+		: encoder.encode(mdText);
 	return {
 		kind: meta.kind,
 		filename: meta.filename,
 		documentSha256: meta.documentSha256,
 		boxes: Array.isArray(meta.boxes) ? meta.boxes : [],
-		markdown: meta.kind === 'markdown' ? String(meta.markdown || '') : '',
-		pdfBytes: meta.kind === 'pdf' ? binaryBytes : null,
+		bytes: payloadBytes,
+		markdown: mdText,
+		pdfBytes: meta.kind === 'pdf' ? payloadBytes : null,
 	};
 }
 
-export async function encryptPathwayTwoSignedCopy({key, id, filename, signedAt, documentSha256, boxes, signedPdfBytes}) {
+export async function encryptPathwayTwoSignedCopy({
+	key,
+	id,
+	kind = '',
+	filename,
+	signedAt,
+	documentSha256,
+	boxes,
+	signedBytes = null,
+	signedPdfBytes = null,
+}) {
+	const payload = signedBytes ?? signedPdfBytes;
+	const resolvedKind = isSignatureKind(kind) ? kind : (classifySignatureFormat(filename) || 'pdf');
 	const iso = typeof signedAt === 'number' ? new Date(signedAt).toISOString() : String(signedAt || new Date().toISOString());
 	const meta = {
 		v: 2,
 		role: 'signed',
-		filename: String(filename || 'signed.pdf').slice(0, 180),
+		kind: resolvedKind,
+		filename: String(filename || defaultFilenameForKind(resolvedKind)).slice(0, 180),
 		signedAt: iso,
 		documentSha256: String(documentSha256 || '').toLowerCase(),
 		boxes: (boxes || []).map(b => ({
@@ -369,7 +412,7 @@ export async function encryptPathwayTwoSignedCopy({key, id, filename, signedAt, 
 			strokes: normalizeSignatureStrokes(b.strokes),
 		})),
 	};
-	return packEncryptedBinaryEnvelope({key, id, meta, binaryBytes: signedPdfBytes});
+	return packEncryptedBinaryEnvelope({key, id, meta, binaryBytes: payload});
 }
 
 export async function decryptPathwayTwoSignedCopy({key, id, encryptedBytes}) {
@@ -377,11 +420,14 @@ export async function decryptPathwayTwoSignedCopy({key, id, encryptedBytes}) {
 	if (!meta || meta.v !== 2 || meta.role !== 'signed' || !binaryBytes.byteLength) {
 		throw Object.assign(new Error('Encrypted signed PDF is invalid.'), {code: 'invalid_payload'});
 	}
+	const kind = isSignatureKind(meta.kind) ? meta.kind : (classifySignatureFormat(meta.filename) || 'pdf');
 	return {
+		kind,
 		filename: meta.filename,
 		signedAt: meta.signedAt,
 		documentSha256: meta.documentSha256,
 		boxes: meta.boxes || [],
+		signedBytes: binaryBytes,
 		signedPdfBytes: binaryBytes,
 	};
 }

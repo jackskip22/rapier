@@ -138,7 +138,7 @@ export async function importJoplin(entries, options) {
 	for (const e of named) if (!metadataEntries.has(e) && !matchedResources.has(e) && !(/\.md$/i.test(e.name) && typeof e.text === 'string')) {
 		skipped.push({name: e.name, rootId: e.rootId ?? '', bytes: e.bytes, text: e.text,
 			byteLength: e.bytes?.length ?? new TextEncoder().encode(e.text ?? '').length,
-			attachment: true, why: 'unrecognised attachment retained in source export'});
+			attachment: true, why: 'unrecognized attachment retained in source export'});
 	}
 
 	function folderPath(id, warnings) {

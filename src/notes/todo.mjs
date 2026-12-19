@@ -161,7 +161,12 @@ export function hideBoxes(text, range) {
 		if (owner.line === i) {
 			const ending = /(?:\r\n|\r|\n)$/.exec(pieces[i])?.[0] || '', signature = pieces[i].startsWith('\uFEFF') ? '\uFEFF' : '';
 			pieces[i] = signature + owner.parsed.label + ending;
-		} else if (pieces[i].trim()) pieces[i] = checklistOutdent(pieces[i], owner.indent + 2);
+		} else if (pieces[i].trim()) {
+			const prefix = owner.task[1] + owner.task[2] + owner.task[3] + (/^\][ \t]?/.exec(owner.task[4])?.[0] || ']');
+			let cut = 0;
+			for (const ch of prefix) cut += ch === '\t' ? 4 - cut % 4 : 1;
+			pieces[i] = checklistOutdent(pieces[i], cut);
+		}
 	}
 	return pieces.join('');
 }

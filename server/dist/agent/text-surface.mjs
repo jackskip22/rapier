@@ -1,14 +1,29 @@
 import {htmlAttributes, htmlFence} from '../spec/html-blocks.mjs';
 import {markdownParser, markdownBodyOffset, eachBlockWindow} from '../spec/md-assets.mjs';
 import {diff} from '../packages/rapier-diff/index.mjs';
+import {graphemeStart, graphemeEnd} from './kernel-text.mjs';
 
-const utf8 = new TextEncoder();
-export const textBytes = text => utf8.encode(text).length;
+let measuredText = '', measuredBytes = 0;
+export const textBytes = text => {
+  if (text === measuredText) return measuredBytes;
+  let bytes = text.length;
+  if (/[^\x00-\x7f]/.test(text)) for (let at = 0; at < text.length; at++) {
+    const code = text.charCodeAt(at);
+    if (code < 0x80) continue;
+    if (code < 0x800) bytes += 1;
+    else if ((code & 0xfc00) === 0xd800 && (text.charCodeAt(at + 1) & 0xfc00) === 0xdc00) { bytes += 2; at++; }
+    else bytes += 2;
+  }
+  if (text.length > 65536) { measuredText = text; measuredBytes = bytes; }
+  return bytes;
+};
 export function textHead(text, budget = 32768) {
   if (text.length <= budget && textBytes(text) <= budget) return text;
   let lo = 0, hi = Math.min(text.length, budget);
   while (lo < hi) {const mid = Math.ceil((lo + hi) / 2); if (textBytes(text.slice(0, mid)) <= budget) lo = mid; else hi = mid - 1;}
   if (lo && /[\uD800-\uDBFF]/.test(text[lo - 1])) lo--;
+  const whole = graphemeStart(text, lo);
+  if (whole > 0) lo = whole;
   return text.slice(0, lo);
 }
 function lineNumber(text, end, from = 0, line = 1) {
@@ -84,13 +99,40 @@ function headingOutline(text) {
   }
   return outline;
 }
+const WORDS_ONLY = /^[\p{L}\p{N}\p{M} .,;:'"?!()\/%+-]*$/u;
+function carriedOutline(text) {
+  if (typeof text !== 'string') return undefined;
+  let prior = null;
+  for (const [key, value] of TARGET_CACHE) if (value.hasOutline && Math.abs(key.length - text.length) <= 4096) prior = key;
+  if (prior === null && largeOutline && Math.abs(largeOutline.text.length - text.length) <= 4096) prior = largeOutline.text;
+  if (prior === null) return undefined;
+  const limit = Math.min(prior.length, text.length);
+  let at = 0, tail = 0;
+  while (at < limit && prior.charCodeAt(at) === text.charCodeAt(at)) at++;
+  while (tail < limit - at && prior.charCodeAt(prior.length - 1 - tail) === text.charCodeAt(text.length - 1 - tail)) tail++;
+  if (!WORDS_ONLY.test(prior.slice(at, prior.length - tail)) || !WORDS_ONLY.test(text.slice(at, text.length - tail))) return undefined;
+  const lineStart = prior.lastIndexOf('\n', at - 1) + 1, line = prior.slice(lineStart, at);
+  const markers = /^[ \t]*(?:(?:[-+*>]|\d{1,9}[.)])[ \t]+)*/.exec(line)[0];
+  const paragraph = Math.max(0, prior.lastIndexOf('\n\n', at - 1));
+  if (!/[\p{L}\p{N}]/u.test(line.slice(markers.length)) || /^[<[|$:'"(]|^\*\[/.test(line.slice(markers.length)) ||
+      at < markdownBodyOffset(prior) || /\r(?!\n)/.test(prior) || prior.slice(paragraph, at).includes(']:')) return undefined;
+  const old = prior === largeOutline?.text ? largeOutline.outline : TARGET_CACHE.get(prior).outline, delta = text.length - prior.length;
+  let heading = -1;
+  for (let row = 0; row < old.count && old.starts[row] <= at; row++) heading = row;
+  if (heading >= 0 && old.starts[heading] >= paragraph) return undefined;
+  const moved = value => value >= at ? value + delta : value;
+  const {titles, levels, depths, parents} = old, starts = old.starts.map(moved), ends = old.ends.map(moved);
+  const path = row => {const heading = []; for (let at = row; at >= 0; at = parents[at]) heading.unshift(titles[at]); return heading;};
+  return {titles, levels, depths, parents, starts, ends, path, get count() {return titles.length;},
+    row: row => ({...old.row(row), start: starts[row], end: ends[row]})};
+}
 const TARGET_CACHE = new Map();
 const TARGET_ENTRY_MAX = 2 * 1024 * 1024, TARGET_TOTAL_MAX = 4 * 1024 * 1024, TARGET_ENTRY_MAX_COUNT = 16;
-let targetCacheChars = 0, targetCacheParser = null;
+let targetCacheChars = 0, targetCacheParser = null, largeOutline = null;
 export function textTargets(text) {
   let currentParser = null;
   try { currentParser = markdownParser(); } catch {}
-  if (currentParser !== targetCacheParser) { TARGET_CACHE.clear(); targetCacheChars = 0; targetCacheParser = currentParser; }
+  if (currentParser !== targetCacheParser) { TARGET_CACHE.clear(); targetCacheChars = 0; largeOutline = null; targetCacheParser = currentParser; }
   if (typeof text === 'string' && text.length <= TARGET_ENTRY_MAX) {
     const cached = TARGET_CACHE.get(text);
     if (cached) { TARGET_CACHE.delete(text); TARGET_CACHE.set(text, cached); return cached; }
@@ -98,7 +140,13 @@ export function textTargets(text) {
   let outline, blocks, lines, html;
   const entry = {
     get hasOutline() { return outline !== undefined; },
-    get outline() {return outline ||= headingOutline(text);},
+    get outline() {
+      if (outline) return outline;
+      if (typeof text !== 'string' || text.length <= TARGET_ENTRY_MAX) return outline = carriedOutline(text) || headingOutline(text);
+      outline = largeOutline?.text === text ? largeOutline.outline : carriedOutline(text) || headingOutline(text);
+      largeOutline = {text, outline};
+      return outline;
+    },
     get lines() {return lines ||= lineIndex(text);},
     get html() {return html ||= fencedBlocks(text, false, {htmlOnly: true});},
     get blocks() {
@@ -261,10 +309,9 @@ export function textContext(text, start = 0, end = start, budget = 1800, lineAt 
 }
 export function excerptRow(source, at, length, lines) {
   const line = lines.number(at), lineStart = lines.offset(line - 1), next = source.indexOf('\n', lineStart), lineEnd = next < 0 ? source.length : next;
-  let from = Math.max(lineStart, at - 120), to = Math.min(lineEnd, at + length + 120);
-  const split = pos => pos > 0 && (source.charCodeAt(pos - 1) & 0xfc00) === 0xd800 && (source.charCodeAt(pos) & 0xfc00) === 0xdc00;
-  if (split(from)) from--;
-  if (split(to)) to++;
+  const rawFrom = Math.max(lineStart, at - 120), rawTo = Math.min(lineEnd, at + length + 120);
+  const from = rawFrom <= lineStart ? lineStart : Math.max(lineStart, graphemeStart(source, rawFrom));
+  const to = rawTo >= lineEnd ? lineEnd : Math.min(lineEnd, graphemeEnd(source, rawTo));
   return {line, text: (from > lineStart ? '…' : '') + source.slice(from, to) + (to < lineEnd ? '…' : '')};
 }
 export function exactMatches(text, query, scope = {start: 0, end: text.length}, limit = Infinity) {

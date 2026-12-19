@@ -4,7 +4,7 @@ import {constants} from 'node:fs';
 import {join, dirname, basename, resolve, relative, sep} from 'node:path';
 import {createHash, randomBytes} from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
-import {RapierDocument, RapierBudget, readWorkspaceState} from '../mcp/worker.mjs';
+import {RapierDocument, RapierBudget, readWorkspaceState, recordKeys} from '../mcp/worker.mjs';
 
 const utf8 = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true});
 const NOFOLLOW = constants.O_NOFOLLOW || 0;
@@ -70,8 +70,8 @@ function workspaceState(record) {
   if (!head) return null;
   if (!Number.isSafeInteger(head.parts) || head.parts < 1) throw refusal('STATE_DAMAGED','A workspace state is incomplete.',503);
   let packed='';
-  for(let index=0;index<head.parts;index++) {
-    const part=values.get('state:'+index);
+  for(const key of recordKeys(head,'state:')) {
+    const part=values.get(key);
     if(typeof part !== 'string') throw refusal('STATE_DAMAGED','A workspace state is incomplete.',503);
     packed+=part;
   }

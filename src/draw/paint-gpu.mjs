@@ -77,7 +77,6 @@ fn mixPigment(a: vec3f, b: vec3f, tIn: f32) -> vec3f {
 		da += ka.y * d; db += kb.y * d; dm += reflOf(ka.x * u + kb.x * conc) * d;
 	}
 	let km = clamp(dm + (a - da) * u + (b - db) * conc, vec3f(0.0), vec3f(1.0));
-	if (length(mixOklab(km).yz) >= ${(0.9 * 1.002).toFixed(6)} * max(length(mixOklab(a).yz), length(mixOklab(b).yz))) { return km; }
 	return mixRescue(km, mixAdd(mixState(a), mixState(b), t));
 }
 `;
@@ -372,9 +371,15 @@ fn pickupFor(d: Dab, local: u32) {
 	if ((d.flags & F_UPDATE) != 0u) {
 		var prev: vec4f;
 		if ((d.flags & F_RESAMPLE) != 0u) {
-			if ((d.lim > 0.0 && sample.a < d.lim) || (d.lim < 0.0 && sample.a > -d.lim)) { skip = true; }
-			else { state[B + 4u] = sample.r; state[B + 5u] = sample.g; state[B + 6u] = sample.b; state[B + 7u] = sample.a; }
-			prev = sample;
+			if ((d.lim > 0.0 && sample.a < d.lim) || (d.lim < 0.0 && sample.a > -d.lim)) {
+				if (d.lim > 0.0 && d.smudge > 0.0 && state[B + 3u] > 0.01) {
+					state[B + 7u] = 0.0;
+					prev = vec4f(state[B], state[B + 1u], state[B + 2u], 0.0);
+				} else { skip = true; }
+			} else {
+				state[B + 4u] = sample.r; state[B + 5u] = sample.g; state[B + 6u] = sample.b; state[B + 7u] = sample.a;
+				prev = sample;
+			}
 		} else { prev = vec4f(state[B + 4u], state[B + 5u], state[B + 6u], state[B + 7u]); }
 		if (!skip) {
 			let smudge = vec4f(state[B], state[B + 1u], state[B + 2u], state[B + 3u]);
@@ -383,7 +388,7 @@ fn pickupFor(d: Dab, local: u32) {
 				let facOld = d.update; let facNew = (1.0 - d.update) * prev.a;
 				next = vec4f(facOld * smudge.rgb + facNew * prev.rgb, clamp(facOld * smudge.a + facNew, 0.0, 1.0));
 			} else if (prev.a > 0.01) { next = mixColors(smudge, prev, d.update, d.paint); }
-			else { next = vec4f(smudge.rgb, (smudge.a + prev.a) / 2.0); }
+			else { next = vec4f(smudge.rgb, smudge.a * d.update + prev.a * (1.0 - d.update)); }
 			state[B] = next.r; state[B + 1u] = next.g; state[B + 2u] = next.b; state[B + 3u] = next.a;
 		}
 	}
@@ -818,12 +823,19 @@ fn packDisplay(@builtin(global_invocation_id) g: vec3u) {
 		var straight = clamp(D.rgb / D.a, vec3f(0.0), vec3f(1.0));
 		let x = box.x0 + g.x; let y = box.y0 + g.y;
 		if (box.relief != 0u && reliefWord(y * info.width + x) != 0u && x >= 1u && y >= 1u && x + 2u <= info.width && y + 2u <= info.height) {
+			let rawV = f32(reliefWord(y * info.width + x)) / 255.0;
 			let h = reliefAt(x, y);
 			if (h > 0.0) {
+				let L = vec3f(${RAPIER_LIGHT.join(', ')});
+				let Hh = normalize(L + vec3f(0.0, 0.0, 1.0));
 				let n = vec3f(reliefAt(x - 1u, y) - reliefAt(x + 1u, y), reliefAt(x, y - 1u) - reliefAt(x, y + 1u), 0.16);
-				let dt = dot(n, vec3f(${RAPIER_LIGHT.join(', ')})) / length(n);
-				var spec = 0.0; if (dt > 0.0) { spec = ${RAPIER_GLOSS.toFixed(4)} * pow(dt, 12.0) * min(1.0, h * 2.0); }
-				straight = clamp(straight * (1.0 + ${RAPIER_RELIEF.toFixed(4)} * dt) + vec3f(spec), vec3f(0.0), vec3f(1.0));
+				let invLen = 1.0 / length(n);
+				let dt = dot(n, L) * invLen;
+				let ndh = max(0.0, dot(n, Hh) * invLen);
+				let ridge = min(1.0, (n.x * n.x + n.y * n.y) * 28.0);
+				let lit = clamp(1.0 + ${RAPIER_RELIEF.toFixed(4)} * (dt - L.z), 0.58, 1.22);
+				var spec = 0.0; if (ndh > 0.0) { spec = ${RAPIER_GLOSS.toFixed(4)} * min(1.0, rawV * rawV * 3.2) * ridge * pow(ndh, 48.0); }
+				straight = clamp(straight * lit + vec3f(spec) * (vec3f(0.78) + 0.22 * straight), vec3f(0.0), vec3f(1.0));
 			}
 		}
 		let c = round(pow(straight, vec3f(1.0 / 2.2)) * 255.0);
@@ -1379,7 +1391,7 @@ export class GpuPaintSurface {
 			pw = Math.max(0, px1 - px0 + 1); ph = Math.max(0, py1 - py0 + 1);
 		}
 		if (d.bite > 0) this._toothFor(x0, y0, x1, y1);
-		if (this.count >= MAX_BATCH || this.splits >= MAX_RUNS - 32) { if (d.flags & DAB.REF) throw new Error('A hair outlived its colour record'); this.flush(); }
+		if (this.count >= MAX_BATCH || this.splits >= MAX_RUNS - 32) { if (d.flags & DAB.REF) throw new Error('A hair outlived its color record'); this.flush(); }
 		if (d.flags & (DAB.OP | DAB.HOLD_STEP | DAB.UPDATE | DAB.RESAMPLE)) this.splits = (this.splits || 0) + 1;
 		const i = this.count++, o = i * DAB_STRIDE / 4, F = this.batchF, U = this.batchU, I = this.batchI;
 		let aspect = d.aspect; if (!(aspect >= 1)) aspect = 1;

@@ -925,7 +925,7 @@ function productCard(product, held, device = '') {
 	const price = proPriceWords(product, held?.price);
 	const bound = isDeviceProduct(product);
 	const label = `buy${price ? ' for ' + htmlEscape(price) : ''}`;
-	const buy = !held?.url ? '<p class="soon">Buying opens soon.</p>'
+	const buy = !held?.url ? ''
 		: !bound ? `<a class="buy" href="${htmlEscape(held.url)}">${label}</a>`
 		: device ? `<a class="buy" href="${htmlEscape(deviceBuyUrl(held.url, device))}">${label}</a>`
 		: `<p class="soon">${htmlEscape('To buy, press Buy in ' + p.app + ' on the computer it is for.')}</p>`;

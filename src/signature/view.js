@@ -5,6 +5,10 @@
 	const PDF_ZOOM_MIN = 1, PDF_ZOOM_MAX = 4;
 	const PICK_ACCEPT = '.pdf,.docx,.dotx,.md,.markdown,.txt,.html,.htm,.xhtml,.textpack,.ora,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/markdown,text/plain,text/html';
 	const QUEUE_STORAGE_KEY = 'rapier-signature-offline-queue-v1';
+	const APPLE_AUTH_STORAGE_KEY = 'rapier:signature:icloud';
+	const APPLE_SIGNIN_MARK_KEY = 'rapier:icloud-signature';
+	const APPLE_SIGNIN_RETURN_KEY = 'rapier:icloud-signature:return';
+	let ownAppleSession = null;
 	let view = null;
 	let optionsIsReopen = false;
 	let plainRelay = null;
@@ -54,10 +58,16 @@
 	const todayIso = () => new Date().toISOString().slice(0, 10);
 	const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 	const runtime = () => globalThis.RapierSignatureRuntime;
+	const appleCloudKitFetch = () => (globalThis._rapierPlatform || globalThis.RapierPlatform)?.host?.icloudFetch || null;
+	const windowsAppleSignIn = () => (globalThis._rapierPlatform || globalThis.RapierPlatform)?.host?.icloudSignIn || null;
+	const windowsAppleTarget = () => (globalThis._rapierPlatform || globalThis.RapierPlatform)?.host?.icloudTarget || null;
 	const CLOUDFLARE_SENDING = false;
-	const MICROSOFT_SENDING = false;
+	const MICROSOFT_SENDING = true;
 	const cloneStrokes = strokes => (strokes || []).map(s => s.map(p => p.slice()));
 	const isBrowserOffline = () => globalThis.__rapierForceOffline === true;
+	const isPageMode = m => m === 'pdf' || m === 'ora';
+	const isDocMode = m => m === 'markdown' || m === 'document';
+	const isStageMode = m => isPageMode(m) || isDocMode(m);
 
 	function strokeBounds(strokes, margin = 3) {
 		let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -89,19 +99,20 @@
 	function fitStrokesToBox(padStrokes, box, mode) {
 		const bounds = strokeBounds(padStrokes, 3);
 		if (!bounds) return [];
-		if (mode === 'pdf') syncPdfBoxViewSize(box);
+		const pageLike = isPageMode(mode);
+		if (pageLike) syncPdfBoxViewSize(box);
 		const viewW = box.viewW || 320;
 		const viewH = box.viewH || 110;
-		const padX = mode === 'pdf' ? Math.max(6, Math.round(viewW * 0.03)) : 16;
-		const padTop = mode === 'pdf' ? 6 : 8;
-		const padBottom = mode === 'pdf' ? 10 : 24;
+		const padX = pageLike ? Math.max(6, Math.round(viewW * 0.03)) : 16;
+		const padTop = pageLike ? 6 : 8;
+		const padBottom = pageLike ? 10 : 24;
 		const destW = Math.max(24, viewW - padX * 2);
 		const destH = Math.max(20, viewH - padTop - padBottom);
 		const effW = Math.max(bounds.width, 64);
 		const effH = Math.max(bounds.height, 33);
 		const scale = Math.min(destW / effW, destH / effH);
-		const alignX = mode === 'pdf' ? 0.12 : 0.05;
-		const alignY = mode === 'pdf' ? 0.85 : 0.92;
+		const alignX = pageLike ? 0.12 : 0.05;
+		const alignY = pageLike ? 0.85 : 0.92;
 		const offsetX = padX + Math.max(0, destW - bounds.width * scale) * alignX;
 		const offsetY = padTop + Math.max(0, destH - bounds.height * scale) * alignY;
 		return padStrokes.map(stroke => stroke.map(pt => {
@@ -172,8 +183,9 @@
 		return fetch(target.href, init);
 	}
 
-	async function triggerPdfDownload(outName, signedBytes) {
-		const blob = new Blob([signedBytes], {type: 'application/pdf'});
+	async function triggerPdfDownload(outName, signedBytes, kind = '') {
+		const mime = runtime()?.mimeForSignatureFormat?.(outName, kind) || 'application/pdf';
+		const blob = new Blob([signedBytes], {type: mime});
 		const exportFile = globalThis.RapierPlatform?.files?.exportArtifact;
 		if (typeof exportFile === 'function') {
 			const raw = await exportFile(blob, outName);
@@ -201,20 +213,21 @@
 		return true;
 	}
 
-	async function saveOrSharePdf(outName, signedBytes) {
-		const blob = new Blob([signedBytes], {type: 'application/pdf'});
+	async function saveOrSharePdf(outName, signedBytes, kind = '') {
+		const mime = runtime()?.mimeForSignatureFormat?.(outName, kind) || 'application/pdf';
+		const blob = new Blob([signedBytes], {type: mime});
 		const platform = globalThis._rapierPlatform || globalThis.RapierPlatform;
 		let shared = false;
 		if (platform?.host?.canShare && typeof platform.host.share === 'function') {
 			try {
-				shared = await platform.host.share(blob, outName, 'application/pdf') === true;
+				shared = await platform.host.share(blob, outName, mime) === true;
 			} catch (err) {
 				if (err?.name === 'AbortError') shared = true;
 			}
 		} else if (platform?.environment?.allowsWebShareFallback === true &&
 			navigator.share && navigator.canShare && typeof File !== 'undefined') {
 			try {
-				const file = new File([blob], outName, {type: 'application/pdf'});
+				const file = new File([blob], outName, {type: mime});
 				if (navigator.canShare({files: [file]}) && navigator.userActivation?.isActive !== false) {
 					await navigator.share({files: [file], title: outName});
 					shared = true;
@@ -322,6 +335,8 @@
 		return deliveredCurrent;
 	}
 
+	const SIGNING_CHECK_NAMES = Object.freeze({android: 'Android', windows: 'Windows', ios: 'iPhone and iPad'});
+
 	function buildLinksOutputBox() {
 		const wrap = make('div', 'rapier-signature-links');
 		wrap.hidden = true;
@@ -336,7 +351,9 @@
 		clientCopy.type = 'button';
 		clientCopy.dataset.action = 'copy-signing-link';
 		clientActions.append(clientCopy);
-		clientCard.append(clientTitle, clientUrl, clientActions);
+		const clientLock = make('p', 'rapier-signature-note', 'Anyone with this link can open the document until it expires.');
+		clientLock.dataset.role = 'link-lock-note';
+		clientCard.append(clientTitle, clientUrl, clientActions, clientLock);
 
 		const statusCard = make('div', 'rapier-signature-link-card');
 		const statusTitle = make('div', 'rapier-signature-link-title', 'KEEP THIS TO SEE WHEN IT IS SIGNED');
@@ -351,7 +368,10 @@
 		statusOpen.type = 'button';
 		statusOpen.dataset.action = 'open-status-link';
 		statusActions.append(statusCopy, statusOpen);
-		statusCard.append(statusTitle, statusUrl, statusActions);
+		const statusCheck = make('p', 'rapier-signature-note');
+		statusCheck.dataset.role = 'signing-check-line';
+		statusCheck.hidden = true;
+		statusCard.append(statusTitle, statusUrl, statusActions, statusCheck);
 
 		wrap.append(clientCard, statusCard);
 
@@ -377,6 +397,9 @@
 				clientUrl.textContent = clientLink;
 				statusUrl.textContent = statusLink;
 				wrap.hidden = !clientLink;
+				const apps = (globalThis.RapierProducts?.SIGNING_CHECK_APPS || []).map(app => SIGNING_CHECK_NAMES[app]).filter(Boolean);
+				statusCheck.hidden = !apps.length;
+				statusCheck.textContent = apps.length ? 'Install Rapier for ' + apps.join(' or ') + ' and sign in the same way to be told when it is signed.' : '';
 			},
 			clear() {
 				currentClient = '';
@@ -619,6 +642,8 @@
 			linkSession: null,
 			clientDoneId: '',
 			markdown: '',
+			docKind: 'markdown',
+			rawBytes: null,
 			docName: 'document.md',
 			boxes: [],
 			textBoxes: [],
@@ -663,7 +688,7 @@
 		statusAppleSignInBtn.addEventListener('click', () => void handleStatusAppleSignIn());
 		statusMicrosoftSignInBtn.addEventListener('click', () => void handleStatusSignIn('onedrive'));
 		statusDownloadBtn.addEventListener('click', () => {
-			if (state.lastSavedPdf) triggerPdfDownload(state.lastSavedPdf.name, state.lastSavedPdf.bytes);
+			if (state.lastSavedPdf) triggerPdfDownload(state.lastSavedPdf.name, state.lastSavedPdf.bytes, state.lastSavedPdf.kind || '');
 		});
 		statusRefreshBtn.addEventListener('click', () => void refreshStatusLink());
 		statusDeleteBtn.addEventListener('click', () => void deleteStatusLink());
@@ -756,7 +781,7 @@
 				event.preventDefault();
 				closeView();
 			} else if ((event.key === 'Delete' || event.key === 'Backspace') && !state.pad && state.flow !== 'client-link' &&
-				(state.mode === 'markdown' || state.mode === 'pdf') && !document.activeElement?.matches?.('input, textarea')) {
+				isStageMode(state.mode) && !document.activeElement?.matches?.('input, textarea')) {
 				const focused = document.activeElement?.classList?.contains('rapier-signature-box') ? document.activeElement : null;
 				const boxId = focused?.dataset.boxId || state.activeId;
 				const target = boxId ? state.boxes.find(b => b.id === boxId) : null;
@@ -771,14 +796,14 @@
 
 	function stageZoomHost(state = view) {
 		if (!state) return null;
-		if (state.mode === 'pdf') return state.pagesHost;
-		if (state.mode === 'markdown') return state.docHost;
+		if (isPageMode(state.mode)) return state.pagesHost;
+		if (isDocMode(state.mode)) return state.docHost;
 		return null;
 	}
 
 	function applyStageZoomLayout(state, host, finalZoom) {
 		const baseW = state.pdfBaseWidth || host.getBoundingClientRect().width || 390;
-		if (state.mode === 'pdf') {
+		if (isPageMode(state.mode)) {
 			if (finalZoom === 1) {
 				host.style.width = '';
 				delete host.dataset.zoomed;
@@ -858,7 +883,7 @@
 				pinch.mid0 = f;
 				pinch.targetZoom = pinch.startZoom;
 				pinch.phase = 'zooming';
-				const cssScale = state.mode === 'markdown' ? pinch.startZoom : 1;
+				const cssScale = isDocMode(state.mode) ? pinch.startZoom : 1;
 				host.style.transformOrigin = ((f.x - rect0.left) / cssScale) + 'px ' + ((f.y - rect0.top) / cssScale) + 'px';
 				host.style.willChange = 'transform';
 			}
@@ -866,7 +891,7 @@
 			if (event.cancelable) event.preventDefault();
 			const targetZoom = clamp(pinch.startZoom * (f.span / pinch.span0), PDF_ZOOM_MIN, PDF_ZOOM_MAX);
 			const scale = targetZoom / pinch.startZoom;
-			const cssScale = state.mode === 'markdown' ? pinch.startZoom : 1;
+			const cssScale = isDocMode(state.mode) ? pinch.startZoom : 1;
 			const dx = (f.x - pinch.mid0.x) / cssScale;
 			const dy = (f.y - pinch.mid0.y) / cssScale;
 			pinch.targetZoom = targetZoom;
@@ -998,9 +1023,9 @@
 		self.empty.hidden = mode !== 'empty';
 		if (mode !== 'empty') { self.sendPanel.hidden = true; self.sendSourcePanel.hidden = true; self.choices.hidden = false; }
 		self.compose.hidden = mode !== 'compose';
-		self.stage.hidden = !(mode === 'markdown' || mode === 'pdf');
+		self.stage.hidden = !isStageMode(mode);
 		self.statusWrap.hidden = mode !== 'status';
-		self.doneWrap.hidden = !(mode === 'markdown' || mode === 'pdf');
+		self.doneWrap.hidden = !isStageMode(mode);
 		self.p2Dock.hidden = flow !== 'pathway2';
 		updateTopBar();
 		if (!self.open) {
@@ -1101,6 +1126,7 @@
 		const compact = await rt.compactMarkdownForLink(self.editor.value);
 		self.editor.value = compact;
 		self.fromCompose = true;
+		self.rawBytes = null;
 		await openMarkdown({markdown: compact, flow: 'pathway2'});
 	}
 
@@ -1135,11 +1161,138 @@
 		showSendStep(await senderSignedIn().catch(() => false) ? 'source' : 'signin');
 		return self;
 	}
+	function loadOwnAppleSession() {
+		if (ownAppleSession) {
+			if (Number(ownAppleSession.expiresAt) > Date.now()) return ownAppleSession;
+			ownAppleSession = null;
+		}
+		try {
+			const raw = localStorage.getItem(APPLE_AUTH_STORAGE_KEY);
+			if (!raw) return null;
+			const parsed = JSON.parse(raw);
+			if (!parsed?.webAuthToken || !parsed?.apiToken || !parsed?.containerId || Number(parsed.expiresAt) <= Date.now()) {
+				localStorage.removeItem(APPLE_AUTH_STORAGE_KEY);
+				return null;
+			}
+			ownAppleSession = parsed;
+			return ownAppleSession;
+		} catch (_) {
+			return null;
+		}
+	}
+
+	function saveOwnAppleSession(next) {
+		ownAppleSession = next;
+		try {
+			if (!next) localStorage.removeItem(APPLE_AUTH_STORAGE_KEY);
+			else localStorage.setItem(APPLE_AUTH_STORAGE_KEY, JSON.stringify(next));
+		} catch (_) {}
+	}
+
+	function readOwnAppleTarget() {
+		const cur = loadOwnAppleSession();
+		if (!cur) return null;
+		return {
+			__ownSigningApple: true,
+			provider: 'icloud',
+			containerId: cur.containerId,
+			apiToken: cur.apiToken,
+			environment: cur.environment || 'production',
+			get webAuthToken() { return ownAppleSession?.webAuthToken || cur.webAuthToken; },
+			userRecordName: cur.userRecordName || '',
+			async rotateWebAuthToken(nextToken) {
+				if (!nextToken || typeof nextToken !== 'string') return;
+				const base = loadOwnAppleSession() || cur;
+				saveOwnAppleSession({
+					...base,
+					webAuthToken: nextToken,
+					expiresAt: Date.now() + 14 * 24 * 60 * 60 * 1000,
+				});
+			},
+		};
+	}
+
+	async function startAppleSigningSignIn(returnContext = {step: 'source', hash: ''}) {
+		const existing = await resolveICloudTarget().catch(() => null);
+		if (existing?.apiToken && existing?.webAuthToken) return true;
+		const started = await runtime().beginAppleSigningAuth();
+		sessionStorage.setItem(APPLE_SIGNIN_MARK_KEY, String(Date.now()));
+		try { sessionStorage.setItem(APPLE_SIGNIN_RETURN_KEY, JSON.stringify(returnContext)); } catch (_) {}
+		location.assign(started.url);
+		return false;
+	}
+
+	function readBirthAppleRedirect() {
+		const birth = globalThis.RapierReturnAtBirth;
+		const search = String(birth ? birth.search : (location.search || ''));
+		const hash = String(birth ? birth.hash : (location.hash || ''));
+		const combined = (search ? search.replace(/^\?/, '') : '') + (hash ? (search ? '&' : '') + hash.replace(/^#/, '') : '');
+		if (!/(?:^|&)(?:ckSession|ckWebAuthToken|ckError)=/.test(combined)) return null;
+		if (!birth) {
+			try {
+				const kept = search.replace(/^\?/, '').split('&').filter(part => part && !/^(?:ckSession|ckWebAuthToken|ckError)=/.test(part)).join('&');
+				history.replaceState(history.state, '', location.pathname + (kept ? '?' + kept : ''));
+			} catch (_) {}
+		}
+		return '?' + combined;
+	}
+
+	async function consumeAppleSigningReturn(rawRedirect) {
+		let returnCtx = {step: 'source', hash: ''};
+		try {
+			sessionStorage.removeItem(APPLE_SIGNIN_MARK_KEY);
+			const saved = sessionStorage.getItem(APPLE_SIGNIN_RETURN_KEY);
+			sessionStorage.removeItem(APPLE_SIGNIN_RETURN_KEY);
+			if (saved) returnCtx = JSON.parse(saved) || returnCtx;
+		} catch (_) {}
+		const self = ensureShell();
+		self.p2PreferredProvider = 'icloud';
+		if (returnCtx.step !== 'status') {
+			showSurface('empty');
+			showSendStep('signin');
+		}
+		try {
+			const session = await runtime().completeAppleSigningAuth(rawRedirect);
+			saveOwnAppleSession(session);
+			if (returnCtx.step === 'status' && returnCtx.hash) {
+				try { history.replaceState(history.state, '', location.pathname + location.search + returnCtx.hash); } catch (_) {}
+				await openFromLocationHash(returnCtx.hash);
+				return true;
+			}
+			showSurface('empty');
+			showSendStep('source');
+			return true;
+		} catch (err) {
+			const words = _rapierErrorWords(err, 'Could not sign in with Apple.');
+			if (returnCtx.step === 'status' && returnCtx.hash) {
+				try { history.replaceState(history.state, '', location.pathname + location.search + returnCtx.hash); } catch (_) {}
+				await openFromLocationHash(returnCtx.hash);
+				self.statusAlert.textContent = words;
+				self.statusAlert.hidden = false;
+				return false;
+			}
+			showSurface('empty');
+			showSendStep('signin');
+			showToast(words);
+			return false;
+		}
+	}
+
 	async function handleSendSignIn(provider) {
 		const self = ensureShell();
 		self.p2PreferredProvider = provider;
 		const done = async () => { if (await senderSignedIn().catch(() => false)) showSendStep('source'); };
-		if ((provider === 'icloud' && globalThis.__rapierSignatureICloudTarget) || (provider === 'onedrive' && globalThis.__rapierSignatureOneDriveTarget)) { await done(); return; }
+		if (provider === 'icloud') {
+			if (globalThis.__rapierSignatureICloudTarget) { await done(); return; }
+			if (windowsAppleSignIn()) { try { await windowsAppleSignIn()(); } catch (_) {} await done(); return; }
+			try {
+				if (await startAppleSigningSignIn({step: 'source', hash: ''})) await done();
+			} catch (err) {
+				showToast(_rapierErrorWords(err, 'Could not sign in with Apple.'));
+			}
+			return;
+		}
+		if (provider === 'onedrive' && globalThis.__rapierSignatureOneDriveTarget) { await done(); return; }
 		await openSyncOverlayAndWait({provider}, done);
 		await done();
 	}
@@ -1165,13 +1318,19 @@
 				? await globalThis.__rapierSignatureICloudTarget()
 				: globalThis.__rapierSignatureICloudTarget;
 		}
-		if (typeof _rapierNotesSyncUi === 'undefined' && typeof _rapierPartReady === 'function') {
-			await _rapierPartReady('notes', 'Sync');
+		if (windowsAppleTarget()) {
+			const nativeTarget = await windowsAppleTarget()();
+			if (nativeTarget?.apiToken && nativeTarget?.webAuthToken) return nativeTarget;
+		}
+		if (typeof _rapierNotesSyncUi === 'undefined' && typeof _rapierPartReady === 'function' &&
+				(typeof _rapierPartAvailable !== 'function' || _rapierPartAvailable('notes'))) {
+			await _rapierPartReady('notes', 'Sync').catch(() => false);
 		}
 		if (typeof _rapierNotesSyncUi?.icloudSignatureTarget === 'function') {
-			return await _rapierNotesSyncUi.icloudSignatureTarget();
+			const syncTarget = await _rapierNotesSyncUi.icloudSignatureTarget();
+			if (syncTarget?.apiToken && syncTarget?.webAuthToken) return syncTarget;
 		}
-		return null;
+		return readOwnAppleTarget();
 	}
 
 	async function resolveOneDriveTarget() {
@@ -1230,6 +1389,7 @@
 		else if (msOk) provider = 'onedrive';
 		else if (cfOk) provider = 'cloudflare';
 		applyPathwayTwoProviderUi(provider);
+		void keepSigningLinksOnWindows();
 	}
 
 	async function openSyncOverlayAndWait(openOpts, onClose) {
@@ -1254,7 +1414,24 @@
 
 	async function handlePathwayTwoSignIn(provider = 'cloudflare') {
 		if (view) view.p2PreferredProvider = provider;
-		if ((provider === 'icloud' && globalThis.__rapierSignatureICloudTarget) || (provider === 'onedrive' && globalThis.__rapierSignatureOneDriveTarget)) {
+		if (provider === 'icloud') {
+			if (globalThis.__rapierSignatureICloudTarget) {
+				await refreshPathwayTwoAuthState();
+				return;
+			}
+			try {
+				if (await startAppleSigningSignIn({step: 'source', hash: ''})) await refreshPathwayTwoAuthState();
+			} catch (err) {
+				if (view?.p2Alert) setComposeAlert(view.p2Alert, _rapierErrorWords(err, 'Could not sign in with Apple.'));
+			}
+			return;
+		}
+		if (provider === 'onedrive' && globalThis.__rapierSignatureOneDriveTarget) {
+			await refreshPathwayTwoAuthState();
+			return;
+		}
+		if (provider === 'icloud' && windowsAppleSignIn()) {
+			try { await windowsAppleSignIn()(); } catch (err) { if (view?.p2Alert) setComposeAlert(view.p2Alert, err?.message || 'Apple sign-in was not completed.'); }
 			await refreshPathwayTwoAuthState();
 			return;
 		}
@@ -1281,6 +1458,7 @@
 	async function handleStatusSignIn(provider) {
 		const globalTarget = provider === 'onedrive' ? globalThis.__rapierSignatureOneDriveTarget : globalThis.__rapierSignatureICloudTarget;
 		if (globalTarget) { await refreshStatusLink(); return; }
+		if (provider === 'icloud' && windowsAppleSignIn()) { try { await windowsAppleSignIn()(); } catch (_) {} await refreshStatusLink(); return; }
 		await openSyncOverlayAndWait({provider}, refreshStatusLink);
 		await refreshStatusLink();
 	}
@@ -1289,8 +1467,18 @@
 			await refreshStatusLink();
 			return;
 		}
-		await openSyncOverlayAndWait({provider: 'icloud'}, refreshStatusLink);
-		await refreshStatusLink();
+		if (windowsAppleSignIn()) {
+			try { await windowsAppleSignIn()(); } catch (_) {}
+			await refreshStatusLink();
+			return;
+		}
+		try {
+			if (await startAppleSigningSignIn({step: 'status', hash: String(location.hash || '')})) await refreshStatusLink();
+		} catch (err) {
+			const self = ensureShell();
+			self.statusAlert.textContent = _rapierErrorWords(err, 'Could not sign in with Apple.');
+			self.statusAlert.hidden = false;
+		}
 	}
 
 	async function handleMakePathwayTwoLink() {
@@ -1318,43 +1506,57 @@
 			}
 			self.p2MakeBtn.disabled = true;
 			try {
-				const isPdf = self.mode === 'pdf' && self.pdfBytes;
-				const filename = isPdf ? (self.pdfName || 'document.pdf') : (self.docName || 'document.md');
+				const pageLike = isPageMode(self.mode);
+				const kind = self.fromCompose
+					? 'markdown'
+					: (self.docKind || rt.classifySignatureFormat(pageLike ? self.pdfName : self.docName) || 'pdf');
+				const filename = pageLike
+					? (self.pdfName || rt.defaultFilenameForKind(kind))
+					: (self.docName || rt.defaultFilenameForKind(kind));
+				const payloadBytes = self.fromCompose || !self.rawBytes
+					? (pageLike
+						? self.pdfBytes
+						: encoder.encode(await rt.compactMarkdownForLink(await syncCurrentMarkdownBoxes(self.markdown), self.boxes)))
+					: self.rawBytes;
+				const serializedBoxes = pageLike
+					? self.boxes.map(b => ({
+						id: b.id,
+						label: b.label || '',
+						pageIndex: b.pageIndex ?? 0,
+						x: b.xPt,
+						y: b.yPt,
+						width: b.wPt,
+						height: b.hPt,
+						viewW: b.viewW,
+						viewH: b.viewH,
+					}))
+					: self.boxes.map(b => ({
+						id: b.id,
+						label: b.label || '',
+						viewW: b.viewW,
+						viewH: b.viewH,
+						widthPct: b.widthPct ?? 60,
+						offsetPct: b.offsetPct ?? 0,
+					}));
 				const ttlSeconds = isMs ? rt.MAX_MICROSOFT_TTL_SECONDS : rt.MAX_APPLE_TTL_SECONDS;
-				const compactMd = isPdf ? '' : await rt.compactMarkdownForLink(await syncCurrentMarkdownBoxes(self.markdown), self.boxes);
 				const out = await (isMs ? rt.sendMicrosoftSigningLink : rt.sendAppleSigningLink)({
 					target: appleTarget,
 					...(isMs ? {shareToken} : {}),
-					kind: isPdf ? 'pdf' : 'markdown',
+					kind,
 					filename,
-					pdfBytes: isPdf ? self.pdfBytes : null,
-					markdown: compactMd,
-					boxes: isPdf
-						? self.boxes.map(b => ({
-							id: b.id,
-							label: b.label || '',
-							pageIndex: b.pageIndex,
-							x: b.xPt,
-							y: b.yPt,
-							width: b.wPt,
-							height: b.hPt,
-							viewW: b.viewW,
-							viewH: b.viewH,
-						}))
-						: self.boxes.map(b => ({
-							id: b.id,
-							label: b.label || '',
-							viewW: b.viewW,
-							viewH: b.viewH,
-							widthPct: b.widthPct ?? 60,
-							offsetPct: b.offsetPct ?? 0,
-						})),
+					bytes: payloadBytes,
+					boxes: serializedBoxes,
 					ttlSeconds,
-					pushSubscription: null,
 					baseUrl: currentSignaturePageUrl(),
+					...(!isMs && appleCloudKitFetch() ? {fetch: appleCloudKitFetch()} : {}),
 				});
 				self.p2Links.setLinks(out.clientLink, out.statusLink);
+				void rt.handSigningLinkToApps?.({id: out.id, provider: isMs ? 'onedrive' : 'icloud', senderToken: out.senderToken, filename, expiresAt: out.expiresAt});
 			} catch (err) {
+				if (!isMs && appleTarget?.__ownSigningApple && err?.code === 'auth') {
+					saveOwnAppleSession(null);
+					await refreshPathwayTwoAuthState();
+				}
 				setComposeAlert(self.p2Alert, err?.message || (isMs ? 'Could not make the signing link in your OneDrive.' : 'Could not publish locked signing copy to iCloud.'));
 			} finally {
 				self.p2MakeBtn.disabled = false;
@@ -1370,51 +1572,49 @@
 		self.p2MakeBtn.disabled = true;
 		try {
 			const workerOrigin = new URL(target.endpoint).origin;
-			const isPdf = self.mode === 'pdf' && self.pdfBytes;
-			const filename = isPdf ? (self.pdfName || 'document.pdf') : (self.docName || 'document.md');
+			const pageLike = isPageMode(self.mode);
+			const kind = self.fromCompose
+				? 'markdown'
+				: (self.docKind || rt.classifySignatureFormat(pageLike ? self.pdfName : self.docName) || 'pdf');
+			const filename = pageLike
+				? (self.pdfName || rt.defaultFilenameForKind(kind))
+				: (self.docName || rt.defaultFilenameForKind(kind));
+			const payloadBytes = self.fromCompose || !self.rawBytes
+				? (pageLike
+					? self.pdfBytes
+					: encoder.encode(await rt.compactMarkdownForLink(await syncCurrentMarkdownBoxes(self.markdown), self.boxes)))
+				: self.rawBytes;
+			const serializedBoxes = pageLike
+				? self.boxes.map(b => ({
+					id: b.id,
+					label: b.label || '',
+					pageIndex: b.pageIndex ?? 0,
+					x: b.xPt,
+					y: b.yPt,
+					width: b.wPt,
+					height: b.hPt,
+					viewW: b.viewW,
+					viewH: b.viewH,
+				}))
+				: self.boxes.map(b => ({
+					id: b.id,
+					label: b.label || '',
+					viewW: b.viewW,
+					viewH: b.viewH,
+					widthPct: b.widthPct ?? 60,
+					offsetPct: b.offsetPct ?? 0,
+				}));
 			const links = await rt.makePathwayTwoLinks({workerOrigin, filename});
-			let encBytes;
-			if (isPdf) {
-				const docSha = await rt.sha256Hex(self.pdfBytes);
-				encBytes = await rt.encryptPathwayTwoDocument({
-					key: links.key,
-					id: links.id,
-					kind: 'pdf',
-					filename,
-					pdfBytes: self.pdfBytes,
-					boxes: self.boxes.map(b => ({
-						id: b.id,
-						label: b.label || '',
-						pageIndex: b.pageIndex,
-						x: b.xPt,
-						y: b.yPt,
-						width: b.wPt,
-						height: b.hPt,
-						viewW: b.viewW,
-						viewH: b.viewH,
-					})),
-					documentSha256: docSha,
-				});
-			} else {
-				const compactMd = await rt.compactMarkdownForLink(await syncCurrentMarkdownBoxes(self.markdown), self.boxes);
-				const docSha = await rt.sha256Hex(compactMd);
-				encBytes = await rt.encryptPathwayTwoDocument({
-					key: links.key,
-					id: links.id,
-					kind: 'markdown',
-					filename,
-					markdown: compactMd,
-					boxes: self.boxes.map(b => ({
-						id: b.id,
-						label: b.label || '',
-						viewW: b.viewW,
-						viewH: b.viewH,
-						widthPct: b.widthPct ?? 60,
-						offsetPct: b.offsetPct ?? 0,
-					})),
-					documentSha256: docSha,
-				});
-			}
+			const docSha = await rt.sha256Hex(payloadBytes);
+			const encBytes = await rt.encryptPathwayTwoDocument({
+				key: links.key,
+				id: links.id,
+				kind,
+				filename,
+				bytes: payloadBytes,
+				boxes: serializedBoxes,
+				documentSha256: docSha,
+			});
 			const ttlSeconds = rt.SIGNATURE_EXPIRY_SECONDS.week;
 			const metaHeader = rt.toBase64Url(encoder.encode(JSON.stringify({
 				senderHash: links.senderHash,
@@ -1446,12 +1646,14 @@
 					key: links.key,
 					senderToken: links.senderToken,
 					workerOrigin,
+					kind,
 					filename,
 					expiresAt,
 					fetch: workerFetch,
 				}).catch(() => {});
 			}
 			self.p2Links.setLinks(links.clientLink, links.statusLink);
+			void rt.handSigningLinkToApps?.({id: links.id, provider: 'cloudflare', workerOrigin, senderToken: links.senderToken, filename, expiresAt: Number(outJson?.expiresAt) || (Date.now() + ttlSeconds * 1000)});
 		} catch (_) {
 			setComposeAlert(self.p2Alert, 'Could not reach your Cloudflare Worker.');
 		} finally {
@@ -1469,6 +1671,31 @@
 		view.signedMarkBtn.textContent = count > 0 ? count + ' SIGNED' : '';
 		view.signedMarkBtn.dataset.active = unseen > 0 ? 'true' : 'false';
 		view.headAside.hidden = !view.themeEl && view.signedMarkBtn.hidden;
+	}
+
+	async function keepSigningLinksOnWindows() {
+		const keep = globalThis.RapierPlatform?.host?.keepSigningLinks;
+		const rt = runtime();
+		if (typeof keep !== 'function' || typeof rt?.handPendingToHost !== 'function') return null;
+		try {
+			const [cloudflare, icloud, onedrive] = await Promise.all([resolveCloudflareTarget(), resolveICloudTarget(), resolveOneDriveTarget()].map(task => task.catch(() => null)));
+			return await rt.handPendingToHost({
+				targets: {
+					cloudflare: cloudflare?.endpoint && cloudflare?.accessToken ? cloudflare : null,
+					icloud: icloud?.apiToken && icloud?.webAuthToken ? icloud : null,
+					onedrive: onedrive?.accessToken ? onedrive : null,
+				},
+				lists: {
+					icloud: rt.listApplePendingLinks,
+					onedrive: rt.listMicrosoftPendingLinks,
+					cloudflare: options => rt.listCloudflarePendingLinks({...options, fetch: workerFetch}),
+				},
+				keep,
+				fetch: globalThis.fetch.bind(globalThis),
+			});
+		} catch (_) {
+			return null;
+		}
 	}
 
 	async function refreshCloudflareSignedCopies() {
@@ -1527,7 +1754,7 @@
 		const seenSummary = await rt.markCloudflareSignedCopySeen({target, id: entry.id, fetch: workerFetch}).catch(() => null);
 		if (seenSummary) renderSignedMark(seenSummary);
 
-		self.lastSavedPdf = {name: loaded.filename, bytes: loaded.signedPdfBytes};
+		self.lastSavedPdf = {name: loaded.filename, bytes: loaded.signedBytes || loaded.signedPdfBytes, kind: loaded.kind || ''};
 		self.statusState.textContent = 'Signed';
 		self.statusTime.textContent = formatSignedTimestamp(loaded.signedAt);
 		self.statusTime.dataset.signedAt = loaded.signedAt || '';
@@ -1538,43 +1765,77 @@
 		return true;
 	}
 
+	function blocksToMarkdownSummary(blocks) {
+		const out = [];
+		const runsText = runs => (runs || []).map(r => {
+			let t = String(r.text || '');
+			if (r.code) t = '`' + t + '`';
+			if (r.bold) t = '**' + t + '**';
+			if (r.italic) t = '*' + t + '*';
+			return t;
+		}).join('');
+		for (const b of blocks || []) {
+			if (b.type === 'heading') out.push('#'.repeat(clamp(b.level || 1, 1, 3)) + ' ' + runsText(b.runs));
+			else if (b.type === 'p') out.push(runsText(b.runs));
+			else if (b.type === 'pre') out.push('```\n' + String(b.text || '') + '\n```');
+			else if (b.type === 'blockquote') out.push('> ' + runsText(b.runs));
+			else if (b.type === 'list') out.push((b.items || []).map((it, idx) => (b.ordered ? (idx + 1) + '. ' : '- ') + runsText(it)).join('\n'));
+			else if (b.type === 'signature-slot') out.push('```rapier-signature id=' + b.boxId + '\n```');
+		}
+		return out.join('\n\n') + '\n';
+	}
+
 	async function intakeFile(file, {pathwayTwo = false, flow: explicitFlow = null} = {}) {
 		if (view) view.fromCompose = false;
+		const rt = runtime();
 		const name = String(file.name || 'document');
 		const lower = name.toLowerCase();
 		const type = String(file.type || '').toLowerCase().split(';')[0].trim();
 		const flow = explicitFlow || (pathwayTwo ? 'pathway2' : 'none');
+		const rawBytes = new Uint8Array(await file.arrayBuffer());
+		const kind = rt.classifySignatureFormat(name, type);
 
-		if (/\.pdf$/i.test(lower) || type === 'application/pdf') {
-			await openPdf(file, name, {flow});
+		if (kind === 'pdf') {
+			await openPdf(rawBytes, name, {flow});
 			return;
 		}
-		const openConvertedForOwnOrMarkdown = async (markdownText, docFilename, recordMeta = null) => {
-			if (flow === 'sign-own') {
-				const rt = runtime();
-				let md = String(markdownText || '');
-				const found = rt.findMarkdownSignatureBoxes(md);
-				if (!found.length) {
-					const candidates = rt.detectMarkdownSignatures(md);
-					if (candidates.length) md = await rt.applyDetectedMarkdownBoxes(md, candidates);
+		if (flow !== 'sign-own' && kind) {
+			if (kind === 'ora') {
+				await openOra(rawBytes, name, {flow});
+				return;
+			}
+			if (kind === 'markdown') {
+				if (flow === 'none' && typeof RapierTextCodec !== 'undefined' && typeof RapierTextCodec.readDocumentRecord === 'function' && typeof rapierOpenPlatformPayload === 'function') {
+					const rec = await RapierTextCodec.readDocumentRecord(file, {});
+					const txt = rec.text.charCodeAt(0) === 0xFEFF ? rec.text.slice(1) : rec.text;
+					await rapierOpenPlatformPayload({
+						text: txt,
+						name,
+						admittedBytes: rec.bytes,
+						bom: rec.bom,
+						encoding: rec.encoding,
+					});
+					await openMarkdown({rawBytes, filename: name, autoDetected: true, flow});
+					return;
 				}
-				const stem = String(name || docFilename || 'document').replace(/\.[^.]+$/, '') || 'document';
-				const base = rt.renderMarkdownBasePdf(md, null, {title: stem});
-				await openPdf(base.pdfBytes, stem + '.pdf', {flow: 'sign-own', presetBoxes: base.placements});
+				const decoded = new TextDecoder('utf-8', {fatal: false}).decode(rawBytes);
+				await openMarkdown({markdown: decoded, rawBytes, filename: name, autoDetected: true, flow});
 				return;
 			}
-			if (recordMeta && flow === 'none' && typeof rapierOpenPlatformPayload === 'function') {
-				await rapierOpenPlatformPayload({
-					text: markdownText,
-					name: docFilename,
-					admittedBytes: recordMeta.bytes,
-					bom: recordMeta.bom,
-					encoding: recordMeta.encoding,
-				});
-				await openMarkdown({autoDetected: true, flow});
-				return;
+			await openStructuredDocument(rawBytes, name, {kind, flow});
+			return;
+		}
+
+		const openConvertedForOwn = async markdownText => {
+			let md = String(markdownText || '');
+			const found = rt.findMarkdownSignatureBoxes(md);
+			if (!found.length) {
+				const candidates = rt.detectMarkdownSignatures(md);
+				if (candidates.length) md = await rt.applyDetectedMarkdownBoxes(md, candidates);
 			}
-			await openMarkdown({markdown: markdownText, filename: docFilename, autoDetected: true, flow});
+			const stem = String(name || 'document').replace(/\.[^.]+$/, '') || 'document';
+			const base = rt.renderMarkdownBasePdf(md, null, {title: stem});
+			await openPdf(base.pdfBytes, stem + '.pdf', {flow: 'sign-own', presetBoxes: base.placements});
 		};
 		const importKind = typeof _rapierImportKind === 'function' ? _rapierImportKind(lower, type) : null;
 		if (importKind === 'docx' || importKind === 'textpack' || importKind === 'ora') {
@@ -1584,26 +1845,18 @@
 			if (typeof _rapierReadImportedDocument === 'function') {
 				const imported = await _rapierReadImportedDocument(file, name, {quiet: true, original: true, plain: true});
 				if (imported?.text) {
-					await openConvertedForOwnOrMarkdown(imported.text, imported.filename || (name + '.md'));
+					await openConvertedForOwn(imported.text);
 					return;
 				}
 			}
 		}
-		const record = typeof RapierTextCodec !== 'undefined' && typeof RapierTextCodec.readDocumentRecord === 'function'
-			? await RapierTextCodec.readDocumentRecord(file, {})
-			: {text: await file.text(), bytes: new Uint8Array(await file.arrayBuffer()), bom: false, encoding: 'utf-8'};
-		let text = record.text.charCodeAt(0) === 0xFEFF ? record.text.slice(1) : record.text;
-		if (/\.x?html?$/i.test(lower) || type === 'text/html' || type === 'application/xhtml+xml') {
-			const parsed = new DOMParser().parseFromString(text, 'text/html');
-			const carried = parsed.getElementById('rapier-document');
-			if (carried?.tagName === 'SCRIPT' && String(carried.type).toLowerCase() === 'text/markdown' && globalThis.RapierLedgerCarried?.decodeCarried) {
-				const decoded = globalThis.RapierLedgerCarried.decodeCarried(carried.textContent);
-				text = decoded.charCodeAt(0) === 0xFEFF ? decoded.slice(1) : decoded;
-			} else if (typeof turndown !== 'undefined' && parsed.body) {
-				text = String(turndown.turndown(parsed.body) || '').trim() + '\n';
-			}
+		if (kind && kind !== 'markdown') {
+			const inspected = await rt.inspectSignatureDocument({kind, filename: name, bytes: rawBytes});
+			await openConvertedForOwn(blocksToMarkdownSummary(inspected.blocks || []));
+			return;
 		}
-		await openConvertedForOwnOrMarkdown(text, name, record);
+		const decoded = new TextDecoder('utf-8', {fatal: false}).decode(rawBytes);
+		await openConvertedForOwn(decoded);
 	}
 
 	function appendInlineMarkdown(parent, raw) {
@@ -1647,7 +1900,7 @@
 		const boxRect = box.el.getBoundingClientRect();
 		const dy = (boxRect.top + boxRect.height * 0.5) - targetY;
 		if (Math.abs(dy) > 12) view.stage.scrollTop += dy;
-		if ((view.mode === 'pdf' || view.mode === 'markdown') && (view.pdfZoom || 1) > 1) {
+		if (isStageMode(view.mode) && (view.pdfZoom || 1) > 1) {
 			const targetX = stageRect.left + stageRect.width * 0.5;
 			const dx = (boxRect.left + boxRect.width * 0.5) - targetX;
 			if (Math.abs(dx) > 12) view.stage.scrollLeft += dx;
@@ -1655,7 +1908,7 @@
 	}
 	function redrawBoxSvg(box) {
 		const rt = runtime();
-		const isPdf = view?.mode === 'pdf';
+		const isPdf = isPageMode(view?.mode);
 		if (isPdf) syncPdfBoxViewSize(box);
 		while (box.svgEl.firstChild) box.svgEl.firstChild.remove();
 		const svgH = isPdf ? box.viewH : Math.max(24, Math.round(box.viewH * 0.78));
@@ -1707,13 +1960,12 @@
 		el.setAttribute('role', 'button');
 		el.setAttribute('aria-label', box.label ? `Sign: ${box.label}` : 'Sign');
 
-		if (view?.mode !== 'pdf') {
+		const isPdf = isPageMode(view?.mode);
+		if (!isPdf) {
 			el.append(make('span', 'rapier-signature-cta', 'SIGN'));
 			el.append(make('span', 'rapier-signature-rule'));
 			if (box.label) el.append(make('span', 'rapier-signature-label', box.label));
 		}
-
-		const isPdf = view?.mode === 'pdf';
 		const svgH = isPdf ? box.viewH : Math.max(24, Math.round(box.viewH * 0.78));
 		const svgEl = makeSvg('svg', {
 			class: 'rapier-signature-pad',
@@ -1938,13 +2190,13 @@
 
 	function wireMoveAndResize(box, moveGrip, resizeGrip) {
 		moveGrip.addEventListener('pointerdown', event => {
-			if (event.button > 0 || (event.pointerType === 'touch' && view?.flow !== 'sign-own') || view?.flow === 'client-link') return;
+			if (event.button > 0 || (event.pointerType === 'touch' && view?.flow !== 'sign-own' && view?.flow !== 'client-link')) return;
 			event.preventDefault();
 			event.stopPropagation();
 			const startX = event.clientX, startY = event.clientY;
 			let moved = false;
 			try { moveGrip.setPointerCapture(event.pointerId); } catch (_) {}
-			if (view.mode === 'pdf') {
+			if (isPageMode(view.mode)) {
 				const page = view.pdfPages[box.pageIndex];
 				const rect = page.node.getBoundingClientRect();
 				const baseX = box.xPt, baseY = box.yPt;
@@ -1985,13 +2237,13 @@
 		});
 
 		resizeGrip.addEventListener('pointerdown', event => {
-			if (event.button > 0 || (event.pointerType === 'touch' && view?.flow !== 'sign-own') || view?.flow === 'client-link') return;
+			if (event.button > 0 || (event.pointerType === 'touch' && view?.flow !== 'sign-own' && view?.flow !== 'client-link')) return;
 			event.preventDefault();
 			event.stopPropagation();
 			const startX = event.clientX, startY = event.clientY;
 			let moved = false;
 			try { resizeGrip.setPointerCapture(event.pointerId); } catch (_) {}
-			if (view.mode === 'pdf') {
+			if (isPageMode(view.mode)) {
 				const page = view.pdfPages[box.pageIndex];
 				const rect = page.node.getBoundingClientRect();
 				const baseW = box.wPt, baseH = box.hPt;
@@ -2003,7 +2255,7 @@
 					box.wPt = clamp(baseW + dwPt, 48, page.widthPt - box.xPt);
 					box.hPt = clamp(baseH + dhPt, 20, page.heightPt - box.yPt);
 					applyPdfBoxPosition(box, page);
-					if (box.rawPadStrokes?.length) box.strokes = fitStrokesToBox(box.rawPadStrokes, box, 'pdf');
+					if (box.rawPadStrokes?.length) box.strokes = fitStrokesToBox(box.rawPadStrokes, box, view.mode);
 					redrawBoxSvg(box);
 				};
 				const onUp = () => {
@@ -2439,7 +2691,7 @@
 		}
 
 		doc.addEventListener('dblclick', event => {
-			if (self.flow === 'client-link' || event.target.closest('.rapier-signature-box')) return;
+			if (event.target.closest('.rapier-signature-box')) return;
 			void addBox();
 		});
 
@@ -2469,7 +2721,10 @@
 		let md = typeof options.markdown === 'string'
 			? options.markdown
 			: (typeof _rapierSourceText === 'function' ? _rapierSourceText() : '');
-		self.docName = String(options.filename || (typeof rapier !== 'undefined' ? rapier?.document?.filename : '') || 'document.md');
+		self.docKind = 'markdown';
+		self.rawBytes = options.rawBytes instanceof Uint8Array ? options.rawBytes : null;
+		const editorFname = !self.fromCompose && typeof rapier !== 'undefined' && rapier?.document?.filename !== 'welcome.md' ? rapier?.document?.filename : '';
+		self.docName = String(options.filename || editorFname || 'document.md');
 		let found = rt.findMarkdownSignatureBoxes(md);
 		if (!found.length) {
 			const candidates = rt.detectMarkdownSignatures(md);
@@ -2492,6 +2747,23 @@
 			found = rt.findMarkdownSignatureBoxes(md);
 		}
 
+		if (Array.isArray(options.presetBoxes) && options.presetBoxes.length) {
+			const existingIds = new Set(found.map(f => f.id));
+			for (const pb of options.presetBoxes) {
+				if (pb?.id && !existingIds.has(pb.id)) {
+					const added = await rt.addMarkdownSignatureBox(md, {
+						id: pb.id,
+						label: pb.label || 'Signature',
+						width: pb.viewW || rt.DEFAULT_SIGNATURE_WIDTH,
+						height: pb.viewH || rt.DEFAULT_SIGNATURE_HEIGHT,
+						layout: {width: pb.widthPct ?? 60, ...(pb.offsetPct ? {x: pb.offsetPct} : {})},
+					});
+					md = added.source;
+					existingIds.add(pb.id);
+				}
+			}
+			found = rt.findMarkdownSignatureBoxes(md);
+		}
 		const presetMap = new Map((options.presetBoxes || []).map(b => [b.id, b]));
 		self.markdown = md;
 		self.boxes = found.map(entry => {
@@ -2556,6 +2828,8 @@
 		const rawBytes = blobOrBytes instanceof Uint8Array
 			? blobOrBytes
 			: new Uint8Array(await blobOrBytes.arrayBuffer());
+		self.docKind = 'pdf';
+		self.rawBytes = rawBytes;
 		self.pdfBytes = rawBytes;
 		self.pdfName = String(filename || 'document.pdf');
 		self.pdfPages = [];
@@ -2710,7 +2984,7 @@
 			pageNode.addEventListener('pointercancel', () => { tapStart = null; });
 
 			pageNode.addEventListener('dblclick', event => {
-				if (self.flow === 'client-link' || self.flow === 'sign-own' || event.target.closest('.rapier-signature-box, .rapier-signature-text')) return;
+				if (self.flow === 'sign-own' || event.target.closest('.rapier-signature-box, .rapier-signature-text')) return;
 				const rect = pageNode.getBoundingClientRect();
 				const xPt = clamp(((event.clientX - rect.left) / Math.max(1, rect.width)) * baseVp.width - 90, 12, baseVp.width - 192);
 				const yPt = clamp(((event.clientY - rect.top) / Math.max(1, rect.height)) * baseVp.height - 24, 12, baseVp.height - 60);
@@ -2745,8 +3019,360 @@
 		return true;
 	}
 
+	function appendStructuredRuns(parent, runs) {
+		for (const run of runs || []) {
+			const parts = String(run.text ?? '').split('\n');
+			for (let idx = 0; idx < parts.length; idx++) {
+				if (idx > 0) parent.append(make('br'));
+				const seg = parts[idx];
+				if (!seg) continue;
+				let node = document.createTextNode(seg);
+				if (run.code) { const w = make('code'); w.append(node); node = w; }
+				if (run.strike) { const w = make('s'); w.append(node); node = w; }
+				if (run.underline) { const w = make('u'); w.append(node); node = w; }
+				if (run.italic) { const w = make('em'); w.append(node); node = w; }
+				if (run.bold) { const w = make('strong'); w.append(node); node = w; }
+				parent.append(node);
+			}
+		}
+	}
+
+	function renderStructuredStage(blocks, boxRecords) {
+		const self = ensureShell();
+		self.stage.replaceChildren();
+		if (self.flow === 'pathway2') self.stage.append(self.p2Dock);
+		const doc = make('div', 'rapier-signature-doc');
+		self.docHost = doc;
+		const byId = new Map(boxRecords.map(b => [b.id, b]));
+		const renderedIds = new Set();
+
+		for (const block of blocks || []) {
+			if (block.type === 'signature-slot') {
+				const box = byId.get(block.boxId);
+				if (box && !renderedIds.has(box.id)) {
+					renderedIds.add(box.id);
+					doc.append(buildMarkdownSlot(box));
+				}
+				continue;
+			}
+			if (block.type === 'heading') {
+				const el = make('h' + clamp(block.level || 1, 1, 3));
+				appendStructuredRuns(el, block.runs);
+				doc.append(el);
+				continue;
+			}
+			if (block.type === 'pre') {
+				doc.append(make('pre', '', String(block.text ?? '')));
+				continue;
+			}
+			if (block.type === 'blockquote') {
+				const bq = make('blockquote');
+				appendStructuredRuns(bq, block.runs);
+				doc.append(bq);
+				continue;
+			}
+			if (block.type === 'hr') {
+				doc.append(make('hr'));
+				continue;
+			}
+			if (block.type === 'list') {
+				const listEl = make(block.ordered ? 'ol' : 'ul');
+				for (const itemRuns of block.items || []) {
+					const li = make('li');
+					appendStructuredRuns(li, itemRuns);
+					listEl.append(li);
+				}
+				doc.append(listEl);
+				continue;
+			}
+			if (block.type === 'table') {
+				const table = make('table');
+				const rows = block.rows || [];
+				let startIdx = 0;
+				if (rows.length && rows[0].some(c => c.header)) {
+					const thead = make('thead'), trHead = make('tr');
+					for (const cell of rows[0]) {
+						const th = make(cell.header ? 'th' : 'td');
+						appendStructuredRuns(th, cell.runs);
+						for (const sid of cell.sigIds || []) {
+							const cb = byId.get(sid);
+							if (cb && !renderedIds.has(cb.id)) {
+								renderedIds.add(cb.id);
+								cb.widthPct = 100;
+								th.append(buildMarkdownSlot(cb));
+							}
+						}
+						trHead.append(th);
+					}
+					thead.append(trHead);
+					table.append(thead);
+					startIdx = 1;
+				}
+				if (startIdx < rows.length) {
+					const tbody = make('tbody');
+					for (let r = startIdx; r < rows.length; r++) {
+						const tr = make('tr');
+						for (const cell of rows[r]) {
+							const td = make(cell.header ? 'th' : 'td');
+							appendStructuredRuns(td, cell.runs);
+							for (const sid of cell.sigIds || []) {
+								const cb = byId.get(sid);
+								if (cb && !renderedIds.has(cb.id)) {
+									renderedIds.add(cb.id);
+									cb.widthPct = 100;
+									td.append(buildMarkdownSlot(cb));
+								}
+							}
+							tr.append(td);
+						}
+						tbody.append(tr);
+					}
+					table.append(tbody);
+				}
+				doc.append(table);
+				continue;
+			}
+			if (block.type === 'image' && block.dataUrl) {
+				const img = make('img', 'rapier-signature-doc-img');
+				img.src = block.dataUrl;
+				if (block.alt) img.alt = block.alt;
+				doc.append(img);
+				continue;
+			}
+			if (block.type === 'p') {
+				const p = make('p');
+				appendStructuredRuns(p, block.runs);
+				doc.append(p);
+			}
+		}
+
+		for (const box of boxRecords) {
+			if (!renderedIds.has(box.id)) doc.append(buildMarkdownSlot(box));
+		}
+
+		doc.addEventListener('dblclick', event => {
+			if (event.target.closest('.rapier-signature-box')) return;
+			void addBox();
+		});
+
+		self.stage.append(doc);
+	}
+
+	async function openStructuredDocument(blobOrBytes, filename, options = {}) {
+		const rt = runtime();
+		const self = ensureShell();
+		closePdfSession();
+		const rawBytes = blobOrBytes instanceof Uint8Array
+			? blobOrBytes
+			: new Uint8Array(await blobOrBytes.arrayBuffer());
+		const flow = options.flow || 'none';
+		const kind = options.kind || rt.classifySignatureFormat(filename) || 'text';
+		const inspected = await rt.inspectSignatureDocument({kind, filename, bytes: rawBytes});
+		self.docKind = kind;
+		self.rawBytes = rawBytes;
+		self.docName = String(filename || rt.defaultFilenameForKind(kind));
+		self.pagesHost = null;
+		self.docHost = null;
+		self.pdfZoom = 1;
+		self.pdfBaseWidth = 0;
+
+		const parsedById = new Map((inspected.boxes || []).map(b => [b.id, b]));
+		const sourceBoxes = Array.isArray(options.presetBoxes) && options.presetBoxes.length
+			? options.presetBoxes.map(pb => {
+				const orig = parsedById.get(pb.id);
+				return {
+					id: pb.id,
+					label: pb.label ?? orig?.label ?? '',
+					viewW: pb.viewW || orig?.viewW || rt.DEFAULT_SIGNATURE_WIDTH,
+					viewH: pb.viewH || orig?.viewH || rt.DEFAULT_SIGNATURE_HEIGHT,
+					widthPct: pb.widthPct ?? orig?.widthPct ?? 60,
+					offsetPct: pb.offsetPct ?? orig?.offsetPct ?? 0,
+					strokes: orig?.strokes ? cloneStrokes(orig.strokes) : [],
+					existingPaths: orig?.existingPaths ? orig.existingPaths.slice() : [],
+					signedAt: orig?.signedAt || null,
+				};
+			})
+			: (inspected.boxes || []);
+
+		const blocks = (inspected.blocks || []).slice();
+		if (!sourceBoxes.length && !optionsIsReopen) {
+			sourceBoxes.push({
+				id: 'sig-1',
+				label: 'Signature',
+				viewW: rt.DEFAULT_SIGNATURE_WIDTH,
+				viewH: rt.DEFAULT_SIGNATURE_HEIGHT,
+				widthPct: 60,
+				offsetPct: 0,
+				strokes: [],
+				existingPaths: [],
+				signedAt: null,
+			});
+			blocks.push({type: 'signature-slot', boxId: 'sig-1'});
+		}
+
+		self.boxes = sourceBoxes.map(entry => ({
+			id: entry.id,
+			label: entry.label || '',
+			viewW: entry.viewW || rt.DEFAULT_SIGNATURE_WIDTH,
+			viewH: entry.viewH || rt.DEFAULT_SIGNATURE_HEIGHT,
+			widthPct: entry.widthPct ?? 60,
+			offsetPct: entry.offsetPct ?? 0,
+			heightPx: Math.round((entry.viewH || rt.DEFAULT_SIGNATURE_HEIGHT) * 0.95),
+			strokes: Array.isArray(entry.strokes) ? cloneStrokes(entry.strokes) : [],
+			rawPadStrokes: null,
+			existingPaths: Array.isArray(entry.existingPaths) ? entry.existingPaths.slice() : [],
+			signedAt: entry.signedAt || null,
+		}));
+		self.activeId = '';
+		showSurface('document', flow);
+		renderStructuredStage(blocks, self.boxes);
+		self.stage.scrollTop = 0;
+		self.stage.scrollLeft = 0;
+		self.pdfBaseWidth = self.docHost?.getBoundingClientRect().width || 0;
+		updateBar();
+		if (flow === 'pathway2') {
+			self.p2Links.clear();
+			setComposeAlert(self.p2Alert, '');
+			await refreshPathwayTwoAuthState();
+		}
+		return true;
+	}
+
+	async function drawOraToCanvas(canvas, imageBytes, imageCodec, width, height) {
+		canvas.width = width;
+		canvas.height = height;
+		const ctx = canvas.getContext('2d');
+		ctx.fillStyle = '#ffffff';
+		ctx.fillRect(0, 0, width, height);
+		const url = URL.createObjectURL(new Blob([imageBytes], {type: imageCodec}));
+		try {
+			await new Promise((res, rej) => {
+				const img = new Image();
+				img.onload = () => {
+					ctx.drawImage(img, 0, 0, width, height);
+					res();
+				};
+				img.onerror = rej;
+				img.src = url;
+			});
+		} catch (_) {
+			if (imageCodec === 'image/png') {
+				const decoded = await runtime().decodePngRgba(imageBytes);
+				ctx.putImageData(new ImageData(new Uint8ClampedArray(decoded.rgba), decoded.width, decoded.height), 0, 0);
+			}
+		} finally {
+			URL.revokeObjectURL(url);
+		}
+	}
+
+	async function openOra(blobOrBytes, filename = 'document.ora', options = {}) {
+		const rt = runtime();
+		const self = ensureShell();
+		closePdfSession();
+		const rawBytes = blobOrBytes instanceof Uint8Array
+			? blobOrBytes
+			: new Uint8Array(await blobOrBytes.arrayBuffer());
+		const flow = options.flow || 'none';
+		const ora = await rt.inspectSignatureDocument({kind: 'ora', filename, bytes: rawBytes});
+		self.docKind = 'ora';
+		self.rawBytes = rawBytes;
+		self.pdfBytes = rawBytes;
+		self.pdfName = String(filename || 'document.ora');
+		self.pdfPages = [];
+		self.boxes = [];
+		self.textBoxes = [];
+		self.activeTextId = '';
+		self.docHost = null;
+		self.pdfZoom = 1;
+
+		showSurface('ora', flow);
+		self.stage.replaceChildren();
+		if (flow === 'pathway2') self.stage.append(self.p2Dock);
+		const pagesHost = make('div', 'rapier-signature-pages');
+		self.pagesHost = pagesHost;
+		self.stage.append(pagesHost);
+
+		const pageNode = make('div', 'rapier-signature-page');
+		pageNode.dataset.pageIndex = '0';
+		pageNode.style.setProperty('--page-w-pt', String(ora.width));
+		const canvas = make('canvas');
+		pageNode.append(canvas);
+		pagesHost.append(pageNode);
+		await drawOraToCanvas(canvas, ora.imageBytes, ora.imageCodec, ora.width, ora.height);
+
+		const pageRecord = {
+			pageIndex: 0,
+			widthPt: ora.width,
+			heightPt: ora.height,
+			node: pageNode,
+			canvas,
+		};
+		self.pdfPages.push(pageRecord);
+
+		const sourceBoxes = Array.isArray(options.presetBoxes) && options.presetBoxes.length
+			? options.presetBoxes
+			: (ora.boxes || []);
+		let boxSeq = 1;
+		for (const det of sourceBoxes) {
+			const box = {
+				id: det.id || ('ora-sig-' + (boxSeq++)),
+				pageIndex: 0,
+				xPt: det.x ?? det.xPt ?? Math.round(ora.width * 0.12),
+				yPt: det.y ?? det.yPt ?? Math.round(ora.height * 0.72),
+				wPt: det.width ?? det.wPt ?? Math.min(220, Math.round(ora.width * 0.45)),
+				hPt: Math.max(det.height ?? det.hPt ?? 48, 20),
+				label: det.label || '',
+				viewW: det.viewW || rt.DEFAULT_SIGNATURE_WIDTH,
+				viewH: det.viewH || rt.DEFAULT_SIGNATURE_HEIGHT,
+				strokes: Array.isArray(det.strokes) ? cloneStrokes(det.strokes) : [],
+				rawPadStrokes: null,
+				existingPaths: Array.isArray(det.existingPaths) ? det.existingPaths.slice() : [],
+				signedAt: det.signedAt || null,
+			};
+			syncPdfBoxViewSize(box);
+			self.boxes.push(box);
+			const el = attachBoxWidget(box);
+			applyPdfBoxPosition(box, pageRecord);
+			pageNode.append(el);
+		}
+
+		pageNode.addEventListener('dblclick', event => {
+			if (event.target.closest('.rapier-signature-box')) return;
+			const rect = pageNode.getBoundingClientRect();
+			const defW = clamp(Math.round(ora.width * 0.4), 48, Math.max(48, ora.width - 16));
+			const defH = clamp(Math.round(defW * 0.28), 24, Math.max(24, ora.height - 16));
+			const xPt = clamp(((event.clientX - rect.left) / Math.max(1, rect.width)) * ora.width - defW / 2, 8, Math.max(8, ora.width - defW - 8));
+			const yPt = clamp(((event.clientY - rect.top) / Math.max(1, rect.height)) * ora.height - defH / 2, 8, Math.max(8, ora.height - defH - 8));
+			addPdfBox(0, {x: xPt, y: yPt, width: defW, height: defH}, {open: true});
+		});
+
+		if (!self.boxes.length && !optionsIsReopen) {
+			const defW = clamp(Math.round(ora.width * 0.45), 48, Math.max(48, ora.width - 16));
+			const defH = clamp(Math.round(defW * 0.28), 24, Math.max(24, ora.height - 16));
+			addPdfBox(0, {
+				x: clamp(Math.round(ora.width * 0.12), 8, Math.max(8, ora.width - defW - 8)),
+				y: clamp(Math.round(ora.height * 0.72), 8, Math.max(8, ora.height - defH - 8)),
+				width: defW,
+				height: defH,
+				label: 'Signature',
+			}, {open: false});
+		}
+
+		self.activeId = '';
+		self.stage.scrollTop = 0;
+		self.stage.scrollLeft = 0;
+		self.pdfBaseWidth = pagesHost.getBoundingClientRect().width || 0;
+		updateBar();
+		if (flow === 'pathway2') {
+			self.p2Links.clear();
+			setComposeAlert(self.p2Alert, '');
+			await refreshPathwayTwoAuthState();
+		}
+		return true;
+	}
+
 	function addPdfBox(pageIndex, rect = {}, {open = true} = {}) {
-		if (!view || view.mode !== 'pdf') return null;
+		if (!view || !isPageMode(view.mode)) return null;
 		const rt = runtime();
 		const page = view.pdfPages[pageIndex] || view.pdfPages[0];
 		if (!page) return null;
@@ -2779,11 +3405,34 @@
 
 	async function addBox(spec = {}) {
 		if (!view || !view.open) return null;
-		if (view.mode === 'pdf') return addPdfBox(spec.pageIndex ?? (view.pdfPages.length - 1), spec, {open: spec.open !== false});
+		if (isPageMode(view.mode)) return addPdfBox(spec.pageIndex ?? (view.pdfPages.length - 1), spec, {open: spec.open !== false});
 		const rt = runtime();
-		const synced = await syncCurrentMarkdownBoxes(view.markdown);
 		const widthPct = spec.widthPct ?? 60;
 		const offsetPct = spec.offsetPct ?? 0;
+		if (view.mode === 'document') {
+			const record = {
+				id: spec.id || ('sig-' + (view.boxes.length + 1) + '-' + Date.now().toString(36)),
+				assetLabel: '',
+				label: spec.label ?? 'Signature',
+				viewW: spec.viewW || rt.DEFAULT_SIGNATURE_WIDTH,
+				viewH: spec.viewH || rt.DEFAULT_SIGNATURE_HEIGHT,
+				widthPct,
+				offsetPct,
+				heightPx: Math.round((spec.viewH || rt.DEFAULT_SIGNATURE_HEIGHT) * 0.95),
+				strokes: [],
+				rawPadStrokes: null,
+				existingPaths: [],
+				signedAt: null,
+				freeSpot: Boolean(spec.freeSpot),
+			};
+			view.boxes.push(record);
+			const doc = view.stage.querySelector('.rapier-signature-doc');
+			if (doc) doc.append(buildMarkdownSlot(record));
+			updateBar();
+			if (spec.open !== false) openPad(record, {scroll: true});
+			return record.id;
+		}
+		const synced = await syncCurrentMarkdownBoxes(view.markdown);
 		const added = await rt.addMarkdownSignatureBox(synced, {
 			id: spec.id,
 			label: spec.label ?? '',
@@ -2804,7 +3453,7 @@
 			rawPadStrokes: null,
 			existingPaths: [],
 			signedAt: null,
-			freeSpot: Boolean(rect.freeSpot),
+			freeSpot: Boolean(spec.freeSpot),
 		};
 		view.boxes.push(record);
 		const doc = view.stage.querySelector('.rapier-signature-doc');
@@ -2823,6 +3472,8 @@
 			const res = runtime().removeMarkdownSignatureBox(view.markdown, id);
 			if (res) view.markdown = res.source;
 			removed.slotEl?.remove();
+		} else if (view.mode === 'document') {
+			removed.slotEl?.remove();
 		} else {
 			removed.el?.remove();
 		}
@@ -2837,7 +3488,7 @@
 	function moveBox(id, spec = {}) {
 		const box = view?.boxes.find(b => b.id === id);
 		if (!box) return false;
-		if (view.mode === 'pdf') {
+		if (isPageMode(view.mode)) {
 			const page = view.pdfPages[box.pageIndex];
 			if (Number.isFinite(spec.x)) box.xPt = clamp(spec.x, 0, page.widthPt - box.wPt);
 			if (Number.isFinite(spec.y)) box.yPt = clamp(spec.y, 0, page.heightPt - box.hPt);
@@ -2852,12 +3503,12 @@
 	function resizeBox(id, spec = {}) {
 		const box = view?.boxes.find(b => b.id === id);
 		if (!box) return false;
-		if (view.mode === 'pdf') {
+		if (isPageMode(view.mode)) {
 			const page = view.pdfPages[box.pageIndex];
 			if (Number.isFinite(spec.width)) box.wPt = clamp(spec.width, 48, page.widthPt - box.xPt);
 			if (Number.isFinite(spec.height)) box.hPt = clamp(spec.height, 20, page.heightPt - box.yPt);
 			applyPdfBoxPosition(box, page);
-			if (box.rawPadStrokes?.length) box.strokes = fitStrokesToBox(box.rawPadStrokes, box, 'pdf');
+			if (box.rawPadStrokes?.length) box.strokes = fitStrokesToBox(box.rawPadStrokes, box, view.mode);
 			redrawBoxSvg(box);
 		} else if (Number.isFinite(spec.widthPct)) {
 			box.widthPct = Math.round(clamp(spec.widthPct, 20, 100 - (box.offsetPct || 0)));
@@ -2932,9 +3583,7 @@
 			return true;
 		}
 
-		const stem = String(session.filename || 'document').replace(/\.[^.]+$/, '') || 'document';
-		const outName = stem.endsWith('-signed') ? stem + '.pdf' : stem + '-signed.pdf';
-		let signedBytes;
+		const pageLike = isPageMode(self.mode);
 		const cleanBoxes = self.boxes.filter(isBoxSigned).map((b, idx) => ({
 			id: String(b.id || ('sig-' + (idx + 1))),
 			label: b.label || '',
@@ -2942,8 +3591,8 @@
 			viewH: Math.round(b.viewH || rt.DEFAULT_SIGNATURE_HEIGHT),
 			widthPct: Math.round(b.widthPct ?? 60),
 			offsetPct: Math.round(b.offsetPct ?? 0),
-			...(self.mode === 'pdf' ? {
-				pageIndex: b.pageIndex,
+			...(pageLike ? {
+				pageIndex: b.pageIndex ?? 0,
 				x: b.xPt,
 				y: b.yPt,
 				width: b.wPt,
@@ -2951,30 +3600,17 @@
 			} : {}),
 			strokes: rt.normalizeSignatureStrokes(b.strokes),
 		}));
-		if (self.mode === 'pdf' && self.pdfBytes) {
-			const placements = self.boxes.filter(isBoxSigned).map(box => ({
-				pageIndex: box.pageIndex,
-				x: box.xPt,
-				y: box.yPt,
-				width: box.wPt,
-				height: box.hPt,
-				svgWidth: box.viewW,
-				svgHeight: box.viewH,
-				strokes: rt.normalizeSignatureStrokes(box.strokes),
-			}));
-			signedBytes = await rt.writeSignedPdf(self.pdfBytes, placements, {
-				signedAt,
-				documentSha256: session.documentSha256,
-			});
-		} else {
-			signedBytes = await rt.buildSignedMarkdownPdf({
-				markdown: session.markdown,
-				boxes: cleanBoxes,
-				signedAt,
-				documentSha256: session.documentSha256,
-			});
-		}
-		self.lastSavedPdf = {name: outName, bytes: signedBytes};
+		const origBytes = session.bytes || self.rawBytes || self.pdfBytes || encoder.encode(session.markdown || '');
+		const built = await rt.buildSignedDocument({
+			kind: session.kind || self.docKind,
+			filename: session.filename || (pageLike ? self.pdfName : self.docName),
+			originalBytes: origBytes,
+			metaBoxes: session.boxes || [],
+			sigBoxes: cleanBoxes,
+			signedAt,
+			documentSha256: session.documentSha256,
+		});
+		self.lastSavedPdf = {name: built.filename, bytes: built.bytes, kind: built.kind};
 
 		if (session.provider === 'icloud' || session.provider === 'onedrive') {
 			const ciphertext = await rt.encryptSignaturePayload({
@@ -2999,11 +3635,12 @@
 		const encCopy = await rt.encryptPathwayTwoSignedCopy({
 			key: session.key,
 			id: session.id,
-			filename: outName,
+			kind: built.kind,
+			filename: built.filename,
 			signedAt,
 			documentSha256: session.documentSha256,
 			boxes: cleanBoxes,
-			signedPdfBytes: signedBytes,
+			signedBytes: built.bytes,
 		});
 		const queueItem = {
 			id: session.id,
@@ -3067,6 +3704,44 @@
 			return await finishClientLinkSigning();
 		}
 		const rt = runtime();
+		if (view.mode === 'ora' || view.mode === 'document') {
+			const pageLike = isPageMode(view.mode);
+			const signedAt = new Date().toISOString();
+			const origBytes = view.rawBytes || view.pdfBytes || new Uint8Array(0);
+			const docSha = await rt.sha256Hex(origBytes);
+			const cleanBoxes = view.boxes.filter(isBoxSigned).map((b, idx) => ({
+				id: String(b.id || ('sig-' + (idx + 1))),
+				label: b.label || '',
+				viewW: Math.round(b.viewW || rt.DEFAULT_SIGNATURE_WIDTH),
+				viewH: Math.round(b.viewH || rt.DEFAULT_SIGNATURE_HEIGHT),
+				widthPct: Math.round(b.widthPct ?? 60),
+				offsetPct: Math.round(b.offsetPct ?? 0),
+				...(pageLike ? {pageIndex: b.pageIndex ?? 0, x: b.xPt, y: b.yPt, width: b.wPt, height: b.hPt} : {}),
+				strokes: b.strokes,
+			}));
+			const built = await rt.buildSignedDocument({
+				kind: view.docKind,
+				filename: pageLike ? view.pdfName : view.docName,
+				originalBytes: origBytes,
+				metaBoxes: [],
+				sigBoxes: cleanBoxes,
+				signedAt,
+				documentSha256: docSha,
+			});
+			view.lastSavedPdf = {name: built.filename, bytes: built.bytes, kind: built.kind};
+			const exported = await triggerPdfDownload(built.filename, built.bytes, built.kind);
+			if (exported === false) return false;
+			optionsIsReopen = true;
+			try {
+				if (built.kind === 'ora') await openOra(built.bytes, built.filename, {flow: 'none'});
+				else await openStructuredDocument(built.bytes, built.filename, {kind: built.kind, flow: 'none'});
+			} finally {
+				optionsIsReopen = false;
+			}
+			announce('Document signed');
+			return true;
+		}
+
 		if (view.mode === 'pdf') {
 			setActiveTextBox('');
 			const signedAt = new Date().toISOString();
@@ -3190,7 +3865,9 @@
 					key: session.key,
 					senderToken: session.senderToken,
 					filename: session.filename,
+					...(session.provider === 'icloud' && appleCloudKitFetch() ? {fetch: appleCloudKitFetch()} : {}),
 				});
+				if (picked.status === 'Expired' || picked.status === 'Signed') void rt.dropSigningLinkFromApps?.(session.id);
 				if (picked.status === 'Expired') {
 					self.statusState.textContent = 'Expired';
 					setStatusNote('This link expired. Send the document again for a new one.');
@@ -3209,7 +3886,7 @@
 					self.statusDeleteBtn.hidden = false;
 					return true;
 				}
-				self.lastSavedPdf = {name: picked.filename, bytes: picked.signedPdfBytes};
+				self.lastSavedPdf = {name: picked.filename, bytes: picked.signedBytes || picked.signedPdfBytes, kind: picked.kind || ''};
 				self.statusState.textContent = 'Signed';
 				self.statusTime.textContent = formatSignedTimestamp(picked.signedAt);
 				self.statusTime.dataset.signedAt = picked.signedAt || '';
@@ -3221,6 +3898,7 @@
 				return true;
 			} catch (err) {
 				if (err?.code === 'auth') {
+					if (appleTarget?.__ownSigningApple) saveOwnAppleSession(null);
 					self.statusState.textContent = store.signInText;
 					self.statusTime.hidden = true;
 					store.signInBtn(self).hidden = false;
@@ -3257,7 +3935,7 @@
 					if (cfTarget?.endpoint && cfTarget?.accessToken) {
 						const saved = await rt.readCloudflareSignedCopy({target: cfTarget, id: session.id, fetch: workerFetch}).catch(() => null);
 						if (saved) {
-							self.lastSavedPdf = {name: saved.filename, bytes: saved.signedPdfBytes};
+							self.lastSavedPdf = {name: saved.filename, bytes: saved.signedBytes || saved.signedPdfBytes, kind: saved.kind || ''};
 							self.statusState.textContent = 'Signed';
 							self.statusTime.textContent = formatSignedTimestamp(saved.signedAt);
 							self.statusTime.dataset.signedAt = saved.signedAt || '';
@@ -3328,7 +4006,7 @@
 				outName = decrypted.filename || outName;
 				signedPdfBytes = decrypted.signedPdfBytes;
 			}
-			self.lastSavedPdf = {name: outName, bytes: signedPdfBytes};
+			self.lastSavedPdf = {name: outName, bytes: signedPdfBytes, kind: rt.classifySignatureFormat(outName) || ''};
 			self.statusState.textContent = 'Signed';
 			self.statusTime.textContent = formatSignedTimestamp(signedAt);
 			self.statusTime.dataset.signedAt = signedAt || '';
@@ -3387,6 +4065,7 @@
 					target: appleTarget,
 					id: session.id,
 					senderToken: session.senderToken,
+					...(session.provider === 'icloud' && appleCloudKitFetch() ? {fetch: appleCloudKitFetch()} : {}),
 				});
 				if (out?.deleted) {
 					self.lastSavedPdf = null;
@@ -3459,7 +4138,7 @@
 		try {
 			let doc;
 			if (parsed.provider === 'icloud') {
-				doc = await rt.readAppleClientDocument({id: parsed.id, key: parsed.key});
+				doc = await rt.readAppleClientDocument({id: parsed.id, key: parsed.key, ...(appleCloudKitFetch() ? {fetch: appleCloudKitFetch()} : {})});
 			} else if (parsed.provider === 'onedrive') {
 				doc = await rt.readMicrosoftClientDocument({id: parsed.id, key: parsed.key, share: parsed.share, expiresAt: parsed.expiresAt});
 			} else {
@@ -3484,19 +4163,36 @@
 			}
 			self.linkSession = {
 				...parsed,
+				kind: doc.kind,
 				filename: doc.filename,
 				documentSha256: doc.documentSha256,
+				boxes: doc.boxes || [],
+				bytes: doc.bytes,
 				markdown: doc.markdown || '',
 			};
-			if (doc.kind === 'pdf' && doc.pdfBytes) {
-				return await openPdf(doc.pdfBytes, doc.filename, {
+			if (doc.kind === 'pdf') {
+				return await openPdf(doc.bytes || doc.pdfBytes, doc.filename, {
 					flow: 'client-link',
 					presetBoxes: doc.boxes,
 				});
 			}
-			return await openMarkdown({
-				markdown: doc.markdown,
-				filename: doc.filename,
+			if (doc.kind === 'ora') {
+				return await openOra(doc.bytes, doc.filename, {
+					flow: 'client-link',
+					presetBoxes: doc.boxes,
+				});
+			}
+			if (doc.kind === 'markdown') {
+				return await openMarkdown({
+					markdown: doc.markdown,
+					rawBytes: doc.bytes,
+					filename: doc.filename,
+					flow: 'client-link',
+					presetBoxes: doc.boxes,
+				});
+			}
+			return await openStructuredDocument(doc.bytes, doc.filename, {
+				kind: doc.kind,
 				flow: 'client-link',
 				presetBoxes: doc.boxes,
 			});
@@ -3517,6 +4213,11 @@
 	function bootFromDoor() {
 		loadSavedQueue();
 		void flushPendingQueue();
+		const appleRedirect = readBirthAppleRedirect();
+		if (appleRedirect) {
+			void consumeAppleSigningReturn(appleRedirect);
+			return;
+		}
 		const door = _rapierSignatureDoor;
 		const bootHash = door?.hasLinkHash?.() ? String(location.hash) : (door?.initialHash || '');
 		if (bootHash) {
@@ -3550,23 +4251,13 @@
 			void refreshCloudflareSignedCopies();
 		}
 	});
-	window.addEventListener('rapier:signature-push', event => {
-		const id = event?.detail?.id;
-		if (view?.open && view.linkSession?.role === 'status' && (!id || view.linkSession.id === id)) {
-			void refreshStatusLink();
-		}
-	});
-	if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
-		navigator.serviceWorker.addEventListener('message', event => {
-			if (event?.data?.type === 'rapier:signature-push') {
-				try { window.dispatchEvent(new CustomEvent('rapier:signature-push', {detail: event.data})); } catch (_) {}
-			}
-		});
-	}
+
+	void keepSigningLinksOnWindows();
 
 	_rapierSignaturePart = Object.freeze({
 		isOpen: () => !!view?.open,
 		mode: () => view?.mode || 'empty',
+		docKind: () => view?.docKind || '',
 		flow: () => view?.flow || 'none',
 		tool: () => view?.flow === 'sign-own' ? (view.signOwnTool || 'text') : '',
 		setTool: setSignOwnTool,
@@ -3604,7 +4295,7 @@
 		openPad: id => openPad(id, {scroll: true}),
 		closePad: () => closePad(),
 		placePad: () => placePad(),
-		zoom: () => (view?.mode === 'pdf' || view?.mode === 'markdown') ? (view.pdfZoom || 1) : 1,
+		zoom: () => isStageMode(view?.mode) ? (view.pdfZoom || 1) : 1,
 		setZoom: (z, ax, ay) => setPdfZoom(z, ax, ay),
 		addBox,
 		moveBox,
@@ -3625,6 +4316,8 @@
 		openSignedInbox: openCloudflareSignedInbox,
 		openMarkdown,
 		openPdf,
+		openOra,
+		openStructuredDocument,
 		done: finishSigning,
 		close: closeView,
 		lastSavedPdf: () => view?.lastSavedPdf || null,

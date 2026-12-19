@@ -290,7 +290,8 @@ async function restoreAndroidSnapshot(folder, source, {now = Date.now} = {}) {
 		}
 		for (const row of support) {
 			folder.admitMutation();
-			await source.copy(row.name, row.target);
+			if (immutableFile.test(row.target)) await lease.writeHistory(row.target, await source.read(row.name), {immutable: true});
+			else await source.copy(row.name, row.target);
 			if (await storedFileDigest(store, row.target) !== row.digest) throw fail('android_backup_changed', 'A restored dependency changed: ' + row.target);
 		}
 		if (fresh) current = await lease.transact(({index}) => {

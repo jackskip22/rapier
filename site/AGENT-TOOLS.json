@@ -1,5 +1,5 @@
 {
-  "release": "1.3.12",
+  "release": "1.3.13",
   "core": [
     {
       "name": "open",
@@ -695,7 +695,7 @@
     {
       "name": "export",
       "title": "Save or export Rapier",
-      "description": "Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes (pdf needs paired editor). Not for publishing or chat files.",
+      "description": "Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes. Not for publishing or chat files.",
       "effect": "durable",
       "class": "sensitive-write",
       "inputSchema": {
@@ -1781,7 +1781,7 @@
     {
       "name": "export",
       "title": "Save or export Rapier",
-      "description": "Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes (pdf needs paired editor). Not for publishing or chat files.",
+      "description": "Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes. Not for publishing or chat files.",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -71,7 +71,7 @@ function openLiveDatabase(indexedDB, name) {
   });
 }
 
-export async function claimLiveSlot({indexedDB, locks, name, url, preferred, documentId = null, privateId = null, newSlot = () => crypto.randomUUID()}) {
+export async function claimLiveSlot({indexedDB, locks, name, url, preferred, documentId = null, privateId = null, fresh = false, newSlot = () => crypto.randomUUID()}) {
   if (!locks?.request) throw new Error('live_store_lock_unavailable');
   const database = await openLiveDatabase(indexedDB, name), candidates = [], stopped = [];
   try {
@@ -83,6 +83,7 @@ export async function claimLiveSlot({indexedDB, locks, name, url, preferred, doc
         const value = cursor.value;
         if (typeof cursor.key !== 'string' || value?.url !== url) return cursor.continue();
         if (value.sharingStopped || value.private?.stopped) { if (!value.pending?.length) stopped.push(cursor.key); }
+        else if (fresh && !privateId && !value.private && (!value.documentId || value.documentId === documentId)) stopped.push(cursor.key);
         else if ((!documentId || !value.documentId || value.documentId === documentId) &&
             (!privateId ? !value.private : value.private?.id === privateId))
           candidates.push({slot: cursor.key, pending: !!value.pending?.length});
@@ -156,7 +157,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
   let descriptor, state, ws, stopped = false, connected = false, greeted = false, replaying = false;
   let serial = Promise.resolve(), reconnect = 0, retry = 0, retryDelay = 300, received = 0;
   let view = '', localSerial = 0, projectionId = 0, projection = null, ready = false, mounted = false, presence = null;
-  let corrections = [], privateFresh = false, canonical = null, inFlight = null;
+  let corrections = [], privateFresh = false, canonical = null, inFlight = null, vouched = null, hadKept = false;
   let ledgerEpoch = 0, ledgerSavedEpoch = -1;
   let pendingActs = [], remotePeers = [], lastStatus = '', lastError = '';
   const emit = value => post(value);
@@ -394,8 +395,8 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     state.redo = state.redo.map(move);
     state.rejoin = old; state.token = null; state.nextSeq = state.pending.length + 1;
     inFlight = null; sentCopies.clear(); cancelTimer(retry); retry = 0;
-    await save();
-    packet({type: 'hello', gen: state.gen, name: descriptor.name});
+    if (!vouched) await save();
+    packet({type: 'hello', gen: state.gen, name: descriptor.name, ...(descriptor.view ? {view: true} : {})});
     status();
   };
   const accepted = entry => {
@@ -436,6 +437,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     canonical = null;
     received++;
     if (result.accepted) { inFlight = null; cancelTimer(retry); retry = 0; }
+    if (vouched) vouch();
     return true;
   };
   const enqueue = value => {
@@ -447,7 +449,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     const raw = parallelSplices(view, value.splices, {authoredRanges: true});
     const act = canonicalLiveAct(value.journal, {source: view, basis: authoredBasis(state.ui.ledger.records)});
     const pending = {client: state.client, seq: state.nextSeq, splices: raw, localId: value.id, actId: act.id, act,
-      ...(state.client ? {} : {prejoin: true})};
+      ...(!state.client || act.author.id === 'local' ? {prejoin: true} : {})};
     const navigation = value.journal?.transaction, history = [...state.log, ...state.pending];
     const effects = historyEffects([...state.ui.ledger.records, value.journal]);
     if (!effects.ok) throw new Error('live_local_effect_invalid');
@@ -485,6 +487,27 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     }
     checkpoint(value.revision, value.root, value.journal);
     canonical = null;
+  };
+  const vouch = () => {
+    const doorLedger = carriedLiveLedger(state.baselineLedger, state.log.filter(row => !row.baseline), [], state.base);
+    if (!liveLedgerPrefix(doorLedger, vouched.ledger)) throw new Error('live_recovery_author_unproven');
+    if (doorLedger.records.length < vouched.ledger.records.length) return;
+    if (state.pending.length || state.base !== vouched.text || !liveLedgerPrefix(vouched.ledger, doorLedger))
+      throw new Error('live_recovery_author_unproven');
+    const pending = vouched;
+    vouched = null;
+    view = pending.text; corrections = []; pendingActs = [];
+    checkpoint(doorLedger.head.revision, doorLedger.head.root, null, doorLedger);
+    for (const row of pending.unsent) enqueue({id: row.transaction.id, splices: row.splices,
+      revision: row.transaction.revision, root: row.afterHash, baseRevision: row.transaction.baseRevision,
+      beforeRoot: row.beforeHash, journal: row});
+    if (view !== pending.local.source || state.ui.ledger.records.length !== pending.local.ledger.records.length ||
+        !liveLedgerPrefix(state.ui.ledger, pending.local.ledger)) throw new Error('live_recovery_branch_unproven');
+    if (state.rejoin && state.author) {
+      state.pending = state.pending.map(row => row.act.author?.id === state.rejoin
+        ? {...row, act: {...row.act, author: {...state.author}}} : row);
+      noteLedgerChanged(); canonical = null;
+    }
   };
   const recoverAcknowledgements = () => {
     const byId = new Map(state.log.map(row => [row.actId, row]));
@@ -541,24 +564,76 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       return {before: local.source, revision: checked.revision, root: checked.root,
         records: [{transaction: last, splices}], ledger: current, acts: state.log};
     }
-    const prefix = [current, accepted].find(value => liveLedgerPrefix(value, local.ledger));
+    const committed = !descriptor.private && state.pending.length
+      ? carriedLiveLedger(state.baselineLedger, state.log.filter(row => !row.baseline), [], state.base) : null;
+    const prefix = [current, accepted].find(value => liveLedgerPrefix(value, local.ledger)) ||
+      (committed && liveLedgerPrefix(committed, local.ledger) && state.pending.every(row =>
+        local.ledger.records.slice(committed.records.length).some(record => record.transaction.id === row.actId))
+        ? committed : null);
     if (!prefix) throw new Error('live_recovery_branch_unproven');
-    if (prefix.sha256 !== current.sha256) {
-      view = readLedger(prefix).text; corrections = []; pendingActs = [];
-      checkpoint(prefix.head.revision, prefix.head.root, null, prefix);
-    }
     const suffix = local.ledger.records.slice(prefix.records.length);
     if (!suffix.length) throw new Error('live_recovery_branch_unproven');
-    for (const row of suffix) {
-      if (row.transaction.actor?.kind !== 'human' || row.transaction.actor.id !== state.author?.id &&
-          !(state.prejoined && row.transaction.actor.id === 'local')) throw new Error('live_recovery_author_unproven');
-      enqueue({id: row.transaction.id, splices: row.splices, revision: row.transaction.revision, root: row.afterHash,
-        baseRevision: row.transaction.baseRevision, beforeRoot: row.beforeHash, journal: row});
+    let baseCount = 0;
+    if (!descriptor.private && descriptor.baseline) {
+      const base = descriptor.baseline;
+      if (base.documentId !== state.documentId || !Number.isSafeInteger(base.gen) || base.gen < 0 || typeof base.source !== 'string')
+        throw new Error('live_recovery_branch_unproven');
+      if (base.ledger) {
+        const captured = readLedger(base.ledger, base.source);
+        if (captured.revision > prefix.head.revision) {
+          if (!liveLedgerPrefix(prefix, captured.ledger) || !liveLedgerPrefix(captured.ledger, local.ledger))
+            throw new Error('live_recovery_branch_unproven');
+          baseCount = captured.ledger.records.length - prefix.records.length;
+        }
+      } else if (base.gen > prefix.head.revision) {
+        if (base.gen - prefix.head.revision > suffix.length) throw new Error('live_recovery_branch_unproven');
+        baseCount = base.gen - prefix.head.revision;
+      }
     }
-    if (view !== local.source || state.ui.ledger.records.length !== local.ledger.records.length ||
-        !liveLedgerPrefix(state.ui.ledger, local.ledger)) throw new Error('live_recovery_branch_unproven');
+    let split = baseCount;
+    if (!descriptor.private) {
+      for (let index = 0; index < suffix.length; index++) {
+        if (suffix[index].transaction.remoteTransactionId || suffix[index].transaction.actor?.kind === 'agent') split = index + 1;
+      }
+    }
+    if (!split) {
+      if (committed && prefix === committed) throw new Error('live_recovery_branch_unproven');
+      if (prefix.sha256 !== current.sha256) {
+        view = readLedger(prefix).text; corrections = []; pendingActs = [];
+        checkpoint(prefix.head.revision, prefix.head.root, null, prefix);
+      }
+      for (const row of suffix) {
+        if (row.transaction.actor?.kind !== 'human' || row.transaction.actor.id !== state.author?.id &&
+            row.transaction.actor.id !== 'local') throw new Error('live_recovery_author_unproven');
+        enqueue({id: row.transaction.id, splices: row.splices, revision: row.transaction.revision, root: row.afterHash,
+          baseRevision: row.transaction.baseRevision, beforeRoot: row.beforeHash, journal: row});
+      }
+      if (view !== local.source || state.ui.ledger.records.length !== local.ledger.records.length ||
+          !liveLedgerPrefix(state.ui.ledger, local.ledger)) throw new Error('live_recovery_branch_unproven');
+      return;
+    }
+    for (const row of suffix.slice(split)) {
+      if (row.transaction.actor?.kind !== 'human' || row.transaction.actor.id !== state.author?.id &&
+          row.transaction.actor.id !== 'local') throw new Error('live_recovery_author_unproven');
+    }
+    let vouchedText = readLedger(prefix).text, vouchedLedger = prefix;
+    for (let index = 0; index < split; index++) {
+      const row = suffix[index];
+      vouchedText = transformSplices(vouchedText, row.splices);
+      if (vouchedText === null) throw new Error('live_recovery_branch_unproven');
+      vouchedLedger = appendLiveJournal(vouchedLedger, row, vouchedText);
+      if (index + 1 === baseCount && descriptor.baseline && !descriptor.baseline.ledger && vouchedText !== descriptor.baseline.source)
+        throw new Error('live_recovery_branch_unproven');
+    }
+    readLedger(vouchedLedger, vouchedText);
+    if (committed && prefix === committed) {
+      state.nextSeq -= state.pending.length;
+      state.pending = []; state.redo = []; state.text = state.base; corrections = []; pendingActs = []; canonical = null;
+    }
+    vouched = {ledger: vouchedLedger, text: vouchedText, unsent: suffix.slice(split), local};
   };
   const completeHello = async () => {
+    if (vouched) throw new Error('live_recovery_author_unproven');
     if (state.expected && (state.gen !== state.expected.gen || (descriptor.private
       ? state.private.transcript !== state.expected.transcript : state.base !== state.expected.source))) throw new Error('live_snapshot_mismatch');
     if (privateFresh) {
@@ -571,9 +646,9 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     if (!greeted) {
       greeted = true;
       emit({type: 'ready', source: view, gen: state.gen, client: state.client, author: state.author,
-        documentId: descriptor.documentId, filename: descriptor.filename, docKind: descriptor.docKind, recovered: state.pending.length > 0,
+        documentId: descriptor.documentId, filename: descriptor.filename, docKind: descriptor.docKind, recovered: hadKept || state.pending.length > 0,
         ledger: state.ui?.ledger || ledgerFor(),
-        initial: state.initial === true, acts: state.log, ...(!state.pending.length && !corrections.length && view === state.base
+        initial: !hadKept && state.initial === true, acts: state.log, ...(!state.pending.length && !corrections.length && view === state.base
           ? {history: state.log.map(row => row.act)} : {})});
     }
     project();
@@ -665,6 +740,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       if (state.documentId && state.documentId !== message.documentId || descriptor.requestedId && descriptor.requestedId !== message.documentId)
         throw new Error('live_document_identity_changed');
       descriptor.documentId = message.documentId;
+      descriptor.kept = {filename: message.filename, docKind: message.docKind};
       descriptor.filename = message.filename;
       descriptor.docKind = message.docKind;
       state.documentId = message.documentId;
@@ -686,6 +762,8 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
             else row.undoTargets = found.map(entry => ({client: entry.client, seq: entry.seq}));
             delete row.references;
           }
+          state.author = message.author;
+          state.nextSeq = Math.max(state.nextSeq, Number(message.nextSeq) || 1);
           state.expected = {source: message.source, gen: message.gen};
           for (const entry of message.records || []) accepted(entry);
         } else if (state.initial) {
@@ -705,6 +783,8 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
             else row.undoTargets = found.map(entry => ({client: entry.client, seq: entry.seq}));
             delete row.references;
           }
+          state.author = message.author;
+          state.nextSeq = Math.max(state.nextSeq, Number(message.nextSeq) || 1);
           state.expected = {source: message.source, gen: message.gen};
           for (const entry of message.records || []) accepted(entry);
         } else {
@@ -713,13 +793,15 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
           state.base = state.text = message.source; state.gen = message.gen; state.pending = []; state.log = fresh.log;
           state.baselineLedger = fresh.baseline; canonical = null;
           view = message.source;
+          state.author = message.author;
+          state.nextSeq = Math.max(state.nextSeq, Number(message.nextSeq) || 1);
         }
       } else {
+        state.author = message.author;
+        state.nextSeq = Math.max(state.nextSeq, Number(message.nextSeq) || 1);
         state.expected = {source: message.source, gen: message.gen};
         for (const entry of message.records || []) accepted(entry);
       }
-      state.author = message.author;
-      state.nextSeq = Math.max(state.nextSeq, Number(message.nextSeq) || 1);
       remotePeers = message.peers || [];
       retryDelay = 300; replaying = message.replaying === true;
       if (!replaying) await completeHello();
@@ -744,7 +826,13 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       return;
     }
     if (message.type === 'presence') { remotePeers = message.peers || []; projectedPeers(); return; }
+    if (message.type === 'changed' && message.wanted === true && descriptor.handsBack && descriptor.kept && !descriptor.private) {
+      packet({type: 'restore', documentId: descriptor.documentId, revision: state.gen, ...descriptor.kept, text: state.base}); return;
+    }
     if (message.type === 'changed') { emit({type: 'changed', notice: message}); return; }
+    if (message.type === 'asked') { emit({type: 'asked', id: message.id, text: message.text, selection: message.selection ?? null, revision: message.revision}); return; }
+    if (message.type === 'ask') { emit({type: 'ask-state', id: message.id, state: message.state}); return; }
+    if (message.type === 'alive') { emit({type: 'alive'}); return; }
     if (message.type === 'context') { emit({type: 'door-context', sequence: message.sequence, isError: message.isError === true,
       structuredContent: message.structuredContent}); return; }
     if (message.type === 'error' && message.reason === 'workspace_unacknowledged') { ready = false; status(); return; }
@@ -769,7 +857,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       if (ws !== opening || stopped) return;
       connected = true;
       packet({type: 'hello', ...(state.client && !state.rejoin ? {client: state.client, token: state.token, gen: state.gen}
-        : state.initial || state.rejoin || descriptor.private ? {gen: state.gen} : {}), ...(descriptor.private ? {} : {name: descriptor.name})});
+        : state.initial || state.rejoin || descriptor.private ? {gen: state.gen} : {}), ...(descriptor.private ? {} : {name: descriptor.name}), ...(descriptor.view ? {view: true} : {})});
       status();
     });
     opening.onmessage = event => run(async () => {
@@ -798,6 +886,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     start(options) { return run(async () => {
       descriptor = options;
       const kept = await store.read();
+      hadKept = !!kept;
       if (kept && kept.url !== descriptor.url) throw new Error('live_store_document_mismatch');
       state = kept || {client: '', token: '', author: null, gen: 0, nextSeq: 1, base: '', text: '', pending: [], log: []};
       if (kept?.author?.name) descriptor.name = kept.author.name;
@@ -847,14 +936,17 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
         view = state.ui?.source ?? state.text; corrections = state.corrections || [];
         if (corrections.reduce((text, row) => applySplices(text, row.splices), view) !== state.text)
           throw new Error('live_recovery_projection_mismatch');
-        const recovery = recover(options.local); await save();
-        greeted = true;
-        emit({type: 'ready', source: view, gen: state.gen, client: state.client, author: state.author,
-          documentId: state.documentId, filename: state.filename, recovered: !!kept, initial: !kept && state.initial === true,
-          acts: state.log, ledger: state.ui.ledger,
-          ...(recovery ? {recovery} : {}),
-          ...(!state.pending.length && !corrections.length && view === state.base
-            ? {history: state.log.map(row => row.act)} : {})});
+        const recovery = recover(options.local);
+        if (!vouched) {
+          await save();
+          greeted = true;
+          emit({type: 'ready', source: view, gen: state.gen, client: state.client, author: state.author,
+            documentId: state.documentId, filename: state.filename, recovered: !!kept, initial: !kept && state.initial === true,
+            acts: state.log, ledger: state.ui.ledger,
+            ...(recovery ? {recovery} : {}),
+            ...(!state.pending.length && !corrections.length && view === state.base
+              ? {history: state.log.map(row => row.act)} : {})});
+        }
       }
       if (descriptor.private && !state.client && !state.initial) await save();
       connect();
@@ -909,6 +1001,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     }); },
     presence(value) { return run(async () => { presence = value; await sendPresence(); }); },
     check() { return run(() => { if (ready && !descriptor.private) packet({type: 'check'}); }); },
+    ask(value) { return run(() => { if (ready && !descriptor.private) packet(value.state === 'posted' ? {type: 'ask', id: value.id, state: 'posted'} : {type: 'ask', id: value.id, text: value.text, selection: value.selection ?? null}); }); },
     'door-context'(value) { return run(() => {
       if (!(ready && !descriptor.private && packet({type: 'context', args: value.args})))
         emit({type: 'door-context', sequence: value.args?.sequence, unsent: true});
@@ -952,7 +1045,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
         ...(originals.length > 1 ? {sourceTransactionId: null, sourceTransactionIds: originals.map(row => row.actId)}
           : {sourceTransactionId: original.actId, sourceTransactionIds: [original.actId]}),
         authored: authoredPlacement(state.text, liveRows(state.text, next.splices), authoredBasis(ledger.records))};
-      Object.assign(next, {actId: id, localId: id, act, ...(state.client ? {} : {prejoin: true})});
+      Object.assign(next, {actId: id, localId: id, act, ...(!state.client || author.id === 'local' ? {prejoin: true} : {})});
       if (value.redo) state.redo.pop(); else state.redo.push({client: state.client, seq: next.seq});
       state.nextSeq++; state.pending.push(next); state.text = applySplices(state.text, next.splices);
       canonical = null;
@@ -1042,7 +1135,7 @@ export function installLiveWorker(scope) {
       void client.start(value);
     } else if (value?.type === 'socket' && port) {
       port.receive(value);
-    } else if (client && ['local', 'loaded', 'projected', 'presence', 'check', 'door-context', 'rename', 'undo', 'reconnect', 'credential', 'stop', 'close'].includes(value?.type)) {
+    } else if (client && ['local', 'loaded', 'projected', 'presence', 'check', 'ask', 'door-context', 'rename', 'undo', 'reconnect', 'credential', 'stop', 'close'].includes(value?.type)) {
       void client[value.type](value);
     }
   };

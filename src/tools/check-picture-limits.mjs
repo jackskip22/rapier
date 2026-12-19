@@ -63,6 +63,7 @@ export function skipReason(relPath) {
 
 const NON_PICTURE_SITES = Object.freeze([
   {file: 'editor/engine.js', value: PICTURE_EDGE, count: 1, line: 'const aLen = a.length, bLen = b.length, chunk = 16384;', why: 'diff token chunk size'},
+  {file: 'editor/engine.js', value: PICTURE_EDGE, count: 1, line: 'const ROW_INFO_CHARS = 16384;', why: 'reference index row text cap'},
   {file: 'images/assets.mjs', value: PICTURE_EDGE, count: 1, line: 'const SVG_NODE_LIMITS = Object.freeze({nodes: 256, chars: 262000, value: 16384, edits: 128, fields: 64, depth: 64});', why: 'SVG node attribute string length cap'},
   {file: 'images/svg-trace.js', value: PICTURE_EDGE, count: 1, line: 'return polylines.filter(p => p.length >= 2 && p.length <= 16384);', why: 'vector stroke point count cap'},
   {file: 'images/paint-raster.mjs', value: PICTURE_EDGE, count: 2, line: 'for (let at = 0; at < bytes.length; at += 16384) binary += String.fromCharCode(...bytes.subarray(at, at + 16384));', why: 'String.fromCharCode call-stack chunk step'},
@@ -117,7 +118,6 @@ const NON_PICTURE_SITES = Object.freeze([
   {file: 'draw/paint.mjs', value: PICTURE_EDGE, count: 1, line: 'const GPU_DAB = Object.freeze({COLOUR: 1, RESAMPLE: 2, LEGACY: 4, MOVER: 8, SMUDGE_ONLY: 16, LINEAR: 32, HSV: 64, HSL: 128, UPDATE: 256, SMUDGE: 512, BODY: 1024, REF: 2048, NO_STAMP: 4096, HOLD_STEP: 8192, HOLD_COLOUR: 16384});', why: 'GPU dab bitflag (1 << 14)'},
 
   {file: 'spec/html-blocks.mjs', value: PICTURE_BYTES, count: 1, line: 'const ratio = win.devicePixelRatio || 1, sharp = Math.min(ratio, 4096 / Math.max(value.width, value.viewportHeight), Math.sqrt(16777216 / (value.width * value.viewportHeight)));', why: '4096x4096 HTML snapshot canvas pixel area'},
-  {file: 'spec/publish.mjs', value: PICTURE_BYTES, count: 1, line: 'export const MAX_PUBLISHED_PAGE_BYTES = 16 * 1024 * 1024;', why: 'published HTML page upload byte ceiling'},
   {file: 'images/browser.js', value: PICTURE_BYTES, count: 1, line: 'const PORTABLE_BUDGET = 16 * 1024 * 1024;', why: 'LRU string-length eviction budget for portableCache'},
   {file: 'interchange/docx.mjs', value: PICTURE_BYTES, count: 1, line: 'const DOCX_LIMITS = Object.freeze({xmlBytes: 8 * 1024 * 1024, totalXmlBytes: 12 * 1024 * 1024, recoveryBytes: 16 * 1024 * 1024,', why: 'DOCX embedded Markdown recovery text limit'},
   {file: 'notes/workspace-store.mjs', value: PICTURE_BYTES, count: 1, line: 'const FILE_BYTES = 16 * 1024 * 1024, SOURCE_BYTES = 2 * 1024 * 1024, PAGE_BYTES = 1024 * 1024, FILES = 4096;', why: 'Notes workspace generic file byte ceiling'},

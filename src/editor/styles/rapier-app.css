@@ -1,7 +1,7 @@
 img[data-rapier-asset]:not([data-rapier-asset-state="ready"]) { min-width:96px; min-height:32px; }
 img[data-rapier-asset-state="error"] { outline:1px solid var(--color-error); padding:8px; }
 
-html:not([data-layout="plain"]) .md-render img[data-rapier-image-geometry="auto"]{width:min(var(--rapier-image-auto-width),var(--rapier-image-natural-width));height:auto}
+html:not([data-layout="plain"]) .md-render img[data-rapier-image-geometry="auto"]{width:min(var(--md-image-auto-width),var(--md-image-natural-width));height:auto}
 
 
 :root {
@@ -619,3 +619,29 @@ html.rapier-signature-start body > :not(.rapier-signature-view):not(#toast-root)
 	height: 8px;
 	background: var(--color-bg);
 }
+
+.theme-switcher{max-width:100%;box-sizing:border-box}
+.theme-switcher__selection{flex-wrap:inherit;align-content:stretch}
+
+@media (forced-colors: active) {
+  .rapier-draw-seek, .rapier-draw-seek__track { forced-color-adjust: none; background: Canvas; border: 1px solid ButtonText; }
+  .rapier-draw-seek__fill { forced-color-adjust: none; background: SelectedItem; }
+  .rapier-draw-seek__thumb { forced-color-adjust: none; background: SelectedItemText; border: 2px solid SelectedItem; }
+  [data-web-width][data-active], [data-copy][aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: SelectedItem !important;
+    color: SelectedItemText !important;
+    border-color: SelectedItem !important;
+  }
+}
+
+.restore-modal-overlay .settings-panel.rapier-pop--prompt{max-width:440px;margin:auto}
+.rapier-pop--prompt .settings-section__title.rapier-pop__title{font-size:16px;margin-bottom:var(--space-3)}
+.rapier-pop__copy{margin:0 0 var(--space-3);line-height:1.5}
+.rapier-pop__status{margin:0 0 var(--space-4);line-height:1.5;font-size:13px}
+.rapier-pop__error{margin:0 0 var(--space-4);color:var(--color-error);font-size:13px;line-height:1.5}
+.theme-switcher--full{width:100%;margin-bottom:var(--space-4)}
+.theme-switcher--full .theme-switcher__btn,.code-toggle-group .theme-switcher--full>.theme-switcher__btn,.code-toggle-group .theme-switcher.theme-switcher--full[data-switch-label]>.theme-switcher__btn,#switch-line-numbers.theme-switcher--full .onoff-btn,#switch-theme.theme-switcher--full .theme-switcher__btn{flex:1;width:auto}
+:is(.code-toggle-group,.settings-switch-stack,.pro-settings-actions)>.theme-switcher--full{margin-bottom:0}
+#switch-theme{display:flex;margin-top:calc(var(--space-8) + var(--space-4));margin-bottom:calc(var(--space-8) + var(--space-4) - var(--space-3))}
+.rapier-notes-settings-first .rapier-notes-theme{width:auto;margin-bottom:0}

@@ -3,19 +3,17 @@ import {WaterGPU,waterReady,waterUnfilteredTest,waterTiming,waterTimingOn,waterH
 import {WaterContact} from './water-contact.mjs';
 import {getBrush,getPaper,makeTip,CUSTOM_PARAMS} from './water-materials-k.mjs';
 import {WATER_PAPER_UNITS,WATER_PAPER_SEED,WATER_PAPER_PERIOD} from './water-paper-field.mjs';
-import {encodeRgb,toLinear,waterMixes} from './water-color.mjs';
+import {encodeRgb,waterMixes} from './water-color.mjs';
 import {buildWaterFill} from './water-fill.mjs';
 import {waterTimeFits} from './water-data.mjs';
 import {WATER_TICK_HZ,WATER_BANDS,WATER_ACTION_MAX_POINTS,WATER_TIP_MAX_PIXELS,WATER_SOURCE_MAX_BYTES,WATER_PAPERS,WATER_PIGMENTS,WATER_BRUSHES,WATER_STRENGTHS,waterStrengthOf,WATER_TOOLS,WATER_CONTROLS,waterBrushById,waterPigmentById,waterPaperById,waterError,waterRadius,waterHandSize,waterHandUi,waterHandFromUi,waterActionsFault,waterProFeature,admitWaterPigment,admitWaterTip,admitWaterControls,admitWaterBrush,waterBrushDefinition,admitWaterAction,admitWaterActions,admitWaterState} from './water-data.mjs';
 export {WATER_TICK_HZ,WATER_BANDS,WATER_ACTION_MAX_POINTS,WATER_TIP_MAX_PIXELS,WATER_SOURCE_MAX_BYTES,WATER_PAPERS,WATER_PIGMENTS,WATER_BRUSHES,WATER_STRENGTHS,waterStrengthOf,WATER_TOOLS,WATER_CONTROLS,waterBrushById,waterPigmentById,waterPaperById,waterError,waterRadius,waterHandSize,waterHandUi,waterHandFromUi,waterActionsFault,waterProFeature,admitWaterPigment,admitWaterTip,admitWaterControls,admitWaterBrush,waterBrushDefinition,admitWaterAction,admitWaterActions,admitWaterState};
 export {waterReady,waterUnfilteredTest,waterTiming,waterTimingOn,waterHandSheetFits,WATER_PAPER_UNITS,WATER_PAPER_SEED};
 export {waterMixes};
-import {WATER_SPECIALTY_PIGMENTS,WATER_PRO_PAPERS,waterSpecialtyById,waterPigmentFinish,isWaterSpecialtyPigment,mixWaterPigments} from './water-data.mjs';
-export {WATER_SPECIALTY_PIGMENTS,WATER_PRO_PAPERS,waterSpecialtyById,waterPigmentFinish,isWaterSpecialtyPigment,mixWaterPigments};
+import {WATER_SPECIALTY_PIGMENTS,WATER_PRO_PAPERS,waterSpecialtyById,waterPigmentFinish,isWaterSpecialtyPigment,mixWaterPigments,WATER_SWATCH_PATH,waterPigmentRGB,waterPigmentColour} from './water-data.mjs';
+export {WATER_SPECIALTY_PIGMENTS,WATER_PRO_PAPERS,waterSpecialtyById,waterPigmentFinish,isWaterSpecialtyPigment,mixWaterPigments,WATER_SWATCH_PATH,waterPigmentRGB,waterPigmentColour};
 export function waterBrushReach(water,radius=water.radius??waterRadius(water.size)){return radius;}
 export function waterSheetShows(w,h){return waterHandSheetFits(w,h,0);}
-const WATER_SWATCH_PATH=.55;
-export function waterPigmentColour(value){const pigment=admitWaterPigment(value);if(!pigment)return null;if(typeof pigment==='string')return waterPigmentById(pigment).colour;const c=coefficients(pigment),path=pigment.source==='pigment'?WATER_SWATCH_PATH:1;return '#'+waterPigmentRGB(c.map((v,i)=>i<7?v*path:v)).map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join('');}
 function refuseUnsupportedAction(action){refuseUnsupportedPigment(action.pigment);if(action.brush&&typeof action.brush==='object')refuseUnsupportedAction(action.brush);if(action.paper&&!getPaper(action.paper))throw waterError('WATER_UNSUPPORTED','This paper is not available in this Water engine.');}
 function refuseUnsupportedPigment(pigment){if(pigment&&(typeof pigment==='string'?isWaterSpecialtyPigment(pigment):pigment.finish!=null||isWaterSpecialtyPigment(pigment.id)))throw waterError('WATER_UNSUPPORTED','This pigment is not available in this Water engine.');}
 const clone=value=>structuredClone(value);
@@ -26,7 +24,6 @@ const union=(a,b)=>!b?a:!a?{...b}:{x0:Math.min(a.x0,b.x0),y0:Math.min(a.y0,b.y0)
 const boxOf=r=>r?{x0:r[0],y0:r[1],x1:r[2]-1,y1:r[3]-1}:null;
 const rectOf=b=>b?[b.x0,b.y0,b.x1+1,b.y1+1]:null;
 const integer=v=>Number.isSafeInteger(v)&&v>=0;
-const rgbChannel=v=>clip(v<=.0031308?12.92*v:1.055*Math.max(0,v)**(1/2.4)-.055);
 function dimensions(w,h){if(!Number.isSafeInteger(w)||!Number.isSafeInteger(h)||w<1||h<1||w*h>12000000)throw waterError('WATER_BUDGET','This Water sheet is too large. Use a new or smaller layer.');}
 function randomStream(seed){let state=seed>>>0;const random=()=>{state=(state+0x6d2b79f5)>>>0;let n=Math.imul(state^state>>>15,1|state);n^=n+Math.imul(n^n>>>7,61|n);return ((n^n>>>14)>>>0)/4294967296;};random.get=()=>state;random.set=value=>{state=value>>>0;};return random;}
 function coefficients(pigment){return (typeof pigment==='string'?waterPigmentById(pigment):pigment).coefficients;}
@@ -34,7 +31,6 @@ function granulation(pigment){return (typeof pigment==='string'?waterPigmentById
 function halfValue(bits){const sign=bits&0x8000?-1:1,exponent=(bits>>>10)&31,mantissa=bits&1023;return sign*(exponent===0?mantissa*2**-24:exponent===31?mantissa?NaN:Infinity:(1+mantissa/1024)*2**(exponent-15));}
 function reframeContact(contact,oldWidth,oldHeight,width,height,x,y){if(!contact)return;const s=contact.state;if(s){s.x=(s.x*oldWidth+x)/width;s.cx=(s.cx*oldWidth+x)/width;s.y=1-((1-s.y)*oldHeight+y)/height;s.cy=1-((1-s.cy)*oldHeight+y)/height;s.carry*=oldHeight/height;s.distance*=oldHeight/height;}contact.radiusScale*=oldHeight/height;}
 export async function paperTileFromGPU(){return null;}
-export function waterPigmentRGB(value){const linear=toLinear(value),white=1-Math.exp(-2.2*Math.max(0,value[7]??0));return linear.map((v,i)=>rgbChannel(v*(1-white)+[.96,.955,.94][i]*white));}
 export function waterPigmentFromRGB(r,g,b){return {coefficients:Array.from(encodeRgb([r,g,b].map(v=>clip(v)))),granulation:0,staining:0,source:'raster'};}
 
 export class WaterSurface {
@@ -248,7 +244,7 @@ export class WaterSurface {
 export class WaterBrush {
  constructor(definition){const water=admitWaterBrush(definition);if(!water)throw waterError('WATER_INPUT','The Water brush is not valid.');refuseUnsupportedPigment(water.pigment);this.water=water;this.radius=water.radius??waterRadius(water.size);this.seedValue=1;this.random=randomStream(1);this.wet={water:water.water};this.loadFuel=1;this.held=water.follow?null:water.angle;this.lastDirection=[1,0];this.reset();}
  seed(value){if(!integer(value)||value>0xffffffff)throw waterError('WATER_INPUT','The Water brush seed is not valid.');this.seedValue=value;this.random=randomStream(value);}
- setColor(r,g,b){if(![r,g,b].every(Number.isFinite))throw waterError('WATER_INPUT','The brush colour is not valid.');}
+ setColor(r,g,b){if(![r,g,b].every(Number.isFinite))throw waterError('WATER_INPUT','The brush color is not valid.');}
  setPigment(raw){const pigment=admitWaterPigment(raw);if(!pigment)throw waterError('WATER_INPUT','The selected pigment is not valid.');refuseUnsupportedPigment(pigment);this.water.pigment=pigment;if(this.contact)this.contact.coefficients=Float32Array.from(coefficients(pigment),v=>v*this.water.light);}
  setBaseValue(name,value){if(!Number.isFinite(value))throw waterError('WATER_INPUT','The brush control is not valid.');if(name==='radius_logarithmic')this.radius=Math.exp(value)/3;}
  getBaseValue(name){return name==='radius_logarithmic'?Math.log(this.radius*3):0;}
@@ -292,7 +288,7 @@ export function paintWaterBrushPreview(canvas,definition){
  }
  const head=canvas.ownerDocument?canvas.ownerDocument.createElement('canvas'):new OffscreenCanvas(tip.width,tip.height);
  head.width=tip.width;head.height=tip.height;
- const color=waterPigmentRGB(coefficients(water.pigment)).map(v=>Math.round(v*255)),pixels=new Uint8ClampedArray(tip.width*tip.height*4);
+ const hex=waterPigmentColour(water.pigment),color=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)),pixels=new Uint8ClampedArray(tip.width*tip.height*4);
  for(let i=0;i<tip.mask.length;i++){pixels.set(color,i*4);pixels[i*4+3]=tip.mask[i];}
  head.getContext('2d').putImageData(new ImageData(pixels,tip.width,tip.height),0,0);
  const ctx=canvas.getContext('2d'),width=canvas.width,height=canvas.height;
@@ -301,7 +297,7 @@ export function paintWaterBrushPreview(canvas,definition){
  const contactSink={width,height,paperScale:1,params:{flow:water.flow??.45},splatVelocity(){},stamp({x,y,r,angle=0,coefficients:ink}){
   if(!ink)return;
   ctx.save();ctx.translate(x*width,(1-y)*height);ctx.rotate(-angle);
-  ctx.globalAlpha=1-Math.exp(-Math.hypot(...ink)/mass);
+  ctx.globalAlpha=1-Math.exp(-9*Math.hypot(...ink)/mass);
   const radius=r*height;ctx.drawImage(head,-radius,-radius*profile.params.aspect,radius*2,radius*2*profile.params.aspect);ctx.restore();
  }};
  brush.seed(7);brush.radius*=Math.exp(-1.1);

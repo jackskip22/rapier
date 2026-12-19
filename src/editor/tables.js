@@ -86,7 +86,7 @@ function _rapierTableShape(root) {
 	const block = host && _rapierBoundBlock(host);
 	if (block) _rapierTableWidths(root, block.raw);
 	root.querySelectorAll('table').forEach(_rapierTablePinchWatch);
-	const number = /^[(\-+\u2212]?[$\u20ac\u00a3\u00a5\u20b9]?\s?\d[\d,.\u00a0\u202f ]*(?:%|[kKmMbB]n?)?\)?$/;
+	const number = /^[(\-+\u2212]?[$\u20ac\u00a3\u00a5\u20b9]?\s?[\d\u0660-\u0669\u06f0-\u06f9][\d\u0660-\u0669\u06f0-\u06f9,.\u066b\u066c\u00a0\u202f ]*(?:[%\u066a]|[kKmMbB]n?)?\)?$/;
 	root.querySelectorAll('table').forEach(table => {
 		const rows = Array.from(table.rows || []);
 		if (rows.length < 2) return;
@@ -229,31 +229,41 @@ function _rapierTableGrips(wrapper, position) {
 	const scrolled = scroller ? scroller.getBoundingClientRect() : t;
 	const clip = { left: scrolled.left, right: scrolled.right };
 	const [rowGrip, colGrip, edgeGrip] = grips;
-	rowGrip.hidden = false;
-	let rowLeft = Math.max(t.left, scrolled.left) - 22;
-	const k = _rapierTableScaleOf(table);
-	if (k < 1) {
-		const first = getComputedStyle(_rapierTableCellsOf(row)[0]);
-		const words = _rapierTableCellsOf(row)[0].getBoundingClientRect().left + (parseFloat(first.paddingLeft) + parseFloat(first.borderLeftWidth)) * k;
-		rowLeft = Math.min(rowLeft, words - 28);
-	}
-	rowGrip.style.left = Math.round(rowLeft - box.left) + 'px';
+	const rtl = getComputedStyle(table).direction === 'rtl', k = _rapierTableScaleOf(table);
 	const firstCell = _rapierTableCellsOf(row)[0], firstStyle = firstCell && getComputedStyle(firstCell);
-	const wordsAt = firstCell ? firstCell.getBoundingClientRect().left + (parseFloat(firstStyle.paddingLeft) + parseFloat(firstStyle.borderLeftWidth)) * k : Infinity;
-	const over = Math.round(rowLeft) + 44 - Math.max(wordsAt, Math.round(rowLeft) + 28);
-	rowGrip.style.clipPath = over > 0 ? 'inset(0 ' + Math.ceil(over) + 'px 0 0)' : '';
+	rowGrip.hidden = false;
+	let rowLeft = (rtl ? Math.min(t.right, scrolled.right) : Math.max(t.left, scrolled.left)) - 22;
+	const wordsAt = !firstCell ? (rtl ? -Infinity : Infinity) : rtl
+		? firstCell.getBoundingClientRect().right - (parseFloat(firstStyle.paddingRight) + parseFloat(firstStyle.borderRightWidth)) * k
+		: firstCell.getBoundingClientRect().left + (parseFloat(firstStyle.paddingLeft) + parseFloat(firstStyle.borderLeftWidth)) * k;
+	if (k < 1 && firstCell) rowLeft = rtl ? Math.max(rowLeft, wordsAt - 16) : Math.min(rowLeft, wordsAt - 28);
+	rowGrip.style.left = Math.round(rowLeft - box.left) + 'px';
+	const over = rtl ? Math.min(wordsAt, Math.round(rowLeft) + 16) - Math.round(rowLeft) : Math.round(rowLeft) + 44 - Math.max(wordsAt, Math.round(rowLeft) + 28);
+	rowGrip.style.clipPath = over > 0 ? (rtl ? 'inset(0 0 0 ' + Math.ceil(over) + 'px)' : 'inset(0 ' + Math.ceil(over) + 'px 0 0)') : '';
 	rowGrip.style.top = Math.round(r.top + r.height / 2 - box.top - 22) + 'px';
 	rowGrip.dataset.index = String(position.rowIndex);
-	const centre = c.left + c.width / 2;
-	colGrip.hidden = centre < clip.left || centre > clip.right;
-	colGrip.style.left = Math.round(centre - box.left - 22) + 'px';
-	colGrip.style.top = Math.round(t.top - box.top - 36) + 'px';
-	colGrip.dataset.index = String(position.cellIndex);
-	const edge = Math.min(Math.max(c.right, centre + 44), box.right - 22);
-	edgeGrip.hidden = c.right < clip.left || c.right > clip.right + 22;
-	edgeGrip.style.left = Math.round(edge - box.left - 22) + 'px';
-	edgeGrip.style.top = colGrip.style.top;
+	const centre = c.left + c.width / 2, top = Math.round(t.top - box.top - 36) + 'px';
+	const edge = rtl ? Math.max(Math.min(c.left, centre - 44), box.left + 22) : Math.min(Math.max(c.right, centre + 44), box.right - 22);
+	const edgeLeft = Math.round(edge - box.left - 22);
+	edgeGrip.hidden = rtl ? (c.left > clip.right || c.left < clip.left - 22) : (c.right < clip.left || c.right > clip.right + 22);
+	edgeGrip.style.left = edgeLeft + 'px';
+	edgeGrip.style.top = top;
 	edgeGrip.dataset.index = String(position.cellIndex);
+	const rawColLeft = Math.round(centre - box.left - 22);
+	let colLeft = rawColLeft;
+	if (!edgeGrip.hidden) {
+		if (rtl) {
+			const colCeil = Math.max(Math.min(Math.round(box.width) - 44, Math.round(clip.right - box.left - 44)), Math.min(Math.round(box.width) - 44, edgeLeft + 44));
+			colLeft = Math.min(colCeil, Math.max(rawColLeft, edgeLeft + 44));
+		} else {
+			const colFloor = Math.min(Math.max(0, Math.round(clip.left - box.left)), Math.max(0, edgeLeft - 44));
+			colLeft = Math.max(colFloor, Math.min(rawColLeft, edgeLeft - 44));
+		}
+	}
+	colGrip.hidden = centre < clip.left || centre > clip.right;
+	colGrip.style.left = colLeft + 'px';
+	colGrip.style.top = top;
+	colGrip.dataset.index = String(position.cellIndex);
 }
 
 function _rapierTableWiden(wrapper, table, index, grip, down, position) {
@@ -261,8 +271,8 @@ function _rapierTableWiden(wrapper, table, index, grip, down, position) {
 	if (!head) return;
 	const k = _rapierTableScaleOf(table);
 	const rect = head.getBoundingClientRect();
-	const at = { left: rect.left, width: rect.width / k };
-	const style = getComputedStyle(head);
+	const at = { left: rect.left, right: rect.right, width: rect.width / k };
+	const style = getComputedStyle(head), rtl = style.direction === 'rtl';
 	const pad = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
 	const measure = (_rapierTableWiden.canvas ||= document.createElement('canvas')).getContext('2d');
 	measure.font = style.font;
@@ -279,12 +289,14 @@ function _rapierTableWiden(wrapper, table, index, grip, down, position) {
 	const move = event => {
 		if (!moved && Math.abs(event.clientX - down.clientX) < 8) return;
 		moved = true;
-		width = Math.max(least, Math.max(3, Math.round((at.width + (event.clientX - down.clientX) / k - pad) / ch)) * ch + pad);
+		const dx = rtl ? down.clientX - event.clientX : event.clientX - down.clientX;
+		width = Math.max(least, Math.max(3, Math.round((at.width + dx / k - pad) / ch)) * ch + pad);
 		const box = wrapper.getBoundingClientRect(), t = table.getBoundingClientRect();
+		const guideX = rtl ? at.right - width * k : at.left + width * k;
 		guide.hidden = false;
 		Object.assign(guide.style, { left: '0px', top: (t.top - box.top) + 'px', width: '2px', height: t.height + 'px',
-			transform: 'translateX(' + Math.round(at.left + width * k - box.left - 1) + 'px)' });
-		grip.style.transform = 'translateX(' + Math.round((width - at.width) * k) + 'px)';
+			transform: 'translateX(' + Math.round(guideX - box.left - 1) + 'px)' });
+		grip.style.transform = 'translateX(' + Math.round((rtl ? at.width - width : width - at.width) * k) + 'px)';
 		event.preventDefault();
 	};
 	const end = () => {
@@ -316,7 +328,9 @@ function _rapierTableWriteWidth(blockId, table, index, dashes, position) {
 	const lines = info.lines.slice();
 	lines[info.sepIdx] = line;
 	const from = _rapierTableCellsOf(table.rows[0]).map(cell => cell.getBoundingClientRect().left);
-	return _rapierTableApplyWidth(blockId, lines.join('\n'), position, { index, from });
+	const applied = _rapierTableApplyWidth(blockId, lines.join('\n'), position, { index, from });
+	if (applied && typeof srAnnounce === 'function') srAnnounce('column width ' + dashes + ' characters');
+	return applied;
 }
 function _rapierTableApplyWidth(blockId, raw, position, widen = null) {
 	_rapierCheckpointEdit(document.querySelector('[data-block-id="' + blockId + '"] > .block-edit'));
@@ -347,11 +361,12 @@ function _rapierTableGripDown(event) {
 		if (!dragging && Math.hypot(moved.clientX - event.clientX, moved.clientY - event.clientY) < 8) return;
 		dragging = true;
 		const rects = slots(), at = axis === 'row' ? moved.clientY : moved.clientX;
-		let before = rects.findIndex(rect => at < (axis === 'row' ? rect.top + rect.height / 2 : rect.left + rect.width / 2));
+		const rtl = axis !== 'row' && getComputedStyle(table).direction === 'rtl';
+		let before = rects.findIndex(rect => axis === 'row' ? at < rect.top + rect.height / 2 : (rtl ? at > rect.left + rect.width / 2 : at < rect.left + rect.width / 2));
 		if (before < 0) before = rects.length;
 		target = before > from ? before - 1 : before;
 		const box = wrapper.getBoundingClientRect(), t = table.getBoundingClientRect();
-		const edge = before < rects.length ? (axis === 'row' ? rects[before].top : rects[before].left) : (axis === 'row' ? rects[rects.length - 1].bottom : rects[rects.length - 1].right);
+		const edge = before < rects.length ? (axis === 'row' ? rects[before].top : (rtl ? rects[before].right : rects[before].left)) : (axis === 'row' ? rects[rects.length - 1].bottom : (rtl ? rects[rects.length - 1].left : rects[rects.length - 1].right));
 		drop.hidden = false;
 		if (axis === 'row') Object.assign(drop.style, { left: (t.left - box.left) + 'px', top: (edge - box.top - 1) + 'px', width: t.width + 'px', height: '2px' });
 		else Object.assign(drop.style, { left: (edge - box.left - 1) + 'px', top: (t.top - box.top) + 'px', width: '2px', height: t.height + 'px' });
@@ -384,7 +399,9 @@ function _rapierTableMove(blockId, axis, from, to, position) {
 		const moved = order.map(index => info.lines[index]);
 		moved.splice(to, 0, moved.splice(from, 1)[0]);
 		order.forEach((index, k) => { lines[index] = moved[k]; });
-		return _tableApply(blockId, lines.join('\n'), { rowIndex: to, cellIndex: Math.max(0, Number(position?.cellIndex) || 0), charOffset: Infinity, arrive: 'row' });
+		const applied = _tableApply(blockId, lines.join('\n'), { rowIndex: to, cellIndex: Math.max(0, Number(position?.cellIndex) || 0), charOffset: Infinity, arrive: 'row' });
+		if (applied && typeof srAnnounce === 'function') srAnnounce('row moved');
+		return applied;
 	}
 	if (!(from >= 0 && from < info.cols && to >= 0 && to < info.cols) || from === to) return false;
 	const next = lines.map((line, index) => {
@@ -394,7 +411,9 @@ function _rapierTableMove(blockId, axis, from, to, position) {
 		cells.splice(to, 0, cells.splice(from, 1)[0]);
 		return _tableBuildRow(cells);
 	});
-	return _tableApply(blockId, next.join('\n'), { rowIndex: Math.max(0, Number(position?.rowIndex) || 0), cellIndex: to, charOffset: Infinity, arrive: 'col' });
+	const applied = _tableApply(blockId, next.join('\n'), { rowIndex: Math.max(0, Number(position?.rowIndex) || 0), cellIndex: to, charOffset: Infinity, arrive: 'col' });
+	if (applied && typeof srAnnounce === 'function') srAnnounce('column moved');
+	return applied;
 }
 
 function _rapierTableKey(editDiv, event) {
@@ -407,14 +426,16 @@ function _rapierTableKey(editDiv, event) {
 	const position = wrapper && _rapierTableActionPosition(editDiv);
 	if (!position) return false;
 	event.preventDefault();
-	const [axis, delta] = step, blockId = Number(wrapper.dataset.blockId);
+	const [axis, rawDelta] = step, blockId = Number(wrapper.dataset.blockId);
+	const table = editDiv.querySelector('table'), rtl = !!table && getComputedStyle(table).direction === 'rtl';
+	const delta = (axis === 'col' || axis === 'width') && rtl ? -rawDelta : rawDelta;
 	if (axis === 'pick') {
-		_rapierTablePickLine(editDiv.querySelector('table'), delta, delta === 'row' ? position.rowIndex : position.cellIndex);
+		_rapierTablePickLine(table, rawDelta, rawDelta === 'row' ? position.rowIndex : position.cellIndex);
 		return true;
 	}
 	_rapierCheckpointEdit(editDiv);
 	if (axis === 'width') {
-		const table = editDiv.querySelector('table'), head = table && _rapierTableCellsOf(table.rows[0])[position.cellIndex];
+		const head = table && _rapierTableCellsOf(table.rows[0])[position.cellIndex];
 		if (!head) return true;
 		const info = _tableInfo(_tableRawFromBlock(blockId) || ''), run = (info.lines[info.sepIdx] || '').match(/-+/g)?.[position.cellIndex]?.length || 3;
 		let from = run;
@@ -489,6 +510,7 @@ function _rapierTablePickLine(table, axis, index) {
 	selection.setBaseAndExtent(cells[0], 0, last, last.childNodes.length);
 	table._rapierGrip = { anchor: selection.anchorNode, anchorOffset: selection.anchorOffset, focus: selection.focusNode, focusOffset: selection.focusOffset };
 	_rapierTablePickShow();
+	if (typeof srAnnounce === 'function') srAnnounce(axis === 'row' ? 'row selected' : 'column selected');
 	return true;
 }
 

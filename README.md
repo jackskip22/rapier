@@ -38,7 +38,7 @@ Everything is plain Markdown. Pictures, drawings and paintings are embedded insi
 ## With AI agents
 
 Claude, ChatGPT and any MCP client can work in a document with you. Connect to `https://mcp.rapier.website/door/mcp` and say
-"open Rapier". You watch every change and can undo any of it. In ChatGPT, add the OpenAI connector at `https://mcp.rapier.website/openai/mcp` in developer mode.
+"open Rapier". You watch every change and can undo any of it. In ChatGPT, open the Rapier app.
 
 ```sh
 claude plugin marketplace add jackskip22/rapier-plugins && claude plugin install rapier@rapier

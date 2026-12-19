@@ -52,7 +52,7 @@ const DIAGRAM_LABEL_CSS = new Set(('color fill stroke background-color font-fami
 const DOCUMENT_STYLE_PROPERTIES = new Set([...DIAGRAM_LABEL_CSS, ...('background display visibility opacity '
 	+ 'border border-top border-right border-bottom border-left border-color border-style border-width border-collapse border-spacing '
 	+ 'border-top-color border-right-color border-bottom-color border-left-color border-top-width border-right-width border-bottom-width border-left-width '
-	+ 'table-layout caption-side empty-cells list-style-type list-style-position direction unicode-bidi hyphens '
+	+ 'table-layout caption-side empty-cells list-style-type list-style-position direction unicode-bidi hyphens page-break-before '
 	+ 'stroke-width stroke-opacity stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit '
 	+ 'fill-opacity fill-rule clip-rule clip-path filter stop-color stop-opacity text-anchor dominant-baseline alignment-baseline '
 	+ 'paint-order vector-effect shape-rendering color-interpolation color-interpolation-filters').split(' ')]);
@@ -201,14 +201,27 @@ function createInertHtmlSanitizer({parseFragment, serialize, sanitizeHtml, safeR
 			&& !(parentNamespace === mathNamespace && !mathIntegration.has(parentTag))
 			&& !mathTags.has(tag) && (sharedHtmlSvg.has(tag) || !svgTags.has(tag));
 	};
+	const dropContents = new Set(RAPIER_SANITIZE_DROP_CONTENTS);
+	const contextSets = new Map();
+	const setsFor = selected => {
+		let entry = contextSets.get(selected);
+		if (!entry) {
+			const options = RAPIER_SANITIZE_OPTIONS[selected] || RAPIER_SANITIZE_OPTIONS.render;
+			const forbiddenTags = new Set(options.FORBID_TAGS || []);
+			entry = {
+				forbiddenAttributes: new Set(options.FORBID_ATTR || []),
+				baseTags: options.ALLOWED_TAGS.filter(tag => tag !== '#text' && !forbiddenTags.has(tag)),
+				attributes: new Set(options.ALLOWED_ATTR),
+			};
+			contextSets.set(selected, entry);
+		}
+		return entry;
+	};
 	return function sanitize(value, context = 'render') {
 		const selected = context === 'raw' || context === 'export' || context === 'source' || RAPIER_SANITIZE_OPTIONS[context] ? context : 'render';
-		const options = RAPIER_SANITIZE_OPTIONS[selected] || RAPIER_SANITIZE_OPTIONS.render;
-		const forbiddenTags = new Set(options.FORBID_TAGS || []), forbiddenAttributes = new Set(options.FORBID_ATTR || []);
-		const tags = new Set(options.ALLOWED_TAGS.filter(tag => tag !== '#text' && !forbiddenTags.has(tag)));
-		const attributes = new Set(options.ALLOWED_ATTR);
+		const {forbiddenAttributes, baseTags, attributes} = setsFor(selected);
+		const tags = new Set(baseTags);
 		const tree = parseFragment(String(value == null ? '' : value));
-		const dropContents = new Set(RAPIER_SANITIZE_DROP_CONTENTS);
 		const treeStack = [[tree, 0]];
 		while (treeStack.length) {
 			const [parent, depth] = treeStack.pop();

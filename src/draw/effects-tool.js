@@ -99,7 +99,7 @@ function _rapierDrawEffectsChange(effect, continuous = false) {
 		if (!owns()) return false;
 		if (ok && layerScope) state.effectsLayer = anchorId;
 		if (ok && request.gesture) {
-			request.gesture.entry = state.undoStack.at(-1); request.gesture.changed = true;
+			request.gesture.entry = RapierLedger.drawingHeadEntry(state); request.gesture.changed = true;
 			if (state.effectsGesture === request.gesture) state.effectsSweep = request.gesture.entry;
 		}
 		if (ok && state.effectsPreviewHold) { _rapierDrawEffectsPreviewSchedule(request.gesture); _rapierDrawRenderHistory(); }
@@ -115,10 +115,12 @@ function _rapierDrawEffectsChange(effect, continuous = false) {
 		const waiting = _rapierPaintFlushRevision();
 		if (waiting) return waiting.then(apply);
 		if (currentTargets().every(target => JSON.stringify(target.effect || null) === JSON.stringify(next))) return finish(false);
-		const sweeping = request.gesture?.entry && request.gesture.entry === state.undoStack.at(-1);
-		const undo = state.undoStack.slice(), redo = state.redoStack.slice();
-		const sameHistory = () => state.undoStack.length === undo.length && state.redoStack.length === redo.length &&
-			undo.every((entry, i) => state.undoStack[i] === entry) && redo.every((entry, i) => state.redoStack[i] === entry);
+		const sweeping = request.gesture?.entry && request.gesture.entry === RapierLedger.drawingHeadEntry(state);
+		const undo = RapierLedger.drawingUndoEntries(state).slice(), redo = RapierLedger.drawingRedoEntries(state).slice();
+		const sameHistory = () => {
+			const curU = RapierLedger.drawingUndoEntries(state), curR = RapierLedger.drawingRedoEntries(state);
+			return curU.length === undo.length && curR.length === redo.length && undo.every((entry, i) => curU[i] === entry) && redo.every((entry, i) => curR[i] === entry);
+		};
 		let changed = false;
 		const result = _rapierDrawCommand(() => {
 			if (!sameHistory() || !current(true)) return;
@@ -185,6 +187,11 @@ function _rapierDrawEffectsPreviewPlace(canvas) {
 function _rapierDrawEffectsPreviewHideLive() {
 	const svg = _rapierDrawState.svg;
 	if (svg) svg.style.visibility = 'hidden';
+}
+function _rapierDrawEffectsLost(clear = false) {
+	const state = _rapierDrawState, lost = !!state.effectsPreviewLost;
+	if (clear && lost) state.effectsPreviewLost = false;
+	return lost;
 }
 function _rapierDrawEffectsPreviewWanted() {
 	const state = _rapierDrawState;
@@ -264,7 +271,8 @@ function _rapierDrawEffectsPreviewSchedule(gesture = null) {
 			catch (error) {
 				if (error.name !== 'AbortError' && !state.effectsPreviewPending && _rapierDrawEffectsPreviewWanted()) {
 					_rapierDrawEffectsPreviewRelease(false);
-					showToast('Couldn’t preview the effect.', 'error', null, error);
+					if (typeof document !== 'undefined' && document.hidden) { state.effectsPreviewLost = true; if (typeof _rapierDrawGpuLost === 'function') _rapierDrawGpuLost(); }
+					else showToast('Couldn’t preview the effect.', 'error', null, error);
 				}
 			}
 			if (state.effectsPreviewFlight === job) { state.effectsPreviewFlight = null; state.effectsPreviewOwner = null; }

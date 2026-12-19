@@ -62,16 +62,34 @@ if (typeof window !== 'undefined' && !RAPIER_DRAW_DOOR_AT_BIRTH && _rapierPartAv
 		if (typeof indexedDB.databases === 'function') {
 			try { if (!(await indexedDB.databases()).some(db => db.name === 'rapier-draw')) return false; } catch (_) {}
 		}
-		return new Promise(done => {
+		const keys = await new Promise(done => {
 		const request = indexedDB.open('rapier-draw');
 		request.onupgradeneeded = () => request.transaction.abort();
-		request.onerror = () => done(false);
+		request.onerror = () => done(null);
 		request.onsuccess = () => {
 			const db = request.result;
-			try { const count = db.transaction('pending').objectStore('pending').count(); count.onsuccess = () => done(count.result > 0); count.onerror = () => done(false); }
-			catch (_) { done(false); } finally { db.close(); }
+			try {
+				const store = db.transaction('pending').objectStore('pending');
+				const read = typeof store.getAllKeys === 'function' ? store.getAllKeys() : store.count();
+				read.onsuccess = () => done(read.result);
+				read.onerror = () => done(null);
+			} catch (_) { done(null); } finally { db.close(); }
 		};
 		});
+		if (!keys) return false;
+		if (!Array.isArray(keys)) return keys > 0;
+		const ids = new Set();
+		for (const key of keys) {
+			const match = /^pending\.([0-9a-f-]{36})\.([1-9]\d*)\.json$/.exec(String(key));
+			if (match) ids.add(match[1]);
+		}
+		if (!ids.size) return false;
+		if (typeof navigator === 'undefined' || typeof navigator.locks?.request !== 'function') return true;
+		for (const id of ids) {
+			try { if (await navigator.locks.request('rapier.draw.' + id, { ifAvailable: true }, lock => !!lock)) return true; }
+			catch (_) { return true; }
+		}
+		return false;
 	};
 	_rapierBootFactsPublished.then(kept).then(found => found && RapierParts.need('drawing')).catch(() => {});
 }
@@ -170,7 +188,7 @@ async function _rapierDrawLiquidResume() {
 function _rapierInkPenDoorInstall() {
 	const host = _rapierInkHost();
 	if (!host || host._rapierInkPen?.installed || host._rapierInkPenDoor) return;
-	const door = host._rapierInkPenDoor = { down: false, tool: 'pen', queue: [], active: null, hover: null, swallowClick: false, loading: null, teardown: null };
+	const door = host._rapierInkPenDoor = { down: false, tool: 'pen', pencilPanel: null, queue: [], active: null, hover: null, swallowClick: false, loading: null, teardown: null };
 	const stylusOn = () => RapierPreferences.read('inkStylus') !== 'off';
 	const inks = event => door.down ? door.tool !== 'scroll' : (event.pointerType === 'pen' && stylusOn());
 	const syncControls = () => {
@@ -276,9 +294,23 @@ function _rapierInkPenDoorInstall() {
 	const onTouchMove = event => { if (door.active && event.cancelable) event.preventDefault(); };
 	const onContextMenu = event => { if (door.down && door.tool !== 'scroll') event.preventDefault(); };
 	const onClick = event => { if (!door.swallowClick) return; door.swallowClick = false; event.preventDefault(); event.stopPropagation(); };
+	const onPencilAction = event => {
+		if (typeof _rapierDrawShown === 'function' && _rapierDrawShown()) return;
+		if (!_rapierPartAvailable('pen') || _rapierUserMutationBlocked()) return;
+		const act = String(event?.detail?.action || '');
+		if (!act) return;
+		door.down = true;
+		if (act === 'switchEraser' || act === 'switchPrevious') door.tool = door.tool === 'eraser' ? 'pen' : 'eraser';
+		else if (act === 'showColorPalette' || act === 'showContextualPalette') door.pencilPanel = door.pencilPanel === 'colours' ? null : 'colours';
+		else if (act === 'showInkAttributes') door.pencilPanel = door.pencilPanel === 'width' ? null : 'width';
+		else return;
+		syncControls();
+		ensure();
+	};
 	const buttons = Array.from(document.querySelectorAll('[data-action="ink-pen"]'));
 	const strip = document.getElementById('ink-strip');
 	addEventListener('pointerdown', onHeadStart, true);
+	addEventListener('rapier:pencil-action', onPencilAction);
 	for (const button of buttons) button.addEventListener('click', onPenClick);
 	if (strip) strip.addEventListener('click', onStripClick);
 	document.addEventListener('keydown', onKey, { capture: true });
@@ -294,6 +326,7 @@ function _rapierInkPenDoorInstall() {
 	host.addEventListener('click', onClick, { capture: true });
 	door.teardown = () => {
 		removeEventListener('pointerdown', onHeadStart, true);
+		removeEventListener('rapier:pencil-action', onPencilAction);
 		for (const button of buttons) button.removeEventListener('click', onPenClick);
 		if (strip) strip.removeEventListener('click', onStripClick);
 		document.removeEventListener('keydown', onKey, { capture: true });

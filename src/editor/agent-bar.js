@@ -1384,6 +1384,7 @@ function _rapierAgentBindNavigator() {
 				return;
 			}
 			if (_rapierHostedSend(text, referent)) return;
+			if (window.Rapier?.live?.ask?.(text, null)) return;
 
 			if (_rapierMessageQueueAdd(text, referent)) showToast('Oldest message replaced', 'warning');
 

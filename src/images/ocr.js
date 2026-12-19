@@ -66,13 +66,15 @@ async function _rapierOcrSource(url, {linked = false} = {}) {
 			? stream(bytes, new DecompressionStream('gzip'), Math.max(...moduleOf().OCR_FILES.map(file => file.bytes))) : bytes;
 	}
 	function createWorker() {
-		const url = URL.createObjectURL(new Blob([moduleOf().ocrWorkerSource()], {type: 'text/javascript'}));
-		const worker = new Worker(url, {type: 'module', name: 'rapier-text-in-pictures'});
-		URL.revokeObjectURL(url);
+		let url = URL.createObjectURL(new Blob([moduleOf().ocrWorkerSource()], {type: 'text/javascript'}));
+		const release = () => { if (!url) return; const held = url; url = ''; URL.revokeObjectURL(held); };
+		let worker;
+		try { worker = new Worker(url, {type: 'module', name: 'rapier-text-in-pictures'}); }
+		catch (error) { release(); throw error; }
 		const waiting = new Map();
 		let serial = 0, stopped = null;
-		const fail = error => { stopped = error; for (const [, w] of waiting) { clearTimeout(w.timer); w.reject(error); } waiting.clear(); worker.terminate(); };
-		worker.onmessage = event => { const w = waiting.get(event.data?.id); if (!w) return; clearTimeout(w.timer); waiting.delete(event.data.id); if (event.data.ok) w.resolve(event.data); else w.reject(new Error(event.data.error || 'The text reader failed')); };
+		const fail = error => { release(); stopped = error; for (const [, w] of waiting) { clearTimeout(w.timer); w.reject(error); } waiting.clear(); worker.terminate(); };
+		worker.onmessage = event => { release(); const w = waiting.get(event.data?.id); if (!w) return; clearTimeout(w.timer); waiting.delete(event.data.id); if (event.data.ok) w.resolve(event.data); else w.reject(new Error(event.data.error || 'The text reader failed')); };
 		worker.onerror = event => { event.preventDefault?.(); fail(new Error(event.message || 'The text reader stopped')); };
 		worker.onmessageerror = () => fail(new Error('The text reader returned an unreadable result'));
 		return {
@@ -230,31 +232,7 @@ async function _rapierOcrSource(url, {linked = false} = {}) {
 		installBtn.textContent = status === 'downloading' ? 'downloading…' : status === 'installing' ? 'installing…' : status === 'error' ? 'retry' : 'install now';
 	}
 	function ensureOverlay() {
-		let overlay = document.getElementById('ocr-plugin-overlay');
-		if (overlay || typeof document.createElement !== 'function') return overlay;
-		const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text; return el; };
-		overlay = make('dialog', 'settings-overlay restore-modal-overlay');
-		overlay.id = 'ocr-plugin-overlay'; overlay.inert = true; overlay.setAttribute('aria-hidden', 'true');
-		overlay.setAttribute('role', 'alertdialog'); overlay.setAttribute('aria-labelledby', 'ocr-plugin-title');
-		const panel = make('div', 'settings-panel rapier-pop'), body = make('div', 'settings-panel__body');
-		panel.setAttribute('style', 'max-width:440px; margin:auto;');
-		const title = make('div', 'settings-section__title', 'Install text in pictures plug-in?');
-		title.id = 'ocr-plugin-title'; title.setAttribute('style', 'font-size:16px; margin-bottom:var(--space-3)');
-		const copy = make('p', '', ''); copy.id = 'ocr-plugin-body'; copy.setAttribute('style', 'margin:0 0 var(--space-3); line-height:1.5;');
-		const progress = make('p', '', ''); progress.id = 'ocr-plugin-progress'; progress.hidden = true;
-		progress.setAttribute('aria-live', 'polite'); progress.setAttribute('style', 'margin:0 0 var(--space-4); line-height:1.5; font-size:13px;');
-		const error = make('p', '', ''); error.id = 'ocr-plugin-error'; error.hidden = true;
-		error.setAttribute('aria-live', 'polite'); error.setAttribute('style', 'margin:0 0 var(--space-4); color:var(--color-error); font-size:13px; line-height:1.5;');
-		const row = make('div', 'settings-action-row'); row.setAttribute('data-pop-row', '');
-		const installBtn = make('button', 'settings-action-btn', 'install now'); installBtn.type = 'button'; installBtn.id = 'ocr-plugin-install';
-		installBtn.setAttribute('data-pop', 'affirm'); installBtn.setAttribute('data-action', 'ocr-install-now');
-		const notNow = make('button', 'settings-action-btn', 'not now'); notNow.type = 'button';
-		notNow.setAttribute('data-pop', 'cancel'); notNow.setAttribute('data-action', 'ocr-dismiss');
-		row.append(installBtn, notNow);
-		body.append(title, copy, progress, error, row); panel.append(body); overlay.append(panel);
-		overlay.addEventListener('click', event => { if (event.target === overlay) dismiss(); });
-		document.body.append(overlay);
-		return overlay;
+		return document.getElementById('ocr-plugin-overlay') || _rapierPopPrompt('ocr', dismiss);
 	}
 	function request(asked) {
 		const provider = providerOf();

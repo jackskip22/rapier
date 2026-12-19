@@ -58,10 +58,10 @@ export class PaintStrokeHistory {
   for(const checkpoint of this.checkpoints)visit(checkpoint);
   return {strokes:this.strokes.length,checkpoints:this.checkpoints.length,commands:this.commands.length,logBytes:new TextEncoder().encode(JSON.stringify({commands:this.commands,strokes:this.strokes})).byteLength,materialBytes,inputs:this.strokes.map(s=>s.input)};
  }
- async begin(token,input) {
+ async begin(token,input,initialView=null) {
   const at=this.position;
   if(!this.checkpoints.length||this.strokes.length%PAINT_HISTORY_INTERVAL===0)
-   this.checkpoints.push({at,state:await this.capture(this.checkpoints.at(-1)?.state)});
+   this.checkpoints.push({at,state:await this.capture(this.checkpoints.at(-1)?.state),...(!this.checkpoints.length&&initialView?{view:initialView,viewToken:null}:{})});
   this.strokes.push({token,at,input});
   if(this.strokes.length>PAINT_HISTORY_STROKES)this.trim(this.strokes.at(-PAINT_HISTORY_STROKES).at);
  }

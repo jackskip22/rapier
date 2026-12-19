@@ -66,7 +66,30 @@ async function _rapierCommitSourceProjection(splices, operation, selection = nul
         .filter(target => target.reason).length; }
       catch (_) { return 0; }
     };
-    if (badMarkers(candidate) > badMarkers(before)) {
+    let checkBefore = before, checkAfter = candidate;
+    if (typeof _rapierSplitOpeningFrontmatter === 'function' && globalThis.RapierMarkdownLayout.layoutWindow) {
+      const openBefore = _rapierSplitOpeningFrontmatter(before), openAfter = _rapierSplitOpeningFrontmatter(candidate);
+      const firstPos = Math.min(...splices.map(row => row.pos));
+      const lastBefore = Math.max(...splices.map(row => row.pos + row.removed.length));
+      const delta = splices.reduce((sum, row) => sum + row.inserted.length - row.removed.length, 0);
+      if (openBefore.bodyOffset === openAfter.bodyOffset && firstPos >= openBefore.bodyOffset) {
+        const relStart = Math.max(0, firstPos - openBefore.bodyOffset - 500);
+        const relEndBefore = Math.min(openBefore.body.length, lastBefore - openBefore.bodyOffset + 500);
+        const relEndAfter = Math.min(openAfter.body.length, Math.max(relStart, relEndBefore + delta));
+        const winBefore = globalThis.RapierMarkdownLayout.layoutWindow(openBefore.body, relStart, relEndBefore);
+        const winAfter = globalThis.RapierMarkdownLayout.layoutWindow(openAfter.body, relStart, relEndAfter);
+        if (winBefore && winAfter) {
+          const from = Math.min(winBefore.start, winAfter.start);
+          const toBefore = Math.min(openBefore.body.length, Math.max(winBefore.end, winAfter.end - delta));
+          const toAfter = toBefore + delta;
+          if (toAfter >= from && toAfter <= openAfter.body.length) {
+            checkBefore = openBefore.body.slice(from, toBefore);
+            checkAfter = openAfter.body.slice(from, toAfter);
+          }
+        }
+      }
+    }
+    if (badMarkers(checkAfter) > badMarkers(checkBefore)) {
       showToast('Document changed. Try again.', 'error');
       return false;
     }
@@ -224,7 +247,7 @@ async function _rapierEditLayout(patch, operation, onEmptyLine, after) {
     const part = _rapierSourceLayoutWindow(opening.body, range.start - offset, range.end - offset);
     const at = offset + part.start;
     const plan = layout.editLayout(part.text, md, {start: range.start - at, end: range.end - at},
-      patch, globalThis.RapierImageAssets.imageEnvironment(source));
+      patch, _rapierSourceLayoutEnvironment(part.text, source));
     if (plan.reason) { showToast('Can’t change this layout here.', 'info'); return false; }
     for (const edit of plan.edits) { edit.start += at; edit.end += at; }
     const map = point => plan.edits.reduce((at, edit) => at + (edit.end <= point ? edit.text.length - (edit.end - edit.start) : 0), point);

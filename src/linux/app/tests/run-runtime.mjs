@@ -24,7 +24,7 @@ const env={...process.env,WAYLAND_DISPLAY:waylandSocket,PORTAL_FIXTURE:join(root
   XDG_DATA_HOME:join(root,'data'),XDG_CACHE_HOME:join(root,'cache'),XDG_CONFIG_HOME:join(root,'config'),RAPIER_RUNTIME:root,RAPIER_CDP:endpoint};
 const elf=join(repo,'dist/linux/rapier-linux'),built=JSON.parse(await readFile(join(repo,'dist/linux/BUILT.json')));
 const hash=b=>createHash('sha256').update(b).digest('hex');
-const portal=spawn(join(repo,'dist/linux/cargo-target/debug/examples/fixture-portal'),[],{env,stdio:['ignore','inherit','inherit']});
+const portal=spawn(process.env.RAPIER_FIXTURE_PORTAL||join(repo,'dist/linux/examples/fixture-portal'),[],{env,stdio:['ignore','inherit','inherit']});
 let app,browser;
 async function start(paths=[]){
   app=spawn('strace',['-f','-e','trace=execve','-o',join(root,paths.length?'reopen-execve.txt':'execve.txt'),elf,...paths],{env,stdio:['ignore','inherit','inherit']});
@@ -71,11 +71,11 @@ try {
   assert.equal((await stat(join(root,'document (2).md'))).mode&0o777,0o644&~process.umask(),'a saved file is readable as any file the person saves');
   assert.equal(await readFile(join(root,'document.md'),'utf8'),expected,'the open file is never overwritten');
   await reopened.keyboard.press('Control+Shift+S');
-  await reopened.waitForFunction(()=>/saved document \(3\)\.md in .*no file chooser/.test(document.querySelector('#toast-root')?.textContent||''),null,{timeout:15000});
+  await reopened.waitForFunction(()=>/Saved document \(3\)\.md in .* — this desktop has no file chooser/.test(document.querySelector('#toast-root')?.textContent||''),null,{timeout:15000});
   assert.equal(await readFile(join(root,'document (3).md'),'utf8'),expected);
   await reopened.screenshot({path:join(root,'no-chooser-save.png')});
   await reopened.keyboard.press('Control+O');
-  await reopened.waitForFunction(()=>/no file chooser — open the file from your file manager/i.test(document.querySelector('#toast-root')?.textContent||''),null,{timeout:15000});
+  await reopened.waitForFunction(()=>/No file chooser\. Open the file from your file manager\./.test(document.querySelector('#toast-root')?.textContent||''),null,{timeout:15000});
   await reopened.screenshot({path:join(root,'no-chooser-open.png')});
   const unchosen={export:exported.destinationName,saveAs:'document (3).md',open:'says to use the file manager or the command line'};
   await stop();

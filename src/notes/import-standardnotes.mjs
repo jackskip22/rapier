@@ -170,7 +170,7 @@ export async function importStandardNotes(entries, options) {
 				try { flattened = doc && superLines(doc, warnings); }
 				catch (_) { warnings.push({code: 'import-source-retained', message: 'Damaged Super character data was kept as literal source; nested structure could not be converted.'}); }
 				body = flattened !== null && flattened !== undefined ? flattened : literalBlock(raw);
-				if (flattened === null || flattened === undefined) warnings.push({code: 'unsupported_block', message: 'Unrecognised Super document kept as literal text.'});
+				if (flattened === null || flattened === undefined) warnings.push({code: 'unsupported_block', message: 'Unrecognized Super document kept as literal text.'});
 			} else if (content.noteType === 'markdown') body = raw.replace(/\r\n?/g, '\n');
 			else body = literalBlock(raw);
 			reportCharacterChange(raw, body, warnings, 'Standard Notes body');

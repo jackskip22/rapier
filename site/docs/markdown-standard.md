@@ -602,13 +602,13 @@ kit's `style.css`. It parses nothing and downloads nothing.
 | Element | Size × body | Line box | Space at M |
 | --- | --- | --- | --- |
 | Paragraph | 1 (1.1 units) | 1 line | 8 px after |
-| h1 | 2.6 | 2 lines | 20 px before, 4 after |
-| h2, h3 | 1.9, 1.5 | 1.5 lines | 20 px before, 4 after |
+| h1 | 2.2 | 1.75 lines | 20 px before, 4 after |
+| h2, h3 | 1.75, 1.5 | 1.5 lines | 20 px before, 4 after |
 | h4, h5, h6 | 1.25, 1.1, 1 | 1 line | 20 px before, 4 after |
 | Other blocks | | | 12 px after |
 | List items | | | ¼ line apart |
 
-No top margins.
+The first block of the page, and of a quote, item, cell or callout, has no top margin. Sibling margins collapse to the larger.
 
 | Content | HTML |
 | --- | --- |

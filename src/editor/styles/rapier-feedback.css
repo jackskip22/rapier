@@ -40,3 +40,4 @@
 @media (prefers-reduced-motion: reduce) {
   #feedback-overlay .settings-panel { transition: none; }
 }
+#feedback-overlay .feedback-help a { color: inherit; text-decoration: underline; text-underline-offset: .18em; }

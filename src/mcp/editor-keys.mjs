@@ -106,7 +106,7 @@ export async function verifyEditorTicket(secret, ticket, now = Date.now()) {
     if (!await crypto.subtle.verify('HMAC', key, fromBase64url(parts[2]), new TextEncoder().encode('rapier-editor-transport:' + parts[1]))) return null;
     const value = JSON.parse(new TextDecoder().decode(fromBase64url(parts[1])));
     if (!Number.isSafeInteger(value.issued) || value.issued > now + 60000 || now - value.issued > EDITOR_KEY_LIFETIME_MS ||
-        !/^rpr_[A-Za-z0-9_-]{43}$/.test(value.document) || !['anonymous', 'oauth', 'server'].includes(value.authority?.source)) return null;
+        !/^rpr_[A-Za-z0-9_-]{43}(?:[A-Za-z0-9_-]{43})?$/.test(value.document) || !['anonymous', 'oauth', 'server'].includes(value.authority?.source)) return null;
     return value;
   } catch { return null; }
 }

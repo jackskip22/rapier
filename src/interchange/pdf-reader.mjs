@@ -114,7 +114,7 @@ function linesFrom(runs) {
       let band=bands.filter(b=>{
         const mixed=Math.abs(r.size-b.size)>Math.max(r.size,b.size)*.15;
         return Math.abs(axis-b.axis)<=(mixed?Math.max(r.size,b.size)*.6:1)&&
-          (!mixed||isVertical||b.runs.some(t=>r.x<=t.x+t.w+b.size*2&&r.x+r.w>=t.x-b.size*2));
+          (!mixed||isVertical||b.runs.some(t=>r.x<=t.x+t.w+Math.max(r.size,b.size)*2&&r.x+r.w>=t.x-Math.max(r.size,b.size)*2));
       }).sort((a,b)=>Math.abs(axis-a.axis)-Math.abs(axis-b.axis))[0];
       if (!band) {
         band = {axis, size:r.size, runs: [], vertical:isVertical}; bands.push(band);
@@ -323,7 +323,46 @@ function footnotes(pages) {
   }
 }
 
-function tagBlocks(tree, runs, pictures) {
+function columnCut(free, width) {
+  const candidates=free.filter(l=>!l.vertical&&l.w>width*.18&&l.w<width*.58), counts=new Map();
+  for(const l of candidates){const x=Math.round(l.x/4);counts.set(x,(counts.get(x)||0)+1);}
+  const starts=candidates.filter(l=>counts.get(Math.round(l.x/4))>=(candidates.length<12?2:3)).map(l=>l.x).sort((a,b)=>a-b);
+  let cut=null,gap=width*.15;
+  for(let i=2;i<starts.length-1;i++)if(starts[i]-starts[i-1]>gap){
+    const left=free.filter(l=>l.x<starts[i] && l.x+l.w<starts[i]-l.size);
+    if(left.length>=2){gap=starts[i]-starts[i-1];cut=(starts[i]+Math.max(...left.map(l=>l.x+l.w)))/2;}
+  }
+  return cut;
+}
+
+function blockFrame(b) {
+  if(b.type==='image')return {x:b.x,y:b.y,w:b.w||0,h:b.h||0,anchor:b.y+(b.h||0)*.5};
+  const box=bounds(b.lines||[]);
+  return {x:box.x,y:b.lines?.[0]?.y??box.y,w:Math.max(0,box.right-box.x),h:Math.max(0,box.bottom-box.y),anchor:b.lines?.[0]?.y??box.y};
+}
+
+function spliceReadingOrder(blocks, item, cut, rtl = false) {
+  const frame=blockFrame(item);
+  const lane=box=>cut===null||box.x<cut-8&&box.x+box.w>cut+8?-1:(box.x+box.w*.5<cut?rtl?1:0:rtl?0:1);
+  const col=lane(frame);
+  if(col>=0){
+    let lastSame=-1,firstAfter=-1;
+    for(let i=0;i<blocks.length;i++){
+      const other=blockFrame(blocks[i]),otherCol=lane(other);
+      if(otherCol===col){
+        if(other.y>=frame.anchor){blocks.splice(i,0,item);return;}
+        lastSame=i;
+      } else if(otherCol>col&&firstAfter<0)firstAfter=i;
+    }
+    if(lastSame>=0){blocks.splice(lastSame+1,0,item);return;}
+    if(firstAfter>=0){blocks.splice(firstAfter,0,item);return;}
+  }
+  let at=blocks.findIndex(c=>blockFrame(c).y>=frame.anchor);
+  if(at<0)at=blocks.length;
+  blocks.splice(at,0,item);
+}
+
+function tagBlocks(tree, runs, pictures, markOrders = new Map(), width = 0) {
   const groups=new Map(), used=new Set(), usedPictures=new Set();
   for(const run of runs)if(run.id){if(!groups.has(run.id))groups.set(run.id,[]);groups.get(run.id).push(run);}
   const contents=new WeakMap();
@@ -364,14 +403,15 @@ function tagBlocks(tree, runs, pictures) {
     const children=node.children||[], role=node.role||'';
     if(/^H[1-6]$/.test(role))return [block(role.toLowerCase(),node)];
     if(role==='Table'){
-      const rows=[], seenRows=new Set();
-      const find=(n,d=0)=>{if(!n)return;if(d>64||seenRows.has(n))throw failure('The PDF structure is too complex to import.','PDF_TEXT_LIMIT');seenRows.add(n);if(n.role==='TR')rows.push(n);else for(const c of n.children||[])find(c,d+1);seenRows.delete(n);};find(node);
+      const rows=[], captions=[], seenRows=new Set();
+      const find=(n,d=0)=>{if(!n)return;if(d>64||seenRows.has(n))throw failure('The PDF structure is too complex to import.','PDF_TEXT_LIMIT');seenRows.add(n);if(n.role==='TR')rows.push(n);else if(n.role==='Caption')captions.push(n);else for(const c of n.children||[])find(c,d+1);seenRows.delete(n);};find(node);
       const cells=rows.map(r=>(r.children||[]).filter(c=>c.role==='TD'||c.role==='TH'));
+      const captionBlocks=captions.map(c=>block('caption',c)).filter(c=>c.lines.length);
       if(cells.length>=2 && cells[0].length>=1 && cells[0].length<=24 && cells.every(r=>r.length===cells[0].length && r.every(c=>!(c.colSpan>1||c.rowSpan>1)))) {
         const table=cells.map(row=>row.map(c=>block('p',c)));
-        return [{type:'table',cells:table,lines:table.flatMap(r=>r.flatMap(c=>c.lines))}];
+        return [{type:'table',cells:table,lines:table.flatMap(r=>r.flatMap(c=>c.lines))},...captionBlocks];
       }
-      return rows.flatMap(r=>(r.children||[]).flatMap(c=>visit(c,depth+1,level)));
+      return [...rows.flatMap(r=>(r.children||[]).flatMap(c=>visit(c,depth+1,level))),...captionBlocks];
     }
     if(role==='L')return children.flatMap(c=>visit(c,depth+1,level+1));
     if(role==='LI'){
@@ -397,8 +437,14 @@ function tagBlocks(tree, runs, pictures) {
       return [result,...nested.flatMap(c=>visit(c,depth+1,level))];
     }
     if(role==='Figure'){
-      const ids=new Set(content(node));
-      return pictures.filter(p=>ids.has(p.id)).map(p=>{usedPictures.add(p);return {...p,alt:node.alt||p.alt};});
+      const captions=children.filter(c=>c.role==='Caption');
+      const ids=new Set(content({...node,children:children.filter(c=>c.role!=='Caption')}));
+      const matched=pictures.filter(p=>(p.ids||[p.id]).some(id=>ids.has(id))).map(p=>{
+        usedPictures.add(p);
+        const orders=[...(p.ids||[p.id]),...ids].map(id=>markOrders.get(id)).filter(Number.isFinite);
+        return {...p,alt:node.alt||p.alt,markOrder:orders.length?Math.min(...orders):null};
+      });
+      return [...matched,...captions.flatMap(c=>visit(c,depth+1,level))];
     }
     if(node.note){
       const label=children.find(c=>c.role==='Lbl');
@@ -406,7 +452,7 @@ function tagBlocks(tree, runs, pictures) {
       return [block('footnote',{children:children.filter(c=>c!==label)},{note:node.note})];
     }
     if(['P','H','Caption','Note','FENote','TD','TH','Code','BlockQuote'].includes(role)){
-      const type=role==='Code'?'code':role==='BlockQuote'?'quote':role==='H'?'heading':'p';
+      const type=role==='Code'?'code':role==='BlockQuote'?'quote':role==='Caption'?'caption':role==='H'?'heading':'p';
       if(children.some(c=>c.role==='Figure')){
         const result=[];let part=[];
         const flush=()=>{if(part.length){result.push(block(type,{children:part}));part=[];}};
@@ -420,8 +466,11 @@ function tagBlocks(tree, runs, pictures) {
     }
     return children.flatMap(c=>visit(c,depth+1,level));
   }
-  const blocks=visit(tree).filter(b=>b.type==='image'||b.lines?.length);
-  if(!pictures.length)blocks.sort((a,b)=>Math.min(...a.lines.flatMap(l=>l.runs.map(r=>r.order)))-Math.min(...b.lines.flatMap(l=>l.runs.map(r=>r.order))));
+  const raw=visit(tree).filter(b=>b.type==='image'||b.lines?.length);
+  const orderOf=b=>b.type==='image'?b.markOrder:Math.min(...b.lines.flatMap(l=>l.runs.map(r=>r.order)));
+  const blocks=raw.filter(b=>Number.isFinite(orderOf(b))).sort((a,b)=>orderOf(a)-orderOf(b));
+  const cut=width?columnCut(raw.flatMap(b=>b.lines||[]),width):null,rtl=runs.reduce((n,r)=>n+(r.dir==='rtl'?1:-1),0)>0;
+  for(const b of raw)if(!Number.isFinite(orderOf(b)))spliceReadingOrder(blocks,b,cut,rtl);
   for(let i=1;i<blocks.length;i++){
     const a=blocks[i-1],b=blocks[i],left=a.lines?.[0],right=b.lines?.[0];
     if(a.type==='p'&&b.type==='p'&&a.lines.length===1&&b.lines.length===1&&
@@ -459,13 +508,14 @@ function geometricBlocks(runs, pictures, width, height) {
   for(let i=0;i<lines.length;i++){
     if(taken.has(lines[i])||lines[i].vertical)continue;
     const first=lines.filter(l=>!taken.has(l)&&Math.abs(l.y-lines[i].y)<l.size*.4);
-    if(first.length<2 || first.length>12 || first.some(l=>listMarker(inline(l).text) || plain([l]).length>48 || plain([l]).split(/\s+/).length>7))continue;
+    if(first.length<2 || first.length>12 || first.some(l=>listMarker(inline(l).text)))continue;
     first.sort((a,b)=>a.x-b.x);
-    const grid=[first];let y=first[0].y;
+    if(first.some((l,c)=>c&&l.x-(first[c-1].x+first[c-1].w)<Math.max(l.size*.55,6)))continue;
+    const grid=[first.map(l=>[l])];let y=first[0].y,lastY=y;
     const column=(l,from)=>{
       let best=-1,distance=Infinity;
       for(let c=from;c<first.length;c++){
-        const h=first[c],left=c?first[c-1].x+first[c-1].w:-Infinity,right=first[c+1]?.x??Infinity;
+        const h=first[c],left=c?first[c-1].x+Math.min(first[c-1].w,h.x-first[c-1].x-h.size*.5):-Infinity,right=first[c+1]?.x??Infinity;
         if(l.x<left-h.size*.5||l.x+l.w>right+h.size*.5)continue;
         const d=Math.min(Math.abs(l.x-h.x),Math.abs(l.x+l.w-h.x-h.w),Math.abs(l.x+l.w/2-h.x-h.w/2));
         if(d<distance){best=c;distance=d;}
@@ -474,42 +524,41 @@ function geometricBlocks(runs, pictures, width, height) {
     };
     let pitch=0;
     for(const candidate of lines){
-      if(candidate.y<=y+first[0].size*.6 || candidate.y>y+first[0].size*3.2)continue;
-      if(pitch&&Math.abs(candidate.y-y-pitch)>pitch*.35)break;
+      if(candidate.y<=lastY+first[0].size*.6 || candidate.y>lastY+first[0].size*3.2)continue;
       const row=lines.filter(l=>!taken.has(l)&&Math.abs(l.y-candidate.y)<l.size*.4).sort((a,b)=>a.x-b.x);
-      if(row.length>first.length || row.length<(first.length>2?2:first.length) ||
-        row.some(l=>plain([l]).length>48 || plain([l]).split(/\s+/).length>7))break;
+      if(!row.length || row.length>first.length || row.some(l=>listMarker(inline(l).text)))break;
       const cells=Array(first.length).fill(null);let from=0;
       for(const l of row){const c=column(l,from);if(c<0)break;cells[c]=l;from=c+1;}
       if(cells.filter(Boolean).length!==row.length)break;
+      if(row.length<(first.length>2?2:first.length)){
+        if(candidate.y-lastY<=first[0].size*1.55 && !/^(?:Table:|Figure:|:)\s/.test(plain(row)) &&
+            cells.every((l,c)=>!l||grid.at(-1)[c]?.length&&Math.abs(l.x-grid.at(-1)[c][0].x)<=l.size*1.5)){
+          cells.forEach((l,c)=>{if(l)grid.at(-1)[c].push(l);});
+          lastY=row[0].y;continue;
+        }
+        break;
+      }
+      if(pitch&&Math.abs(candidate.y-y-pitch)>Math.max(pitch*.45,first[0].size*1.6))break;
       pitch||=row[0].y-y;
-      grid.push(cells);y=row[0].y;
+      grid.push(cells.map(l=>l?[l]:[]));y=lastY=row[0].y;
     }
     if(grid.length<2)continue;
-    if(grid.length===2){
-      const header=first.every(l=>l.runs.every(r=>!r.str.trim()||r.bold))&&
-        grid[1].some(l=>l?.runs.some(r=>r.str.trim()&&!r.bold));
-      const amounts=grid[1].some((l,c)=>l&&amountText(plain([l]))&&/\p{L}/u.test(plain([first[c]]))&&!amountText(plain([first[c]])));
-      if(!header&&!amounts)continue;
-    }
+    const header=first.every(l=>l.runs.every(r=>!r.str.trim()||r.bold))&&
+      grid.slice(1).some(r=>r.some(cell=>cell.some(l=>l.runs.some(run=>run.str.trim()&&!run.bold))));
+    const amounts=grid.slice(1).some(r=>r.some((cell,c)=>cell.length&&amountText(plain(cell))&&/\p{L}/u.test(plain(grid[0][c]))&&!amountText(plain(grid[0][c]))));
+    if(grid.length===2&&!header&&!amounts)continue;
     let flowing=0;
-    for(let r=1;r<grid.length;r++)for(let c=0;c<first.length;c++)if(grid[r-1][c]&&grid[r][c]&&/[\p{Ll},;-]$/u.test(plain([grid[r-1][c]]))&&/^\p{Ll}/u.test(plain([grid[r][c]])))flowing++;
+    for(let r=1;r<grid.length;r++)for(let c=0;c<first.length;c++)if(grid[r-1][c].length&&grid[r][c].length&&/[\p{Ll},;-]$/u.test(plain(grid[r-1][c]))&&/^\p{Ll}/u.test(plain(grid[r][c])))flowing++;
     if(flowing*2>=(grid.length-1)*first.length)continue;
-    const cellLines=grid.flat().filter(Boolean);
+    if(!header&&!amounts&&first.length===2&&flowing>0&&[0,1].every(c=>median(grid.map(r=>r[c][0]?.w||0))>width*.26))continue;
+    const cellLines=grid.flat(2);
     cellLines.forEach(l=>taken.add(l));
-    tables.push({type:'table',cells:grid.map(row=>row.map(l=>({lines:l?[l]:[]}))),lines:cellLines,y:grid[0][0].y,h:0});
+    tables.push({type:'table',cells:grid.map(row=>row.map(ls=>({lines:ls}))),lines:cellLines,y:grid[0][0][0].y,h:0});
   }
   const tabled=new Set(tables.flatMap(t=>t.lines.flatMap(l=>l.runs)));
   lines=segmentRows(runs.filter(r=>!tabled.has(r)),1.1);
   const free=lines;
-  const candidates=free.filter(l=>!l.vertical&&l.w>width*.18&&l.w<width*.58), counts=new Map();
-  for(const l of candidates){const x=Math.round(l.x/4);counts.set(x,(counts.get(x)||0)+1);}
-  const starts=candidates.filter(l=>counts.get(Math.round(l.x/4))>=(candidates.length<12?2:3)).map(l=>l.x).sort((a,b)=>a-b);
-  let cut=null,gap=width*.15;
-  for(let i=2;i<starts.length-1;i++)if(starts[i]-starts[i-1]>gap){
-    const left=free.filter(l=>l.x<starts[i] && l.x+l.w<starts[i]-l.size);
-    if(left.length>=2){gap=starts[i]-starts[i-1];cut=(starts[i]+Math.max(...left.map(l=>l.x+l.w)))/2;}
-  }
+  const cut=columnCut(free,width);
   const rtl=free.reduce((n,l)=>n+(l.rtl?1:-1),0)>0;
   const ordered=[];
   if(cut!==null){
@@ -553,30 +602,51 @@ function geometricBlocks(runs, pictures, width, height) {
       continuingLine(previous,line)&&line.x>previous.x+line.size*.6&&line.x<=previous.x+line.size*2&&
       authorLine(inline(previous).text)&&continuingLine(line,next)&&Math.abs(next.x-line.x)<=line.size*.3&&
       !listMarker(inline(next).text)&&!laterYearItem(at,line);
-    const separate=!previous || current.type==='li' && Math.abs(line.x-previous.x)>line.size*2 ||
+    const boldLead=current?.type==='p'&&current.isolated&&current.lines.length===1&&previous&&
+      previous.runs.every(r=>!r.str.trim()||r.bold)&&plain([previous]).length<=90&&!/[.!?]$/.test(plain([previous]))&&
+      line.runs.some(r=>r.str.trim()&&!r.bold);
+    const separate=!previous || boldLead || current.type==='li' && Math.abs(line.x-previous.x)>line.size*2 ||
       Math.abs(line.size-previous.size)>line.size*.1 || line.vertical!==previous.vertical ||
       (!line.vertical&&(line.y-previous.y>line.size*1.65 || line.y<previous.y-line.size || Math.abs(line.x-previous.x)>line.size*2 || current.type!=='li'&&!referenceYear&&line.x>previous.x+line.size*.6)) ||
       (line.vertical&&Math.abs(line.x-previous.x)>line.size*1.65);
     if(referenceYear)marker=null;
     if(!separate&&parentheses>0&&marker?.[1]&&marker[0].includes(')'))marker=null;
-    if(separate||marker){current={type:marker?'li':'p',marker:marker?.[0]||'',strip:marker?.[0].length||0,isolated:!previous||line.y-previous.y>line.size*1.5,lines:[]};blocks.push(current);parentheses=0;}
+    const isolated=!previous||line.y-previous.y>line.size*1.5;
+    if((separate||marker)&&!marker&&isolated&&!line.vertical){
+      let cutAt=0;
+      while(cutAt<line.runs.length&&(!line.runs[cutAt].str.trim()||line.runs[cutAt].bold))cutAt++;
+      const leadRuns=line.runs.slice(0,cutAt),restRuns=line.runs.slice(cutAt);
+      const leadText=plain([{runs:leadRuns}]),restText=plain([{runs:restRuns}]);
+      if(leadRuns.length&&restRuns.some(r=>r.str.trim()&&!r.bold)&&leadText.length>=3&&leadText.length<=64&&
+          leadText.split(/\s+/).length<=7&&/^(?:\d+(?:\.\d+)*\.?\s+)?\p{Lu}/u.test(leadText)&&
+          /[.:—–-]$/.test(leadText)&&/^\p{Lu}/u.test(restText)){
+        const trimmed=leadRuns.map((r,idx)=>idx===leadRuns.length-1?{...r,str:r.str.replace(/\s*[.:—–-]\s*$/,'')}:r).filter(r=>r.str.trim());
+        if(trimmed.length){
+          blocks.push({type:'p',marker:'',strip:0,isolated:true,runIn:true,lines:linesFrom(trimmed)});
+          current={type:'p',marker:'',strip:0,isolated:false,lines:linesFrom(restRuns).map((l,idx)=>idx?l:{...l,x:line.x,w:l.x+l.w-line.x})};
+          blocks.push(current);parentheses=0;
+          for(const bracket of text.match(/[()]/g)||[])parentheses=Math.max(0,parentheses+(bracket==='('?1:-1));
+          continue;
+        }
+      }
+    }
+    if(separate||marker){current={type:marker?'li':'p',marker:marker?.[0]||'',strip:marker?.[0].length||0,isolated,lines:[]};blocks.push(current);parentheses=0;}
     current.lines.push(line);
     for(const bracket of text.match(/[()]/g)||[])parentheses=Math.max(0,parentheses+(bracket==='('?1:-1));
   }
-  for(const picture of [...tables,...pictures]){
-    let at=blocks.findIndex(b=>b.lines?.length && b.lines[0].y>=picture.y+picture.h*.5);
-    if(at<0)at=blocks.length;blocks.splice(at,0,picture);
-  }
+  for(const picture of [...tables,...pictures])spliceReadingOrder(blocks,picture,cut,rtl);
   blocks.push(...sideways.map(line=>({type:'p',lines:[line]})));
   return blocks;
 }
 
 function documentStyles(pages) {
   const counts=new Map(),sizes=new Set(),bold=new Set();
+  let plainBody=0;
   for(const page of pages)for(const run of page.runs){const size=Math.round(run.size*2)/2;counts.set(size,(counts.get(size)||0)+run.str.length);sizes.add(size);if(run.bold&&/\p{L}{3}/u.test(run.str))bold.add(size);}
   const body=[...counts].sort((a,b)=>b[1]-a[1])[0]?.[0]||12;
-  const headings=[...sizes].filter(n=>n>body*1.1).sort((a,b)=>b-a);
-  return {body,headings,boldHeadings:headings.filter(n=>bold.has(n))};
+  for(const page of pages)for(const run of page.runs)if(!run.bold&&Math.abs(Math.round(run.size*2)/2-body)<.6&&/\p{L}{3}/u.test(run.str))plainBody+=run.str.length;
+  const headings=[...sizes].filter(n=>n>=body*1.08&&n>body+.3).sort((a,b)=>b-a);
+  return {body,headings,boldHeadings:headings.filter(n=>bold.has(n)),bodyBold:plainBody>0&&bold.has(body)};
 }
 
 function dropCaps(runs) {
@@ -627,10 +697,15 @@ function renderBlocks(blocks, styles) {
     }
     return out;
   });
-  let leading=true;
+  for(let i=0;i<blocks.length-1;i++){
+    if(blocks[i].type==='caption'&&(!i||!['table','image'].includes(blocks[i-1].type))&&['table','image'].includes(blocks[i+1].type)&&blocks[i+2]?.type!=='caption'){
+      const held=blocks[i];blocks[i]=blocks[i+1];blocks[i+1]=held;i++;
+    }
+  }
+  let leading=true,priorType='';
   for(const b of blocks){
     if(b.type==='will'){closeLists();flushCode();output.push('<p>'+sourceToken(inline(b.lines[0]).text)+'</p>');continue;}
-    if(b.type==='image'){closeLists();flushCode();output.push('<p'+(b.rotate?' data-md-layout="'+encodeURIComponent('<!--md-layout:v1 rotate='+b.rotate+'deg-->')+'"':'')+'><img data-rapier-asset="'+b.reference+'" alt="'+escape(b.alt)+'"></p>');continue;}
+    if(b.type==='image'){closeLists();flushCode();priorType='image';output.push('<p'+(b.rotate?' data-md-layout="'+encodeURIComponent('<!--md-layout:v1 rotate='+b.rotate+'deg-->')+'"':'')+'><img data-rapier-asset="'+b.reference+'" alt="'+escape(b.alt)+'"></p>');continue;}
     if(!b.lines.length)continue;
     if(b.type==='footnote'){
       notes.push('<li id="fn'+b.note+'"><p>'+paragraph(b.lines,0,false,styles.words).replace(/\s*\u21a9\ufe0e?\s*$/u,'')+' <a class="footnote-backref" href="#fnref'+b.note+'">↩︎</a></p></li>');continue;
@@ -659,22 +734,35 @@ function renderBlocks(blocks, styles) {
     }
     closeLists();
     if(b.type==='table'){
+      priorType='table';
       const amount=c=>b.cells.slice(1).every(r=>!r[c]?.lines.length||amountText(plain(r[c].lines)))&&b.cells.slice(1).some(r=>r[c]?.lines.length);
       output.push('<table><thead><tr>'+b.cells[0].map((c,i)=>'<th'+(amount(i)?' align="right"':'')+'>'+paragraph(c.lines,0,true,styles.words)+'</th>').join('')+'</tr></thead><tbody>'+b.cells.slice(1).map(r=>'<tr>'+r.map(c=>'<td>'+paragraph(c.lines,0,false,styles.words)+'</td>').join('')+'</tr>').join('')+'</tbody></table>');continue;
     }
+    if(b.type==='caption'){
+      const allItalic=b.lines.every(l=>l.runs.every(r=>!/\p{L}/u.test(r.str)||r.italic));
+      const captionLines=allItalic?b.lines.map(l=>({...l,runs:l.runs.map(r=>({...r,italic:false}))})):b.lines;
+      const forTable=priorType==='table'||priorType!=='image'&&/^(?:Table\b|:)/i.test(text);
+      const prefix=forTable?(/^(?:Table:|:)\s/.test(text)?'':'Table: '):(/^Figure:\s/.test(text)?'':'Figure: ');
+      const cls=forTable?'rapier-table-caption':'rapier-figure-caption';
+      priorType='caption';
+      output.push('<p class="'+cls+'"'+(b.lines[0].rtl?' dir="rtl"':'')+'>'+prefix+paragraph(captionLines,0,false,styles.words)+'</p>');continue;
+    }
     let tag=b.type;
     if(tag==='p'&&!b.tagged || tag==='heading'){
-      const short=text.length<180&&b.lines.length<=2,bold=b.lines.every(l=>l.runs.every(r=>r.bold));
+      const short=text.length<180&&b.lines.length<=2,bold=b.lines.every(l=>l.runs.every(r=>!r.str.trim()||r.bold));
       const ranks=tag==='heading'?styles.headings:styles.boldHeadings,rank=ranks.findIndex(n=>Math.abs(n-size)<.6);
       const depth=bold&&/^(\d{1,3}(?:\.\d{1,3}){0,4})\.?\s+\p{Lu}/u.exec(text)?.[1].split('.').length;
       if(short&&rank>=0&&(tag==='heading'||bold))tag='h'+Math.min(6,depth?depth+1:rank+1);
       else if(short&&(bold||b.isolated&&/^[A-Z\s.IVX]+$/.test(text)&&/\p{L}{4}/u.test(text))&&/^(?:[IVX]+\.|\d+(?:\.\d+)*\.?\s|[A-Z][A-Z\s]+$)/.test(text))
         tag='h'+Math.min(6,depth?depth+1:styles.boldHeadings.length+1);
+      else if(short&&bold&&b.isolated&&styles.bodyBold&&Math.abs(size-styles.body)<.6&&text.length<120&&(b.runIn||!/[.!?]$/.test(text)))
+        tag='h'+Math.min(6,Math.max(styles.boldHeadings.length+1,styles.headings.length+1,2));
       else tag='p';
     }
     if(tag==='p'&&first&&b.lines.length<=2&&text.length<180&&size>=styles.body*1.4&&Math.abs(size-styles.headings[0])<.6)tag='h1';
     if(tag==='quote')tag='blockquote';
     if(!/^(?:p|h[1-6]|blockquote)$/.test(tag))tag='p';
+    priorType=tag;
     output.push('<'+tag+(b.lines[0].rtl?' dir="rtl"':'')+'>'+paragraph(b.lines,0,tag[0]==='h',styles.words)+'</'+tag+'>');
   }
   closeLists();flushCode();
@@ -901,12 +989,12 @@ async function pagePictures(page, viewport, api, operators, ids, {embedImage, st
   for(const picture of pictures){
     const box=rectangle(picture.matrix,0,0,1,1);
     if(invisible && box.w*box.h>=viewport.width*viewport.height*.8)continue;
-    let group={...box,members:[picture],id:picture.id,artifact:picture.artifact};
+    let group={...box,members:[picture],id:picture.id,ids:picture.id?[picture.id]:[],artifact:picture.artifact};
     for(let i=groups.length-1;i>=0;i--){
       const other=groups[i];
       if(group.artifact||other.artifact)continue;
       if(group.id&&group.id===other.id || overlaps({...group,x:group.x-3,y:group.y-3,w:group.w+6,h:group.h+6},other)){
-        const b=bounds([group,other]);group={x:b.x,y:b.y,w:b.right-b.x,h:b.bottom-b.y,members:[...other.members,...group.members],id:group.id===other.id?group.id:null};groups.splice(i,1);
+        const b=bounds([group,other]);group={x:b.x,y:b.y,w:b.right-b.x,h:b.bottom-b.y,members:[...other.members,...group.members],id:group.id===other.id?group.id:null,ids:[...new Set([...(other.ids||[]),...(group.ids||[])])]};groups.splice(i,1);
       }
     }
     groups.push(group);
@@ -943,7 +1031,7 @@ async function pagePictures(page, viewport, api, operators, ids, {embedImage, st
       if(!(a.grown||b.grown)||a.artifact||b.artifact||!near(a,b))continue;
       if(covers(union([a,b]))&&!covers(a)&&!covers(b))continue;
       const box=bounds([a,b]),picture=bounds([a.picture,b.picture]);
-      groups[i]={x:box.x,y:box.y,w:box.right-box.x,h:box.bottom-box.y,members:[...a.members,...b.members],id:a.id===b.id?a.id:null,grown:true,
+      groups[i]={x:box.x,y:box.y,w:box.right-box.x,h:box.bottom-box.y,members:[...a.members,...b.members],id:a.id===b.id?a.id:null,ids:[...new Set([...(a.ids||[]),...(b.ids||[])])],grown:true,
         picture:{x:picture.x,y:picture.y,w:picture.right-picture.x,h:picture.bottom-picture.y}};
       groups.splice(j,1);merged=true;
     }
@@ -996,7 +1084,7 @@ async function pagePictures(page, viewport, api, operators, ids, {embedImage, st
       const reference=await step(embedImage({bytes,name:'picture-'+(stats.images+1)+(jpeg?'.jpg':'.png'),mime:jpeg?'image/jpeg':'image/png',
         alt:'',displayWidth:box.w,displayHeight:box.h,transform:flipV?{flipV}:null}),'embed a picture');
       if(typeof reference!=='string'||!/^[a-z0-9-]+$/i.test(reference))throw new Error('The PDF picture did not return an image reference.');
-      result.push({x:box.x,y:box.y,w:box.w,h:box.h,type:'image',id:group.id,reference,alt:'',composite,...(rotate?{rotate}:{})});stats.images++;stats.pixels+=width*height;
+      result.push({x:box.x,y:box.y,w:box.w,h:box.h,type:'image',id:group.id,ids:group.ids||[],reference,alt:'',composite,...(rotate?{rotate}:{})});stats.images++;stats.pixels+=width*height;
     }finally{canvas.width=canvas.height=0;}
   }
   return result;
@@ -1118,7 +1206,7 @@ export async function readPdf(blob, {mode = 'text', embedImage, checkCurrent = (
       page = await step(pdf.getPage(index), 'read page ' + index);
       if (mode === 'text') {
         const viewport = page.getViewport({scale: 1});
-        const runs = [], styles = {}, marks = [], ids = new Map();
+        const runs = [], styles = {}, marks = [], ids = new Map(), markOrders = new Map();
         let characters = 0, order = 0;
         textReader = page.streamTextContent({includeMarkedContent: true}).getReader();
         while (true) {
@@ -1129,7 +1217,7 @@ export async function readPdf(blob, {mode = 'text', embedImage, checkCurrent = (
             if (!(order++ % 256)) await checkpoint();
             if (item.type === 'beginMarkedContent' || item.type === 'beginMarkedContentProps') {
               marks.push(item);
-              const id = /_mc(\d+)$/.exec(item.id || ''); if (id) ids.set(Number(id[1]), item.id);
+              const id = /_mc(\d+)$/.exec(item.id || ''); if (id) { ids.set(Number(id[1]), item.id); if (!markOrders.has(item.id)) markOrders.set(item.id, order); }
               continue;
             }
             if (item.type === 'endMarkedContent') { marks.pop(); continue; }
@@ -1175,7 +1263,7 @@ export async function readPdf(blob, {mode = 'text', embedImage, checkCurrent = (
         const pictures = await pagePictures(page, viewport, session.api, operators, ids,
           {embedImage, step, checkpoint, limits: PDF_LIMITS, stats, setRender:value=>{render=value;}, runs, seen: furniture, source: sourceBytes});
         const words=runs.filter(r=>!pictures.some(p=>p.composite&&overlaps(p,r)>r.w*r.h*.8));
-        pages.push({runs: linkRuns(words, annotations, viewport, annotations.some(a=>a.subtype==='Link')?glyphStops(operators, session.api, viewport):[]), tree, pictures, annotations, ref:page.ref,
+        pages.push({runs: linkRuns(words, annotations, viewport, annotations.some(a=>a.subtype==='Link')?glyphStops(operators, session.api, viewport):[]), tree, pictures, markOrders, annotations, ref:page.ref,
           transform:viewport.transform, width: viewport.width, height: viewport.height});
         if (runs.length) stats.pagesWithText++;
       } else {
@@ -1243,14 +1331,11 @@ export async function readPdf(blob, {mode = 'text', embedImage, checkCurrent = (
         await checkpoint();
         let blocks;
         if (data.tree) {
-          const tagged = tagBlocks(data.tree, data.runs, data.pictures);
+          const tagged = tagBlocks(data.tree, data.runs, data.pictures, data.markOrders, data.width);
           blocks = tagged.blocks;
           const extra = geometricBlocks(tagged.remaining, tagged.pictures, data.width, data.height);
-          for (const b of extra) {
-            const y = b.type === 'image' ? b.y : b.lines[0]?.y;
-            let at = blocks.findIndex(c => (c.type === 'image' ? c.y : c.lines[0]?.y) > y);
-            if (at < 0) at = blocks.length; blocks.splice(at, 0, b);
-          }
+          const cut = columnCut([...blocks, ...extra].flatMap(b => b.lines || []), data.width), rtl = data.runs.reduce((n, r) => n + (r.dir === 'rtl' ? 1 : -1), 0) > 0;
+          for (const b of extra) spliceReadingOrder(blocks, b, cut, rtl);
         } else blocks = geometricBlocks(data.runs, data.pictures, data.width, data.height);
         append(renderBlocks(blocks, styles));
       }

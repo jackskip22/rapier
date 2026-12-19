@@ -26,6 +26,19 @@ function _rapierInkPenInstall(doors) {
 	host.addEventListener('scroll', () => { if (state.stroke) _rapierInkPenClear(host); }, { passive: true });
 	window.addEventListener('blur', () => { _rapierInkPenClear(host); state.scroll = null; });
 	window.addEventListener('resize', () => { if (!state.stroke) _rapierInkPenClear(host); });
+	window.addEventListener?.('rapier:pencil-action', event => {
+		if (typeof _rapierDrawShown === 'function' && _rapierDrawShown()) return;
+		if (state.doors?.allowed && !state.doors.allowed()) return;
+		const act = String(event?.detail?.action || '');
+		if (!act) return;
+		if (!state.down) _rapierInkPenSet(host, true);
+		if (act === 'switchEraser' || act === 'switchPrevious') state.tool = state.tool === 'eraser' ? 'pen' : 'eraser';
+		else if (act === 'showColorPalette' || act === 'showContextualPalette') { state.colours = !state.colours; if (state.colours) state.widthRow = false; }
+		else if (act === 'showInkAttributes') { state.widthRow = !state.widthRow; if (state.widthRow) state.colours = false; }
+		else return;
+		_rapierInkPenMode(host);
+		_rapierInkPenPaintStrip(document.getElementById(_RAPIER_INK_STRIP_ID), state);
+	});
 	host.addEventListener('click', _rapierInkPenClick, { capture: true });
 	host.addEventListener('touchmove', _rapierInkPenTouch, { capture: true, passive: false });
 	document.addEventListener('keydown', _rapierInkPenKey, { capture: true });
@@ -977,11 +990,13 @@ async function _rapierInkPenAdoptDoor(host, door) {
 	if (!host || !door) return;
 	const state = _rapierInkPenState(host);
 	door.teardown?.();
-	const finalDown = door.down, finalTool = door.tool;
+	const finalDown = door.down, finalTool = door.tool, finalPanel = door.pencilPanel;
 	if (finalDown) {
 		_rapierInkPenSet(host, true);
-		if (finalTool !== 'pen') {
+		if (finalTool !== 'pen' || finalPanel) {
 			state.tool = finalTool;
+			if (finalPanel === 'colours') { state.colours = true; state.widthRow = false; }
+			else if (finalPanel === 'width') { state.widthRow = true; state.colours = false; }
 			_rapierInkPenMode(host);
 			_rapierInkPenPaintStrip(document.getElementById(_RAPIER_INK_STRIP_ID), state);
 		}

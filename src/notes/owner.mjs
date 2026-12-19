@@ -11,6 +11,7 @@ import {notesHostWords} from './host-words.mjs';
 const decode = value => new TextDecoder('utf-8', {fatal: true, ignoreBOM: false}).decode(value);
 const copy = cloneJSON;
 export const OWNER_JOURNAL_FILE = '.rapier-owner.json';
+export const isStagingFile = path => typeof path === 'string' && /^\..+\.tmp$/.test(path.slice(path.lastIndexOf('/') + 1));
 const indexSingleNoteSteps = new WeakMap();
 export function getIndexSingleNoteStep(index) { return indexSingleNoteSteps.get(index) || null; }
 const syncStateFile = file => file === '.rapier-sync.json';
@@ -215,11 +216,17 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 		return readImportReceiptFile(rows[0], readBytes);
 	};
 	const removalDigest = file => file.startsWith('attachments/') ? storedFileDigest(store, file) : readBytes(file).then(digestOf);
-	const snapshotFiles = async () => {
+	const listAllFiles = async () => {
 		const files = [];
 		for (const prefix of ['', 'audio', 'attachments', 'thumbs', 'imports', 'history/manifests', 'history/texts', 'history/blobs'])
 			for (const name of await store.list(prefix)) files.push(prefix ? prefix + '/' + name : name);
 		return files;
+	};
+	const snapshotFiles = async () => (await listAllFiles()).filter(file => !isStagingFile(file));
+	const historyPath = path => {
+		const clean = String(path || '').replace(/^history\//, '');
+		if (!/^(?:manifests|texts|blobs)\/[A-Za-z0-9][A-Za-z0-9._!-]{0,127}$/.test(clean)) throw fail('history', 'this is not a path inside the note history');
+		return 'history/' + clean;
 	};
 	const assertRestore = ({replace = false} = {}) => {
 		if (replace === true && store.exactRestoreReplace === false)
@@ -239,9 +246,10 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 				throw fail('occupied', 'This Notes folder already has saved metadata. It was kept; use Add backup.');
 		}
 	};
-	let indexReceipt = null, indexReading = null;
+	let indexReceipt = null, indexReading = null, indexParses = 0, indexCopies = 0;
 	const verifiedIdSet = new WeakSet(), trashFreeSet = new WeakSet();
 	const freezeReading = root => markImmutableJSON(root);
+	const frozen0Tombstones = index => index.tombstones && typeof index.tombstones === 'object' ? index.tombstones : {};
 	const hasUniqueValidIds = index => {
 		if (verifiedIdSet.has(index)) return true;
 		const entries = Object.values(index.notes), seen = new Set();
@@ -282,6 +290,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 	};
 	const parseCachedIndex = bytes => {
 		if (indexReading && equal(bytes, indexReading.bytes)) return indexReading.index;
+		indexParses++;
 		let text = null;
 		if (bytes != null) { try { text = decode(bytes); } catch (_) { throw fail('corrupt', 'The notes index is not UTF-8 text.'); } }
 		const index = freezeReading(parseIndex(text));
@@ -292,6 +301,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 		const bytes = await readBytes(NOTES_INDEX_FILE); indexReceipt = bytes;
 		if (bytes == null && (await store.list()).includes(NOTES_INDEX_FILE)) throw fail('changed', 'The listed notes index could not be read. The folder changed or its handle is stale; nothing was rebuilt.');
 		const frozen = parseCachedIndex(bytes);
+		if (!immutable) indexCopies++;
 		return immutable ? frozen : copy(frozen);
 	};
 	const readBodies = async (files, requested) => {
@@ -399,7 +409,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 			const admission = new Promise((resolve, reject) => { ready = resolve; refuse = reject; });
 			const timer = timers.setTimeout(() => { if (!granted) abort.abort(); }, timeoutMs);
 			settled = Promise.resolve().then(() => locks.request('rapier-notes:' + scope, {mode: 'exclusive', signal: abort.signal}, async lock => {
-				if (!lock || abort.signal.aborted) throw fail('busy', 'Another Rapier is writing these notes. Try again when it has finished or closed.');
+				if (!lock) throw fail('busy', 'Another Rapier is writing these notes. Try again when it has finished or closed.');
 				granted = true; timers.clearTimeout(timer); ready(); await held;
 			})).catch(error => {
 				if (!granted) refuse(error?.name === 'AbortError' ? fail('busy', 'Another Rapier is writing these notes. Try again when it has finished or closed.') : error);
@@ -505,7 +515,9 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 				await writeVerified(NOTES_INDEX_FILE, bytes, publicationDigest);
 				bumpContent(kind);
 				if (!index.ownerNotice && !index.transaction) { lastPublishedGen = folderGeneration(index); lastPublishedSize = bytes.length; }
-				if (journal?._advanceReading && !journal.exactIndex && !journal.delta.root.length && !index.ownerNotice && !index.missingFiles && prevReading?.bytes && prevReading.digest === journal.baseDigest) {
+				const counterRows = journal?.delta?.root || [];
+				const countersOnly = counterRows.every(row => row.path.length === 2 && row.path[0] === 'noteCounters' && row.remove !== true && own(index.noteCounters || {}, row.path[1]));
+				if (journal?._advanceReading && !journal.exactIndex && countersOnly && !index.ownerNotice && !index.missingFiles && prevReading?.bytes && prevReading.digest === journal.baseDigest) {
 					let nextNotes, noteKeys = null;
 					if (!journal.delta.notes.length) {
 						nextNotes = prevReading.index.notes;
@@ -525,7 +537,8 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 							nextNotes[f] = changedFrozen.get(f) ?? prevReading.index.notes[f];
 						}
 					}
-					const nextFrozen = inheritJSON({...prevReading.index, notes: nextNotes, folderGeneration: index.folderGeneration, ...(index.deleteOwner ? {deleteOwner: index.deleteOwner} : {})}, prevReading.index);
+					const counters = counterRows.length ? {noteCounters: freezeReading(parseJSON(stringifyJSON(index.noteCounters)))} : {};
+					const nextFrozen = inheritJSON({...prevReading.index, notes: nextNotes, ...counters, folderGeneration: index.folderGeneration, ...(index.deleteOwner ? {deleteOwner: index.deleteOwner} : {})}, prevReading.index);
 					delete nextFrozen.ownerNotice; delete nextFrozen.transaction;
 					freezeReading(nextFrozen);
 					if (journal.delta.notes.length <= 1) {
@@ -932,7 +945,11 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 							if (bytes == null || bytes.length !== row.size || await digestOf(bytes) !== row.digest)
 								throw fail('changed', 'A restored file changed before publication. Keep the source backup.');
 						}
-						const inventory = (await snapshotFiles()).filter(file => file !== NOTES_INDEX_FILE && file !== OWNER_JOURNAL_FILE);
+						for (const file of (await listAllFiles()).filter(name => isStagingFile(name) && !seen.has(name))) {
+							try { await store.remove(file); }
+							catch (error) { if (error?.code !== 'delete-unavailable') throw error; }
+						}
+						const inventory = (await listAllFiles()).filter(file => file !== NOTES_INDEX_FILE && file !== OWNER_JOURNAL_FILE && (!isStagingFile(file) || seen.has(file)));
 						if (inventory.length !== writes.length || inventory.some(file => !seen.has(file)))
 							throw fail('changed', 'The restored inventory differs from the backup. Its files were kept.');
 						await verifyCanonical(journal, exactIndexAfter, preparation);
@@ -1209,6 +1226,16 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 							expected: compare ? new Map([[NOTES_INDEX_FILE, base], [ordinary.file, body], [OWNER_JOURNAL_FILE, null]]) : null};
 					}
 				}
+			} else if (!restoring && typeof planner === 'function' && options?.ordinaryCreate === true) {
+				const [base, pending] = await Promise.all([readBytes(NOTES_INDEX_FILE), readBytes(OWNER_JOURNAL_FILE)]);
+				if (base != null && pending == null) {
+					const frozen = parseCachedIndex(base);
+					if (!frozen.transaction && !frozen.ownerNotice && !Object.keys(frozen.deletions || {}).length && frozen.folderDeviceId &&
+							hasUniqueValidIds(frozen) && sameNoteListing(frozen.notes, await store.list()) &&
+							(!deletion || !((await deletion.read(frozen)).record?.phase && (await deletion.read(frozen)).record.phase !== 'idle'))) {
+						direct = {mode: 'create', compare: false, file: null, created: null, base, body: null, bodyDigest: null, frozen, index: shallowIndex(frozen, null), sortedFiles: indexReading.sortedFiles, expected: null};
+					}
+				}
 			} else if (!restoring && typeof planner === 'function' && syncOnly) {
 				const [base, pending] = await Promise.all([readBytes(NOTES_INDEX_FILE), readBytes(OWNER_JOURNAL_FILE)]);
 				if (base != null && pending == null) {
@@ -1230,7 +1257,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 			}
 			const observed = new Map(before.bodies);
 			if (direct?.file) observed.set(direct.file, direct.body);
-			const ordinaryAgain = () => transact(planner, {...options, ordinarySave: null, syncOnly: false});
+			const ordinaryAgain = () => transact(planner, {...options, ordinarySave: null, syncOnly: false, ordinaryCreate: false});
 			const admit = () => { active(); options?.admit?.(); };
 			const admitNew = () => { admit(); admissionGuard?.(); };
 			const original = [];
@@ -1240,7 +1267,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 				if (!digest) throw fail('changed', 'The restore destination changed before preparation.');
 				original.push({file, digest});
 			}
-			const plan = typeof planner === 'function' ? await planner({index: direct ? shallowIndex(direct.frozen, direct.file) : copy(before.index), files: direct ? before.files : before.files.slice(), bodies: before.bodies.size ? new Map([...before.bodies].map(([file, bytes]) => [file, bytes.slice()])) : new Map(),
+			const plan = typeof planner === 'function' ? await planner({index: direct ? shallowIndex(direct.frozen, direct.file) : (indexCopies++, copy(before.index)), files: direct ? before.files : before.files.slice(), bodies: before.bodies.size ? new Map([...before.bodies].map(([file, bytes]) => [file, bytes.slice()])) : new Map(),
 				readImportReceipt: id => receiptFrom(before.index, id), digestBytes,
 				readBodies: async names => {
 					const requested = requestedBodies({bodies: names});
@@ -1256,7 +1283,19 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 			if (direct) {
 				const pNotes = plan.index.notes, fNotes = direct.frozen.notes;
 				let otherChanged = false;
-				if (pNotes !== fNotes) {
+				if (direct.mode === 'create') {
+					const pKeys = Object.keys(pNotes), arrivals = [];
+					otherChanged = pKeys.length !== direct.sortedFiles.length + 1;
+					if (!otherChanged) for (let i = 0; i < pKeys.length; i++) {
+						const k = pKeys[i];
+						if (!own(fNotes, k)) { arrivals.push(k); continue; }
+						if (pNotes[k] !== fNotes[k]) { otherChanged = true; break; }
+					}
+					const created = arrivals.length === 1 ? arrivals[0] : null, entry = created && pNotes[created];
+					if (!created || !isNoteFile(created) || !entry || !validNoteId(entry.id) || own(frozen0Tombstones(direct.frozen), entry.id) ||
+						Object.values(fNotes).some(other => other.id === entry.id)) otherChanged = true;
+					else direct.created = created;
+				} else if (pNotes !== fNotes) {
 					const pKeys = Object.keys(pNotes);
 					otherChanged = pKeys.length !== direct.sortedFiles.length;
 					if (!otherChanged) for (let i = 0; i < pKeys.length; i++) {
@@ -1267,6 +1306,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 				if (otherChanged) return ordinaryAgain();
 				const rootOnly = indexDelta({...before.index, notes: fNotes}, {...plan.index, notes: fNotes}).root;
 				const noteRows = [];
+				if (direct.created) noteRows.push({file: direct.created, id: pNotes[direct.created].id, beforeId: null, entry: copy(pNotes[direct.created])});
 				if (direct.file) {
 					const oldE = fNotes[direct.file], nextE = pNotes[direct.file];
 					if (oldE !== nextE && !jsonSame(oldE, nextE)) noteRows.push({file: direct.file, id: (nextE || oldE)?.id ?? null, beforeId: oldE?.id ?? null, entry: nextE ? copy(nextE) : null});
@@ -1279,10 +1319,14 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 					directDelta.notes.some(row => row.file !== direct.file || row.id !== ordinary.id || row.beforeId !== ordinary.id) ||
 					(plan.writes || []).some(row => row.createOnly || row.requires !== undefined || row.caseSource !== undefined || row.file !== direct.file && !historyRow(row)) ||
 					(plan.kind === 'save') !== (plan.writes.length === 1))) return ordinaryAgain();
+			if (direct?.mode === 'create' && (plan.kind !== 'canonical-create' || plan.removes?.length || plan.controlTouches?.length ||
+					directDelta.root.some(row => row.path.length !== 2 || row.path[0] !== 'noteCounters' || row.remove === true) ||
+					plan.writes?.[0]?.file !== direct.created || plan.writes[0].createOnly !== true ||
+					(plan.writes || []).some((row, at) => row.requires !== undefined || row.caseSource !== undefined || at > 0 && !historyRow(row)))) return ordinaryAgain();
 			if (direct?.mode === 'sync' && !directUnchanged && (!['sync-state', 'sync-core-bytes'].includes(plan.kind) || plan.removes?.length || directDelta.root.length || directDelta.notes.length ||
 					plan.canonical?.length || plan.controlTouches?.length ||
 					(plan.writes || []).some(row => row.requires !== undefined || row.caseSource !== undefined || !(syncStateFile(row.file) || historyRow(row))))) return ordinaryAgain();
-			const after = direct ? shallowIndex(plan.index, direct.file) : copy(plan.index), writes = [], removes = [], seen = new Set(), sources = new Map(), payloads = new Map(), present = direct ? null : new Set(before.files);
+			const after = direct ? shallowIndex(plan.index, direct.file) : (indexCopies++, copy(plan.index)), writes = [], removes = [], seen = new Set(), sources = new Map(), payloads = new Map(), present = direct ? null : new Set(before.files);
 			const inputs = new Map(), digests = new Map(), previousBytes = new Map();
 			const plannedWrites = (plan.writes || []).map(row => {
 				if (restoring) return {...row};
@@ -1371,6 +1415,12 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 						!/^[a-f0-9]{64}$/.test(proof.ledger) || after.notes[proof.file]?.id !== proof.id || after.notes[proof.file]?.canonicalHistory !== proof.ledger)
 						throw fail('plan', 'The canonical publication does not describe its exact note.');
 					proofs.set(proof.id, proof);
+				}
+				if (direct.created) {
+					const entry = after.notes[direct.created];
+					if (entry.canonicalHistory && !proofs.has(entry.id)) throw fail('notes_history_unavailable', 'A note body and its canonical history must be published together.');
+					stampNoteControls(undefined, entry, before.generation + 1, undefined);
+					directDelta.notes[0].entry = copy(entry);
 				}
 				if (direct.file) {
 					const prevEntry = direct.frozen.notes[direct.file], entry = after.notes[direct.file], written = byFile.get(direct.file);
@@ -1533,7 +1583,25 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 				throw fail('corrupt', 'The pending restore writer is unreadable. Its files were kept.');
 			return index.folderDeviceId;
 		};
-		return {restoreWriter: serial(restoreWriter), pressureDelete: pressureDelete && serial(pressureDelete), read: serial(read), readNote: serial(readNote), readImportReceipt: serial(async id => receiptFrom((await read()).index, id)), rebuildIndex: serial(rebuildIndex), recover: serial(async () => (await recover()).index), commitIndex: serial(commitIndex), transact: serial(transact), release: () => {
+		const writeHistoryOwned = serial(async (file, bytes, immutable) => {
+			active();
+			if (pressureOnly) throw fail('pending', 'This lease is reserved for low-space Trash deletion.');
+			if (await readJournal()) await recover();
+			const held = immutable ? await readBytes(file) : null;
+			if (held != null) {
+				if (!equal(held, bytes)) throw fail('verify', 'The retained history object has different bytes; this version is not verified');
+				return false;
+			}
+			admissionGuard?.();
+			active();
+			await writeVerified(file, bytes);
+			return true;
+		});
+		const writeHistory = (path, value, {immutable = false} = {}) => {
+			const bytes = exactBytes(value), file = historyPath(path);
+			return writeHistoryOwned(file, bytes, immutable);
+		};
+		return {writeHistory, restoreWriter: serial(restoreWriter), pressureDelete: pressureDelete && serial(pressureDelete), read: serial(read), readNote: serial(readNote), readImportReceipt: serial(async id => receiptFrom((await read()).index, id)), rebuildIndex: serial(rebuildIndex), recover: serial(async () => (await recover()).index), commitIndex: serial(commitIndex), transact: serial(transact), release: () => {
 			if (releasePromise) return releasePromise;
 			releaseStarted = true;
 			releasePromise = (async () => { await jobs.catch(() => {}); released = true; unlock(); await settled; })();
@@ -1600,6 +1668,6 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 			return {certified: false, kind: 'deletion-recovery', entries: [...entries].map(([name, bytes]) => ({name, bytes}))};
 		} finally { await lease?.release(); }
 	};
-	return {admitOpen, keepDeletion, validateDeletionScratch, pendingDeletion, captureDeletion, assertRestore, isShared, get syncStateStamp() { return syncStateStamp; }, get incarnation() { return incarnation; }, get contentGeneration() { return contentGeneration; }, get pending() { return pending.size; }, settle, acquire, read, readImportReceipt, transact: async (scope, plan, options) => { if (options?.exactRestore === true) assertRestore(options); const lease = await acquire(scope); try { return await lease.transact(plan, options); } finally { await lease.release(); } }, close: () => { closed = true; channel?.removeEventListener?.('message', receive); }};
+	return {admitOpen, keepDeletion, validateDeletionScratch, pendingDeletion, captureDeletion, assertRestore, isShared, get syncStateStamp() { return syncStateStamp; }, get incarnation() { return incarnation; }, get contentGeneration() { return contentGeneration; }, get indexParses() { return indexParses; }, get indexCopies() { return indexCopies; }, get pending() { return pending.size; }, settle, acquire, read, readImportReceipt, writeHistory: async (scope, path, value, options) => { const bytes = exactBytes(value), file = historyPath(path), lease = await acquire(scope); try { return await lease.writeHistory(file, bytes, options); } finally { await lease.release(); } }, transact: async (scope, plan, options) => { if (options?.exactRestore === true) assertRestore(options); const lease = await acquire(scope); try { return await lease.transact(plan, options); } finally { await lease.release(); } }, close: () => { closed = true; channel?.removeEventListener?.('message', receive); }};
 }
 

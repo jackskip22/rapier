@@ -1,4 +1,5 @@
 import {parseFrontMatter, tagsOf} from './frontmatter.mjs';
+import {_rapierUnicodeFold} from '../editor/visible-source.mjs';
 import {cardHead, cardSource, sectionOf, isCodeFile, projectCard, cutText, graphemes} from './model.mjs';
 import {recordingsOf} from './audio.mjs';
 import {attachmentsOf} from './attachments.mjs';
@@ -6,6 +7,14 @@ import {scanLinks, linkMask, hasHtmlTag, headingAnchors, isLineStart, asMap, pro
 import {PICTURE_BYTES} from '../images/limits.mjs';
 import {documentAssets, IMAGE_LIMITS, markdownParser, configureParser, installMarkdownImages} from '../spec/md-assets.mjs';
 import {RAPIER_MARKDOWN_SPEC, applyMarkdownSpec, installMarkdownMath, splitOpeningFrontmatter} from '../agent/markdown-spec.mjs';
+import {markdownItConstructor} from '../agent/vendor/markdown-runtime.mjs';
+import {markdownPlugins} from '../agent/markdown-plugins.mjs';
+const sliceParsers = new WeakMap();
+const continuationParsers = new WeakMap();
+function passParser(parser) {
+	let instance = parser || null;
+	return () => instance ||= markdownParser();
+}
 
 const BYTE_PAYLOAD_STUB = 'A'.repeat(128);
 const ascii = bytes => String.fromCharCode(...bytes);
@@ -108,7 +117,11 @@ function oneEdit(a, b) {
 	while (i < a.length && j < b.length && a[i] === b[j]) { i++; j++; }
 	return i === a.length && j === b.length;
 }
-function wordStrength(word, token, prefix) { return word === token ? 1 : prefix && token.startsWith(word) ? 0.5 : oneEdit(word, token) ? 0.25 : 0; }
+const HAS_CJK_THAI = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Bopomofo}\p{scx=Thai}]/u;
+const CJK_THAI_CHAR = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Bopomofo}\p{scx=Thai}\p{M}]+$/u;
+const LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
+function isCjkThai(s) { return CJK_THAI_CHAR.test(s) && LETTER_OR_NUMBER.test(s); }
+function wordStrength(word, token, prefix) { return word === token ? 1 : prefix && token.startsWith(word) ? 0.5 : !HAS_CJK_THAI.test(word) && oneEdit(word, token) ? 0.25 : 0; }
 function bestWord(bag, word, prefix, pictures) {
 	let best = null;
 	for (const field of fieldsOf(bag, pictures)) for (const token of bag[field].keys()) {
@@ -130,11 +143,11 @@ function wordMatches(postings, word, prefix, pictures) {
 	};
 	if (prefix) { for (let i = firstWord(words, word); i < words.length && words[i].startsWith(word); i++) take(words[i], words[i] === word ? 1 : 0.5); }
 	else if (postings.has(word)) take(word, 1);
-	if (word.length >= 4) for (const token of words) if (!(prefix && token.startsWith(word)) && oneEdit(word, token)) take(token, 0.25);
+	if (word.length >= 4 && !HAS_CJK_THAI.test(word)) for (const token of words) if (!(prefix && token.startsWith(word)) && oneEdit(word, token)) take(token, 0.25);
 	return found;
 }
 export const SEARCH_EXCERPT_CHARS = 80;
-function copyText(s) { return s.split('').join(''); }
+function copyText(s) { return s.length ? (' ' + s).slice(1) : ''; }
 function boundedExcerpt(text) { return copyText(cutText(String(text ?? ''), SEARCH_EXCERPT_CHARS, SEARCH_EXCERPT_CHARS)); }
 function indexNote(proj, file, bag) {
 	const {body, excerpt, ...fields} = proj;
@@ -147,10 +160,8 @@ function indexNote(proj, file, bag) {
 const ASSET_TOKEN = '\uFFFC', DATA_URL = /data:[a-zA-Z0-9.+\/+-]+;base64,([A-Za-z0-9+/=\s]+)/y;
 const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|jxl|bmp|ico)$/i;
 
-const ACCENTED = /([\p{sc=Latin}\p{sc=Greek}\p{sc=Cyrillic}\p{sc=Arabic}\p{sc=Hebrew}])\p{M}+/gu;
 export function fold(s) {
-	s = String(s ?? '');
-	return /[^\x00-\x7f]/.test(s) ? s.normalize('NFD').replace(ACCENTED, '$1').toLowerCase().replace(/[‘’]/g, "'").replace(/ß/g, 'ss') : s.toLowerCase();
+	return _rapierUnicodeFold(s);
 }
 let wordSegmenter;
 function wordSegments(s) {
@@ -177,10 +188,57 @@ function* wordParts(s) {
 			end = next;
 		}
 		if (end < 0) end = s.length;
-		for (const part of wordSegments(start || end < s.length ? s.slice(start, end) : s)) if (part.isWordLike) yield part.segment;
+		yield* sliceIndexParts(start || end < s.length ? s.slice(start, end) : s);
 		at = end;
 	}
 }
+function* sliceIndexParts(slice) {
+	if (!HAS_CJK_THAI.test(slice)) {
+		for (const part of wordSegments(slice)) if (part.isWordLike) yield part.segment;
+		return;
+	}
+	const spans = new Set();
+	for (const part of wordSegments(slice)) if (part.isWordLike) {
+		spans.add(part.index + ':' + (part.index + part.segment.length));
+		yield part.segment;
+	}
+	let prev = null;
+	for (const part of graphemes(slice)) {
+		if (isCjkThai(part.segment)) {
+			if (prev) {
+				const key = prev.index + ':' + (part.index + part.segment.length);
+				if (!spans.has(key)) yield prev.segment + part.segment;
+			}
+			prev = part;
+		} else prev = null;
+	}
+}
+function* queryParts(s) {
+	s = String(s ?? '');
+	if (!HAS_CJK_THAI.test(s)) { yield* wordParts(s); return; }
+	let nonStart = -1;
+	const run = [];
+	const flushRun = function* () {
+		if (run.length === 1) yield run[0];
+		else for (let i = 1; i < run.length; i++) yield run[i - 1] + run[i];
+		run.length = 0;
+	};
+	for (const part of graphemes(s)) {
+		if (isCjkThai(part.segment)) {
+			if (nonStart >= 0) {
+				for (const seg of wordSegments(s.slice(nonStart, part.index))) if (seg.isWordLike) yield seg.segment;
+				nonStart = -1;
+			}
+			run.push(part.segment);
+		} else {
+			if (run.length) yield* flushRun();
+			if (nonStart < 0) nonStart = part.index;
+		}
+	}
+	if (run.length) yield* flushRun();
+	else if (nonStart >= 0) for (const seg of wordSegments(s.slice(nonStart))) if (seg.isWordLike) yield seg.segment;
+}
+function queryWords(s) { return [...queryParts(s)]; }
 function wordsOf(s) { return [...wordParts(s)]; }
 
 
@@ -296,11 +354,11 @@ function projectBody(text, mask, links, from = 0, omit = null) {
 	return body.replace(/[A-Za-z0-9+/]{65,}={0,2}/g, ASSET_TOKEN);
 }
 
-function countTasks(text) {
+function countTasks(rest, getParser = markdownParser) {
 	let open = 0, done = 0;
-	if (text.indexOf('[ ]') < 0 && text.indexOf('[x]') < 0 && text.indexOf('[X]') < 0) return {open, done};
-	const parser = markdownParser(), tokens = [];
-	const body = parseFrontMatter(text).body.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\0/g, '\ufffd');
+	if (rest.indexOf('[ ]') < 0 && rest.indexOf('[x]') < 0 && rest.indexOf('[X]') < 0) return {open, done};
+	const parser = getParser(), tokens = [];
+	const body = rest.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\0/g, '\ufffd');
 	parser.block.parse(body, parser, {}, tokens);
 	for (let i = 2; i < tokens.length; i++) {
 		if (tokens[i].type !== 'inline' || tokens[i - 1].type !== 'paragraph_open' || tokens[i - 2].type !== 'list_item_open') continue;
@@ -310,7 +368,7 @@ function countTasks(text) {
 	return {open, done};
 }
 
-export function projectText(text, entry = {}, file = '', snippet = false) {
+export function projectText(text, entry = {}, file = '', snippet = false, getParser = passParser()) {
 	const derived = typeof text?.searchText === 'string' && typeof text.mapLink === 'function' ? text : null;
 	const s = derived ? derived.searchText : String(text ?? '');
 	if (isCodeFile(file)) return {title: file, headings: [], body: s, tags: [], tasks: {open: 0, done: 0},
@@ -337,7 +395,7 @@ export function projectText(text, entry = {}, file = '', snippet = false) {
 		omit = {from, to: from + source.pieces.slice(head.at, head.start).reduce((n, line) => n + line.length, 0)};
 	}
 	const body = projectBody(s, mask, links, restAt, omit);
-	const tasks = countTasks(s);
+	const tasks = countTasks(rest, getParser);
 	let hasPicture = false, hasDrawing = false, hasLink = false;
 	for (const L of links) {
 		const d = (L.dest || '').split('?')[0].split('#')[0];
@@ -506,9 +564,10 @@ export function buildSearchIndex(texts, index = {}, {pictures = null} = {}) {
 	const notes = new Map();
 	const postings = new Map();
 	const sidecar = index && typeof index === 'object' ? index : {};
+	const getParser = passParser();
 	for (const [file, text] of map) {
 		const entry = sidecar.notes && sidecar.notes[file] || {};
-		const proj = withPictures(projectText(text, entry, file), picturesOf({pictures}, file));
+		const proj = withPictures(projectText(text, entry, file, false, getParser), picturesOf({pictures}, file));
 		const bag = tokenBag(proj);
 		notes.set(file, indexNote(proj, file, bag));
 		addPostings(postings, file, bag);
@@ -529,8 +588,10 @@ function slicedState(index, pending) {
 
 export function beginSearchIndex(texts, index = {}, {pictures = null} = {}) {
 	const sidecar = index && typeof index === 'object' ? index : {};
-	return slicedState({notes: new Map(), postings: new Map(),
+	const state = slicedState({notes: new Map(), postings: new Map(),
 		sections: Array.isArray(sidecar.sections) ? sidecar.sections : [], sidecar, ...(pictures ? {pictures} : {})}, new Map(asMap(texts)));
+	sliceParsers.set(state, passParser());
+	return state;
 }
 
 export function hydrateSearchIndex(state, reuse, {own = false} = {}) {
@@ -543,7 +604,10 @@ export function hydrateSearchIndex(state, reuse, {own = false} = {}) {
 		notes.set(file, note);
 		addPostings(postings, file, note.bag, owned);
 	}
-	return slicedState({...state.index, notes, postings}, state.pending);
+	const next = slicedState({...state.index, notes, postings}, state.pending);
+	const getParser = sliceParsers.get(state);
+	if (getParser) sliceParsers.set(next, getParser);
+	return next;
 }
 
 export function stepSearchIndex(state, {notes: count = 64, own = false} = {}) {
@@ -551,17 +615,20 @@ export function stepSearchIndex(state, {notes: count = 64, own = false} = {}) {
 	if (state.done || count === 0) return state;
 	const notes = own ? state.index.notes : new Map(state.index.notes), postings = own ? state.index.postings : new Map(state.index.postings);
 	const pending = own ? state.pending : new Map(state.pending), owned = own ? null : new Set();
+	const getParser = sliceParsers.get(state) || passParser();
 	let walked = 0;
 	for (const [file, text] of state.pending) {
 		if (walked === count) break;
 		const entry = state.index.sidecar.notes && state.index.sidecar.notes[file] || {};
-		const proj = withPictures(projectText(text, entry, file), picturesOf(state.index, file)), bag = tokenBag(proj);
+		const proj = withPictures(projectText(text, entry, file, false, getParser), picturesOf(state.index, file)), bag = tokenBag(proj);
 		notes.set(file, indexNote(proj, file, bag));
 		addPostings(postings, file, bag, owned);
 		pending.delete(file);
 		walked++;
 	}
-	return slicedState({...state.index, notes, postings}, pending);
+	const next = slicedState({...state.index, notes, postings}, pending);
+	sliceParsers.set(next, getParser);
+	return next;
 }
 
 export function searchIndexProgress(state) {
@@ -601,9 +668,11 @@ function* searchResultRows(proj, bag, links, title, encoded) {
 }
 
 export function installSearchWorker(scope) {
-	const parser = applyMarkdownSpec(scope.markdownit(RAPIER_MARKDOWN_SPEC.options), scope);
+	const make = scope.markdownit || markdownItConstructor();
+	const parser = applyMarkdownSpec(make(RAPIER_MARKDOWN_SPEC.options), scope.markdownit ? scope : markdownPlugins);
 	installMarkdownMath(parser, RAPIER_MARKDOWN_SPEC.rules.mathBlock); installMarkdownImages(parser);
 	configureParser(parser, splitOpeningFrontmatter);
+	const getParser = () => parser;
 	let job = null, serial = 0;
 	const queryMessage = installSearchQueries(scope);
 	const send = (operation, value = {}) => scope.postMessage({id: job.id, operation, ...value});
@@ -615,11 +684,11 @@ export function installSearchWorker(scope) {
 				const bytes = new Uint8Array(own.byteLength); let at = 0;
 				for (const part of own.bytes) { bytes.set(part, at); at += part.length; }
 				const decode = view => { try { return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(view); } catch (_) { throw Object.assign(new Error('this file is not UTF-8 text'), {name: 'EncodingError', code: 'unreadable'}); } };
-				own.bytes = null; text = projectSearchBytes(bytes, {file: own.file, decode});
+				own.bytes = null; text = projectSearchBytes(bytes, {file: own.file, parser, decode});
 			} else { const source = own.source.join(''); text = own.ranges.length ? {searchText: source, payloadRanges: own.ranges, mapLink: searchByteLinkMap(own.ranges)} : source; }
 			own.source = null;
 			send('phase', {phase: 'projection'});
-			const proj = withPictures(projectText(text, {}, own.file), own.pictures.join('')); own.pictures = null; own.ranges = null;
+			const proj = withPictures(projectText(text, {}, own.file, false, getParser), own.pictures.join('')); own.pictures = null; own.ranges = null;
 			const source = typeof text === 'string' ? text : text.searchText;
 			const sourceBytes = own.byteLength || new TextEncoder().encode(source).length + (text?.payloadRanges || []).reduce((total, row) => total + row.end - row.start - row.length, 0);
 			const links = isCodeFile(own.file) ? null : projectLinks(source, {mapLink: text?.mapLink});
@@ -648,7 +717,7 @@ export function installSearchWorker(scope) {
 					if (typeof file !== 'string' || typeof text !== 'string' || typeof pictures !== 'string' ||
 						text.length + pictures.length > SEARCH_BATCH_NOTE_CHARS || (chars += text.length + pictures.length) > SEARCH_BATCH_CHARS) throw new Error('Invalid search batch');
 					try {
-						const proj = withPictures(projectText(text, {}, file), pictures), bag = tokenBag(proj), note = indexNote(proj, file, bag);
+						const proj = withPictures(projectText(text, {}, file, false, getParser), pictures), bag = tokenBag(proj), note = indexNote(proj, file, bag);
 						const links = isCodeFile(file) ? null : projectLinks(text), title = projectCard(file, text).title || '';
 						const encoded = links ? JSON.stringify([packSearchProjection(note), packLinkProjection(links, new TextEncoder().encode(text).length)]) : null;
 						return {file, note, links, title, encoded};
@@ -690,7 +759,7 @@ export function installSearchWorker(scope) {
 export function createSearchIndexRunner({getState, setState, getLinks, setLinks, createWorker, wake, live = () => true, completed = () => {}, unreadable = () => {}, streaming = () => false}) {
 	let active = null, worker = null, batch = null, batchUnavailable = false, sequence = 0, stopped = false, resolving = false, resolution = null, resolutionOf = null;
 	const largeFolder = Object.keys(getState().index.sidecar?.notes || {}).length > 200 || getState().pending.size > 200;
-	const retired = [], failed = new Map(), linkDirty = new Set(), linkRemovals = new Set();
+	const retired = [], failed = new Map(), linkDirty = new Set(), linkRemovals = new Set(), getParser = passParser();
 	const linksAlreadyCurrent = (file, projection) => {
 		const links = getLinks?.();
 		return !linkDirty.has(file) && links?.out.has(file) &&
@@ -838,7 +907,7 @@ export function createSearchIndexRunner({getState, setState, getLinks, setLinks,
 			if (batchable(file, text, state)) { startBatch(state); return false; }
 			if (small(file, text, state)) {
 				try {
-					const proj = withPictures(projectText(text, state.index.sidecar.notes?.[file] || {}, file), pictures), bag = tokenBag(proj);
+					const proj = withPictures(projectText(text, state.index.sidecar.notes?.[file] || {}, file, false, getParser), pictures), bag = tokenBag(proj);
 					if ((linkDirty.has(file) || !getLinks?.()?.out.has(file)) && getLinks?.() && !isCodeFile(file)) {
 						active = {file, text, pictures, note: indexNote(proj, file, bag), links: projectLinks(source, {mapLink: text?.mapLink}), done: true, cardTitle: projectCard(file, source).title || ''};
 						addPostings(state.index.postings, file, bag); return true;
@@ -935,14 +1004,19 @@ function updatedSidecar(previous, file, text, entry, own = false) {
 }
 
 function updateSlicedSearchIndex(state, file, text, entry, queue = false, own = false) {
+	const getParser = sliceParsers.get(state);
 	if (state.index.notes.has(file) || (state.done && !queue)) {
 		const {notes, postings, sections, sidecar, pictures} = state.index;
-		return slicedState(updateSearchIndex({notes, postings, sections, sidecar, ...(pictures ? {pictures} : {})}, file, text, entry, {own}), state.pending);
+		const next = slicedState(updateSearchIndex({notes, postings, sections, sidecar, ...(pictures ? {pictures} : {})}, file, text, entry, {own}), state.pending);
+		if (getParser) sliceParsers.set(next, getParser);
+		return next;
 	}
 	const pending = own ? state.pending : new Map(state.pending);
 	if (text == null) pending.delete(file); else pending.set(file, text);
 	const sidecar = updatedSidecar(state.index.sidecar, file, text, entry, own);
-	return slicedState({...state.index, sidecar}, pending);
+	const next = slicedState({...state.index, sidecar}, pending);
+	if (getParser) sliceParsers.set(next, getParser);
+	return next;
 }
 
 export function updateSearchIndex(sidx, file, text, entry, {queue = false, own = false} = {}) {
@@ -1038,7 +1112,7 @@ export function parseQuery(q) {
 		}
 		let j = i; while (j < s.length && s[j] !== ' ' && s[j] !== '\t') j++;
 		const tok = s.slice(i, j);
-		if (tok) { if (neg) negations.push(fold(tok)); else for (const word of wordsOf(tok)) words.push(word); }
+		if (tok) { if (neg) negations.push(fold(tok)); else for (const word of queryParts(tok)) words.push(word); }
 		i = j;
 	}
 	return {words, phrases, filters, negations, excludedFilters};
@@ -1179,6 +1253,21 @@ function wordRange(field, needle, prefix) {
 		if (span) best = {from: index + span.from, to: index + span.to, weight};
 		if (weight === 1) break;
 	}
+	if ((!best || best.weight < 1) && wanted && HAS_CJK_THAI.test(wanted)) {
+		const target = Array.from(graphemes(wanted), g => g.segment);
+		const chars = Array.from(graphemes(field), g => ({index: g.index, to: g.index + g.segment.length, folded: fold(g.segment)}));
+		const last = target.length - 1;
+		for (let i = 0; i + target.length <= chars.length; i++) {
+			let ok = true;
+			for (let k = 0; k < last; k++) if (chars[i + k].folded !== target[k]) { ok = false; break; }
+			if (!ok) continue;
+			const tail = chars[i + last].folded;
+			const weight = tail === target[last] ? 1 : prefix && tail.startsWith(target[last]) ? 0.5 : 0;
+			if (!weight || best && best.weight >= weight) continue;
+			best = {from: chars[i].index, to: chars[i + last].to, weight};
+			if (weight === 1) break;
+		}
+	}
 	return best;
 }
 export function snippetFor(note, query, text) {
@@ -1249,7 +1338,7 @@ function rankedAnswer(rows, pending, query, limit, sections, coverage) {
 
 function searchQuery(query) {
 	const parsed = typeof query === 'string' ? parseQuery(query) : query;
-	return {words: typeof query === 'string' ? [...parsed.words] : (parsed.words || []).flatMap(wordsOf), phrases: [...(parsed.phrases || [])], negations: [...(parsed.negations || [])],
+	return {words: typeof query === 'string' ? [...parsed.words] : (parsed.words || []).flatMap(queryWords), phrases: [...(parsed.phrases || [])], negations: [...(parsed.negations || [])],
 		excludedFilters: structuredClone(parsed.excludedFilters || []),
 		filters: {tag: [], in: [], is: [], has: [], colour: [], before: null, after: null, ...structuredClone(parsed.filters || {})}};
 }
@@ -1284,18 +1373,20 @@ export function search(sidx, query, {limit = 50, now, candidateOrder = false, in
 export function confirmSearch(answer, texts) {
 	if (!answer.confirm.length) return answer;
 	const {query, limit, rows: known, pending, sections} = answer.continuation;
+	const getParser = continuationParsers.get(answer.continuation) || passParser();
 	const rows = known.slice(), remaining = [], words = query.words.map(fold);
 	for (const item of pending) {
 		const {file, entry} = item;
 		if (!texts.has(file)) { remaining.push(item); continue; }
 		const text = texts.get(file);
 		if (typeof text !== 'string') throw new TypeError('Search confirmation needs exact text for ' + file);
-		const proj = withPictures(projectText(text, entry, file), item.pictures);
+		const proj = withPictures(projectText(text, entry, file, false, getParser), item.pictures);
 		if (words.length) proj.bag = tokenBag(proj); else wordSegments('');
 		const ranked = rankNote(proj, file, {sections, sidecar: {notes: {[file]: entry}}}, query, true, words);
 		if (ranked) rows.push(ranked.row);
 	}
 	const confirmed = rankedAnswer(rows, remaining, query, limit, sections, answer);
+	if (confirmed.continuation) continuationParsers.set(confirmed.continuation, getParser);
 	if (answer.candidates) confirmed.candidates = answer.candidates;
 	return confirmed;
 }
@@ -1317,7 +1408,7 @@ export const SWITCHER_LIMIT = 8;
 
 function switcherQueryWords(query) {
 	const words = [];
-	for (const part of wordParts(query)) {
+	for (const part of queryParts(query)) {
 		const word = fold(part);
 		if (word) words.push(word);
 	}
@@ -1365,7 +1456,7 @@ function coversText(text, words) {
 	const folded = fold(text);
 	if (!/[^\x00-\x7f]/.test(folded)) return coversAscii(folded, words);
 	const tokens = [];
-	for (const part of wordSegments(text)) if (part.isWordLike) tokens.push(fold(part.segment));
+	for (const part of sliceIndexParts(text)) tokens.push(fold(part));
 	return coversTokens(tokens, words);
 }
 

@@ -272,13 +272,18 @@ export function layoutTargets(source, parser, env = {}) {
   return targets.sort((left, right) => left.start - right.start || left.end - right.end);
 }
 
-const LAYOUT_WINDOW_MIN = 65536, LAYOUT_WINDOW_REACH = 1 << 22;
+const LAYOUT_WINDOW_MIN = 65536, LAYOUT_WINDOW_REACH = 1 << 22, LAYOUT_HAZARD_SLICE = 65536;
 const LAYOUT_OPENER = /^ {0,3}(?:(`{3,}|~{3,})|(\$\$)|(<!--)|(<\?)|(<!\[CDATA\[)|(<![A-Za-z])|<(script|pre|style|textarea)(?=[\s>]|$))/gim;
-function layoutHazards(source, limit) {
+const LAYOUT_CLOSER = /(?:^ {0,3}(?:`{3,}|~{3,})[ \t]*$|\$\$|-->|\?>|\]\]>|<\/(?:script|pre|style|textarea)>)/gim;
+function layoutHazards(source, limit, origin = 0) {
   const spans = [];
+  const sliceEnd = Math.min(source.length, limit);
+  if (sliceEnd <= origin) return spans;
+  const lineEnd = at => { const end = source.indexOf('\n', at); return end < 0 ? source.length : end + 1; };
+  const windowText = origin === 0 && sliceEnd === source.length ? source : source.slice(origin, sliceEnd);
   LAYOUT_OPENER.lastIndex = 0;
-  for (let match; (match = LAYOUT_OPENER.exec(source)) && match.index < limit;) {
-    const after = match.index + match[0].length, lineEnd = at => { const end = source.indexOf('\n', at); return end < 0 ? source.length : end + 1; };
+  for (let match; (match = LAYOUT_OPENER.exec(windowText));) {
+    const open = origin + match.index, after = open + match[0].length;
     let close = -1;
     if (match[1]) {
       const fence = new RegExp('^ {0,3}' + (match[1][0] === '`' ? '`' : '~') + '{' + match[1].length + ',}[ \\t]*$', 'gm');
@@ -295,10 +300,28 @@ function layoutHazards(source, limit) {
         const found = tag.exec(source); close = found ? lineEnd(found.index) : source.length;
       }
     }
-    spans.push([match.index, close]);
-    LAYOUT_OPENER.lastIndex = Math.max(close, after);
+    spans.push([open, close]);
+    const nextAt = Math.max(close, after) - origin;
+    if (nextAt >= windowText.length) break;
+    LAYOUT_OPENER.lastIndex = nextAt;
   }
   return spans;
+}
+function hasUnmatchedCloser(source, from, scanTo, spans) {
+  const probe = source.slice(from, scanTo);
+  LAYOUT_CLOSER.lastIndex = 0;
+  for (let match; (match = LAYOUT_CLOSER.exec(probe));) {
+    const pos = from + match.index, tok = match[0];
+    if (spans.some(([open, close]) => pos >= open && pos < close)) continue;
+    const lineStart = source.lastIndexOf('\n', pos) + 1;
+    const beforeOnLine = source.slice(lineStart, pos);
+    if (tok === '-->' && beforeOnLine.includes('<!--')) continue;
+    if (tok === '?>' && beforeOnLine.includes('<?')) continue;
+    if (tok === ']]>' && beforeOnLine.includes('<![CDATA[')) continue;
+    if (tok === '$$' && beforeOnLine.includes('$$')) continue;
+    return true;
+  }
+  return false;
 }
 export function layoutWindow(source, start, end) {
   if (typeof source !== 'string' || source.length < LAYOUT_WINDOW_MIN || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
@@ -323,15 +346,36 @@ export function layoutWindow(source, start, end) {
     to = next < 0 ? source.length : next + 1;
     if (to - end > LAYOUT_WINDOW_REACH) return null;
   }
-  const spans = layoutHazards(source, source.length);
+  let reach = LAYOUT_HAZARD_SLICE, origin = Math.max(0, from - reach);
+  if (origin > 0) origin = source.lastIndexOf('\n', origin) + 1;
+  const scanTo = Math.min(source.length, to + LAYOUT_HAZARD_SLICE);
+  let spans = layoutHazards(source, scanTo, origin);
+  while (origin > 0 && hasUnmatchedCloser(source, from, scanTo, spans)) {
+    reach *= 2;
+    if (reach > LAYOUT_WINDOW_REACH) { origin = 0; spans = layoutHazards(source, scanTo, 0); break; }
+    origin = Math.max(0, from - reach);
+    if (origin > 0) origin = source.lastIndexOf('\n', origin) + 1;
+    spans = layoutHazards(source, scanTo, origin);
+  }
   for (let moved = true; moved;) {
     moved = false;
     for (const [open, close] of spans) {
       if (open < from && from < close) { from = open; moved = true; }
       if (open < to && to < close) { to = close; moved = true; }
     }
-    while (from > 0 && !boundary(from)) from = source.lastIndexOf('\n', from - 2) + 1;
-    while (to < source.length && !boundary(to)) { const next = source.indexOf('\n', to); to = next < 0 ? source.length : next + 1; }
+    while (from > 0 && !boundary(from)) {
+      from = source.lastIndexOf('\n', from - 2) + 1;
+      if (start - from > LAYOUT_WINDOW_REACH) return null;
+    }
+    while (to < source.length && !boundary(to)) {
+      const next = source.indexOf('\n', to);
+      to = next < 0 ? source.length : next + 1;
+      if (to - end > LAYOUT_WINDOW_REACH) return null;
+    }
+    if (moved) {
+      if (from < origin) { origin = Math.max(0, from - reach); if (origin > 0) origin = source.lastIndexOf('\n', origin) + 1; }
+      spans = layoutHazards(source, to, origin);
+    }
   }
   return from === 0 && to === source.length ? null : {start: from, end: to};
 }

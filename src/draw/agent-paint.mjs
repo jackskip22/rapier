@@ -489,7 +489,7 @@ async function finishRun(run, {signal, onProgress} = {}) {
 		run.run(() => samples++ >= (signal ? 1 : 8) || performance.now() - start >= 12);
 		if (run.needsGpuSettle) await run.settleGpu();
 		const completed = run.strokes.slice(0, run.stroke).reduce((n, stroke) => n + stroke.points.length, 0) + run.point;
-		onProgress?.({phase: 'painting', completed, total, stroke: run.stroke, point: run.point, strokes: run.strokes.length});
+		if (run.done || completed < total) onProgress?.({phase: 'painting', completed, total, stroke: run.stroke, point: run.point, strokes: run.strokes.length});
 		if (!run.done) await yieldPainting();
 	}
 	await run.settleGpu();
@@ -500,20 +500,7 @@ async function finishRun(run, {signal, onProgress} = {}) {
 export function replayPaintPixels(replay, options = {}) { const admitted = admitPaintReplay(replay); if (!admitted) throw new Error('Invalid paint replay'); return replayPaintEntries(admitted, options); }
 async function replayPaintEntries(replay, options = {}) {
 	cancelled(options.signal);
-	for (const entry of replay.entries) if (!entry.removed) {
-		if (entry.actor === 'agent' && entry.gpu === true && agentStrokesUseFlat(entry.strokes)) requireFlatGpu(...entry.px);
-		if (humanEntryUsesFlat(entry)) {
-			let width = entry.sheet.width, height = entry.sheet.height; requireFlatGpu(width, height);
-			for (const c of entry.commands) if (c.target === 'surface' && c.method === 'grow') { width += c.args[0] + c.args[2]; height += c.args[1] + c.args[3]; requireFlatGpu(width, height); }
-		}
-		if (entry.actor === 'agent' && agentStrokesUseOil(entry.strokes)) requireOilGpu(...entry.px);
-		else if (humanEntryUsesOil(entry)) {
-			let width = entry.sheet.width, height = entry.sheet.height; requireOilGpu(width, height);
-			for (const command of entry.commands) if (command.target === 'surface' && command.method === 'grow') {
-				width += command.args[0] + command.args[2]; height += command.args[1] + command.args[3]; requireOilGpu(width, height);
-			}
-		}
-	}
+	checkPaintReplayGpu(replay);
 	if(replay.mode==='water'&&!options.observeWater){
 		const at=replay.entries.findLastIndex(entry=>entry.resume);
 		if(at>=0){const {resume,...first}=replay.entries[at];replay={...replay,baseRaster:resume.raster,px:resume.px.slice(),scale:resume.scale,paper:resume.paper,entries:[first,...replay.entries.slice(at+1)],views:(replay.views||[]).filter(view=>view.at>at).map(view=>({...view,at:view.at-at}))};}
@@ -591,63 +578,9 @@ async function replayPaintEntries(replay, options = {}) {
 			finally { run.disposeGpu(); }
 			continue;
 		}
-		const sheet = entry.sheet;
-		if (!live || live.id !== sheet.id) {
-			const surface = new PaintSurface(sheet.width, sheet.height, sheet.options);
-			if (sheet.offset[0] < 0 || sheet.offset[1] < 0 || sheet.offset[0] + pixels.width > sheet.width || sheet.offset[1] + pixels.height > sheet.height) throw new Error('The paint replay does not hold its previous raster');
-			surface.fromRGBA8(pixels.data, pixels.width, pixels.height, ...sheet.offset);
-			surface.scale = sheet.scale ?? replay.scale / AGENT_PAINT_GRAIN;
-			surface.paper = sheet.paper ?? null; surface.toothOX = sheet.toothOX ?? 0; surface.toothOY = sheet.toothOY ?? 0;
-			live = {id: sheet.id, surface}; brushes = new Map();
-		}
-		const surface = live.surface;
-		const needsOil = humanEntryUsesOil(entry);
-		const gpu = (needsOil || entry.gpu === true) && replayGpuDevice && !replayGpuDevice.paintLost && !replayGpuDevice.paintError && paintGpuFits(replayGpuDevice, surface.width, surface.height) ? (live.gpu ??= (gpuSheets.push(new GpuPaintSurface(replayGpuDevice, surface)), gpuSheets.at(-1))) : null;
-		for (const {id, definition} of entry.brushes) if (!brushes.has(id)) {
-			const admitted = replayBrushDefinition(definition);
-			if (!admitted) throw new Error('The captured paint brush is invalid');
-			brushes.set(id, new PaintBrush(admitted));
-		}
-		for (const command of entry.commands) {
-			cancelled(options.signal);
-			const args = command.args;
-			if (gpu && command.target === 'surface' && (gpu.wetState || gpu.wetPending) && ['settleWet', '_finishWetWork', 'stepWet', 'composeWet', 'advanceWet', 'dryWet', 'tilt'].includes(command.method) && !entry.removed) {
-				gpu.attach(surface); gpu.open();
-				if (command.method !== '_finishWetWork') await gpu[command.method](...args);
-				await gpu.settle(); continue;
-			}
-			if (gpu?.stroke && command.target === 'surface' && command.method !== 'set') await gpu.settle();
-			if (entry.removed && (command.target === 'stroke' || command.target === 'surface' &&
-				!['set', 'grow'].includes(command.method))) continue;
-			if (command.target === 'brush') {
-				const brush = brushes.get(command.id); if (!brush) throw new Error('A replay brush is missing');
-				brush[command.method](...args);
-			} else if (command.target === 'stroke') {
-				const brush = brushes.get(command.brushId); if (!brush) throw new Error('A replay brush is missing');
-				const oil = brush.oilEngine && !brush.erasing;
-				if (entry.gpu === true && brush.rapier?.rapier_ribbon > 0) requireFlatGpu(surface.width, surface.height, gpu?.device ?? replayGpuDevice, gpu?.lost);
-				if (oil) { requireOilGpu(surface.width, surface.height, gpu?.device ?? replayGpuDevice, gpu?.lost); if (surface.wetState) surface.settleWet(); }
-				if (oil && args[2] > 0 && !brush.oilStroke && gpu?.stroke) await gpu.settle();
-				if (gpu && (oil || entry.gpu === true && (brush.gpuCapable || brush.gpuWetCapable && !surface.wetState)) && !(brush.op === 'posterize' && (surface.volume || surface.oil))) { gpu.attach(surface); gpu.open(); brush.strokeTo(gpu, ...(oil ? oilTimedArgs(args, command.input) : args)); }
-				else {
-					if (gpu?.wetState) { gpu.attach(surface); gpu.open(); gpu.settleWet(); }
-					if (gpu?.stroke) await gpu.settle();
-					brush.strokeTo(surface, ...args);
-				}
-			} else if (command.method === 'set') {
-				if (args[0] === 'scale' && !(finite(args[1]) && args[1] > 0 && args[1] <= 16)) throw new Error('Invalid paint replay scale');
-				surface[args[0]] = args[1];
-			} else if (command.method === 'grow') {
-				if (args.length !== 4 || args.some(n => !Number.isSafeInteger(n) || n < 0) || !boundedSheet(surface.width + args[0] + args[2], surface.height + args[1] + args[3])) throw new Error('Invalid paint replay growth');
-				if (needsOil) requireOilGpu(surface.width + args[0] + args[2], surface.height + args[1] + args[3]);
-				surface.grow(...args);
-			} else surface[command.method](...args);
-			if (performance.now() - turn >= 12) { await yieldPainting(); turn = performance.now(); }
-		}
-		if (gpu?.stroke) await gpu.settle();
-		const [x0, y0, x1, y1] = entry.crop;
-		if (x1 >= surface.width || y1 >= surface.height) throw new Error('Invalid paint replay publication');
-		pixels = surface.toRGBA8({x0, y0, x1, y1});
+		const humanState = {live, brushes, turn};
+		pixels = await stepPaintHuman(entry, humanState, pixels, gpuSheets, replay.scale, options);
+		live = humanState.live; brushes = humanState.brushes; turn = humanState.turn;
 	}
 	cancelled(options.signal);
 	if(options.surface && replay.mode==='water') {
@@ -664,6 +597,322 @@ async function replayPaintEntries(replay, options = {}) {
 	finally { if (live?.water && live.surface!==retainedSurface) live.surface.dispose(); for (const sheet of gpuSheets) sheet.destroy(); }
 }
 
+function checkPaintReplayGpu(replay) {
+	for (const entry of replay.entries) if (!entry.removed) {
+		if (entry.actor === 'agent' && entry.gpu === true && agentStrokesUseFlat(entry.strokes)) requireFlatGpu(...entry.px);
+		if (humanEntryUsesFlat(entry)) {
+			let width = entry.sheet.width, height = entry.sheet.height; requireFlatGpu(width, height);
+			for (const c of entry.commands) if (c.target === 'surface' && c.method === 'grow') { width += c.args[0] + c.args[2]; height += c.args[1] + c.args[3]; requireFlatGpu(width, height); }
+		}
+		if (entry.actor === 'agent' && agentStrokesUseOil(entry.strokes)) requireOilGpu(...entry.px);
+		else if (humanEntryUsesOil(entry)) {
+			let width = entry.sheet.width, height = entry.sheet.height; requireOilGpu(width, height);
+			for (const command of entry.commands) if (command.target === 'surface' && command.method === 'grow') {
+				width += command.args[0] + command.args[2]; height += command.args[1] + command.args[3]; requireOilGpu(width, height);
+			}
+		}
+	}
+}
+
+async function stepPaintHuman(entry, state, pixels, gpuSheets, replayScale, options) {
+	const sheet = entry.sheet;
+	if (!state.live || state.live.id !== sheet.id) {
+		const surface = new PaintSurface(sheet.width, sheet.height, sheet.options);
+		if (sheet.offset[0] < 0 || sheet.offset[1] < 0 || sheet.offset[0] + pixels.width > sheet.width || sheet.offset[1] + pixels.height > sheet.height) throw new Error('The paint replay does not hold its previous raster');
+		surface.fromRGBA8(pixels.data, pixels.width, pixels.height, ...sheet.offset);
+		surface.scale = sheet.scale ?? replayScale / AGENT_PAINT_GRAIN;
+		surface.paper = sheet.paper ?? null; surface.toothOX = sheet.toothOX ?? 0; surface.toothOY = sheet.toothOY ?? 0;
+		state.live = {id: sheet.id, surface}; state.brushes = new Map();
+	}
+	const surface = state.live.surface, brushes = state.brushes;
+	const needsOil = humanEntryUsesOil(entry);
+	const gpu = (needsOil || entry.gpu === true) && replayGpuDevice && !replayGpuDevice.paintLost && !replayGpuDevice.paintError && paintGpuFits(replayGpuDevice, surface.width, surface.height) ? (state.live.gpu ??= (gpuSheets.push(new GpuPaintSurface(replayGpuDevice, surface)), gpuSheets.at(-1))) : null;
+	for (const {id, definition} of entry.brushes) if (!brushes.has(id)) {
+		const admitted = replayBrushDefinition(definition);
+		if (!admitted) throw new Error('The captured paint brush is invalid');
+		brushes.set(id, new PaintBrush(admitted));
+	}
+	for (const command of entry.commands) {
+		cancelled(options.signal);
+		const args = command.args;
+		if (gpu && command.target === 'surface' && (gpu.wetState || gpu.wetPending) && ['settleWet', '_finishWetWork', 'stepWet', 'composeWet', 'advanceWet', 'dryWet', 'tilt'].includes(command.method) && !entry.removed) {
+			gpu.attach(surface); gpu.open();
+			if (command.method !== '_finishWetWork') await gpu[command.method](...args);
+			await gpu.settle(); continue;
+		}
+		if (gpu?.stroke && command.target === 'surface' && command.method !== 'set') await gpu.settle();
+		if (entry.removed && (command.target === 'stroke' || command.target === 'surface' &&
+			!['set', 'grow'].includes(command.method))) continue;
+		if (command.target === 'brush') {
+			const brush = brushes.get(command.id); if (!brush) throw new Error('A replay brush is missing');
+			brush[command.method](...args);
+		} else if (command.target === 'stroke') {
+			const brush = brushes.get(command.brushId); if (!brush) throw new Error('A replay brush is missing');
+			const oil = brush.oilEngine && !brush.erasing;
+			if (entry.gpu === true && brush.rapier?.rapier_ribbon > 0) requireFlatGpu(surface.width, surface.height, gpu?.device ?? replayGpuDevice, gpu?.lost);
+			if (oil) { requireOilGpu(surface.width, surface.height, gpu?.device ?? replayGpuDevice, gpu?.lost); if (surface.wetState) surface.settleWet(); }
+			if (oil && args[2] > 0 && !brush.oilStroke && gpu?.stroke) await gpu.settle();
+			if (gpu && (oil || entry.gpu === true && (brush.gpuCapable || brush.gpuWetCapable && !surface.wetState)) && !(brush.op === 'posterize' && (surface.volume || surface.oil))) { gpu.attach(surface); gpu.open(); brush.strokeTo(gpu, ...(oil ? oilTimedArgs(args, command.input) : args)); }
+			else {
+				if (gpu?.wetState) { gpu.attach(surface); gpu.open(); gpu.settleWet(); }
+				if (gpu?.stroke) await gpu.settle();
+				brush.strokeTo(surface, ...args);
+			}
+		} else if (command.method === 'set') {
+			if (args[0] === 'scale' && !(finite(args[1]) && args[1] > 0 && args[1] <= 16)) throw new Error('Invalid paint replay scale');
+			surface[args[0]] = args[1];
+		} else if (command.method === 'grow') {
+			if (args.length !== 4 || args.some(n => !Number.isSafeInteger(n) || n < 0) || !boundedSheet(surface.width + args[0] + args[2], surface.height + args[1] + args[3])) throw new Error('Invalid paint replay growth');
+			if (needsOil) requireOilGpu(surface.width + args[0] + args[2], surface.height + args[1] + args[3]);
+			surface.grow(...args);
+		} else surface[command.method](...args);
+		if (performance.now() - state.turn >= 12) { await yieldPainting(); state.turn = performance.now(); }
+	}
+	if (gpu?.stroke) await gpu.settle();
+	const [x0, y0, x1, y1] = entry.crop;
+	if (x1 >= surface.width || y1 >= surface.height) throw new Error('Invalid paint replay publication');
+	return surface.toRGBA8({x0, y0, x1, y1});
+}
+
+function growPaintPixels(pixels, [left, top, right, bottom]) {
+	if (!left && !top && !right && !bottom) return pixels;
+	const width = pixels.width + left + right, height = pixels.height + top + bottom, data = new Uint8ClampedArray(width * height * 4);
+	for (let y = 0; y < pixels.height; y++) data.set(pixels.data.subarray(y * pixels.width * 4, (y + 1) * pixels.width * 4), ((top + y) * width + left) * 4);
+	return {width, height, data};
+}
+
+function reconstructFull(pixels, diff) {
+	if (!diff) return pixels;
+	const data = new Uint8ClampedArray(pixels.data), dw = diff.x1 - diff.x0 + 1, dh = diff.y1 - diff.y0 + 1;
+	for (let y = 0; y < dh; y++) data.set(diff.data.subarray(y * dw * 4, (y + 1) * dw * 4), ((diff.y0 + y) * pixels.width + diff.x0) * 4);
+	return {width: pixels.width, height: pixels.height, data};
+}
+
+function computeDiff(revisedPixels, fullPixels) {
+	const {width, height, data: a} = revisedPixels, b = fullPixels.data;
+	let x0 = width, y0 = height, x1 = -1, y1 = -1;
+	for (let y = 0; y < height; y++) {
+		let at = y * width * 4;
+		for (let x = 0; x < width; x++, at += 4) {
+			if (a[at] !== b[at] || a[at + 1] !== b[at + 1] || a[at + 2] !== b[at + 2] || a[at + 3] !== b[at + 3]) {
+				if (x < x0) x0 = x;
+				if (y < y0) y0 = y;
+				if (x > x1) x1 = x;
+				if (y > y1) y1 = y;
+			}
+		}
+	}
+	if (x1 < x0) return null;
+	const dw = x1 - x0 + 1, dh = y1 - y0 + 1, data = new Uint8ClampedArray(dw * dh * 4);
+	for (let y = 0; y < dh; y++) data.set(b.subarray(((y0 + y) * width + x0) * 4, ((y0 + y) * width + x1 + 1) * 4), y * dw * 4);
+	return {x0, y0, x1, y1, data};
+}
+
+function trackAgentRun(run) {
+	const surface = run.surface, W = surface.width, H = surface.height;
+	surface.takeDirty();
+	let box = null;
+	const add = (ax0, ay0, ax1, ay1) => {
+		const cx0 = Math.max(0, Math.floor(ax0)), cy0 = Math.max(0, Math.floor(ay0)), cx1 = Math.min(W - 1, Math.ceil(ax1)), cy1 = Math.min(H - 1, Math.ceil(ay1));
+		if (cx1 < cx0 || cy1 < cy0) return;
+		if (box) {
+			if (cx0 < box.x0) box.x0 = cx0;
+			if (cy0 < box.y0) box.y0 = cy0;
+			if (cx1 > box.x1) box.x1 = cx1;
+			if (cy1 > box.y1) box.y1 = cy1;
+		} else box = {x0: cx0, y0: cy0, x1: cx1, y1: cy1};
+	};
+	const origMask = surface._renderMask;
+	surface._renderMask = function (...args) {
+		const m = origMask.apply(this, args);
+		if (m) add(m.x0, m.y0, m.x0 + m.w - 1, m.y0 + m.h - 1);
+		return m;
+	};
+	const origOp = surface.applyOp;
+	surface.applyOp = function (op, x, y, radius, h0, s0, a0, ang, str, dx = 0, dy = 0, ...rest) {
+		const sc = this.scale || 1, r = radius * sc + Math.abs(dx * sc) + Math.abs(dy * sc) + 8;
+		add(x * sc - r, y * sc - r, x * sc + r, y * sc + r);
+		return origOp.call(this, op, x, y, radius, h0, s0, a0, ang, str, dx, dy, ...rest);
+	};
+	const origQuad = surface.drawQuad;
+	surface.drawQuad = function (p0, p1, q1, q0, ...rest) {
+		const sc = this.scale || 1, wet = rest[8] || 0, edge = rest[9] ?? .5, pad = 2 + edge + 4 * wet;
+		add(Math.min(p0[0], p1[0], q1[0], q0[0]) * sc - pad, Math.min(p0[1], p1[1], q1[1], q0[1]) * sc - pad, Math.max(p0[0], p1[0], q1[0], q0[0]) * sc + pad, Math.max(p0[1], p1[1], q1[1], q0[1]) * sc + pad);
+		return origQuad.call(this, p0, p1, q1, q0, ...rest);
+	};
+	const origRibbon = surface.getRibbonColor;
+	surface.getRibbonColor = function (x, y, radius) {
+		const sc = this.scale || 1, r = radius * sc + 2;
+		add(x * sc - r, y * sc - r, x * sc + r, y * sc + r);
+		return origRibbon.call(this, x, y, radius);
+	};
+	const origProbe = surface.oilProbe;
+	surface.oilProbe = function (x, y, out) {
+		const sc = this.scale || 1, cx = Math.round(x * sc), cy = Math.round(y * sc);
+		add(cx - 2, cy - 2, cx + 2, cy + 2);
+		return origProbe.call(this, x, y, out);
+	};
+	if (run.gpu) {
+		const gpu = run.gpu;
+		const origQueue = gpu.queueDab;
+		gpu.queueDab = function (brush, d) {
+			const sc = surface.scale || 1, r = (d.radius || 0) * sc + 2;
+			add(d.x * sc - r, d.y * sc - r, d.x * sc + r, d.y * sc + r);
+			if (d.flags & 2) { const pr = Math.max(1, (d.pr || 0) * sc) + 2; add(d.px * sc - pr, d.py * sc - pr, d.px * sc + pr, d.py * sc + pr); }
+			if (d.win) add(d.win[0], d.win[1], d.win[0] + d.win[2] - 1, d.win[1] + d.win[3] - 1);
+			return origQueue.call(this, brush, d);
+		};
+		const origGrow = gpu._grow;
+		gpu._grow = function (raw) {
+			if (raw) add(raw.x0, raw.y0, raw.x1, raw.y1);
+			return origGrow.call(this, raw);
+		};
+		const wrappedEngines = new WeakSet(), origEngine = gpu.engine;
+		gpu.engine = function (name) {
+			const eng = origEngine.call(this, name);
+			if (eng && !wrappedEngines.has(eng)) {
+				wrappedEngines.add(eng);
+				if (typeof eng.flatKnot === 'function') {
+					const ok = eng.flatKnot;
+					eng.flatKnot = k => {
+						const sc = eng.scale || surface.scale || 1;
+						for (const l of k?.lanes || []) {
+							const r = (l.radius || 0) * sc + 2;
+							add(l.x * sc - r, l.y * sc - r, l.x * sc + r, l.y * sc + r);
+							if (k.smudge) add(l.pick * sc - r, l.feed * sc - r, l.pick * sc + r, l.feed * sc + r);
+						}
+						return ok(k);
+					};
+				}
+				if (typeof eng.drawQuad === 'function') {
+					const oq = eng.drawQuad;
+					eng.drawQuad = (p0, p1, q1, q0, ...rest) => {
+						const sc = eng.scale || surface.scale || 1, wet = rest[8] || 0, edge = rest[9] ?? .5, pad = 2 + edge + 4 * wet;
+						add(Math.min(p0[0], p1[0], q1[0], q0[0]) * sc - pad, Math.min(p0[1], p1[1], q1[1], q0[1]) * sc - pad, Math.max(p0[0], p1[0], q1[0], q0[0]) * sc + pad, Math.max(p0[1], p1[1], q1[1], q0[1]) * sc + pad);
+						return oq(p0, p1, q1, q0, ...rest);
+					};
+				}
+			}
+			return eng;
+		};
+	}
+	return () => {
+		const d = surface.takeDirty();
+		if (d) add(d.x0, d.y0, d.x1, d.y1);
+		if (!box) return null;
+		const pad = surface.oil ? 14 : surface.volume ? 2 : 0;
+		return {x0: Math.max(0, box.x0 - pad), y0: Math.max(0, box.y0 - pad), x1: Math.min(W - 1, box.x1 + pad), y1: Math.min(H - 1, box.y1 + pad)};
+	};
+}
+
+function humanBlockTouchesOmit(replay, revised, startIndex) {
+	const sheetId = replay.entries[startIndex].sheet.id;
+	for (let j = startIndex; j < replay.entries.length; j++) {
+		if (j > startIndex && replay.views?.some(v => v.at === j)) break;
+		const entry = replay.entries[j];
+		if (entry.actor === 'agent' || entry.sheet.id !== sheetId) break;
+		if (!entry.removed && revised.entries[j].removed) return true;
+	}
+	return false;
+}
+
+async function replayPaintUndo(replay, revised, actual, options = {}) {
+	cancelled(options.signal);
+	checkPaintReplayGpu(replay);
+	let pixels = replay.baseRaster === null ? {width: replay.px[0], height: replay.px[1], data: new Uint8ClampedArray(replay.px[0] * replay.px[1] * 4)} : await decodePaintRaster(replay.baseRaster, options);
+	if (!pixels || pixels.width !== replay.px[0] || pixels.height !== replay.px[1]) throw new Error('The paint replay base does not match its raster');
+	if (options.requireEmptyBase === true && pixels.data.some(value => value !== 0)) throw new Error('The new paint layer has unrecorded base material');
+	const stateRev = {live: null, brushes: new Map(), turn: performance.now()};
+	const stateFull = {live: null, brushes: new Map(), turn: performance.now()};
+	const silentOptions = {...options, onProgress: undefined};
+	const gpuSheets = [];
+	let diff = null, viewIndex = 0;
+	try {
+		for (let index = 0; index <= replay.entries.length; index++) {
+			cancelled(options.signal);
+			const view = replay.views?.[viewIndex];
+			if (view?.at === index) {
+				const fullBefore = diff ? reconstructFull(pixels, diff) : null;
+				pixels = cropPaintPixels(pixels, view.crop);
+				if (fullBefore) diff = computeDiff(pixels, cropPaintPixels(fullBefore, view.crop));
+				stateRev.live = null; stateRev.brushes = new Map();
+				stateFull.live = null; stateFull.brushes = new Map();
+				viewIndex++;
+			}
+			const origEntry = replay.entries[index];
+			if (!origEntry) break;
+			const revEntry = revised.entries[index];
+			const newlyOmitted = !origEntry.removed && revEntry.removed;
+			if (origEntry.actor === 'agent') {
+				stateRev.live = null; stateRev.brushes = new Map();
+				stateFull.live = null; stateFull.brushes = new Map();
+				const grow = origEntry.grow, width = pixels.width + grow[0] + grow[2], height = pixels.height + grow[1] + grow[3];
+				if (!boundedSheet(width, height) || origEntry.px[0] !== width || origEntry.px[1] !== height) throw new Error('The paint replay sheet does not match its growth');
+				const strokes = admitAgentStrokes(origEntry.strokes, true);
+				if (!strokes) throw new Error('The paint replay brush is unavailable');
+				if (newlyOmitted) {
+					const fullBase = reconstructFull(pixels, diff);
+					pixels = growPaintPixels(pixels, grow);
+					const fullRun = new AgentPaintRun(strokes, {x: 0, y: 0, w: width, h: height}, origEntry.seed, {pixels: fullBase, offset: grow.slice(0, 2), scale: origEntry.scale, deferSettle: true, gpu: origEntry.gpu === true});
+					let fullNext;
+					try { await finishRun(fullRun, silentOptions); fullNext = fullRun.surface.toRGBA8(); }
+					finally { fullRun.disposeGpu(); }
+					diff = computeDiff(pixels, fullNext);
+					continue;
+				}
+				if (revEntry.removed) {
+					pixels = growPaintPixels(pixels, grow);
+					if (diff) diff = {x0: diff.x0 + grow[0], y0: diff.y0 + grow[1], x1: diff.x1 + grow[0], y1: diff.y1 + grow[1], data: diff.data};
+					continue;
+				}
+				const shiftedDiff = diff ? {x0: diff.x0 + grow[0], y0: diff.y0 + grow[1], x1: diff.x1 + grow[0], y1: diff.y1 + grow[1], data: diff.data} : null;
+				const run = new AgentPaintRun(strokes, {x: 0, y: 0, w: width, h: height}, revEntry.seed, {pixels, offset: grow.slice(0, 2), scale: revEntry.scale, deferSettle: true, gpu: revEntry.gpu === true});
+				const finishTrack = shiftedDiff ? trackAgentRun(run) : null;
+				let revNext, touched = null;
+				try {
+					await finishRun(run, options);
+					if (finishTrack) touched = finishTrack();
+					revNext = run.surface.toRGBA8();
+				} finally { run.disposeGpu(); }
+				if (!shiftedDiff) {
+					pixels = revNext;
+					continue;
+				}
+				const overlaps = touched && touched.x0 <= shiftedDiff.x1 && touched.x1 >= shiftedDiff.x0 && touched.y0 <= shiftedDiff.y1 && touched.y1 >= shiftedDiff.y0;
+				if (!overlaps) {
+					pixels = revNext;
+					diff = shiftedDiff;
+					continue;
+				}
+				const fullBase = reconstructFull(pixels, diff);
+				const fullRun = new AgentPaintRun(strokes, {x: 0, y: 0, w: width, h: height}, origEntry.seed, {pixels: fullBase, offset: grow.slice(0, 2), scale: origEntry.scale, deferSettle: true, gpu: origEntry.gpu === true});
+				let fullNext;
+				try { await finishRun(fullRun, silentOptions); fullNext = fullRun.surface.toRGBA8(); }
+				finally { fullRun.disposeGpu(); }
+				pixels = revNext;
+				diff = computeDiff(pixels, fullNext);
+				continue;
+			}
+			if (!diff && !stateFull.live && !humanBlockTouchesOmit(replay, revised, index)) {
+				pixels = await stepPaintHuman(revEntry, stateRev, pixels, gpuSheets, replay.scale, options);
+				continue;
+			}
+			const fullBase = reconstructFull(pixels, diff);
+			pixels = await stepPaintHuman(revEntry, stateRev, pixels, gpuSheets, replay.scale, options);
+			const fullNext = await stepPaintHuman(origEntry, stateFull, fullBase, gpuSheets, replay.scale, silentOptions);
+			diff = computeDiff(pixels, fullNext);
+		}
+		cancelled(options.signal);
+		if (!samePixels(actual, reconstructFull(pixels, diff))) return null;
+		return pixels;
+	} catch (error) {
+		if (error?.code === 'paint_gpu_lost' && paintReplayUsesOil(replay) && gpuSheets.some(sheet => sheet.device.paintLost)) throw Object.assign(new Error('The Oil GPU stopped.'), {code: 'OIL_GPU_LOST', cause: error});
+		throw error;
+	} finally {
+		for (const sheet of gpuSheets) sheet.destroy();
+	}
+}
+
 export async function replayAgentPainting(shape, omitIds, options = {}) {
 	cancelled(options.signal);
 	const replay = admitPaintReplay(shape?.paint?.replay), ids = new Set(omitIds);
@@ -672,9 +921,9 @@ export async function replayAgentPainting(shape, omitIds, options = {}) {
 	if (water && (replay.session !== session || !options.waterAuthorized && !waterPaintingIsLive(shape, session))) return null;
 	if(water){const boundary=replay.entries.findLastIndex(entry=>entry.resume);if(replay.entries.some((entry,index)=>index<boundary&&ids.has(entry.id)))return null;}
 	const actual=await decodePaintRaster(shape.raster, options);
-	if (!water && !samePixels(actual, await replayPaintEntries(replay, options))) return null;
 	const revised = {...replay, entries: replay.entries.map(entry => ids.has(entry.id) ? {...entry, removed: true} : entry)};
-	const pixels = await replayPaintEntries(revised, options);
+	const pixels = water ? await replayPaintEntries(revised, options) : await replayPaintUndo(replay, revised, actual, options);
+	if (!pixels) return null;
 	if (pixels.width !== actual.width || pixels.height !== actual.height) throw new Error('Paint replay changed the current pixel frame');
 	const raster = await encodePaintRaster(pixels,options);
 	cancelled(options.signal);
