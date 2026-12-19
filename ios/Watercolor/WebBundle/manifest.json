@@ -1,0 +1,66 @@
+{
+  "app": "watercolor",
+  "bundleId": "app.watercolor",
+  "version": "1.3.12",
+  "marketingVersion": "1.3.12",
+  "buildNumber": 1,
+  "carriedParts": [
+    "partshared",
+    "drawing",
+    "archive",
+    "jxlcomplete"
+  ],
+  "html": {
+    "file": "rapier.html",
+    "bytes": 1468838,
+    "sha256": "aac25499c1f7830a449cefda375ebefb78344fd0771dd82aee03e6b71c6d256a"
+  },
+  "parts": [
+    {
+      "id": "partshared",
+      "file": "rapier-partshared-e6f26e0b1e9cd120.txt",
+      "bytes": 62527,
+      "sha256": "e6f26e0b1e9cd12097f71e6984609c35fffc6d335a3f60f6edb3eb8c90594324",
+      "sri": "c+DFRotWT4l+c6XGVRoGkY9jmyIY8AuO1eWpH6sbfLjUySDLP7+8ZNps9GnjK5fS"
+    },
+    {
+      "id": "drawing",
+      "file": "rapier-drawing-1a397c47f9488858.txt",
+      "bytes": 487147,
+      "sha256": "1a397c47f9488858666700f2908ab7ddd927aaf2249b2035dd85942fab5d9ba6",
+      "sri": "GdD2DeuJx6Hcez3fIMLs+pyN59u6NPU5h6pdWN/ow4SX2/IuOBOurEKrVttrYUrM"
+    },
+    {
+      "id": "archive",
+      "file": "rapier-archive-ef183947910c5c22.txt",
+      "bytes": 10823,
+      "sha256": "ef183947910c5c224a8f3eee3a6fd5601b92dffb61e81fd887c79f1ee86347bb",
+      "sri": "JHpn7WJm/rB2PXjJUwTByfQTrqUilr24Hao5AY/u6eB6f6RkGsB4T3peOt/HzgtN"
+    },
+    {
+      "id": "jxlcomplete",
+      "file": "rapier-jxlcomplete-f7105d4cf8e6f64e.txt",
+      "bytes": 995331,
+      "sha256": "f7105d4cf8e6f64ee74fa8fb38a291111b6f3003a56197481af04f8c029a1469",
+      "sri": "RH5TwZXct+rVZlwJFxg/lzaurN8rb9vDvq1cuN1dWX6gcbAwW1MLskkWqho/HfJB"
+    }
+  ],
+  "plugins": [],
+  "notices": [
+    {
+      "file": "LICENSE",
+      "bytes": 34253,
+      "sha256": "b6d2eebf0cbcd6f2cdd173cd835efd54257904ceb683a33cae22adbb4b41d13b"
+    },
+    {
+      "file": "LICENSE-MIT",
+      "bytes": 5676,
+      "sha256": "7311de87df51642790d8fe5089ff329258da2246ca6fff88bba47fc272b021f5"
+    },
+    {
+      "file": "THIRD_PARTY_NOTICES.txt",
+      "bytes": 4266,
+      "sha256": "0719005251d23308acf2f6a898d43754d9ea199f024a3759d0ea6599b70448dd"
+    }
+  ]
+}

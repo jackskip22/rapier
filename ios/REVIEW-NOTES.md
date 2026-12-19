@@ -1,0 +1,19 @@
+# App Review Notes for Watercolor
+
+## First Launch
+
+Watercolor opens straight onto a blank sheet of cold-press watercolor paper, ready to paint right away with a finger, Apple Pencil, mouse, or trackpad. Launch shows no onboarding wall, sign-in screen, or permission prompt. Opening paintings and importing pictures or custom brush tips use the system Files picker without requesting photo library or camera access, and a Photos permission dialog appears only if you choose Save Image in the Share sheet.
+
+## Trying Every Feature Without an Account
+
+Watercolor has no accounts, sign-in, or registration. Every feature carried in this release is available free from first launch.
+
+1. **Paint, draw, and blend on paper**: Drag across the canvas with one finger or Apple Pencil to lay down wet watercolor pigment. Use two fingers to pan and pinch-zoom. Tap **Watercolor** at the top left to switch between Watercolor, Brushes, Pen, Shape, Text, Select, Eraser, Image, and Effects (Beta), or tap **Layers** at the top right to manage layers. Apple Pencil pressure, tilt, hover preview on supported iPad models, double-tap, barrel roll, and Apple Pencil Pro squeeze work automatically on compatible hardware.
+2. **Brushes, colors, size, and water**: A floating bar sits at the bottom of the paper. Tap the brush button to choose Round, Detail, Rigger, Filbert, Mop, or Spatter, or open the brush angle dial. Tap the color dot to choose from the twelve carried pigments. Drag the size pill sideways for brush size and up or down for water, or tap it for water presets, exact sliders, and Advanced wash controls. Grayed brushes and colors are omitted from this app and show the notice "Rapier exclusive" with no link or purchase option when tapped.
+3. **Undo, Set, mixing, Feedback, Privacy, Licenses, and Clear**: Undo, Redo, and Set are on the bar. On iPad, the wells button on the bar opens six mixing wells where you can drop a color from the swatches to mix and tap a mix to paint with it. The More button (`...`) at the end of the bar holds Report under Feedback at the top, then Privacy, which opens the privacy policy at https://rapier.website/privacy, then Licenses, which opens the bundled open-source licenses sheet in the app, paper and paint options next (including Mixing Wells on iPhone), and Clear last.
+4. **Open, save, export, time-lapse, and share**: Tap the painting menu at the top right to start a new painting, open an existing `.svg`, `.jxl`, `.ora`, `.html`, or raster image from Files, save in place, save a copy, make a time-lapse video, print, or open the native Share sheet to AirDrop, share, or save the finished painting to Photos.
+5. **Hardware keyboard, multi-window, and Shortcuts**: On iPad with a hardware keyboard, standard Command shortcuts (`Cmd+Z`, `Cmd+Shift+Z`, `Cmd+S`, `Cmd+Shift+S`, `Cmd+O`, `Cmd+N`, `Cmd+P`) and Stage Manager or Split View multiple windows work out of the box. Siri and the Shortcuts app also expose actions such as Choose Color, Choose Brush, Choose Paper, Undo, Save Painting, and Share Painting.
+
+## Local Execution and Network Behavior
+
+All watercolor fluid simulation, pigment mixing, WebGPU and Canvas 2D rendering, document recovery, and file saving run locally on your iPhone or iPad. Watercolor serves its bundled interface from an in-process `127.0.0.1` loopback listener verified by SHA-256 digests, with no background network traffic, no analytics, no advertising or tracking SDKs, and no remote accounts. The page Content-Security-Policy sets `default-src 'none'` and `connect-src 'self'` while allowing `img-src 'self' data: blob: https:`, so an opened `.svg` or `.html` document that references a remote `https:` image loads that image when online, and tapping Report in Feedback or Privacy opens that external address in Safari. All painting, file opening, and file saving work offline in Airplane Mode.

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- app.watercolor: Increased Memory Limit for large paintings and Water's GPU buffers. The App ID also has App Groups -->
+<!-- (group.app.watercolor), iCloud Documents (iCloud.app.watercolor), Declared Age Range, ClassKit and Group Activities: -->
+<!-- each entitlement joins this file with the feature that uses it, never before. -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.developer.kernel.increased-memory-limit</key>
+	<true/>
+</dict>
+</plist>
