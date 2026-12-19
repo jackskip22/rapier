@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:initialLayout="@layout/rapier_notes_widget"
+    android:previewLayout="@layout/rapier_notes_widget"
+    android:description="@string/widget_description"
+    android:minWidth="110dp" android:minHeight="40dp"
+    android:minResizeWidth="110dp" android:minResizeHeight="40dp"
+    android:targetCellWidth="2" android:targetCellHeight="1"
+    android:configure="app.rapier.WidgetConfigurationActivity" android:widgetFeatures="reconfigurable|configuration_optional"
+    android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen|not_keyguard"
+    android:updatePeriodMillis="0" />

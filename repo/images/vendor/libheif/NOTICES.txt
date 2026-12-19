@@ -1,0 +1,52 @@
+libheif and libheif-js 1.23.7
+
+Copyright (c) 2017-2026 Struktur AG and contributors.
+Licensed under the GNU Lesser General Public License v3.0 or later (LGPL-3.0-or-later).
+Upstream source: https://github.com/strukturag/libheif/tree/v1.23.7
+Package archive: libheif-js-1.23.7.tgz (SHA-256 58c805ba246597339c3d2bc11a3d76884d1c6bb0d483dbb996d003204d763d1a)
+
+libde265 (HEVC decoder linked into the libheif WebAssembly module)
+
+Copyright (c) 2013-2024 Struktur AG, Dirk Farin <farin@struktur.de>, and contributors.
+Licensed under the GNU Lesser General Public License v3.0 or later (LGPL-3.0-or-later).
+Upstream source: https://github.com/strukturag/libde265
+
+Dynamic loading and user replacement (LGPL-3.0 Section 4)
+
+Rapier and JPEG XL Complete keep libheif and libde265 separate from rapier.html,
+rapier-reader.html, and native executables. The browser or app loads the WebAssembly
+decoder only when a HEIC or HEIF picture arrives on a host whose built-in image decoder
+does not open it:
+
+  Website and self-hosted copies:  /plugins/libheif-1.23.7.js and /plugins/libheif-1.23.7.wasm
+                                   or /plugins/libheif.js and /plugins/libheif.wasm
+  Windows and desktop apps:        plugins/libheif.js and plugins/libheif.wasm beside the app
+                                   or in %LOCALAPPDATA%\Rapier\plugins\ and
+                                   %LOCALAPPDATA%\RapierJxlConverter\plugins\
+
+A user-supplied libheif.js and libheif.wasm placed at the replaceable plugins/libheif.js
+and plugins/libheif.wasm paths runs without a fixed hash lock so you can modify libheif or
+libde265, rebuild with Emscripten (build-emscripten.sh in upstream libheif), and run your
+own copy. Both LGPL-3.0.txt and GPL-3.0.txt travel alongside this notice.
+
+libheif-js JavaScript binding wrapper
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

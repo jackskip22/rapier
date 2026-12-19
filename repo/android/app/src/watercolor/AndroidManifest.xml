@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" tools:node="remove" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" tools:node="remove" />
+    <uses-permission android:name="android.permission.VIBRATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" tools:node="remove" />
+    <uses-permission android:name="${syncPermission}" tools:node="remove" />
+    <uses-feature android:name="android.hardware.microphone" tools:node="remove" />
+
+    <queries tools:node="replace">
+        <package android:name="com.android.vending" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="@xml/rapier_no_backup"
+        android:dataExtractionRules="@xml/rapier_no_transfer"
+        tools:replace="android:allowBackup,android:fullBackupContent,android:dataExtractionRules"
+        tools:remove="android:backupAgent,android:fullBackupOnly">
+
+        <activity
+            android:name="app.rapier.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|screenLayout|density|fontScale|locale|layoutDirection|uiMode|colorMode"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Rapier"
+            tools:node="replace">
+            <intent-filter android:label="${appLabel}">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name="app.rapier.RapierLaunchActivity" tools:remove="android:showWhenLocked" />
+        <activity-alias android:name="app.rapier.IconBlack">
+            <meta-data android:name="android.app.shortcuts" tools:node="remove" />
+        </activity-alias>
+        <activity-alias android:name="app.rapier.ConvertPictures" tools:node="remove" />
+        <activity-alias android:name="app.rapier.IconTeal" tools:node="remove" />
+        <activity-alias android:name="app.rapier.IconBlue" tools:node="remove" />
+        <activity-alias android:name="app.rapier.IconAmber" tools:node="remove" />
+        <activity-alias android:name="app.rapier.IconGreen" tools:node="remove" />
+        <activity-alias android:name="app.rapier.IconRed" tools:node="remove" />
+        <activity-alias android:name="app.rapier.IconPurple" tools:node="remove" />
+        <activity-alias android:name="app.rapier.IconPink" tools:node="remove" />
+        <activity-alias android:name="app.rapier.IconGray" tools:node="remove" />
+
+        <activity android:name="app.rapier.LockedNoteEditorActivity" tools:node="remove" />
+        <activity android:name="app.rapier.WidgetConfigurationActivity" tools:node="remove" />
+        <receiver android:name="app.rapier.ReminderAlarmReceiver" tools:node="remove" />
+        <receiver android:name="app.rapier.ReminderBootReceiver" tools:node="remove" />
+        <receiver android:name="app.rapier.RapierNotesWidget" tools:node="remove" />
+        <service android:name="app.rapier.RapierPlaybackService" tools:node="remove" />
+        <service android:name="app.rapier.RapierWidgetRows" tools:node="remove" />
+        <service android:name="app.rapier.RapierWidgetJob" tools:node="remove" />
+        <service android:name="app.rapier.VoiceCaptureService" tools:node="remove" />
+        <service android:name="app.rapier.RapierVoiceTile" tools:node="remove" />
+        <service android:name="app.rapier.RapierAgentService" tools:node="remove" />
+        <service android:name="app.rapier.RapierSyncEntitlementService" tools:node="remove" />
+        <service android:name="app.rapier.RapierNotesTile" tools:node="remove" />
+        <provider android:name="app.rapier.RapierNotesDocuments" tools:node="remove" />
+        <service android:name="com.google.android.play.core.assetpacks.AssetPackExtractionService" tools:node="remove" />
+        <service android:name="com.google.android.play.core.assetpacks.ExtractionForegroundService" tools:node="remove" />
+        <receiver android:name="com.google.android.play.core.assetpacks.SessionStateBroadcastReceiver" tools:node="remove" />
+        <service android:name="androidx.work.impl.background.systemjob.SystemJobService" tools:node="remove" />
+        <receiver android:name="androidx.work.impl.background.systemalarm.RescheduleReceiver" tools:node="remove" />
+        <receiver android:name="androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver" tools:node="remove" />
+    </application>
+</manifest>

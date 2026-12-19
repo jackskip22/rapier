@@ -1,0 +1,34 @@
+{
+  "title": "Concurrent picture replacement writes both conflict copies and holds the picture and linking note",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "save",
+      "path": "attachments/map.png"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": "attachments/map.png"
+    }
+  ],
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "Trip.md",
+        "reason": "attachment"
+      },
+      {
+        "name": "attachments/map.png",
+        "reason": "conflict"
+      }
+    ],
+    "conflictCopies": [
+      "attachments/map (conflict 2026-04-14).png",
+      "attachments/map (conflict 2026-04-14 ca8c80c2d5d6).png"
+    ]
+  }
+}

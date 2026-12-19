@@ -1,0 +1,15 @@
+{
+  "name": "rapier-verification",
+  "private": true,
+  "description": "Node document semantics and preservation checks.",
+  "engines": {
+    "node": ">=22.22.2"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "2.0.4",
+    "@resvg/resvg-wasm": "2.6.2",
+    "esbuild": "0.28.2",
+    "jsdom": "30.1.2",
+    "jsqr": "1.4.0"
+  }
+}

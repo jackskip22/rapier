@@ -1,0 +1,87 @@
+{
+  "title": "Newer client unknown fields and non-note entries in .rapier-cards.json survive merge and session edits",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "save",
+      "path": ".rapier-cards.json"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": ".rapier-cards.json"
+    }
+  ],
+  "expected": {
+    "state": "synced",
+    "attention": [],
+    "conflictCopies": [],
+    "untouchedRemote": [
+      "Board.canvas"
+    ]
+  },
+  "session": {
+    "localNotes": [
+      {
+        "file": "Alpha.md",
+        "text": "Alpha note.\n"
+      }
+    ],
+    "steps": [
+      {
+        "op": "remotePut",
+        "path": ".rapier-cards.json"
+      },
+      {
+        "op": "sync"
+      },
+      {
+        "op": "metadata",
+        "file": "Alpha.md",
+        "fields": {
+          "pinned": true
+        }
+      }
+    ],
+    "settleBase": true,
+    "expectedState": "synced",
+    "expectedAttention": [],
+    "expectedNotes": {
+      "Alpha.md": "Alpha note.\n"
+    },
+    "expectedCards": {
+      "version": 1,
+      "notes": {
+        "Alpha.md": {
+          "at": 1776168000000,
+          "pinned": true,
+          "colour": "blue",
+          "category": "",
+          "archived": false,
+          "order": "V",
+          "icon": "star"
+        },
+        "Board.canvas": {
+          "at": 180,
+          "pinned": true,
+          "zoom": 2
+        }
+      },
+      "sections": {
+        "at": 150,
+        "list": [],
+        "icons": {
+          "Next": "bolt"
+        }
+      },
+      "workspace": {
+        "grid": true
+      }
+    },
+    "untouchedRemote": [
+      "Board.canvas"
+    ]
+  }
+}

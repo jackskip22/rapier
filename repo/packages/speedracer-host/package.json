@@ -1,0 +1,10 @@
+{
+  "name": "speedracer-host",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The smallest host for the speedracer app protocol, for local testing. MIT, no dependencies.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Jack Skipworth",
+  "files": ["host.js", "serve.mjs", "dashboard.html", "check.mjs", "README.md", "LICENSE"]
+}

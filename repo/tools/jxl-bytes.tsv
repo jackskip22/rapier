@@ -1,0 +1,243 @@
+# rapier-jxl's byte table (repo/tools/jxl-bytes.mjs): each row's file length and SHA-256, the same from the source
+# and the built package, and each module's Brotli 11 size (call brotli, may only fall). Written by --write; never by hand.
+# Last growth: upload refuses webgpu in one line naming the entry (790)
+module	call	effort	fidelity	picture	helpers	bytes	sha256
+capture	brotli	-	-	capture.mjs	-	60364	-
+capture-complete	brotli	-	-	capture-complete.mjs	-	408816	-
+upload	brotli	-	-	upload.mjs	-	382748	-
+rapier	brotli	-	-	rapier.mjs	-	579353	-
+max	brotli	-	-	max.mjs	-	755380	-
+animation	brotli	-	-	animation.mjs	-	709834	-
+format	brotli	-	-	format.mjs	-	722408	-
+jpeg	brotli	-	-	jpeg.mjs	-	238897	-
+verify	brotli	-	-	verify.mjs	-	92985	-
+decode	brotli	-	-	decode.mjs	-	139715	-
+metadata	brotli	-	-	metadata.mjs	-	75847	-
+hdr	brotli	-	-	hdr.mjs	-	13569	-
+polyfill	brotli	-	-	polyfill.mjs	-	31601	-
+serve	brotli	-	-	serve.mjs	-	75649	-
+cli	brotli	-	-	cli.mjs	-	35977	-
+picture	rgba	-	-	kodim05-256	h0	-	f15a5c9f5ad0df85b567e76b8d4504b6f91d96b089a873940c4fca242ebee354
+picture	rgba	-	-	kodim13-64	h0	-	8769a4926b277d4bc6476d5084757f96369434a4cc45a3934e57636ead549b47
+picture	rgba	-	-	kodim13-32	h0	-	624cd72e383f3604840ca0e9f5f2f061ecbf41f8f0660ea0416354af02863840
+picture	rgba	-	-	kodim23	h0	-	73f71c37c756591af0ac4321c9f7ac1ff6608f1e61c72808df35dd4945a3131d
+picture	rgba	-	-	phone-1680	h0	-	d83dbdfc2d517438652824e737f1c22e849a05abb0df8cac32111fc60b7def23
+picture	rgba	-	-	phone-768	h0	-	6259825a433fcf103ae68e1a3d6ca440c09f0f9051c383ffa3d523bf2daf8644
+picture	rgba	-	-	mdn-480	h0	-	d29cd2404ac913de622f3b197350a5645b81ac15bf0dd0bb9a0b4ad4d209c3c2
+picture	rgba	-	-	kodim05-alpha	h0	-	3be6fffa45e15ac08b4f8437133c90ece1d7f3333d1bb5da298477b17be15bac
+rapier	encode	e6	q80	kodim05-256	h0	10462	13777c1970ae62c52be6c94e189e12077cb29555ec09a2010044853cdd4f1382
+rapier	encode	e7	q80	kodim05-256	h0	10181	091d954fa61964add51ae5a5401b3c2253ed66ee0243a60d88f5fd2df2bce43a
+rapier	encode	e8	q80	kodim05-256	h0	10063	b5ecc35d912826bdc7a4c0ee62ee5fd25e3127ec9a1c253753a771a9f8b9030c
+rapier	encode	e9	q80	kodim13-64	h0	1695	4e30560a393c9c4a2e5e3e0c7021161e0d1b65ff414697414cc438dd5b4ea35d
+rapier	encode	e7	q90	kodim23	h0	39195	2f681cd7f063e60ee6f7735270ffbfb41732683a59fa09ebd006a5f43ffabc41
+rapier	encode	e7	q60	kodim05-256	h0	7090	f18c9601817fa99236075a32817460d5094044e80be1f62290d1793cdd7756de
+rapier	encode	e2	exact	kodim05-256	h0	70192	77b3325585e6f45d71e4aa274d4e116d725154ad157145bcf87c2c247037e468
+rapier	encode	e3	exact	kodim05-256	h0	70192	77b3325585e6f45d71e4aa274d4e116d725154ad157145bcf87c2c247037e468
+rapier	encode	e5	exact	kodim05-256	h0	69338	6b14c6827a8caebfaf380a2f82cf86c8324ef9528bf1c76beb1b26cad85991a4
+rapier	encode	e7	exact	kodim05-256	h0	68976	b29aa7854f54f602846db17ef2ded5a5d9fbdbbb3bb0b75bac293234afe23f68
+rapier	encode	e8	exact	kodim13-64	h0	4867	05bf1492a763dda580120fabcd96b0580ff9a5e2edc9dee2327eb0d2e4a7c69c
+rapier	encode	e9	exact	kodim13-64	h0	4867	05bf1492a763dda580120fabcd96b0580ff9a5e2edc9dee2327eb0d2e4a7c69c
+rapier	encode	e7	exact	mdn-480	h0	8297	ed1759cf2ce1f3a664b086b992ae68af589b97da972ebfbb748552116129b586
+rapier	encode	e7	q90	mdn-480	h0	8135	d0a87487345fd7531fb3bc614c75f811f3ec4beab4359fb9b94faf56572ef1f2
+rapier	encode	e7	q80	phone-768	h0	153250	dce542f3630dfa50f69859326ce18887169ea16c87a0e44f453b0b322f86e409
+rapier	encode	e7	exact	phone-768	h0	887072	cf8f98bdef135c6d2aeed194877baa5f289980eb611e05ea9c7af51d5189b9e7
+rapier	encode	e7	q80	phone-768	h3	153250	dce542f3630dfa50f69859326ce18887169ea16c87a0e44f453b0b322f86e409
+rapier	encode	e7	exact	phone-768	h3	887072	cf8f98bdef135c6d2aeed194877baa5f289980eb611e05ea9c7af51d5189b9e7
+rapier	encode	e7	q80	phone-1680	h0	339581	6fea6f82561e807cefba9e0a4a61ae7384acfefab26cf6dab8a44af42e7f4326
+max	encode	e3	q80	phone-1680	h0	361730	fd02e9d2ba860205bfb532b2fdc701446716c5d925fa16a12c8eff1b854bfec9
+rapier	encode	e7	exact	phone-1680	h0	2119211	6f59a7f196039c0b60574f83570ccaf183723e6f6c5c1d576f449ea5807e241e
+rapier	encode	e7	q80	phone-1680	h3	339581	6fea6f82561e807cefba9e0a4a61ae7384acfefab26cf6dab8a44af42e7f4326
+max	encode	e3	q80	phone-1680	h3	361730	fd02e9d2ba860205bfb532b2fdc701446716c5d925fa16a12c8eff1b854bfec9
+rapier	encode	e7	exact	phone-1680	h3	2119211	6f59a7f196039c0b60574f83570ccaf183723e6f6c5c1d576f449ea5807e241e
+rapier	encode	e5	exact	kodim05-alpha	h0	22717	aa8cf7f2de1383b3957b4540c962a6e63ab37b3d8137d4e947d82602d82457dc
+rapier	encode	e6	q90	kodim05-alpha	h0	9033	c3b2c0409c5813d585ed82ea4b76737cb2cb602a4da58a28a5934b8a8ba7ab79
+rapier	encode	e3	exact	kodim05-256 16-bit	h0	70769	7d0bbb45dd09f561c2e5ffe6d0f13caa08e922bbfb606c69f94c5b1d55f114d7
+rapier	encode	e6	q90	kodim05-256 16-bit	h0	17476	4ae2b3cef74c15337d3ed396e3669983e27da073f48a0118c2509f8806114b2a
+rapier	encode	e6	q90	kodim05-256 float	h0	15540	626d83d11ca2d4a3005dcbc8777027a97387921df033274c11bf0381708adea5
+rapier	encode	e6	q82	kodim05-256 display-p3	h0	11365	39f6b879b21d85ba7985c14dc75d3a72a9276b7d03ae85c644f79376f585d522
+max	fit	e6	maxBytes 8000	kodim05-256	h0	7994	3ece6810de094bec46673936a64237291c84120951d418734403fcda69639d3e
+max	variants	e6	q80	kodim23	h0	-	ef35d0aa111991284c3005f12b499e5e98195c9a00742146a7669a8b0cd94535
+max	encode	e10	exact	kodim13-32	h0	1290	f6454b5657fecc898bbb1a39d4255e2ea58837146d15a47244edc9aff3cdeefe
+max	encode	e10	q90	kodim13-32	h0	658	a0db56188d8bb47a20e34e491932bbb9304b8a85cded37a771e1c7f4052dc5fb
+max	encode	edefault	q90	kodim13-32	h0	658	a0db56188d8bb47a20e34e491932bbb9304b8a85cded37a771e1c7f4052dc5fb
+max	encode	e1	q80	kodim05-256	h0	14913	8227498557da4b67e60c65272af3a02d41788ea3a9b0211fa3bcc33441001a7b
+max	encode	e2	q80	kodim05-256	h0	14913	8227498557da4b67e60c65272af3a02d41788ea3a9b0211fa3bcc33441001a7b
+max	encode	e3	q80	kodim05-256	h0	14310	febfbe306423175cc4753b4fa86decfbdd57702b40f66e29620f590a41f1022e
+max	encode	e4	q80	kodim05-256	h0	10740	4ff90559f88b31cf60fb3215bf30466b03b8b3cf059c536f1680612856e42cbc
+max	encode	e5	q80	kodim05-256	h0	10462	13777c1970ae62c52be6c94e189e12077cb29555ec09a2010044853cdd4f1382
+max	encode	e7	q80	kodim05-256	h0	10181	091d954fa61964add51ae5a5401b3c2253ed66ee0243a60d88f5fd2df2bce43a
+max	encode	e1	q90	kodim23	h0	46845	74d4865ae3e3a55cdcabea76b868b4388befb3f65afd5a9da05e52e498ebd043
+max	encode	e3	q90	kodim23	h0	46845	74d4865ae3e3a55cdcabea76b868b4388befb3f65afd5a9da05e52e498ebd043
+max	encode	e5	q90	kodim23	h0	40819	899048c2762c163887139841b09fcae53d63cb81d881b14d1c038a244635f8b0
+max	encode	e3	q60	kodim05-256	h0	10555	008490b0215be3e067b2ce0ad8382203812fa1bbc33db4f5621c12fec4ea3832
+max	encode	e1	exact	kodim05-256	h0	71192	e979205444a666525df85060349b03ef3b1db1b4c92ea1844ddd3cdf12537c4c
+max	encode	e1	exact	mdn-480	h0	8305	526934d067a19bf397b9c6130b7f2111f56fdb9a6dafa8b9745efaade777cc46
+max	encode	e3	q80	phone-768	h0	166346	94c63bea1a607fa13de36eedecd05aaea2e147bf03baa4e4ef61047e20c01531
+max	encode	e3	q80	phone-768	h3	166346	94c63bea1a607fa13de36eedecd05aaea2e147bf03baa4e4ef61047e20c01531
+max	encode	e1	q90	kodim05-alpha	h0	12406	44570628d0d8debbb6cadc6ec381a080688bbec2cda37607b35505cba4d3561b
+max	encode	e5	q90	kodim05-alpha	h0	9033	c3b2c0409c5813d585ed82ea4b76737cb2cb602a4da58a28a5934b8a8ba7ab79
+max	encode	e1	exact	kodim05-alpha	h0	23678	357d97b0253c4f6f1a572de5dfe193217b6191bddb8826c8368b94b3c4e8548b
+max	encode	e3	q90	kodim05-256 16-bit	h0	26223	7652932417da36db1e438e93cbfa1d6d2faa96f3caced9b7e980be7328a83bfe
+max	encode	e3	q90	kodim05-256 float	h0	28259	3763fe164a5f2603d8a4e353b9faa3c096f731f003559655aa00045d33a00c06
+max	encode	e3	q82	kodim05-256 display-p3	h0	12302	9283f53dbfc1564a1672e4c2e6b6ec1658edddffe36a88108dc34083c2c09ec3
+upload	encode	e1	q80	kodim05-256	h0	14913	8227498557da4b67e60c65272af3a02d41788ea3a9b0211fa3bcc33441001a7b
+upload	encode	e1	exact	kodim05-256	h0	71192	e979205444a666525df85060349b03ef3b1db1b4c92ea1844ddd3cdf12537c4c
+upload	encode	e2	q80	kodim05-256	h0	14913	8227498557da4b67e60c65272af3a02d41788ea3a9b0211fa3bcc33441001a7b
+upload	encode	e2	exact	kodim05-256	h0	70192	77b3325585e6f45d71e4aa274d4e116d725154ad157145bcf87c2c247037e468
+upload	encode	e3	q80	kodim05-256	h0	14310	febfbe306423175cc4753b4fa86decfbdd57702b40f66e29620f590a41f1022e
+upload	encode	e3	exact	kodim05-256	h0	70192	77b3325585e6f45d71e4aa274d4e116d725154ad157145bcf87c2c247037e468
+upload	encode	e3	q90	kodim23	h0	46845	74d4865ae3e3a55cdcabea76b868b4388befb3f65afd5a9da05e52e498ebd043
+upload	encode	e1	q82	kodim05-256 display-p3	h0	12302	9283f53dbfc1564a1672e4c2e6b6ec1658edddffe36a88108dc34083c2c09ec3
+upload	encode	e2	q82	kodim05-256 display-p3	h0	12302	9283f53dbfc1564a1672e4c2e6b6ec1658edddffe36a88108dc34083c2c09ec3
+upload	encode	e3	q82	kodim05-256 display-p3	h0	12302	9283f53dbfc1564a1672e4c2e6b6ec1658edddffe36a88108dc34083c2c09ec3
+upload	encode	e3	q80	phone-1680	h0	361730	fd02e9d2ba860205bfb532b2fdc701446716c5d925fa16a12c8eff1b854bfec9
+upload	encode	e3	q80	phone-1680	h3	361730	fd02e9d2ba860205bfb532b2fdc701446716c5d925fa16a12c8eff1b854bfec9
+upload	refuses webgpu	e3	q80	phone-1680	h0	threw JXL_OPTIONS	e0825396810004406291aa4df4346e2dccc4092f899dd29ba3a84683127fbb9a
+upload	refuses webgpu	e3	q80	phone-1680	h3	threw JXL_OPTIONS	e0825396810004406291aa4df4346e2dccc4092f899dd29ba3a84683127fbb9a
+upload	capture	e1	exact	mdn-480	h0	8305	526934d067a19bf397b9c6130b7f2111f56fdb9a6dafa8b9745efaade777cc46
+upload	capture	e3	exact	mdn-480	h0	8305	526934d067a19bf397b9c6130b7f2111f56fdb9a6dafa8b9745efaade777cc46
+upload	fit	e2	maxBytes 8000	kodim05-256	h0	7993	2472bff3e42c23656687c5683382984afdbc2288e9b698eccb2e83a20c64ee3a
+upload	variants	e2	q82	kodim23	h0	-	f803d86f5c40321290897423d7ebd7f41f60822dc346ea520ba6ea2fbb130459
+capture	capture	e1	exact	mdn-480	h0	8305	526934d067a19bf397b9c6130b7f2111f56fdb9a6dafa8b9745efaade777cc46
+capture	capture	e2	exact	mdn-480	h0	8305	526934d067a19bf397b9c6130b7f2111f56fdb9a6dafa8b9745efaade777cc46
+capture	capture	e3	exact	mdn-480	h0	8305	526934d067a19bf397b9c6130b7f2111f56fdb9a6dafa8b9745efaade777cc46
+capture	capture	e4	exact	mdn-480	h0	8305	526934d067a19bf397b9c6130b7f2111f56fdb9a6dafa8b9745efaade777cc46
+capture	capture	e5	exact	mdn-480	h0	8305	526934d067a19bf397b9c6130b7f2111f56fdb9a6dafa8b9745efaade777cc46
+capture	capture	e3	exact	kodim05-256	h0	71069	353235d07a6ab76a4850dcdc0ea3f8de6b5d85b3d61d86b661f8e99a1a8f762f
+capture	capture	e3	maxError 2	mdn-480	h0	8409	ad9474b32165afda2afa313ea901ecd3f5e33657a675b59953053b462a52c608
+capture	capture	e3	maxError 8	mdn-480	h0	8409	ad9474b32165afda2afa313ea901ecd3f5e33657a675b59953053b462a52c608
+capture	capture	edefault	exact	mdn-480	h0	8305	526934d067a19bf397b9c6130b7f2111f56fdb9a6dafa8b9745efaade777cc46
+capture-complete	capture	e1	exact	mdn-480	h0	8305	526934d067a19bf397b9c6130b7f2111f56fdb9a6dafa8b9745efaade777cc46
+capture-complete	capture	e3	exact	mdn-480	h0	8305	526934d067a19bf397b9c6130b7f2111f56fdb9a6dafa8b9745efaade777cc46
+capture-complete	capture	e5	exact	mdn-480	h0	8305	526934d067a19bf397b9c6130b7f2111f56fdb9a6dafa8b9745efaade777cc46
+capture-complete	capture	e6	exact	mdn-480	h0	8304	94a4bb9ae5b92a7eab9e43b54d292c2f1cdbe2459444adccbb6e7853c075dccf
+capture-complete	capture	e7	exact	mdn-480	h0	8297	ed1759cf2ce1f3a664b086b992ae68af589b97da972ebfbb748552116129b586
+capture-complete	capture	e8	exact	mdn-480	h0	8251	f4dd8ed97fb6c5266f24a6509c2ee989ee3ec03ed1aee0bc323cc1b4782b27cf
+capture-complete	capture	e9	exact	mdn-480	h0	8249	add57b06a7e328e9822452b2d947c12b5aff1755d4e11f4732f9c3ce3648b524
+capture-complete	capture	e1	q80	kodim05-256	h0	14729	9b3bbf7c0132c8942f06ccef4f6dd399bb698a3c5ba13e60dde94ed1d1becc25
+capture-complete	capture	e5	q80	kodim05-256	h0	11093	a9fcc78d5efcfe3ddc0dc823ebda420322000a6ce3fe61278dc8682438facd9f
+capture-complete	capture	e7	q80	kodim05-256	h0	10181	091d954fa61964add51ae5a5401b3c2253ed66ee0243a60d88f5fd2df2bce43a
+capture-complete	capture	e8	q80	kodim13-64	h0	1697	baaca87a4dee630dbf8e369be98354299fd4807c2e60387e8945b27d82440c96
+capture-complete	capture	e9	q80	kodim13-64	h0	1695	4e30560a393c9c4a2e5e3e0c7021161e0d1b65ff414697414cc438dd5b4ea35d
+capture-complete	capture	e7	q93	kodim23	h0	51458	4674516669d3b34d97c54d21f8716208fffdce07f4c99795ddc768267cb1ec89
+capture-complete	capture	e7	q99	kodim23	h0	111709	d4387292452dc0426e3c0647c961e4a060056f0b43fd27ba337ecbc2a43384fb
+capture-complete	capture	e5	maxError 4	kodim05-256	h0	39460	5bc0f6333b5e9208edb17e7b8175c7ef298532bc2b2f6d85923d102be124cdb3
+capture-complete	capture	e5	q95	mdn-480	h0	8305	526934d067a19bf397b9c6130b7f2111f56fdb9a6dafa8b9745efaade777cc46
+capture-complete	capture	e7	exact	phone-1680	h0	2119211	6f59a7f196039c0b60574f83570ccaf183723e6f6c5c1d576f449ea5807e241e
+capture-complete	capture	e7	q90	phone-1680	h0	506295	70e356f279faaf765374e1319c400012244e9ffa867ba2b05d640c063fdd1205
+capture-complete	capture	e7	exact	phone-1680	h3	2119211	6f59a7f196039c0b60574f83570ccaf183723e6f6c5c1d576f449ea5807e241e
+capture-complete	capture	e7	q90	phone-1680	h3	506295	70e356f279faaf765374e1319c400012244e9ffa867ba2b05d640c063fdd1205
+animation	encode	e1	q92	kodim23 4 frames	h0	21916	90c5ba92eada345fc17aec5fcb9213bc5507205022bcf2adfdaff50f94692162
+animation	encode	e5	q92	kodim23 4 frames	h0	19124	6e3f099476023cbb02606976a2e52e03e80761a6d189c894df2affffae25e594
+animation	encode	e7	q80	kodim23 4 frames	h0	5591	dd4f55ae4634072450055d9b4c617071e8b4a3a69af849d93a7c383fae9123d7
+animation	encode	e3	exact	kodim23 4 frames	h0	66689	3fd77960fb7beeb9207eae4bd63db7441032c13582d4236d02b3f2a6eaa18de8
+format	format photo	e3	-	kodim05-256	h0	22503	5601a3a13cd1eaaa20762eecbf49825596d772a69ee0b4a0a4b0d709a9494f12
+format	format graphics	e3	-	mdn-480	h0	10240	59762316c5b9aac5487c490954be3cda883c9719ae7e633df00876461343e1ac
+format	format palette	e3	-	mdn-480	h0	10240	59762316c5b9aac5487c490954be3cda883c9719ae7e633df00876461343e1ac
+format	format hybrid	e3	-	mdn-480	h0	10235	6803caa988c8376b66ef97b25a77f4749054bc1c50b5c4b6ce07233175c81fb5
+format	format patches	e3	-	mdn-480	h0	threw JXL_INPUT	3ef62dd3e1ab18475d7951e835c306df5c3a604ae673b5333b624fad6ee211db
+format	format profile	e3	-	kodim05-256	h0	81647	91e6855d21ed351c30a70de454ca3f76b6e630e285425b7fcb8f5ce173e79ae8
+jpeg	recompress	e1	-	kodim01 jpeg	h0	110651	6e2183db7cd9c4e850ad436578062d84e2e6870a91428d5af00743a8d7091263
+jpeg	recompress	e3	-	kodim01 jpeg	h0	106277	52c0c2e1387b67b579326363d7b19eeb97a986b8c084827db4d4ec515e92552c
+jpeg	recompress	e7	-	kodim01 jpeg	h0	105931	7dda47f962c7452fff93005eecbb59cf5169f9a3dce03c1bbf663d5e82942135
+jpeg	recompress	e9	-	kodim01 jpeg	h0	105821	3cb774be0df1167872fad04d839c0241e177c8ddc51bb1936dd8e5df0400f1d3
+jpeg	restore	e3	-	kodim01 jpeg	h0	124262	2e130eb47a1559cfa0dadba5c81da108aecc2ad345026f4485fff8f526a5aa95
+jpeg	recompress	e3	-	iphone16 jpeg	h0	3435196	8d4ff4e6e5ae1b2e4f5cc787ef6c6a6980cf98d7f99403e5c8e1e4a1bb6b6cd8
+jpeg	recompress	e3	-	cmyk.jpg	h0	threw JXL_JPEG	8b52304b69e422167178ba60e107f803af85363381411fbf1abd7574d0442458
+jpeg	recompress	e3	-	gray.jpg	h0	725	d73de7ecb537a9021d90aac30d6a9534ae21045939f475117d9f1e4c451b9e80
+decode	decode	-	-	small-libjxl.jxl	h0	-	f358b8e7600f6db60d6a45212d99718767b7405ec953189c1adf47171d6fb87f
+metadata	header	-	-	small-libjxl.jxl	h0	-	b687d29a0c0f59669fe5f37a352679531a1c181210f79502c7175a27476d35cd
+metadata	inspect	-	-	small-libjxl.jxl	h0	-	51833fbb02c0e3ce70947866abbb4d70b16c35fa42efb7020aade2fb0a43adc5
+hdr	read	-	-	small-libjxl.jxl	h0	threw JXL_INPUT	67f7d43237200ca0ee03a11494c3bc1c86ec6e5c741e0ce194ee6a22d67ba6ff
+decode	decode	-	-	outer-brob.jxl	h0	threw JXL_INPUT	c10ddfdea89fb6e259acb6971536fa3262a31124e6a8c4105b2e23f16e110219
+metadata	header	-	-	outer-brob.jxl	h0	threw JXL_INPUT	c10ddfdea89fb6e259acb6971536fa3262a31124e6a8c4105b2e23f16e110219
+metadata	inspect	-	-	outer-brob.jxl	h0	threw JXL_INPUT	c10ddfdea89fb6e259acb6971536fa3262a31124e6a8c4105b2e23f16e110219
+hdr	read	-	-	outer-brob.jxl	h0	threw JXL_INPUT	67f7d43237200ca0ee03a11494c3bc1c86ec6e5c741e0ce194ee6a22d67ba6ff
+metadata	edit	-	-	small-libjxl.jxl	h0	threw JXL_INPUT	fdad39eafd20c845680bad427441808a331787ba1593756dbacd4c1e7d9738fb
+decode	decode	e3	exact	kodim13-64 round trip	h0	-	4872336e7cb7659cc109aaed9195fa955d3a3d029d2b9b8fe38026c013eb764f
+verify	verify	-	-	small-libjxl.jxl	h0	threw JXL_INPUT	7796a1be9c6f3d858da8f6446587991a5a5fccaa68596359114a68def77abac9
+serve	acceptsJxl	-	-	-	h0	-	c120e855d691467262101228b83c658958ae8353dbe3946fcd69275dbd58d1ee
+resumable	encode	e3	exact	kodim13-64	h0	4878	22560762bc09b47261bc2c5aa345d1b75aed1c73c662d29dd89232d89a855041
+rapier	supported	-	-	-	h0	-	b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b
+rapier	prepare	-	-	-	h0	threw JXL_OPTIONS	04198da108ae2749a740741ba8a174fe04db6091522be6268b709b76554cc3c2
+cli	png	e3	q90	kodim13-64	h0	2192	8af46045f66288c3dfba8578291cf376fd584858425f28d0d47c196cffa98956
+cli	png	e2	exact	kodim13-64	h0	4878	22560762bc09b47261bc2c5aa345d1b75aed1c73c662d29dd89232d89a855041
+cli	gif	e3	-	kodim13-64 gif	h0	1401	c14b653ee7d5c2d017deeb3393016caf15702b6e704248072470aa9cd814591e
+cli	jpeg	-	-	kodim01 jpeg	h0	105931	7dda47f962c7452fff93005eecbb59cf5169f9a3dce03c1bbf663d5e82942135
+rapier	refuses a detached buffer	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+rapier	refuses a detached view with options	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+rapier	refuses null	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+rapier	refuses nothing	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+rapier	refuses effort 0	-	-	-	h0	threw JXL_OPTIONS	44d1f193260ed8135a1d1b2f8b05beef49658858045e26fcfa87588eeb2cdbff
+rapier	refuses effort 10	-	-	-	h0	threw JXL_UNSUPPORTED	9de896c8c3f1161673c8813678a5e433236b776364ef34e33ef4c6c6bef248e6
+rapier	refuses a bad fidelity	-	-	-	h0	threw JXL_OPTIONS	142ce922f1d458eefea90fcdb2879f4353f64105549fa97b55e427d0f90ded92
+rapier	refuses a bad width	-	-	-	h0	threw JXL_DIMENSIONS	6b91f75ea67b5ba4c672d664265c025f0365e602533bcc8e5088ce4dee01e7f5
+rapier	refuses an unknown option	-	-	-	h0	threw JXL_OPTIONS	733f01ecf979410fe97354bdc099d5f2160a6a1a4314de4c8459aa9d28c4b9c2
+max	refuses a detached buffer	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+max	refuses a detached view with options	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+max	refuses null	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+max	refuses nothing	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+max	refuses effort 0	-	-	-	h0	threw JXL_OPTIONS	cd402ebfdd79239ebf8b634b532586c69774741d750c0d5412a8974b79cb3e76
+max	refuses effort 11	-	-	-	h0	threw JXL_OPTIONS	cd402ebfdd79239ebf8b634b532586c69774741d750c0d5412a8974b79cb3e76
+max	refuses a bad fidelity	-	-	-	h0	threw JXL_OPTIONS	142ce922f1d458eefea90fcdb2879f4353f64105549fa97b55e427d0f90ded92
+max	refuses a bad width	-	-	-	h0	threw JXL_DIMENSIONS	6b91f75ea67b5ba4c672d664265c025f0365e602533bcc8e5088ce4dee01e7f5
+max	refuses an unknown option	-	-	-	h0	threw JXL_OPTIONS	733f01ecf979410fe97354bdc099d5f2160a6a1a4314de4c8459aa9d28c4b9c2
+upload	refuses a detached buffer	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+upload	refuses a detached view with options	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+upload	refuses null	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+upload	refuses nothing	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+upload	refuses effort 0	-	-	-	h0	threw JXL_OPTIONS	8b1082e2ed4fb33519c344e37944fa997650b2d9cd8b787107bbe68aae1adbda
+upload	refuses effort 10	-	-	-	h0	threw JXL_OPTIONS	9c12d542f6a0deab870860cce5aa1ffe60f3e3e8a4d710715c892cbeddd24cf9
+upload	refuses a bad fidelity	-	-	-	h0	threw JXL_OPTIONS	142ce922f1d458eefea90fcdb2879f4353f64105549fa97b55e427d0f90ded92
+upload	refuses a bad width	-	-	-	h0	threw JXL_DIMENSIONS	6b91f75ea67b5ba4c672d664265c025f0365e602533bcc8e5088ce4dee01e7f5
+upload	refuses an unknown option	-	-	-	h0	threw JXL_OPTIONS	733f01ecf979410fe97354bdc099d5f2160a6a1a4314de4c8459aa9d28c4b9c2
+capture	refuses a detached buffer	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+capture	refuses a detached view with options	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+capture	refuses null	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+capture	refuses nothing	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+capture	refuses effort 0	-	-	-	h0	threw JXL_OPTIONS	8b1082e2ed4fb33519c344e37944fa997650b2d9cd8b787107bbe68aae1adbda
+capture	refuses effort 10	-	-	-	h0	threw JXL_OPTIONS	9c12d542f6a0deab870860cce5aa1ffe60f3e3e8a4d710715c892cbeddd24cf9
+capture	refuses a bad fidelity	-	-	-	h0	threw JXL_OPTIONS	64dd91d1bfc17cf329e5154a7d24879366676f8f78e429aab1cfdf89f475d64c
+capture	refuses a bad width	-	-	-	h0	threw JXL_DIMENSIONS	6b91f75ea67b5ba4c672d664265c025f0365e602533bcc8e5088ce4dee01e7f5
+capture	refuses an unknown option	-	-	-	h0	threw JXL_OPTIONS	733f01ecf979410fe97354bdc099d5f2160a6a1a4314de4c8459aa9d28c4b9c2
+capture-complete	refuses a detached buffer	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+capture-complete	refuses a detached view with options	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+capture-complete	refuses null	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+capture-complete	refuses nothing	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+capture-complete	refuses effort 0	-	-	-	h0	threw JXL_OPTIONS	8b1082e2ed4fb33519c344e37944fa997650b2d9cd8b787107bbe68aae1adbda
+capture-complete	refuses effort 10	-	-	-	h0	threw JXL_OPTIONS	9c12d542f6a0deab870860cce5aa1ffe60f3e3e8a4d710715c892cbeddd24cf9
+capture-complete	refuses a bad fidelity	-	-	-	h0	threw JXL_OPTIONS	ae86a5fea93ee2e6c534da7ba3965de4d512ba4768c15a1a48b72ee9b40750a0
+capture-complete	refuses a bad width	-	-	-	h0	threw JXL_DIMENSIONS	6b91f75ea67b5ba4c672d664265c025f0365e602533bcc8e5088ce4dee01e7f5
+capture-complete	refuses an unknown option	-	-	-	h0	threw JXL_OPTIONS	733f01ecf979410fe97354bdc099d5f2160a6a1a4314de4c8459aa9d28c4b9c2
+animation	refuses a detached buffer	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+animation	refuses a detached view with options	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+animation	refuses null	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+animation	refuses nothing	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+animation	refuses effort 0	-	-	-	h0	threw JXL_OPTIONS	8b1082e2ed4fb33519c344e37944fa997650b2d9cd8b787107bbe68aae1adbda
+animation	refuses effort 10	-	-	-	h0	threw JXL_OPTIONS	9c12d542f6a0deab870860cce5aa1ffe60f3e3e8a4d710715c892cbeddd24cf9
+animation	refuses a bad fidelity	-	-	-	h0	threw JXL_OPTIONS	142ce922f1d458eefea90fcdb2879f4353f64105549fa97b55e427d0f90ded92
+animation	refuses a bad width	-	-	-	h0	threw JXL_DIMENSIONS	6b91f75ea67b5ba4c672d664265c025f0365e602533bcc8e5088ce4dee01e7f5
+animation	refuses an unknown option	-	-	-	h0	threw JXL_OPTIONS	733f01ecf979410fe97354bdc099d5f2160a6a1a4314de4c8459aa9d28c4b9c2
+format	refuses a detached buffer	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+format	refuses a detached view with options	-	-	-	h0	threw JXL_INPUT	34a78d172edc7f16d65bebe91dd0ac8189384850016a53ff50ff424d92dd7207
+format	refuses null	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+format	refuses nothing	-	-	-	h0	threw JXL_INPUT	0b6db9041f4cd7478fcc6fa94f82d69fce0b9a92f7fef00f5dc985e43e641995
+format	refuses effort 0	-	-	-	h0	threw JXL_OPTIONS	8b1082e2ed4fb33519c344e37944fa997650b2d9cd8b787107bbe68aae1adbda
+format	refuses effort 10	-	-	-	h0	threw JXL_OPTIONS	9c12d542f6a0deab870860cce5aa1ffe60f3e3e8a4d710715c892cbeddd24cf9
+format	refuses a bad fidelity	-	-	-	h0	threw JXL_OPTIONS	142ce922f1d458eefea90fcdb2879f4353f64105549fa97b55e427d0f90ded92
+format	refuses a bad width	-	-	-	h0	threw JXL_DIMENSIONS	6b91f75ea67b5ba4c672d664265c025f0365e602533bcc8e5088ce4dee01e7f5
+format	refuses an unknown option	-	-	-	h0	threw JXL_OPTIONS	733f01ecf979410fe97354bdc099d5f2160a6a1a4314de4c8459aa9d28c4b9c2
+rapier	refuses lossy effort 5	-	-	-	h0	threw JXL_UNSUPPORTED	0436b6c8c912f81eeb0bc219b3ceb4a4e9e3436c3eb1b7fbab26bd8183ae4a09
+rapier	refuses jpeg option	-	-	-	h0	threw JXL_UNSUPPORTED	2c65cded8893b63487c815738a1406372a0835a92c48a8b270a259626e0fe095
+rapier	refuses gainMap option	-	-	-	h0	threw JXL_UNSUPPORTED	24acf1d43c4392c58b0f03f05e4aa4fb6deff704ff994bb69fb2a09431c223ef
+rapier	refuses progressive option	-	-	-	h0	threw JXL_UNSUPPORTED	41b121e5a35ce6b84a13b2d10a603fcd9d01f611e1d15871b031f4d2ab86b494
+rapier	refuses a JPEG Blob	-	-	-	h0	threw JXL_UNSUPPORTED	98bc182ee2ca13afbd06f71cf58e96d0281192a7e531cb66f1f3e8e67f8fc402
+rapier	refuses fit with a detached buffer	-	-	-	h0	threw JXL_UNSUPPORTED	8e1caf8a3021f7789332baa7190f7c230d07a688bbf552246d840693def5b6b6
+rapier	refuses variants with a detached buffer	-	-	-	h0	threw JXL_UNSUPPORTED	5afd53a46e76f7043a318b6a9f6d29a0274fd22bd40971c4414405866fa4684a
+jpeg	refuses a PNG	-	-	-	h0	threw JXL_JPEG	b9a7e01d2f356b4f14e29cbcffd84ec2ce2967b6032efbe0bc8a34678eae555a
+jpeg	refuses null	-	-	-	h0	threw JXL_INPUT	c28dbc4ca477e38023e62b2d7601ea57b507ad4260f603520160dfcbec5341bf
+jpeg	refuses a JPEG to restore	-	-	-	h0	threw JXL_INPUT	d8922c0970c84ccf9b4b0d009c1b95151e1ab86fce8510c01f4d9ea2e1585ab8
+decode	refuses null	-	-	-	h0	threw JXL_INPUT	c28dbc4ca477e38023e62b2d7601ea57b507ad4260f603520160dfcbec5341bf
+decode	refuses four bytes	-	-	-	h0	threw JXL_DECODE	1c58dbda04c8531f3a8e3a480502762547947865545c2b74a19d5571d43c093a
+metadata	refuses three bytes	-	-	-	h0	threw JXL_INPUT	8ed61bb3e49fdd2e0a9795d3d4720ade48446b2297c141568c84c865222bdcb4
+resumable	refuses null	-	-	-	h0	threw JXL_OPTIONS	a7395955767a3f0bd2586f1b7b31e9e88b06eedc23d25c471dd33cb3ddd6ef39

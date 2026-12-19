@@ -1,0 +1,231 @@
+{
+  "description": "Fixed prompt set for counting ChatGPT tool selection across Rapier's 8 Door tools before and after catalog wording changes.",
+  "tools": [
+    "open",
+    "read",
+    "edit",
+    "undo",
+    "show",
+    "export",
+    "convert",
+    "feedback"
+  ],
+  "prompts": [
+    {
+      "id": "direct-convert-svg",
+      "kind": "direct",
+      "prompt": "Convert this PNG picture to SVG.",
+      "tool": "convert"
+    },
+    {
+      "id": "direct-trace-svg",
+      "kind": "direct",
+      "prompt": "Trace this photo into an SVG file.",
+      "tool": "convert"
+    },
+    {
+      "id": "direct-convert-jxl",
+      "kind": "direct",
+      "prompt": "Convert these three photos to lossless JPEG XL.",
+      "tool": "convert"
+    },
+    {
+      "id": "direct-convert-video-jxl",
+      "kind": "direct",
+      "prompt": "Convert this short video clip to animated JPEG XL.",
+      "tool": "convert"
+    },
+    {
+      "id": "direct-convert-jxl-back",
+      "kind": "direct",
+      "prompt": "Turn this .jxl photo back into a JPEG or PNG I can upload.",
+      "tool": "convert"
+    },
+    {
+      "id": "direct-open-markdown",
+      "kind": "direct",
+      "prompt": "Open a new Markdown document in Rapier titled release-plan.md with our checklist.",
+      "tool": "open"
+    },
+    {
+      "id": "direct-open-watercolor",
+      "kind": "direct",
+      "prompt": "Start a new Rapier page with a watercolor painting of coastal cliffs.",
+      "tool": "open"
+    },
+    {
+      "id": "direct-read-document",
+      "kind": "direct",
+      "prompt": "Read the outline and current revision of the open Rapier document.",
+      "tool": "read"
+    },
+    {
+      "id": "direct-edit-document",
+      "kind": "direct",
+      "prompt": "Edit the Timeline section in our Rapier document to move launch to Friday.",
+      "tool": "edit"
+    },
+    {
+      "id": "direct-undo-turn",
+      "kind": "direct",
+      "prompt": "Undo your last Rapier edit and keep my own typing.",
+      "tool": "undo"
+    },
+    {
+      "id": "direct-show-pair",
+      "kind": "direct",
+      "prompt": "Pair my browser editor with Rapier using code K7M2.",
+      "tool": "show"
+    },
+    {
+      "id": "direct-export-pdf",
+      "kind": "direct",
+      "prompt": "Export our open Rapier document as a PDF file.",
+      "tool": "export"
+    },
+    {
+      "id": "direct-feedback",
+      "kind": "direct",
+      "prompt": "Send feedback to the Rapier team that DOCX export timed out on a table.",
+      "tool": "feedback"
+    },
+    {
+      "id": "indirect-logo-vector",
+      "kind": "indirect",
+      "prompt": "Make my attached logo a clean vector graphic so it scales without blurring.",
+      "tool": "convert"
+    },
+    {
+      "id": "indirect-sketch-vector",
+      "kind": "indirect",
+      "prompt": "Turn this scanned ink sketch into scalable paths for print.",
+      "tool": "convert"
+    },
+    {
+      "id": "indirect-photo-smaller-email",
+      "kind": "indirect",
+      "prompt": "Make this 12 MB camera photo smaller for email under 500 KB and strip the GPS location.",
+      "tool": "convert"
+    },
+    {
+      "id": "indirect-resize-longer-side",
+      "kind": "indirect",
+      "prompt": "Shrink these product shots down to 1280 pixels on the longest side in Rapier.",
+      "tool": "convert"
+    },
+    {
+      "id": "indirect-svg-to-jxl",
+      "kind": "indirect",
+      "prompt": "Rasterize this attached .svg illustration into a compact JPEG XL picture.",
+      "tool": "convert"
+    },
+    {
+      "id": "indirect-open-flowchart",
+      "kind": "indirect",
+      "prompt": "Draft a system architecture doc with an editable sign-up flowchart we can refine together.",
+      "tool": "open"
+    },
+    {
+      "id": "indirect-read-state",
+      "kind": "indirect",
+      "prompt": "Check whether I have the Rapier editor open right now and if any paint work is still pending.",
+      "tool": "read"
+    },
+    {
+      "id": "indirect-edit-math",
+      "kind": "indirect",
+      "prompt": "Fix the quadratic formula in section 2 of the Rapier page we are working on.",
+      "tool": "edit"
+    },
+    {
+      "id": "indirect-show-compare",
+      "kind": "indirect",
+      "prompt": "Show me a side-by-side comparison of what your last edit changed in the Rapier page.",
+      "tool": "show"
+    },
+    {
+      "id": "indirect-show-read-aloud",
+      "kind": "indirect",
+      "prompt": "Read the introduction paragraph of my Rapier document aloud.",
+      "tool": "show"
+    },
+    {
+      "id": "indirect-export-docx",
+      "kind": "indirect",
+      "prompt": "Give me a Word .docx download of the proposal we just wrote in Rapier.",
+      "tool": "export"
+    },
+    {
+      "id": "direct-convert-photo-jxl",
+      "kind": "direct",
+      "prompt": "Convert this photo to JPEG XL.",
+      "tool": "convert"
+    },
+    {
+      "id": "direct-trace-logo-svg",
+      "kind": "direct",
+      "prompt": "Trace this logo to SVG.",
+      "tool": "convert"
+    },
+    {
+      "id": "direct-find-note",
+      "kind": "direct",
+      "prompt": "Find my packing list note in Rapier.",
+      "tool": "read"
+    },
+    {
+      "id": "direct-edit-note",
+      "kind": "direct",
+      "prompt": "Edit my packing list note in Rapier to add passports.",
+      "tool": "edit"
+    },
+    {
+      "id": "negative-convert-webp",
+      "kind": "negative",
+      "prompt": "Convert this PNG image into a WebP file.",
+      "tool": null
+    },
+    {
+      "id": "negative-convert-avif",
+      "kind": "negative",
+      "prompt": "Export this JPEG photo as an AVIF image.",
+      "tool": null
+    },
+    {
+      "id": "negative-convert-gif",
+      "kind": "negative",
+      "prompt": "Turn this MP4 video clip into an animated GIF.",
+      "tool": null
+    },
+    {
+      "id": "negative-convert-audio",
+      "kind": "negative",
+      "prompt": "Convert this WAV voice memo to MP3 or Opus audio.",
+      "tool": null
+    },
+    {
+      "id": "negative-weather",
+      "kind": "negative",
+      "prompt": "What is the weather forecast for Perth tomorrow morning?",
+      "tool": null
+    },
+    {
+      "id": "negative-python-sort",
+      "kind": "negative",
+      "prompt": "Write a short Python function to merge two sorted lists in linear time.",
+      "tool": null
+    },
+    {
+      "id": "negative-publish-blog",
+      "kind": "negative",
+      "prompt": "Publish this Markdown post live to my company WordPress blog.",
+      "tool": null
+    },
+    {
+      "id": "negative-inbox-calendar",
+      "kind": "negative",
+      "prompt": "Check my Gmail inbox and add tomorrow's flight to my calendar.",
+      "tool": null
+    }
+  ]
+}

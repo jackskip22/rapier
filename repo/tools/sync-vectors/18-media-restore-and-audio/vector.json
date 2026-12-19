@@ -1,0 +1,22 @@
+{
+  "title": "Remotely deleted linked picture is restored from local custody alongside shared audio recordings",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "save",
+      "path": "Voice.md"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "remove",
+      "path": "attachments/leaf.png"
+    }
+  ],
+  "expected": {
+    "state": "synced",
+    "attention": [],
+    "conflictCopies": []
+  }
+}

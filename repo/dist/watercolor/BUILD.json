@@ -1,0 +1,1981 @@
+{
+  "release": "1.3.13",
+  "profile": "watercolor",
+  "page": {
+    "path": "dist/watercolor/rapier.html",
+    "bytes": 1514599,
+    "sha256": "473ab044fda6a62527150dbd7016c9b4325f510896e715db0db09fb9721852af",
+    "budget": {
+      "warn": 1800000,
+      "refuse": 2575000
+    },
+    "spans": [
+      {
+        "element": "rapier-jxl-worker",
+        "name": "jpeg.mjs",
+        "bytes": 739967,
+        "sha256": "f38b5c6d910ccbd50c522f481415e415e0ef22f2d274f1424af9c2f38f362308"
+      },
+      {
+        "element": "rapier-jxl-worker",
+        "name": "rapier.mjs",
+        "bytes": 1865520,
+        "sha256": "68950127066998d45b66bcd428f5be00ee964294aa44ff9f5a2e4e162ba21872"
+      },
+      {
+        "element": "rapier-jxl-worker",
+        "name": "jpeg.browser.mjs",
+        "bytes": 30821,
+        "sha256": "309c1ded0a9ef77b9f7cfe020c4e28cf79d0623d3f43865e43459c938672bcaf"
+      },
+      {
+        "element": "rapier-jxl-worker",
+        "name": "rapier.browser.mjs",
+        "bytes": 52201,
+        "sha256": "d5af1dae0d8a9cd9c293362c546f053d633d719c37ace544a6b78e054ea0452f"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-products.js",
+        "bytes": 3183,
+        "sha256": "25835f2368051f224101fe4302abfa052a3db3d3c2ff5bcb32a3123b70f5bcd1"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-pro-state.js",
+        "bytes": 1761,
+        "sha256": "6930531d00f333ad03c3b6d77853ca267577e51b79584c36b126a7bddd2d6d8b"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-preferences.js",
+        "bytes": 4077,
+        "sha256": "94ae9d90859728092f011a0f4d9a04545a9dfd886837c2f4724dfb8261d1cbff"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-file-bytes.js",
+        "bytes": 1471,
+        "sha256": "c949a747072ec5d30cd6aa24e01978e7629469de945f264410b354d5550803f3"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-platform.js",
+        "bytes": 159577,
+        "sha256": "8c83d0d1af26d1635c92c24545a975d0200b14c8a343e7bf359cbb2dabd7e935"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-bundle-io.js",
+        "bytes": 6758,
+        "sha256": "5a7a29287b8cfec1dc813e569ad4b4a71cc5762b49c73e9fa9bcb3152007de4c"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-bundled-plugins.js",
+        "bytes": 4563,
+        "sha256": "3688c426668f700862471b76d09af6c1ad455f831833076ca1c3e1cd189ca1b4"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-plugin-loader.js",
+        "bytes": 33011,
+        "sha256": "c8b3792ee133ea2b1392033dc202ba722da40957f74bef7a857963cdcef5770a"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-font-subset-plugin.js",
+        "bytes": 813,
+        "sha256": "004396784a4621f26bf690c4de5352963724ca0144f45a84b25b4526ceb68b07"
+      },
+      {
+        "element": "rapier-platform-runtime",
+        "name": "rapier-parts.js",
+        "bytes": 10327,
+        "sha256": "e4546c4d8abadcc27ae2099a753bc4cbadef678a0cbc345b40a77095f4445769"
+      },
+      {
+        "element": "rapier-styles-runtime",
+        "name": "rapier-factory-fonts.js",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "element": "rapier-styles-runtime",
+        "name": "rapier-styles.json",
+        "bytes": 188056,
+        "sha256": "520259523f5b6e4ff9ed986b380e4d1c4d12ecfdcd49aec63db92d97bcd36403"
+      },
+      {
+        "element": "rapier-styles-runtime",
+        "name": "rapier-first-screen.html",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "element": "rapier-codec-runtime",
+        "name": "rapier-codecs.js",
+        "bytes": 118951,
+        "sha256": "3b46607ec90889cfb0af046bbd4ee300047dbfc87fc6c86e3f107b9ef4e83ce5"
+      },
+      {
+        "element": "rapier-editor-runtime",
+        "name": "rapier-ui.html",
+        "bytes": 142855,
+        "sha256": "ed19df757819915e9934601b3c753b2b2329a3c7bde7649205be1b9eb5880fe7"
+      },
+      {
+        "element": "rapier-editor-runtime",
+        "name": "rapier-shared.js",
+        "bytes": 1087289,
+        "sha256": "20b17bc19539fc5516066730548a6efc2d9260008f712ec554bd450eac513d4e"
+      },
+      {
+        "element": "rapier-editor-runtime",
+        "name": "rapier-editor.js",
+        "bytes": 83443,
+        "sha256": "88e10d9466109014da18cf0271e1ebec59707e793cb2e6ad375570838e362742"
+      }
+    ],
+    "parts": [
+      {
+        "id": "partshared",
+        "file": "rapier-partshared-bbdc0492c153f237.txt",
+        "bytes": 62961,
+        "sri": "iDQWJCSN7Pw61dQkMBQTgnDFBPjr6EAc5SGMImmkm7NsurXuuxFHFwhMSJmMyhIv",
+        "scripts": [
+          "editor/shared-glyphs.js",
+          "editor/field-dialog.js"
+        ],
+        "modules": [
+          "draw/edit.mjs",
+          "agent/controls.mjs",
+          "draw/watercolor-order.mjs",
+          "notes/integrity.mjs",
+          "kit/rapier-ledger.mjs",
+          "kit/ledger/merge.mjs",
+          "kit/ledger/text-merge.mjs",
+          "kit/ledger/transport.mjs",
+          "signature/box.mjs",
+          "agent/text-surface.mjs",
+          "agent/kernel-text.mjs",
+          "jxl/choices.mjs",
+          "editor/document-fonts.mjs",
+          "agent/visual-limits.mjs",
+          "kit/pdf-source-digest.mjs",
+          "notes/plain-icloud.mjs",
+          "notes/provider-http.mjs",
+          "notes/plain-store.mjs",
+          "notes/plain-poll.mjs",
+          "notes/plain-destination.mjs",
+          "notes/icloud-auth.mjs",
+          "notes/provider-oauth.mjs"
+        ],
+        "globals": [
+          "RapierDrawEdit",
+          "RapierWatercolorControls",
+          "RapierNotesIntegrity",
+          "RapierLedger",
+          "RapierSignatureBox",
+          "RapierWatercolorOrder"
+        ]
+      },
+      {
+        "id": "drawing",
+        "file": "rapier-drawing-5a3999aab37b61e9.txt",
+        "bytes": 480749,
+        "sri": "zWgd0fu2ju2c85eMS7YS+7sQ99yPHTSKoq19R7T3O7EeLhFNXjJk+LumG024Hss8",
+        "scripts": [
+          "draw/flowchart-editor.js",
+          "draw/flowchart-touch.js",
+          "draw/draw-document.js",
+          "draw/draw.js",
+          "draw/effects-tool.js",
+          "draw/liquid-live.js",
+          "draw/copier-live.js",
+          "draw/background-tool.js",
+          "draw/paint-tool.js",
+          "draw/water-tool.js",
+          "draw/water-pro.js",
+          "draw/controls.js",
+          "draw/watercolor-page.js"
+        ],
+        "modules": [
+          "draw/flowchart-edit.mjs",
+          "spec/flowchart-edit.mjs",
+          "draw/flowchart-raise.mjs",
+          "draw/refraction-browser.mjs",
+          "draw/refraction-render.mjs",
+          "draw/liquid-sim.mjs",
+          "draw/edit-snap.mjs",
+          "draw/core-edit.mjs",
+          "draw/letter-previews.mjs",
+          "draw/fit.mjs",
+          "draw/water-video.mjs",
+          "draw/agent-paint.mjs",
+          "draw/paint.mjs",
+          "draw/paint-pigment.mjs",
+          "draw/paint-pigment-data.mjs",
+          "draw/paint-mix.mjs",
+          "draw/oil-material.mjs",
+          "draw/paint-controls.mjs",
+          "draw/paper.mjs",
+          "draw/brushes.mjs",
+          "draw/water.mjs",
+          "draw/water-gpu.mjs",
+          "draw/water-shaders.mjs",
+          "draw/water-materials-k.mjs",
+          "draw/water-paper-field.mjs",
+          "draw/water-contact.mjs",
+          "draw/water-fill.mjs",
+          "draw/paint-layer-encoder.mjs",
+          "draw/paint-gpu.mjs",
+          "draw/paint-gpu-flat.mjs",
+          "draw/paint-gpu-wet.mjs",
+          "draw/oil-gpu.mjs",
+          "draw/oil-brush.mjs",
+          "draw/water-paths.mjs",
+          "draw/stroke-letters.mjs",
+          "draw/water-mp4.mjs",
+          "draw/paint-worker.mjs",
+          "draw/paint-checkpoint.mjs",
+          "draw/paint-parallel.mjs",
+          "draw/worker-client.mjs",
+          "draw/paint-remote.mjs",
+          "draw/liquid-gpu.mjs",
+          "draw/liquid-worker.mjs",
+          "draw/copier-gpu.mjs",
+          "draw/water-worker.mjs"
+        ],
+        "globals": [
+          "RapierFlowchartEdit",
+          "RapierDrawRefractionPart",
+          "RapierDrawLiquidSim",
+          "RapierDrawEditSnap",
+          "RapierDrawCoreEdit",
+          "RapierDrawLetterPreviews",
+          "RapierDrawFit",
+          "RapierDrawWaterVideo",
+          "RapierDrawPaint",
+          "RapierDrawBrushes",
+          "RapierDrawAgentPaint",
+          "RapierDrawPaintWorker",
+          "RapierDrawPaintRows",
+          "RapierDrawPaintRemote",
+          "RapierDrawLiquid",
+          "RapierDrawLiquidWorker",
+          "RapierDrawCopier",
+          "RapierDrawWater",
+          "RapierDrawWaterWorker",
+          "RapierDrawWaterPaths"
+        ]
+      },
+      {
+        "id": "archive",
+        "file": "rapier-archive-ef183947910c5c22.txt",
+        "bytes": 10823,
+        "sri": "JHpn7WJm/rB2PXjJUwTByfQTrqUilr24Hao5AY/u6eB6f6RkGsB4T3peOt/HzgtN",
+        "scripts": [],
+        "modules": [
+          "images/archive.mjs",
+          "images/openraster.mjs",
+          "notes/zip-reader.mjs",
+          "notes/size-words.mjs",
+          "notes/zip-records.mjs"
+        ],
+        "globals": [
+          "RapierImageArchive",
+          "RapierZipRecords",
+          "RapierZipReader"
+        ]
+      },
+      {
+        "id": "jxlcomplete",
+        "file": "rapier-jxlcomplete-f3b6304cc4505ad5.txt",
+        "bytes": 995961,
+        "sri": "Ma+jVlhXwEmmAlpoLI2B+TIjwo/haJ/LA581482Mr/ar7nOpv5t9Z/K/l/Ciu+Ke",
+        "scripts": [
+          "jxl/complete.js"
+        ],
+        "modules": [
+          "family/video-trim.mjs"
+        ],
+        "globals": [
+          "RapierVideoTrim"
+        ]
+      }
+    ],
+    "coreHeldPartGlobals": [
+      "RapierDrawOrnaments",
+      "RapierDocxFonts"
+    ],
+    "shakenExports": {
+      "skills/rapier-html/wrap.mjs": [
+        "encodeCarried",
+        "decodeCarried",
+        "pagePreview",
+        "CHOICES",
+        "BASE_PARTS",
+        "carry",
+        "portableNeeds"
+      ],
+      "kit/render-sanitize.mjs": [
+        "createInertHtmlSanitizer",
+        "options"
+      ],
+      "signature/native-check.mjs": [
+        "hostEntries"
+      ],
+      "signature/microsoft.mjs": [
+        "MICROSOFT_GRAPH_ORIGIN",
+        "MICROSOFT_SHARES_ORIGIN",
+        "ALLOWED_MICROSOFT_TTL_SECONDS",
+        "ownerTagForMicrosoftSender"
+      ],
+      "signature/hand-over.mjs": [
+        "signingHandOver"
+      ],
+      "packages/rapier-embed/contract.mjs": [
+        "LIMITS",
+        "ASSET_TYPES",
+        "coded",
+        "snapshotSettings",
+        "pickDeviceFile",
+        "assetURL",
+        "assetBytes",
+        "bytesHash"
+      ],
+      "kit/render-html-export.mjs": [
+        "createHtmlExportRenderer"
+      ],
+      "draw/font-subset.mjs": [
+        "fontCharacterMap"
+      ],
+      "packages/rapier-diff/html.mjs": [
+        "reviewCSS",
+        "toReview"
+      ],
+      "editor/live-session.mjs": [
+        "createLiveClient"
+      ],
+      "editor/live-private.mjs": [
+        "openPrivate",
+        "privateInitial"
+      ],
+      "kernel/live-private-wire.mjs": [
+        "PRIVATE_LIVE_LIMITS",
+        "privateJsonBytes"
+      ],
+      "mcp/custody-recovery.mjs": [
+        "RECOVERY_LIMIT",
+        "durableCustody",
+        "custodyRecovery",
+        "recoverFrame"
+      ],
+      "agent/checkpoint.mjs": [
+        "CHECKPOINT_LIMITS"
+      ],
+      "mcp/custody-wire.mjs": [
+        "custodyBytes",
+        "relayable",
+        "validAck"
+      ],
+      "mcp/json-record.mjs": [
+        "contentChunks",
+        "jsonChunks"
+      ],
+      "mcp/live-session.mjs": [
+        "LIVE_PROTOCOL",
+        "LIVE_LIMITS",
+        "LIVE_SESSION_PRUNE",
+        "liveRetireBound",
+        "retiredSessions",
+        "jsonBytes",
+        "preflightLiveEditAck",
+        "LIVE_SOCKET_LIMITS",
+        "PRESENCE_FANOUT_MS"
+      ],
+      "mcp/live-admission.mjs": [
+        "LIVE_FRAME_BUDGET",
+        "LiveFrameAdmission",
+        "admitLiveMessage"
+      ],
+      "mcp/editor-keys.mjs": [
+        "CLIENT_SESSION_PATTERN",
+        "EDITOR_SECRET_CANONICAL_BYTES",
+        "classifyEditorSecret",
+        "editorSecretUsable",
+        "editorSecretKeyMaterial",
+        "editorSecretHmacKey",
+        "mintClientSession",
+        "clientSessionApps",
+        "mintEditorTicket",
+        "verifyEditorTicket"
+      ],
+      "kernel/live-merge.mjs": [
+        "sourceEdits",
+        "mergeThreeWay",
+        "rebaseHistory",
+        "trim"
+      ],
+      "agent/door-identity.mjs": [
+        "deriveInvocationKey",
+        "browserPresence",
+        "validateOrigin",
+        "frameAuthority",
+        "sealForEditor"
+      ],
+      "agent/kernel.mjs": [
+        "showTarget",
+        "REVISION_FORMS",
+        "convertAdmission",
+        "revisionNumber",
+        "admitExportArtifact",
+        "HINTS",
+        "waitTimeout",
+        "documentKind",
+        "serializeJson",
+        "expandJournalDrawingPatch"
+      ],
+      "agent/material.mjs": [
+        "MATERIAL_LIMITS"
+      ],
+      "agent/edit-passage.mjs": [
+        "EDIT_PASSAGE_BYTES",
+        "EDIT_PASSAGE_CONTEXT"
+      ],
+      "agent/guide.mjs": [
+        "INSTRUCTIONS",
+        "GUIDE_RESOURCES",
+        "guideResource",
+        "PROMPTS",
+        "promptResult"
+      ],
+      "agent/catalog.mjs": [
+        "HUMAN_MESSAGE_CODE_POINTS",
+        "WATERCOLOR_CONTROLS",
+        "buildWatercolorControls",
+        "watercolorControls",
+        "RAPIER_WATERCOLOR_LOCKED_ACTS",
+        "ICONS",
+        "withoutNulls",
+        "SET_VIEW_SCHEMA",
+        "SET_PREFERENCES_SCHEMA",
+        "READ_ALOUD_SCHEMA",
+        "COPY_SCHEMA",
+        "OPEN_FILE_SCHEMA",
+        "INSTALL_PLUGIN_SCHEMA",
+        "MARK",
+        "UI_RESOURCE",
+        "GUIDE_TOPICS",
+        "FEEDBACK_MAX_TEXT",
+        "FEEDBACK_MAX_HOST",
+        "FEEDBACK_TOOLS",
+        "FEEDBACK_DESCRIPTION",
+        "CONVERT_QUALITIES",
+        "CONVERT_QUALITY_MIN",
+        "CONVERT_QUALITY_MAX",
+        "CONVERT_EFFORT",
+        "CONVERT_LIMITS",
+        "CONVERT_SIDES",
+        "CONVERT_WORDS",
+        "EDITOR_TOOLS",
+        "HUMAN_OPERATIONS",
+        "HOST_TOOLS",
+        "DOOR_ONLY_TOOLS",
+        "OPEN_WORLD",
+        "HOSTED_CONVERT_WORDS",
+        "mcpDescriptors"
+      ],
+      "agent/openai-host.mjs": [
+        "openaiToolMeta",
+        "openaiResourceMeta"
+      ],
+      "agent/operation-contracts.mjs": [
+        "HUMAN_MESSAGE_CODE_POINTS",
+        "UI_RESOURCE",
+        "SET_VIEW_SCHEMA",
+        "READ_ALOUD_SCHEMA",
+        "COPY_SCHEMA",
+        "OPEN_FILE_SCHEMA",
+        "INSTALL_PLUGIN_SCHEMA",
+        "RESULT_SCHEMA",
+        "MARK",
+        "ICONS",
+        "validateInput"
+      ],
+      "agent/editor.mjs": [
+        "editorHoldable",
+        "validPreference",
+        "editorPreferences"
+      ],
+      "shell/preferences.mjs": [
+        "PREFERENCE_ACCENTS"
+      ],
+      "agent/visual.mjs": [
+        "visualDimensions"
+      ],
+      "version.mjs": [
+        "VERSION",
+        "RELEASE_TAG",
+        "PLUGIN_ORIGIN",
+        "CDN_TAG",
+        "CDN_ORIGIN",
+        "GALLERY_TAG",
+        "GALLERY_ORIGIN",
+        "PUBLISHED_NPM_VERSIONS"
+      ],
+      "agent/validate-input.mjs": [
+        "withoutNulls"
+      ],
+      "agent/page-result.mjs": [
+        "parseReply"
+      ],
+      "agent/markdown.mjs": [
+        "_rapierOutlineHeadingLabel",
+        "_rapierOutlineTrimmedEnd",
+        "_rapierSourcePassagesOf",
+        "_rapierScanSourceHeadings",
+        "markdownBlocks"
+      ],
+      "agent/json-value.mjs": [
+        "escapedPart",
+        "jsonStringParts"
+      ],
+      "notes/original-folder/index.mjs": [
+        "handleStore"
+      ],
+      "notes/original-folder/intake.mjs": [
+        "retained"
+      ],
+      "notes/original-folder/core.mjs": [
+        "decode",
+        "encode",
+        "relativeResource"
+      ],
+      "kit/wiki.mjs": [
+        "WIKI_PREFIX"
+      ],
+      "notes/sync-icloud-read.mjs": [
+        "ICLOUD_READ_FROM"
+      ],
+      "notes/onedrive-share-consent.mjs": [
+        "SHARE_SCOPE",
+        "SHARE_PENDING_KEY"
+      ],
+      "notes/sync-provider-session.mjs": [
+        "readSyncState",
+        "providerAvailability",
+        "providerSoon",
+        "PLAIN_DETAIL"
+      ],
+      "notes/sync-windows.mjs": [
+        "WINDOWS_REDIRECTS",
+        "WINDOWS_MESSAGES",
+        "windowsFailure",
+        "windowsRequestAllowed",
+        "createWindowsFetch",
+        "createWindowsCustody",
+        "createWindowsSignIn"
+      ],
+      "notes/drive-picker.mjs": [
+        "PICKER_PAGE"
+      ],
+      "notes/cloudflare-setup.mjs": [
+        "RAPIER_SYNC_SCRIPT"
+      ],
+      "notes/cloudflare-oauth.mjs": [
+        "AUTHORIZE_ENDPOINT",
+        "TOKEN_ENDPOINT",
+        "REVOKE_ENDPOINT",
+        "ISSUER",
+        "CODE_CHALLENGE_METHOD",
+        "isOAuthRefusal"
+      ],
+      "notes/cloud-providers.mjs": [
+        "listProviders"
+      ],
+      "notes/sync-providers.mjs": [
+        "providerSoon",
+        "PROVIDER_ORIGINS",
+        "providerConnectOrigins"
+      ],
+      "notes/github-oauth.mjs": [
+        "CALLBACK_URI",
+        "AUTHORIZE_ENDPOINT",
+        "TOKEN_ENDPOINT",
+        "REFRESH_ENDPOINT",
+        "REVOKE_ENDPOINT",
+        "authorizeUrl",
+        "checkedGitHubToken"
+      ],
+      "notes/dropbox-oauth.mjs": [
+        "AUTHORIZE_ENDPOINT",
+        "TOKEN_ENDPOINT",
+        "REVOKE_ENDPOINT"
+      ],
+      "notes/onedrive-oauth.mjs": [
+        "REVOKE_ENDPOINT"
+      ],
+      "notes/sync-plain-folder.mjs": [
+        "folderHandleStore"
+      ],
+      "notes/sync-plain-keys.mjs": [
+        "s3AddressingStyle",
+        "plainKeySettings"
+      ],
+      "notes/plain-relay.mjs": [
+        "publicStorageHost"
+      ],
+      "notes/door-grant-client.mjs": [
+        "DEFAULT_DOOR_ORIGIN"
+      ],
+      "notes/plain-github.mjs": [
+        "parseRepositorySlug",
+        "parseGitHubPlace",
+        "gitBlobSha"
+      ],
+      "notes/plain-cloudflare.mjs": [
+        "workspaceOrigin",
+        "cloudflareWorkspaceRecovery"
+      ],
+      "notes/sync-plain-session.mjs": [
+        "PLAIN_PROVIDERS",
+        "plainRecord"
+      ],
+      "notes/sync-history.mjs": [
+        "COARSE_DEVICES",
+        "snapshotLeafName",
+        "parseSnapshotLeaf",
+        "mediaLeafName",
+        "parseMediaLeaf",
+        "formatHistorySnapshot",
+        "formatRemovedSnapshot",
+        "parseHistorySnapshot",
+        "parseRemovedSnapshot",
+        "coalesceVersions",
+        "selectNoteVersions"
+      ],
+      "notes/sync-plain-media.mjs": [
+        "syncPlainMedia"
+      ],
+      "notes/sync-replica.mjs": [
+        "readReplicaCheckpoint",
+        "replicaMediaCopies",
+        "lockReplicaCheckpoint"
+      ],
+      "notes/sync-plain.mjs": [
+        "syncPlainFiles",
+        "memoryPlainStore"
+      ],
+      "notes/folder.mjs": [
+        "applyMetadata",
+        "planFolderRename"
+      ],
+      "notes/opfs-worker.mjs": [
+        "createOPFSWorker"
+      ],
+      "notes/backup-worker.mjs": [
+        "createBackupWorker"
+      ],
+      "notes/android-backup.mjs": [
+        "androidBackupSource"
+      ],
+      "notes/search-cache.mjs": [
+        "SEARCH_CACHE_LIMITS",
+        "searchCacheRowBytes",
+        "takeSearchCacheProjection"
+      ],
+      "notes/import-plan.mjs": [
+        "IMPORT_LANDING_DEFAULTS"
+      ],
+      "notes/import.mjs": [
+        "IMPORT_SOURCES",
+        "IMPORT_MAX_ENTRIES",
+        "IMPORT_MAX_BYTES",
+        "sourceOf",
+        "sniff",
+        "finalizeImport"
+      ],
+      "notes/import-receipt.mjs": [
+        "IMPORT_RECEIPT_LIMIT",
+        "prepareImportWrite",
+        "verifyImportWrite",
+        "importUndoRows"
+      ],
+      "notes/restore.mjs": [
+        "withBackupManifest",
+        "verifyBackup"
+      ],
+      "notes/owner.mjs": [
+        "folderGeneration"
+      ],
+      "notes/history.mjs": [
+        "sha256",
+        "HISTORY_VERSION",
+        "REASONS",
+        "DIFF_LIMITS",
+        "canonicalAct",
+        "carryCanonical"
+      ],
+      "notes/merge.mjs": [
+        "mergeText",
+        "admitIndex",
+        "assignNoteFilenames",
+        "mergeIndex"
+      ],
+      "notes/zip-walk.mjs": [
+        "ZIP_NESTING_LIMIT"
+      ],
+      "notes/zip.mjs": [
+        "ZIP_METADATA_BYTES",
+        "readZip",
+        "ZIP_IO_BYTES",
+        "zipStored"
+      ],
+      "notes/frontmatter.mjs": [
+        "setProperty"
+      ],
+      "fonts/catalog.mjs": [
+        "FONT_CATALOG_SCHEMA",
+        "FONT_CATALOG_ADDITIONS",
+        "FONT_CATALOG_OWNER",
+        "admitFontPreviewDescriptor"
+      ],
+      "fonts/sheet.mjs": [
+        "FONT_LIBRARY_KINDS",
+        "fontPreviewSvg",
+        "fontLibraryDetail"
+      ],
+      "fonts/previews.mjs": [
+        "admitPreviewPath"
+      ],
+      "family/video-trim.mjs": [
+        "VIDEO_RESOLUTIONS",
+        "VIDEO_TRIM_STEPS",
+        "VIDEO_TRIM_STEP_LABELS",
+        "VIDEO_TRIM_CSS",
+        "VIDEO_TRIM_HOST_CSS",
+        "VIDEO_RESOLUTION_BAR_HTML",
+        "VIDEO_TRIM_SHEET_HTML",
+        "clampTrim",
+        "defaultVideoResolution",
+        "videoDimensions",
+        "formatTrimTimeMs",
+        "parseTrimTime",
+        "trimStepSpeech",
+        "setTrimPlayIcon",
+        "bindTrimTapFill",
+        "bindSheetSwipeDown",
+        "mountVideoResolutionBar",
+        "mountVideoTrimSheet",
+        "createVideoTrimElements",
+        "inspectVideoSource",
+        "videoTrimSource"
+      ],
+      "images/svg-trace.mjs": [
+        "TRACE_MODES",
+        "trace",
+        "traceRgbaToSvg"
+      ],
+      "packages/rapier-tracer/index.mjs": [
+        "TRACE_MODES",
+        "trace",
+        "traceRgbaToSvg"
+      ],
+      "interchange/docx.mjs": [
+        "docxPortableHtml",
+        "finalizeDocxBlocks",
+        "WORD_PAGE_LIMIT",
+        "wordPage"
+      ],
+      "kit/render-print.mjs": [
+        "applyPrintCapitals"
+      ],
+      "agent/comment-index.mjs": [
+        "commentBodyDigest"
+      ],
+      "packages/rapier-diff/review.mjs": [
+        "blocks"
+      ],
+      "jxl/maker.mjs": [
+        "androidVideoReader",
+        "videoPlan",
+        "SECONDS",
+        "blit",
+        "mixed",
+        "FADE"
+      ],
+      "jxl/convert.mjs": [
+        "jpegWithoutMetadata",
+        "withoutLocation",
+        "embeddedProfile",
+        "isSrgbProfile",
+        "LARGE_PIXELS",
+        "isLargePhoto",
+        "recommendedSize",
+        "ZIP_BYTES",
+        "ZIP_ENTRIES",
+        "pickWords",
+        "resultOf",
+        "isRgbProfile",
+        "animationColors"
+      ],
+      "jxl/dng.mjs": [
+        "md5",
+        "inspect",
+        "digests"
+      ],
+      "jxl/meta.mjs": [
+        "blankLocation"
+      ],
+      "jxl/frames.mjs": [
+        "FPS",
+        "LONG_SIDE",
+        "SHORT_LONG_SIDE",
+        "SECONDS",
+        "PIXEL_RATE",
+        "videoPlan",
+        "androidVideoReader",
+        "oneAtATime"
+      ],
+      "jxl/large-photo.mjs": [
+        "orientRgba",
+        "inscribedValid"
+      ],
+      "notes/zip-records.mjs": [
+        "dataDescriptor",
+        "zip64Entry",
+        "zipBlob"
+      ],
+      "images/archive.mjs": [
+        "unpackFiles",
+        "parseTextBundle"
+      ],
+      "draw/copier-gpu.mjs": [
+        "copierLattice"
+      ],
+      "draw/liquid-gpu.mjs": [
+        "LIQUID_DYE_PIXELS",
+        "LIQUID_OUTPUT_PIXELS"
+      ],
+      "draw/paint-remote.mjs": [
+        "PAINT_BATCH_LIMIT",
+        "paintDigestMatches",
+        "RemotePaintSurface",
+        "RemotePaintBrush"
+      ],
+      "draw/paint-checkpoint.mjs": [
+        "PAINT_HISTORY_INTERVAL",
+        "PAINT_HISTORY_STROKES"
+      ],
+      "draw/water-video.mjs": [
+        "WATER_VIDEO_MAX_BYTES"
+      ],
+      "draw/agent-paint.mjs": [
+        "PAINT_REPLAY_MAX_BYTES",
+        "AGENT_PAINT_LIMITS",
+        "configurePaintRasterDecoder",
+        "validatePaintRaster",
+        "portablePaintPNG",
+        "AGENT_PAINT_GRAIN",
+        "AGENT_PAINT_WET",
+        "admitAgentStroke",
+        "agentPaintFrame",
+        "replayPaintPixels",
+        "usePaintRasterPort",
+        "encodePaintRaster"
+      ],
+      "draw/water-paths.mjs": [
+        "WATER_STROKE_SET_ID",
+        "WATER_LETTER_SETS"
+      ],
+      "draw/oil-gpu.mjs": [
+        "OilGpuStroke",
+        "createOilEngine"
+      ],
+      "draw/paint-gpu-wet.mjs": [
+        "wetSolverWGSL",
+        "warmWetPrograms",
+        "WetEngineGpu",
+        "WetSolverGpu"
+      ],
+      "draw/paint-gpu-flat.mjs": [
+        "FLAT_LANES",
+        "FLAT_RING",
+        "FLAT_PIECE_FLOATS",
+        "FlatRecorder",
+        "FLAT_WGSL",
+        "createFlatEngine"
+      ],
+      "draw/paint-gpu.mjs": [
+        "DAB",
+        "GPU_OPS",
+        "paintSoftwareAdapter",
+        "paintGpuShaderSource"
+      ],
+      "draw/water-gpu.mjs": [
+        "WATER_REFERENCE_TEXEL",
+        "waterPrecisionTest",
+        "waterPositionsWorst",
+        "waterPositionsExactOn"
+      ],
+      "draw/water-materials-k.mjs": [
+        "PAPER_KINDS",
+        "BRUSHES"
+      ],
+      "draw/water-paper-field.mjs": [
+        "paperField",
+        "paperTiled",
+        "paperTile",
+        "paperTileImage",
+        "paperTileListen",
+        "paperTileRequest"
+      ],
+      "draw/paint.mjs": [
+        "PAINT_SIZE_DEFAULTS",
+        "PAINT_DIP_MIN",
+        "PAINT_DIP_MAX",
+        "WET_SETTLE_CELLS",
+        "PAINT_INPUTS",
+        "PaintRng",
+        "rgbToHsv",
+        "hsvToRgb",
+        "rgbToSpectral",
+        "spectralToRgb",
+        "paintProbeCount",
+        "encodePNG"
+      ],
+      "draw/paper.mjs": [
+        "step",
+        "XFER_FRACTION",
+        "MAX_XFER_QUANTITY",
+        "EQUAL_PAINT_CUTOFF",
+        "brushTotals"
+      ],
+      "draw/paint-controls.mjs": [
+        "PAINT_SIZE_DEFAULTS"
+      ],
+      "draw/oil-material.mjs": [
+        "oilWeaveAt",
+        "oilVolumeOf",
+        "oilGrooveOf"
+      ],
+      "draw/paint-pigment.mjs": [
+        "writePaintKM"
+      ],
+      "draw/paint-mix.mjs": [
+        "MIX_STRENGTH",
+        "MIX_KEEP",
+        "MIX_DARKEN",
+        "MIX_CANCEL",
+        "MIX_CANCEL_TOP",
+        "MIX_OPPOSED_FROM",
+        "MIX_OPPOSED_TO",
+        "MIX_OPPOSED_MIN",
+        "MIX_WHEEL",
+        "MIX_RESCUE_FROM",
+        "MIX_RESCUE_TO",
+        "MIX_RESCUE_VALUE",
+        "MIX_RESCUE_NEUTRAL",
+        "hueToWheel",
+        "wheelToHue",
+        "linearToOklab",
+        "oklabToLinear",
+        "mixLab",
+        "mixColor",
+        "mixLinear",
+        "linearToHex"
+      ],
+      "draw/fit.mjs": [
+        "fitCandidates"
+      ],
+      "draw/liquid-sim.mjs": [
+        "liquidNoise",
+        "liquidDecay",
+        "liquidWave",
+        "liquidFold",
+        "LIQUID_STILL_SIDE",
+        "liquidSource",
+        "LiquidReference"
+      ],
+      "images/jxl-native.mjs": [
+        "readNativeJXL",
+        "jxlNativeTraits"
+      ],
+      "presets/ornaments.mjs": [
+        "borderSVG"
+      ],
+      "presets/presets.mjs": [
+        "passage"
+      ],
+      "notes/plain-icloud.mjs": [
+        "DEFAULT_ZONE_NAME",
+        "RECORD_TYPE",
+        "ICLOUD_READ_ONLY_TITLE",
+        "ICLOUD_READ_ONLY_LINE",
+        "CLOUDKIT_ASSET_MAX_BYTES"
+      ],
+      "notes/icloud-auth.mjs": [
+        "REVOKE_ENDPOINT",
+        "isAppleSignInUrl",
+        "resolveICloudRegistration",
+        "readICloudPostMessage"
+      ],
+      "notes/provider-http.mjs": [
+        "pinnedURL",
+        "untilAbort"
+      ],
+      "agent/kernel-text.mjs": [
+        "graphemeBoundary"
+      ],
+      "kit/ledger/transport.mjs": [
+        "applyBatch"
+      ],
+      "draw/watercolor-order.mjs": [
+        "WATERCOLOR_CARRIED",
+        "APPS_WATERCOLOR_FREE",
+        "WATERCOLOR_FREE"
+      ],
+      "draw/edit.mjs": [
+        "_rapierDrawReleaseAuthorPaint"
+      ],
+      "agent/markdown-headings.mjs": [
+        "_rapierSourcePassagesOf"
+      ],
+      "notes/personal.mjs": [
+        "canonicalPersonalJson",
+        "personalDigest",
+        "PERSONAL_SETTINGS_ASSET_MAX_BYTES",
+        "personalTick",
+        "admitPersonal",
+        "encodePersonalSettings"
+      ],
+      "draw/edit-core.mjs": [
+        "anchorsFor",
+        "replaceAnchors",
+        "_rapierDrawLocalShapeBBox"
+      ],
+      "draw/flowchart-layout.mjs": [
+        "findFeedbackArcSet",
+        "assignRanksNetworkSimplex"
+      ],
+      "draw/ornaments.mjs": [
+        "ORNAMENT_LIMITS"
+      ],
+      "draw/paint-history.mjs": [
+        "PAINT_REPLAY_MAX_BYTES"
+      ],
+      "draw/water-data.mjs": [
+        "WATER_TIME_MAX_SECONDS",
+        "WATER_HAND_SIZE_MAX"
+      ],
+      "draw/paint-limits.mjs": [
+        "WATER_GPU_MAX_BYTES"
+      ],
+      "draw/water-specialty.mjs": [
+        "waterFinishLight",
+        "WATER_FINISH_LIGHT"
+      ],
+      "draw/water-materials.mjs": [
+        "getPaper",
+        "getBrush",
+        "WATER_TIP_SIZE",
+        "PAPER_WGSL"
+      ],
+      "draw/water-color.mjs": [
+        "BASIS",
+        "WHITE",
+        "MIX_WHEEL",
+        "hueToWheel",
+        "wheelToHue",
+        "linearToOklab",
+        "oklabToLinear",
+        "mixLab",
+        "mixColor",
+        "mixLinear",
+        "linearToHex"
+      ],
+      "draw/backgrounds.mjs": [
+        "PAPERS",
+        "TEXTURES",
+        "GLYPH_STYLES",
+        "RAYS_FORMS",
+        "RAILS_FORMS",
+        "BACKGROUND_EASINGS",
+        "hexToOklab",
+        "oklabToRgb",
+        "invertColour"
+      ],
+      "draw/paper-field.mjs": [
+        "WATER_PAPER_MM",
+        "WATER_PAPER_SEED",
+        "WATER_PAPER_LEVELS",
+        "paperTiled",
+        "PAPER_TILE_MAX_BYTES",
+        "paperTileSize",
+        "paperTileColour",
+        "PAPER_TILE_VERSION"
+      ],
+      "draw/effects.mjs": [
+        "fillCopier"
+      ],
+      "draw/letters.mjs": [
+        "LETTER_LIMITS"
+      ],
+      "spec/md-comments.mjs": [
+        "commentBodyDigest"
+      ],
+      "packages/rapier-diff/index.mjs": [
+        "merge"
+      ],
+      "packages/rapier-diff/merge.mjs": [
+        "merge"
+      ],
+      "packages/rapier-diff/tokens.mjs": [
+        "SPACELESS"
+      ],
+      "kit/ledger/data.mjs": [
+        "documentBytes"
+      ],
+      "kit/ledger/source.mjs": [
+        "sourceText"
+      ],
+      "draw/font.mjs": [
+        "FONT_LIMITS",
+        "importFont",
+        "subsetFont"
+      ],
+      "draw/font-format.mjs": [
+        "fontChecksum",
+        "fontCompression"
+      ],
+      "images/header.mjs": [
+        "PICTURE_BYTES",
+        "JPEG_XL_LIMITS",
+        "JPEG_XL_PICTURE_LIMITS",
+        "codecError",
+        "byteView",
+        "boundedDimensions"
+      ],
+      "images/jxl/v7/metadata.mjs": [
+        "inspect",
+        "edit",
+        "sourceMetadata",
+        "placeholder",
+        "slice",
+        "stream"
+      ],
+      "images/jxl/v7/source-metadata.mjs": [
+        "sourceMetadata"
+      ],
+      "images/jxl/v7/inspect-edit.mjs": [
+        "inspect",
+        "edit"
+      ],
+      "images/jxl/v7/source-header.mjs": [
+        "isSourceHeader",
+        "inspectSource"
+      ],
+      "images/jxl/jfif.mjs": [
+        "ZIGZAG",
+        "jpegError",
+        "CERTIFIED_SCANS",
+        "profileSpace",
+        "namedEncoding",
+        "profileIntent",
+        "parseJPEG",
+        "parseJPEGSteps",
+        "admitScan",
+        "groupRows",
+        "openScanBands"
+      ],
+      "images/jxl/jpeg-color.mjs": [
+        "jpegYCbCr"
+      ],
+      "images/jxl/jpeg-tables.mjs": [
+        "ZIGZAG",
+        "jpegError"
+      ],
+      "images/jxl/v7/header-intent.mjs": [
+        "lossyProfileEncoding",
+        "sRGBWithIntent",
+        "withRenderingIntent",
+        "sourceColor"
+      ],
+      "images/jxl/jxl-size.mjs": [
+        "invalidJPEGData",
+        "requireJPEG",
+        "JxlBits",
+        "readSize"
+      ],
+      "images/jxl/png-chunks.mjs": [
+        "inflate",
+        "inflateRows",
+        "crc32",
+        "pngColourStatement",
+        "PNG_CHANNELS",
+        "pngWalk"
+      ],
+      "images/jxl/exif-orientation.mjs": [
+        "exifOrientation"
+      ],
+      "images/jxl/v7/container.mjs": [
+        "capture",
+        "read",
+        "write",
+        "inspect",
+        "repack",
+        "edit"
+      ],
+      "images/jxl/container-advanced.mjs": [
+        "readContainer",
+        "readContainerSteps",
+        "containerBoxHeader",
+        "inspectContainer",
+        "reframeContainer",
+        "frameIndexPayload",
+        "withFrameIndex",
+        "readFrameIndex",
+        "gainMapPayload",
+        "withGainMap",
+        "readGainMap"
+      ],
+      "images/jxl/container-read.mjs": [
+        "invalid",
+        "fourcc",
+        "record",
+        "uint",
+        "limit",
+        "boxLimit",
+        "bounded",
+        "byteArray",
+        "joinBytes",
+        "containerStart",
+        "containerNext",
+        "containerSignature",
+        "scanContainer",
+        "readContainer",
+        "readContainerSteps"
+      ],
+      "images/jxl/icc-write.mjs": [
+        "writeLength",
+        "lzICC",
+        "fastICC",
+        "prepareICC",
+        "prepareICCSteps",
+        "iccSpace",
+        "headerOf",
+        "writeImageHeader",
+        "withProfileHeader"
+      ],
+      "images/jxl/icc-transform.mjs": [
+        "P3_TRANSFORM",
+        "linearFromTransformPlanes",
+        "profileTransform",
+        "profileTransformSteps",
+        "linearSrgbProfile",
+        "encodingSpace",
+        "spaceTransform",
+        "profileFields",
+        "lutSamples"
+      ],
+      "images/jxl/color-transform.mjs": [
+        "linearFromTransformPlanes",
+        "P3_TRANSFORM",
+        "REC2020_TRANSFORM",
+        "adaptedTransform",
+        "ln",
+        "power",
+        "OPSIN",
+        "inverse",
+        "times",
+        "SRGB_CURVE"
+      ],
+      "images/jxl/xyb-space.mjs": [
+        "toLinearSrgb",
+        "matrixTimes",
+        "NAMED",
+        "BRADFORD",
+        "apply",
+        "xyz",
+        "rgbToXyz"
+      ],
+      "images/jxl/screen-lz77.mjs": [
+        "screenLZ77",
+        "screenResiduals",
+        "screenMatches",
+        "screenModel"
+      ],
+      "images/jxl/kernel-hooks.mjs": [
+        "kernelHooks",
+        "ensured",
+        "missing",
+        "holdEntropy",
+        "releaseEntropy",
+        "declined"
+      ],
+      "images/jxl/capture-wasm-error.mjs": [
+        "wasmRefused",
+        "wasmRequired"
+      ],
+      "images/jxl/modular.mjs": [
+        "setUiTinyTree",
+        "ZERO_PREDICTOR",
+        "AVERAGE_PREDICTOR",
+        "GRADIENT_PREDICTOR",
+        "PREDICTOR",
+        "MIN_RUN_SYMBOL",
+        "MIN_RUN_LENGTH",
+        "RUN_CONFIG",
+        "LZ77",
+        "RESIDUAL_CONFIG",
+        "ALPHABET",
+        "leaf",
+        "split",
+        "intervals",
+        "channelTree",
+        "treeDepth",
+        "writeTree",
+        "writeTransform",
+        "writeModularHeader",
+        "streamTree",
+        "writeChannelHistograms"
+      ],
+      "images/jxl/color-info.mjs": [
+        "inspectICC",
+        "prepareColorEncoding",
+        "prepareToneMapping"
+      ],
+      "images/jxl/metadata.mjs": [
+        "withMetadata",
+        "readMetadata",
+        "withCompressedMetadata",
+        "METADATA_DECODED_BYTES",
+        "readMetadataAsync"
+      ],
+      "images/jxl/brotli-dictionary.mjs": [
+        "brotliDictionary",
+        "prepareBrotliDictionary"
+      ],
+      "images/jxl/brotli-compress.mjs": [
+        "compressBrotli",
+        "compressBrotliSteps"
+      ],
+      "images/jxl/brotli-read.mjs": [
+        "INSERT_BITS",
+        "COPY_BITS",
+        "INSERT_GROUP",
+        "COPY_GROUP",
+        "INSERT_BASE",
+        "COPY_BASE",
+        "literalContext",
+        "brotliReader",
+        "decompressBrotli",
+        "decompressBrotliSteps"
+      ],
+      "images/jxl/host-memory.mjs": [
+        "hostMemory"
+      ],
+      "images/jxl/population-bits.mjs": [
+        "populationBits"
+      ],
+      "images/jxl/jpeg-kernels.mjs": [
+        "jpegKernels",
+        "compileJpegKernels",
+        "capJpegKernels",
+        "retireJpegKernels",
+        "releaseJpegKernels"
+      ],
+      "images/jxl/kernel-call.mjs": [
+        "U8",
+        "I8",
+        "U16",
+        "I16",
+        "U32",
+        "I32",
+        "F32",
+        "F64",
+        "U8C",
+        "align16",
+        "rows2d",
+        "rowsOut",
+        "lay",
+        "drainBits",
+        "into",
+        "both",
+        "rect",
+        "out",
+        "outUpTo",
+        "room",
+        "made",
+        "kernelCaller",
+        "BAND",
+        "partOut",
+        "bands",
+        "kernelCall"
+      ],
+      "images/jxl/prefix.mjs": [
+        "codeLengths",
+        "canonicalCodes",
+        "buildCode",
+        "priceCode",
+        "compactCode",
+        "priceCodeStats",
+        "prefixHeaderInfo",
+        "prefixCodeBits",
+        "writePrefixCode",
+        "prefixCodeHeaderBits",
+        "uintConfig",
+        "writeUintConfig",
+        "hybridToken",
+        "countToken",
+        "writeHybrid",
+        "smallCoding",
+        "setSmallCoding",
+        "setSmallMap",
+        "hasSmallMap",
+        "jobSmall",
+        "setJobSmall",
+        "priceContextMap",
+        "writeContextMap",
+        "writeCodedContextMap",
+        "writeHistograms",
+        "moveToFront"
+      ],
+      "images/jxl/jpeg-general-rows-bytes.mjs": [
+        "JPEG_GENERAL_ROWS"
+      ],
+      "images/jxl/jpeg-kernels-bytes.mjs": [
+        "JPEG_KERNELS"
+      ],
+      "images/jxl/kernel-runtime.mjs": [
+        "kernelsSupported",
+        "kernelModule",
+        "compileKernels",
+        "SH_ARGS",
+        "SH_LOG2",
+        "SH_SYM",
+        "SH_LOGLEN",
+        "SH_REPEATS",
+        "SH_FREQS",
+        "SH_SCRATCH",
+        "SH_BEST",
+        "SHAPE_END",
+        "kernelInstance",
+        "kernelFlat",
+        "arenaHolder",
+        "dropHolder",
+        "takeArena",
+        "heldExports",
+        "ARENA_FLOOR",
+        "markArena",
+        "ARENA_LIMIT",
+        "arenaEnd",
+        "allocArena",
+        "allocArenaTo",
+        "arenaHandle",
+        "allocPlaneTrio",
+        "setArenaBusy",
+        "retireKernels",
+        "shrinkSharedKernels",
+        "growMemory",
+        "growArena",
+        "tryGrowArena"
+      ],
+      "images/jxl/wasm-modules.mjs": [
+        "provideWasm",
+        "configureModules",
+        "seedModules",
+        "suppliedWasm",
+        "hasWasmModule",
+        "UNPROVIDED",
+        "wasmFailure",
+        "compileWasm"
+      ],
+      "images/jxl/wasm-text.mjs": [
+        "KEY",
+        "storedWasmByte",
+        "storedWasmText"
+      ],
+      "images/jxl/kernels-bytes.mjs": [
+        "SIMD_PROBE"
+      ],
+      "images/jxl/call-scope.mjs": [
+        "withinCall",
+        "withinPicture",
+        "dropTransientPools",
+        "dropPreRebuildPools",
+        "deferRetirement",
+        "withArenaLease"
+      ],
+      "images/jxl/memory-device.mjs": [
+        "WHOLE",
+        "BAND_PIXELS",
+        "COMPACT_WHOLE",
+        "largePhoto",
+        "BANDED_LIMITS",
+        "bandRows",
+        "WHOLE_BYTES",
+        "wholeBudget",
+        "RETAINED_BYTES",
+        "BANDED_BYTES",
+        "ONE_PLANE_BYTES",
+        "BAND_CACHE_BYTES",
+        "retainsWhole",
+        "uploadCacheBudget",
+        "keepsSplitTokens",
+        "nodeMemoryBudget",
+        "smallHost",
+        "coldRealm",
+        "bandRetainCap",
+        "smallHostCountsOn",
+        "smallHostCounts",
+        "smallHostRoom",
+        "admitSmallHost"
+      ],
+      "images/jxl/v7/edit-changes.mjs": [
+        "METADATA",
+        "FRAMING",
+        "BOUNDS",
+        "admitEdit"
+      ],
+      "images/jxl/progressive-slice.mjs": [
+        "placeholder",
+        "slice"
+      ],
+      "images/jxl/vardct-transforms.mjs": [
+        "NAMES",
+        "WIDTHS",
+        "HEIGHTS",
+        "TABLES",
+        "TRANSFORMS"
+      ],
+      "images/jxl/decode-icc-admission.mjs": [
+        "iccProfileLimit",
+        "admitDecodedICC",
+        "admitDecodedICCSteps"
+      ],
+      "images/jxl/v7/bytes.mjs": [
+        "typedName",
+        "typedFields",
+        "arrayBufferBytes",
+        "liveView",
+        "encodedByteLength",
+        "admitSignature",
+        "copyBytes"
+      ],
+      "images/jxl/container-stream.mjs": [
+        "containerChunks",
+        "withContainer",
+        "streamContainer"
+      ],
+      "images/jxl/framing.mjs": [
+        "BLEND_MODES",
+        "readImageSize",
+        "codestreamLevel",
+        "readImageHeader",
+        "codestreamOf",
+        "readFrames",
+        "readStill",
+        "copyBits",
+        "writeStillImageHeader",
+        "writeStillFrame",
+        "writeLFFrameHeader",
+        "writeAnimatedImageHeader",
+        "writeAnimatedFrame",
+        "writeRetimedHeader",
+        "writeRetimedFrame",
+        "metadataKey",
+        "compositionMetadataKey",
+        "frameStarts"
+      ],
+      "images/jxl/frame.mjs": [
+        "GROUP_DIM",
+        "DC_GROUP_DIM",
+        "GROUP_TOKENS",
+        "writeSizeHeader",
+        "writeHeaderFields",
+        "fullFrame",
+        "writeModularFrameHeader",
+        "writeFrameHeaderEnd",
+        "varDCTSectionCount",
+        "writeTOC",
+        "groupLayout",
+        "groupRect",
+        "groupPass",
+        "addCounts",
+        "finishSections",
+        "assembleCodestream",
+        "codestreamFromParts",
+        "assembleByteSections"
+      ],
+      "images/jxl/v7/inspect.mjs": [
+        "firstFrameNoise",
+        "boundedHeader",
+        "boundedHeaderSteps",
+        "headerSource"
+      ],
+      "images/jxl/decode-header.mjs": [
+        "power2",
+        "overLimit",
+        "readDecodeFrameHeader",
+        "readDecodeTOC"
+      ],
+      "images/jxl/v7/header-fields.mjs": [
+        "publicFrameFields",
+        "publicDecoded"
+      ],
+      "images/jxl/decode-icc.mjs": [
+        "context",
+        "readICCSteps",
+        "decodeICC",
+        "decodeICCSteps"
+      ],
+      "images/jxl/icc-profile.mjs": [
+        "inspectICC",
+        "inspectICCSteps",
+        "predictICCPlan",
+        "predictICCPart",
+        "predictICC",
+        "iccContextOf"
+      ],
+      "images/jxl/decode-entropy.mjs": [
+        "readPrefixSymbol",
+        "readPrefixCode",
+        "readUintConfig",
+        "readContextMap",
+        "readEntropyModelSteps",
+        "entropyStream",
+        "modelSizes",
+        "writeModel",
+        "windowBytes",
+        "writeBlock",
+        "streamSizes",
+        "STREAM_BLOCK_BYTES",
+        "HISTORY_BYTES",
+        "syncStream",
+        "readPermutation"
+      ],
+      "images/jxl/decode-tables.mjs": [
+        "float16Bits",
+        "QUANT_FIELD_MAX",
+        "COEFF_FREQ_CONTEXT",
+        "COEFF_NUM_NONZERO_CONTEXT",
+        "reverseAlias"
+      ],
+      "images/jxl/bits.mjs": [
+        "LITTLE_ENDIAN",
+        "BitWriter",
+        "complete",
+        "scaled",
+        "packSigned",
+        "floorLog2",
+        "float16Bits",
+        "FRAME_SIZE"
+      ],
+      "images/jxl/container.mjs": [
+        "EXIF",
+        "XML",
+        "JUMBF",
+        "boxHeader",
+        "fileHeader",
+        "boxWords",
+        "boxCursor",
+        "nextBox",
+        "endBoxes",
+        "boxes",
+        "containerBoxesSteps",
+        "withJPEGReconstruction",
+        "jpegReconstruction",
+        "jpegReconstructionSteps"
+      ],
+      "images/jxl/step-journal.mjs": [
+        "SAVED",
+        "JOURNAL",
+        "JOURNAL_FILE",
+        "JOIN",
+        "FACTS",
+        "journalFact",
+        "journalRequest",
+        "journalNext",
+        "journalJoin",
+        "journalTool",
+        "journalDone",
+        "journaling",
+        "hasActiveJournal",
+        "journalInputScope",
+        "plainJournal",
+        "unit",
+        "PASSED",
+        "carried",
+        "stage",
+        "journalProtocol",
+        "journaled",
+        "Unread",
+        "readAll",
+        "readEach",
+        "lazySource",
+        "lazyValue",
+        "unread",
+        "tiledBytes",
+        "unreadPath",
+        "joinedBytes",
+        "sliceBytes",
+        "encodeValue",
+        "decodeValue"
+      ],
+      "images/jxl/decode-bits.mjs": [
+        "TRUNCATED",
+        "requireSize",
+        "uint32View"
+      ],
+      "images/jxl/v7/options-table.mjs": [
+        "KIND_FN",
+        "KIND_BOOL",
+        "KIND_SIGNAL",
+        "KIND_ENUM",
+        "KIND_INT",
+        "KIND_NUM",
+        "KIND_REFUSE",
+        "FN_RULE",
+        "BOOL_RULE",
+        "SIGNAL_RULE",
+        "POS_INT_RULE",
+        "POS_SAFE_RULE",
+        "NONNEG_INT_RULE",
+        "READ_AS_RULE",
+        "READ_AS_DOOR_RULE",
+        "WEBGPU_RULE",
+        "WEBGPU_CONFIG_RULE",
+        "FULL_MODULE_WORDS",
+        "EFFORT_9_RULE",
+        "EFFORT_RAPIER_RULE",
+        "EFFORT_10_RULE",
+        "QUALITY_RULE",
+        "FINITE_RULE",
+        "MAX_ERROR_RULE",
+        "ENCODE_TABLE",
+        "ENCODE_FEATURES_TABLE",
+        "ENCODE_DOOR_TABLE",
+        "CAPTURE_TABLE",
+        "CAPTURE_RECTS_TABLE",
+        "CAPTURE_DOOR_TABLE",
+        "VARIANT_OUTPUT_TABLE",
+        "SMALLER_TABLE",
+        "CODEC_CONFIG_TABLE",
+        "INPLACE_QUEUE_TABLE",
+        "HELPER_TABLE",
+        "DECODE_TABLE",
+        "admitUnknown",
+        "admitTable"
+      ],
+      "images/jxl/v7/primitives.mjs": [
+        "abortError",
+        "PIXELS",
+        "filePassed",
+        "unknownOption",
+        "unreadInput",
+        "preparedAlone",
+        "lostBlank",
+        "LOST",
+        "gpuDrawn",
+        "proveRead",
+        "isBlob",
+        "plainView",
+        "plainCopy",
+        "isCaller",
+        "callers",
+        "check",
+        "blobHead",
+        "blobBytes",
+        "abortable",
+        "progressOf",
+        "object",
+        "OPTION_SYMBOLS",
+        "optionSymbol",
+        "rejectOptionSymbols",
+        "snapshotArray",
+        "dimensions",
+        "JPEG_ELSEWHERE",
+        "NO_JPEG",
+        "pixelLimit",
+        "bytes",
+        "webgpuSetting",
+        "admitKeys",
+        "callHooks",
+        "bounded",
+        "admitGifStructure",
+        "isGifMime",
+        "isGifTaggedOrMagic"
+      ],
+      "images/jxl/admit.mjs": [
+        "fault",
+        "LIMITS",
+        "FRAMES",
+        "checkInteger",
+        "admitOptions",
+        "admitEdge",
+        "admitStillFrames",
+        "admitFrameCount",
+        "admitPixels",
+        "admitOutputSize",
+        "answer",
+        "guard",
+        "job",
+        "admitPhotoFilter"
+      ],
+      "images/jxl/fault.mjs": [
+        "abortError",
+        "abortReason",
+        "hostShort",
+        "captureRefused"
+      ],
+      "images/jxl/color-signal.mjs": [
+        "signalSpace",
+        "signalFields",
+        "exactSignal",
+        "isSignal"
+      ],
+      "images/jxl/v7/node-floor.mjs": [
+        "oldNode"
+      ],
+      "agent/will.mjs": [
+        "terminatorWidth"
+      ],
+      "spec/html-blocks.mjs": [
+        "HTML_ELEMENTS"
+      ]
+    },
+    "unreadModules": [
+      "images/jxl/color-signal.mjs",
+      "images/jxl/step-journal.mjs",
+      "images/jxl/frame.mjs",
+      "images/jxl/framing.mjs",
+      "images/jxl/container-stream.mjs",
+      "images/jxl/decode-icc-admission.mjs",
+      "images/jxl/vardct-transforms.mjs",
+      "images/jxl/progressive-slice.mjs",
+      "images/jxl/v7/edit-changes.mjs",
+      "images/jxl/jpeg-kernels-bytes.mjs",
+      "images/jxl/jpeg-general-rows-bytes.mjs",
+      "images/jxl/prefix.mjs",
+      "images/jxl/kernel-call.mjs",
+      "images/jxl/population-bits.mjs",
+      "images/jxl/host-memory.mjs",
+      "images/jxl/brotli-compress.mjs",
+      "images/jxl/brotli-dictionary.mjs",
+      "images/jxl/color-info.mjs",
+      "images/jxl/modular.mjs",
+      "images/jxl/capture-wasm-error.mjs",
+      "images/jxl/kernel-hooks.mjs",
+      "images/jxl/screen-lz77.mjs",
+      "images/jxl/xyb-space.mjs",
+      "images/jxl/color-transform.mjs",
+      "images/jxl/icc-transform.mjs",
+      "images/jxl/icc-write.mjs",
+      "images/jxl/container-read.mjs",
+      "images/jxl/container-advanced.mjs",
+      "images/jxl/v7/container.mjs",
+      "images/jxl/exif-orientation.mjs",
+      "images/jxl/png-chunks.mjs",
+      "images/jxl/jxl-size.mjs",
+      "images/jxl/v7/header-intent.mjs",
+      "images/jxl/jpeg-tables.mjs",
+      "images/jxl/jpeg-color.mjs",
+      "images/jxl/jfif.mjs",
+      "images/jxl/v7/source-header.mjs",
+      "images/jxl/v7/inspect-edit.mjs",
+      "images/jxl/v7/source-metadata.mjs",
+      "packages/rapier-diff/merge.mjs",
+      "version.mjs",
+      "agent/openai-host.mjs",
+      "images/jxl/jpeg-kernels.mjs",
+      "images/jxl/metadata.mjs",
+      "images/jxl/kernel-runtime.mjs",
+      "images/jxl/brotli-read.mjs",
+      "images/jxl/brotli-dictionary-word.mjs",
+      "images/jxl/memory-device.mjs",
+      "images/jxl/call-scope.mjs",
+      "images/jxl/kernels-bytes.mjs",
+      "images/jxl/wasm-modules.mjs",
+      "images/jxl/brotli-transforms.mjs",
+      "images/jxl/wasm-text.mjs",
+      "images/jxl/build-version.mjs",
+      "images/jxl/wasm-interfaces.mjs"
+    ],
+    "jxl": {
+      "version": "9.1.0",
+      "source": "5fc5218c081db6a5ded3d32bbb70acc3dd7f57e9bc9d3b92080fdc9995421055",
+      "page": {
+        "jpeg.mjs": {
+          "bytes": 739967,
+          "sha256": "f38b5c6d910ccbd50c522f481415e415e0ef22f2d274f1424af9c2f38f362308"
+        },
+        "rapier.mjs": {
+          "bytes": 1865520,
+          "sha256": "68950127066998d45b66bcd428f5be00ee964294aa44ff9f5a2e4e162ba21872"
+        },
+        "jpeg.browser.mjs": {
+          "bytes": 30821,
+          "sha256": "309c1ded0a9ef77b9f7cfe020c4e28cf79d0623d3f43865e43459c938672bcaf"
+        },
+        "rapier.browser.mjs": {
+          "bytes": 52201,
+          "sha256": "d5af1dae0d8a9cd9c293362c546f053d633d719c37ace544a6b78e054ea0452f"
+        }
+      },
+      "parts": {
+        "jxlcomplete": {
+          "decode.mjs": {
+            "bytes": 447102,
+            "sha256": "507a2654dc7021b5c18a5f6f16c1a2df11c0af8d4cfd384835c80be943ef8467"
+          },
+          "animation.mjs": {
+            "bytes": 2301722,
+            "sha256": "92c4f0c2cd5d913450260ddfea487bbdeb7aa55dc64daf85dd1be1d59484b726"
+          },
+          "decode.browser.mjs": {
+            "bytes": 31962,
+            "sha256": "f2b6d923e93e08fd9a81be0adf447cc05331a813485669f08979d88f60a9d94f"
+          },
+          "animation.browser.mjs": {
+            "bytes": 77159,
+            "sha256": "af6e8aca5c29ac689e3d2f666f19eb79da643af2c1cb57f963c35edb4895cd86"
+          },
+          "hdr.mjs": {
+            "bytes": 38911,
+            "sha256": "8536b5e706d1eac3b17448c0b030a067f1d772a7ba086f114b2b00d685a73717"
+          }
+        },
+        "jxlmax": {
+          "max.mjs": {
+            "bytes": 2485357,
+            "sha256": "d6a8ce7167bfc6a33e128f723f746930133f61a319de713dcb06cae9f41ca3dd"
+          },
+          "max.browser.mjs": {
+            "bytes": 62403,
+            "sha256": "0020fba2bd2df1c5b363f62bb40e9d48ced260a9b254fec4c9b8eaa9002ee351"
+          }
+        }
+      }
+    },
+    "builtAt": "2026-12-19T18:12:20.463Z",
+    "node": "v22.23.5",
+    "mode": "release",
+    "packing": "zopfli",
+    "codecs": [
+      "gzip",
+      "brotli"
+    ],
+    "brotli": {
+      "quality": 11,
+      "mode": "text",
+      "lgwin": 22,
+      "dictionary": false
+    },
+    "canonical": false
+  },
+  "manifest": "dist/watercolor/manifest.json",
+  "unchecked": []
+}

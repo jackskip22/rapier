@@ -1,0 +1,41 @@
+# Rapier's own shrinker rules, loaded by AGP from the main keepRules source directory.
+# Billing's telemetry transport (com.google.android.datatransport, with its Firebase encoders) is not in this app: the
+# owner's law for the shell is nothing it does not strictly need, Rapier has no telemetry, and the app holds no
+# INTERNET to carry any. Billing 9.1.0 builds its logger (zzdt) inside a catch-everything block (zzdr), so the missing
+# classes are a caught error and its logging is simply off. R8 is told not to refuse the references.
+-dontwarn com.google.android.datatransport.**
+
+# Room's own rule (room-runtime 2.5.0, WorkManager's transitive need) keeps a RoomDatabase subclass by name but not its
+# constructor; under the full-mode shrinker (AGP 9's optimization) the constructor goes, and Room opens the class by
+# reflection at process start (WorkManager's database through the startup provider): the release build died before
+# its first frame on the owner's phone (3 October 2026). The gate below the dex scan proves the constructor stays.
+-keepclassmembers class * extends androidx.room.RoomDatabase { <init>(); }
+
+# WorkManager opens the persisted input-merger class name when executing work. Its consumer rule keeps the class
+# alone; full-mode R8 otherwise removes both built-in constructors, so the plug-in pack's extraction cannot run.
+-keepclassmembers class * extends androidx.work.InputMerger { public <init>(); }
+
+# WorkManager 2.9.1's own consumer rules (build.gradle.kts ignores them from work-runtime), carried here unchanged but for
+# !abstract: WorkerFactory instantiates a worker class by its persisted name, so every concrete worker keeps its
+# constructor (Play's ExtractionWorker and WorkManager's own), and the abstract CoroutineWorker, which nothing can
+# instantiate, no longer keeps its coroutine machinery (A1, 20 October).
+-keep class * extends androidx.work.Worker
+-keep class * extends androidx.work.InputMerger
+-keep public !abstract class * extends androidx.work.ListenableWorker {
+    public <init>(...);
+}
+-keep class androidx.work.WorkerParameters
+
+# WebView resolves @JavascriptInterface methods by name across the JavaScript bridge (LockedDraftsPort).
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# Strip compiler-generated Kotlin null-check parameter-name strings and SourceFile metadata in release DEX.
+-renamesourcefileattribute ""
+-assumenosideeffects class kotlin.jvm.internal.Intrinsics {
+    public static void checkNotNullParameter(java.lang.Object, java.lang.String);
+    public static void checkNotNullExpressionValue(java.lang.Object, java.lang.String);
+    public static void checkExpressionValueIsNotNull(java.lang.Object, java.lang.String);
+    public static void checkReturnedValueIsNotNull(java.lang.Object, java.lang.String);
+}

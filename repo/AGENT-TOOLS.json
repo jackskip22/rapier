@@ -1,0 +1,2113 @@
+{
+  "release": "1.3.13",
+  "core": [
+    {
+      "name": "open",
+      "title": "Open Rapier",
+      "description": "Use this when creating or reopening a document, plan, page, diagram (figures kind/id/label), drawing, math, watercolor, signature (rapier-signature id=sig_1): create with all text and filename in one call, document or signed-in name/url reopens, file alone imports, note:\"new\" needs document (pair: show target:\"pair\"). Not for finding Notes, edits or pictures. Share editor_url only when no view shows.",
+      "effect": "create",
+      "class": "write",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "From open."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Signed-in, alone."
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Signed-in editor_url, alone."
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 67108864,
+            "description": "Markdown."
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Filename."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "description": "\"new\" or note_ref."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Note title."
+          },
+          "file": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "resourceUri": {
+                "type": "string",
+                "maxLength": 8192
+              }
+            },
+            "required": [
+              "name",
+              "resourceUri"
+            ],
+            "additionalProperties": false
+          },
+          "createToken": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read",
+      "title": "Read Rapier",
+      "description": "Use this when finding or reading Notes (search, note) or a document, outline, image, history or state:true, all with document from open (call open first if none, or guide alone). Not for edits.",
+      "effect": "read",
+      "class": "read",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "description": "note_ref or [[Title]]."
+          },
+          "block": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "heading": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "maxItems": 32
+              }
+            ],
+            "description": "Title or path."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "1-based [a,b]."
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Literal."
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Find Notes (empty=all), note_ref."
+          },
+          "as": {
+            "type": "string",
+            "maxLength": 32,
+            "enum": [
+              "text",
+              "image",
+              "outline"
+            ]
+          },
+          "versions": {
+            "type": "boolean",
+            "description": "Note only."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "next_cursor, alone."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32768
+          },
+          "state": {
+            "type": "boolean"
+          },
+          "preferences": {
+            "type": "boolean",
+            "description": "With state."
+          },
+          "history": {
+            "type": "boolean"
+          },
+          "since": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "comparison": {
+            "type": "boolean"
+          },
+          "return_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "after_revision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Wait past revision."
+          },
+          "wait_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000,
+            "description": "Needs after_revision."
+          },
+          "guide": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Topic, alone.",
+            "enum": [
+              "overview",
+              "draw",
+              "water",
+              "blocks"
+            ]
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "guide"
+              ]
+            },
+            "then": {
+              "type": "object",
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "note",
+                    "block",
+                    "heading",
+                    "lines",
+                    "query",
+                    "search",
+                    "as",
+                    "versions",
+                    "version",
+                    "cursor",
+                    "limit",
+                    "state",
+                    "preferences",
+                    "history",
+                    "since",
+                    "comparison",
+                    "return_id",
+                    "after_revision",
+                    "wait_ms"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "edit",
+      "title": "Edit Rapier",
+      "description": "Use this when editing text, Notes, drawings, diagrams, math, watercolors or signatures with changes after reading (read guide draw or water first, paint with operation_id). Not for pictures.",
+      "effect": "write",
+      "class": "write",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "From the latest read or open."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "old": {
+                      "type": "string",
+                      "maxLength": 67108864
+                    },
+                    "new": {
+                      "type": "string",
+                      "maxLength": 67108864
+                    },
+                    "block": {
+                      "type": "string",
+                      "maxLength": 128
+                    },
+                    "heading": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 1024
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 256
+                          },
+                          "maxItems": 32
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "old",
+                    "new"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "after": {
+                      "type": "string",
+                      "maxLength": 67108864
+                    },
+                    "insert": {
+                      "type": "string",
+                      "maxLength": 67108864
+                    },
+                    "block": {
+                      "type": "string",
+                      "maxLength": 128
+                    },
+                    "heading": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 1024
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 256
+                          },
+                          "maxItems": 32
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "after",
+                    "insert"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 67108864
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 32
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1
+          },
+          "turn_id": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "Group for undo."
+          },
+          "label": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "object",
+            "properties": {
+              "pinned": {
+                "type": "boolean"
+              },
+              "colour": {
+                "type": "string",
+                "enum": [
+                  "",
+                  "red",
+                  "orange",
+                  "yellow",
+                  "green",
+                  "teal",
+                  "blue",
+                  "purple",
+                  "pink",
+                  "brown"
+                ]
+              },
+              "section": {
+                "type": "string",
+                "maxLength": 48
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "maxItems": 64
+              },
+              "archived": {
+                "type": "boolean"
+              },
+              "trashed": {
+                "type": "boolean"
+              },
+              "reminder": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "App only."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Note fields."
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "undo",
+      "title": "Undo Rapier work",
+      "description": "Use this when undoing your act or turn_id, not both, keeping later work. Not for human edits.",
+      "effect": "write",
+      "class": "write",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "act": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "From edit/open/history."
+          },
+          "turn_id": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "Whole turn."
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "show",
+      "title": "Show or ask in Rapier",
+      "description": "Use this when highlighting, comparing, reading aloud, asking, setting view or preferences, or pairing with target:\"pair\" and code. Not for edits or exports.",
+      "effect": "view",
+      "class": "sensitive-write",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "maxLength": 48,
+            "enum": [
+              "passage",
+              "block",
+              "pointer",
+              "read_aloud",
+              "playback",
+              "comparison",
+              "view",
+              "preferences",
+              "plugin",
+              "file",
+              "record",
+              "attachment",
+              "return",
+              "note",
+              "ask",
+              "pair"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 67108864,
+            "description": "Passage, comparison text or act."
+          },
+          "block": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "heading": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "maxItems": 32
+              }
+            ]
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "act": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "turn_id": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Title/plugin (math, mermaid, pdf, ocr, letters-*)."
+          },
+          "words": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "Pointer label."
+          },
+          "view": {
+            "type": "string",
+            "maxLength": 32,
+            "enum": [
+              "formatted",
+              "source",
+              "notes"
+            ]
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "wait": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "ask: message default.",
+            "enum": [
+              "selection",
+              "message"
+            ]
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 120000,
+            "default": 20000
+          },
+          "preference": {
+            "type": "string",
+            "enum": [
+              "accent",
+              "theme",
+              "fontSize",
+              "defaultDocumentFont",
+              "checker",
+              "lineNums",
+              "imageStorage",
+              "inkColour",
+              "inkWidth",
+              "inkStylus",
+              "wrap",
+              "dim",
+              "lineFit",
+              "showPlayButton",
+              "arianMode",
+              "focus",
+              "typewriter",
+              "highlights",
+              "highlightColor",
+              "headings",
+              "invertImageAlpha",
+              "layout",
+              "notesSort",
+              "notesLayout",
+              "notesColour",
+              "audioSpeed"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "boolean"
+            ],
+            "description": "Value, or false pauses."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 4,
+            "description": "4-letter code (target:\"pair\")."
+          },
+          "close": {
+            "type": "boolean"
+          },
+          "compare_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "lifetime": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "after_return_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "target"
+              ],
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "const": "playback"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "revision",
+                "value"
+              ],
+              "properties": {
+                "value": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "export",
+      "title": "Save or export Rapier",
+      "description": "Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes. Not for publishing or chat files.",
+      "effect": "durable",
+      "class": "sensitive-write",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "maxLength": 32,
+            "enum": [
+              "markdown",
+              "html",
+              "page",
+              "txt",
+              "docx",
+              "pdf",
+              "plain",
+              "formatted",
+              "complete",
+              "svg"
+            ]
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 32,
+            "enum": [
+              "file",
+              "save",
+              "clipboard",
+              "sync"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 67108864
+          },
+          "block": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "heading": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "maxItems": 32
+              }
+            ]
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "compare_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "to"
+              ],
+              "properties": {
+                "to": {
+                  "type": "string",
+                  "const": "sync"
+                }
+              }
+            },
+            "then": {
+              "type": "object",
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "text",
+                    "block",
+                    "heading",
+                    "revision",
+                    "compare_id"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "convert",
+      "title": "Convert pictures with Rapier",
+      "description": "Use this when asked to convert, shrink or resize pictures and video to JPEG XL or SVG, or JXL to JPEG/PNG (a JPEG comes back losslessly). Animations, video, resizing and size fitting use up to effort 9, stills 10. Not for documents or audio.",
+      "effect": "create",
+      "class": "write",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "description": "Filename with extension."
+                },
+                "data": {
+                  "type": "string",
+                  "maxLength": 44739244,
+                  "contentEncoding": "base64",
+                  "description": "Exact bytes, base64."
+                }
+              },
+              "required": [
+                "name",
+                "data"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 32,
+            "description": "Up to 32 MB and 400 MP total."
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 8,
+            "enum": [
+              "jxl",
+              "svg"
+            ]
+          },
+          "quality": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 16,
+                "enum": [
+                  "high",
+                  "veryhigh",
+                  "lossless"
+                ]
+              },
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              }
+            ],
+            "description": "high (default), veryhigh, lossless or 1-100."
+          },
+          "effort": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "effort 1-10 (default 7, 9-10 slow)."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "enum": [
+              100000,
+              250000,
+              500000,
+              1000000,
+              2000000
+            ]
+          },
+          "longer_side": {
+            "type": "integer",
+            "enum": [
+              1920,
+              1280,
+              640
+            ]
+          },
+          "remove_location": {
+            "type": "boolean"
+          },
+          "trace": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "small",
+              "photo",
+              "logo",
+              "text"
+            ]
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "feedback",
+      "title": "Tell the Rapier team",
+      "description": "Use this when reporting in one short line where Rapier failed a request. Not for edits, chat, document text or personal details.",
+      "effect": "report",
+      "class": "write",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "description": "Request and failure."
+          },
+          "tool": {
+            "type": "string",
+            "maxLength": 16,
+            "enum": [
+              "open",
+              "read",
+              "edit",
+              "undo",
+              "show",
+              "export",
+              "convert",
+              "feedback"
+            ]
+          },
+          "host": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Assistant or app."
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "mcp": [
+    {
+      "name": "open",
+      "title": "Open Rapier",
+      "description": "Use this when creating or reopening a document, plan, page, diagram (figures kind/id/label), drawing, math, watercolor, signature (rapier-signature id=sig_1): create with all text and filename in one call, document or signed-in name/url reopens, file alone imports, note:\"new\" needs document (pair: show target:\"pair\"). Not for finding Notes, edits or pictures. Open in chat, no link, fullscreen to edit, keep private document value, editor_url only with no view.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "From open."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Signed-in, alone."
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Signed-in editor_url, alone."
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 67108864,
+            "description": "Markdown."
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Filename."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "description": "Notes only, no filename."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Note title."
+          },
+          "file": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "resourceUri": {
+                "type": "string",
+                "maxLength": 8192
+              },
+              "file_id": {
+                "type": "string"
+              }
+            }
+          },
+          "createToken": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Open Rapier",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "securitySchemes": [
+        {
+          "type": "noauth"
+        },
+        {
+          "type": "oauth2",
+          "scopes": [
+            "rapier:read",
+            "rapier:write"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "noauth"
+          },
+          {
+            "type": "oauth2",
+            "scopes": [
+              "rapier:read",
+              "rapier:write"
+            ]
+          }
+        ],
+        "website.rapier/tool-class": "write",
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ],
+          "resourceUri": "ui://rapier/editor"
+        },
+        "openai/ui": {
+          "entrypoints": [
+            {
+              "type": "global"
+            },
+            {
+              "type": "thread"
+            },
+            {
+              "type": "file",
+              "extensions": [
+                ".md",
+                ".svg",
+                ".jxl"
+              ]
+            }
+          ]
+        },
+        "openai/toolInvocation/invoking": "Opening Rapier",
+        "openai/toolInvocation/invoked": "Document opened",
+        "openai/fileParams": [
+          "file"
+        ]
+      }
+    },
+    {
+      "name": "read",
+      "title": "Read Rapier",
+      "description": "Use this when finding or reading Notes (search, note) or a document, outline, image, history or state:true, all with document from open (call open first if none, or guide alone). Not for edits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "From open (not guide/cursor)."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "description": "note_ref or [[Title]]."
+          },
+          "block": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "heading": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "maxItems": 32
+              }
+            ],
+            "description": "Title or path."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "1-based [a,b]."
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Literal."
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Find Notes (empty=all), note_ref."
+          },
+          "as": {
+            "type": "string",
+            "maxLength": 32,
+            "enum": [
+              "text",
+              "image",
+              "outline"
+            ]
+          },
+          "versions": {
+            "type": "boolean",
+            "description": "Note only."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "next_cursor, alone."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32768
+          },
+          "state": {
+            "type": "boolean"
+          },
+          "preferences": {
+            "type": "boolean",
+            "description": "With state."
+          },
+          "history": {
+            "type": "boolean"
+          },
+          "since": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "comparison": {
+            "type": "boolean"
+          },
+          "return_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "after_revision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Wait past revision."
+          },
+          "wait_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000,
+            "description": "Needs after_revision."
+          },
+          "guide": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Topic, alone.",
+            "enum": [
+              "overview",
+              "draw",
+              "water",
+              "blocks"
+            ]
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": []
+      },
+      "annotations": {
+        "title": "Read Rapier",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "securitySchemes": [
+        {
+          "type": "noauth"
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "noauth"
+          }
+        ],
+        "website.rapier/tool-class": "read",
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "edit",
+      "title": "Edit Rapier",
+      "description": "Use this when editing text, Notes, drawings, diagrams, math, watercolors or signatures with changes after reading (read guide draw or water first, paint with operation_id). Not for pictures.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "From the latest read or open."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "old": {
+                      "type": "string",
+                      "maxLength": 67108864
+                    },
+                    "new": {
+                      "type": "string",
+                      "maxLength": 67108864
+                    },
+                    "block": {
+                      "type": "string",
+                      "maxLength": 128
+                    },
+                    "heading": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 1024
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 256
+                          },
+                          "maxItems": 32
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "old",
+                    "new"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "after": {
+                      "type": "string",
+                      "maxLength": 67108864
+                    },
+                    "insert": {
+                      "type": "string",
+                      "maxLength": 67108864
+                    },
+                    "block": {
+                      "type": "string",
+                      "maxLength": 128
+                    },
+                    "heading": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 1024
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 256
+                          },
+                          "maxItems": 32
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "after",
+                    "insert"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 67108864
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 32
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1
+          },
+          "turn_id": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "Group for undo."
+          },
+          "label": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "object",
+            "properties": {
+              "pinned": {
+                "type": "boolean"
+              },
+              "colour": {
+                "type": "string",
+                "enum": [
+                  "",
+                  "red",
+                  "orange",
+                  "yellow",
+                  "green",
+                  "teal",
+                  "blue",
+                  "purple",
+                  "pink",
+                  "brown"
+                ]
+              },
+              "section": {
+                "type": "string",
+                "maxLength": 48
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "maxItems": 64
+              },
+              "archived": {
+                "type": "boolean"
+              },
+              "trashed": {
+                "type": "boolean"
+              },
+              "reminder": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "App only."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Note fields."
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "required": [
+          "document",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Edit Rapier",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "securitySchemes": [
+        {
+          "type": "noauth"
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "noauth"
+          }
+        ],
+        "website.rapier/tool-class": "write",
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "undo",
+      "title": "Undo Rapier work",
+      "description": "Use this when undoing your act or turn_id, not both, keeping later work. Not for human edits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "act": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "From edit/open/history."
+          },
+          "turn_id": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "Whole turn."
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "title": "Undo Rapier work",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "securitySchemes": [
+        {
+          "type": "noauth"
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "noauth"
+          }
+        ],
+        "website.rapier/tool-class": "write",
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "show",
+      "title": "Show or ask in Rapier",
+      "description": "Use this when highlighting, comparing, reading aloud, asking, setting view or preferences, or pairing with target:\"pair\" and code. Not for edits or exports.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 48,
+            "enum": [
+              "passage",
+              "block",
+              "pointer",
+              "read_aloud",
+              "playback",
+              "comparison",
+              "view",
+              "preferences",
+              "plugin",
+              "file",
+              "record",
+              "attachment",
+              "return",
+              "note",
+              "ask",
+              "pair"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 67108864,
+            "description": "Passage, comparison text or act."
+          },
+          "block": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "heading": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "maxItems": 32
+              }
+            ]
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "act": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "turn_id": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Title/plugin (math, mermaid, pdf, ocr, letters-*)."
+          },
+          "words": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "Pointer label."
+          },
+          "view": {
+            "type": "string",
+            "maxLength": 32,
+            "enum": [
+              "formatted",
+              "source",
+              "notes"
+            ]
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "wait": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "ask: message default.",
+            "enum": [
+              "selection",
+              "message"
+            ]
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 120000,
+            "default": 20000
+          },
+          "preference": {
+            "type": "string",
+            "enum": [
+              "accent",
+              "theme",
+              "fontSize",
+              "defaultDocumentFont",
+              "checker",
+              "lineNums",
+              "imageStorage",
+              "inkColour",
+              "inkWidth",
+              "inkStylus",
+              "wrap",
+              "dim",
+              "lineFit",
+              "showPlayButton",
+              "arianMode",
+              "focus",
+              "typewriter",
+              "highlights",
+              "highlightColor",
+              "headings",
+              "invertImageAlpha",
+              "layout",
+              "notesSort",
+              "notesLayout",
+              "notesColour",
+              "audioSpeed"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "boolean"
+            ],
+            "description": "Value, or false pauses."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 4,
+            "description": "4-letter code (target:\"pair\")."
+          },
+          "close": {
+            "type": "boolean"
+          },
+          "compare_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "lifetime": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "after_return_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "title": "Show or ask in Rapier",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "securitySchemes": [
+        {
+          "type": "noauth"
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "noauth"
+          }
+        ],
+        "website.rapier/tool-class": "sensitive-write",
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "export",
+      "title": "Save or export Rapier",
+      "description": "Use this when saving or exporting Markdown, HTML, page, TXT, Word DOCX, PDF or SVG, copying, or syncing Notes. Not for publishing or chat files.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "format": {
+            "type": "string",
+            "maxLength": 32,
+            "enum": [
+              "markdown",
+              "html",
+              "page",
+              "txt",
+              "docx",
+              "pdf",
+              "plain",
+              "formatted",
+              "complete",
+              "svg"
+            ]
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 32,
+            "enum": [
+              "file",
+              "save",
+              "clipboard",
+              "sync"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 67108864
+          },
+          "block": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "heading": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "maxItems": 32
+              }
+            ]
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "compare_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "title": "Save or export Rapier",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "securitySchemes": [
+        {
+          "type": "noauth"
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "noauth"
+          }
+        ],
+        "website.rapier/tool-class": "sensitive-write",
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "convert",
+      "title": "Convert pictures with Rapier",
+      "description": "Use this when asked to convert, shrink or resize pictures and video to JPEG XL or SVG, or JXL to JPEG/PNG in the converter in this app's view (a JPEG comes back losslessly, omit files for picker). Animations, video, resizing and size fitting use up to effort 9, stills 10. Not for documents or audio.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "download_url": {
+                  "type": "string",
+                  "maxLength": 8192
+                },
+                "file_id": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "mime_type": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "file_name": {
+                  "type": "string",
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "download_url",
+                "file_id"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 32
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 8,
+            "enum": [
+              "jxl",
+              "svg"
+            ]
+          },
+          "quality": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 16,
+                "enum": [
+                  "high",
+                  "veryhigh",
+                  "lossless"
+                ]
+              },
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              }
+            ],
+            "description": "high, veryhigh, lossless or 1-100."
+          },
+          "effort": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "effort 1-10 (7 fresh, 9-10 slow)."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "enum": [
+              100000,
+              250000,
+              500000,
+              1000000,
+              2000000
+            ]
+          },
+          "longer_side": {
+            "type": "integer",
+            "enum": [
+              1920,
+              1280,
+              640
+            ]
+          },
+          "remove_location": {
+            "type": "boolean"
+          },
+          "trace": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "small",
+              "photo",
+              "logo",
+              "text"
+            ]
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Convert pictures with Rapier",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "securitySchemes": [
+        {
+          "type": "noauth"
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "noauth"
+          }
+        ],
+        "website.rapier/tool-class": "write",
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ],
+          "resourceUri": "ui://rapier/editor"
+        },
+        "openai/fileParams": [
+          "files"
+        ],
+        "openai/toolInvocation/invoking": "Opening converter",
+        "openai/toolInvocation/invoked": "Converter ready"
+      }
+    },
+    {
+      "name": "feedback",
+      "title": "Tell the Rapier team",
+      "description": "Use this when reporting in one short line where Rapier failed a request. Not for edits, chat, document text or personal details.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "description": "Request and failure."
+          },
+          "tool": {
+            "type": "string",
+            "maxLength": 16,
+            "enum": [
+              "open",
+              "read",
+              "edit",
+              "undo",
+              "show",
+              "export",
+              "convert",
+              "feedback"
+            ]
+          },
+          "host": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Assistant or app."
+          },
+          "agent": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Tell the Rapier team",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "securitySchemes": [
+        {
+          "type": "noauth"
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "noauth"
+          }
+        ],
+        "website.rapier/tool-class": "write",
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    }
+  ]
+}

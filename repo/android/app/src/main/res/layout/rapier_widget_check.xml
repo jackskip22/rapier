@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_gap" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:paddingBottom="8dp">
+    <LinearLayout android:id="@+id/widget_check_row" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:minHeight="48dp" android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:id="@+id/widget_box" android:layout_width="48dp" android:layout_height="48dp"
+            android:padding="12dp" android:src="@drawable/ic_widget_tick" android:background="@color/widget_ink" />
+        <TextView android:id="@+id/widget_check_text" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:paddingEnd="12dp" android:paddingStart="12dp" android:paddingTop="6dp" android:paddingBottom="6dp"
+            android:textSize="14sp" android:fontFamily="@font/geist" android:maxLines="3" android:ellipsize="end" android:textColor="@color/widget_ink" />
+    </LinearLayout>
+</FrameLayout>

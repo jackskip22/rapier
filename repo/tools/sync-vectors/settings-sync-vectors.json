@@ -1,0 +1,354 @@
+{
+  "file": ".rapier-settings.json",
+  "version": 1,
+  "clockCases": [
+    {
+      "id": "empty-shelf-uses-wall-time",
+      "seen": [],
+      "now": 1759654800000,
+      "expectedN": 1759654800000
+    },
+    {
+      "id": "wall-time-ahead-of-seen",
+      "seen": [
+        1759654800000,
+        1759654800005
+      ],
+      "now": 1759741200000,
+      "expectedN": 1759741200000
+    },
+    {
+      "id": "seen-ahead-of-wall-time-advances-monotonically",
+      "seen": [
+        1759741200000,
+        1759741200009
+      ],
+      "now": 1759654800000,
+      "expectedN": 1759741200010
+    },
+    {
+      "id": "same-millisecond-increments-by-one",
+      "seen": [
+        1759654800000
+      ],
+      "now": 1759654800000,
+      "expectedN": 1759654800001
+    }
+  ],
+  "mergeAndCodecCases": [
+    {
+      "id": "v02-later-choice-wins-over-higher-writer",
+      "writerLocal": "ffffffffffffffffffffffffffffffff",
+      "local": {
+        "blobs": {},
+        "records": {
+          "preference/accent": {
+            "by": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "n": 1759654800000,
+            "value": "#12A594"
+          },
+          "drawing/nib": {
+            "by": "ffffffffffffffffffffffffffffffff",
+            "n": 1759654800002,
+            "value": "12"
+          },
+          "preference/theme": {
+            "by": "ffffffffffffffffffffffffffffffff",
+            "n": 1759654800003,
+            "value": "dark"
+          }
+        },
+        "version": 1
+      },
+      "remote": {
+        "blobs": {},
+        "records": {
+          "preference/accent": {
+            "by": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "n": 1759654800000,
+            "value": "#12A594"
+          },
+          "preference/theme": {
+            "by": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "n": 1759741200000,
+            "value": "light"
+          }
+        },
+        "version": 1
+      },
+      "expectedJson": "{\"blobs\":{},\"records\":{\"drawing/nib\":{\"by\":\"ffffffffffffffffffffffffffffffff\",\"n\":1759654800002,\"value\":\"12\"},\"preference/accent\":{\"by\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"n\":1759654800000,\"value\":\"#12A594\"},\"preference/theme\":{\"by\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"n\":1759741200000,\"value\":\"light\"}},\"version\":1}",
+      "expectedSha256": "b0da88cb5d875d56910ed2391c731a1772665a3190165d96cbbf11789ec2efcb",
+      "expectedLocalLedger": [
+        {
+          "key": "preference/theme",
+          "value": "dark",
+          "by": "ffffffffffffffffffffffffffffffff",
+          "n": 1759654800003,
+          "over": {
+            "by": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "n": 1759741200000
+          }
+        }
+      ]
+    },
+    {
+      "id": "v03-tie-break-writer-order",
+      "writerLocal": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "local": {
+        "blobs": {},
+        "records": {
+          "preference/theme": {
+            "by": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "n": 1759654800000,
+            "value": "light"
+          }
+        },
+        "version": 1
+      },
+      "remote": {
+        "blobs": {},
+        "records": {
+          "preference/theme": {
+            "by": "ffffffffffffffffffffffffffffffff",
+            "n": 1759654800000,
+            "value": "dark"
+          }
+        },
+        "version": 1
+      },
+      "expectedJson": "{\"blobs\":{},\"records\":{\"preference/theme\":{\"by\":\"ffffffffffffffffffffffffffffffff\",\"n\":1759654800000,\"value\":\"dark\"}},\"version\":1}",
+      "expectedSha256": "ca6f60c496d61949f26ebe96e890e965bbacfbac11b41e31276929c8082c67f8",
+      "expectedLocalLedger": [
+        {
+          "key": "preference/theme",
+          "value": "light",
+          "by": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "n": 1759654800000,
+          "over": {
+            "by": "ffffffffffffffffffffffffffffffff",
+            "n": 1759654800000
+          }
+        }
+      ]
+    },
+    {
+      "id": "v04-restore-wins-and-leaves-ledger",
+      "writerLocal": "ffffffffffffffffffffffffffffffff",
+      "nowAtRestore": 1759827600000,
+      "beforeRestore": {
+        "blobs": {},
+        "records": {
+          "drawing/nib": {
+            "by": "ffffffffffffffffffffffffffffffff",
+            "n": 1759654800002,
+            "value": "12"
+          },
+          "preference/accent": {
+            "by": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "n": 1759654800000,
+            "value": "#12A594"
+          },
+          "preference/theme": {
+            "by": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "n": 1759741200000,
+            "value": "light"
+          }
+        },
+        "version": 1
+      },
+      "restoreEntry": {
+        "key": "preference/theme",
+        "value": "dark",
+        "by": "ffffffffffffffffffffffffffffffff",
+        "n": 1759654800003,
+        "over": {
+          "by": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "n": 1759741200000
+        }
+      },
+      "expectedJson": "{\"blobs\":{},\"records\":{\"drawing/nib\":{\"by\":\"ffffffffffffffffffffffffffffffff\",\"n\":1759654800002,\"value\":\"12\"},\"preference/accent\":{\"by\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"n\":1759654800000,\"value\":\"#12A594\"},\"preference/theme\":{\"by\":\"ffffffffffffffffffffffffffffffff\",\"n\":1759827600000,\"value\":\"dark\"}},\"version\":1}",
+      "expectedSha256": "1212e2343e970280fdfd1cf400a75b42f24c477d2904fd4e5dbea5bcfee05457"
+    },
+    {
+      "id": "v05-device-only-exclusions",
+      "inputWithDeviceKeys": {
+        "blobs": {},
+        "records": {
+          "preference/fontSize": {
+            "by": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "n": 1759741200000,
+            "value": "xl"
+          },
+          "preference/readOnly": {
+            "by": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "n": 1759741200000,
+            "value": true
+          },
+          "preference/theme": {
+            "by": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "n": 1759654800000,
+            "value": "dark"
+          }
+        },
+        "version": 1
+      },
+      "expectedJson": "{\"blobs\":{},\"records\":{\"preference/theme\":{\"by\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":1759654800000,\"value\":\"dark\"}},\"version\":1}",
+      "expectedSha256": "25ed934612c93357ced5500706bf2c104673fdda9b13dae96b54a239baff1849"
+    },
+    {
+      "id": "v06-plugin-wish-and-local-decline",
+      "declinedLocally": [
+        "mermaid"
+      ],
+      "doc": {
+        "blobs": {},
+        "records": {
+          "plugin/math": {
+            "by": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "n": 1759654800000,
+            "value": true
+          },
+          "plugin/mermaid": {
+            "by": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "n": 1759654800001,
+            "value": true
+          }
+        },
+        "version": 1
+      },
+      "expectedJson": "{\"blobs\":{},\"records\":{\"plugin/math\":{\"by\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":1759654800000,\"value\":true},\"plugin/mermaid\":{\"by\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":1759654800001,\"value\":true}},\"version\":1}",
+      "expectedSha256": "6d0af208ff8ddc3ff7d1fec9d8004bdb4be140c2d5fc238b0fdd92bcc6be3283",
+      "expectedActiveWishes": [
+        "math"
+      ],
+      "expectedWireWishes": [
+        "math",
+        "mermaid"
+      ]
+    },
+    {
+      "id": "v07-single-side-keys-preserved",
+      "webDoc": {
+        "blobs": {},
+        "records": {
+          "preference/androidOfferShown": {
+            "by": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "n": 1759654800000,
+            "value": true
+          },
+          "drawing/exportDialect": {
+            "by": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "n": 1759654800001,
+            "value": "1"
+          },
+          "preference/theme": {
+            "by": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "n": 1759654800002,
+            "value": "light"
+          },
+          "web/readerLayout": {
+            "by": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "n": 1759654800005,
+            "value": {
+              "label": "café — 日本語",
+              "columns": 2
+            }
+          }
+        },
+        "version": 1
+      },
+      "androidDoc": {
+        "blobs": {},
+        "records": {
+          "preference/focus": {
+            "by": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "n": 1759654800002,
+            "value": "paragraph"
+          },
+          "android/waterPalettes": {
+            "by": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "n": 1759654800003,
+            "value": {
+              "version": 1,
+              "slots": [
+                {
+                  "pigments": [
+                    1,
+                    4
+                  ],
+                  "name": "ochre / ultramarine"
+                }
+              ]
+            }
+          },
+          "preference/typewriter": {
+            "by": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "n": 1759654800004,
+            "value": true
+          },
+          "preference/theme": {
+            "by": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "n": 1759741200000,
+            "value": "dark"
+          }
+        },
+        "version": 1
+      },
+      "expectedJson": "{\"blobs\":{},\"records\":{\"android/waterPalettes\":{\"by\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":1759654800003,\"value\":{\"slots\":[{\"name\":\"ochre / ultramarine\",\"pigments\":[1,4]}],\"version\":1}},\"drawing/exportDialect\":{\"by\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":1759654800001,\"value\":\"1\"},\"preference/androidOfferShown\":{\"by\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":1759654800000,\"value\":true},\"preference/focus\":{\"by\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":1759654800002,\"value\":\"paragraph\"},\"preference/theme\":{\"by\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":1759741200000,\"value\":\"dark\"},\"preference/typewriter\":{\"by\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":1759654800004,\"value\":true},\"web/readerLayout\":{\"by\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":1759654800005,\"value\":{\"columns\":2,\"label\":\"café — 日本語\"}}},\"version\":1}",
+      "expectedSha256": "b84ca329f2f86f3655fcec471a00f4576c41b3657e6291acef31f9168d18fb59"
+    },
+    {
+      "id": "v08-asset-blob-digest-and-tombstone",
+      "assetKey": "brush/own/private",
+      "assetBody": {
+        "id": "own/private",
+        "myb": {
+          "settings": {
+            "opacity": 0.85
+          },
+          "version": 3
+        },
+        "name": "Private brush",
+        "notes": "my tuning"
+      },
+      "assetContentSha256": "b0ca157c3dcf51abcd0f9e089ef75ae444648b33ce3a636c7fc36b9645aa82ef",
+      "expectedAssetJson": "{\"blobs\":{\"b0ca157c3dcf51abcd0f9e089ef75ae444648b33ce3a636c7fc36b9645aa82ef\":{\"id\":\"own/private\",\"myb\":{\"settings\":{\"opacity\":0.85},\"version\":3},\"name\":\"Private brush\",\"notes\":\"my tuning\"}},\"records\":{\"brush/own/private\":{\"by\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":1759654800000,\"value\":{\"content\":\"b0ca157c3dcf51abcd0f9e089ef75ae444648b33ce3a636c7fc36b9645aa82ef\"}}},\"version\":1}",
+      "expectedAssetSha256": "2f100b219b2b76ad8a69b36ae8c523d133d7d60ce87813872b06c65c6a10c115",
+      "tombstoneRemote": {
+        "blobs": {},
+        "records": {
+          "brush/own/private": {
+            "by": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "n": 1759741200000,
+            "value": null
+          }
+        },
+        "version": 1
+      },
+      "expectedTombstoneJson": "{\"blobs\":{},\"records\":{\"brush/own/private\":{\"by\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":1759741200000,\"value\":null}},\"version\":1}",
+      "expectedTombstoneSha256": "3757fd14028df38f757d358f6591c08484d3223260ae19d558816fb1366e475a"
+    }
+  ],
+  "refusalCases": [
+    {
+      "id": "newer-version-2",
+      "rawJson": "{\"blobs\":{},\"records\":{},\"version\":2}",
+      "expectedCode": "newer"
+    },
+    {
+      "id": "credential-key-refused",
+      "rawJson": "{\"blobs\":{},\"records\":{\"credential/token\":{\"by\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":1,\"value\":\"secret\"}},\"version\":1}",
+      "expectedCode": "unreadable"
+    },
+    {
+      "id": "malformed-preset-key-refused",
+      "rawJson": "{\"blobs\":{},\"records\":{\"preset/bad\":{\"by\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":1,\"value\":null}},\"version\":1}",
+      "expectedCode": "unreadable"
+    },
+    {
+      "id": "tampered-asset-blob-refused",
+      "rawJson": "{\"blobs\":{\"b0ca157c3dcf51abcd0f9e089ef75ae444648b33ce3a636c7fc36b9645aa82ef\":{\"id\":\"own/private\",\"myb\":{\"settings\":{\"opacity\":0.85},\"version\":3},\"name\":\"Private brush\",\"notes\":\"tampered\"}},\"records\":{\"brush/own/private\":{\"by\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":1759654800000,\"value\":{\"content\":\"b0ca157c3dcf51abcd0f9e089ef75ae444648b33ce3a636c7fc36b9645aa82ef\"}}},\"version\":1}",
+      "expectedCode": "unreadable"
+    }
+  ]
+}

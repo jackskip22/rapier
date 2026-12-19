@@ -1,0 +1,20 @@
+{
+  "title": "Store rename with exact agreed bytes moves the local note and its card entry",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "remoteEdits": [
+    {
+      "op": "remove",
+      "path": "Old.md"
+    },
+    {
+      "op": "put",
+      "path": "Renamed.md"
+    }
+  ],
+  "expected": {
+    "state": "synced",
+    "attention": [],
+    "conflictCopies": []
+  }
+}

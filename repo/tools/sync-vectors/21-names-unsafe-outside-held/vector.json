@@ -1,0 +1,58 @@
+{
+  "title": "Outside dotfiles and reserved Windows names hold with authority and block inferred root deletion",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "remoteEdits": [
+    {
+      "op": "remove",
+      "path": "Kept.md"
+    },
+    {
+      "op": "put",
+      "path": "New.md"
+    },
+    {
+      "op": "put",
+      "path": ".outside.md",
+      "text": "dotfile"
+    },
+    {
+      "op": "put",
+      "path": "CON.md",
+      "text": "reserved"
+    },
+    {
+      "op": "put",
+      "path": "attachments/.hidden.png",
+      "text": "hidden"
+    }
+  ],
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": ".outside.md",
+        "reason": "authority"
+      },
+      {
+        "name": "CON.md",
+        "reason": "authority"
+      },
+      {
+        "name": "attachments/.hidden.png",
+        "reason": "authority"
+      }
+    ],
+    "conflictCopies": [],
+    "remoteExtra": {
+      ".outside.md": "dotfile",
+      "CON.md": "reserved",
+      "attachments/.hidden.png": "hidden"
+    },
+    "untouchedRemote": [
+      ".outside.md",
+      "CON.md",
+      "attachments/.hidden.png"
+    ]
+  }
+}

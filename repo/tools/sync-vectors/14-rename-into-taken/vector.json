@@ -1,0 +1,28 @@
+{
+  "title": "Local rename into a destination occupied on the store holds with taken without overwriting either note",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "rename",
+      "from": "Draft.md",
+      "to": "Target.md"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": "Target.md"
+    }
+  ],
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "Target.md",
+        "reason": "taken"
+      }
+    ],
+    "conflictCopies": []
+  }
+}

@@ -1,0 +1,264 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>rapier-diff — Choose what changes</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600&family=Geist+Mono:wght@400&display=swap">
+<style>
+:root{font-family:Geist,Arial,sans-serif;color-scheme:light;--page:#fff;--ink:#161616;--muted:#666;--surface:#f3f3f1;--line:#d7d7d2;--add:#ddf4e0;--add-ink:#185327;--del:#f9e1df;--del-ink:#84352f;background:var(--page);color:var(--ink)}
+:root[data-theme=dark]{--page:#111;--ink:#eee;--muted:#aaa;--surface:#20201e;--line:#41413d;--add:#153c23;--add-ink:#b6eac3;--del:#49211f;--del-ink:#f1bbb6;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0}main{max-width:1440px;margin:auto;padding:56px 32px 80px}header{margin-bottom:32px}h1{margin:0;font-size:clamp(38px,6vw,72px);letter-spacing:-.06em;font-weight:600;line-height:1}header p{font-size:18px;margin:18px 0 0;color:var(--muted)}h2{font-size:20px;margin:0;font-weight:600;letter-spacing:-.025em}p{line-height:1.5}button,select,textarea{font:inherit;border-radius:0;color:inherit}button,select{min-height:44px;border:0;background:var(--surface);padding:10px 15px;font:12px/1.2 "Geist Mono",Consolas,monospace;letter-spacing:.04em}button{cursor:pointer}button.primary{background:var(--ink);color:var(--page)}button:disabled{opacity:.55;cursor:wait}button:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid currentColor;outline-offset:3px}.inputs{display:grid;grid-template-columns:1fr 1fr;gap:20px}.label{display:block;margin-bottom:10px;font:11px/1.3 "Geist Mono",Consolas,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}textarea{width:100%;height:220px;resize:vertical;background:var(--surface);border:0;padding:18px;font:14px/1.65 "Geist Mono",Consolas,monospace;tab-size:2}.controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:16px 0 32px}.controls label{display:flex;align-items:center;gap:6px}.controls .mode-label{font:11px "Geist Mono",Consolas,monospace;text-transform:uppercase;letter-spacing:.06em;padding:0 4px}.status{min-height:20px;font-size:13px;color:var(--muted);margin:0 0 24px}.results{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}article{min-width:0}article .meta{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:11px 0 16px;font:11px/1.4 "Geist Mono",Consolas,monospace;color:var(--muted)}.result{background:var(--surface);min-height:280px;max-height:650px;overflow:auto;padding:20px;white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.8 Geist,Arial,sans-serif;tab-size:2}.results.code .result{font:13px/1.7 "Geist Mono",Consolas,monospace}.result del{background:var(--del);color:var(--del-ink);text-decoration:line-through;text-decoration-thickness:1px}.result ins{background:var(--add);color:var(--add-ink);text-decoration:none}.result del.format{display:none}.result ins.format{background:transparent;color:var(--muted)}.result .move{border-bottom:2px solid currentColor}.legend{display:flex;flex-wrap:wrap;gap:18px;font-size:12px;color:var(--muted);margin:20px 0 0}.legend span{display:flex;align-items:center;gap:7px}.legend i{width:12px;height:12px;display:inline-block}.legend .removed{background:var(--del)}.legend .inserted{background:var(--add)}.measurements{margin-top:64px}.measurements p{font-size:14px;color:var(--muted);max-width:780px}.table-wrap{overflow:auto;margin-top:24px}table{border-collapse:collapse;width:100%;min-width:550px;text-align:left;font:12px/1.5 "Geist Mono",Consolas,monospace}th{font-weight:400;color:var(--muted)}th,td{padding:15px 16px 15px 0;border-bottom:2px solid var(--line);white-space:nowrap}td:first-child{font-family:Geist,Arial,sans-serif;font-size:14px;font-weight:600}a{color:inherit;text-underline-offset:4px}.note{font-size:12px!important}footer{margin-top:48px;font-size:13px;color:var(--muted)}footer a{margin-right:20px}
+
+table{min-width:0}td small{display:block;font:11px/1.6 "Geist Mono",Consolas,monospace;font-weight:400;color:var(--muted)}.table-title{margin:32px 0 0;font-size:14px!important;color:var(--ink)!important}
+@media(max-width:760px){main{padding:32px 20px 48px}header{margin-bottom:26px}header p{font-size:16px}.inputs{grid-template-columns:1fr;gap:18px}textarea{height:180px;font-size:13px;padding:14px}.controls{gap:6px;margin-bottom:20px}.controls label{flex-basis:100%;margin-bottom:2px}.controls select{flex:1}.results{grid-template-columns:1fr;gap:32px}.result{min-height:160px;max-height:440px;padding:16px}.measurements{margin-top:44px}.status{margin-bottom:22px}.results article .meta{margin:8px 0 12px}table{font-size:11px}th,td{padding:12px 8px 12px 0}td:first-child{font-size:13px}}
+
+.topline{display:flex;align-items:center;justify-content:space-between;gap:24px;margin-bottom:30px}.wordmark{font-size:15px;font-weight:600;letter-spacing:-.02em}.theme{background:transparent;padding-right:0;color:var(--muted)}.interactions{margin:0 0 64px}.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:24px 0 28px}.tabs button{text-align:left;line-height:1.6}.tabs button[aria-pressed=true],.choice button[aria-pressed=true]{background:var(--ink);color:var(--page)}.experiment-heading{font-size:27px;letter-spacing:-.04em;line-height:1.15}.description{max-width:760px;color:var(--muted);font-size:16px;line-height:1.6;margin:14px 0 24px}.workbench{display:grid;grid-template-columns:280px minmax(0,1fr);gap:36px;align-items:start}.choice-controls{display:grid;gap:24px}.control-title{font-size:15px;font-weight:600;margin:0 0 8px}.control-note,.choice-note{font-size:13px;line-height:1.6;color:var(--muted);margin:0 0 12px}.choice{display:flex;gap:6px}.choice button{flex:1;min-width:0;font-size:10px;padding:12px 8px;line-height:1.5}.chosen{background:var(--surface)}.chosen-bar{display:flex;justify-content:space-between;gap:20px;padding:16px 24px;font:11px/1.5 "Geist Mono",Consolas,monospace;color:var(--muted)}.document{padding:20px 36px 36px;overflow-wrap:anywhere;font-size:17px;line-height:1.6}.document h1{font-size:30px;line-height:1.2;letter-spacing:-.035em;margin:0 0 24px}.document h2{font-size:22px;margin:28px 0 10px;letter-spacing:-.025em}.document p{margin:0 0 16px}.document p:last-child{margin-bottom:0}.destination{margin:0 36px 30px;padding:16px;background:var(--page);font:12px/1.7 "Geist Mono",Consolas,monospace;overflow-wrap:anywhere}.destination strong{display:block;color:var(--del-ink);margin-bottom:6px}.inspector{margin-top:20px}.inspector summary{font-size:13px;color:var(--muted);padding:10px 0;cursor:pointer}.inspector pre{margin:0;background:var(--surface);padding:18px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 "Geist Mono",Consolas,monospace}.source-pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}.source-pair h3,.ledger-title{font:11px/1.5 "Geist Mono",Consolas,monospace;color:var(--muted);margin:16px 0 8px;text-transform:uppercase}.history-range{width:100%;accent-color:var(--ink);margin:10px 0 18px}.history-label{font:12px/1.5 "Geist Mono",Consolas,monospace;color:var(--muted)}.history-log{font-size:12px;line-height:1.6;color:var(--muted);padding-left:18px}.history-log .future{opacity:.4}.net-count{font-size:38px;line-height:1;letter-spacing:-.05em;margin:0 0 10px}.compare-heading{margin-bottom:24px}.compare-heading p{font-size:15px;color:var(--muted)}.choice-status{margin:0;font-size:13px;color:var(--muted)}
+@media(max-width:760px){.topline{margin-bottom:24px}.interactions{margin-bottom:48px}.tabs{grid-template-columns:1fr 1fr;margin:22px 0;gap:6px}.tabs button{font-size:10px;padding:12px}.experiment-heading{font-size:23px}.description{font-size:14px;margin-bottom:22px}.workbench{grid-template-columns:1fr;gap:24px}.choice-controls{grid-template-columns:1fr 1fr;gap:16px}.choice-controls.single{grid-template-columns:1fr}.choice{flex-direction:column}.choice button{font-size:11px}.control-title{font-size:14px}.control-note{font-size:12px;min-height:38px}.choice-note{grid-column:1/-1;margin:0}.chosen-bar{padding:14px 20px;gap:12px;font-size:10px}.document{padding:14px 22px 28px;font-size:16px}.document h1{font-size:27px}.document h2{font-size:21px}.destination{margin:0 22px 24px;font-size:11px;padding:14px}.source-pair{grid-template-columns:1fr}.inspector pre{font-size:11px}.history-log{grid-column:1/-1}.net-count{font-size:34px}}
+.review{margin:0 0 72px}.review-heading{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:24px}.review-heading p{margin:8px 0 0;color:var(--muted)}.review-heading button[aria-pressed=true]{background:var(--ink);color:var(--page)}.review-page{max-width:860px;font-size:16px;line-height:1.6}.review-page pre{white-space:pre-wrap;overflow-wrap:anywhere}.review-page code{font-family:"Geist Mono",Consolas,monospace;font-size:.9em}.review-page table{border-collapse:collapse}.review-page th,.review-page td{padding:4px 16px 4px 0;text-align:left}.review-page h1{font-size:30px;line-height:1.2}.review-page h1,.review-page h2,.review-page h3{letter-spacing:-.02em}.review-page .source{margin:0;padding:20px;background:var(--surface);font:13px/1.7 "Geist Mono",Consolas,monospace}.review-page .source del{background:var(--del);color:var(--del-ink)}.review-page .source ins{background:var(--add);color:var(--add-ink);text-decoration:none}
+</style>
+<main>
+<div class="topline"><span class="wordmark">rapier-diff</span><button class="theme" id="theme" type="button">DARK</button></div>
+<header><h1>Choose what changes.</h1><p>Read the current document. Restore one thing without losing the rest.</p></header>
+<section class="interactions" aria-label="Choose changes">
+<nav class="tabs" aria-label="Examples of changes">
+<button type="button" data-experiment="rename" aria-pressed="true">01 · ONE CONCERN<br>MANY PLACES</button>
+<button type="button" data-experiment="move" aria-pressed="false">02 · MOVE<br>AND WORDING</button>
+<button type="button" data-experiment="history" aria-pressed="false">03 · WHAT<br>REMAINS</button>
+<button type="button" data-experiment="target" aria-pressed="false">04 · A HIDDEN<br>DESTINATION</button>
+</nav>
+<h2 class="experiment-heading" id="experiment-title">One concern, many places</h2>
+<p class="description" id="experiment-description">A heading and its links stay together. The budget is a separate choice.</p>
+<div class="workbench"><aside class="choice-controls" id="choice-controls" aria-label="Change choices"></aside><div>
+<div class="chosen"><div class="chosen-bar"><span>YOUR CHOSEN DOCUMENT</span><span id="choice-caption"></span></div><article class="document" id="chosen-document"></article><div id="choice-effect"></div></div>
+<p class="choice-status" id="choice-status" role="status" aria-live="polite">Loading the document parser…</p>
+<details class="inspector"><summary>Inspect exact source and edit ownership</summary><div class="source-pair"><div><h3>Before</h3><pre id="choice-before"></pre></div><div><h3>After</h3><pre id="choice-after"></pre></div></div><h3 class="ledger-title">Chosen source</h3><pre id="choice-source"></pre><h3 class="ledger-title">Edits and changes for Before → After</h3><pre id="choice-ledger"></pre></details>
+</div></div>
+</section>
+<section class="review" aria-label="Review in blocks">
+<div class="review-heading"><div><h2>Read the change</h2><p>A Markdown file reviewed rendered: unchanged blocks fold, changed blocks show whole.</p></div><button type="button" id="review-view" aria-pressed="false">SOURCE</button></div>
+<div class="review-page" id="review-page"></div>
+</section>
+<div class="compare-heading"><h2>Compare your own texts</h2><p>Run rapier-diff, jsdiff and diff-match-patch on the same source.</p></div>
+<section class="inputs" aria-label="Texts to compare">
+<label><span class="label">Before</span><textarea id="before" spellcheck="false" aria-label="Before text"></textarea></label>
+<label><span class="label">After</span><textarea id="after" spellcheck="false" aria-label="After text"></textarea></label>
+</section>
+<div class="controls">
+<label><span class="mode-label">Read as</span><select id="mode" aria-label="Comparison mode"><option value="auto">Auto</option><option value="prose">Prose</option><option value="code">Code</option><option value="acorn">Code + Acorn</option></select></label>
+<button class="primary" id="compare">COMPARE</button><button id="swap">SWAP</button><button id="example">EXAMPLE</button>
+</div>
+<p class="status" id="status" role="status" aria-live="polite">Loading the comparisons…</p>
+<section class="results" id="results" aria-label="Comparison results">
+<article><h2>rapier-diff</h2><div class="meta"><span id="rapier-time">—</span><span id="rapier-count">—</span></div><div class="result" id="rapier-result" aria-label="rapier-diff result"></div></article>
+<article><h2>jsdiff</h2><div class="meta"><span id="jsdiff-time">—</span><span id="jsdiff-count">—</span></div><div class="result" id="jsdiff-result" aria-label="jsdiff result"></div></article>
+<article><h2>diff-match-patch</h2><div class="meta"><span id="dmp-time">—</span><span id="dmp-count">—</span></div><div class="result" id="dmp-result" aria-label="diff-match-patch result"></div></article>
+</section>
+<div class="legend"><span><i class="removed"></i>Removed</span><span><i class="inserted"></i>Added</span><span>Proved formatting stays quiet in rapier-diff.</span></div>
+<section class="measurements">
+<h2>Measured on real revisions</h2>
+<p>15 document revision pairs and 16 code revision pairs in six languages. Revision bytes are pinned by source hashes. Every comparison reconstructs both original texts.</p>
+<div class="table-wrap"><table><thead><tr><th>Engine</th><th>Gzip<br>bytes</th><th>Docs<br>ms</th><th>Code<br>ms</th></tr></thead><tbody>
+<tr><td>rapier-diff</td><td data-measure="rapier-size">10,142</td><td data-measure="rapier-docs">14.32</td><td data-measure="rapier-code">18.47</td></tr>
+<tr><td>jsdiff<small>9.0.0</small></td><td data-measure="jsdiff-size">8,299</td><td data-measure="jsdiff-docs">127.19</td><td data-measure="jsdiff-code">116.27</td></tr>
+<tr><td>diff-match-patch<small>1.0.5</small></td><td data-measure="dmp-size">6,544</td><td data-measure="dmp-docs">8.74</td><td data-measure="dmp-code">15.55</td></tr>
+</tbody></table></div>
+<p class="note">rapier-diff 2.1.1, measured in Node 22.23.3 with <code>bench/run.mjs</code> and <code>bench/size.mjs</code>. Times sum per-pair medians of five calls after five warmups. Gzip bytes bundle the rapier-diff <code>diff</code> export alone and each competitor’s whole package with esbuild 0.25.10, gzip level 9. The live times above measure one comparison in this browser and exclude rendering and loading.</p>
+<p class="table-title">Changed regions across both versions</p>
+<div class="table-wrap"><table><thead><tr><th>Engine</th><th>Documents</th><th>Code</th></tr></thead><tbody>
+<tr><td>rapier-diff</td><td data-measure="rapier-fragments-docs">108</td><td data-measure="rapier-fragments-code">91</td></tr>
+<tr><td>jsdiff</td><td data-measure="jsdiff-fragments-docs">109</td><td data-measure="jsdiff-fragments-code">137</td></tr>
+<tr><td>diff-match-patch</td><td data-measure="dmp-fragments-docs">98</td><td data-measure="dmp-fragments-code">79</td></tr>
+</tbody></table></div>
+<p class="note">A changed region is a run of adjacent removed and inserted text. Fewer regions can hide more unchanged context; the count measures fragmentation, not human preference. jsdiff uses <code>diffWordsWithSpace</code>; diff-match-patch uses semantic cleanup. Code + Acorn adds syntax to rapier-diff. All comparisons run in separate workers.</p>
+</section>
+<footer><a href="./README.md">Documentation</a><a href="https://github.com/kpdecker/jsdiff">jsdiff</a><a href="https://github.com/google/diff-match-patch">diff-match-patch</a><span>MIT · No text leaves this page.</span></footer>
+</main>
+<script type="module">
+import {diff} from './index.mjs';
+import {restore} from './restore.mjs';
+import {markdown} from './markdown.mjs';
+import {toHTML, toReview, reviewCSS} from './html.mjs';
+
+const theme = document.getElementById('theme');
+function setTheme(dark) {document.documentElement.dataset.theme = dark ? 'dark' : 'light';theme.textContent = dark ? 'LIGHT' : 'DARK';}
+theme.addEventListener('click', () => setTheme(document.documentElement.dataset.theme !== 'dark'));
+setTheme(matchMedia('(prefers-color-scheme: dark)').matches);
+
+
+const byId = id => document.getElementById(id), workers = new Map();
+const examples = {
+  prose: ['# Garden notes\n\nWe will chek the email before the afternoon market.\n\nThe crew checks each bed every morning.\n\nKeep the mushrooms cool until the van arrives.\n', '# Garden notes\n\nKeep the mushrooms cool until the van arrives.\n\nWe will check the email address before the Saturday market.\n\nThe crew checks each bed every morning.\n'],
+  code: ['export function harvest(beds) {\n  const count = beds.length;\n  return beds.map(bed => ({...bed, ready: true, count}));\n}\n\nexport function label(name) {\n  return `Fresh ${name}`;\n}\n', 'export function label(name) {\n  return `Fresh ${name}`;\n}\n\nexport function harvest(beds) {\n  const total = beds.length;\n  return beds.map(bed => ({...bed, ready: bed.watered, count: total}));\n}\n']
+};
+function loadExample() {const texts = examples[byId('mode').value === 'code' || byId('mode').value === 'acorn' ? 'code' : 'prose'];byId('before').value = texts[0];byId('after').value = texts[1];}
+const source = `self.onmessage = async ({data}) => {
+  try {
+    const escape = text => text.replace(/[&<>"']/g, value => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[value]));
+    let run, render;
+    if (data.engine === 'rapier') {
+      const {diff} = await import(data.core), {toHTML} = await import(data.html), options = {as: data.mode === 'acorn' ? 'code' : data.mode};
+      if (data.mode === 'acorn') {const [{js}, acorn] = await Promise.all([import(data.js), import('https://cdn.jsdelivr.net/npm/acorn@8.19.0/dist/acorn.mjs')]); options.structure = js(acorn);}
+      run = () => diff(data.before, data.after, options);
+      render = changes => toHTML(data.before, data.after, changes);
+    } else if (data.engine === 'jsdiff') {
+      const engine = await import('https://cdn.jsdelivr.net/npm/diff@9.0.0/libesm/index.js');
+      run = () => engine.diffWordsWithSpace(data.before, data.after, {timeout: 5000});
+      render = changes => {if (!changes) throw new Error('This comparison exceeded jsdiff’s work time.'); return changes.map(row => row.added ? '<ins>'+escape(row.value)+'</ins>' : row.removed ? '<del>'+escape(row.value)+'</del>' : escape(row.value)).join('');};
+    } else {
+      const module = await import('https://esm.sh/diff-match-patch@1.0.5?bundle'), Engine = module.default, engine = new Engine();
+      engine.Diff_Timeout = 1;
+      run = () => {const changes = engine.diff_main(data.before, data.after); engine.diff_cleanupSemantic(changes); return changes;};
+      render = changes => changes.map(([kind, text]) => kind === 1 ? '<ins>'+escape(text)+'</ins>' : kind === -1 ? '<del>'+escape(text)+'</del>' : escape(text)).join('');
+    }
+    const start = performance.now(), changes = run(), elapsed = performance.now() - start;
+    self.postMessage({html: render(changes), elapsed});
+  } catch (error) {self.postMessage({error: error.message});}
+};`;
+let generation = 0;
+async function compare() {
+  const current = ++generation;
+  for (const finish of workers.values()) finish(); workers.clear();
+  const before = byId('before').value, after = byId('after').value, mode = byId('mode').value;
+  byId('results').classList.toggle('code', mode === 'code' || mode === 'acorn');
+  byId('status').textContent = 'Comparing locally. Reference engines load from a CDN.';
+  byId('compare').disabled = true;
+  let failed = 0;
+  await Promise.all(['rapier', 'jsdiff', 'dmp'].map(engine => new Promise(resolve => {
+    const target = byId(engine + '-result'); target.textContent = 'Comparing…';
+    byId(engine + '-time').textContent = '—'; byId(engine + '-count').textContent = '—';
+    const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'})), worker = new Worker(url, {type:'module'});
+    URL.revokeObjectURL(url);
+    let settled = false;
+    const finish = error => {if (settled) return; settled = true;clearTimeout(timer);workers.delete(worker);worker.terminate();if (current === generation && error) {failed++;target.textContent = error;}resolve();};
+    const timer = setTimeout(() => finish('The engine did not finish. Try a smaller text or check the CDN connection.'), 25000);
+    workers.set(worker, finish);
+    worker.onerror = event => finish(event.message || 'The comparison could not start.');
+    worker.onmessage = ({data}) => {
+      if (current === generation && !data.error) {
+        target.innerHTML = data.html;
+        byId(engine + '-time').textContent = data.elapsed.toFixed(2) + ' ms';
+        byId(engine + '-count').textContent = target.querySelectorAll('del:not(.format),ins:not(.format)').length + ' marked runs';
+      }
+      finish(data.error);
+    };
+    worker.postMessage({engine, before, after, mode, core:new URL('./index.mjs',location.href).href,html:new URL('./html.mjs',location.href).href,js:new URL('./js.mjs',location.href).href});
+  })));
+  if (current === generation) {byId('compare').disabled = false;byId('status').textContent = failed ? 'Completed with ' + failed + ' unavailable comparison' + (failed === 1 ? '.' : 's.') : 'Compared locally. Your text stays in this browser.';}
+}
+byId('compare').addEventListener('click', compare);
+byId('mode').addEventListener('change', compare);
+byId('swap').addEventListener('click', () => {const before = byId('before').value;byId('before').value = byId('after').value;byId('after').value = before;compare();});
+byId('example').addEventListener('click', () => {loadExample();compare();});
+loadExample();compare();
+
+const guideBefore = '# Field guide\n\nJump to [Setup](#setup).\n\nBudget: $500.\n\n## Setup\n\nFollow the [Setup](#setup) steps.\n';
+const guideAfter = '# Field guide\n\nJump to [Install](#install).\n\nBudget: $750.\n\n## Install\n\nFollow the [Install](#install) steps.\n';
+const title = '# Garden plan\n\n', soilBefore = '## Soil\nUse 2 liters of water.\n\n', soilAfter = '## Soil\nUse 3 liters of water.\n\n', light = '## Light\nChoose morning sun.\n\n';
+const historyBefore = '# Release note\n\nShip: Friday.\n\nOwner: Alex.\n\nBudget: $500.\n';
+const history = [], snapshots = [historyBefore];
+for (const [removed, inserted, label] of [
+  ['Friday', 'Monday', 'Shipping moves to Monday'], ['$500', '$750', 'Budget increases to $750'],
+  ['Monday', 'Friday', 'Shipping returns to Friday'], ['Alex', 'Jo', 'Jo becomes the owner']
+]) {
+  const current = snapshots.at(-1), pos = current.indexOf(removed);
+  history.push({pos, removed, inserted, label});
+  snapshots.push(current.slice(0, pos) + inserted + current.slice(pos + removed.length));
+}
+const stories = {
+  rename: {title: 'One concern, many places', description: 'Setup becomes Install in a heading and two links. Restore the rename or the budget independently.', before: guideBefore, after: guideAfter},
+  move: {title: 'Keep the move. Restore the words.', description: 'Soil moves below Light and 2 liters becomes 3. Its position and wording are separate choices. Try all four combinations.', before: title + soilBefore + light, after: title + light + soilAfter},
+  history: {title: 'Show what remains.', description: 'Four recorded edits leave two net concerns. Shipping returns to Friday, so that difference disappears.', before: historyBefore},
+  target: {title: 'The words stayed. The destination changed.', description: 'The payment link reads exactly the same. Its target changes, so it remains a visible decision.', before: 'Pay [the supplier](https://trusted.example/pay).\n', after: 'Pay [the supplier](https://other.example/pay).\n'}
+};
+const choiceState = {experiment: 'rename', rename: true, budget: true, order: true, wording: true, destination: true, step: history.length};
+function element(tag, className, text) {const node = document.createElement(tag);if (className) node.className = className;if (text !== undefined) node.textContent = text;return node;}
+async function startChoices() {
+  const {default: MarkdownIt} = await import('https://cdn.jsdelivr.net/npm/markdown-it@15.0.3/+esm');
+  const parser = new MarkdownIt({html: false, linkify: false, typographer: false}), structure = markdown(parser);
+  for (const item of Object.values(stories)) if (item.after !== undefined) item.result = diff(item.before, item.after, {structure});
+  const reviewBefore = '# Field guide\n\nHow the farm grows, picks and ships mushrooms each week.\n\n## Growing rooms\n\nThe crew checks every room at dawn.\n\nMisters run on a timer in each room.\n\nKeep each room at 18 degrees and mist the blocks twice a day.\n\n## Picking\n\nPick oyster clusters when the caps flatten.\n\n```sh\npick --room 3 --grade A\nweigh --tray all\n```\n\nSorting happens on the steel bench.\n\nGrade B goes to the soup kitchen.\n\n## Shipping\n\n| Customer | Day | Trays |\n| --- | --- | --- |\n| Corner Grocer | Monday | 12 |\n| Saturday Market | Saturday | 30 |\n';
+  const reviewAfter = reviewBefore.replace('18 degrees and mist the blocks twice a day.', '17 degrees and mist the blocks three times a day, and again at dusk.')
+    .replace('weigh --tray all\n```\n', 'weigh --tray all --label\n```\n\nLabel every tray with the room and the pick time.\n')
+    .replace('| Monday |', '| Tuesday |').replace('| 30 |', '| 36 |');
+  const reviewResult = diff(reviewBefore, reviewAfter, {structure}), style = document.createElement('style');
+  style.textContent = reviewCSS; document.head.append(style);
+  const reviewButton = byId('review-view');
+  function renderReview() {
+    const source = reviewButton.getAttribute('aria-pressed') === 'true';
+    byId('review-page').innerHTML = source ? '<pre class="source">' + toHTML(reviewBefore, reviewAfter, reviewResult) + '</pre>'
+      : toReview(reviewBefore, reviewAfter, reviewResult, {render: text => parser.render(text)});
+  }
+  reviewButton.addEventListener('click', () => {reviewButton.setAttribute('aria-pressed', String(reviewButton.getAttribute('aria-pressed') !== 'true'));renderReview();});
+  renderReview();
+  function choice(key, heading, note, keep, earlier) {
+    const block = element('div');block.append(element('p', 'control-title', heading), element('p', 'control-note', note));
+    const row = element('div', 'choice');row.setAttribute('role', 'group');row.setAttribute('aria-label', heading);
+    for (const [value, label] of [[true, keep], [false, earlier]]) {
+      const button = element('button', '', label);button.type = 'button';button.dataset.choice = key;button.dataset.value = String(value);button.setAttribute('aria-pressed', String(choiceState[key] === value));
+      button.addEventListener('click', () => {choiceState[key] = value;for (const peer of row.children) peer.setAttribute('aria-pressed', String(peer === button));renderChoice();});row.append(button);
+    }
+    block.append(row);return block;
+  }
+  function controls() {
+    const root = byId('choice-controls'), name = choiceState.experiment;root.replaceChildren();root.classList.toggle('single', name === 'history' || name === 'target');
+    if (name === 'rename') root.append(choice('rename', 'Section and both links', 'All occurrences belong to the same rename.', 'KEEP INSTALL', 'RESTORE SETUP'), choice('budget', 'Budget', 'The amount stays independent.', 'KEEP $750', 'RESTORE $500'));
+    if (name === 'move') root.append(choice('order', 'Position of Soil', 'Choose where the section sits.', 'KEEP SECOND', 'RESTORE FIRST'), choice('wording', 'Amount of water', 'Choose the words inside Soil.', 'KEEP 3 LITERS', 'RESTORE 2 LITERS'));
+    if (name === 'target') root.append(choice('destination', 'Payment destination', 'The visible link label is unchanged.', 'KEEP OTHER', 'RESTORE TRUSTED'));
+    if (name === 'history') {
+      const block = element('div'), label = element('label', 'history-label');label.id = 'history-label';label.htmlFor = 'history-step';
+      const slider = element('input', 'history-range');slider.type = 'range';slider.id = 'history-step';slider.min = '0';slider.max = String(history.length);slider.step = '1';slider.value = String(choiceState.step);
+      slider.addEventListener('input', () => {choiceState.step = Number(slider.value);renderChoice();});
+      const next = element('button', '', 'REPLAY');next.type = 'button';next.id = 'history-next';next.addEventListener('click', () => {choiceState.step = choiceState.step === history.length ? 0 : choiceState.step + 1;slider.value = String(choiceState.step);renderChoice();});
+      block.append(element('p', 'control-title', 'Move through the recorded edits'), label, slider, next);
+      const net = element('div');net.append(element('p', 'net-count', ''), element('p', 'control-note', 'Net concerns since the checkpoint'));net.firstChild.id = 'history-net';
+      const log = element('ol', 'history-log');history.forEach((operation, index) => {const row = element('li', '', operation.label);row.dataset.step = String(index + 1);log.append(row);});
+      root.append(block, net, log);
+    }
+  }
+  function renderChoice() {
+    const name = choiceState.experiment, story = stories[name], rejected = [];
+    let result = story.result, chosen;
+    if (name === 'history') {
+      chosen = snapshots[choiceState.step];
+      result = diff(story.before, chosen, {structure, from: history.slice(0, choiceState.step).map(({pos, removed, inserted}) => ({pos, removed, inserted}))});
+      byId('history-label').textContent = `Revision ${choiceState.step} of ${history.length}`;
+      byId('history-net').textContent = String(result.changes.length);
+      byId('history-next').textContent = choiceState.step === history.length ? 'REPLAY FROM START' : 'NEXT EDIT';
+      document.querySelectorAll('.history-log li').forEach(row => row.classList.toggle('future', Number(row.dataset.step) > choiceState.step));
+    } else {
+      for (const change of result.changes) {
+        const keep = name === 'rename' ? (change.kind === 'rename' ? choiceState.rename : choiceState.budget) :
+          name === 'move' ? (change.kind === 'move' ? choiceState.order : choiceState.wording) : choiceState.destination;
+        if (!keep) rejected.push(change.id);
+      }
+      chosen = restore(story.before, story.after, result, rejected);
+    }
+    byId('chosen-document').innerHTML = parser.render(chosen);
+    byId('chosen-document').querySelectorAll('a').forEach(link => link.addEventListener('click', event => event.preventDefault()));
+    byId('choice-effect').replaceChildren();
+    if (name === 'target') {
+      const current = byId('chosen-document').querySelector('a').getAttribute('href'), effect = element('aside', 'destination');
+      effect.append(element('strong', '', choiceState.destination ? 'LINK DESTINATION CHANGED' : 'EARLIER DESTINATION RESTORED'));
+      if (choiceState.destination) effect.append(element('div', '', 'Before: https://trusted.example/pay'));
+      effect.append(element('div', '', 'Current: ' + current));byId('choice-effect').append(effect);
+    }
+    const caption = name === 'history' ? `${choiceState.step} recorded edits · ${result.changes.length} net concerns` : `${result.changes.length - rejected.length} concerns kept · ${rejected.length} restored`;
+    byId('choice-caption').textContent = caption;byId('choice-status').textContent = caption;
+    byId('choice-before').textContent = story.before;byId('choice-after').textContent = name === 'history' ? chosen : story.after;byId('choice-source').textContent = chosen;
+    byId('choice-ledger').textContent = JSON.stringify(result, null, 2);
+  }
+  function selectExperiment(name) {
+    choiceState.experiment = name;const story = stories[name];
+    byId('experiment-title').textContent = story.title;byId('experiment-description').textContent = story.description;
+    document.querySelectorAll('[data-experiment]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.experiment === name)));
+    controls();renderChoice();
+  }
+  document.querySelectorAll('[data-experiment]').forEach(button => button.addEventListener('click', () => selectExperiment(button.dataset.experiment)));
+  selectExperiment('rename');
+}
+startChoices().catch(error => {byId('choice-status').textContent = 'The document example could not load: ' + error.message;});
+
+</script>
+</html>

@@ -1,0 +1,51 @@
+{
+  "title": "Conflict v1 envelope with unknown header and variant fields stays held and preserves fields across merge",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "Growing.md",
+        "reason": "conflict"
+      },
+      {
+        "name": "Shared.md",
+        "reason": "conflict"
+      }
+    ],
+    "conflictCopies": [],
+    "untouchedRemote": [
+      "Shared.md"
+    ]
+  },
+  "session": {
+    "localNotes": [
+      {
+        "file": "Growing.md",
+        "text": "Phone third draft.\n"
+      }
+    ],
+    "steps": [],
+    "settleBase": false,
+    "expectedState": "attention",
+    "expectedAttention": [
+      {
+        "name": "Growing.md",
+        "reason": "conflict"
+      },
+      {
+        "name": "Shared.md",
+        "reason": "conflict"
+      }
+    ],
+    "expectedNotes": {
+      "Shared.md": "# Shared\n\n<!-- note-conflict:v1 {\"id\":\"0\",\"variants\":[{\"device\":\"files\",\"length\":13,\"at\":1776168000000},{\"device\":\"laptop\",\"length\":14,\"at\":1776168000500}],\"origin\":\"ios-2.0\"} -->\n\n**Version from files**\n\n```markdown\nStore draft.\n```\n\n**Version from laptop**\n\n```markdown\nLaptop draft.\n```\n\n<!-- /note-conflict:v1 -->\n\nFooter from store.\n",
+      "Growing.md": "<!-- note-conflict:v1 {\"id\":\"0\",\"variants\":[{\"device\":\"files\",\"length\":13,\"at\":1776168000000},{\"device\":\"laptop\",\"length\":14,\"at\":1776168000500},{\"device\":\"phone\",\"length\":19}],\"origin\":\"ios-2.0\"} -->\n\n**Version from files**\n\n```markdown\nStore draft.\n```\n\n**Version from laptop**\n\n```markdown\nLaptop draft.\n```\n\n**Version from phone**\n\n```markdown\nPhone third draft.\n```\n\n<!-- /note-conflict:v1 -->\n"
+    },
+    "expectedConflictCount": 1,
+    "untouchedRemote": [
+      "Shared.md"
+    ]
+  }
+}

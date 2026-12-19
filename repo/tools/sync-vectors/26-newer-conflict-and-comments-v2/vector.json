@@ -1,0 +1,91 @@
+{
+  "title": "Newer note-conflict v2 and md-comments v2 markers hold untouched for attention without adoption or merge conversion",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "save",
+      "path": "CommentsV2.md"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": "ConflictV2.md"
+    },
+    {
+      "op": "put",
+      "path": "CommentsV2.md"
+    }
+  ],
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "CommentsV2.md",
+        "reason": "newer"
+      },
+      {
+        "name": "ConflictV2.md",
+        "reason": "newer"
+      }
+    ],
+    "conflictCopies": [],
+    "untouchedRemote": [
+      "CommentsV2.md",
+      "ConflictV2.md",
+      "Guide.md"
+    ]
+  },
+  "session": {
+    "localNotes": [
+      {
+        "file": "CommentsV2.md",
+        "text": "# Review\n\nFirst section.\n\nSecond section.\n"
+      },
+      {
+        "file": "Guide.md",
+        "text": "# Format Guide\n\n```markdown\n<!-- note-conflict:v2 {\"id\":\"example\"} -->\n<!-- /note-conflict:v2 -->\n```\n"
+      }
+    ],
+    "steps": [
+      {
+        "op": "edit",
+        "file": "CommentsV2.md",
+        "text": "# Review\n\nFirst section with local words.\n\nSecond section.\n"
+      },
+      {
+        "op": "remotePut",
+        "path": "ConflictV2.md"
+      },
+      {
+        "op": "remotePut",
+        "path": "CommentsV2.md"
+      }
+    ],
+    "settleBase": true,
+    "expectedState": "attention",
+    "expectedAttention": [
+      {
+        "name": "CommentsV2.md",
+        "reason": "newer"
+      },
+      {
+        "name": "ConflictV2.md",
+        "reason": "newer"
+      }
+    ],
+    "expectedNotes": {
+      "CommentsV2.md": "# Review\n\nFirst section with local words.\n\nSecond section.\n",
+      "Guide.md": "# Format Guide\n\n```markdown\n<!-- note-conflict:v2 {\"id\":\"example\"} -->\n<!-- /note-conflict:v2 -->\n```\n"
+    },
+    "absentLocalNotes": [
+      "ConflictV2.md"
+    ],
+    "untouchedRemote": [
+      "CommentsV2.md",
+      "ConflictV2.md",
+      "Guide.md"
+    ]
+  }
+}

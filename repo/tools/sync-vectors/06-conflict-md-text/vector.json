@@ -1,0 +1,27 @@
+{
+  "title": "Concurrent edits to the same Markdown line write a note-conflict v1 block and hold for attention",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "save",
+      "path": "Roadmap.md"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": "Roadmap.md"
+    }
+  ],
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "Roadmap.md",
+        "reason": "conflict"
+      }
+    ],
+    "conflictCopies": []
+  }
+}

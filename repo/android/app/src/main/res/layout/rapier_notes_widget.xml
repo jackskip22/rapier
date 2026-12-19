@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@color/widget_page" android:paddingStart="8dp" android:paddingEnd="8dp" android:paddingBottom="8dp">
+    <LinearLayout android:id="@+id/widget_header" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:minHeight="48dp" android:gravity="center_vertical" android:background="@color/widget_row">
+        <TextView android:id="@+id/widget_home" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+            android:minHeight="48dp" android:gravity="center_vertical" android:paddingStart="12dp" android:paddingEnd="0dp" android:text="NOTES"
+            android:textColor="@color/widget_ink" android:textSize="14sp" android:fontFamily="@font/geist_mono"
+            android:maxLines="1" android:ellipsize="end" android:contentDescription="@string/widget_open" />
+        <ImageView android:id="@+id/widget_refresh" android:layout_width="48dp" android:layout_height="48dp"
+            android:padding="12dp" android:src="@drawable/ic_widget_refresh"
+            android:contentDescription="@string/widget_refresh" />
+        <ImageView android:id="@+id/widget_add" android:layout_width="48dp" android:layout_height="48dp"
+            android:padding="12dp" android:src="@drawable/ic_widget_add" android:background="@color/widget_ink"
+            android:contentDescription="@string/widget_add" />
+    </LinearLayout>
+    <FrameLayout android:id="@+id/widget_content" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="8dp">
+        <ListView android:id="@+id/widget_list" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:divider="@null" android:dividerHeight="0dp" android:scrollbars="none" />
+        <TextView android:id="@+id/widget_empty" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:padding="12dp" android:gravity="center_vertical" android:ellipsize="end" android:text="@string/widget_loading"
+            android:fontFamily="@font/geist_mono" android:textSize="14sp" android:textColor="@color/widget_ink" />
+    </FrameLayout>
+    <TextView android:id="@+id/widget_capture" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:padding="12dp" android:gravity="center" android:text="NEW NOTE +" android:fontFamily="@font/geist_mono"
+        android:textSize="16sp" android:textColor="@color/widget_page" android:background="@color/widget_ink" android:visibility="gone" />
+    <TextView android:id="@+id/widget_status" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:padding="6dp" android:textSize="12sp" android:maxLines="2" android:ellipsize="end" android:fontFamily="@font/geist_mono"
+        android:textColor="@color/widget_ink" android:visibility="gone" />
+</LinearLayout>

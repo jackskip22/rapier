@@ -1,0 +1,12 @@
+{
+  "title": "First join with same-name code file keeps store bytes at name and moves local bytes to conflict copy",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "expected": {
+    "state": "synced",
+    "attention": [],
+    "conflictCopies": [
+      "app (conflict 2026-04-14).json"
+    ]
+  }
+}

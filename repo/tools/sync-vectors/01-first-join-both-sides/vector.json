@@ -1,0 +1,10 @@
+{
+  "title": "First join merges distinct notes, code, pictures, recordings, and cards from both sides",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "expected": {
+    "state": "synced",
+    "attention": [],
+    "conflictCopies": []
+  }
+}

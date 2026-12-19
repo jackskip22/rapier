@@ -1,0 +1,27 @@
+{
+  "title": "Protected will region mismatch holds the whole note in a conflict block",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "save",
+      "path": "Charter.md"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": "Charter.md"
+    }
+  ],
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "Charter.md",
+        "reason": "conflict"
+      }
+    ],
+    "conflictCopies": []
+  }
+}

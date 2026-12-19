@@ -1,0 +1,22 @@
+{
+  "title": "Cards file merges independent fields and picks newer timestamp on competing changes",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "save",
+      "path": ".rapier-cards.json"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": ".rapier-cards.json"
+    }
+  ],
+  "expected": {
+    "state": "synced",
+    "attention": [],
+    "conflictCopies": []
+  }
+}

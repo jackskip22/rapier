@@ -1,0 +1,31 @@
+{
+  "title": "Proved local edit after store deletion publishes beside a newly created replacement note",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "options": {
+    "canRepublish": true
+  },
+  "localEdits": [
+    {
+      "op": "save",
+      "path": "Journal.md"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "remove",
+      "path": "Journal.md"
+    },
+    {
+      "op": "rebornAfterList",
+      "path": "Journal.md"
+    }
+  ],
+  "expected": {
+    "state": "synced",
+    "attention": [],
+    "conflictCopies": [
+      "Journal (conflict 2026-04-14).md"
+    ]
+  }
+}

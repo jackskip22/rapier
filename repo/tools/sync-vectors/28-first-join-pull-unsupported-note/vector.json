@@ -1,0 +1,61 @@
+{
+  "title": "First-join pull holds unsupported comments v2 and conflict v2 notes without adoption while ordinary neighbors settle",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "CommentsV2.md",
+        "reason": "newer"
+      },
+      {
+        "name": "ConflictV2.md",
+        "reason": "newer"
+      }
+    ],
+    "conflictCopies": [],
+    "untouchedRemote": [
+      "CommentsV2.md",
+      "ConflictV2.md",
+      "Guide.md",
+      "Neighbor.md"
+    ]
+  },
+  "session": {
+    "localNotes": [
+      {
+        "file": "LocalNeighbor.md",
+        "text": "# Local Neighbor\n\nOrdinary device note.\n"
+      }
+    ],
+    "steps": [],
+    "settleBase": false,
+    "expectedState": "attention",
+    "expectedAttention": [
+      {
+        "name": "CommentsV2.md",
+        "reason": "newer"
+      },
+      {
+        "name": "ConflictV2.md",
+        "reason": "newer"
+      }
+    ],
+    "expectedNotes": {
+      "Guide.md": "# Format Guide\n\n```markdown\n<!-- note-conflict:v2 {\"id\":\"example\"} -->\n<!-- /note-conflict:v2 -->\n<!-- md-comments:v2 {\"schema\":2,\"anchors\":[{\"at\":0,\"id\":\"ex\"}]} -->\n```\n",
+      "LocalNeighbor.md": "# Local Neighbor\n\nOrdinary device note.\n",
+      "Neighbor.md": "# Neighbor\n\nOrdinary store note.\n"
+    },
+    "absentLocalNotes": [
+      "CommentsV2.md",
+      "ConflictV2.md"
+    ],
+    "untouchedRemote": [
+      "CommentsV2.md",
+      "ConflictV2.md",
+      "Guide.md",
+      "Neighbor.md"
+    ]
+  }
+}

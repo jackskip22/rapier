@@ -1,0 +1,32 @@
+.tok, .source-highlight code { color: var(--color-text); background: transparent; }
+.tok-part { display: block; position: relative; font-family: monospace; }
+.tok-part > .tok-text { font-family: var(--md-font-mono, monospace); }
+
+.source-mode--prose .source-highlight code,
+.source-mode--prose .source-highlight code * {
+	font-weight: inherit !important;
+}
+
+html[data-highlights="accent"] {
+	--tok-accent-base: light-dark(oklch(from var(--color-accent-text) .42 min(c, .12) h), oklch(from var(--color-accent-text) .80 min(c, .12) h));
+	--tok-accent-comment: light-dark(oklch(from var(--color-accent-text) .45 min(c, .025) h), oklch(from var(--color-accent-text) .66 min(c, .025) h));
+}
+html[data-highlights="accent"] .tok-keyword { color: var(--tok-accent-base); font-weight: var(--md-fw-semibold); }
+html[data-highlights="accent"] .tok-constant { color: oklch(from var(--tok-accent-base) l c calc(h - 90)); font-weight: var(--md-fw-semibold); }
+html[data-highlights="accent"] .tok-type { color: oklch(from var(--tok-accent-base) l c calc(h - 45)); font-weight: var(--md-fw-semibold); }
+html[data-highlights="accent"] .tok-function { color: oklch(from var(--tok-accent-base) l c calc(h + 30)); font-weight: var(--md-fw-semibold); }
+html[data-highlights="accent"] .tok-string { color: oklch(from var(--tok-accent-base) l c calc(h + 65)); }
+html[data-highlights="accent"] .tok-number { color: oklch(from var(--tok-accent-base) l c calc(h + 135)); }
+html[data-highlights="accent"] .tok-comment { color: var(--tok-accent-comment); font-style: italic; }
+
+html[data-highlights="standard"] {
+	--tok-comment: light-dark(#6c6c6c, #929292); --tok-name: light-dark(#940dff, #bd97fd); --tok-string: light-dark(#34716e, #52bab3); --tok-value: light-dark(#c12275, #f785b4);
+}
+html[data-highlights="standard"] .tok-comment { color: var(--tok-comment); font-style: italic; }
+html[data-highlights="standard"] .tok-operator { color: var(--tok-comment); }
+html[data-highlights="standard"] .tok-keyword { font-weight: var(--md-fw-semibold); }
+html[data-highlights="standard"] .tok-string { color: var(--tok-string); }
+html[data-highlights="standard"] .tok-number,
+html[data-highlights="standard"] .tok-constant { color: var(--tok-value); }
+html[data-highlights="standard"] .tok-type,
+html[data-highlights="standard"] .tok-function { color: var(--tok-name); font-weight: 600; }

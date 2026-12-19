@@ -1,0 +1,1966 @@
+{
+	"schema": 1,
+	"revision": "e7db6ca603fd4862010383ff17ffd6cc4ffac1c0",
+	"groups": [
+		{
+			"id": "clean",
+			"label": "Clean everyday writing"
+		},
+		{
+			"id": "book",
+			"label": "Book and editorial"
+		},
+		{
+			"id": "headline",
+			"label": "Expressive headlines"
+		},
+		{
+			"id": "hand",
+			"label": "Handwriting"
+		},
+		{
+			"id": "mono",
+			"label": "Monospace"
+		},
+		{
+			"id": "multi",
+			"label": "Multilingual coverage"
+		}
+	],
+	"families": [
+		{
+			"id": "gf-30a4a5bca8f4056c1f696b91",
+			"name": "Inter",
+			"group": "clean",
+			"description": "Open, even letters for notes and dense everyday pages.",
+			"tags": [
+				"neutral",
+				"screen",
+				"notes"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+			"name": "Source Sans 3",
+			"group": "clean",
+			"description": "Soft humanist shapes keep reports and instructions approachable.",
+			"tags": [
+				"humanist",
+				"reports",
+				"instructions"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-628e990fc29fc03b170ddbfc",
+			"name": "Public Sans",
+			"group": "clean",
+			"description": "Sturdy, restrained letters for forms and practical documents.",
+			"tags": [
+				"neutral",
+				"forms",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-e42550ccd0b1c014802b197b",
+			"name": "Noto Sans",
+			"group": "clean",
+			"description": "Quiet, open letters for mixed-language everyday writing.",
+			"tags": [
+				"neutral",
+				"documents",
+				"multilingual"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-26c12a414c33bdbbe50aad26",
+			"name": "Roboto",
+			"group": "clean",
+			"description": "Compact curves and straight sides for familiar everyday reading.",
+			"tags": [
+				"neutral",
+				"screen",
+				"compact"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-d6ffc9f92af141314aac9846",
+			"name": "Open Sans",
+			"group": "clean",
+			"description": "Wide openings and upright forms for clear explanatory text.",
+			"tags": [
+				"humanist",
+				"instructions",
+				"open"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-f40a9b2e827fa3efde489884",
+			"name": "IBM Plex Sans",
+			"group": "clean",
+			"description": "Squared curves give technical writing a distinct voice.",
+			"tags": [
+				"technical",
+				"reports",
+				"squared"
+			],
+			"pair": {
+				"id": "gf-e726092e26cde35fac948286",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-7a96c7cc11470ecac4a7cb51",
+			"name": "Work Sans",
+			"group": "clean",
+			"description": "Broad, plain shapes suit short reports and project notes.",
+			"tags": [
+				"notes",
+				"work",
+				"open"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-dfdf6039b8f0bb9f66268a04",
+			"name": "Manrope",
+			"group": "clean",
+			"description": "Geometric curves lend headings and short text a crisp rhythm.",
+			"tags": [
+				"geometric",
+				"headings",
+				"crisp"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-9108fbd9a5a58e0f210fb454",
+			"name": "DM Sans",
+			"group": "clean",
+			"description": "Round counters and low contrast suit relaxed digital pages.",
+			"tags": [
+				"geometric",
+				"screen",
+				"rounded"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-55c5aa79268b9797c32cf9fd",
+			"name": "Plus Jakarta Sans",
+			"group": "clean",
+			"description": "Wide geometric letters make friendly introductions and headings.",
+			"tags": [
+				"geometric",
+				"friendly",
+				"headings"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-cd859ce5c9d93599660c8ca4",
+			"name": "Figtree",
+			"group": "clean",
+			"description": "Simple round forms keep informal documents light and direct.",
+			"tags": [
+				"rounded",
+				"friendly",
+				"notes"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-2fa46a9387e276790e93ada5",
+			"name": "Outfit",
+			"group": "clean",
+			"description": "Circular shapes give short text a clean graphic character.",
+			"tags": [
+				"geometric",
+				"headings",
+				"graphic"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-c04dcd9a980a5f8c24e478f2",
+			"name": "Nunito Sans",
+			"group": "clean",
+			"description": "Soft terminals bring warmth to instructions and casual writing.",
+			"tags": [
+				"soft",
+				"friendly",
+				"instructions"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-6d74360b15e7b80ab09cc4cd",
+			"name": "Atkinson Hyperlegible",
+			"group": "clean",
+			"description": "Distinct letterforms make similar characters easier to tell apart.",
+			"tags": [
+				"distinct-characters",
+				"reading",
+				"open"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-1af198a25aca6d8afaa1b568",
+			"name": "Lexend",
+			"group": "clean",
+			"description": "Broad spacing and open forms give text a roomy rhythm.",
+			"tags": [
+				"roomy",
+				"reading",
+				"open"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-391e405152779acc6b0f9429",
+			"name": "Assistant",
+			"group": "clean",
+			"description": "Narrow, plain letters offer a compact Hebrew and Latin option.",
+			"tags": [
+				"compact",
+				"hebrew",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-8755bb1d26390eb9d39b424a",
+			"name": "Mulish",
+			"group": "clean",
+			"description": "Light geometric forms suit quiet headings and short notes.",
+			"tags": [
+				"geometric",
+				"light",
+				"notes"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-adce40ea2bc3c83ce128ad6e",
+			"name": "Karla",
+			"group": "clean",
+			"description": "Lively proportions add personality to plain-language writing.",
+			"tags": [
+				"humanist",
+				"lively",
+				"notes"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-f88645b73e05809043b5ff9c",
+			"name": "Barlow",
+			"group": "clean",
+			"description": "Narrow rounded shapes lend reports an industrial character.",
+			"tags": [
+				"industrial",
+				"compact",
+				"reports"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-fe8b7999fdcc45e1634a664f",
+			"name": "Libre Franklin",
+			"group": "clean",
+			"description": "Firm strokes and broad proportions suit factual writing.",
+			"tags": [
+				"grotesque",
+				"reports",
+				"sturdy"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-75d6b4579e1d29eb63434c20",
+			"name": "Archivo",
+			"group": "clean",
+			"description": "Dense, sturdy letters suit headings and compact information.",
+			"tags": [
+				"grotesque",
+				"compact",
+				"headings"
+			],
+			"pair": {
+				"id": "gf-d23566bed11b1974ceda8dbd",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-21b9a3fc4c993ebdfce23b94",
+			"name": "Geist",
+			"group": "clean",
+			"description": "Tight, restrained forms suit technical notes and short documents.",
+			"tags": [
+				"neutral",
+				"technical",
+				"notes"
+			],
+			"pair": {
+				"id": "gf-73012584b364b3755ec3fcd5",
+				"role": "code"
+			}
+		},
+		{
+			"id": "gf-d23566bed11b1974ceda8dbd",
+			"name": "Source Serif 4",
+			"group": "book",
+			"description": "Bracketed serifs and varied stroke widths suit sustained prose.",
+			"tags": [
+				"reading",
+				"editorial",
+				"traditional"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-d8625d955a505aeec604f456",
+			"name": "Literata",
+			"group": "book",
+			"description": "Open counters and strong serifs give long text a steady rhythm.",
+			"tags": [
+				"reading",
+				"books",
+				"open"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-3a5d51a2c047a94f43bf3f5e",
+			"name": "Lora",
+			"group": "book",
+			"description": "Curved, brushed details bring warmth to essays and personal stories.",
+			"tags": [
+				"essays",
+				"warm",
+				"calligraphic"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-bd897f0f300d25c31f038c05",
+			"name": "Merriweather",
+			"group": "book",
+			"description": "Large lowercase letters and sturdy serifs suit dense reading.",
+			"tags": [
+				"reading",
+				"sturdy",
+				"screen"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-9437defabcbd9b0397109440",
+			"name": "Libre Baskerville",
+			"group": "book",
+			"description": "Wide counters and strong contrast suit formal essays.",
+			"tags": [
+				"essays",
+				"traditional",
+				"formal"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-d54dea241034a8cfe6be9268",
+			"name": "Crimson Pro",
+			"group": "book",
+			"description": "Compact old-style forms give prose a classic book texture.",
+			"tags": [
+				"books",
+				"old-style",
+				"compact"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-f815d4136d9860472ac64ef0",
+			"name": "EB Garamond",
+			"group": "book",
+			"description": "Delicate old-style forms suit literary writing and quotations.",
+			"tags": [
+				"literary",
+				"old-style",
+				"delicate"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-0280bb7500a1932719aaf5b0",
+			"name": "Newsreader",
+			"group": "book",
+			"description": "Soft serifs and open letters suit articles and extended notes.",
+			"tags": [
+				"editorial",
+				"reading",
+				"soft"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-b740a10f7944bb6bfef2b728",
+			"name": "Alegreya",
+			"group": "book",
+			"description": "Lively strokes give literary prose a handwritten undertone.",
+			"tags": [
+				"literary",
+				"calligraphic",
+				"warm"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-bb75e38c4310da2507f3a31a",
+			"name": "Bitter",
+			"group": "book",
+			"description": "Heavy square serifs give screen text a sturdy foundation.",
+			"tags": [
+				"slab",
+				"screen",
+				"sturdy"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-92c053f3f231f28f4c46cc13",
+			"name": "PT Serif",
+			"group": "book",
+			"description": "Broad serifs and clear forms suit essays with Cyrillic text.",
+			"tags": [
+				"reading",
+				"cyrillic",
+				"traditional"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-642752f9fadf229a0dbdc4fc",
+			"name": "Noto Serif",
+			"group": "book",
+			"description": "Even, conventional serifs make a calm multilingual text option.",
+			"tags": [
+				"reading",
+				"multilingual",
+				"traditional"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-e726092e26cde35fac948286",
+			"name": "IBM Plex Serif",
+			"group": "book",
+			"description": "Angular joins add a technical edge to editorial prose.",
+			"tags": [
+				"editorial",
+				"technical",
+				"angular"
+			],
+			"pair": {
+				"id": "gf-f40a9b2e827fa3efde489884",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-74fe71576bf548bb22ee0be1",
+			"name": "Vollkorn",
+			"group": "book",
+			"description": "Dark, rounded forms give stories a warm printed texture.",
+			"tags": [
+				"books",
+				"warm",
+				"sturdy"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-4356463e3e0aa70be4ee3f5e",
+			"name": "Spectral",
+			"group": "book",
+			"description": "Sharp details and varied widths suit essays and feature stories.",
+			"tags": [
+				"essays",
+				"editorial",
+				"contrast"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-a4c3643b7a5e0acd78d20a4d",
+			"name": "Charis SIL",
+			"group": "book",
+			"description": "Broad letters and sturdy serifs suit linguistic and scholarly text.",
+			"tags": [
+				"scholarly",
+				"reading",
+				"sturdy"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-dcd8ca1d2c4c026094d53685",
+			"name": "Domine",
+			"group": "book",
+			"description": "Chunky serifs and open counters suit concise editorial text.",
+			"tags": [
+				"editorial",
+				"sturdy",
+				"screen"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-2a89b6bc48877b7703afb8af",
+			"name": "Bree Serif",
+			"group": "book",
+			"description": "Curved terminals give short prose a casual, distinctive voice.",
+			"tags": [
+				"casual",
+				"rounded",
+				"quotes"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-d4d471acefde3c6cbf6d79c4",
+			"name": "Petrona",
+			"group": "book",
+			"description": "Sculpted serifs and rounded counters suit literary essays.",
+			"tags": [
+				"literary",
+				"editorial",
+				"contrast"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-0418c3730a8e05af79985d78",
+			"name": "Andada Pro",
+			"group": "book",
+			"description": "Firm serifs and generous counters suit reflective prose.",
+			"tags": [
+				"reading",
+				"essays",
+				"open"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-630165e7ad188e257b119ce0",
+			"name": "Playfair Display",
+			"group": "headline",
+			"description": "Strong stroke contrast and fine serifs suit prominent titles.",
+			"tags": [
+				"high-contrast",
+				"editorial",
+				"titles"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-c6eb24c923baebb6e46d55e6",
+			"name": "Bodoni Moda",
+			"group": "headline",
+			"description": "Thin hairlines and vertical stress suit large formal titles.",
+			"tags": [
+				"high-contrast",
+				"formal",
+				"titles"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-8dd1f571449e7f7adac2278a",
+			"name": "DM Serif Display",
+			"group": "headline",
+			"description": "Broad curves and sharp serifs give short headings presence.",
+			"tags": [
+				"serif",
+				"editorial",
+				"titles"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-b8eeae90c94387e81d9b13ad",
+			"name": "Fraunces",
+			"group": "headline",
+			"description": "Soft, bulbous serifs give display text a playful retro voice.",
+			"tags": [
+				"soft",
+				"retro",
+				"variable"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-95e7d401e6bc0624b791e7bd",
+			"name": "Cormorant Garamond",
+			"group": "headline",
+			"description": "Tall, fine forms suit elegant titles and large quotations.",
+			"tags": [
+				"elegant",
+				"delicate",
+				"quotes"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-f8746f671a495b2936927ed9",
+			"name": "Prata",
+			"group": "headline",
+			"description": "Crisp wedges and strong contrast suit restrained display work.",
+			"tags": [
+				"high-contrast",
+				"elegant",
+				"titles"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-5fa693e7f5dff8e896377b86",
+			"name": "Abril Fatface",
+			"group": "headline",
+			"description": "Heavy verticals and fine hairlines give headlines a poster-like weight.",
+			"tags": [
+				"bold",
+				"high-contrast",
+				"poster"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-81137e30adc8e381ef98db26",
+			"name": "Bebas Neue",
+			"group": "headline",
+			"description": "Tall, narrow capitals fit compact poster headings.",
+			"tags": [
+				"condensed",
+				"capitals",
+				"poster"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-42972c1b3e85cfd086628e61",
+			"name": "Anton",
+			"group": "headline",
+			"description": "Dense, heavy letters give short headlines strong impact.",
+			"tags": [
+				"condensed",
+				"bold",
+				"poster"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-b1b7b42d2fd0c2c0dee3c52c",
+			"name": "Oswald",
+			"group": "headline",
+			"description": "Narrow upright forms fit headings with limited horizontal space.",
+			"tags": [
+				"condensed",
+				"headings",
+				"compact"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-9978d251b8aa9f4afc4cd2e5",
+			"name": "Archivo Black",
+			"group": "headline",
+			"description": "Heavy, wide strokes make blunt, direct headlines.",
+			"tags": [
+				"bold",
+				"grotesque",
+				"poster"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-0cf7b0abb942e5ff0e4fe081",
+			"name": "Space Grotesk",
+			"group": "headline",
+			"description": "Geometric forms with quirky details suit technical titles.",
+			"tags": [
+				"geometric",
+				"technical",
+				"quirky"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-bb9fd3dac315065e45635c7c",
+			"name": "Syne",
+			"group": "headline",
+			"description": "Unusual curves and angular details give headings an experimental character.",
+			"tags": [
+				"experimental",
+				"titles"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-74e26eae4a94aaa050665e1d",
+			"name": "Unbounded",
+			"group": "headline",
+			"description": "Broad, flattened forms suit futuristic titles and labels.",
+			"tags": [
+				"wide",
+				"futuristic",
+				"geometric"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-289f0cb7f2721fe9e13b9e8d",
+			"name": "Chivo",
+			"group": "headline",
+			"description": "Firm, compact forms suit assertive editorial headings.",
+			"tags": [
+				"grotesque",
+				"editorial",
+				"sturdy"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-7fccb969ebf57bcaaaeb4f8c",
+			"name": "Sora",
+			"group": "headline",
+			"description": "Squared curves lend titles a crisp technological character.",
+			"tags": [
+				"technical",
+				"geometric",
+				"titles"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-3a54de8214de75704840179a",
+			"name": "Urbanist",
+			"group": "headline",
+			"description": "Clean circles and thin joins suit airy display typography.",
+			"tags": [
+				"geometric",
+				"airy",
+				"titles"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-cebef4a02162f946fbf24718",
+			"name": "Josefin Sans",
+			"group": "headline",
+			"description": "Tall capitals and small lowercase forms suggest vintage lettering.",
+			"tags": [
+				"geometric",
+				"vintage",
+				"titles"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-c480e45be9c2c6351adb7ff9",
+			"name": "Righteous",
+			"group": "headline",
+			"description": "Rounded geometric forms give short titles a retro rhythm.",
+			"tags": [
+				"retro",
+				"rounded",
+				"poster"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-c6960f505b1533858afc1463",
+			"name": "Alfa Slab One",
+			"group": "headline",
+			"description": "Very heavy slab serifs make compact poster titles.",
+			"tags": [
+				"slab",
+				"bold",
+				"poster"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-8273285240b51c0730bb94a6",
+			"name": "Passion One",
+			"group": "headline",
+			"description": "Compressed, rounded strokes suit energetic short headings.",
+			"tags": [
+				"bold",
+				"condensed",
+				"poster"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-d29b6e9cb4412340ce26f708",
+			"name": "Bungee",
+			"group": "headline",
+			"description": "Blocky sign-painting forms suit bold labels and posters.",
+			"tags": [
+				"signage",
+				"bold",
+				"poster"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-1cc364db0d2c278724e56665",
+			"name": "Cinzel",
+			"group": "headline",
+			"description": "Inscription-style capitals suit ceremonial titles.",
+			"tags": [
+				"capitals",
+				"formal",
+				"inscription"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-c70470565292f525b3cf1332",
+			"name": "Marcellus",
+			"group": "headline",
+			"description": "Flared strokes and classical proportions suit quiet formal headings.",
+			"tags": [
+				"formal",
+				"flared",
+				"titles"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-a1053edff2867f5def43201f",
+			"name": "Yeseva One",
+			"group": "headline",
+			"description": "Heavy curves and curled details suit expressive editorial titles.",
+			"tags": [
+				"serif",
+				"curved",
+				"editorial"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-31b9af2ceca01c96af554604",
+			"name": "Dela Gothic One",
+			"group": "headline",
+			"description": "Very heavy Japanese and Latin forms suit compact posters.",
+			"tags": [
+				"japanese",
+				"bold",
+				"poster"
+			],
+			"pair": {
+				"id": "gf-30a4a5bca8f4056c1f696b91",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-863b9343fac4943c6095008c",
+			"name": "Caveat",
+			"group": "hand",
+			"description": "Loose slanted strokes make casual notes and annotations.",
+			"tags": [
+				"casual",
+				"notes",
+				"slanted"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-115c9184729b90e7f08b61da",
+			"name": "Kalam",
+			"group": "hand",
+			"description": "Broad pen strokes give notes a quick handwritten character.",
+			"tags": [
+				"pen",
+				"notes",
+				"devanagari"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-48c6207fe88689f81d1d6664",
+			"name": "Patrick Hand",
+			"group": "hand",
+			"description": "Upright, uneven letters suggest careful handwritten notes.",
+			"tags": [
+				"upright",
+				"notes",
+				"casual"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-b9fa2f49b708d61a3f8da3a0",
+			"name": "Permanent Marker",
+			"group": "hand",
+			"description": "Heavy marker strokes suit emphatic annotations and posters.",
+			"tags": [
+				"marker",
+				"bold",
+				"annotations"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-dba8d56375f464a14b495af9",
+			"name": "Rock Salt",
+			"group": "hand",
+			"description": "Rough, wide marker strokes suit brief expressive captions.",
+			"tags": [
+				"marker",
+				"rough",
+				"captions"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-c7aaf853a20b38f87d0216e5",
+			"name": "Dancing Script",
+			"group": "hand",
+			"description": "Connected, bouncing letters suit informal invitations.",
+			"tags": [
+				"connected",
+				"invitations",
+				"lively"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-773f4b971fdcee233c1a4d74",
+			"name": "Pacifico",
+			"group": "hand",
+			"description": "Heavy, connected brush lettering suits relaxed display captions.",
+			"tags": [
+				"brush",
+				"connected",
+				"retro"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-dda83ed65f32806ed5bab2bf",
+			"name": "Satisfy",
+			"group": "hand",
+			"description": "Slanted brush strokes suit short personal headings.",
+			"tags": [
+				"brush",
+				"slanted",
+				"headings"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-7eca3153bc09030138957281",
+			"name": "Sacramento",
+			"group": "hand",
+			"description": "Thin connected strokes suit restrained signature-style text.",
+			"tags": [
+				"connected",
+				"light",
+				"signature"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-486a938f3311faefbd62d973",
+			"name": "Allura",
+			"group": "hand",
+			"description": "Fine loops and flowing joins suit formal invitations.",
+			"tags": [
+				"connected",
+				"invitations",
+				"formal"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-10c6fa951d02cfa5402a7f70",
+			"name": "Great Vibes",
+			"group": "hand",
+			"description": "Long loops and fine strokes suit large decorative greetings.",
+			"tags": [
+				"decorative",
+				"invitations",
+				"swash"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-0b0fec8700d49bc7e6ec29da",
+			"name": "Courgette",
+			"group": "hand",
+			"description": "Compact brush forms make casual short quotations.",
+			"tags": [
+				"brush",
+				"quotes",
+				"compact"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-031a0a5a436539adceb525ae",
+			"name": "Merienda",
+			"group": "hand",
+			"description": "Heavy calligraphic strokes give short headings a friendly voice.",
+			"tags": [
+				"calligraphic",
+				"friendly",
+				"headings"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-22c971284f12c42f7c017cb4",
+			"name": "JetBrains Mono",
+			"group": "mono",
+			"description": "Tall lowercase letters and clear punctuation suit code notes.",
+			"tags": [
+				"code",
+				"technical",
+				"punctuation"
+			],
+			"pair": {
+				"id": "gf-f40a9b2e827fa3efde489884",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-1d891cbd1d1df97eaee67dbf",
+			"name": "Source Code Pro",
+			"group": "mono",
+			"description": "Open forms and even spacing suit code and plain-text examples.",
+			"tags": [
+				"code",
+				"open",
+				"plain-text"
+			],
+			"pair": {
+				"id": "gf-cb4b1a8de4a3ab071b1e1fc2",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-f1f3348a9d39f16dd28e3374",
+			"name": "Fira Code",
+			"group": "mono",
+			"description": "Even monospaced forms suit code with optional programming ligatures.",
+			"tags": [
+				"code",
+				"ligatures",
+				"technical"
+			],
+			"pair": {
+				"id": "gf-f40a9b2e827fa3efde489884",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-e7603285613d75e67f3284a2",
+			"name": "Roboto Mono",
+			"group": "mono",
+			"description": "Plain rounded forms suit technical notes and compact code.",
+			"tags": [
+				"code",
+				"neutral",
+				"technical"
+			],
+			"pair": {
+				"id": "gf-f40a9b2e827fa3efde489884",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-12148b1f840a64ca31905526",
+			"name": "Space Mono",
+			"group": "mono",
+			"description": "Geometric, typewriter-like forms suit short technical captions.",
+			"tags": [
+				"retro",
+				"technical",
+				"captions"
+			],
+			"pair": {
+				"id": "gf-f40a9b2e827fa3efde489884",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-b785e24c24e1a2b83b6fe680",
+			"name": "Inconsolata",
+			"group": "mono",
+			"description": "Narrow, humanist forms keep code samples light and open.",
+			"tags": [
+				"code",
+				"humanist",
+				"open"
+			],
+			"pair": {
+				"id": "gf-f40a9b2e827fa3efde489884",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-92168e365c9349f3d280f0c5",
+			"name": "Azeret Mono",
+			"group": "mono",
+			"description": "Wide, geometric forms suit assertive technical headings.",
+			"tags": [
+				"wide",
+				"geometric",
+				"headings"
+			],
+			"pair": {
+				"id": "gf-f40a9b2e827fa3efde489884",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-55b5e0d4b58d4a2d6414b3df",
+			"name": "DM Mono",
+			"group": "mono",
+			"description": "Rounded, restrained forms suit short code and data labels.",
+			"tags": [
+				"code",
+				"rounded",
+				"labels"
+			],
+			"pair": {
+				"id": "gf-f40a9b2e827fa3efde489884",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-8b940087261dab22e5a6fda9",
+			"name": "Red Hat Mono",
+			"group": "mono",
+			"description": "Soft curves give technical notes a relaxed texture.",
+			"tags": [
+				"code",
+				"soft",
+				"notes"
+			],
+			"pair": {
+				"id": "gf-f40a9b2e827fa3efde489884",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-fdb7dd2cbcfd517635da7026",
+			"name": "Noto Sans Mono",
+			"group": "mono",
+			"description": "Plain fixed-width forms suit multilingual technical text.",
+			"tags": [
+				"code",
+				"multilingual",
+				"neutral"
+			],
+			"pair": {
+				"id": "gf-f40a9b2e827fa3efde489884",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-279ffea8305f165094990da7",
+			"name": "Ubuntu Mono",
+			"group": "mono",
+			"description": "Rounded corners and compact forms suit code and terminal text.",
+			"tags": [
+				"code",
+				"compact",
+				"rounded"
+			],
+			"pair": {
+				"id": "gf-f40a9b2e827fa3efde489884",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-73012584b364b3755ec3fcd5",
+			"name": "Geist Mono",
+			"group": "mono",
+			"description": "Tight, angular details suit code alongside neutral sans text.",
+			"tags": [
+				"code",
+				"angular",
+				"technical"
+			],
+			"pair": {
+				"id": "gf-21b9a3fc4c993ebdfce23b94",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-f5f386626fda7e7733fe1b23",
+			"name": "Martian Mono",
+			"group": "mono",
+			"description": "Wide, squared forms make compact technical labels distinctive.",
+			"tags": [
+				"wide",
+				"squared",
+				"technical"
+			],
+			"pair": {
+				"id": "gf-f40a9b2e827fa3efde489884",
+				"role": "body"
+			}
+		},
+		{
+			"id": "gf-c08098074ff9372ec179d767",
+			"name": "Noto Sans Arabic",
+			"group": "multi",
+			"description": "Clear, open Arabic forms suit general documents.",
+			"tags": [
+				"arabic",
+				"reading",
+				"sans"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-8d14044451482c914fed63b2",
+			"name": "Noto Naskh Arabic",
+			"group": "multi",
+			"description": "Naskh forms suit sustained Arabic reading.",
+			"tags": [
+				"arabic",
+				"naskh",
+				"reading"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-b24c423577eb7d2cee42c34e",
+			"name": "Amiri",
+			"group": "multi",
+			"description": "Fine Naskh details suit literary Arabic and formal passages.",
+			"tags": [
+				"arabic",
+				"naskh",
+				"literary"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-9106e3e27338be71a9387220",
+			"name": "Noto Nastaliq Urdu",
+			"group": "multi",
+			"description": "Descending Nastaliq forms suit Urdu prose and quotations.",
+			"tags": [
+				"urdu",
+				"nastaliq",
+				"literary"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-1c5acf301920c09e12494b4f",
+			"name": "Noto Sans Devanagari",
+			"group": "multi",
+			"description": "Even Devanagari strokes suit practical documents.",
+			"tags": [
+				"devanagari",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-6b6c01f881cbc3708c285b85",
+			"name": "Noto Serif Devanagari",
+			"group": "multi",
+			"description": "More contrasted Devanagari forms suit book-like text.",
+			"tags": [
+				"devanagari",
+				"serif",
+				"reading"
+			],
+			"pair": {
+				"id": "gf-1c5acf301920c09e12494b4f",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-ee788727f1520883588ec35a",
+			"name": "Hind",
+			"group": "multi",
+			"description": "Compact Devanagari forms suit everyday notes and instructions.",
+			"tags": [
+				"devanagari",
+				"compact",
+				"notes"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-70df74b70604394feec9632e",
+			"name": "Mukta",
+			"group": "multi",
+			"description": "Open Devanagari and Latin forms suit multilingual documents.",
+			"tags": [
+				"devanagari",
+				"open",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-7045910afbea1e70a71803c6",
+			"name": "Noto Sans Bengali",
+			"group": "multi",
+			"description": "Even Bengali forms suit everyday reading and instructions.",
+			"tags": [
+				"bengali",
+				"sans",
+				"reading"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-79ed8f57cbf19ab57e598111",
+			"name": "Noto Serif Bengali",
+			"group": "multi",
+			"description": "Contrasted Bengali strokes suit literary passages.",
+			"tags": [
+				"bengali",
+				"serif",
+				"literary"
+			],
+			"pair": {
+				"id": "gf-7045910afbea1e70a71803c6",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-4496bab628456310d757937e",
+			"name": "Noto Sans Tamil",
+			"group": "multi",
+			"description": "Clear, rounded Tamil forms suit everyday documents.",
+			"tags": [
+				"tamil",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-0a7f8cf39a86028749c71676",
+			"name": "Noto Sans Telugu",
+			"group": "multi",
+			"description": "Rounded Telugu forms suit practical continuous text.",
+			"tags": [
+				"telugu",
+				"sans",
+				"reading"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-4d12ef6bae22fb497f105ed8",
+			"name": "Noto Sans Kannada",
+			"group": "multi",
+			"description": "Even Kannada strokes suit general documents.",
+			"tags": [
+				"kannada",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-ef8200fc684c0fb9ae998837",
+			"name": "Noto Sans Malayalam",
+			"group": "multi",
+			"description": "Rounded Malayalam forms suit general reading.",
+			"tags": [
+				"malayalam",
+				"sans",
+				"reading"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-47ac4217322b077f887c1312",
+			"name": "Noto Sans Gujarati",
+			"group": "multi",
+			"description": "Open Gujarati forms suit practical documents.",
+			"tags": [
+				"gujarati",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-e5aa97b5e9bf760458d754a7",
+			"name": "Noto Sans Gurmukhi",
+			"group": "multi",
+			"description": "Even Gurmukhi forms suit Punjabi documents.",
+			"tags": [
+				"gurmukhi",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-9f599b66d2864decbde835fc",
+			"name": "Noto Sans Sinhala",
+			"group": "multi",
+			"description": "Rounded Sinhala forms suit continuous reading.",
+			"tags": [
+				"sinhala",
+				"sans",
+				"reading"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-3bf6ec38e101bd7d2c253fd4",
+			"name": "Noto Sans Thai",
+			"group": "multi",
+			"description": "Looped Thai forms suit everyday documents.",
+			"tags": [
+				"thai",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-37cd70206b40ebac61f1f37f",
+			"name": "Sarabun",
+			"group": "multi",
+			"description": "Compact Thai and Latin forms suit reports.",
+			"tags": [
+				"thai",
+				"compact",
+				"reports"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-e71f6b0f4a55dcf506fb2312",
+			"name": "Noto Sans Khmer",
+			"group": "multi",
+			"description": "Even Khmer forms suit general documents.",
+			"tags": [
+				"khmer",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-cdec7fedcc840c4789254dac",
+			"name": "Noto Sans Myanmar",
+			"group": "multi",
+			"description": "Rounded Myanmar forms suit general reading.",
+			"tags": [
+				"myanmar",
+				"sans",
+				"reading"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-e10e8ff7f0c496b67d36fd03",
+			"name": "Noto Sans Hebrew",
+			"group": "multi",
+			"description": "Even Hebrew forms suit practical documents.",
+			"tags": [
+				"hebrew",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-a88cd3112df1d0659159a420",
+			"name": "Noto Serif Hebrew",
+			"group": "multi",
+			"description": "Contrasted Hebrew forms suit literary text.",
+			"tags": [
+				"hebrew",
+				"serif",
+				"literary"
+			],
+			"pair": {
+				"id": "gf-e10e8ff7f0c496b67d36fd03",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-c11aa8a75e9b6794e93ac7bf",
+			"name": "Heebo",
+			"group": "multi",
+			"description": "Plain Hebrew and Latin forms suit compact notes.",
+			"tags": [
+				"hebrew",
+				"sans",
+				"notes"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-a1045b915a492d072e06b637",
+			"name": "Noto Sans Georgian",
+			"group": "multi",
+			"description": "Rounded Georgian forms suit general writing.",
+			"tags": [
+				"georgian",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-e65ad37825ae15f740c38497",
+			"name": "Noto Sans JP",
+			"group": "multi",
+			"description": "Plain Japanese forms suit mixed-script documents.",
+			"tags": [
+				"japanese",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-b781a47b9b79fa134cb5f5c6",
+			"name": "Noto Serif JP",
+			"group": "multi",
+			"description": "Contrasted Japanese strokes suit literary passages.",
+			"tags": [
+				"japanese",
+				"serif",
+				"literary"
+			],
+			"pair": {
+				"id": "gf-e65ad37825ae15f740c38497",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-96ad2640b188bf04116df8c6",
+			"name": "Noto Sans KR",
+			"group": "multi",
+			"description": "Plain Korean forms suit everyday documents.",
+			"tags": [
+				"korean",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-a0fa3fe62a87149dc7b6c874",
+			"name": "Noto Serif KR",
+			"group": "multi",
+			"description": "Contrasted Korean forms suit editorial reading.",
+			"tags": [
+				"korean",
+				"serif",
+				"editorial"
+			],
+			"pair": {
+				"id": "gf-96ad2640b188bf04116df8c6",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-21b5d8d35d659cad9022881a",
+			"name": "Noto Sans SC",
+			"group": "multi",
+			"description": "Plain Simplified Chinese forms suit practical documents.",
+			"tags": [
+				"simplified-chinese",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-5aa96c55e7cd7ca801af8420",
+			"name": "Noto Serif SC",
+			"group": "multi",
+			"description": "Contrasted Simplified Chinese forms suit book text.",
+			"tags": [
+				"simplified-chinese",
+				"serif",
+				"books"
+			],
+			"pair": {
+				"id": "gf-21b5d8d35d659cad9022881a",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-61946e0cbb773cf3886d0ecb",
+			"name": "Noto Sans TC",
+			"group": "multi",
+			"description": "Plain Traditional Chinese forms suit practical documents.",
+			"tags": [
+				"traditional-chinese",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		},
+		{
+			"id": "gf-a6002f2055698817d56c398c",
+			"name": "Noto Serif TC",
+			"group": "multi",
+			"description": "Contrasted Traditional Chinese forms suit book text.",
+			"tags": [
+				"traditional-chinese",
+				"serif",
+				"books"
+			],
+			"pair": {
+				"id": "gf-61946e0cbb773cf3886d0ecb",
+				"role": "headings"
+			}
+		},
+		{
+			"id": "gf-3b87b0357e3eff93cbd50296",
+			"name": "Noto Sans HK",
+			"group": "multi",
+			"description": "Hong Kong-oriented Chinese forms suit regional documents.",
+			"tags": [
+				"hong-kong",
+				"sans",
+				"documents"
+			],
+			"pair": {
+				"id": "gf-e42550ccd0b1c014802b197b",
+				"role": "Latin companion"
+			}
+		}
+	]
+}

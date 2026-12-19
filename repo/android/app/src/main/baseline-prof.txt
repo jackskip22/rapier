@@ -1,0 +1,4 @@
+# Rapier's own code is compiled ahead of time at install (Google Play reads this through the bundle; no profile
+# library runs in the app). The shell is small: every class, every method, as start-up code.
+HSPLapp/rapier/**;->**(**)**
+Lapp/rapier/**;

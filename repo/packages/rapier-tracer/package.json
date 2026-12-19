@@ -1,0 +1,30 @@
+{
+  "name": "rapier-tracer",
+  "version": "1.0.0",
+  "description": "Trace raster pictures to clean, editable SVG.",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "types": "./index.d.mts",
+  "exports": {
+    ".": {
+      "types": "./index.d.mts",
+      "default": "./index.mjs"
+    }
+  },
+  "files": [
+    "*.mjs",
+    "*.d.mts",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jackskip22/rapier-tracer.git"
+  },
+  "homepage": "https://github.com/jackskip22/rapier-tracer#readme",
+  "bugs": {
+    "url": "https://github.com/jackskip22/rapier-tracer/issues"
+  }
+}

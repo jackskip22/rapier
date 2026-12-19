@@ -1,0 +1,63 @@
+{
+  "name": "rapier-embed",
+  "version": "1.3.13",
+  "description": "Embed the Rapier Markdown editor or its lightweight reader (about 360 kB) in your web app. Runs offline from your own copy, saves to your storage, and takes your CSS and fonts. Your app's AI agent edits directly over WebMCP under the Will. MIT, no dependencies.",
+  "keywords": [
+    "markdown",
+    "markdown-editor",
+    "markdown-reader",
+    "markdown-viewer",
+    "embed",
+    "iframe",
+    "form-field",
+    "web-component",
+    "custom-element",
+    "offline-first",
+    "self-hosted",
+    "mobile-first",
+    "ai-agents",
+    "webmcp",
+    "mermaid",
+    "review",
+    "rapier"
+  ],
+  "author": "Jack Skipworth",
+  "license": "MIT",
+  "homepage": "https://rapier.website",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jackskip22/rapier-plugins.git",
+    "directory": "npm/rapier-embed"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "types": "./embed.d.mts",
+  "exports": {
+    ".": {
+      "types": "./embed.d.mts",
+      "default": "./embed.mjs"
+    },
+    "./contract": {
+      "types": "./contract.d.mts",
+      "default": "./contract.mjs"
+    },
+    "./plugins.json": "./rapier-plugins.json"
+  },
+  "bin": {
+    "rapier-embed": "./cli.mjs"
+  },
+  "files": [
+    "embed.mjs",
+    "embed.d.mts",
+    "contract.mjs",
+    "contract.d.mts",
+    "cli.mjs",
+    "rapier-plugins.json",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false
+}

@@ -1,0 +1,17 @@
+# Rapier Sync's shrinker rules, loaded by AGP from the main keepRules source directory.
+# Room's consumer rule (WorkManager's transitive dependency) keeps RoomDatabase subclasses by name
+# without their no-argument constructor; full-mode R8 strips <init>(), crashing WorkDatabase startup
+# and failing VerifyRapierApk / VerifyRapierBundle (DexReferences.unconstructible).
+-keepclassmembers class * extends androidx.room.RoomDatabase { <init>(); }
+
+# WorkManager instantiates persisted InputMerger class names via reflection when running work;
+# full-mode R8 strips their public no-argument constructors without an explicit member rule.
+-keepclassmembers class * extends androidx.work.InputMerger { public <init>(); }
+
+# WorkerFactory instantiates concrete workers by persisted class name (PlainOutboxWorker and WorkManager's workers).
+-keep class * extends androidx.work.Worker
+-keep class * extends androidx.work.InputMerger
+-keep public !abstract class * extends androidx.work.ListenableWorker {
+    public <init>(...);
+}
+-keep class androidx.work.WorkerParameters

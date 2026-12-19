@@ -1,0 +1,50 @@
+{
+  "title": "Competing unknown conflict v1 metadata (Order A) holds Growing.md without rewriting either payload while neighbors settle",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "Growing.md",
+        "reason": "conflict"
+      }
+    ],
+    "conflictCopies": [],
+    "untouchedRemote": [
+      "Growing.md",
+      "StoreNeighbor.md"
+    ]
+  },
+  "session": {
+    "localNotes": [
+      {
+        "file": "Growing.md",
+        "text": "<!-- note-conflict:v1 {\"id\":\"0\",\"variants\":[{\"device\":\"files\",\"length\":13,\"at\":1776168000000},{\"device\":\"laptop\",\"length\":14,\"at\":1776168000500}],\"origin\":\"ios-2.0\"} -->\n\n**Version from files**\n\n```markdown\nStore draft.\n```\n\n**Version from laptop**\n\n```markdown\nLaptop draft.\n```\n\n<!-- /note-conflict:v1 -->\n"
+      },
+      {
+        "file": "LocalNeighbor.md",
+        "text": "# Local Neighbor\n\nOrdinary device note.\n"
+      }
+    ],
+    "steps": [],
+    "settleBase": false,
+    "expectedState": "attention",
+    "expectedAttention": [
+      {
+        "name": "Growing.md",
+        "reason": "conflict"
+      }
+    ],
+    "expectedNotes": {
+      "Growing.md": "<!-- note-conflict:v1 {\"id\":\"0\",\"variants\":[{\"device\":\"files\",\"length\":13,\"at\":1776168000000},{\"device\":\"laptop\",\"length\":14,\"at\":1776168000500}],\"origin\":\"ios-2.0\"} -->\n\n**Version from files**\n\n```markdown\nStore draft.\n```\n\n**Version from laptop**\n\n```markdown\nLaptop draft.\n```\n\n<!-- /note-conflict:v1 -->\n",
+      "LocalNeighbor.md": "# Local Neighbor\n\nOrdinary device note.\n",
+      "StoreNeighbor.md": "# Store Neighbor\n\nOrdinary store note.\n"
+    },
+    "expectedConflictCount": 0,
+    "untouchedRemote": [
+      "Growing.md",
+      "StoreNeighbor.md"
+    ]
+  }
+}

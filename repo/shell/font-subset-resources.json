@@ -1,0 +1,14 @@
+{
+  "version": "font-subset-3",
+  "files": [
+    {
+      "name": "subset",
+      "version": "3",
+      "url": "https://rapier.website/plugins/rapier-font-subset-3.js",
+      "file": "plugins/rapier-font-subset-3.js",
+      "path": "shell/vendor/font-subset/rapier-font-subset-3.js",
+      "bytes": 1196703,
+      "sri": "cy6wJWgkSoUtSq3fyWkxp5FYeL8qeShq9WAK7hAgJ8VsWxHldOfNnvSVkR6viE4l"
+    }
+  ]
+}

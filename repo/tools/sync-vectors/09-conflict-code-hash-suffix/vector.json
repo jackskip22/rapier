@@ -1,0 +1,25 @@
+{
+  "title": "Concurrent code edits with an occupied conflict copy name append the 12-hex SHA-256 prefix",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "save",
+      "path": "build.sh"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": "build.sh"
+    }
+  ],
+  "expected": {
+    "state": "synced",
+    "attention": [],
+    "conflictCopies": [
+      "build (conflict 2026-04-14).sh",
+      "build (conflict 2026-04-14 de03a5dcbdd2).sh"
+    ]
+  }
+}

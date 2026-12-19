@@ -1,0 +1,3 @@
+<resources>
+    <string name="rapier_shortcut_package" translatable="false">app.rapier.debug</string>
+</resources>

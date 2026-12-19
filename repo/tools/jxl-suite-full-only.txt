@@ -1,0 +1,249 @@
+# Files the quick tier (the root gate's) leaves to the full tier (the release check's), each with why: the input it
+# needs, or "slow" (over 20 s in a 4-at-once run on 4 CPUs). Every other rapier-jxl test file is quick, so a new file is
+# quick until it is listed here. CU2 made it from runs at the roots 4179457033 and 75164764e7 with the pin's 0.13.0 tools.
+images/jxl/public/test/native-atlas.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-brotli.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-channel-lossless.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-channel-modular.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-channel-progressive.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-channels.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-coefficient-orders.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-color-spaces.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-container-advanced.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-container-features.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-delivery.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-delta-palette.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-graphics.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-hybrid.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-layers.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-opsin.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-patch-composition.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-patches.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-photo-advanced.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-photo-extras.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-photo-lf-combinations.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-photo-noise.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-photo-plan.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-photo-quantization.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-photo-scale.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-planar-transforms.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-profile.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-progressive-container.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/public/test/native-splines.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/v7/test/capture-banded-canvas.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/v7/test/capture-banded-reads.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/v7/test/float16-canvas.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/v7/test/hdr-canvas-codec-parity.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/v7/test/lost-canvas-banded.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/v7/test/node-floor-package.test.mjs	package: the built package
+images/jxl/v7/test/partial.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/v7/test/surface-copy-fallback.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/v7/test/svg-jxl-hostile.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/v7/test/texture-layer-depth.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/v7/test/video-input.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+tools/jxl-decoder-gate.test.mjs	input: Git history (a full clone)
+images/jxl/rs1-test/encode-composed.test.mjs	input: JXL_CORPUS (branch jxl-bench-corpus)
+tools/jxl-libjxl-parity.test.mjs	input: JXL_PARITY_CORPUS and pinned JXL_DJXL are required
+images/jxl/v7/test/field-ceiling-package.test.mjs	input: JXL_PHOTO_KIT (team/mail briefs/snapdom/dev-photo-kit) and the built package
+images/jxl/v7/test/capture-no-hint-file.test.mjs	input: JXL_PHOTO_KIT (team/mail briefs/snapdom/dev-photo-kit), up to 600 s
+images/jxl/public/test/decode-color-cms.test.mjs	input: Set JXL_COLOR_CMS=1 with Python 3 and the unmodified LittleCMS 2.14 library installed.
+images/jxl/v7/test/decoder-conformance.test.mjs	input: Set JXL_CONFORMANCE to the pinned libjxl/conformance checkout (including downloaded object
+images/jxl/v7/test/emdash-media.test.mjs	input: Set JXL_REACT_TEST_RENDERER to react-test-renderer 19.2.4 (with React 19.2.4).
+images/jxl/v7/test/emdash-cache-pr.test.mjs	input: EMDASH_PR_MODULES with Astro and the EmDash pull request package
+images/jxl/public/test/high-depth.test.mjs	input: native libjxl is unavailable (set JXL_FUZZ_NATIVE)
+images/jxl/public/test/profile-cmyk.test.mjs	input: set JXL_CMYK_PROFILE to an external CMYK ICC transform profile
+images/jxl/public/test/brotli.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/channel-lossless.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/channel-modular.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/channel-progressive.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/channels.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/color-spaces.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/hybrid.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/jpeg-profile.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/layers.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/opsin.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/patch-composition.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/photo-extras.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/planar-transforms.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/profile-source.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/public/test/profile.test.mjs	jxl-oxide: the oxide CLI or observer (the lead's ruling)
+images/jxl/v7/test/alpha-effort-ladder.test.mjs	package: the built package
+images/jxl/v7/test/alpha-learned-tree.test.mjs	package: the built package
+images/jxl/v7/test/alpha-measured.test.mjs	package: the built package
+images/jxl/v7/test/animation-source-size.test.mjs	package: JXL_PACKAGE, ffmpeg and handover/tools/checks/vi1/phone-train-406x720.webm
+images/jxl/v7/test/animation-effort-bound-package.test.mjs	package: the built package
+images/jxl/v7/test/animation-one-coder-package.test.mjs	package: the built package
+images/jxl/v7/test/atk3-capture.test.mjs	package: the built package
+images/jxl/v7/test/audit-au3.test.mjs	package: the built package
+images/jxl/v7/test/audit-au4-tools.test.mjs	package: the built package
+images/jxl/v7/test/audit-au4.test.mjs	package: the built package
+images/jxl/v7/test/audit-polyfill-real-dom.test.mjs	package: the built package
+images/jxl/v7/test/calls-at-once.test.mjs	package: the built package
+images/jxl/v7/test/capture-complete-small-varblocks-package.test.mjs	package: the built package
+images/jxl/v7/test/capture-measured-scale-package.test.mjs	package: the built package
+images/jxl/v7/test/capture-photo-package.test.mjs	package: the built package
+images/jxl/v7/test/capture-png-color-browser.test.mjs	package: the built package
+images/jxl/v7/test/clear-canvas-photo.test.mjs	package: the built package
+images/jxl/v7/test/cli-jpeg-recompress-once.test.mjs	package: the built package
+images/jxl/v7/test/codec-cancel-in-place.test.mjs	package: the built package
+images/jxl/v7/test/edge-encode.test.mjs	package: the built package
+images/jxl/v7/test/edge-resumable-newcomer.test.mjs	package: the built package
+images/jxl/v7/test/effort-ladder-law.test.mjs	package: the built package
+images/jxl/v7/test/examples-browser-package.test.mjs	package: the built package
+images/jxl/v7/test/examples.test.mjs	package: the built package
+images/jxl/v7/test/first-hour-examples-package.test.mjs	package: the built package
+images/jxl/v7/test/first-region.test.mjs	package: the built package
+images/jxl/v7/test/fit-exact-crossover-package.test.mjs	package: the built package
+images/jxl/v7/test/foreign-names-package.test.mjs	package: the built package
+images/jxl/v7/test/float16-doors.test.mjs	package: the built package
+images/jxl/v7/test/format-effort-ladder.test.mjs	package: the built package
+images/jxl/v7/test/fuzz-admission-package.test.mjs	package: the built package
+images/jxl/v7/test/h4d-checkpoints.test.mjs	package: the built package
+images/jxl/v7/test/h4d-verify-browser.test.mjs	package: the built package
+images/jxl/v7/test/h4d-verify-node.test.mjs	package: the built package
+images/jxl/v7/test/hdr-call-package.test.mjs	package: the built package
+images/jxl/v7/test/hdr-lossless-package.test.mjs	package: the built package
+images/jxl/v7/test/hdr-lossy-package.test.mjs	package: the built package
+images/jxl/v7/test/hidden-color.test.mjs	package: the built package
+images/jxl/v7/test/jpeg-admission-consistency.test.mjs	package: the built package
+images/jxl/v7/test/jpeg-other-decoders.test.mjs	package: the built package
+images/jxl/v7/test/jpeg-still-entry-package.test.mjs	package: the built package
+images/jxl/v7/test/module-checks.test.mjs	package: the built package
+images/jxl/v7/test/parcel-browser-field.test.mjs	package: the built package
+images/jxl/v7/test/png-own-reading-browser.test.mjs	package: the built package
+images/jxl/v7/test/profile-route-package.test.mjs	package: the built package
+images/jxl/v7/test/quality-scale-package.test.mjs	package: the built package
+images/jxl/v7/test/readme.test.mjs	package: the built package
+images/jxl/v7/test/record-predicted-package.test.mjs	package: the built package
+images/jxl/v7/test/refuse-well-package.test.mjs	package: the built package
+images/jxl/v7/test/requirements.test.mjs	package: the built package
+images/jxl/v7/test/resumable-build.test.mjs	package: the built package
+images/jxl/v7/test/resumable-installed-provider.test.mjs	package: the built package
+images/jxl/v7/test/resumable-setup.test.mjs	package: the built package
+images/jxl/v7/test/resumable-small-photo-package.test.mjs	package: the built package
+images/jxl/v7/test/resumable-types.test.mjs	package: the built package
+images/jxl/v7/test/screen-public-compile.test.mjs	package: the built package
+images/jxl/v7/test/selftest.test.mjs	package: the built package
+images/jxl/v7/test/skills.test.mjs	package: the built package
+images/jxl/v7/test/snapdom-svg-jxl-browser.test.mjs	package: the built package
+images/jxl/v7/test/snapdom-text-boxes.test.mjs	package: the built package
+images/jxl/v7/test/snapdom-webp-parity.test.mjs	package: the built package
+images/jxl/v7/test/split-natural-order.test.mjs	package: the built package
+images/jxl/v7/test/still-attack-package.test.mjs	package: the built package
+images/jxl/v7/test/upload-blob-abort-package.test.mjs	package: the built package
+images/jxl/v7/test/verify-alpha-look.test.mjs	package: the built package
+images/jxl/v7/test/verify-browser.test.mjs	package: the built package
+images/jxl/v7/test/verify-package.test.mjs	package: the built package
+tools/jxl-names.test.mjs	package: the built package
+images/jxl/v7/test/verify-noise-off.test.mjs	slow: 191.5 s
+images/jxl/v7/test/hidden-rgb.test.mjs	slow: 197.3 s
+tools/jxl-laws.test.mjs	slow: 20.7 s
+images/jxl/public/test/atlas.test.mjs	slow: 22.3 s
+images/jxl/rs1-test/capture-complete-composed.test.mjs	slow: 22.6 s
+images/jxl/v7/test/effort4-look.test.mjs	slow: 22.7 s
+images/jxl/v7/test/small-lossy-never-over-exact.test.mjs	slow: 23.4 s
+images/jxl/public/test/decode-copies.test.mjs	slow: 23.6 s
+images/jxl/public/test/screen.test.mjs	slow: 24.1 s
+images/jxl/rs1-test/jpeg-restore-bands.test.mjs	slow: 24.1 s
+images/jxl/public/test/decode-photo-oracle.test.mjs	slow: 24.3 s
+images/jxl/v7/test/capture-groups.test.mjs	slow: 24.3 s
+images/jxl/v7/test/resumable-fresh-advance.test.mjs	slow: 243.6 s
+images/jxl/v7/test/helpers-shape-a.test.mjs	slow: 25.7 s
+images/jxl/v7/test/progress-contract.test.mjs	slow: 26.1 s
+images/jxl/v7/test/lossless-one-coder.test.mjs	slow: 26.8 s
+images/jxl/v7/test/rebuild-parity.test.mjs	slow: 26.9 s
+images/jxl/public/test/large-blocks.test.mjs	slow: 28.1 s
+images/jxl/v7/test/split-ladder.test.mjs	slow: 28.3 s
+images/jxl/v7/test/capture-tiers.test.mjs	slow: 28.7 s
+images/jxl/v7/test/score-target-bound.test.mjs	slow: 29.7 s
+images/jxl/v7/test/still-blob-read.test.mjs	slow: 31.2 s
+images/jxl/v7/test/still-entry.test.mjs	slow: 31.4 s
+images/jxl/public/test/jpeg-tail.test.mjs	slow: 32.0 s
+images/jxl/v7/test/animation-entry.test.mjs	slow: 32.5 s
+images/jxl/v7/test/region-partial-review.test.mjs	slow: 32.7 s
+images/jxl/v7/test/capture-driver-gpu.test.mjs	slow: 34.0 s
+images/jxl/v7/test/capture-patched-large.test.mjs	slow: 34.0 s
+images/jxl/public/test/roundtrip.test.mjs	slow: 35.3 s
+images/jxl/v7/test/large-pictures.test.mjs	slow: 36.1 s
+images/jxl/v7/test/stacked-bands.test.mjs	slow: 36.8 s
+images/jxl/v7/test/capture-patched.test.mjs	slow: 37.2 s
+images/jxl/v7/test/screen-exact-answer.test.mjs	slow: 37.2 s
+images/jxl/v7/test/compact-bands.test.mjs	slow: 37.5 s
+images/jxl/v7/test/whole-photo-ladder.test.mjs	slow: 39.3 s
+images/jxl/v7/test/helpers-parallel.test.mjs	slow: 40.7 s
+images/jxl/v7/test/region.test.mjs	slow: 42.1 s
+images/jxl/public/test/jpeg-tail-pins.test.mjs	slow: 43.4 s
+images/jxl/public/test/parallel.test.mjs	slow: 45.2 s
+images/jxl/public/test/conformance.test.mjs	slow: 46.4 s
+images/jxl/v7/test/capture-small-reading.test.mjs	slow: 47.0 s
+images/jxl/v7/test/photo-hint-union.test.mjs	slow: 48.5 s
+images/jxl/public/test/decode.test.mjs	slow: 51.9 s
+images/jxl/public/test/effort-ladder.test.mjs	slow: 53.8 s
+images/jxl/rs1-test/png-bands.test.mjs	slow: 54.2 s
+images/jxl/v7/test/decode-capture-limits.test.mjs	slow: 57.4 s
+images/jxl/v7/test/side-limit.test.mjs	slow: 59.0 s
+images/jxl/v7/test/lossless-ans-copies.test.mjs	slow: 60.0 s
+images/jxl/v7/test/capture-driver.test.mjs	slow: 63.1 s
+tools/jxl-release-check.test.mjs	slow: 807.2 s
+images/jxl/rs1-test/capture-complete-bands.test.mjs	slow: 81.0 s
+images/jxl/rs1-test/capture-composed.test.mjs	slow: over 20 s
+images/jxl/rs1-test/jpeg-composed.test.mjs	slow: over 20 s
+images/jxl/v7/test/capture-photo-masked.test.mjs	slow: over 20 s
+images/jxl/v7/test/png-reader-depths.test.mjs	slow: over 20 s
+images/jxl/v7/test/emdash-host-policy.test.mjs	package: the built package (the example imports rapier-jxl)
+images/jxl/v7/test/emdash-integration.test.mjs	package: the built package (the example imports rapier-jxl)
+images/jxl/v7/test/emdash-original-delivery.test.mjs	package: the built package (the example imports rapier-jxl)
+images/jxl/v7/test/filepond-example-package.test.mjs	package: the built package and the npm registry
+images/jxl/v7/test/snapdom-plugin-types.test.mjs	input: SNAPDOM_MODULE
+images/jxl/v7/test/snapdom-snapshot.test.mjs	input: PLAYWRIGHT_MODULE and SNAPDOM_MODULE (one row)
+images/jxl/v7/test/snapdom-text-cases.test.mjs	input: PLAYWRIGHT_MODULE and SNAPDOM_MODULE
+tools/jxl-laws/oracle.test.mjs	package: JXL_PACKAGE for the native law controls
+tools/jxl-laws/identity.test.mjs	input: JXL_BASELINE and JXL_BASELINE_TARBALL (the npm archive row)
+images/jxl/v7/test/hdr-attack-package.test.mjs	package: the built package
+images/jxl/v7/test/inspect-truth-package.test.mjs	package: the built package
+images/jxl/v7/test/shared-limits-package.test.mjs	package: the built package
+images/jxl/v7/test/animated-png-webp-refused.test.mjs	package: the built package
+images/jxl/v7/test/small-hostile-files-refused-before-allocating.test.mjs	package: the built package
+images/jxl/v7/test/verify-oriented-and-hdr.test.mjs	package: the built package
+images/jxl/v7/test/cli-output-package.test.mjs	package: the built package
+images/jxl/v7/test/client-callbacks-package.test.mjs	package: the built package
+images/jxl/v7/test/codec-prepare-close-package.test.mjs	package: the built package
+images/jxl/v7/test/example-cleanup-package.test.mjs	package: the built package
+images/jxl/v7/test/helper-reconfigure-package.test.mjs	package: the built package
+images/jxl/v7/test/inplace-blob-lifetime-package.test.mjs	package: the built package
+images/jxl/v7/test/orientation-refusal-package.test.mjs	package: the built package
+images/jxl/v7/test/shared-signal-package.test.mjs	package: the built package
+images/jxl/v7/test/transfer-ownership-package.test.mjs	package: the built package
+images/jxl/v7/test/transport-terminate-package.test.mjs	package: the built package
+images/jxl/v7/test/verify-configured-decoder-package.test.mjs	package: the built package
+images/jxl/v7/test/verify-configured-decoder-browser.test.mjs	browser: a JPEG XL Chrome 155 (Grok's box)
+images/jxl/v7/test/verify-browser-decoder.test.mjs	package: the built package
+images/jxl/v7/test/animation-still-blob-ten.test.mjs	package: the built package
+images/jxl/v7/test/cli-add-expo-types.test.mjs	package: the built package
+images/jxl/v7/test/cli-add-hosts-package.test.mjs	package: the built package
+images/jxl/v7/test/cli-name-package.test.mjs	package: the built package
+images/jxl/v7/test/jpeg-boundaries-package.test.mjs	package: the built package
+images/jxl/v7/test/jpeg-layouts-package.test.mjs	package: the built package, and libjpeg-dev
+images/jxl/v7/test/jpeg-orientation-modules-package.test.mjs	package: the built package
+images/jxl/v7/test/progressive-modules-package.test.mjs	package: the built package
+images/jxl/v7/test/upload-same-file-package.test.mjs	package: the built package
+images/jxl/v7/test/worker-in-place-browser.test.mjs	package: the built package
+images/jxl/v7/test/no-process-names.test.mjs	package: the built package, and JXL_STAGED (the staged public repository)
+images/jxl/v7/test/gf1-verify-node-jpeg-package.test.mjs	package: JXL_PACKAGE or repo/dist/jxl7 (index, decode.node, jpeg.node, and verify.node)
+images/jxl/v7/test/jpeg-setup-entries.test.mjs	package: JXL_PACKAGE (upload, animation, index, verify, decode.node, and jpeg.node)
+images/jxl/v7/test/photo-text-full-frame.test.mjs	package: JXL_PACKAGE (source and built index parity)
+images/jxl/v7/test/helpers-ready.test.mjs	browser: JXL_NATIVE_CHROME and JXL_NATIVE_PLAYWRIGHT; jobs/pictures/camera-iphone16.jpg
+images/jxl/v7/test/snapdom-plugin-contract.test.mjs	package: JXL_PACKAGE for the package export contract; source checks run beside it in full
+images/jxl/v7/test/text-fractional-dpr-browser.test.mjs	package/browser: JXL_PACKAGE, PLAYWRIGHT_MODULE, Chromium, Firefox and WebKit
+images/jxl/v7/test/video-alpha.test.mjs	browser: JXL_NATIVE_PLAYWRIGHT; ffmpeg and handover/tools/checks/vi1/phone-train-406x720.webm
+images/jxl/v7/test/video-clip.test.mjs	browser: JXL_NATIVE_PLAYWRIGHT; ffmpeg, ffprobe and handover/tools/checks/vi1/phone-train-406x720.webm
+images/jxl/v7/test/video-end.test.mjs	browser: JXL_NATIVE_PLAYWRIGHT (WebKit by default); ffmpeg and handover/tools/checks/vi1/phone-train-406x720.webm
+images/jxl/v7/test/video-playback.test.mjs	browser: JXL_NATIVE_PLAYWRIGHT; ffmpeg and handover/tools/checks/vi1/phone-train-406x720.webm
+images/jxl/v7/test/video-queue.test.mjs	package/browser: JXL_PACKAGE, JXL_NATIVE_PLAYWRIGHT, ffmpeg and the VI1 phone clip; source checks run beside it in full
+images/jxl/v7/test/video-size.test.mjs	browser: JXL_NATIVE_PLAYWRIGHT; ffmpeg, ffprobe and handover/tools/checks/vi1/phone-train-406x720.webm
+images/jxl/v7/test/video-wait.test.mjs	browser: JXL_NATIVE_PLAYWRIGHT and the VI1 phone clip; source checks run beside it in full
+images/jxl/v7/test/video-webkit.test.mjs	browser/input: JXL_NATIVE_PLAYWRIGHT (WebKit by default) and JXL_VIDEO_FIXTURES manifest with its clips
+images/jxl/v7/test/effort-ten-phone-screenshots-package.test.mjs	package: the built package
+images/jxl/v7/test/upload-browser-float16-canvas-package.test.mjs	package: the built package
+images/jxl/v7/test/install-lines-npm-name-package.test.mjs	package: the built package
+images/jxl/v7/test/decode-intensity-target-package.test.mjs	package: the built package

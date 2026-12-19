@@ -1,0 +1,9 @@
+<resources>
+    <string name="rapier_voice_note">Voice note</string>
+    <string name="rapier_voice_recording">Recording</string>
+    <string name="rapier_voice_paused">Paused</string>
+    <string name="rapier_voice_pause">Pause</string>
+    <string name="rapier_voice_resume">Resume</string>
+    <string name="rapier_voice_stop">Stop</string>
+    <string name="rapier_voice_channel">Recording</string>
+</resources>

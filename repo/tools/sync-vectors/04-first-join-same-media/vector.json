@@ -1,0 +1,12 @@
+{
+  "title": "First join with same-name picture relocates local bytes to conflict copy and rewrites local link",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "expected": {
+    "state": "synced",
+    "attention": [],
+    "conflictCopies": [
+      "attachments/sketch (conflict 2026-04-14).png"
+    ]
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "title": "Newer version mark in .rapier-cards.json stays untouched and held with newer while notes and media sync",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": ".rapier-cards.json",
+        "reason": "newer"
+      }
+    ],
+    "conflictCopies": [],
+    "untouchedRemote": [
+      ".rapier-cards.json"
+    ]
+  },
+  "session": {
+    "localNotes": [
+      {
+        "file": "Local.md",
+        "text": "# Local\n\n![Pic](attachments/pic.png)\n"
+      }
+    ],
+    "localAttachments": [
+      {
+        "file": "pic.png",
+        "path": "attachments/pic.png",
+        "from": "local"
+      }
+    ],
+    "steps": [],
+    "settleBase": false,
+    "expectedState": "attention",
+    "expectedAttention": [
+      {
+        "name": ".rapier-cards.json",
+        "reason": "newer"
+      }
+    ],
+    "expectedNotes": {
+      "Local.md": "# Local\n\n![Pic](attachments/pic.png)\n",
+      "Remote.md": "# Remote\n\nWritten by newer client.\n"
+    },
+    "expectedCards": {
+      "version": 2,
+      "deck": [
+        {
+          "id": "Remote.md",
+          "lane": "now"
+        }
+      ]
+    },
+    "untouchedRemote": [
+      ".rapier-cards.json"
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+[
+  {
+    "name": "runtime",
+    "flat": "libheif-1.23.7.js",
+    "url": "https://rapier.website/plugins/libheif-1.23.7.js",
+    "path": "images/vendor/libheif/libheif.js",
+    "bytes": 91309,
+    "sha256": "ec22b8b60ac056c354d476168e5e27e8f7db92250a0b6f607a96e52ff11db926",
+    "sri": "BGZ7YU3CxrG9NMDJNqyQNRf1j849LIDvSPRX5mll2boqkCAMEKc/cwddND7uLbWd",
+    "license": "LGPL-3.0-or-later"
+  },
+  {
+    "name": "wasm",
+    "flat": "libheif-1.23.7.wasm",
+    "url": "https://rapier.website/plugins/libheif-1.23.7.wasm",
+    "path": "images/vendor/libheif/libheif.wasm",
+    "bytes": 1456884,
+    "sha256": "9bf5bc3831018db9c8a44772afe4bdd4580d958564284178de141985606e3ede",
+    "sri": "RaOY6ttgC/jsF/Gmn0IzUnq/c7q4sV+fvpLHWiN+eOHDcj+/cXu39MPXLKHrAzNu",
+    "license": "LGPL-3.0-or-later"
+  }
+]

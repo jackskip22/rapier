@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="new_note" android:enabled="true"
+        android:shortcutShortLabel="@string/rapier_new_note">
+        <intent android:action="app.rapier.action.NEW_NOTE"
+            android:targetPackage="@string/rapier_shortcut_package" android:targetClass="app.rapier.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="new_drawing" android:enabled="true"
+        android:shortcutShortLabel="@string/rapier_new_drawing">
+        <intent android:action="app.rapier.action.NEW_DRAWING"
+            android:targetPackage="@string/rapier_shortcut_package" android:targetClass="app.rapier.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="voice_note" android:enabled="true" android:icon="@drawable/ic_voice"
+        android:shortcutShortLabel="@string/rapier_voice_note">
+        <intent android:action="app.rapier.action.VOICE_NOTE"
+            android:targetPackage="@string/rapier_shortcut_package" android:targetClass="app.rapier.MainActivity" />
+    </shortcut>
+</shortcuts>

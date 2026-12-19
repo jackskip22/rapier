@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>speedracer host</title>
+<style>
+	html, body { margin: 0; height: 100%; }
+	body { display: grid; grid-template-rows: auto 1fr; font: 14px system-ui, sans-serif; background: Canvas; color: CanvasText; color-scheme: light dark; }
+	header { padding: 6px 12px; border-bottom: 1px solid GrayText; }
+	main iframe { width: 100%; height: 100%; border: 0; display: block; }
+</style>
+</head>
+<body>
+<header id="status">Starting…</header>
+<main id="app"></main>
+<script type="module">
+import {memoryStore, memoryFiles, mount} from './host.js';
+const {url, descriptor} = await (await fetch('app.json')).json();
+const header = document.getElementById('status');
+globalThis.pick = async ({purpose, name, files}) => purpose === 'create' ? prompt('Save as', name) : [...files.keys()][0] || null;
+const store = memoryStore(), files = memoryFiles(request => globalThis.pick(request));
+globalThis.host = mount({container: document.getElementById('app'), url, descriptor, store, files,
+	onStatus: ({title, dirty}) => { header.textContent = (title || descriptor.name) + (dirty ? ' (unsaved)' : ''); }});
+Object.assign(globalThis.host, {store, files});
+globalThis.host.ready.then(() => { if (header.textContent === 'Starting…') header.textContent = descriptor.name + ' ' + descriptor.version; });
+</script>
+</body>
+</html>

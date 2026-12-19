@@ -1,0 +1,51 @@
+{
+  "title": "Ignored OS junk files in root, attachments, and audio stay untouched and never block synced",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": ".DS_Store",
+      "text": "finder"
+    },
+    {
+      "op": "put",
+      "path": "._Clean.md",
+      "text": "appledouble"
+    },
+    {
+      "op": "put",
+      "path": "Thumbs.db",
+      "text": "thumbs"
+    },
+    {
+      "op": "put",
+      "path": "attachments/.DS_Store",
+      "text": "att-junk"
+    },
+    {
+      "op": "put",
+      "path": "audio/desktop.ini",
+      "text": "ini-junk"
+    }
+  ],
+  "expected": {
+    "state": "synced",
+    "attention": [],
+    "conflictCopies": [],
+    "remoteExtra": {
+      ".DS_Store": "finder",
+      "._Clean.md": "appledouble",
+      "Thumbs.db": "thumbs",
+      "attachments/.DS_Store": "att-junk",
+      "audio/desktop.ini": "ini-junk"
+    },
+    "untouchedRemote": [
+      ".DS_Store",
+      "._Clean.md",
+      "Thumbs.db",
+      "attachments/.DS_Store",
+      "audio/desktop.ini"
+    ]
+  }
+}

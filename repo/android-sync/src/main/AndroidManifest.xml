@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" tools:node="remove" />
+    <permission android:name="${applicationId}.permission.SYNC" android:protectionLevel="signature" />
+    <uses-permission android:name="${applicationId}.permission.SYNC" />
+    <permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" tools:node="remove" />
+    <uses-permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" tools:node="remove" />
+    <queries><package android:name="${rapierPackage}" /></queries>
+    <application android:name="app.rapier.sync.SyncApplication" android:label="Rapier Sync" android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
+        android:fullBackupContent="@xml/rapier_no_backup"
+        android:dataExtractionRules="@xml/rapier_no_transfer"
+        android:enableOnBackInvokedCallback="true"
+        android:usesCleartextTraffic="false" android:supportsRtl="true">
+        <activity android:name="com.google.android.gms.auth.api.signin.internal.SignInHubActivity" tools:node="remove" />
+        <service android:name="com.google.android.gms.auth.api.signin.RevocationBoundService" tools:node="remove" />
+        <activity android:name="app.rapier.sync.SyncActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="app.rapier.sync.SigningNoticeAskActivity" android:exported="true" android:permission="${applicationId}.permission.SYNC"
+            android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity android:name="app.rapier.sync.ProviderSetupActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|fontScale|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+        <activity android:name="app.rapier.sync.DropboxCallbackActivity" android:exported="true"
+            android:enabled="${dropboxCallbackEnabled}" android:noHistory="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="${dropboxCallbackHost}" android:path="${dropboxCallbackPath}" />
+            </intent-filter>
+        </activity>
+        <activity android:name="app.rapier.sync.OneDriveCallbackActivity" android:exported="true"
+            android:enabled="${onedriveCallbackEnabled}" android:noHistory="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="${onedriveCallbackHost}" android:path="${onedriveCallbackPath}" />
+            </intent-filter>
+        </activity>
+        <activity android:name="app.rapier.sync.ICloudCallbackActivity" android:exported="true"
+            android:enabled="${icloudCallbackEnabled}" android:noHistory="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="${icloudCallbackHost}" android:path="${icloudCallbackPath}" />
+            </intent-filter>
+        </activity>
+        <activity android:name="app.rapier.sync.GitHubCallbackActivity" android:exported="true"
+            android:enabled="${githubCallbackEnabled}" android:noHistory="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="rapier.website" android:path="/sync/github" />
+            </intent-filter>
+        </activity>
+        <activity android:name="app.rapier.sync.CloudflareCallbackActivity" android:exported="true"
+            android:enabled="${cloudflareCallbackEnabled}" android:noHistory="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="${cloudflareCallbackHost}" android:path="${cloudflareCallbackPath}" />
+            </intent-filter>
+        </activity>
+        <activity android:name="app.rapier.sync.WorkspaceCallbackActivity" android:exported="true"
+            android:enabled="${workspaceCallbackEnabled}" android:noHistory="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="rapier.website" android:path="/sync/workspace" />
+            </intent-filter>
+        </activity>
+        <service android:name="app.rapier.sync.SyncService" android:exported="true"
+            android:permission="${applicationId}.permission.SYNC" />
+        <provider android:name="androidx.startup.InitializationProvider" android:authorities="${applicationId}.androidx-startup" tools:node="remove" />
+        <service android:name="androidx.work.impl.foreground.SystemForegroundService" tools:node="remove" />
+        <service android:name="androidx.work.impl.background.systemalarm.SystemAlarmService" tools:node="remove" />
+        <receiver android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryChargingProxy" tools:node="remove" />
+        <receiver android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryNotLowProxy" tools:node="remove" />
+        <receiver android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$StorageNotLowProxy" tools:node="remove" />
+        <receiver android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$NetworkStateProxy" tools:node="remove" />
+        <receiver android:name="androidx.work.impl.background.systemalarm.ConstraintProxyUpdateReceiver" tools:node="remove" />
+        <receiver android:name="androidx.work.impl.diagnostics.DiagnosticsReceiver" tools:node="remove" />
+        <service android:name="androidx.room.MultiInstanceInvalidationService" tools:node="remove" />
+    </application>
+</manifest>
+

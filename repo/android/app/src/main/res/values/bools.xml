@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="rapier_lock_door">false</bool>
+    <bool name="rapier_agent_functions">false</bool>
+</resources>

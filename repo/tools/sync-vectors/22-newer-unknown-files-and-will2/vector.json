@@ -1,0 +1,31 @@
+{
+  "title": "Unknown portable files and unknown areas from a newer client stay untouched and will v2 holds on edit",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "save",
+      "path": "Policy.md"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": "Policy.md"
+    }
+  ],
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "Policy.md",
+        "reason": "conflict"
+      }
+    ],
+    "conflictCopies": [],
+    "untouchedRemote": [
+      "Board.canvas",
+      "diagrams/flow.svg"
+    ]
+  }
+}

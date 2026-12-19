@@ -1,0 +1,22 @@
+{
+  "title": "Concurrent edits to separate Markdown sections merge cleanly",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "save",
+      "path": "Roadmap.md"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": "Roadmap.md"
+    }
+  ],
+  "expected": {
+    "state": "synced",
+    "attention": [],
+    "conflictCopies": []
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "title": "Local deletion against a concurrent store edit keeps store words untouched and holds with delete",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "remove",
+      "path": "Journal.md"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": "Journal.md"
+    }
+  ],
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "Journal.md",
+        "reason": "delete"
+      }
+    ],
+    "conflictCopies": [],
+    "untouchedRemote": [
+      "Journal.md"
+    ]
+  }
+}

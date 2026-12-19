@@ -1,0 +1,69 @@
+{
+  "title": "First-join push holds unsupported comments v2 and conflict v2 notes without publication while ordinary neighbors settle",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "CommentsV2.md",
+        "reason": "newer"
+      },
+      {
+        "name": "ConflictV2.md",
+        "reason": "newer"
+      }
+    ],
+    "conflictCopies": [],
+    "untouchedRemote": [
+      "Neighbor.md"
+    ]
+  },
+  "session": {
+    "localNotes": [
+      {
+        "file": "CommentsV2.md",
+        "text": "# Review\n\nFirst section.\n\nSecond section.\n\n<!-- md-comments:v2 {\"schema\":2,\"anchors\":[{\"at\":25,\"id\":\"t1\"}]} -->\n"
+      },
+      {
+        "file": "ConflictV2.md",
+        "text": "# Draft\n\n<!-- note-conflict:v2 {\"id\":\"c1\",\"mode\":\"split\"} -->\nLeft side\n===\nRight side\n<!-- /note-conflict:v2 -->\n"
+      },
+      {
+        "file": "Guide.md",
+        "text": "# Format Guide\n\n```markdown\n<!-- note-conflict:v2 {\"id\":\"example\"} -->\n<!-- /note-conflict:v2 -->\n<!-- md-comments:v2 {\"schema\":2,\"anchors\":[{\"at\":0,\"id\":\"ex\"}]} -->\n```\n"
+      },
+      {
+        "file": "LocalNeighbor.md",
+        "text": "# Local Neighbor\n\nOrdinary device note.\n"
+      }
+    ],
+    "steps": [],
+    "settleBase": false,
+    "expectedState": "attention",
+    "expectedAttention": [
+      {
+        "name": "CommentsV2.md",
+        "reason": "newer"
+      },
+      {
+        "name": "ConflictV2.md",
+        "reason": "newer"
+      }
+    ],
+    "expectedNotes": {
+      "CommentsV2.md": "# Review\n\nFirst section.\n\nSecond section.\n\n<!-- md-comments:v2 {\"schema\":2,\"anchors\":[{\"at\":25,\"id\":\"t1\"}]} -->\n",
+      "ConflictV2.md": "# Draft\n\n<!-- note-conflict:v2 {\"id\":\"c1\",\"mode\":\"split\"} -->\nLeft side\n===\nRight side\n<!-- /note-conflict:v2 -->\n",
+      "Guide.md": "# Format Guide\n\n```markdown\n<!-- note-conflict:v2 {\"id\":\"example\"} -->\n<!-- /note-conflict:v2 -->\n<!-- md-comments:v2 {\"schema\":2,\"anchors\":[{\"at\":0,\"id\":\"ex\"}]} -->\n```\n",
+      "LocalNeighbor.md": "# Local Neighbor\n\nOrdinary device note.\n",
+      "Neighbor.md": "# Neighbor\n\nOrdinary store note.\n"
+    },
+    "absentRemote": [
+      "CommentsV2.md",
+      "ConflictV2.md"
+    ],
+    "untouchedRemote": [
+      "Neighbor.md"
+    ]
+  }
+}

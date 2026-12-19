@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package app.rapier
+
+internal object RapierProducts {
+    const val APP_ID = "rapier"
+    const val APPLICATION_ID = "app.rapier"
+    const val SYNC_APPLICATION_ID = "app.rapier.sync"
+    const val PRO_PRODUCT_ID = "rapier_pro_lifetime"
+    const val PRO_NAME = "Rapier Pro"
+    const val SUPPORT_NAME = "Support Rapier"
+    val SUPPORT_PRODUCT_IDS = setOf("support_small", "support_medium", "support_large")
+    const val FEATURE_WIDGET = "widget"
+    const val FEATURE_ICON = "icon"
+    const val FEATURE_LOCKED_NOTES = "lockedNotes"
+    const val FEATURE_DEFAULT_DOCUMENT_FONT = "defaultDocumentFont"
+    const val FEATURE_PRESETS = "presets"
+    const val FEATURE_VIDEO = "video"
+    const val FEATURE_PALETTES = "palettes"
+    const val FEATURE_TRACE = "trace"
+    const val FEATURE_WATERCOLOR_COLORS = "watercolorColors"
+    const val FEATURE_WATERCOLOR_BRUSHES = "watercolorBrushes"
+    const val FEATURE_MIXING = "mixing"
+    const val FEATURE_VALUES = "values"
+    const val FEATURE_SYNC = "sync"
+    const val FEATURE_COMPARE_FULL = "compare.full"
+    const val FEATURE_FOCUS = "focus"
+    const val FEATURE_READING_TIME = "readingTime"
+    const val FEATURE_TYPEWRITER = "typewriter"
+    const val FEATURE_PIGMENTS = "pigments"
+    const val FEATURE_PAPERS = "papers"
+    val WATER_PRO_FEATURES = setOf(FEATURE_VIDEO, FEATURE_PIGMENTS, FEATURE_PAPERS, FEATURE_PALETTES, FEATURE_TRACE)
+    const val PRO_STATE_LOCKED = "locked"
+    const val PRO_STATE_CHECKING = "checking"
+    const val PRO_STATE_PURCHASING = "purchasing"
+    const val PRO_STATE_PENDING = "pending"
+    const val PRO_STATE_UNLOCKED = "unlocked"
+    const val PRO_STATE_UNAVAILABLE = "unavailable"
+    const val PRO_OWNERSHIP_OWNED = "owned"
+    const val PRO_OWNERSHIP_ABSENT = "absent"
+    const val PRO_OWNERSHIP_UNKNOWN = "unknown"
+}

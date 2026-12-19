@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">Pinned and recent Notes, with checkboxes you can tick here.</string>
+    <string name="widget_open">Open Notes</string>
+    <string name="widget_add">New note</string>
+    <string name="widget_refresh">Refresh notes</string>
+    <string name="widget_pro">Rapier Pro</string>
+    <string name="widget_loading">Loading Notes…</string>
+    <color name="widget_page">#ffffff</color>
+    <color name="widget_ink">#000000</color>
+    <color name="widget_row">#efefed</color>
+</resources>

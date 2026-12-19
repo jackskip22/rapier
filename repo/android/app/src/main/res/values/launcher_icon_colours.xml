@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="rapier_launcher_teal">#12A594</color>
+    <color name="rapier_launcher_blue">#3291ff</color>
+    <color name="rapier_launcher_amber">#F38020</color>
+    <color name="rapier_launcher_green">#45D483</color>
+    <color name="rapier_launcher_red">#E5484D</color>
+    <color name="rapier_launcher_purple">#8E4EC6</color>
+    <color name="rapier_launcher_pink">#E93D82</color>
+    <color name="rapier_launcher_gray">#8F8F8F</color>
+</resources>

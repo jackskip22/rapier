@@ -1,0 +1,307 @@
+name: Android emulator (rapier)
+
+on:
+  push:
+    branches:
+      - 'ci/android-rapier-20261220de1'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci/android-rapier-20261220de1
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI_APP: rapier
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb
+        with:
+          gradle-version: '9.5.0'
+          cache-provider: basic
+
+      - name: Install Android SDK components
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SM="$(find "$SDK/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
+          [ -x "$SM" ] || { echo "sdkmanager not found under $SDK"; exit 1; }
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "$SM")" >> "$GITHUB_PATH"
+          (set +o pipefail; yes 2>/dev/null | "$SM" --sdk_root="$SDK" --licenses >/dev/null || true)
+          "$SM" --sdk_root="$SDK" "platforms;android-37.0" "build-tools;36.0.0" "platform-tools"
+
+      - name: Run JVM & Robolectric unit tests and build APKs/bundle
+        run: |
+          set -euo pipefail
+          mkdir -p ci-out/logs ci-out/screenshots ci-out/test-results ci-build-inputs
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/central-mirror.gradle <<'GRADLE'
+          def mirror = { handler -> handler.maven { name = 'centralMirror'; url = 'https://maven-central.storage-download.googleapis.com/maven2/' } }
+          beforeSettings { settings ->
+            mirror(settings.pluginManagement.repositories)
+            mirror(settings.dependencyResolutionManagement.repositories)
+          }
+          allprojects {
+            mirror(buildscript.repositories)
+            if (rootProject.name == 'buildSrc') mirror(repositories)
+            tasks.withType(Test).configureEach { systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2/' }
+          }
+          GRADLE
+          UNIT_FAIL=0
+          run_suite() {
+            local key=$1; shift
+            set +e
+            local rc=1
+            for attempt in 1 2 3; do
+              gradle -p repo/android "$@" --no-daemon --stacktrace --console=plain 2>&1 | tee "ci-out/logs/unit-${key}.log"
+              rc=${PIPESTATUS[0]}
+              [ "$rc" -ne 0 ] && grep -q "status code 429" "ci-out/logs/unit-${key}.log" || break
+              sleep $((attempt * 60))
+            done
+            set -e
+            echo "$rc" > "ci-out/logs/unit-${key}.rc"
+            [ "$rc" -eq 0 ] || UNIT_FAIL=1
+          }
+          run_suite rapier :app:testRapierDebugUnitTest --continue; run_suite sync :sync:testDebugUnitTest --continue; run_suite watercolor -PrapierApp=watercolor :app:testWatercolorDebugUnitTest --continue
+
+          python3 - <<'PY'
+          import json, xml.etree.ElementTree as ET
+          from pathlib import Path
+          suites_cfg = [("rapier", "unit:testRapierDebugUnitTest", Path("repo/android/app/build/test-results/testRapierDebugUnitTest")), ("sync", "unit:sync:testDebugUnitTest", Path("repo/android-sync/build/test-results/testDebugUnitTest")), ("watercolor", "unit:testWatercolorDebugUnitTest", Path("repo/android/app/build/test-results/testWatercolorDebugUnitTest"))]
+          rows = []
+          any_fail = False
+          for key, name, xml_dir in suites_cfg:
+              rc = int(Path(f"ci-out/logs/unit-{key}.rc").read_text().strip())
+              total = fails = errs = skips = 0
+              fail_lines = []
+              if xml_dir.is_dir():
+                  for xf in sorted(xml_dir.glob("TEST-*.xml")):
+                      try:
+                          root = ET.fromstring(xf.read_text(errors="replace"))
+                      except Exception:
+                          continue
+                      total += int(root.attrib.get("tests", 0))
+                      fails += int(root.attrib.get("failures", 0))
+                      errs += int(root.attrib.get("errors", 0))
+                      skips += int(root.attrib.get("skipped", 0))
+                      for tc in root.findall("testcase"):
+                          for bad in list(tc.findall("failure")) + list(tc.findall("error")):
+                              msg = (bad.attrib.get("message") or (bad.text or "").splitlines()[0] if (bad.text or "").strip() else "failed")
+                              fail_lines.append(f"{tc.attrib.get('classname')}.{tc.attrib.get('name')}: {msg}")
+              ok = (rc == 0 and fails == 0 and errs == 0)
+              if not ok:
+                  any_fail = True
+              failure_text = "\n".join(fail_lines[:50])
+              if not ok and not failure_text:
+                  log_lines = Path(f"ci-out/logs/unit-{key}.log").read_text(errors="replace").splitlines()
+                  failure_text = "\n".join(log_lines[-60:])
+              rows.append({
+                  "name": name,
+                  "status": "PASS" if ok else "FAIL",
+                  "detail": f"tests={total} failures={fails} errors={errs} skipped={skips} rc={rc}",
+                  "failure": "" if ok else failure_text,
+              })
+              print(f"[{'PASS' if ok else 'FAIL'}] {name}: tests={total} failures={fails} errors={errs} skipped={skips} rc={rc}")
+          Path("ci-out/unit-tests.json").write_text(json.dumps({"failed": any_fail, "suites": rows}, indent=2) + "\n")
+          Path("ci-out/summary.json").write_text(json.dumps({"app": "rapier", "part": "build", "failed": any_fail, "matrix": [], "tests": rows, "screenshots": []}, indent=2) + "\n")
+          PY
+
+          if [ -f ci-upgrade-from.aab ]; then
+            curl -fsSL -o /tmp/bundletool.jar https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+            echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  /tmp/bundletool.jar" | sha256sum -c -
+            FROM_CODE=$(java -jar /tmp/bundletool.jar dump manifest --bundle=ci-upgrade-from.aab --xpath /manifest/@android:versionCode | tr -dc '0-9')
+            CANON_CODE=$(python3 -c "import re,sys;v=re.search(r'name=[\"\x27]rapier-version[\"\x27]\s+content=[\"\x27]([0-9]+)\.([0-9]+)\.([0-9]+)',open('repo/rapier.html',encoding='utf-8',errors='replace').read());print(int(v[1])*1000000+int(v[2])*1000+int(v[3]))")
+            export RAPIER_UPLOAD_VERSION_CODE=$(( FROM_CODE + 1 > CANON_CODE ? FROM_CODE + 1 : CANON_CODE ))
+            echo "from $FROM_CODE, canonical $CANON_CODE, this build $RAPIER_UPLOAD_VERSION_CODE" | tee ci-out/logs/upgrade-version-codes.txt
+          fi
+          for attempt in 1 2 3; do
+            set +e
+            gradle -p repo/android :app:assembleRapierDebug :app:assembleRapierDebugAndroidTest :sync:assembleDebug :app:bundleRapierRelease --no-daemon --stacktrace --console=plain 2>&1 | tee ci-out/logs/gradle-build.log
+            rc=${PIPESTATUS[0]}
+            set -e
+            [ "$rc" -ne 0 ] && grep -q "status code 429" ci-out/logs/gradle-build.log || break
+            sleep $((attempt * 60))
+          done
+          [ "$rc" -eq 0 ]
+
+          cp "repo/android/app/build/outputs/apk/rapier/debug/app-rapier-debug.apk" ci-build-inputs/debug.apk
+          if [ -n "repo/android/app/build/outputs/apk/androidTest/rapier/debug/app-rapier-debug-androidTest.apk" ]; then cp "repo/android/app/build/outputs/apk/androidTest/rapier/debug/app-rapier-debug-androidTest.apk" ci-build-inputs/androidTest.apk; fi
+          if [ "1" = 1 ]; then
+            SYNC_BUILT=$(find repo/android-sync/build/outputs/apk/debug -name '*.apk' -type f | head -n 1 || true)
+            [ -n "$SYNC_BUILT" ] && cp "$SYNC_BUILT" ci-build-inputs/sync-debug.apk || true
+          fi
+          AAB_BUILT=$(find repo/android/app/build/outputs/bundle -path '*elease*' -name '*.aab' -type f | head -n 1 || true)
+          [ -n "$AAB_BUILT" ] && cp "$AAB_BUILT" ci-build-inputs/release.aab || true
+
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+          bt = sorted(Path(os.environ["ANDROID_HOME"], "build-tools").iterdir())[-1]
+          aapt2 = str(bt / "aapt2")
+          targets = [("debug", Path("ci-build-inputs/debug.apk"))]
+          if Path("ci-build-inputs/androidTest.apk").is_file():
+              targets.append(("androidTest", Path("ci-build-inputs/androidTest.apk")))
+          if Path("ci-build-inputs/sync-debug.apk").is_file():
+              targets.append(("syncDebug", Path("ci-build-inputs/sync-debug.apk")))
+          out = {}
+          for key, path in targets:
+              raw = path.read_bytes()
+              badging = subprocess.check_output([aapt2, "dump", "badging", str(path)], text=True, errors="replace")
+              pkg = re.search(r"package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging)
+              out[key] = {
+                  "file": path.name,
+                  "bytes": len(raw),
+                  "sha256": hashlib.sha256(raw).hexdigest(),
+                  "applicationId": pkg.group(1) if pkg else None,
+                  "versionCode": pkg.group(2) if pkg else None,
+                  "versionName": pkg.group(3) if pkg else None,
+                  "debuggable": "application-debuggable" in badging,
+              }
+          Path("ci-out/apk-info.json").write_text(json.dumps(out, indent=2) + "\n")
+          Path("ci-build-inputs/apk-info.json").write_text(json.dumps(out, indent=2) + "\n")
+          print(json.dumps(out, indent=2))
+          PY
+          cp ci-out/unit-tests.json ci-build-inputs/unit-tests.json
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: android-rapier-${{ github.run_id }}-build
+          path: |
+            ci-out/
+            repo/android/app/build/test-results/
+            repo/android-sync/build/test-results/
+            repo/android/app/build/outputs/bundle/
+          if-no-files-found: warn
+          retention-days: 1
+
+      - name: Enforce unit test gate
+        run: python3 -c 'import json,sys; sys.exit(0 if not json.load(open("ci-out/unit-tests.json")).get("failed") else 1)'
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: build-inputs-${{ github.run_id }}
+          path: ci-build-inputs/
+          retention-days: 1
+
+  android-emulator:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"api":26,"api_level":"26","target":"google_apis","emu_extra":"","part":"files"},{"api":26,"api_level":"26","target":"google_apis","emu_extra":"","part":"screens"},{"api":28,"api_level":"28","target":"default","emu_extra":"-writable-system","part":"files"},{"api":28,"api_level":"28","target":"default","emu_extra":"-writable-system","part":"screens"},{"api":30,"api_level":"30","target":"google_apis","emu_extra":"","part":"files"},{"api":30,"api_level":"30","target":"google_apis","emu_extra":"","part":"screens"},{"api":33,"api_level":"33","target":"google_apis","emu_extra":"","part":"files"},{"api":33,"api_level":"33","target":"google_apis","emu_extra":"","part":"screens"},{"api":35,"api_level":"35","target":"google_apis","emu_extra":"","part":"files"},{"api":35,"api_level":"35","target":"google_apis","emu_extra":"","part":"screens"},{"api":36,"api_level":"36","target":"google_apis","emu_extra":"","part":"files"},{"api":36,"api_level":"36","target":"google_apis","emu_extra":"","part":"screens"}]
+    env:
+      CI_WALK_PART: ${{ matrix.part }}
+      CI_API: ${{ matrix.api }}
+      CI_TARGET: ${{ matrix.target }}
+      CI_NEWEST_API: '36'
+      CI_APP: rapier
+      CI_APP_LABEL: Rapier
+      CI_DEBUG_PKG: app.rapier.debug
+      CI_TEST_PKG: app.rapier.debug.test
+      CI_SYNC_DEBUG_PKG: app.rapier.sync.debug
+      CI_REQUIRE_FOUR_SYNC: 'true'
+      CI_RELEASE_BUILD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: build-inputs-${{ github.run_id }}
+          path: ci-build-inputs
+
+      - name: Locate pre-installed Android SDK
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SM="$(find "$SDK/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          [ -n "$SM" ] && echo "$(dirname "$SM")" >> "$GITHUB_PATH" || true
+
+      - name: Check emulator system image exists
+        run: |
+          IMG="system-images;android-${{ matrix.api }};${{ matrix.target }};x86_64"
+          SM="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
+          LIST="$("$SM" --list 2>/dev/null || true)"
+          printf '%s\n' "$LIST" | grep -F "$IMG" | head -n 3 || true
+          printf '%s\n' "$LIST" | grep -F "$IMG" >/dev/null || { echo "::error::no emulator image $IMG on this runner"; exit 1; }
+
+      - name: Fetch pinned Chromium SystemWebView on every API, as the newest API's stock WebView can sit under the floor
+        run: python3 ci-webview.py fetch "${{ matrix.api }}" "$RUNNER_TEMP/SystemWebView.apk"
+
+      - name: Enable KVM group perms
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle || true
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          mkdir -p "$HOME/.android"
+          printf 'HardwareDecoder = off\n' >> "$HOME/.android/advancedFeatures.ini"
+          cat "$HOME/.android/advancedFeatures.ini"
+
+      - name: Run instrumented tests and UI walk on API ${{ matrix.api }} (${{ matrix.target }}) x86_64 emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api_level }}
+          system-image-api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -memory 3072 -gpu swangle_indirect -feature -HardwareDecoder -noaudio -no-boot-anim -camera-back none ${{ matrix.emu_extra }}
+          disable-animations: true
+          script: bash ci-run-emulator.sh
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: android-rapier-${{ github.run_id }}-api${{ matrix.api }}-${{ matrix.part }}
+          path: ci-out/
+          if-no-files-found: warn
+          retention-days: 1
+
+  cleanup:
+    needs: [build, android-emulator]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Delete this branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh api -X DELETE "repos/$REPO/git/refs/heads/$GITHUB_REF_NAME" || echo "branch already gone"

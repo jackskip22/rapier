@@ -1,0 +1,23 @@
+{
+  "title": "HTML video and audio embeds targeting unknown store areas hold with attachment while anchor links sync",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "Clip.md",
+        "reason": "attachment"
+      },
+      {
+        "name": "Voice.md",
+        "reason": "attachment"
+      }
+    ],
+    "conflictCopies": [],
+    "untouchedRemote": [
+      "Clip.md",
+      "video/demo.mp4"
+    ]
+  }
+}

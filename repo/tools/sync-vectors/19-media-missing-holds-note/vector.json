@@ -1,0 +1,22 @@
+{
+  "title": "Notes linking missing pictures or recordings are held with attachment and never claim synced",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "Draft.md",
+        "reason": "attachment"
+      },
+      {
+        "name": "Incoming.md",
+        "reason": "attachment"
+      }
+    ],
+    "conflictCopies": [],
+    "untouchedRemote": [
+      "Incoming.md"
+    ]
+  }
+}

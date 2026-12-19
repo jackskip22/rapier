@@ -1,0 +1,15 @@
+{
+  "title": "First join with same-name Markdown note keeps both versions in a no-ancestor conflict block",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "Meeting.md",
+        "reason": "conflict"
+      }
+    ],
+    "conflictCopies": []
+  }
+}

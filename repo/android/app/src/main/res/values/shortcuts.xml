@@ -1,0 +1,7 @@
+<resources>
+    <string name="rapier_shortcut_package" translatable="false">app.rapier</string>
+    <string name="rapier_new_note">New note</string>
+    <string name="rapier_new_drawing">New drawing</string>
+    <string name="rapier_note_tile">Rapier note</string>
+    <string name="rapier_jxl_converter">JPEG XL converter</string>
+</resources>

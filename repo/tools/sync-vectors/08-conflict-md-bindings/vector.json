@@ -1,0 +1,27 @@
+{
+  "title": "Concurrent reference-link binding change holds the note as a document-bindings conflict",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "save",
+      "path": "Spec.md"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": "Spec.md"
+    }
+  ],
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "Spec.md",
+        "reason": "conflict"
+      }
+    ],
+    "conflictCopies": []
+  }
+}

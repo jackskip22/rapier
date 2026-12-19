@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="file" path="notes/" requireFlags="clientSideEncryption" />
+    <include domain="file" path="android-backup/manifest.json" requireFlags="clientSideEncryption" />
+    <include domain="file" path="android-backup/settings.json" requireFlags="clientSideEncryption" />
+    <include domain="file" path="android-backup/water-palettes.json" requireFlags="clientSideEncryption" />
+    <include domain="file" path="notes/" requireFlags="deviceToDeviceTransfer" />
+    <include domain="file" path="android-backup/manifest.json" requireFlags="deviceToDeviceTransfer" />
+    <include domain="file" path="android-backup/settings.json" requireFlags="deviceToDeviceTransfer" />
+    <include domain="file" path="android-backup/water-palettes.json" requireFlags="deviceToDeviceTransfer" />
+    <exclude domain="file" path="notes/.rapier-sync.json" />
+    <exclude domain="file" path="notes/.rapier-owner.json" />
+    <exclude domain="file" path="notes/.rapier-index.json" />
+    <exclude domain="file" path="notes/thumbs/" />
+    <exclude domain="file" path="notes/rapier-backup.json" />
+</full-backup-content>

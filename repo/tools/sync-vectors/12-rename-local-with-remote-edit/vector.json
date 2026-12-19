@@ -1,0 +1,36 @@
+{
+  "title": "Local rename against a concurrent store edit on the old name holds with rename and leaves the store revision untouched",
+  "reason": "Held on purpose: sync-replica.mjs:1307 (`if (old && (!source || source.rev !== old.rev)) throw fail('rename', move.to);`), sync-held-rename-recovery.mjs:33,44 (\"the combined note is in storage before the tablet releases its copy\"), sync-rename-keep-both.mjs:43 (\"the rename never authorizes replacing this revision\"), and sync-model-check.mjs:491-502.",
+  "now": "2026-04-14T12:00:00.000Z",
+  "device": "phone",
+  "localEdits": [
+    {
+      "op": "rename",
+      "from": "Draft.md",
+      "to": "Published.md"
+    },
+    {
+      "op": "save",
+      "path": "Published.md"
+    }
+  ],
+  "remoteEdits": [
+    {
+      "op": "put",
+      "path": "Draft.md"
+    }
+  ],
+  "expected": {
+    "state": "attention",
+    "attention": [
+      {
+        "name": "Published.md",
+        "reason": "rename"
+      }
+    ],
+    "conflictCopies": [],
+    "untouchedRemote": [
+      "Draft.md"
+    ]
+  }
+}

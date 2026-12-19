@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <include domain="file" path="notes/" />
+        <include domain="file" path="android-backup/manifest.json" />
+        <include domain="file" path="android-backup/settings.json" />
+        <include domain="file" path="android-backup/water-palettes.json" />
+        <exclude domain="file" path="notes/.rapier-sync.json" />
+        <exclude domain="file" path="notes/.rapier-owner.json" />
+        <exclude domain="file" path="notes/.rapier-index.json" />
+        <exclude domain="file" path="notes/thumbs/" />
+        <exclude domain="file" path="notes/rapier-backup.json" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="notes/" />
+        <include domain="file" path="android-backup/manifest.json" />
+        <include domain="file" path="android-backup/settings.json" />
+        <include domain="file" path="android-backup/water-palettes.json" />
+        <exclude domain="file" path="notes/.rapier-sync.json" />
+        <exclude domain="file" path="notes/.rapier-owner.json" />
+        <exclude domain="file" path="notes/.rapier-index.json" />
+        <exclude domain="file" path="notes/thumbs/" />
+        <exclude domain="file" path="notes/rapier-backup.json" />
+    </device-transfer>
+</data-extraction-rules>
