@@ -27,12 +27,16 @@ as one HTML file on Android, Web, Windows and Linux.
 Cursor, Claude Code and other local hosts can run Rapier's agent door on your computer over stdio. Documents
 stay in a folder you own (`~/Rapier` unless you name one), and no request leaves your computer. It needs Node 22.
 
-```json
-{"mcpServers": {"rapier-local": {"command": "npx", "args": ["-y", "rapier-server", "mcp"]}}}
+```sh
+git clone --depth 1 https://github.com/jackskip22/rapier
 ```
 
-Claude Code: `claude mcp add rapier-local -- npx -y rapier-server mcp`. A host configured in TOML
-(`~/.codex/config.toml`): `[mcp_servers.rapier-local]` with `command = "npx"` and `args = ["-y", "rapier-server", "mcp"]`.
+```json
+{"mcpServers": {"rapier-local": {"command": "node", "args": ["/path/to/rapier/server/dist/server/cli.mjs", "mcp"]}}}
+```
+
+Claude Code: `claude mcp add rapier-local -- node /path/to/rapier/server/dist/server/cli.mjs mcp`. A host configured in TOML
+(`~/.codex/config.toml`): `[mcp_servers.rapier-local]` with `command = "node"` and `args = ["/path/to/rapier/server/dist/server/cli.mjs", "mcp"]`.
 
 The tools and receipts are the hosted door's. Markdown and HTML exports work without a browser. Add
 `--chromium <path> --chromium-version <version>` for page, text, Word and PDF. Two hosts on the same folder share one
@@ -57,7 +61,7 @@ node dist/server/cli.mjs serve /srv/rapier/documents \
   --chromium-version "$(/usr/bin/chromium --version | sed -E 's/^[^0-9]*([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+).*$/\1/')"
 ```
 
-The command selects your installed browser version. For deployment, pin a tested version explicitly. You can also set `RAPIER_SERVER_CHROMIUM` and `RAPIER_SERVER_CHROMIUM_VERSION`. After installing the package with npm, use `rapier-server serve <folder>`.
+The command selects your installed browser version. For deployment, pin a tested version explicitly. You can also set `RAPIER_SERVER_CHROMIUM` and `RAPIER_SERVER_CHROMIUM_VERSION`.
 
 ### Bucket storage
 
