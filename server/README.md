@@ -1,8 +1,8 @@
 # rapier-server
 
 Run Rapier's renderer and MCP agent door over a folder or S3-compatible bucket you control. People and agents
-display, search, edit and export the same Markdown. Runs on Node 22 and local Chromium, with no Rapier account
-or runtime downloads. Bucket mode connects only to your configured storage endpoint.
+display, search, edit and export the same Markdown. Runs on Node 22.3 or later and local Chromium, with no
+Rapier account or runtime downloads. Bucket mode connects only to your configured storage endpoint.
 
 Agents edit live, beside the person or while they are away. Rapier shows their presence and changes. The person
 taps a change to see what was there before and undoes anything while keeping later edits. Agents can deliberately
@@ -25,18 +25,32 @@ as one HTML file on Android, Web, Windows and Linux.
 ## Local Door for agents
 
 Cursor, Claude Code and other local hosts can run Rapier's agent door on your computer over stdio. Documents
-stay in a folder you own (`~/Rapier` unless you name one), and no request leaves your computer. It needs Node 22.
+stay in a folder you own (`~/Rapier` unless you name one), and no request leaves your computer. It needs Git
+and Node 22.3 or later. Get the files:
 
 ```sh
-git clone --depth 1 https://github.com/jackskip22/rapier
+git clone --depth 1 https://github.com/jackskip22/rapier ~/rapier-door
 ```
+
+Then add this to your host's settings, with your own home folder in place of `/home/you`:
 
 ```json
-{"mcpServers": {"rapier-local": {"command": "node", "args": ["/path/to/rapier/server/dist/server/cli.mjs", "mcp"]}}}
+{"mcpServers": {"rapier-local": {"command": "node", "args": ["/home/you/rapier-door/server/dist/server/cli.mjs", "mcp"]}}}
 ```
 
-Claude Code: `claude mcp add rapier-local -- node /path/to/rapier/server/dist/server/cli.mjs mcp`. A host configured in TOML
-(`~/.codex/config.toml`): `[mcp_servers.rapier-local]` with `command = "node"` and `args = ["/path/to/rapier/server/dist/server/cli.mjs", "mcp"]`.
+Claude Code:
+
+```sh
+claude mcp add rapier-local -- node ~/rapier-door/server/dist/server/cli.mjs mcp
+```
+
+Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.rapier-local]
+command = "node"
+args = ["/home/you/rapier-door/server/dist/server/cli.mjs", "mcp"]
+```
 
 The tools and receipts are the hosted door's. Markdown and HTML exports work without a browser. Add
 `--chromium <path> --chromium-version <version>` for page, text, Word and PDF. Two hosts on the same folder share one
@@ -51,9 +65,9 @@ the exact local Origin for editor writes. This owner page is available only in t
 
 ## Run
 
-Supply Node 22 or later, a local Chromium executable, its exact four-part version, and a service-owned folder or private bucket. Use the deployed release's tested toolchain. The server refuses a different browser version.
+Supply Node 22.3 or later, a local Chromium executable, its exact four-part version, and a service-owned folder or private bucket. Use the deployed release's tested toolchain. The server refuses a different browser version.
 
-From a staged package:
+In the `server` folder:
 
 ```sh
 node dist/server/cli.mjs serve /srv/rapier/documents \
@@ -70,7 +84,7 @@ Supply a private, service-owned S3-compatible bucket instead of a folder:
 ```sh
 # Inject RAPIER_BUCKET_KEY_ID and RAPIER_BUCKET_SECRET through your service's
 # protected environment, not arguments or a checked-in configuration file.
-rapier-server serve --bucket documents --endpoint https://s3.us-east-1.amazonaws.com \
+node dist/server/cli.mjs serve --bucket documents --endpoint https://s3.us-east-1.amazonaws.com \
   --chromium /usr/bin/chromium --chromium-version 155.0.8059.39
 ```
 
