@@ -9,7 +9,8 @@ Locked notes stay on the device (`repo/notes/sync-state.mjs:46-61`, `repo/notes/
 | --- | --- | --- | --- | --- |
 | `<Name>.md` | root (`""`, batch `"notes"`) | One Markdown note, exact UTF-8 bytes | Core A on note save, merge, rename, or republish | `repo/notes/sync-replica.mjs:79`, `repo/notes/sync-replica.mjs:430`, `repo/notes/sync-replica.mjs:682` |
 | `<Name>.<ext>` | root (`""`, batch `"notes"`) | One code or text file in `CODE_EXTENSIONS`, exact bytes | Core A on save, rename, or conflict copy | `repo/notes/model.mjs:218-228`, `repo/notes/sync-replica.mjs:17`, `repo/notes/sync-replica.mjs:803` |
-| `.rapier-cards.json` | root (`""`, batch `"notes"`) | Card choices and section list | Session `observe` and Core A on card change, merge, Lock, or rename | `repo/notes/sync-replica.mjs:11`, `repo/notes/sync-replica.mjs:97-123`, `repo/notes/sync-replica-session.mjs:143-153` |
+| `.rapier-cards/about.json` | `".rapier-cards"` | The sections, what is folded, the devices | Core A when any of them changes | `repo/notes/sync-card-parts.mjs`, `repo/notes/sync-replica.mjs` |
+| `.rapier-cards/<hh>.json` | `".rapier-cards"` | The cards of the notes whose path hashes to `<hh>` | Core A on card change, merge, Lock, or rename | `repo/notes/sync-card-parts.mjs`, `repo/notes/sync-replica.mjs` |
 | `.rapier-sync` | root (`""`) | 33-byte destination marker | Store driver on first setup (`create: true`), checked before writes | `repo/notes/plain-destination.mjs:29-48`, `repo/notes/plain-drive.mjs:321-329`, `repo/notes/plain-github.mjs:252-260` |
 | `.rapier-plain-check-<uuid>` | root (`""`) | Disposable conditional-write probe | Store driver once per destination during `connect()`, then deleted or trashed | `repo/notes/plain-store.mjs:14`, `repo/notes/plain-s3.mjs:83-118`, `repo/notes/plain-drive.mjs:475-501` |
 | `attachments/<name>` | `"attachments"` | Linked pictures and files, exact bytes | Core A before publishing any note that links the path | `repo/notes/sync-replica.mjs:16`, `repo/notes/sync-replica.mjs:575-576`, `repo/notes/sync-replica.mjs:645-651` |
@@ -48,15 +49,24 @@ Locked notes stay on the device (`repo/notes/sync-state.mjs:46-61`, `repo/notes/
 - Core A scans Markdown links (`inline`, `reference`, `wikilink`, `embed`, `html`) and holds a note with `"attachment"` if any relative media path in `attachments/` or `audio/` is missing, excluded, held, or unverified on the store, or if an image link targets a path outside `attachments/` and `audio/` (`repo/notes/sync-replica.mjs:407-413`, `repo/notes/sync-replica.mjs:594-596`, `repo/notes/sync-replica.mjs:645-651`).
 - `withWikiPictures` wraps the store so existing root image files (`attachmentKind(name) === "Image"` and `!isNoteFile(name)`) stay at root while translating exact `![[name.png]]` and `![[name.png|alias]]` embeds to `![alias](attachments/name.png)` in memory when reversible (`repo/notes/plain-wiki-pictures.mjs:20`, `repo/notes/plain-wiki-pictures.mjs:28-57`, `repo/notes/plain-wiki-pictures.mjs:124-128`).
 
-## `.rapier-cards.json`
+## `.rapier-cards/`
 
-- Written at store root as UTF-8 JSON with no BOM (`repo/notes/sync-replica.mjs:10-11`, `repo/notes/sync-replica.mjs:97-108`, `repo/notes/sync-replica-session.mjs:152`).
+- Each device keeps every card in one document, `.rapier-cards.json`, in its own journal. That document never travels. Its parts do.
+- `about.json` is `{version: 1, sections, collapsed?, devices?}`. Every other part is `{version: 1, notes}`, note paths in code order.
+- A note's part is the SHA-256 of its path (NFC, lower case): the first byte modulo 32, as two hex digits. A case-only rename stays in one part.
+- A part is made with its first card. One whose last card left stays, as `{"version":1,"notes":{}}`, so a missing file is never read as a deletion.
+- A pass merges every changed part at once, with both parts of a renamed note, writes the result here in one step, then sends the changed parts: where a card arrives first, where it left last.
+- A card found in the wrong part is ignored. Any other file name in the folder is another program's and is passed over.
+
+The document each device keeps, and the fields of a card:
+
+- UTF-8 JSON with no BOM (`repo/notes/sync-replica.mjs:10-11`, `repo/notes/sync-replica.mjs:97-108`, `repo/notes/sync-replica-session.mjs:152`).
 - Exact top-level fields (`repo/notes/sync-replica.mjs:100-106`):
   - `"version"`: integer `1` (`repo/notes/sync-replica.mjs:100`, `repo/notes/sync-replica-session.mjs:152`).
   - `"notes"`: object mapping note filename `<Name>` to `{at, pinned?, colour?, category?, archived?, order?, skill?, kind?, agent?, remind?, remindDone?, remindDoneFor?, remindSnoozedUntil?}` where `at` is a safe integer millisecond timestamp, `pinned`, `archived`, and sparse `skill` are booleans, `colour` (`""` or `"red"`, `"orange"`, `"yellow"`, `"green"`, `"teal"`, `"blue"`, `"purple"`, `"pink"`, `"brown"`), `category` (section name or `""`), `order` (base-62 fractional order key over `0-9A-Za-z`), and sparse `kind` (e.g. `"document"`) are strings, sparse `agent` is `{by, at}`, and sparse `remind` (`{at, repeat?, every?, unit?, snoozeMinutes?}`) carries rule-bound `remindDone`, `remindDoneFor`, and `remindSnoozedUntil`.
   - `"sections"`: `{at, list, collapsed?}` where `at` is a safe integer millisecond timestamp, `list` is an array of section-name strings in display order, and sparse `collapsed` maps collapsed section names to `true`. Optional root `"collapsed"` (`{at, skills?, pinned?, others?, archive?, trash?}`) records non-default built-in section collapse choices.
 - Merge rule (`mergeCards`): per note field against `base`, a one-sided change wins, two changes compare row `at` (`l.at < r.at` picks remote, else local), a note with no `base` entry takes remote `order` (`r.order ?? l.order`), and `sections` compares `a.sections.at < b.sections.at` when both sides changed `list` (`repo/notes/sync-replica.mjs:109-123`).
-- Trashed notes and locked (`!allows(name)`) notes are omitted when building `.rapier-cards.json` and redacted on remote read (`repo/notes/sync-replica.mjs:54`, `repo/notes/sync-replica.mjs:638-642`, `repo/notes/sync-replica-session.mjs:146`).
+- Trashed notes and locked (`!allows(name)`) notes are omitted when building the document and redacted on remote read, and the part that named one is written again without it (`repo/notes/sync-replica.mjs:54`, `repo/notes/sync-replica.mjs:638-642`, `repo/notes/sync-replica-session.mjs:146`).
 
 ## Conflict Copies and Media Choice Copies
 

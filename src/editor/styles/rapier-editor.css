@@ -1113,7 +1113,7 @@ html[data-wrap="off"] #source-mode:not(.source-mode--prose) {
 	position: absolute;
 	inset: 0;
 	margin: 0;
-	padding: 0 var(--editor-h-pad) var(--space-8);
+	padding: 0 var(--editor-h-pad) calc(var(--space-8) + var(--rapier-typewriter-room, 0px));
 	background: transparent;
 	border: none;
 }
@@ -1533,10 +1533,12 @@ span[data-rapier-markdown-image][data-rapier-remote-src]:not(.rapier-remote-imag
 	transform: scale(0.85);
 }
 
-@media (max-width: 22rem) {
 .top-bar{height:auto;min-height:calc(var(--top-bar-h) + var(--native-inset-top,env(safe-area-inset-top,0px)));flex-wrap:wrap}
-.top-bar__left{min-width:min(100%,9rem);overflow:visible}
+.top-bar__left{flex-basis:0;min-width:min(100%,max(3.5rem,min(9rem,(1rem - 16px)*99)))}
 .top-bar__actions{margin-inline-start:auto}
+@media (max-width: 22rem) { .top-bar__left{min-width:min(100%,9rem)} }
+@container (max-width: 20rem) {
+.top-bar__left{overflow:visible}
 .filename-btn{height:auto;min-height:48px;padding-block:4px;overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere;text-align:start}
 }
 

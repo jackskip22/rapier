@@ -769,7 +769,7 @@ function _rapierAgentMessage(markdown, part) {
 		return '`'.repeat(need);
 	};
 	const block = text => fence(text) + 'markdown\n' + text + (text.endsWith('\n') ? '' : '\n') + fence(text);
-	return 'Open this in Rapier and work on it with me (Rapier\'s connector: https://rapier.website/mcp).' +
+	return 'Open this in Rapier and work on it with me (Rapier\'s connector: https://mcp.rapier.website/mcp).' +
 		(part ? '\n\nStart with this part:\n\n' + block(part) : '') + '\n\nThe document:\n\n' + block(markdown);
 }
 

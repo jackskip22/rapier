@@ -13,6 +13,7 @@ import {csp} from '../security/csp.mjs';
 import {satelliteSlots} from './engine-slots.mjs';
 import {scriptUnits, link, sliceFactory} from './reader-slice.mjs';
 import {bundleModules, readNames} from './reader-modules.mjs';
+import {applyNativeOnly} from './native-only.mjs';
 import {readerBlocks, spriteFor, dropElements, readerTokenCss, checkReaderPackage} from './reader-profile.mjs';
 import {readerStyles} from './reader-css.mjs';
 import {zopfliGzip, FAST_PACK} from './zopfli.mjs';
@@ -61,11 +62,11 @@ const BROWSER = new Set(('arguments window document globalThis self location nav
 
 async function read(path) {
 	if (path === 'kit/render.mjs') return combineRenderForReader();
-	return readFile(resolve(here, path), 'utf8');
+	return applyNativeOnly(path, await readFile(resolve(here, path), 'utf8'));
 }
 export async function combineRenderForReader() {
-	const core = await readFile(resolve(here, 'kit/render-core.mjs'), 'utf8');
-	const htmlExp = await readFile(resolve(here, 'kit/render-html-export.mjs'), 'utf8');
+	const core = applyNativeOnly('kit/render-core.mjs', await readFile(resolve(here, 'kit/render-core.mjs'), 'utf8'));
+	const htmlExp = applyNativeOnly('kit/render-html-export.mjs', await readFile(resolve(here, 'kit/render-html-export.mjs'), 'utf8'));
 	const parseMod = text => acorn.parse(text, {ecmaVersion: 'latest', sourceType: 'module'});
 	const coreAst = parseMod(core), htmlAst = parseMod(htmlExp);
 	const coreFn = coreAst.body.find(n => n.type === 'FunctionDeclaration' && n.id?.name === 'createRenderer');

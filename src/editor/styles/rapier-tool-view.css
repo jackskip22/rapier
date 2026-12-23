@@ -12,8 +12,6 @@ html:has(.rapier-jxl-view) body.light{color-scheme:dark}
 .rapier-jxl-view__strip{flex:none;display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);min-height:48px;margin-top:calc(var(--space-2) + var(--native-inset-top,env(safe-area-inset-top,0px)))}
 .rapier-jxl-view__strip .rapier-jxl-view__heading{gap:var(--space-1)}
 .rapier-jxl-view__strip .settings-info-btn{flex:none}
-.rapier-jxl-view__kebab{flex:none;width:48px;height:48px;margin-right:calc(-1 * var(--space-2));display:flex;align-items:center;justify-content:center;color:var(--color-text)}
-.rapier-jxl-view__menu .settings-mode-row{margin:0}
 .rapier-jxl-view__limit.navigator-outline-filter{width:100%;padding:0 var(--space-4);background:var(--color-surface);font:var(--fw-semibold) var(--text-sm)/1 var(--font-mono);letter-spacing:var(--track-caps-ui);text-transform:uppercase}
 .rapier-jxl-view__limit::placeholder{color:var(--color-text-muted);opacity:1}
 .rapier-jxl-view__limit[aria-invalid="true"]{color:var(--color-error)}

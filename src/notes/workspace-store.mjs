@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {exactBytes, blobByteChunks, digestByteChunks, checkByteAbort} from './integrity.mjs';
-import {FOLDERS, parts} from './opfs-paths.mjs';
+import {FOLDERS, parts, isNestedFile} from './opfs-paths.mjs';
 import {recordingStem} from './recording-files.mjs';
 
 const SCOPE = 'rapier-notes:notes', RECORDING_SCOPE = 'rapier-notes-recording:notes:', PRIVATE = '.rapier/notes/', PUBLIC = 'notes/';
@@ -14,7 +14,7 @@ const strongEtag = value => {
 const physical = name => {
 	const path = parts(name);
 	if (/[\u0000-\u001f\u007f]/.test(name) || name.length > 1000 || path.some(part => [...part].length > 255)) throw fail('name', 'This file does not belong to the notes folder.');
-	return (path.length === 1 ? name === 'notes.json' || name.startsWith('.') : !['audio', 'attachments'].includes(path[0])) ? PRIVATE + name : PUBLIC + name;
+	return (path.length === 1 ? name === 'notes.json' || name.startsWith('.') : !isNestedFile(name)) ? PRIVATE + name : PUBLIC + name;
 };
 const limitFor = name => physical(name).startsWith(PUBLIC) && !name.includes('/') ? SOURCE_BYTES : FILE_BYTES;
 const metadata = response => {
@@ -234,9 +234,10 @@ export function createWorkspaceNotes({url = globalThis.location?.href, fetch: se
 		if (actual !== digest) throw fail('verify', 'The notes folder readback has different bytes; this write is not verified');
 		check(lease); check(recording); await afterStep('write', name, blob); return {size: blob.size, digest};
 	};
+	let heldNoteRemoval = false;
 	const assertRemovable = name => {
 		const path = physical(name);
-		if (!path.startsWith(PRIVATE)) throw fail('delete-unavailable', 'The notes folder did not remove ' + name + '.');
+		if (!path.startsWith(PRIVATE) && !(heldNoteRemoval && /^notes\/(?:[^/.][^/]*\/)*[^/]+$/.test(path))) throw fail('delete-unavailable', 'The notes folder did not remove ' + name + '.');
 	};
 	const remove = async name => {
 		assertRemovable(name); const path = physical(name), lease = writer(), recording = recordingFor(name);
@@ -253,12 +254,12 @@ export function createWorkspaceNotes({url = globalThis.location?.href, fetch: se
 		const ticket = {generation: usageGeneration, sequence: ++usageSequence};
 		staleUsage('refreshing');
 		try {
-		const lease = held(), out = new Map(), roots = prefix ? [physical(prefix + '/_').slice(0, -1)] : [PUBLIC, PRIVATE];
+		const lease = held(), out = new Map(), nested = prefix === 'files', roots = nested ? [PUBLIC] : prefix ? [physical(prefix + '/_').slice(0, -1)] : [PUBLIC, PRIVATE];
 		let count = 0;
 		for (const root of roots) {
 			const cursors = new Set(); let cursor;
 			do {
-				const response = await request('files', {query: {prefix: root, ...(namesOnly ? {names: '1'} : {}), ...(cursor ? {cursor} : {})}, lease});
+				const response = await request('files', {query: {prefix: root, ...(namesOnly && !nested ? {names: '1'} : {}), ...(cursor ? {cursor} : {})}, lease});
 				await accepted(response); const page = await readJSON(response, PAGE_BYTES, lease);
 				const names = namesOnly && Array.isArray(page?.names), rows = names ? page.names : page?.files;
 				if (!Array.isArray(rows) || rows.length > 1000 || !Number.isSafeInteger(count += rows.length) || count > FILES)
@@ -266,8 +267,8 @@ export function createWorkspaceNotes({url = globalThis.location?.href, fetch: se
 				for (const value of rows) {
 					const row = names ? {path: value} : value;
 					if (typeof row?.path !== 'string' || !row.path.startsWith(root)) throw fail('protocol', 'This file does not belong to the notes folder.');
-					const leaf = row.path.slice(root.length); if (leaf.includes('/')) continue;
-					const name = prefix ? prefix + '/' + leaf : leaf;
+					const leaf = row.path.slice(root.length); if (nested ? !isNestedFile(leaf) : leaf.includes('/')) continue;
+					const name = prefix && !nested ? prefix + '/' + leaf : leaf;
 					if (physical(name) !== row.path) continue;
 					if (names) {
 						if (out.has(leaf)) throw fail('protocol', 'A saved file could not be read; nothing was lost.');
@@ -277,6 +278,7 @@ export function createWorkspaceNotes({url = globalThis.location?.href, fetch: se
 					const info = {size: row.bytes, modified: null, etag: strongEtag('"' + row.etag + '"')};
 					observe(lease, name, info); out.set(leaf, info);
 				}
+				if (root === PUBLIC) heldNoteRemoval = page?.heldNoteRemoval === true;
 				cursor = page.cursor;
 				if (cursor !== undefined && (typeof cursor !== 'string' || !cursor || cursor.length > 4096 || cursors.has(cursor)) || page.complete === false && !cursor)
 					throw fail('protocol', 'A saved file could not be read; nothing was lost.');
@@ -340,7 +342,7 @@ export function createWorkspaceNotes({url = globalThis.location?.href, fetch: se
 		}
 		if (error) throw error; return result;
 	}};
-	const store = {read, readChunks, stat, statAll, write, writeBlob, remove, assertRemovable, list: async prefix => [...(await statAll(prefix, true)).keys()],
+	const store = {read, readChunks, stat, statAll, write, writeBlob, remove, assertRemovable, removeThumbnails: async () => {}, list: async prefix => [...(await statAll(prefix, true)).keys()],
 		async restoreReads(run) {
 			const lease = writer(), previous = lease.restoreReads;
 			lease.restoreReads = true;

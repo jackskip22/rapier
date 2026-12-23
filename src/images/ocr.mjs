@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The reader is PP-OCRv6 tiny (a detector and a recogniser, Apache-2.0) on ONNX Runtime Web (MIT), chosen by measurement. Its
 
+import {_rapierUnicodeFold} from '../kit/find-fold.mjs';
+
 export const OCR_MODEL = 'PP-OCRv6 tiny';
 export const OCR_VERSION = 'ppocrv6-tiny-0.1.0+ort-1.30.0';
 const OCR_ORIGIN = 'https://rapier.website/plugins/ocr/';
@@ -591,10 +593,9 @@ function oneEditWord(a, b) {
 function isFuzzyWord(word) {
 	return /^[\p{L}']+$/u.test(word) && (word.includes("'") ? word.replace(/'/g, '').length : word.length) >= 5;
 }
-const ACCENTED = /([\p{sc=Latin}\p{sc=Greek}\p{sc=Cyrillic}\p{sc=Arabic}\p{sc=Hebrew}])\p{M}+/gu;
+let pictureGraphemes;
 export function pictureFold(s) {
-	s = String(s ?? '');
-	return /[^\x00-\x7f]/.test(s) ? s.normalize('NFD').replace(ACCENTED, '$1').toLowerCase().replace(/[‘’]/g, "'").replace(/ß/g, 'ss') : s.toLowerCase();
+	return _rapierUnicodeFold(s);
 }
 export function pictureMarks(reading, needle, fold = pictureFold, limit = Infinity) {
 	const want = fold(needle), marks = [];
@@ -604,7 +605,8 @@ export function pictureMarks(reading, needle, fold = pictureFold, limit = Infini
 	lines.forEach((line, row) => {
 		const text = String(line.text || ''), whole = fold(text), units = [];
 		let start = 0;
-		for (const character of text) {
+		const segments = /[^\x00-\x7f]/.test(text) ? Array.from((pictureGraphemes ||= new Intl.Segmenter(undefined, {granularity: 'grapheme'})).segment(text), item => item.segment) : text;
+		for (const character of segments) {
 			const end = start + character.length, part = fold(character);
 			if (!part && units.length) units.at(-1)[2] = end;
 			for (let at = 0; at < part.length; at++) units.push([row, start, end]);

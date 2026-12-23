@@ -4,7 +4,7 @@
   let latestInput = 0, pendingProjection = null, projectionTimer = 0, clearComposition = 0, lastPresence = null, heldPresence = null;
   let joining = null, resolveJoin, rejectJoin, undoSequence = 0, shareFlight = null;
   let list = null, layer = null, sheet = null;
-  const undoRequests = new Map(), stopRequests = new Map(), doorContextRequests = new Map(), subscribers = new Set();
+  const undoRequests = new Map(), stopRequests = new Map(), savedRequests = new Map(), doorContextRequests = new Map(), subscribers = new Set();
   const slotClaims = new Map();
   const own = () => binding && binding.authority === String(rapier.identity.authority || '');
   const addressOwned = () => globalThis.RAPIER_APPS_HOST !== true && globalThis.__rapierServerRenderHost !== true &&
@@ -15,6 +15,8 @@
   const birthNote = (() => { try { return decodeURIComponent(/^#n\/([^/]+)/.exec(birthHash)?.[1] || ''); } catch (_) { return ''; } })();
   let resumeCandidate = (() => { try { return !explicitInvitation && addressOwned() ? resumeDescriptor(history.state?.rapierLiveResume) : null; } catch (_) { return null; } })();
   let resumeReady = false, resumeOpening = false, resumeGeneration = 0;
+  const AGENT_WORKING_MS = 4000;
+  let agentCallSeen = null, agentSettle = 0;
   async function agentReady() {
     if (!globalThis.RapierAgentBrowser) await RapierParts.need('agent');
     return globalThis.RapierAgentBrowser.ready;
@@ -149,6 +151,7 @@
   };
   function restore(place, rows) {
     if (place.covered) return true;
+    if (!rapier.document.blocks.length) return true;
     const capture = place.capture, selected = place.pointer.selection;
     if (!selected) return globalThis.RapierAgentBrowser.livePlace.restore(place, rows);
     const collapsed = selected.start === selected.end;
@@ -310,11 +313,23 @@
     if (value.type === 'stop') {
       stopRequests.get(value.id)?.(value); stopRequests.delete(value.id); return;
     }
+    if (value.type === 'saved') { savedRequests.get(value.id)?.(value); return; }
 
     if (value.type === 'project') { await project(value); return; }
     if (value.type === 'changed') {
       document.dispatchEvent(new CustomEvent('rapier:live-changed', {detail: {documentId: binding?.authority || null, ...value.notice}}));
-      if (binding?.handsBack && typeof _rapierAgentBarRender === 'function') _rapierAgentBarRender({inFlight: value.notice?.agent ? 1 : 0, pointers: []});
+      const call = value.notice?.agent || null;
+      if (binding?.handsBack && call && call !== agentCallSeen) {
+        agentCallSeen = call;
+        const notice = value.notice;
+        void RapierParts.need('agent').then(() => {
+          if (typeof notice.operation === 'string') globalThis.RapierAgentBrowser?.noteRemoteCall?.({id: call, ago: 0, operation: notice.operation,
+            ...(typeof notice.kind === 'string' ? {kind: notice.kind} : {}), ...(typeof notice.name === 'string' ? {name: notice.name} : {})});
+          _rapierAgentBarRender({inFlight: 1, pointers: []});
+          clearTimeout(agentSettle);
+          agentSettle = setTimeout(() => _rapierAgentBarRender({inFlight: 0, pointers: []}), AGENT_WORKING_MS);
+        }, () => {});
+      }
       return;
     }
     if (value.type === 'alive') { document.dispatchEvent(new CustomEvent('rapier:live-alive')); return; }
@@ -458,7 +473,7 @@
     const bridge = custodyBridge = rules ? globalThis.RapierCustodyBridge.createCustodyBridge({
       post: value => { try { joinedWorker.postMessage(value); } catch (_) {} }, RealSocket: WebSocket, key: binding.custodyKey, rules, events: window,
       stranded: _rapierKeepStrandedCustody,
-      store: globalThis.RapierCustodyBridge.custodyStore(indexedDB, scope + ':custody', slot)}) : null;
+      store: heldStore(globalThis.RapierCustodyBridge.custodyStore(indexedDB, scope + ':custody', slot))}) : null;
     const joinedWorker = worker;
     worker.onmessage = event => { if (event.data?.type === 'socket') { bridge?.handle(event.data); return; } void receive(event.data, currentEpoch); };
     worker.onerror = event => {
@@ -617,6 +632,11 @@
     presenceTimer = setTimeout(presence, 40);
   }
   let custodyBridge = null;
+  const heldListeners = globalThis.RapierHeldListeners ||= new Set();
+  const heldStore = store => ({...store, write: async value => {
+    await store.write(value);
+    for (const listener of [...heldListeners]) { try { await listener(value); } catch (_) {} }
+  }});
   function context(args) {
     return Promise.resolve(own() && custodyBridge ? custodyBridge.context(args) : null);
   }
@@ -685,7 +705,7 @@
     return _rapierCaretClientRect(range);
   }
   function draw() {
-    frame = 0; ensureUI(); list.hidden = !own(); layer.replaceChildren();
+    frame = 0; ensureUI(); list.hidden = !own(); list.toggleAttribute('data-joined', !!binding?.handsBack); layer.replaceChildren();
     if (!own()) return;
     const other = peers.filter(peer => peer.author && peer.client !== state.client);
     const count = other.length, label = state.state === 'live' ? 'Live' : state.state === 'syncing' ? 'Syncing' : state.state === 'offline' ? 'Offline' : state.state === 'stopped' ? 'Paused' : 'Connecting';
@@ -912,14 +932,27 @@
       if (!send({type: 'door-context', args})) finish(null);
     });
   }
+  function saved() {
+    const id = crypto.randomUUID();
+    return new Promise(resolve => {
+      const finish = value => { clearTimeout(timer); savedRequests.delete(id); resolve(value); };
+      const timer = setTimeout(() => finish(null), 5000);
+      savedRequests.set(id, finish);
+      if (!send({type: 'saved', id})) finish(null);
+    });
+  }
   globalThis.RapierLiveCustody = Object.freeze({context, sync: custodySync, rules: custodyRules});
   return Object.freeze({join, leave, restored, observe, canonicalRows, prepareRecord, undo, flush, status: snapshot, copyLink, link, share, stop, rename, color, openJoin,
-    check, ask, askPosted, doorContext,
+    check, ask, askPosted, doorContext, saved,
     redo: () => undo(undefined, true),
     active: () => !!own(),
     projecting: () => preparing || applying,
-    author: () => own() ? state.author || null : binding && loading && !state.ready
-      ? {kind: 'human', id: 'local', ...(binding.name ? {name: binding.name} : {})} : null,
+    author: () => {
+      if (own() && state.author) return state.author;
+      const joins = own() || binding && loading && !state.ready;
+      const opened = rapier.identity.authority && globalThis.RapierMcpApp?.documentId === String(rapier.identity.authority);
+      return joins || opened ? {kind: 'human', id: 'local', ...(joins && binding.name ? {name: binding.name} : {})} : null;
+    },
     changing: authority => {
       if (resumeReady && resumeCandidate && authority !== resumeCandidate.documentId) cancelResume();
       if (!loading && binding && authority !== binding.authority) void leave();

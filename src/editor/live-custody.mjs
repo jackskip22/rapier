@@ -16,7 +16,7 @@ export function custodySocket(RealSocket, {store, key, rules, host = {}, events 
         let held = null;
         try { held = await store.read(); } catch (_) {}
         this.held = validHandover(held) ? held : null;
-        real.send(JSON.stringify({type: 'custody', protocol: CUSTODY_PROTOCOL, key, held: !!this.held,
+        real.send(JSON.stringify({type: 'custody', protocol: CUSTODY_PROTOCOL, key, tellsKept: true, held: !!this.held,
           rev: this.held?.state.revision ?? 0, hash: this.held?.hash ?? '0'.repeat(64)}));
       };
       real.onmessage = event => { void this.fromObject(event); };
@@ -44,6 +44,7 @@ export function custodySocket(RealSocket, {store, key, rules, host = {}, events 
       try { await store.write(this.door.custody()); }
       catch (_) { await this.storageFailure(); return; }
       if (this.mode !== 'custody' || this.real.readyState !== 1) return;
+      if (this.tellKept) this.real.send(JSON.stringify({type: 'kept'}));
       this.checkpoints();
       this.open();
     }
@@ -89,6 +90,7 @@ export function custodySocket(RealSocket, {store, key, rules, host = {}, events 
       try { message = JSON.parse(event.data); } catch { return; }
       if (this.mode === 'claiming' && message.type === 'custody') {
         this.keep = message.keep === true;
+        this.tellKept = message.tellKept === true;
         if (validHandover(message.handover)) {
           if (this.held && this.held.state.text !== message.handover.state.text) await this.keepStranded(false);
           return this.attach(message.handover);

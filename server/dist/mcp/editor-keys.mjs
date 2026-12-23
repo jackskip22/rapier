@@ -3,7 +3,8 @@ import { base64url, fromBase64url } from '../agent/door-identity.mjs';
 
 export const EDITOR_KEY_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const EDITOR_KEY_PREFIX = 'ek1';
-export const CLIENT_SESSION_PATTERN = /^rps_[A-Za-z0-9_-]{43}(?:\.[A-Za-z0-9_-]{43})?$/;
+export const CLIENT_SESSION_PATTERN = /^rps_[A-Za-z0-9_-]{43}(?:\.[A-Za-z0-9_-]{43})?(?:~[A-Za-z0-9_-]{1,400})?$/;
+const HOST_NAME_CHARS = 96;
 
 export const EDITOR_SECRET_CANONICAL_BYTES = 32;
 const CLASSIFIED_SECRETS = new Map(), SECRET_MATERIALS = new Map(), SECRET_KEYS = new Map();
@@ -56,13 +57,23 @@ async function editorKeyMac(secret, body) {
   return base64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body))));
 }
 const appsSessionBody = (session, binding) => JSON.stringify(['rapier-mcp-apps-v1', session, binding]);
-export async function mintClientSession(secret, apps, binding) {
+export async function mintClientSession(secret, apps, binding, host = '') {
   const session = 'rps_' + base64url(crypto.getRandomValues(new Uint8Array(32)));
-  return apps && editorSecretUsable(secret) ? session + '.' + await editorKeyMac(secret, appsSessionBody(session, binding)) : session;
+  const named = typeof host === 'string' && host.trim() && host.length <= HOST_NAME_CHARS && !/[\u0000-\u001f\u007f]/.test(host)
+    ? '~' + base64url(new TextEncoder().encode(host)) : '';
+  return (apps && editorSecretUsable(secret) ? session + '.' + await editorKeyMac(secret, appsSessionBody(session, binding)) : session) + named;
+}
+export function clientSessionHost(session) {
+  const at = typeof session === 'string' ? session.indexOf('~') : -1;
+  if (at < 0 || !CLIENT_SESSION_PATTERN.test(session)) return '';
+  try {
+    const name = new TextDecoder('utf-8', {fatal: true}).decode(fromBase64url(session.slice(at + 1)));
+    return name.trim() && name.length <= HOST_NAME_CHARS && !/[\u0000-\u001f\u007f]/.test(name) ? name : '';
+  } catch { return ''; }
 }
 export async function clientSessionApps(secret, session, binding) {
   if (!editorSecretUsable(secret) || !CLIENT_SESSION_PATTERN.test(session || '')) return false;
-  const [nonce, tag] = session.split('.');
+  const [nonce, tag] = session.split('~')[0].split('.');
   if (!tag) return false;
   const signature = fromBase64url(tag);
   if (base64url(signature) !== tag) return false;
@@ -77,6 +88,15 @@ export async function mintEditorKey(secret, now = Date.now(), binding = {}) {
   const issued = String(Math.floor(now));
   return `${EDITOR_KEY_PREFIX}.${nonce}.${issued}.${await editorKeyMac(secret, editorKeyBody(nonce, issued, binding))}`;
 }
+export function unexpiredEditorKey(secret, key, now = Date.now()) {
+  if (!editorSecretUsable(secret)) return null;
+  const parts = typeof key === 'string' ? key.split('.') : [];
+  if (parts.length !== 4 || parts[0] !== EDITOR_KEY_PREFIX || !/^[A-Za-z0-9_-]{22}$/.test(parts[1]) || !/^\d{1,16}$/.test(parts[2])) return null;
+  const issued = Number(parts[2]);
+  if (!(issued <= now + 60_000) || now - issued > EDITOR_KEY_LIFETIME_MS || !/^[A-Za-z0-9_-]{43}$/.test(parts[3])) return null;
+  const signature = fromBase64url(parts[3]);
+  return base64url(signature) === parts[3] ? {issuedAt: issued, signature, parts} : null;
+}
 export async function verifyEditorKey(secret, key, now = Date.now(), binding = {}) {
   if (!editorSecretUsable(secret)) return { ok: false, reason: 'unconfigured' };
   const parts = typeof key === 'string' ? key.split('.') : [];
@@ -90,6 +110,28 @@ export async function verifyEditorKey(secret, key, now = Date.now(), binding = {
   const verifier = await editorSecretHmacKey(secret);
   const valid = await crypto.subtle.verify('HMAC', verifier, signature, new TextEncoder().encode(editorKeyBody(parts[1], parts[2], binding)));
   return valid ? { ok: true, issuedAt: issued } : { ok: false, reason: 'forged' };
+}
+
+export async function sealCustodyKey(secret, baseKey, claims) {
+  const payload = base64url(new TextEncoder().encode(JSON.stringify(claims)));
+  return baseKey + '.' + payload + '.' + await editorKeyMac(secret, 'rapier-custody-seal-v1:' + baseKey + '.' + payload);
+}
+export async function openCustodyKey(secret, key, now = Date.now()) {
+  if (!editorSecretUsable(secret) || typeof key !== 'string' || key.length > 8192) return null;
+  const parts = key.split('.');
+  if (parts.length !== 6 || parts[0] !== EDITOR_KEY_PREFIX) return null;
+  const baseKey = parts.slice(0, 4).join('.');
+  const checked = unexpiredEditorKey(secret, baseKey, now);
+  if (!checked || !/^[A-Za-z0-9_-]+$/.test(parts[4]) || !/^[A-Za-z0-9_-]{43}$/.test(parts[5])) return null;
+  try {
+    const signature = fromBase64url(parts[5]);
+    if (base64url(signature) !== parts[5]) return null;
+    const verifier = await editorSecretHmacKey(secret);
+    if (!await crypto.subtle.verify('HMAC', verifier, signature, new TextEncoder().encode('rapier-custody-seal-v1:' + baseKey + '.' + parts[4]))) return null;
+    const claims = JSON.parse(new TextDecoder().decode(fromBase64url(parts[4])));
+    if (!claims || typeof claims !== 'object' || Array.isArray(claims) || typeof claims.documentId !== 'string' || !/^[a-f0-9]{64}$/.test(claims.capabilityHash || '')) return null;
+    return {baseKey, issuedAt: checked.issuedAt, claims};
+  } catch { return null; }
 }
 
 export async function mintEditorTicket(secret, document, authority, now = Date.now()) {

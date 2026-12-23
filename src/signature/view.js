@@ -428,13 +428,36 @@
 
 		const head = make('div', 'rapier-signature-head');
 		const headInner = make('div', 'rapier-signature-head__inner');
+		const showSigningInfo = () => {
+			const body = document.createElement('div');
+			for (const section of rt.SIGNATURE_LEGAL.sections) {
+				const list = document.createElement('ul');
+				list.append(...section.lines.map(text => { const item = document.createElement('li'); item.textContent = text; return item; }));
+				body.append(make('h3', '', section.heading), list);
+			}
+			for (const text of rt.SIGNATURE_LEGAL.closing) body.append(make('p', '', text));
+			const show = () => _rapierSheetsPart.showInfo('signing', body);
+			if (typeof _rapierSheetsPart !== 'undefined' && _rapierSheetsPart) show();
+			else void _rapierPartReady('sheets').then(ready => { if (ready) show(); });
+		};
+		const makeInfoBtn = () => {
+			const btn = make('button', 'settings-info-btn rapier-signature-info');
+			btn.type = 'button';
+			btn.setAttribute('aria-label', 'about signing');
+			btn.setAttribute('aria-haspopup', 'dialog');
+			const icon = makeSvg('svg', {class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': 'true'});
+			icon.append(makeSvg('circle', {cx: '12', cy: '12', r: '10'}), makeSvg('line', {x1: '12', y1: '16', x2: '12', y2: '12'}), makeSvg('line', {x1: '12', y1: '8', x2: '12.01', y2: '8'}));
+			btn.append(icon);
+			btn.addEventListener('click', showSigningInfo);
+			return btn;
+		};
 		const headAside = make('div', 'rapier-top-aside');
 		const signedMarkBtn = make('button', 'rapier-signature-nav-btn rapier-signature-signed-mark', '');
 		signedMarkBtn.type = 'button';
 		signedMarkBtn.dataset.action = 'signature-signed-mark';
 		signedMarkBtn.dataset.active = 'false';
 		signedMarkBtn.hidden = true;
-		headAside.append(signedMarkBtn);
+		headAside.append(signedMarkBtn, makeInfoBtn());
 		let themeEl = null;
 		const mainTheme = document.getElementById('switch-theme');
 		if (mainTheme) {
@@ -445,7 +468,7 @@
 			headAside.append(themeEl);
 			if (typeof renderSwitch === 'function' && typeof RapierPreferences !== 'undefined') renderSwitch(themeEl, RapierPreferences.look('theme'));
 		}
-		headAside.hidden = !themeEl;
+		headAside.hidden = false;
 		headInner.append(headAside);
 		head.append(headInner);
 
@@ -499,6 +522,10 @@
 		sendBtn.type = 'button';
 		sendBtn.dataset.action = 'send-for-signing';
 		choices.append(make('div', 'rapier-signature-beta', 'BETA'), signOwnPick, sendBtn);
+		if (globalThis._rapierSyncOffHere?.()) {
+			globalThis._rapierSyncGrey(sendBtn);
+			choices.append(make('p', 'settings-sync-beta', 'sending coming soon'));
+		}
 		pick.className = 'settings-action-btn rapier-signature-pick';
 		writeBtn.className = 'settings-action-btn rapier-signature-choice rapier-signature-choice--primary';
 		const sendPanel = make('div', 'rapier-signature-choices rapier-signature-send');
@@ -511,7 +538,7 @@
 		sendCloudflareBtn.type = 'button';
 		sendCloudflareBtn.disabled = true;
 		sendCloudflareBtn.dataset.action = 'send-cloudflare-signin';
-		sendPanel.append(sendTitle, sendAppleBtn, sendMicrosoftBtn, sendCloudflareBtn);
+		sendPanel.append(sendTitle, sendCloudflareBtn, sendAppleBtn, sendMicrosoftBtn);
 		const sendSourcePanel = make('div', 'rapier-signature-choices rapier-signature-send rapier-signature-send-source');
 		sendSourcePanel.hidden = true;
 		sendSourcePanel.append(make('div', 'rapier-signature-send__title', 'What do you want signed'), writeBtn, pick);
@@ -546,7 +573,12 @@
 		p2MakeBtn.type = 'button';
 		p2MakeBtn.dataset.action = 'make-pathway-two-link';
 		const p2Links = buildLinksOutputBox();
-		p2AuthedWrap.append(p2ApplePrivacy, p2Alert, p2MakeBtn, p2Links.wrap);
+		const p2NameInput = make('input', 'rapier-signature-name');
+		p2NameInput.type = 'text';
+		p2NameInput.maxLength = 120;
+		p2NameInput.placeholder = 'Signer\u2019s name, optional';
+		p2NameInput.setAttribute('aria-label', 'Signer\u2019s name, optional');
+		p2AuthedWrap.append(p2ApplePrivacy, p2NameInput, p2Alert, p2MakeBtn, p2Links.wrap);
 		p2Dock.append(p2SignInBtn, p2AppleSignInBtn, p2AuthedWrap);
 
 		const stage = make('div', 'rapier-signature-stage');
@@ -591,7 +623,17 @@
 		nextBtn.dataset.action = 'signature-next';
 		nextBtn.dataset.state = 'next';
 		nextBtn.hidden = true;
-		doneWrap.append(doneBtn, nextBtn);
+		const nameInput = make('input', 'rapier-signature-name');
+		nameInput.type = 'text';
+		nameInput.maxLength = 120;
+		nameInput.autocomplete = 'name';
+		nameInput.placeholder = 'Your full name';
+		nameInput.setAttribute('aria-label', 'Your full name');
+		nameInput.hidden = true;
+		nameInput.addEventListener('input', () => { nameInput.removeAttribute('aria-invalid'); });
+		const barInfoBtn = makeInfoBtn();
+		barInfoBtn.hidden = true;
+		doneWrap.append(nameInput, barInfoBtn, doneBtn, nextBtn);
 
 		const padWrap = make('div', 'rapier-signature-sheet-wrap');
 		padWrap.hidden = true;
@@ -623,17 +665,17 @@
 		document.body.append(root);
 
 		const state = {
-			choices, sendPanel, sendSourcePanel, root, head, headInner, headAside, signedMarkBtn, cfWaiting: [], cfSyncing: null, modeRow: null, themeEl, topBar, backBtn, addBoxBtn, previewBtn, typeToolBtn, signToolBtn,
+			choices, sendPanel, sendSourcePanel, root, head, headInner, headAside, signedMarkBtn, cfWaiting: [], cfSyncing: null, modeMenu: null, themeEl, topBar, backBtn, addBoxBtn, previewBtn, typeToolBtn, signToolBtn,
 			empty, writeBtn, pick, input, signOwnPick, signOwnInput,
 			compose, editor, p1Alert,
-			p2Dock, p2SignInBtn, p2AppleSignInBtn, p2AuthedWrap, p2ApplePrivacy, p2Alert, p2MakeBtn, p2Links,
+			p2Dock, p2SignInBtn, p2AppleSignInBtn, p2AuthedWrap, p2ApplePrivacy, p2NameInput, p2Alert, p2MakeBtn, p2Links,
 			p2Provider: null,
 			p2PreferredProvider: null,
 			p2Target: null,
 			p2AppleTarget: null,
 			stage,
 			statusWrap, statusState, statusTime, statusNote, statusAlert, statusAppleSignInBtn, statusMicrosoftSignInBtn, statusDownloadBtn, statusRefreshBtn, statusDeleteBtn,
-			doneWrap, nextBtn, doneBtn,
+			doneWrap, nextBtn, doneBtn, nameInput, barInfoBtn,
 			padWrap, padSheet, padSvg, padUndo, padClear, padSign, pad: null,
 			open: false,
 			mode: 'empty',
@@ -742,7 +784,11 @@
 			void intakeFile(new File([text], 'document.md', {type: 'text/markdown'}));
 		});
 		doneBtn.addEventListener('click', () => {
-			if (doneBtn.dataset.state === 'done') { void finishSigning(); return; }
+			if (doneBtn.dataset.state === 'done') {
+				if (!nameInput.hidden && !nameInput.value.trim() && (state.flow === 'client-link' || state.boxes.some(isBoxSigned))) { nameInput.setAttribute('aria-invalid', 'true'); nameInput.focus(); return; }
+				void finishSigning();
+				return;
+			}
 			const next = state.boxes.find(b => !isBoxSigned(b));
 			if (next) openPad(next, {scroll: true}); else void finishSigning();
 		});
@@ -1001,14 +1047,12 @@
 		view.root.dataset.clientLink = flow === 'client-link' ? 'true' : 'false';
 		view.head.hidden = flow === 'client-link' || flow === 'client-done';
 		if (view.head.hidden) {
-			view.modeRow?.remove();
+			view.modeMenu?.kebab.remove();
+			view.modeMenu?.menu.remove();
 		} else {
-			if (!view.modeRow && typeof _rapierCreateModeSelector === 'function') {
-				view.modeRow = _rapierCreateModeSelector({labeled: false, host: 'sign'});
-			}
-			if (view.modeRow && !view.modeRow.isConnected) {
-				view.headInner.prepend(view.modeRow);
-			}
+			if (!view.modeMenu && typeof _rapierCreateModeMenu === 'function') view.modeMenu = _rapierCreateModeMenu(view.root, 'sign');
+			view.modeMenu?.hide();
+			if (view.modeMenu && !view.modeMenu.kebab.isConnected) { view.headAside.after(view.modeMenu.kebab); view.headInner.append(view.modeMenu.menu); }
 		}
 	}
 
@@ -1026,6 +1070,15 @@
 		self.stage.hidden = !isStageMode(mode);
 		self.statusWrap.hidden = mode !== 'status';
 		self.doneWrap.hidden = !isStageMode(mode);
+		const needsName = flow === 'client-link' || (flow === 'sign-own' && isPageMode(mode));
+		self.nameInput.hidden = !needsName;
+		self.barInfoBtn.hidden = !needsName;
+		self.doneWrap.dataset.named = needsName ? 'true' : 'false';
+		if (needsName && self.nameFlow !== flow + ':' + (self.linkSession?.id || '')) {
+			self.nameFlow = flow + ':' + (self.linkSession?.id || '');
+			self.nameInput.value = flow === 'client-link' ? (self.linkSession?.signerName || '') : self.nameInput.value;
+			self.nameInput.removeAttribute('aria-invalid');
+		}
 		self.p2Dock.hidden = flow !== 'pathway2';
 		updateTopBar();
 		if (!self.open) {
@@ -1547,6 +1600,7 @@
 					bytes: payloadBytes,
 					boxes: serializedBoxes,
 					ttlSeconds,
+					signerName: rt.cleanSignerName(self.p2NameInput.value),
 					baseUrl: currentSignaturePageUrl(),
 					...(!isMs && appleCloudKitFetch() ? {fetch: appleCloudKitFetch()} : {}),
 				});
@@ -1604,7 +1658,7 @@
 					widthPct: b.widthPct ?? 60,
 					offsetPct: b.offsetPct ?? 0,
 				}));
-			const links = await rt.makePathwayTwoLinks({workerOrigin, filename});
+			const links = await rt.makePathwayTwoLinks({workerOrigin, filename, signerName: rt.cleanSignerName(self.p2NameInput.value)});
 			const docSha = await rt.sha256Hex(payloadBytes);
 			const encBytes = await rt.encryptPathwayTwoDocument({
 				key: links.key,
@@ -3544,6 +3598,8 @@
 		const session = self.linkSession;
 		if (!session) return false;
 		const signedAt = new Date().toISOString();
+		const signerName = rt.cleanSignerName(self.nameInput.value);
+		if (!signerName) { self.nameInput.setAttribute('aria-invalid', 'true'); self.nameInput.focus(); return false; }
 
 		if (session.pathway === 1) {
 			const cleanBoxes = self.boxes.filter(isBoxSigned).map((b, idx) => ({
@@ -3560,6 +3616,7 @@
 				boxes: cleanBoxes,
 				signedAt,
 				documentSha256: session.documentSha256,
+				signerName,
 			});
 			const outName = 'signed-document.pdf';
 			self.lastSavedPdf = {name: outName, bytes: signedBytes};
@@ -3570,6 +3627,7 @@
 				boxes: cleanBoxes,
 				signedAt,
 				documentSha256: session.documentSha256,
+				signerName,
 			});
 			const bodyJson = JSON.stringify({ciphertext});
 			const queueItem = {
@@ -3609,6 +3667,7 @@
 			sigBoxes: cleanBoxes,
 			signedAt,
 			documentSha256: session.documentSha256,
+			signerName,
 		});
 		self.lastSavedPdf = {name: built.filename, bytes: built.bytes, kind: built.kind};
 
@@ -3619,6 +3678,7 @@
 				boxes: cleanBoxes,
 				signedAt,
 				documentSha256: session.documentSha256,
+				signerName,
 			});
 			const bodyJson = JSON.stringify({ciphertext});
 			const queueItem = {
@@ -3641,6 +3701,7 @@
 			documentSha256: session.documentSha256,
 			boxes: cleanBoxes,
 			signedBytes: built.bytes,
+			signerName,
 		});
 		const queueItem = {
 			id: session.id,
@@ -3678,7 +3739,7 @@
 		self.statusTime.dataset.signedAt = signedAt;
 		self.statusTime.hidden = false;
 		self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = true;
-		self.statusDownloadBtn.hidden = true;
+		self.statusDownloadBtn.hidden = !self.lastSavedPdf;
 		self.statusRefreshBtn.hidden = true;
 		self.statusDeleteBtn.hidden = true;
 		if (!sent) {
@@ -3772,8 +3833,10 @@
 					annotObjNum: t.annotObjNum,
 				}));
 			const hasChanges = placements.length > 0 || textPlacements.length > 0;
+			const signerName = placements.length ? rt.cleanSignerName(view.nameInput.value) : '';
+			if (placements.length && !signerName) { view.nameInput.setAttribute('aria-invalid', 'true'); view.nameInput.focus(); return false; }
 			const signedBytes = hasChanges
-				? await rt.writeSignedPdf(view.pdfBytes, placements, {signedAt, documentSha256: docSha}, textPlacements)
+				? await rt.writeSignedPdf(view.pdfBytes, placements, {signedAt, documentSha256: docSha, signerName}, textPlacements)
 				: view.pdfBytes.slice();
 			const stem = String(view.pdfName || 'document.pdf').replace(/\.pdf$/i, '') || 'document';
 			const outName = stem.endsWith('-signed') ? stem + '.pdf' : stem + '-signed.pdf';
@@ -3987,6 +4050,7 @@
 					boxes: decrypted.boxes,
 					signedAt: decrypted.signedAt,
 					documentSha256: decrypted.documentSha256,
+					signerName: decrypted.signerName,
 				});
 			} else {
 				const dlRes = await workerFetch(`${baseUrl}/signature/s/${session.id}`, {
@@ -4253,7 +4317,6 @@
 	});
 
 	void keepSigningLinksOnWindows();
-
 	_rapierSignaturePart = Object.freeze({
 		isOpen: () => !!view?.open,
 		mode: () => view?.mode || 'empty',

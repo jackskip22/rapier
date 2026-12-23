@@ -146,6 +146,10 @@
               "maxLength": 2048,
               "description": "Literal."
             },
+            "kind": {
+              "type": "string",
+              "maxLength": 24
+            },
             "search": {
               "type": "string",
               "maxLength": 2048,
@@ -631,6 +635,10 @@
             "after_return_id": {
               "type": "string",
               "maxLength": 128
+            },
+            "lines": {
+              "type": "array",
+              "items": {}
             },
             "agent": {
               "type": "string"

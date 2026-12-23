@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createHTTP, jsonBody, providerError, retryAfter, refuse, tokenFor} from './provider-http.mjs';
-import {plainName, plainProbeName, plainIgnoredName, plainFolder, sameBytes} from './plain-store.mjs';
+import {copySource, plainName, plainProbeName, plainIgnoredName, plainFolder, sameBytes, areaName, plainFilesArea} from './plain-store.mjs';
 import {plainPoll} from './plain-poll.mjs';
 import {createPlainDestination} from './plain-destination.mjs';
 
@@ -9,6 +9,7 @@ const DROPBOX_API_ORIGIN = 'https://api.dropboxapi.com', DROPBOX_CONTENT_ORIGIN 
 const MAX_BYTES = 150000000, UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
 const conflict = () => Object.assign(new Error('the file changed since it was read; nothing was replaced'), {code: 'conflict'});
 const REV = /^[0-9a-f]{9,64}$/i;
+const CONTENT_HASH = /^[0-9a-f]{64}$/;
 const ID = /^id:[A-Za-z0-9_-]{1,256}$/;
 const OPERATION_ID = /^[0-9a-f]{32}$/;
 const MARKER = '.rapier-sync';
@@ -115,10 +116,23 @@ function dropboxPlainStore(options, shared = null) {
 			return row;
 		} finally { shared.destination.endPass(); }
 	}
+	async function copied(file, bytes, copy) {
+		const root = lower.slice(0, lower.length - relative.length), row = shared.rows().get((root + '/' + copy.name).toLowerCase());
+		if (row?.['.tag'] !== 'file' || row.rev !== copy.rev || row.size !== bytes.length || !CONTENT_HASH.test(row.content_hash || '')) return null;
+		const response = await request(DROPBOX_API_ORIGIN, 'files/copy_v2', {from_path: row.id, to_path: pathOf(file), autorename: false}, {safe: false});
+		if (response.status === 409) { if (errorTag(response).slice(0, 2).join('/') === 'to/conflict') throw conflict(); return null; }
+		if (response.status !== 200) throw providerError('Dropbox', response);
+		const meta = jsonBody(response).metadata, made = fileRow(meta);
+		if (fold(made.name) !== fold(file)) refuse('response', 'receipt');
+		if (meta.content_hash === row.content_hash && made.size === bytes.length) return {rev: made.rev, id: made.id, same: true};
+		return write(file, bytes, {ifRev: made.rev});
+	}
 	async function write(file, bytes, condition = {}, probe) {
 		if (!(bytes instanceof Uint8Array) || bytes.length > MAX_BYTES) refuse('too_large', 'the file exceeds this upload budget; the note is kept');
 		const mode = condition.ifAbsent === true ? 'add' : REV.test(condition.ifRev || '') ? {'.tag': 'update', update: condition.ifRev} : refuse('conditional', 'a file is written only as new or over the revision last read');
 		if (file !== MARKER) await shared.destination.beforeWrite();
+		const copy = copySource(condition), kept = copy && await copied(file, bytes, copy);
+		if (kept) return kept;
 		let response;
 		if (bytes.length > UPLOAD_CHUNK_BYTES) {
 			const started = await request(DROPBOX_CONTENT_ORIGIN, 'files/upload_session/start', {close: false}, {body: bytes.subarray(0, UPLOAD_CHUNK_BYTES)});
@@ -303,7 +317,8 @@ function dropboxPlainStore(options, shared = null) {
 		shared = {poll: plainPoll(refresh), rows: () => rows, rootId: () => rootId, admitted: () => admitted, destinationIdentity, destination, connect,
 			markerRows: () => { const row = markerRow(rows); return row?.['.tag'] === 'file' ? [{name: row.name, rev: row.rev, size: row.size}] : []; }};
 	}
-	return Object.freeze({
+	const child = value => dropboxPlainStore({...options, folder: folder + '/' + value, rootId, relative: relative + '/' + value}, shared);
+	const store = {
 		caseInsensitive: true, caseRenameTemp: true, locate, move,
 		pause: http.pause, connect: shared.connect,
 		async beginPoll() {
@@ -319,7 +334,7 @@ function dropboxPlainStore(options, shared = null) {
 			const root = JSON.parse(shared.destination.place);
 			return JSON.stringify([...root.slice(0, -1), ...relative.toLowerCase().split('/').filter(Boolean), root.at(-1)]);
 		},
-		area: value => { const child = ['.rapier/history', '.rapier/removed'].includes(value) ? value : noteName(value); return dropboxPlainStore({...options, folder: folder + '/' + child, rootId, relative: relative + '/' + child}, shared); },
+		area: value => value === 'files' ? files ??= plainFilesArea(store, {at: parts => child(parts.join('/')), list: nested}) : child(['.rapier/history', '.rapier/removed'].includes(value) ? value : noteName(value)),
 		async list() {
 			http.check(); await shared.poll.read(); http.check();
 			return [...shared.rows().values()].filter(row => row['.tag'] === 'file' && row.name.toLowerCase() !== MARKER && !plainIgnoredName(row.name) && fold(row.path_lower.slice(0, row.path_lower.lastIndexOf('/'))) === fold(lower)).map(row => fileRow(row, undefined, true));
@@ -333,5 +348,16 @@ function dropboxPlainStore(options, shared = null) {
 			noteName(file); await shared.connect(); shared.destination.beginPass();
 			try { return await erase(file, condition); } finally { shared.destination.endPass(); }
 		},
-	});
+	};
+	let files = null;
+	async function nested() {
+		http.check(); await shared.poll.read(); http.check();
+		const rows = [...shared.rows().values()], names = new Map(rows.filter(row => row['.tag'] === 'folder').map(row => [row.path_lower, row.name])), base = fold(lower) + '/';
+		return rows.flatMap(row => {
+			if (row['.tag'] !== 'file' || !fold(row.path_lower).startsWith(base)) return [];
+			const parts = row.path_lower.slice(lower.length + 1).split('/'), path = parts.map((part, at) => at === parts.length - 1 ? row.name : names.get(lower + '/' + parts.slice(0, at + 1).join('/')) || part).join('/');
+			return areaName(path, 'files') ? [{name: path, id: row.id, rev: row.rev, size: row.size}] : [];
+		});
+	}
+	return Object.freeze(store);
 }

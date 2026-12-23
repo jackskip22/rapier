@@ -38,8 +38,11 @@ function delta(before,after) {
   const a=before[key],b=after[key];
   if(equalJSONFields(before,key,after,key))continue;
   if(b===undefined){remove.push(key);continue;}
-  if(Array.isArray(a)&&Array.isArray(b)&&b.length>=a.length&&a.every((row,i)=>equalJSONFields(a,i,b,i)))append[key]=sliceJSON(b,a.length);
-  else { Object.defineProperty(set,key,{value:b,enumerable:true,writable:true,configurable:true}); inheritJSONField(set,key,after,key); }
+  if(Array.isArray(a)&&Array.isArray(b)&&b.length>=a.length){
+   let prefixOk=true;
+   for(let i=0;i<a.length;i++)if(a[i]!==b[i]&&!equalJSONFields(a,i,b,i)){prefixOk=false;break;}
+   if(prefixOk){append[key]=sliceJSON(b,a.length);continue;}
+  } { Object.defineProperty(set,key,{value:b,enumerable:true,writable:true,configurable:true}); inheritJSONField(set,key,after,key); }
  }
  return {set,append,remove};
 }

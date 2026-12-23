@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createProviderMetadata} from './sync-provider-metadata.mjs';
 import {createICloudPlainStore, ICLOUD_EMPTY_LINE} from './plain-icloud.mjs';
-import {isNoteFile, isAttachmentName} from './model.mjs';
+import {isNoteFile, isMarkdownNote} from './model.mjs';
+import {isFilePath, inFixedFolder, isRecordingFile, filePaths} from './note-files.mjs';
 import {markTrashed} from './trash.mjs';
-import {validRecordingName} from './audio.mjs';
 
 const te = new TextEncoder();
 const td = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
@@ -90,24 +90,19 @@ export async function readICloudNotes({folder, store, guard = () => {}}) {
 	}
 
 	if (typeof store.area === 'function') {
-		const areas = [
-			{dir: 'attachments', valid: isAttachmentName, count: 'attachments', keep: (name, bytes) => folder.createAttachment(name, bytes, {exact: true, guard})},
-			{dir: 'audio', valid: validRecordingName, count: 'recordings', keep: (name, bytes) => folder.createAudio('Recording.md', '', bytes, name, {exact: true, guard})},
-		];
-		for (const area of areas) {
-			const there = store.area(area.dir);
-			for (const row of await there.list()) {
-				await guard();
-				if (!area.valid(row.name)) continue;
-				const key = area.dir + '/' + row.name;
-				if (state.attachments[key] === row.rev) continue;
-				if (await folder.store.read(key)) { state.attachments[key] = row.rev; continue; }
-				const got = await there.get(row.name);
-				if (!got) continue;
-				await area.keep(row.name, got.bytes);
-				state.attachments[key] = got.rev;
-				result[area.count]++;
-			}
+		const there = store.area('files'), rows = new Map((await there.list()).map(row => [row.name, row])), has = path => rows.has(path), linked = new Set();
+		for (const [note, entry] of Object.entries(index.notes)) if (!entry.trashed && isMarkdownNote(note)) {
+			const body = await folder.store.read(note); if (body) for (const path of filePaths(td.decode(body), note, has)) linked.add(path);
+		}
+		for (const [path, row] of rows) {
+			await guard();
+			if (!isFilePath(path) || !linked.has(path) && !inFixedFolder(path) || state.attachments[path] === row.rev) continue;
+			if (await folder.store.stat?.(path) || await folder.store.read(path)) { state.attachments[path] = row.rev; continue; }
+			const got = await there.get(path);
+			if (!got) continue;
+			await folder.createFiles([{path, bytes: got.bytes}], {guard});
+			state.attachments[path] = got.rev;
+			result[isRecordingFile(path) ? 'recordings' : 'attachments']++;
 		}
 	}
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {createPaintPNGCodec} from './paint-png.mjs';
 
 export const PAPER_KINDS = immutable([
  {id:'cold-press',name:'Cold Press',params:{kind:0,tint:'#f6f3ec',fleck:'#8a8070',bump:1,mottle:.05}},
@@ -159,33 +160,8 @@ export async function paperTile(id, {now = null, pause = null} = {}) {
  return {width: P, height: P, rgb};
 }
 
-const CRC = new Uint32Array(256);
-for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ c >>> 1 : c >>> 1; CRC[n] = c >>> 0; }
-const crc32 = bytes => { let c = -1; for (let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]) & 255] ^ c >>> 8; return (c ^ -1) >>> 0; };
-function chunk(tag, data) {
- const out = new Uint8Array(12 + data.length), view = new DataView(out.buffer);
- view.setUint32(0, data.length); for (let i = 0; i < 4; i++) out[4 + i] = tag.charCodeAt(i);
- out.set(data, 8); view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length))); return out;
-}
-function png(width, height, deflated) {
- const head = new Uint8Array(13), view = new DataView(head.buffer);
- view.setUint32(0, width); view.setUint32(4, height); head[8] = 8; head[9] = 0;
- const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflated), chunk('IEND', new Uint8Array(0))];
- const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0;
- for (const p of parts) { out.set(p, at); at += p.length; }
- return out;
-}
-function stored(raw) {
- const count = Math.ceil(raw.length / 65535), out = new Uint8Array(raw.length + 6 + count * 5); out.set([120, 1]);
- let at = 2, a = 1, b = 0;
- for (let offset = 0; offset < raw.length; offset += 65535) {
-  const n = Math.min(65535, raw.length - offset);
-  out.set([offset + n === raw.length ? 1 : 0, n & 255, n >>> 8, ~n & 255, ~n >>> 8 & 255], at); at += 5;
-  out.set(raw.subarray(offset, offset + n), at); at += n;
- }
- for (let i = 0; i < raw.length;) { const end = Math.min(i + 5552, raw.length); for (; i < end; i++) { a += raw[i]; b += a; } a %= 65521; b %= 65521; }
- new DataView(out.buffer).setUint32(at, ((b << 16) | a) >>> 0); return out;
-}
+const {wrap, stored} = createPaintPNGCodec();
+export const grayTilePng = (width, height, deflated) => wrap({width, height}, deflated, 0);
 function scanlines(gray, width, height) {
  const out = new Uint8Array(height * (width + 1));
  for (let y = 0; y < height; y++) {
@@ -222,7 +198,7 @@ export function paperTileRequest(id, {now = null, pause = null, deflate = null, 
   const lines = scanlines(gray, tile.width, tile.height);
   let deflated = null;
   if (deflate) { try { deflated = await deflate(lines); } catch (_) { deflated = null; } }
-  const image = Object.freeze({id, size: tile.width, gain, offset, mean: mean / 255, url: 'data:image/png;base64,' + base64(png(tile.width, tile.height, deflated || stored(lines)))});
+  const image = Object.freeze({id, size: tile.width, gain, offset, mean: mean / 255, url: 'data:image/png;base64,' + base64(grayTilePng(tile.width, tile.height, deflated || stored(lines)))});
   images.set(id, image); pending.delete(id);
   for (const listener of listeners) { try { listener(id); } catch (_) {} }
   return image;

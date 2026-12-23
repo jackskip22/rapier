@@ -156,6 +156,23 @@
 		if (options.host) row.dataset.modeHost = options.host;
 		return wireRow(row, options);
 	}
+	function createModeMenu(root, host) {
+		const row = createModeSelector({labeled: false, host});
+		if (!row) return null;
+		const kebab = document.createElement('button'), menu = document.createElement('div');
+		menu.id = 'rapier-' + host + '-menu'; menu.className = 'rapier-mode-menu'; menu.hidden = true; menu.append(row);
+		kebab.type = 'button'; kebab.className = 'icon-btn rapier-mode-kebab';
+		kebab.setAttribute('aria-label', 'modes'); kebab.setAttribute('aria-expanded', 'false'); kebab.setAttribute('aria-controls', menu.id);
+		kebab.append(document.querySelector('#btn-overflow svg').cloneNode(true));
+		const show = on => {
+			menu.hidden = !on; kebab.setAttribute('aria-expanded', String(on));
+			if (on) { renderRow(row); _rapierSwitchSlide?.(row); }
+		};
+		kebab.addEventListener('click', () => show(menu.hidden));
+		root.addEventListener('pointerdown', event => { if (!menu.hidden && !menu.contains(event.target) && !kebab.contains(event.target)) show(false); });
+		root.addEventListener('keydown', event => { if (event.key === 'Escape' && !menu.hidden) { event.stopPropagation(); show(false); kebab.focus(); } }, true);
+		return {kebab, menu, hide: () => show(false)};
+	}
 
 	addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keepMode(); });
 	addEventListener('pagehide', keepMode);
@@ -167,4 +184,5 @@
 	globalThis._rapierOpenDocsMode = openDocsMode;
 	globalThis._rapierWireModeSelector = wireRow;
 	globalThis._rapierCreateModeSelector = createModeSelector;
+	globalThis._rapierCreateModeMenu = createModeMenu;
 })();

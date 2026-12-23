@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+import {finish, finishAsync} from './render-work.mjs';
+
 const NAMED_RGB = Object.freeze({
   black: [0, 0, 0, 1],
   white: [255, 255, 255, 1],
@@ -496,6 +498,17 @@ function resolveScopedVarMap(rawMap, parentResolved = null) {
   return out;
 }
 
+const lightCustomPropsCache = new Map();
+function cachedLightCustomProps(cssText, highlights) {
+  const key = highlights + '\0' + String(cssText || '');
+  let hit = lightCustomPropsCache.get(key);
+  if (!hit) {
+    if (lightCustomPropsCache.size >= 8) lightCustomPropsCache.clear();
+    hit = extractLightCustomProps(cssText, highlights);
+    lightCustomPropsCache.set(key, hit);
+  }
+  return new Map(hit);
+}
 function extractLightCustomProps(cssText, highlights) {
   const htmlVars = new Map();
   const surfaceVars = new Map();
@@ -554,8 +567,17 @@ export function __rapierCreateDocxStyleRenderer(runtime) {
   } = runtime;
 
   function _rapierDocxRenderStyles(root) {
+    return finish(_rapierDocxRenderStylesSteps(root));
+  }
+
+  async function _rapierDocxRenderStylesAsync(root, work = null) {
+    return work ? finishAsync(_rapierDocxRenderStylesSteps(root), work) : _rapierDocxRenderStyles(root);
+  }
+
+  function* _rapierDocxRenderStylesSteps(root) {
     const codes = Array.from(root.querySelectorAll('pre > code'));
     for (const code of codes) {
+      yield;
       const lang = _rapierLanguageClass(code);
       if (lang) _rapierPaintCode(code, _rapierArtifactHighlight(code.textContent || '', lang));
     }
@@ -566,7 +588,7 @@ export function __rapierCreateDocxStyleRenderer(runtime) {
 
     const highlights = _rapierArtifactPreference('highlights', ['accent', 'standard']) === 'accent' ? 'accent' : 'standard';
     const cssText = _rapierArtifactStyles('light', false, false);
-    const baseVars = extractLightCustomProps(cssText, highlights);
+    const baseVars = cachedLightCustomProps(cssText, highlights);
     baseVars.set('--md-heading-color', '#000000');
     baseVars.set('--md-heading-muted-color', '#000000');
 
@@ -589,7 +611,8 @@ export function __rapierCreateDocxStyleRenderer(runtime) {
       const isRapierDiagram = diagram.classList.contains('rapier-diagram');
       const roleDesc = (diagram.getAttribute('aria-roledescription') || '').toLowerCase();
 
-      const applyDiagramNode = (el, inherited, varScopes) => {
+      function* applyDiagramNode(el, inherited, varScopes) {
+        yield;
         const tag = (el.localName || el.tagName || '').toLowerCase();
         const inlineAttr = el.getAttribute('style') || '';
         const inlineMap = parseInlineDecls(inlineAttr);
@@ -728,11 +751,11 @@ export function __rapierCreateDocxStyleRenderer(runtime) {
           strokeDasharray: strokeDasharrayStr,
         };
         for (const child of el.children || []) {
-          applyDiagramNode(child, childInherited, nextVarScopes);
+          yield* applyDiagramNode(child, childInherited, nextVarScopes);
         }
-      };
+      }
 
-      applyDiagramNode(diagram, {
+      yield* applyDiagramNode(diagram, {
         colorRgba: defaultTextRgba,
         fontSizePx: bodyFontSizePx,
         fontFamily: defaultSansFamily,
@@ -785,7 +808,9 @@ export function __rapierCreateDocxStyleRenderer(runtime) {
     const defaultCodeColor = compositeHexOverWhite(defaultTextRgba);
 
     for (const code of coloured) {
-      const resolveSpan = (span, inherited) => {
+      yield;
+      function* resolveSpan(span, inherited) {
+        yield;
         const classes = (span.className || '').split(/\s+/).filter(Boolean);
         let colorHex = inherited.color;
         let weight = inherited.weight;
@@ -818,18 +843,18 @@ export function __rapierCreateDocxStyleRenderer(runtime) {
         const nextInherited = {color: colorHex, weight, style: fStyle};
         for (const child of span.children || []) {
           if ((child.localName || child.tagName || '').toLowerCase() === 'span') {
-            resolveSpan(child, nextInherited);
+            yield* resolveSpan(child, nextInherited);
           }
         }
-      };
+      }
       for (const child of code.children || []) {
         if ((child.localName || child.tagName || '').toLowerCase() === 'span') {
-          resolveSpan(child, {color: defaultCodeColor, weight: '400', style: 'normal'});
+          yield* resolveSpan(child, {color: defaultCodeColor, weight: '400', style: 'normal'});
         }
       }
       for (const span of Array.from(code.querySelectorAll('span'))) {
         if (!span.style.color) {
-          resolveSpan(span, {color: defaultCodeColor, weight: '400', style: 'normal'});
+          yield* resolveSpan(span, {color: defaultCodeColor, weight: '400', style: 'normal'});
         }
       }
     }
@@ -848,6 +873,7 @@ export function __rapierCreateDocxStyleRenderer(runtime) {
     const defaultCalloutHex = compositeHexOverWhite(parseColorToRgba(resolveExpr('var(--md-callout-note)')) || [9, 105, 218, 1]);
 
     for (const quote of quotes) {
+      yield;
       const inlineDecls = parseInlineDecls(quote.getAttribute?.('style') || '');
       const inlineBorder = quote.style.borderInlineStartColor || inlineDecls.get('border-inline-start-color') || '';
       if (inlineBorder) {
@@ -869,5 +895,5 @@ export function __rapierCreateDocxStyleRenderer(runtime) {
     }
   }
 
-  return {_rapierDocxRenderStyles};
+  return {_rapierDocxRenderStyles, _rapierDocxRenderStylesAsync};
 }

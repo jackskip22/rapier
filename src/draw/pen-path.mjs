@@ -31,7 +31,7 @@ function outlinePath(points) {
 }
 
 export function strokeHasPressure(pts, pointerType = '') {
-	if (!pts || pts.length < 3) return false;
+	if (!pts || pts.length < 2) return false;
 	let min = Infinity, max = -Infinity, real = false;
 	for (const p of pts) {
 		const v = p.length > 3 ? p[3] : null;

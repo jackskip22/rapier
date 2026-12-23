@@ -42,8 +42,8 @@ export function requireOilGpu(width, height, device = replayGpuDevice, sheetFaul
 	return device;
 }
 import {waterTextPaths,waterTracePaths} from './water-paths.mjs';
-import {configurePaintRasterDecoder, decodePaintRaster, decodeNativePaintJXL, validatePaintRaster, createPaintRecompressor, portablePaintPNG, withSVGImage, rasterizeSVG, encodeOwnedPaintPNG, deflateOwnedPaintBytes} from '../images/paint-raster.mjs';
-export {configurePaintRasterDecoder, decodePaintRaster, decodeNativePaintJXL, validatePaintRaster, createPaintRecompressor, portablePaintPNG, withSVGImage, rasterizeSVG, encodeOwnedPaintPNG, deflateOwnedPaintBytes};
+import {configurePaintRasterDecoder, decodePaintRaster, decodeNativePaintJXL, validatePaintRaster, createPaintRecompressor, portablePaintPNG, withSVGImage, rasterizeSVG, encodeOwnedPaintPNG, deflateOwnedPaintBytes, paintSVGEnvelope, unwrapPaintSVGEnvelope} from '../images/paint-raster.mjs';
+export {configurePaintRasterDecoder, decodePaintRaster, decodeNativePaintJXL, validatePaintRaster, createPaintRecompressor, portablePaintPNG, withSVGImage, rasterizeSVG, encodeOwnedPaintPNG, deflateOwnedPaintBytes, paintSVGEnvelope, unwrapPaintSVGEnvelope};
 
 export const AGENT_PAINT_GRAIN = 3;
 const PAINT_SHEET_LIMITS = Object.freeze({pixels: 12000000, side: PICTURE_EDGE});
@@ -972,7 +972,8 @@ const pngCodec = createPaintPNGCodec();
 export async function encodePaintRaster(pixels,options={}) {
 	if(options.picture==='png') {
 		const url=await pngCodec.compressed(pixels);
-		cancelled(options.signal); return url;
+		cancelled(options.signal);
+		return options.envelope==='svg' ? paintSVGEnvelope(url,pixels.width,pixels.height) : url;
 	}
 	cancelled(options.signal);
 	const page=globalThis.RapierEmbeddedImages?.codec, owned={data:copyPixels(pixels.data),width:pixels.width,height:pixels.height};
@@ -982,7 +983,8 @@ export async function encodePaintRaster(pixels,options={}) {
 	cancelled(options.signal);
 	let binary='';
 	for(let at=0;at<bytes.length;at+=16384)binary+=String.fromCharCode(...bytes.subarray(at,at+16384));
-	return 'data:image/jxl;base64,'+btoa(binary);
+	const url='data:image/jxl;base64,'+btoa(binary);
+	return options.envelope==='svg' ? paintSVGEnvelope(url,pixels.width,pixels.height) : url;
 }
 function waterActionMap(actions,map) {
 	return actions.map(action=>({...action,...(action.paths?{paths:action.paths.map(path=>path.map(map))}:{}),...(action.at?{at:map(action.at).slice(0,2)}:{})}));

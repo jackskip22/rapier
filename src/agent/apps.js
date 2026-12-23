@@ -16,6 +16,7 @@
   let staleContexts = 0, staleRevision = null, staleStuck = false;
   let running = null, timer = 0, failures = 0, connecting = null, notice;
   const modeButtons = [];
+  const SOCKETLESS_SYNC_MS = 2000;
   const LIVE_CHECK_MS = 60000, LIVE_HTTP_MS = 21600000, LIVE_CATCH_UP_MS = 60000, QUIET_DELAYS = [1500, 5000, 15000, 30000, 60000, 120000, 300000];
   const TYPING_CONTEXT_MS = 15000, SETTLED_CONTEXT_MS = 4000;
   let liveNotice = null, syncedNotice = null, syncWanted = Infinity, catchUpAt = Infinity, lastSyncAt = 0, quietSyncs = 0;
@@ -40,7 +41,7 @@
       return typeof result?.fileId === 'string' && result.fileId ? result.fileId : null;
     }
   });
-  let liveJoin = null;
+  let liveJoin = null, liveJoinAt = 0;
   let editorActivity = '';
   let contextFlight = null, contextTimer = 0, contextExpiryTimer = 0, contextEpoch = 0, contextSequence = 0, contextFailures = 0;
   let contextQueued = false, contextAck = null, contextIssue = '', unsubscribeContext;
@@ -118,14 +119,26 @@
   const visible = () => document.visibilityState !== 'hidden';
   const contextBusy = () => contextEditing && Date.now() - contextEditingAt < 3000;
   const editing = () => composing || contextBusy() || Date.now() - lastEdit < 1500;
-  const metadata = result => object(result?._meta?.rapier) ? result._meta.rapier : {};
+  let handedBack = null;
+  const unplaced = new Map();
+  const wholeHistory = value => {
+    if (!object(value) || !Array.isArray(value.journal) || !handedBack || value.documentId !== handedBack.documentId) return value;
+    const rows = value.journal.map(row => !Object.hasOwn(row, 'authored') && unplaced.has(row.id) ? {...row, authored: unplaced.get(row.id)} : row);
+    return (rows.length ? rows[0].baseRevision : value.revision) !== handedBack.revision ? {...value, journal: rows}
+      : {...value, journal: [...handedBack.journal, ...rows], historyComplete: handedBack.historyComplete};
+  };
+  const metadata = result => {
+    const meta = object(result?._meta?.rapier) ? result._meta.rapier : {};
+    return !handedBack ? meta : {...meta, ...(meta.snapshot ? {snapshot: wholeHistory(meta.snapshot)} : {}),
+      ...(meta.currentSnapshot ? {currentSnapshot: wholeHistory(meta.currentSnapshot)} : {})};
+  };
   const toolData = result => metadata(result).open || result?.structuredContent;
   const viewVersion = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
   const canImport = () => typeof window.openai?.selectFiles === 'function' &&
     typeof window.openai?.getFileDownloadUrl === 'function';
   const canUpload = () => typeof window.openai?.uploadFile === 'function';
   const activeFile = () => boundFile?.document === token && boundFile.documentId === base?.documentId ? boundFile.store : null;
-  const blockDirty = () => typeof rapier === 'object' && Array.isArray(rapier?.document?.blocks) && rapier.document.blocks.some(block => block?.dirty);
+  const blockDirty = () => { const open = typeof _activeBlockEditContext === 'function' ? _activeBlockEditContext() : null, typed = open?.editDiv._rapierCheckpointFresh === true ? open.block : null; return typeof rapier === 'object' && Array.isArray(rapier?.document?.blocks) && rapier.document.blocks.some(block => block?.dirty && block !== typed) && !(!base && _rapierSourceText() === ''); };
   const fileDirty = () => !!activeFile() && (activeFile().pending || !activeFile().isSaved(base.text));
   const filePreserved = local => !activeFile() || (!activeFile().pending && (activeFile().isSaved(local.text) ||
     (boundFile.savedCopy?.text === local.text && boundFile.savedCopy.filename === local.filename)));
@@ -219,7 +232,7 @@
   async function joinLive() {
     const link = liveBindings.get(token);
     if (!link || !base || flight || Date.now() < liveRetryAt || globalThis.RapierWorkerExecution.workerStartupRefused('rapier-live')) return false;
-    if (liveJoin) return liveJoin;
+    if (liveJoin) return joinAnswer();
     const documentId = base.documentId;
     const fresh = freshLive === documentId;
     if (fresh) {
@@ -230,13 +243,27 @@
     holdBaseLedger();
     const held = heldLedger?.base === base ? heldLedger.ledger : null;
     if (fresh && !held) return false;
+    liveJoinAt = Date.now();
     liveJoin = window.Rapier.live.join({...link, documentId, filename: base.filename, view: true, ...(fresh ? {fresh: true} : {}),
       baseline: {documentId, gen: base.revision, source: base.text, ...(held ? {ledger: held} : {})}}).then(value =>
       value?.documentId === documentId && base?.documentId === documentId).then(joined => {
       if (joined && fresh && freshLive === documentId) freshLive = null;
       return joined;
     }).finally(() => { liveJoin = null; });
-    return liveJoin;
+    return joinAnswer();
+  }
+
+  async function joinAnswer() {
+    if (Date.now() - liveJoinAt >= LIVE_OFFLINE_MS) { await endWaitingJoin(); return false; }
+    let late = 0;
+    const waited = new Promise(resolve => { late = setTimeout(resolve, Math.max(0, liveJoinAt + SOCKETLESS_SYNC_MS - Date.now()), false); });
+    return Promise.race([liveJoin, waited]).finally(() => clearTimeout(late));
+  }
+
+  async function endWaitingJoin() {
+    if (!liveJoin) return;
+    await window.Rapier.live.leave?.();
+    liveDownSince = 0; liveRetryAt = Date.now() + LIVE_RETRY_MS; freshLive = base.documentId;
   }
 
   function recordEditorActivity(event) {
@@ -415,8 +442,8 @@
         const bar = view.querySelector('.rapier-jxl-view__bar'), strip = view.querySelector('.rapier-jxl-view__strip:not([hidden])');
         if (bar?.hidden && strip && !strip.querySelector('.rapier-app-fullscreen')) strip.append(modeButton());
       }
-      for (const aside of document.querySelectorAll('.rapier-signature-head .rapier-top-aside'))
-        if (!aside.querySelector('.rapier-app-fullscreen')) aside.append(modeButton());
+      for (const head of document.querySelectorAll('.rapier-signature-head__inner'))
+        if (!head.querySelector('.rapier-app-fullscreen')) head.append(modeButton());
       const notesHead = document.querySelector('#rapier-notes-surface .rapier-notes-head');
       if (notesHead && !notesHead.querySelector('.rapier-app-fullscreen')) {
         const made = modeButton();
@@ -437,7 +464,7 @@
     toolBars();
     let swipe = null;
     document.addEventListener('touchstart', event => {
-      const area = event.touches.length === 1 && context.displayMode !== 'fullscreen' && event.target.closest?.('#editor-blocks');
+      const area = event.touches.length === 1 && !larger() && event.target.closest?.('#editor-blocks');
       swipe = area ? {area, x: event.touches[0].clientX, y: event.touches[0].clientY, top: area.scrollTop, dx: 0, dy: 0} : null;
     }, {capture: true, passive: true, signal: listeners.signal});
     document.addEventListener('touchmove', event => {
@@ -489,7 +516,7 @@
     if (!swipePasses && !stepArrows && area && area.scrollHeight > area.clientHeight + 1 && matchMedia('(pointer: coarse)').matches) showStepArrows(area);
   }
   function showStepArrows(area) {
-    if (stepArrows || pairedId || context.displayMode === 'fullscreen') return;
+    if (stepArrows || pairedId || larger()) return;
     const make = (direction, points) => {
       const arrow = document.createElement('button');
       arrow.type = 'button';
@@ -520,7 +547,7 @@
     stepArrows = {up, down};
     const place = () => {
       if (!stepArrows) return;
-      if (context.displayMode === 'fullscreen') { up.hidden = down.hidden = true; return; }
+      if (larger()) { up.hidden = down.hidden = true; return; }
       up.hidden = down.hidden = false;
       const circle = document.getElementById('scroll-fab')?.getBoundingClientRect(), view = area.getBoundingClientRect();
       const middle = circle && circle.height ? (circle.top + circle.bottom) / 2 : (view.top + view.bottom) / 2, half = circle && circle.height ? circle.height / 2 : 30;
@@ -534,14 +561,15 @@
   }
 
   function modeButton() {
-    const made = button('', () => {
-      if (context.displayMode === 'fullscreen') return requestDisplayMode('inline');
-      if (!offersFullscreen() && editorPage) return openExternalLink(editorPage);
-      return Promise.resolve(requestDisplayMode('fullscreen')).then(granted => {
-        if (granted !== false) return;
+    const made = button('', async () => {
+      if (larger()) return requestDisplayMode('inline');
+      const mode = largerMode();
+      if (mode && (await expandTo(mode)) !== false) return;
+      if (mode) {
         fullscreenRefused = true;
         for (const each of modeButtons) if (each.isConnected) paintModeButton(each);
-      });
+      }
+      if (editorPage) return openExternalLink(editorPage);
     }, 'icon-btn rapier-app-fullscreen');
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     for (const [key, value] of Object.entries({width: '22', height: '22', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true'})) svg.setAttribute(key, value);
@@ -553,13 +581,16 @@
   }
 
   var fullscreenRefused = false, editorPage = '';
-  function offersFullscreen() {
-    return !fullscreenRefused && ((context.availableDisplayModes || []).includes('fullscreen') || typeof window.openai?.requestDisplayMode === 'function');
+  const larger = () => context.displayMode === 'fullscreen' || context.displayMode === 'pip';
+  function largerMode() {
+    if (fullscreenRefused) return '';
+    const modes = context.availableDisplayModes || [];
+    return modes.includes('fullscreen') || typeof window.openai?.requestDisplayMode === 'function' ? 'fullscreen' : modes.includes('pip') ? 'pip' : '';
   }
 
   function paintModeButton(made) {
-    const expand = context.displayMode !== 'fullscreen', browser = expand && !offersFullscreen() && !!editorPage;
-    made.hidden = !!pairedId || expand && !offersFullscreen() && !editorPage;
+    const expand = !larger(), browser = expand && !largerMode() && !!editorPage;
+    made.hidden = !!pairedId || expand && !largerMode() && !editorPage;
     made.style.display = made.hidden ? 'none' : '';
     made.setAttribute('aria-label', browser ? 'Open in browser' : expand ? 'Expand editor' : 'Exit fullscreen');
     made.title = made.getAttribute('aria-label');
@@ -582,19 +613,19 @@
 
   function updateFrameLayout() {
     const dimensions = context.containerDimensions || {};
-    const fixed = context.displayMode === 'fullscreen' || Number.isFinite(dimensions.height);
+    const fixed = larger() || Number.isFinite(dimensions.height);
     document.documentElement.style.setProperty('--rapier-app-height', fixed ? '100dvh' : `${contentHeight()}px`);
-    document.documentElement.classList.toggle('rapier-app-inline', context.displayMode !== 'fullscreen');
-    if (context.displayMode !== 'fullscreen' && initialized) offerStepArrows();
+    document.documentElement.classList.toggle('rapier-app-inline', !larger());
+    if (!larger() && initialized) offerStepArrows();
   }
 
   function contentHeight() {
     const dimensions = context.containerDimensions || {};
-    const most = Number.isFinite(dimensions.maxHeight) && dimensions.maxHeight > 0 ? dimensions.maxHeight
-      : Number.isFinite(window.openai?.maxHeight) && window.openai.maxHeight > 0 ? window.openai.maxHeight : Infinity;
+    const named = Number.isFinite(dimensions.maxHeight) && dimensions.maxHeight > 0 ? dimensions.maxHeight : Infinity;
+    const most = Math.min(named, Number.isFinite(window.openai?.maxHeight) && window.openai.maxHeight > 0 ? window.openai.maxHeight : Infinity);
     const tool = toolViewHeight();
     if (tool) return Math.min(most, Math.max(560, tool));
-    return Math.min(most, 560, documentHeight() || 560);
+    return Math.min(most, named < Infinity ? Infinity : 560, documentHeight() || 560);
   }
 
   var watchedArea = null;
@@ -618,7 +649,7 @@
   }
 
   function toolViewHeight() {
-    const view = context.displayMode === 'fullscreen' ? null : document.querySelector('.rapier-jxl-view');
+    const view = larger() ? null : document.querySelector('.rapier-jxl-view');
     const body = view?.querySelector('.rapier-jxl-view__body');
     const panel = body && [...body.querySelectorAll('.rapier-jxl-view__panel')].find(each => !each.hidden);
     const bottoms = panel ? [...panel.children].filter(part => part.getClientRects().length).map(part => part.getBoundingClientRect().bottom) : [];
@@ -662,7 +693,7 @@
 
   let lastSize = '', lastIntrinsic = 0;
   function notifySize() {
-    if (!initialized || closed || context.displayMode === 'fullscreen') return;
+    if (!initialized || closed || larger()) return;
     const intrinsic = Math.round(contentHeight());
     if (intrinsic > 0 && intrinsic !== lastIntrinsic && typeof window.openai?.notifyIntrinsicHeight === 'function') {
       lastIntrinsic = intrinsic;
@@ -680,17 +711,33 @@
 
   const FULLSCREEN_WAIT_MS = 2500;
   async function requestDisplayMode(mode) {
-    if (!['inline', 'fullscreen'].includes(mode)) return false;
+    if (!['inline', 'fullscreen', 'pip'].includes(mode)) return false;
     const intent = displayModeIntent = {};
-    const wait = mode === 'fullscreen' ? FULLSCREEN_WAIT_MS : 20000;
+    const wait = mode === 'inline' ? 20000 : FULLSCREEN_WAIT_MS;
     let result = await request('ui/request-display-mode', {mode}, wait).catch(() => null);
     if (intent === displayModeIntent && !intent.hostMode && result?.mode !== mode && typeof window.openai?.requestDisplayMode === 'function')
       result = await Promise.race([window.openai.requestDisplayMode({mode}), new Promise(resolve => setTimeout(resolve, wait, null))]).catch(() => null) || result;
     if (intent !== displayModeIntent) return;
     if (intent.hostMode) return intent.hostMode === mode ? true : undefined;
-    if (['inline', 'fullscreen'].includes(result?.mode)) updateContext({displayMode: result.mode});
-    if (result?.mode !== mode && mode === 'fullscreen') host.notify('Fullscreen isn\u2019t available here.', 'info');
+    if (['inline', 'fullscreen', 'pip'].includes(result?.mode)) updateContext({displayMode: result.mode});
+    if (result?.mode !== mode && mode !== 'inline') host.notify('Fullscreen isn\u2019t available here.', 'info');
     return result?.mode === mode;
+  }
+
+  async function expandTo(mode) {
+    const {innerWidth, innerHeight} = window;
+    const granted = await requestDisplayMode(mode);
+    if (granted !== true) return granted;
+    const grew = () => window.innerHeight > innerHeight || window.innerWidth > innerWidth;
+    const room = await new Promise(resolve => {
+      const done = value => { clearTimeout(timer); window.removeEventListener('resize', check); resolve(value); };
+      const check = () => grew() && done(true);
+      const timer = setTimeout(done, FULLSCREEN_WAIT_MS, false);
+      window.addEventListener('resize', check);
+      check();
+    });
+    if (!room) updateContext({displayMode: 'inline'});
+    return room;
   }
 
   function sourceRange(value, length) {
@@ -723,6 +770,7 @@
     contextFailures = 0;
     clearTimeout(contextTimer);
     if (!closed && !switching && initialized && base) contextTimer = setTimeout(() => void publishHumanContext(), 80);
+    if (typeof viewPlace !== 'undefined') viewPlace.touch();
     void publishModelContext();
   }
 
@@ -734,7 +782,7 @@
       return contextFlight;
     }
     if (!release && editorContextBusy()) { contextQueued = true; return false; }
-    if (closed || !initialized || !token || !base || (!release && switching)) return false;
+    if (closed || !initialized || !token || !base || (!release && (switching || Date.now() < quietUntil))) return false;
     if (!release && documentForgotten && contextEpoch === documentForgotten.epoch) return false;
     if (!release && joinedLive() && visible()) {
       const wait = contextWait(Date.now(), editing(), contextSentBusy, contextSentAt, lastEdit);
@@ -811,7 +859,7 @@
         captureIncoming(result);
         if (contextIssue === 'stale' && live?.custody) { schedule(250); return false; }
         if (contextIssue === 'stale' && live) syncWanted = Date.now();
-        else if (contextIssue === 'stale') {
+        else if (contextIssue === 'stale' && !busy) {
           staleContexts = staleRevision === source.revision ? staleContexts + 1 : 1;
           staleRevision = source.revision;
           if (staleContexts >= 3 && base === source) {
@@ -882,7 +930,7 @@
 
   function libraryLine(value) {
     return 'The person\'s view of the Rapier document. ' + value.file.file_name + ' is saved in the person\'s ChatGPT files as file_id ' +
-      value.file.file_id + ' (revision ' + value.file.revision + '): if open {document} cannot show it on this device, call open {file: {file_id}} with that file_id to continue the whole document. Each save adds a copy, since Rapier cannot replace files in the ChatGPT library.' +
+      value.file.file_id + ' (revision ' + value.file.revision + '): if open {document} cannot show it on this device, call open {chat_file} with that file_id to continue the whole document. Each save adds a copy, since Rapier cannot replace files in the ChatGPT library.' +
       (value.dirty ? ' The person has unsaved edits. Edit after they sync.' : ' Use read for current text and its revision before editing.');
   }
 
@@ -1383,9 +1431,10 @@
     if (base.exportIntent?.status === 'pending') { await presentExport(local, expected); return; }
     if (base.editorIntent) { await presentEditor(expected); return; }
     if (base.visualIntent?.status === 'pending') { await presentVisual(local, expected); return; }
-    if (['pending', 'replaying'].includes(base.collaboration?.drawingIntent?.status)) { await presentDrawing(expected); return; }
+    if (['pending', 'replaying'].includes(base.collaboration?.drawingIntent?.status)) { if (typeof viewPlace !== 'undefined') viewPlace.interrupt(); await presentDrawing(expected); return; }
     const intent = base.viewIntent;
     if (!intent || intent.status !== 'pending' || intent.revision !== base.revision || viewed.has(intent.id)) return;
+    if (typeof viewPlace !== 'undefined') viewPlace.interrupt();
     const documentToken = token;
     let ended = null;
     const result = await host.applyView(intent, expected, base, {onPointResult: receipt => {
@@ -1424,6 +1473,19 @@
     return Math.max(0, typing ? sentAt + TYPING_CONTEXT_MS - now : Math.min(sentAt + TYPING_CONTEXT_MS, editedAt + SETTLED_CONTEXT_MS) - now);
   }
 
+  const WORDS_WAIT_MS = 12000;
+  let wordsSince = 0, wordsAt = -1, wordsTimer = 0;
+  function watchWords() {
+    if (waitingWords() && status === 'ready') setStatus('reconnecting');
+    if (!wordsTimer && wordsSince && !closed) wordsTimer = setTimeout(() => { wordsTimer = 0; watchWords(); }, 3000);
+  }
+  function waitingWords(now = Date.now()) {
+    const live = joinedLive(), at = Math.max(base?.revision ?? -1, live?.gen ?? -1);
+    if (!base || composing || !(dirty || flight || live?.pending > 0)) { wordsSince = 0; return false; }
+    if (!wordsSince || at > wordsAt) { wordsSince = now; wordsAt = at; }
+    return now - wordsSince >= WORDS_WAIT_MS;
+  }
+
   function liveFallbackDelay(now = Date.now()) {
     const live = joinedLive();
     if (!live || live.state === 'live' || live.state === 'syncing') { liveDownSince = 0; return Infinity; }
@@ -1432,8 +1494,12 @@
   }
 
   function quietDelay(live, now) {
-    return live ? Math.max(0, Math.min(syncWanted, catchUpAt, lastSyncAt + LIVE_HTTP_MS) - now) : QUIET_DELAYS[Math.min(quietSyncs, QUIET_DELAYS.length - 1)];
+    if (live) return Math.max(0, Math.min(syncWanted, catchUpAt, lastSyncAt + LIVE_HTTP_MS) - now);
+    const slow = QUIET_DELAYS[Math.min(quietSyncs, QUIET_DELAYS.length - 1)];
+    return pairedId ? Math.min(slow, socketlessDelay()) : slow;
   }
+
+  function socketlessDelay() { return quietSyncs < 60 ? SOCKETLESS_SYNC_MS : quietSyncs < 110 ? 10000 : 30000; }
 
   function schedule(delay = 1500) {
     clearTimeout(timer); timer = 0; timerAt = Infinity;
@@ -1488,10 +1554,12 @@
   }
 
   function humanEdit() {
+    noteTyped();
     editEpoch++;
     lastEdit = Date.now();
     quietSyncs = 0;
     if (base) dirty = true;
+    watchWords();
     cancelEditorRequests('document_changed', {waitingOnly: true});
     cancelMaterial('document_changed');
     cancelExport('document_changed');
@@ -1516,8 +1584,10 @@
       setStatus('blocked');
       return;
     }
-    setStatus(failures >= 5 ? 'offline' : 'reconnecting');
-    schedule(Math.min(30000, 1500 * 2 ** (failures - 1)));
+    const offline = failures >= 5;
+    if (offline) failures = 4;
+    setStatus(offline || status === 'offline' ? 'offline' : 'reconnecting');
+    schedule(offline ? 30000 : 1500 * 2 ** (failures - 1));
   }
 
   let pairedIdentity = null;
@@ -1537,12 +1607,160 @@
       };
     });
   }
-  const keepPairedCopy = () => {
-    if (!pairedId || !base || !pairedIdentity || pairedIdentity.empty) return;
-    void pairedCopies('readwrite', store => store.put({documentId: base.documentId, revision: base.revision, filename: base.filename,
-      docKind: base.docKind, text: base.text, identity: pairedIdentity}, pairedId));
+  let lineSeen = null;
+  const keepPairedCopy = () => { void keepCopy(base); };
+  let liveKept = '', liveKeeping = 0;
+  function keepLiveCopy() {
+    const live = pairedId ? joinedLive() : null;
+    if (liveKeeping || !live || live.custody || !live.ready || live.gen < base.revision || liveKept === live.documentId + ':' + live.gen) return;
+    liveKeeping = setTimeout(async () => {
+      const value = await window.Rapier.live.saved?.().catch(() => null);
+      const kept = value && value.documentId === base?.documentId && value.gen >= base.revision && !joinedLive()?.custody
+        ? await keepCopy({documentId: value.documentId, revision: value.gen, text: value.text, taken: value.taken}) : null;
+      if (kept !== null) liveKept = value.documentId + ':' + value.gen;
+      liveKeeping = kept !== null ? 0 : setTimeout(() => { liveKeeping = 0; keepLiveCopy(); }, 5000);
+      keepLiveCopy();
+    }, 250);
+  }
+  const keepHeldCopy = value => {
+    const held = value?.state;
+    return held?.documentId === base?.documentId && Number.isSafeInteger(held?.revision) && typeof held.text === 'string' ? keepCopy(held) : null;
   };
-  const dropPairedCopy = () => { if (pairedId) void pairedCopies('readwrite', store => store.delete(pairedId)); };
+  if (pairedId) (globalThis.RapierHeldListeners ||= new Set()).add(keepHeldCopy);
+  let identityAsk = null, identityAskedAt = 0;
+  const identityKnown = () => object(pairedIdentity) && !pairedIdentity.empty;
+  const taken = new Set();
+  const noteTaken = ids => { for (const id of ids || []) if (typeof id === 'string') { taken.delete(id); taken.add(id); } while (taken.size > 200) taken.delete(taken.values().next().value); };
+  let keptLater = null;
+  async function keepCopy(value) {
+    if (!pairedId || !base || !value || !pairedIdentity) return null;
+    const line = lineSeen?.documentId === base.documentId ? lineSeen.line : '';
+    if (value !== base) keptLater = {documentId: value.documentId, revision: value.revision};
+    else if (keptLater?.documentId === base.documentId && (keptLater.over ? keptLater.over === base : keptLater.revision > base.revision)) return null;
+    const row = {documentId: value.documentId, revision: value.revision, filename: value.filename || base.filename, docKind: value.docKind || base.docKind,
+      text: value.text, taken: (noteTaken(value.taken || (value.journal || []).map(actId)), [...taken]), ...(line ? {line} : {})};
+    if (!identityKnown()) await learnIdentity();
+    return identityKnown() ? pairedCopies('readwrite', store => store.put({...row, identity: pairedIdentity}, pairedId)) : null;
+  }
+  function learnIdentity() {
+    if (identityAsk || Date.now() - identityAskedAt < 10000) return identityAsk;
+    identityAskedAt = Date.now();
+    return identityAsk = (async () => {
+      const kept = (await keptPairedCopy())?.identity;
+      const known = kept || (await fetch(globalThis.RAPIER_DOOR + '/admit', {method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: {'Content-Type': 'application/json'}, body: '{}'}).then(response => response.ok ? response.json() : null, () => null))?.identity;
+      if (object(known) && !known.empty && !identityKnown()) pairedIdentity = known;
+    })().finally(() => { identityAsk = null; });
+  }
+  const dropPairedCopy = () => { if (pairedId) void pairedCopies('readwrite', store => store.delete(IDBKeyRange.bound(pairedId, pairedId + ':\uffff'))); };
+
+  const typedKey = pairedId ? pairedId + ':' + crypto.randomUUID() : '';
+  let typedTimer = 0, typedStore = null, typedHeld = '';
+  const openTyped = () => new Promise(resolve => {
+    const open = indexedDB.open('rapier-paired-copy', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('copies');
+    open.onerror = resolve;
+    open.onsuccess = () => { typedStore = open.result; typedStore.onclose = typedStore.onversionchange = () => { typedStore?.close(); typedStore = null; }; resolve(); };
+  });
+  function noteTyped() {
+    if (typedKey && base && !typedTimer) typedTimer = setTimeout(keepTyped, 300);
+  }
+  function keepTyped() {
+    clearTimeout(typedTimer); typedTimer = 0;
+    if (!typedKey || !base) return;
+    let again = true;
+    try {
+      const settled = _rapierSettlePendingDocumentChange();
+      const known = new Set([...taken, ...(base.journal || []).map(actId)]), rows = rapier.undo.ledger.filter(entry => entry.transaction);
+      const acts = rows.slice(rows.findLastIndex(entry => known.has(actId(entry.transaction))) + 1)
+        .map(entry => ({id: actId(entry.transaction), splices: (RapierLedger._rapierRecordSplices(entry, rapier.undo.ledger) || []).map(({pos, removed, inserted}) => ({pos, removed, inserted}))}));
+      const held = acts.length ? acts.at(-1).id + ':' + acts.length + ':' + rapier.revision.generation : '';
+      again = !settled || acts.length > 0;
+      if (held !== typedHeld) {
+        if (!typedStore) { void openTyped(); again = true; }
+        else {
+          const change = typedStore.transaction('copies', 'readwrite'), store = change.objectStore('copies');
+          if (held) store.put({documentId: base.documentId, filename: rapier.document.filename, docKind: rapier.document.docKind, text: _rapierSourceText(), acts}, typedKey);
+          else store.delete(typedKey);
+          change.onabort = () => { typedHeld = ''; };
+          change.commit?.();
+          typedHeld = held;
+        }
+      }
+    } catch (_) { typedStore = null; }
+    if (again) typedTimer = setTimeout(keepTyped, 600);
+  }
+  async function bringTyped() {
+    if (!typedKey || !navigator.locks) return;
+    await openTyped();
+    void navigator.locks.request('rapier-typed:' + typedKey, () => new Promise(() => {}));
+    const keys = await pairedCopies('readonly', store => store.getAllKeys(IDBKeyRange.bound(pairedId + ':', pairedId + ':\uffff')));
+    const bring = async (key, opening) => {
+      const row = await pairedCopies('readonly', store => store.get(key));
+      if (!object(row) || typeof row.text !== 'string' || !Array.isArray(row.acts)) return true;
+      row.refused = 0;
+      while (!closed && !await placeTyped(row, opening)) { if (opening) return false; await new Promise(resolve => setTimeout(resolve, 500)); }
+      if (closed) return true;
+      keepTyped();
+      await pairedCopies('readwrite', store => store.delete(key));
+      return true;
+    };
+    for (const key of keys || []) if (key !== typedKey) {
+      const name = 'rapier-typed:' + key;
+      if (!await navigator.locks.request(name, {ifAvailable: true}, lock => lock ? bring(key, true) : false)) void navigator.locks.request(name, () => bring(key, false));
+    }
+  }
+  async function laterCopy(kept) {
+    const open = new Set((await navigator.locks?.query())?.held.map(lock => lock.name));
+    const range = IDBKeyRange.bound(pairedId + ':', pairedId + ':\uffff'), keys = await pairedCopies('readonly', store => store.getAllKeys(range));
+    for (const key of keys || []) {
+      const row = open.has('rapier-typed:' + key) ? null : await pairedCopies('readonly', store => store.get(key));
+      if (row?.documentId !== kept.documentId || !Array.isArray(row.acts)) continue;
+      const known = new Set(kept.taken), acts = row.acts.slice(row.acts.findLastIndex(act => known.has(act.id)) + 1);
+      let before = row.text;
+      for (const act of acts.slice().reverse()) before = before === null ? null : RapierLedger._rapierTransformSplices(before, act.splices, true);
+      if (acts.length && before === kept.text) return {...kept, text: row.text, revision: kept.revision + acts.length, later: true, first: kept};
+    }
+    return null;
+  }
+  const spliceBetween = (before, after) => {
+    let start = 0, end = 0;
+    while (start < before.length && start < after.length && before[start] === after[start]) start++;
+    while (end < before.length - start && end < after.length - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+    return {pos: start, removed: before.slice(start, before.length - end), inserted: after.slice(start, after.length - end)};
+  };
+  const keepAside = row => _rapierKeepStrandedCustody({state: {text: row.text, filename: row.filename, documentId: row.documentId}});
+  async function placeTyped(row, opening) {
+    if (!base || flight || switching || restoring && !opening || liveJoin || composing || contextBusy()) return false;
+    const live = joinedLive();
+    if (live && !(live.ready && live.state === 'live')) return false;
+    let local;
+    try { local = await host.snapshot(); } catch (_) { return false; }
+    const known = new Set([...taken, ...(base.journal || []).map(actId), ...local.journal.map(actId)]);
+    const acts = row.acts.slice(row.acts.findLastIndex(act => known.has(act.id)) + 1);
+    if (!acts.length || local.text === row.text) return true;
+    let before = row.text;
+    for (const act of acts.slice().reverse()) before = before === null ? null : RapierLedger._rapierTransformSplices(before, act.splices, true);
+    let text = null;
+    if (local.documentId === row.documentId && before !== null) {
+      if (local.text === before) text = row.text;
+      else {
+        const other = spliceBetween(before, local.text), stop = other.pos + other.removed.length;
+        const mine = spliceBetween(before, row.text), last = mine.pos + mine.removed.length;
+        if (last < other.pos) text = local.text.slice(0, mine.pos) + mine.inserted + local.text.slice(last);
+        else if (mine.pos > stop) {
+          const moved = local.text.length - before.length;
+          text = local.text.slice(0, mine.pos + moved) + mine.inserted + local.text.slice(last + moved);
+        }
+      }
+    }
+    if (text === null) return await keepAside(row);
+    if (!live) freshLive = base.documentId;
+    const placed = await host.bringWords(local, text).catch(() => null);
+    if (placed?.ok) { humanEdit(); schedule(0); }
+    else if (++row.refused > 20) return await keepAside(row);
+    return placed?.ok === true;
+  }
   const VIEW_COPY_MS = 30 * 86400000;
   const viewCopyKey = async () => token ? 'v:' + Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))),
     byte => byte.toString(16).padStart(2, '0')).join('') : null;
@@ -1566,7 +1784,8 @@
     return copy;
   }
 
-  let restoring = false, restoredFor = '', restoredAt = 0;
+  let restoring = false, restoredFor = '', restoredAt = 0, quietUntil = 0, heldAsks = 0;
+  const LET_GO_MS = 13000;
   const RESTORE_FLOOR_MS = 5000;
   async function restoreCopy(kept = null) {
     const held = kept || base;
@@ -1577,10 +1796,31 @@
       const {prefix, ownerKey, capabilityHash, bearer} = identity || {};
       const result = await call('document.restore', {document: token, documentId: held.documentId, revision: held.revision,
         filename: held.filename, ...(held.docKind ? {docKind: held.docKind} : {}), text: held.text,
+        ...(typeof held.line === 'string' ? {line: held.line} : {}),
         ...(identity ? {identity: {prefix, ownerKey, capabilityHash, ...(bearer === true ? {bearer: true} : {})}} : {})});
       const outcome = result?.structuredContent?.outcome ?? toolData(result)?.outcome;
       if (result?.isError || !['restored', 'held'].includes(outcome)) { failures = 5; setStatus('unavailable'); return; }
-      if (outcome === 'restored') { freshLive = held.documentId; liveRetryAt = 0; liveDownSince = 0; }
+      if (outcome === 'held' && !snapshot(metadata(result).snapshot)) {
+        const later = kept?.identity && !kept.later ? await laterCopy(kept) : null;
+        if (later) return await restoreCopy(later);
+        const pause = heldAsks++ ? LET_GO_MS : 1500;
+        restoredFor = null; quietUntil = Date.now() + pause;
+        setStatus('reconnecting');
+        setTimeout(() => {
+          if (closed || restoring) return;
+          if (joinedLive()?.state === 'live') schedule(0); else void restoreCopy(kept?.later ? kept.first : kept);
+        }, pause);
+        return;
+      }
+      heldAsks = 0;
+      if (identity && pairedIdentity?.empty === true) pairedIdentity = identity;
+      if (outcome === 'restored') {
+        keptLater = keptLater?.documentId === held.documentId && keptLater.revision > held.revision ? {...keptLater, over: base} : null;
+        await window.Rapier?.live?.leave?.();
+        freshLive = held.documentId; liveRetryAt = 0; liveDownSince = 0;
+      }
+      if (outcome === 'restored') handedBack = held === base && Array.isArray(held.journal) && held.journal.length
+        ? {documentId: held.documentId, revision: held.revision, journal: held.journal, historyComplete: held.historyComplete} : null;
       lastSyncAt = Date.now(); syncWanted = catchUpAt = Infinity; checkSentAt = 0; documentForgotten = null;
       const restoredData = toolData(result);
       restoredNotice = Number.isSafeInteger(restoredData?.version) && Number.isSafeInteger(restoredData?.revision)
@@ -1665,7 +1905,7 @@
   async function readChatFile(file, maxBytes) {
     const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 20000);
     try {
-      const parts = await hostDownload(chatFileId(file), maxBytes, controller.signal);
+      const id = chatFileId(file), parts = await hostDownload(id, maxBytes, controller.signal, undefined, {fallback: chatLinks.get(id) || ''});
       const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
       return {text: new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes), bytes, mimeType: ''};
     } finally { clearTimeout(timeout); }
@@ -1673,14 +1913,16 @@
 
   async function hydrateHostFile(result, file) {
     const chatFile = Boolean(chatFileId(file));
-    if (!chatFile && !object(capabilities.extensions?.['openai/resource']) && !object(capabilities.experimental?.['openai/resource'])) return null;
+    const openaiResource = object(capabilities.extensions?.['openai/resource']) || object(capabilities.experimental?.['openai/resource']);
+    if (!chatFile && !openaiResource && !object(capabilities.serverResources)) return null;
+    const hostAdapter = openaiResource ? undefined : 'standard';
     const data = toolData(result), initial = metadata(result).snapshot, hydration = metadata(result).fileHydration;
     if (!snapshot(initial) || !validToken(data.document) ||
         !hydration?.id || !['pending', 'complete', 'superseded'].includes(hydration.status)) throw new Error('FILE_HOST_UNAVAILABLE');
     const epoch = ++fileOpenEpoch;
     if (/\.jxl$/i.test(file.name)) {
       const limit = typeof CHAT_PICTURE_BYTES === 'number' ? CHAT_PICTURE_BYTES : 256 * 1024 * 1024;
-      const resource = chatFile ? await readChatFile(file, limit) : await globalThis.RapierHostFiles.readHostBytes(request, file, limit);
+      const resource = chatFile ? await readChatFile(file, limit) : await globalThis.RapierHostFiles.readHostBytes(request, file, limit, hostAdapter);
       if (closed || closing || epoch !== fileOpenEpoch) return null;
       hydratedFiles.add(data.document);
       pendingFileResult = null;
@@ -1693,7 +1935,7 @@
       let attempt = fileAttempts.get(data.document);
       if (!attempt) {
         const resource = chatFile ? await readChatFile(file, globalThis.RapierAgentCatalog.MAX_TEXT_BYTES)
-          : await globalThis.RapierHostFiles.readHostFile(request, file, globalThis.RapierAgentCatalog.MAX_TEXT_BYTES);
+          : await globalThis.RapierHostFiles.readHostFile(request, file, globalThis.RapierAgentCatalog.MAX_TEXT_BYTES, hostAdapter);
         attempt = {resource, args: {document: data.document, expectedRevision: hydration.baseRevision,
           text: resource.text, filename: file.name,
           docKind: /\.(?:md|markdown)$/i.test(file.name) ? 'markdown' : /\.svg$/i.test(file.name) ? 'code' : 'text',
@@ -1921,6 +2163,8 @@
         (!base || value.documentId === base.documentId) && (!incoming || nextVersion >= incomingVersion)) {
       incoming = value;
       incomingVersion = nextVersion;
+      if (typeof value.line === 'string' && lineSeen && lineSeen.line !== value.line && !(keptLater?.over && keptLater.over === base)) keptLater = null;
+      if (typeof value.line === 'string') lineSeen = {documentId: value.documentId, line: value.line};
       if (materialFlight) {
         if (!materialIntentMatches(materialFlight, value)) cancelMaterial('material_request_replaced', {forget: true});
         else if (materialFlight.local && !same(value, materialFlight.local)) cancelMaterial('document_changed');
@@ -1938,6 +2182,8 @@
 
   let firstAgentReport = null, heldIncoming = null;
   async function loadIncoming(force = false, expected = null, immediate = false) {
+    const first = !base && !!pairedId;
+    if (first && incoming) noteTaken((await keptPairedCopy())?.taken);
     const value = incoming, nextVersion = incomingVersion;
     if (!value || (base && (value.revision < base.revision || nextVersion < version))) { incoming = null; return; }
     if (!force && base && (dirty || flight || composing || contextBusy() || (!immediate && editing()))) return;
@@ -1947,19 +2193,23 @@
     const live = joinedLive();
     if (live && (live.pending || live.gen !== value.revision || local.text !== value.text)) return;
     if (!live && !force && base && !acknowledged(local)) { dirty = true; return; }
+    if (!live && value.revision > base?.revision) await endWaitingJoin();
     if (epoch !== editEpoch) return;
     if (base && local.documentId !== base.documentId) { failures = 5; setStatus('detached'); return; }
     if (!base && openedLocally !== null && local.text !== openedLocally && local.text.trim())
       strandedDrafts.push({text: local.text, filename: local.filename, docKind: local.docKind, delivered: false});
     openedLocally = null;
+    const beforeFirstPaint = !base && typeof viewPlace !== 'undefined' ? viewPlace.prepareRestore(value) : null;
     const result = await host.replaceDocument(value, {
-      expectedDocumentId: local.documentId, expectedRevision: local.revision, expectedText: local.text, expectedMetadata: documentMetadata(local)
+      expectedDocumentId: local.documentId, expectedRevision: local.revision, expectedText: local.text, expectedMetadata: documentMetadata(local),
+      ...(beforeFirstPaint ? {beforeFirstPaint} : {})
     });
     if (result?.outcome !== 'applied') {
       if (live && (result?.reason === 'draw_session_open' || result?.reason === 'drawing_busy')) { heldIncoming = value; return; }
       if (result?.sourceApplied === true && acknowledged(await host.snapshot(), value)) {
         base = value;
         version = nextVersion;
+        keepPairedCopy();
       }
       dirty = !!base && !acknowledged(await host.snapshot());
       if (['conflict', 'yielded'].includes(result?.outcome) || result?.reason === 'draw_session_open' || result?.reason === 'drawing_busy') return;
@@ -1969,6 +2219,7 @@
     }
     base = value;
     version = nextVersion;
+    keepPairedCopy();
     adoptHostFile();
     if (incoming === value) incoming = null;
     dirty = !acknowledged(await host.snapshot());
@@ -1976,12 +2227,24 @@
     if (!dirty && !(await host.acknowledge(base))?.ok) dirty = true;
     presentationBlocked = result.comparison?.ok === false;
     unlock();
+    const restoredPlace = typeof viewPlace !== 'undefined' ? viewPlace.finishRestore() : false;
     failures = 0;
     setStatus(presentationBlocked ? 'comparison_refused' : 'ready');
+    if (first) await bringTyped().catch(() => {});
     if (liveBindings.has(token)) void joinLive().catch(failed);
     contextChanged();
     libraryAfterEdit();
-    if (homeRequested) { homeRequested = false; showHome(); }
+    if (homeRequested) { homeRequested = false; if (!restoredPlace) showHome(); }
+  }
+
+  async function keptWinsOver(value) {
+    if (base || !pairedId || restoring || restoredFor || !snapshot(value) || typeof value.line !== 'string') return false;
+    restoring = true;
+    const kept = await keptPairedCopy().finally(() => { restoring = false; });
+    if (!kept || kept.line === value.line || kept.documentId === value.documentId && !(kept.revision > value.lineBase)) return false;
+    incoming = null; incomingVersion = 0;
+    await restoreCopy(kept);
+    return true;
   }
 
   async function sync(force = false) {
@@ -2009,10 +2272,11 @@
   async function commit() {
     if (joinedLive()) {
       if (!await window.Rapier.live.flush()) return;
-      dirty = false; continuation = null;
+      dirty = false;
       await sync(true); await loadIncoming(false, null, true);
       return;
     }
+    await endWaitingJoin();
     if (!flight) {
       const local = await host.snapshot();
       if (!snapshot(local) || local.documentId !== base.documentId) { failures = 5; setStatus('detached'); return; }
@@ -2025,6 +2289,11 @@
     }
     const sent = flight.args;
     const result = await call('document.commit', sent);
+    if (result?.structuredContent?.code === 'DRAFT_BASE_UNAVAILABLE' && sent.acts.some(row => Object.hasOwn(row, 'authored'))) {
+      for (const row of sent.acts) if (Object.hasOwn(row, 'authored')) unplaced.set(row.id, row.authored);
+      flight.args = {...sent, commitId: crypto.randomUUID(), acts: sent.acts.map(({authored, ...row}) => row)};
+      return commit();
+    }
     if (!ensureResult(result)) return;
     const meta = metadata(result), value = meta.snapshot;
     const nextVersion = viewVersion(result.structuredContent?.version);
@@ -2076,6 +2345,7 @@
     }
     base = value;
     version = nextVersion;
+    keepPairedCopy();
     flight = null;
     if (incoming && incomingVersion <= version) incoming = null;
     if (!incoming) { incoming = value; incomingVersion = version; }
@@ -2096,12 +2366,14 @@
     if (running) return running;
     if (closed || switching || !initialized || !token || !host || (!force && (!visible() || failures >= 5))) return Promise.resolve(false);
     if (!editorKeyFor(token)) return Promise.resolve(false);
+    if (Date.now() < quietUntil) return Promise.resolve(false);
     running = (async () => {
       if (viewFlight?.status === 'expired') await acknowledgeView();
       await acknowledgeEditor();
       heldIncoming = null;
       if (!base) {
         if (!incoming && !await sync()) return false;
+        if (await keptWinsOver(incoming)) return true;
         await loadIncoming(false, null, force);
         if (base && firstAgentReport) { host.noteRemoteCall?.(firstAgentReport); firstAgentReport = null; }
       } else if (liveBindings.has(token)) {
@@ -2114,7 +2386,14 @@
             liveDownSince = 0; liveRetryAt = Date.now() + LIVE_RETRY_MS; live = null;
           }
         } else liveDownSince = 0;
+        if (live && pairedId && live.state !== 'live' && live.state !== 'syncing' && !live.custody && !(live.pending > 0) && !editing()) {
+          if (await sync() && incoming && incoming !== heldIncoming && incoming.revision > base.revision) {
+            await window.Rapier.live.leave?.();
+            liveDownSince = 0; liveRetryAt = Date.now() + LIVE_RETRY_MS; live = null;
+          }
+        }
         if (live && (live.state === 'live' || live.state === 'syncing') && status === 'reconnecting') setStatus('ready');
+        if (live?.state === 'live' && staleStuck) { staleStuck = false; staleContexts = 0; contextChanged(); }
         if (live) {
           dirty = live.pending > 0 || blockDirty();
           if (force && dirty) { if (!await window.Rapier.live.flush()) return false; dirty = blockDirty() || (joinedLive()?.pending > 0); }
@@ -2145,7 +2424,6 @@
             if (!await sync()) return false;
             await loadIncoming(false, null, force);
           }
-          if (!joined && status === 'ready') setStatus('reconnecting');
         }
       } else {
         const local = await host.snapshot();
@@ -2161,6 +2439,8 @@
           await loadIncoming(false, null, force);
         }
       }
+      const joinedNow = joinedLive();
+      if (!failures && !staleStuck && !waitingWords() && (status === 'offline' || status === 'reconnecting') && (!joinedNow || joinedNow.state === 'live' || joinedNow.state === 'syncing')) setStatus('ready');
       await presentCollaboration();
       announceAsk();
       if (base && !dirty && !flight) await saveHostFile();
@@ -2171,7 +2451,8 @@
       const live = !!joinedLive(), now = Date.now();
       const delay = failures ? Math.min(30000, 1500 * 2 ** (failures - 1)) : editorContextBusy() ? 0 : dirty ? Math.max(500, coalesceUntil - now) :
         live && now >= catchUpAt ? 5000 : quietDelay(live, now);
-      schedule(failures ? delay : Math.min(delay, liveFallbackDelay(now)));
+      const socketDown = pairedId && live && ((l => l && l.state !== 'live' && l.state !== 'syncing')(joinedLive()));
+      schedule(failures ? delay : Math.min(delay, liveFallbackDelay(now), socketDown ? socketlessDelay() : Infinity));
     });
     return running;
   }
@@ -2263,6 +2544,8 @@
       token = nextToken;
       base = value;
       version = nextVersion;
+      keepPairedCopy();
+      if (typeof viewPlace !== 'undefined') viewPlace.reset();
       adoptHostFile();
       incoming = null;
       contextAck = null;
@@ -2345,6 +2628,8 @@
       token = nextToken;
       base = value;
       version = nextVersion;
+      keepPairedCopy();
+      if (typeof viewPlace !== 'undefined') viewPlace.reset();
       adoptHostFile();
       incoming = null;
       contextAck = null;
@@ -2482,7 +2767,7 @@
     if (closed || closing || switching) return false;
     if (homeDialog?.open) return true;
     homeDialog?.close();
-    const actions = [button('New document', async () => { await openDocument({text: '', filename: 'untitled.md', docKind: 'markdown'}); })];
+    const actions = [button('New document', async () => { await openDocument({text: '', filename: 'untitled.md'}); })];
     if (canImport()) actions.push(button('Open from ChatGPT Files', async event => { if (await importFile(event)) sheet.close(); }));
     actions.push(button('Open from device', async event => { if (await openLocalFile(event)) sheet.close(); }));
     if (base && canUpload()) actions.push(button('Save to ChatGPT Files', uploadCurrent));
@@ -2519,8 +2804,7 @@
       }
       const loaded = await host.readFile(file, file.name);
       if (!loaded || closed || closing || token !== openedToken) return false;
-      const docKind = loaded.docKind || (/\.svg$/i.test(loaded.filename) ? 'code' : undefined);
-      const opened = await openDocument({text: loaded.text, filename: loaded.filename, ...(docKind ? {docKind} : {})},
+      const opened = await openDocument({text: loaded.text, filename: loaded.filename},
         {admission: () => token === openedToken && host.importCurrent(loaded)});
       if (opened && loaded.importSummary) host.acceptImport(loaded);
       return opened;
@@ -2667,8 +2951,7 @@
           const loaded = await host.readFile(new Blob(parts, {type: file.mimeType || 'application/octet-stream'}), file.fileName);
           if (!loaded) return false;
           if (token !== openedToken || closed || closing) return false;
-          const docKind = loaded.docKind || (/\.svg$/i.test(loaded.filename) ? 'code' : undefined);
-          if (!switching) opened = await openDocument({text: loaded.text, filename: loaded.filename, ...(docKind ? {docKind} : {})},
+          if (!switching) opened = await openDocument({text: loaded.text, filename: loaded.filename},
             {admission: () => token === openedToken && host.importCurrent(loaded)});
           if (opened && loaded.importSummary) host.acceptImport(loaded);
           if (opened) {
@@ -2702,7 +2985,7 @@
   let converterRun = 0, converterState = null, converterArtifact = 0, converterSaving = null, converterSave = {status: 'not_requested'};
   const converterArtifacts = new WeakMap();
   function rememberChatLinks(args) {
-    for (const file of Array.isArray(args?.files) ? args.files : [])
+    for (const file of [...(Array.isArray(args?.files) ? args.files : []), args?.chat_file, args?.file])
       if (object(file) && typeof file.file_id === 'string' && file.file_id && typeof file.download_url === 'string' && file.download_url) chatLinks.set(file.file_id, file.download_url);
   }
   const converterReports = {context: {pending: null, running: false}, widget: {pending: null, running: false}};
@@ -3245,6 +3528,7 @@
       unsubscribing();
       await request('resources/unsubscribe', {uri: boundFile.store.file.resourceUri}).catch(() => {});
     }
+    if (typeof viewPlace !== 'undefined') await Promise.race([viewPlace.hide(), new Promise(resolve => setTimeout(resolve, 500))]);
     const latest = base ? await host.snapshot() : null;
     if ((latest && (!acknowledged(latest) || !filePreserved(latest))) || dirty || flight ||
         globalThis.RapierCommentsUI?.keepDraft() === false) {
@@ -3257,6 +3541,7 @@
     cancelExport('editor_unavailable');
     reply({result: {}});
     closed = true;
+    if (typeof viewPlace !== 'undefined') viewPlace.close();
     void globalThis.RapierAgentBrowser?.refresh?.();
     exportFlight = null;
     listeners.abort();
@@ -3269,6 +3554,7 @@
 
   async function answerAppTool(value) {
     const name = value.params?.name, args = object(value.params?.arguments) ? value.params.arguments : {};
+    if (name === 'show' && typeof viewPlace !== 'undefined') viewPlace.interrupt();
     try {
       const out = await globalThis.RapierAgentBrowser.callAppTool(name, args);
       if (out === null) { post({id: value.id, error: {code: -32602, message: 'Unknown tool: ' + String(name).slice(0, 64)}}); return; }
@@ -3367,13 +3653,14 @@
       if (window.parent === window) throw new Error('HOST_UNAVAILABLE');
       const result = await request('ui/initialize', {
         appInfo: {name: 'Rapier', version: document.querySelector('meta[name="rapier-version"]').content},
-        appCapabilities: {availableDisplayModes: ['inline', 'fullscreen'], tools: {listChanged: false}}, protocolVersion: VERSION
+        appCapabilities: {availableDisplayModes: ['inline', 'fullscreen', 'pip'], tools: {listChanged: false}}, protocolVersion: VERSION
       }, 10000);
       if (result?.protocolVersion !== VERSION) throw new Error('PROTOCOL_VERSION');
       capabilities = object(result.hostCapabilities) ? result.hostCapabilities : {};
       if (!object(capabilities.serverTools)) throw new Error('HOST_UNAVAILABLE');
       failures = 0;
       updateContext(result.hostContext);
+      if (typeof viewPlace !== 'undefined') viewPlace.init(result);
       post({method: 'ui/notifications/initialized', params: {}});
       initialized = true;
       void globalThis.RapierAgentBrowser?.refresh?.();
@@ -3384,11 +3671,8 @@
     return connecting;
   }
 
-  const PAIR_ACTIVE_MS = 180000;
-  function pairDelay(outcome, idleMs) {
-    if (idleMs >= PAIR_ACTIVE_MS) return null;
-    return outcome === 'confirmation_required' ? 10000 : 2000;
-  }
+  const PAIR_ACTIVE_MS = 180000, PAIR_GONE_MS = 15000;
+  function pairDelay(idleMs, gone = false) { return idleMs >= PAIR_ACTIVE_MS ? null : gone ? PAIR_GONE_MS : 2000; }
 
   let pairOffer = null, pairLooking = false, pairLookedAt = 0;
   const pairDeclined = new Set();
@@ -3500,26 +3784,29 @@
     pop.show(lead, code, words, ownerApproval);
     document.body.prepend(pop.overlay);
     lock();
-    let last = null;
+    let gone = false;
     while (open && !closed) {
       if (deciding) { await new Promise(resolve => setTimeout(resolve, 2000)); continue; }
       if (!visible()) { await rest(null); continue; }
-      const delay = pairDelay(last?.outcome, Date.now() - activeAt);
+      const delay = pairDelay(Date.now() - activeAt, gone);
       if (delay === null) {
         allow.hidden = true;
         showCode('');
-        lead.textContent = 'This code has expired.';
-        words.hidden = false;
-        words.textContent = 'Get a new code when you are ready to tell it to your assistant.';
+        if (!gone) {
+          lead.textContent = 'This code has expired.';
+          words.hidden = false;
+          words.textContent = 'Get a new code when you are ready to tell it to your assistant.';
+        }
         if (again.hidden) { again.hidden = false; globalThis._rapierPopArrange?.(pop.row); }
         await rest(null);
         continue;
       }
       again.hidden = true;
       poll = call('document.pair_status', {document: pairedId}).then(result => result?.structuredContent).catch(() => null);
-      const value = last = await poll;
+      const value = await poll;
       if (!open) return;
       if (deciding) continue;
+      gone = value?.code === 'DOCUMENT_UNAVAILABLE';
       ownerApproval.hidden = true; words.hidden = false;
       if (value?.outcome === 'owner_confirmation_required') {
         allow.hidden = true; offerCopy(false);
@@ -3555,13 +3842,13 @@
         showCode('');
         lead.textContent = 'Pairing is busy. Try again in a minute.';
       }
-      else if (value?.code === 'DOCUMENT_UNAVAILABLE') {
+      else if (gone) {
+        allow.hidden = true;
         showCode('');
-        lead.textContent = 'This document is no longer available.';
-        words.textContent = 'It was deleted or expired. Ask your assistant for a new one.';
-        return;
+        lead.textContent = 'Rapier is not holding this document right now.';
+        words.textContent = 'Ask your assistant to open it again. This page updates by itself.';
       }
-      await rest(pairDelay(value?.outcome, Date.now() - activeAt) ?? 0);
+      await rest(pairDelay(Date.now() - activeAt, gone) ?? 0);
     }
   }
 
@@ -3571,10 +3858,171 @@
     catch (_) { return false; }
   }
 
+  const PLACE_IDLE_MS = 1000, PLACE_MIN_GAP_MS = 5000;
+  const viewPlace = (() => {
+    let pending = null, applied = null, restoredOnce = false, interrupted = false, restoring = false;
+    let saveTimer = 0, lastSavedKey = '', lastSaveAt = 0, saving = null;
+    let hasHostViewState = false, protocolDisabled = false, lastRestoredAt = 0, lastRestoredTop = 0;
+    const validHash = value => typeof value === 'string' && /^[0-9a-z]{1,16}$/.test(value);
+    const placeKey = place => JSON.stringify([place.doc, place.mode, place.top, place.caret || null]);
+    const agentHasFocus = value => value?.viewIntent?.status === 'pending' || Boolean(value?.compare) ||
+      ['pending', 'replaying'].includes(value?.collaboration?.drawingIntent?.status);
+    const replacedSince = (saved, value) => Number.isSafeInteger(saved.r) && Array.isArray(value?.journal) &&
+      value.journal.some(row => row?.operation === 'document.replace' && row.revision > saved.r);
+    function parse(raw) {
+      if (!object(raw) || raw.v !== 1 || typeof raw.doc !== 'string' || !raw.doc || raw.doc.length > 256) return null;
+      if (raw.mode !== 'formatted' && raw.mode !== 'source') return null;
+      if (!object(raw.top) || !Number.isSafeInteger(raw.top.i) || raw.top.i < 0 || !validHash(raw.top.h) ||
+          typeof raw.top.d !== 'number' || !Number.isFinite(raw.top.d) || Math.abs(raw.top.d) > 1000000) return null;
+      const top = {i: raw.top.i, h: raw.top.h, d: Math.round(raw.top.d),
+        ...(validHash(raw.top.p) ? {p: raw.top.p} : {}),
+        ...(validHash(raw.top.n) ? {n: raw.top.n} : {})};
+      let caret = null;
+      const maxChars = globalThis.RapierAgentCatalog?.MAX_TEXT_BYTES || 67108864;
+      if (object(raw.caret) && Number.isSafeInteger(raw.caret.i) && raw.caret.i >= 0 && validHash(raw.caret.h) &&
+          Number.isSafeInteger(raw.caret.o) && raw.caret.o >= 0 && raw.caret.o <= maxChars) {
+        caret = {i: raw.caret.i, h: raw.caret.h, o: raw.caret.o};
+      }
+      return {v: 1, doc: raw.doc, ...(Number.isSafeInteger(raw.r) && raw.r >= 0 ? {r: raw.r} : {}), mode: raw.mode, top, ...(caret ? {caret} : {})};
+    }
+    function canWrite() {
+      if (closed || pairedId || !initialized) return false;
+      if (hasHostViewState) {
+        return !protocolDisabled && capabilities.viewState.readOnly !== true &&
+          Number.isFinite(capabilities.viewState.maxBytes) && capabilities.viewState.maxBytes > 0;
+      }
+      return typeof window.openai?.setWidgetState === 'function';
+    }
+    function init(initResult) {
+      hasHostViewState = object(capabilities.viewState);
+      if (hasHostViewState) {
+        pending = parse(initResult?.hostContext?.viewState);
+        if (object(context) && Object.hasOwn(initResult?.hostContext || {}, 'viewState')) context.viewState = initResult.hostContext.viewState;
+      } else if (typeof window.openai?.setWidgetState === 'function' || object(window.openai?.widgetState?.privateContent)) {
+        pending = parse(window.openai?.widgetState?.privateContent?.rapierPlace);
+      } else {
+        pending = null;
+      }
+    }
+    function interrupt() { interrupted = true; pending = null; applied = null; }
+    function reset() {
+      interrupted = true; pending = null; applied = null; restoredOnce = true;
+      lastSavedKey = ''; clearTimeout(saveTimer); saveTimer = 0;
+    }
+    function prepareRestore(value) {
+      if (restoredOnce) return null;
+      if (!hasHostViewState && !pending && !interrupted) {
+        pending = parse(window.openai?.widgetState?.privateContent?.rapierPlace);
+      }
+      if (!pending || interrupted || pairedId || pending.doc !== value.documentId || replacedSince(pending, value) || agentHasFocus(value)) {
+        pending = null; applied = null; restoredOnce = true;
+        return null;
+      }
+      const target = pending;
+      return () => {
+        if (restoredOnce || interrupted || closed || !host?.viewPlace?.apply) return;
+        restoredOnce = true;
+        pending = null;
+        restoring = true;
+        try {
+          applied = host.viewPlace.apply(target, {prepareLayout: () => { updateFrameLayout(); notifySize(); }});
+          if (applied) { lastRestoredAt = Date.now(); lastRestoredTop = applied.scrollTop; }
+        } finally { restoring = false; }
+      };
+    }
+    function finishRestore() {
+      restoredOnce = true;
+      pending = null;
+      const done = applied;
+      applied = null;
+      if (done && !interrupted && !closed && !agentHasFocus(base) && !agentHasFocus(incoming)) {
+        restoring = true;
+        try {
+          if (done.caret) host?.viewPlace?.caret?.(done);
+          lastRestoredAt = Date.now(); lastRestoredTop = done.scrollTop;
+        } finally { restoring = false; }
+      }
+      const current = host?.viewPlace?.read?.();
+      if (current && current.doc === base?.documentId) lastSavedKey = placeKey(current);
+      return Boolean(done && !interrupted);
+    }
+    function save(immediate = false) {
+      if (!base || closed || switching || restoring || !canWrite()) return Promise.resolve(false);
+      if (saving) return saving;
+      const place = host?.viewPlace?.read?.();
+      if (!place || place.doc !== base.documentId) return Promise.resolve(false);
+      const key = placeKey(place);
+      if (key === lastSavedKey) return Promise.resolve(false);
+      const gap = lastSaveAt ? Date.now() - lastSaveAt : PLACE_MIN_GAP_MS;
+      if (gap < PLACE_MIN_GAP_MS) {
+        if (!immediate && visible()) {
+          clearTimeout(saveTimer);
+          saveTimer = setTimeout(() => { saveTimer = 0; void save(false); }, PLACE_MIN_GAP_MS - gap);
+        }
+        return Promise.resolve(false);
+      }
+      const json = JSON.stringify(place);
+      if (hasHostViewState) {
+        if (new TextEncoder().encode(json).length > capabilities.viewState.maxBytes) return Promise.resolve(false);
+        lastSaveAt = Date.now();
+        saving = request('ui/set-view-state', {state: place}, 5000).then(() => {
+          lastSavedKey = key;
+          if (object(context)) context.viewState = place;
+          return true;
+        }).catch(error => {
+          if (error?.code === -32601) protocolDisabled = true;
+          else if (error?.code === -32602) lastSavedKey = key;
+          return false;
+        }).finally(() => { saving = null; });
+        return saving;
+      }
+      const api = window.openai;
+      if (typeof api?.setWidgetState !== 'function') return Promise.resolve(false);
+      const state = object(api.widgetState) ? api.widgetState : {};
+      const next = {...state, privateContent: {...(object(state.privateContent) ? state.privateContent : {}), rapierPlace: place}};
+      lastSaveAt = Date.now();
+      saving = Promise.resolve().then(() => api.setWidgetState(next)).then(() => {
+        lastSavedKey = key;
+        return true;
+      }).catch(() => false).finally(() => { saving = null; });
+      return saving;
+    }
+    function touch() {
+      if (!base || closed || switching || restoring || !visible() || !canWrite()) return;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => { saveTimer = 0; void save(false); }, PLACE_IDLE_MS);
+    }
+    function hide() {
+      clearTimeout(saveTimer); saveTimer = 0;
+      return save(true);
+    }
+    function mount() {
+      const cap = {capture: true, passive: true, signal: listeners.signal};
+      for (const type of ['pointerdown', 'touchstart', 'wheel', 'keydown', 'beforeinput', 'compositionstart'])
+        window.addEventListener(type, interrupt, cap);
+      document.addEventListener('scroll', event => {
+        const id = event.target?.id;
+        if (id !== 'editor-blocks' && id !== 'source-textarea') return;
+        if (restoring) return;
+        const top = event.target.scrollTop;
+        if (applied && Math.abs(top - applied.scrollTop) <= 1) return;
+        if (lastRestoredAt && Date.now() - lastRestoredAt < 300 && Math.abs(top - lastRestoredTop) <= 1) return;
+        if (top > 0) interrupt();
+        touch();
+      }, cap);
+      document.addEventListener('selectionchange', () => { if (!restoring && base) touch(); }, {signal: listeners.signal});
+      for (const type of ['keyup', 'pointerup', 'click'])
+        document.addEventListener(type, () => { if (!restoring && base) touch(); }, cap);
+    }
+    function close() { clearTimeout(saveTimer); saveTimer = 0; }
+    return {parse, init, interrupt, reset, prepareRestore, finishRestore, touch, hide, save, mount, close};
+  })();
+
   async function start() {
     mountUi();
     host = window.RapierAgentBrowser;
     if (!host) throw new Error('EDITOR_UNAVAILABLE');
+    if (typeof viewPlace !== 'undefined') viewPlace.mount();
     if (!pairedId) window.addEventListener('message', message, {signal: listeners.signal});
     window.addEventListener('openai:set_globals', event => {
       if (Object.hasOwn(event.detail?.globals || {}, 'safeArea')) {
@@ -3613,7 +4061,7 @@
       if (visible() && liveNotice?.pairing === true) lookForPairing();
       if (visible()) quietSyncs = 0;
       if (visible()) schedule(0);
-      else { cancelEditorRequests('editor_unavailable', {waitingOnly: true}); pauseMaterial(); cancelExport('editor_unavailable'); clearTimeout(timer); void publishHumanContext(true); void flush(); void saveToLibrary(true).then(() => publishModelContext()); }
+      else { keepTyped(); cancelEditorRequests('editor_unavailable', {waitingOnly: true}); pauseMaterial(); cancelExport('editor_unavailable'); clearTimeout(timer); if (typeof viewPlace !== 'undefined') void viewPlace.hide(); void publishHumanContext(true); void flush(); void saveToLibrary(true).then(() => publishModelContext()); }
     }, {signal: listeners.signal});
     document.addEventListener('rapier:live-changed', event => heardNotice(event.detail), {signal: listeners.signal});
     document.addEventListener('rapier:live-alive', () => { checkSentAt = 0; }, {signal: listeners.signal});
@@ -3622,6 +4070,7 @@
       const value = event.detail;
       if (value?.documentId && value.documentId !== base?.documentId) return;
       const healthy = value?.state === 'live' || value?.state === 'syncing';
+      keepLiveCopy();
       const key = value?.active && value.ready && healthy ? value.client + ':' + value.documentId : '';
       const wasReady = !!liveReady;
       if (key && key !== liveReady && base && value.documentId === base.documentId) {
@@ -3638,11 +4087,14 @@
       }
     }, {signal: listeners.signal});
     window.addEventListener('pagehide', () => {
+      keepTyped();
+      if (typeof viewPlace !== 'undefined') void viewPlace.hide();
       cancelEditorRequests('editor_unavailable', {forget: true});
       cancelMaterial('editor_unavailable', {forget: true});
       cancelExport('editor_unavailable');
     }, {signal: listeners.signal});
     window.addEventListener('beforeunload', event => { if (dirty || blockDirty() || joinedLive()?.pending > 0 || flight || strandedDrafts.length > 0 || fileDirty() || uploadRunning || fileHydrations.size) { event.preventDefault(); event.returnValue = ''; } }, {signal: listeners.signal});
+    if (pairedId) document.addEventListener('input', noteTyped, {capture: true, passive: true, signal: listeners.signal});
     unsubscribe = host.subscribe(event => { if (event?.actor === 'human') humanEdit(); });
     unsubscribeContext = host.subscribeContext(contextChanged);
     observer = new ResizeObserver(notifySize);
@@ -3655,6 +4107,7 @@
     flush, retry, invoke, invokeComment, sendMessage, openDocument, saveCurrent, closeComparison, requestDisplayMode, exportFile, saveFile, importFile, uploadCurrent, showHome, askAboutSelection, openExternalLink, disconnectAgents, shareDocument,
     hostOrigin: () => closed ? null : origin,
     get closed() { return closed; },
+    get documentId() { return base?.documentId || null; },
     get status() { return Object.freeze({state: status, documentId: base?.documentId || null, revision: base?.revision ?? null, version,
       dirty: dirty || blockDirty() || !!(joinedLive()?.pending > 0) || !!flight || fileDirty(),
       file: activeFile() ? Object.freeze({name: activeFile().file.name, writable: activeFile().resource.writable,

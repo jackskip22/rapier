@@ -427,7 +427,7 @@ async function _rapierNormaliseRaster(file, profile = 'jxl', transform = null, o
             decoded = null;
         };
         try {
-            try { decoded = await _rapierDecodeRaster(new Blob([bytes], {type: mime})); }
+            try { decoded = await _rapierDecodeAdded(new Blob([bytes], {type: mime})); }
             catch (error) {
                 if (mime === 'image/heic' || mime === 'image/heif') {
                     if (!globalThis.RapierHeic && typeof _rapierPartReady === 'function') await _rapierPartReady('largephoto').catch(() => {});

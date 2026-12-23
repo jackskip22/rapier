@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {documentFontUsage, CSS_GENERIC_FONT_FAMILIES} from '../spec/document-fonts.mjs';
 import {normalizeFontFamily} from '../spec/md-marks.mjs';
-import {finish, finishAsync} from './render-work.mjs';
+import {finish, finishAsync, needFrameYield, pause} from './render-work.mjs';
 const FONT_FIELDS = new Set(['font', 'font-family', 'font-weight', 'font-style', 'font-stretch', 'text-transform']);
 const FAMILY = "'Geist',system-ui,sans-serif";
 const MONO = "'Geist Mono',monospace";
@@ -188,50 +188,6 @@ function unicodeIncludes(face, character) {
   return false;
 }
 
-function selectorBucketKey(selector) {
-  let quote = '', parens = 0, brackets = 0, tailStart = 0;
-  for (let at = 0; at < selector.length; at++) {
-    const ch = selector[at];
-    if (ch === '\\') { at++; continue; }
-    if (quote) { if (ch === quote) quote = ''; continue; }
-    if (ch === '"' || ch === "'") { quote = ch; continue; }
-    if (ch === '(') parens++;
-    else if (ch === ')') parens = Math.max(0, parens - 1);
-    else if (ch === '[') brackets++;
-    else if (ch === ']') brackets = Math.max(0, brackets - 1);
-    else if (!parens && !brackets && (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '>' || ch === '+' || ch === '~')) {
-      tailStart = at + 1;
-    }
-  }
-  const tail = selector.slice(tailStart).trim();
-  if (!tail || tail.includes('\\')) return null;
-  quote = ''; parens = 0; brackets = 0;
-  let idKey = '', classKey = '';
-  for (let at = 0; at < tail.length; at++) {
-    const ch = tail[at];
-    if (quote) { if (ch === quote) quote = ''; continue; }
-    if (ch === '"' || ch === "'") { quote = ch; continue; }
-    if (ch === '(') { parens++; continue; }
-    if (ch === ')') { parens = Math.max(0, parens - 1); continue; }
-    if (ch === '[') { brackets++; continue; }
-    if (ch === ']') { brackets = Math.max(0, brackets - 1); continue; }
-    if (parens || brackets) continue;
-    if (ch === ':' && tail[at + 1] === ':') return null;
-    if (ch === '#' && !idKey) {
-      const m = /^#([A-Za-z_][A-Za-z0-9_-]*)/.exec(tail.slice(at));
-      if (m) idKey = m[1];
-    } else if (ch === '.' && !classKey) {
-      const m = /^\.([A-Za-z_][A-Za-z0-9_-]*)/.exec(tail.slice(at));
-      if (m) classKey = m[1];
-    }
-  }
-  if (idKey) return {kind: 'id', key: idKey};
-  if (classKey) return {kind: 'class', key: classKey};
-  const tagMatch = /^([A-Za-z][A-Za-z0-9_-]*)(?=$|[.#\[:])/.exec(tail);
-  if (tagMatch) return {kind: 'tag', key: tagMatch[1].toLowerCase()};
-  return null;
-}
-
 function fontSource(bytes) {
   const signature = String.fromCharCode(...bytes.subarray(0, 4));
   const format = signature === 'wOFF' ? 'woff' : signature === 'wOF2' ? 'woff2' : signature === 'OTTO' ? 'opentype' : 'truetype';
@@ -246,37 +202,25 @@ function writeFace(face, source) {
   return '@font-face{' + Object.entries(properties).map(([name, value]) => name + ':' + value).join(';') + '}';
 }
 
+function fontRuns(root, options) {
+  return finish(fontRunsSteps(root, options));
+}
+
+async function fontRunsAsync(root, options, work = null) {
+  return work ? finishAsync(fontRunsSteps(root, options), work) : fontRuns(root, options);
+}
+
 function* fontRunsSteps(root, {settings, css = '', fontCss = '', faces = fontFaces(fontCss)}) {
   if (!root?.querySelectorAll) throw new TypeError('The page font writer needs a document.');
   if (!faces.length) return faces;
-  const byId = new Map(), byClass = new Map(), byTag = new Map(), universal = [];
-  let ruleOrder = 0;
-  const pushMap = (map, key, rule) => {
-    let list = map.get(key);
-    if (!list) map.set(key, list = []);
-    list.push(rule);
-  };
+  const selectors = [];
   const addRules = text => rules(text, (selector, fields) => {
     if (selector.startsWith('@')) return;
     const kept = fields.filter(row => FONT_FIELDS.has(row.name) || row.name.startsWith('--'));
-    if (kept.length) for (const selectorPart of splitCss(selector, ',')) {
-      const trimmed = selectorPart.trim();
-      const entry = {selector: trimmed, fields: kept, rank: specificity(selectorPart), idx: ruleOrder++};
-      const bucket = selectorBucketKey(trimmed);
-      if (!bucket) universal.push(entry);
-      else if (bucket.kind === 'id') pushMap(byId, bucket.key, entry);
-      else if (bucket.kind === 'class') pushMap(byClass, bucket.key, entry);
-      else pushMap(byTag, bucket.key, entry);
-    }
+    if (kept.length) for (const selectorPart of splitCss(selector, ',')) selectors.push({selector: selectorPart.trim(), fields: kept, rank: specificity(selectorPart), index: selectors.length});
   });
   addRules(css);
   for (const style of root.querySelectorAll('style:not([data-rapier-font])')) addRules(style.textContent || '');
-  const facesByFamily = new Map();
-  for (const face of faces) {
-    let list = facesByFamily.get(face.family);
-    if (!list) facesByFamily.set(face.family, list = []);
-    list.push(face);
-  }
   const runSegmentCache = new Map();
   const oldClass = root.getAttribute('class');
   root.setAttribute('class', (oldClass ? oldClass + ' ' : '') + 'md-render rapier-page');
@@ -285,27 +229,47 @@ function* fontRunsSteps(root, {settings, css = '', fontCss = '', faces = fontFac
       'text-transform': 'none', variables: {'--md-font-sans': settings?.sansfont?.css || settings?.mainfont?.css || FAMILY,
         '--md-font-main': settings?.mainfont?.css || settings?.sansfont?.css || FAMILY,
         '--md-font-mono': settings?.monofont?.css || MONO}};
-    const computed = new WeakMap();
+    const computed = new WeakMap(), resolvedByKey = new Map();
     let pending = null, segmenter;
-    const breakRun = () => {
+    const resolveKey = (key, families, state) => {
+      let entry = resolvedByKey.get(key);
+      if (entry) return entry;
+      const byFamily = [];
+      for (const family of families) {
+        const candidates = faces.filter(face => face.family === family);
+        if (!candidates.length) continue;
+        candidates.sort((a, b) => stretchOrder(a, b, state['font-stretch']) ||
+          styleDistance(a, state['font-style']) - styleDistance(b, state['font-style']) ||
+          weightDistance(a, state['font-weight']) - weightDistance(b, state['font-weight']));
+        byFamily.push(candidates);
+      }
+      const single = !byFamily.length ? null : !byFamily[0][0].properties?.['unicode-range'] ? byFamily[0][0] : undefined;
+      entry = {byFamily, single};
+      resolvedByKey.set(key, entry);
+      return entry;
+    };
+    const familiesOf = raw => splitCss(raw, ',').filter(name => /^\s*['"]/.test(name) || !CSS_GENERIC_FONT_FAMILIES.includes(unquote(name).toLowerCase()))
+      .map(name => unquote(name).toLowerCase());
+    const keyOf = (families, state) => JSON.stringify([families, state['font-weight'], state['font-style'], state['font-stretch']]);
+    function* breakRun() {
       if (!pending) return;
       const {text, families, state, key} = pending;
+      pending = null;
+      const resolved = resolveKey(key, families, state);
+      if (resolved.single === null) return;
+      if (resolved.single) { resolved.single.runs.push(text); return; }
       let segCache = runSegmentCache.get(key);
       if (!segCache) runSegmentCache.set(key, segCache = new Map());
-      let prior = new Set();
+      let prior = new Set(), count = 0;
       for (const {segment} of (segmenter ||= new Intl.Segmenter(undefined, {granularity: 'grapheme'})).segment(text)) {
+        if ((++count & 255) === 0) yield;
         let selected = segCache.get(segment);
         if (!selected) {
           selected = new Set();
-          for (const character of segment) for (const family of families) {
-            const pool = facesByFamily.get(family);
-            if (!pool) continue;
-            const candidates = pool.filter(face => unicodeIncludes(face, character));
-            if (!candidates.length) continue;
-            candidates.sort((a, b) => stretchOrder(a, b, state['font-stretch']) ||
-              styleDistance(a, state['font-style']) - styleDistance(b, state['font-style']) ||
-              weightDistance(a, state['font-weight']) - weightDistance(b, state['font-weight']));
-            selected.add(candidates[0]); break;
+          for (const character of segment) for (const candidates of resolved.byFamily) {
+            let hit = null;
+            for (let i = 0; i < candidates.length; i++) if (unicodeIncludes(candidates[i], character)) { hit = candidates[i]; break; }
+            if (hit) { selected.add(hit); break; }
           }
           if (segCache.size < 4096) segCache.set(segment, selected);
         }
@@ -315,41 +279,47 @@ function* fontRunsSteps(root, {settings, css = '', fontCss = '', faces = fontFac
         }
         prior = selected;
       }
-      pending = null;
+    }
+    const matchedByElement = new WeakMap(), fallbackSelectors = [];
+    const addMatch = (el, rule) => {
+      let list = matchedByElement.get(el);
+      if (!list) matchedByElement.set(el, list = []);
+      list.push(rule);
     };
-    const candidateRulesFor = element => {
-      const lists = [];
-      if (universal.length) lists.push(universal);
-      const tag = element.localName?.toLowerCase();
-      if (tag) {
-        const tList = byTag.get(tag);
-        if (tList) lists.push(tList);
+    for (let i = 0; i < selectors.length; i++) {
+      if ((i & 7) === 7) yield;
+      const rule = selectors[i];
+      if (!rule.selector) continue;
+      if (rule.selector.includes(':scope')) { fallbackSelectors.push(rule); continue; }
+      let nodes;
+      try {
+        if (root.matches(rule.selector)) addMatch(root, rule);
+        nodes = root.querySelectorAll(rule.selector);
+      } catch (_) {
+        fallbackSelectors.push(rule);
+        continue;
       }
-      const id = element.getAttribute('id');
-      if (id) {
-        const iList = byId.get(id);
-        if (iList) lists.push(iList);
+      for (let j = 0; j < nodes.length; j++) {
+        if ((j & 511) === 511) yield;
+        addMatch(nodes[j], rule);
       }
-      const classList = element.classList;
-      if (classList?.length) {
-        for (let i = 0; i < classList.length; i++) {
-          const cList = byClass.get(classList[i]);
-          if (cList) lists.push(cList);
-        }
-      }
-      if (!lists.length) return [];
-      if (lists.length === 1) return lists[0];
-      const merged = [];
-      for (let i = 0; i < lists.length; i++) {
-        const list = lists[i];
-        for (let j = 0; j < list.length; j++) merged.push(list[j]);
-      }
-      merged.sort((a, b) => a.idx - b.idx);
-      return merged;
-    };
+    }
+    initial._families = familiesOf(initial['font-family']);
+    initial._key = keyOf(initial._families, initial);
     function styleOf(element) {
       if (computed.has(element)) return computed.get(element);
       const parent = element === root ? initial : styleOf(element.parentElement || root);
+      const preMatched = matchedByElement.get(element);
+      if (!preMatched && !fallbackSelectors.length && !element.hasAttribute('style') && parent['font-weight'] !== 'bolder' && parent['font-weight'] !== 'lighter') {
+        let hasFontAttr = false;
+        if (element.attributes.length) {
+          for (const field of FONT_FIELDS) if (element.hasAttribute(field)) { hasFontAttr = true; break; }
+        }
+        if (!hasFontAttr) {
+          computed.set(element, parent);
+          return parent;
+        }
+      }
       const state = {...parent, variables: Object.create(parent.variables)}, chosen = new Map();
       let order = 0;
       function take(row, rank) {
@@ -357,15 +327,28 @@ function* fontRunsSteps(root, {settings, css = '', fontCss = '', faces = fontFac
         order++;
         if (!prior || score >= prior.score) chosen.set(row.name, {...row, score, order});
       }
-      for (const field of FONT_FIELDS) if (element.hasAttribute(field)) take({name: field, value: element.getAttribute(field)}, -1);
-      for (const rule of candidateRulesFor(element)) {
-        let matches = false;
-        try { matches = element.matches(rule.selector); } catch (_) {}
-        if (matches) for (const row of rule.fields) take(row, rule.rank);
+      if (element.attributes.length) {
+        for (const field of FONT_FIELDS) if (element.hasAttribute(field)) take({name: field, value: element.getAttribute(field)}, -1);
       }
-      const inlineStyle = element.getAttribute('style');
-      if (inlineStyle) {
-        for (const row of declarations(inlineStyle)) if (FONT_FIELDS.has(row.name) || row.name.startsWith('--')) take(row, 1e9);
+      if (!fallbackSelectors.length) {
+        if (preMatched) for (const rule of preMatched) for (const row of rule.fields) take(row, rule.rank);
+      } else {
+        const list = preMatched || [];
+        let mi = 0, fi = 0;
+        while (mi < list.length || fi < fallbackSelectors.length) {
+          if (fi >= fallbackSelectors.length || (mi < list.length && list[mi].index < fallbackSelectors[fi].index)) {
+            const rule = list[mi++];
+            for (const row of rule.fields) take(row, rule.rank);
+          } else {
+            const rule = fallbackSelectors[fi++];
+            let matches = false;
+            try { matches = element.matches(rule.selector); } catch (_) {}
+            if (matches) for (const row of rule.fields) take(row, rule.rank);
+          }
+        }
+      }
+      if (element.hasAttribute('style')) {
+        for (const row of declarations(element.getAttribute('style') || '')) if (FONT_FIELDS.has(row.name) || row.name.startsWith('--')) take(row, 1e9);
       }
       for (const row of chosen.values()) if (row.name.startsWith('--')) state.variables[row.name] = row.value;
       const shorthand = chosen.get('font');
@@ -381,18 +364,20 @@ function* fontRunsSteps(root, {settings, css = '', fontCss = '', faces = fontFac
       }
       if (state['font-weight'] === 'bolder') state['font-weight'] = Number(parent['font-weight']) >= 600 ? '900' : '700';
       if (state['font-weight'] === 'lighter') state['font-weight'] = Number(parent['font-weight']) >= 600 ? '400' : '100';
+      state._families = familiesOf(state['font-family']);
+      state._key = keyOf(state._families, state);
       computed.set(element, state); return state;
     }
-    function add(text, element, overrides) {
-      if (!text || !text.trim() && !element.closest('pre,code,svg text,svg tspan')) { breakRun(); return; }
-      const state = overrides ? {...styleOf(element), ...overrides} : styleOf(element);
+    function* add(text, element, overrides) {
+      if (!text || !text.trim() && !element.closest('pre,code,svg text,svg tspan')) { yield* breakRun(); return; }
+      const base = styleOf(element);
+      const state = overrides ? {...base, ...overrides} : base;
       if (state['text-transform'] === 'uppercase') text = text.toLocaleUpperCase(element.closest('[lang]')?.getAttribute('lang') || 'en');
       else if (state['text-transform'] === 'lowercase') text = text.toLocaleLowerCase(element.closest('[lang]')?.getAttribute('lang') || 'en');
       else if (state['text-transform'] === 'capitalize') text = text.replace(/(^|\s)(\p{L})/gu, (_, gap, letter) => gap + letter.toUpperCase());
-      const families = splitCss(state['font-family'], ',').filter(name => /^\s*['"]/.test(name) || !CSS_GENERIC_FONT_FAMILIES.includes(unquote(name).toLowerCase()))
-        .map(name => unquote(name).toLowerCase());
-      const key = JSON.stringify([families, state['font-weight'], state['font-style'], state['font-stretch']]);
-      if (pending?.key !== key) breakRun();
+      const families = overrides ? familiesOf(state['font-family']) : base._families;
+      const key = overrides ? keyOf(families, state) : base._key;
+      if (pending?.key !== key) yield* breakRun();
       if (pending) pending.text += text;
       else pending = {text, families, state, key};
     }
@@ -403,39 +388,38 @@ function* fontRunsSteps(root, {settings, css = '', fontCss = '', faces = fontFac
           element.classList?.contains('diagram-source') && element.closest('[data-diagram-state="ready"]') ||
           element.classList?.contains('rapier-image-asset-record')) return;
       const boundary = /^(?:address|article|aside|blockquote|br|dd|details|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|td|text|th|tr|ul)$/.test(name);
-      if (boundary) breakRun();
+      if (boundary) yield* breakRun();
       if (name === 'input' && !/^(?:checkbox|radio|hidden|range|color|file)$/i.test(element.getAttribute('type') || 'text')) {
-        breakRun(); add(element.getAttribute('value') || element.getAttribute('placeholder') || '', element); breakRun();
+        yield* breakRun(); yield* add(element.getAttribute('value') || element.getAttribute('placeholder') || '', element); yield* breakRun();
       }
-      if (element.hasAttribute('data-md-break')) { breakRun(); add('page', element); breakRun(); }
+      if (element.hasAttribute('data-md-break')) { yield* breakRun(); yield* add('page', element); yield* breakRun(); }
       if (name === 'ol') {
         const native = element.classList.contains('footnotes-list');
         let ordinal = Number(element.getAttribute('start')) || 1;
         for (const item of element.children) if (item.localName?.toLowerCase() === 'li') {
           if (item.hasAttribute('value')) ordinal = Number(item.getAttribute('value'));
-          breakRun();
-          add(String(ordinal++) + (native ? '. ' : ''), item, native ? undefined :
+          yield* breakRun();
+          yield* add(String(ordinal++) + (native ? '. ' : ''), item, native ? undefined :
             {'font-family': resolveValue('var(--md-font-sans)', styleOf(item).variables), 'font-weight': resolveValue('var(--md-fw-semibold)', styleOf(item).variables)});
-          breakRun();
+          yield* breakRun();
         }
       }
+      let ci = 0;
       for (const child of element.childNodes) {
-        if (child.nodeType === 3) add(child.nodeValue || '', element);
+        if ((++ci & 15) === 0) yield;
+        if (child.nodeType === 3) yield* add(child.nodeValue || '', element);
         else if (child.nodeType === 1) yield* walk(child);
       }
-      if (boundary) breakRun();
+      if (boundary) yield* breakRun();
     }
     yield* walk(root);
-    breakRun();
+    yield* breakRun();
   } finally {
     if (oldClass == null) root.removeAttribute('class'); else root.setAttribute('class', oldClass);
   }
   return faces.filter(face => face.runs.length);
 }
 
-function fontRuns(root, options) {
-  return finish(fontRunsSteps(root, options));
-}
 
 export async function exportFontCss(root, {settings, css = '', fontCss = '', subset, validateFont, portableFactory = false, customFontCss = '', work = null}) {
   try {
@@ -445,23 +429,27 @@ export async function exportFontCss(root, {settings, css = '', fontCss = '', sub
       const custom = new Set(fontFaces(customFontCss).map(face => face.family));
       candidates = candidates.filter(face => face.family === 'geist' && !custom.has(face.family));
     }
-    const faces = work ? await finishAsync(fontRunsSteps(root, {settings, css, faces: candidates}), work) : fontRuns(root, {settings, css, faces: candidates}), output = [], prepared = new Map();
+    const faces = await fontRunsAsync(root, {settings, css, faces: candidates}, work), output = [], prepared = new Map();
     let payloadBytes = 0;
     for (const face of faces) {
-      const text = face.runs.join('\n');
+      if (work && needFrameYield(4)) await pause(work);
+      const text = [...new Set(face.runs)].join('\n');
+      const subsetInput = text.length > 32768 ? [...new Set(text.split(/\s+/))].join(' ') : text;
       if (!prepared.has(face.source)) prepared.set(face.source, new Map());
       const variants = prepared.get(face.source);
-      if (!variants.has(text)) {
-        const original = Uint8Array.from(atob(face.source.slice(face.source.indexOf(',') + 1)), character => character.charCodeAt(0));
-        const bytes = await subset(original, text);
+      if (!variants.has(subsetInput)) {
+        const comma = face.source.indexOf(',') + 1, rawBase64 = face.source.slice(comma);
+        const original = typeof Uint8Array.fromBase64 === 'function' ? Uint8Array.fromBase64(rawBase64) : Uint8Array.from(atob(rawBase64), character => character.charCodeAt(0));
+        if (work && needFrameYield(4)) await pause(work);
+        const bytes = await subset(original, subsetInput);
         if (portableFactory) {
           if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length >= original.length || bytes.length > FACTORY_FONT_BYTES) return '';
           if (typeof validateFont !== 'function' || await validateFont(Uint8Array.from(bytes), {family: 'Geist'}) !== true) return '';
-        } else if (bytes === null) { variants.set(text, null); continue; }
+        } else if (bytes === null) { variants.set(subsetInput, null); continue; }
         if (!(bytes instanceof Uint8Array) || !bytes.length) throw new Error('The page font subset is empty.');
-        variants.set(text, {source: fontSource(bytes), length: bytes.length});
+        variants.set(subsetInput, {source: fontSource(bytes), length: bytes.length});
       }
-      const saved = variants.get(text);
+      const saved = variants.get(subsetInput);
       if (saved === null) continue;
       if (portableFactory) {
         payloadBytes += saved.length;
@@ -486,8 +474,7 @@ export async function requireDocumentFonts(source, {parser, index, root, setting
       known.add(name);
     }
   }
-  const runFaces = work ? await finishAsync(fontRunsSteps(root, {settings, css, faces: candidates}), work) : fontRuns(root, {settings, css, faces: candidates});
-  const used = new Set(runFaces.map(face => face.family));
+  const used = new Set((await fontRunsAsync(root, {settings, css, faces: candidates}, work)).map(face => face.family));
   const checked = new Set(), Font = root.ownerDocument?.defaultView?.FontFace || globalThis.FontFace;
   for (const family of used) {
     const assets = index.assets.filter(asset => asset.family.toLowerCase() === family);
@@ -523,6 +510,12 @@ export function fontRequests(root, options = {}) {
     stretch: record.properties['font-stretch'] || '100%'}));
 }
 
+export async function fontRequestsAsync(root, options = {}, work = null) {
+  return (await fontRunsAsync(root, options, work)).map(record => ({family: unquote(record.properties['font-family']),
+    style: record.properties['font-style'] || 'normal', weight: record.properties['font-weight'] || '400',
+    stretch: record.properties['font-stretch'] || '100%'}));
+}
+
 export function pdfFontSources(css) {
   return fontFaces(css).map(face => ({family: unquote(face.properties['font-family']),
     style: face.properties['font-style'] || 'normal',
@@ -546,10 +539,10 @@ export async function waitForFontRequests(doc, requests) {
   }
 }
 
-export async function waitForFonts(root, {settings, css = '', fontCss = '', install = true} = {}) {
-  const required = fontRuns(root, {settings, css, fontCss});
+export async function waitForFonts(root, {settings, css = '', fontCss = '', install = true, work = null, targetDoc = null} = {}) {
+  const required = await fontRunsAsync(root, {settings, css, fontCss}, work);
   if (!required.length) return () => {};
-  const doc = root.ownerDocument, Font = doc?.defaultView?.FontFace || globalThis.FontFace;
+  const doc = targetDoc || root.ownerDocument, Font = doc?.defaultView?.FontFace || globalThis.FontFace;
   if (typeof Font !== 'function' || !doc?.fonts)
     throw Object.assign(new Error('Embedded document fonts cannot be loaded for printing.'), {code: 'export_font_unavailable'});
   const loaded = await Promise.all(required.map(async record => {

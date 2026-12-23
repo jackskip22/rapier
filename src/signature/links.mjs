@@ -27,6 +27,32 @@ export const SIGNATURE_APPLE_PRIVACY_WORDS = 'Your file stays in your iCloud. A 
 export const SIGNATURE_MICROSOFT_PRIVACY_WORDS = 'Your file stays in your OneDrive. The signature is stored encrypted for up to 7 days and is not readable by Rapier or OneDrive.';
 export const SIGNATURE_IPHONE_HOMESCREEN_WORDS = 'Add Rapier to your Home Screen first.';
 
+export const SIGNATURE_LEGAL = Object.freeze({
+	sections: Object.freeze([
+		Object.freeze({heading: 'EU', lines: Object.freeze([
+			'Rapier signatures are simple electronic signatures under eIDAS, valid for most contracts.',
+			'Some documents need a qualified signature under national law.',
+		])}),
+		Object.freeze({heading: 'US', lines: Object.freeze([
+			'Rapier signatures meet the ESIGN Act and UETA.',
+			'A signature counts when the signer means to sign and everyone can keep a copy.',
+			'Wills, family law matters and court filings are excluded.',
+		])}),
+		Object.freeze({heading: 'Australia', lines: Object.freeze([
+			'Rapier signatures meet the Electronic Transactions Acts, and companies can sign contracts and deeds electronically.',
+			'Wills, some powers of attorney and some land documents still need paper or a witness.',
+		])}),
+	]),
+	closing: Object.freeze([
+		'Every signed copy records the signer\u2019s name, the time and a fingerprint of the document.',
+		'Rules differ by country and document, so check the rules where you are before signing something important.',
+	]),
+});
+export const MAX_SIGNER_NAME_LENGTH = 120;
+export function cleanSignerName(value) {
+	return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_SIGNER_NAME_LENGTH).trim();
+}
+
 export const SIGNATURE_EXPIRY_SECONDS = Object.freeze({
 	day: 86400,
 	week: 604800,
@@ -38,6 +64,7 @@ const KEY_BYTES = 32;
 const TOKEN_BYTES = 24;
 const IV_BYTES = 12;
 const V1_MAGIC = 1;
+const V2_MAGIC = 2;
 
 const ID_B64_RE = /^[A-Za-z0-9_-]{22}$/;
 const HEX64_RE = /^[0-9a-f]{64}$/;
@@ -233,7 +260,7 @@ export async function decryptWithLinkKey({key, id, ciphertextBytes}) {
 	}
 }
 
-export async function encryptSignaturePayload({key, id, boxes, signedAt, documentSha256}) {
+export async function encryptSignaturePayload({key, id, boxes, signedAt, documentSha256, signerName = ''}) {
 	if (!HEX64_RE.test(String(documentSha256 || ''))) {
 		throw Object.assign(new Error('Missing document SHA-256 digest.'), {code: 'invalid_digest'});
 	}
@@ -259,6 +286,7 @@ export async function encryptSignaturePayload({key, id, boxes, signedAt, documen
 		v: 1,
 		signedAt: iso,
 		documentSha256: String(documentSha256).toLowerCase(),
+		...(cleanSignerName(signerName) ? {signerName: cleanSignerName(signerName)} : {}),
 		boxes: cleanBoxes,
 	};
 	const compressed = await deflateRaw(JSON.stringify(record));
@@ -281,6 +309,7 @@ export async function decryptSignaturePayload({key, id, ciphertext}) {
 		v: 1,
 		signedAt: parsed.signedAt,
 		documentSha256: parsed.documentSha256,
+		signerName: cleanSignerName(parsed.signerName),
 		boxes: parsed.boxes.map((b, idx) => ({
 			...b,
 			id: String(b.id || ('sig-' + (idx + 1))),
@@ -395,6 +424,7 @@ export async function encryptPathwayTwoSignedCopy({
 	boxes,
 	signedBytes = null,
 	signedPdfBytes = null,
+	signerName = '',
 }) {
 	const payload = signedBytes ?? signedPdfBytes;
 	const resolvedKind = isSignatureKind(kind) ? kind : (classifySignatureFormat(filename) || 'pdf');
@@ -405,6 +435,7 @@ export async function encryptPathwayTwoSignedCopy({
 		kind: resolvedKind,
 		filename: String(filename || defaultFilenameForKind(resolvedKind)).slice(0, 180),
 		signedAt: iso,
+		...(cleanSignerName(signerName) ? {signerName: cleanSignerName(signerName)} : {}),
 		documentSha256: String(documentSha256 || '').toLowerCase(),
 		boxes: (boxes || []).map(b => ({
 			id: b.id,
@@ -426,6 +457,7 @@ export async function decryptPathwayTwoSignedCopy({key, id, encryptedBytes}) {
 		filename: meta.filename,
 		signedAt: meta.signedAt,
 		documentSha256: meta.documentSha256,
+		signerName: cleanSignerName(meta.signerName),
 		boxes: meta.boxes || [],
 		signedBytes: binaryBytes,
 		signedPdfBytes: binaryBytes,
@@ -440,24 +472,31 @@ function normalizeSignaturePageBase(baseUrl) {
 	return u.href.replace(/\/+$/, '');
 }
 
-export async function makePathwayOneLinks({baseUrl = 'https://rapier.website/signature', markdown, boxes = null, maxLength = MAX_SIGNING_LINK_LENGTH} = {}) {
+export async function makePathwayOneLinks({baseUrl = 'https://rapier.website/signature', markdown, boxes = null, maxLength = MAX_SIGNING_LINK_LENGTH, signerName = ''} = {}) {
 	const compactMd = await compactMarkdownForLink(markdown, boxes);
 	const documentSha256 = await sha256Hex(compactMd);
 	const deflatedDoc = await deflateRaw(compactMd);
 	const creds = await generateLinkCredentials();
 
-	const clientBuf = new Uint8Array(1 + ID_BYTES + KEY_BYTES + deflatedDoc.byteLength);
-	clientBuf[0] = V1_MAGIC;
+	const nameBytes = encoder.encode(cleanSignerName(signerName));
+	const head = nameBytes.byteLength ? 1 + nameBytes.byteLength : 0;
+	const magic = nameBytes.byteLength ? V2_MAGIC : V1_MAGIC;
+	const putName = (buf, at) => { if (head) { buf[at] = nameBytes.byteLength; buf.set(nameBytes, at + 1); } };
+
+	const clientBuf = new Uint8Array(1 + ID_BYTES + KEY_BYTES + head + deflatedDoc.byteLength);
+	clientBuf[0] = magic;
 	clientBuf.set(creds.idBytes, 1);
 	clientBuf.set(creds.keyBytes, 1 + ID_BYTES);
-	clientBuf.set(deflatedDoc, 1 + ID_BYTES + KEY_BYTES);
+	putName(clientBuf, 1 + ID_BYTES + KEY_BYTES);
+	clientBuf.set(deflatedDoc, 1 + ID_BYTES + KEY_BYTES + head);
 
-	const statusBuf = new Uint8Array(1 + ID_BYTES + KEY_BYTES + TOKEN_BYTES + deflatedDoc.byteLength);
-	statusBuf[0] = V1_MAGIC;
+	const statusBuf = new Uint8Array(1 + ID_BYTES + KEY_BYTES + TOKEN_BYTES + head + deflatedDoc.byteLength);
+	statusBuf[0] = magic;
 	statusBuf.set(creds.idBytes, 1);
 	statusBuf.set(creds.keyBytes, 1 + ID_BYTES);
 	statusBuf.set(creds.senderTokenBytes, 1 + ID_BYTES + KEY_BYTES);
-	statusBuf.set(deflatedDoc, 1 + ID_BYTES + KEY_BYTES + TOKEN_BYTES);
+	putName(statusBuf, 1 + ID_BYTES + KEY_BYTES + TOKEN_BYTES);
+	statusBuf.set(deflatedDoc, 1 + ID_BYTES + KEY_BYTES + TOKEN_BYTES + head);
 
 	const base = normalizeSignaturePageBase(baseUrl);
 	const clientLink = base + '#s=' + toBase64Url(clientBuf);
@@ -478,6 +517,7 @@ export async function makePathwayOneLinks({baseUrl = 'https://rapier.website/sig
 		senderHash: creds.senderHash,
 		markdown: compactMd,
 		documentSha256,
+		signerName: cleanSignerName(signerName),
 		clientLink,
 		statusLink,
 		clientLinkLength: clientLink.length,
@@ -485,7 +525,9 @@ export async function makePathwayOneLinks({baseUrl = 'https://rapier.website/sig
 	};
 }
 
-export async function makePathwayTwoLinks({workerOrigin, filename = 'document.pdf', creds = null} = {}) {
+const givenName = value => cleanSignerName(value) ? {g: cleanSignerName(value)} : {};
+
+export async function makePathwayTwoLinks({workerOrigin, filename = 'document.pdf', creds = null, signerName = ''} = {}) {
 	const c = creds || await generateLinkCredentials();
 	const cleanWorker = new URL(String(workerOrigin)).origin;
 	const clientPayload = toBase64Url(await deflateRaw(JSON.stringify({
@@ -493,6 +535,7 @@ export async function makePathwayTwoLinks({workerOrigin, filename = 'document.pd
 		id: c.id,
 		k: c.key,
 		w: cleanWorker,
+		...givenName(signerName),
 	})));
 	const statusPayload = toBase64Url(await deflateRaw(JSON.stringify({
 		v: 2,
@@ -517,7 +560,7 @@ export async function makePathwayTwoLinks({workerOrigin, filename = 'document.pd
 	};
 }
 
-export async function makePathwayTwoAppleLinks({baseUrl = 'https://rapier.website/signature', filename = 'document.pdf', creds = null} = {}) {
+export async function makePathwayTwoAppleLinks({baseUrl = 'https://rapier.website/signature', filename = 'document.pdf', creds = null, signerName = ''} = {}) {
 	const c = creds || await generateLinkCredentials();
 	const base = normalizeSignaturePageBase(baseUrl);
 	const cleanName = String(filename || 'document.pdf').slice(0, 120);
@@ -526,6 +569,7 @@ export async function makePathwayTwoAppleLinks({baseUrl = 'https://rapier.websit
 		p: 'icloud',
 		id: c.id,
 		k: c.key,
+		...givenName(signerName),
 	})));
 	const statusPayload = toBase64Url(await deflateRaw(JSON.stringify({
 		v: 2,
@@ -550,11 +594,11 @@ export async function makePathwayTwoAppleLinks({baseUrl = 'https://rapier.websit
 	};
 }
 
-export async function makePathwayTwoMicrosoftLinks({baseUrl = 'https://rapier.website/signature', filename = 'document.pdf', creds = null, share, expiresAt = 0} = {}) {
+export async function makePathwayTwoMicrosoftLinks({baseUrl = 'https://rapier.website/signature', filename = 'document.pdf', creds = null, share, expiresAt = 0, signerName = ''} = {}) {
 	const c = creds || await generateLinkCredentials();
 	const base = normalizeSignaturePageBase(baseUrl);
 	const cleanName = String(filename || 'document.pdf').slice(0, 120);
-	const clientPayload = toBase64Url(await deflateRaw(JSON.stringify({v: 2, p: 'onedrive', id: c.id, k: c.key, s: share, x: Number(expiresAt) || 0})));
+	const clientPayload = toBase64Url(await deflateRaw(JSON.stringify({v: 2, p: 'onedrive', id: c.id, k: c.key, s: share, x: Number(expiresAt) || 0, ...givenName(signerName)})));
 	const statusPayload = toBase64Url(await deflateRaw(JSON.stringify({v: 2, p: 'onedrive', id: c.id, k: c.key, t: c.senderToken, n: cleanName})));
 	return {
 		id: c.id,
@@ -582,7 +626,7 @@ export async function parseSignatureLinkFragment(rawHash) {
 		const isStatus = prefix === 'st';
 		const minLen = 1 + ID_BYTES + KEY_BYTES + (isStatus ? TOKEN_BYTES : 0) + 2;
 		const buf = fromBase64Url(payload);
-		if (buf.byteLength < minLen || buf[0] !== V1_MAGIC) {
+		if (buf.byteLength < minLen || (buf[0] !== V1_MAGIC && buf[0] !== V2_MAGIC)) {
 			throw Object.assign(new Error('Unrecognized signing link version.'), {code: 'invalid_fragment'});
 		}
 		let off = 1;
@@ -590,6 +634,11 @@ export async function parseSignatureLinkFragment(rawHash) {
 		const key = toBase64Url(buf.subarray(off, off + KEY_BYTES)); off += KEY_BYTES;
 		const senderToken = isStatus ? toBase64Url(buf.subarray(off, off + TOKEN_BYTES)) : null;
 		if (isStatus) off += TOKEN_BYTES;
+		let signerName = '';
+		if (buf[0] === V2_MAGIC) {
+			const nameLength = buf[off]; off += 1;
+			signerName = cleanSignerName(decoder.decode(buf.subarray(off, off + nameLength))); off += nameLength;
+		}
 		const mdBytes = await inflateRaw(buf.subarray(off), 512 * 1024);
 		const markdown = decoder.decode(mdBytes);
 		const documentSha256 = await sha256Hex(markdown);
@@ -601,6 +650,7 @@ export async function parseSignatureLinkFragment(rawHash) {
 			senderToken,
 			markdown,
 			documentSha256,
+			signerName,
 		};
 	}
 
@@ -626,6 +676,7 @@ export async function parseSignatureLinkFragment(rawHash) {
 			senderToken: isStatus ? data.t : null,
 			workerOrigin: null,
 			filename: typeof data.n === 'string' ? data.n : 'document.pdf',
+			signerName: cleanSignerName(data.g),
 		};
 	}
 	if (data.p === 'icloud') {
@@ -638,6 +689,7 @@ export async function parseSignatureLinkFragment(rawHash) {
 			senderToken: isStatus ? data.t : null,
 			workerOrigin: null,
 			filename: typeof data.n === 'string' ? data.n : 'document.pdf',
+			signerName: cleanSignerName(data.g),
 		};
 	}
 	if (typeof data.w !== 'string') {
@@ -653,5 +705,6 @@ export async function parseSignatureLinkFragment(rawHash) {
 		senderToken: isStatus ? data.t : null,
 		workerOrigin,
 		filename: typeof data.n === 'string' ? data.n : 'document.pdf',
+		signerName: cleanSignerName(data.g),
 	};
 }

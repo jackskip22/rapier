@@ -6,6 +6,7 @@ import {OWNER_JOURNAL_FILE} from './owner.mjs';
 import {ZIP_READ_MAX_BYTES, ZIP_WRITE_METADATA_BYTES} from './zip.mjs';
 import {recordingStem} from './recording-files.mjs';
 import {scanLinks, resolveAssetPath} from './links.mjs';
+import {isFilePath, noteFolder} from './note-files.mjs';
 import {manifestName, parseManifest, rekeyManifest, rewriteHistoryReferences, serializeManifest, readCanonical} from './history.mjs';
 import {attachmentSizeWords} from './size-words.mjs';
 import {SYNC_STATE_FILE} from './sync-state.mjs';
@@ -384,14 +385,23 @@ export async function addBackup(entries, options = {}) {
 	const index = options.index ? parseIndex(serializeIndex(options.index)) : emptyIndex();
 	if (!options.index && Array.isArray(options.sections)) index.sections = options.sections.map(section => typeof section === 'string' ? {name: section, collapsed: false} : copy(section));
 	const existing = [...(options.existing || []), ...Object.keys(index.notes)], taken = new Set(existing.map(fold));
+	const folders = new Set(existing.filter(path => path.includes('/')).map(path => fold(path.slice(0, path.lastIndexOf('/')))));
+	for (const entry of Object.values(index.notes)) if (entry.files) folders.add(fold(entry.files));
 	const usedIDs = new Set([...Object.values(index.notes).map(entry => entry.id), ...Object.keys(index.tombstones || {}), ...Object.values(index.tombstones || {}).flat().map(record => record.opId)].filter(Boolean));
 	const sectionsAdded = [], sections = new Map(index.sections.map(section => [section.name.toLowerCase(), section]));
 	const notes = [], files = [], fileMap = [], backups = [];
 	let lastOrder = [options.lastOrder || '', ...Object.values(index.notes).map(entry => entry.order || '')].sort().at(-1) || '';
 	for (const root of checked) {
 		root.mapping = new Map(); root.fileMap = new Map();
-		for (const file of root.files) if (file.name !== 'notes.json' && file.name !== SYNC_STATE_FILE) {
-			const final = HISTORY_OBJECT.test(file.name) || HISTORY_MANIFEST.test(file.name) ? file.name : allocateFile(file.name, taken);
+		const places = root.places = new Map(), placed = file => {
+			const from = [...places.keys()].find(folder => file.startsWith(folder + '/')), place = from && places.get(from);
+			return place ? place + file.slice(from.length) : file;
+		};
+		const members = root.files.slice().sort((a, b) => Number(isNoteFile(b.name)) - Number(isNoteFile(a.name)));
+		for (const file of members) if (file.name !== 'notes.json' && file.name !== SYNC_STATE_FILE) {
+			const final = HISTORY_OBJECT.test(file.name) || HISTORY_MANIFEST.test(file.name) ? file.name : allocateFile(isNoteFile(file.name) ? file.name : placed(file.name), taken);
+			const folder = isNoteFile(file.name) && root.index.notes[file.name]?.files;
+			if (folder && isFilePath(folder + '/x')) { const place = noteFolder(final, folders, {ascii: options.ascii === true}), kept = folders.has(fold(folder)) ? place : folder; places.set(folder, kept); folders.add(fold(kept)); }
 			root.mapping.set(file.name, final);
 			const row = {rootId: root.rootId, sourcePath: file.name, file: final};
 			fileMap.push(row); root.fileMap.set(file.name, row);
@@ -408,6 +418,7 @@ export async function addBackup(entries, options = {}) {
 		for (const file of orderedNotes) {
 			const note = notePlan(file, root.index, root.rootId), final = root.mapping.get(file.name);
 			note.file = final;
+			if (note.entry.files && root.places.has(note.entry.files)) note.entry.files = root.places.get(note.entry.files);
 			lastOrder = orderAfter(lastOrder); note.entry.order = lastOrder;
 			if (note.entry.category && sections.has(note.entry.category.toLowerCase())) note.entry.category = sections.get(note.entry.category.toLowerCase()).name;
 			if (note.entry.id && usedIDs.has(note.entry.id)) {

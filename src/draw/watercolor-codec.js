@@ -79,7 +79,8 @@
 		const classic = typeof location !== 'undefined' && (location.protocol === 'file:' || globalThis.origin === 'null')
 			? '(function () {"use strict";\n' + source.replaceAll('import.meta.url', 'self.location.href').replace(/\bexport\s*\{[^{}]*\};?/, '') + '\n}).call(undefined);' : null;
 		const type = classic && !classic.includes('import.meta') ? 'classic' : 'module';
-		const url = URL.createObjectURL(new Blob([type === 'classic' ? classic : source], {type: 'text/javascript'}));
+		const unseen = globalThis.navigator?.gpu ? '' : "Object.defineProperty(self.navigator, 'gpu', {value: undefined});\n";
+		const url = URL.createObjectURL(new Blob([unseen, type === 'classic' ? classic : source], {type: 'text/javascript'}));
 		const room = name === 'rapier-jxl' ? {maxPixels: 268435456, maxPendingBytes: 268435456 * 4} : {};
 		client.configure({...room, workerFactory: () => new Worker(url, {type, name: spec.role?.[fileName] || name + ' worker'})});
 		const held = {codec: client, url, idle: 0, jobs: 0};

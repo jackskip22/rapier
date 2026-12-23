@@ -37,7 +37,7 @@ Everything is plain Markdown. Pictures, drawings and paintings are embedded insi
 - **Web:** [rapier.website](https://rapier.website). Add it to your home screen and it works offline.
 - **One HTML file:** [rapier.html](https://github.com/jackskip22/rapier/raw/main/rapier.html) is the whole editor, and
   [rapier-reader.html](https://github.com/jackskip22/rapier/raw/main/rapier-reader.html) just reads. Open either in a browser.
-- **Linux (beta, x86_64):** [rapier-linux](https://github.com/jackskip22/rapier/raw/main/rapier-linux) (version 1.3.1). Run
+- **Linux (beta, x86_64):** [rapier-linux](https://github.com/jackskip22/rapier/raw/main/rapier-linux) (version 1.3.13). Run
   `chmod +x rapier-linux && ./rapier-linux --install` once. [Requirements](src/linux/README.md).
 
 ## More free apps
@@ -225,7 +225,7 @@ Rapier is also a free [Android app](https://play.google.com/store/apps/details?i
 
 ## Connect
 
-- `https://mcp.rapier.website/door/mcp`: Streamable HTTP MCP, without OAuth. Supports MCP Apps when the host does.
+- `https://mcp.rapier.website/door/mcp`: Anonymous Streamable HTTP MCP, without OAuth. Supports MCP Apps when the host does.
 - WebMCP: The page registers tools on `document.modelContext` (`navigator.modelContext` where only the older name exists). Embeds need `agent: true`. Inside an MCP App the page registers every tool but `open` for the host, so an agent there can use them directly.
 - In-page: `window.RapierAgentBrowser.invoke(name, input)`.
 
@@ -2336,7 +2336,7 @@ when applicable. Never create a replacement without asking. Rapier keeps no copy
   `edit {document, revision, changes:[{old, new}]}` with that revision. Export if requested. Reuse the private
   `document` on later turns. Use `open {document}` when the editor needs reopening.
   In ChatGPT the view saves the document to the person's files and names its file_id. On another device use
-  `open {file:{file_id}}`. Each save adds a copy, since Rapier cannot replace files in the ChatGPT library.
+  `open {chat_file}` with that file_id. Each save adds a copy, since Rapier cannot replace files in the ChatGPT library.
 - JPEG XL: open the inline converter with `convert` in ChatGPT. If the host didn't pass the file, ask
   the person to pick it there. An open converter is not a confirmed conversion or save.
 - Note (connected Notes store, MCP adds `document` to each call): `read {search}` → `read {note}` with the returned `note_ref` → `edit`
@@ -2358,7 +2358,7 @@ when applicable. Never create a replacement without asking. Rapier keeps no copy
 - `html` export is the whole editor with the document inside, editable offline.
 - Handing over a draft: give them a `.rapier.html` with Send back. `show {target:"return"}` gives `return_url` and
   `return_expires_at`. Where you have Node, the `rapier-html` skill's `npx` helper adds them to an exported
-  page: `npx -- rapier-html@1.2.74 draft.md --return <return_url> --return-expires-at <return_expires_at>`.
+  page: `npx -- rapier-html@1.3.12 draft.md --return <return_url> --return-expires-at <return_expires_at>`.
   Their edited copy comes back once. `read {return_id}` reads it.
 
 ## Each step
@@ -2461,7 +2461,7 @@ description: "Make a .rapier.html file: the whole Rapier editor with your Markdo
 
 ## Start here
 
-Start with the supplied Markdown. When the Rapier MCP server is connected and the person has not asked to keep the text off it, make the file with one call: `export {document, format:"html"}` (first `open {text, filename}` if the text is not in Rapier yet). It is named after the document. Otherwise run the published helper (`npx`, below) when Node 22, npm and a supported file surface are available, on a Markdown file named after the document (`report.md`, never a temporary name): the page takes its name from that file. If execution, an editor page or file delivery is unavailable, explain what is missing and offer source, or the person's own command `npx rapier-html@1.2.74 notes.md`. Do not claim to have created the file. For a no-upload or no-host request, do not call MCP `open` or `export` as a fallback.
+Start with the supplied Markdown. When the Rapier MCP server is connected and the person has not asked to keep the text off it, make the file with one call: `export {document, format:"html"}` (first `open {text, filename}` if the text is not in Rapier yet). It is named after the document. Otherwise run the published helper (`npx`, below) when Node 22, npm and a supported file surface are available, on a Markdown file named after the document (`report.md`, never a temporary name): the page takes its name from that file. If execution, an editor page or file delivery is unavailable, explain what is missing and offer source, or the person's own command `npx rapier-html@1.3.12 notes.md`. Do not claim to have created the file. For a no-upload or no-host request, do not call MCP `open` or `export` as a fallback.
 
 For an explanation-only request, answer in chat without creating a document. If required content or integration details are missing, ask for them. Do not create an empty hosted workspace.
 Honor no-upload or no-host instructions. The workflow choices below are alternatives, not steps to run. Skip hosted suggestions, including opening a workspace or creating a return link, for local-only or embed-only work.
@@ -2526,12 +2526,12 @@ The published package `rapier-html` carries the editor, needs Node 22 and npm, a
 It writes a document into the editor as one page:
 
 ```sh
-npx -- rapier-html@1.2.74 notes.md                          # writes notes.rapier.html: the document in the editor
-npx -- rapier-html@1.2.74 notes.md --view draw              # opens on Draw
-npx -- rapier-html@1.2.74 notes.md --drawing sketch.svg     # opens on Draw with the drawing
-npx -- rapier-html@1.2.74 revised.md --compare original.md --by "Editor"   # opens showing what changed
-npx -- rapier-html@1.2.74 notes.md --return <return_url> --return-expires-at <return_expires_at>   # Send back returns the person's edit to your workspace
-npx -- rapier-html@1.2.74 notes.md out.html                 # a named output
+npx -- rapier-html@1.3.12 notes.md                          # writes notes.rapier.html: the document in the editor
+npx -- rapier-html@1.3.12 notes.md --view draw              # opens on Draw
+npx -- rapier-html@1.3.12 notes.md --drawing sketch.svg     # opens on Draw with the drawing
+npx -- rapier-html@1.3.12 revised.md --compare original.md --by "Editor"   # opens showing what changed
+npx -- rapier-html@1.3.12 notes.md --return <return_url> --return-expires-at <return_expires_at>   # Send back returns the person's edit to your workspace
+npx -- rapier-html@1.3.12 notes.md out.html                 # a named output
 ```
 
 It never overwrites: an existing output is refused, so pick a new name. Write the Markdown as Self-contained Markdown
@@ -2610,7 +2610,7 @@ observations, not source or history.
 
 ## As a library
 
-The `rapier-html` package (`npm install rapier-html@1.2.74`) exports the same `wrap` and `unwrap`. Give `wrap` the full editor HTML. The
+The `rapier-html` package (`npm install rapier-html@1.3.12`) exports the same `wrap` and `unwrap`. Give `wrap` the full editor HTML. The
 helper alone is not the editor. `carry` cuts that editor to the base and the choices you name (`drawing`, `math`,
 `mermaid`). `portableNeeds` names what a document displays with. The published npm package also carries the editor for its CLI. Use complete source
 bytes or the host's source export: passage reads with redacted image data can't rebuild an exact file.
@@ -2649,7 +2649,7 @@ other Markdown readers show the same words and ignore what they don't know. No i
 particular app is needed.
 
 The standard is [Self-contained Markdown](https://github.com/jackskip22/rapier/blob/main/docs/markdown-standard.md), also at
-https://github.com/jackskip22/rapier/blob/main/docs/markdown-standard.md. The MIT reader and writer is `npm install rapier-markdown-kit@1.2.74`.
+https://github.com/jackskip22/rapier/blob/main/docs/markdown-standard.md. The MIT reader and writer is `npm install rapier-markdown-kit@1.3.12`.
 Rapier renders it and writes it back exactly, and so can any editor.
 
 Rapier has two kinds of diagram, kept apart:
@@ -2865,7 +2865,7 @@ downloaded copy yourself and pass it as `src`.
   document access remain enforced.
 
 ```sh
-npm install rapier-embed@1.2.74
+npm install rapier-embed@1.3.12
 ```
 
 Or copy the installed package's `embed.mjs` and `contract.mjs` into one directory of your app. No runtime CDN is needed.
@@ -2953,11 +2953,11 @@ The reader on its own page opens a document at an address on its own origin: `ht
 
 Keep the helper, page and plug-in manifest on one version. For version 1.2.46:
 
-1. Install the helper: `npm install rapier-embed@1.2.74`.
+1. Install the helper: `npm install rapier-embed@1.3.12`.
 2. Create `public/vendor/rapier/` and save the reader into it from
    `https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.2.46/embed/rapier-reader.html`.
 3. Fetch its plug-ins from the same version's manifest:
-   `npx -- rapier-embed@1.2.74 plugins public/vendor/rapier/plugins --build reader`. It does not fetch the page.
+   `npx -- rapier-embed@1.3.12 plugins public/vendor/rapier/plugins --build reader`. It does not fetch the page.
 4. Use the complete mount in Show a document above, with `src`, `plugins` and `load`. Serve the files over HTTPS
    (HTTP on localhost) and allow their origin in your `frame-src`. Give the container a height. A same-origin
    parent can script its frame. Use a dedicated origin when the frame must be isolated.
@@ -2973,8 +2973,8 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 
 | Plug-in | Adds | Size | Pages |
 | --- | --- | --- | --- |
-| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.68 MB | The reader |
-| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 0.99 MB | The reader |
+| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.69 MB | The reader |
+| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 1.00 MB | The reader |
 | `math` | Typesets TeX math ($...$ and $$...$$) as SVG. | 0.72 MB | Both |
 | `diagrams` | Draws every other Mermaid diagram: sequence, class, state, ER, Gantt, pie and more. | 1.14 MB (2 files) | Both |
 | `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.17 MB (198 files) | Both |
@@ -2986,11 +2986,11 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 15.5 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.69 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.71 MB (30.3 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.13.
+Totals: the reader, 9.73 MB (30.3 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.14.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import
-built in. `npx -- rapier-embed@1.2.74 plugins <directory> --build reader` leaves out `ocr` (text in pictures) unless you add `--with ocr`.
+built in. `npx -- rapier-embed@1.3.12 plugins <directory> --build reader` leaves out `ocr` (text in pictures) unless you add `--with ocr`.
 
 **Approve plug-ins up front.** Without `plugins`, a frame asks its person "Install math plug-in?" the first time a document needs math or a diagram, and math and diagrams stay raw until they answer. A host that has decided passes `approvePlugins: true`: the frame installs the plug-in it needs without a question. Naming `plugins` has the same effect, because the host then serves the files itself. In a frame shorter than the question's sheet, the sheet's body scrolls.
 
@@ -3003,7 +3003,7 @@ The directory must be on the page's own origin, because the page's Content Secur
 throws a `TypeError` for a directory on another origin, and a page opened with one shows each plug-in as failed, with the
 reason, without making a request. To keep the plug-ins on a CDN, serve the page from the same origin.
 
-`npx -- rapier-embed@1.2.74 plugins <directory>` fetches every file the manifest lists, checks it, and writes it. It
+`npx -- rapier-embed@1.3.12 plugins <directory>` fetches every file the manifest lists, checks it, and writes it. It
 keeps a file that is already there and correct, and exits with status 1 if any file is missing or fails its check.
 `--build reader` or `--build full` keeps the files that page uses, `--only name,name` fetches some
 plug-ins, `--check` verifies a directory without fetching, `--from <address>` fetches from your own mirror, and
@@ -4281,7 +4281,9 @@ each outgoing file. Authorship is also optional. Neither part verifies identitie
 Put Rapier's Markdown editor or reader in your web app, each one offline HTML file.
 
 Try the embedded editor at [rapier.website/embed](https://rapier.website/embed).
-Install: `npm install rapier-embed@1.2.74`.
+Install: `npm install rapier-embed@1.3.12`.
+
+The helper is MIT. Framing an unmodified `rapier.html` or reader in an iframe does not make your page a derivative work of it.
 
 ## Start here
 
@@ -4332,7 +4334,7 @@ downloaded copy yourself and pass it as `src`.
   document access remain enforced.
 
 ```sh
-npm install rapier-embed@1.2.74
+npm install rapier-embed@1.3.12
 ```
 
 Or copy the installed package's `embed.mjs` and `contract.mjs` into one directory of your app. No runtime CDN is needed.
@@ -4420,11 +4422,11 @@ The reader on its own page opens a document at an address on its own origin: `ht
 
 Keep the helper, page and plug-in manifest on one version. For version 1.2.46:
 
-1. Install the helper: `npm install rapier-embed@1.2.74`.
+1. Install the helper: `npm install rapier-embed@1.3.12`.
 2. Create `public/vendor/rapier/` and save the reader into it from
    `https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.2.46/embed/rapier-reader.html`.
 3. Fetch its plug-ins from the same version's manifest:
-   `npx -- rapier-embed@1.2.74 plugins public/vendor/rapier/plugins --build reader`. It does not fetch the page.
+   `npx -- rapier-embed@1.3.12 plugins public/vendor/rapier/plugins --build reader`. It does not fetch the page.
 4. Use the complete mount in Show a document above, with `src`, `plugins` and `load`. Serve the files over HTTPS
    (HTTP on localhost) and allow their origin in your `frame-src`. Give the container a height. A same-origin
    parent can script its frame. Use a dedicated origin when the frame must be isolated.
@@ -4441,8 +4443,8 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 <!-- PLUGIN_TABLE_BEGIN (tools/embed-plugin-table.mjs writes this table) -->
 | Plug-in | Adds | Size | Pages |
 | --- | --- | --- | --- |
-| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.68 MB | The reader |
-| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 0.99 MB | The reader |
+| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.69 MB | The reader |
+| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 1.00 MB | The reader |
 | `math` | Typesets TeX math ($...$ and $$...$$) as SVG. | 0.72 MB | Both |
 | `diagrams` | Draws every other Mermaid diagram: sequence, class, state, ER, Gantt, pie and more. | 1.14 MB (2 files) | Both |
 | `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.17 MB (198 files) | Both |
@@ -4454,11 +4456,11 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 15.5 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.69 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.71 MB (30.3 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.13.
+Totals: the reader, 9.73 MB (30.3 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.14.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import
-built in. `npx -- rapier-embed@1.2.74 plugins <directory> --build reader` leaves out `ocr` (text in pictures) unless you add `--with ocr`.
+built in. `npx -- rapier-embed@1.3.12 plugins <directory> --build reader` leaves out `ocr` (text in pictures) unless you add `--with ocr`.
 
 **Approve plug-ins up front.** Without `plugins`, a frame asks its person "Install math plug-in?" the first time a document needs math or a diagram, and math and diagrams stay raw until they answer. A host that has decided passes `approvePlugins: true`: the frame installs the plug-in it needs without a question. Naming `plugins` has the same effect, because the host then serves the files itself. In a frame shorter than the question's sheet, the sheet's body scrolls.
 
@@ -4471,7 +4473,7 @@ The directory must be on the page's own origin, because the page's Content Secur
 throws a `TypeError` for a directory on another origin, and a page opened with one shows each plug-in as failed, with the
 reason, without making a request. To keep the plug-ins on a CDN, serve the page from the same origin.
 
-`npx -- rapier-embed@1.2.74 plugins <directory>` fetches every file the manifest lists, checks it, and writes it. It
+`npx -- rapier-embed@1.3.12 plugins <directory>` fetches every file the manifest lists, checks it, and writes it. It
 keeps a file that is already there and correct, and exits with status 1 if any file is missing or fails its check.
 `--build reader` or `--build full` keeps the files that page uses, `--only name,name` fetches some
 plug-ins, `--check` verifies a directory without fetching, `--from <address>` fetches from your own mirror, and

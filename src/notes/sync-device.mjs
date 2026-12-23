@@ -3,6 +3,7 @@ const te = new TextEncoder(), td = new TextDecoder('utf-8', {fatal:true});
 const fail = () => Object.assign(new Error('this device could not safely keep sync credentials.'), {code:'device'});
 const storageBlocked = () => Object.assign(new Error('your browser blocked cookies or site storage.'), {code:'cookies_blocked'});
 const defaultIndexedDB = () => { try { return globalThis.indexedDB; } catch { return null; } };
+const providerOf = binding => { try { return JSON.parse(binding)?.provider; } catch { return undefined; } };
 const originOf = binding => { try { const origin = JSON.parse(binding)?.origin; return typeof origin === 'string' ? origin : ''; } catch { return ''; } };
 const revision = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join('');
 export function createDeviceStorage({scope = '', factory = defaultIndexedDB()} = {}) {
@@ -62,6 +63,7 @@ export function createRememberedDevice({storage} = {}) {
    if (storage.available === false) return {enabled:false,data:null};
    const record=await readRecord();
    const pending={revocationPending:record?.revocationPending===true,revocationUnresolved:record?.revocationUnresolved===true,revision:observed};
+   if (pending.revocationPending && !record.payload && typeof record.service==='string') pending.service=record.service;
    if (!enabled || !record?.payload) return {enabled,data:null,...pending,revocationRecoverable:false};
    try {
     if (typeof record.binding!=='string' || record.key?.type!=='secret' || record.key.extractable!==false || record.key.algorithm?.name!=='AES-GCM' ||
@@ -84,7 +86,7 @@ export function createRememberedDevice({storage} = {}) {
   },
   async keepRevocation(binding,credentials,{persistCredentials=false,unresolved=false,reauthorization}={}) {
    if (storage.available===false) return {persisted:false,revision:null};
-   const extra={revocationPending:true,...(unresolved ? {revocationUnresolved:true} : {})};
+   const service=providerOf(binding), extra={revocationPending:true,...(unresolved ? {revocationUnresolved:true} : {}),...(service ? {service} : {})};
    const persisted=enabled && persistCredentials;
    if (reauthorization !== undefined && (!persisted || unresolved || !/^[a-f0-9]{64}$/.test(reauthorization) || !credentials.length)) throw fail();
    const id=persisted ? await seal(binding,{grant:null,credentials,...(reauthorization ? {reauthorization} : {})},extra) : await commit({enabled,...extra});
@@ -114,11 +116,11 @@ export function createRememberedDevice({storage} = {}) {
    observed=next.revision;enabled=next.enabled!==false;inspected=true;
    return {kept};
   },
-  async forget(value,{revocationPending=false,unresolved=false}={}) {
+  async forget(value,{revocationPending=false,unresolved=false,service}={}) {
    if (storage.available === false) return;
    const before=observed,id=revision(),kept=await storage.update(current=>{
     if ((current?.revision || null)!==before) throw Object.assign(fail(),{code:'device_stale'});
-    return {enabled:value ?? current?.enabled !== false,revision:id,...(revocationPending ? {revocationPending:true} : {}),...(unresolved ? {revocationUnresolved:true} : {})};
+    return {enabled:value ?? current?.enabled !== false,revision:id,...(revocationPending ? {revocationPending:true,...(service ? {service} : {})} : {}),...(unresolved ? {revocationUnresolved:true} : {})};
    });observed=id;enabled=kept.enabled;
    return {revision:id};
   },

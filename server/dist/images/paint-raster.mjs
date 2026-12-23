@@ -4,8 +4,9 @@ import {PICTURE_EDGE} from './limits.mjs';
 import {inspectJPEGXL} from './header.mjs';
 import {inspectRaster} from './raster.mjs';
 import {readJXL, jxlRefused, codestreamComplete} from './jxl-native.mjs';
+import {svgDataURL} from '../spec/md-assets.mjs';
 
-const png = createPaintPNGCodec(), JXL = 'data:image/jxl;base64,';
+const png = createPaintPNGCodec(), JXL = 'data:image/jxl;base64,', PNG = 'data:image/png;base64,';
 
 export async function withSVGImage(svg, consume, {signal} = {}) {
 	signal?.throwIfAborted();
@@ -77,14 +78,71 @@ function base64Bytes(raster) {
 	for (let at = 0; at < binary.length; at++) bytes[at] = binary.charCodeAt(at);
 	return bytes;
 }
-function jxlBytes(raster, bytes) {
-	if (typeof raster !== 'string' || !raster.startsWith(JXL)) return null;
-	if (raster.length > 24 * 1024 * 1024) throw new Error('Painting raster exceeds its byte budget');
-	bytes ||= base64Bytes(raster);
+function isPngBytes(bytes) {
+	return bytes instanceof Uint8Array && bytes.length >= 8 &&
+		bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+}
+function isJxlBytes(bytes) {
+	if (!(bytes instanceof Uint8Array) || bytes.length < 2) return false;
+	if (bytes[0] === 0xff && bytes[1] === 0x0a) return true;
+	return bytes.length >= 12 && [0, 0, 0, 12, 74, 88, 76, 32, 13, 10, 135, 10].every((b, i) => bytes[i] === b);
+}
+function bytesDataURL(mime, bytes) {
+	let binary = '';
+	for (let at = 0; at < bytes.length; at += 32768) binary += String.fromCharCode(...bytes.subarray(at, at + 32768));
+	return 'data:' + mime + ';base64,' + btoa(binary);
+}
+export function unwrapPaintSVGEnvelope(raster) {
+	if (typeof raster !== 'string') return raster;
+	let text = null;
+	if (/^data:image\/svg\+xml,/i.test(raster)) {
+		try { text = decodeURIComponent(raster.slice(19)); } catch (_) { return null; }
+	} else if (/^data:image\/svg\+xml;[^,]*base64,/i.test(raster)) {
+		try { text = new TextDecoder('utf-8', {fatal: true}).decode(base64Bytes(raster)); } catch (_) { return null; }
+	} else if (/^data:image\/svg\+xml;/i.test(raster)) {
+		const comma = raster.indexOf(',');
+		if (comma < 0) return null;
+		try { text = decodeURIComponent(raster.slice(comma + 1)); } catch (_) { return null; }
+	} else if (/^\s*<svg\b/i.test(raster)) text = raster;
+	else return raster;
+	const match = /<image\b(?:[^<>"']|"[^"]*"|'[^']*')*?\b(?:xlink:)?href\s*=\s*(?:"(data:image\/(?:jxl|png);base64,[^"]+)"|'(data:image\/(?:jxl|png);base64,[^']+)')(?:[^<>"']|"[^"]*"|'[^']*')*\/?>/i.exec(text);
+	return match ? (match[1] || match[2]) : null;
+}
+export function paintSVGEnvelope(raster, width, height) {
+	let href = raster, bytes = null;
+	if (raster instanceof Uint8Array) {
+		bytes = raster;
+		href = bytesDataURL(isPngBytes(bytes) ? 'image/png' : 'image/jxl', bytes);
+	} else if (typeof raster === 'string') {
+		href = unwrapPaintSVGEnvelope(raster);
+	}
+	if (typeof href !== 'string' || (!href.startsWith(JXL) && !href.startsWith(PNG))) throw new Error('Invalid painting raster');
+	let w = width, h = height;
+	if (w == null || h == null) {
+		bytes ||= base64Bytes(href);
+		const info = href.startsWith(JXL) ? inspectJPEGXL(bytes) : inspectRaster(bytes);
+		w = info.width; h = info.height;
+	}
+	if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 1 || h < 1 || w > PICTURE_EDGE || h > PICTURE_EDGE || w * h > 12000000)
+		throw new Error('Painting raster exceeds its pixel budget');
+	const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+		'<image data-rapier-paint="layer" width="' + w + '" height="' + h + '" href="' + href + '"/></svg>';
+	return svgDataURL(new TextEncoder().encode(svg));
+}
+function jxlInfo(bytes) {
 	let info;
 	try { info = inspectJPEGXL(bytes); } catch (error) { throw ['JXL_SIGNATURE', 'JXL_CONTAINER', 'JXL_INPUT', 'JXL_DECODE'].includes(error?.code) ? Object.assign(damaged(), {cause: error}) : error; }
 	if (info.width > PICTURE_EDGE || info.height > PICTURE_EDGE || info.width * info.height > 12000000) throw new Error('Painting raster exceeds its pixel budget');
 	return {bytes, info};
+}
+function jxlBytes(raster, bytes) {
+	if (raster instanceof Uint8Array) {
+		if (raster.byteLength > 18 * 1024 * 1024) throw new Error('Painting raster exceeds its byte budget');
+		return isPngBytes(raster) ? null : jxlInfo(raster);
+	}
+	if (typeof raster !== 'string' || !raster.startsWith(JXL)) return null;
+	if (raster.length > 24 * 1024 * 1024) throw new Error('Painting raster exceeds its byte budget');
+	return jxlInfo(bytes || base64Bytes(raster));
 }
 const damaged = () => Object.assign(new Error('Damaged painting JPEG XL'), {code: 'paint_raster_damaged'});
 const unavailable = cause => Object.assign(new Error('This browser cannot verify this painting JPEG XL.'), {code: 'paint_raster_decoder_unavailable', cause});
@@ -99,16 +157,24 @@ async function readNative(read, signal) {
 }
 export async function decodeNativePaintJXL(raster, {signal} = {}) {
 	check(signal);
-	if (typeof raster !== 'string' || !raster.startsWith(JXL)) return null;
-	const read = await readPaintRaster(raster, signal);
+	const unwrapped = typeof raster === 'string' ? unwrapPaintSVGEnvelope(raster) : raster;
+	if (unwrapped instanceof Uint8Array) {
+		if (isPngBytes(unwrapped)) return null;
+	} else if (typeof unwrapped !== 'string' || !unwrapped.startsWith(JXL)) return null;
+	const read = await readPaintRaster(unwrapped, signal);
 	if (!read?.whole) throw unavailable();
 	return read.pixels;
 }
 async function readPaintRaster(raster, signal, bytes) {
 	check(signal);
-	if (typeof raster !== 'string') return null;
-	if (raster.startsWith('data:image/png;base64,')) { const pixels = await paintPNGJob('decode', raster, signal); check(signal); return pixels && {pixels, whole: true}; }
-	const read = jxlBytes(raster, bytes); if (!read) return null;
+	const unwrapped = typeof raster === 'string' ? unwrapPaintSVGEnvelope(raster) : raster;
+	if (unwrapped instanceof Uint8Array) {
+		if (isPngBytes(unwrapped)) { const pixels = await paintPNGJob('decode', unwrapped, signal); check(signal); return pixels && {pixels, whole: true}; }
+	} else {
+		if (typeof unwrapped !== 'string') return null;
+		if (unwrapped.startsWith(PNG)) { const pixels = await paintPNGJob('decode', bytes || unwrapped, signal); check(signal); return pixels && {pixels, whole: true}; }
+	}
+	const read = jxlBytes(unwrapped, bytes); if (!read) return null;
 	let got = null, failed = null;
 	try { got = await readNative(read, signal); }
 	catch (error) { if (!hostedDecoder || !(error?.refusal || error?.code === 'paint_raster_decoder_unavailable')) throw error; failed = error; }
@@ -139,15 +205,26 @@ export async function decodePaintRaster(raster, {signal} = {}) {
 
 export async function validatePaintRaster(raster, {signal, nativeRead} = {}) {
 	check(signal);
-	if (typeof raster !== 'string' || !/^data:image\/(?:png|jxl);base64,/.test(raster)) throw new Error('Invalid painting raster');
-	const bytes = base64Bytes(raster), info = raster.startsWith(JXL) ? inspectJPEGXL(bytes) : inspectRaster(bytes);
+	const unwrapped = typeof raster === 'string' ? unwrapPaintSVGEnvelope(raster) : raster;
+	let bytes, jxl;
+	if (unwrapped instanceof Uint8Array) {
+		bytes = unwrapped;
+		jxl = isJxlBytes(bytes);
+		if (!jxl && !isPngBytes(bytes)) throw new Error('Invalid painting raster');
+	} else {
+		if (typeof unwrapped !== 'string' || !/^data:image\/(?:png|jxl);base64,/.test(unwrapped)) throw new Error('Invalid painting raster');
+		bytes = base64Bytes(unwrapped);
+		jxl = unwrapped.startsWith(JXL);
+	}
+	const info = jxl ? inspectJPEGXL(bytes) : inspectRaster(bytes);
 	let read = null;
-	try { read = info.width * info.height <= png.pixelLimit ? await readPaintRaster(raster, signal, bytes) : null; }
+	try { read = info.width * info.height <= png.pixelLimit ? await readPaintRaster(unwrapped, signal, bytes) : null; }
 	catch (error) { if (error?.code !== 'paint_raster_decoder_unavailable') throw error; }
 	check(signal);
 	if (read?.whole) return true;
 	if (typeof nativeRead === 'function') {
-		const valid = await nativeRead(raster, {signal});
+		const url = typeof unwrapped === 'string' ? unwrapped : bytesDataURL(jxl ? 'image/jxl' : 'image/png', bytes);
+		const valid = await nativeRead(url, {signal});
 		check(signal);
 		if (valid === true) return true;
 	}

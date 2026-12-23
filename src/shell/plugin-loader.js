@@ -922,7 +922,7 @@
 				version: entry.id + ' ' + entry.sha384,
 				files: [{name: entry.id, bytes: entry.bytes, sri: entry.sha384}]});
 		}
-		const keys = new Set([...Object.keys(_portableReaders).filter(key => /^(?:math|mermaid(?:-zenuml)?|letters-[a-z]+)$/.test(key)), ...required]);
+		const keys = new Set([...Object.keys(_portableReaders).filter(key => /^(?:math|mermaid(?:-zenuml)?|letters-[a-z0-9-]+)$/.test(key)), ...required]);
 		for (const key of [...keys].sort()) {
 			let files;
 			try { files = await _portableReaders[key]?.(); }

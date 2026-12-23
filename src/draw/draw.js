@@ -1428,7 +1428,8 @@ function _rapierDrawPaintClient(purpose = 'human', mode = 'paint') {
 	if (typeof W?.workerSource !== 'function') return holder.ready = Promise.resolve(null);
 	holder.ready = (async () => {
 		await new Promise(resolve => setTimeout(resolve, 0));
-		const source = _rapierDrawWorkerSources.get(W) ?? _rapierDrawWorkerSources.set(W, W.workerSource()).get(W);
+		const source = _rapierDrawWorkerSources.get(W) ?? _rapierDrawWorkerSources.set(W,
+			(globalThis.navigator?.gpu ? '' : "Object.defineProperty(self.navigator, 'gpu', {value: undefined});\n") + W.workerSource()).get(W);
 		const worker = globalThis.RapierWorkerExecution.createWorkerExecution({source, name: 'rapier-' + role,
 			install: water ? W.installWaterWorker : W.installPaintWorker});
 		const client = holder.client = W.createWorkerClient({postMessage: (message, transfer) => worker.postMessage(message, transfer), terminate: () => worker.terminate()});
@@ -1993,7 +1994,7 @@ function _rapierDrawPlaceTextInput() {
 	input.style.fontVariantNumeric = { oldstyle: 'oldstyle-nums', lining: 'lining-nums', tabular: 'tabular-nums' }[shape.textFigures] || 'normal';
 	input.style.wordSpacing = (shape.wordSpacing || 0) * layout.fontSize * scale / innerScale + 'px';
 	input.style.textAlign = layout.align === 'middle' ? 'center' : layout.align;
-	input.wrap = layout.wrapWidth ? 'soft' : 'off';
+	const nextWrap = layout.wrapWidth ? 'soft' : 'off'; if (input.wrap !== nextWrap) input.wrap = nextWrap;
 	const perChar = shape.textFont === 'mono' ? _rapierDrawMonoAdvance(layout) : null;
 	const trackingPx = (shape.letterSpacing || 0) * layout.fontSize * scale / innerScale;
 	input.style.letterSpacing = (perChar == null ? trackingPx : (perChar * scale / innerScale) - _rapierDrawMeasureAdvance(input.style.fontFamily, cssFontPx, input.style.fontWeight, input.style.fontStyle)) + 'px';
@@ -3775,7 +3776,13 @@ function _rapierDrawGardenColour(kind, chosen) {
 	if (!_rapierDrawDarkChrome()) return chosen || light;
 	return chosen ? (typeof _rapierDeriveDarkColor === 'function' ? _rapierDeriveDarkColor(chosen) : chosen) : dark;
 }
-function _rapierDrawLetterSets() { const sets = globalThis.RapierDrawLetters?.LETTER_SETS || []; return ['field', 'leaf', 'arabesque', 'relief'].map(id => sets.find(set => set.id === id)).filter(Boolean); }
+function _rapierDrawLetterSets() {
+	const sets = globalThis.RapierDrawLetters?.LETTER_SETS || [], previews = globalThis.RapierDrawLetterPreviews?.LETTER_PREVIEWS, first = ['field', 'leaf', 'arabesque', 'relief'], out = [], seen = new Set();
+	const ready = set => Boolean(set?.id && previews?.[set.id] && (typeof _rapierProviders !== 'object' || !_rapierProviders || Object.hasOwn(_rapierProviders, 'letters-' + set.id)));
+	for (const id of first) { const set = sets.find(item => item.id === id); if (ready(set) && !seen.has(set.id)) { seen.add(set.id); out.push(set); } }
+	for (const set of sets) if (ready(set) && !seen.has(set.id)) { seen.add(set.id); out.push(set); }
+	return out;
+}
 function _rapierDrawAnyLetterSet(font) { return (globalThis.RapierDrawLetters?.LETTER_SETS || []).find(set => 'letters:' + set.id === font) || null; }
 function _rapierDrawLetterFont(id) { return /^letters:/.test(id) && !!_rapierDrawAnyLetterSet(id); }
 function _rapierDrawLetterGlyph(set) {
@@ -4347,12 +4354,16 @@ function _rapierDrawUpdateMenu() {
 	if (!menu) return;
 	const nib = state.surface?.querySelector('.rapier-draw-settings [data-draw-setting="nib"]');
 	if (nib && _rapierDrawTool() === 'select') {
-		nib.hidden = !!shape && shapes.every(item => item.recognized === 'paint' || item.recognized === 'text');
-		nib.closest('.rapier-draw-settings')?.style.setProperty('--draw-settings-count', String(RAPIER_DRAW_TOOL_SETTINGS.select.length - (nib.hidden ? 1 : 0)));
+		const nextNibHidden = !!shape && shapes.every(item => item.recognized === 'paint' || item.recognized === 'text');
+		if (nib.hidden !== nextNibHidden) nib.hidden = nextNibHidden;
+		const settingsEl = nib.closest('.rapier-draw-settings'), nextCount = String(RAPIER_DRAW_TOOL_SETTINGS.select.length - (nextNibHidden ? 1 : 0));
+		if (settingsEl && settingsEl.style.getPropertyValue('--draw-settings-count') !== nextCount) settingsEl.style.setProperty('--draw-settings-count', nextCount);
 	}
 	if (_rapierDrawNativeChrome() || _rapierDrawTool() !== 'select' || !shape || state.textEdit || state.gesture?.changed || state.marquee) {
 		const focused = menu.contains(document.activeElement);
-		menu.hidden = true; menu.classList.remove('rapier-draw-menu--sheet'); if (!shape) menu.innerHTML = '';
+		if (!menu.hidden) menu.hidden = true;
+		if (menu.classList.contains('rapier-draw-menu--sheet')) menu.classList.remove('rapier-draw-menu--sheet');
+		if (!shape) { if (menu.innerHTML !== '') menu.innerHTML = ''; state.menuHtml = ''; }
 		if (state.geometryOwed?.menu) state.geometryOwed = {...state.geometryOwed, menu: false};
 		if (focused && !state.textEdit) state.svgRoot.focus({preventScroll: true});
 		return;
@@ -4500,7 +4511,7 @@ function _rapierDrawVisibleTop() {
 function _rapierDrawPlaceMenu(box) {
 	const state = _rapierDrawState, menu = state.menu;
 	if (!menu || !box) return;
-	if (menu.classList.contains('rapier-draw-menu--sheet')) { menu.style.cssText = ''; _rapierDrawMenuTouchAction(menu); return; }
+	if (menu.classList.contains('rapier-draw-menu--sheet')) { if (menu.style.cssText !== '') menu.style.cssText = ''; _rapierDrawMenuTouchAction(menu); return; }
 	const margin = _rapierDrawCoarseSession() ? 14 : 8;
 	const viewport = window.visualViewport, left = viewport?.offsetLeft || 0, top = viewport?.offsetTop || 0;
 	const width = viewport?.width || window.innerWidth, bottom = top + (viewport?.height || window.innerHeight);
@@ -4536,7 +4547,7 @@ function _rapierDrawPlaceMenu(box) {
 	menu.style.top = y + 'px';
 	_rapierDrawMenuTouchAction(menu);
 }
-function _rapierDrawMenuTouchAction(menu) { menu.style.touchAction = menu.scrollHeight > menu.clientHeight + 1 ? '' : 'none'; }
+function _rapierDrawMenuTouchAction(menu) { const nextTouchAction = menu.scrollHeight > menu.clientHeight + 1 ? '' : 'none'; if (menu.style.touchAction !== nextTouchAction) menu.style.touchAction = nextTouchAction; }
 const RAPIER_DRAW_ZOOM_MIN = 0.2, RAPIER_DRAW_ZOOM_MAX = 8;
 function _rapierDrawView() {
 	const v = _rapierDrawState.view;
@@ -4927,7 +4938,7 @@ function _rapierDrawUpdateHandlesNow() {
 	if (!layer) return;
 	const frame = state.open && _rapierDrawTool() === 'select' ? _rapierDrawSelectionFrame(state.recipe, _rapierDrawSelection()) : null;
 	const box = frame?.box, theta = frame?.theta || 0, pivot = frame?.pivot;
-	if (!box || !state.open || state.textEdit) { layer.innerHTML = ''; state.handles = []; return; }
+	if (!box || !state.open || state.textEdit) { if (layer.innerHTML !== '') layer.innerHTML = ''; state.handles = []; return; }
 	const svgRect = state.svgRoot.getBoundingClientRect(), vb = state.svgRoot.viewBox.baseVal, gesture = state.gesture;
 	const scaleView = _rapierDrawViewTransform(svgRect, vb).scale;
 	const mapLocal = (lx, ly) => _rapierDrawMapToScreen(lx, ly, svgRect, vb);
@@ -4954,7 +4965,7 @@ function _rapierDrawUpdateHandlesNow() {
 		html += '<span class="rapier-draw-handle-ghost" style="left:' + gLeft + 'px;top:' + gTop + 'px;width:' + Math.max(1, gRight - gLeft) + 'px;height:' + Math.max(1, gBottom - gTop) + 'px' + gTilt + '"></span>';
 	}
 	state.handles = [];
-	if (state.marquee) { layer.innerHTML = html; return; }
+	if (state.marquee) { if (layer.innerHTML !== html) layer.innerHTML = html; return; }
 	const specs = _rapierDrawHandleSpecs();
 	const visibleTop = _rapierDrawVisibleTop();
 	const diagram = selectedShapes.length === 1 && specs.some(handle => handle.side) &&
@@ -5002,7 +5013,7 @@ function _rapierDrawUpdateHandlesNow() {
 		const pressedAttr = handle.pathKind === 'pnode' ? ' aria-pressed="' + !!handle.active + '"' : '';
 		html += '<button type="button" class="rapier-draw-handle' + variant + '" data-draw-handle="' + handle.id + '"' + cursorAttr + pressedAttr + ' aria-label="' + handle.label + '" style="left:' + x + 'px;top:' + y + 'px">' + (handle.id === 'rotate' ? RAPIER_DRAW_ICONS.turn : handle.side ? RAPIER_DRAW_ICONS.add : '<span></span>') + '</button>';
 	}
-	layer.innerHTML = html;
+	if (layer.innerHTML !== html) layer.innerHTML = html;
 	if (pathEditing) _rapierDrawPaintGuides();
 }
 
@@ -5637,14 +5648,14 @@ function _rapierDrawOnPointerUp(evt) {
 	if (gesture.tool === 'shape') { _rapierDrawCommitShapeDrag(pts, gesture.dragged, gesture); return; }
 	if (gesture.tool === 'text') { _rapierDrawCreateText(gesture.origin, pts.at(-1) || gesture.origin); return; }
 	if (_rapierDrawPerimeter(pts, false) * gesture.scale < 6) {
-		if (['brush', 'pen'].includes(gesture.tool) && kind === 'stroke') _rapierDrawCommitDot(pts[0] || [...gesture.origin, 0, 0.5]);
+		if (['brush', 'pen'].includes(gesture.tool) && kind === 'stroke') _rapierDrawCommitDot(pts[0] || [...gesture.origin, 0, 0.5], gesture.pointerType);
 		return;
 	}
 	if (pts.length >= 2) _rapierDrawCommitStroke(pts, { pointerType: gesture.pointerType });
 }
-function _rapierDrawCommitDot(point) {
+function _rapierDrawCommitDot(point, pointerType = '') {
 	const pressure = point[3] ?? 0.5;
-	_rapierDrawCommitStroke([[point[0], point[1], 0, pressure], [point[0] + 0.05, point[1], 8, pressure]], { dot: true });
+	_rapierDrawCommitStroke([[point[0], point[1], 0, pressure], [point[0] + 0.05, point[1], 8, pressure]], { dot: true, pointerType });
 }
 function _rapierDrawOnPointerCancel(evt) {
 	if (evt.pointerId !== _rapierDrawState.pointerId && evt.pointerId !== _rapierDrawState.secondPointerId) return;
@@ -6038,7 +6049,7 @@ async function _rapierDrawReadImage(file, session, work = {}) {
 		decoded = null;
 	};
 	try {
-		try { decoded = await _rapierDecodeRaster(new Blob([input.bytes], { type: input.mime })); }
+		try { decoded = await _rapierDecodeAdded(new Blob([input.bytes], { type: input.mime })); }
 		catch (error) {
 			if (!input.isJxl) throw error;
 			const pixels = await globalThis.RapierEmbeddedImages.codec('decode', input.bytes.slice(), {}, { signal: work.signal });
@@ -6543,8 +6554,8 @@ function _rapierDrawBuildSurface() {
 		if (state.markerPress?.down.pointerId === evt.pointerId) { delete state.markerPress; canvasTouches.delete(evt.pointerId); }
 	}, true);
 
-	state.svgRoot.addEventListener('pointermove', evt => { if (evt.pointerType === 'mouse' && !state.gesture) _rapierPaintHeadHover(evt); });
-	state.svgRoot.addEventListener('pointerleave', evt => { if (evt.pointerType === 'mouse' && !state.gesture) _rapierPaintHeadHide(); });
+	state.svgRoot.addEventListener('pointermove', evt => { if ((evt.pointerType === 'mouse' || evt.pointerType === 'pen') && !state.gesture) _rapierPaintHeadHover(evt); });
+	state.svgRoot.addEventListener('pointerleave', evt => { if ((evt.pointerType === 'mouse' || evt.pointerType === 'pen') && !state.gesture) _rapierPaintHeadHide(); });
 	for (const target of [state.svgRoot, state.handlesLayer, state.resizeLayer]) for (const [event, handler] of [['pointerdown', _rapierDrawOnPointerDown], ['pointermove', _rapierDrawOnPointerMove], ['pointerup', _rapierDrawOnPointerUp], ['pointercancel', _rapierDrawOnPointerCancel], ['lostpointercapture', _rapierDrawOnPointerCancel]]) target.addEventListener(event, _rapierDrawGuard(handler));
 	document.addEventListener('pointerdown', () => { state.echoTap = null; }, true);
 	document.addEventListener('click', evt => {
@@ -6740,6 +6751,10 @@ function _rapierDrawBuildSurface() {
 		const input = evt.target, scope = input.dataset.drawColour;
 		if (scope) _rapierDrawChooseColour(scope, input.value, true);
 		else if (input.dataset.drawHex) _rapierDrawCommitHex(input);
+	});
+	surface.addEventListener('selectstart', evt => {
+		if (evt.target.closest?.('input,textarea,select')) return;
+		evt.preventDefault();
 	});
 	surface.addEventListener('contextmenu', evt => {
 		if (evt.target.closest('input,textarea,select')) return;
@@ -8426,15 +8441,9 @@ async function _rapierDrawSavePainting(leaving = false, closing = null) {
 		if (target.dataset.act === 'exit') {
 			chosen = true; dialog.cancel(false);
 			if (watercolor) { await _rapierDrawBackupClear(); state.watercolorLetGo = session; if (globalThis.RapierDocumentPort?.backHold) globalThis.RapierDocumentPort.backHold(); if (closing) settle(true); else void window.RapierPlatform?.host?.requestClose?.(); return; }
-			const leave = leaving && !closing && window.RapierPlatform?.environment?.android === true;
 			if (live() && untouched()) { await _rapierDrawBackupClear(); await _rapierDrawClose(); }
 			else if (live()) await _rapierDrawClose({ recover: true, confirmed: true });
 			settle(true);
-			if (leave) {
-				for (let frame = 0; frame < 30 && (document.querySelector('dialog[open]') || state.open); frame++)
-					await new Promise(done => requestAnimationFrame(() => done()));
-				void globalThis.RapierDocumentPort?.leave?.();
-			}
 			return;
 		}
 		if (target.dataset.jxlQuality) {
@@ -8812,7 +8821,11 @@ async function _rapierWatercolorShare(format = 'png') {
 	if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File === 'function') {
 		try {
 			const file = new File([blob], filename, {type: mime});
-			if (!navigator.canShare || navigator.canShare({files: [file]})) { await navigator.share({files: [file], title: baseName}); return true; }
+			if (!navigator.canShare || navigator.canShare({files: [file]})) {
+				if (navigator.userActivation?.isActive === false && typeof rapierConfirm === 'function' && !await rapierConfirm({title: 'ready to share', message: filename, confirmLabel: 'Share'})) return false;
+				await navigator.share({files: [file], title: baseName});
+				return true;
+			}
 		} catch (error) { if (error?.name === 'AbortError') return false; }
 	}
 	if (typeof _download === 'function') return !!(await _download(blob, filename));

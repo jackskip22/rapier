@@ -537,8 +537,9 @@ export function createTypography() {
   }
 
   function laidAsPlanned(paragraph, job) {
-    const style = job.view.getComputedStyle(paragraph), box = paragraph.getBoundingClientRect();
-    const inner = box.height - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0) -
+    const style = job.view.getComputedStyle(paragraph), rects = [...paragraph.getClientRects()], box = paragraph.getBoundingClientRect();
+    const totalHeight = rects.length > 1 && style.display !== 'inline' ? rects.reduce((sum, rect) => sum + rect.height, 0) : box.height;
+    const inner = totalHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0) -
       (parseFloat(style.borderTopWidth) || 0) - (parseFloat(style.borderBottomWidth) || 0);
     return Math.abs(inner - job.plan.lines.length * job.beside.lineHeight) < 1;
   }
@@ -570,16 +571,17 @@ export function createTypography() {
       }
       else if (paragraph.isContentEditable && !paragraph.closest('.block-read')) {clear(paragraph);continue;}
       if (!paragraph.isConnected || !all && paragraph.checkVisibility && !paragraph.checkVisibility({contentVisibilityAuto:true})) continue;
-      const view=paragraph.ownerDocument.defaultView;
-      if (!view || !paragraph.getClientRects().length) continue;
+      const view=paragraph.ownerDocument.defaultView,rects=paragraph.getClientRects();
+      if (!view || !rects.length) continue;
       const style=view.getComputedStyle(paragraph),box=paragraph.getBoundingClientRect(),prior=states.get(paragraph);
+      const columnBox=rects.length>1 && style.display!=='inline'?rects[0]:box;
       if (!all && (box.bottom < -100 || box.top > view.innerHeight+100)) continue;
-      const hanging=paragraph.getAttribute('data-md-hanging')==='on',size=dimensions(paragraph,style,box,hanging);
+      const hanging=paragraph.getAttribute('data-md-hanging')==='on',size=dimensions(paragraph,style,columnBox,hanging);
       if (!(size.width>0)) continue;
       if (paragraph.getAttribute('data-md-align')!=='justify') {size.shrink=0;size.stretch=0;}
       else size.letter=/^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Common}\p{Script=Inherited}]*$/u.test(paragraph.textContent) &&
         (style.letterSpacing==='normal' || parseFloat(style.letterSpacing)===0) ? (parseFloat(style.fontSize)||16)/60 : 0;
-      const beside=floatMeasures(paragraph,style,box,size.width);
+      const beside=floatMeasures(paragraph,style,columnBox,size.width);
       if (beside?.refuse) {clear(paragraph);continue;}
       if (beside?.widths.some(width=>!(width>0))) {clear(paragraph);continue;}
       if (beside) size.widths=beside.widths;
@@ -670,7 +672,7 @@ export function createTypography() {
         refused.set(paragraph,job.sizeKey+'\u0000'+paragraph.textContent);clear(paragraph);restoreSelection(paragraph,job.selected);continue;
       }
       if (state.projection) released+=job.plan.lines.filter(line=>line.kind!=='end').length;
-      else if (hanging) hangPunctuation(paragraph,state,job.style,hangingEdge(paragraph,job.style,paragraph.getBoundingClientRect()));
+      else if (hanging) { const r=paragraph.getClientRects(); hangPunctuation(paragraph,state,job.style,hangingEdge(paragraph,job.style,r.length>1 && job.style.display!=='inline'?r[0]:paragraph.getBoundingClientRect())); }
       state.html=paragraph.innerHTML;
       restoreSelection(paragraph,job.selected);changed++;
     }

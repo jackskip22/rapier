@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createHTTP, refuse, retryAfter} from './provider-http.mjs';
 import {workspaceOrigin} from './workspace-oauth.mjs';
-import {plainConflict, plainName, plainIgnoredName, plainBytes, plainFolder, PLAIN_MAX_BYTES} from './plain-store.mjs';
+import {copySource, plainConflict, plainName, areaName, areaPrefix, plainBytes, plainFolder, PLAIN_MAX_BYTES} from './plain-store.mjs';
 import {plainPoll} from './plain-poll.mjs';
 
 const td = new TextDecoder('utf-8', {fatal: true});
 const ETAG = /^"[^"\x00-\x1f]{1,200}"$/;
 const HIDDEN_AREAS = new Set(['.rapier/history', '.rapier/removed']);
-const AREAS = new Set(['attachments', 'audio', '.rapier-settings', ...HIDDEN_AREAS]);
+const AREAS = new Set(['files', '.rapier-cards', '.rapier-settings', ...HIDDEN_AREAS]);
 
 export {workspaceOrigin};
 
@@ -19,8 +19,7 @@ function workspacePlainStore(options, shared = null, area = null) {
 	const bearer = options.authorizedFetch === true ? null : typeof token === 'string' ? token : token?.accessToken;
 	if (options.authorizedFetch !== true && (typeof bearer !== 'string' || !bearer || /[\x00-\x20\x7f]/.test(bearer))) refuse('auth', 'sign in to your workspace again');
 	const customFolder = options.folder !== undefined ? plainFolder(options.folder, 'choose a folder name').join('/') : 'notes';
-	const rootPrefix = customFolder + '/', prefix = rootPrefix + (area ? area + '/' : '');
-	const allowAreaRemove = options.allowAreaRemove === true;
+	const rootPrefix = customFolder + '/', prefix = rootPrefix + areaPrefix(area);
 	const origin = workspaceOrigin(options.endpoint);
 	const workspaceId = options.workspaceId;
 	if (workspaceId !== undefined && (typeof workspaceId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(workspaceId)))
@@ -51,7 +50,7 @@ function workspacePlainStore(options, shared = null, area = null) {
 	const tagOf = response => { const tag = response.headers.get('etag')?.trim(); if (!ETAG.test(tag || '')) refuse('etag', 'your workspace gave no ETag; the file cannot be changed safely'); return tag; };
 	const pathOf = file => prefix + plainName(file, {area});
 	if (!shared) {
-		let rows = [];
+		let rows = [], copies = false;
 		const scan = async () => {
 			const out = [], seen = new Set();
 			let cursor = null;
@@ -60,6 +59,7 @@ function workspacePlainStore(options, shared = null, area = null) {
 				if (res.status !== 200) unconfirmed(res.status);
 				let page; try { page = JSON.parse(td.decode(res.bytes)); } catch { refuse('response', 'your workspace listing is not readable'); }
 				if (!Array.isArray(page?.files)) refuse('response', 'your workspace listing is not readable');
+				copies = page.copies === true;
 				for (const row of page.files) {
 					if (typeof row?.path !== 'string' || !row.path.startsWith(rootPrefix)) refuse('authority', 'the listing names a file outside notes');
 					const name = row.path.slice(rootPrefix.length);
@@ -75,7 +75,7 @@ function workspacePlainStore(options, shared = null, area = null) {
 			}
 			refuse('too_large', 'the folder has too many files to list in one sync');
 		};
-		shared = {http, poll: plainPoll(async () => { const next = await scan(); http.check(); rows = next; }), rows: () => rows};
+		shared = {http, poll: plainPoll(async () => { const next = await scan(); http.check(); rows = next; }), rows: () => rows, copies: () => copies};
 	}
 	const areas = new Map();
 	return Object.freeze({
@@ -90,9 +90,7 @@ function workspacePlainStore(options, shared = null, area = null) {
 		},
 		async list() {
 			http.check(); await shared.poll.read(); http.check();
-			const relative = prefix.slice(rootPrefix.length);
-			return shared.rows().filter(row => row.path.startsWith(relative) && row.path.slice(relative.length) !== '.rapier-sync' && !row.path.slice(relative.length).includes('/') && !plainIgnoredName(row.path.slice(relative.length)))
-				.map(({path, rev, size}) => ({name: path.slice(relative.length), rev, size}));
+			return shared.rows().filter(row => row.path !== '.rapier-sync').flatMap(({path, rev, size}) => { const name = areaName(path, area); return name ? [{name, rev, size}] : []; });
 		},
 		async get(file) {
 			const res = await request('GET', {path: pathOf(file)});
@@ -104,13 +102,17 @@ function workspacePlainStore(options, shared = null, area = null) {
 			plainBytes(bytes);
 			const headers = condition.ifAbsent === true ? {'if-none-match': '*'} : ETAG.test(condition.ifRev || '') ? {'if-match': condition.ifRev}
 				: refuse('conditional', 'a file is written only as new or over the ETag last read');
+			const copy = copySource(condition);
+			if (copy && shared.copies()) {
+				const made = await request('PUT', {path: pathOf(file), from: rootPrefix + copy.name, rev: copy.rev}, {headers});
+				if (made.status === 200) return {rev: tagOf(made), same: true};
+			}
 			const res = await request('PUT', {path: pathOf(file)}, {body: bytes, file, headers});
 			if ([409, 412].includes(res.status)) throw plainConflict();
 			if (res.status !== 200) unconfirmed(res.status);
 			return {rev: tagOf(res)};
 		},
 		async remove(file, {ifRev} = {}) {
-			if (area && !allowAreaRemove && area !== '.rapier-settings' && !HIDDEN_AREAS.has(area)) refuse('conditional', 'your workspace keeps attachments and audio; remove them in your account');
 			if (!ETAG.test(ifRev || '')) refuse('conditional', 'a file is removed only at the ETag last read');
 			const res = await request('DELETE', {path: pathOf(file)}, {headers: {'if-match': ifRev}});
 			if (res.status === 404) return false;

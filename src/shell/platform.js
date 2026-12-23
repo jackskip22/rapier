@@ -335,6 +335,12 @@ const RapierTabSlot = (function () {
 			return Object.keys(marks).map(Number).filter(function (n) { return n >= 1 && n < 1000 && marks[n] && marks[n].dirty === true && ok(n); })
 				.sort(function (a, b) { return (shown[a] || 0) - (shown[b] || 0) || a - b; });
 		};
+		var alone = typeof globalThis.__RAPIER_ANDROID_UPDATED === 'boolean';
+		var latest = function () {
+			var rows = marksNow();
+			return Object.keys(rows).map(Number).filter(function (n) { return n >= 1 && n < 1000 && rows[n]; })
+				.sort(function (a, b) { return (rows[b].at || 0) - (rows[a].at || 0); })[0] || 1;
+		};
 		var stamped = null;
 		var stamp = function (n, at) {
 			try {
@@ -348,7 +354,7 @@ const RapierTabSlot = (function () {
 		var choose = function (names, skip) {
 			unstamp();
 			var open = order(marksNow(), shownNow(), function (n) { return !taken(names, n) && !(skip && skip.indexOf(n) >= 0); });
-			if (!open.length) return lowest(names, skip);
+			if (!open.length) return alone ? latest() : lowest(names, skip);
 			stamp(open[0]);
 			return open[0];
 		};
@@ -417,6 +423,7 @@ const RapierTabSlot = (function () {
 				work.then(function () { if (timer) clearTimeout(timer); finish(); }, function () { if (timer) clearTimeout(timer); finish(); });
 			});
 		};
+		if (!(slot >= 1 && slot < 1000) && alone) slot = choose([]);
 		if (!(slot >= 1 && slot < 1000)) {
 			fresh = true;
 			if (locksLive) readyPromise = reserveFresh();
@@ -858,8 +865,16 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		}});
 		try {
 			window.dispatchEvent(new CustomEvent('rapier:checkpoint-requested', {detail: collect}));
-			var beside = document.getElementById('rapier-notes-beside')?.contentWindow;
-			if (beside && beside !== window) beside.dispatchEvent(new beside.CustomEvent('rapier:checkpoint-requested', {detail: collect}));
+			if (!pending.length) pending.push(Promise.resolve(false));
+			var frame = typeof document.getElementById === 'function' ? document.getElementById('rapier-notes-beside') : null;
+			if (frame) {
+				var beside = frame.contentWindow, before = pending.length;
+				if (!beside || beside === window) pending.push(Promise.resolve(false));
+				else {
+					beside.dispatchEvent(new beside.CustomEvent('rapier:checkpoint-requested', {detail: collect}));
+					if (pending.length === before) pending.push(Promise.resolve(false));
+				}
+			}
 		}
 		catch (_) { pending.push(Promise.resolve(false)); }
 		accepting = false;
@@ -3046,7 +3061,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	const _SR_EXTENSION = 'website.rapier/speedracer';
 	const _SR_REQUEST_TIMEOUT_MS = 120000;
 	const _srState = Object.seal({
-		origin: null, sequence: 0, pending: new Map(), calls: new Map(), tools: new Map(), granted: null, openLinks: false,
+		origin: null, sequence: 0, pending: new Map(), calls: new Map(), tools: new Map(), granted: null, openLinks: false, message: false, hostMessage: null,
 		preferences: Object.create(null), preferenceVersion: 0,
 		current: null, currentVersion: 0, recents: [], recentsVersion: 0,
 		recovery: null, recoveryVersion: 0, recoveryWriteUncertain: false,
@@ -3084,6 +3099,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		throw error;
 	}
 	if (hasSpeedracer) window.addEventListener('message', function (event) {
+		if (_srState.granted === false) return;
 		var message = event.data;
 		if (event.source !== window.parent || !message || message.jsonrpc !== '2.0') return;
 		if (_srState.origin === null) {
@@ -3102,11 +3118,33 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		waiter.reject(Object.assign(new Error(String(message.error.message || 'The speedracer host refused.')),
 			{ code: String(data.reason || 'failed'), version: data.version }));
 	});
+	function _srMessageText(params) {
+		var raw = params && Array.isArray(params.content) ? params.content : (params && params.content && typeof params.content === 'object' ? [params.content] : []);
+		var lines = [];
+		for (var i = 0; i < raw.length; i++) {
+			if (raw[i] && raw[i].type === 'text' && typeof raw[i].text === 'string' && raw[i].text.trim()) lines.push(raw[i].text.trim());
+		}
+		if (!lines.length && params && typeof params.text === 'string' && params.text.trim()) lines.push(params.text.trim());
+		return lines.join('\n');
+	}
 	async function _srServe(message) {
 		var params = message.params || {};
 		if (message.method === 'notifications/cancelled') {
 			var running = _srState.calls.get(params.requestId);
 			if (running) running.abort();
+			return;
+		}
+		if (message.method === 'ui/message') {
+			var text = _srMessageText(params);
+			if (!text) {
+				if (message.id != null) _srPost({ id: message.id, error: { code: -32602, message: 'Invalid params' } });
+				return;
+			}
+			var meta = params._meta && params._meta[_SR_EXTENSION] || {};
+			var detail = { text: text, agent: typeof meta.agent === 'string' ? meta.agent.slice(0, 96) : '' };
+			_srState.hostMessage = detail;
+			try { window.dispatchEvent(new CustomEvent('rapier:host-message', { detail: detail })); } catch (_) {}
+			if (message.id != null) _srPost({ id: message.id, result: {} });
 			return;
 		}
 		if (message.id == null) return;
@@ -3350,6 +3388,11 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		return { text: read.text, bom: read.bom, encoding: read.encoding, name: name, handle: String(file.id), generation: String(file.version),
 			documentAuthority: String(record.documentAuthority || '').trim(), transient: false };
 	}
+	function _srDenyHandshake() {
+		_srState.granted = false;
+		_srState.pending.forEach(function (waiter) { clearTimeout(waiter.timeout); });
+		_srState.pending.clear();
+	}
 	async function _srInitialise() {
 		var initTimeout = null;
 		var answer = await Promise.race([_srRequest('ui/initialize', {
@@ -3357,19 +3400,18 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			appInfo: { name: 'rapier', version: String(document.querySelector('meta[name="rapier-version"]')?.content || '') },
 			appCapabilities: { tools: { listChanged: true }, extensions: { [_SR_EXTENSION]: {} } },
 		}).finally(function () { clearTimeout(initTimeout); }), new Promise(function (resolve) { initTimeout = setTimeout(resolve, 10000); })]).catch(function (error) {
-			_srState.granted = false;
+			_srDenyHandshake();
 			throw error;
 		});
 		var host = answer && answer.hostCapabilities || {};
 		var granted = host.extensions && host.extensions[_SR_EXTENSION];
 		if (!granted || !granted.store || !granted.files) {
-			_srState.granted = false;
-			_srState.pending.forEach(function (waiter) { clearTimeout(waiter.timeout); });
-			_srState.pending.clear();
+			_srDenyHandshake();
 			throw new Error('rapier needs the person\'s store and files from its speedracer host.');
 		}
 		_srState.granted = granted;
 		_srState.openLinks = !!host.openLinks;
+		_srState.message = !!(host.message && typeof host.message === 'object');
 		_srPost({ method: 'ui/notifications/initialized', params: {} });
 		var records = await Promise.all(['preferences', 'document', 'recents', 'recovery'].map(function (key) {
 			return _srCall('store', 'get', { key: key });
@@ -3474,17 +3516,29 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	}
 
 	function _srSwitchable(primary, makeFallback, handshakeFailed) {
-		var active = primary;
+		var active = primary, switched = null;
+		function fallback() {
+			if (active === primary) active = makeFallback();
+			return active;
+		}
 		function ready() {
+			if (switched) return switched;
 			return primary.ready().then(null, function (error) {
 				if (!handshakeFailed()) throw error;
-				active = makeFallback();
-				return typeof active.ready === 'function' ? active.ready() : null;
+				var next = fallback();
+				return switched || (switched = Promise.resolve(typeof next.ready === 'function' ? next.ready() : null));
 			});
 		}
 		return new Proxy({}, {
-			get: function (_, key) { return key === 'ready' ? ready : Reflect.get(active, key, active); },
-			has: function (_, key) { return key in active; },
+			get: function (_, key) {
+				if (key === 'ready') return ready;
+				var target = active === primary && handshakeFailed() ? fallback() : active;
+				return Reflect.get(target, key, target);
+			},
+			has: function (_, key) {
+				var target = active === primary && handshakeFailed() ? fallback() : active;
+				return key in target;
+			},
 		});
 	}
 
@@ -3585,13 +3639,26 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				});
 				return _srState.recoveryChain;
 			},
+			get canMessageAgent() { return _srState.granted !== false && _srState.message === true; },
+			sendAgentMessage: async function (text) {
+				if (!(await _srHandshake()) || !_srState.message) return { outcome: 'refused', reason: 'message_unavailable' };
+				var body = String(text || '').trim();
+				if (!body) return { outcome: 'refused', reason: 'message_unavailable' };
+				var result = await _srRequest('ui/message', { role: 'user', content: [{ type: 'text', text: body }] });
+				return result && result.isError === true ? { outcome: 'refused', reason: 'message_unavailable' } : { outcome: 'ok' };
+			},
+			takeAgentMessage: function () {
+				var next = _srState.hostMessage;
+				_srState.hostMessage = null;
+				return next;
+			},
 			externalOpen: async function (url) {
-				await _srReady;
+				if (!(await _srHandshake())) return false;
 				if (!_srState.openLinks) return false;
 				await _srRequest('ui/open-link', { url: String(url || '') });
 				return true;
 			},
-			hasPendingBootDocument: function () { return !!(_srState.current || _srState.recovery); },
+			hasPendingBootDocument: function () { return _srState.granted === null || !!(_srState.current || _srState.recovery); },
 			finishBoot: function () {},
 			clearDocumentIntake: function () {},
 			getRecentFiles: function () {
@@ -3626,7 +3693,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		}
 	}
 
-	const _rapierKeptRuntime = Object.seal({ bindings: new Map(), dirty: false, timer: 0, saving: false, saveTask: null, stored: true, held: false, told: false, watching: false });
+	const _rapierKeptRuntime = Object.seal({ bindings: new Map(), dirty: false, timer: 0, saving: false, saveTask: null, stored: true, held: false, told: false, watching: false, owner: null, episode: 0 });
 	function _rapierKeep() {
 		if (globalThis.RapierBenchSession?.active === true) return null;
 		var keep = globalThis.RapierNotesKeep;
@@ -3682,10 +3749,16 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	}
 	function _rapierKeptUnbind(authority) {
 		var id = String(authority || '').trim();
-		if (id) { _rapierKeptRuntime.bindings.set(id, null); _rapierKeptStore(id, null); return; }
+		if (!id || _rapierKeptRuntime.owner && _rapierKeptRuntime.owner.authority === id) {
+			_rapierKeptRuntime.held = false;
+			_rapierKeptRuntime.told = false;
+			_rapierKeptRuntime.episode = (_rapierKeptRuntime.episode || 0) + 1;
+		}
+		if (id) { _rapierKeptRuntime.bindings.set(id, null); _rapierKeptStore(id, null); _rapierKeptAutosave(); return; }
 		_rapierKeptRuntime.bindings.clear();
 		_rapierKeptRuntime.stored = false;
 		_rapierKeptStore('', null);
+		_rapierKeptAutosave();
 	}
 	function _rapierKeptResume() {
 		if (!_rapierKeptRuntime.held) return;
@@ -3696,6 +3769,19 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		if (_rapierKeptRuntime.watching) return;
 		_rapierKeptRuntime.watching = true;
 		addEventListener('rapier:kept-edited', _rapierKeptResume);
+		addEventListener('rapier:checkpoint-requested', function (event) {
+			if (event?.detail?.checkpoint !== 0 || typeof event.detail.waitUntil !== 'function') return;
+			if (!_rapierKeptAutosaves(_engineDocumentAuthority())) return;
+			if (_rapierKeptRuntime.saveTask) {
+				var task = _rapierKeptRuntime.saveTask;
+				event.detail.waitUntil(task.then(function () {
+					return !_rapierKeptRuntime.dirty && !_rapierKeptRuntime.held;
+				}, function () { return false; }));
+				return;
+			}
+			if (_rapierKeptRuntime.dirty || _rapierKeptRuntime.held || _rapierKeptRuntime.saving)
+				event.detail.waitUntil(Promise.resolve(false));
+		});
 		document.addEventListener('visibilitychange', function () {
 			if (document.visibilityState === 'visible') _rapierKeptResume();
 		});
@@ -3718,12 +3804,14 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			var read = globalThis.RapierKeptSave && globalThis.RapierKeptSave.owner;
 			var owner = typeof read === 'function' ? read() : null;
 			if (!owner || typeof owner.authority !== 'string' || !owner.authority) return null;
-			return {authority: owner.authority};
+			return {authority: owner.authority, epoch: owner.epoch, loadToken: owner.loadToken};
 		} catch (_) { return null; }
 	}
-	function _rapierKeptOwns(started) {
+	function _rapierKeptOwns(started, episode) {
 		var now = _rapierKeptOwner();
-		return !!started && !!now && now.authority === started.authority;
+		if (!started || !now || now.authority !== started.authority || now.epoch !== started.epoch || now.loadToken !== started.loadToken)
+			return false;
+		return episode === undefined || (_rapierKeptRuntime.episode || 0) === episode && _rapierKeptRuntime.dirty === true && _rapierKeptAutosaves(started.authority);
 	}
 	function _rapierKeptAutosaves(authority) {
 		var bound = _rapierKeptBinding(authority);
@@ -3735,26 +3823,45 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	}
 	function _rapierKeptAutosave() {
 		_rapierKeptWatch();
-		if (_rapierKeptRuntime.held || !_rapierKeptRuntime.dirty || !_rapierKeptAutosaves(_engineDocumentAuthority())) { clearInterval(_rapierKeptRuntime.timer); _rapierKeptRuntime.timer = 0; return; }
+		var current = _rapierKeptOwner(), authority = _engineDocumentAuthority();
+		var active = current || (authority ? {authority: authority, epoch: undefined, loadToken: undefined} : null);
+		var prev = _rapierKeptRuntime.owner;
+		if (!prev || !active || prev.authority !== active.authority || prev.epoch !== active.epoch || prev.loadToken !== active.loadToken) {
+			_rapierKeptRuntime.owner = active;
+			_rapierKeptRuntime.held = false;
+			_rapierKeptRuntime.told = false;
+			_rapierKeptRuntime.episode = (_rapierKeptRuntime.episode || 0) + 1;
+		}
+		if (_rapierKeptRuntime.held || !_rapierKeptRuntime.dirty || !_rapierKeptAutosaves(authority)) { clearInterval(_rapierKeptRuntime.timer); _rapierKeptRuntime.timer = 0; return; }
 		if (_rapierKeptRuntime.timer) return;
 		_rapierKeptRuntime.timer = setInterval(function () {
-			var authority = _engineDocumentAuthority();
-			if (!_rapierKeptAutosaves(authority) || !_rapierKeptRuntime.dirty || _rapierKeptRuntime.held) { _rapierKeptAutosave(); return; }
+			var tickAuthority = _engineDocumentAuthority();
+			if (!_rapierKeptAutosaves(tickAuthority) || !_rapierKeptRuntime.dirty || _rapierKeptRuntime.held) { _rapierKeptAutosave(); return; }
 			if (_rapierKeptRuntime.saving || _nativeCloseRuntime.active) return;
+			var started = _rapierKeptOwner();
+			if (!started || started.authority !== String(tickAuthority)) { _rapierKeptAutosave(); return; }
+			if (!_rapierKeptRuntime.owner || _rapierKeptRuntime.owner.authority !== started.authority || _rapierKeptRuntime.owner.epoch !== started.epoch || _rapierKeptRuntime.owner.loadToken !== started.loadToken) {
+				_rapierKeptRuntime.owner = started;
+				_rapierKeptRuntime.held = false;
+				_rapierKeptRuntime.told = false;
+				_rapierKeptRuntime.episode = (_rapierKeptRuntime.episode || 0) + 1;
+			}
+			var episode = _rapierKeptRuntime.episode || 0;
 			_rapierKeptRuntime.saving = true;
-			var started = null;
 			var saving = Promise.resolve().then(function () {
 				var keptSave = globalThis.RapierKeptSave, save = keptSave && keptSave.save;
-				started = _rapierKeptOwner();
-				if (typeof save !== 'function' || !started || started.authority !== String(authority))
+				if (typeof save !== 'function' || !_rapierKeptOwns(started, episode))
 					return {status: 'superseded', saved: false};
 				return save({quiet: true, returnReceipt: true});
 			}).then(function (result) {
 				if (!_rapierKeptOwns(started)) return;
-				if (result === true || result && result.saved === true) { _rapierKeptRuntime.told = false; return; }
-				if (_rapierKeptTerminal(result)) _rapierKeptFail(result);
+				if (result === true || result && result.saved === true) {
+					if ((_rapierKeptRuntime.episode || 0) === episode) _rapierKeptRuntime.told = false;
+					return;
+				}
+				if (_rapierKeptOwns(started, episode) && _rapierKeptTerminal(result)) _rapierKeptFail(result);
 			}).catch(function () {
-				if (_rapierKeptOwns(started)) _rapierKeptFail();
+				if (_rapierKeptOwns(started, episode)) _rapierKeptFail();
 			}).finally(function () {
 				if (_rapierKeptRuntime.saveTask === saving) { _rapierKeptRuntime.saveTask = null; _rapierKeptRuntime.saving = false; }
 			});
@@ -3809,7 +3916,11 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			},
 			publishDirty: function (value) {
 				var dirty = value === true;
-				if (!dirty) { _rapierKeptRuntime.held = false; _rapierKeptRuntime.told = false; }
+				if (!dirty) {
+					_rapierKeptRuntime.held = false;
+					_rapierKeptRuntime.told = false;
+					_rapierKeptRuntime.episode = (_rapierKeptRuntime.episode || 0) + 1;
+				}
 				_rapierKeptRuntime.dirty = dirty;
 				_rapierKeptAutosave();
 				if (raw.publishDirty) return raw.publishDirty(value);
@@ -4025,6 +4136,9 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			get part() { return method('partEnsure'); },
 		});
 		var host = Object.freeze({
+			get canMessageAgent() { return raw.canMessageAgent === true; },
+			get sendAgentMessage() { return method('sendAgentMessage'); },
+			get takeAgentMessage() { return method('takeAgentMessage'); },
 			get canShare() { return raw.canShare === true; },
 			get defersBrowserPrintCleanup() { return raw.defersBrowserPrintCleanup === true; },
 			get clipboardWrite() { return method('clipboardWrite'); },
@@ -4044,6 +4158,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			get lockedNoteCards() { return method('lockedNoteCards'); },
 			get openLockedNote() { return method('openLockedNote'); },
 			get notesBackup() { return method('notesBackup'); },
+			get noteDrafts() { return raw.noteDrafts || null; },
 			get shareInbox() { return method('shareInbox'); },
 			get readShared() { return method('readShared'); },
 			get openAttachment() { return method('openAttachment'); },
@@ -4156,7 +4271,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	}
 
 	function _webProSite() {
-		if (hasNative || hasSpeedracer) return false;
+		if (hasNative || (hasSpeedracer && _srState.granted !== false)) return false;
 		if (globalThis.RapierBenchRoute === true || globalThis.RapierBenchSession?.active === true) return false;
 		if (globalThis.RAPIER_APPS_HOST === true || typeof globalThis.RAPIER_PAIRED_DOCUMENT === 'string') return false;
 		try {
@@ -4494,7 +4609,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 					opened = true;
 					if (!Number.isSafeInteger(value.size) || value.size < 0 || value.size > 128 * 1048576) throw new Error('Recovery size was refused');
 					for (var offset = 0; offset < value.size;) {
-						var size = Math.min(32768, value.size - offset), part = await call('read.chunk', {id, offset, size});
+						var size = Math.min(49152, value.size - offset), part = await call('read.chunk', {id, offset, size});
 						if (!(part.bytes instanceof Uint8Array) || part.bytes.length !== size || part.offset !== offset) throw new Error('Recovery bytes were incomplete');
 						parts.push(part.bytes); offset += size;
 					}
@@ -4510,7 +4625,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 					await call('write.begin', {id, name, size: blob.size, digest: proof.digest,
 						...(Object.hasOwn(options, 'expectedDigest') ? {expectedDigest: options.expectedDigest} : {})});
 					for (var offset = 0; offset < blob.size;) {
-						var bytes = new Uint8Array(await blob.slice(offset, offset + 32768).arrayBuffer());
+						var bytes = new Uint8Array(await blob.slice(offset, offset + 49152).arrayBuffer());
 						var reply = await call('write.chunk', {id, offset, bytes}); offset += bytes.length;
 						if (reply.offset !== offset) throw new Error('Recovery did not keep the complete byte range');
 					}
@@ -4920,6 +5035,8 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			get notesStore() {
 				return _nativeCapability('notesStore') ? function (operation, args) { return _nativeHostCall(operation, args); } : null;
 			},
+			get noteDrafts() { return _nativeCapability('notesBackup') ? {put: (key, serial) => _nativeHostCall('notes.draft.put', {key, serial}),
+				back: () => _nativeHostCall('notes.draft.back', {})} : null; },
 			get notesBackup() {
 				return _nativeCapability('notesBackup') ? function (operation, args) {
 					if (!/^notes\.backup\.(?:pending|status|settings|settings\.get|complete|copy|read\.(?:begin|chunk|close))$/.test(operation)) throw new Error('Unknown Android backup operation');

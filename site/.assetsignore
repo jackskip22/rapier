@@ -50,6 +50,7 @@
 !/.well-known/
 !/.well-known/ai-catalog.json
 !/.well-known/mcp.json
+!/.well-known/mcp/server-card.json
 !/.well-known/mcp-registry-auth
 !/.well-known/assetlinks.json
 !/.well-known/microsoft-identity-association.json

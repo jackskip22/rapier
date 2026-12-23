@@ -2,7 +2,7 @@
 import {isTemplatePage, isPageBorderLayout} from '../spec/template-page.mjs';
 import {openArchive, createImportWork, ARCHIVE_LIMITS, crc32} from '../images/archive.mjs';
 import {zipStored, zipStoredAsync, zipStoredSize} from '../notes/zip-records.mjs';
-import {finish, finishAsync, cloneTree, encodeUtf8Steps, pause, check} from '../kit/render-work.mjs';
+import {finish, finishAsync, cloneTree, encodeUtf8Steps, pause, check, needFrameYield} from '../kit/render-work.mjs';
 import {formatLayout, parseLayout, decodeLayoutAttribute, indentLevel, textStyle as indentStyle, textLayout, wrapColumnFloor} from '../spec/md-layout.mjs';
 import {parseInkBody, normalizeFontFamily, fontFamilyCss, FONT_STACKS, typography} from '../spec/md-marks.mjs';
 import {readDocumentSettings, normalizeDocumentSpacing, documentSpacing, wordDocumentSettings, documentHeadingSize, DOCUMENT_LEADING, documentLanguage, languageTag} from '../spec/document-settings.mjs';
@@ -307,7 +307,25 @@ export async function prepareDocxTypography(root, canonical, {work, willTokens =
   const {protectInitial, apply: applyTypography, firstLineEnd} = globalThis.RapierTypography || fail('The Word export needs the page layout engine.', 'docx_typography');
   const authored = readDocumentSettings(canonical), settings = wordLayout ? wordDocumentSettings(authored) : authored, type = referenceType(settings);
   const page = wordPage(settings), width = (page.width - page.margins.left - page.margins.right) / 15;
-  const measure = root.cloneNode(true);
+  const allOriginals = Array.from(root.querySelectorAll('p'));
+  const sparse = allOriginals.length > 96;
+  const measure = sparse ? root.cloneNode(false) : root.cloneNode(true);
+  const sparseMap = new Map();
+  if (sparse) {
+    for (const paragraph of paragraphs) {
+      const pic = pictureCaps.get(paragraph);
+      if (pic && !sparseMap.has(pic.paragraph)) {
+        const clonedPic = pic.paragraph.cloneNode(true);
+        sparseMap.set(pic.paragraph, clonedPic);
+        measure.appendChild(clonedPic);
+      } else if (!pic && paragraph.previousElementSibling) {
+        measure.appendChild(paragraph.previousElementSibling.cloneNode(false));
+      }
+      const clonedPara = paragraph.cloneNode(true);
+      sparseMap.set(paragraph, clonedPara);
+      measure.appendChild(clonedPara);
+    }
+  }
   measure.classList.add('md-render');
   measure.setAttribute('aria-hidden', 'true'); measure.setAttribute('inert', '');
   measure.setAttribute('lang', documentLanguage(settings, view.navigator?.language));
@@ -318,8 +336,8 @@ export async function prepareDocxTypography(root, canonical, {work, willTokens =
   measure.style.setProperty('--md-line', type.line * 4 / 3 + 'px');
   const bodyFont = settings.mainfont?.css || settings.sansfont?.css;
   if (bodyFont) measure.style.setProperty('--md-font-sans', bodyFont);
-  const measured = Array.from(measure.querySelectorAll('p'));
-  const originals = Array.from(root.querySelectorAll('p'));
+  const measured = sparse ? null : Array.from(measure.querySelectorAll('p'));
+  const originals = sparse ? null : allOriginals;
   const context = document.createElement('canvas').getContext('2d');
   document.body.appendChild(measure);
   try {
@@ -334,7 +352,8 @@ export async function prepareDocxTypography(root, canonical, {work, willTokens =
     if (document.fonts) await document.fonts.ready;
     for (const paragraph of paragraphs) {
       check(work);
-      const target = measured[originals.indexOf(paragraph)], layout = parseLayout(decodeLayoutAttribute(paragraph.getAttribute('data-md-layout'))) || {};
+      if (work && needFrameYield(4)) await pause(work);
+      const target = sparse ? sparseMap.get(paragraph) : measured[originals.indexOf(paragraph)], layout = parseLayout(decodeLayoutAttribute(paragraph.getAttribute('data-md-layout'))) || {};
       protectInitial(target);
       const initial = initialRange(target), sourceText = target.textContent || '';
       let initialNode = target;
@@ -350,7 +369,7 @@ export async function prepareDocxTypography(root, canonical, {work, willTokens =
       const face = view.getComputedStyle(initialNode).fontFamily;
       const picture = pictureCaps.get(paragraph);
       if (picture) {
-        const pictureParagraph = measured[originals.indexOf(picture.paragraph)], image = pictureParagraph.querySelector('img');
+        const pictureParagraph = sparse ? sparseMap.get(picture.paragraph) : measured[originals.indexOf(picture.paragraph)], image = pictureParagraph.querySelector('img');
         if (typeof image.decode === 'function') await image.decode().catch(() => {});
         const style = view.getComputedStyle(initialNode);
         let cap = .7, ascent = .8, descent = .2;
@@ -5460,11 +5479,11 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
   if (carriedWord?.record?.style) admitWordStyle(carriedWord.record.style);
   const equations = [];
   const encodeXml = text => work ? finishAsync(encodeUtf8Steps(text), work) : xmlBytes(text);
-  let yieldedAt = performance.now(), emitted = 0;
+  let emitted = 0;
   const tick = async () => {
     check(work);
-    if (performance.now() - yieldedAt < 8) return;
-    await pause(work); yieldedAt = performance.now();
+    if (!needFrameYield(4)) return;
+    await pause(work);
   };
   const model = input && typeof input === 'object' && Array.isArray(input.blocks) ? input : docxBlocksFromDom(input);
   const projection = docxRoots.get(model);
@@ -5480,13 +5499,15 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
   const fonts = await writeDocxFonts(canonical, {check: () => check(work)});
   const authoredFamilies = new Set(fonts.map(font => font.family.toLowerCase()));
   const baseFamilies = new Map();
+  const deferBaseFontObfuscation = !!(work && typeof globalThis._rapierExportWorkerCall === 'function' && !native && !finalParts && !carriedWord?.record?.style && !comparison && !(typeof canonical === 'string' && wordReview(canonical).changes.length));
   for (const [index, font] of DOCX_FONTS.entries()) {
     if (authoredFamilies.has(font.family.toLowerCase())) continue;
+    await tick();
     const digits = font.sha256.slice(0, 32).toUpperCase();
     const key = '{' + digits.slice(0, 8) + '-' + digits.slice(8, 12) + '-' + digits.slice(12, 16) + '-' + digits.slice(16, 20) + '-' + digits.slice(20) + '}';
     const bytes = font.read();
     const resource = {id: 'rIdBaseFont' + index, name: 'base-font' + index + '.odttf', key,
-      bytes: obfuscateDocxFont(bytes, key), subsetted: false};
+      bytes: deferBaseFontObfuscation ? bytes : obfuscateDocxFont(bytes, key), obfuscateKey: deferBaseFontObfuscation ? key : null, subsetted: false};
     const family = baseFamilies.get(font.family) || {family: font.family, embeddings: []};
     family.embeddings.push({slot: font.style, resource}); baseFamilies.set(font.family, family);
   }
@@ -5787,35 +5808,51 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
     parts.at(-1).close = (parts.at(-1).close || '') + '</w:sdtContent></w:sdt>';
     return parts;
   };
-  const writeBlocks = (parts, inCell = false, firstGap = false) => {
+  function* writeBlocksSteps(parts, inCell = false, firstGap = false) {
     const wrapped = (part, inner) => (part.open || '') + inner + (part.close || '');
-    if (!settings) return parts.map(part => wrapped(part, part.xml ?? paragraphXml(part))).join('');
-    const visible = parts.filter(part => !part.transparent);
-    let index = 0, xml = '';
-    for (const part of parts) {
+    if (!settings) {
+      const pieces = [];
+      for (let i = 0; i < parts.length; i++) {
+        if ((i & 15) === 15) yield;
+        const part = parts[i];
+        pieces.push(wrapped(part, part.xml ?? paragraphXml(part)));
+      }
+      return pieces.join('');
+    }
+    const visible = [];
+    for (let i = 0; i < parts.length; i++) {
+      if ((i & 63) === 63) yield;
+      if (!parts[i].transparent) visible.push(parts[i]);
+    }
+    let index = 0;
+    const pieces = [];
+    for (let i = 0; i < parts.length; i++) {
+      if ((i & 15) === 15) yield;
+      const part = parts[i];
       if (part.transparent) {
-        xml += wrapped(part, paragraphXml(part, {...part.props, before: 0, after: 0, line: 0, lineRule: 'exact'}));
+        pieces.push(wrapped(part, paragraphXml(part, {...part.props, before: 0, after: 0, line: 0, lineRule: 'exact'})));
         continue;
       }
       const previous = visible[index - 1], next = visible[++index];
       if (part.break) {
-        xml += wrapped(part, paragraphXml(part, {...part.props, before: 0, after: 0}));
+        pieces.push(wrapped(part, paragraphXml(part, {...part.props, before: 0, after: 0})));
         continue;
       }
       const before = previous?.break ? part.before || 0 : previous ? boundary(previous, part)
         : firstGap ? part.before || 0 : part.ownBefore ?? 0;
       const after = next?.xml ? boundary(part, next) : next ? 0 : inCell ? part.ownAfter ?? 0 : part.after || 0;
       if (part.xml) {
-        if (previous?.xml) xml += tableSpacing(before);
-        xml += wrapped(part, part.xml);
-        if (!next && !inCell && after) xml += tableSpacing(after);
+        if (previous?.xml) pieces.push(tableSpacing(before));
+        pieces.push(wrapped(part, part.xml));
+        if (!next && !inCell && after) pieces.push(tableSpacing(after));
         continue;
       }
       const level = /^Heading([1-6])$/.exec(part.props.styleId || '');
-      xml += wrapped(part, paragraphXml(part, {...part.props, before, after, keepNext: !!level || !!part.props.keepNext}));
+      pieces.push(wrapped(part, paragraphXml(part, {...part.props, before, after, keepNext: !!level || !!part.props.keepNext})));
     }
-    return xml;
-  };
+    return pieces.join('');
+  }
+  const writeBlocks = (parts, inCell = false, firstGap = false) => finish(writeBlocksSteps(parts, inCell, firstGap));
   const emitBlocks = async (blocks, inset = 0, targets = navigation, availableWidth = contentWidthEmu, decoration = null, tableCell = false) => {
    const bodyParts = [], groups = [];
    const inheritedProps = props => ({...decoration, ...props,
@@ -6123,6 +6160,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       align: jcOf(block.layout), ind: paragraphInd(block.layout), direction: block.direction, ...typography(block.layout)}, !tableCell));
    }
    if (settings) for (let index = 0; index < groups.length; index++) {
+     if ((index & 31) === 31) await tick();
      const {block, start} = groups[index], end = groups[index + 1]?.start ?? bodyParts.length;
      const parts = bodyParts.slice(start, end);
      if (!parts.length) continue;
@@ -6151,8 +6189,11 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
    }
    return bodyParts.length ? bodyParts : [paragraphPart('')];
   };
-  const bodyXml = writeBlocks(await emitBlocks(blocks)) + comments.filter(comment => !comment.attached)
+  const emittedBodyParts = await emitBlocks(blocks);
+  await tick();
+  const bodyXml = (work ? await finishAsync(writeBlocksSteps(emittedBodyParts), work) : writeBlocks(emittedBodyParts)) + comments.filter(comment => !comment.attached)
     .map(comment => pXml('<w:r><w:commentReference w:id="' + comment.id + '"/></w:r>')).join('');
+  await tick();
   const commentXml = [], commentExXml = [];
   let nextComment = comments.length, nextBookmark = navigation.nextId;
   for (const comment of comments) {
@@ -6197,11 +6238,13 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       '<pic:blipFill>' + blip + '<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>' +
       '</wp:anchor></w:drawing></w:r></w:p></w:hdr>';
   }
+  await tick();
   const sectPr = sectionPropertiesXml(settings, footerId, headerId);
   const documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
     '<w:document xmlns:w="' + NS.w[0] + '" xmlns:r="' + NS.r[0] + '" xmlns:a="' + NS.a[0] +
     '" xmlns:wp="' + NS.wp[0] + '" xmlns:pic="' + NS.pic[0] + '">\n<w:body>' +
     bodyXml + sectPr + '</w:body></w:document>';
+  await tick();
 
   const type = referenceType(settings);
   const headingFace = settings?.sansfont?.word || (bodyFace === 'Geist' ? bodyFace : null);
@@ -6265,6 +6308,112 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       '" Target="' + escape(row.target) + '"' + (row.external ? ' TargetMode="External"' : '') + '/>').join('') +
     '</Relationships>';
 
+  if (deferBaseFontObfuscation) {
+    await tick();
+    const finalDocXml = typeof rewriteDocument === 'function' ? rewriteDocument(documentXml) : null;
+    await tick();
+    const fontResources = fonts.length ? [...new Map(fonts.flatMap(font => font.embeddings.map(({resource}) => [resource.id, resource]))).values()] : [];
+    const hasNamedAscii = needle => documentXml.includes(needle) || stylesXml.includes(needle) || (footnoteXml ? footnoteXml.includes(needle) : false) || (endnoteXml ? endnoteXml.includes(needle) : false);
+    const portable = [['Georgia', 'roman', 'variable'], ['Courier New', 'modern', 'fixed'], ['Segoe Print', 'script', 'variable']]
+      .filter(([family]) => hasNamedAscii(' w:ascii="' + family + '"') && !fonts.some(font => font.family === family));
+    const fontTableXml = fonts.length ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:fonts xmlns:w="' + NS.w[0] + '" xmlns:r="' + NS.r[0] + '">' +
+      fonts.map(font => '<w:font w:name="' + escape(font.family) + '">' + font.embeddings.map(({slot, resource}) =>
+        '<w:embed' + slot + ' r:id="' + resource.id + '" w:fontKey="' + resource.key + '"' + (resource.subsetted ? ' w:subsetted="true"' : '') + '/>').join('') + '</w:font>').join('') +
+      portable.map(([family, kind, pitch]) => '<w:font w:name="' + family + '"><w:family w:val="' + kind + '"/><w:pitch w:val="' + pitch + '"/></w:font>').join('') + '</w:fonts>' : null;
+    const fontTableRelsXml = fonts.length ? relXml(fontResources.map(resource => ({id: resource.id, type: 'font', target: 'fonts/' + resource.name}))) : null;
+    const settingsXml = fonts.length || hyphenation ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:settings xmlns:w="' + NS.w[0] + '">' +
+      (fonts.length ? '<w:embedTrueTypeFonts/><w:saveSubsetFonts/>' : '') +
+      (hyphenation ? '<w:autoHyphenation/><w:consecutiveHyphenLimit w:val="2"/><w:hyphenationZone w:val="0"/><w:doNotHyphenateCaps/>' : '') +
+      '</w:settings>' : null;
+    const baseMainRels = [
+      {id: stylesRid, type: 'styles', target: 'styles.xml'},
+      {id: numberingRid, type: 'numbering', target: 'numbering.xml'},
+      ...(fonts.length ? [{id: fontTableRid, type: 'fontTable', target: 'fontTable.xml'}] : []),
+      ...(fonts.length || hyphenation ? [{id: settingsRid || nextRid(), type: 'settings', target: 'settings.xml'}] : []),
+      ...(footnoteXml ? [{id: footnotesRid, type: 'footnotes', target: 'footnotes.xml'}] : []),
+      ...(endnoteXml ? [{id: nextRid(), type: 'endnotes', target: 'endnotes.xml'}] : []),
+      ...(headerId ? [{id: headerId, type: 'header', target: 'header1.xml'}] : []),
+      ...(footerId ? [{id: footerId, type: 'footer', target: 'footer1.xml'}] : []),
+      ...(commentsXml ? [{id: nextRid(), type: 'comments', target: 'comments.xml'},
+        {id: nextRid(), type: 'http://schemas.microsoft.com/office/2011/relationships/commentsExtended', target: 'commentsExtended.xml'}] : []),
+    ];
+    const recoveryRelId = nextRid();
+    const mainRelsWithoutRecovery = relXml([...baseMainRels, ...rels]);
+    const mainRelsWithRecovery = relXml([...baseMainRels, {id: recoveryRelId, type: 'customXml', target: '../customXml/item1.xml'}, ...rels]);
+    const types = ['png', 'jpeg', 'svg', 'gif'].filter(ext => media.some(row => row.name.endsWith('.' + ext)));
+    const defaultType = (extension, mime) => '<Default Extension="' + extension + '" ContentType="' + mime + '"/>';
+    const defaults = defaultType('rels', 'application/vnd.openxmlformats-package.relationships+xml') +
+      defaultType('xml', 'application/xml') + (fonts.length ? defaultType('odttf', DOCX_FONT_TYPE) : '') +
+      types.map(t => defaultType(t, 'image/' + (t === 'svg' ? 'svg+xml' : t))).join('');
+    const wordOverride = (name, kind = name) => '<Override PartName="/word/' + name + '.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.' + kind + '+xml"/>';
+    const overrides = [wordOverride('document', 'document.main'), wordOverride('styles'), wordOverride('numbering')];
+    for (const [kind, xml] of [['footnotes', footnoteXml], ['endnotes', endnoteXml]]) if (xml) overrides.push(wordOverride(kind));
+    if (fonts.length) overrides.push(wordOverride('fontTable'));
+    if (fonts.length || hyphenation) overrides.push(wordOverride('settings'));
+    if (headerId) overrides.push(wordOverride('header1', 'header'));
+    if (footerId) overrides.push(wordOverride('footer1', 'footer'));
+    if (commentsXml) overrides.push(wordOverride('comments'), wordOverride('commentsExtended'));
+    const coreXml = corePropertiesXml(settings);
+    if (coreXml) overrides.push('<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>');
+    overrides.push('<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>');
+    if (carrySource) overrides.push('<Override PartName="/' + DOCX_SOURCE.path + '" ContentType="' + DOCX_SOURCE.type + '"/>');
+    const contentTypesWithoutRecovery = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="' + NS.ct[0] + '">' + defaults + overrides.join('') + '</Types>';
+    const contentTypesWithRecovery = contentTypesWithoutRecovery.replace('</Types>', '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/><Override PartName="/customXml/itemProps1.xml" ContentType="application/vnd.openxmlformats-officedocument.customXmlProperties+xml"/></Types>');
+    const basePkgRel = relXml([{id: 'rIdDoc', type: 'officeDocument', target: 'word/document.xml'}]);
+    const pkgExtra = (coreXml ? '<Relationship Id="rIdCore" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' : '') +
+      '<Relationship Id="rIdApp" Type="' + NS.r[0] + '/extended-properties" Target="docProps/app.xml"/>' +
+      (carrySource ? '<Relationship Id="rIdRapierSource" Type="' + DOCX_SOURCE.relationship + '" Target="' + DOCX_SOURCE.path + '"/>' : '');
+    const packageRelsWithoutRecovery = basePkgRel.replace('</Relationships>', pkgExtra + '</Relationships>');
+    const packageRelsWithRecovery = basePkgRel.replace('</Relationships>', pkgExtra + '<Relationship Id="rIdRapierMarkdown" Type="' + NS.r[0] + '/custom-properties" Target="docProps/custom.xml"/></Relationships>');
+    const noteExtras = [];
+    for (const [kind, xml] of [['footnotes', footnoteXml], ['endnotes', endnoteXml]]) {
+      if (!xml) continue;
+      const used = new Set([...xml.matchAll(/\br:(?:id|embed)="([^"]+)"/g)].map(match => match[1]));
+      const noteRels = rels.filter(row => used.has(row.id));
+      noteExtras.push({kind, xml, relsXml: noteRels.length ? relXml(noteRels) : null});
+    }
+    const headerRelsXml = headerId ? relXml(rels.filter(row => new Set([...headerXml.matchAll(/\br:(?:id|embed)="([^"]+)"/g)].map(m => m[1])).has(row.id))) : null;
+    const commentRelsList = commentsXml ? rels.filter(row => new Set([...commentsXml.matchAll(/\br:(?:id|embed)="([^"]+)"/g)].map(m => m[1])).has(row.id)) : [];
+    const commentRelsXml = commentRelsList.length ? relXml(commentRelsList) : null;
+    const appXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="' + NS.r[0].replace('relationships', 'extended-properties') + '"><Application>Rapier</Application></Properties>';
+    const itemPropsXml = '<?xml version="1.0" encoding="UTF-8"?><ds:datastoreItem ds:itemID="{269337D1-9D12-4B7F-AD04-DDBBD639D277}" xmlns:ds="' + NS.r[0].replace('relationships', 'customXml') + '"><ds:schemaRefs><ds:schemaRef ds:uri="' + NS.rapier[0] + '"/></ds:schemaRefs></ds:datastoreItem>';
+    const itemRelsXml = relXml([{id: 'rIdProps', type: 'customXmlProps', target: 'itemProps1.xml'}]);
+    await tick();
+    const fontFiles = [];
+    for (const r of fontResources) {
+      await tick();
+      fontFiles.push({name: 'word/fonts/' + r.name, bytes: new Uint8Array(r.bytes), obfuscateKey: r.obfuscateKey || null});
+    }
+    const mediaFiles = [];
+    for (const row of media) {
+      await tick();
+      mediaFiles.push({name: 'word/media/' + row.name, bytes: new Uint8Array(row.bytes)});
+    }
+    await tick();
+    const packedOut = await globalThis._rapierExportWorkerCall('docx-pack', {
+      carrySource, bom: bom === true, equations,
+      nsRapier: NS.rapier[0], nsCustom: NS.custom[0], nsVt: NS.vt[0],
+      docxSourcePath: DOCX_SOURCE.path,
+      limits: {xmlBytes: DOCX_LIMITS.xmlBytes, totalXmlBytes: DOCX_LIMITS.totalXmlBytes, recoveryBytes: DOCX_LIMITS.recoveryBytes, archiveBytes: ARCHIVE_LIMITS.bytes},
+      documentXml, finalDocXml, stylesXml, numberingXml,
+      fontTableXml, fontTableRelsXml,
+      fontFiles,
+      settingsXml, noteExtras,
+      headerXml: headerId ? headerXml : null, headerRelsXml,
+      footerXml: footerId ? pageNumberFooterXml() : null,
+      commentsXml, commentsExtendedXml, commentRelsXml,
+      coreXml, appXml, itemPropsXml, itemRelsXml,
+      contentTypesWithoutRecovery, contentTypesWithRecovery,
+      packageRelsWithoutRecovery, packageRelsWithRecovery,
+      mainRelsWithoutRecovery, mainRelsWithRecovery,
+      media: mediaFiles,
+    }, [], work, carrySource ? canonical : '');
+    if (packedOut.errorCode) return fail(packedOut.errorMessage, packedOut.errorCode);
+    await pause(work, .94);
+    const complete = await zipStoredAsync(packedOut.entries.map(entry => ({...entry, modified: 0})), {utf8Flag: false, work});
+    if (complete.length > ARCHIVE_LIMITS.bytes) return fail('DOCX exceeds 128 MiB.');
+    return complete;
+  }
   let recovery = null;
   if (carrySource && !native) {
     try { recovery = await wordRecoveryRecord((bom ? '\uFEFF' : '') + canonical, work, equations); }

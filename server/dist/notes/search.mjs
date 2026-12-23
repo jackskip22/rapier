@@ -92,12 +92,43 @@ export function projectSearchBytes(input, {file = '', parser, decode = bytes => 
 const WEIGHT = {title: 8, headings: 4, tags: 3, body: 1, pictures: 1}, FIELDS = ['title', 'headings', 'tags', 'body'];
 const PICTURE_FIELDS = [...FIELDS, 'pictures'];
 const fieldsOf = (bag, pictures = true) => pictures && bag.pictures ? PICTURE_FIELDS : FIELDS;
+const FIELD_BIT = {title: 16, headings: 8, tags: 4, body: 2, pictures: 1};
+const postingFields = new WeakMap();
 const vocabularies = new WeakMap();
+const vocabByLength = new WeakMap();
 const wordRanks = new Map([1, 0.5, 0.25].map(weight => [weight, Object.fromEntries(PICTURE_FIELDS.map(field => [field, {field, weight, score: WEIGHT[field] * weight}]))]));
+function fieldMaskOf(inner) {
+	let mask = postingFields.get(inner);
+	if (mask !== undefined) return mask;
+	mask = 0;
+	for (const counts of inner.values()) {
+		if (counts.title) mask |= 16;
+		if (counts.headings) mask |= 8;
+		if (counts.tags) mask |= 4;
+		if (counts.body) mask |= 2;
+		if (counts.pictures) mask |= 1;
+		if (mask === 31) break;
+	}
+	postingFields.set(inner, mask);
+	return mask;
+}
 function vocabulary(postings) {
 	let words = vocabularies.get(postings);
 	if (!words) { words = [...postings.keys()].sort(); vocabularies.set(postings, words); }
 	return words;
+}
+function wordsNearLength(postings, length) {
+	let buckets = vocabByLength.get(postings);
+	if (!buckets) {
+		buckets = new Map();
+		for (const token of vocabulary(postings)) {
+			let list = buckets.get(token.length);
+			if (!list) { list = []; buckets.set(token.length, list); }
+			list.push(token);
+		}
+		vocabByLength.set(postings, buckets);
+	}
+	return [buckets.get(length - 1) || [], buckets.get(length) || [], buckets.get(length + 1) || []];
 }
 function firstWord(words, prefix) {
 	let low = 0, high = words.length;
@@ -130,20 +161,58 @@ function bestWord(bag, word, prefix, pictures) {
 	}
 	return best;
 }
-function wordMatches(postings, word, prefix, pictures) {
-	const found = new Map(), words = vocabulary(postings);
-	const take = (token, weight) => {
+function wordMatches(postings, word, prefix, pictures, totalNotes = Infinity) {
+	const found = new Map(), activeMask = pictures ? 31 : 30;
+	const takeInner = (inner, weight, mask) => {
+		const m = mask & activeMask;
+		if (!m) return;
 		const ranks = wordRanks.get(weight);
-		for (const [file, counts] of postings.get(token)) {
+		if (m === 2 || m === 1) {
+			if (found.size >= totalNotes) return;
+			const rank = m === 2 ? ranks.body : ranks.pictures;
+			if (!found.size) { for (const file of inner.keys()) found.set(file, rank); return; }
+			for (const file of inner.keys()) if (!found.has(file)) {
+				found.set(file, rank);
+				if (found.size >= totalNotes) return;
+			}
+			return;
+		}
+		const maxRank = (m & 16) ? ranks.title.score : (m & 8) ? ranks.headings.score : (m & 4) ? ranks.tags.score : ranks.body.score;
+		for (const [file, counts] of inner) {
 			const old = found.get(file);
-			if (old && old.score >= ranks.title.score) continue;
+			if (old && old.score >= maxRank) continue;
 			const match = counts.title ? ranks.title : counts.headings ? ranks.headings : counts.tags ? ranks.tags : counts.body ? ranks.body : pictures && counts.pictures ? ranks.pictures : null;
 			if (match && (!old || match.score > old.score)) found.set(file, match);
 		}
 	};
-	if (prefix) { for (let i = firstWord(words, word); i < words.length && words[i].startsWith(word); i++) take(words[i], words[i] === word ? 1 : 0.5); }
-	else if (postings.has(word)) take(word, 1);
-	if (word.length >= 4 && !HAS_CJK_THAI.test(word)) for (const token of words) if (!(prefix && token.startsWith(word)) && oneEdit(word, token)) take(token, 0.25);
+	if (postings.has(word)) { const inner = postings.get(word); takeInner(inner, 1, fieldMaskOf(inner)); }
+	if (prefix) {
+		const words = vocabulary(postings), low = [];
+		for (let i = firstWord(words, word); i < words.length && words[i].startsWith(word); i++) {
+			const token = words[i];
+			if (token === word) continue;
+			const inner = postings.get(token), mask = fieldMaskOf(inner) & activeMask;
+			if (!mask) continue;
+			if (mask & 28) takeInner(inner, 0.5, mask);
+			else low.push([inner, mask]);
+		}
+		for (let i = 0; i < low.length && found.size < totalNotes; i++) takeInner(low[i][0], 0.5, low[i][1]);
+	}
+	if (word.length >= 4 && !HAS_CJK_THAI.test(word)) {
+		const astral = /[\uD800-\uDBFF]/.test(word);
+		const groups = astral ? [vocabulary(postings)] : wordsNearLength(postings, word.length);
+		const low = [];
+		for (const group of groups) for (const token of group) {
+			if (token === word || (prefix && token.startsWith(word))) continue;
+			const inner = postings.get(token), mask = fieldMaskOf(inner) & activeMask;
+			if (!mask) continue;
+			if (!(mask & 28)) {
+				if (found.size >= totalNotes) continue;
+				if (oneEdit(word, token)) low.push([inner, mask]);
+			} else if (oneEdit(word, token)) takeInner(inner, 0.25, mask);
+		}
+		for (let i = 0; i < low.length && found.size < totalNotes; i++) takeInner(low[i][0], 0.25, low[i][1]);
+	}
 	return found;
 }
 export const SEARCH_EXCERPT_CHARS = 80;
@@ -412,8 +481,8 @@ export function projectText(text, entry = {}, file = '', snippet = false, getPar
 	if (hasHtmlTag(s, 'svg')) hasDrawing = true;
 	crText = null;
 	const media = {};
-	if (recordingsOf(s, links).length) media.hasRecording = true;
-	if (attachmentsOf(s, links).length) media.hasFile = true;
+	if (recordingsOf(s, file, {links}).length) media.hasRecording = true;
+	if (attachmentsOf(s, file, {links}).length) media.hasFile = true;
 	return {title, headings: heads, body, tags: tagList, tasks, hasPicture, hasDrawing, hasLink, ...media, ...searchEntry(entry)};
 }
 
@@ -487,19 +556,25 @@ function* uncachedWords(line) { for (const part of wordParts(line)) yield [copyT
 function lineWords(line) {
 	if (line.length > 4096) return uncachedWords(line);
 	const prior = lexicalLines.get(line);
-	if (prior) return prior;
+	if (prior) {
+		lexicalLines.delete(line);
+		lexicalLines.set(line, prior);
+		return prior.rows;
+	}
 	const counts = new Map();
 	for (const part of wordParts(line)) {
 		const word = fold(part), count = counts.get(word);
 		if (count === undefined) counts.set(copyText(word), 1); else counts.set(word, count + 1);
 	}
-	const rows = [...counts], charge = line.length + rows.reduce((n, [word]) => n + word.length + 16, 0);
+	const rows = [...counts];
+	let charge = line.length;
+	for (let i = 0; i < rows.length; i++) charge += rows[i][0].length + 16;
 	if (charge <= 8192) {
 		while (lexicalLines.size && (lexicalLines.size >= 2048 || lexicalCharge + charge > 262144)) {
 			const [key, value] = lexicalLines.entries().next().value;
-			lexicalCharge -= key.length + value.reduce((n, [word]) => n + word.length + 16, 0); lexicalLines.delete(key);
+			lexicalCharge -= value.charge; lexicalLines.delete(key);
 		}
-		lexicalLines.set(copyText(line), rows); lexicalCharge += charge;
+		lexicalLines.set(copyText(line), {rows, charge}); lexicalCharge += charge;
 	}
 	return rows;
 }
@@ -522,18 +597,43 @@ function* tokenBagWalk(proj) {
 	}
 	return bag;
 }
-function tokenBag(proj) { const walk = tokenBagWalk(proj); let row; do { row = walk.next(); } while (!row.done); return row.value; }
+function tokenBag(proj) {
+	const bag = {title: counted([proj.title]), headings: counted([proj.headings.map(h => h.text).join(' ')]),
+		tags: counted(proj.tags), body: counted([proj.body.replaceAll(ASSET_TOKEN, ' ')])};
+	if (proj.pictures) { const words = counted([proj.pictures]); if (words.size) bag.pictures = words; }
+	return bag;
+}
 
-function addPostings(postings, file, bag, owned) {
+const NON_BODY_FIELDS = ['title', 'headings', 'tags'];
+function addPostings(postings, file, bag, owned, fresh = false) {
 	searchChanged(postings);
-	for (const field of fieldsOf(bag)) {
+	if (fresh) {
+		for (const [tok, count] of bag.body) {
+			let inner = postings.get(tok);
+			if (owned && !owned.has(tok)) {
+				const prevMask = inner ? postingFields.get(inner) : 0;
+				inner = inner ? new Map(inner) : new Map();
+				if (prevMask !== undefined) postingFields.set(inner, prevMask | 2);
+				postings.set(tok, inner);
+				owned.add(tok);
+			} else if (!inner) { inner = new Map(); postingFields.set(inner, 2); postings.set(tok, inner); }
+			else { const m = postingFields.get(inner); if (m !== undefined && !(m & 2)) postingFields.set(inner, m | 2); }
+			inner.set(file, {title: 0, headings: 0, tags: 0, body: count});
+		}
+	}
+	const rest = fresh ? (bag.pictures ? [...NON_BODY_FIELDS, 'pictures'] : NON_BODY_FIELDS) : fieldsOf(bag);
+	for (const field of rest) {
+		const bit = FIELD_BIT[field];
 		for (const [tok, count] of bag[field]) {
 			let inner = postings.get(tok);
 			if (owned && !owned.has(tok)) {
+				const prevMask = inner ? postingFields.get(inner) : 0;
 				inner = inner ? new Map(inner) : new Map();
+				if (prevMask !== undefined) postingFields.set(inner, prevMask | bit);
 				postings.set(tok, inner);
 				owned.add(tok);
-			} else if (!inner) { inner = new Map(); postings.set(tok, inner); }
+			} else if (!inner) { inner = new Map(); postingFields.set(inner, bit); postings.set(tok, inner); }
+			else { const m = postingFields.get(inner); if (m !== undefined && !(m & bit)) postingFields.set(inner, m | bit); }
 			let rec = inner.get(file);
 			if (!rec) { rec = {title: 0, headings: 0, tags: 0, body: 0}; inner.set(file, rec); }
 			rec[field] = (rec[field] || 0) + count;
@@ -553,7 +653,7 @@ function removeFilePostings(postings, file, bag, owned) {
 			if (!inner || !inner.has(file)) continue;
 			const next = owned ? new Map(inner) : inner;
 			if (owned) owned.add(tok);
-			next.delete(file);
+			next.delete(file); postingFields.delete(next);
 			if (next.size) postings.set(tok, next); else postings.delete(tok);
 		}
 	}
@@ -565,13 +665,47 @@ export function buildSearchIndex(texts, index = {}, {pictures = null} = {}) {
 	const postings = new Map();
 	const sidecar = index && typeof index === 'object' ? index : {};
 	const getParser = passParser();
+	if (map.size < 64) {
+		for (const [file, text] of map) {
+			const entry = sidecar.notes && sidecar.notes[file] || {};
+			const proj = withPictures(projectText(text, entry, file, false, getParser), picturesOf({pictures}, file));
+			const bag = tokenBag(proj);
+			notes.set(file, indexNote(proj, file, bag));
+			addPostings(postings, file, bag, null, true);
+		}
+		return {notes, postings, sections: Array.isArray(sidecar.sections) ? sidecar.sections : [], sidecar, ...(pictures ? {pictures} : {})};
+	}
+	const grouped = new Map(), masks = new Map();
 	for (const [file, text] of map) {
 		const entry = sidecar.notes && sidecar.notes[file] || {};
 		const proj = withPictures(projectText(text, entry, file, false, getParser), picturesOf({pictures}, file));
 		const bag = tokenBag(proj);
 		notes.set(file, indexNote(proj, file, bag));
-		addPostings(postings, file, bag);
+		for (const [tok, count] of bag.body) {
+			const rec = {title: 0, headings: 0, tags: 0, body: count};
+			let list = grouped.get(tok);
+			if (!list) { list = []; grouped.set(tok, list); masks.set(tok, 2); }
+			else masks.set(tok, masks.get(tok) | 2);
+			list.push([file, rec]);
+		}
+		const rest = bag.pictures ? [...NON_BODY_FIELDS, 'pictures'] : NON_BODY_FIELDS;
+		for (const field of rest) {
+			const bit = FIELD_BIT[field];
+			for (const [tok, count] of bag[field]) {
+				let list = grouped.get(tok);
+				if (!list) { list = []; grouped.set(tok, list); masks.set(tok, bit); }
+				else masks.set(tok, masks.get(tok) | bit);
+				const last = list.length ? list[list.length - 1] : null;
+				if (last && last[0] === file) last[1][field] = (last[1][field] || 0) + count;
+				else {
+					const rec = {title: 0, headings: 0, tags: 0, body: 0};
+					rec[field] = count;
+					list.push([file, rec]);
+				}
+			}
+		}
 	}
+	for (const [tok, list] of grouped) { const inner = new Map(list); postingFields.set(inner, masks.get(tok)); postings.set(tok, inner); }
 	return {notes, postings, sections: Array.isArray(sidecar.sections) ? sidecar.sections : [], sidecar, ...(pictures ? {pictures} : {})};
 }
 
@@ -602,7 +736,7 @@ export function hydrateSearchIndex(state, reuse, {own = false} = {}) {
 		const entry = state.index.sidecar?.notes?.[file] || {};
 		const note = indexNote({...projection, ...searchEntry(entry)}, file, projection.bag);
 		notes.set(file, note);
-		addPostings(postings, file, note.bag, owned);
+		addPostings(postings, file, note.bag, owned, true);
 	}
 	const next = slicedState({...state.index, notes, postings}, state.pending);
 	const getParser = sliceParsers.get(state);
@@ -621,8 +755,9 @@ export function stepSearchIndex(state, {notes: count = 64, own = false} = {}) {
 		if (walked === count) break;
 		const entry = state.index.sidecar.notes && state.index.sidecar.notes[file] || {};
 		const proj = withPictures(projectText(text, entry, file, false, getParser), picturesOf(state.index, file)), bag = tokenBag(proj);
+		const fresh = !notes.has(file);
 		notes.set(file, indexNote(proj, file, bag));
-		addPostings(postings, file, bag, owned);
+		addPostings(postings, file, bag, owned, fresh);
 		pending.delete(file);
 		walked++;
 	}
@@ -757,13 +892,15 @@ export function installSearchWorker(scope) {
 }
 
 export function createSearchIndexRunner({getState, setState, getLinks, setLinks, createWorker, wake, live = () => true, completed = () => {}, unreadable = () => {}, streaming = () => false}) {
-	let active = null, worker = null, batch = null, batchUnavailable = false, sequence = 0, stopped = false, resolving = false, resolution = null, resolutionOf = null;
+	let active = null, worker = null, batch = null, nextBatch = null, batchUnavailable = false, sequence = 0, stopped = false, resolving = false, resolution = null, resolutionOf = null, ownedLinks = null;
 	const largeFolder = Object.keys(getState().index.sidecar?.notes || {}).length > 200 || getState().pending.size > 200;
 	const retired = [], failed = new Map(), linkDirty = new Set(), linkRemovals = new Set(), getParser = passParser();
 	const linksAlreadyCurrent = (file, projection) => {
 		const links = getLinks?.();
-		return !linkDirty.has(file) && links?.out.has(file) &&
-			JSON.stringify(packLinkProjection(projection)) === JSON.stringify(packLinkProjection({out: links.out.get(file), aliases: links.aliases.get(file) || []}));
+		if (linkDirty.has(file) || !links?.out.has(file)) return false;
+		const priorOut = links.out.get(file), priorAliases = links.aliases.get(file) || [];
+		if (!projection.out.length && !projection.aliases.length && !priorOut.length && !priorAliases.length) return true;
+		return JSON.stringify(packLinkProjection(projection)) === JSON.stringify(packLinkProjection({out: priorOut, aliases: priorAliases}));
 	};
 	const refresh = () => {
 		const state = getState(), next = slicedState(state.index, state.pending);
@@ -799,7 +936,7 @@ export function createSearchIndexRunner({getState, setState, getLinks, setLinks,
 				own.token += value;
 				if (end) {
 					const word = own.token; note.bag[own.field].set(word, own.count);
-					let inner = index.postings.get(word); if (!inner) { inner = new Map(); index.postings.set(word, inner); }
+					let inner = index.postings.get(word); if (!inner) { inner = new Map(); postingFields.set(inner, FIELD_BIT[own.field]); index.postings.set(word, inner); } else { const m = postingFields.get(inner); if (m !== undefined) postingFields.set(inner, m | FIELD_BIT[own.field]); }
 					let record = inner.get(own.file); if (!record) { record = {title: 0, headings: 0, tags: 0, body: 0}; inner.set(own.file, record); }
 					record[own.field] = own.count; own.token = '';
 				}
@@ -811,17 +948,18 @@ export function createSearchIndexRunner({getState, setState, getLinks, setLinks,
 		}
 	};
 	const batchFailed = error => {
-		if (!batch) return;
-		for (const row of batch.notes) if (getState().pending.get(row.file) === row.text) failed.set(row.file, row.text);
-		batch = null; dispose(); refresh(); wake();
+		if (!batch && !nextBatch) return;
+		for (const current of [batch, nextBatch]) if (current) for (const row of current.notes) if (getState().pending.get(row.file) === row.text) failed.set(row.file, row.text);
+		batch = null; nextBatch = null; dispose(); refresh(); wake();
 	};
 	const ensureWorker = () => {
 			if (!worker) {
 				const made = worker = createWorker();
 				made.onmessage = ({data}) => {
-					if (batch && data?.id === batch.id && data.operation === 'batch') {
-						if (!Array.isArray(data.rows) || data.rows.length !== batch.notes.length) { batchFailed(new Error('Invalid search batch result')); return; }
-						batch.rows = data.rows; wake(); return;
+					if (data?.operation === 'batch' && ((batch && data.id === batch.id) || (nextBatch && data.id === nextBatch.id))) {
+						const target = batch && data.id === batch.id ? batch : nextBatch;
+						if (!Array.isArray(data.rows) || data.rows.length !== target.notes.length) { batchFailed(new Error('Invalid search batch result')); return; }
+						target.rows = data.rows; wake(); return;
 					}
 					const job = active;
 					if (!job || !valid(job) || data?.id !== job.id) return;
@@ -831,8 +969,8 @@ export function createSearchIndexRunner({getState, setState, getLinks, setLinks,
 					else if (data.operation === 'result') job.packet = data;
 					wake();
 				};
-				made.onerror = event => { event.preventDefault?.(); const job = active; if (batch) batchFailed(event.error); if (worker === made) dispose(); if (job) reject(job, event.error || new Error(event.message || 'Search worker stopped')); };
-				made.onmessageerror = () => { const job = active; if (batch) batchFailed(); if (worker === made) dispose(); if (job) reject(job, new Error('Search worker result could not be read')); };
+				made.onerror = event => { event.preventDefault?.(); const job = active; if (batch || nextBatch) batchFailed(event.error); if (worker === made) dispose(); if (job) reject(job, event.error || new Error(event.message || 'Search worker stopped')); };
+				made.onmessageerror = () => { const job = active; if (batch || nextBatch) batchFailed(); if (worker === made) dispose(); if (job) reject(job, new Error('Search worker result could not be read')); };
 			}
 			return worker;
 	};
@@ -851,18 +989,20 @@ export function createSearchIndexRunner({getState, setState, getLinks, setLinks,
 	};
 	const batchText = text => typeof text === 'string' ? text : !text?.payloadRanges?.length && typeof text?.searchText === 'string' ? text.searchText : null;
 	const batchable = (file, text, state) => (largeFolder || state.index.notes.size + state.pending.size > 200) && !batchUnavailable && batchText(text) !== null && batchText(text).length + (picturesOf(state.index, file) || '').length <= SEARCH_BATCH_NOTE_CHARS;
-	const startBatch = state => {
+	const makeBatch = (state, skip = null) => {
 		const notes = []; let chars = 0;
 		for (const [file, text] of state.pending) {
-			if (failed.get(file) === text || !batchable(file, text, state)) continue;
+			if (skip?.has(file) || failed.get(file) === text || !batchable(file, text, state)) continue;
 			const pictures = picturesOf(state.index, file) || '', size = batchText(text).length + pictures.length;
 			if (notes.length === SEARCH_BATCH_NOTES || chars + size > SEARCH_BATCH_CHARS) break;
 			notes.push({file, text, pictures}); chars += size;
 		}
-		batch = {id: ++sequence, notes, rows: null, at: 0};
-		try { ensureWorker().postMessage({id: batch.id, operation: 'batch', notes: notes.map(row => ({...row, text: batchText(row.text)}))}); }
-		catch (_) { batch = null; batchUnavailable = true; dispose(); wake(); }
+		if (!notes.length) return null;
+		const created = {id: ++sequence, notes, rows: null, at: 0};
+		try { ensureWorker().postMessage({id: created.id, operation: 'batch', notes: notes.map(row => ({...row, text: batchText(row.text)}))}); return created; }
+		catch (_) { batchUnavailable = true; dispose(); wake(); return null; }
 	};
+	const startBatch = state => { batch = makeBatch(state); };
 	const step = () => {
 		if (stopped || !live()) return false;
 		const state = getState();
@@ -871,34 +1011,67 @@ export function createSearchIndexRunner({getState, setState, getLinks, setLinks,
 			for (let count = 0; count < SEARCH_INDEX_ROWS && retired.length; count++) {
 				const next = retired[0].walk.next(); if (next.done) { retired.shift(); continue; }
 				const [file, word] = next.value, inner = state.index.postings.get(word);
-				if (inner) { inner.delete(file); if (!inner.size) state.index.postings.delete(word); }
+				if (inner) { inner.delete(file); postingFields.delete(inner); if (!inner.size) state.index.postings.delete(word); }
 			}
 			return true;
 		}
 		if (linkRemovals.size && getLinks?.()) {
-			const file = linkRemovals.values().next().value, stream = streaming();
-			const done = stageLinkNote(getLinks(), {file, projection: null, stream}).next().value;
-			setLinks(done.index); linkRemovals.delete(file);
-			if (!stream) { resolving = true; resolution = null; }
+			const currentLinks = getLinks(), file = linkRemovals.values().next().value, streamed = streaming();
+			const done = stageLinkNote(currentLinks, {file, projection: null, stream: streamed || currentLinks === ownedLinks}).next().value;
+			ownedLinks = done.index; setLinks(done.index); linkRemovals.delete(file);
+			if (!streamed) { resolving = true; resolution = null; }
 			return true;
 		}
 		if (!active) {
 			if (batch) {
 				if (!batch.rows) return false;
-				const before = batch.notes[batch.at], row = batch.rows[batch.at++];
-				if (batch.at === batch.notes.length) batch = null;
-				if (!before || row?.file !== before.file) { if (before) failed.set(before.file, before.text); refresh(); return true; }
-				if (state.pending.get(before.file) !== before.text || (picturesOf(state.index, before.file) || '') !== before.pictures) return true;
-				if (row.error) { failed.set(before.file, before.text); refresh(); return true; }
-				active = {...before, note: row.note, links: row.links, cardTitle: row.title, encoded: row.encoded, done: true,
-					linksCurrent: linksAlreadyCurrent(before.file, row.links)};
-				addPostings(state.index.postings, before.file, row.note.bag); return true;
+				if (!nextBatch) {
+					const inflight = new Set();
+					for (let i = batch.at; i < batch.notes.length; i++) {
+						const item = batch.notes[i];
+						if (state.pending.get(item.file) === item.text && (picturesOf(state.index, item.file) || '') === item.pictures) inflight.add(item.file);
+					}
+					nextBatch = makeBatch(state, inflight);
+				}
+				const currentBatch = batch;
+				let changedState = false;
+				while (batch === currentBatch && batch.at < batch.notes.length) {
+					const before = batch.notes[batch.at], row = batch.rows[batch.at++];
+					if (batch.at === batch.notes.length) { batch = nextBatch; nextBatch = null; }
+					if (!before || row?.file !== before.file) { if (before) { failed.set(before.file, before.text); changedState = true; } continue; }
+					if (state.pending.get(before.file) !== before.text || (picturesOf(state.index, before.file) || '') !== before.pictures) continue;
+					if (row.error) { failed.set(before.file, before.text); changedState = true; continue; }
+					const linksCurrent = linksAlreadyCurrent(before.file, row.links);
+					addPostings(state.index.postings, before.file, row.note.bag, null, !state.index.notes.has(before.file));
+					if (getLinks?.() && row.links && !linksCurrent) {
+						const stageOf = getLinks(), streamed = streaming(), stage = stageLinkNote(stageOf, {file: before.file, projection: row.links, stream: streamed || stageOf === ownedLinks});
+						const part = stage.next();
+						if (!part.done) {
+							active = {...before, note: row.note, links: row.links, cardTitle: row.title, encoded: row.encoded, done: true, linksCurrent, stageOf, streamed, stage};
+							if (changedState) refresh();
+							return true;
+						}
+						ownedLinks = part.value.index; setLinks(part.value.index);
+						if (part.value.changedNames && !streamed) { resolving = true; resolution = null; }
+					}
+					state.index.notes.set(before.file, {...row.note, ...searchEntry(state.index.sidecar.notes?.[before.file])});
+					state.pending.delete(before.file); failed.delete(before.file); linkDirty.delete(before.file);
+					changedState = true;
+					completed(before.file, {title: row.title, ...(row.encoded ? {encoded: row.encoded} : {})});
+
+				}
+				if (changedState) refresh();
+				return true;
 			}
 			let next; for (const row of state.pending) if (failed.get(row[0]) !== row[1]) { next = row; break; }
 			if (!next) {
 				if (!resolving || !getLinks?.()) return false;
 				if (!resolution || resolutionOf !== getLinks()) { resolutionOf = getLinks(); resolution = stageLinkIndex(resolutionOf); }
-				try { const part = resolution.next(); if (part.done) { setLinks(part.value); resolving = false; resolution = null; } }
+				try {
+					const began = performance.now(); let part;
+					do { part = resolution.next(); } while (!part.done && performance.now() - began < 2);
+					if (part.done) { ownedLinks = part.value; setLinks(part.value); resolving = false; resolution = null; }
+				}
 				catch (error) { if (error.message !== 'link_index_changed') throw error; resolution = null; }
 				return true;
 			}
@@ -910,9 +1083,9 @@ export function createSearchIndexRunner({getState, setState, getLinks, setLinks,
 					const proj = withPictures(projectText(text, state.index.sidecar.notes?.[file] || {}, file, false, getParser), pictures), bag = tokenBag(proj);
 					if ((linkDirty.has(file) || !getLinks?.()?.out.has(file)) && getLinks?.() && !isCodeFile(file)) {
 						active = {file, text, pictures, note: indexNote(proj, file, bag), links: projectLinks(source, {mapLink: text?.mapLink}), done: true, cardTitle: projectCard(file, source).title || ''};
-						addPostings(state.index.postings, file, bag); return true;
+						addPostings(state.index.postings, file, bag, null, !state.index.notes.has(file)); return true;
 					}
-					state.index.notes.set(file, indexNote(proj, file, bag)); addPostings(state.index.postings, file, bag);
+					const fresh = !state.index.notes.has(file); state.index.notes.set(file, indexNote(proj, file, bag)); addPostings(state.index.postings, file, bag, null, fresh);
 					state.pending.delete(file); failed.delete(file); linkDirty.delete(file); refresh(); completed(file);
 				} catch (_) { failed.set(file, text); refresh(); }
 				return true;
@@ -923,10 +1096,10 @@ export function createSearchIndexRunner({getState, setState, getLinks, setLinks,
 		if (!valid(own)) { if (!own.done) dispose(); retire(own.file, own.note); active = null; return true; }
 		if (own.done) {
 			if (getLinks?.() && own.links && !own.linksCurrent) {
-				if (!own.stage || own.stageOf !== getLinks()) { own.stageOf = getLinks(); own.streamed = streaming(); own.stage = stageLinkNote(own.stageOf, {file: own.file, projection: own.links, stream: own.streamed}); }
+				if (!own.stage || own.stageOf !== getLinks()) { own.stageOf = getLinks(); own.streamed = streaming(); own.stage = stageLinkNote(own.stageOf, {file: own.file, projection: own.links, stream: own.streamed || own.stageOf === ownedLinks}); }
 				try {
 					const part = own.stage.next(); if (!part.done) return true;
-					setLinks(part.value.index);
+					ownedLinks = part.value.index; setLinks(part.value.index);
 					if (part.value.changedNames && !own.streamed) { resolving = true; resolution = null; }
 				} catch (error) { if (error.message !== 'link_index_changed') { reject(own, error); return true; } own.stage = null; return true; }
 			}
@@ -978,11 +1151,11 @@ export function createSearchIndexRunner({getState, setState, getLinks, setLinks,
 			state.index = {...state.index, sidecar: updatedSidecar(state.index.sidecar, file, text, entry, true)};
 			refresh(); wake();
 		},
-		cancel() { if (stopped) return; stopped = true; dispose(); active = null; batch = null; retired.length = 0; failed.clear(); linkDirty.clear(); linkRemovals.clear(); resolution = null; resolving = false; },
+		cancel() { if (stopped) return; stopped = true; dispose(); active = null; batch = null; nextBatch = null; retired.length = 0; failed.clear(); linkDirty.clear(); linkRemovals.clear(); resolution = null; resolving = false; },
 		resolve() { resolving = true; resolution = null; wake(); },
-		owns(file) { return active?.file === file || batch?.notes.some(row => row.file === file) || linkDirty.has(file) || linkRemovals.has(file) || retired.some(row => row.file === file); },
+		owns(file) { return active?.file === file || batch?.notes.some(row => row.file === file) || nextBatch?.notes.some(row => row.file === file) || linkDirty.has(file) || linkRemovals.has(file) || retired.some(row => row.file === file); },
 		get linksPending() { return resolving || linkRemovals.size > 0 || !!active?.done; },
-		get waiting() { return !!batch && !batch.rows || !!active && !active.done && !active.input && !active.ready && !active.packet; },
+		get waiting() { return (!!batch && !batch.rows) || (!!nextBatch && !batch) || !!active && !active.done && !active.input && !active.ready && !active.packet; },
 		get cheap() {
 			if (stopped || !live()) return false;
 			if (active) return active.done ? 'short' : false;
@@ -1031,7 +1204,7 @@ export function updateSearchIndex(sidx, file, text, entry, {queue = false, own =
 	if (text == null) notes.delete(file);
 	else {
 		notes.set(file, indexNote(proj, file, bag));
-		addPostings(postings, file, bag, owned);
+		addPostings(postings, file, bag, owned, true);
 	}
 	return {notes, postings, sections: sidx.sections, sidecar, ...(sidx.pictures ? {pictures: sidx.pictures} : {})};
 }
@@ -1055,7 +1228,7 @@ export function updateSearchPictures(sidx, file, words, {own = false} = {}) {
 		if (owned) owned.add(tok);
 		const nextRec = {...(rec || {title: 0, headings: 0, tags: 0, body: 0})};
 		if (count) nextRec.pictures = count; else delete nextRec.pictures;
-		if (nextRec.title || nextRec.headings || nextRec.tags || nextRec.body || nextRec.pictures) nextInner.set(file, nextRec); else nextInner.delete(file);
+		postingFields.delete(nextInner); if (nextRec.title || nextRec.headings || nextRec.tags || nextRec.body || nextRec.pictures) nextInner.set(file, nextRec); else nextInner.delete(file);
 		if (nextInner.size) postings.set(tok, nextInner); else postings.delete(tok);
 	}
 	const record = {...old, bag};
@@ -1140,26 +1313,44 @@ function inSection(proj, file, sidx, want) {
 	return false;
 }
 
-function bodyLiteral(proj, p, bodyReady) {
+function compilePhrase(phrase) {
+	const folded = fold(phrase);
+	return {folded, hasSpace: /\s/.test(folded), sigma: /[σς]/.test(folded), runs: folded.match(/[a-z]+/g) || []};
+}
+
+function bodyLiteral(proj, spec, bodyReady) {
+	const p = spec.folded;
 	if (bodyReady) return fold(proj.body).includes(p);
 	if (!p) return true;
-	if (/[σς]/.test(p)) return null;
-	for (const tok of proj.bag.body.keys()) if (tok.includes(p)) return true;
-	for (const run of p.match(/[a-z]+/g) || []) {
+	if (spec.sigma) return null;
+	const bodyBag = proj.bag.body;
+	if (!spec.hasSpace) {
+		if (bodyBag.has(p)) return true;
+		for (const tok of bodyBag.keys()) if (tok.includes(p)) return true;
+		if (spec.runs.length === 1 && spec.runs[0] === p) return false;
+	}
+	const runs = spec.runs;
+	for (let i = 0; i < runs.length; i++) {
+		const run = runs[i];
+		if (bodyBag.has(run)) continue;
 		let present = false;
-		for (const tok of proj.bag.body.keys()) if (tok.includes(run)) { present = true; break; }
+		for (const tok of bodyBag.keys()) if (tok.includes(run)) { present = true; break; }
 		if (!present) return false;
 	}
 	return null;
 }
 
-function phraseIn(proj, phrase, bodyReady, pictures = true) {
-	const p = fold(phrase);
+function phraseIn(proj, phraseOrSpec, bodyReady, pictures = true) {
+	const spec = typeof phraseOrSpec === 'string' ? compilePhrase(phraseOrSpec) : phraseOrSpec;
+	const p = spec.folded;
 	if (!p) return true;
-	if (fold(proj.title).includes(p)) return 'title';
-	if (fold(proj.headings.map(h => h.text).join(' ')).includes(p)) return 'headings';
-	if (proj.tags.some(t => fold(t).includes(p))) return 'tags';
-	const body = bodyLiteral(proj, p, bodyReady);
+	if (proj.title && fold(proj.title).includes(p)) return 'title';
+	if (proj.headings.length) {
+		const hText = proj.headings.length === 1 ? proj.headings[0].text : proj.headings.map(h => h.text).join(' ');
+		if (hText && fold(hText).includes(p)) return 'headings';
+	}
+	for (let i = 0; i < proj.tags.length; i++) if (fold(proj.tags[i]).includes(p)) return 'tags';
+	const body = bodyLiteral(proj, spec, bodyReady);
 	if (body) return 'body';
 	if (pictures && proj.pictures && fold(proj.pictures.replace(/\s+/g, ' ')).includes(p)) return 'pictures';
 	return body === null ? null : '';
@@ -1195,23 +1386,54 @@ function matchesFilter(proj, file, sidx, key, value, meta = proj) {
 		default: return false;
 	}
 }
-function passesFilters(proj, file, sidx, f, excluded, allSections, meta = proj) {
+const compiledQueries = new WeakMap();
+function compileQuery(q) {
+	let c = compiledQueries.get(q);
+	if (c) return c;
+	const f = q.filters;
+	c = {
+		phrases: q.phrases.map(compilePhrase),
+		negations: q.negations.map(compilePhrase),
+		allowTrash: f.is.some(x => x === 'trash' || x === 'trashed'),
+		allowArchived: f.is.includes('archived'),
+		hasPositive: FILTER_FIELDS.some(k => f[k].length > 0),
+		hasExcluded: q.excludedFilters.length > 0,
+		hasBefore: !!f.before,
+		hasAfter: !!f.after,
+		beforeTime: f.before ? parseDay(f.before) : null,
+		afterTime: f.after ? parseDay(f.after) : null,
+	};
+	compiledQueries.set(q, c);
+	return c;
+}
+
+function passesFilters(proj, file, sidx, f, excluded, allSections, meta = proj, cq = null) {
+	const trashed = meta.trashed === true, archived = meta.archived === true;
 	if (allSections) {
-		if (meta.trashed && meta.archived) return false;
+		if (trashed && archived) return false;
+	} else if (cq) {
+		if (trashed && !cq.allowTrash) return false;
+		if (archived && !cq.allowArchived) return false;
 	} else {
-		if (meta.trashed && !f.is.some(x => x === 'trash' || x === 'trashed')) return false;
-		if (meta.archived && !f.is.includes('archived')) return false;
+		if (trashed && !f.is.some(x => x === 'trash' || x === 'trashed')) return false;
+		if (archived && !f.is.includes('archived')) return false;
 	}
-	for (const key of FILTER_FIELDS) for (const value of f[key]) if (!matchesFilter(proj, file, sidx, key, value, meta)) return false;
-	for (const [key, value] of excluded) if (matchesFilter(proj, file, sidx, key, value, meta)) return false;
-	const when = meta.modified != null ? meta.modified : meta.created;
-	if (f.before) {
-		const t = parseDay(f.before);
-		if (t == null || when == null || when >= t) return false;
+	if (!cq || cq.hasPositive) {
+		for (const key of FILTER_FIELDS) for (const value of f[key]) if (!matchesFilter(proj, file, sidx, key, value, meta)) return false;
 	}
-	if (f.after) {
-		const t = parseDay(f.after);
-		if (t == null || when == null || when < t) return false;
+	if (!cq || cq.hasExcluded) {
+		for (const [key, value] of excluded) if (matchesFilter(proj, file, sidx, key, value, meta)) return false;
+	}
+	if (cq ? (cq.hasBefore || cq.hasAfter) : (f.before || f.after)) {
+		const when = Number.isFinite(meta.modified) ? meta.modified : (Number.isFinite(meta.created) ? meta.created : null);
+		if (cq ? cq.hasBefore : f.before) {
+			const t = cq ? cq.beforeTime : parseDay(f.before);
+			if (t == null || when == null || when >= t) return false;
+		}
+		if (cq ? cq.hasAfter : f.after) {
+			const t = cq ? cq.afterTime : parseDay(f.after);
+			if (t == null || when == null || when < t) return false;
+		}
 	}
 	return true;
 }
@@ -1298,32 +1520,49 @@ export function snippetFor(note, query, text) {
 	return {text: snippet, from: 0, to: 0};
 }
 
-function rankNote(proj, file, sidx, q, bodyReady, words, matches, entry) {
-	const f = q.filters, pictures = f.pictures !== 'off', meta = entry ? searchEntry(entry) : proj;
-	if (!passesFilters(proj, file, sidx, f, q.excludedFilters, q.allSections, meta)) return null;
+function rankNote(proj, file, sidx, q, bodyReady, words, matches, entry, cq = compileQuery(q)) {
+	const f = q.filters, pictures = f.pictures !== 'off';
+	const hasEntry = entry !== undefined;
+	const raw = hasEntry ? (entry && typeof entry === 'object' ? entry : {}) : proj;
+	const meta = (!hasEntry || (!cq.hasPositive && !cq.hasExcluded)) ? raw : searchEntry(raw);
+	if (!passesFilters(proj, file, sidx, f, q.excludedFilters, q.allSections, meta, cq)) return null;
+	const modified = Number.isFinite(raw.modified) ? raw.modified : (Number.isFinite(raw.created) ? raw.created : 0);
+	if (!cq.negations.length && !cq.phrases.length && words.length === 1 && matches) {
+		const match = matches[0].get(file);
+		if (!match) return null;
+		const row = q.allSections
+			? {file, score: match.score, matched: [match.field], _mod: modified, _group: raw.trashed === true ? 2 : raw.archived === true ? 1 : 0}
+			: {file, score: match.score, matched: [match.field], _mod: modified};
+		return {pending: false, row};
+	}
 	let pending = false;
-	for (const n of q.negations) {
-		const field = phraseIn(proj, n, bodyReady, pictures);
+	for (let i = 0; i < cq.negations.length; i++) {
+		const field = phraseIn(proj, cq.negations[i], bodyReady, pictures);
 		if (field === null) pending = true;
 		else if (field) return null;
 	}
 	const matched = [];
 	let score = 0;
-	const add = (field, weight) => { if (!matched.includes(field)) matched.push(field); score += (WEIGHT[field] || 1) * weight; };
-	for (const ph of q.phrases) {
-		const field = phraseIn(proj, ph, bodyReady, pictures);
+	for (let i = 0; i < cq.phrases.length; i++) {
+		const field = phraseIn(proj, cq.phrases[i], bodyReady, pictures);
 		if (field === '') return null;
 		if (field === null) pending = true;
-		else add(field, 4);
+		else {
+			if (!matched.includes(field)) matched.push(field);
+			score += (WEIGHT[field] || 1) * 4;
+		}
 	}
 	for (let i = 0; i < words.length; i++) {
 		const match = matches ? matches[i].get(file) : bestWord(proj.bag, words[i], i === words.length - 1, pictures);
 		if (!match) return null;
-		add(match.field, match.weight);
+		if (!matched.includes(match.field)) matched.push(match.field);
+		score += match.score;
 	}
 	if (!q.words.length && !q.phrases.length) score = 1;
-	const modified = meta.modified != null ? meta.modified : (meta.created != null ? meta.created : 0);
-	return {pending, row: {file, score, matched, _mod: modified, ...(q.allSections ? {_group: meta.trashed ? 2 : meta.archived ? 1 : 0} : {})}};
+	const row = q.allSections
+		? {file, score, matched, _mod: modified, _group: raw.trashed === true ? 2 : raw.archived === true ? 1 : 0}
+		: {file, score, matched, _mod: modified};
+	return {pending, row};
 }
 
 const compareRank = (a, b) => (a._group || 0) - (b._group || 0) || b.score - a.score || b._mod - a._mod || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
@@ -1347,22 +1586,26 @@ export function search(sidx, query, {limit = 50, now, candidateOrder = false, in
 	const q = searchQuery(query);
 	if (includeArchivedTrash && !q.filters.is.some(x => x === 'archived' || x === 'trash' || x === 'trashed')) q.allSections = true;
 	if (limit === 0) return rankedAnswer([], [], q, limit, [], sidx);
-	const wordList = q.words.map(fold);
-	const matches = wordList.map((word, i) => wordMatches(sidx.postings, word, i === wordList.length - 1, q.filters.pictures !== 'off'));
+	const cq = compileQuery(q), wordList = q.words.map(fold);
+	const totalNotes = sidx.partial ? Infinity : sidx.notes.size;
+	const matches = wordList.map((word, i) => wordMatches(sidx.postings, word, i === wordList.length - 1, q.filters.pictures !== 'off', totalNotes));
 	const candidates = matches.length ? matches.reduce((a, b) => a.size <= b.size ? a : b) : null;
-	const rows = [], pending = [], ordered = candidateOrder ? [] : null;
+	const rows = [], pending = [], ordered = candidateOrder ? [] : null, sidecarNotes = sidx.sidecar?.notes;
 	for (const file of (candidates || sidx.notes).keys()) {
 		const note = sidx.notes.get(file);
 		if (!note) continue;
-		const entry = sidx.sidecar?.notes?.[file], proj = note;
-		const ranked = rankNote(proj, file, sidx, q, false, wordList, matches, entry);
+		const hasSidecar = sidecarNotes && Object.hasOwn(sidecarNotes, file);
+		const entry = hasSidecar ? sidecarNotes[file] : undefined, proj = note;
+		const ranked = rankNote(proj, file, sidx, q, false, wordList, matches, entry, cq);
 		if (!ranked) continue;
 		if (ranked.pending) {
 			if (ordered) ordered.push(ranked.row);
-			pending.push({file, entry: structuredClone(sidx.sidecar?.notes?.[file] || {
+			const src = entry && typeof entry === 'object' ? entry : (!hasSidecar ? {
 				category: proj.category, pinned: proj.pinned, archived: proj.archived, trashed: proj.trashed,
 				remind: proj.remind, colour: proj.colour, created: proj.created, modified: proj.modified,
-			}), ...(proj.pictures ? {pictures: proj.pictures} : {})});
+			} : {});
+			const snap = src.remind && typeof src.remind === 'object' ? structuredClone(src) : {...src};
+			pending.push({file, entry: snap, ...(proj.pictures ? {pictures: proj.pictures} : {})});
 		} else rows.push(ranked.row);
 	}
 	const answer = rankedAnswer(rows, pending, q, limit, pending.length ? structuredClone(sidx.sections) : [], sidx);
@@ -1407,12 +1650,19 @@ export function everywhere(query, {index, document = null, texts = new Map(), li
 export const SWITCHER_LIMIT = 8;
 
 function switcherQueryWords(query) {
-	const words = [];
+	const segmented = [];
+	for (const part of wordSegments(query)) if (part.isWordLike) {
+		const word = fold(part.segment);
+		if (word) segmented.push(word);
+	}
+	if (!HAS_CJK_THAI.test(query)) return segmented.length ? [segmented] : [];
+	const bigrams = [];
 	for (const part of queryParts(query)) {
 		const word = fold(part);
-		if (word) words.push(word);
+		if (word) bigrams.push(word);
 	}
-	return words;
+	if (!segmented.length) return bigrams.length ? [bigrams] : [];
+	return bigrams.length && bigrams.join('\0') !== segmented.join('\0') ? [segmented, bigrams] : [segmented];
 }
 
 function coversTokens(tokens, words) {
@@ -1451,13 +1701,14 @@ function coversAscii(text, words) {
 	return coversTokens(spans, words);
 }
 
-function coversText(text, words) {
-	if (!text || !words.length) return false;
+function coversText(text, wordSets) {
+	if (!text || !wordSets.length) return false;
 	const folded = fold(text);
-	if (!/[^\x00-\x7f]/.test(folded)) return coversAscii(folded, words);
+	if (!/[^\x00-\x7f]/.test(folded)) return coversAscii(folded, wordSets[0]);
 	const tokens = [];
 	for (const part of sliceIndexParts(text)) tokens.push(fold(part));
-	return coversTokens(tokens, words);
+	for (let i = 0; i < wordSets.length; i++) if (coversTokens(tokens, wordSets[i])) return true;
+	return false;
 }
 
 export function switcherCatalogue(index, documents = []) {
@@ -1581,7 +1832,7 @@ function searchRankView(order, scores, marks, names, ids) {
 	};
 }
 const searchChanges = new WeakMap();
-function searchChanged(postings) { vocabularies.delete(postings); searchChanges.set(postings, (searchChanges.get(postings) || 0) + 1); }
+function searchChanged(postings) { vocabularies.delete(postings); vocabByLength.delete(postings); searchChanges.set(postings, (searchChanges.get(postings) || 0) + 1); }
 const queryIdentity = index => [index.notes, index.postings, searchChanges.get(index.postings), index.sidecar, index.partial, index.progress];
 const sameQueryIdentity = (a, b) => a && b && a.every((part, i) => part === b[i]);
 
@@ -1599,9 +1850,47 @@ export function createSearchQueryRunner({createWorker, schedule = run => {const 
 		worker.onmessage = ({data}) => {
 			if (!active || data?.id !== active.id) return;
 			if (data.operation === 'query-error') {fail(new Error(data.message)); return;}
-			if (data.operation === 'query-compact') {const job = active; active = null; job.resolve({...data.answer, found: searchRankView(data.order, data.scores, data.marks, names, ids)}); return;}
-			if (data.operation === 'query-ready') {active.receiving = {values: [], valueText: ''}; worker.postMessage({operation: 'query-pull', id: active.id});}
-			else if (data.operation === 'query-result') {active.packet = data; wake();}
+			if (data.operation === 'query-compact') {
+				const job = active; active = null;
+				const found = searchRankView(data.order, data.scores, data.marks, names, ids);
+				const out = {...data.answer, found};
+				if (data.confirmIds) {
+					const sidecarNotes = job.index.sidecar?.notes;
+					out.confirm = Array.from(data.confirmIds, id => names[id]);
+					if (data.candidateIds) out.candidates = Array.from(data.candidateIds, id => names[id]);
+					const rows = Array.from(data.rowIds, (id, i) => {
+						const matched = []; let v = data.rowMarks[i];
+						while (v) { matched.push(PICTURE_FIELDS[(v & 15) - 1]); v >>>= 4; }
+						return data.hasGroups
+							? {file: names[id], score: data.rowScores[i], matched, _mod: data.rowMods[i], _group: data.rowGroups[i]}
+							: {file: names[id], score: data.rowScores[i], matched, _mod: data.rowMods[i]};
+					});
+					const pending = out.confirm.map(file => {
+						const proj = job.index.notes.get(file) || {};
+						const hasSidecar = sidecarNotes && Object.hasOwn(sidecarNotes, file);
+						const entry = hasSidecar ? sidecarNotes[file] : undefined;
+						const src = entry && typeof entry === 'object' ? entry : (!hasSidecar ? {
+							category: proj.category, pinned: proj.pinned, archived: proj.archived, trashed: proj.trashed,
+							remind: proj.remind, colour: proj.colour, created: proj.created, modified: proj.modified,
+						} : {});
+						const snap = src.remind && typeof src.remind === 'object' ? structuredClone(src) : {...src};
+						return {file, entry: snap, ...(proj.pictures ? {pictures: proj.pictures} : {})};
+					});
+					out.continuation = {query: data.contQuery, limit: data.contLimit, rows, pending, sections: data.contSections};
+				}
+				job.resolve(out); return;
+			}
+			if (data.operation === 'query-prepared') {const job = active; if (job?.prepare) {active = null; job.resolve(true);} return;}
+			if (data.operation === 'query-ready') {active.receiving = {values: [], valueText: '', began: performance.now()}; worker.postMessage({operation: 'query-pull', id: active.id});}
+			else if (data.operation === 'query-result') {
+				if (active.receiving && performance.now() - active.receiving.began < 4) {
+					try {
+						for (const row of data.rows) if (!searchReadValueRow(active.receiving, row)) throw new Error('Invalid search query result');
+						if (data.done) {const job = active; active = null; job.resolve(job.receiving.links);}
+						else worker.postMessage({operation: 'query-pull', id: active.id});
+					} catch (error) {fail(error);}
+				} else {active.packet = data; wake();}
+			}
 		};
 	};
 	function* sync(index) {
@@ -1634,7 +1923,7 @@ export function createSearchQueryRunner({createWorker, schedule = run => {const 
 				const packet = job.packet; job.packet = null;
 				for (const row of packet.rows) if (!searchReadValueRow(job.receiving, row)) throw new Error('Invalid search query result');
 				if (packet.done) {active = null; job.resolve(job.receiving.links);}
-				else worker.postMessage({operation: 'query-pull', id: job.id});
+				else {job.receiving.began = performance.now(); worker.postMessage({operation: 'query-pull', id: job.id});}
 				return;
 			}
 			if (job.sent) return;
@@ -1647,7 +1936,7 @@ export function createSearchQueryRunner({createWorker, schedule = run => {const 
 				if (!sameQueryIdentity(identity, queryIdentity(job.index))) {wake(); return;}
 				checked = identity;
 			}
-			if (job.prepare) {active = null; job.resolve(true); return;}
+			if (job.prepare) {job.sent = true; worker.postMessage({operation: 'query-prepare', id: job.id}); return;}
 			job.sent = true; worker.postMessage({operation: 'query-run', id: job.id, query: job.query, options: job.options});
 		} catch (error) {fail(error);}
 	}
@@ -1674,7 +1963,7 @@ function installSearchQueries(scope) {
 	const put = (file, ordinal, note, entry) => {
 		const prior = index.notes.get(file); if (prior) removeFilePostings(index.postings, file, prior.bag);
 		for (const field of Object.keys(note.bag)) if (!(note.bag[field] instanceof Map)) note.bag[field] = new Map(note.bag[field]);
-		ids.set(file, ordinal); index.notes.set(file, note); index.sidecar.notes[file] = entry; addPostings(index.postings, file, note.bag);
+		ids.set(file, ordinal); index.notes.set(file, note); index.sidecar.notes[file] = entry; addPostings(index.postings, file, note.bag, null, true);
 	};
 	return data => {
 		if (!data?.operation?.startsWith('query-')) return false;
@@ -1691,16 +1980,35 @@ function installSearchQueries(scope) {
 				const prior = index.notes.get(data.file); if (prior) removeFilePostings(index.postings, data.file, prior.bag);
 				index.notes.delete(data.file); delete index.sidecar.notes[data.file];
 			} else if (data.operation === 'query-state') {index.sections = data.sections || []; index.sidecar.sections = index.sections; index.partial = data.partial; index.progress = data.progress;}
+			else if (data.operation === 'query-prepare') scope.postMessage({operation: 'query-prepared', id: data.id});
 			else if (data.operation === 'query-run') {
 				const answer = search(index, data.query, data.options);
-				if (data.options?.compact && !answer.continuation) {
+				if (data.options?.compact) {
+					const encodeMarks = matched => {
+						let m = 0;
+						for (let j = matched.length - 1; j >= 0; j--) m = (m << 4) | (PICTURE_FIELDS.indexOf(matched[j]) + 1);
+						return m;
+					};
 					const order = new Uint32Array(answer.results.length), scores = new Float64Array(order.length), marks = new Uint32Array(order.length);
 					for (let i = 0; i < order.length; i++) {
-						const row = answer.results[i]; order[i] = ids.get(row.file); scores[i] = row.score;
-						for (let j = row.matched.length - 1; j >= 0; j--) marks[i] = (marks[i] << 4) | (PICTURE_FIELDS.indexOf(row.matched[j]) + 1);
+						const row = answer.results[i]; order[i] = ids.get(row.file); scores[i] = row.score; marks[i] = encodeMarks(row.matched);
 					}
-					const {results, candidates, ...metadata} = answer;
-					outgoing = null; scope.postMessage({operation: 'query-compact', id: data.id, answer: metadata, order, scores, marks}, [order.buffer, scores.buffer, marks.buffer]);
+					const transfers = [order.buffer, scores.buffer, marks.buffer];
+					const {results, candidates, continuation, confirm, ...metadata} = answer;
+					const payload = {operation: 'query-compact', id: data.id, answer: {...metadata, confirm: []}, order, scores, marks};
+					if (continuation) {
+						const confirmIds = Uint32Array.from(confirm, file => ids.get(file));
+						const candidateIds = candidates ? Uint32Array.from(candidates, file => ids.get(file)) : null;
+						const rLen = continuation.rows.length, hasGroups = !!continuation.query.allSections;
+						const rowIds = new Uint32Array(rLen), rowScores = new Float64Array(rLen), rowMarks = new Uint32Array(rLen), rowMods = new Float64Array(rLen), rowGroups = new Uint8Array(rLen);
+						for (let i = 0; i < rLen; i++) {
+							const r = continuation.rows[i]; rowIds[i] = ids.get(r.file); rowScores[i] = r.score; rowMarks[i] = encodeMarks(r.matched); rowMods[i] = r._mod; if (hasGroups) rowGroups[i] = r._group || 0;
+						}
+						transfers.push(confirmIds.buffer, rowIds.buffer, rowScores.buffer, rowMarks.buffer, rowMods.buffer, rowGroups.buffer);
+						if (candidateIds) transfers.push(candidateIds.buffer);
+						Object.assign(payload, {confirmIds, candidateIds, rowIds, rowScores, rowMarks, rowMods, rowGroups, hasGroups, contQuery: continuation.query, contLimit: continuation.limit, contSections: continuation.sections});
+					}
+					outgoing = null; scope.postMessage(payload, transfers);
 				} else {outgoing = {id: data.id, walk: searchValueRows(answer)}; scope.postMessage({operation: 'query-ready', id: data.id});}
 			}
 			else if (data.operation === 'query-pull' && outgoing?.id === data.id) {

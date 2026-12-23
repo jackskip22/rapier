@@ -47,7 +47,45 @@ function ixJSON(value, stack = new Set(), holder = null, field = '') {
 	return out;
 }
 const ixEqual = (a, b) => a === IX_MISSING || b === IX_MISSING ? a === b : ixJSON(a) === ixJSON(b);
-const ixClone = value => parseJSON(ixJSON(value));
+function ixDirectClone(value, stack = new Set(), holder = null, field = '') {
+	if (value === null || typeof value === 'boolean') return value;
+	if (typeof value === 'string') { ixString(value); return value; }
+	if (typeof value === 'number') { numberJSON(value, holder, field, true); return value; }
+	if (!Array.isArray(value) && !ixRecord(value)) ixFail('non-JSON value');
+	if (stack.has(value)) ixFail('cyclic JSON value');
+	stack.add(value);
+	const keys = Reflect.ownKeys(value);
+	for (const key of keys) {
+		if (typeof key !== 'string') ixFail('symbol key');
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (!ixOwn(descriptor, 'value') || (!descriptor.enumerable && !(Array.isArray(value) && key === 'length'))) ixFail('non-JSON property');
+	}
+	let out;
+	if (Array.isArray(value)) {
+		if (keys.length !== value.length + 1) ixFail('sparse array or extra array property');
+		out = new Array(value.length);
+		for (let i = 0; i < value.length; i++) {
+			if (!ixOwn(value, i)) ixFail('sparse array');
+			out[i] = ixDirectClone(value[i], stack, value, String(i));
+			inheritJSONField(out, String(i), value, String(i));
+		}
+	} else {
+		out = {};
+		keys.sort();
+		for (let i = 0; i < keys.length; i++) {
+			const key = keys[i];
+			ixString(key);
+			const clonedVal = ixDirectClone(value[key], stack, value, key);
+			if (key === '__proto__') Object.defineProperty(out, key, {value: clonedVal, enumerable: true, writable: true, configurable: true});
+			else out[key] = clonedVal;
+			inheritJSONField(out, key, value, key);
+		}
+	}
+	stack.delete(value);
+	return out;
+}
+export function canonicalClone(value) { return ixDirectClone(value); }
+const ixClone = canonicalClone;
 const ixFile = file => isNoteFile(file) && !/[\u0000-\u001F]/.test(file);
 const ixID = validNoteId;
 

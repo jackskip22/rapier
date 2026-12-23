@@ -11,7 +11,7 @@ export const KEY_PLAIN_PROVIDERS = Object.freeze(['webdav', 's3']);
 export const KEY_PLAIN_LABELS = Object.freeze({webdav: 'WebDAV', s3: 'S3-compatible storage'});
 export function plainCorsRule(origin) {
 	return [{AllowedOrigins: [origin], AllowedMethods: ['GET', 'PUT', 'POST', 'HEAD', 'DELETE'],
-		AllowedHeaders: ['authorization', 'content-type', 'x-amz-content-sha256', 'x-amz-date', 'if-match', 'if-none-match'], ExposeHeaders: ['ETag', 'Date', 'Retry-After'], MaxAgeSeconds: 3600}];
+		AllowedHeaders: ['authorization', 'content-type', 'x-amz-content-sha256', 'x-amz-date', 'if-match', 'if-none-match', 'x-amz-copy-source', 'x-amz-copy-source-if-match', 'cf-copy-destination-if-none-match'], ExposeHeaders: ['ETag', 'Date', 'Retry-After'], MaxAgeSeconds: 3600}];
 }
 const fail = (code, message) => Object.assign(new Error(message), {code});
 const sameConnection = (a, b) => ['provider', 'place', 'device', 'connectionId', 'destination'].every(key => a[key] === b[key]) && JSON.stringify(a.binding) === JSON.stringify(b.binding);
@@ -354,7 +354,21 @@ export function createPlainKeySession({folder, fetch: fetchFn, device = null, do
 		}); },
 		lock() {
 			if (locking) return locking;
-			if (closing) return closing;
+			if (closing) {
+				const prior = bound && {...bound};
+				locking = (async () => {
+					try { await closing; return; } catch (error) {
+						held = null;
+						if (device && device.available !== false) {
+							const plain = prior || bound || await kept(), owned = plain && binding(plain, await identity());
+							if (typeof device.erase === 'function') { if (owned) await device.erase(owned); }
+							else if (owned) { if (!inspected) { await device.read(owned); inspected = true; } await device.forget(); }
+						}
+						throw error;
+					}
+				})();
+				return locking.finally(() => { locking = null; });
+			}
 			locked = true; const stopped = stop();
 			locking = (async () => {
 				let failure; try { await stopped; } catch (error) { failure = error; }

@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {scanLinks} from './links.mjs';
 import {sha256State} from '../kit/ledger/hash.mjs';
-import {attachmentHref, attachmentFromHref, attachmentKind} from './attachments.mjs';
+import {attachmentHref, attachmentKind} from './attachments.mjs';
+import {linkedFile} from './note-files.mjs';
 import {attachmentFileName, isAttachmentName, isMarkdownNote, isNoteFile} from './model.mjs';
 
 const te = new TextEncoder(), td = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 const ALIAS = /^[^\[\]|\\\r\n]*$/;
 const EMPTY_MAP = {toLocal: new Map(), toTop: new Map()};
 const fold = name => name.normalize('NFC').toLowerCase();
+const KEPT = 'attachments/', leafOf = path => path.startsWith(KEPT) && !path.slice(KEPT.length).includes('/') ? path.slice(KEPT.length) : null;
+const keptIn = link => { const path = linkedFile(link, ''); return path && leafOf(path); };
 const isTopPicture = name => typeof name === 'string' && !isNoteFile(name) && isAttachmentName(name) && attachmentKind(name) === 'Image';
 
 function swap(text, rows) {
@@ -27,7 +30,7 @@ function mapOnce(text, map, direction) {
 			rows.push({start: link.start, end: link.end, text: '![' + alias + '](' + attachmentHref(local) + ')'});
 		} else {
 			if (link.kind !== 'inline' || !link.image) continue;
-			const local = attachmentFromHref(link.dest), name = local && map.toTop.get(local);
+			const local = keptIn(link), name = local && map.toTop.get(local);
 			if (!name || !ALIAS.test(link.text || '') || raw !== '![' + (link.text || '') + '](' + attachmentHref(local) + ')') continue;
 			rows.push({start: link.start, end: link.end, text: '![[' + name + (link.text ? '|' + link.text : '') + ']]'});
 		}
@@ -55,6 +58,7 @@ function buildMap(names, pairs) {
 	}
 	return {toLocal, toTop};
 }
+const keptLeaves = rows => rows.flatMap(row => { const leaf = leafOf(row.name); return leaf === null ? [] : [{...row, name: leaf}]; });
 function resolveAliases(names, prior, kept) {
 	const out = new Map(), sorted = [...names].sort();
 	const inAttachments = kept ? new Set(kept.map(row => fold(row.name))) : null;
@@ -177,7 +181,7 @@ export function withWikiPictures(store, {disk} = {}) {
 			if (!await restore()) await wrapped.list();
 			if (saving) await saving;
 			if (top?.size && !attachmentsChecked && typeof store.area === 'function') {
-				const remembered = await remember(null, await store.area('attachments').list());
+				const remembered = await remember(null, keptLeaves(await store.area('files').list()));
 				attachmentsChecked = true;
 				return remembered.map;
 			}
@@ -221,13 +225,13 @@ export function withWikiPictures(store, {disk} = {}) {
 			const row = manifest.operations[i], bytes = bodies[i], dependencies = row.dependencies || [];
 			const earlier = dependency => { const kept = created.get(key(dependency)); return kept?.sha256 === dependency.sha256 && kept.size === dependency.size; };
 			const fresh = row.op === 'put' && row.condition?.ifAbsent === true;
-			if (dependencies.some(dependency => dependency.area === 'attachments' && isTopPicture(dependency.name) && !earlier(dependency) && mappedLocal(dependency.name))) refuse();
-			if (row.area === 'attachments' && isTopPicture(row.name) && !fresh && mappedLocal(row.name)) refuse();
+			if (dependencies.some(dependency => dependency.area === 'files' && isTopPicture(leafOf(dependency.name)) && !earlier(dependency) && mappedLocal(leafOf(dependency.name)))) refuse();
+			if (row.area === 'files' && isTopPicture(leafOf(row.name)) && !fresh && mappedLocal(leafOf(row.name))) refuse();
 			if (row.area === 'notes' && isMarkdownNote(row.name)) {
 				let text; try { text = td.decode(bytes); } catch {}
 				if (text !== undefined) {
-					const pictures = scanLinks(text).filter(link => link.image).map(link => attachmentFromHref(link.dest)).filter(name => name && isTopPicture(name));
-					const newGraph = fresh && dependencies.every(earlier) && pictures.every(name => dependencies.some(dependency => dependency.area === 'attachments' && dependency.name === name && earlier(dependency)));
+					const pictures = scanLinks(text).filter(link => link.image).map(keptIn).filter(name => name && isTopPicture(name));
+					const newGraph = fresh && dependencies.every(earlier) && pictures.every(name => dependencies.some(dependency => dependency.area === 'files' && dependency.name === KEPT + name && earlier(dependency)));
 					if (!newGraph && (top === null ? pictures.length : wikiPictureText(text, map, 'out') !== text || pictures.some(name => top.has(name)))) refuse();
 				}
 			}
@@ -235,26 +239,27 @@ export function withWikiPictures(store, {disk} = {}) {
 		}
 		return store[method](manifest, bodies);
 	};
-	if (typeof store.area === 'function') wrapped.area = folder => folder !== 'attachments' ? store.area(folder) : (() => {
-		const attachments = store.area('attachments');
+	if (typeof store.area === 'function') wrapped.area = folder => folder !== 'files' ? store.area(folder) : (() => {
+		const files = store.area('files');
 		async function targetFor(name) {
-			const current = await noteMap(), topName = current.toTop.get(name);
-			return topName ? [store, topName] : [attachments, name];
+			const leaf = leafOf(name); if (leaf === null) return [files, name];
+			const topName = (await noteMap()).toTop.get(leaf);
+			return topName ? [store, topName] : [files, name];
 		}
 		return forward({
 			async list() {
 				if (disk) binding();
-				const kept = await attachments.list(), rows = await store.list();
-				const remembered = await remember(rows, kept);
+				const kept = await files.list(), rows = await store.list();
+				const remembered = await remember(rows, keptLeaves(kept));
 				attachmentsChecked = true;
-				const atTop = rows.filter(row => isTopPicture(row.name)).map(row => ({...row, name: remembered.map.toLocal.get(row.name)}));
+				const atTop = rows.filter(row => isTopPicture(row.name)).map(row => ({...row, name: KEPT + remembered.map.toLocal.get(row.name)}));
 				return [...kept, ...atTop];
 			},
 			async get(name, operation) {
 				const [target, file] = await targetFor(name), got = await target.get(file, operation);
 				return got && file !== name && got.name === file ? {...got, name} : got;
 			},
-			...(typeof attachments.observeCreate === 'function' ? {
+			...(typeof files.observeCreate === 'function' ? {
 				async observeCreate(name, original, operation) {
 					original = original.slice();
 					const [target, file] = await targetFor(name), got = await target.observeCreate(file, original, operation);
@@ -264,13 +269,14 @@ export function withWikiPictures(store, {disk} = {}) {
 			async put(name, bytes, condition) {
 				bytes = bytes.slice();
 				const [target, file] = await targetFor(name);
+				if (condition?.copy && (target !== files || (await targetFor(condition.copy.name))[0] !== files)) { condition = {...condition}; delete condition.copy; }
 				return target.put(file, bytes, condition);
 			},
 			async remove(name, condition) {
 				const [target, file] = await targetFor(name);
 				return target.remove(file, condition);
 			},
-		}, attachments);
+		}, files);
 	})();
 	return Object.freeze(wrapped);
 }

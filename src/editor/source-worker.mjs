@@ -44,7 +44,19 @@ export function sourceAssetSummary(source, floor = 0, parser, index = null) {
 export function installSourceWorker(scope) {
   let parser = null, input = null, parts = [], find = null, parse = null;
   const work = {signal: scope.signal, yield: scope.yield || (() => Promise.resolve())};
-  let serial = Promise.resolve();
+  const queue = [], canceled = new Set();
+  let active = false, currentDrain = Promise.resolve();
+  const rememberCancel = id => {
+    canceled.add(id);
+    while (canceled.size > 512) canceled.delete(canceled.keys().next().value);
+  };
+  const parseSignature = data => JSON.stringify([
+    Boolean(data.plainText),
+    Boolean(data.twoPhase),
+    Boolean(data.timeBlockOnly),
+    data.references || null,
+  ]) + '\0' + String(data.markdown || '');
+  const hasNewerParse = () => queue.some(item => item?.reqId !== undefined && !item.headingsOnly && !canceled.has(item.reqId));
   const ensureParser = () => {
     if (parser) return parser;
     const renderer = createMarkdownRenderer({window: {markdownit: markdownItConstructor(), ...markdownPlugins},
@@ -57,14 +69,55 @@ export function installSourceWorker(scope) {
     return parser;
   };
   const progress = fraction => scope.postMessage({id: input?.id, progress: fraction});
-  scope.onmessage = event => {
-    serial = serial.then(() => receive(event));
-    return serial;
+  const drain = async () => {
+    active = true;
+    try {
+      while (queue.length) {
+        const data = queue.shift();
+        if (!data) continue;
+        if (data.reqId !== undefined && canceled.has(data.reqId)) {
+          canceled.delete(data.reqId);
+          continue;
+        }
+        if (data.reqId !== undefined && !data.headingsOnly) {
+          if (data.supersede === true && queue.some(later => later?.reqId !== undefined && !later.headingsOnly && later.supersede === true && !canceled.has(later.reqId))) {
+            continue;
+          }
+          const sig = parseSignature(data), targets = [data.reqId];
+          for (let i = queue.length - 1; i >= 0; i--) {
+            const candidate = queue[i];
+            if (candidate?.reqId !== undefined && !candidate.headingsOnly && !canceled.has(candidate.reqId) && parseSignature(candidate) === sig) {
+              targets.push(candidate.reqId);
+              queue.splice(i, 1);
+            }
+          }
+          targets.sort((a, b) => a - b);
+          await (parse ||= blockParser(ensureParser(), work, {canceled, hasNewerParse}))(data, scope, targets);
+          continue;
+        }
+        await receive(data);
+      }
+    } finally {
+      active = false;
+      if (queue.length) currentDrain = drain();
+    }
   };
-  const receive = async event => {
+  scope.onmessage = event => {
+    const data = event?.data || {};
+    if (data.cancelReqId !== undefined) {
+      rememberCancel(data.cancelReqId);
+      for (let i = queue.length - 1; i >= 0; i--) {
+        if (queue[i]?.reqId === data.cancelReqId) queue.splice(i, 1);
+      }
+      return currentDrain;
+    }
+    queue.push(data);
+    if (!active) currentDrain = drain();
+    return currentDrain;
+  };
+  const receive = async data => {
     work.signal?.throwIfAborted();
-    const data = event.data || {};
-    if (data.reqId !== undefined) return (parse ||= blockParser(ensureParser(), work))(data, scope);
+    if (data.reqId !== undefined) return (parse ||= blockParser(ensureParser(), work, {canceled, hasNewerParse}))(data, scope, [data.reqId]);
     if (data.operation === 'begin') { input = data; parts = []; find = null; return; }
     if (data.operation === 'part') { if (input) parts.push(String(data.text || '')); return; }
     if (data.operation === 'find' && find) input = {...data, kind: 'find', surface: find.surface};
@@ -146,9 +199,26 @@ export function installSourceWorker(scope) {
   };
 }
 
-function blockParser(md, work) {
+function blockParser(md, work, control = null) {
   let completed = null;
   const split = (markdown, env, tokens, lineOffsets) => _splitByTokenStream(markdown, md, env, tokens, lineOffsets);
+  const encodeSplit = blocks => {
+    const blockTypes = [], typeIndexes = Object.create(null), blockSpans = new Int32Array(blocks.length * 3);
+    blocks.forEach((block, index) => {
+      const type = String(block.type || 'paragraph');
+      let typeIndex = typeIndexes[type];
+      if (typeIndex == null) { typeIndex = typeIndexes[type] = blockTypes.length; blockTypes.push(type); }
+      blockSpans[index * 3] = typeIndex;
+      blockSpans[index * 3 + 1] = Number(block._sourceStart || 0);
+      blockSpans[index * 3 + 2] = Number(block._sourceEnd || 0);
+    });
+    return {
+      blockTypes,
+      blockSpans,
+      facts: blocks._rapierFacts || [],
+      projectionMetrics: blocks._rapierProjectionMetrics || {blocks: blocks.length, tokens: 0, inlineCandidates: 0, nodes: blocks.length},
+    };
+  };
   const coordinates = source => {
     const lines = [0];
     if (source.indexOf('\r') < 0) {
@@ -315,14 +385,14 @@ function blockParser(md, work) {
     }
     return tokens;
   };
-  return async (data, scope) => {
+  return async (data, scope, targets = [data.reqId]) => {
     const reqId = data.reqId;
     if (data.headingsOnly) {
       const scanned = _rapierScanSourceHeadings(String(data.markdown || ''), Number(data.limit) || 0);
       scope.postMessage({reqId, headings: scanned.buffer, headingsTotal: scanned.total}, [scanned.buffer]);
       return;
     }
-    let markdown = data.markdown || '', blocks = [], error = null;
+    let markdown = data.markdown || '', encoded = null, error = null;
     const timing = {received: performance.now(), parseMs: 0, blockOnlyMs: 0, twoPhase: data.twoPhase === true};
     const reuse = {blocks: 0, parsedChars: 0, windows: 0, invalidation: null};
     const references = data.references || Object.create(null), referenceKey = JSON.stringify(references);
@@ -330,12 +400,13 @@ function blockParser(md, work) {
     try {
       if (data.plainText) markdown = _rapierNormalizePlainTextPaste(markdown);
       const t0 = performance.now();
-      if (data.twoPhase) {
+      if (data.twoPhase && !(completed?.groups && completed.references === referenceKey)) {
         const env = {references: {...references}};
-        blocks = split(markdown, env, await blockTokens(markdown, env));
+        encoded = encodeSplit(split(markdown, env, await blockTokens(markdown, env)));
       } else {
         parsed = await parseCompleted(markdown, references, referenceKey, reuse);
-        blocks = split(markdown, parsed.env, parsed.tokens, parsed.positions?.lines);
+        parsed.split ||= encodeSplit(split(markdown, parsed.env, parsed.tokens, parsed.positions?.lines));
+        encoded = parsed.split;
         timing.reuse = reuse;
       }
       timing.parseMs = performance.now() - t0;
@@ -348,28 +419,45 @@ function blockParser(md, work) {
     } catch (err) {
       error = String(err?.message || err);
     }
-    const metrics = {...blocks._rapierProjectionMetrics || {blocks: blocks.length, tokens: 0, inlineCandidates: 0, nodes: blocks.length}, timing};
     if (parsed && !error) completed = parsed;
-    const blockTypes = [], typeIndexes = Object.create(null), blockSpans = new Int32Array(blocks.length * 3);
-    blocks.forEach((block, index) => {
-      const type = String(block.type || 'paragraph');
-      let typeIndex = typeIndexes[type];
-      if (typeIndex == null) { typeIndex = typeIndexes[type] = blockTypes.length; blockTypes.push(type); }
-      blockSpans[index * 3] = typeIndex;
-      blockSpans[index * 3 + 1] = Number(block._sourceStart || 0);
-      blockSpans[index * 3 + 2] = Number(block._sourceEnd || 0);
+    encoded ||= {blockTypes: [], blockSpans: new Int32Array(0), facts: [], projectionMetrics: {blocks: 0, tokens: 0, inlineCandidates: 0, nodes: 0}};
+    const liveTargets = targets.filter(id => !control?.canceled.has(id));
+    for (const id of targets) if (control?.canceled.has(id)) control.canceled.delete(id);
+    if (!liveTargets.length) return;
+    const metrics = {...encoded.projectionMetrics, timing};
+    liveTargets.forEach((targetId, idx) => {
+      const spans = idx + 1 === liveTargets.length && !parsed?.split ? encoded.blockSpans : encoded.blockSpans.slice();
+      scope.postMessage({reqId: targetId, phase: data.twoPhase ? 1 : 0, blockTypes: encoded.blockTypes, blockSpans: spans.buffer,
+        facts: encoded.facts, metrics, source: data.plainText ? markdown : null, error}, [spans.buffer]);
     });
-    scope.postMessage({reqId, phase: data.twoPhase ? 1 : 0, blockTypes, blockSpans: blockSpans.buffer,
-      facts: blocks._rapierFacts || [], metrics, source: data.plainText ? markdown : null, error}, [blockSpans.buffer]);
     if (!data.twoPhase || error) return;
+    if (parsed?.split) {
+      const phase2Targets = liveTargets.filter(id => !control?.canceled.has(id));
+      for (const targetId of phase2Targets) {
+        scope.postMessage({reqId: targetId, phase: 2, facts: parsed.split.facts, metrics: {timing: {inlineMs: 0, reuse}}});
+      }
+      return;
+    }
+    if (control?.hasNewerParse()) {
+      for (const targetId of liveTargets) scope.postMessage({reqId: targetId, phase: 2, facts: null});
+      return;
+    }
     try {
       const t2 = performance.now();
-      const parsed = await parseCompleted(markdown, references, referenceKey, reuse);
-      const full = split(markdown, parsed.env, parsed.tokens);
-      completed = parsed;
-      scope.postMessage({reqId, phase: 2, facts: full._rapierFacts || [], metrics: {timing: {inlineMs: performance.now() - t2, reuse}}});
+      const fullParsed = await parseCompleted(markdown, references, referenceKey, reuse);
+      fullParsed.split ||= encodeSplit(split(markdown, fullParsed.env, fullParsed.tokens, fullParsed.positions?.lines));
+      completed = fullParsed;
+      const inlineMs = performance.now() - t2;
+      for (const targetId of liveTargets) {
+        if (control?.canceled.has(targetId)) { control.canceled.delete(targetId); continue; }
+        scope.postMessage({reqId: targetId, phase: 2, facts: fullParsed.split.facts, metrics: {timing: {inlineMs, reuse}}});
+      }
     } catch (err) {
-      scope.postMessage({reqId, phase: 2, facts: null, error: String(err?.message || err)});
+      const msg = String(err?.message || err);
+      for (const targetId of liveTargets) {
+        if (control?.canceled.has(targetId)) { control.canceled.delete(targetId); continue; }
+        scope.postMessage({reqId: targetId, phase: 2, facts: null, error: msg});
+      }
     }
   };
 }

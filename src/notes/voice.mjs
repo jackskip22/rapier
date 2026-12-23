@@ -1,4 +1,5 @@
-import {recordingHref, recordingLine, durationWords} from './audio.mjs';
+import {recordingLine, durationWords} from './audio.mjs';
+import {fileHref} from './note-files.mjs';
 import {literalBlock} from './import.mjs';
 
 export function createWords() {
@@ -32,13 +33,13 @@ export function voiceTitle(lines, fallback = 'Voice note') {
 	return title ? title.charAt(0).toUpperCase() + title.slice(1) : fallback;
 }
 
-export function wordsMarkdown(name, lines) {
+export function wordsMarkdown(path, lines, note = '') {
 	return (lines || []).filter(line => line && String(line.text || '').trim())
-		.map(line => '[' + durationWords(line.at) + '](' + recordingHref(name) + '#t=' + Math.max(0, Math.floor(line.at)) + ') ' + literalBlock(String(line.text).trim()))
+		.map(line => '[' + durationWords(line.at) + '](' + fileHref(note, path) + '#t=' + Math.max(0, Math.floor(line.at)) + ') ' + literalBlock(String(line.text).trim()))
 		.join('\n\n');
 }
 
-export function voiceNoteText(entry, lines) {
-	const words = wordsMarkdown(entry.name, lines);
-	return recordingLine(entry) + '\n' + (words ? '\n' + words + '\n' : '');
+export function voiceNoteText(entry, lines, note = '') {
+	const words = wordsMarkdown(entry.path, lines, note);
+	return recordingLine(entry, note) + '\n' + (words ? '\n' + words + '\n' : '');
 }

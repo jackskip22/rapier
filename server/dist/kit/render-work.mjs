@@ -1,5 +1,38 @@
 // SPDX-License-Identifier: MIT
-export const PART_CHARS = 16000;
+export const PART_CHARS = 8192;
+
+function frameClock() {
+  return globalThis.__rapierFrameClock ||= {began: 0, pending: null};
+}
+
+export function needFrameYield(budget = 12) {
+  const clock = frameClock(), now = performance.now();
+  if (!clock.began) { clock.began = now; return false; }
+  return now - clock.began >= Math.max(budget, 12);
+}
+
+export function yieldToFrame() {
+  const clock = frameClock();
+  if (clock.pending) return clock.pending;
+  const inFrame = typeof globalThis.requestAnimationFrame === 'function' && !globalThis.document?.hidden;
+  clock.pending = new Promise(resolve => {
+    let done = false, timer = 0, handle = 0;
+    const settle = () => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      if (handle && typeof globalThis.cancelAnimationFrame === 'function') globalThis.cancelAnimationFrame(handle);
+      clock.pending = null;
+      clock.began = performance.now();
+      resolve();
+    };
+    if (inFrame) {
+      handle = globalThis.requestAnimationFrame(settle);
+      timer = setTimeout(settle, 250);
+    } else setTimeout(settle, 0);
+  });
+  return clock.pending;
+}
 
 export function finish(iterator) {
   let next;
@@ -15,8 +48,10 @@ export function check(work) {
 export async function pause(work, fraction, label) {
   check(work);
   if (fraction !== undefined || label !== undefined) work?.onProgress?.(fraction, label);
-  if (work?.yield) await work.yield(fraction, label);
-  else await new Promise(resolve => setTimeout(resolve, 0));
+  if (work?.yield) {
+    await work.yield(fraction, label);
+    if (typeof globalThis.requestAnimationFrame === 'function' && !globalThis.document?.hidden && needFrameYield(12)) await yieldToFrame();
+  } else await yieldToFrame();
   check(work);
 }
 
@@ -70,15 +105,21 @@ export function htmlBoundary() {
   };
 }
 
+export const FORCE_FRAME_YIELD = Symbol('frame');
+
 export async function finishAsync(iterator, work) {
-  let began = performance.now(), next;
+  let next;
   try {
     do {
       check(work);
       next = iterator.next();
-      if (!next.done && performance.now() - began >= 8) {
-        await pause(work);
-        began = performance.now();
+      if (!next.done) {
+        if (next.value === FORCE_FRAME_YIELD) {
+          await yieldToFrame();
+          check(work);
+        } else if (needFrameYield(12)) {
+          await pause(work);
+        }
       }
     } while (!next.done);
     check(work);
@@ -107,7 +148,7 @@ export function* htmlParts(root, limit = 16384, consume = false) {
   const small = node => {
     let count = 0, chars = 0, at = node;
     while (at) {
-      if (++count > 128) return false;
+      if (++count > 32) return false;
       if (at.nodeType === 1) for (const attribute of at.attributes) chars += attribute.value.length + attribute.name.length;
       else chars += at.nodeValue?.length || 0;
       if (chars > limit) return false;
@@ -162,11 +203,12 @@ export function* htmlParts(root, limit = 16384, consume = false) {
   };
   let part = '';
   for (let node = root.firstChild; node;) {
+    yield null;
     const next = node.nextSibling;
     const html = yield* nodeHtml(node);
     if (part && part.length + html.length > limit) { yield part; part = ''; }
     part += html;
-    if (consume) root.removeChild(node);
+    if (consume) { if (root.removeChild) root.removeChild(node); else node.remove?.(); }
     node = next;
   }
   if (part) yield part;
@@ -182,17 +224,139 @@ export function admitHtml(root, html, sanitize, fragment = null, context = 'expo
 }
 
 export function* cleanTree(root, sanitize, context = 'export', fragment = null, consume = false) {
-  const clean = root.ownerDocument.createElement('div');
-  for (const html of htmlParts(root, PART_CHARS, consume)) {
-    if (html !== null) admitHtml(clean, html, sanitize, fragment, context);
-    yield;
+  const DECOMPOSABLE_HTML = new Set(['div', 'figure', 'section', 'article', 'main', 'blockquote']);
+  const SVG_NS = 'http:' + String.fromCharCode(47, 47) + 'www.w3.org/2000/svg';
+  const isSmallSubtree = (node, limit, maxNodes = 32) => {
+    let count = 0, chars = 0, at = node;
+    while (at) {
+      if (++count > maxNodes) return false;
+      if (at.nodeType === 1) for (const attribute of at.attributes) chars += attribute.value.length + attribute.name.length;
+      else chars += at.nodeValue?.length || 0;
+      if (chars > limit) return false;
+      if (at.firstChild) at = at.firstChild;
+      else {
+        while (at !== node && !at.nextSibling) at = at.parentNode;
+        at = at === node ? null : at.nextSibling;
+      }
+    }
+    return true;
+  };
+  const canDecomposeNode = node => {
+    if (node?.nodeType !== 1 || !node.firstChild) return false;
+    const tag = node.localName?.toLowerCase();
+    if (node.namespaceURI === SVG_NS) {
+      if (tag !== 'svg' && tag !== 'g') return false;
+      for (let c = node.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 1 && c.localName?.toLowerCase() === 'style') return false;
+      }
+      return true;
+    }
+    return DECOMPOSABLE_HTML.has(tag);
+  };
+  const doc = root.ownerDocument;
+  let decompose = false;
+  for (let node = root.firstChild; node && !decompose; node = node.nextSibling) {
+    decompose = canDecomposeNode(node) && !isSmallSubtree(node, 4096, 64);
   }
+  if (!decompose) {
+    const flat = doc.createElement('div');
+    for (const html of htmlParts(root, PART_CHARS, consume)) {
+      if (html !== null) admitHtml(flat, html, sanitize, fragment, context);
+      yield;
+    }
+    return flat;
+  }
+  const clean = doc.createElement('div');
+  const scratch = doc.createElement('div');
+  const svgOpen = diagramSvg => '<svg xmlns="' + SVG_NS + '"' + (diagramSvg ? ' class="rapier-diagram"' : '') + '>';
+  const admitChunk = (target, chunkHtml, inSvg, diagramSvg) => {
+    if (!chunkHtml) return;
+    if (!inSvg) {
+      admitHtml(target, chunkHtml, sanitize, fragment, context);
+      return;
+    }
+    scratch.replaceChildren();
+    admitHtml(scratch, svgOpen(diagramSvg) + chunkHtml + '</svg>', sanitize, fragment, context);
+    const svgWrap = scratch.firstElementChild;
+    if (svgWrap) while (svgWrap.firstChild) target.appendChild(svgWrap.firstChild);
+    scratch.replaceChildren();
+  };
+  function* cleanChildren(sourceParent, targetParent, topConsume, diagramSvg = false) {
+    const inSvg = sourceParent.namespaceURI === SVG_NS;
+    let batch = '';
+    const flushBatch = function* () {
+      if (!batch) return;
+      if (batch.length > 4096 && globalThis.performance) {
+        const clock = globalThis.__rapierFrameClock ||= {began: 0, pending: null}, now = globalThis.performance.now();
+        if (!clock.began) clock.began = now;
+        else if (now - clock.began >= 12) yield FORCE_FRAME_YIELD;
+      }
+      admitChunk(targetParent, batch, inSvg, diagramSvg);
+      batch = '';
+      yield;
+    };
+    for (let node = sourceParent.firstChild; node;) {
+      yield;
+      const next = node.nextSibling;
+      if (node.nodeType === 1 && isSmallSubtree(node, 4096, 32)) {
+        const html = node.outerHTML;
+        if (topConsume) sourceParent.removeChild(node);
+        if (batch && batch.length + html.length > PART_CHARS) yield* flushBatch();
+        batch += html;
+        node = next;
+        continue;
+      }
+      if ((inSvg || node.namespaceURI !== SVG_NS) && !isSmallSubtree(node, 4096, 64) && canDecomposeNode(node)) {
+        yield* flushBatch();
+        const shellClone = node.cloneNode(false);
+        const childInSvg = node.namespaceURI === SVG_NS;
+        if (childInSvg) shellClone.appendChild(doc.createTextNode(''));
+        const shellHtml = shellClone.outerHTML;
+        scratch.replaceChildren();
+        if (inSvg) {
+          admitHtml(scratch, svgOpen(diagramSvg) + shellHtml + '</svg>', sanitize, fragment, context);
+        } else {
+          admitHtml(scratch, shellHtml, sanitize, fragment, context);
+        }
+        const admittedShell = inSvg ? scratch.firstElementChild?.firstElementChild : scratch.firstElementChild;
+        if (admittedShell && admittedShell.localName === node.localName) {
+          while (admittedShell.firstChild) admittedShell.removeChild(admittedShell.firstChild);
+          targetParent.appendChild(admittedShell);
+          scratch.replaceChildren();
+          const nextDiagramSvg = childInSvg && admittedShell.localName === 'svg'
+            ? !!admittedShell.classList?.contains('rapier-diagram')
+            : diagramSvg;
+          yield;
+          yield* cleanChildren(node, admittedShell, false, nextDiagramSvg);
+          if (topConsume) sourceParent.removeChild(node);
+          node = next;
+          continue;
+        }
+        scratch.replaceChildren();
+      }
+      const holder = doc.createElement('div');
+      holder.appendChild(topConsume ? node : node.cloneNode(true));
+      for (const html of htmlParts(holder, PART_CHARS, true)) {
+        if (html === null) { yield; continue; }
+        if (batch && batch.length + html.length > PART_CHARS) yield* flushBatch();
+        batch += html;
+      }
+      node = next;
+    }
+    yield* flushBatch();
+  }
+  yield* cleanChildren(root, clean, consume, false);
   return clean;
 }
 
 export function* serializeTree(root, sanitize = null, trim = false) {
   const parts = [];
-  for (const html of htmlParts(root)) {
+  for (const html of htmlParts(root, PART_CHARS)) {
+    if (html !== null && sanitize && html.length > 4096 && globalThis.performance) {
+      const clock = globalThis.__rapierFrameClock ||= {began: 0, pending: null}, now = globalThis.performance.now();
+      if (!clock.began) clock.began = now;
+      else if (now - clock.began >= 12) yield FORCE_FRAME_YIELD;
+    }
     if (html !== null) parts.push(sanitize ? sanitize(html, 'export') : html);
     yield;
   }
@@ -200,7 +364,7 @@ export function* serializeTree(root, sanitize = null, trim = false) {
   return trim ? result.trim() : result;
 }
 
-export function* encodeUtf8Steps(source, size = 65536) {
+export function* encodeUtf8Steps(source, size = 32768) {
   const encoder = new TextEncoder(), parts = [];
   let length = 0;
   for (let at = 0; at < source.length;) {
@@ -209,7 +373,13 @@ export function* encodeUtf8Steps(source, size = 65536) {
     const part = encoder.encode(source.slice(at, end));
     parts.push(part); length += part.length; at = end; yield;
   }
+  if (parts.length === 1) return parts[0];
   const bytes = new Uint8Array(length); let at = 0;
-  for (const part of parts) { bytes.set(part, at); at += part.length; yield; }
+  for (const part of parts) {
+    for (let offset = 0; offset < part.length; offset += 65536) {
+      const slice = part.subarray(offset, offset + 65536);
+      bytes.set(slice, at); at += slice.length; yield;
+    }
+  }
   return bytes;
 }

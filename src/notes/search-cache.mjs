@@ -31,8 +31,8 @@ export function takeSearchCacheProjection(row) {
 }
 
 function scheduleWrite(run) {
-	if (typeof globalThis.requestIdleCallback === 'function') {
-		const id = globalThis.requestIdleCallback(run);
+	if (typeof globalThis.requestIdleCallback === 'function' && !globalThis.document?.hidden) {
+		const id = globalThis.requestIdleCallback(run, {timeout: 500});
 		return () => globalThis.cancelIdleCallback?.(id);
 	}
 	const id = globalThis.setTimeout(run, 0);

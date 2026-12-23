@@ -3,6 +3,7 @@ import {VISUAL_LIMITS, visualDimensions} from './visual-limits.mjs';
 import {_rapierDrawBuildSVG, _rapierDrawShapePolygon} from '../draw/core.mjs';
 import {sanitizeSvgText, decodeDataImage, inspectRaster, inspectJPEGXL} from '../images/assets.mjs';
 import {portablePaintPNG} from '../images/paint-raster.mjs';
+import {needFrameYield, yieldToFrame} from '../kit/render-work.mjs';
 
 const DOM_BYTES = 16 * 1024 * 1024;
 const SVG = 'http://www.w3.org/2000/svg', XHTML = 'http://www.w3.org/1999/xhtml';
@@ -143,7 +144,7 @@ export async function captureDrawing({recipe, clip, signal, current, imageBudget
     svg.setAttribute('width', String(width)); svg.setAttribute('height', String(height));
     const serialized = new window.XMLSerializer().serializeToString(svg);
     if (new TextEncoder().encode(serialized).byteLength > DOM_BYTES) throw error('visual_too_large');
-    const image = await loadImage(window, 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(serialized), controller.signal);
+    const image = await loadImage(window, 'data:image/svg+xml;charset=utf-8,' + encodeURI(serialized).replace(/[!'()*#&]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()), controller.signal);
     check();
     canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
     const context = canvas.getContext('2d');
@@ -174,6 +175,8 @@ function fitVisual(clip, scale) {
   if (!visualDimensions(width, height)) throw error('visual_too_large');
   return {sourceWidth, sourceHeight, captureScale, width, height};
 }
+
+const sharedDefaultsByDoc = new WeakMap();
 
 async function mountVisual(root, {clip, signal, current, frame, deferPixels = false, imageScale = 1}) {
   const document = root?.ownerDocument, window = document?.defaultView;
@@ -243,10 +246,23 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
     return value;
   };
   let scratch = null;
-  const defaultsOf = new Map();
+  let docCache = sharedDefaultsByDoc.get(document);
+  if (!docCache) {
+    docCache = {props: null, placedMask: null, tags: new Map(), fontRules: new WeakMap()};
+    sharedDefaultsByDoc.set(document, docCache);
+  }
+  const placed = /^(?:width|height|inline-size|block-size|perspective-origin|transform-origin)$/;
+  const ensureProps = sample => {
+    if (!docCache.props) {
+      const base = Array.from(sample).filter(p => !p.startsWith('--'));
+      docCache.props = base;
+      docCache.placedMask = Uint8Array.from(base, p => placed.test(p) ? 1 : 0);
+    }
+    return docCache.props;
+  };
   const defaultStyle = source => {
     const key = source.namespaceURI + ' ' + source.localName;
-    let values = defaultsOf.get(key);
+    let values = docCache.tags.get(key);
     if (values) return values;
     if (!scratch) {
       scratch = document.createElement('iframe');
@@ -254,33 +270,82 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
       scratch.style.cssText = 'position:fixed;left:-100000px;top:0;width:800px;height:600px;border:0;visibility:hidden;pointer-events:none';
       document.body.append(scratch);
       scratch.contentDocument.open(); scratch.contentDocument.write('<!doctype html><html><body></body></html>'); scratch.contentDocument.close();
+      ensureProps(scratch.contentWindow.getComputedStyle(scratch.contentDocument.body));
     }
+    const holder = source.namespaceURI === SVG ? scratch.contentDocument.body.appendChild(scratch.contentDocument.createElementNS(SVG, 'svg')) : null;
     const element = source.namespaceURI === SVG ? scratch.contentDocument.createElementNS(SVG, source.localName) : scratch.contentDocument.createElement(source.localName);
-    (source.namespaceURI === SVG ? scratch.contentDocument.body.appendChild(scratch.contentDocument.createElementNS(SVG, 'svg')) : scratch.contentDocument.body).append(element);
+    (holder || scratch.contentDocument.body).append(element);
     const computed = scratch.contentWindow.getComputedStyle(element);
-    values = new Map();
-    for (const property of computed) values.set(property, computed.getPropertyValue(property));
-    element.remove();
-    defaultsOf.set(key, values);
+    const props = ensureProps(computed);
+    values = new Array(props.length);
+    for (let i = 0; i < props.length; i++) values[i] = computed.getPropertyValue(props[i]);
+    if (holder) holder.remove(); else element.remove();
+    docCache.tags.set(key, values);
     return values;
   };
-  const placed = /^(?:width|height|inline-size|block-size|perspective-origin|transform-origin)$/;
-  const copyStyle = async (source, destination, pseudo) => {
-    const style = window.getComputedStyle(source, pseudo);
+  const readValues = style => {
+    const props = ensureProps(style), len = props.length, total = style.length;
+    const std = new Array(len);
+    for (let i = 0; i < len; i++) std[i] = style.getPropertyValue(props[i]);
+    let vars = null;
+    if (total > len) {
+      vars = new Map();
+      for (let i = len; i < total; i++) {
+        const p = style[i];
+        if (p && p.startsWith('--')) vars.set(p, style.getPropertyValue(p));
+      }
+    }
+    return {std, vars};
+  };
+  const copyStyle = async (source, destination, pseudo, preComputed = null, parentValues = null) => {
+    const style = preComputed || window.getComputedStyle(source, pseudo);
     if (!pseudo) for (const family of style.fontFamily.split(',')) fonts.add(family.trim().replace(/^['"]|['"]$/g, ''));
-    const parent = pseudo ? window.getComputedStyle(source) : source !== root && source.parentElement ? window.getComputedStyle(source.parentElement) : null;
+    const parent = pseudo ? (parentValues || readValues(window.getComputedStyle(source)))
+      : source !== root && source.parentElement ? (parentValues || readValues(window.getComputedStyle(source.parentElement))) : null;
     const defaults = parent && !pseudo ? defaultStyle(source) : null;
-    for (const property of style) {
-      let value = style.getPropertyValue(property);
-      if (parent && property.startsWith('--') && value === parent.getPropertyValue(property)) continue;
-      if (defaults && !placed.test(property) && value === defaults.get(property) && value === parent.getPropertyValue(property)) continue;
-      if (value.includes('url(')) value = await inlineCss(value);
-      destination.setProperty(property, value, style.getPropertyPriority(property));
+    const props = ensureProps(style), placedMask = docCache.placedMask, len = props.length, total = style.length;
+    const std = !pseudo ? new Array(len) : null;
+    let vars = null;
+    if (total >= len && (len === 0 || style[0] === props[0] && style[len - 1] === props[len - 1])) {
+      for (let i = 0; i < len; i++) {
+        if (i === 192 && needFrameYield(2.5)) { await yieldToFrame(); check(); }
+        const property = props[i];
+        let value = style.getPropertyValue(property);
+        if (std) std[i] = value;
+        if (defaults && !placedMask[i] && value === defaults[i] && value === parent.std[i]) continue;
+        if (value.includes('url(')) value = await inlineCss(value);
+        destination.setProperty(property, value, style.getPropertyPriority(property));
+      }
+      if (total > len) {
+        if (!pseudo) vars = new Map();
+        for (let i = len; i < total; i++) {
+          const property = style[i];
+          let value = style.getPropertyValue(property);
+          if (vars) vars.set(property, value);
+          if (parent && property.startsWith('--') && value === (parent.vars?.get(property) ?? '')) continue;
+          if (value.includes('url(')) value = await inlineCss(value);
+          destination.setProperty(property, value, style.getPropertyPriority(property));
+        }
+      }
+    } else {
+      for (const property of style) {
+        let value = style.getPropertyValue(property);
+        if (property.startsWith('--')) {
+          if (!pseudo) (vars ||= new Map()).set(property, value);
+          if (parent && value === (parent.vars?.get(property) ?? '')) continue;
+        } else {
+          const idx = props.indexOf(property);
+          if (std && idx >= 0) std[idx] = value;
+          if (defaults && idx >= 0 && !placedMask[idx] && value === defaults[idx] && value === parent.std[idx]) continue;
+        }
+        if (value.includes('url(')) value = await inlineCss(value);
+        destination.setProperty(property, value, style.getPropertyPriority(property));
+      }
     }
     for (const property of ['counter-reset', 'counter-increment', 'counter-set']) destination.setProperty(property, style.getPropertyValue(property));
     destination.setProperty('animation', 'none', 'important');
     destination.setProperty('transition', 'none', 'important');
-    return style;
+    return std ? {std, vars} : null;
   };
   const raster = source => {
     check();
@@ -308,10 +373,14 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
       throw error('visual_resources_unavailable');
     } finally { canvas.width = 0; canvas.height = 0; }
   };
-  let screenClip;
-  const cloneNode = async (source, top = false) => {
+  let screenClip, cloneSteps = 0;
+  const cloneNode = async (source, top = false, parentValues = null) => {
     check();
-    if (source.nodeType === 3) return document.createTextNode(charge(source.nodeValue || ''));
+    if (source.nodeType === 3) {
+      if ((++cloneSteps & 31) === 0 && needFrameYield(2.5)) { await yieldToFrame(); check(); }
+      return document.createTextNode(charge(source.nodeValue || ''));
+    }
+    if (needFrameYield(2.5)) { await yieldToFrame(); check(); }
     if (source.nodeType !== 1 || source.matches('script,style,link,template,metadata,input[type="hidden"],[data-rapier-asset-record]')) return null;
     const computed = window.getComputedStyle(source);
     const svgNode = source.namespaceURI === SVG;
@@ -319,7 +388,7 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
     const hiddenViewport = (svgNode && source.localName === 'svg' || source.localName === 'img') && computed.visibility === 'hidden' && !definition;
     if (!definition && (computed.display === 'none' || computed.visibility === 'hidden' && !hiddenViewport)) return null;
     const bounds = source.getBoundingClientRect();
-    if (!svgNode && source !== root && !bounds.width && !bounds.height && computed.display !== 'contents') return null;
+    if (!svgNode && source !== root && !bounds.width && !bounds.height && computed.display !== 'contents' && !source.matches('[data-rapier-typography-break]')) return null;
     const emptyDormant = source._rapierUnrendered === true && !source.childNodes.length && (!bounds.width || !bounds.height);
     const omitted = hiddenViewport || emptyDormant || (top || source.matches('img,canvas,svg')) && !definition && source !== root && !intersects(bounds, screenClip);
     if (!omitted && source._rapierUnrendered === true) throw error('visual_resources_unavailable');
@@ -333,7 +402,7 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
       ['src', 'srcset', 'href', 'xlink:href', 'action', 'formaction', 'autofocus', 'contenteditable', 'tabindex',
         'data-rapier-image-url', 'data-rapier-image-source', 'data-rapier-image-alt-source', 'data-diagram-src',
         'data-math-src', 'data-rapier-source'].includes(attr.name)) copy.removeAttribute(attr.name);
-    await copyStyle(source, copy.style);
+    const myValues = await copyStyle(source, copy.style, null, computed, parentValues);
     if (hiddenViewport) {
       if (hiddenImage && computed.display === 'inline') copy.style.setProperty('display', 'inline-block', 'important');
       return copy;
@@ -360,20 +429,21 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
       if (source.checked) copy.setAttribute('checked', ''); else copy.removeAttribute('checked');
     } else if (!isCanvas) {
       for (const child of source.childNodes) {
-        const copied = await cloneNode(child, source === root);
+        const copied = await cloneNode(child, source === root, myValues);
         if (copied) copy.append(copied);
       }
     }
     if (source.scrollTop || source.scrollLeft) {
       if (source !== root) throw error('visual_resources_unavailable');
     }
+    if (needFrameYield(2.5)) { await yieldToFrame(); check(); }
     const className = `rapier-visual-${++cloneSequence}`;
     for (const pseudo of ['::before', '::after', ...(computed.display.includes('list-item') ? ['::marker'] : [])]) {
-      const content = window.getComputedStyle(source, pseudo).content;
+      const pseudoStyle = window.getComputedStyle(source, pseudo), content = pseudoStyle.content;
       if (!content || content === 'none' || content === 'normal' && pseudo !== '::marker') continue;
       copy.classList.add(className);
       const holder = document.createElement('span');
-      await copyStyle(source, holder.style, pseudo);
+      await copyStyle(source, holder.style, pseudo, pseudoStyle, myValues);
       pseudos.push(charge(`.${className}${pseudo}{${holder.style.cssText}}`));
     }
     charge(copy.style.cssText);
@@ -381,10 +451,24 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
   };
   const fontCss = async () => {
     const kept = [];
+    let scanned = 0;
     const visit = async rules => {
       for (const rule of rules) {
-        if (rule.type === 5 && fonts.has(rule.style.getPropertyValue('font-family').replace(/^['"]|['"]$/g, ''))) {
-          kept.push(charge(await inlineCss(rule.cssText)));
+        if ((++scanned & 63) === 0 && needFrameYield(2.5)) { await yieldToFrame(); check(); }
+        if (rule.type === 5) {
+          let cached = docCache.fontRules.get(rule);
+          const family = cached ? cached.family : rule.style.getPropertyValue('font-family').replace(/^['"]|['"]$/g, '');
+          if (fonts.has(family)) {
+            if (!cached) {
+              const raw = rule.cssText;
+              if (!/url\(\s*['"]?(?:blob:|#)/i.test(raw)) {
+                cached = {family, text: raw};
+                docCache.fontRules.set(rule, cached);
+              }
+            }
+            if (needFrameYield(2)) { await yieldToFrame(); check(); }
+            kept.push(charge(cached ? cached.text : await inlineCss(rule.cssText)));
+          }
         } else if (rule.cssRules) await visit(rule.cssRules);
       }
     };
@@ -399,6 +483,22 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
     for (const item of deferred) item.clone.removeAttribute('src');
     for (const item of deferredSvg) item.clone.removeAttribute('href');
   };
+  let cleanCloneXml = '', encodedStaticXml = '', encodedCleanCloneXml = '';
+  const encodeChunked = async xml => {
+    if (xml.length <= 131072) return encodeURIComponent(xml);
+    const parts = [];
+    for (let at = 0; at < xml.length;) {
+      let end = Math.min(xml.length, at + 131072);
+      if (end < xml.length) {
+        const code = xml.charCodeAt(end - 1);
+        if (code >= 0xd800 && code <= 0xdbff) end--;
+      }
+      parts.push(encodeURIComponent(xml.slice(at, end)));
+      at = end;
+      if (needFrameYield(3.5)) { await yieldToFrame(); check(); }
+    }
+    return parts.join('');
+  };
   const close = () => {
     if (closed) return;
     closed = true;
@@ -407,6 +507,7 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
     releasePictures();
     scratch?.remove(); scratch = null;
     clone = null;
+    cleanCloneXml = encodedStaticXml = encodedCleanCloneXml = '';
     deferred.length = 0;
     deferredSvg.length = 0;
   };
@@ -421,20 +522,49 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
       sourceBytes = baseBytes;
       sourcePixels = 0;
       releasePictures();
+      let hydratedPictures = false;
       for (const item of deferred) {
-        if (intersects(item.bounds, regionBox)) item.clone.src = raster(item.source);
+        if (intersects(item.bounds, regionBox)) {
+          if (needFrameYield(2.5)) { await yieldToFrame(); check(); }
+          item.clone.src = raster(item.source);
+          hydratedPictures = true;
+        }
       }
       for (const item of deferredSvg) {
         if (!intersects(item.bounds, regionBox)) continue;
         check();
+        if (needFrameYield(2.5)) { await yieldToFrame(); check(); }
         item.clone.setAttribute('href', charge(await inlineUrl(item.href)));
+        hydratedPictures = true;
       }
-      const cloneXml = serializer.serializeToString(clone);
+      let cloneXml, encodedClone;
+      if (!hydratedPictures && cleanCloneXml) {
+        cloneXml = cleanCloneXml;
+        encodedClone = encodedCleanCloneXml;
+      } else {
+        if (needFrameYield(1.5)) { await yieldToFrame(); check(); }
+        cloneXml = serializer.serializeToString(clone);
+        encodedClone = await encodeChunked(cloneXml);
+        if (!hydratedPictures) {
+          cleanCloneXml = cloneXml;
+          encodedCleanCloneXml = encodedClone;
+        }
+      }
       releasePictures();
-      const svgXml = `<svg xmlns="${SVG}" width="${fitted.width}" height="${fitted.height}" viewBox="0 0 ${fitted.sourceWidth} ${fitted.sourceHeight}">${staticXml}<foreignObject x="${-region.x}" y="${-region.y}" width="${contentWidth}" height="${contentHeight}">${cloneXml}</foreignObject></svg>`;
-      if (new TextEncoder().encode(svgXml).byteLength > DOM_BYTES) throw error('visual_too_large');
-      image = await loadImage(window, 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgXml), controller.signal);
+      if (!encodedStaticXml && staticXml) encodedStaticXml = await encodeChunked(staticXml);
+      const openSvg = `<svg xmlns="${SVG}" width="${fitted.width}" height="${fitted.height}" viewBox="0 0 ${fitted.sourceWidth} ${fitted.sourceHeight}">`;
+      const openFo = `<foreignObject x="${-region.x}" y="${-region.y}" width="${contentWidth}" height="${contentHeight}">`;
+      const closeTags = '</foreignObject></svg>';
+      const totalChars = openSvg.length + staticXml.length + openFo.length + cloneXml.length + closeTags.length;
+      if (totalChars * 3 > DOM_BYTES) {
+        const svgXml = openSvg + staticXml + openFo + cloneXml + closeTags;
+        if (new TextEncoder().encode(svgXml).byteLength > DOM_BYTES) throw error('visual_too_large');
+      }
+      const svgDataUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(openSvg) + encodedStaticXml + encodeURIComponent(openFo) + encodedClone + encodeURIComponent(closeTags);
+      if (needFrameYield(2)) { await yieldToFrame(); check(); }
+      image = await loadImage(window, svgDataUrl, controller.signal);
       check();
+      if (needFrameYield(1)) { await yieldToFrame(); check(); }
       canvas = document.createElement('canvas');
       canvas.width = fitted.width; canvas.height = fitted.height;
       const context = canvas.getContext('2d', {willReadFrequently: !!pixels});
@@ -447,12 +577,19 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
       }
       context.drawImage(image, 0, 0);
       if (!pixels) return encodeCanvas(canvas, check, imageBudget);
-      const data = context.getImageData(0, 0, fitted.width, fitted.height).data;
       const count = fitted.width * fitted.height, rgb = new Uint8Array(count * 3);
       const alpha = pixels === 'rgba' ? new Uint8Array(count) : null;
-      for (let i = 0, p = 0; i < data.length; i += 4, p++) {
-        rgb[p * 3] = data[i]; rgb[p * 3 + 1] = data[i + 1]; rgb[p * 3 + 2] = data[i + 2];
-        if (alpha) alpha[p] = data[i + 3];
+      const stripRows = Math.max(1, Math.min(fitted.height, Math.floor(393216 / fitted.width)));
+      let p = 0;
+      for (let y = 0; y < fitted.height; y += stripRows) {
+        if (needFrameYield(2)) { await yieldToFrame(); check(); }
+        const h = Math.min(stripRows, fitted.height - y);
+        const data = context.getImageData(0, y, fitted.width, h).data;
+        for (let i = 0; i < data.length; i += 4, p++) {
+          if ((p & 32767) === 32767 && needFrameYield(3)) { await yieldToFrame(); check(); }
+          rgb[p * 3] = data[i]; rgb[p * 3 + 1] = data[i + 1]; rgb[p * 3 + 2] = data[i + 2];
+          if (alpha) alpha[p] = data[i + 3];
+        }
       }
       return alpha ? {rgb, alpha, width: fitted.width, height: fitted.height} : {rgb, width: fitted.width, height: fitted.height};
     } catch (failure) {
@@ -472,6 +609,7 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
     clone = await cloneNode(root);
     check();
     if (!clone) throw error('visual_target_unavailable');
+    if (needFrameYield(2)) { await yieldToFrame(); check(); }
     contentWidth = frame?.width ?? root.clientWidth;
     contentHeight = frame?.height ?? root.scrollHeight;
     for (const [name, value] of Object.entries({margin: '0', position: 'static', transform: 'none',
@@ -486,9 +624,12 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
       if (!definition) throw error('visual_resources_unavailable');
       definitions.append(definition);
     }
+    if (needFrameYield(1.5)) { await yieldToFrame(); check(); }
     const style = document.createElementNS(SVG, 'style');
     style.textContent = await fontCss() + '\n' + pseudos.join('\n');
+    if (needFrameYield(1)) { await yieldToFrame(); check(); }
     staticXml = (definitions.childNodes.length ? serializer.serializeToString(definitions) : '') + serializer.serializeToString(style);
+    if (needFrameYield(2)) { await yieldToFrame(); check(); }
     baseBytes = sourceBytes;
     disarm();
     return {draw, close};

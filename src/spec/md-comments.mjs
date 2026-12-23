@@ -432,7 +432,7 @@ export function createCommentSourceOwner({readDrawing} = {}) {
     return merged;
   }
 
-  function mergeMessageLists(baseMessages, leftMessages, rightMessages) {
+  function mergeMessageLists(baseMessages, leftMessages, rightMessages, mergeMessage = null) {
     const baseMap = new Map(baseMessages.map(row => [row.id, row]));
     const leftMap = new Map(leftMessages.map(row => [row.id, row]));
     const rightMap = new Map(rightMessages.map(row => [row.id, row]));
@@ -444,11 +444,15 @@ export function createCommentSourceOwner({readDrawing} = {}) {
         if (lRaw === rRaw) surviving.set(key, lMsg);
         else if (lRaw === bRaw) surviving.set(key, rMsg);
         else if (rRaw === bRaw) surviving.set(key, lMsg);
-        else return null;
+        else {
+          const merged = typeof mergeMessage === 'function' ? mergeMessage(baseMsg, lMsg, rMsg) : null;
+          if (!merged) return null;
+          surviving.set(key, merged);
+        }
       } else if (lMsg) {
-        if (canonicalJSON(lMsg) !== canonicalJSON(baseMsg)) return null;
+        if (canonicalJSON(lMsg) !== canonicalJSON(baseMsg)) surviving.set(key, lMsg);
       } else if (rMsg) {
-        if (canonicalJSON(rMsg) !== canonicalJSON(baseMsg)) return null;
+        if (canonicalJSON(rMsg) !== canonicalJSON(baseMsg)) surviving.set(key, rMsg);
       }
     }
     for (const [key, lMsg] of leftMap) if (!baseMap.has(key)) {
@@ -481,23 +485,43 @@ export function createCommentSourceOwner({readDrawing} = {}) {
     const lMoved = settleAnchor(leftSplices.reduce(transport, leftThread.anchor), mergedBody);
     const rMoved = settleAnchor(rightSplices.reduce(transport, rightThread.anchor), mergedBody);
     if (canonicalJSON(lMoved) === canonicalJSON(rMoved)) return lMoved;
-    if (lMoved.kind !== rMoved.kind || lMoved.objectId !== rMoved.objectId) return null;
     if (baseThread) {
       const bRaw = canonicalJSON(baseThread.anchor);
       const lRaw = canonicalJSON(leftThread.anchor), rRaw = canonicalJSON(rightThread.anchor);
-      if (lMoved.exact === rMoved.exact && lMoved.status === 'stale' && rMoved.status === 'stale') {
-        if (leftThread.anchor.status === 'attached' && rightThread.anchor.status !== 'attached') return lMoved;
-        if (rightThread.anchor.status === 'attached' && leftThread.anchor.status !== 'attached') return rMoved;
+      const lTargetChanged = leftThread.anchor.kind !== baseThread.anchor.kind ||
+        leftThread.anchor.objectId !== baseThread.anchor.objectId || leftThread.anchor.exact !== baseThread.anchor.exact;
+      const rTargetChanged = rightThread.anchor.kind !== baseThread.anchor.kind ||
+        rightThread.anchor.objectId !== baseThread.anchor.objectId || rightThread.anchor.exact !== baseThread.anchor.exact;
+      if (lTargetChanged && !rTargetChanged) return lMoved;
+      if (rTargetChanged && !lTargetChanged) return rMoved;
+      if (lMoved.kind !== rMoved.kind || lMoved.objectId !== rMoved.objectId) return null;
+      if (lMoved.exact === rMoved.exact) {
+        if (lMoved.status === 'attached' && rMoved.status !== 'attached') return lMoved;
+        if (rMoved.status === 'attached' && lMoved.status !== 'attached') return rMoved;
+        if (lMoved.status === 'stale' && rMoved.status === 'stale') {
+          if (leftThread.anchor.status === 'attached' && rightThread.anchor.status !== 'attached') return lMoved;
+          if (rightThread.anchor.status === 'attached' && leftThread.anchor.status !== 'attached') return rMoved;
+          return lMoved.start <= rMoved.start ? lMoved : rMoved;
+        }
+        if (lRaw === bRaw) return rMoved;
+        if (rRaw === bRaw) return lMoved;
         return lMoved.start <= rMoved.start ? lMoved : rMoved;
       }
       if (lRaw === bRaw && rMoved.exact !== baseThread.anchor.exact) return rMoved;
       if (rRaw === bRaw && lMoved.exact !== baseThread.anchor.exact) return lMoved;
+      return null;
+    }
+    if (lMoved.kind !== rMoved.kind || lMoved.objectId !== rMoved.objectId) return null;
+    if (lMoved.exact === rMoved.exact) {
+      if (lMoved.status === 'attached' && rMoved.status !== 'attached') return lMoved;
+      if (rMoved.status === 'attached' && lMoved.status !== 'attached') return rMoved;
+      return lMoved.start <= rMoved.start ? lMoved : rMoved;
     }
     return null;
   }
 
   function mergeCommentThreads(baseThreads, leftThreads, rightThreads, {
-    leftSplices = [], rightSplices = [], mergedBody = '',
+    leftSplices = [], rightSplices = [], mergedBody = '', mergeMessage = null,
   } = {}) {
     if (!readDrawing && [...baseThreads, ...leftThreads, ...rightThreads].some(row => row.anchor?.kind === 'drawing')) {
       const drawingChanged = [...leftThreads, ...rightThreads].some(row => {
@@ -516,22 +540,28 @@ export function createCommentSourceOwner({readDrawing} = {}) {
     for (const [key, bThread] of baseMap) {
       const lThread = leftMap.get(key), rThread = rightMap.get(key);
       if (lThread && rThread) {
-        const messages = mergeMessageLists(bThread.messages, lThread.messages, rThread.messages);
+        const messages = mergeMessageLists(bThread.messages, lThread.messages, rThread.messages, mergeMessage);
         const anchor = mergeThreadAnchors(bThread, lThread, rThread, leftSplices, rightSplices, mergedBody);
         if (!messages || !anchor) return null;
         const resolved = lThread.resolved === rThread.resolved ? lThread.resolved
           : lThread.resolved === bThread.resolved ? rThread.resolved : lThread.resolved;
         surviving.set(key, {...bThread, id: key, anchor, resolved, messages});
       } else if (lThread) {
-        if (!threadUntouched(lThread, bThread)) return null;
+        if (!threadUntouched(lThread, bThread)) {
+          const anchor = settleAnchor(leftSplices.reduce(transport, lThread.anchor), mergedBody);
+          surviving.set(key, {...lThread, id: key, anchor, resolved: lThread.resolved, messages: structuredClone(lThread.messages)});
+        }
       } else if (rThread) {
-        if (!threadUntouched(rThread, bThread)) return null;
+        if (!threadUntouched(rThread, bThread)) {
+          const anchor = settleAnchor(rightSplices.reduce(transport, rThread.anchor), mergedBody);
+          surviving.set(key, {...rThread, id: key, anchor, resolved: rThread.resolved, messages: structuredClone(rThread.messages)});
+        }
       }
     }
     for (const [key, lThread] of leftMap) if (!baseMap.has(key)) {
       const rThread = rightMap.get(key);
       if (rThread) {
-        const messages = mergeMessageLists([], lThread.messages, rThread.messages);
+        const messages = mergeMessageLists([], lThread.messages, rThread.messages, mergeMessage);
         const anchor = mergeThreadAnchors(null, lThread, rThread, leftSplices, rightSplices, mergedBody);
         if (!messages || !anchor) return null;
         surviving.set(key, {...lThread, id: key, anchor, resolved: lThread.resolved || rThread.resolved, messages});
@@ -553,11 +583,16 @@ export function createCommentSourceOwner({readDrawing} = {}) {
     );
     if (!order) return null;
     const threads = order.map(key => surviving.get(key));
+    if (!threads.length) return [];
     if (!validData({body: commentBodyDigest(mergedBody), threads})) return null;
     return threads;
   }
 
   function finalizeMergedComments(cleanBody, recordPosition, threads) {
+    if (!threads.length) {
+      const parsed = parseComments(cleanBody);
+      return parsed.record || parsed.reason ? null : {text: cleanBody, splice: null, parsed};
+    }
     if (recordPosition !== null) {
       let currentThreads = threads;
       let raw = serializeComments(currentThreads, cleanBody);

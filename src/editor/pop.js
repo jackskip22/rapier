@@ -166,9 +166,15 @@ const _rapierProgressOpen = (() => {
 			if (ownedFocus) next.focus({preventScroll: true});
 		}
 		const known = typeof row.fraction === 'number' && row.fraction > 0;
-		bar.toggleAttribute('data-running', !known);
-		if (known) { bar.setAttribute('aria-valuenow', String(Math.round(row.fraction * 100))); bar.style.setProperty('--rapier-progress', String(row.fraction)); }
-		else { bar.removeAttribute('aria-valuenow'); bar.style.removeProperty('--rapier-progress'); }
+		if (bar.__rapierKnown !== known) { bar.__rapierKnown = known; bar.toggleAttribute('data-running', !known); }
+		if (known) {
+			const nowValue = String(Math.round(row.fraction * 100)), cssValue = String(row.fraction);
+			if (bar.__rapierNow !== nowValue) { bar.__rapierNow = nowValue; bar.setAttribute('aria-valuenow', nowValue); }
+			if (bar.__rapierCss !== cssValue) { bar.__rapierCss = cssValue; bar.style.setProperty('--rapier-progress', cssValue); }
+		} else if (bar.__rapierNow != null || bar.__rapierCss != null) {
+			bar.__rapierNow = bar.__rapierCss = null;
+			bar.removeAttribute('aria-valuenow'); bar.style.removeProperty('--rapier-progress');
+		}
 	}
 	function open({label = '', after = 0, cancel = null, leaves = false} = {}) {
 		const row = {label: String(label), cancel: typeof cancel === 'function' ? cancel : null, fraction: null, timer: 0};
@@ -288,12 +294,34 @@ function _rapierProgressTask({label = '', current = null, after = 500, size = 0,
 		progress.set(reported, words);
 	};
 	const end = () => { if (ended) return; ended = true; callerSignal?.removeEventListener('abort', cancel); progress.end(); };
+	const clock = globalThis.__rapierFrameClock ||= {began: 0, pending: null};
+	if (!clock.pending && (!clock.began || opened - clock.began > 50)) clock.began = opened;
 	const yieldWork = async (fraction, words) => {
 		check();
 		if (fraction !== undefined || words !== undefined) set(fraction, words);
 		if (performance.now() - opened >= delay) { progress.now(); if (!painted) { painted = true; needsPaint = true; } }
-		if (needsPaint) { needsPaint = false; await _rapierProgressPainted(); }
-		else await _rapierYieldUserVisibleWork();
+		if (needsPaint) { needsPaint = false; await _rapierProgressPainted(); clock.began = performance.now(); }
+		else if (clock.pending || !clock.began || performance.now() - clock.began >= 12) {
+			if (typeof requestAnimationFrame === 'function' && !document.hidden) {
+				await (clock.pending ||= new Promise(resolve => {
+					let done = false, timer = 0, handle = 0;
+					const settle = () => {
+						if (done) return;
+						done = true;
+						if (timer) clearTimeout(timer);
+						if (handle && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(handle);
+						clock.pending = null;
+						clock.began = performance.now();
+						resolve();
+					};
+					handle = requestAnimationFrame(settle);
+					timer = setTimeout(settle, 250);
+				}));
+			} else {
+				await _rapierYieldUserVisibleWork();
+				clock.began = performance.now();
+			}
+		}
 		check();
 	};
 	return Object.freeze({signal, cancel, check, set, onProgress: set, yield: yieldWork, end});

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createPlainSession} from './sync-plain-session.mjs';
+import {readICloudNotes} from './sync-icloud-read.mjs';
 import {deviceLabel} from './sync-device.mjs';
 import {createCompanionPlainStore, companionGitHubPlace, companionRefusal} from './plain-companion.mjs';
 import {readSyncState} from './sync-state.mjs';
@@ -19,7 +20,7 @@ export function createPlainCompanionSession({folder, call, personal = null, now 
 		}
 		const core = CORE_PLACE.exec(kept.place || '');
 		if (!core && !ID.test(kept.place || '')) throw fail('connection', 'the sync folder changed.');
-		return Object.freeze({place: kept.place, destination: core ? core[1] : kept.place, marker: core?.[2], caseInsensitive: kept.caseInsensitive, enabled: !!core, connectionId: kept.connectionId});
+		return Object.freeze({place: kept.place, destination: core ? core[1] : kept.place, marker: core?.[2], caseInsensitive: kept.caseInsensitive, enabled: !!core, connectionId: kept.connectionId, readOnly: kept.readOnly === true});
 	}
 	const session = async (destination, guard, connectionId) => {
 		const status = await call('plain.status', {}); guard?.();
@@ -40,8 +41,15 @@ export function createPlainCompanionSession({folder, call, personal = null, now 
 			store = createCompanionPlainStore({call, destination, marker: found[0].marker, service: found[0].service, outbox: true,
 				place: initialCensus?.place, initialCensus, initialResume});
 		} else store = createCompanionPlainStore({call, destination, marker: found[0].marker, service: found[0].service, outbox: status.outbox});
-		return activePlain = createPlainSession({folder, store, provider: 'companion', place: status.outbox ? store.place : destination,
+		const plain = createPlainSession({folder, store, provider: 'companion', place: status.outbox ? store.place : destination,
 			device: device(), deviceLabel: deviceLabel({android: true}), personal, now, guard, connectionId});
+		return activePlain = store.readOnly ? Object.freeze({...plain, syncNow: async () => {
+			await store.beginPoll?.();
+			try {
+				const read = await readICloudNotes({folder, store, guard: async () => guard?.()});
+				return {state: 'synced', synced: true, readOnly: true, read, held: [], media: {held: []}, cards: {held: []}, conflicts: 0};
+			} finally { store.endPoll?.(); }
+		}}) : plain;
 	};
 	const isUnavailable = error => (error?.refused || /\(([A-Z_]{1,32})\)$/.exec(String(error?.message || ''))?.[1]) === 'UNAVAILABLE';
 	const absentCompanion = async () => (await call('status', {}).catch(() => null))?.state === 'absent';
@@ -61,7 +69,7 @@ export function createPlainCompanionSession({folder, call, personal = null, now 
 		return createPlainSession({folder, provider: 'companion', place: kept.place,
 			store: !kept.enabled ? {pause: () => transport('pause', {})} : kept.github
 				? createCompanionPlainStore({call: transport, destination: kept.destination, marker: kept.marker, service: 'github', outbox: true, place: kept.place})
-				: {...createCompanionPlainStore({call: transport, destination: kept.destination, marker: kept.marker, outbox: true}), caseInsensitive: kept.caseInsensitive},
+				: {...createCompanionPlainStore({call: transport, destination: kept.destination, marker: kept.marker, outbox: true, readOnly: kept.readOnly === true}), caseInsensitive: kept.caseInsensitive},
 			device: device(), deviceLabel: deviceLabel({android: true}), personal, now, guard, connectionId: kept.connectionId});
 	};
 	let running = null, activePlain = null, epoch = 0, closing = null, closingKind = null, stopping = null, bound = null;
@@ -100,7 +108,7 @@ export function createPlainCompanionSession({folder, call, personal = null, now 
 		const work = async () => {
 			const kept = await observed; active(ticket);
 			if (expected && kept && (kept.place !== expected.place || kept.connectionId !== expected.connectionId)) throw fail('connection', 'the sync folder changed.');
-			if (!kept?.enabled) return {queued: false, state: 'saved'};
+			if (!kept?.enabled || kept.readOnly) return {queued: false, state: 'saved'};
 			for (;;) {
 				active(ticket);
 				if (running) { await running.catch(() => {}); continue; }

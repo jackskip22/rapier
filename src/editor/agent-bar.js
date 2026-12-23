@@ -145,6 +145,7 @@ function _rapierAgentBarMarkConnected(invocation) {
 	}, _RAPIER_AGENT_CONNECTED_MS + 60);
 }
 function _rapierAgentConnected() {
+	if (globalThis.RapierPlatform?.host?.canMessageAgent === true) return true;
 	const bar = _rapierAgentBar;
 	if (!bar.connectedUntil) return false;
 	return bar.connectedAuthority === String(rapier.identity.authority || '') &&
@@ -464,7 +465,7 @@ function _rapierAgentBarRender(presence = null) {
 	const parkedNow = !!(parked && parked.event === 'message' && parked.reply);
 	const app = _rapierHostedTalk();
 	const spoken = row.hidden ? [] : app ? Array.from({ length: app.status.messagesQueued || 0 }) : _rapierMessageQueueHere();
-	const hosted = globalThis.RAPIER_APPS_HOST === true && !app;
+	const hosted = (globalThis.RAPIER_APPS_HOST === true || (globalThis.RapierPlatform?.environment?.id === 'speedracer' && !parkedNow)) && !app;
 	const box = document.getElementById('agent-row-note');
 	if (box && box.hidden !== hosted) box.hidden = hosted;
 	if (note) {
@@ -1400,8 +1401,34 @@ function _rapierAgentBindNavigator() {
 _rapierAgentBindNavigator();
 
 function _rapierHostedTalk() {
-	const app = globalThis.RAPIER_APPS_HOST === true ? window.RapierMcpApp : null;
-	return app && typeof app.sendMessage === 'function' && app.status?.documentId && !app.status.agentsDisconnected ? app : null;
+	if (globalThis.RAPIER_APPS_HOST === true) {
+		const app = window.RapierMcpApp;
+		return app && typeof app.sendMessage === 'function' && app.status?.documentId && !app.status.agentsDisconnected ? app : null;
+	}
+	if (globalThis.RapierPlatform?.host?.canMessageAgent === true && typeof globalThis.RapierPlatform.host.sendAgentMessage === 'function') {
+		return {
+			status: { documentId: String(rapier.identity.authority || 'speedracer'), messagesQueued: 0, ask: null },
+			sendMessage: text => globalThis.RapierPlatform.host.sendAgentMessage(text),
+		};
+	}
+	return null;
+}
+function _rapierAcceptHostMessage(detail) {
+	const text = typeof detail?.text === 'string' ? globalThis.RapierAgentCatalog.clipHumanMessage(detail.text).text : '';
+	if (!text) return;
+	if (detail?.agent) _rapierAgentNamed(detail.agent);
+	_rapierAgentBarMarkConnected({
+		documentAuthority: String(rapier.identity.authority || ''),
+		documentEpoch: Number(rapier.identity.epoch || 0),
+	});
+	_rapierAgentNoteSet(text, 'said');
+	_rapierAgentNoteShow();
+}
+if (typeof addEventListener === 'function') {
+	addEventListener('rapier:host-message', event => _rapierAcceptHostMessage(event?.detail));
+}
+if (typeof globalThis.RapierPlatform?.host?.takeAgentMessage === 'function') {
+	_rapierAcceptHostMessage(globalThis.RapierPlatform.host.takeAgentMessage());
 }
 function _rapierHostedSend(text, referent) {
 	const app = _rapierHostedTalk();

@@ -402,6 +402,8 @@ const ENTRIES = [
 	}, ['offset', 'bytes'], 'Read a byte chunk from a staged Android share-inbox item.', { byte: true }),
 	op('shares.ack', ANDROID_STANDIN, { id: 'string', digest: 'string' }, ['acknowledged'], 'Acknowledge an imported share-inbox item by id and SHA-256 digest.'),
 
+	op('notes.draft.put', ANDROID_STANDIN, { key: 'string', serial: 'string|null' }, [], 'Keep the words of an unfinished Notes save in the app, or drop them.'),
+	op('notes.draft.back', ANDROID_STANDIN, {}, ['drafts'], 'Read the unfinished Notes words an earlier run of the app kept.'),
 	op('notes.backup.status', ANDROID_STANDIN, {}, [
 		'quotaBytes', 'lastAttempt', 'pendingRestores', 'unfinishedRestores', 'state',
 		'totalBytes', 'selectedBytes', 'archiveBytes', 'omittedCount', 'omittedBytes', 'omitted',

@@ -1,10 +1,20 @@
-import {cloneJSON, inheritJSON} from './json-custody.mjs';
+import {cloneJSON, inheritJSON, registerSingleKeySplice} from './json-custody.mjs';
 import {expiredTrash, trashEvidence, isNoteFile, serializeIndex, parseIndex} from './model.mjs';
 import {exactBytes, sha256} from './integrity.mjs';
 import {manifestName} from './history.mjs';
 import {readSyncStateBytes} from './sync-state.mjs';
 
 const clone = cloneJSON;
+const shallowCloneIndex = index => inheritJSON({
+	...index,
+	notes: inheritJSON({...index.notes}, index.notes),
+	sections: clone(index.sections),
+	collapsed: clone(index.collapsed),
+	...(index.noteCounters ? {noteCounters: clone(index.noteCounters)} : {}),
+	...(index.tombstones ? {tombstones: clone(index.tombstones)} : {}),
+	...(index.deletions ? {deletions: clone(index.deletions)} : {}),
+	...(index.missingFiles ? {missingFiles: clone(index.missingFiles)} : {}),
+}, index);
 const fail = (code, message) => Object.assign(new Error(message), {code});
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const validTime = value => Number.isSafeInteger(value) && value >= 0;
@@ -71,37 +81,50 @@ const settle = (row, change) => proof => row.sync ? null : change(proof);
 const SCAN_BYTES = 16 * 1024, SCAN_HASHES = 256;
 const scanBytes = value => value instanceof Uint8Array ? value : value instanceof ArrayBuffer ? new Uint8Array(value) : exactBytes(value);
 export function createHistoryReferenceScanner() {
-	let wanted = new Set(), tail = '';
+	let wanted = new Set(), tailLen = 0;
+	const tailBuf = new Uint8Array(64);
 	return {
-		clear() { wanted = new Set(); tail = ''; },
+		clear() { wanted = new Set(); tailLen = 0; },
 		add(hashes) {
 			if (!Array.isArray(hashes) || hashes.length > SCAN_HASHES || hashes.some(hash => !hex(hash))) throw new Error('Invalid history reference candidates');
 			for (const hash of hashes) wanted.add(hash);
 		},
-		reset() { tail = ''; },
+		reset() { tailLen = 0; },
 		bytes(bytes) {
 			if (!(bytes instanceof Uint8Array) || bytes.length > SCAN_BYTES) throw new Error('Invalid history reference batch');
 			const found = new Set();
-			for (const byte of bytes) {
+			for (let i = 0; i < bytes.length; i++) {
+				const byte = bytes[i];
 				if (byte >= 48 && byte <= 57 || byte >= 97 && byte <= 102) {
-					tail += String.fromCharCode(byte);
-					if (tail.length === 64) { if (wanted.has(tail)) found.add(tail); tail = ''; }
-				} else tail = '';
+					tailBuf[tailLen++] = byte;
+					if (tailLen === 64) {
+						const candidate = String.fromCharCode(...tailBuf);
+						if (wanted.has(candidate)) found.add(candidate);
+						tailLen = 0;
+					}
+				} else tailLen = 0;
 			}
 			return [...found];
 		},
 	};
 }
-function historyScanIdle() {
-	if (typeof document === 'undefined') return Promise.resolve();
-	return new Promise(resolve => {
+const IDLE_SHARE_MS = 1000, IDLE_AFRESH_MS = 5000;
+let idleSpent = 0, idleLast = -Infinity;
+async function historyScanIdle() {
+	if (typeof document === 'undefined' || document.hidden) return;
+	const began = performance.now();
+	if (began - idleLast > IDLE_AFRESH_MS) idleSpent = 0;
+	idleLast = began;
+	if (idleSpent >= IDLE_SHARE_MS) return;
+	await new Promise(resolve => {
 		const run = () => {
-			if (globalThis.navigator?.scheduling?.isInputPending?.({includeContinuous: true})) { arm(); return; }
+			if (performance.now() - began < IDLE_SHARE_MS - idleSpent && globalThis.navigator?.scheduling?.isInputPending?.({includeContinuous: true})) { arm(); return; }
 			resolve();
 		};
-		const arm = () => typeof requestIdleCallback === 'function' ? requestIdleCallback(run) : setTimeout(run, 16);
+		const arm = () => typeof requestIdleCallback === 'function' ? requestIdleCallback(run, {timeout: 100}) : setTimeout(run, 16);
 		arm();
 	});
+	idleLast = performance.now(); idleSpent += idleLast - began;
 }
 function historyScanWorker() {
 	const source = globalThis.RapierNotesBackupWorker?.workerSource, execution = globalThis.RapierWorkerExecution;
@@ -242,22 +265,27 @@ function createHistoryErasurePass(candidateIds = []) {
 				for (const hash of await client.scan(chunk.subarray(0, chunkLen))) externalShared.add(hash);
 				chunkLen = 0;
 			};
+			const manifestPaths = [];
 			for (const leaf of await listed(store, 'history/manifests')) {
 				const path = 'history/manifests/' + leaf;
-				if (rawByPath.has(path) || settledPaths.has(path)) continue;
-				const other = await store.read(path);
-				if (other == null) continue;
-				const bytes = scanBytes(other);
-				if (bytes.length >= SCAN_BYTES) {
-					await flushChunk();
-					for (const hash of await client.scan(bytes)) externalShared.add(hash);
-				} else {
-					if (chunkLen && chunkLen + 1 + bytes.length > SCAN_BYTES) await flushChunk();
-					if (chunkLen) chunk[chunkLen++] = 10;
-					chunk.set(bytes, chunkLen);
-					chunkLen += bytes.length;
+				if (!rawByPath.has(path) && !settledPaths.has(path)) manifestPaths.push(path);
+			}
+			for (let at = 0; at < manifestPaths.length && externalShared.size < wanted.length; at += 64) {
+				const batch = await Promise.all(manifestPaths.slice(at, at + 64).map(path => store.read(path)));
+				for (const other of batch) {
+					if (other == null) continue;
+					const bytes = scanBytes(other);
+					if (bytes.length >= SCAN_BYTES) {
+						await flushChunk();
+						for (const hash of await client.scan(bytes)) externalShared.add(hash);
+					} else {
+						if (chunkLen && chunkLen + 1 + bytes.length > SCAN_BYTES) await flushChunk();
+						if (chunkLen) chunk[chunkLen++] = 10;
+						chunk.set(bytes, chunkLen);
+						chunkLen += bytes.length;
+					}
+					if (externalShared.size === wanted.length) { chunkLen = 0; break; }
 				}
-				if (externalShared.size === wanted.length) { chunkLen = 0; break; }
 			}
 			await flushChunk();
 			for (const hash of await syncHistoryReferences(store, wanted)) externalShared.add(hash);
@@ -317,6 +345,7 @@ function appendOutcome(target, source) { for (const key of ['deleted', 'revived'
 
 export async function recoverTrash({store, index, commitIndex, clock = Date.now, keep = null, historyPass = null} = {}) {
 	const commit = committer(commitIndex), result = blankResult(index);
+	if (!index.deletions || !Object.keys(index.deletions).length) return result;
 	const pass = historyPass || createHistoryErasurePass(Object.values(index.deletions || {}).filter(row => row?.history === 'erase').map(row => row.id));
 	try {
 		for (const [opId, pending] of Object.entries(index.deletions || {})) {
@@ -341,7 +370,7 @@ export async function recoverTrash({store, index, commitIndex, clock = Date.now,
 			if (typeof store.removeThumbnails !== 'function') throw fail('thumbnails', 'The notes store must finish thumbnail cleanup before completing a deletion.');
 			await store.removeThumbnails(row.file);
 			if (row.history === 'erase') {
-				const erased = await eraseNoteHistory({store, index: {notes: Object.fromEntries(Object.entries(next.notes).filter(([file]) => file !== row.file))}, noteId: row.id, historyPass: pass});
+				const erased = await eraseNoteHistory({store, index: (() => { const notes = {...next.notes}; delete notes[row.file]; return {notes}; })(), noteId: row.id, historyPass: pass});
 				if (erased.erased) result.erased.push(row.file);
 			}
 			const completedAt = clock();
@@ -388,7 +417,11 @@ export async function runTrash({store, index, files, now, deviceId, mode = 'expi
 	const commit = committer(commitIndex), result = blankResult(index);
 	try {
 		appendOutcome(result, await recoverTrash({store, index, commitIndex, clock, keep}));
-		let next = clone(result.index);
+		let next = result.index, dirty = false;
+		const ensureNext = () => {
+			if (!dirty) { next = shallowCloneIndex(result.index); dirty = true; }
+			return next;
+		};
 		const candidates = [...new Set(files || Object.keys(next.notes).filter(file => next.notes[file].trashed))];
 		for (const file of candidates) {
 			if (!isNoteFile(file)) throw fail('name', 'Trash may remove only a note in this folder.');
@@ -398,29 +431,31 @@ export async function runTrash({store, index, files, now, deviceId, mode = 'expi
 			const value = await store.read(file), bytes = value == null ? null : exactBytes(value);
 			if (keep && keep(file)) continue;
 			if (bytes == null) {
-				next.missingFiles = inheritJSON({...next.missingFiles, [file]: {entry, noticedAt: now}}, next.missingFiles); delete next.notes[file]; result.missing.push(file); continue;
+				const edit = ensureNext();
+				edit.missingFiles = inheritJSON({...edit.missingFiles, [file]: {entry, noticedAt: now}}, edit.missingFiles); delete edit.notes[file]; result.missing.push(file); continue;
 			}
 			const digest = await sha256(bytes), evidence = trashEvidence(entry);
 			const proof = expected?.get(file);
 			if (expected && (!proof || entry.id !== proof.id || digest !== proof.content)) {
-				next = reviveTrashed(next, file, digest); result.revived.push(file); continue;
+				next = reviveTrashed(ensureNext(), file, digest); result.revived.push(file); continue;
 			}
 			if (mode === 'expiry' && (!evidence || !validTime(entry.trashedAt))) {
-				next = markTrashed(next, file, {digest, now}); result.deferred.push({file, reason: 'A previous Trash action kept no content proof; seven days now starts from verified bytes.'}); continue;
+				next = markTrashed(ensureNext(), file, {digest, now}); result.deferred.push({file, reason: 'A previous Trash action kept no content proof; seven days now starts from verified bytes.'}); continue;
 			}
 			if (mode === 'expiry' && (digest !== evidence.digest || entry.revision !== evidence.revision)) {
-				next = reviveTrashed(next, file, digest); result.revived.push(file); continue;
+				next = reviveTrashed(ensureNext(), file, digest); result.revived.push(file); continue;
 			}
 			if (mode === 'expiry' && !expiredTrash({notes: {[file]: entry}}, now).includes(file)) continue;
 			if (store.assertRemovable) await store.assertRemovable(file);
-			entry = inheritJSON({...entry, id: entry.id || nextID(next, deviceId), revision: 'sha256:' + digest}, entry);
-			next.notes[file] = entry;
-			const opId = nextID(next, deviceId);
+			const edit = ensureNext();
+			entry = inheritJSON({...entry, id: entry.id || nextID(edit, deviceId), revision: 'sha256:' + digest}, entry);
+			edit.notes[file] = entry;
+			const opId = nextID(edit, deviceId);
 			const row = {opId, file, revision: entry.revision, digest, device: deviceId, at: now, ...(checkpoint ? {checkpoint} : {}), pending: true};
-			next.tombstones = inheritJSON({...next.tombstones, [entry.id]: [...(next.tombstones?.[entry.id] || []), row]}, next.tombstones);
-			next.deletions = inheritJSON({...next.deletions, [opId]: {id: entry.id, file, revision: entry.revision, digest, entry: clone(entry), startedAt: now, history: 'erase', ...(sync ? {sync: true} : {})}}, next.deletions);
+			edit.tombstones = inheritJSON({...edit.tombstones, [entry.id]: [...(edit.tombstones?.[entry.id] || []), row]}, edit.tombstones);
+			edit.deletions = inheritJSON({...edit.deletions, [opId]: {id: entry.id, file, revision: entry.revision, digest, entry: clone(entry), startedAt: now, history: 'erase', ...(sync ? {sync: true} : {})}}, edit.deletions);
 		}
-		if (serializeIndex(next) !== serializeIndex(result.index)) result.index = await commit(next, {changed: candidates, kind: 'trash-prepare', admissionGuard});
+		if (dirty && (next.deletions !== result.index.deletions || next.missingFiles !== result.index.missingFiles || serializeIndex(next) !== serializeIndex(result.index))) result.index = await commit(next, {changed: candidates, kind: 'trash-prepare', admissionGuard});
 		appendOutcome(result, await recoverTrash({store, index: result.index, commitIndex, clock, keep}));
 		return result;
 	} catch (error) {
@@ -458,7 +493,7 @@ export async function recoverPressureTrash({store, index, intent, commit, keep =
   }
   state = await intent.transition(index, state, {...row, phase: heldBytes == null ? 'cancelled' : 'detached'}); row = state.record;
  }
- let next = clone(index);
+ let next = shallowCloneIndex(index);
  next.noteCounters = inheritJSON({...next.noteCounters, [row.device]: Math.max(next.noteCounters?.[row.device] || 1, row.counter)}, next.noteCounters);
  if (row.phase === 'detached') {
   checkKeep();
@@ -489,31 +524,54 @@ export async function recoverPressureTrash({store, index, intent, commit, keep =
  return admission ? admission(file, finish) : finish();
 }
 
-export async function admitPressureTrash({store, index, prepared, opId, row, intent, commit, keep = null, baseReceipt = null, admission = null, historyPass = null} = {}) {
- if (admission) return admission(row.file, () => admitPressureTrash({store, index, prepared, opId, row, intent, commit, keep, baseReceipt, historyPass}), () => blankResult(index));
+export async function admitPressureTrash({store, index, prepared, opId, row, intent, commit, keep = null, baseReceipt = null, verifiedBaseIndex = false, admission = null, historyPass = null} = {}) {
+ if (admission) return admission(row.file, () => admitPressureTrash({store, index, prepared, opId, row, intent, commit, keep, baseReceipt, verifiedBaseIndex, historyPass}), () => blankResult(index));
  if (keep && keep(row.file)) return blankResult(index);
+ const sameBytes = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
  const bytes = await store.read('notes.json');
  if (bytes == null || baseReceipt == null) throw fail('delete-unarmed', 'Low-space deletion needs the existing durable index receipt.');
- if (await sha256(exactBytes(bytes)) !== await sha256(exactBytes(baseReceipt)) || serializeIndex(parseIndex(new TextDecoder('utf-8', {fatal: true}).decode(baseReceipt))) !== serializeIndex(index)) throw fail('changed', 'The folder metadata changed after the deletion was selected. Nothing was removed.');
+ const diskBytes = exactBytes(bytes), receiptBytes = exactBytes(baseReceipt);
+ const baseDigest = await sha256(diskBytes);
+ if (!sameBytes(diskBytes, receiptBytes) && baseDigest !== await sha256(receiptBytes)) throw fail('changed', 'The folder metadata changed after the deletion was selected. Nothing was removed.');
+ let indexSerialized = null;
+ if (!verifiedBaseIndex) {
+  indexSerialized = serializeIndex(index);
+  if (!sameBytes(exactBytes(indexSerialized), receiptBytes) && serializeIndex(parseIndex(new TextDecoder('utf-8', {fatal: true}).decode(receiptBytes))) !== indexSerialized) throw fail('changed', 'The folder metadata changed after the deletion was selected. Nothing was removed.');
+ }
  const observation = await intent.api.observe(row.file);
  if (keep && keep(row.file)) return blankResult(index);
  if (!observation || observation.digest !== row.digest) throw fail('changed', 'The selected note changed. Its bytes were kept.');
- const baseDigest = await sha256(exactBytes(bytes));
  const token = (await sha256(exactBytes(baseDigest + '\n' + opId))).slice(0, 32);
  if (await intent.api.read('.rapier-delete-' + token + '.held') != null) throw fail('delete-custody', 'The deletion quarantine name is already occupied. Its bytes were kept.');
  const proof = prepared.tombstones[row.id].find(value => value.opId === opId);
  const record = {baseDigest, digest: row.digest, fileDigest: await sha256(exactBytes(row.file)), id: row.id, opId, token, device: proof.device, counter: prepared.noteCounters[proof.device], at: proof.at, ...(proof.checkpoint ? {checkpoint: proof.checkpoint} : {}), ...(row.sync ? {sync: true} : {})};
- const preview = clone(index);
+ const preview = shallowCloneIndex(index);
  preview.noteCounters = inheritJSON({...preview.noteCounters, [record.device]: record.counter}, preview.noteCounters);
  preview.folderGeneration = (index.folderGeneration || 0) + 1;
  preview.deleteCheckpoint = {opId, baseDigest, token};
  preview.ownerNotice = {generation: preview.folderGeneration, changed: [row.file], kind: 'trash-defer'};
- preview.notes[row.file] = active(preview.notes[row.file]);
- const cancelledBytes = exactBytes(serializeIndex(preview)).length;
- delete preview.notes[row.file]; preview.ownerNotice.kind = 'trash-delete';
- if (!row.sync) { const completed = inheritJSON({...proof, deletedAt: record.at}, proof); delete completed.pending; preview.tombstones = inheritJSON({...preview.tombstones, [row.id]: [...(preview.tombstones?.[row.id] || []), completed]}, preview.tombstones); }
- const required = Math.max(cancelledBytes, exactBytes(serializeIndex(preview)).length);
- if (await sha256(exactBytes(await store.read('notes.json'))) !== baseDigest) throw fail('changed', 'The folder metadata changed before deletion admission. Nothing was removed.');
+ const oldEntry = index.notes[row.file], activeEntry = active(oldEntry);
+ let required;
+ if (oldEntry && Object.hasOwn(index.notes, row.file) && !Object.hasOwn(index.notes, '_') && Object.keys(index.notes).length > 1) {
+  const baseTotalBytes = verifiedBaseIndex ? receiptBytes.length : exactBytes(indexSerialized).length;
+  const notesPayloadBytes = baseTotalBytes - exactBytes(serializeIndex(inheritJSON({...index, notes: {}}, index))).length;
+  const stubBytes = exactBytes(serializeIndex({notes: {_: {}}})).length;
+  const oldContribution = exactBytes(serializeIndex({notes: {[row.file]: oldEntry, _: {}}})).length - stubBytes;
+  const activeContribution = exactBytes(serializeIndex({notes: {[row.file]: activeEntry, _: {}}})).length - stubBytes;
+  const cancelledBytes = exactBytes(serializeIndex(inheritJSON({...preview, notes: {}}, preview))).length + notesPayloadBytes - oldContribution + activeContribution;
+  preview.ownerNotice = {...preview.ownerNotice, kind: 'trash-delete'};
+  if (!row.sync) { const completed = inheritJSON({...proof, deletedAt: record.at}, proof); delete completed.pending; preview.tombstones = inheritJSON({...preview.tombstones, [row.id]: [...(preview.tombstones?.[row.id] || []), completed]}, preview.tombstones); }
+  const deletedBytes = exactBytes(serializeIndex(inheritJSON({...preview, notes: {}}, preview))).length + notesPayloadBytes - oldContribution;
+  required = Math.max(cancelledBytes, deletedBytes);
+ } else {
+  preview.notes[row.file] = activeEntry;
+  const cancelledBytes = exactBytes(serializeIndex(preview)).length;
+  delete preview.notes[row.file]; preview.ownerNotice.kind = 'trash-delete';
+  if (!row.sync) { const completed = inheritJSON({...proof, deletedAt: record.at}, proof); delete completed.pending; preview.tombstones = inheritJSON({...preview.tombstones, [row.id]: [...(preview.tombstones?.[row.id] || []), completed]}, preview.tombstones); }
+  required = Math.max(cancelledBytes, exactBytes(serializeIndex(preview)).length);
+ }
+ const latestBytes = exactBytes(await store.read('notes.json'));
+ if (!sameBytes(latestBytes, diskBytes) && await sha256(latestBytes) !== baseDigest) throw fail('changed', 'The folder metadata changed before deletion admission. Nothing was removed.');
  if (keep && keep(row.file)) return blankResult(index);
  await intent.admit(index, record, required);
  return recoverPressureTrash({store, index, intent, commit, keep, live: {token, identity: observation.identity}, historyPass});

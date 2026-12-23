@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {htmlPlaceholder, mountHtmlBlocks, materializeObjects, objectPosterLabel, htmlImageRecord, htmlLayoutEdit, htmlModeEdit, mergeHtmlObjectBlocks, _rapierHtmlCodePaint} from '../spec/html-blocks.mjs';
-import {finish, finishAsync, cloneTree, cleanTree, serializeTree, htmlParts, admitHtml, htmlBoundary, pause, check, PART_CHARS} from './render-work.mjs';
+import {finish, finishAsync, cloneTree, cleanTree, serializeTree, htmlParts, admitHtml, htmlBoundary, pause, check, PART_CHARS, needFrameYield, yieldToFrame} from './render-work.mjs';
 import {parseMarkdownWork} from './parse-work.mjs';
 import {installWikiParser, wikiAddress} from './wiki.mjs';
 const RAPIER_TABLE_CAPTION_PREFIX_RE = /^(?:Table:|:) /;
@@ -594,7 +594,10 @@ function _rapierTokenBlocks(tokens) {
 }
 function _rapierScanHtmlBlocks(tokens, start, end, stack) {
 	for (let index = start; index < end; index++) {
-		if (tokens[index].type === 'html_block') _rapierHtmlTagStack(tokens[index].content || '', stack);
+		if (tokens[index].type !== 'html_block') continue;
+		const content = tokens[index].content || '';
+		if (!stack.length && !/<(?:svg|math|script|style|textarea|title|xmp|iframe|noembed|noframes)\b/i.test(content)) continue;
+		_rapierHtmlTagStack(content, stack);
 	}
 	return stack;
 }
@@ -1085,57 +1088,54 @@ async function _rapierRenderSemanticRootAsync(canonical, metadata, options = {})
 	const inert = document.createElement('template').content.ownerDocument;
 	const root = inert.createElement('div'), part = inert.createElement('div'), boundary = htmlBoundary();
 	root.setAttribute('data-rapier-semantic-root', 'true');
-	let html = '', began = performance.now(), complete = false;
+	let html = '', complete = false;
 	codeLeft = options.codeBudget >= 0 ? options.codeBudget : Infinity;
-	const append = () => {
+	const append = async fraction => {
+		if (html.length > 4096 && needFrameYield(1)) await pause(work, fraction);
 		if (md.renderer.rapierTransformHtml) html = md.renderer.rapierTransformHtml(html);
 		if (labels?.length) html = _relabelFootnoteHtml(html, labels);
+		if (html.length > 4096 && needFrameYield(1)) await pause(work, fraction);
 		admitHtml(part, html, sanitizeRapierHtml, runtime.sanitizeRapierFragment, options.page ? 'source' : 'export');
 		while (part.firstChild) root.appendChild(part.firstChild);
 		html = '';
+		if (needFrameYield(3.5)) await pause(work, fraction);
 	};
-	const finishBlock = (block, presealed = false) => {
+	const finishBlock = async (block, fraction, presealed = false) => {
 		const sealed = presealed ? block : _rapierSealBlockHtml(block);
 		html += sealed;
-		if (boundary(sealed) && html.length >= 16384) append();
+		if (boundary(sealed) && html.length >= PART_CHARS) await append(fraction);
 	};
 	try {
 		if (segments) {
 			for (let s = 0; s < segments.length; s++) {
 				const seg = segments[s];
+				const fraction = .3 + .2 * (s + 1) / segments.length;
 				if (typeof seg === 'string') {
-					finishBlock(seg, true);
+					await finishBlock(seg, fraction, true);
 				} else {
 					const hide = seg.hide ? new Set(seg.hide) : null;
 					let block = '';
 					for (let index = 0; index < seg.tokens.length; index++) {
 						block += hide?.has(index) ? (seg.tokens[index].nesting < 0 ? '\n' : '') : _rapierRenderTokenHtml(seg.tokens, index, env);
-						if (performance.now() - began >= 8) {
-							await pause(work, .3 + .2 * (s + 1) / segments.length);
-							began = performance.now();
-						}
+						if (needFrameYield(3.5)) await pause(work, fraction);
 					}
-					finishBlock(block);
+					await finishBlock(block, fraction);
 				}
-				if (performance.now() - began >= 8) {
-					await pause(work, .3 + .2 * (s + 1) / segments.length);
-					began = performance.now();
-				}
+				if (needFrameYield(3.5)) await pause(work, fraction);
 			}
 		} else {
-			for (const range of _rapierForeignSealRanges(tokens)) {
+			const sealRanges = _rapierForeignSealRanges(tokens);
+			if (needFrameYield(3.5)) await pause(work, .3);
+			for (const range of sealRanges) {
 				let block = '';
 				for (let index = range[0]; index < range[1]; index++) {
 					block += range.hide && range.hide.has(index) ? (tokens[index].nesting < 0 ? '\n' : '') : _rapierRenderTokenHtml(tokens, index, env);
-					if (performance.now() - began >= 8) {
-						await pause(work, .3 + .2 * (index + 1) / tokens.length);
-						began = performance.now();
-					}
+					if (needFrameYield(3.5)) await pause(work, .3 + .2 * (index + 1) / tokens.length);
 				}
-				finishBlock(block);
+				await finishBlock(block, .3 + .2 * range[1] / tokens.length);
 			}
 		}
-		if (html) append();
+		if (html) await append(.5);
 		if (cutAt >= 0) _rapierAppendNestingCut(root, markdown, cutAt);
 		parsed = tokens = segments = env = labels = null;
 		await finishAsync(_rapierSemanticDecorations(root, options.carry, options), work);
@@ -1246,7 +1246,8 @@ function* _rapierSemanticDecorations(root, carry = null, options = {}) {
 	yield* _rapierApplyBlockDirectionSteps(root, false, options); yield;
 	yield* _rapierAssignHeadingSlugsSteps(root, RAPIER_RENDERED_HEADING_SELECTOR, false, carry?.slugs, carry?.headingIds); yield;
 	yield* _rapierDisambiguateRenderedAnchorsSteps(root); yield;
-	for (const code of root.querySelectorAll('pre > code')) { _rapierNormalizeCodeElement(code); yield; }
+	const codeBlocks = root.querySelectorAll('pre > code'); yield;
+	for (const code of codeBlocks) { _rapierNormalizeCodeElement(code); yield; }
 	yield* _rapierMarkTableCaptionsSteps(root, carry); yield;
 	yield* _rapierMarkFigureCaptionsSteps(root); yield;
 	yield* _rapierMarkListContinuationsSteps(_rapierChildElements(root)); yield;
@@ -1509,8 +1510,10 @@ function _rapierCloseOpenDetails(tokens) {
 	const opens = /^<details[\t\n\f\r />]/i, closes = /^<\/details[\t\n\f\r ]*>$/i;
 	const tags = token => {
 		const found = [];
-		if (token.type === 'html_inline') found.push(token.content);
-		else if (token.type === 'html_block') {
+		if (token.type === 'html_inline') {
+			if (/details/i.test(token.content || '')) found.push(token.content);
+		} else if (token.type === 'html_block') {
+			if (!/details/i.test(token.content || '')) return found;
 			let raw = '';
 			_rapierRawHtmlFragment(token.content, tag => {
 				if (raw) { if (new RegExp('^</' + raw + '[\\t\\n\\f\\r ]*>$', 'i').test(tag)) raw = ''; }
@@ -1521,8 +1524,9 @@ function _rapierCloseOpenDetails(tokens) {
 				}
 				return tag;
 			}, md);
+		} else if (token.type === 'inline') {
+			for (const child of token.children || []) if (child.type === 'html_inline' && /details/i.test(child.content || '')) found.push(child.content);
 		}
-		else if (token.type === 'inline') for (const child of token.children || []) if (child.type === 'html_inline') found.push(child.content);
 		return found;
 	};
 	const after = new Map(), add = (index, count) => after.set(index, (after.get(index) || 0) + count);
@@ -1614,6 +1618,7 @@ function* _rapierAssignHeadingSlugsSteps(root, selector = RAPIER_RENDERED_HEADIN
 	if (!root || !root.querySelectorAll) return;
 	const used = taken || Object.create(null);
 	const headings = _rapierDormantHeadings(root, selector, true);
+	yield;
 	if (assigned && assigned.length !== headings.length) {
 		try { console.warn('[rapier-reader] Part heading facts do not match its rendered headings; assigning ordinary heading IDs.'); } catch (_) {}
 		assigned = null;
@@ -1635,9 +1640,12 @@ function _rapierDisambiguateRenderedAnchors(root) { return finish(_rapierDisambi
 
 function* _rapierDisambiguateRenderedAnchorsSteps(root) {
 	if (!root || !root.querySelectorAll) return;
-	const headings = new Set(_rapierDormantHeadings(root, RAPIER_RENDERED_HEADING_SELECTOR, true));
-	const candidates = _rapierDormantHeadings(root, '[id]', true)
-		.filter(element => !headings.has(element));
+	const rawHeadings = _rapierDormantHeadings(root, RAPIER_RENDERED_HEADING_SELECTOR, true);
+	yield;
+	const headings = new Set(rawHeadings);
+	const allWithId = _rapierDormantHeadings(root, '[id]', true);
+	yield;
+	const candidates = allWithId.filter(element => !headings.has(element));
 	for (const element of candidates) { yield;
 		const original = _rapierRenderedAnchorOriginalIds.get(element);
 		if (original) element.id = original;
@@ -1728,7 +1736,9 @@ function _rapierDecodeHash(hash) {
 function _rapierDecorateJumpLists(root, carry) { return finish(_rapierDecorateJumpListsSteps(root, carry)); }
 
 function* _rapierDecorateJumpListsSteps(root, carry = null) {
-	for (const list of root.querySelectorAll('ul')) { yield;
+	const lists = root.querySelectorAll('ul');
+	yield;
+	for (const list of lists) { yield;
 		if (list.closest('li')) continue;
 		const items = Array.from(list.children).filter(item => item.tagName === 'LI');
 		if (items.length < 2 || items.length !== list.children.length) continue;
@@ -1760,7 +1770,9 @@ function _rapierMarkFigureCaptions(root) { return finish(_rapierMarkFigureCaptio
 
 function* _rapierMarkFigureCaptionsSteps(root) {
 	const figureCaption = /^Figure: /;
-	for (const paragraph of root.querySelectorAll('p')) { yield;
+	const paragraphs = root.querySelectorAll('p');
+	yield;
+	for (const paragraph of paragraphs) { yield;
 		if (!figureCaption.test(paragraph.textContent || '')) continue;
 		const previous = paragraph.previousElementSibling;
 		if (!previous || previous.tagName !== 'P') continue;
@@ -1795,9 +1807,17 @@ function* _rapierMarkListContinuationsSteps(blocks, mark = (element, name) => el
 function _rapierMarkTableCaptions(root, carry) { return finish(_rapierMarkTableCaptionsSteps(root, carry)); }
 
 function* _rapierMarkTableCaptionsSteps(root, carry = null) {
-	const used = new Set(Array.from(root.querySelectorAll('[id]'), element => element.id));
+	const idElements = root.querySelectorAll('[id]');
+	yield;
+	const used = new Set();
+	for (let i = 0; i < idElements.length; i++) {
+		used.add(idElements[i].id);
+		if ((i & 255) === 255) yield;
+	}
 	let ordinal = carry?.captions || 0;
-	for (const table of root.querySelectorAll('table')) { yield;
+	const tables = root.querySelectorAll('table');
+	yield;
+	for (const table of tables) { yield;
 		const sibling = table.nextElementSibling;
 		if (!sibling || sibling.tagName !== 'P') continue;
 		if (!RAPIER_TABLE_CAPTION_PREFIX_RE.test(sibling.textContent || '')) continue;
@@ -2049,7 +2069,9 @@ function* _rapierProjectPortableNodesSteps(semanticRoot, options) {
 	else _rapierPrefixPortableAnchors(root, opts.baseName, opts.anchorState);
 
 	const refinedProse = [];
-	for (const element of root.querySelectorAll('*')) { yield;
+	const allElements = root.querySelectorAll('*');
+	yield;
+	for (const element of allElements) { yield;
 		if (nativeElements.has(element)) continue;
 		const lang = element.tagName === 'CODE' ? _rapierLanguageClass(element) : '';
 		const footnoteRole = keepLayoutData ? ['footnote-backref', 'footnotes-sep']

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createHTTP, jsonBody, providerError, retryAfter, byteCount, refuse, fail, tokenFor, providerId} from './provider-http.mjs';
-import {plainConflict, plainName, plainProbeName, plainIgnoredName, plainBytes, plainFolder, sameBytes} from './plain-store.mjs';
+import {copySource, plainConflict, plainName, plainProbeName, plainIgnoredName, plainBytes, plainFolder, sameBytes, areaName, plainFilesArea} from './plain-store.mjs';
 import {plainPoll} from './plain-poll.mjs';
 import {createPlainDestination} from './plain-destination.mjs';
 
@@ -9,6 +9,7 @@ const DRIVE = ONEDRIVE_API_ORIGIN + '/v1.0/me/drive';
 const MAX_BYTES = 250000000, SIMPLE_UPLOAD_LIMIT = 4 * 1024 * 1024, SESSION_CHUNK_BYTES = 25 * 320 * 1024;
 const FIELDS = 'id,name,size,file,folder,parentReference,eTag,remoteItem,deleted';
 const MARKER = '.rapier-sync';
+const COPY_WAIT_MS = 60000;
 const fold = value => String(value).normalize('NFC').toLowerCase();
 const OPERATION_ID = /^[0-9a-f]{32}$/;
 const item = id => DRIVE + '/items/' + encodeURIComponent(id);
@@ -160,12 +161,36 @@ function oneDrivePlainStore(options, shared = null) {
 			return row;
 		} finally { shared.destination.endPass(); }
 	}
+	async function copied(file, bytes, copy, parent) {
+		if (bytes.length <= SIMPLE_UPLOAD_LIMIT || !copy.id) return null;
+		const id = providerId(copy.id);
+		const hashes = row => { const found = row?.file?.hashes || {}; return found.quickXorHash || found.sha256Hash || found.sha1Hash || null; };
+		const asked = await request(item(id) + '?$select=' + FIELDS); if (asked.status !== 200) return null;
+		const source = jsonBody(asked);
+		if (source.id !== id || source.eTag !== copy.rev || source.size !== bytes.length || !hashes(source)) return null;
+		const started = await request(item(id) + '/copy?' + new URLSearchParams({'@microsoft.graph.conflictBehavior': 'fail'}), {method: 'POST', headers: {'Content-Type': 'application/json'},
+			body: JSON.stringify({parentReference: {...(driveId ? {driveId} : {}), id: parent}, name: file})}, false);
+		if (started.status !== 202) return null;
+		for (let waited = 0, step = 500; waited < COPY_WAIT_MS; waited += step, step = Math.min(step * 2, 5000)) {
+			await http.wait(step);
+			const answer = await request(byName(parent, file) + '?$select=' + FIELDS);
+			if (answer.status === 404) continue;
+			if (answer.status !== 200) return null;
+			const value = jsonBody(answer), row = fileRow(value, parent);
+			if (row.size !== bytes.length || !hashes(value)) continue;
+			if (hashes(value) !== hashes(source)) throw plainConflict();
+			return {rev: row.rev, id: row.id, same: true};
+		}
+		return null;
+	}
 	async function write(file, bytes, condition = {}, probe) {
 		plainBytes(bytes, MAX_BYTES);
 		const parent = await folder();
 		const createNew = condition.ifAbsent === true;
 		if (!createNew && !validRevision(condition.ifRev)) refuse('conditional', 'a file is written only as new or over the eTag last read');
 		if (file !== MARKER) await shared.destination.beforeWrite();
+		const copy = copySource(condition), kept = copy && await copied(file, bytes, copy, parent);
+		if (kept) return kept;
 		let response;
 		if (createNew && bytes.length > SIMPLE_UPLOAD_LIMIT) {
 			const initRes = await request(byName(parent, file, probe) + ':/createUploadSession', {
@@ -367,7 +392,8 @@ function oneDrivePlainStore(options, shared = null) {
 			identity: () => admitted ? {driveId, id: folderId} : null,
 			markerRows: () => { const row = markerRow(rows); return row ? [row] : []; }};
 	}
-	return Object.freeze({
+	const child = sub => oneDrivePlainStore({...options, folder: [...path, ...sub].join('/'), subPath: sub, parent: async () => ({id: await folder(), driveId})}, shared);
+	const store = {
 		caseInsensitive: true, locate, move,
 		pause: http.pause, connect: shared.connect,
 		async beginPoll() {
@@ -384,7 +410,7 @@ function oneDrivePlainStore(options, shared = null) {
 		},
 		destinationIdentity: shared.destinationIdentity,
 		markerRows: shared.markerRows,
-		area: name => { const sub = ['.rapier/history', '.rapier/removed'].includes(name) ? name.split('/') : [noteName(name)]; return oneDrivePlainStore({...options, folder: [...path, ...sub].join('/'), subPath: sub, parent: async () => ({id: await folder(), driveId})}, shared); },
+		area: name => name === 'files' ? files ??= plainFilesArea(store, {at: child, list: nested}) : child(['.rapier/history', '.rapier/removed'].includes(name) ? name.split('/') : [noteName(name)]),
 		async list() {
 			http.check(); await shared.poll.read(); http.check();
 			let parent;
@@ -418,6 +444,24 @@ function oneDrivePlainStore(options, shared = null) {
 			noteName(file); await shared.connect(); shared.destination.beginPass();
 			try { return await erase(file, condition); } finally { shared.destination.endPass(); }
 		},
-	});
+	};
+	let files = null;
+	async function nested() {
+		http.check(); await shared.poll.read(); http.check();
+		const root = await shared.root(), rows = shared.rows();
+		const pathOf = row => {
+			const parts = [row.name];
+			for (let parent = row.parentReference?.id, depth = 0; parent !== root; depth++) {
+				const above = rows.get(parent); if (!above?.folder || depth > 16) return null;
+				parts.unshift(above.name); parent = above.parentReference?.id;
+			}
+			return parts.length > 1 ? parts.join('/') : null;
+		};
+		return [...rows.values()].flatMap(row => {
+			const path = row.file && pathOf(row);
+			return path && areaName(path, 'files') ? [{name: path, rev: row.eTag, size: byteCount(row.size), id: providerId(row.id)}] : [];
+		});
+	}
+	return Object.freeze(store);
 }
 

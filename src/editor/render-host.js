@@ -7,7 +7,7 @@ function _rapierBindRenderOwner(kind) {
     case 'render': return globalThis.RapierRender.createRenderer({
       materializeDocumentFonts: async (source, options) => { if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share'); return globalThis.RapierExportFonts.materializeDocumentFonts(source, options); },
       validateFont: async (bytes, options) => { if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share'); return globalThis.RapierExportFonts.validateFont(bytes, options); },
-      dataImageDestinationsAsync: (source, work) => _rapierExportParse(source, {kind: 'destinations', work}),
+      dataImageDestinationsAsync: (source, work) => _rapierExportWorkerCall('destinations', {}, [], work, source),
       RapierLedgerCarried: typeof RapierLedgerCarried === 'undefined' ? undefined : RapierLedgerCarried,
       RapierPageReturnAddress: typeof RapierPageReturnAddress === 'undefined' ? undefined : RapierPageReturnAddress,
       RapierTextCodec: typeof RapierTextCodec === 'undefined' ? undefined : RapierTextCodec,
@@ -133,122 +133,197 @@ function _rapierBindRenderOwner(kind) {
   }
 }
 
+let _rapierPersistentExportWorker = null;
+let _rapierExportWorkerChain = Promise.resolve();
+function _rapierAcquireExportWorker() {
+  if (_rapierPersistentExportWorker && _rapierPersistentExportWorker.mode !== 'closed') return _rapierPersistentExportWorker;
+  _rapierPersistentExportWorker = globalThis.RapierWorkerExecution.createWorkerExecution({
+    name: 'rapier-export',
+    source: () => globalThis.RapierExportWorker.workerSource(),
+    install: globalThis.RapierExportWorker.installExportWorker,
+  });
+  return _rapierPersistentExportWorker;
+}
+function _rapierDropExportWorker(worker) {
+  if (_rapierPersistentExportWorker === worker) _rapierPersistentExportWorker = null;
+  try { worker?.terminate(); } catch (_) {}
+}
+
+async function _rapierExportWorkerCall(kind, payload = {}, transfer = [], work = null, streamedSource = null) {
+  if (typeof RapierParts !== 'undefined' && RapierParts.has('share') && !RapierParts.ready('share')) await RapierParts.need('share');
+  if (work?.signal?.aborted) throw Object.assign(new Error('The operation was canceled.'), {name: 'AbortError', code: 'cancelled'});
+  const run = async () => {
+    if (work?.signal?.aborted) throw Object.assign(new Error('The operation was canceled.'), {name: 'AbortError', code: 'cancelled'});
+    const worker = _rapierAcquireExportWorker();
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        work?.signal?.removeEventListener('abort', abort);
+        if (worker) { worker.onmessage = null; worker.onerror = null; worker.onmessageerror = null; }
+      };
+      const finish = (value, error, drop = false) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (drop) _rapierDropExportWorker(worker);
+        if (error) reject(error); else resolve(value);
+      };
+      const abort = () => finish(null, Object.assign(new Error('The operation was canceled.'), {name: 'AbortError', code: 'cancelled'}), true);
+      work?.signal?.addEventListener('abort', abort, {once: true});
+      worker.onerror = event => finish(null, new Error(event.message || 'The export worker failed.'), true);
+      worker.onmessageerror = () => finish(null, new Error('The export worker returned invalid data.'), true);
+      worker.onmessage = event => {
+        if (settled) return;
+        const data = event.data || {};
+        if (data.error) return finish(null, Object.assign(new Error(data.error), data.code ? {code: data.code} : {}), false);
+        if (data.progress != null) { work?.onProgress?.(data.progress); return; }
+        finish(data.result !== undefined ? data.result : data, null, false);
+      };
+      void (async () => {
+        if (typeof streamedSource === 'string') {
+          worker.postMessage({operation: 'begin', kind, payload}, transfer);
+          const clock = globalThis.__rapierFrameClock ||= {began: 0, pending: null};
+          for (let at = 0; at < streamedSource.length; at += 65536) {
+            if (settled) return;
+            if (work?.signal?.aborted) return abort();
+            worker.postMessage({operation: 'part', text: streamedSource.slice(at, at + 65536)});
+            if (clock.began && performance.now() - clock.began >= 12) {
+              if (work?.yield) await work.yield();
+              else await new Promise(done => setTimeout(done, 0));
+            }
+          }
+          if (settled) return;
+          if (work?.signal?.aborted) return abort();
+          worker.postMessage({operation: 'finish'});
+        } else {
+          worker.postMessage({kind, payload}, transfer);
+        }
+      })().catch(error => finish(null, error, true));
+    });
+  };
+  const next = _rapierExportWorkerChain.then(run, run);
+  _rapierExportWorkerChain = next.catch(() => {});
+  return next;
+}
+globalThis._rapierExportWorkerCall = _rapierExportWorkerCall;
+async function _rapierTextBlobAsync(text, type, work = null) {
+  const value = String(text ?? '');
+  if (work && typeof _rapierExportWorkerCall === 'function' && value.length > 65536) {
+    const encoded = await _rapierExportWorkerCall('utf8', {}, [], work, value);
+    return new Blob([encoded.bytes], {type});
+  }
+  return new Blob([value], {type});
+}
+globalThis._rapierTextBlobAsync = _rapierTextBlobAsync;
+
 async function _rapierExportParse(source, options = {}) {
   if (typeof RapierParts !== 'undefined' && RapierParts.has('share') && !RapierParts.ready('share')) { try { await RapierParts.need('share'); } catch (_) {} }
   if (!globalThis.RapierExportWorker) return null;
   const work = options.work || options;
   if (work.signal?.aborted) throw Object.assign(new Error('The operation was canceled.'), {name: 'AbortError', code: 'cancelled'});
-  const tokens = [], segments = [], text = [], prototype = new md.core.State('', md, {}).Token.prototype;
-  let pooled = _rapierRenderOwners._exportWorker;
-  let worker;
-  if (pooled && !pooled.busy) {
-    pooled.busy = true;
-    if (pooled.timer) { clearTimeout(pooled.timer); pooled.timer = null; }
-    worker = pooled.worker;
-  } else {
-    worker = globalThis.RapierWorkerExecution.createWorkerExecution({name: 'rapier-export',
-      source: () => globalThis.RapierExportWorker.workerSource(),
-      install: globalThis.RapierExportWorker.installExportWorker});
-    pooled = {worker, busy: true, timer: null};
-    if (!_rapierRenderOwners._exportWorker) _rapierRenderOwners._exportWorker = pooled;
-  }
-  let env = {}, assembled = false;
-  return new Promise((resolve, reject) => {
-    let settled = false, lastYield = performance.now();
-    const releaseWorker = broken => {
-      worker.onmessage = null;
-      worker.onerror = null;
-      worker.onmessageerror = null;
-      if (broken) {
-        if (_rapierRenderOwners._exportWorker === pooled) _rapierRenderOwners._exportWorker = null;
-        worker.terminate();
-        return;
-      }
-      if (_rapierRenderOwners._exportWorker && _rapierRenderOwners._exportWorker !== pooled) {
-        worker.terminate();
-        return;
-      }
-      pooled.busy = false;
-      _rapierRenderOwners._exportWorker = pooled;
-      const timer = setTimeout(() => {
-        if (_rapierRenderOwners._exportWorker === pooled && !pooled.busy) {
-          _rapierRenderOwners._exportWorker = null;
-          worker.terminate();
-        }
-      }, 30000);
-      timer?.unref?.();
-      pooled.timer = timer;
-    };
-    const finish = (value, error) => {
-      if (settled) return;
-      settled = true;
-      work.signal?.removeEventListener('abort', abort);
-      releaseWorker(!!error);
-      if (error) reject(error); else resolve(value);
-    };
-    const abort = () => finish(null, Object.assign(new Error('The operation was canceled.'), {name: 'AbortError', code: 'cancelled'}));
-    const restore = token => { Object.setPrototypeOf(token, prototype); for (const child of token.children || []) restore(child); };
-    work.signal?.addEventListener('abort', abort, {once: true});
-    worker.onerror = event => finish(null, new Error(event.message || 'The document parser could not start.'));
-    worker.onmessageerror = () => finish(null, new Error('The document parser returned invalid data.'));
-    worker.onmessage = async event => {
-      if (settled) return;
-      try {
-        if (work.signal?.aborted) return abort();
-        const data = event.data;
-        if (data.error) return finish(null, new Error(data.error));
-        if (data.progress != null) { work.onProgress?.(.05 + data.progress * .1); return; }
-        if (data.result) return finish(data.result);
-        if (data.done) return finish(data.value ? text.join('') : assembled ? {segments, env} : {tokens, env});
-        if (data.value) { worker.postMessage({next: true}); return; }
-        if (data.fraction != null && !data.tokens && !data.segments && data.text === undefined) { work.onProgress?.(data.fraction); return; }
-        if (data.env) { env = data.env; assembled = data.assembled === true; worker.postMessage({next: true}); return; }
-        for (const token of data.tokens || []) { restore(token); tokens.push(token); }
-        if (data.segments) {
-          for (const seg of data.segments) {
-            if (seg && typeof seg === 'object' && Array.isArray(seg.tokens)) {
-              for (const token of seg.tokens) restore(token);
+  const run = async () => {
+    if (work.signal?.aborted) throw Object.assign(new Error('The operation was canceled.'), {name: 'AbortError', code: 'cancelled'});
+    const tokens = [], segments = [], text = [], prototype = new md.core.State('', md, {}).Token.prototype;
+    const worker = _rapierAcquireExportWorker();
+    let env = {}, assembled = false;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        work.signal?.removeEventListener('abort', abort);
+        if (worker) { worker.onmessage = null; worker.onerror = null; worker.onmessageerror = null; }
+      };
+      const finish = (value, error, drop = false) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (drop) _rapierDropExportWorker(worker);
+        if (error) reject(error); else resolve(value);
+      };
+      const abort = () => finish(null, Object.assign(new Error('The operation was canceled.'), {name: 'AbortError', code: 'cancelled'}), true);
+      const restore = token => { Object.setPrototypeOf(token, prototype); for (const child of token.children || []) restore(child); };
+      work.signal?.addEventListener('abort', abort, {once: true});
+      worker.onerror = event => finish(null, new Error(event.message || 'The document parser could not start.'), true);
+      worker.onmessageerror = () => finish(null, new Error('The document parser returned invalid data.'), true);
+      worker.onmessage = async event => {
+        if (settled) return;
+        try {
+          if (work.signal?.aborted) return abort();
+          const data = event.data;
+          if (data.error) return finish(null, new Error(data.error), false);
+          if (data.progress != null) { work.onProgress?.(.05 + data.progress * .1); return; }
+          if (data.result) return finish(data.result, null, false);
+          if (data.done) return finish(data.value ? text.join('') : assembled ? {segments, env} : {tokens, env}, null, false);
+          if (data.value) { worker.postMessage({next: true}); return; }
+          if (data.fraction != null && !data.tokens && !data.segments && data.text === undefined) { work.onProgress?.(data.fraction); return; }
+          if (data.env) { env = data.env; assembled = data.assembled === true; worker.postMessage({next: true}); return; }
+          const clock = globalThis.__rapierFrameClock ||= {began: 0, pending: null};
+          const incoming = data.tokens || [];
+          for (let i = 0; i < incoming.length; i++) {
+            restore(incoming[i]);
+            tokens.push(incoming[i]);
+            if ((i & 127) === 127 && clock.began && performance.now() - clock.began >= 4) {
+              if (work.yield) await work.yield();
+              else await new Promise(done => setTimeout(done, 0));
+              if (settled) return;
+              if (work.signal?.aborted) return abort();
             }
-            segments.push(seg);
           }
-        }
-        if (data.text !== undefined) text.push(data.text);
-        work.onProgress?.(data.text !== undefined ? .7 + data.fraction * .25 : .15 + data.fraction * .15);
-        if (performance.now() - lastYield >= 8) {
+          if (data.segments) {
+            let restored = 0;
+            for (const seg of data.segments) {
+              if (seg && typeof seg === 'object' && Array.isArray(seg.tokens)) {
+                for (let i = 0; i < seg.tokens.length; i++) {
+                  restore(seg.tokens[i]);
+                  if ((++restored & 127) === 0 && clock.began && performance.now() - clock.began >= 4) {
+                    if (work.yield) await work.yield();
+                    else await new Promise(done => setTimeout(done, 0));
+                    if (settled) return;
+                    if (work.signal?.aborted) return abort();
+                  }
+                }
+              }
+              segments.push(seg);
+            }
+          }
+          if (data.text !== undefined) text.push(data.text);
+          work.onProgress?.(data.text !== undefined ? .7 + data.fraction * .25 : .15 + data.fraction * .15);
           if (work.yield) await work.yield();
           else await new Promise(done => setTimeout(done, 0));
-          lastYield = performance.now();
+          if (settled) return;
+          if (work.signal?.aborted) return abort();
+          worker.postMessage({next: true});
+        } catch (error) { finish(null, error, true); }
+      };
+      void (async () => {
+        worker.postMessage({
+          operation: 'begin',
+          kind: options.kind,
+          page: options.page === true,
+          assemble: options.assembleBlocks === true,
+          imagePresentation: options.imagePresentation === true,
+          passive: options.passive === true,
+        });
+        const clock = globalThis.__rapierFrameClock ||= {began: 0, pending: null};
+        let began = performance.now();
+        for (let at = 0; at < source.length; at += 65536) {
+          if (settled) return;
+          if (work.signal?.aborted) return abort();
+          worker.postMessage({operation: 'part', text: source.slice(at, at + 65536)});
+          if ((clock.began && performance.now() - clock.began >= 4) || performance.now() - began >= 4) {
+            work.onProgress?.(.03 * Math.min(1, (at + 65536) / source.length));
+            if (work.yield) await work.yield(); else await new Promise(done => setTimeout(done, 0));
+            began = performance.now();
+          }
         }
         if (settled) return;
         if (work.signal?.aborted) return abort();
-        worker.postMessage({next: true});
-      } catch (error) { finish(null, error); }
-    };
-    void (async () => {
-      worker.postMessage({
-        operation: 'begin',
-        kind: options.kind,
-        page: options.page === true,
-        assemble: options.assembleBlocks === true,
-        imagePresentation: options.imagePresentation === true,
-        passive: options.passive === true,
-      });
-      let began = performance.now();
-      for (let at = 0; at < source.length; at += 65536) {
-        if (settled) return;
-        if (work.signal?.aborted) return abort();
-        worker.postMessage({operation: 'part', text: source.slice(at, at + 65536)});
-        if (performance.now() - began >= 8) {
-          work.onProgress?.(.03 * Math.min(1, (at + 65536) / source.length));
-          if (work.yield) await work.yield(); else await new Promise(done => setTimeout(done, 0));
-          began = performance.now();
-        }
-      }
-      if (settled) return;
-      if (work.signal?.aborted) return abort();
-      worker.postMessage({operation: 'finish'});
-    })().catch(error => finish(null, error));
-  });
+        worker.postMessage({operation: 'finish'});
+      })().catch(error => finish(null, error, true));
+    });
+  };
+  const next = _rapierExportWorkerChain.then(run, run);
+  _rapierExportWorkerChain = next.catch(() => {});
+  return next;
 }
 
 

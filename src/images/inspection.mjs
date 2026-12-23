@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createWorkerExecution} from '../shell/worker-execution.mjs';
-import {decodeDataImageBytes, imageDimensions, inspectJPEGXL, normalizeSVG, encodeBase64, createAsset, UNSTATED_SIZE} from './assets.mjs';
+import {decodeDataImageBytes, imageDimensions, inspectJPEGXL, normalizeSVG, createAsset, svgDataURL, UNSTATED_SIZE} from './assets.mjs';
 import {inspectDrawingSource, inspectDrawingBytes} from '../draw/inspection.mjs';
 import {RAPIER_DRAW_PAINT_INK_FILTER} from '../draw/core.mjs';
 import {_rapierColorForDarkPaper} from '../editor/colour-math.mjs';
@@ -61,7 +61,7 @@ async function inspectImageBytes({bytes, codec, size, canonical, containerDamage
   if (codec === 'image/jxl' && !containerDamaged) { const whole = await jxlWhole(bytes); damaged = whole === null ? null : !whole; }
   if (codec === 'image/svg+xml') {
     if (canonical !== bytes && (canonical.length !== bytes.length || canonical.some((byte, at) => byte !== bytes[at])))
-      normalizedUrl = 'data:image/svg+xml;base64,' + encodeBase64(canonical);
+      normalizedUrl = svgDataURL(canonical);
     if (dark) {
       const text = new TextDecoder().decode(canonical), inked = inkForPaper(text, {paperInk});
       if (inked !== text) darkBlob = new Blob([inked], {type: codec});

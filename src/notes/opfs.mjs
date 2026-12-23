@@ -1,7 +1,7 @@
 import {createNativeByteStore as nativeByteStore, createNativeNotesLocks as nativeNotesLocks} from './native-store.mjs';
 import {createWorkerExecution} from '../shell/worker-execution.mjs';
 import {exactBytes, blobByteChunks, checkByteAbort} from './integrity.mjs';
-import {parts, FOLDERS, isNestedRootNote} from './opfs-paths.mjs';
+import {parts, FOLDERS, listedAs} from './opfs-paths.mjs';
 import {stampFor} from './search-store.mjs';
 import {directoryEntries, directoryStamps} from './opfs-read.mjs';
 import {isRecordingPartial, recordingStorageError} from './recording-files.mjs';
@@ -98,7 +98,7 @@ export function createByteStore({directory, memory = null, token = () => crypto.
 	const walk = async prefix => directoryEntries(await directory(), prefix);
 	const list = async (prefix = '') => {
 		if (!FOLDERS.has(prefix)) throw fail('name', 'This folder is not part of Notes.');
-		if (memory) return [...memory.keys()].filter(n => prefix ? n.startsWith(prefix + '/') : (!n.includes('/') || isNestedRootNote(n))).map(n => prefix ? n.slice(prefix.length + 1) : n);
+		if (memory) return [...memory.keys()].map(n => listedAs(n, prefix)).filter(n => n !== null);
 		try { return (await walk(prefix)).map(([name]) => name); }
 		catch (error) { if (prefix && missing(error)) return []; throw error; }
 	};
@@ -113,8 +113,7 @@ export function createByteStore({directory, memory = null, token = () => crypto.
 		const wanted = names ? new Set(names) : null;
 		if (memory) {
 			const out = new Map();
-			for (const [name, value] of memory) if (prefix ? name.startsWith(prefix + '/') : (!name.includes('/') || isNestedRootNote(name)))
-				if (!wanted || wanted.has(prefix ? name.slice(prefix.length + 1) : name)) out.set(prefix ? name.slice(prefix.length + 1) : name, {size: value instanceof Blob ? value.size : value.length, modified: null});
+			for (const [path, value] of memory) { const name = listedAs(path, prefix); if (name !== null && (!wanted || wanted.has(name))) out.set(name, {size: value instanceof Blob ? value.size : value.length, modified: null}); }
 			return out;
 		}
 		if (createWorker !== fileWorker || typeof Worker === 'function' && typeof globalThis.RapierNotesOPFSWorker?.workerSource === 'function')

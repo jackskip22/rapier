@@ -29,13 +29,13 @@ const message = error => String(error?.message || error);
 const forbidden = error => error?.name === 'SecurityError' || error?.name === 'NotAllowedError';
 const missing = error => error?.name === 'NotFoundError';
 const heldSlot = slot => slot === 'current:held' || String(slot || '').startsWith('current:held:');
-const folders = ['', 'attachments', 'audio', 'history/manifests', 'history/texts', 'history/blobs', 'imports', 'thumbs'];
+const PRIVATE = /^(?:history\/(?:manifests|texts|blobs)|imports|thumbs)$/, own = /^(?:history|imports|thumbs)(?:\/|$)/i;
 const admittedPath = name => typeof name === 'string' && !/[\\\0]/.test(name) && !name.startsWith('/') && !/^[a-z]:/i.test(name)
 	&& name.split('/').every(part => part && part !== '.' && part !== '..');
 const retainedPath = name => {
 	if (!admittedPath(name)) return false;
 	const slash = name.lastIndexOf('/'), folder = slash < 0 ? '' : name.slice(0, slash), base = name.slice(slash + 1);
-	return folders.includes(folder) && !/^\..*\.tmp$/.test(base) && (folder !== 'audio' || !/^[.]|[\u0000-\u001f\u007f]/.test(base));
+	return !/^\..*\.tmp$/.test(base) && (!folder || PRIVATE.test(folder) || !own.test(folder) && !folder.split('/').some(part => part.startsWith('.')) && !/[\u0000-\u001f\u007f]/.test(name));
 };
 
 function matches(expected, text) {
@@ -197,16 +197,15 @@ async function directoryFiles(publish) {
 	try { directory = await (await navigator.storage.getDirectory()).getDirectoryHandle('notes', {create: false}); }
 	catch (error) { if (missing(error)) return null; throw error; }
 	const files = [];
-	for (const folder of folders) {
-		let dir = directory;
-		try { for (const part of folder.split('/').filter(Boolean)) dir = await dir.getDirectoryHandle(part, {create: false}); }
-		catch (error) { if (missing(error)) continue; throw error; }
+	const walk = async (dir, folder, depth) => {
 		for await (const [base, handle] of dir) {
-			const name = (folder ? folder + '/' : '') + base;
-			if (handle.kind !== 'file' || !retainedPath(name)) continue;
+			const name = folder + base;
+			if (handle.kind === 'directory') { if (depth < 16 && !base.startsWith('.')) await walk(handle, name + '/', depth + 1); continue; }
+			if (!retainedPath(name)) continue;
 			const file = {name, read: () => handle.getFile()}; files.push(file); publish?.(file);
 		}
-	}
+	};
+	await walk(directory, '', 0);
 	return files;
 }
 async function databaseFiles(publish) {

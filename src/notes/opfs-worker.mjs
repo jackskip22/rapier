@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {parts} from './opfs-paths.mjs';
 import {directoryStamps} from './opfs-read.mjs';
-import {sha256State, blobByteChunks, checkByteAbort, byteCopyError} from './integrity.mjs';
+import {sha256, sha256State, blobByteChunks, checkByteAbort, byteCopyError} from './integrity.mjs';
 import {isRecordingPartial} from './recording-files.mjs';
 import {notesHostWords} from './host-words.mjs';
 import {isNoteFile} from './model.mjs';
@@ -9,7 +9,7 @@ import {DELETE_FRAME_BYTES, DELETE_HEADER_BYTES, deleteFrameName, isDeletePrivat
 
 const fail = (code, message) => Object.assign(new Error(message), {code});
 const missing = error => error?.name === 'NotFoundError';
-const same = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
+const same = (a, b) => { if (a.length !== b.length) return false; if (typeof Buffer === 'function' && a.buffer && b.buffer) return Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(Buffer.from(b.buffer, b.byteOffset, b.byteLength)); for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
 const atomic = () => fail('atomic', notesHostWords().Device + ' cannot safely replace a note. These notes are read-only here; opening, search and backup still work.');
 const failure = error => ({name: String(error?.name || 'Error'), message: String(error?.message || error), ...(error?.code !== undefined ? {code: error.code} : {})});
 const synchronous = value => { if (value !== undefined) throw fail('atomic', 'The notes folder did not provide synchronous file access.'); };
@@ -169,8 +169,10 @@ async function deletionMatch(directory, name, expected) {
   const file = await deletionRead(directory, name);
   return expected === null ? file === null : file !== null && same(new Uint8Array(await file.arrayBuffer()), expected);
 }
+const WHOLE_DIGEST_BYTES = 16 * 1024 * 1024;
 async function deletionHash(file) {
   if (file === null) return null;
+  if (file.size <= WHOLE_DIGEST_BYTES && globalThis.crypto?.subtle?.digest) return sha256(new Uint8Array(await file.arrayBuffer()));
   const hash = sha256State(); for await (const bytes of blobByteChunks(file)) hash.update(bytes); return hash.finish();
 }
 async function deletionRelease(directory, expected) {

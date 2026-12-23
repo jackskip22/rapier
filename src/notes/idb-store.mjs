@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {exactBytes, BYTE_CHUNK_BYTES, sha256State, sha256Yielding, blobByteChunks, digestByteChunks, checkByteAbort, byteCopyError} from './integrity.mjs';
 import {isRecordingPartial, recordingStem, recordingStorageError} from './recording-files.mjs';
-import {FOLDERS, parts, isNestedRootNote} from './opfs-paths.mjs';
+import {FOLDERS, parts, listedAs} from './opfs-paths.mjs';
 import {notesHostWords} from './host-words.mjs';
 import {isNoteFile} from './model.mjs';
 import {DELETE_FRAME_BYTES, DELETE_HEADER_BYTES, deleteFrameName, isDeletePrivateName, isDeleteOwnedName} from './delete-intent.mjs';
@@ -10,7 +10,7 @@ const fail = (code, message) => Object.assign(new Error(message), {code});
 
 const PROBE = '\u0000rapier-idb-probe';
 const reserved = key => typeof key !== 'string' || key.startsWith('\u0000');
-const within = (name, prefix) => !reserved(name) && (prefix ? name.startsWith(prefix + '/') : (!name.includes('/') || isNestedRootNote(name)));
+const listed = (name, prefix) => reserved(name) ? null : listedAs(name, prefix), within = (name, prefix) => listed(name, prefix) !== null;
 
 const same = (a, b) => a != null && b != null && a.length === b.length && a.every((n, i) => n === b[i]);
 
@@ -195,7 +195,7 @@ export function createIndexedDbByteStore({database = 'rapier-notes-preview', tab
 		}
 		return entry;
 	};
-	const incapable = error => error?.name === 'SecurityError' || error?.code === 'no-idb';
+	const incapable = error => ['SecurityError', 'NotSupportedError'].includes(error?.name) || error?.code === 'no-idb';
 
 	const open = () => entry.opening ||= (async () => {
 		let idb = null;
@@ -294,7 +294,7 @@ export function createIndexedDbByteStore({database = 'rapier-notes-preview', tab
 		if (!FOLDERS.has(prefix)) throw fail('name', 'This folder is not part of Notes.');
 		await readable();
 		const names = entry.db ? await readKeys(entry.db, table) : [...entry.memory.keys()];
-		return names.filter(n => typeof n === 'string' && within(n, prefix)).map(n => prefix ? n.slice(prefix.length + 1) : n);
+		return names.filter(n => typeof n === 'string' && within(n, prefix)).map(n => listed(n, prefix));
 	};
 	const stat = async (name, {digest = false} = {}) => {
 		parts(name); await readable();
@@ -334,7 +334,7 @@ export function createIndexedDbByteStore({database = 'rapier-notes-preview', tab
 			if (header) { out.set(name, {size: header.size, modified: null}); continue; }
 			const record = entry.db ? chunkRecord(values[i]) : null, value = entry.db ? recordBytes(values[i]) : values[i];
 			if (value == null && !record) continue;
-			out.set(prefix ? name.slice(prefix.length + 1) : name, {size: record ? record.size : value.length, modified: null});
+			out.set(listed(name, prefix), {size: record ? record.size : value.length, modified: null});
 		}
 		return out;
 	};

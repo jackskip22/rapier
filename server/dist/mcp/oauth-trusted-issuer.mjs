@@ -81,16 +81,16 @@ export function claudeIssued({meter, discoveriesPerHour}) {
     } catch { return refused('jwks_fetch_failed'); }
   }};
 
-  const jtiStore = {async markUsed({issuer, jti, exp, env}) {
+  const replayStore = {async markUsed({issuer, jti, expiresAt, env}) {
     try {
-      if (typeof env?.OAUTH_KV?.claim !== 'function') return refused('replayed');
+      if (typeof env?.OAUTH_KV?.claim !== 'function') return false;
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(issuer + '\n' + jti)));
-      const stored = await env.OAUTH_KV.claim('ema-jti:' + base64url(digest), '1', {expiration: exp + ASSERTION_SKEW_SECONDS + 1});
-      return stored ? ok(undefined) : refused('replayed');
-    } catch { return refused('replayed'); }
+      return !!await env.OAUTH_KV.claim('ema-jti:' + base64url(digest), '1', {expiration: expiresAt + 1});
+    } catch { return false; }
   }};
 
   async function mapClaims({claims, clientInfo, requestedScope, env}) {
+    if (claims.exp <= Date.now() / 1000) return null;
     const email = typeof claims.email === 'string' ? claims.email.toLowerCase() : '';
     if (email.length > 254 || !/^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u.test(email) || !editorSecretUsable(env.EDITOR_KEY_SECRET)) return null;
     const scope = requestedScope.length ? SCOPES.filter(name => requestedScope.includes(name)) : [...SCOPES];
@@ -101,7 +101,7 @@ export function claudeIssued({meter, discoveriesPerHour}) {
     return {userId: ownerId, scope, props: {ownerId, connectionId}, metadata: {connectionId}, accessTokenTTL: ASSERTION_ACCESS_SECONDS};
   }
 
-  return {trustedIssuers, mapClaims, jwksProvider, jtiStore};
+  return {trustedIssuers, mapClaims, jwksProvider, replayStore};
 }
 
 async function tag(env, domain, value) {

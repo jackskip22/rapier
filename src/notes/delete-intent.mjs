@@ -6,7 +6,21 @@ export const DELETE_RESERVE_FILE = '.rapier-delete-reserve.bin';
 const PAYLOAD_END = DELETE_FRAME_BYTES - 64;
 const MAX_RESERVE = 64 * 1024 * 1024;
 const fail = (code, message) => Object.assign(new Error(message), {code});
-const equal = (a, b) => a != null && b != null && a.length === b.length && a.every((byte, i) => byte === b[i]);
+const equal = (a, b) => {
+ if (a == null || b == null || a.length !== b.length) return false;
+ if (typeof Buffer === 'function' && a.buffer && b.buffer) return Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(Buffer.from(b.buffer, b.byteOffset, b.byteLength));
+ for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+ return true;
+};
+const allZero = bytes => {
+ let i = 0;
+ if (bytes.length >= 16 && bytes.buffer) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), limit = bytes.length - 4;
+  for (; i <= limit; i += 4) if (view.getUint32(i, true) !== 0) return false;
+ }
+ for (; i < bytes.length; i++) if (bytes[i] !== 0) return false;
+ return true;
+};
 const hex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const namespace = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
 const noteId = value => { if (typeof value !== 'string') return false; const match = /^([^:]+):([1-9][0-9]*)$/.exec(value); return !!match && namespace(match[1]) && Number.isSafeInteger(Number(match[2])); };
@@ -88,7 +102,7 @@ export function createDeleteIntent(store, {admissionGuard} = {}) {
   return confirmed;
  };
  const reserveBytes = (owner, size) => { const bytes = new Uint8Array(size); bytes.set(header(owner, 'reserve')); return bytes; };
- const validReserve = (bytes, index) => owned(bytes, ownerOf(index), 'reserve') && bytes.subarray(DELETE_HEADER_BYTES).every(byte => byte === 0);
+ const validReserve = (bytes, index) => owned(bytes, ownerOf(index), 'reserve') && allZero(bytes.subarray(DELETE_HEADER_BYTES));
  const arm = async (index, byteLength) => {
   if (!Object.keys(index.notes || {}).length) return false;
   let state = await read(index);
@@ -100,10 +114,11 @@ export function createDeleteIntent(store, {admissionGuard} = {}) {
   if (!Number.isSafeInteger(size) || size > MAX_RESERVE) return false;
   const held = await api.read(DELETE_RESERVE_FILE);
   if (held != null && !validReserve(held, index)) throw fail('delete-custody', 'An unknown checkpoint-reserve occupant was kept.');
-  if (held?.length >= size) return true;
-  const bytes = reserveBytes(ownerOf(index), size);
+  if (held?.length >= size) return held.length;
+  const alloc = size <= 32768 ? size : Math.min(MAX_RESERVE, 2 ** Math.ceil(Math.log2(size)));
+  const bytes = reserveBytes(ownerOf(index), alloc);
   if (!await api.reserve(held, bytes) || !equal(bytes, await api.read(DELETE_RESERVE_FILE))) throw fail('delete-verify', 'Checkpoint headroom could not be reserved.');
-  return true;
+  return alloc;
  };
  const admit = async (index, record, requiredBytes) => {
   const state = await read(index);
@@ -137,7 +152,7 @@ export async function deleteIdleScratch(index, names, readBytes) {
  for (const slot of [0, 1]) omitted.add(deleteFrameName(slot));
  if (privateNames.includes(DELETE_RESERVE_FILE)) {
   const reserve = await readBytes(DELETE_RESERVE_FILE);
-  if (!owned(reserve, ownerOf(index), 'reserve') || reserve.length > MAX_RESERVE || !reserve.subarray(DELETE_HEADER_BYTES).every(byte => byte === 0)) throw fail('delete-custody', 'An unknown checkpoint reserve was kept.');
+  if (!owned(reserve, ownerOf(index), 'reserve') || reserve.length > MAX_RESERVE || !allZero(reserve.subarray(DELETE_HEADER_BYTES))) throw fail('delete-custody', 'An unknown checkpoint reserve was kept.');
   omitted.add(DELETE_RESERVE_FILE);
  }
  return omitted;

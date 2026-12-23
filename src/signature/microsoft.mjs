@@ -181,6 +181,7 @@ export async function sendMicrosoftSigningLink({
 	rateLimiter = defaultRateLimiter,
 	maxDocumentBytes = MAX_MICROSOFT_DOCUMENT_BYTES,
 	maxOpenLinksPerSender = MAX_MICROSOFT_OPEN_LINKS_PER_SENDER,
+	signerName = '',
 } = {}) {
 	const resolvedKind = isSignatureKind(kind) ? kind : classifySignatureFormat(filename);
 	if (!isSignatureKind(resolvedKind)) throw fail('invalid_kind', 'Unsupported document format.');
@@ -241,7 +242,7 @@ export async function sendMicrosoftSigningLink({
 		await undo();
 		throw err;
 	}
-	const links = await makePathwayTwoMicrosoftLinks({baseUrl, filename: cleanName, creds, share, expiresAt});
+	const links = await makePathwayTwoMicrosoftLinks({baseUrl, filename: cleanName, creds, share, expiresAt, signerName});
 
 	const slotRes = await fetchFn(`${normalizeDoorBase(doorOrigin)}/signature/s/${id}`, {
 		method: 'PUT',
@@ -346,6 +347,7 @@ export async function checkAndPickupMicrosoftSignature({
 		sigBoxes: sig.boxes,
 		signedAt: sig.signedAt,
 		documentSha256: sig.documentSha256,
+		signerName: sig.signerName,
 	});
 	const outName = built.filename;
 	const signedBytes = built.bytes;
@@ -363,6 +365,7 @@ export async function checkAndPickupMicrosoftSignature({
 			signedName: outName,
 			signedAt: sig.signedAt,
 			documentSha256: sig.documentSha256,
+			...(sig.signerName ? {signerName: sig.signerName} : {}),
 		})),
 		fetchFn,
 		wait,

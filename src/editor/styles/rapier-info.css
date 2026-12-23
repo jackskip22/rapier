@@ -13,6 +13,7 @@
 .info-action-body{margin:8px 0 2px;color:var(--color-text);font:var(--fw-regular) var(--text-sm)/1.55 var(--font-sans);}
 .info-action-body ul{margin:0;padding-left:1.2em;list-style:disc;}
 .info-action-body li:not(:first-child){margin-top:8px;}
+.info-action-body h3,.info-action-body p:first-of-type{margin-top:14px;}
 .info-action-body .settings-action-btn{margin-top:16px;}
 body:not(.light) .info-action-body{color:light-dark(#000,#fff);}
 .info-action-overlay .close-button,.info-action-overlay .close-button:hover,.info-action-overlay .close-button:active,.info-action-overlay .close-button:focus,.info-action-overlay .close-button:focus-visible{appearance:none!important;-webkit-tap-highlight-color:transparent!important;border:0!important;background:transparent!important;}

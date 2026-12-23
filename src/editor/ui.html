@@ -513,6 +513,12 @@
 			</div>
 
 			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
+			<div class="settings-section__title">read only</div>
+			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-read-only" data-switch="readOnly" role="group" aria-label="read only">
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="off">OFF</button>
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="on">ON</button>
+			</div>
+
 			<div class="settings-mode-row" id="settings-mode-row">
 				<div class="mode-switch" role="radiogroup" aria-label="mode">
 					<button type="button" class="mode-switch__btn" id="settings-docs-btn"
@@ -553,9 +559,9 @@
 			<!-- RAPIER_NOTES_BEGIN -->
 			<div id="settings-notes-section">
 				<p class="settings-sync-beta" id="notes-sync-beta">sync beta</p>
+				<button type="button" class="settings-action-btn rapier-notes-sync rapier-cloudflare" id="notes-sync-btn" data-action="notes-sync" hidden>SIGN IN WITH CLOUDFLARE</button>
 				<button type="button" class="settings-action-btn rapier-apple" id="notes-sync-apple-btn" data-action="notes-sync-apple" hidden><svg class="rapier-apple__logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>SIGN IN WITH APPLE</button>
 				<button type="button" class="settings-action-btn rapier-microsoft" id="notes-sync-microsoft-btn" data-action="notes-sync-microsoft" hidden><svg class="rapier-microsoft__logo" viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>SIGN IN WITH MICROSOFT</button>
-				<button type="button" class="settings-action-btn rapier-notes-sync rapier-cloudflare" id="notes-sync-btn" data-action="notes-sync" hidden>SIGN IN WITH CLOUDFLARE</button>
 				<button type="button" class="settings-action-btn rapier-notes-sync-other" id="notes-sync-other-btn" data-action="notes-sync-other" hidden>other sync options</button>
 			</div>
 			<!-- RAPIER_NOTES_END -->
@@ -568,16 +574,6 @@
 				</div>
 			</div>
 			<!-- RAPIER_EDITOR_ONLY_END -->
-
-			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
-			<div class="settings-section__title">read only</div>
-			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-read-only" data-switch="readOnly" role="group" aria-label="read only">
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="off">OFF</button>
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="on">ON</button>
-			</div>
-			<!-- RAPIER_EDITOR_ONLY_END -->
-
-
 
 			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
 			<div class="settings-section__title">feedback</div>

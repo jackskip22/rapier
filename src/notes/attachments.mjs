@@ -1,6 +1,7 @@
-import {attachmentFileName, isAttachmentName, isNoteFile, NOTES_ATTACHMENT_DIR} from './model.mjs';
-import {scanLinks, linkRemovalEnd} from './links.mjs';
-import {addSiblingLinkLine, siblingHref, renameSiblings} from './sibling-links.mjs';
+import {attachmentFileName, isAttachmentName, NOTES_ATTACHMENT_DIR} from './model.mjs';
+import {linkRemovalEnd} from './links.mjs';
+import {addSiblingLinkLine, siblingHref} from './sibling-links.mjs';
+import {fileHref, isRecordingFile, namedFiles} from './note-files.mjs';
 import {escapeImageAlt} from '../spec/md-assets.mjs';
 import {ZIP_ENTRY_MEMORY_BYTES} from './zip.mjs';
 import {attachmentSizeWords} from './size-words.mjs';
@@ -14,48 +15,27 @@ export function attachmentHref(name) {
 	if (!isAttachmentName(name)) throw new Error('This attachment name is not a portable sibling file.');
 	return siblingHref(NOTES_ATTACHMENT_DIR, name);
 }
-export function attachmentFromWiki(target) {
-	if (typeof target !== 'string' || !target) return null;
-	let clean = target.split('#')[0];
-	try { clean = decodeURIComponent(clean); } catch (_) { return null; }
-	clean = clean.trim();
-	const inDir = /^(?:(?:\.\.?\/)+)?attachments\/([^/?#]+)$/i.exec(clean);
-	const bare = inDir ? inDir[1] : !clean.includes('/') && /\.[a-z0-9]{1,24}$/i.test(clean) && !isNoteFile(clean) ? clean : null;
-	return bare && isAttachmentName(bare) ? bare : null;
-}
-export function attachmentFromHref(href) {
-	if (typeof href !== 'string') return null;
-	if (href.startsWith('?rapier-wiki=')) return attachmentFromWiki(href.slice('?rapier-wiki='.length));
-	if (!/^(?:(?:\.\.?\/)+)?attachments\//.test(href) || href.includes('?')) return null;
-	let name;
-	try { name = decodeURIComponent(href.replace(/^(?:\.\.?\/)+/, '').slice(NOTES_ATTACHMENT_DIR.length + 1).split('#')[0]); }
-	catch (_) { return null; }
-	return isAttachmentName(name) ? name : null;
-}
-export function attachmentsOf(text, links = null) {
+export function attachmentsOf(text, note = '', {links = null, has} = {}) {
 	const source = String(text ?? '');
-	return (Array.isArray(links) ? links : scanLinks(source)).flatMap(link => {
-		if (!['inline', 'reference', 'wikilink', 'embed', 'html'].includes(link.kind) || link.unresolvedDecode) return [];
-		const name = (link.kind === 'wikilink' || link.kind === 'embed') ? attachmentFromWiki(link.dest) : attachmentFromHref(link.dest);
-		if (!name) return [];
+	return namedFiles(source, note, {links, has}).flatMap(link => {
+		if (!['inline', 'reference', 'wikilink', 'embed', 'html'].includes(link.kind)) return [];
+		if (isRecordingFile(link.path) && !link.image && ['inline', 'reference', 'html'].includes(link.kind)) return [];
+		const name = link.path.slice(link.path.lastIndexOf('/') + 1);
 		const end = linkRemovalEnd(source, link) ?? link.end;
-		return [{...link, end, name, label: link.text || name, href: attachmentHref(name), raw: source.slice(link.start, end)}];
+		return [{...link, end, name, label: link.text || name, href: fileHref(note, link.path), raw: source.slice(link.start, end)}];
 	});
 }
-export function attachmentLine({name, label = name}) {
-	const word = escapeImageAlt(String(label || name).toWellFormed().replace(/[\r\n\u0000-\u001f\u007f]/g, ' '));
-	return '[' + word + '](' + attachmentHref(name) + ')';
+export function attachmentLine({path, label = path.slice(path.lastIndexOf('/') + 1)}, note = '') {
+	const word = escapeImageAlt(String(label).toWellFormed().replace(/[\r\n\u0000-\u001f\u007f]/g, ' '));
+	return '[' + word + '](' + fileHref(note, path) + ')';
 }
-export function addAttachmentLine(text, entry) { return addSiblingLinkLine(text, attachmentLine(entry)); }
-export function removeAttachmentLink(text, entry) {
-	const s = String(text ?? ''), row = attachmentsOf(s).find(r => r.name === entry.name && r.start === entry.start && r.raw === entry.raw);
+export function addAttachmentLine(text, entry, note = '') { return addSiblingLinkLine(text, attachmentLine(entry, note)); }
+export function removeAttachmentLink(text, entry, note = '', options) {
+	const s = String(text ?? ''), row = attachmentsOf(s, note, options).find(r => r.path === entry.path && r.start === entry.start && r.raw === entry.raw);
 	if (!row) throw new Error('Link changed. Nothing removed.');
 	const end = linkRemovalEnd(s, row);
 	if (end === null) throw new Error('Broken link. Fix it in Source.');
 	return s.slice(0, row.start) + s.slice(end);
-}
-export function rewriteAttachmentNames(text, mapping) {
-	return renameSiblings(text, attachmentsOf(String(text ?? '')), mapping, attachmentHref);
 }
 const KINDS = {pdf: 'PDF', xls: 'Spreadsheet', xlsx: 'Spreadsheet', ods: 'Spreadsheet', csv: 'Spreadsheet', tsv: 'Spreadsheet',
 	doc: 'Document', docx: 'Document', odt: 'Document', rtf: 'Document', ppt: 'Presentation', pptx: 'Presentation', odp: 'Presentation',

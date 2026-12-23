@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {isNoteFile, isAttachmentName, cleanAgent, cleanRemind} from './model.mjs';
-import {validRecordingName} from './audio.mjs';
+import {isFilePath, linkedFile, filesOf, expectsFile, travels, inFixedFolder, relinkFiles, renamedForm, noteFolder, noteFilePath, fileHref} from './note-files.mjs';
 import {plainIgnoredName, plainName} from './plain-store.mjs';
 import {scanLinks, resolveAssetPath} from './links.mjs';
-import {addSiblingLinkLine, siblingHref, renameSiblings} from './sibling-links.mjs';
+import {addSiblingLinkLine} from './sibling-links.mjs';
 import {ensureMarkdownParser} from '../spec/md-parser-runtime.mjs';
 import {escapeImageAlt, markdownParser, markdownBodyOffset, eachBlockWindow} from '../spec/md-assets.mjs';
 import {MARKER as COMMENT_MARKER} from '../spec/md-comments.mjs';
@@ -11,6 +11,7 @@ import {canonicalNote, mergeText, inspectTextConflicts} from '../kit/ledger/text
 import {sha256State} from '../kit/ledger/hash.mjs';
 import {observeMoveSource, finishDirectMove} from './sync-replica-first-upload.mjs';
 import {reconcileCreated} from './sync-created-observation.mjs';
+import {CARDS_AREA, CARDS_ABOUT, cardPart, cardHome, cardPartDocument, cardPartText, splitCards} from './sync-card-parts.mjs';
 import {reconcileCaseNames} from './sync-case-rename.mjs';
 import {decodePersonalAssetBlob, decodePersonalSettings, encodePersonalSettingsWithAssets, mergePersonal, PERSONAL_SETTINGS_INLINE_CAP} from './personal.mjs';
 
@@ -20,6 +21,13 @@ const te = new TextEncoder(), td = new TextDecoder('utf-8', {fatal: true, ignore
 const HEX = Array.from({length: 256}, (_, i) => i.toString(16).padStart(2, '0'));
 const ROOT = '.rapier-sync-core/', CARDS = '.rapier-cards.json', SETTINGS = '.rapier-settings.json', SETTINGS_AREA = '.rapier-settings';
 const fold = s => s.normalize('NFC').toLowerCase();
+export const replicaCounters = {caseCompares: 0};
+class KeyLogMap extends Map {
+	constructor() { super(); this.log = []; }
+	set(key, value) { if (!super.has(key)) this.log.push([1, key]); return super.set(key, value); }
+	delete(key) { const had = super.delete(key); if (had) this.log.push([-1, key]); return had; }
+	clear() { for (const key of super.keys()) this.log.push([-1, key]); super.clear(); }
+}
 const conflictDay = ms => {
 	const n = Number(ms), clamped = Number.isFinite(n) ? Math.min(253402300799999, Math.max(0, Math.trunc(n))) : 0;
 	return new Date(clamped).toISOString().slice(0, 10);
@@ -59,12 +67,14 @@ function same(a, b) {
 }
 const equal = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const operationHashes = op => op.merge ? [op.hash, op.merge.from, op.merge.peer] : [op.hash];
-const media = name => /^(attachments|audio)\//.test(name);
+const media = isFilePath;
+const placed = name => media(name) ? ['files', name] : cardPart(name) ? [CARDS_AREA, name.slice(CARDS_AREA.length + 1)] : settingsAsset(name) ? [SETTINGS_AREA, name.slice(SETTINGS_AREA.length + 1)] : ['', name];
+const fullName = (area, name) => !area || area === 'notes' || area === 'files' ? name : area + '/' + name;
 const settingsAsset = name => /^\.rapier-settings\/[a-f0-9]{64}$/.test(name);
 const subArea = name => media(name) || settingsAsset(name);
 const foreignCopy = name => /\([^\r\n]*conflicted copy[^()]*\)|\(conflict \d{4}-\d{2}-\d{2}|(?:^|\.)sync-conflict-|-(?:DESKTOP|LAPTOP|WIN)-[A-Za-z0-9-]+(?=\.[^.]+$)/i.test(name);
 const outsideSidecar = (area, name) => !area && (/^\.(?:obsidian|trash|stfolder|stversions|stignore|git|github|rapier)$/i.test(name) || (/^\.rapier-(?:cards|settings|sync)(?=[ .-])/i.test(name) && foreignCopy(name))) || /^\.syncthing\..+\.tmp$/i.test(name);
-const codeFile = name => name !== CARDS && name !== SETTINGS && !subArea(name) && !/\.md$/i.test(name);
+const codeFile = name => name !== CARDS && !cardPart(name) && name !== SETTINGS && !subArea(name) && !/\.md$/i.test(name);
 const revision = value => typeof value === 'string' && /^[\x20-\x7e]{1,256}$/.test(value);
 const headRevision = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 const COHORT_OPERATIONS = 512, COHORT_BYTES = 8 * 1024 * 1024;
@@ -78,7 +88,7 @@ function providerPath(name) {
 	try { for (const part of name.split('/')) plainName(part); }
 	catch (error) { throw Object.assign(error, {file: name}); }
 }
-const ignoredPath = name => plainIgnoredName(subArea(name) ? name.slice(name.indexOf('/') + 1) : name.slice(name.lastIndexOf('/') + 1));
+const ignoredPath = name => plainIgnoredName(name.slice(name.lastIndexOf('/') + 1));
 function holdNameRefusals(next, names, ignoreJunk = true) {
 	let first;
 	for (const name of names) {
@@ -94,7 +104,8 @@ const REMIND_MAX_DATE = 8_640_000_000_000_000;
 const REMIND_KEYS = new Set(['at', 'every', 'repeat', 'snoozeMinutes', 'unit']);
 const PRIVATE_CARD_KEYS = new Set(['reminder', 'locked', '__proto__', 'constructor', 'prototype']);
 const DEVICE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const KNOWN_CARD_NOTE_KEYS = new Set(['at', 'pinned', 'colour', 'category', 'archived', 'order', 'skill', 'kind', 'agent', 'remind', 'remindDone', 'remindDoneFor', 'remindSnoozedUntil', 'by', 'writers']);
+const KNOWN_CARD_NOTE_KEYS = new Set(['at', 'pinned', 'colour', 'category', 'archived', 'order', 'skill', 'kind', 'files', 'agent', 'remind', 'remindDone', 'remindDoneFor', 'remindSnoozedUntil', 'by', 'writers']);
+const folderName = value => typeof value === 'string' && isFilePath(value + '/x');
 const sameAgent = (a, b) => (!a && !b) || (!!a && !!b && a.by === b.by && a.at === b.at);
 const hasBadCardKeys = v => v && typeof v === 'object' && (Array.isArray(v) ? v.some(hasBadCardKeys) : Object.keys(v).some(k => PRIVATE_CARD_KEYS.has(k) || hasBadCardKeys(v[k])));
 const cardNoteName = name => {
@@ -112,9 +123,14 @@ async function settings(bytes, options) {
 	try { return await decodePersonalSettings(bytes, options); }
 	catch (error) { throw fail(error?.code === 'newer' ? 'newer' : 'unreadable', SETTINGS); }
 }
-function cards(bytes) {
-	let value;
-	try { value = JSON.parse(td.decode(bytes)); } catch { throw fail('unreadable', CARDS); }
+function parsedCards(bytes) { try { return JSON.parse(td.decode(bytes)); } catch { throw fail('unreadable', CARDS); } }
+const cards = bytes => checkedCards(parsedCards(bytes));
+function partCards(name, bytes) {
+	const value = parsedCards(bytes);
+	if (Number.isSafeInteger(value?.version) && value.version > 1) throw fail('newer', CARDS);
+	return checkedCards(cardPartDocument(name, value));
+}
+function checkedCards(value) {
 	if (!value || Array.isArray(value) || typeof value !== 'object') throw fail('unreadable', CARDS);
 	if (Number.isSafeInteger(value.version) && value.version > 1) throw fail('newer', CARDS);
 	if (value.version !== 1 || hasBadCardKeys(value) ||
@@ -139,6 +155,7 @@ function cards(bytes) {
 		if (isNoteFile(name)) {
 			for (const key of ['pinned', 'archived', 'skill']) if (row[key] !== undefined && typeof row[key] !== 'boolean') throw fail('unreadable', CARDS);
 			for (const key of ['colour', 'category', 'order']) if (row[key] !== undefined && typeof row[key] !== 'string') throw fail('unreadable', CARDS);
+			if (row.files !== undefined && !folderName(row.files)) throw fail('unreadable', CARDS);
 			if (row.kind !== undefined && (typeof row.kind !== 'string' || !row.kind || row.kind.length > 32)) throw fail('unreadable', CARDS);
 			if (row.agent !== undefined && (!row.agent || Array.isArray(row.agent) || typeof row.agent !== 'object' ||
 				Object.keys(row.agent).some(k => k !== 'by' && k !== 'at') || !cleanAgent(row.agent))) throw fail('unreadable', CARDS);
@@ -157,8 +174,9 @@ function cards(bytes) {
 	}
 	return value;
 }
-function mergeCards(base, local, remote, moves = []) {
-	const before = base ? cards(base) : {notes: {}, sections: null}, a = cards(local), b = cards(remote), notes = {};
+function mergeCards(before, a, b, moves = []) {
+	const notes = {};
+	before = {...before, notes: {...before.notes}};
 	for (const {from, to} of moves) if (!a.notes[from] && a.notes[to] && b.notes[from] && !before.notes[from]) before.notes[from] = b.notes[from];
 	for (const name of [...new Set([...Object.keys(a.notes), ...Object.keys(b.notes), ...Object.keys(before.notes || {})])].sort()) {
 		const l = a.notes[name], r = b.notes[name], old = before.notes[name];
@@ -170,12 +188,12 @@ function mergeCards(base, local, remote, moves = []) {
 		if (!l && !r) continue;
 		if (!l || !r) { if (!old || !equal(l || r, old)) notes[name] = l || r; continue; }
 		const out = {at: Math.max(l.at, r.at)};
-		for (const field of ['pinned', 'colour', 'category', 'archived', 'order', 'kind']) {
+		for (const field of ['pinned', 'colour', 'category', 'archived', 'order', 'kind', 'files']) {
 			const lc = old ? l[field] !== old[field] : Boolean(l[field]), rc = old ? r[field] !== old[field] : Boolean(r[field]);
 			const placed = l.order && r.order && l.order !== r.order;
 			const val = field === 'order' && !old ? placed ? l.at !== r.at ? (l.at < r.at ? r.order : l.order) : (l.order < r.order ? l.order : r.order) : r[field] || l[field] :
 				rc && (!lc || l.at < r.at) ? r[field] : l[field];
-			if (val !== undefined && (field !== 'kind' || val !== '')) out[field] = val;
+			if (val !== undefined && (field !== 'kind' && field !== 'files' || val !== '')) out[field] = val;
 		}
 		const lSkill = l.skill === true, rSkill = r.skill === true, oSkill = old?.skill === true;
 		if ((rSkill !== oSkill && (lSkill === oSkill || l.at < r.at)) ? rSkill : lSkill) out.skill = true;
@@ -277,11 +295,13 @@ function mergeCards(base, local, remote, moves = []) {
 		const val = resolveOpaque(before[key], a[key], b[key]);
 		if (val !== undefined) rootExtra[key] = val;
 	}
-	return te.encode(JSON.stringify({version: 1, notes, sections, ...(collapsed ? {collapsed} : {}), ...(devices ? {devices} : {}), ...rootExtra}));
+	return {version: 1, notes, sections, ...(collapsed ? {collapsed} : {}), ...(devices ? {devices} : {}), ...rootExtra};
 }
 
 export async function replica({disk, store = null, now = Date.now, guard: admission = () => {}, beforeSettled = () => {}, allows = () => true, canRestore = () => false, canRepublish = () => false, device: label = null, settingsInlineCap = PERSONAL_SETTINGS_INLINE_CAP}) {
 	if (!disk || !['get', 'put', 'delete', 'keys'].every(key => typeof disk[key] === 'function')) throw fail('disk');
+	const stateDeltas = {base: 0, rows: []}, stateSeq = new WeakMap();
+	const resetStateDeltas = s => { stateDeltas.base += stateDeltas.rows.length; stateDeltas.rows = []; if (s) stateSeq.set(s, stateDeltas.base); };
 	let state, stateJson = null, head = null, serial = 0, queue = Promise.resolve(), running = null, acknowledging = null, fault = null, reload = false, activeCensus = null;
 	let filesJsonCache = {map: null, text: '', spans: null}, baseJsonCache = {map: null, text: ''};
 	let cachedStatusState = null, cachedFilesDiff = false;
@@ -390,6 +410,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 		}
 		if (keys.length && !found) throw fail('storage');
 		state = found || fresh();
+		resetStateDeltas(state);
 		filesJsonCache = buildFilesJson(state.files);
 		baseJsonCache = {map: state.base, text: JSON.stringify(state.base)};
 		stateJson = assembleJournalJson(state, filesJsonCache.text, baseJsonCache.text);
@@ -404,7 +425,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			if (reload) await open();
 			const next = cloneState(state, true);
 			let rawFiles = null, rawBase = null, filesStructChanged = false, baseTouched = false;
-			const dirtyFiles = new Set();
+			const dirtyFiles = new Set(), structKeys = new Set();
 			next.files = new Proxy(state.files, {
 				get(t, prop) { return Reflect.get(rawFiles || t, prop, rawFiles || t); },
 				has(t, prop) { return Reflect.has(rawFiles || t, prop); },
@@ -412,6 +433,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				getOwnPropertyDescriptor(t, prop) { return Reflect.getOwnPropertyDescriptor(rawFiles || t, prop); },
 				set(t, prop, val) {
 					if (!rawFiles) rawFiles = {...t};
+					if (!Object.hasOwn(rawFiles, prop)) structKeys.add(prop);
 					if (typeof prop !== 'string' || !Object.hasOwn(rawFiles, prop) || typeof val !== 'string' || val.length !== 64 || !/^[0-9a-f]{64}$/.test(val)) {
 						filesStructChanged = true;
 					} else {
@@ -423,6 +445,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				deleteProperty(t, prop) {
 					if (!Object.hasOwn(rawFiles || t, prop)) return true;
 					if (!rawFiles) rawFiles = {...t};
+					structKeys.add(prop);
 					filesStructChanged = true;
 					delete rawFiles[prop];
 					return true;
@@ -448,6 +471,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				},
 			});
 			await update(next);
+			if (next.files[CARDS] !== state.files[CARDS]) await deriveCardParts(next);
 			next.files = rawFiles || state.files;
 			next.base = rawBase || state.base;
 			next.seq = state.seq;
@@ -480,6 +504,16 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			await disk.put(key, bytes, next);
 			if (!same(await disk.get(key), bytes)) throw fail('storage');
 			const previous = head;
+			const row = {fileAdds: [], fileRemoves: [], pendingAdds: [], pendingRemoves: []};
+			for (const k of structKeys) {
+				const was = Object.hasOwn(state.files, k), now = Object.hasOwn(next.files, k);
+				if (now && !was) row.fileAdds.push(k); else if (was && !now) row.fileRemoves.push(k);
+			}
+			for (const k of Object.keys(state.pending)) if (!Object.hasOwn(next.pending, k)) row.pendingRemoves.push(k);
+			for (const k of Object.keys(next.pending)) if (!Object.hasOwn(state.pending, k)) row.pendingAdds.push(k);
+			if (stateSeq.get(state) === stateDeltas.base + stateDeltas.rows.length) { stateDeltas.rows.push(row); stateSeq.set(next, stateDeltas.base + stateDeltas.rows.length); }
+			else resetStateDeltas(next);
+			if (stateDeltas.rows.length > 65536) resetStateDeltas(next);
 			state = next; stateJson = finalJson; filesJsonCache = nextFilesCache; baseJsonCache = nextBaseCache; cachedStatusState = null; head = key;
 			if (previous) await disk.delete(previous);
 		});
@@ -496,6 +530,23 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			}
 			coalesced.push({update, resolve, reject});
 		});
+	}
+	let derivedCards = null;
+	async function deriveCardParts(next) {
+		const id = next.files[CARDS], had = Object.keys(next.files).filter(cardPart);
+		if (!id) { for (const name of had) delete next.files[name]; return; }
+		let parts;
+		try { parts = splitCards(cards(await readBlob(id))); }
+		catch (error) { if (['newer', 'unreadable'].includes(error?.code)) return; throw error; }
+		for (const name of had) if (!parts.has(name) && (next.base[name] || next.pending[name])) parts.set(name, cardPartText(name, {notes: {}}));
+		const ids = new Map();
+		for (const [name, text] of parts) {
+			const known = derivedCards?.get(name), part = known?.text === text ? known.id : await blob(te.encode(text));
+			ids.set(name, {text, id: part});
+			if (next.files[name] !== part) next.files[name] = part;
+		}
+		for (const name of had) if (!parts.has(name)) delete next.files[name];
+		derivedCards = ids;
 	}
 	const mark = (next, name) => { if (!store || !ignoredPath(name)) next.last = store ? 'waiting' : 'saved'; delete next.holds[name]; inspected.delete(name); };
 	async function moveCards(next, from, to) {
@@ -546,30 +597,35 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 	async function attach(note, file, bytes) {
 		path(note);
 		if (!/\.md$/i.test(note)) throw fail('attachment', note);
-		const name = path('attachments/' + file); bytes = bytes.slice();
+		bytes = bytes.slice();
 		return change(async next => {
 			if (!next.files[note]) throw fail('missing', note);
 			const id = await blob(bytes);
-			if (next.files[name] && next.files[name] !== id) throw fail('taken', name);
+			let value = null;
+			if (next.files[CARDS]) value = cards(await readBlob(next.files[CARDS]));
 			let text;
 			const stored = await readBlob(next.files[note]);
 			try { text = canonicalNote(td.decode(stored)); } catch { throw fail('unreadable', note); }
 			const format = unsupportedNoteFormat(text);
 			if (format) throw fail(format, note);
-			if (!scanLinks(text).some(link => !link.unresolvedDecode && resolveAssetPath(note, link.dest).path === name))
-				next.files[note] = await blob(te.encode(addSiblingLinkLine(text, '[' + escapeImageAlt(file) + '](' + siblingHref('attachments', file) + ')')));
+			const names = Object.keys(next.files), linked = filesOf(text, note).map(row => row.path);
+			const folder = value?.notes[note]?.files || linked.map(row => row.slice(0, row.lastIndexOf('/'))).find(row => row === noteFolder(note)) ||
+				noteFolder(note, names.filter(row => row.includes('/')).map(row => row.slice(0, row.lastIndexOf('/'))));
+			const kept = names.find(row => row === folder + '/' + file && next.files[row] === id);
+			const name = path(kept || noteFilePath(folder, file, names));
+			if (!linked.includes(name)) next.files[note] = await blob(te.encode(addSiblingLinkLine(text, '[' + escapeImageAlt(file) + '](' + fileHref(note, name) + ')')));
 			next.files[name] = id; mark(next, name);
 		});
 	}
 	function status() {
-		const attention = Object.entries(state.holds).map(([name, reason]) => ({name, reason}));
+		const attention = [...new Map(Object.entries(state.holds).map(([name, reason]) => [cardPart(name) ? CARDS : name, reason]))].map(([name, reason]) => ({name, reason}));
 		if (fault) attention.push({name: '', reason: fault});
 		if (cachedStatusState !== state) {
 			const fKeys = Object.keys(state.files);
 			let diff = false;
 			for (let i = 0; i < fKeys.length; i++) {
 				const name = fKeys[i];
-				if (!ignoredPath(name) && state.base[name]?.hash !== state.files[name]) { diff = true; break; }
+				if (name !== CARDS && !ignoredPath(name) && state.base[name]?.hash !== state.files[name]) { diff = true; break; }
 			}
 			if (!diff) {
 				const bKeys = Object.keys(state.base);
@@ -587,14 +643,14 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 	async function files() {
 		await queue;
 		const out = {};
-		for (const [name, id] of Object.entries(state.files)) Object.defineProperty(out, name, {value: await readBlob(id), enumerable: true});
+		for (const [name, id] of Object.entries(state.files)) if (!cardPart(name)) Object.defineProperty(out, name, {value: await readBlob(id), enumerable: true});
 		return out;
 	}
 	const hold = (name, reason) => change(next => { next.holds[name] = reason; next.last = 'waiting'; });
 	const agree = (name, row) => {
 		if (row.redacted) throw fail('readback', name);
-		if ((state.base[name] === row || equal(state.base[name], row)) && !(name === CARDS && state.cardsRemote)) return;
-		return change(next => { next.base[name] = {...row}; if (name === CARDS) delete next.cardsRemote; });
+		if ((state.base[name] === row || equal(state.base[name], row)) ) return;
+		return change(next => { next.base[name] = {...row}; });
 	};
 	async function mergeNote(name, base, local, peer, device = label || state.device, peerDevice = '') {
 		const theirsId = typeof peerDevice === 'string' && DEVICE_ID_RE.test(peerDevice) && peerDevice !== device && peerDevice !== 'files' ? peerDevice : 'files';
@@ -657,7 +713,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			delete next.pending[name];
 			if (kept) next.holds[name] = reason;
 			else {
-				if (operation.kind === 'put') { next.base[name] = {hash: operation.hash, rev, size: bytes.length, ...await noteFacts(name, operation.hash, bytes)}; if (name === CARDS) delete next.cardsRemote; }
+				if (operation.kind === 'put') { next.base[name] = {hash: operation.hash, rev, size: bytes.length, ...await noteFacts(name, operation.hash, bytes)}; }
 				else delete next.base[name];
 				if (['offline', 'network', 'timeout', 'transfer', 'readback', 'browser_blocked', 'reply_unreadable', 'cookies_blocked'].includes(next.holds[name])) delete next.holds[name];
 			}
@@ -790,10 +846,10 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 	async function noteFacts(name, id, bytes) {
 		if (!/\.md$/i.test(name)) return {};
 		const hasMedia = p => Boolean(state.files[p] || state.base[p] || activeCensus?.has(p));
-		const staleBare = list => Array.isArray(list) && list.some(e => typeof e === 'string' && !e.includes('/') && (hasMedia('attachments/' + e) || hasMedia('audio/' + e)));
+		const stale = note => [...(note?.external || []), ...(note?.absent || [])].some(e => typeof e === 'string' && (hasMedia(e) || !e.includes('/') && (hasMedia('attachments/' + e) || hasMedia('audio/' + e))));
 		const known = state.base[name];
-		if (known?.hash === id && Array.isArray(known.note?.external) && !staleBare(known.note.external)) return {note: known.note};
-		if (inspected.get(name)?.hash !== id || staleBare(inspected.get(name)?.note?.external)) {
+		if (known?.hash === id && Array.isArray(known.note?.external) && !stale(known.note)) return {note: known.note};
+		if (inspected.get(name)?.hash !== id || stale(inspected.get(name)?.note)) {
 			const body = bytes || await readBlob(id);
 			let note, text;
 			try { text = canonicalNote(td.decode(body)); }
@@ -801,26 +857,19 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			if (!note) try {
 				const format = unsupportedNoteFormat(text);
 				if (format) throw fail(format, name);
-				const external = new Set();
+				const external = new Set(), absent = new Set();
 				const links = scanLinks(text).flatMap(link => {
 					if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(link.dest)) return [];
-					const isWiki = (link.kind === 'wikilink' || link.kind === 'embed') && !/^(?:\.{1,2})(?:[\\/]|$)/.test(link.dest);
+					const file = linkedFile(link, name, hasMedia);
+					if (file && (expectsFile(name, file) || hasMedia(file))) return [path(file)];
+					if (file && !link.image && !['audio', 'video', 'source'].includes(link.tag)) { absent.add(file); return []; }
 					const resolved = resolveAssetPath(name, link.dest), dest = resolved.path || '';
-					if (media(dest)) { path(dest); return [dest]; }
-					if (isWiki) {
-						const rootDest = resolveAssetPath('', link.dest).path || '';
-						if (media(rootDest)) { path(rootDest); return [rootDest]; }
-						if (rootDest && !rootDest.includes('/') && !isNoteFile(rootDest)) {
-							const att = 'attachments/' + rootDest, aud = 'audio/' + rootDest;
-							if (isAttachmentName(rootDest) && hasMedia(att)) return [att];
-							if (validRecordingName(rootDest) && hasMedia(aud)) return [aud];
-						}
-					}
 					if (['audio', 'video', 'source'].includes(link.tag)) throw fail('attachment', name);
 					if (link.image && !noteEmbed(link, dest)) external.add(resolved.outside ? link.dest : dest);
 					return [];
 				});
-				note = {links, external: [...external], conflicts: inspectTextConflicts(text).length > 0};
+				const form = links.some(file => !inFixedFolder(file)) ? renamedForm(text, name) : text;
+				note = {links, external: [...external], ...(absent.size ? {absent: [...absent]} : {}), ...(form !== text ? {form: await hash(te.encode(form))} : {}), conflicts: inspectTextConflicts(text).length > 0};
 			} catch (error) {
 				note = {error: error.code || 'transfer'};
 			}
@@ -828,6 +877,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 		}
 		return {note: inspected.get(name).note};
 	}
+	const wordsOf = row => row.note?.form || row.hash, sameWords = (a, b) => a.hash === b.hash || wordsOf(a) === wordsOf(b);
 	async function scanNote(name, id) {
 		const {note} = id ? await noteFacts(name, id) : {};
 		if (note?.error) throw fail(note.error, name);
@@ -858,8 +908,8 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 	}
 	const batchIntent = next => hash(te.encode(JSON.stringify([next.files, next.moves, next.excluded])));
 	const operation = (name, row) => {
-		const slash = subArea(name) ? name.indexOf('/') : -1;
-		return {id: row.id, op: row.kind, name: slash < 0 ? name : name.slice(slash + 1), area: slash < 0 ? 'notes' : name.slice(0, slash),
+		const [area, leaf] = placed(name);
+		return {id: row.id, op: row.kind, name: leaf, area: area || 'notes',
 			sha256: row.hash, condition: row.ifAbsent ? {ifAbsent: true} : {ifRev: row.ifRev}, dependencies: row.dependencies || []};
 	};
 	function batchHead(next, place, offered = store.observedHead) {
@@ -888,7 +938,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 		for (const row of held.operations) { operations.push(operation(row.name, row.operation)); bodies.push(await readBlob(row.operation.hash)); }
 		return {manifest: {id: held.id, place: held.place, expectedHead: held.expectedHead, operations}, bodies};
 	}
-	const dependenciesCurrent = (next, row) => (row.dependencies || []).every(dep => next.files[dep.area + '/' + dep.name] === dep.sha256 && !next.excluded[dep.area + '/' + dep.name]);
+	const dependenciesCurrent = (next, row) => (row.dependencies || []).every(dep => next.files[fullName(dep.area, dep.name)] === dep.sha256 && !next.excluded[fullName(dep.area, dep.name)]);
 	const pendingCurrent = (next, {name, operation: row}) => !next.excluded[name] &&
 		(row.kind === 'put' ? next.files[name] === (row.merge?.from || row.hash) : !next.files[name]) &&
 		dependenciesCurrent(next, row);
@@ -906,7 +956,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			let nameError;
 			await change(async next => {
 				if (!equal(next.batch, held) || !equal(held.intent, await batchIntent(next)) || held.operations.some(row => next.excluded[row.name] || !equal(next.pending[row.name], row.operation))) throw fail('batch_pending');
-				const names = new Set(held.operations.flatMap(row => [row.name, ...(row.operation.dependencies || []).map(dep => dep.area + '/' + dep.name)]));
+				const names = new Set(held.operations.flatMap(row => [row.name, ...(row.operation.dependencies || []).map(dep => fullName(dep.area, dep.name))]));
 				nameError = holdNameRefusals(next, names, false);
 				if (nameError) return;
 				await admission(); if (store.place !== held.place) throw fail('destination');
@@ -941,7 +991,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			nameError = holdNameRefusals(next, names);
 			const queued = new Set();
 			if (next.batch?.operations.some(({operation: row}) => !next.outcomes[row.id]?.acknowledged)) for (const row of next.batch.operations) {
-				queued.add(row.name); for (const dep of row.operation.dependencies || []) queued.add(dep.area + '/' + dep.name);
+				queued.add(row.name); for (const dep of row.operation.dependencies || []) queued.add(fullName(dep.area, dep.name));
 			}
 			const queuedError = holdNameRefusals(next, queued, false); nameError ||= queuedError;
 			if (nameError) return;
@@ -980,7 +1030,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			if (Object.entries(next.holds).some(([name, reason]) => name || !['offline', 'network', 'timeout', 'server'].includes(reason))) throw fail('attention');
 			const entries = [], linked = new Set(), dependencies = new Map();
 			for (const [name, id] of Object.entries(next.files)) {
-				if (ignoredPath(name)) continue;
+				if (ignoredPath(name) || name === CARDS || cardPart(name) && next.excluded[CARDS]) continue;
 				if (next.excluded[name] || !await allows(name)) throw fail('locked', name);
 				if (media(name)) {
 					if (next.base[name]?.hash !== id) await blobLength(id);
@@ -1000,7 +1050,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				}
 				try {
 					const body = await readBlob(id);
-					if (name === CARDS) cards(body);
+					if (cardPart(name)) partCards(name, body);
 					if (name === SETTINGS) await settings(body, {allowExternal: true});
 					if (/\.md$/i.test(name)) {
 						const note = await scanNote(name, id);
@@ -1013,8 +1063,8 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 						if (ignoredPath(target) || !next.files[target] || next.excluded[target] || !await allows(target)) throw fail('attachment', name);
 						const depHash = next.files[target];
 						if (settingsAsset(target)) await verifySettingsAsset(target, depHash);
-						const depSize = next.base[target]?.hash === depHash && Number.isSafeInteger(next.base[target].size) ? next.base[target].size : await blobLength(depHash), slash = target.indexOf('/');
-						required.push({area: target.slice(0, slash), name: target.slice(slash + 1), sha256: depHash, size: depSize});
+						const depSize = next.base[target]?.hash === depHash && Number.isSafeInteger(next.base[target].size) ? next.base[target].size : await blobLength(depHash), [area, leaf] = placed(target);
+						required.push({area, name: leaf, sha256: depHash, size: depSize});
 						linked.add(target);
 					}
 					if (courier() && required.length > 64) throw fail('dependencies', name);
@@ -1029,11 +1079,11 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			for (const move of next.moves) if (ignoredPath(move.from) || ignoredPath(move.to) || !next.base[move.from] || next.files[move.from] || !next.files[move.to] || next.base[move.to]) throw fail('rename', move.to);
 			const nativeMoves = typeof store.enqueueBatch === 'function' && store.caseInsensitive !== false ? next.moves.filter(move => move.native || fold(move.from) === fold(move.to)) : [];
 			for (const name of [...new Set([...Object.keys(next.files), ...Object.keys(next.base)])].sort()) {
-				if (ignoredPath(name) || nativeMoves.some(move => [move.from, move.to, move.native?.from, move.native?.to].includes(name))) continue;
+				if (ignoredPath(name) || name === CARDS || cardPart(name) && next.excluded[CARDS] || nativeMoves.some(move => [move.from, move.to, move.native?.from, move.native?.to].includes(name))) continue;
 				const local = next.files[name], old = next.base[name];
 				if (local === old?.hash) continue;
 				if (next.excluded[name] || !await allows(name)) throw fail('locked', name);
-				if (name === CARDS && !old && next.cardsRemote || old && !revision(old.rev)) throw fail('revision', name);
+				if (cardPart(name) && !old && next.cardsRemote || old && !revision(old.rev)) throw fail('revision', name);
 				if (local && old && subArea(name)) throw fail('conflict', name);
 				if (!local && subArea(name) && linked.has(name)) throw fail('attachment', name);
 				const id = local || old.hash; await blobLength(id);
@@ -1062,7 +1112,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 		const current = state, intent = await batchIntent(current);
 		if (store.place !== held.place) throw fail('destination');
 		if (state !== current || state.batch?.id !== held.id || !equal(held.intent, intent) || held.operations.some(row =>
-			state.outcomes[row.operation.id]?.disposition === 'kept' || state.excluded[row.name] || row.operation.dependencies.some(dep => state.excluded[dep.area + '/' + dep.name]))) throw fail('batch_pending');
+			state.outcomes[row.operation.id]?.disposition === 'kept' || state.excluded[row.name] || row.operation.dependencies.some(dep => state.excluded[fullName(dep.area, dep.name)]))) throw fail('batch_pending');
 		return {id: held.id, place: held.place, ...(held.expectedHead ? {expectedHead: held.expectedHead} : {}), operations};
 	}
 	async function ready(name, id) {
@@ -1095,11 +1145,11 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			holdNameRefusals(next, new Set([...Object.keys(next.files), ...Object.keys(next.base), ...Object.keys(next.pending)]));
 			if (next.last !== 'synced') next.last = 'waiting';
 		});
-		const areas = new Map([['', store]]), remote = new Map(), census = activeCensus = new Map(), refused = new Map(), incomplete = new Set();
+		const areas = new Map([['', store]]), remote = new KeyLogMap(), census = activeCensus = new Map(), refused = new Map(), incomplete = new Set();
 		const ensureSettingsArea = () => {
 			if (!areas.has(SETTINGS_AREA) && typeof store.area === 'function') areas.set(SETTINGS_AREA, store.area(SETTINGS_AREA));
 		};
-		const at = name => { const slash = subArea(name) ? name.indexOf('/') : -1; return slash < 0 ? [store, name] : [areas.get(name.slice(0, slash)), name.slice(slash + 1)]; };
+		const at = name => { const [area, leaf] = placed(name); return [areas.get(area), leaf]; };
 		async function get(name) {
 			providerPath(name);
 			await guard();
@@ -1113,11 +1163,11 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			const listed = census.get(name);
 			if (listed?.rev === got.rev && Number.isSafeInteger(listed.size) && listed.size !== got.bytes.length) throw fail('transfer', name);
 			let bytes = got.bytes, redacted = false, cardsError = null, settingsError = null, settingsExternal = null, settingsAssetError = null;
-			if (name === CARDS) {
+			if (cardPart(name)) {
 				try {
-					const value = cards(bytes);
+					const value = partCards(name, bytes);
 					for (const file of Object.keys(value.notes)) if (!await allows(file)) { delete value.notes[file]; redacted = true; }
-					if (redacted) bytes = te.encode(JSON.stringify(value));
+					if (redacted) bytes = te.encode(cardPartText(name, value));
 				} catch (error) {
 					cardsError = error.code || 'unreadable';
 				}
@@ -1162,6 +1212,11 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				if (!kept || state.holds[target] || !atomic() && !courierAsset && state.base[target]?.hash !== kept || remote.get(target)?.hash !== kept && !atomicPut && !courierAsset) throw fail('attachment', name);
 			}
 		}
+		function held(name, hash) {
+			if (!media(name)) return null;
+			for (const [other, row] of Object.entries(state.base)) if (other !== name && row.hash === hash && media(other) && !state.pending[other] && !state.excluded[other] && remote.get(other)?.rev === row.rev) return {name: other, rev: row.rev, ...(row.id ? {id: row.id} : {})};
+			return null;
+		}
 		async function deliver(name, observed, again = false, batched = false) {
 			let op = state.pending[name];
 			if (!op) return true;
@@ -1193,7 +1248,8 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 					op = attempted;
 					await guard(); current();
 					let receipt;
-					try { receipt = await target.put(leaf, bytes, {...(op.ifAbsent ? {ifAbsent: true} : {ifRev: op.ifRev}), operationId: op.id, after: op.after}); }
+					const copy = op.ifAbsent && !op.after ? held(name, op.hash) : null;
+					try { receipt = await target.put(leaf, bytes, {...(op.ifAbsent ? {ifAbsent: true} : {ifRev: op.ifRev}), ...(copy ? {copy} : {}), operationId: op.id, after: op.after}); }
 					catch (error) {
 						if (error?.code === 'conflict' && !again) return deliver(name, undefined, true);
 						if (error?.code === 'too_large') await change(next => {
@@ -1207,7 +1263,8 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 						throw error;
 					}
 					await guard();
-					const back = await get(name);
+					if (copy && receipt?.same === true && typeof receipt.rev === 'string' && receipt.rev) remote.set(name, {hash: op.hash, rev: receipt.rev, size: bytes.length, ...(receipt.id ? {id: receipt.id} : {})});
+					const back = copy && receipt?.same === true ? remote.get(name) : await get(name);
 					await guard(); current();
 					if (back?.redacted || back?.hash !== op.hash || back.rev !== receipt?.rev) throw fail('readback', name);
 				}
@@ -1257,7 +1314,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			const prior = Object.values(state.outcomes).findLast(row => row.name === name && row.operation.hash === id && row.receipt.reason === 'unconfirmed' && row.operation.ifAbsent && !was);
 			if (prior?.operation.retry) throw fail('unconfirmed', name);
 			const dependencies = [];
-			if (atomic() || courier()) for (const target of await links(name, id, linkSources(name))) { const slash = target.indexOf('/'); dependencies.push({area: target.slice(0, slash), name: target.slice(slash + 1), sha256: state.files[target], size: (await readBlob(state.files[target])).length}); }
+			if (atomic() || courier()) for (const target of await links(name, id, linkSources(name))) { const [area, leaf] = placed(target); dependencies.push({area, name: leaf, sha256: state.files[target], size: (await readBlob(state.files[target])).length}); }
 			const directBatched = !waited && !prior && !merge && !atomic() && !courier() && (!was || !was.redacted);
 			await (directBatched ? batchChange : change)(next => {
 				if (merge && (next.excluded[name] || next.files[name] !== merge.from)) throw fail('changed', name);
@@ -1265,7 +1322,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				next.pending[name] = {id: crypto.randomUUID().replaceAll('-', ''), kind: 'put', hash: id, ...(was ? {ifRev: was.rev} : {ifAbsent: true}), ...(merge ? {merge} : {}), ...(atomic() ? {atomic: true, dependencies} : courier() ? {courier: true, dependencies} : {}), ...(prior ? {retry: true, after: prior.operation.id} : {})};
 			});
 			const delivered = await deliver(name, waited || prior || store.caseInsensitive ? undefined : was || null, false, directBatched);
-			if (activeProgress && name !== CARDS && name !== SETTINGS && !settingsAsset(name)) {
+			if (activeProgress && !cardPart(name) && name !== SETTINGS && !settingsAsset(name)) {
 				uploadDone++;
 				const total = Math.max(uploadTotal, uploadDone);
 				try { activeProgress({done: uploadDone, total, bytes: uploadBytes, fraction: total ? uploadDone / total : 1, name}); } catch {}
@@ -1425,14 +1482,13 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				await copy(name, there.hash); await copy(name, local);
 				throw fail('conflict', name);
 			}
-			if (name === CARDS) return {hash: await blob(mergeCards(before ? await readBlob(before.hash) : null, await readBlob(local), await readBlob(there.hash), state.moves))};
 			if (name === SETTINGS) return mergeSettingsLocal(await readBlob(local), await readBlob(there.hash));
 			if (!/\.md$/i.test(name)) { await copy(name, there.hash); return {hash: local}; }
 			let peerDevice = '';
-			const remoteCards = remote.get(CARDS);
-			if (remoteCards?.hash) {
+			const home = remote.get(cardHome(name)), about = remote.get(CARDS_ABOUT);
+			if (home?.hash || about?.hash) {
 				try {
-					const parsed = cards(await readBlob(remoteCards.hash)), ownId = label || state.device;
+					const parsed = {notes: home?.hash ? partCards(cardHome(name), await readBlob(home.hash)).notes : {}, devices: about?.hash ? partCards(CARDS_ABOUT, await readBlob(about.hash)).devices : null}, ownId = label || state.device;
 					const by = parsed.notes?.[name]?.by;
 					if (by && by !== ownId && by !== 'files') peerDevice = by;
 					else if (parsed.devices) {
@@ -1451,27 +1507,13 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			await copy(name, local, {relocate: async (next, target) => {
 				await guard();
 				if (next.files[name] !== local || next.base[name]) throw fail('changed', name);
-				const slash = target.indexOf('/');
+				const has = path => Boolean(next.files[path] || next.base[path]);
 				for (const [note, id] of Object.entries(next.files)) if (/\.md$/i.test(note)) {
 					const stored = await readBlob(id);
 					let text; try { text = canonicalNote(td.decode(stored)); } catch { continue; }
 					if (unsupportedNoteFormat(text)) continue;
-					const matchesTarget = row => {
-						if (row.unresolvedDecode) return false;
-						if (resolveAssetPath(note, row.dest).path === name) return true;
-						if ((row.kind === 'wikilink' || row.kind === 'embed') && !/^(?:\.{1,2})(?:[\\/]|$)/.test(row.dest)) {
-							const rd = resolveAssetPath('', row.dest).path || '';
-							if (rd === name) return true;
-							if (rd && !rd.includes('/') && !isNoteFile(rd)) {
-								if (name === 'attachments/' + rd && isAttachmentName(rd)) return true;
-								if (name === 'audio/' + rd && validRecordingName(rd)) return true;
-							}
-						}
-						return false;
-					};
-					const rows = scanLinks(text).filter(matchesTarget).map(row => ({...row, name}));
-					if (rows.length && await sharedLink(note, id, next.base[note])) throw fail('conflict', name);
-					const rewritten = renameSiblings(text, rows, new Map([[name, target]]), () => siblingHref(target.slice(0, slash), target.slice(slash + 1)));
+					if (filesOf(text, note, {has}).some(row => row.path === name) && await sharedLink(note, id, next.base[note])) throw fail('conflict', name);
+					const rewritten = relinkFiles(text, note, new Map([[name, target]]), note, has);
 					if (rewritten !== text) { next.files[note] = await blob(te.encode(rewritten)); delete next.merges[note]; mark(next, note); }
 				}
 				await guard(); next.files[name] = there.hash; next.base[name] = {...there};
@@ -1484,10 +1526,142 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				await hold(error.file || name, error.code || 'transfer');
 			}
 		}
+		const pulledDeletes = new Set(), erasedNotes = new Set();
+		async function sendWave(toSend, sizeOf) {
+			const verified = [], tooLarge = [], resetUnsent = [], sendHolds = [], conflictFallbacks = [];
+			await overlapped(toSend, ([item]) => sizeOf(item), async ([item, , op]) => {
+				try {
+					const [target, leaf] = at(item);
+					const bytes = await readBlob(op.hash);
+					await guard();
+					if (state.excluded[item] || !equal(state.pending[item], op)) throw fail('changed', item);
+					let receipt;
+					try { receipt = await target.put(leaf, bytes, {...(op.ifAbsent ? {ifAbsent: true} : {ifRev: op.ifRev}), operationId: op.id}); }
+					catch (error) {
+						if (error?.code === 'conflict') { conflictFallbacks.push(item); return; }
+						if (error?.code === 'too_large') { tooLarge.push([item, op]); return; }
+						if (['auth', 'permission', 'quota', 'rate', 'clock', 'network_scope', 'tls'].includes(error?.code)) resetUnsent.push([item, op, error.code]);
+						throw error;
+					}
+					await guard();
+					const back = await get(item);
+					await guard();
+					if (state.excluded[item] || !equal(state.pending[item], op)) throw fail('changed', item);
+					if (back?.redacted || back?.hash !== op.hash || back.rev !== receipt?.rev) throw fail('readback', item);
+					verified.push([item, op, {...remote.get(item)}]);
+					if (activeProgress && !cardPart(item) && item !== SETTINGS && !settingsAsset(item)) {
+						uploadDone++;
+						const total = Math.max(uploadTotal, uploadDone);
+						try { activeProgress({done: uploadDone, total, bytes: uploadBytes, fraction: total ? uploadDone / total : 1, name: item}); } catch {}
+					}
+				} catch (error) {
+					if (['crash', 'cancelled'].includes(error?.code) || reload) throw error;
+					sendHolds.push([error.file || item, error.code || 'transfer']);
+				}
+			});
+			if (verified.length || tooLarge.length || resetUnsent.length || sendHolds.length) {
+				await change(next => {
+					for (const [item, op, agreed] of verified) {
+						if (next.excluded[item] || !equal(next.pending[item], op)) throw fail('changed', item);
+						next.base[item] = agreed; delete next.pending[item];
+					}
+					for (const [item, op] of tooLarge) {
+						if (next.excluded[item] || !equal(next.pending[item], op)) throw fail('changed', item);
+						next.outcomes[op.id] = {name: item, operation: op, receipt: {id: op.id, reason: 'too_large'}, disposition: 'kept', acknowledged: true};
+						delete next.pending[item]; next.holds[item] = 'too_large'; next.last = 'waiting';
+					}
+					for (const [item, op] of resetUnsent) {
+						if (!next.excluded[item] && equal(next.pending[item], op)) next.pending[item] = {...op, attempted: false};
+					}
+					for (const [f, r] of sendHolds) { next.holds[f] = r; next.last = 'waiting'; }
+				});
+			}
+			for (const item of conflictFallbacks) await attempt(item, () => deliver(item, undefined, true));
+			return conflictFallbacks.length > 0;
+		}
+		async function settleCards() {
+			const names = () => [...new Set([...Object.keys(state.files), ...Object.keys(state.base), ...Object.keys(state.pending), ...remote.keys()])].filter(cardPart).sort();
+			if (state.excluded[CARDS] || state.holds[CARDS]) return;
+			await attempt(CARDS, async () => {
+				for (const name of names()) if (state.pending[name]) {
+					if (state.pending[name].kind === 'put') await custody(name, state.pending[name].hash);
+					await deliver(name);
+				}
+				if (incomplete.has(CARDS_AREA)) return;
+				const broken = names().map(name => remote.get(name)?.cardsError).find(Boolean);
+				if (broken) throw fail(broken, CARDS);
+				const local = state.files[CARDS], here = local ? cards(await readBlob(local)) : null;
+				const part = async (name, id) => id ? partCards(name, await readBlob(id)) : null;
+				const changed = names().filter(name => remote.has(name) && remote.get(name).hash !== state.files[name] && remote.get(name).hash !== state.base[name]?.hash);
+				let next = here;
+				const drop = document => { for (const file of [...pulledDeletes, ...erasedNotes]) if (!state.files[file] && Object.hasOwn(document.notes, file)) delete document.notes[file]; };
+				if (changed.length || !here && names().some(name => remote.has(name))) {
+					const taking = new Set(here ? changed : names().filter(name => remote.has(name)));
+					const merging = [...taking].filter(name => state.files[name] && state.files[name] !== state.base[name]?.hash);
+					for (const move of here ? state.moves : []) { const pair = [cardHome(move.from), cardHome(move.to)]; if (pair.some(name => taking.has(name))) for (const name of pair) { taking.add(name); if (!merging.includes(name)) merging.push(name); } }
+					next = here ? {...here, notes: {...here.notes}} : {version: 1, notes: {}, sections: {at: 0, list: []}};
+					const replace = (name, document) => {
+						if (name === CARDS_ABOUT) { const {version, notes: _notes, ...about} = document; next = {version, notes: next.notes, ...about}; return; }
+						for (const file of Object.keys(next.notes)) if (cardHome(file) === name) delete next.notes[file];
+						Object.assign(next.notes, document.notes);
+					};
+					for (const name of taking) if (!merging.includes(name)) replace(name, await part(name, remote.get(name)?.hash) || {notes: {}});
+					if (merging.length) {
+						const side = async id => {
+							const out = {version: 1, notes: {}, sections: {at: 0, list: []}};
+							for (const name of merging) {
+								const document = await part(name, id(name));
+								if (name === CARDS_ABOUT) { if (document) { const {notes: _notes, ...about} = document; Object.assign(out, about); } else out.sections = null; }
+								else Object.assign(out.notes, document?.notes);
+							}
+							return out;
+						};
+						const before = await side(name => state.base[name]?.hash), mine = await side(name => state.files[name]), theirs = await side(name => remote.get(name)?.hash);
+						mine.sections ||= {at: 0, list: []}; theirs.sections ||= {at: 0, list: []};
+						const settled = mergeCards(before, mine, theirs, state.moves);
+						for (const name of merging) replace(name, name === CARDS_ABOUT ? settled : {notes: Object.fromEntries(Object.entries(settled.notes).filter(([file]) => cardHome(file) === name))});
+					}
+					next.notes = Object.fromEntries(Object.entries(next.notes).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+				} else if (next && (pulledDeletes.size || erasedNotes.size)) next = {...next, notes: {...next.notes}};
+				if (!next) return;
+				drop(next);
+				const id = equal(next, here) ? local : await blob(te.encode(JSON.stringify(next)));
+				if (id !== local) { await custody(CARDS, id); await adopt(CARDS, id, local, null); }
+				const bare = names().filter(name => remote.get(name)?.redacted && !state.files[name] && !state.pending[name]);
+				if (bare.length) await change(async next => { for (const name of bare) next.files[name] = await blob(te.encode(cardPartText(name, {notes: {}}))); });
+				const same = names().filter(name => remote.has(name) && remote.get(name).hash === state.files[name] && !remote.get(name).redacted);
+				if (state.cardsRemote || same.some(name => !equal(state.base[name], remote.get(name)))) await change(next => {
+					for (const name of same) if (next.files[name] === remote.get(name).hash) next.base[name] = {...remote.get(name)};
+					delete next.cardsRemote;
+				});
+				const send = names().filter(name => state.files[name] && !state.pending[name] && !same.includes(name));
+				const leaving = new Set();
+				for (const name of send) if (name !== CARDS_ABOUT && remote.has(name)) { const mine = (await part(name, state.files[name])).notes; if (Object.keys((await part(name, remote.get(name).hash)).notes).some(file => !Object.hasOwn(mine, file))) leaving.add(name); }
+				for (const wave of [send.filter(name => !leaving.has(name)), send.filter(name => leaving.has(name))]) {
+					if (wave.length && Object.keys(state.holds).some(cardPart)) return;
+					const unproved = name => Object.values(state.outcomes).some(row => row.name === name && row.receipt.reason === 'unconfirmed');
+					const alone = atomic() || courier() ? wave : wave.filter(name => unproved(name) || remote.get(name)?.redacted), together = wave.filter(name => !alone.includes(name));
+					await overlapped(alone, () => 0, name => attempt(name, async () => { await custody(name, state.files[name]); await publish(name, state.files[name], remote.get(name) || null); }));
+					if (!together.length) continue;
+					const ops = [];
+					for (const name of together) {
+						providerPath(name); await custody(name, state.files[name]);
+						const there = remote.get(name);
+						ops.push([name, state.files[name], {id: crypto.randomUUID().replaceAll('-', ''), kind: 'put', hash: state.files[name], ...(there ? {ifRev: there.rev} : {ifAbsent: true}), attempted: true}]);
+					}
+					await guard();
+					await change(next => { for (const [name, local, op] of ops) { if (next.excluded[name] || next.pending[name] || next.files[name] !== local) throw fail('changed', name); next.pending[name] = op; } });
+					await sendWave(ops, () => 0);
+				}
+			});
+		}
 		await guard(); await store.beginPoll?.();
 		await guard();
 		try {
-			if (typeof store.area === 'function') for (const name of ['attachments', 'audio']) areas.set(name, store.area(name));
+			if (typeof store.area === 'function') for (const area of ['files', CARDS_AREA]) {
+				const opened = area === CARDS_AREA && (state.excluded[CARDS] || !await allows(CARDS)) ? null : store.area(area);
+				if (opened) areas.set(area, opened);
+			}
 			if ([...Object.keys(state.files), ...Object.keys(state.base), ...Object.keys(state.pending)].some(settingsAsset)) ensureSettingsArea();
 			await reconcileCreated({store, state: () => state, change, guard, at, readBlob, blob, noteFacts, ready, device: label || state.device});
 			const listArea = async (area, target) => {
@@ -1497,10 +1671,11 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				if (!Array.isArray(listing)) throw fail('listing');
 				for (const row of listing) {
 					if (!row || typeof row.name !== 'string') throw fail('listing');
-					const name = area ? area + '/' + row.name : row.name;
-					if (ignoredPath(name) || outsideSidecar(area, row.name)) continue;
-					try { if (!area && row.name.includes('/') && isNoteFile(row.name)) providerPath(row.name); else plainName(row.name, {area}); }
-					catch (error) { refused.set(name, error.code || 'name'); incomplete.add(area); continue; }
+					const name = fullName(area, row.name);
+					if (ignoredPath(name) || name === CARDS || outsideSidecar(area, row.name) || area === CARDS_AREA && !cardPart(name)) continue;
+					if (area === 'files' && !media(name) && !inFixedFolder(name)) continue;
+					try { if (area === 'files' || !area && row.name.includes('/') && isNoteFile(row.name)) providerPath(row.name); else plainName(row.name, {area}); }
+					catch (error) { if (area === 'files' && !inFixedFolder(name)) continue; refused.set(name, error.code || 'name'); incomplete.add(area); continue; }
 					if (state.excluded[name]) continue;
 					try { path(name); } catch { continue; }
 					if (census.has(name)) throw fail('listing', name);
@@ -1565,11 +1740,11 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				}, gate);
 				await flushing;
 			};
-			const pulls = [...census].sort(([a], [b]) => Number(subArea(a)) - Number(subArea(b)) || a.localeCompare(b));
+			const pulls = [...census].sort(([a], [b]) => Number(subArea(a)) - Number(subArea(b)) || Number(cardPart(a)) - Number(cardPart(b)) || a.localeCompare(b));
 			let downloadTotal = 0, downloadBytes = 0, downloadDone = 0;
 			if (activeProgress) {
 				for (const [name, row] of pulls) {
-					if (name === CARDS || name === SETTINGS || settingsAsset(name) || ignoredPath(name)) continue;
+					if (cardPart(name) || name === SETTINGS || settingsAsset(name) || ignoredPath(name)) continue;
 					const known = state.base[name];
 					if (known?.rev === row.rev && known.size === row.size && (!row.id || known.id === row.id) && !state.pending[name]) continue;
 					downloadTotal++;
@@ -1577,12 +1752,18 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				}
 			}
 			const reportDownload = name => {
-				if (!activeProgress || !downloadTotal || name === CARDS || name === SETTINGS || settingsAsset(name) || ignoredPath(name)) return;
+				if (!activeProgress || !downloadTotal || cardPart(name) || name === SETTINGS || settingsAsset(name) || ignoredPath(name)) return;
 				downloadDone++;
 				const total = Math.max(downloadTotal, downloadDone);
 				try { activeProgress({phase: 'download', done: downloadDone, total, bytes: downloadBytes, fraction: total ? downloadDone / total : 1, name}); } catch {}
 			};
-			await pullEntries(pulls);
+			await pullEntries(pulls.filter(([name]) => !media(name)));
+			const wanted = new Set();
+			for (const [name, id] of [...remote].map(([name, row]) => [name, row.hash]).concat(Object.entries(state.files))) if (/\.md$/i.test(name)) for (const file of (await noteFacts(name, id)).note?.links || []) wanted.add(file);
+			const folders = new Set();
+			for (const [name, id] of [...[...remote].filter(([name]) => cardPart(name)).map(([name, row]) => [name, row.hash]), [CARDS, state.files[CARDS]]]) if (id) try { const body = await readBlob(id); for (const row of Object.values((name === CARDS ? cards(body) : partCards(name, body)).notes)) if (row?.files) folders.add(row.files); } catch {   }
+			for (const name of [...census.keys()]) if (media(name) && !travels(name, wanted, folders) && !state.base[name] && !state.files[name] && !state.pending[name]) census.delete(name);
+			await pullEntries(pulls.filter(([name]) => media(name) && census.has(name)));
 			if (!areas.has(SETTINGS_AREA) && remote.get(SETTINGS)?.settingsExternal?.length && typeof store.area === 'function') {
 				ensureSettingsArea();
 				const beforeRefused = refused.size;
@@ -1606,28 +1787,63 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			});
 			await reconcileCaseNames({store, state: () => state, change, guard, get, at, remote, refused, incomplete, moveCards, readBlob, failed: () => reload});
 			const moved = new Set(state.moves.flatMap(row => [row.from, row.to])), reborn = new Set();
+			const caseIndex = {seq: null, remoteAt: 0, count: new Map(), byFold: new Map()};
+			const caseAdd = key => {
+				const c = caseIndex.count.get(key) || 0; caseIndex.count.set(key, c + 1);
+				if (!c) { const f = fold(key); let group = caseIndex.byFold.get(f); if (!group) caseIndex.byFold.set(f, group = new Set()); group.add(key); }
+			};
+			const caseRemove = key => {
+				const c = caseIndex.count.get(key) || 0;
+				if (c > 1) { caseIndex.count.set(key, c - 1); return; }
+				caseIndex.count.delete(key);
+				const f = fold(key), group = caseIndex.byFold.get(f);
+				if (group) { group.delete(key); if (!group.size) caseIndex.byFold.delete(f); }
+			};
+			const caseRebuild = seq => {
+				caseIndex.count.clear(); caseIndex.byFold.clear();
+				for (const k of remote.keys()) caseAdd(k);
+				for (const k of Object.keys(state.files)) caseAdd(k);
+				for (const k of Object.keys(state.pending)) caseAdd(k);
+				caseIndex.seq = seq ?? null; caseIndex.remoteAt = remote.log.length;
+			};
+			const caseFolded = f => {
+				const seq = stateSeq.get(state);
+				if (seq === undefined || caseIndex.seq === null || caseIndex.seq < stateDeltas.base || caseIndex.seq > seq) caseRebuild(seq);
+				else {
+					for (; caseIndex.remoteAt < remote.log.length; caseIndex.remoteAt++) { const [op, k] = remote.log[caseIndex.remoteAt]; if (op > 0) caseAdd(k); else caseRemove(k); }
+					for (let i = caseIndex.seq; i < seq; i++) {
+						const row = stateDeltas.rows[i - stateDeltas.base];
+						for (const k of row.fileRemoves) caseRemove(k);
+						for (const k of row.pendingRemoves) caseRemove(k);
+						for (const k of row.fileAdds) caseAdd(k);
+						for (const k of row.pendingAdds) caseAdd(k);
+					}
+					caseIndex.seq = seq;
+				}
+				return caseIndex.byFold.get(f) || [];
+			};
 			for (const [name, old] of Object.entries(state.base)) {
 				if (incomplete.has('') || subArea(name) || ignoredPath(name) || state.holds[name] || moved.has(name) || remote.has(name)) continue;
 				const back = await get(name);
 				if (back) { if (back.hash !== old.hash) reborn.add(name); continue; }
 				if (state.files[name] !== old.hash || state.pending[name]) continue;
-				const matches = [...remote].filter(([other, row]) => !subArea(other) && other !== CARDS && other !== SETTINGS && !foreignCopy(other) && !state.base[other] && !state.files[other] && !moved.has(other) && row.hash === old.hash);
+				const matches = [...remote].filter(([other, row]) => !subArea(other) && other !== CARDS && !cardPart(other) && other !== SETTINGS && !foreignCopy(other) && !state.base[other] && !state.files[other] && !moved.has(other) && sameWords(row, old));
 				if (matches.length > 1) { await hold(name, 'rename'); continue; }
 				if (matches.length === 1) {
-					const otherSource = Object.entries(state.base).some(([other, row]) => other !== name && !subArea(other) && !moved.has(other) && !remote.has(other) && row.hash === old.hash);
+					const otherSource = Object.entries(state.base).some(([other, row]) => other !== name && !subArea(other) && !moved.has(other) && !remote.has(other) && sameWords(row, old));
 					if (otherSource) { await hold(name, 'rename'); continue; }
 					const [other, row] = matches[0];
-					await change(async next => { if (next.files[name] !== old.hash || next.files[other]) throw fail('changed', name); await moveCards(next, name, other); next.files[other] = old.hash; delete next.files[name]; delete next.base[name]; next.base[other] = row; });
+					await change(async next => { if (next.files[name] !== old.hash || next.files[other]) throw fail('changed', name); await moveCards(next, name, other); next.files[other] = row.hash; delete next.files[name]; delete next.base[name]; next.base[other] = row; });
 				}
 			}
 			const deferred = new Set(), priorTwins = state.twins || {}, nextTwins = {}, twinHolders = new Map();
 			for (const [other, kept] of Object.entries(state.base)) {
 				if (!moved.has(other) && state.files[other] === kept.hash && remote.get(other)?.hash === kept.hash) {
-					twinHolders.set(kept.hash, twinHolders.has(kept.hash) ? '*' : other);
+					for (const key of new Set([kept.hash, wordsOf(kept)])) twinHolders.set(key, twinHolders.has(key) ? '*' : other);
 				}
 			}
 			for (const [name, row] of remote) {
-				const holder = twinHolders.get(row.hash);
+				const holder = twinHolders.get(row.hash) || twinHolders.get(wordsOf(row));
 				const twin = isNoteFile(name) && !foreignCopy(name) && !state.files[name] && !state.base[name] && !state.pending[name] && !moved.has(name) &&
 					Boolean(holder && (holder === '*' || holder !== name));
 				if (!twin) { twins.delete(name); continue; }
@@ -1648,11 +1864,10 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			});
 			const codeAliases = [...remote].filter(([name]) => codeFile(name) && !state.files[name] && !state.base[name]);
 			const names = new Set([...Object.keys(state.files), ...Object.keys(state.base), ...Object.keys(state.pending), ...remote.keys()]);
-			const rank = name => media(name) ? 0 : settingsAsset(name) ? ((!state.files[name] && state.base[name]) || (!remote.has(name) && state.base[name]) ? 3 : 0) : (name === CARDS || name === SETTINGS) ? 2 : 1;
-			const pulledDeletes = new Set(), erasedNotes = new Set();
+			const rank = name => media(name) ? 0 : settingsAsset(name) ? ((!state.files[name] && state.base[name]) || (!remote.has(name) && state.base[name]) ? 3 : 0) : (cardPart(name) || name === SETTINGS) ? 2 : 1;
 			if (activeProgress) {
 				for (const candidate of names) {
-					if (candidate === CARDS || candidate === SETTINGS || settingsAsset(candidate) || ignoredPath(candidate) || state.excluded[candidate] || state.holds[candidate]) continue;
+					if (candidate === CARDS || cardPart(candidate) || candidate === SETTINGS || settingsAsset(candidate) || ignoredPath(candidate) || state.excluded[candidate] || state.holds[candidate]) continue;
 					const lid = state.files[candidate];
 					if (lid && state.base[candidate]?.hash !== lid && remote.get(candidate)?.hash !== lid) {
 						uploadTotal++;
@@ -1662,10 +1877,10 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			}
 			const subRank = name => !remote.has(name) && state.base[name] ? 0 : 1;
 			const activeNames = [...names].sort((a, b) => rank(a) - rank(b) || fold(a).localeCompare(fold(b)) || subRank(a) - subRank(b) || a.localeCompare(b))
-				.filter(name => !ignoredPath(name) && !state.excluded[name] && !moved.has(name) && !state.holds[name] && !deferred.has(name));
+				.filter(name => name !== CARDS && !ignoredPath(name) && !state.excluded[name] && !moved.has(name) && !state.holds[name] && !deferred.has(name));
 			let firstPutFolded = null;
 			const firstPut = name => {
-				if (atomic() || courier() || name === CARDS || name === SETTINGS || state.pending[name] || !state.files[name] || state.base[name] || remote.has(name) || (codeFile(name) && codeAliases.length)) return false;
+				if (atomic() || courier() || cardPart(name) || name === SETTINGS || state.pending[name] || !state.files[name] || state.base[name] || remote.has(name) || (codeFile(name) && codeAliases.length)) return false;
 				firstPutFolded ||= buildFoldedIndex([remote.keys(), Object.keys(state.files), Object.keys(state.base), Object.keys(state.pending)], moved);
 				return !hasFoldedIn(firstPutFolded, name);
 			};
@@ -1683,15 +1898,17 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				}
 				return true;
 			};
+			let cardsSettled = false;
 			for (let idx = 0; idx < activeNames.length; idx++) {
 				const name = activeNames[idx];
 				if (state.excluded[name] || state.holds[name]) continue;
-				if (name !== CARDS && name !== SETTINGS && state.files[name] && settledAgreedNote(name, state.files[name])) continue;
-				const directNoteUpdate = item => !atomic() && !courier() && item !== CARDS && item !== SETTINGS && /\.md$/i.test(item) &&
+				if (cardPart(name)) { if (!cardsSettled) { cardsSettled = true; await settleCards(); } continue; }
+				if (name !== SETTINGS && state.files[name] && settledAgreedNote(name, state.files[name])) continue;
+				const directNoteUpdate = item => !atomic() && !courier() && !cardPart(item) && item !== SETTINGS && /\.md$/i.test(item) &&
 					!state.pending[item] && !reborn.has(item) && Boolean(state.files[item]) && Boolean(state.base[item]) &&
 					Boolean(remote.get(item)) && state.base[item].hash === remote.get(item).hash && state.base[item].rev === remote.get(item).rev &&
 					state.files[item] !== state.base[item].hash && !remote.get(item).redacted;
-				const directNoteErase = item => !atomic() && !courier() && item !== CARDS && item !== SETTINGS && isNoteFile(item) &&
+				const directNoteErase = item => !atomic() && !courier() && !cardPart(item) && item !== SETTINGS && isNoteFile(item) &&
 					!state.pending[item] && !state.files[item] && Boolean(state.base[item]) && Boolean(remote.get(item)) &&
 					remote.get(item).hash === state.base[item].hash && remote.get(item).rev === state.base[item].rev;
 				if (firstPut(name)) {
@@ -1779,58 +1996,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 								}
 							}
 							if (!toSend.length) continue;
-							const verified = [], tooLarge = [], resetUnsent = [], sendHolds = [], conflictFallbacks = [];
-							await overlapped(toSend, ([item]) => sizes.get(item), async ([item, , op]) => {
-								try {
-									const [target, leaf] = at(item);
-									const bytes = await readBlob(op.hash);
-									await guard();
-									if (state.excluded[item] || !equal(state.pending[item], op)) throw fail('changed', item);
-									let receipt;
-									try { receipt = await target.put(leaf, bytes, {ifAbsent: true, operationId: op.id}); }
-									catch (error) {
-										if (error?.code === 'conflict') { conflictFallbacks.push(item); return; }
-										if (error?.code === 'too_large') { tooLarge.push([item, op]); return; }
-										if (['auth', 'permission', 'quota', 'rate', 'clock', 'network_scope', 'tls'].includes(error?.code)) resetUnsent.push([item, op, error.code]);
-										throw error;
-									}
-									await guard();
-									const back = await get(item);
-									await guard();
-									if (state.excluded[item] || !equal(state.pending[item], op)) throw fail('changed', item);
-									if (back?.redacted || back?.hash !== op.hash || back.rev !== receipt?.rev) throw fail('readback', item);
-									verified.push([item, op, {...remote.get(item)}]);
-									if (activeProgress && item !== CARDS && item !== SETTINGS && !settingsAsset(item)) {
-										uploadDone++;
-										const total = Math.max(uploadTotal, uploadDone);
-										try { activeProgress({done: uploadDone, total, bytes: uploadBytes, fraction: total ? uploadDone / total : 1, name: item}); } catch {}
-									}
-								} catch (error) {
-									if (['crash', 'cancelled'].includes(error?.code) || reload) throw error;
-									sendHolds.push([error.file || item, error.code || 'transfer']);
-								}
-							});
-							if (verified.length || tooLarge.length || resetUnsent.length || sendHolds.length) {
-								await change(next => {
-									for (const [item, op, agreed] of verified) {
-										if (next.excluded[item] || !equal(next.pending[item], op)) throw fail('changed', item);
-										next.base[item] = agreed; delete next.pending[item];
-									}
-									for (const [item, op] of tooLarge) {
-										if (next.excluded[item] || !equal(next.pending[item], op)) throw fail('changed', item);
-										next.outcomes[op.id] = {name: item, operation: op, receipt: {id: op.id, reason: 'too_large'}, disposition: 'kept', acknowledged: true};
-										delete next.pending[item]; next.holds[item] = 'too_large'; next.last = 'waiting';
-									}
-									for (const [item, op] of resetUnsent) {
-										if (!next.excluded[item] && equal(next.pending[item], op)) next.pending[item] = {...op, attempted: false};
-									}
-									for (const [f, r] of sendHolds) { next.holds[f] = r; next.last = 'waiting'; }
-								});
-							}
-							if (conflictFallbacks.length) {
-								firstPutFolded = null;
-								for (const item of conflictFallbacks) await attempt(item, () => deliver(item, undefined, true));
-							}
+							if (await sendWave(toSend, item => sizes.get(item))) firstPutFolded = null;
 							} finally { waveBlobCache = null; waveCache.clear(); }
 						}
 						continue;
@@ -1862,32 +2028,17 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				});
 				if (state.pending[name] || state.holds[name]) continue;
 				await attempt(name, async () => {
-					if (name !== CARDS) {
-						const f = fold(name), isDeletedUnedited = x => Boolean(state.base[x] && !remote.has(x) && state.files[x] === state.base[x].hash && !state.pending[x]);
-						if (!isDeletedUnedited(name)) for (const other of new Set([...remote.keys(), ...Object.keys(state.files), ...Object.keys(state.pending)])) {
-							if (other !== name && !moved.has(other) && fold(other) === f && !isDeletedUnedited(other)) throw fail('case', name);
-						}
+					const f = fold(name), isDeletedUnedited = x => Boolean(state.base[x] && !remote.has(x) && state.files[x] === state.base[x].hash && !state.pending[x]);
+					if (!isDeletedUnedited(name)) for (const other of [...caseFolded(f)]) {
+						replicaCounters.caseCompares++;
+						if (other !== name && !moved.has(other) && fold(other) === f && !isDeletedUnedited(other)) throw fail('case', name);
 					}
-					if (name === CARDS && pulledDeletes.size) await change(async next => {
-						if (!next.files[CARDS]) return;
-						let value;
-						try { value = cards(await readBlob(next.files[CARDS])); }
-						catch (error) { if (['newer', 'unreadable'].includes(error?.code)) return; throw error; }
-						const gone = [...pulledDeletes].filter(file => !next.files[file] && Object.hasOwn(value.notes, file));
-						if (!gone.length) return;
-						for (const file of gone) delete value.notes[file];
-						next.files[CARDS] = await blob(te.encode(JSON.stringify(value)));
-					});
 					const local = state.files[name], old = state.base[name], there = remote.get(name);
 					if (codeFile(name) && (local || old)) {
 						const alias = codeAliases.find(([other, row]) => other !== name && !state.files[other] && !state.base[other] && (row.hash === local || row.hash === old?.hash));
 						if (alias && await adoptCodeAlias(...alias)) return;
 					}
-					if (name === CARDS) {
-						if (there?.cardsError) throw fail(there.cardsError, CARDS);
-						if (local) cards(await readBlob(local));
-						if (there) cards(await readBlob(there.hash));
-					} else if (name === SETTINGS) {
+					if (name === SETTINGS) {
 						if (there?.settingsError) throw fail(there.settingsError, SETTINGS);
 						if (local) await settings(await readBlob(local), {allowExternal: true});
 						if (there) await settings(await readBlob(there.hash), {allowExternal: true});
@@ -1898,8 +2049,8 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 					}
 					if (!local) {
 						if (!there) {
-							if ((old || name === CARDS && state.cardsRemote) && incomplete.has(subArea(name) ? name.slice(0, name.indexOf('/')) : '')) return;
-							if (old || name === CARDS && state.cardsRemote) await change(next => { delete next.base[name]; if (name === CARDS) delete next.cardsRemote; }); return;
+							if (old && incomplete.has(placed(name)[0])) return;
+							if (old) await change(next => { delete next.base[name]; }); return;
 						}
 						if (old && there.hash === old.hash && there.rev === old.rev) {
 							if (media(name)) for (const [note, id] of Object.entries(state.files)) if ((await scanNote(note, id)).links.includes(name)) throw fail('attachment', name);
@@ -1973,10 +2124,6 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 							if (isNoteFile(name)) pulledDeletes.add(name);
 							return;
 						}
-						if (name === CARDS && state.cardsRemote) {
-							if (incomplete.has('')) return;
-							await change(next => { delete next.cardsRemote; });
-						}
 						await custody(name, local); await publish(name, local, null); return;
 					}
 					if (old && reborn.has(name) && !subArea(name) && local !== old.hash && local !== there.hash && await canRepublish(name, old.hash, local)) {
@@ -1988,7 +2135,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 						await copy(name, there.hash); await copy(name, local); throw fail('conflict', name);
 					}
 					if (settingsAsset(name) && local !== there.hash) throw fail('unreadable', name);
-					if (!old && name !== CARDS && name !== SETTINGS && !settingsAsset(name) && !/\.md$/i.test(name) && local !== there.hash) {
+					if (!old && name !== SETTINGS && !settingsAsset(name) && !/\.md$/i.test(name) && local !== there.hash) {
 						try { providerPath(copyTarget(name, local)); }
 						catch (error) { await copy(name, there.hash, {publish: false}); throw error; }
 						await copy(name, local, {relocate: next => {
@@ -1999,16 +2146,13 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 					}
 					let {hash: id, conflicts, settingsAssets, peerDevice} = await merged(name, local, there, old);
 					if (settingsAssets?.length) await stageAndPublishSettingsAssets(settingsAssets);
-					if (name === CARDS && erasedNotes.size) {
-						const value = cards(await readBlob(id)), gone = [...erasedNotes].filter(file => !state.files[file] && Object.hasOwn(value.notes, file));
-						if (gone.length) { for (const file of gone) delete value.notes[file]; id = await blob(te.encode(JSON.stringify(value))); }
-					}
 					await custody(name, id);
 					if (conflicts && id !== local && id !== there.hash) return publish(name, id, there, {from: local, peer: there.hash, device: label || state.device, ...(peerDevice ? {peerDevice} : {})});
 					if (id !== local || conflicts) await adopt(name, id, local, null, conflicts);
 					if (id !== there.hash || there.redacted) await publish(name, id, there); else await agree(name, there);
 				});
 			}
+			if (!cardsSettled && state.files[CARDS]) await settleCards();
 			for (const move of state.moves.filter(row => !ignoredPath(row.from) && !ignoredPath(row.to) && !row.native && !(store.caseInsensitive && fold(row.from) === fold(row.to)))) await attempt(move.to, async () => {
 				if (state.holds[move.from] || state.holds[move.to]) throw fail('rename', move.to);
 				const origin = await observeMoveSource(state, move.from, remote, get, !atomic() && typeof store.acknowledgeOutbox !== 'function');
@@ -2035,22 +2179,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			});
 			const cardsBefore = state.files[CARDS], settingsBefore = state.files[SETTINGS];
 			await beforeSettled();
-			if (state.files[CARDS] && state.files[CARDS] !== cardsBefore && !state.holds[CARDS] && !incomplete.has('')) {
-				await attempt(CARDS, async () => {
-					if (state.pending[CARDS]?.attempted) return;
-					if (state.pending[CARDS]) await change(next => { if (next.pending[CARDS] && !next.pending[CARDS].attempted) delete next.pending[CARDS]; });
-					const local = state.files[CARDS], old = state.base[CARDS], there = remote.get(CARDS);
-					if (there?.cardsError) throw fail(there.cardsError, CARDS);
-					if (local) cards(await readBlob(local));
-					if (!there) { if (!old) { await custody(CARDS, local); await publish(CARDS, local, null); } }
-					else {
-						const {hash: id} = await merged(CARDS, local, there, old);
-						await custody(CARDS, id);
-						if (id !== local) await adopt(CARDS, id, local, null);
-						if (id !== there.hash || there.redacted) await publish(CARDS, id, there); else await agree(CARDS, there);
-					}
-				});
-			}
+			if (state.files[CARDS] !== cardsBefore) await settleCards();
 			if (state.files[SETTINGS] && state.files[SETTINGS] !== settingsBefore && !state.holds[SETTINGS] && !incomplete.has('')) {
 				await attempt(SETTINGS, async () => {
 					if (state.pending[SETTINGS]?.attempted) return;
@@ -2116,7 +2245,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				}
 				const settled = !deferred.size && !(next.refusal && !next.head) && !Object.keys(next.holds).length && !Object.keys(next.pending).length && !next.moves.length &&
 					(atomic() || typeof store.acknowledgeOutbox === 'function' || [...moved].every(name => !remote.has(name) || next.files[name] || next.excluded[name])) &&
-					Object.entries(next.files).every(([name, id]) => ignoredPath(name) || next.base[name]?.hash === id) && Object.keys(next.base).every(name => ignoredPath(name) || next.files[name]);
+					Object.entries(next.files).every(([name, id]) => name === CARDS || ignoredPath(name) || next.base[name]?.hash === id) && Object.keys(next.base).every(name => ignoredPath(name) || next.files[name]);
 				if (settled) {
 					const finished = now();
 					if (next.last !== 'synced' || next.seq !== started || finished - next.syncedAt >= 300000) next.syncedAt = finished;
@@ -2228,6 +2357,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			names.forEach(path);
 			await change(next => { if (next.moves.some(move => move.native && [move.from, move.to, move.native.from, move.native.to].some(name => names.includes(name)))) throw fail('retire'); for (const name of names) {
 				inspected.delete(name);
+				if (name === CARDS) for (const map of ['files', 'base', 'pending', 'holds']) for (const part of Object.keys(next[map])) if (cardPart(part)) delete next[map][part];
 				next.excluded[name] = true; delete next.files[name]; delete next.base[name]; delete next.pending[name]; delete next.holds[name]; delete next.merges[name];
 				if (next.twins) { delete next.twins[name]; if (!Object.keys(next.twins).length) delete next.twins; }
 				next.moves = next.moves.filter(move => move.from !== name && move.to !== name); next.last = 'waiting';
@@ -2236,8 +2366,8 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 		async operations() {
 			await queue;
 			return Promise.all(Object.entries(state.pending).map(async ([name, row]) => {
-				const slash = subArea(name) ? name.indexOf('/') : -1;
-				return {operation: {id: row.id, op: row.kind, name: slash < 0 ? name : name.slice(slash + 1), area: slash < 0 ? 'notes' : name.slice(0, slash), sha256: row.hash,
+				const [area, leaf] = placed(name);
+				return {operation: {id: row.id, op: row.kind, name: leaf, area: area || 'notes', sha256: row.hash,
 					condition: row.ifAbsent ? {ifAbsent: true} : {ifRev: row.ifRev}, ...(row.dependencies ? {dependencies: structuredClone(row.dependencies)} : {})}, bytes: await readBlob(row.hash)};
 			}));
 		},

@@ -17,7 +17,7 @@
   let kernel, previous, refreshing, registrationOwner, registrationExposure = '';
   let readyResolve, readyReject, readyDone = false, replacing = false, refreshAgain = false;
   let comparisonOwner = null, comparisonKernelId = null, comparisonGeneration = -1, remoteComparison = null;
-  let personActs = 0, personPlace = null, committing = 0, contextSequence = 0, humanSequence = 0, checkpointedSequence = -1, contextQueued = false, contextTimer = 0, lastInputAt = 0, lastPointerAt = 0;
+  let personActs = 0, personPlace = null, committing = 0, contextSequence = 0, humanSequence = 0, checkpointedSequence = -1, contextQueued = false, contextTimer = 0, lastInputAt = 0, lastPointerAt = 0, sourceCaretTouched = false, lastFormattedCaret = null, lastRefreshView = '';
   let retainedPointer = null, projecting = 0, viewFlight = null;
   let pointerFrame = 0, checkpointFrame = 0;
   const listening = () => subscribers.size > 0 || contextSubscribers.size > 0 ||
@@ -228,7 +228,16 @@
     else if (pointer.focus || pointer.selection?.objectId) personPlace = {kind: 'none'};
     else if (atAct !== true) placeArmed = 0;
   }
-  if (typeof document !== 'undefined') document.addEventListener?.('selectionchange', () => takePersonPlace(false));
+  if (typeof document !== 'undefined') document.addEventListener?.('selectionchange', () => {
+    takePersonPlace(false);
+    if (listening() && readyDone && !replacing && !projecting && rapier.document.docKind === 'markdown' && rapier.view.mode !== 'source') {
+      const active = _activeBlockEditContext(), sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+      if (active && sel?.rangeCount && active.editDiv.contains(sel.focusNode)) {
+        lastFormattedCaret = {doc: String(rapier.identity.authority || ''), blockId: active.block.id,
+          offset: Math.max(0, Math.floor(_rapierTextOffsetIn(active.editDiv, sel.focusNode, sel.focusOffset)))};
+      }
+    }
+  });
   function humanActivity(event) {
     if (event.isTrusted === true && ['pointerdown', 'pointerup', 'keydown', 'beforeinput', 'input', 'compositionstart', 'compositionend'].includes(event.type)) {
       const inWords = event.target?.id === 'source-textarea' || document.getElementById('editor-blocks')?.contains(event.target);
@@ -241,13 +250,16 @@
     if (event.isTrusted !== true || projecting) return;
     if (['pointerdown', 'keydown', 'beforeinput', 'compositionstart'].includes(event.type)) drawingNavigationSequence++;
     const target = event.target;
+    const activeAgent = listening() || pendingView?.status === 'pending';
     if (target?.closest?.('.rapier-draw-surface')) {
       humanSequence++;
-      queueMicrotask(() => contextChanged(event.type));
+      if (activeAgent) queueMicrotask(() => contextChanged(event.type));
+      else contextSequence++;
       return;
     }
     const inEditor = target?.id === 'source-textarea' || document.getElementById('editor-blocks')?.contains(target);
     if (!inEditor) return;
+    if (target?.id === 'source-textarea') sourceCaretTouched = true;
     humanSequence++;
     viewFlight?.abort();
     lastPointerAt = Date.now();
@@ -255,9 +267,10 @@
       materialFlight?.abort();
       lastInputAt = Date.now();
       clearTimeout(contextTimer);
-      contextTimer = setTimeout(() => { rememberPointer(true); contextChanged('settled'); }, 950);
+      if (listening()) contextTimer = setTimeout(() => { rememberPointer(true); contextChanged('settled'); }, 950);
     }
-    queueMicrotask(() => { rememberPointer(true); contextChanged(event.type); });
+    if (activeAgent) queueMicrotask(() => { rememberPointer(true); contextChanged(event.type); });
+    else contextSequence++;
   }
 
   function drawingContext() {
@@ -2287,7 +2300,7 @@
   function checkpoint() {
     if (editorCard && !editorCurrent(editorCard)) cancelEditorRequest(editorCard.request.id, 'document_changed');
     releaseExports(String(rapier.identity.authority));
-    if (!listening()) return;
+    if (readyDone && !listening()) return;
     if (subscribers.size && pointerFrame && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(pointerFrame);
       pointerFrame = 0;
@@ -2295,7 +2308,7 @@
     if (checkpointFrame) return;
     const run = () => {
       checkpointFrame = 0;
-      if (!listening()) return;
+      if (readyDone && !listening()) return;
       if (subscribers.size && pointerFrame && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(pointerFrame);
         pointerFrame = 0;
@@ -2306,6 +2319,7 @@
   }
 
   async function refresh(recovery, framed = false) {
+    if (framed && readyDone && !listening()) return status();
     if (_rapierBootstrapRuntime.failed) {
       retire();
       if (!readyDone) readyReject(new Error('bootstrap_failed'));
@@ -2348,6 +2362,11 @@
       if (!readyDone) {
         readyDone = true; readyResolve();
         window.dispatchEvent(new Event('rapier-agent-ready'));
+      }
+      if (typeof viewMode === 'function' && typeof lastRefreshView !== 'undefined') {
+        const nextView = viewMode();
+        if (lastRefreshView && nextView !== lastRefreshView) contextChanged('view');
+        lastRefreshView = nextView;
       }
       const prior = previous; previous = value;
       releaseExports(value.documentId);
@@ -2821,8 +2840,11 @@
         catch (_) { return fail('snapshot_history_invalid', 'invalid'); }
         const loaded = await rapierLoad(value.text, value.filename, {documentAuthority: value.documentId,
           documentKind: value.docKind, expectedMutationStamp: stamp, returnReceipt: true, appsSnapshot: true, carriedLedger,
-          restore: globalThis.RAPIER_WORKSPACE === true});
+          restore: globalThis.RAPIER_WORKSPACE === true,
+          ...(typeof expected.beforeFirstPaint === 'function' ? {beforeFirstPaint: expected.beforeFirstPaint} : {})});
         if (!loaded) return fail('document_changed', 'conflict');
+        sourceCaretTouched = false;
+        lastFormattedCaret = null;
         sourceApplied = true;
       } else if (value.text !== before.text || value.filename !== before.filename || value.docKind !== before.docKind ||
           typeof value.historyComplete === 'boolean' && value.historyComplete !== before.historyComplete ||
@@ -2895,6 +2917,12 @@
       throw error;
     } finally { replacing = false; }
   }
+
+  const bringWords = (before, text) => {
+    const {pos, removed, inserted} = _rapierPrefixSuffixDiff(before.text, text);
+    return commit({documentId: before.documentId, baseRevision: before.revision, beforeText: before.text, text, splices: [{pos, removed, inserted}],
+      actor: 'human', principal: 'human', author: {kind: 'human', id: _rapierLive.author()?.id || 'local'}, transport: 'platform', operation: 'document.edit', label: 'Edit'});
+  };
 
   async function acknowledge(value) {
     const captured = {stamp: _rapierMutationStamp(), sourceRootId: rapier.document.source.rootId,
@@ -2990,11 +3018,346 @@
     return sheet;
   }
 
+  const EMPTY_PLACE_HASH = _fnv1a32('');
+  function resolvePlaceBlock(blocks, target) {
+    if (!Array.isArray(blocks) || !blocks.length || !target) return null;
+    const {i, h, p, n} = target;
+    const hashAt = idx => idx >= 0 && idx < blocks.length ? _fnv1a32(blocks[idx]) : '';
+    const pOk = idx => Boolean(p && p !== EMPTY_PLACE_HASH && hashAt(idx - 1) === p);
+    const nOk = idx => Boolean(n && n !== EMPTY_PLACE_HASH && hashAt(idx + 1) === n);
+    if (i >= 0 && i < blocks.length && hashAt(i) === h) {
+      if (h !== EMPTY_PLACE_HASH || pOk(i) || nOk(i) || (!p && !n && blocks.length === 1)) return {index: i, exact: true};
+    }
+    let best = -1, bestScore = -1, bestDist = Infinity;
+    for (let k = 0; k < blocks.length; k++) {
+      if (hashAt(k) !== h) continue;
+      const score = (pOk(k) ? 1 : 0) + (nOk(k) ? 1 : 0);
+      if (h === EMPTY_PLACE_HASH && score === 0) continue;
+      const dist = Math.abs(k - i);
+      if (score > bestScore || score === bestScore && dist < bestDist) {
+        best = k; bestScore = score; bestDist = dist;
+      }
+    }
+    if (best >= 0) return {index: best, exact: true};
+    let near = -1, nearScore = -1, nearDist = Infinity;
+    const consider = (candidate, score) => {
+      if (candidate < 0 || candidate >= blocks.length) return;
+      const dist = Math.abs(candidate - i);
+      if (score > nearScore || score === nearScore && dist < nearDist) {
+        near = candidate; nearScore = score; nearDist = dist;
+      }
+    };
+    if (p && p !== EMPTY_PLACE_HASH) {
+      for (let k = 0; k < blocks.length; k++) {
+        if (hashAt(k) === p) {
+          const c = Math.min(blocks.length - 1, k + 1);
+          consider(c, 1 + (nOk(c) ? 1 : 0));
+        }
+      }
+    }
+    if (n && n !== EMPTY_PLACE_HASH) {
+      for (let k = 0; k < blocks.length; k++) {
+        if (hashAt(k) === n) {
+          const c = Math.max(0, k - 1);
+          consider(c, 1 + (pOk(c) ? 1 : 0));
+        }
+      }
+    }
+    return near >= 0 ? {index: near, exact: false} : null;
+  }
+
+  function lineStartOffsets(lines) {
+    const starts = new Array(lines.length);
+    let pos = 0;
+    for (let i = 0; i < lines.length; i++) { starts[i] = pos; pos += lines[i].length + 1; }
+    return starts;
+  }
+
+  function readViewPlace() {
+    if (!readyDone || admission() || rapier.compare?.active || covered()) return null;
+    const doc = String(rapier.identity.authority || '');
+    if (!doc) return null;
+    const r = Number(rapier.revision.settled);
+    const sourceMode = rapier.document.docKind !== 'markdown' || rapier.view.mode === 'source';
+    if (sourceMode) {
+      const ta = document.getElementById('source-textarea');
+      if (!ta || !ta.clientHeight) return null;
+      const text = _rapierHeavyWindowed() ? _rapierNormalizeSourceNewlines(rapier.document.source.read()) : String(ta.value || '');
+      const lines = text.split('\n');
+      if (!lines.length) return null;
+      const taRect = ta.getBoundingClientRect();
+      let topIndex = -1, d = 0;
+      const tokLines = document.querySelectorAll('#source-highlight-code .tok-line[data-line]');
+      if (tokLines.length) {
+        let firstVis = null, nextNonEmpty = null;
+        for (const el of tokLines) {
+          const box = el.getBoundingClientRect();
+          if (box.bottom <= taRect.top + 1) continue;
+          const idx = Math.max(0, Math.min(lines.length - 1, (parseInt(el.dataset.line, 10) || 1) - 1));
+          if (!firstVis) firstVis = {idx, top: box.top};
+          if (lines[idx] !== '') {
+            if (box.top < taRect.bottom) nextNonEmpty = {idx, top: box.top};
+            break;
+          }
+          if (box.top >= taRect.bottom) break;
+        }
+        const chosen = nextNonEmpty && firstVis && nextNonEmpty.idx - firstVis.idx <= 2 ? nextNonEmpty : firstVis;
+        if (chosen) { topIndex = chosen.idx; d = Math.round(chosen.top - taRect.top); }
+      }
+      if (topIndex < 0) {
+        const lineH = _rapierMetrics().lineH || 21;
+        const padTop = parseFloat(getComputedStyle(ta).paddingTop) || 0;
+        let idx = Math.max(0, Math.min(lines.length - 1, Math.floor(Math.max(0, ta.scrollTop - padTop) / lineH)));
+        if (lines[idx] === '' && idx + 1 < lines.length && lines[idx + 1] !== '') idx++;
+        topIndex = idx;
+        d = Math.round(padTop + topIndex * lineH - ta.scrollTop);
+      }
+      const top = {i: topIndex, h: _fnv1a32(lines[topIndex]), d,
+        ...(topIndex > 0 ? {p: _fnv1a32(lines[topIndex - 1])} : {}),
+        ...(topIndex + 1 < lines.length ? {n: _fnv1a32(lines[topIndex + 1])} : {})};
+      let caret = null;
+      if (document.activeElement === ta || sourceCaretTouched) {
+        const abs = Math.max(0, Math.min(text.length, _rapierAbsPos(ta.selectionStart)));
+        let line = 0, pos = 0;
+        while (line + 1 < lines.length && pos + lines[line].length + 1 <= abs) { pos += lines[line].length + 1; line++; }
+        caret = {i: line, h: _fnv1a32(lines[line]), o: Math.max(0, abs - pos)};
+      }
+      return {v: 1, doc, ...(Number.isSafeInteger(r) ? {r} : {}), mode: 'source', top, ...(caret ? {caret} : {})};
+    }
+    const host = document.getElementById('editor-blocks'), blocks = rapier.document.blocks;
+    if (!host || !host.clientHeight || !Array.isArray(blocks) || !blocks.length) return null;
+    const rect = host.getBoundingClientRect();
+    let wrapper = _rapierWysiwygWrapperAtLine(host, rect, rect.top + 1);
+    if (!wrapper) {
+      const padTop = parseFloat(getComputedStyle(host).paddingTop) || 0;
+      let startEst = Math.max(0, Math.min(blocks.length - 1, _rapierWysiwygLedgerIndexAtOffset(Math.max(0, host.scrollTop - padTop))));
+      while (startEst > 0) {
+        const prev = _rapierBlockWrapperById(blocks[startEst - 1].id, host);
+        if (!prev || prev.hidden || !prev.isConnected || prev.getBoundingClientRect().bottom <= rect.top + 1) break;
+        startEst--;
+      }
+      for (let k = startEst; k < blocks.length; k++) {
+        const cand = _rapierBlockWrapperById(blocks[k].id, host);
+        if (!cand || cand.hidden || !cand.isConnected) continue;
+        if (cand.getBoundingClientRect().bottom > rect.top + 1) { wrapper = cand; break; }
+      }
+      if (!wrapper) wrapper = _rapierBlockWrapperById(blocks[0].id, host);
+    }
+    const topBlock = wrapper && _rapierBoundBlock(wrapper);
+    const topIndex = topBlock ? blocks.indexOf(topBlock) : -1;
+    if (topIndex < 0) return null;
+    const d = Math.round(wrapper.getBoundingClientRect().top - rect.top);
+    const rawOf = idx => String(blocks[idx]?.raw || '');
+    const top = {i: topIndex, h: _fnv1a32(rawOf(topIndex)), d,
+      ...(topIndex > 0 ? {p: _fnv1a32(rawOf(topIndex - 1))} : {}),
+      ...(topIndex + 1 < blocks.length ? {n: _fnv1a32(rawOf(topIndex + 1))} : {})};
+    let caret = null;
+    const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+    const active = _activeBlockEditContext();
+    if (active) {
+      const ci = blocks.indexOf(active.block);
+      if (ci >= 0) {
+        const inEdit = sel?.rangeCount && active.editDiv.contains(sel.focusNode);
+        const o = inEdit ? _rapierTextOffsetIn(active.editDiv, sel.focusNode, sel.focusOffset)
+          : Number.isSafeInteger(active.editDiv._rapierHistoryCaretAfter) ? active.editDiv._rapierHistoryCaretAfter : 0;
+        caret = {i: ci, h: _fnv1a32(rawOf(ci)), o: Math.max(0, Math.floor(o))};
+      }
+    } else if (sel?.rangeCount) {
+      const node = sel.focusNode, el = node?.nodeType === 1 ? node : node?.parentElement;
+      const cw = el?.closest?.('#editor-blocks .block-wrapper'), cb = cw && _rapierBoundBlock(cw);
+      const surface = cw?.querySelector(':scope > .block-edit, :scope > .block-read');
+      const ci = cb ? blocks.indexOf(cb) : -1;
+      if (ci >= 0 && surface?.contains(node)) {
+        const o = _rapierTextOffsetIn(surface, node, sel.focusOffset);
+        caret = {i: ci, h: _fnv1a32(rawOf(ci)), o: Math.max(0, Math.floor(o))};
+      }
+    }
+    if (!caret && lastFormattedCaret && lastFormattedCaret.doc === doc) {
+      const ci = blocks.findIndex(block => block.id === lastFormattedCaret.blockId);
+      if (ci >= 0) caret = {i: ci, h: _fnv1a32(rawOf(ci)), o: lastFormattedCaret.offset};
+    }
+    return {v: 1, doc, ...(Number.isSafeInteger(r) ? {r} : {}), mode: 'formatted', top, ...(caret ? {caret} : {})};
+  }
+
+  function applyViewPlace(place, {prepareLayout} = {}) {
+    if (!place || String(rapier.identity.authority || '') !== place.doc || rapier.compare?.active || covered()) return null;
+    const sourceMode = rapier.document.docKind !== 'markdown' || place.mode === 'source';
+    if (sourceMode) {
+      const text = _rapierNormalizeSourceNewlines(rapier.document.source.read());
+      const lines = text.split('\n');
+      const resolvedTop = resolvePlaceBlock(lines, place.top);
+      const resolvedCaret = place.caret ? resolvePlaceBlock(lines, place.caret) : null;
+      if (!resolvedTop && !resolvedCaret) return null;
+      const topIndex = resolvedTop ? resolvedTop.index : resolvedCaret.index;
+      const topD = resolvedTop ? place.top.d : 0;
+      if (rapier.document.docKind === 'markdown' && rapier.view.mode !== 'source') {
+        rapier.view.pendingSourceAnchor = null;
+        rapier.view.pendingSourceSelection = null;
+        rapierSetMode('source', {announce: false});
+        if (typeof RapierParts !== 'undefined' && RapierParts.has('sourceview') && !RapierParts.ready('sourceview')) {
+          void _rapierEnsureSourceView(true);
+        }
+      }
+      prepareLayout?.();
+      const ta = document.getElementById('source-textarea');
+      if (!ta || !ta.clientHeight) return null;
+      const starts = lineStartOffsets(lines);
+      const absOffset = starts[topIndex] || 0;
+      if (_rapierSourceNeedsWindow() && typeof _rapierHeavyWindowMountFromString === 'function') {
+        _rapierHeavyWindowMountFromString(rapier.document.source, absOffset, absOffset, {preserveAssets: true});
+      }
+      const lineH = _rapierMetrics().lineH || 21;
+      const padTop = parseFloat(getComputedStyle(ta).paddingTop) || 0;
+      const maxScroll = Math.max(0, ta.scrollHeight - ta.clientHeight);
+      const progress = text.length > 0 ? absOffset / text.length : 0;
+      const initialTop = Math.min(maxScroll, Math.max(0, _rapierSourceOverlayActive()
+        ? Math.round(progress * ta.scrollHeight - topD)
+        : Math.round(padTop + topIndex * lineH - topD)));
+      _rapierNoteViewportWrite();
+      ta.scrollTop = initialTop;
+      _rapierSyncSourceLayers();
+      _refreshCodeHighlight();
+      _rapierSyncSourceLayers();
+      const targetLine1 = topIndex + 1;
+      const taRect = ta.getBoundingClientRect();
+      for (let pass = 0; pass < 4; pass++) {
+        const el = document.querySelector('#source-highlight-code .tok-line[data-line="' + targetLine1 + '"]');
+        if (el) {
+          const box = el.getBoundingClientRect();
+          const delta = (box.top - taRect.top) - topD;
+          if (Math.abs(delta) <= 0.5) break;
+          _rapierNoteViewportWrite();
+          ta.scrollTop = Math.min(maxScroll, Math.max(0, ta.scrollTop + delta));
+          _rapierSyncSourceLayers();
+          _refreshCodeHighlight();
+          _rapierSyncSourceLayers();
+          continue;
+        }
+        const rendered = document.querySelectorAll('#source-highlight-code .tok-line[data-line]');
+        if (!rendered.length) break;
+        const firstLine = parseInt(rendered[0].dataset.line, 10) || 1;
+        const lastLine = parseInt(rendered[rendered.length - 1].dataset.line, 10) || firstLine;
+        const spanLines = Math.max(1, lastLine - firstLine);
+        const spanPx = Math.max(lineH, rendered[rendered.length - 1].getBoundingClientRect().top - rendered[0].getBoundingClientRect().top);
+        const pxPerLine = spanPx / spanLines;
+        const refLine = targetLine1 < firstLine ? firstLine : lastLine;
+        const refTop = (targetLine1 < firstLine ? rendered[0] : rendered[rendered.length - 1]).getBoundingClientRect().top;
+        const estDelta = (refTop - taRect.top) + (targetLine1 - refLine) * pxPerLine - topD;
+        _rapierNoteViewportWrite();
+        ta.scrollTop = Math.min(maxScroll, Math.max(0, ta.scrollTop + estDelta));
+        _rapierSyncSourceLayers();
+        _refreshCodeHighlight();
+        _rapierSyncSourceLayers();
+      }
+      rapier.view.editorViewport = null;
+      _rapierCancelViewRestore();
+      let caret = null;
+      if (place.caret) {
+        const ci = resolvedCaret ? resolvedCaret.index : (resolvedTop && place.caret.i === place.top.i ? topIndex : -1);
+        if (ci >= 0) caret = {index: ci, offset: Math.min(place.caret.o, lines[ci].length)};
+      }
+      return {doc: place.doc, mode: 'source', topIndex, topD, scrollTop: ta.scrollTop, caret};
+    }
+    const blocks = rapier.document.blocks;
+    if (!Array.isArray(blocks) || !blocks.length) return null;
+    const rawBlocks = blocks.map(b => String(b.raw || ''));
+    const resolvedTop = resolvePlaceBlock(rawBlocks, place.top);
+    const resolvedCaret = place.caret ? resolvePlaceBlock(rawBlocks, place.caret) : null;
+    if (!resolvedTop && !resolvedCaret) return null;
+    const topIndex = resolvedTop ? resolvedTop.index : resolvedCaret.index;
+    if (rapier.view.mode === 'source') rapierSetMode('read', {announce: false});
+    prepareLayout?.();
+    const host = document.getElementById('editor-blocks');
+    if (!host || !host.clientHeight) return null;
+    const block = blocks[topIndex];
+    let wrapper = _rapierWysiwygWake(_rapierBlockWrapperById(block.id, host));
+    if (!wrapper || wrapper.hidden) return null;
+    const rect = host.getBoundingClientRect(), box0 = wrapper.getBoundingClientRect();
+    const topD = resolvedTop?.exact ? place.top.d : Math.max(-Math.max(0, box0.height - 16), Math.min(place.top.d, rect.height));
+    const align = () => {
+      wrapper = _rapierWysiwygWake(_rapierBlockWrapperById(block.id, host));
+      if (!wrapper || !wrapper.isConnected) return;
+      const r = host.getBoundingClientRect(), b = wrapper.getBoundingClientRect();
+      _rapierNoteViewportWrite();
+      host.scrollTop = Math.max(0, host.scrollTop + (b.top - r.top) - topD);
+    };
+    align();
+    _rapierWysiwygRenderWindow();
+    align();
+    rapier.view.editorViewport = null;
+    _rapierCancelViewRestore();
+    let caret = null;
+    if (place.caret) {
+      const ci = resolvedCaret ? resolvedCaret.index : (resolvedTop && place.caret.i === place.top.i ? topIndex : -1);
+      if (ci >= 0) caret = {index: ci, offset: place.caret.o};
+    }
+    return {doc: place.doc, mode: 'formatted', topIndex, topD, scrollTop: host.scrollTop, caret};
+  }
+
+  function applyViewCaret(applied) {
+    if (!applied?.caret || String(rapier.identity.authority || '') !== applied.doc || rapier.compare?.active || covered()) return false;
+    if (applied.mode === 'source') {
+      if (rapier.document.docKind === 'markdown' && rapier.view.mode !== 'source') return false;
+      const ta = document.getElementById('source-textarea');
+      if (!ta) return false;
+      const text = _rapierHeavyWindowed() ? _rapierNormalizeSourceNewlines(rapier.document.source.read()) : String(ta.value || '');
+      const lines = text.split('\n');
+      const ci = applied.caret.index;
+      if (ci < 0 || ci >= lines.length) return false;
+      const starts = lineStartOffsets(lines);
+      const abs = starts[ci] + Math.min(applied.caret.offset, lines[ci].length);
+      const local = Math.max(0, Math.min(ta.value.length, _rapierTaPos(abs)));
+      const savedTop = ta.scrollTop, savedLeft = ta.scrollLeft;
+      try { ta.setSelectionRange(local, local); } catch (_) { return false; }
+      if (document.hasFocus()) try { ta.focus({preventScroll: true}); } catch (_) {}
+      _rapierNoteViewportWrite();
+      ta.scrollTop = savedTop; ta.scrollLeft = savedLeft;
+      _rapierSyncSourceLayers();
+      applied.scrollTop = ta.scrollTop;
+      sourceCaretTouched = true;
+      return true;
+    }
+    if (rapier.document.docKind !== 'markdown' || rapier.view.mode === 'source') return false;
+    const host = document.getElementById('editor-blocks'), blocks = rapier.document.blocks;
+    const caretBlock = blocks?.[applied.caret.index];
+    if (!host || !caretBlock) return false;
+    if (_rapierWholeBlock(caretBlock) || _rapierIsRuleBlock(caretBlock) || _rapierPageBorderBlock(caretBlock) ||
+        _rapierPictureOnlyBlock(caretBlock) || _rapierPictureLeadBlock(caretBlock) || !_rapierBlockHoldsWords(caretBlock)) return false;
+    const wrapper = _rapierWysiwygWake(_rapierBlockWrapperById(caretBlock.id, host));
+    if (!wrapper || wrapper.hidden) return false;
+    const readDiv = wrapper.querySelector(':scope > .block-read');
+    const maxLen = _blockUsesRawEditor(caretBlock.raw) ? String(caretBlock.raw || '').length
+      : readDiv ? String(readDiv.textContent || '').length : String(caretBlock.raw || '').length;
+    const charOffset = Math.max(0, Math.min(applied.caret.offset, maxLen));
+    lastFormattedCaret = {doc: applied.doc, blockId: caretBlock.id, offset: charOffset};
+    const hRect = host.getBoundingClientRect(), wRect = wrapper.getBoundingClientRect();
+    if (!document.hasFocus()) return true;
+    if (wRect.bottom <= hRect.top + 4 || wRect.top >= hRect.bottom - 4) return true;
+    enterBlockEdit(caretBlock, wrapper, {charOffset, preserveScroll: true});
+    _rapierCancelViewRestore();
+    const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+    const caretRect = sel?.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : null;
+    const hostNow = host.getBoundingClientRect();
+    if (caretRect && caretRect.height > 0 && (caretRect.top < hostNow.top - 2 || caretRect.bottom > hostNow.bottom + 2)) {
+      _leaveOtherEditingBlocks(null);
+    }
+    const topBlock = blocks[applied.topIndex];
+    const topWrapper = topBlock && _rapierBlockWrapperById(topBlock.id, host);
+    if (topWrapper?.isConnected) {
+      const r = host.getBoundingClientRect(), b = topWrapper.getBoundingClientRect();
+      _rapierNoteViewportWrite();
+      host.scrollTop = Math.max(0, host.scrollTop + (b.top - r.top) - applied.topD);
+    }
+    applied.scrollTop = host.scrollTop;
+    return true;
+  }
+
   globalThis.RapierAgentBrowser = Object.freeze({ready, snapshot, invoke, refresh, checkpoint, status,
     appToolList, callAppTool,
     executeWebMcp: (name, args, options) => registrations.get(name)?.execute ? registrations.get(name).execute(args, options) : Promise.resolve({outcome: 'refused', reason: 'host_not_connected'}),
     undoDrawingChange, undoHistoryAct,
     remoteLedger, livePlace: Object.freeze({capture: capturePlace, restore: restorePlace, viewport: restoreViewport, pointer: livePointer}),
+    viewPlace: Object.freeze({read: readViewPlace, apply: applyViewPlace, caret: applyViewCaret}),
     prepareSave: () => _rapierDocumentFonts.prepare(),
     isSavePrepared: text => _rapierDocumentFonts.isPrepared(text),
     sheet: houseSheet,
@@ -3004,7 +3367,7 @@
     pointState: () => caret.point ? {...caret.point} : null,
     clearPoint: (id, reason = 'view_changed') => { if (!id || caret.point?.id === id) caretPut(reason); },
     nameAtDoor, noteRemoteCall, doorName: () => doorName, presentCarriedComparison, comparisonExport,
-    replaceDocument, acknowledge, humanContext, contextChanged, inspectVisual, exportDocument, prepareMaterial,
+    replaceDocument, bringWords, acknowledge, humanContext, contextChanged, inspectVisual, exportDocument, prepareMaterial,
     resolveEditorRequest, cancelEditorRequest, editorContext, presentDrawing, closeAgentDrawingTurn, drawingNavigationChanged,
     applyView, readFile, notify, agentRecoveryState,
     acceptImport: result => _rapierAcceptDocumentImport(result),

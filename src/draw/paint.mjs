@@ -415,7 +415,7 @@ export class PaintBrush {
 		if (this.mappings[S.color_v].constant) this.values[S.color_v] = v;
 	}
 	seed(seed) { this.rng.seed(seed); this.paperSeed = seed >>> 0; this.randomInput = 0; }
-	reset() { this.resetRequested = true; }
+	reset() { this.resetRequested = true; this.capMap = null; }
 	rebase(dx, dy) {
 		if (!(dx || dy)) return;
 		if (this.capMap && !(dx & 63) && !(dy & 63)) { const moved = new Map(); for (const [key, tile] of this.capMap) moved.set(key + (dy >> 6) * 65536 + (dx >> 6), tile); this.capMap = moved; }
@@ -1045,6 +1045,7 @@ export class PaintBrush {
 			this._ribbonTail(this._ribbonSurface(surface));
 			surface.strokeCap = null;
 		}
+		if (!(pressure > 0)) this.capMap = null;
 		return result;
 	}
 	_prepareWetDab(surface, linear, dt) {

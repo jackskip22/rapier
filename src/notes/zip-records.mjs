@@ -141,8 +141,8 @@ function* zipStoredSteps(entries, options = {}) {
 		if (nameBytes.length > 0xFFFF) throw new Error(`zipStored: "${e.name.slice(0, 40)}…" is longer than a zip name can be`);
 		const data = bytesOf(e.bytes, enc);
 		if (data.length > 0xFFFFFFFF) throw new Error(`zipStored: "${e.name}" is over 4 GiB, which would need Zip64`);
-		let crc = 0;
-		for (let at = 0; at < data.length; at += 65536) { crc = crc32(data.subarray(at, at + 65536), crc); yield; }
+		let crc = typeof e.crc === 'number' ? e.crc >>> 0 : 0;
+		if (typeof e.crc !== 'number') for (let at = 0; at < data.length; at += 65536) { crc = crc32(data.subarray(at, at + 65536), crc); yield; }
 		files.push({nameBytes, data, size: data.length, crc, utf8Flag: options.utf8Flag, ...dosDateTime(e.modified ?? Date.now())});
 	}
 	const parts = [], central = [];

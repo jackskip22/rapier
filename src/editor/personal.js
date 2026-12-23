@@ -43,7 +43,7 @@ const _rapierPersonal = globalThis.__rapierServerRenderHost === true ? null : ((
 	const changed = () => { if (!transient) globalThis._rapierNotesPart?.sync?.changed?.('settings'); };
 	const report = error => showToast(_rapierErrorWords(error, 'Couldn’t save your settings.'), 'error');
 	const plugins = (() => {
-		const KEYS = ['math', 'mermaid', 'ocr', 'letters-field', 'letters-relief', 'letters-leaf', 'letters-arabesque', 'pdf'], DECLINED = 'rapier:plugin:declined';
+		const KEYS = ['math', 'mermaid', 'ocr', 'letters-field', 'letters-relief', 'letters-leaf', 'letters-arabesque', 'letters-silhouette', 'letters-gothic', 'letters-sugar', 'letters-illuminated-1490', 'letters-tuscan-1845', 'letters-renaissance-alphabet', 'pdf'], DECLINED = 'rapier:plugin:declined';
 		const declined = () => { try { return new Set(JSON.parse(localStorage.getItem(DECLINED) || '[]')); } catch (_) { return new Set(); } };
 		const mark = (key, on) => { try { const set = declined(); if (on) set.add(key); else set.delete(key); localStorage.setItem(DECLINED, JSON.stringify([...set])); } catch (_) {} };
 		const provider = key => key === 'pdf' ? globalThis.RapierPdfPlugin : _rapierProviders[key];

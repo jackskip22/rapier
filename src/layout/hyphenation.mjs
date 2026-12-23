@@ -43,18 +43,45 @@ const cutsIn = language => {
   return words;
 };
 
+function joinedSpans(body, offset) {
+  const outer = /^\p{P}*([\p{L}\p{M}][\s\S]*?[\p{L}\p{M}]|[\p{L}\p{M}])\p{P}*$/u.exec(body);
+  if (!outer || body.includes('\u2011')) return null;
+  const core = outer[1], coreStart = offset + body.indexOf(core), spans = [];
+  let cursor = 0;
+  for (const piece of core.split(/[-\u2010\u2013]/u)) {
+    let start = cursor, token = piece;
+    const lead = /^[\p{L}\p{M}]{1,2}['\u2019]/u.exec(token);
+    if (lead && token.length > lead[0].length) { start += lead[0].length; token = token.slice(lead[0].length); }
+    const trail = /['\u2019][\p{L}\p{M}]{1,2}$/u.exec(token);
+    if (trail && token.length > trail[0].length) token = token.slice(0, -trail[0].length);
+    if (!/^[\p{L}\p{M}]+$/u.test(token)) return null;
+    spans.push({token, start: coreStart + start});
+    cursor += piece.length + 1;
+  }
+  return spans;
+}
+
 export function paragraphHyphens(words, text, items, offsets, language, document) {
   const result = new Map();
+  result.rescue = new Set();
   if (!language) return result;
   const exactEnglish = /^(?:en|en-US)(?:-u-.*)?$/i.test(language), unique = new Map(), english = cutsIn(''), known = cutsIn(language), jobs = [];
+  const addCuts = (word, start, found) => {
+    if (!found.length) return;
+    const list = result.get(word) || [];
+    result.set(word, list.concat(found.map(offset => start+offset)).sort((a, b) => a - b));
+  };
   let segmenter, itemIndex = -1;
   for (const word of words) {
     if (word.protected) continue;
     const body = text.slice(word.start, word.end);
     const match = /^[-!"#%&'()*,.\/:;?@\[\]\\_{}]*([A-Za-z]+)[-!"#%&'()*,.\/:;?@\[\]\\_{}]*$/.exec(body) ||
       /^\p{P}*([\p{L}\p{M}]+)\p{P}*$/u.exec(body);
-    if (!match || /[\u00a0\u00ad\u202f\u2060]/u.test(body)) continue;
-    const start = word.start + body.indexOf(match[1]), end = start + match[1].length;
+    if (/[\u00a0\u00ad\u202f\u2060]/u.test(body)) continue;
+    const spans = match ? [{token: match[1], start: word.start + body.indexOf(match[1])}] : joinedSpans(body, word.start);
+    if (!spans) continue;
+    if (!match) result.rescue.add(word);
+    const start = spans[0].start, end = spans.at(-1).start + spans.at(-1).token.length;
     if (itemIndex < 0) {
       let lo = 0, hi = items.length;
       while (lo < hi) {
@@ -68,27 +95,30 @@ export function paragraphHyphens(words, text, items, offsets, language, document
       if (items[index].hyphenate === false) {disabled = true;break;}
     }
     if (disabled) continue;
-    if (exactEnglish) {
-      if (!english.has(match[1])) english.set(match[1],englishCuts(match[1]));
-      const local = english.get(match[1]);
-      if (local) {result.set(word,local.map(offset => start+offset));continue;}
+    for (const {token, start} of spans) {
+      if (exactEnglish && (match || /^[A-Za-z]+$/.test(token))) {
+        if (!english.has(token)) english.set(token,englishCuts(token));
+        const local = english.get(token);
+        if (local) {addCuts(word, start, local);continue;}
+      }
+      const cuts = known.get(token);
+      if (cuts) {addCuts(word, start, cuts);continue;}
+      let entry = unique.get(token);
+      if (!entry) {
+        if (token.length < 6) continue;
+        segmenter ||= new Intl.Segmenter(language, {granularity:'grapheme'});
+        const units = [...segmenter.segment(token)].map(part => part.index);
+        if (units.length < 6) continue;
+        units.push(token.length);
+        entry = {text:token, units, cuts:[], minimum:3};
+        unique.set(entry.text, entry);
+      }
+      jobs.push({word,start,entry});
     }
-    const cuts = known.get(match[1]);
-    if (cuts) {result.set(word,cuts.map(offset => start+offset));continue;}
-    let entry = unique.get(match[1]);
-    if (!entry) {
-      if (match[1].length < 6) continue;
-      segmenter ||= new Intl.Segmenter(language, {granularity:'grapheme'});
-      const units = [...segmenter.segment(match[1])].map(part => part.index);
-      if (units.length < 6) continue;
-      units.push(match[1].length);
-      entry = {text:match[1], units, cuts:[], minimum:3};
-      unique.set(entry.text, entry);
-    }
-    jobs.push({word,start,entry});
   }
   if (!jobs.length) return result;
-  if (!document?.body || !document.defaultView?.CSS.supports('hyphenate-limit-chars', '6 3 3')) return null;
+  if (!document?.body || !document.defaultView?.CSS.supports('hyphenate-limit-chars', '6 3 3'))
+    return jobs.some(job => !result.rescue.has(job.word)) ? null : result;
   const host = document.createElement('span');
   host.setAttribute('aria-hidden','true'); host.inert = true;
   host.style.cssText = 'all:initial!important;position:fixed!important;left:0!important;top:0!important;width:0!important;height:0!important;overflow:hidden!important;contain:strict!important;visibility:hidden!important;pointer-events:none!important;';
@@ -123,6 +153,6 @@ export function paragraphHyphens(words, text, items, offsets, language, document
     }
   } finally { host.remove(); }
   for (const entry of unique.values()) known.set(entry.text, entry.cuts);
-  for (const {word,start,entry} of jobs) result.set(word, entry.cuts.map(offset => start+offset));
+  for (const {word,start,entry} of jobs) addCuts(word, start, entry.cuts);
   return result;
 }

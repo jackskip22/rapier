@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createHTTP, jsonBody, fail, refuse, retryAfter, tokenFor} from './provider-http.mjs';
-import {plainConflict, plainName, plainProbeName, plainIgnoredName, plainBytes, plainFolder, sameBytes} from './plain-store.mjs';
+import {plainConflict, plainName, plainProbeName, plainBytes, plainFolder, sameBytes, areaName, areaPrefix} from './plain-store.mjs';
 import {plainPoll} from './plain-poll.mjs';
 
 const GITHUB_API_ORIGIN = 'https://api.github.com';
@@ -16,6 +16,7 @@ const encoder = new TextEncoder();
 const COMMIT = 'mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}';
 const HEAD = 'query($repository:ID!,$branch:String!){node(id:$repository){id ... on Repository{databaseId nameWithOwner isArchived viewerPermission ref(qualifiedName:$branch){id target{oid __typename}}}}}';
 const MARKER = '.rapier-sync';
+const REUSE_FLOOR = 64 * 1024;
 function markerId(bytes) {
 	if (!(bytes instanceof Uint8Array) || bytes.length !== 33) refuse('authority', 'the sync destination marker changed');
 	const text = new TextDecoder().decode(bytes);
@@ -240,10 +241,23 @@ export function createGitHubPlainStore(options = {}) {
 		}
 		return {commit, tree};
 	}
-	async function treeAt(sha, recursive = false) {
+	async function treeAt(sha, recursive = false, walk = false) {
 		const tree = confirmed(await request('GET', '/git/trees/' + sha + (recursive ? '?recursive=1' : ''), undefined, 32 * 1024 * 1024), 200);
+		if (walk && tree.sha === sha && tree.truncated === true) return null;
 		if (tree.sha !== sha || tree.truncated !== false || !Array.isArray(tree.tree)) refuse('listing', 'GitHub returned an incomplete tree');
 		return tree.tree;
+	}
+	async function walkedTree(folderSha) {
+		const out = [], queue = [{sha: folderSha, at: ''}];
+		while (queue.length) {
+			const {sha, at} = queue.shift();
+			for (const row of await directTree(sha)) {
+				const path = at + row.path;
+				out.push({...row, path});
+				if (row.type === 'tree') queue.push({sha: row.sha, at: path + '/'});
+			}
+		}
+		return out;
 	}
 	const validGitEntry = row => !!(row && (
 		row.type === 'tree' && row.mode === '040000' ||
@@ -299,7 +313,7 @@ export function createGitHubPlainStore(options = {}) {
 			return {folderEntries: empty, rows: empty};
 		}
 		const relative = new Map(), children = new Map([['', []]]), prefixed = [];
-		for (const row of await treeAt(folderSha, true)) {
+		for (const row of await treeAt(folderSha, true, true) ?? await walkedTree(folderSha)) {
 			if (!row || typeof row.path !== 'string' || !row.path.isWellFormed() || row.path.includes('\0') ||
 				row.path.split('/').some(part => !part || part === '.' || part === '..') || relative.has(row.path) || !SHA.test(row.sha || '') ||
 				!validGitEntry(row)) refuse('listing', 'GitHub returned an invalid tree entry');
@@ -414,7 +428,7 @@ export function createGitHubPlainStore(options = {}) {
 			if (prefix.startsWith(row.path + '/') && row.type !== 'tree') refuse('authority', 'the chosen folder is not a directory');
 			if (!row.path.startsWith(prefix)) continue;
 			const rel = row.path.slice(prefix.length), slash = rel.indexOf('/');
-			if (slash !== -1 && !/^(?:attachments|audio|\.rapier-settings)$/.test(rel.slice(0, slash)) && !/^\.rapier\/(?:history|removed)(?:\/[^/]+)?$/.test(rel)) continue;
+			if (slash !== -1 && !areaName(rel, 'files') && !['.rapier-cards', '.rapier-settings'].includes(rel.slice(0, slash)) && !/^\.rapier\/(?:history|removed)(?:\/[^/]+)?$/.test(rel)) continue;
 			if (rows.has(row.path) || !SHA.test(row.sha || '')) refuse('listing', 'GitHub returned an invalid tree entry');
 			if (row.type === 'tree' && row.mode === '040000') { rows.set(row.path, row); continue; }
 			if (row.type !== 'blob' || !['100644', '100755'].includes(row.mode)) refuse('authority', 'the sync folder contains a link or submodule');
@@ -446,7 +460,7 @@ export function createGitHubPlainStore(options = {}) {
 		const row = (view || (pollDepth && listing) || await snapshot()).rows.get(path);
 		if (!row) return null;
 		if (row.type !== 'blob') refuse('authority', 'the selected file is a directory');
-		const parts = path.slice(prefix.length).split('/'), name = parts.pop(), area = parts.join('/');
+		const parts = path.slice(prefix.length).split('/'), leaf = parts.pop(), area = areaName(path.slice(prefix.length), 'files') ? 'files' : parts.join('/'), name = area === 'files' ? path.slice(prefix.length) : leaf;
 		if (ownedProbe(path, row, probe)) plainProbeName(name, probe.name, {area});
 		else plainName(name, {area});
 		const kept = path !== prefix + MARKER && verifiedBytes.get(row.sha);
@@ -503,15 +517,43 @@ export function createGitHubPlainStore(options = {}) {
 			message: {headline: 'Rapier: 1 file updated'},
 			fileChanges: bytes === null ? {deletions: [{path}]} : {additions: [{path, contents: base64(bytes)}]}},
 	});
+	async function publishReused(proposed) {
+		if (!proposed.view.rows || !proposed.view.tree) return null;
+		const known = new Set([...proposed.view.rows.values()].filter(row => row.type === 'blob').map(row => row.sha)), entries = [];
+		let saved = 0;
+		for (const {path, bytes} of proposed.changes) {
+			const sha = bytes === null ? null : await gitBlobSha(bytes), reuse = sha !== null && known.has(sha);
+			if (reuse) saved += bytes.length;
+			entries.push({path, mode: proposed.view.rows.get(path)?.mode || '100644', type: 'blob', sha, bytes: reuse || bytes === null ? null : bytes});
+		}
+		if (saved < REUSE_FLOOR) return null;
+		const made = async (path, body, method = 'POST', status = 201) => { const response = await request(method, path, body); return response.status === status ? jsonBody(response) : null; };
+		for (const row of entries) {
+			if (row.bytes && (await made('/git/blobs', {content: base64(row.bytes), encoding: 'base64'}))?.sha !== row.sha) return null;
+			delete row.bytes;
+		}
+		const tree = await made('/git/trees', {base_tree: proposed.view.tree, tree: entries});
+		if (!SHA.test(tree?.sha || '')) return null;
+		const message = proposed.batchMessage || proposed.input.message.headline;
+		const commit = await made('/git/commits', {message, tree: tree.sha, parents: [proposed.view.commit]});
+		if (!SHA.test(commit?.sha || '')) return null;
+		const moved = await made('/git/refs/heads/' + branch.split('/').map(encodeURIComponent).join('/'), {sha: commit.sha, force: false}, 'PATCH', 200);
+		if (moved?.object?.sha === commit.sha) return commit.sha;
+		const now = await head();
+		if (now === commit.sha) return commit.sha;
+		if (now !== proposed.view.commit) throw Object.assign(plainConflict(), {refMoved: true});
+		return null;
+	}
 	async function publish(proposed, write, probe) {
 		if (markerChecked) await beforeWrite(write, proposed.view);
-		let response;
-		try { response = await request('POST', '/graphql', {query: COMMIT, variables: {input: proposed.input}}); }
+		let response = null;
+		const reused = await publishReused(proposed);
+		if (!reused) try { response = await request('POST', '/graphql', {query: COMMIT, variables: {input: proposed.input}}); }
 		catch (error) {
 			if (['auth', 'permission', 'rate', 'quota', 'too_large'].includes(error?.code)) error.uncommitted = true;
 			throw error;
 		}
-		const data = confirmed(response, 200);
+		const data = reused ? {data: {createCommitOnBranch: {commit: {oid: reused}}}} : confirmed(response, 200);
 		if (Array.isArray(data.errors) && data.errors.length) {
 			if (await head() !== proposed.view.commit) throw Object.assign(plainConflict(), {refMoved: true});
 			const detail = data.errors.map(error => String(error?.message || '')).join(' ');
@@ -584,18 +626,18 @@ export function createGitHubPlainStore(options = {}) {
 		for (let index = 0; index < declared.operations.length; index++) {
 			const row = declared.operations[index], body = payloads[index];
 			if (!row || !/^[0-9a-f]{32}$/.test(row.id || '') || ids.has(row.id) || !['put', 'remove'].includes(row.op) ||
-				!['notes', 'attachments', 'audio', '.rapier-settings'].includes(row.area) || !/^[0-9a-f]{64}$/.test(row.sha256 || '') ||
+				!['notes', 'files', '.rapier-cards', '.rapier-settings'].includes(row.area) || !/^[0-9a-f]{64}$/.test(row.sha256 || '') ||
 				row.dependencies !== undefined && !Array.isArray(row.dependencies) || await digest(body) !== row.sha256) refuse('batch', 'the declared batch does not match its retained bytes');
 			if (row.op === 'remove' && await gitBlobSha(body) !== row.condition?.ifRev) refuse('batch', 'the declared removal does not match its retained revision');
 			const absent = row.condition?.ifAbsent === true, revision = row.condition?.ifRev;
 			if (absent ? row.op === 'remove' || revision !== undefined : typeof revision !== 'string' || !SHA.test(revision)) refuse('conditional', 'a file needs exactly one observed write condition');
-			const path = prefix + (row.area === 'notes' ? '' : row.area + '/') + userName(row.name, row.area === 'notes' ? '' : row.area);
+			const path = prefix + areaPrefix(row.area === 'notes' ? '' : row.area) + userName(row.name, row.area === 'notes' ? '' : row.area);
 			if (paths.has(path)) refuse('batch', 'the declared batch contains a repeated file');
 			const referenced = new Set();
 			for (const dependency of row.dependencies || []) {
-				if (!dependency || !['attachments', 'audio', '.rapier-settings'].includes(dependency.area) || !/^[0-9a-f]{64}$/.test(dependency.sha256 || '') ||
+				if (!dependency || !['files', '.rapier-settings'].includes(dependency.area) || !/^[0-9a-f]{64}$/.test(dependency.sha256 || '') ||
 					!Number.isSafeInteger(dependency.size) || dependency.size < 0 || dependency.size > MAX_BYTES) refuse('batch', 'the declared dependency is invalid');
-				const target = prefix + dependency.area + '/' + userName(dependency.name, dependency.area), prior = dependencies.get(target);
+				const target = prefix + areaPrefix(dependency.area) + userName(dependency.name, dependency.area), prior = dependencies.get(target);
 				if (referenced.has(target) || prior && (prior.sha256 !== dependency.sha256 || prior.size !== dependency.size)) refuse('batch', 'the declared dependencies disagree');
 				referenced.add(target); dependencies.set(target, {path: target, sha256: dependency.sha256, size: dependency.size});
 			}
@@ -756,7 +798,7 @@ export function createGitHubPlainStore(options = {}) {
 	}
 	const areas = new Map();
 	function area(parts) {
-		const areaPrefix = prefix + (parts.length ? parts.join('/') + '/' : '');
+		const own = parts.join('/'), at = prefix + areaPrefix(own);
 		return Object.freeze({
 			pause: http.pause, connect,
 			async beginPoll() { await poll.begin(); if (!pollDepth) { writePass = writeContext(); passReads = 0; } pollDepth++; },
@@ -777,7 +819,7 @@ export function createGitHubPlainStore(options = {}) {
 				return JSON.stringify(['github', repositoryId, branch, chosen.folder, marker, ...parts]);
 			},
 			area(name) {
-				if (parts.length || !['attachments', 'audio', '.rapier-settings', '.rapier/history', '.rapier/removed'].includes(name)) refuse('authority', 'only attachments and audio are sync areas');
+				if (parts.length || !['files', '.rapier-cards', '.rapier-settings', '.rapier/history', '.rapier/removed'].includes(name)) refuse('authority', 'area');
 				if (!areas.has(name)) areas.set(name, area(name.split('/')));
 				return areas.get(name);
 			},
@@ -785,10 +827,11 @@ export function createGitHubPlainStore(options = {}) {
 				await poll.read(); http.check();
 				const rows = [];
 				for (const [path, row] of listing.rows) {
-					const name = path.slice(areaPrefix.length);
-					if (!path.startsWith(areaPrefix) || name.includes('/') || name === MARKER || plainIgnoredName(name)) continue;
+					const name = path.startsWith(prefix) && path !== prefix + MARKER ? areaName(path.slice(prefix.length), own) : null;
+					if (name === null) continue;
 					if (row.type === 'blob') { rows.push({name, rev: row.sha, size: row.size}); continue; }
-					try { plainName(name, {area: parts.join('/')}); }
+					if (own === 'files') { if (name.slice(name.lastIndexOf('/') + 1).startsWith('.')) rows.push({name, rev: row.sha}); continue; }
+					try { plainName(name, {area: own}); }
 					catch (error) {
 						if (error.code !== 'authority') throw error;
 						rows.push({name, rev: row.sha});
@@ -796,12 +839,12 @@ export function createGitHubPlainStore(options = {}) {
 				}
 				return rows;
 			},
-			get(name) { return read(areaPrefix + userName(name, parts.join('/'))); },
+			get(name) { return read(at + userName(name, own)); },
 			async put(name, bytes, condition = {}) {
-				const path = areaPrefix + userName(name, parts.join('/')), copy = plainBytes(bytes, MAX_BYTES).slice();
+				const path = at + userName(name, own), copy = plainBytes(bytes, MAX_BYTES).slice();
 				return writing(async write => { await admit(write); return mutate(path, copy, condition, write); });
 			},
-			async remove(name, condition = {}) { const path = areaPrefix + userName(name, parts.join('/')); return writing(async write => { await admit(write); return mutate(path, null, condition, write); }); },
+			async remove(name, condition = {}) { const path = at + userName(name, own); return writing(async write => { await admit(write); return mutate(path, null, condition, write); }); },
 		});
 	}
 	return area([]);

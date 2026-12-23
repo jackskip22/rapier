@@ -5,7 +5,7 @@ import {validateLiveAct, placedLiveAct} from '../kernel/live-act.mjs';
 import {_rapierHistoryEffects, _rapierTransformMetadata, _rapierMetadataState, _rapierMetadataDelta} from '../kit/ledger/journal-records.mjs';
 import {sha256} from '../kit/ledger/hash.mjs';
 import {resolveCaller, base64url} from '../agent/door-identity.mjs';
-import {mintEditorKey, verifyEditorKey, EDITOR_KEY_LIFETIME_MS} from './editor-keys.mjs';
+import {mintEditorKey, verifyEditorKey, unexpiredEditorKey, sealCustodyKey, EDITOR_KEY_LIFETIME_MS} from './editor-keys.mjs';
 import {getTool} from '../agent/catalog.mjs';
 import {validateInput} from '../agent/validate-input.mjs';
 import {JsonDepthGuard} from '../kit/json-depth.mjs';
@@ -102,15 +102,22 @@ export class LiveSessions {
   close(socket, code = 1008, reason = 'session_unavailable') { try { socket.close(code, reason); } catch {} }
   forgottenPage(socket) {
     const attached = this.attachment(socket);
-    return !!attached && !attached.access && attached.root === sha256(this.owner.env.EDITOR_KEY_SECRET) && attached.expiresAt >= Date.now();
+    return !!attached && !attached.reclaiming && !attached.access && attached.root === sha256(this.owner.env.EDITOR_KEY_SECRET) && attached.expiresAt >= Date.now();
   }
-  async wanted(ms) {
+  async wanted(ms, signal) {
     const sockets = this.sockets().filter(socket => this.forgottenPage(socket));
     if (!sockets.length) return null;
-    for (const socket of sockets) { try { socket.send(JSON.stringify({type: 'changed', forgotten: true, wanted: true})); } catch {} }
-    for (const end = Date.now() + ms; Date.now() < end; await new Promise(done => setTimeout(done, 100)))
+    for (const socket of sockets) {
+      const ask = this.attachment(socket)?.custody === true ? {type: 'recall'} : {type: 'changed', forgotten: true, wanted: true};
+      try { socket.send(JSON.stringify(ask)); } catch {}
+    }
+    const end = Date.now() + ms;
+    while (Date.now() < end && !signal?.aborted) {
       if (this.owner.ctx.storage.kv.get('head')) return true;
-    return false;
+      if (this.owner.changes?.next) await this.owner.changes.next(end - Date.now(), signal);
+      else await new Promise(done => setTimeout(done, Math.min(100, Math.max(1, end - Date.now()))));
+    }
+    return Boolean(this.owner.ctx.storage.kv.get('head'));
   }
   reset() { this.cached = null; this.prepared = new WeakMap(); }
   joinAdmission(now = Date.now()) {
@@ -149,9 +156,26 @@ export class LiveSessions {
         if (grantDay) await this.owner.reportRows?.(grantDay, 1);
       }
     }
+    const baseCustodyKey = this.owner.relay?.enabled()
+      ? await mintEditorKey(this.owner.env.EDITOR_KEY_SECRET, issuedAt, this.owner.relay.binding(head, connection)) : null;
+    const objectAddress = head.objectAddress || this.owner.objectAddress;
+    const custodyKey = baseCustodyKey && typeof head.prefix === 'string'
+      ? await sealCustodyKey(this.owner.env.EDITOR_KEY_SECRET, baseCustodyKey, {
+        documentId: head.documentId,
+        capabilityHash: head.capabilityHash,
+        ownerKey: head.ownerKey,
+        prefix: head.prefix,
+        ...(head.bearer ? {bearer: true} : {}),
+        ...(objectAddress ? {objectAddress} : {}),
+        filename: head.filename || 'Untitled.md',
+        docKind: head.docKind || 'markdown',
+        pairEpoch: head.pairEpoch || 0,
+        ...(head.rotations ? {rotations: head.rotations} : {}),
+        ...(grant ? {grant, connectionKey: authority.connectionKey, grantAt: issuedAt} : {}),
+      }) : baseCustodyKey;
     return {key: await mintEditorKey(this.owner.env.EDITOR_KEY_SECRET, issuedAt, this.binding(head, connection)),
       stopKey: await mintEditorKey(this.owner.env.EDITOR_KEY_SECRET, issuedAt, this.stopBinding(head, connection)),
-      ...(this.owner.relay?.enabled() ? {custodyKey: await mintEditorKey(this.owner.env.EDITOR_KEY_SECRET, issuedAt, this.owner.relay.binding(head, connection))} : {})};
+      ...(custodyKey ? {custodyKey} : {})};
   }
   async admit(head, key, bind, access) {
     if (this.owner.env.ACCESS_PROFILE === true) return access?.kind === 'browser' && key === access.principalId &&
@@ -167,6 +191,7 @@ export class LiveSessions {
     return verdict;
   }
   async stop(request) {
+    this.owner.relay?.rehydrate?.();
     const head = this.owner.ctx.storage.kv.get('head');
     if (!head || head.expiresAt <= Date.now()) return new Response(null, {status: 410});
     let access;
@@ -175,10 +200,17 @@ export class LiveSessions {
     }
     const verdict = await this.admit(head, request.headers.get('X-Rapier-Live-Owner'), this.stopBinding.bind(this), access);
     if (!verdict.ok) return new Response(null, {status: 403});
-    const {custody: _custody, ...current} = head;
+    const {custody: _custody, rehydrated: _rehydrated, ...current} = head;
     const next = {...current, liveStopped: true, agentAccess: false};
-    await this.owner.persist(next, this.owner.readState(head), this.owner.readJournal(), false, null, undefined,
-      access ? {ownerKey: head.ownerKey, access} : null);
+    if (head.parts) {
+      await this.owner.persist(next, this.owner.readState(head), this.owner.readJournal(), false, null, undefined,
+        access ? {ownerKey: head.ownerKey, access} : null);
+    } else {
+      if (this.owner.env.ACCESS_PROFILE === true && typeof this.owner.beforePersist === 'function')
+        await this.owner.beforePersist(next, null, null, access ? {ownerKey: head.ownerKey, access} : null);
+      this.owner.ctx.storage.transactionSync(() => this.owner.ctx.storage.kv.put('head', next));
+      await this.owner.ctx.storage.sync();
+    }
     for (const socket of this.sockets()) {
       this.send(socket, {type: 'error', reason: 'sharing_stopped'});
       this.close(socket, 1008, 'sharing_stopped');
@@ -282,8 +314,15 @@ export class LiveSessions {
   }
 
   prepare(state, previous) {
-    if (!previous) state.live = {sessions: []};
-    else if (!state.live || !Array.isArray(state.live.sessions)) throw refused('live_history_unavailable');
+    if (!previous) {
+      state.live = Array.isArray(state.live?.sessions) ? state.live : {sessions: []};
+      if (state.journal.length) {
+        this.ensureLive(state);
+        const doc = this.document(state);
+        this.prepared.set(state, doc);
+        return this.sockets().length ? doc : null;
+      }
+    } else if (!state.live || !Array.isArray(state.live.sessions)) throw refused('live_history_unavailable');
     const preparedAdvance = !!previous && state.journal.every(row => row.live) &&
       (state.revision !== previous.revision || state.text !== previous.text);
     if (!this.sockets().length && !preparedAdvance) { this.projectHeadless(state, previous); return null; }
@@ -306,6 +345,7 @@ export class LiveSessions {
   }
 
   valid(socket, head) {
+    if (this.attachment(socket)?.reclaiming) return null;
     if (this.owner.env.ACCESS_PROFILE === true) {
       const attached = this.accessAttachment(socket, head);
       return attached && this.owner.env.accessLease(attached.access) > Date.now() ? attached : null;
@@ -407,7 +447,7 @@ export class LiveSessions {
 
   broadcastPresence(head = this.owner.ctx.storage.kv.get('head')) {
     const sockets = this.sockets();
-    if (!sockets.length || !head || head.expiresAt <= Date.now()) return;
+    if (!sockets.length || !head || !head.parts || head.expiresAt <= Date.now()) return;
     const peers = this.presences(this.owner.readState(head), head);
     for (const socket of sockets) if (this.valid(socket, head)?.client) this.send(socket, {type: 'presence', peers});
   }
@@ -428,7 +468,9 @@ export class LiveSessions {
   }
 
   notice(head, waiting) {
-    return {type: 'changed', version: head.version, revision: head.revision, agent: head.agentCall?.id || null,
+    const call = head.agentCall, named = call ? {...(call.operation ? {operation: call.operation} : {}), ...(call.kind ? {kind: call.kind} : {}),
+      ...(call.name ? {name: call.name} : {})} : {};
+    return {type: 'changed', version: head.version, revision: head.revision, agent: call?.id || null, ...named,
       waiting, expiry: Number.isFinite(head.nextExpiryAt) ? head.nextExpiryAt : null,
       ...(head.pairing?.codeUntil > Date.now() ? {pairing: true} : {})};
   }
@@ -484,7 +526,7 @@ export class LiveSessions {
     const contextId = this.attachment(socket)?.contextId;
     if (typeof contextId !== 'string' || this.holds(contextId)) return;
     const head = this.owner.ctx.storage.kv.get('head');
-    if (!head || head.expiresAt <= Date.now()) return;
+    if (!head || !head.parts || head.expiresAt <= Date.now()) return;
     const state = this.owner.readState(head), until = Date.now() + 15000;
     let changed = false;
     for (const row of Object.values(state.humanContexts || {})) if (row.contextId === contextId && row.expiresAt > until) {
@@ -510,17 +552,43 @@ export class LiveSessions {
     return {start, end, text: state.text.slice(start, end)};
   }
 
+  acceptReclaiming(request, liveKey, issuedAt) {
+    const admission = this.joinAdmission();
+    if (admission) return new Response(null, {status: 429, headers: {'Retry-After': '60', 'Cache-Control': 'no-store'}});
+    const [client, server] = Object.values(new WebSocketPair());
+    this.owner.ctx.acceptWebSocket(server);
+    const liveAddress = request.headers.get('X-Rapier-Live-Address');
+    server.serializeAttachment({reclaiming: true, liveKey, ...(liveAddress ? {liveAddress} : {}),
+      root: sha256(this.owner.env.EDITOR_KEY_SECRET), expiresAt: issuedAt + EDITOR_KEY_LIFETIME_MS,
+      helloBy: Date.now() + LIVE_LIMITS.helloMs, client: null, sentGen: -1});
+    return new Response(null, {status: 101, webSocket: client, headers: {'Sec-WebSocket-Protocol': LIVE_PROTOCOL}});
+  }
+
   async upgrade(request) {
+    this.owner.relay?.rehydrate?.();
     const head = this.owner.ctx.storage.kv.get('head');
     const key = request.headers.get('X-Rapier-Live-Key');
-    if (!head || head.expiresAt <= Date.now()) return new Response(null, {status: 404});
+    const canReclaim = this.owner.ctx.keepsNothing === true && this.owner.env.ACCESS_PROFILE !== true && this.owner.relay?.enabled();
+    if (!head || head.expiresAt <= Date.now()) {
+      if (!head && canReclaim) {
+        const checked = unexpiredEditorKey(this.owner.env.EDITOR_KEY_SECRET, key);
+        if (checked) return this.acceptReclaiming(request, key, checked.issuedAt);
+      }
+      return new Response(null, {status: 404});
+    }
     if (head.liveStopped || head.agentAccess === false) return new Response(null, {status: 410});
     let access;
     if (this.owner.env.ACCESS_PROFILE === true) {
       try {access = this.owner.requestAuthority(request).access;} catch {return new Response(null, {status: 403});}
     }
     const verdict = await this.admit(head, key, this.binding.bind(this), access);
-    if (!verdict.ok) return new Response(null, {status: 403});
+    if (!verdict.ok) {
+      if (canReclaim && (head.unproven === true || Number.isSafeInteger(head.restoredRevision) || head.adopted === true)) {
+        const checked = unexpiredEditorKey(this.owner.env.EDITOR_KEY_SECRET, key);
+        if (checked) return this.acceptReclaiming(request, key, checked.issuedAt);
+      }
+      return new Response(null, {status: 403});
+    }
     this.expire(head);
     const admission = this.joinAdmission();
     if (admission) return new Response(null, {status: 429, headers: {'Retry-After': '60', 'Cache-Control': 'no-store'}});
@@ -724,6 +792,10 @@ export class LiveSessions {
     let message, mayHaveTouchedWorkspace = false;
     try {
       if (this.owner.env.ACCESS_PROFILE === true && !await this.owner.env.accessCurrent(this.attachment(socket)?.access)) {this.close(socket); return;}
+      if (this.attachment(socket)?.reclaiming === true) {
+        this.close(socket, 1008, this.owner.ctx.storage.kv.get('head') ? 'session_unavailable' : 'document_forgotten');
+        return;
+      }
       const head = this.owner.ctx.storage.kv.get('head'), attached = this.valid(socket, head);
       if (!attached && !head && this.owner.ctx.keepsNothing === true && this.forgottenPage(socket)) {
         let sent = null;

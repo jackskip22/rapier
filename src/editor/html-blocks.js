@@ -29,6 +29,10 @@ const _rapierDocumentObjects = (() => {
         : renderMod._rapierRenderSemanticRoot(source, {docKind: 'markdown'});
       await globalThis.RapierEmbeddedImages.materialize(root, source, null, {compat: false, signal});
     }
+    if (!root.querySelector('[data-rapier-html],[data-rapier-animation]')) {
+      lastIssues = [];
+      return {source, root, issues: [], appended: [], missing: 0};
+    }
     const index = assets.documentAssets(source), labels = new Map(), held = new Set(), issues = [];
     const poster = async image => {
       const label = await renderer().objectPosterLabel(image); labels.set(image, label);

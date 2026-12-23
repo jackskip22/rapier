@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {refuse} from './provider-http.mjs';
-import {plainConflict, plainName, plainProbeName, plainIgnoredName, plainBytes, PLAIN_MAX_BYTES} from './plain-store.mjs';
+import {plainConflict, plainName, plainProbeName, plainIgnoredName, plainBytes, PLAIN_MAX_BYTES, areaName} from './plain-store.mjs';
 import {createPlainDestination} from './plain-destination.mjs';
 
 const MARKER = '.rapier-sync';
-const AREAS = new Set(['attachments', 'audio', '.rapier-settings', '.rapier/history', '.rapier/removed']);
+const AREAS = new Set(['files', '.rapier-cards', '.rapier-settings', '.rapier/history', '.rapier/removed']);
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
 const sha256 = async bytes => hex(await crypto.subtle.digest('SHA-256', bytes));
 const etagOf = async bytes => '"sha256-' + await sha256(bytes) + '"';
@@ -73,12 +73,13 @@ function folderPlainStore(options, shared) {
 		if (perm !== 'granted') refuse('permission', 'allow access to the folder to keep syncing');
 	}
 
-	async function areaDirectory(create, ticket) {
+	async function areaDirectory(create, ticket, name = '') {
 		await ensurePermission(create ? 'readwrite' : 'read', ticket);
-		if (!area) return rootHandle;
+		const within = area === 'files' ? name.slice(0, name.lastIndexOf('/')) : area;
+		if (!within) return rootHandle;
 		try {
 			let dir = rootHandle;
-			for (const part of area.split('/')) {
+			for (const part of within.split('/')) {
 				dir = await dir.getDirectoryHandle(part, {create});
 				guard(ticket);
 			}
@@ -88,6 +89,15 @@ function folderPlainStore(options, shared) {
 			if (isErrorNamed(error, 'TypeMismatchError')) refuse('collection', 'the media folder name is taken by a file');
 			if (isErrorNamed(error, 'NotAllowedError') || isErrorNamed(error, 'SecurityError')) refuse('permission', 'allow access to the folder to keep syncing');
 			throw error;
+		}
+	}
+
+	const leafOf = name => name.slice(name.lastIndexOf('/') + 1);
+	async function* nestedEntries(dir, prefix = '', depth = 0) {
+		for await (const [name, handle] of dir.entries()) {
+			const path = prefix + name;
+			if (handle.kind === 'file') { if (areaName(path, 'files')) yield [path, handle]; }
+			else if (depth < 15 && !name.startsWith('.')) yield* nestedEntries(handle, path + '/', depth + 1);
 		}
 	}
 
@@ -260,9 +270,9 @@ function folderPlainStore(options, shared) {
 			if (!dir) return [];
 			const out = [], seen = new Set(), candidates = [];
 			try {
-				for await (const [entryName, handle] of dir.entries()) {
+				for await (const [entryName, handle] of area === 'files' ? nestedEntries(dir) : dir.entries()) {
 					guard(ticket);
-					if (typeof entryName !== 'string' || !entryName || entryName !== handle?.name) refuse('listing', 'the folder returned an ambiguous file name');
+					if (typeof entryName !== 'string' || !entryName || area !== 'files' && entryName !== handle?.name) refuse('listing', 'the folder returned an ambiguous file name');
 					if (seen.has(entryName)) refuse('listing', 'the folder listed a file twice');
 					seen.add(entryName);
 					if (handle.kind !== 'file') continue;
@@ -292,8 +302,8 @@ function folderPlainStore(options, shared) {
 			const checked = plainProbeName(name, null, {area});
 			await connect();
 			await destination.beforeWrite();
-			const dir = await areaDirectory(false, ticket);
-			const got = await readRaw(dir, checked, ticket);
+			const dir = await areaDirectory(false, ticket, checked);
+			const got = await readRaw(dir, leafOf(checked), ticket);
 			return got ? {bytes: got.bytes, rev: got.rev} : null;
 		}),
 		put: (name, bytes, condition = {}) => run(async ticket => {
@@ -302,8 +312,8 @@ function folderPlainStore(options, shared) {
 			plainBytes(bytes, PLAIN_MAX_BYTES);
 			await connect();
 			await destination.beforeWrite();
-			const dir = await areaDirectory(true, ticket);
-			return writeChecked(dir, checked, Uint8Array.from(bytes), condition, ticket);
+			const dir = await areaDirectory(true, ticket, checked);
+			return writeChecked(dir, leafOf(checked), Uint8Array.from(bytes), condition, ticket);
 		}),
 		remove: (name, {ifRev} = {}) => run(async ticket => {
 			const checked = plainName(name, {area});
@@ -311,23 +321,23 @@ function folderPlainStore(options, shared) {
 			if (typeof ifRev !== 'string' || !ifRev) refuse('conditional', 'a file is removed only at the revision last read');
 			await connect();
 			await destination.beforeWrite();
-			const dir = await areaDirectory(false, ticket);
+			const dir = await areaDirectory(false, ticket, checked), leaf = leafOf(checked);
 			if (!dir) return false;
 			const lockKey = (area || '') + '/' + checked;
 			return withLock(lockKey, async () => {
 				guard(ticket);
-				const current = await readRaw(dir, checked, ticket);
+				const current = await readRaw(dir, leaf, ticket);
 				if (!current) return false;
 				if (current.rev !== ifRev) throw plainConflict();
 				try {
-					await dir.removeEntry(checked);
+					await dir.removeEntry(leaf);
 				} catch (error) {
 					if (isErrorNamed(error, 'NotFoundError')) return false;
 					if (isErrorNamed(error, 'NotAllowedError') || isErrorNamed(error, 'SecurityError')) refuse('permission', 'allow access to the folder to keep syncing');
 					refuse('unconfirmed', 'the folder did not confirm file removal');
 				}
 				guard(ticket);
-				const after = await readRaw(dir, checked, ticket);
+				const after = await readRaw(dir, leaf, ticket);
 				if (after) refuse('readback', 'the removed file is still in the folder');
 				return true;
 			});

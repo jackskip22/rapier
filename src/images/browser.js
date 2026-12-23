@@ -109,7 +109,8 @@ const _rapierEmbeddedImages = (() => {
     const classic = location.protocol === 'file:' || globalThis.origin === 'null'
       ? '(function () {"use strict";\n' + source.replaceAll('import.meta.url', 'self.location.href').replace(/\bexport\s*\{[^{}]*\};?/, '') + '\n}).call(undefined);' : null;
     const type = classic && !classic.includes('import.meta') ? 'classic' : 'module';
-    const url = URL.createObjectURL(new Blob([type === 'classic' ? classic : source], {type: 'text/javascript'}));
+    const unseen = globalThis.navigator?.gpu ? '' : "Object.defineProperty(self.navigator, 'gpu', {value: undefined});\n";
+    const url = URL.createObjectURL(new Blob([unseen, type === 'classic' ? classic : source], {type: 'text/javascript'}));
     const room = name === 'rapier-jxl' || name === 'rapier-jxl/max' ? {maxPixels: 268435456, maxPendingBytes: 268435456 * 4} : {};
     client.configure({...room, workerFactory: () => new Worker(url, {type, name: spec.role?.[fileName] || name + ' worker'})});
     const held = {codec: client, url, idle: 0, jobs: 0};
@@ -225,6 +226,31 @@ const _rapierEmbeddedImages = (() => {
   function indexForSource(source) {
     const current = documentIndex();
     return source === current.source ? current.index : assets.documentAssets(source);
+  }
+  async function indexForSourceAsync(source, work) {
+    if (!work || typeof globalThis._rapierExportWorkerCall !== 'function' || typeof source !== 'string' || !source.includes(']:')) {
+      return indexForSource(source);
+    }
+    synchronizeScope();
+    const nextRoot = rapier.document.source.rootId;
+    if (!index || rootId !== nextRoot) {
+      currentSource = _rapierSourceText();
+      const fast = globalThis.RapierSourceAssets?.imageIndex(currentSource) || blockwiseIndex(currentSource);
+      if (fast) {
+        index = fast;
+        rootId = nextRoot;
+      } else if (source === currentSource) {
+        const res = await globalThis._rapierExportWorkerCall('assets', {}, [], work, currentSource);
+        const bodyOffset = res.bodyOffset || 0;
+        index = assets.restoreAssetIndex(currentSource, res.packet, {offset: bodyOffset, bodyOffset});
+        rootId = nextRoot;
+        return index;
+      }
+    }
+    if (source === currentSource && index && rootId === nextRoot) return index;
+    const res = await globalThis._rapierExportWorkerCall('assets', {}, [], work, source);
+    const bodyOffset = res.bodyOffset || 0;
+    return assets.restoreAssetIndex(source, res.packet, {offset: bodyOffset, bodyOffset});
   }
   function nativeImage(url, {signal} = {}) {
     return new Promise((resolve, reject) => {
@@ -587,7 +613,7 @@ const _rapierEmbeddedImages = (() => {
       converted.set(url, exact);
     }
     const out = text.replace(NESTED_JXL_RE, (whole, lead, quote, url) => lead + quote + (converted.get(url) || url) + quote);
-    return {...row, url: 'data:image/svg+xml;base64,' + RapierBundleIO.toBase64(new TextEncoder().encode(out)), nested: converted.size};
+    return {...row, url: globalThis.RapierImageAssets.svgDataURL(new TextEncoder().encode(out)), nested: converted.size};
   }
   function carriesJpeg(bytes) {
     if (!(bytes?.length >= 12) || bytes[3] !== 12 || String.fromCharCode(...bytes.subarray(4, 8)) !== 'JXL ') return false;
@@ -1006,12 +1032,15 @@ const _rapierEmbeddedImages = (() => {
     check();
     const images = [...root.querySelectorAll('img[data-rapier-asset],img[data-rapier-image-url],img[src^="data:image/jxl;" i]')];
     if (!images.length) return root;
-    const resolved = new Map(), index = indexForSource(source);
+    if (options?.work?.yield) await options.work.yield();
+    const resolved = new Map(), index = await indexForSourceAsync(source, options?.work);
+    if (options?.work?.yield) await options.work.yield();
     for (const [done, image] of images.entries()) {
       check();
       options?.progress?.(done / images.length);
       const id = imageKey(image) || image.getAttribute('src');
       if (!resolved.has(id)) {
+        if (options?.work?.yield) await options.work.yield();
         const row = await rasterRecord(source, id, index, {signal});
         const jxl = convert && !row.animated && (row.type === 'image/jxl' || !!nestedJxl(row));
         let shown;

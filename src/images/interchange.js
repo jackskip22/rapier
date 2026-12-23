@@ -58,15 +58,19 @@ async function _rapierPrepareInterchangeContext(options, captured, progress = nu
   const renderMod = _rapierRenderModule('render-markdown');
   const preparedRoot = snapshot.metadata?.docKind === 'markdown' && typeof renderMod?._rapierRenderSemanticRootAsync === 'function'
     ? await renderMod._rapierRenderSemanticRootAsync(snapshot.canonical, snapshot.metadata, {work, parsed, authoredTableDirection: options?.format === 'docx', parseWork: !work}) : null;
+  if (work?.yield) await work.yield();
   const context = _rapierBuildInterchangeContext(options, snapshot, preparedRoot);
   context.imageSubstitutions = new Map();
+  if (work?.yield) await work.yield();
   await globalThis.RapierEmbeddedImages.materialize(context.semanticRoot, context.canonical, context.imageSubstitutions,
     {compat: context.imageCompat !== false, drawn: options?.print === true, progress: progress || (work ? fraction => work.onProgress?.(.6 + .1 * fraction) : null), signal: work?.signal || options?.signal, work});
   if (context.metadata.docKind === 'markdown') {
+    if (work?.yield) await work.yield();
     const objects = await _rapierDocumentObjects.materialize(context.canonical, {root: context.semanticRoot, signal: work?.signal || options?.signal,
       strict: options?.preserveObjects !== true});
     if (options?.preserveObjects !== true) context.canonical = objects.source;
   }
+  if (work?.yield) await work.yield();
   const images = [...context.semanticRoot.querySelectorAll('img')];
   context.stats.embeddedImages = images.filter(image => /^data:image\//i.test(image.getAttribute('src') || '')).length;
   context.stats.unresolvedImages = images.filter(image => !/^data:image\//i.test(image.getAttribute('src') || '')).length;

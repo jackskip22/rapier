@@ -18,8 +18,21 @@ export function recommendedSize(width, height, side = RECOMMENDED_SIDE) {
 }
 
 import * as RapierHeic from '../images/heic.mjs';
+import {wholeFile} from '../images/jxl/v7/whole-file.mjs';
 
-export async function pixelsOf(file, {raw = false, wide = false, signal = null} = {}) {
+export async function refuseDamaged(file, signal) {
+	const read = await wholeFile(file, signal).catch(error => { if (error?.name === 'AbortError') throw error; return null; });
+	if (!read || read.opaque || read.sound && !await read.sound()) throw new Error('This picture is damaged and can\u2019t be converted.');
+}
+
+export async function pixelsOf(file, options = {}) {
+	const read = await decodedPixels(file, options);
+	for (let at = 3; at < read.data.length; at += 4) if (read.data[at]) return read;
+	await refuseDamaged(file, options.signal);
+	return read;
+}
+
+async function decodedPixels(file, {raw = false, wide = false, signal = null}) {
 	if (file?.type === 'image/svg+xml') {
 		const img = new Image(), url = URL.createObjectURL(file);
 		img.decoding = 'async'; img.src = url;

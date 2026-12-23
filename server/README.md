@@ -32,10 +32,10 @@ and Node 22.3 or later. Get the files:
 git clone --depth 1 https://github.com/jackskip22/rapier ~/rapier-door
 ```
 
-Then add this to your host's settings, with your own home folder in place of `/home/you`:
+Then add this to your host's settings, with the folder's full path in place of `/path/to/rapier-door`:
 
 ```json
-{"mcpServers": {"rapier-local": {"command": "node", "args": ["/home/you/rapier-door/server/dist/server/cli.mjs", "mcp"]}}}
+{"mcpServers": {"rapier-local": {"command": "node", "args": ["/path/to/rapier-door/server/dist/server/cli.mjs", "mcp"]}}}
 ```
 
 Claude Code:
@@ -44,12 +44,12 @@ Claude Code:
 claude mcp add rapier-local -- node ~/rapier-door/server/dist/server/cli.mjs mcp
 ```
 
-Codex, in `~/.codex/config.toml`:
+A host configured in TOML (`~/.codex/config.toml`):
 
 ```toml
 [mcp_servers.rapier-local]
 command = "node"
-args = ["/home/you/rapier-door/server/dist/server/cli.mjs", "mcp"]
+args = ["/path/to/rapier-door/server/dist/server/cli.mjs", "mcp"]
 ```
 
 The tools and receipts are the hosted door's. Markdown and HTML exports work without a browser. Add
@@ -101,6 +101,8 @@ node dist/server/cli.mjs serve /srv/rapier/documents \
   --host 0.0.0.0 --port 8383 --origin https://documents.example.test \
   --chromium /usr/bin/chromium --chromium-version 155.0.8059.39
 ```
+
+**Anyone who can reach this address can read and search every Markdown file in the folder or bucket, with no key.**
 
 Use your deployed release's actual qualified Chromium version, not the illustrative number above. The proxy must retain that origin's `Host` header. Arbitrary hosts are refused. Forwarded client-IP headers are not trusted. The transport peer is the rate-limit identity. Put an appropriate rate limit in front of a shared proxy.
 

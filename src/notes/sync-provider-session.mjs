@@ -80,6 +80,8 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
  const currentGate = () => Object.freeze(native ? native.gate : other ? providerAvailability(provider, {environment, registration, listed})
   : syncAvailability({...environment, verification: verifiedDoor}, config));
  const who = other ? PROVIDERS[provider].label : 'Cloudflare';
+ const removeAccessLine = (name = who) => 'signed out. remove rapier\'s access in your ' + name + ' account settings too.';
+ let removalOwed = false;
  let grant = null, grantValid = false, connection = null, bound = null, folderIdentity = null, epoch = 0, work = null;
  let stopping = null, locking = null, revoking = null, cancelling = null, forgetting = null, refreshing = null;
  let locked = false, needsRevoke = false, rememberDevice = !!device && device.available !== false, deviceInspected = false;
@@ -189,7 +191,10 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
    restored.binding === binding() && /^[a-f0-9]{64}$/.test(custody?.reauthorization || '')
    ? {proof: custody.reauthorization, revision: restored.revision} : null;
   deviceInspected = true; prune(); rememberDevice = restored.enabled;
-  if (restored.revocationPending && !rows.length) await device.forget();
+  if (restored.revocationPending && !rows.length) {
+   await device.forget();
+   if (!credentials.size && restored.service) { removalOwed = true; announce('signed-out', removeAccessLine(PROVIDERS[restored.service]?.label || 'Cloudflare')); }
+  }
   else if (restored.revocationPending && (needsRevoke || restored.revision !== coveredMarkerRevision)) {
    needsRevoke = true; locked = true; grantValid = false;
    if (restored.revocationUnresolved || !restored.revocationRecoverable && restored.revision !== coveredMarkerRevision) unresolvedRevocation = true;
@@ -596,12 +601,12 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
   if (!device) return;
   prune();
   const saved = await device.keepRevocation(binding(), [...credentials.values()].map(row => ({...row})),
-   {persistCredentials: rememberDevice && !explicitLock && credentials.size > 0, unresolved: unresolvedRevocation});
+   {persistCredentials: rememberDevice && !explicitLock && credentials.size > 0, unresolved: unresolvedRevocation, service});
   coveredMarkerRevision = saved?.revision;
  }
  async function eraseRemembered(value) {
   if (!device) return;
-  const saved = await device.forget(value, {revocationPending: !!(credentials.size || needsRevoke || unresolvedRevocation), unresolved: unresolvedRevocation});
+  const saved = await device.forget(value, {revocationPending: !!(credentials.size || needsRevoke || unresolvedRevocation), unresolved: unresolvedRevocation, service});
   coveredMarkerRevision = saved?.revision;
  }
  async function stopNative() {
@@ -711,9 +716,9 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
    }
    grant = null; grantValid = false; selectedAccountId = null; selectedRepository = null;
    needsRevoke = false;
-   if (unresolvedRevocation) {
-    unresolvedRevocation = false;
-    announce('signed-out', unrevoked || 'signed out. remove rapier\'s access in your ' + who + ' account settings too.');
+   if (unresolvedRevocation || removalOwed) {
+    unresolvedRevocation = false; removalOwed = false;
+    announce('signed-out', unrevoked || removeAccessLine());
     return {revoked: false, actionRequired: true, message: notice};
    }
    if (unrevoked) {

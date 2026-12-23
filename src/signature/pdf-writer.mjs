@@ -635,9 +635,18 @@ export async function readPdfInfoFields(pdfBytes) {
 export async function writeSignedPdf(originalBytes, boxes, info = null, textBoxes = null) {
 	const orig = originalBytes instanceof Uint8Array ? originalBytes : new Uint8Array(originalBytes);
 	const signedBoxes = (boxes || []).filter(b => Array.isArray(b?.strokes) && b.strokes.length > 0);
-	const rawTexts = Array.isArray(textBoxes) ? textBoxes : (Array.isArray(info?.textBoxes) ? info.textBoxes : []);
+	const signerName = String(info?.signerName ?? '').replace(/\s+/g, ' ').trim();
+	const nameTexts = signerName ? signedBoxes.map(box => ({
+		pageIndex: box.pageIndex,
+		x: box.x,
+		y: box.y + box.height + 1,
+		width: Math.max(box.width, 180),
+		fontSize: 8,
+		text: 'Signed by ' + signerName,
+	})) : [];
+	const rawTexts = [...(Array.isArray(textBoxes) ? textBoxes : (Array.isArray(info?.textBoxes) ? info.textBoxes : [])), ...nameTexts];
 	const textItems = rawTexts.filter(t => t && (String(t.text ?? '').length > 0 || (t.isFormField && t.dirty)));
-	const hasInfo = Boolean(info && (info.signedAt || info.documentSha256 || info.title));
+	const hasInfo = Boolean(info && (info.signedAt || info.documentSha256 || info.title || signerName));
 	if (!signedBoxes.length && !textItems.length && !hasInfo) return orig;
 
 	const pdf = await parsePdfStructure(orig);
@@ -865,9 +874,11 @@ export async function writeSignedPdf(originalBytes, boxes, info = null, textBoxe
 		if (docHash) {
 			setKey('/DocumentSHA256', encodePdfLiteralString(docHash));
 		}
+		if (signerName) setKey('/SignerName', encodePdfLiteralString(signerName));
 		const keywordTokens = ['rapier-signature'];
 		if (signedIso) keywordTokens.push('signedAt=' + signedIso);
 		if (docHash) keywordTokens.push('sha256=' + docHash);
+		if (signerName) keywordTokens.push('signer=' + signerName);
 		setKey('/Keywords', encodePdfLiteralString(keywordTokens.join(' ')));
 		writeObj(infoNum, infoGen, infoDictRaw);
 	}
@@ -1259,7 +1270,7 @@ export function renderMarkdownBasePdf(markdown, boxOverrides = null, {title = ''
 	return {pdfBytes, placements, title: inferredTitle};
 }
 
-export async function buildSignedMarkdownPdf({markdown, boxes, signedAt, documentSha256, title = ''}) {
+export async function buildSignedMarkdownPdf({markdown, boxes, signedAt, documentSha256, title = '', signerName = ''}) {
 	const base = renderMarkdownBasePdf(markdown, boxes, {title});
 	const strokesById = new Map();
 	for (const b of boxes || []) {
@@ -1282,5 +1293,6 @@ export async function buildSignedMarkdownPdf({markdown, boxes, signedAt, documen
 		signedAt,
 		documentSha256,
 		title: base.title,
+		signerName,
 	});
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import {needFrameYield, pause} from './render-work.mjs';
 const SVG = 'http://www.w3.org/2000/svg';
 const number = value => Number(Number(value).toFixed(6));
 const nums = values => values.map(number).join(' ');
@@ -92,7 +93,7 @@ function geometry(node) {
   unsupported();
 }
 
-export async function collectPdfVectors(main, {width, height, count, capture, signal, current, check, maxBytes, sanitizeSvg, collectText, pictures = false, underlay = false}) {
+export async function collectPdfVectors(main, {width, height, count, capture, signal, current, check, maxBytes, sanitizeSvg, collectText, pictures = false, underlay = false, work = null}) {
   const document = main.ownerDocument, window = document.defaultView, origin = main.getBoundingClientRect();
   const pages = Array.from({length: count}, () => []), hidden = [], temporary = [], textRoots = [], textRestores = [];
   const colorCanvas = document.createElement('canvas'); colorCanvas.width = colorCanvas.height = 1;
@@ -101,7 +102,14 @@ export async function collectPdfVectors(main, {width, height, count, capture, si
   const colors = new Map();
   let rasterBytes = 0, visited = 0;
   const compress = async bytes => {
-    const result = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+    let result;
+    if (work && bytes.byteLength > 8192 && typeof globalThis._rapierExportWorkerCall === 'function') {
+      const copy = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : new Uint8Array(bytes);
+      const out = await globalThis._rapierExportWorkerCall('deflate', {buffers: [copy]}, [copy.buffer], work);
+      result = out.buffers[0];
+    } else {
+      result = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+    }
     check(); rasterBytes += result.length;
     if (rasterBytes > maxBytes) throw Object.assign(new Error('The exported file exceeds the file limit.'), {code: 'export_too_large'});
     return result;
@@ -174,14 +182,17 @@ export async function collectPdfVectors(main, {width, height, count, capture, si
           try {
             const context = canvas.getContext('2d', {willReadFrequently: true}); if (!context) throw new Error('PDF image conversion is unavailable.'); context.drawImage(image, 0, 0);
             const rgba = context.getImageData(0, 0, canvas.width, canvas.height).data, rgb = new Uint8Array(canvas.width * canvas.height * 3), alpha = new Uint8Array(canvas.width * canvas.height);
-            for (let i = 0, p = 0; i < rgba.length; i += 4, p++) {rgb.set(rgba.subarray(i, i + 3), p * 3); alpha[p] = rgba[i + 3];}
+            for (let i = 0, p = 0; i < rgba.length; i += 4, p++) {
+              if ((p & 16383) === 16383 && needFrameYield(2.5)) { await pause(work); check(); }
+              rgb[p * 3] = rgba[i]; rgb[p * 3 + 1] = rgba[i + 1]; rgb[p * 3 + 2] = rgba[i + 2]; alpha[p] = rgba[i + 3];
+            }
             return {image: {rgb: await compress(rgb), alpha: await compress(alpha), width: canvas.width, height: canvas.height}, x: box.left - origin.left + left, y: box.top - origin.top + top, width: right - left, height: bottom - top};
           } finally {canvas.width = canvas.height = 0; image.src = '';}
         } finally {wrap.remove();}
       };
       let geometries = 0;
       const walk = async node => {
-        if (++visited % 128 === 0) {await new Promise(resolve => setTimeout(resolve, 0)); check();}
+        if ((++visited & 7) === 0 && needFrameYield(2.5)) { await pause(work); check(); }
         const style = window.getComputedStyle(node), kind = node.localName;
         if (['defs', 'style', 'metadata', 'title', 'desc'].includes(kind) || style.display === 'none' || style.visibility === 'hidden') return;
         const group = ['svg', 'g', 'a'].includes(kind);
@@ -217,7 +228,11 @@ export async function collectPdfVectors(main, {width, height, count, capture, si
       }
       if (!geometries && !asImage && !textRoots.find(entry => entry.root === root)?.text?.nodes.size) continue;
       const painted = [];
-      for (const piece of sequence) {const held = piece.raster ? await raster(piece.raster) : piece; if (held) painted.push(held);}
+      for (const piece of sequence) {
+        if (needFrameYield(4)) { await pause(null); check(); }
+        const held = piece.raster ? await raster(piece.raster) : piece;
+        if (held) painted.push(held);
+      }
       const first = Math.max(0, Math.floor((box.left - origin.left + .01) / width)), last = Math.min(count - 1, Math.floor((box.right - origin.left - .01) / width));
       for (let page = first; page <= last; page++) pages[page].push({sequence: painted, x: -page * width, clip: {x: box.left - origin.left, y: box.top - origin.top, width: box.width, height: box.height}, ...(under && {under: true})});
       hidden.push({node: original, style: original.getAttribute('style')}); original.style.setProperty('visibility', 'hidden', 'important');

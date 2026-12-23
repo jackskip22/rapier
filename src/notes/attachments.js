@@ -39,19 +39,20 @@ async function _rapierAttachmentsDownload(file, name) {
 	showToast('Download started', 'info');
 	return true;
 }
-async function _rapierAttachmentsOpen(name) {
+const _rapierAttachmentsLeaf = path => path.slice(path.lastIndexOf('/') + 1);
+async function _rapierAttachmentsOpen(path) {
 	if (!await _rapierNotesUnlock()) return;
-	const stat = await _rapierNotesStore.attachmentStat(name);
+	const name = _rapierAttachmentsLeaf(path), stat = await _rapierNotesStore.fileStat(path);
 	if (!stat) throw new Error(name + ' is missing. The link was kept. Restore the file from a backup, or add the original and link it again.');
 	const open = globalThis.RapierPlatform?.host?.openAttachment;
 	if (typeof open === 'function') {
-		const result = await open(name);
+		const result = await open(path);
 		if (!result?.opened) throw new Error('No app opened ' + name + '. Your file is still in Notes. Use Backup to export it, or install an app that can open this kind of file.');
 		return;
 	}
 	const d = _rapierAttachmentsDialog(name), status = _rapierNotesEl('p', '', 'Preparing the file on this device.'); d.appendChild(status);
 	try {
-		const source = await _rapierNotesStore.readAttachment(name);
+		const source = await _rapierNotesStore.readFile(path);
 		if (!source) throw new Error('File missing. Restore it from a backup.');
 		if (!d.open) return;
 		const file = new File([source], name, {type: _rapierAttachmentsModel().attachmentMime(name)});
@@ -72,48 +73,51 @@ async function _rapierAttachmentsEdit(owner, transform) {
 	if (next !== source && !await _rapierNotesApplyText(next, 'notes.attachment', 'File link')) throw new Error('Note changed. Add the file again.');
 	await _rapierNotesAutosave(); await _rapierNotesFlush(); _rapierAttachmentsInit();
 }
-async function _rapierAttachmentsLink(name, owner) {
-	if (!await _rapierNotesStore.attachmentStat(name)) throw new Error('File missing.');
-	await _rapierAttachmentsEdit(owner, text => _rapierAttachmentsModel().addAttachmentLine(text, {name}));
+async function _rapierAttachmentsLink(path, owner) {
+	const note = _rapierNotes.current;
+	if (!await _rapierNotesStore.fileStat(path)) throw new Error('File missing.');
+	await _rapierAttachmentsEdit(owner, text => _rapierAttachmentsModel().addAttachmentLine(text, {path}, note));
 	showToast('File linked', 'success');
 }
-async function _rapierAttachmentsDelete(name, row) {
+async function _rapierAttachmentsDelete(path, row) {
 	if (!await _rapierNotesUnlock()) return;
 	await _rapierNotesFlush();
-	const review = await _rapierNotesStore.reviewAttachmentDeletion(name);
+	const review = await _rapierNotesStore.reviewFileDeletion(path);
 	const sheet = row.closest?.('dialog'); sheet?.close();
 	try {
 		if (!await rapierConfirm(_rapierAttachmentsModel().attachmentDeletionQuestion(review))) return;
 		await _rapierNotesFlush();
-		await _rapierNotesStore.deleteAttachment(review, {confirmed: true});
+		await _rapierNotesStore.deleteFile(review, {confirmed: true});
 		row.remove();
-		for (const [link, view] of _rapierAttachments.rows) if (view.entry.name === name) {
+		for (const [link, view] of _rapierAttachments.rows) if (view.entry.path === path) {
 			view.ui.remove(); link.classList.remove('rapier-attachment-link'); _rapierAttachments.rows.delete(link);
 		}
 		_rapierAttachmentsInit();
-		showToast(name + ' deleted', 'info');
+		showToast(review.name + ' deleted', 'info');
 	} finally { if (sheet) await _rapierAttachmentsShelf(); }
 }
 function _rapierAttachmentsRow(entry, {owner = '', unlink = false, link = false, deletion = false, references = null, player = true} = {}) {
+	const note = _rapierNotes.current;
 	const A = _rapierAttachmentsModel(), row = _rapierNotesEl('span', 'rapier-attachment-row'); row.contentEditable = 'false';
-	row.dataset.attachmentName = entry.name;
+	row.dataset.attachmentName = entry.name; row.dataset.attachmentPath = entry.path;
+	const unlinkRow = () => _rapierAttachmentsEdit(owner, text => A.removeAttachmentLink(text, entry, note, {has: _rapierNotesHasFile}));
 	const details = _rapierNotesEl('span', 'rapier-attachment-details'), name = _rapierNotesEl('strong', 'rapier-attachment-name', entry.label || entry.name);
 	if (entry.label && entry.label !== entry.name) name.title = entry.name;
 	const meta = _rapierNotesEl('span', 'rapier-attachment-meta', A.attachmentKind(entry.name) + ' · Reading size');
 	details.append(name, meta); row.appendChild(details);
-	const audio = player && A.attachmentKind(entry.name) === 'Audio' && typeof _rapierRecorderFileView === 'function' ? _rapierRecorderFileView(entry.name, entry.label, unlink && owner ? () => [
-		['Open', RAPIER_NOTES_ICONS.page, () => _rapierAttachmentsOpen(entry.name)],
-		unlink && owner ? ['Unlink', RAPIER_NOTES_ICONS.link, async () => { await _rapierAttachmentsEdit(owner, text => A.removeAttachmentLink(text, entry)); showToast('Link removed. File stays in Saved files.', 'info'); }] : null] : null) : null;
+	const audio = player && A.attachmentKind(entry.name) === 'Audio' && typeof _rapierRecorderFileView === 'function' ? _rapierRecorderFileView(entry.path, entry.label, unlink && owner ? () => [
+		['Open', RAPIER_NOTES_ICONS.page, () => _rapierAttachmentsOpen(entry.path)],
+		unlink && owner ? ['Unlink', RAPIER_NOTES_ICONS.link, async () => { await unlinkRow(); showToast('Link removed. File stays in Saved files.', 'info'); }] : null] : null) : null;
 	const kebab = !!audio && unlink && !!owner;
-	const open = _rapierAttachmentsButton('Open', () => _rapierAttachmentsOpen(entry.name)); if (!kebab) row.appendChild(open);
-	if (link && owner) row.appendChild(_rapierAttachmentsButton('Link', () => _rapierAttachmentsLink(entry.name, owner)));
+	const open = _rapierAttachmentsButton('Open', () => _rapierAttachmentsOpen(entry.path)); if (!kebab) row.appendChild(open);
+	if (link && owner) row.appendChild(_rapierAttachmentsButton('Link', () => _rapierAttachmentsLink(entry.path, owner)));
 	if (unlink && owner && !kebab) row.appendChild(_rapierAttachmentsButton('Unlink', async () => {
-		await _rapierAttachmentsEdit(owner, text => A.removeAttachmentLink(text, entry));
+		await unlinkRow();
 		showToast('Link removed. File stays in Saved files.', 'info');
 	}));
 	if (deletion) {
 		details.appendChild(_rapierNotesEl('span', 'rapier-attachment-meta', A.attachmentReferenceWords(references)));
-		row.appendChild(_rapierAttachmentsButton('Delete forever', () => _rapierAttachmentsDelete(entry.name, row)));
+		row.appendChild(_rapierAttachmentsButton('Delete forever', () => _rapierAttachmentsDelete(entry.path, row)));
 	}
 	if (audio) { row.classList.add('rapier-attachment-audio'); row.appendChild(audio); }
 	row.addEventListener('pointerdown', event => event.stopPropagation());
@@ -121,7 +125,7 @@ function _rapierAttachmentsRow(entry, {owner = '', unlink = false, link = false,
 	row.addEventListener('keydown', event => {
 		if ((event.key === 'Enter' || event.key === ' ') && event.target.closest('button')) { event.preventDefault(); event.stopPropagation(); event.target.closest('button').click(); }
 	});
-	void _rapierNotesStore.attachmentStat(entry.name).then(stat => {
+	void _rapierNotesStore.fileStat(entry.path).then(stat => {
 		if (!row.isConnected) return;
 		meta.textContent = A.attachmentKind(entry.name) + ' · ' + (stat ? A.attachmentSizeWords(stat.size) : 'Missing file — restore it from a backup');
 		open.disabled = !stat;
@@ -139,43 +143,44 @@ async function _rapierAttachmentsShelf() {
 		let references;
 		try { references = await _rapierNotesStore.fileReferences(); }
 		catch (error) { d.appendChild(_rapierNotesEl('p', '', String(error?.message || error))); }
-		const names = (await _rapierNotesStore.attachmentNames()).filter(name => !/^\..*\.tmp$/.test(name)).sort((a, b) => a.localeCompare(b));
-		const recordings = (await _rapierNotesStore.audioNames()).sort((a, b) => a.localeCompare(b));
+		const byName = (a, b) => _rapierAttachmentsLeaf(a).localeCompare(_rapierAttachmentsLeaf(b)) || a.localeCompare(b), isRecording = globalThis.RapierNotesNoteFiles.isRecordingFile;
+		const all = (await _rapierNotesStore.fileNames()).sort(byName), names = all.filter(path => !isRecording(path)), recordings = all.filter(isRecording);
 		if (!d.open) return;
 		const counted = [[names.length, 'file'], [recordings.length, 'recording']].filter(([n]) => n).map(([n, word]) => n.toLocaleString('en') + ' ' + word + (n === 1 ? '' : 's'));
 		status.textContent = counted.length ? counted.join(' and ') : 'No saved files';
 		if (names.length && recordings.length) d.appendChild(_rapierNotesEl('h3', 'rapier-attachment-heading', 'Files'));
 		let cursor = 0;
 		const more = _rapierAttachmentsButton('Show more files', () => { show(); });
-		const show = () => { for (let end = Math.min(cursor + 40, names.length); cursor < end; cursor++) d.insertBefore(_rapierAttachmentsRow({name: names[cursor]}, {owner, link: true, deletion: true, references: references?.attachments.get(names[cursor]) || (references ? {live: [], trash: [], history: []} : null)}), more); more.hidden = cursor >= names.length; };
+		const show = () => { for (let end = Math.min(cursor + 40, names.length); cursor < end; cursor++) d.insertBefore(_rapierAttachmentsRow({path: names[cursor], name: _rapierAttachmentsLeaf(names[cursor])}, {owner, link: true, deletion: true, references: references?.files.get(names[cursor]) || (references ? {live: [], trash: [], history: []} : null)}), more); more.hidden = cursor >= names.length; };
 		d.appendChild(more); show();
 		if (recordings.length) {
 			d.appendChild(_rapierNotesEl('h3', 'rapier-attachment-heading', 'Recordings'));
-			for (const name of recordings) d.appendChild(_rapierAttachmentsRecordingRow(name, references ? references.recordings.get(name) || {live: [], trash: [], history: []} : null, references?.lengths.get(name) ?? null));
+			for (const name of recordings) d.appendChild(_rapierAttachmentsRecordingRow(name, references ? references.files.get(name) || {live: [], trash: [], history: []} : null, references?.lengths.get(name) ?? null));
 		}
 	} catch (error) { _rapierAttachmentsError(error); }
 }
-function _rapierAttachmentsRecordingRow(name, references, seconds = null) {
-	const A = _rapierAttachmentsModel(), row = _rapierNotesEl('span', 'rapier-attachment-row rapier-attachment-recording'); row.contentEditable = 'false';
-	row.dataset.recordingFile = name;
+function _rapierAttachmentsRecordingRow(path, references, seconds = null) {
+	const name = _rapierAttachmentsLeaf(path), A = _rapierAttachmentsModel(), row = _rapierNotesEl('span', 'rapier-attachment-row rapier-attachment-recording'); row.contentEditable = 'false';
+	row.dataset.recordingFile = path;
 	const used = references ? [...new Set([...references.live, ...references.trash].map(r => r.file.replace(/\.md$/i, '')))] : null;
 	const where = used == null ? 'where it is used could not be read' : used.length ? 'in ' + used.join(', ') : 'in no note';
 	const details = _rapierNotesEl('span', 'rapier-attachment-details'), meta = _rapierNotesEl('span', 'rapier-attachment-meta', 'Recording · ' + where);
 	details.append(_rapierNotesEl('strong', 'rapier-attachment-name', name), meta); row.appendChild(details);
-	if (typeof _rapierRecorderShelfView === 'function') row.appendChild(_rapierRecorderShelfView(name, seconds).el);
-	row.appendChild(_rapierAttachmentsButton('Save', async () => { const file = await _rapierNotesStore.readAudio(name); if (!file) throw new Error(name + ' is missing from the notes folder.'); _rapierAttachmentsDownload(file, name); }));
-	if (used && !used.length) { const forever = _rapierAttachmentsButton('Delete forever', () => _rapierAttachmentsDeleteRecording(name, row)); forever.classList.add('rapier-attachment-apart'); row.appendChild(forever); }
+	if (typeof _rapierRecorderShelfView === 'function') row.appendChild(_rapierRecorderShelfView(path, seconds).el);
+	row.appendChild(_rapierAttachmentsButton('Save', async () => { const file = await _rapierNotesStore.readFile(path); if (!file) throw new Error(name + ' is missing from the notes folder.'); _rapierAttachmentsDownload(file, name); }));
+	if (used && !used.length) { const forever = _rapierAttachmentsButton('Delete forever', () => _rapierAttachmentsDeleteRecording(path, row)); forever.classList.add('rapier-attachment-apart'); row.appendChild(forever); }
 	row.addEventListener('pointerdown', event => event.stopPropagation());
 	row.addEventListener('click', event => event.stopPropagation());
-	void _rapierNotesStore.audioStat(name).then(stat => {
+	void _rapierNotesStore.fileStat(path).then(stat => {
 		if (row.isConnected) meta.textContent = 'Recording · ' + (stat ? A.attachmentSizeWords(stat.size) : 'missing') + ' · ' + where;
 	}).catch(error => { if (row.isConnected) meta.textContent = 'Recording unavailable: ' + String(error?.message || error); });
 	return row;
 }
-async function _rapierAttachmentsDeleteRecording(name, row) {
+async function _rapierAttachmentsDeleteRecording(path, row) {
+	const name = _rapierAttachmentsLeaf(path);
 	if (!await _rapierNotesUnlock()) return;
 	await _rapierNotesFlush();
-	const review = await _rapierNotesStore.reviewRecordingDeletion(name);
+	const review = await _rapierNotesStore.reviewFileDeletion(path);
 	if (review.live.length || review.trash.length) throw new Error([...new Set([...review.live, ...review.trash].map(r => r.file.replace(/\.md$/i, '')))].join(', ') + ' still uses this recording. Delete it from the note first.');
 	const sheet = row.closest?.('dialog'); sheet?.close();
 	try {
@@ -188,6 +193,16 @@ async function _rapierAttachmentsDeleteRecording(name, row) {
 		void _rapierNotesStorageAnswer(false);
 	} finally { if (sheet) await _rapierAttachmentsShelf(); }
 }
+async function _rapierAttachmentsNote(file) {
+	const M = _rapierNotesModel(), notes = _rapierNotes.index.notes;
+	let text;
+	try { text = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(await file.arrayBuffer()); }
+	catch (_) { throw new Error('Couldn’t read ' + file.name + '.'); }
+	const wanted = M.noteFileName(file.name.replace(/\.md$/i, ''), []), same = Object.keys(notes).find(name => !notes[name].trashed && M.noteNameKey(name) === M.noteNameKey(wanted));
+	if (same && await _rapierNotesStore.read(same) === text) return same;
+	const made = await _rapierNotesWriteNew(text, M.noteFileName(file.name.replace(/\.md$/i, ''), Object.keys(notes)), _rapierNotesPlaceFirst());
+	_rapierNotesAdmit(made, text); return made;
+}
 async function _rapierAttachmentsAdd(files, {fresh = false, owner = _rapierAttachmentsOwner()} = {}) {
 	const A = _rapierAttachmentsModel(), decision = A.attachmentIntake(files, {streaming: true});
 	if (decision.refusal) throw new Error(decision.refusal);
@@ -197,7 +212,8 @@ async function _rapierAttachmentsAdd(files, {fresh = false, owner = _rapierAttac
 	if (kind === 'fault') throw new Error('Couldn’t open your notes folder.');
 	if (kind === 'memory') throw new Error('This ' + _rapierNotesWords().pane + '’s storage is temporary, so it cannot keep files. Nothing was added.');
 	if (!fresh && (!owner || _rapierAttachmentsOwner() !== owner)) throw new Error('Open the note first.');
-	const kept = [], controller = new AbortController();
+	const M = _rapierNotesModel(), kept = [], notes = [], controller = new AbortController();
+	let note = fresh ? '' : _rapierNotes.current, folder = '';
 	const sheet = _rapierAttachmentsDialog('Keeping files'), status = _rapierNotesEl('p', '', 'Preparing the file copy');
 	const progress = _rapierNotesEl('progress', ''); sheet.append(status, progress);
 	let settled = false;
@@ -210,21 +226,23 @@ async function _rapierAttachmentsAdd(files, {fresh = false, owner = _rapierAttac
 		for (const file of decision.files) {
 			if (!fresh && _rapierAttachmentsOwner() !== owner) throw new Error('Note closed. Add the file again.');
 			check();
-			const name = await _rapierNotesStore.createAttachment(file.name, file, {deferSync: true, signal: controller.signal, onProgress: state => {
+			if (M.isMarkdownNote(file.name)) { const made = await _rapierAttachmentsNote(file); kept.push({path: made, label: file.name}); notes.push(made); continue; }
+			note ||= M.noteFileName(file.name.replace(/\.[^.]*$/, ''), Object.keys(_rapierNotes.index.notes));
+			const {path, folder: place} = await _rapierNotesStore.addFile(note, file.name, file, {deferSync: true, ...(fresh ? {fresh, folder} : {}), signal: controller.signal, onProgress: state => {
 				check();
 				const phase = state.phase === 'verifying' ? 'Verifying' : state.phase === 'hashing' ? 'Reading' : 'Copying';
 				status.textContent = phase + ' ' + file.name + ' — ' + A.attachmentSizeWords(state.done) + ' of ' + A.attachmentSizeWords(state.total);
 				progress.max = Math.max(1, state.total); progress.value = state.done;
 			}});
-			kept.push({name, label: file.name});
+			folder ||= place; kept.push({path, label: file.name});
 		}
 		check(); settled = true; sheet.close();
-		if (fresh) {
-			const source = kept.reduce((text, entry) => A.addAttachmentLine(text, entry), '');
-			const wanted = _rapierNotesModel().noteFileName(kept[0].label, Object.keys(_rapierNotes.index.notes));
-			const file = await _rapierNotesWriteNew(source, wanted, _rapierNotesPlaceFirst()); _rapierNotesAdmit(file, source);
+		if (fresh && notes.length === kept.length) await _rapierNotesOpenNote(notes[0]);
+		else if (fresh) {
+			const source = kept.reduce((text, entry) => A.addAttachmentLine(text, entry, note), '');
+			const file = await _rapierNotesWriteNew(source, note, {..._rapierNotesPlaceFirst(), ...(folder ? {files: folder} : {})}); _rapierNotesAdmit(file, source);
 			await _rapierNotesOpenNote(file);
-		} else await _rapierAttachmentsEdit(owner, text => kept.reduce((source, entry) => A.addAttachmentLine(source, entry), text));
+		} else await _rapierAttachmentsEdit(owner, text => kept.reduce((source, entry) => A.addAttachmentLine(source, entry, note), text));
 		showToast(kept.length + (kept.length === 1 ? ' file added' : ' files added') + (decision.large ? ' (' + A.attachmentSizeWords(decision.bytes) + ')' : ''), 'success');
 	} catch (error) {
 		if (kept.length && typeof _rapierNotesSyncUi !== 'undefined') _rapierNotesSyncUi.changed('saved');
@@ -300,10 +318,12 @@ function _rapierAttachmentsScan() {
 	S.observer?.disconnect();
 	try {
 		const found = new Map(), seen = new Set();
-		for (const entry of A.attachmentsOf(_rapierSourceText())) { const rows = found.get(entry.name) || []; rows.push(entry); found.set(entry.name, rows); }
+		const note = _rapierNotes.current;
+		for (const entry of _rapierNotesFilesIn(_rapierSourceText(), note)) { const rows = found.get(entry.path) || []; rows.push(entry); found.set(entry.path, rows); }
 		for (const link of host.querySelectorAll('.block-wrapper:not(.block-wrapper--editing) > .block-read a[href]')) {
-			if (/#t=\d+$/.test(link.getAttribute('href'))) { found.get(A.attachmentFromHref(link.getAttribute('href')))?.shift(); continue; }
-			const name = A.attachmentFromHref(link.getAttribute('href')), entry = found.get(name)?.shift();
+			const href = link.getAttribute('href'), path = _rapierNotesFileAt(href, note);
+			if (/#t=\d+$/.test(href)) { found.get(path)?.shift(); continue; }
+			const entry = found.get(path)?.shift();
 			if (!entry) continue;
 			let row = S.rows.get(link);
 			if (row && (row.entry.raw !== entry.raw || row.entry.start !== entry.start || row.owner !== owner)) { row.ui.remove(); S.rows.delete(link); row = null; }
@@ -322,8 +342,8 @@ function _rapierAttachmentsInit() {
 	_rapierAttachmentsScan();
 }
 function _rapierAttachmentsCard(host, file, text) {
-	const rows = _rapierAttachmentsModel()?.attachmentsOf(text) || [], names = [...new Set(rows.map(row => row.name))];
-	for (const name of names.slice(0, 2)) host.appendChild(_rapierAttachmentsRow({name, label: rows.find(row => row.name === name).label}, {player: false}));
+	const rows = _rapierNotesFilesIn(text, file), names = [...new Set(rows.map(row => row.path))];
+	for (const name of names.slice(0, 2)) host.appendChild(_rapierAttachmentsRow(rows.find(row => row.path === name), {player: false}));
 	if (names.length > 2) host.appendChild(_rapierAttachmentsButton((names.length - 2) + ' more files', () => _rapierNotesOpenNote(file)));
 }
 function _rapierAttachmentsBind() {

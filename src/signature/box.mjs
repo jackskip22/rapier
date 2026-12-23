@@ -73,6 +73,7 @@ export function normalizeSignatureBox(input = {}) {
 	const signed = input.signed === false ? false : (Boolean(input.signed) || hasInk);
 	const rawDate = typeof input.date === 'string' ? input.date.trim() : '';
 	const date = signed ? (DATE_RE.test(rawDate) ? rawDate : '') : '';
+	const signer = signed && typeof input.signer === 'string' ? input.signer.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
 	return {
 		v: 1,
 		id,
@@ -81,6 +82,7 @@ export function normalizeSignatureBox(input = {}) {
 		height,
 		signed,
 		date,
+		...(signer ? {signer} : {}),
 		strokes: signed ? strokes : [],
 		...(signed && !strokes.length && paths.length ? {paths} : {}),
 	};
@@ -89,7 +91,7 @@ export function normalizeSignatureBox(input = {}) {
 export function buildSignatureSVG(input) {
 	const box = normalizeSignatureBox(input);
 	if (!box) throw new TypeError('Invalid signature box');
-	const {width, height, label, signed, date, strokes} = box;
+	const {width, height, label, signed, date, strokes, signer} = box;
 	const baselineY = Math.max(16, height - 22);
 	const captionY = height - 7;
 	const title = label || (signed ? 'Signed signature' : 'Signature');
@@ -101,6 +103,7 @@ export function buildSignatureSVG(input) {
 		height,
 		signed,
 		...(signed && date ? {date} : {}),
+		...(signed && signer ? {signer} : {}),
 		...(signed && strokes.length ? {strokes} : {}),
 		...(signed && box.paths?.length ? {paths: box.paths} : {}),
 	});
@@ -111,8 +114,9 @@ export function buildSignatureSVG(input) {
 		const ds = strokes.length ? strokes.map(pts => signingPenPath(pts)).filter(Boolean) : (box.paths || []);
 		if (ds.length) ink = '<g data-signature-ink="1">' + ds.map(d => '<path d="' + escapeXml(d) + '" fill="#121212"/>').join('') + '</g>';
 	}
-	const labelEl = label
-		? '<text x="12" y="' + captionY + '" font-family="system-ui,sans-serif" font-size="11" fill="#595959">' + escapeXml(label) + '</text>'
+	const caption = signed && signer ? (label ? label + ' \u00b7 ' + signer : signer) : label;
+	const labelEl = caption
+		? '<text x="12" y="' + captionY + '" font-family="system-ui,sans-serif" font-size="11" fill="#595959">' + escapeXml(caption) + '</text>'
 		: '';
 	const dateEl = signed && date
 		? '<text x="' + (width - 12) + '" y="' + captionY + '" text-anchor="end" font-family="ui-monospace,monospace" font-size="10" fill="#595959">' + escapeXml(date) + '</text>'

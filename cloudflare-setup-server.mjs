@@ -4,7 +4,7 @@ import {SYNC_SQLITE_WORKER_SOURCE} from './workspace/sync-sqlite-source.mjs';
 
 export const CLOUDFLARE_API_ORIGIN = 'https://api.cloudflare.com';
 export const RAPIER_SYNC_SCRIPT = 'rapier-sync';
-export const RAPIER_SYNC_WORKER_VERSION = '5';
+export const RAPIER_SYNC_WORKER_VERSION = '6';
 export const cloudflareR2BucketName = accountId => `rapier-sync-${accountId.slice(0, 16)}`;
 
 function r2ErrorCode(response) {

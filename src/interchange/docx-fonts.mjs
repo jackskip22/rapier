@@ -42,9 +42,11 @@ const faceStretchDistance = face => {
 
 export async function writeDocxFonts(canonical, {check = () => {}} = {}) {
   if (typeof canonical !== 'string') return [];
+  const assets = readFontAssets(canonical).assets;
+  if (!assets.length) return [];
   const usage = new Set([...documentFontUsage(canonical).keys()].map(name => name.toLowerCase()));
   const groups = new Map(), session = fontSession();
-  for (const asset of readFontAssets(canonical).assets) {
+  for (const asset of assets) {
     check();
     if (!usage.has(asset.family.toLowerCase())) continue;
     let font;

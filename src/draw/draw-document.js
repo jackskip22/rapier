@@ -546,10 +546,9 @@ function _rapierDrawReadyForWords(label) {
 	if (wrapper) globalThis.RapierDocumentPort.enterBlockEdit(line, wrapper, { charOffset: 0, preserveScroll: true });
 }
 async function _rapierDrawTooLarge(session) {
-	showToast('Too large for the document. Saving as a file.', 'info');
-	await _rapierDrawDownload(session);
+	await _rapierDrawDownload(session, true);
 }
-async function _rapierDrawDownload(session) {
+async function _rapierDrawDownload(session, fromFinish = false) {
 	const state = _rapierDrawState, live = () => state.open && state.session === session;
 	const check = () => { if (!live()) throw Object.assign(new Error('The drawing changed before its file was written.'), {name: 'AbortError'}); };
 	if (!live()) return;
@@ -557,8 +556,24 @@ async function _rapierDrawDownload(session) {
 		const docBase = String(globalThis.RapierDocumentPort.filename() || 'document').replace(/\.[a-z0-9]+$/i, '') || 'document';
 		const name = (state.editing?.asset || (docBase + '-drawing')) + '.svg';
 		const reserve = window.RapierPlatform?.files?.prepareExportArtifact;
-		const reserved = typeof reserve === 'function' ? await reserve(name) : undefined;
+		const offerFreshTap = async () => {
+			_rapierDrawBackupTouch();
+			const kept = await _rapierDrawBackupFlush();
+			if (!live()) return;
+			if (!kept) { _rapierDrawShowCloseOnFailure(); showToast('Couldn’t save the file. Try Done again.', 'error'); return; }
+			showToast('Too large for the document. Saving as a file.', 'info', { label: 'Download', fn: () => _rapierDrawDownload(session) });
+		};
+		let reserved;
+		if (typeof reserve === 'function') {
+			if (fromFinish && globalThis.navigator?.userActivation?.isActive === false) { await offerFreshTap(); return; }
+			try { reserved = await reserve(name); }
+			catch (error) {
+				if (fromFinish && (error?.name === 'NotAllowedError' || error?.name === 'SecurityError')) { await offerFreshTap(); return; }
+				throw error;
+			}
+		}
 		if (reserved === null || !state.open || state.session !== session) return;
+		if (fromFinish) showToast('Too large for the document. Saving as a file.', 'info');
 		await _rapierDrawLoadFonts(state.recipe, session);
 		if (!state.open || state.session !== session) return;
 		const flushing = _rapierPaintFlushRevision(undefined, true);

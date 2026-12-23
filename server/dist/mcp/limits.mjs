@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {MAX_TEXT_BYTES} from '../agent/operation-contracts.mjs';
+import {MAX_TEXT_BYTES} from '../agent/catalog.mjs';
 export const MAX_RPC_BODY_BYTES = MAX_TEXT_BYTES * 3 + 1024 * 1024;
 export const MAX_RPC_DEPTH = 128;
 export const RPC_BODY_TIMEOUT_MS = 60_000;

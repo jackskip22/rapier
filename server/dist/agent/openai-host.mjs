@@ -8,7 +8,7 @@ export function openaiToolMeta({name, editor = false, uiResource}) {
     tail: {
       ...(hostedOpen ? {'openai/ui': {entrypoints: [{type: 'global'}, {type: 'thread'}, {type: 'file', extensions: ['.md', '.svg', '.jxl']}]}} : {}),
       ...(name === 'open' && uiResource ? {'openai/toolInvocation/invoking': 'Opening Rapier', 'openai/toolInvocation/invoked': 'Document opened'} : {}),
-      ...(hostedConvert ? {'openai/fileParams': ['files']} : hostedOpen ? {'openai/fileParams': ['file']} : {}),
+      ...(hostedConvert ? {'openai/fileParams': ['files']} : hostedOpen ? {'openai/fileParams': ['chat_file']} : {}),
       ...(hostedConvert && uiResource ? {'openai/toolInvocation/invoking': 'Opening converter', 'openai/toolInvocation/invoked': 'Converter ready'} : {}),
     },
   };

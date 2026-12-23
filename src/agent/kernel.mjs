@@ -21,8 +21,7 @@ import {hasRefraction} from '../draw/refraction-rendition.mjs';
 import {requiredRefractionScopes} from '../draw/core.mjs';
 import { parseLayout } from '../layout/markdown.mjs';
 import { buildSignatureSVG, readSignatureSVG, normalizeSignatureFence , markdownHasEmptySignatureBox} from '../signature/box.mjs';
-import { getTool as getSurfaceTool, PAGE_TOOLS, validateInput, MAX_EXPORT_BYTES, MAX_FILENAME_CHARS, CONVERT_BYTES, CONVERT_DEFAULT_QUALITY, CONVERT_DEFAULT_EFFORT } from './catalog.mjs';
-import {getTool as getOperation} from './operation-contracts.mjs';
+import { getTool as getSurfaceTool, getOwnedOperation as getOperation, PAGE_TOOLS, validateInput, MAX_EXPORT_BYTES, MAX_FILENAME_CHARS, CONVERT_BYTES, CONVERT_DEFAULT_QUALITY, CONVERT_DEFAULT_EFFORT } from './catalog.mjs';
 import {guideResult} from './guide.mjs';
 import {textHead, textBytes, textTargets, textScope, exactMatches, textContext, excerptRow, planTextChanges, looseMatches, dropsMarks, fencedBlocks, blockText, projectSegments, sourcePosition, expandedChanges, keptRangesAfterSplice} from './text-surface.mjs';
 import { FIND_KINDS } from './structure-request.mjs';
@@ -263,7 +262,7 @@ export const HINTS = {
   note_fields_invalid: 'Pass allowed Note fields: pinned, colour, section, tags, archived or trashed.',
   notes_controls_unavailable: 'This plain Note store holds Markdown files only, without card pin, color, section or archive metadata.',
   notes_search_incomplete: 'Narrow the Notes search query or list all Notes with search:"".',
-  show_arguments_invalid: 'Match arguments to target: view takes view ("formatted", "source" or "notes"), preferences takes preference and value, and playback takes block, revision and boolean value.',
+  show_arguments_invalid: 'Match arguments to target: view takes view ("formatted", "source" or "notes"), preferences takes preference and value, and playback takes block, heading or lines, revision and boolean value.',
   show_target_unknown: 'Choose a supported show target from the schema, such as "passage", "block", "comparison", "view", "ask", "return" or "pair".',
   export_target_unknown: 'Set to to "file", "save", "clipboard" or "sync", or omit to for a file export.',
   export_page_unavailable: 'The offline HTML editor template is unavailable on this host. Export format:"markdown" instead.',
@@ -334,7 +333,7 @@ export function documentKind(filename) {
   if (/\.rapier\.html$/i.test(String(filename || ''))) return 'markdown';
   const ext = String(filename || '').split('.').pop().toLowerCase();
   if (['md', 'markdown', 'mdown', 'mkd'].includes(ext)) return 'markdown';
-  return /^(?:js|mjs|cjs|ts|tsx|jsx|html|htm|css|scss|json|jsonc|py|rs|go|java|kt|kts|c|h|cc|cpp|hpp|cs|swift|rb|php|sh|bash|zsh|sql|yaml|yml|toml|xml|vue|svelte|lua|r|dart|ex|exs|pl|zig)$/.test(ext) ? 'code' : 'text';
+  return /^(?:js|mjs|cjs|ts|tsx|jsx|html|htm|css|scss|json|jsonc|py|rs|go|java|kt|kts|c|h|cc|cpp|hpp|cs|swift|rb|php|sh|bash|zsh|sql|yaml|yml|toml|xml|svg|vue|svelte|lua|r|dart|ex|exs|pl|zig)$/.test(ext) ? 'code' : 'text';
 }
 function admissibleSnapshotText(value) {
   if (typeof value !== 'string') return 'text_required';
@@ -743,6 +742,12 @@ export function drawingRecipeDigest(recipe) {
   const admitted = _rapierDrawAdmitRecipe(recipe);
   return admitted ? admittedDrawingRecipeDigest(admitted) : null;
 }
+export function documentEdit(input) {
+  if (!input.note || input.note === 'new' || input.fields || input.revision === undefined || /^[0-9a-f]{64}$/.test(String(input.revision))) return input;
+  const {note: _label, ...rest} = input;
+  return rest;
+}
+
 export function createKernel({ state: supplied, host = {}, clock, mintId, invocationJournal: suppliedJournal, inFlight: suppliedInFlight = [] } = {}) {
   if (typeof clock !== 'function') throw new TypeError('createKernel requires an injected clock');
   if (typeof mintId !== 'function') throw new TypeError('createKernel requires an injected id minter');
@@ -2017,9 +2022,13 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
   const unavailableNotes = (got, note_ref) => ['locked', 'unavailable'].includes(got?.availability)
     ? accepted({availability: got.availability, ...(note_ref ? {note_ref} : {}),
       ...(typeof got.reason === 'string' ? {reason: clip(got.reason, 128)} : {}),
-      ...(typeof got.hint === 'string' ? {hint: clip(got.hint, 512), message: clip(got.hint, 512)} : {})}) : null;
+      ...(typeof got.hint === 'string' ? {hint: clip(got.hint, 768), message: clip(got.hint, 768)} : {})}) : null;
   const refusedWrite = value => value && {...value, outcome: 'refused'};
-  const notesRefused = got => got?.refused ? failure(got.refused, got.refused === 'notes_changed' ? 'conflict' : 'refused') : null;
+  const notesRefused = got => got?.refused ? failure(got.refused, got.refused === 'notes_changed' ? 'conflict' : 'refused', {
+    ...(typeof got.note_ref === 'string' && got.note_ref ? {note_ref: clip(got.note_ref, 256)} : {}),
+    ...(typeof got.file === 'string' && got.file ? {file: clip(got.file, 256)} : {}),
+    ...(typeof got.hint === 'string' && got.hint ? {hint: clip(got.hint, 768)} : {}),
+  }) : null;
   async function notesList(input, who, context) {
     if (typeof host.notesFind !== 'function') return noNotes();
     let held = null, query = input.query || '';
@@ -2212,7 +2221,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     cancelled(context);
     let got;
     const read = noteReads.get(ownerOf(who) + '\u0000' + input.note_ref);
-    try { got = await host.notesSet({...input, ...who, expected: read?.controls ? {...read.controls, source: read.source} : undefined, signal: context.signal, guard: context.notesGuard}); }
+    try { got = await host.notesSet({...input, by: agentLabel(who.agent) || 'An agent', ...who, expected: read?.controls ? {...read.controls, source: read.source} : undefined, signal: context.signal, guard: context.notesGuard}); }
     catch { return failure('notes_set_unconfirmed', 'uncertain'); }
     if (got === undefined) return noNotesWrite(input.note_ref);
     if (got?.outcome === 'uncertain') return failure(got.reason || 'notes_set_unconfirmed', 'uncertain');
@@ -2289,7 +2298,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
   async function notesSourceUndo(input, who, context, method = 'notesSourceUndo') {
     cancelled(context);
     let got;
-    try { got = await host[method]({...input, ...who, signal: context.signal, guard: context.notesGuard}); }
+    try { got = await host[method]({...input, by: agentLabel(who.agent) || 'An agent', ...who, signal: context.signal, guard: context.notesGuard}); }
     catch { return failure('notes_undo_unconfirmed', 'uncertain'); }
     if (got?.none === true) return null;
     const blocked = unavailableNotes(got) || notesRefused(got); if (blocked) return blocked;
@@ -2305,13 +2314,40 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (typeof host.notesSync !== 'function') return typeof host.notesWrite === 'function' ? failure('notes_sync_unavailable') : noNotesWrite();
     cancelled(context);
     let got;
-    try { got = await host.notesSync({action: input.action, ...who, signal: context.signal, guard: context.notesGuard}); }
+    try {
+      got = await host.notesSync({
+        action: input.action,
+        document: {text: state.text, filename: state.filename, docKind: state.docKind, revision: state.revision},
+        by: agentLabel(who.agent) || 'An agent',
+        ...who,
+        signal: context.signal,
+        guard: context.notesGuard,
+      });
+    }
     catch { return failure('notes_sync_unconfirmed', 'uncertain'); }
     if (got === undefined) return noNotesWrite();
     if (got?.outcome === 'uncertain') return failure(got.reason || 'notes_sync_unconfirmed', 'uncertain');
     const unavailable = refusedWrite(unavailableNotes(got)) || notesRefused(got); if (unavailable) return unavailable;
     if (typeof got?.synced !== 'boolean') return failure('notes_sync_failed');
+    let act;
+    try { if (Object.hasOwn(got, 'act')) act = noteAct(got.act); }
+    catch { return failure('notes_sync_unconfirmed', 'uncertain'); }
+    if (got.synced && typeof got.note_ref === 'string' && got.note_ref && typeof got.saved === 'string') {
+      const priorControls = noteReads.get(ownerOf(who) + '\u0000' + got.note_ref)?.controls || null;
+      rememberNote(who, got.note_ref, got.saved, got.controls || priorControls);
+    }
+    const revision = typeof got.saved === 'string' ? sha256(got.saved) : typeof got.revision === 'string' && /^[a-f0-9]{64}$/.test(got.revision) ? got.revision : undefined;
     return accepted({availability: 'available', action: 'now', synced: got.synced,
+      ...(typeof got.note_ref === 'string' && got.note_ref ? {note_ref: clip(got.note_ref, 256)} : {}),
+      ...(typeof got.file === 'string' && got.file ? {file: clip(got.file, 256)} : {}),
+      ...(typeof got.title === 'string' && got.title ? {title: clip(got.title, 192)} : {}),
+      ...(typeof got.status === 'string' ? {status: clip(got.status, 32)} : {}),
+      ...(typeof got.updated === 'boolean' ? {updated: got.updated} : {}),
+      ...(typeof got.up_to_date === 'boolean' ? {up_to_date: got.up_to_date} : {}),
+      ...(revision ? {revision} : {}),
+      ...(Object.hasOwn(got, 'act') ? {act} : {}),
+      ...(typeof got.message === 'string' && got.message ? {message: clip(got.message, 512)} : {}),
+      ...(typeof got.hint === 'string' && got.hint ? {hint: clip(got.hint, 768)} : {}),
       ...(typeof got.reason === 'string' ? {reason: clip(got.reason, 128)} : {}),
       ...(typeof got.complete === 'boolean' ? {complete: got.complete} : {}), ...(typeof got.unchanged === 'boolean' ? {unchanged: got.unchanged} : {}),
       ...(Number.isSafeInteger(got.skipped) ? {skipped: got.skipped} : {}), ...(Number.isSafeInteger(got.missing) ? {missing: got.missing} : {}),
@@ -2721,7 +2757,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         options.restores !== true && !options.sourceTransactionId &&
         touchesCommentRecord(beforeText, authoredSplices, options.metadata?.docKind || state.docKind)) return failure('comments_record');
     const law = enforceWill(beforeText, text, authoredSplices, { docKind: state.docKind, actor: who.actor,
-      restores: options.restores === true ? options.restored : null, referenceCheck: host.referenceCheck, markerSplices: splices });
+      restores: options.restores === true ? options.journal : null, referenceCheck: host.referenceCheck, markerSplices: splices });
     if (law) return failure('document_law', 'refused', law);
     const fenced = commitFenceRefusal({...options.fence, splices});
     if (fenced) return fenced;
@@ -3358,7 +3394,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       commentInverses: commentEntries.slice().reverse(), commentRestorations: commentRestorations.slice().reverse(),
       sourceTransactionId: reversedIds.length === 1 ? reversedIds[0] : null,
       ...(reversedIds.length ? {sourceTransactionIds: reversedIds} : {}), restores: true, editCount: splices.length,
-      restored: plan.splices,
+      restored: plan.splices, journal: plan.journal,
       ...(inversePatch ? {drawingPresentation: {...presentationBinding, presentation: {open: false, replay: false},
         reference: inversePatch.reference}} : {}),
       ...(painting ? {authoredCount: painting.authoredCount, drawAssets: painting.drawAssets, fence: painting.fence, drawingPatch: painting.drawingPatch}
@@ -5336,6 +5372,11 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (input.query !== undefined && input.search !== undefined) return failure('read_selector_conflict', 'invalid', {field: 'query',
       hint: 'query finds text in this document. search lists Notes. Choose one reader.'});
     if (input.guide || input.cursor && state.cursors[input.cursor]?.kind === 'guide') return doorGuide(input, who, context);
+    if (input.kind !== undefined && !input.cursor) {
+      if (['block', 'heading', 'lines', 'as', 'note'].some(key => own(input, key))) return failure('read_selector_conflict', 'invalid', {field: 'kind',
+        hint: 'kind finds elements of one kind. Pass it with query, or alone, and not with block, heading, lines or as.'});
+      return find({scope: 'source', query: input.query ?? '', kind: input.kind, ...(input.limit !== undefined ? {limit: input.limit} : {})}, who, context);
+    }
     const notesCursor = input.cursor && /^notes-(list|read|history)$/.test(state.cursors[input.cursor]?.kind) ? state.cursors[input.cursor] : null;
     if (input.search !== undefined || notesCursor?.kind === 'notes-list') return notesList({query: input.search, cursor: input.cursor, limit: input.limit}, who, context);
     if (input.note || notesCursor) {
@@ -5526,7 +5567,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (longPlain) {
       const count = headings?.count || 0, sections = [];
       const shell = {lines: totalLines, total: count, complete: false, omitted: count, sections: []};
-      const baseBytes = bytes(JSON.stringify(JSON.stringify(stamp({...info, structure: shell, text: '', complete: false, next_cursor: 'x'.repeat(256), line: 1, column: 1, end_line: totalLines, end_column: 999}))));
+      const baseBytes = bytes(JSON.stringify(JSON.stringify(stamp({...info, structure: shell, text: '', complete: false, next_cursor: 'x'.repeat(256), ...(input.cursor ? {} : {next: 'x'.repeat(300)}), line: 1, column: 1, end_line: totalLines, end_column: 999}))));
       const sectionBudget = Math.max(512, pageBound - baseBytes - 1536);
       let used = 0;
       for (let index = 0; index < count; index++) {
@@ -5549,7 +5590,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       painting = drawing ? readPainting(drawing.recipe, paintingPosition, contentBudget - reserve, paintAct) : {text: '', next: null};
       text = textHead(source.slice(offset, end), contentBudget - textBytes(painting.text));
       const fits = longPlain
-        ? bytes(JSON.stringify(JSON.stringify(stamp({...info, structure, text, complete: false, next_cursor: 'x'.repeat(256), line, column: 1, end_line: totalLines, end_column: 999, ...(painting.text ? {painting: painting.text} : {})})))) <= pageBound - 256
+        ? bytes(JSON.stringify(JSON.stringify(stamp({...info, structure, text, complete: false, next_cursor: 'x'.repeat(256), ...(input.cursor ? {} : {next: 'x'.repeat(300)}), line, column: 1, end_line: totalLines, end_column: 999, ...(painting.text ? {painting: painting.text} : {})})))) <= pageBound - 256
         : bytes(JSON.stringify(stamp({...info, text, line, ...(painting.text ? {painting: painting.text} : {})}))) <= resultLimit - 512;
       if (fits || contentBudget === 4) break;
       contentBudget = Math.max(4, Math.floor(contentBudget * (longPlain ? .85 : .75)));
@@ -5567,7 +5608,14 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     const paged = next || offset > start ? (([, column], [endLine, endColumn]) => ({column, end_line: endLine, end_column: endColumn}))(position(offset), position(until)) : {};
     const removed = [...new Set(targets.html.filter(row => row.start < until && row.end > offset)
       .flatMap(row => htmlRemoved(row.body)))];
-    return accepted({...info, ...(structure ? {structure} : {}), text, complete: !next, next_cursor: next, line, ...paged,
+    let nextWords;
+    if (next && !input.cursor) {
+      const lastLine = paged.end_line ?? line, section = (structure?.sections || []).find(row => Array.isArray(row.lines) && row.lines[0] > lastLine && typeof row.text === 'string' && row.text);
+      nextWords = `Lines ${line} to ${lastLine} of ${totalLines}. Next page: read {cursor} alone.` +
+        (section ? ` One section: read {document, heading:${JSON.stringify(section.text.slice(0, 60))}}.` : ' One section: read {document, heading}.') +
+        ` Change exact words: edit {document, revision:${JSON.stringify(info.revision)}, changes:[{old, new}]}.`;
+    }
+    return accepted({...info, ...(structure ? {structure} : {}), text, complete: !next, next_cursor: next, ...(nextWords ? {next: nextWords} : {}), line, ...paged,
       ...(painting.text ? {painting: painting.text} : {}), ...(removed.length ? {removed} : {})});
   }
 
@@ -5635,9 +5683,11 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
   }
 
   async function doorEdit(input, who, context) {
+    input = documentEdit(input);
     if (input.note) {
       if (!input.fields && !input.changes) return failure('changes_required', 'invalid');
       if (typeof host.notesRead !== 'function') return noNotesWrite(input.note);
+      const runNoteEdit = async () => {
       const got = await host.notesRead({note_ref: input.note, connections: false, ...who, signal: context.signal});
       if (got === undefined) return noNotesWrite(input.note);
       const blocked = refusedWrite(unavailableNotes(got, input.note)) || notesRefused(got); if (blocked) return blocked;
@@ -5668,6 +5718,8 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       const setRes = await notesSet({...fieldValues, turn_id: sharedTurn}, who, context);
       if (setRes.outcome !== 'ok') return setRes;
       return {...result, revision: setRes.revision || sha256(plan.text), changed: setRes.changed, previous: setRes.previous, ...(sharedTurn ? {turn_id: sharedTurn} : {}), lines: plan.lines};
+      };
+      return typeof host.withNotesSession === 'function' ? host.withNotesSession(runNoteEdit) : runNoteEdit();
     }
     const {projection, targets} = publicSurface(), source = projection.text;
     if (input.fields) return failure('note_required', 'invalid');
@@ -5760,7 +5812,14 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       if (given.outcome) return given;
       if (given.revision !== surfaceRevision(projection)) return failure('document_changed', 'conflict');
       if (typeof input.value !== 'boolean') return failure('show_arguments_invalid', 'invalid');
-      const selected = textScope(projection.text, input, targets); if (selected.reason) return passageFailure(selected.reason, input);
+      let selected = textScope(projection.text, input, targets); if (selected.reason) return passageFailure(selected.reason, input);
+      if (input.lines) {
+        if (input.heading || input.block || input.lines.length !== 2 || !input.lines.every(line => Number.isInteger(line) && line >= 1) || input.lines[1] < input.lines[0]) return failure('lines_invalid', 'invalid');
+        const last_line = targets.lines.number(projection.text.length);
+        if (input.lines[0] > last_line) return failure('lines_invalid', 'invalid', {last_line,
+          hint: 'The document\'s last line is ' + last_line + '. Read a range starting at or before that line.'});
+        selected = {start: targets.lines.offset(input.lines[0] - 1), end: targets.lines.offset(input.lines[1])};
+      }
       const matches = input.text !== undefined ? exactMatches(projection.text, input.text, selected, 2) : [selected.start];
       if (matches.length !== 1) return passageFailure(matches.length ? 'text_ambiguous' : 'text_missing', input);
       const end = input.text !== undefined ? matches[0] + input.text.length : selected.end;

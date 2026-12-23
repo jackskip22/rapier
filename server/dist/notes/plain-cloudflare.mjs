@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createHTTP, refuse, retryAfter} from './provider-http.mjs';
 import {workspaceOrigin} from './workspace-origin.mjs';
-import {plainConflict, plainName, plainIgnoredName, plainBytes, plainFolder, PLAIN_MAX_BYTES} from './plain-store.mjs';
+import {copySource, plainConflict, plainName, plainIgnoredName, areaName, areaPrefix, plainBytes, plainFolder, PLAIN_MAX_BYTES} from './plain-store.mjs';
 import {plainPoll} from './plain-poll.mjs';
 import {createPlainDestination} from './plain-destination.mjs';
 
@@ -13,7 +13,7 @@ const dailyAllowance = response => {
 };
 const ETAG = /^"[^"\x00-\x1f]{1,200}"$/;
 const HIDDEN_AREAS = new Set(['.rapier/history', '.rapier/removed']);
-const AREAS = new Set(['attachments', 'audio', '.rapier-settings', ...HIDDEN_AREAS]), MARKER = '.rapier-sync', MAX_LIST_ROWS = 100000;
+const AREAS = new Set(['files', '.rapier-cards', '.rapier-settings', ...HIDDEN_AREAS]), MARKER = '.rapier-sync', MAX_LIST_ROWS = 100000;
 const WORKSPACE_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 
 export {workspaceOrigin};
@@ -78,8 +78,7 @@ function workspacePlainStore(options, shared = null, area = null) {
 	const identity = workspaceIdentity(options), [, accountId, scriptName, origin, workspaceId, customFolder] = identity;
 	const bearer = options.authorizedFetch === true ? null : typeof token === 'string' ? token : token?.accessToken;
 	if (options.authorizedFetch !== true && (typeof bearer !== 'string' || !bearer || /[\x00-\x20\x7f]/.test(bearer))) refuse('auth', 'sign in to your workspace again');
-	const rootPrefix = customFolder + '/', prefix = rootPrefix + (area ? area + '/' : '');
-	const allowAreaRemove = options.allowAreaRemove === true;
+	const rootPrefix = customFolder + '/', prefix = rootPrefix + areaPrefix(area);
 	let root = shared;
 	const http = shared?.http || createHTTP({fetch: fetchFn, signal, timeoutMs: options.timeoutMs ?? 30000, wait: options.wait, detectBlock: options.detectBlock});
 	const contentTypeOf = file => (area && !HIDDEN_AREAS.has(area)) || (HIDDEN_AREAS.has(area) && String(file || '').startsWith('media--')) ? 'application/octet-stream'
@@ -119,6 +118,11 @@ function workspacePlainStore(options, shared = null, area = null) {
 		const headers = condition.ifAbsent === true ? {'if-none-match': '*'} : ETAG.test(condition.ifRev || '') ? {'if-match': condition.ifRev}
 			: refuse('conditional', 'a file is written only as new or over the ETag last read');
 		if (file !== MARKER) await shared.destination.beforeWrite();
+		const copy = copySource(condition);
+		if (copy) {
+			const made = await request('PUT', {path: pathOf(file), from: rootPrefix + copy.name, rev: copy.rev}, {headers});
+			if (made.status === 200) return {rev: tagOf(made), same: true};
+		}
 		const res = await request('PUT', {path: pathOf(file)}, {body: bytes, file, headers});
 		if ([409, 412].includes(res.status)) throw plainConflict();
 		if (res.status !== 200) unconfirmed(res.status);
@@ -327,10 +331,7 @@ function workspacePlainStore(options, shared = null, area = null) {
 		},
 		async list() {
 			shared.check(); await shared.poll.read(); shared.check();
-			const relative = prefix.slice(rootPrefix.length);
-			return [...shared.rows().values()].filter(row => row.path.startsWith(relative) && row.path.slice(relative.length) !== MARKER &&
-				!row.path.slice(relative.length).includes('/') && !plainIgnoredName(row.path.slice(relative.length)))
-				.map(({path, rev, size}) => ({name: path.slice(relative.length), rev, size}));
+			return [...shared.rows().values()].filter(row => row.path !== MARKER).flatMap(({path, rev, size}) => { const name = areaName(path, area); return name ? [{name, rev, size}] : []; });
 		},
 		async get(file) { checkedName(file); await shared.connect(); return read(file); },
 		async put(file, bytes, condition = {}) {
@@ -339,7 +340,6 @@ function workspacePlainStore(options, shared = null, area = null) {
 		},
 		async remove(file, {ifRev} = {}) {
 			noteName(file); await shared.connect();
-			if (area && !allowAreaRemove && area !== '.rapier-settings' && !HIDDEN_AREAS.has(area)) refuse('conditional', 'your workspace keeps attachments and audio; remove them in your account');
 			if (!ETAG.test(ifRev || '')) refuse('conditional', 'a file is removed only at the ETag last read');
 			shared.destination.beginPass();
 			try {

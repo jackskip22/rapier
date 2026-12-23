@@ -1,3 +1,5 @@
+import {_rapierFindLiteralHits as findLiteralHits} from '../kit/find-fold.mjs';
+
 const graphemes = new Intl.Segmenter('und', {granularity: 'grapheme'});
 const collator = new Intl.Collator('und', {numeric: true});
 
@@ -64,20 +66,15 @@ export function findWholeMatches(text, query, {start = 0, end = text.length, cas
   const found = [];
   if (!query || !(limit > 0) || start > end) return found;
   if (!caseSensitive) {
-    const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
-    pattern.lastIndex = start;
-    for (let match; (match = pattern.exec(text)) && match.index < end;) {
-      const row = {start: match.index, end: match.index + match[0].length};
-      if (row.end > end) break;
-      if (!wholeGraphemeSpan(text, row.start, row.end)) {
-        pattern.lastIndex = match.index + (text.codePointAt(match.index) > 0xffff ? 2 : 1);
-        continue;
-      }
+    for (const hit of findLiteralHits(text, query).hits) {
+      if (hit.start < start) continue;
+      if (hit.end > end) break;
+      const row = {start: hit.start, end: hit.end};
+      if (!wholeGraphemeSpan(text, row.start, row.end)) continue;
       if (!accept || accept(row)) {
         found.push(row);
         if (found.length >= limit) break;
       }
-      if (!match[0].length) pattern.lastIndex = match.index + (text.codePointAt(match.index) > 0xffff ? 2 : 1);
     }
   } else {
     let at = start;

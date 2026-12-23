@@ -3,7 +3,7 @@ export async function observeMoveSource(state, from, remote, get, direct) {
 	const listed = remote.get(from), op = state.pending[from];
 	if (!direct || state.base[from] || !op?.ifAbsent || op.atomic) return {source: listed};
 	const seen = listed ?? await get(from);
-	return {source: seen?.hash === op.hash ? seen : null, upload: op.id};
+	return {source: op.attempted && seen?.hash === op.hash ? seen : null, upload: op.id};
 }
 
 export function finishDirectMove(next, move, upload) {

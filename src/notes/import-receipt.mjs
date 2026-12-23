@@ -1,18 +1,63 @@
-import {parseJSON, stringifyJSON, equalJSON, inheritJSON, inheritJSONField} from './json-custody.mjs';
+import {parseJSON, stringifyJSON, cloneJSON, equalJSON, inheritJSON, inheritJSONField, markImmutableJSON, isImmutableJSON, forkReceiptJSON} from './json-custody.mjs';
 import {assertImportReference, assertImportReferences, IMPORT_RECEIPT_LIMIT} from './import-storage.mjs';
 export {IMPORT_RECEIPT_LIMIT};
 import {exactBytes, sha256 as digestBytes, sha256State} from './integrity.mjs';
 import {canonicalJSON} from './merge.mjs';
 import {isNoteFile, isCodeFile, isAttachmentName, projectCard} from './model.mjs';
-import {validRecordingName} from './audio.mjs';
+import {isFilePath} from './note-files.mjs';
 import {finishImportCharacters} from './import-characters.mjs';
 import {missingRecordingPaths} from './import-attachments.mjs';
 import {resolveAssetPath} from './links.mjs';
 const copy = value => parseJSON(stringifyJSON(value));
+const pendingFilesCache = new WeakMap();
+function pendingFilesFor(notes) {
+	let set = pendingFilesCache.get(notes);
+	if (!set) {
+		set = new Set();
+		for (let i = 0; i < notes.length; i++) set.add(notes[i].file);
+		if (isImmutableJSON(notes)) pendingFilesCache.set(notes, set);
+	}
+	return set;
+}
+function freezeReceiptSubtrees(out) {
+	for (const key of ['notes', 'picked', 'accounting', 'refused', 'sources', 'unapplied', 'warnings', 'backups']) {
+		if (out[key] !== undefined) markImmutableJSON(out[key]);
+	}
+	for (const key of ['written', 'createdFiles', 'createdHistory', 'createdSections']) {
+		if (Array.isArray(out[key])) for (let i = 0; i < out[key].length; i++) markImmutableJSON(out[key][i]);
+	}
+	return out;
+}
+const KNOWN_RECEIPT_KEYS = new Set(['version', 'id', 'stamp', 'status', 'why', 'picked', 'accounting', 'refused', 'sources', 'notes', 'written', 'sections', 'createdFiles', 'createdHistory', 'createdSections', 'repeat', 'unapplied', 'warnings', 'backups', 'publication', 'landing', 'undo']);
+function forkReceipt(receipt) {
+	if (isImmutableJSON(receipt?.notes)) {
+		const keys = Object.keys(receipt);
+		let fast = Array.isArray(receipt.written) && Array.isArray(receipt.sections) && Array.isArray(receipt.createdFiles) && Array.isArray(receipt.createdHistory) && Array.isArray(receipt.createdSections);
+		if (fast) {
+			for (let i = 0; i < keys.length; i++) if (!KNOWN_RECEIPT_KEYS.has(keys[i])) { fast = false; break; }
+		}
+		if (fast) {
+			const out = inheritJSON({
+				...receipt,
+				written: receipt.written.slice(),
+				sections: receipt.sections.slice(),
+				createdFiles: receipt.createdFiles.slice(),
+				createdHistory: receipt.createdHistory.slice(),
+				createdSections: receipt.createdSections.slice(),
+			}, receipt);
+			for (const k of ['repeat', 'publication', 'landing', 'undo']) {
+				if (out[k] !== undefined && !isImmutableJSON(out[k])) out[k] = forkReceiptJSON(out[k]);
+			}
+			return out;
+		}
+		return forkReceiptJSON(receipt);
+	}
+	return freezeReceiptSubtrees(copy(receipt));
+}
 const list = value => Array.isArray(value) ? value : [];
 const bytesOf = value => exactBytes(value ?? '');
 const historyFile = value => typeof value === 'string' && /^history\/(?:manifests\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}![1-9][0-9]*\.json|(?:texts|blobs)\/[a-f0-9]{64})$/.test(value);
-const importedFile = value => typeof value === 'string' && (value.startsWith('attachments/') && isAttachmentName(value.slice(12)) || value.startsWith('audio/') && validRecordingName(value.slice(6)));
+const importedFile = value => typeof value === 'string' && isFilePath(value);
 const sha256 = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const digestEntry = entry => { const hash = sha256State(); hash.update(bytesOf(canonicalJSON(entry))); return hash.finish(); };
 const metadata = rows => list(rows).map(row => {
@@ -124,7 +169,7 @@ export function createImportReceipt(result, {stamp = null, id = null} = {}) {
 	const warnings = foldedImportWarnings(result);
 	if (warnings.length) out.warnings = warnings;
 	if (result.backups) out.backups = list(result.backups).map(({rootId, verification, fileMap, identityMap}) => copy({rootId, verification, fileMap, identityMap}));
-	return finishImportCharacters(out);
+	return freezeReceiptSubtrees(finishImportCharacters(out));
 }
 
 export async function prepareImportWrite(receipt, note, {entry = note.entry, created = true, digest = digestBytes} = {}) {
@@ -132,9 +177,9 @@ export async function prepareImportWrite(receipt, note, {entry = note.entry, cre
 }
 
 export async function prepareImportWrites(receipt, rows, {digest = digestBytes} = {}) {
-	const out = copy(receipt), pending = new Set(out.notes.map(row => row.file)), recorded = new Set(out.written.map(row => row.file));
+	const out = forkReceipt(receipt), pending = pendingFilesFor(out.notes), recorded = new Set(out.written.map(row => row.file));
 	for (const {note, entry = note.entry, created = true} of rows) {
-		const proof = await writeProof(out, note, {bytes: bytesOf(note.bytes ?? note.text), entry, created}, {digest, pending, recorded});
+		const proof = markImmutableJSON(await writeProof(out, note, {bytes: bytesOf(note.bytes ?? note.text), entry, created}, {digest, pending, recorded}));
 		out.status = 'writing'; out.written.push(proof); recorded.add(proof.file);
 	}
 	return out;
@@ -149,7 +194,9 @@ export async function verifyImportFile(receipt, file, expected, actual) {
 	const wanted = bytesOf(expected), got = bytesOf(actual);
 	if (wanted.length !== got.length || wanted.some((byte, i) => byte !== got[i])) throw new Error('import file read-back differs: ' + file);
 	if (receipt.createdFiles.some(row => row.file === file)) throw new Error('import file was already recorded');
-	return inheritJSON({...copy(receipt), createdFiles: [...copy(receipt.createdFiles), {file, byteLength: got.length, digest: await digestBytes(got)}]}, receipt);
+	const out = forkReceipt(receipt);
+	out.createdFiles.push(markImmutableJSON({file, byteLength: got.length, digest: await digestBytes(got)}));
+	return out;
 }
 
 async function historyProofs(receipt, rows, existing) {
@@ -163,29 +210,34 @@ async function historyProofs(receipt, rows, existing) {
 	return proofs;
 }
 export async function verifyImportHistory(receipt, rows) {
-	const out = copy(receipt);
-	for (const proof of await historyProofs(out, rows)) out.createdHistory.push(proof);
+	const out = forkReceipt(receipt);
+	for (const proof of await historyProofs(out, rows)) out.createdHistory.push(markImmutableJSON(proof));
 	return out;
 }
 
 export async function prepareImportHistory(receipt, rows) {
-	const out = copy(receipt), seen = new Set();
+	const out = forkReceipt(receipt), seen = new Set(), indexByFile = new Map();
+	for (let i = 0; i < out.createdHistory.length; i++) indexByFile.set(out.createdHistory[i].file, i);
+	const emptySet = new Set();
 	for (const row of rows) {
 		if (seen.has(row.file)) throw new Error('duplicate import history target');
 		seen.add(row.file);
-		const at = out.createdHistory.findIndex(proof => proof.file === row.file);
+		const at = indexByFile.get(row.file) ?? -1;
 		if (row.expectedDigest !== null && at < 0) continue;
 		if (at >= 0 && out.createdHistory[at].digest !== row.expectedDigest) throw new Error('import history target differs from its owned predecessor');
-		const [proof] = await historyProofs(out, [{...row, actual: row.bytes}], new Set());
-		if (at < 0) out.createdHistory.push(proof); else out.createdHistory[at] = proof;
+		const [proof] = await historyProofs(out, [{...row, actual: row.bytes}], emptySet);
+		markImmutableJSON(proof);
+		if (at < 0) { indexByFile.set(row.file, out.createdHistory.length); out.createdHistory.push(proof); }
+		else out.createdHistory[at] = proof;
 	}
 	return out;
 }
 
 export function recordImportSections(receipt, sections) {
-	const found = new Map(receipt.createdSections.map(row => [row.name, row]));
-	for (const section of sections) if (!found.has(section.name)) found.set(section.name, copy(section));
-	return inheritJSON({...copy(receipt), createdSections: [...found.values()]}, receipt);
+	const out = forkReceipt(receipt), found = new Map(out.createdSections.map(row => [row.name, row]));
+	for (const section of sections) if (!found.has(section.name)) found.set(section.name, markImmutableJSON(copy(section)));
+	out.createdSections = [...found.values()];
+	return out;
 }
 
 async function writeProof(receipt, note, observed, {digest, pending, recorded}) {
@@ -199,20 +251,22 @@ async function writeProof(receipt, note, observed, {digest, pending, recorded}) 
 	if (note.entry?.id && note.entry.id !== id) throw new Error('import read-back has a different identity');
 	if (typeof digest !== 'function') throw new Error('import verification needs SHA-256');
 	const entryDigest = digestEntry(observed.entry), trashed = observed.entry.trashed === true, trashedAt = observed.entry.trashedAt ?? null;
-	const source = observed.entry.importSource === undefined ? {} : {importSource: copy(observed.entry.importSource)};
+	const source = observed.entry.importSource === undefined ? {} : {importSource: cloneJSON(observed.entry.importSource)};
 	const hash = await digest(actual);
 	if (!sha256(hash)) throw new Error('invalid SHA-256 result');
 	return {file: note.file, id, digest: hash, byteLength: actual.length, created: observed.created === true,
 		trashed, trashedAt, entryDigest, ...source};
 }
 async function recordWrite(receipt, note, observed, options) {
-	const proof = await writeProof(receipt, note, observed, options), out = copy(receipt);
+	const out = forkReceipt(receipt), proof = markImmutableJSON(await writeProof(out, note, observed, {...options, pending: pendingFilesFor(out.notes)}));
 	out.status = 'writing'; out.written.push(proof);
 	return out;
 }
 
 export function createImportReceiptWriter(receipt) {
-	const out = copy(receipt), pending = new Set(out.notes.map(row => row.file)), recorded = new Set(out.written.map(row => row.file)), history = new Set(out.createdHistory.map(row => row.file));
+	const out = forkReceipt(receipt), pending = pendingFilesFor(out.notes), recorded = new Set(), writtenByFile = new Map(), history = new Set(), emptyRecorded = new Set();
+	for (let i = 0; i < out.written.length; i++) { const row = out.written[i]; recorded.add(row.file); writtenByFile.set(row.file, row); }
+	for (let i = 0; i < out.createdHistory.length; i++) history.add(out.createdHistory[i].file);
 	let open = true, busy = false;
 	const run = async action => {
 		if (!open || busy) throw new Error('import receipt writer is closed or busy');
@@ -221,17 +275,17 @@ export function createImportReceiptWriter(receipt) {
 	};
 	return {
 		recheckWrite(note, observed, {digest = digestBytes} = {}) { return run(async () => {
-			const held = out.written.find(row => row.file === note.file);
+			const held = writtenByFile.get(note.file);
 			if (!held) throw new Error('the import has no committed proof to recheck');
-			const proof = await writeProof(out, note, observed, {digest, pending, recorded: new Set()});
+			const proof = await writeProof(out, note, observed, {digest, pending, recorded: emptyRecorded});
 			if (canonicalJSON(held) !== canonicalJSON(proof)) throw new Error('import read-back differs from its committed proof: ' + note.file);
 		}); },
 		verifyWrite(note, observed, {digest = digestBytes} = {}) { return run(async () => {
-			const proof = await writeProof(out, note, observed, {digest, pending, recorded});
-			out.status = 'writing'; out.written.push(proof); recorded.add(proof.file);
+			const proof = markImmutableJSON(await writeProof(out, note, observed, {digest, pending, recorded}));
+			out.status = 'writing'; out.written.push(proof); recorded.add(proof.file); writtenByFile.set(proof.file, proof);
 		}); },
 		verifyHistory(rows) { return run(async () => {
-			for (const proof of await historyProofs(out, rows, history)) { out.createdHistory.push(proof); history.add(proof.file); }
+			for (const proof of await historyProofs(out, rows, history)) { markImmutableJSON(proof); out.createdHistory.push(proof); history.add(proof.file); }
 		}); },
 		finish() {
 			if (!open || busy) throw new Error('import receipt writer is closed or busy');
@@ -243,17 +297,17 @@ export function createImportReceiptWriter(receipt) {
 export function finishImportReceipt(receipt, {status, why, sections = []} = {}) {
 	if (!['complete', 'cancelled', 'failed'].includes(status)) throw new Error('invalid import outcome');
 	if (status === 'complete' && receipt.written.length !== receipt.notes.length) throw new Error('import still has unwritten notes');
-	const out = copy(receipt);
+	const out = forkReceipt(receipt);
 	out.status = status;
-	out.sections = copy(sections);
+	out.sections = markImmutableJSON(copy(sections));
 	if (why) out.why = String(why);
-	return finishImportCharacters(out);
+	return freezeReceiptSubtrees(finishImportCharacters(out));
 }
 
 export function appendImportReceipt(index, receipt) {
 	assertImportReference(receipt);
 	const imports = assertImportReferences(index).filter(row => row?.id !== receipt.id).slice(-(IMPORT_RECEIPT_LIMIT - 1));
-	return inheritJSON({...index, imports: [...copy(imports), copy(receipt)]}, index);
+	return inheritJSON({...index, imports: [...cloneJSON(imports), cloneJSON(receipt)]}, index);
 }
 
 export const IMPORT_SOURCE_WORDS = Object.freeze({rapier: 'a rapier backup', keep: 'a takeout export', markdown: 'markdown files', code: 'code files', notion: 'notion', evernote: 'evernote', html: 'web pages', zoho: 'zoho notebook', joplin: 'joplin', simplenote: 'simplenote', standardnotes: 'standard notes',

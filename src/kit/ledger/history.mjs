@@ -360,12 +360,14 @@ export function selectiveUndo(input, actIds, options = {}) {
 		const transported = records.some(row => row.authored) ? authoredHistory(prepared.initialSource, records, selected) : null;
 		const rows = transported ? transported.records.map(record => ({record, splices: record.splices,
 			sourceIndices: transported.sourceIndices.get(record.transaction.id)})) : prepared.rows;
-		const result = projectInverseSource(transported ? {...prepared, rows, records: transported.records} : prepared, selected, projectedEffects, options);
+		const activeRecords = transported ? transported.records : prepared.records;
+		const result = projectInverseSource(transported ? {...prepared, rows, records: activeRecords} : prepared, selected, projectedEffects, options);
 		if (!result.ok) return result;
+		const journal = {initialSource: prepared.initialSource, records: activeRecords, selected: [...selected]};
 		if (options.actor?.kind === 'agent' && prepared.metadata.docKind === 'markdown' &&
-			evaluateWill(prepared.source, result.splices, {restores: result.splices}).outcome !== 'applied')
+			evaluateWill(prepared.source, result.splices, {restores: journal}).outcome !== 'applied')
 			return historyFailure('will_refused');
-		return {...result, actIds: [...requested], sourceTransactionIds: [...selected], metadata, afterMetadata,
+		return {...result, journal, actIds: [...requested], sourceTransactionIds: [...selected], metadata, afterMetadata,
 			effectChanged, unchanged: result.after === prepared.source && !metadata && !effectChanged};
 	} catch (_) { return historyFailure('history_invalid'); }
 }

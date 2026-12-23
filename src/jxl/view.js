@@ -252,17 +252,11 @@
 		heading.append(title);
 		bar.append(heading, shut);
 		const alone = typeof _rapierConverterAlone === 'function' && _rapierConverterAlone();
-		const modeRow = !alone && typeof _rapierCreateModeSelector === 'function' ? _rapierCreateModeSelector({labeled: false, host: 'jxl'}) : null;
-		const strip = make('div', 'rapier-jxl-view__strip'), stripHead = make('div', 'rapier-jxl-view__heading'), menu = make('div', 'rapier-jxl-view__menu');
-		const kebab = make('button', 'icon-btn rapier-jxl-view__kebab');
-		kebab.type = 'button'; kebab.setAttribute('aria-label', 'modes'); kebab.setAttribute('aria-expanded', 'false'); kebab.setAttribute('aria-controls', 'rapier-jxl-menu');
-		const glyph = document.getElementById('btn-overflow')?.querySelector('svg');
-		if (glyph) kebab.append(glyph.cloneNode(true));
-		else kebab.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>';
-		menu.id = 'rapier-jxl-menu'; menu.hidden = true;
+		const modeMenu = !alone && typeof _rapierCreateModeMenu === 'function' ? _rapierCreateModeMenu(root, 'jxl') : null;
+		const strip = make('div', 'rapier-jxl-view__strip'), stripHead = make('div', 'rapier-jxl-view__heading');
 		stripHead.append(make('div', 'rapier-jxl-view__title', 'JPEG XL converter'), info);
-		strip.append(stripHead, kebab);
-		if (modeRow) { menu.append(modeRow); bar.hidden = true; }
+		strip.append(stripHead);
+		if (modeMenu) { strip.append(modeMenu.kebab); bar.hidden = true; }
 		else { strip.hidden = true; if (alone) { bar.hidden = true; root.classList.add('rapier-jxl-view--alone'); } else heading.append(info); }
 		const body = make('div', 'rapier-jxl-view__body');
 		const pick = make('label', 'settings-action-btn rapier-jxl-view__pick'), input = make('input'), pickText = C.pickLabel(make('span'));
@@ -347,9 +341,9 @@
 		big.box.style.aspectRatio = C.BIG.width + ' / ' + C.BIG.height;
 		big.row.append(big.load, big.box, big.info); big.section.append(big.title, big.row, big.note);
 		_rapierJxlMakerPart.tabs(body, [fold, localNote, example.section, links, more, big.section, clip.section, _rapierToolAlso('/jxl')], [scene, _rapierToolAlso('/jxl')]);
-		if (modeRow) body.prepend(strip, menu);
+		if (modeMenu) body.prepend(strip, modeMenu.menu);
 		root.append(bar, body);
-		return {alone, info, root, title, shut, bar, strip, stripHead, kebab, menu, headingBox: heading, hasModes: !!modeRow, input, group, modes, qualityBox: quality, effortBox: effort, quick: {root: quick, qualityOpen, effortOpen, qualityDrop, effortDrop}, to: 'jxl', trace: '', effort: C.EFFORT.start, quality: C.QUALITY[START_MODE], limit: 0, side: 0, location: true, advanced, slider, seek, level, line, count, cancel, list, all, help, pick, pickText, more, scene, stage, clips: [example, clip], big, showing: null, following: null, pickPicture: null, rows: [], archived: {count: 0, done: 0, before: 0, after: 0}, takenNames: new Set(), nextWaiting: 0, lastOverall: 0, mode: START_MODE, look: '', smallerOnly: false, compare: null, before: false, running: false, controller: null, inert: [], wasFocus: null};
+		return {alone, info, root, title, shut, bar, strip, stripHead, modeMenu, headingBox: heading, input, group, modes, qualityBox: quality, effortBox: effort, quick: {root: quick, qualityOpen, effortOpen, qualityDrop, effortDrop}, to: 'jxl', trace: '', effort: C.EFFORT.start, quality: C.QUALITY[START_MODE], limit: 0, side: 0, location: true, advanced, slider, seek, level, line, count, cancel, list, all, help, pick, pickText, more, scene, stage, clips: [example, clip], big, showing: null, following: null, pickPicture: null, rows: [], archived: {count: 0, done: 0, before: 0, after: 0}, takenNames: new Set(), nextWaiting: 0, lastOverall: 0, mode: START_MODE, look: '', smallerOnly: false, compare: null, before: false, running: false, controller: null, inert: [], wasFocus: null};
 	}
 
 	function clearPicture(self) {
@@ -1037,10 +1031,6 @@
 		view.input.addEventListener('change', () => { add([...view.input.files]); view.input.value = ''; });
 		view.shut.addEventListener('click', close);
 		if (typeof _rapierRenderModeSelector === 'function') _rapierRenderModeSelector();
-		const showMenu = show => { view.menu.hidden = !show; view.kebab.setAttribute('aria-expanded', String(show)); if (show) for (const group of view.menu.querySelectorAll('.theme-switcher, .settings-mode-row')) _rapierSwitchSlide?.(group); };
-		view.kebab.addEventListener('click', () => showMenu(view.menu.hidden));
-		root.addEventListener('pointerdown', event => { if (!view.menu.hidden && !view.menu.contains(event.target) && !view.kebab.contains(event.target)) showMenu(false); });
-		root.addEventListener('keydown', event => { if (event.key === 'Escape' && !view.menu.hidden) { event.stopPropagation(); showMenu(false); view.kebab.focus(); } }, true);
 		view.info.addEventListener('click', about);
 		view.cancel.addEventListener('click', () => { view.controller?.abort(); view.following = null; clearPicture(view); });
 		view.all.addEventListener('click', saveAll);
@@ -1276,7 +1266,7 @@
 			const svg = nextTo === 'svg';
 			const headingText = svg ? 'Trace to SVG' : 'JPEG XL converter';
 			view.title.textContent = headingText;
-			if (view.hasModes) { view.strip.hidden = svg; view.menu.hidden = true; view.bar.hidden = !svg; if (svg) view.headingBox.append(view.info); else view.stripHead.append(view.info); }
+			if (view.modeMenu) { view.strip.hidden = svg; view.modeMenu.hide(); view.bar.hidden = !svg; if (svg) view.headingBox.append(view.info); else view.stripHead.append(view.info); }
 			view.root.setAttribute('aria-label', headingText);
 			dropQuick(view);
 			view.quick.root.hidden = view.qualityBox.hidden = view.effortBox.hidden = view.advanced.node.hidden = nextTo !== 'jxl';

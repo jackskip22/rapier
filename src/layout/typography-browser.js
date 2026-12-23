@@ -19,17 +19,9 @@
         const child = children[i];
         if (isSleepingNode(child)) continue;
         if (child.classList?.contains('block-edit')) edits.push(child);
-        else if (child.getElementsByClassName) {
-          for (const edit of child.getElementsByClassName('block-edit')) edits.push(edit);
-        } else if (child.querySelectorAll) {
-          for (const edit of child.querySelectorAll('.block-edit')) edits.push(edit);
-        }
+        else for (const edit of child.getElementsByClassName('block-edit')) edits.push(edit);
         if (child.matches?.(candidateSelector)) paragraphs.push(child);
-        else if (child.getElementsByTagName) {
-          for (const p of child.getElementsByTagName('p')) if (!isSleepingNode(p) && p.matches?.(candidateSelector)) paragraphs.push(p);
-        } else if (child.querySelectorAll) {
-          for (const p of child.querySelectorAll(candidateSelector)) if (!isSleepingNode(p)) paragraphs.push(p);
-        }
+        else for (const p of child.getElementsByTagName('p')) if (!isSleepingNode(p) && p.matches?.(candidateSelector)) paragraphs.push(p);
       }
     }
     awakeCache = {edits, paragraphs};

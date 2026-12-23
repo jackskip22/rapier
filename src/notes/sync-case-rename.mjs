@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {isNestedFile} from './opfs-paths.mjs';
 const fail = (code, file) => Object.assign(new Error(code), {code, file});
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const fold = s => s.normalize('NFC').toLowerCase();
 const caseOnly = (from, to) => from !== to && fold(from) === fold(to);
-const area = name => /^(?:attachments|audio)\//.test(name) ? name.slice(0, name.indexOf('/')) : (name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : '');
-const full = (name, leaf) => area(name) ? area(name) + '/' + leaf : leaf;
+const area = name => isNestedFile(name) ? 'files' : (name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : '');
+const full = (name, leaf) => !isNestedFile(name) && area(name) ? area(name) + '/' + leaf : leaf;
 
 export async function reconcileCaseNames({store, state, change, guard, get, at, remote, refused, incomplete, moveCards, readBlob, failed}) {
 	if (!store.caseInsensitive) return;

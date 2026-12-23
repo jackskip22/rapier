@@ -1196,7 +1196,9 @@ export async function readPdf(blob, {mode = 'text', embedImage, checkCurrent = (
       maxImageSize: PDF_LIMITS.sourceImagePixels, canvasMaxAreaInBytes: PDF_LIMITS.temporaryCanvasPixels * 4,
       CanvasFactory: BoundedCanvasFactory, verbosity: 0});
     pdf = await step(loading.promise, 'open');
-    if (sourceBytes && (await step(pdf.getMetadata(), 'read the file')).info?.EncryptFilterName) sourceBytes = null;
+    const documentInfo = (await step(pdf.getMetadata(), 'read the file')).info || {};
+    if (sourceBytes && documentInfo.EncryptFilterName) sourceBytes = null;
+    const rapierMade = documentInfo.Producer === 'Rapier' && documentInfo.Creator === 'Rapier';
     stats.pages = pdf.numPages;
     const pageLimit = mode === 'text' ? PDF_LIMITS.textPages : PDF_LIMITS.imagePages;
     if (!Number.isSafeInteger(stats.pages) || stats.pages < 1 || stats.pages > pageLimit)
@@ -1251,7 +1253,7 @@ export async function readPdf(blob, {mode = 'text', embedImage, checkCurrent = (
         const operators = await step(page.getOperatorList(), 'read pictures');
         const markerFonts = new Set(runs.some(run => run.str.includes('<!--')) ?
           linesFrom(runs).filter(line => willLine(inline(line).text)).flatMap(line => line.runs.map(run => run.font)) : []);
-        const isCarrier = carrierEvidence(page, operators, session.api, markerFonts);
+        const isCarrier = rapierMade ? carrierEvidence(page, operators, session.api, markerFonts) : () => false;
         softHyphens(runs, operators, session.api);
         for (const run of runs) {
           let font; try { font = page.commonObjs.get(run.font); } catch (_) {}
@@ -1283,7 +1285,7 @@ export async function readPdf(blob, {mode = 'text', embedImage, checkCurrent = (
             .filter(item => typeof item.str === 'string' && willLine(item.str.trim()));
           if (items.length) {
             const operators = await step(page.getOperatorList(), 'read carriers on page ' + index);
-            const isCarrier = carrierEvidence(page, operators, session.api, new Set(items.map(item => item.fontName)));
+            const isCarrier = rapierMade ? carrierEvidence(page, operators, session.api, new Set(items.map(item => item.fontName))) : () => false;
             carriedWill = items.some(item => isCarrier({font: item.fontName, str: item.str}));
           }
         }

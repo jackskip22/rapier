@@ -52,7 +52,7 @@ function provider(OAuthAuthorizationServer, issuer) {
       refreshTokenIdleTTL: OAUTH_OWNER_SECONDS, clientRegistrationTTL: OAUTH_OWNER_SECONDS,
       clientIdMetadataDocumentEnabled: true,
       enterpriseManagedAuthorization: {trustedIssuers: claude.trustedIssuers, mapClaims: claude.mapClaims, allowPublicClients: true,
-        jwksProvider: claude.jwksProvider, jtiStore: claude.jtiStore, clockSkewSeconds: ASSERTION_SKEW_SECONDS, maxAssertionLifetimeSeconds: 60},
+        jwksProvider: claude.jwksProvider, replayStore: claude.replayStore, clockSkewSeconds: ASSERTION_SKEW_SECONDS, maxAssertionLifetimeSeconds: 60},
       tokenExchangeCallback({scope}) {
         return scope.includes('offline_access') ? undefined : {refreshTokenTTL: 0};
       },
@@ -83,8 +83,9 @@ export async function oauthGrantCurrent(reference, env) {
   if (!validGrantReference(reference)) return false;
   const origin = oauthOrigin(env);
   if (![origin + '/mcp', origin + '/muse'].includes(reference.audience)) return false;
-  if (!env.OAUTH_KV) return false;
-  const grant = await consistentGrants(env).OAUTH_KV.get('grant:' + reference.ownerId + ':' + reference.grantId, 'json');
+  const grants = consistentGrants(env)?.OAUTH_KV;
+  if (!grants) return false;
+  const grant = await grants.get('grant:' + reference.ownerId + ':' + reference.grantId, 'json');
   return grantRecordCurrent(reference, grant, env);
 }
 

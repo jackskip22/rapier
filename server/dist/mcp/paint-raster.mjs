@@ -21,9 +21,7 @@ export function configureHostedPaintRaster(moduleOrBytes) {
 			const rendered = image.render(0);
 			let encoded;
 			try { encoded = rendered.encodeToPng(); } finally { if (rendered.__wbg_ptr) rendered.free(); }
-			let binary = '';
-			for (let at = 0; at < encoded.length; at += 16384) binary += String.fromCharCode(...encoded.subarray(at, at + 16384));
-			const pixels = await png.decode('data:image/png;base64,' + btoa(binary));
+			const pixels = await png.decode(encoded);
 			check(signal);
 			if (!pixels || pixels.width !== image.width || pixels.height !== image.height) throw new Error('The hosted paint decoder returned a different raster');
 			return pixels;

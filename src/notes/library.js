@@ -851,9 +851,9 @@ function _rapierNotesFollowLink(href) {
 	}
 	if (!isWiki) return false;
 	if (found?.unresolved === 'ambiguous') { showToast('More than one note has that name.', 'info'); return true; }
-	const attachment = link.dest.replace(/^(?:(?:\.\.?\/)+)?(?:attachments\/|audio\/)?/i, '');
-	if (found?.unresolved === 'notNote' && typeof _rapierAttachmentsOpen === 'function' && _rapierNotesModel()?.isAttachmentName?.(attachment)) {
-		void _rapierAttachmentsOpen(attachment);
+	const path = found?.unresolved === 'notNote' ? _rapierNotesFileAt('?rapier-wiki=' + encodeURIComponent(link.dest), current) : null;
+	if (path && typeof _rapierAttachmentsOpen === 'function') {
+		void _rapierAttachmentsOpen(path);
 		return true;
 	}
 	const cleanDest = link.dest.replace(/\\/g, '/').replace(/\.md$/i, '').trim();
@@ -1312,7 +1312,7 @@ globalThis.RapierOriginalFolder = Object.freeze({
     finally { await folder.release(entry); }
     let opened = false;
     try {
-      if (!await _rapierNotesEditor()) return false;
+      if (!await _rapierNotesEditor({opening: true})) return false;
       opened = await rapierOpenPlatformPayload(prepared.payload, {signal});
       return opened;
     } finally { if (!opened) await prepared.release(); }

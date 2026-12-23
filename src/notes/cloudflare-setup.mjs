@@ -3,7 +3,7 @@ import {createHTTP, jsonBody, publicOptions, refuse, fail, tokenFor} from './pro
 
 export const CLOUDFLARE_SETUP_ORIGIN = 'https://rapier.website';
 export const RAPIER_SYNC_SCRIPT = 'rapier-sync';
-export const RAPIER_SYNC_WORKER_VERSION = '5';
+export const RAPIER_SYNC_WORKER_VERSION = '6';
 export const CLOUDFLARE_R2_SCOPE = 'workers-r2.write';
 const WORKSPACE_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const DEVICE_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;

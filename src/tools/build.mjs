@@ -47,6 +47,7 @@ import {satelliteSlots} from './engine-slots.mjs';
 import {editorOnlyMarkup} from './reader-profile.mjs';
 import {APP_DESCRIPTION, HOME_TITLE, HOME_DESCRIPTION, DISCOVERY_LINKS, PLAY_URL, doorDiscoveryAssets, DOOR_DISCOVERY_HEADERS, DOOR_DISCOVERY_REDIRECTS} from './discovery.mjs';
 import {lexicalBindings, ENGINE_MODULE_SLOTS} from './engine-census.mjs';
+import {exportedNames, unboundNames} from './page-names.mjs';
 import {bundleModules, readNames, moduleDependency, checkModuleSyntax, moduleExportField, moduleExportNames, moduleImportText} from './reader-modules.mjs';
 import {PARTS, PART_IDS, PAGE_ABSENT, pageAbsentStub, PART_DIRECTORY, partition, partMark, partElement, inlineParts, splitProgram, realmNames, topLevelNames, WINDOW_SHORT_NAMES} from './parts.mjs';
 import {prefixSymbols} from './runtime-symbols.mjs';
@@ -931,6 +932,14 @@ for (const [slot, path, selected] of satelliteSlots) {
     projectedOwners.set(name, path);
   }
   const shared = MODULES.has(path) ? Object.keys(globals).find(name => globals[name] === path) : null;
+  if (shared && !selected) {
+    const imported = new Set(tree.body.flatMap(node => node.type === 'ImportDeclaration' ? node.specifiers.map(row => row.local.name) : []));
+    for (const [name, local] of satelliteModules.get(path).exports) if (name === local && imported.has(name) && !engineImports.has(name)) {
+      if (projectedOwners.has(name)) throw new Error('Engine satellite declaration is projected twice: ' + name);
+      projectedOwners.set(name, path);
+      names.push(name);
+    }
+  }
   if (MODULES.has(path) && (!shared || names.some(name => !EXPORTS.get(path).has(name))))
     throw new Error('A satellite the shared runtime carries is read from its published exports: ' + path);
   satelliteProjections.push({slot, text: shared ? `const {${names.join(', ')}} = globalThis.${shared};`
@@ -1017,6 +1026,15 @@ async function realmSources() {
 }
 const realmInputs = await realmSources();
 const realm = await realmNames(realmInputs);
+if (!WATERCOLOR) {
+  const exported = new Set([...EXPORTS.values()].flatMap(names => [...names]));
+  for (const {text, tree} of satelliteModules.values()) {
+    for (const name of exportedNames(text)) exported.add(name);
+    for (const node of tree.body) if (node.type === 'ImportDeclaration') for (const row of node.specifiers) exported.add(row.local.name);
+  }
+  const missing = unboundNames([source, ...partExtensions, benchExtensions].join('\n'), exported).filter(name => !realm.declared.has(name));
+  if (missing.length) throw new Error('The page reads names its modules never hand it: ' + missing.join(', '));
+}
 let watercolorManifest = null;
 if (WATERCOLOR) {
   const {linkWatercolor} = await import('./watercolor-build.mjs');

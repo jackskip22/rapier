@@ -73,11 +73,11 @@ async function _rapierOcrReadNote(file) {
 		const words = reading ? _rapierOcrModule().pictureText(reading) : '';
 		if (words) said.push(words);
 	}
-	const kept = [...new Set((globalThis.RapierNotesAttachments?.attachmentsOf(text) || []).map(row => row.name).filter(name => /\.(?:png|jpe?g|gif|webp|avif|jxl|svg)$/i.test(name)))];
+	const kept = [...new Set(_rapierNotesFilesIn(text, file).map(row => row.path).filter(name => /\.(?:png|jpe?g|gif|webp|avif|jxl|svg)$/i.test(name)))];
 	for (const name of kept) {
 		let reading = null;
 		try {
-			const file = await _rapierNotesStore.readAttachment(name);
+			const file = await _rapierNotesStore.readFile(name);
 			if (!file || !current()) continue;
 			const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(new Blob([file], {type: RAPIER_NOTES_PICTURE_TYPES[name.split('.').pop().toLowerCase()]})); });
 			reading = await _rapierOcrReading(url);

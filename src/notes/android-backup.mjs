@@ -6,8 +6,7 @@ import {manifestName, parseManifest, serializeManifest, readCanonical, canonical
 import {joinCanonical} from './canonical-merge.mjs';
 import {readLedger, replaceLedgerText, exportLedger} from '../kit/ledger/format.mjs';
 import {canonicalJSON} from './merge.mjs';
-import {attachmentsOf} from './attachments.mjs';
-import {recordingsOf} from './audio.mjs';
+import {filePaths, expectsFile, isStoredFile} from './note-files.mjs';
 import {scanLinks, resolveLink} from './links.mjs';
 import {aliasesOf} from './frontmatter.mjs';
 import {isImportReceiptFile, readImportReceiptFile} from './import-storage.mjs';
@@ -18,14 +17,13 @@ import {cloneJSON, equalJSONFields, inheritJSON, inheritJSONField} from './json-
 
 const hash = /^[a-f0-9]{64}$/;
 const historyFile = /^history\/(?:manifests\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}![1-9][0-9]*\.json|(?:texts|blobs)\/[a-f0-9]{64})$/;
-const mediaFile = /^(?:audio|attachments)\/(?!\.{1,2}$)[^/\\\x00-\x1f\x7f]+$/;
 const immutableFile = /^history\/(?:texts|blobs)\/[a-f0-9]{64}$/;
 const decode = bytes => new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
 const clone = cloneJSON;
 const equal = (a, b) => canonicalJSON(a) === canonicalJSON(b);
 const fail = (code, message) => Object.assign(new Error(message), {code});
 const safe = name => typeof name === 'string' && name.isWellFormed() && !/[\\\x00-\x1f\x7f]/.test(name) &&
-	(name === 'notes.json' || isNoteFile(name) || historyFile.test(name) || mediaFile.test(name) || isImportReceiptFile(name));
+	(name === 'notes.json' || isNoteFile(name) || historyFile.test(name) || isStoredFile(name) || isImportReceiptFile(name));
 const pastId = name => name.slice('history/manifests/'.length, -5).replace('!', ':');
 const eventKey = row => { const {id, ...event} = row; return canonicalJSON(inheritJSON(event, row)); };
 const thinningKey = batch => { const {removes, ...event} = batch; return canonicalJSON(inheritJSON(event, batch)); };
@@ -34,6 +32,17 @@ function historyExtensions(local, incoming) {
 	const fields = Object.entries(incoming).filter(([key]) => !historyFields.has(key));
 	for (const [key] of fields) if (Object.hasOwn(local, key) && !equalJSONFields(local, key, incoming)) throw fail('notes_history_conflict', 'Both histories have different kept metadata.');
 	return fields;
+}
+
+const filesById = new WeakMap();
+function fileOfId(current, id) {
+	let files = filesById.get(current);
+	if (!files) {
+		files = new Map();
+		for (const [name, entry] of Object.entries(current.index.notes)) if (!files.has(entry.id)) files.set(entry.id, name);
+		filesById.set(current, files);
+	}
+	return files.get(id);
 }
 
 export function androidBackupSource(call, restored) {
@@ -49,7 +58,7 @@ export function androidBackupSource(call, restored) {
 			throw fail('android_backup_invalid', 'The Android backup has an invalid or repeated file. Its files were kept.');
 		rows.set(row.name, Object.freeze({...row})); folded.add(row.name.normalize('NFC').toLowerCase());
 	}
-	for (const row of manifest.omitted) if (!mediaFile.test(row?.name) || rows.has(row.name) || !Number.isSafeInteger(row.size) || row.size < 0)
+	for (const row of manifest.omitted) if (!isStoredFile(row?.name) || rows.has(row.name) || !Number.isSafeInteger(row.size) || row.size < 0)
 		throw fail('android_backup_invalid', 'Android omitted required note or history data. Its files were kept.');
 	const metadata = new Map();
 	if (Number.isSafeInteger(restored.manifestSize) && restored.manifestSize > 0) metadata.set('android-backup/manifest.json', {name: '.rapier-android-manifest.json', size: restored.manifestSize, digest: manifestDigest});
@@ -113,15 +122,16 @@ async function joinedHistory(local, incoming, ledger, {file, entry, now}) {
 	return {manifest: next, writes: recorded.writes.filter(row => row.immutable), changed: true};
 }
 
+const foldName = name => name.normalize('NFC').toLowerCase();
 function availableName(wanted, names, suffix = ' restored') {
-	const taken = new Set(names.map(name => name.normalize('NFC').toLowerCase()));
-	if (!taken.has(wanted.normalize('NFC').toLowerCase())) return wanted;
+	const taken = names instanceof Set ? names : new Set(names.map(foldName));
+	if (!taken.has(foldName(wanted))) return wanted;
 	const dot = wanted.lastIndexOf('.'), split = dot > 0 && wanted.length - dot <= 24 ? dot : wanted.length, stem = wanted.slice(0, split), ext = wanted.slice(split);
 	for (let n = 1; ; n++) {
 		const tail = suffix + (n === 1 ? '' : ' ' + n) + ext;
 		let root = stem;
 		while (exactBytes(root + tail).length > 240) root = Array.from(root).slice(0, -1).join('');
-		const name = root + tail; if (!taken.has(name.normalize('NFC').toLowerCase())) return name;
+		const name = root + tail; if (!taken.has(foldName(name))) return name;
 	}
 }
 
@@ -167,8 +177,7 @@ async function inspectSource(source) {
 	const references = (file, manifest) => {
 		if (isCodeFile(file)) return;
 		for (const {text} of canonicalSources(manifest)) {
-			for (const row of attachmentsOf(text)) referenced.add('attachments/' + row.name);
-			for (const row of recordingsOf(text)) referenced.add('audio/' + row.name);
+			for (const path of filePaths(text, file, path => source.rows.has(path))) if (source.rows.has(path) || expectsFile(file, path)) referenced.add(path);
 			for (const link of scanLinks(text)) if (link.dest && !/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(link.dest)) links.push({from: file, link});
 		}
 	};
@@ -203,7 +212,7 @@ async function inspectSource(source) {
 
 async function assertNoteBindings(current, incoming, source, store, stamp) {
 	if (!incoming.bindings.length && !current.files.length) return;
-	const occupied = current.files.slice(), destinations = new Map(), aliases = new Map(), localLinks = [], identities = new Map(Object.entries(current.index.notes).map(([file, entry]) => [file, entry.id]));
+	const occupied = new Set(current.files), takenNames = new Set(current.files.map(foldName)), destinations = new Map(), aliases = new Map(), localLinks = [], identities = new Map(Object.entries(current.index.notes).map(([file, entry]) => [file, entry.id]));
 	const localHistory = async (file, id) => {
 		if (!file) return null;
 		const history = await store.read('history/' + manifestName(id)), bytes = await store.read(file), entry = clone(current.index.notes[file]);
@@ -228,23 +237,24 @@ async function assertNoteBindings(current, incoming, source, store, stamp) {
 		ordinal++;
 		const copyId = 'android-' + source.manifestDigest.slice(0, 32) + ':' + ordinal;
 		const saved = incoming.normalized.get(original)?.manifest || parseManifest(await source.read('history/' + manifestName(entry.id)), {noteId: entry.id, now: 0});
-		let id = entry.id, file = Object.keys(current.index.notes).find(name => current.index.notes[name].id === id), ledger = saved.canonical;
-		if (!file && await store.read('history/' + manifestName(id)) != null) { id = copyId; file = Object.keys(current.index.notes).find(name => current.index.notes[name].id === id); }
+		let id = entry.id, file = fileOfId(current, id), ledger = saved.canonical;
+		if (!file && await store.read('history/' + manifestName(id)) != null) { id = copyId; file = fileOfId(current, id); }
 		const local = await localHistory(file, id);
 		if (local) {
 			try { historyExtensions(local, saved); ledger = joinCanonical(local.canonical, saved.canonical); }
 			catch (error) {
 				if (error.code !== 'notes_history_conflict') throw error;
-				id = copyId; file = Object.keys(current.index.notes).find(name => current.index.notes[name].id === id);
+				id = copyId; file = fileOfId(current, id);
 				const copied = await localHistory(file, id); ledger = copied ? joinCanonical(copied.canonical, saved.canonical) : saved.canonical;
 			}
 		}
-		file ||= availableName(original, occupied);
-		if (!occupied.includes(file)) occupied.push(file);
+		file ||= availableName(original, takenNames);
+		occupied.add(file);
+		takenNames.add(foldName(file));
 		destinations.set(original, {file, id}); identities.set(file, id);
 		aliases.set(file, isCodeFile(file) ? [] : aliasesOf(readLedger(ledger).text));
 	}
-	const files = new Set(occupied);
+	const files = occupied;
 	for (const {from, link, target} of incoming.bindings) {
 		const expected = destinations.get(target), resolved = resolveLink(link, {from: destinations.get(from)?.file || from, files, aliases});
 		if (!expected || resolved.file !== expected.file || identities.get(resolved.file) !== expected.id) throw fail('android_backup_conflict',
@@ -270,13 +280,13 @@ async function restoreAndroidSnapshot(folder, source, {now = Date.now} = {}) {
 		const fresh = current.files.length === 0 && equal(inheritJSON(localMetadata, current.index), emptyIndex());
 		const support = [], targets = new Map([...source.rows].map(([name, row]) => [name, row.digest]));
 		for (const row of source.rows.values()) {
-			if (!mediaFile.test(row.name) && !immutableFile.test(row.name) && !isImportReceiptFile(row.name)) continue;
+			if (!isStoredFile(row.name) && !immutableFile.test(row.name) && !isImportReceiptFile(row.name)) continue;
 			const held = await storedFileDigest(store, row.name);
 			if (held === row.digest) continue;
 			let target = row.name;
 			if (held !== null) {
-				if (!mediaFile.test(row.name) || incoming.referenced.has(row.name)) throw fail('android_backup_conflict', 'Android kept a restored backup with a different file named ' + row.name + '. Export both copies before resolving this file.');
-				const slash = row.name.indexOf('/'), prefix = row.name.slice(0, slash), wanted = row.name.slice(slash + 1);
+				if (!isStoredFile(row.name) || incoming.referenced.has(row.name)) throw fail('android_backup_conflict', 'Android kept a restored backup with a different file named ' + row.name + '. Export both copies before resolving this file.');
+				const slash = row.name.lastIndexOf('/'), prefix = row.name.slice(0, slash), wanted = row.name.slice(slash + 1);
 				const occupied = [wanted];
 				for (;;) {
 					const name = availableName(wanted, occupied, ' restored ' + source.manifestDigest.slice(0, 8)); target = prefix + '/' + name;
@@ -314,33 +324,62 @@ async function restoreAndroidSnapshot(folder, source, {now = Date.now} = {}) {
 			return captured.manifest;
 		};
 		const consumed = new Set();
+		let batch = [], takenFor = null, takenNames = null;
+		const currentTaken = () => {
+			if (takenFor !== current) {
+				takenFor = current;
+				takenNames = new Set(current.files.map(foldName));
+				for (const row of batch) takenNames.add(foldName(row.file));
+			}
+			return takenNames;
+		};
+		const flush = async () => {
+			if (!batch.length) return;
+			const rows = batch; batch = []; takenFor = null; takenNames = null;
+			const writes = [], named = new Set();
+			for (const row of rows) for (const write of row.writes) {
+				if (named.has(write.file)) { if (write.immutable) continue; throw fail('android_backup_conflict', 'A restored file is named twice: ' + write.file); }
+				named.add(write.file); const {immutable, ...plain} = write; writes.push(plain);
+			}
+			current = await lease.transact(({index}) => {
+				for (const row of rows) {
+					index.notes[row.file] = row.entry;
+					if (row.entry.category) index = addSection(index, row.entry.category);
+				}
+				return {kind: 'android-restore', index, writes, canonical: rows.map(row => row.proof)};
+			});
+		};
+		const BATCH_NOTES = 64, BATCH_BYTES = 4 * 1024 * 1024;
+		let batchBytes = 0;
 		let ordinal = 0;
 		for (const [original, entry] of Object.entries(incoming.index.notes)) {
 			ordinal++;
 			const captured = incoming.normalized.get(original), body = await source.read(original), historyPath = 'history/' + manifestName(entry.id), historyBytes = captured?.historyBytes || await source.read(historyPath);
 			consumed.add(historyPath);
 			const saved = parseManifest(historyBytes, {noteId: entry.id, now: 0});
-			let file = Object.keys(current.index.notes).find(name => current.index.notes[name].id === entry.id), id = entry.id, incomingHistory = saved, bytes = body, manifest = saved, ledger = saved.canonical, historyWrites = captured?.writes || [];
+			let file = fileOfId(current, entry.id), id = entry.id, incomingHistory = saved, bytes = body, manifest = saved, ledger = saved.canonical, historyWrites = captured?.writes || [];
 			if (!file && await store.read(historyPath) != null) {
 				id = 'android-' + source.manifestDigest.slice(0, 32) + ':' + ordinal;
-				file = Object.keys(current.index.notes).find(name => current.index.notes[name].id === id);
+				file = fileOfId(current, id);
 				incomingHistory = rekeyManifest(historyBytes, {from: entry.id, to: id, now: 0}).manifest;
 			}
+			if (file) await flush();
 			let local = await localHistory(file, id);
 			if (local) {
 				try { historyExtensions(local, incomingHistory); ledger = joinCanonical(local.canonical, incomingHistory.canonical); }
 				catch (error) {
 					if (error.code !== 'notes_history_conflict') throw error;
 					id = 'android-' + source.manifestDigest.slice(0, 32) + ':' + ordinal;
-					file = Object.keys(current.index.notes).find(name => current.index.notes[name].id === id);
+					file = fileOfId(current, id);
 					incomingHistory = rekeyManifest(historyBytes, {from: entry.id, to: id, now: 0}).manifest;
 					local = await localHistory(file, id);
 					ledger = local ? joinCanonical(local.canonical, incomingHistory.canonical) : incomingHistory.canonical;
 					copied++;
 				}
 			}
+			if (local) await flush();
 			if (!file) {
-				file = availableName(original, current.files);
+				file = availableName(original, currentTaken());
 				if (await store.read('history/' + manifestName(id)) != null) throw fail('android_backup_conflict', 'A restored history identity is already occupied. Both copies were kept.');
 			}
 			const retained = current.index.notes[file], heldEntry = clone(retained || entry), nextEntry = inheritJSON({...heldEntry, id, canonicalHistory: ledger.sha256}, heldEntry);
@@ -354,7 +393,17 @@ async function restoreAndroidSnapshot(folder, source, {now = Date.now} = {}) {
 			nextEntry.revision = 'sha256:' + await sha256(bytes);
 			const path = 'history/' + manifestName(id), previous = await store.read(path), manifestBytes = id === entry.id && manifest === saved ? historyBytes : exactBytes(serializeManifest(manifest));
 			const writes = [{file, bytes, ...(retained ? {expectedDigest: await storedFileDigest(store, file)} : {createOnly: true})}];
-			writes.push(...await immutableWrites(store, historyWrites));
+			const immutable = await immutableWrites(store, historyWrites);
+			if (!retained && !local) {
+				batch.push({file, entry: nextEntry, proof: {file, id, history: path, ledger: ledger.sha256},
+					writes: [...writes, ...immutable.map(row => ({...row, immutable: true})), {file: path, bytes: manifestBytes, expectedDigest: previous == null ? null : await sha256(previous)}]});
+				currentTaken().add(foldName(file));
+				batchBytes += bytes.length + manifestBytes.length;
+				if (batch.length >= BATCH_NOTES || batchBytes >= BATCH_BYTES) { await flush(); batchBytes = 0; }
+				continue;
+			}
+			await flush(); batchBytes = 0;
+			writes.push(...immutable);
 			writes.push({file: path, bytes: manifestBytes, expectedDigest: previous == null ? null : await sha256(previous)});
 			current = await lease.transact(({index}) => {
 				index.notes[file] = nextEntry;
@@ -362,6 +411,7 @@ async function restoreAndroidSnapshot(folder, source, {now = Date.now} = {}) {
 				return {kind: 'android-restore', index, writes, canonical: [{file, id, history: path, ledger: ledger.sha256}]};
 			});
 		}
+		await flush();
 		for (const row of source.rows.values()) if (row.name.startsWith('history/manifests/') && !consumed.has(row.name)) {
 			const bytes = await source.read(row.name), old = await storedFileDigest(store, row.name);
 			if (old === row.digest) continue;

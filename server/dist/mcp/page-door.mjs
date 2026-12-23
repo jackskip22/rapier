@@ -5,6 +5,7 @@ import {createCommitFence} from '../agent/commit-fence.mjs';
 import {sha256} from '../kit/ledger/hash.mjs';
 import {LiveSessions} from './live-session.mjs';
 import {jsonRecord} from './json-record.mjs';
+import {nameForCall} from '../agent/agent-names.mjs';
 import {viewChanged, sourceHash, boundedDiff, CUSTODY_LIMITS} from './custody-wire.mjs';
 import {recoveryFrame} from './custody-recovery.mjs';
 
@@ -76,6 +77,7 @@ export class PageDoor {
     this.pending = Promise.resolve();
     this.live = new LiveSessions(this);
     this.agentCall = null;
+    this.agentNames = {};
     this.sourceDigest = null;
     this.inFlightCount = Number.isSafeInteger(handover.head.inFlight) ? handover.head.inFlight : 0;
   }
@@ -182,7 +184,10 @@ export class PageDoor {
       const changed = viewChanged(before, next) || this.inFlightCount !== collaboration.agentPresence.inFlight;
       this.inFlightCount = collaboration.agentPresence.inFlight;
       const head = {...this.head, version: this.head.version + (changed ? 1 : 0)};
-      const calledBy = typeof args.agent === 'string' && args.agent.trim() ? args.agent.trim().slice(0, 24) : typeof caller.hostAgent === 'string' ? caller.hostAgent.slice(0, 24) : '';
+      const shown = typeof caller.hostAgent === 'string' ? caller.hostAgent.trim().slice(0, 24) : '';
+      const called = shown ? {name: shown, named: true, held: this.agentNames} : nameForCall({given: args.agent, held: this.agentNames});
+      this.agentNames = called.held;
+      const calledBy = called.named ? called.name : '';
       this.agentCall = {id: caller.requestId, at: this.clock(), operation, ...(calledBy ? {name: calledBy} : {})};
       const nextJournal = kernel.invocationJournal({readonly: true});
       live.observe(next, nextJournal, {...caller, ...(args.agent ? {agent: args.agent} : {})}, value);

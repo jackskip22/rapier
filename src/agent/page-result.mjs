@@ -108,7 +108,8 @@ export function modelReply(name, result, {notesVersions = false} = {}) {
   }
   for (const key of ['matches', 'outline', 'candidates']) if (Array.isArray(reply[key])) {
     const rows = reply[key]; reply[key] = rows.length;
-    if (rows.length && typeof reply.text !== 'string') reply.text = rows.map(row => row.line + ': ' + row.text).join('\n');
+    if (rows.length && typeof reply.text !== 'string') reply.text = rows.map(row => typeof row.text === 'string' || row.matched === undefined ? row.line + ': ' + row.text
+      : String(row.matched).replace(/\s+/g, ' ').slice(0, 100) + ' [chars ' + row.start + '-' + row.end + (row.handle ? ', handle ' + row.handle : '') + ']').join('\n');
   }
   return reply;
 }

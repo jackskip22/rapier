@@ -35,6 +35,9 @@ export function createParagraphFitter() {
       const base = lines.length, classes = Math.max(1, measures.length - base + 1);
       const ceiling = widest + Math.max(0, left) + Math.max(0, right) + Math.max(0, -indent);
       const lastIndex = points.length - 1;
+      const usable = (cut, word) => !cut.rescue || words[word].unsplit > ceiling + .02;
+      const breakable = word => words[word].breaks.some(cut => usable(cut, word));
+      if (words.some((word, index) => word.width > ceiling + .02 && !breakable(index))) return null;
       let smallest = Infinity;
       for (let index = 0; index < words.length - 1; index++) smallest = Math.min(smallest, words[index].gap?.width || 0);
       let natural = prefix[words.length] - prefix[0];
@@ -48,7 +51,7 @@ export function createParagraphFitter() {
       const overflow = natural + delta * count - target;
       const cost = 1 + 100 * Math.max(0, overflow / target) ** 2;
       if (Number.isFinite(natural) && target > 0 && cost < 2 && minimum[words.length - 1] - minimum[Math.min(words.length - 1, 1)] <= ceiling + .02 &&
-          !(overflow > .02 && (count || words.at(-1).breaks.length))) {
+          !(overflow > .02 && (count || breakable(words.length - 1)))) {
         lines.push({start: points[0].next, end: points[lastIndex].end, next: points[lastIndex].next, kind: 'end', glyph: '',
           wordSpacing: delta, letterSpacing: 0, opening, closing, firstWord: 0, lastWord: words.length - 1, segment: segmentIndex});
         totalCost += cost; work++; continue;
@@ -65,6 +68,7 @@ export function createParagraphFitter() {
         const end = points[endIndex], final = end.kind === 'end', lastWord = end.cut ? end.word : end.word - 1;
         const discretionary = end.kind === 'soft' || end.kind === 'auto';
         if (end.cut && end.word === words.length - 1 && (end.kind === 'auto' || endIndex > lastPlain)) continue;
+        if (end.cut && !usable(end.cut, end.word)) continue;
         let smallest = Infinity, minWord = lastWord;
         for (let startIndex = endIndex - 1; startIndex >= 0; startIndex--) {
           if (++visited % 1024 === 0) yield null;
@@ -73,6 +77,7 @@ export function createParagraphFitter() {
           if (minimum[lastWord] - minimum[Math.min(lastWord, start.word + 1)] > ceiling + .02) break;
           while (minWord > start.word) smallest = Math.min(smallest, words[--minWord].gap?.width || 0);
           if (final && (start.kind === 'soft' || start.kind === 'auto')) continue;
+          if (start.cut && !usable(start.cut, start.word)) continue;
           if (start.cut && end.cut && start.word === end.word && (start.kind === 'auto' || end.kind === 'auto')) continue;
           let any = 0;
           for (let lineClass = 0; lineClass < classes; lineClass++) any |= reachable[startIndex * classes + lineClass];
@@ -115,7 +120,7 @@ export function createParagraphFitter() {
             const remaining = target - natural - letters * characters;
             const delta = !count ? 0 : Math.max(-smallest * shrink, Math.min(final ? 0 : smallest * stretch, remaining / count));
             const overflow = natural + letters * characters + delta * count - target;
-            if (overflow > .02 && (count || start.cut || end.cut || words[lastWord].breaks.length)) continue;
+            if (overflow > .02 && (count || start.cut || end.cut || breakable(lastWord))) continue;
             const residual = Math.max(0, remaining - delta * count);
             const ratio = gapWidth > 0 ? delta * count / gapWidth : 0;
             const fitness = final ? 1 : ratio < -.075 ? 0 : ratio <= .2 ? 1 : ratio <= .5 ? 2 : 3;

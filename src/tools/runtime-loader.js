@@ -578,9 +578,10 @@ async function _rapierShowFirstEarly(fonts) {
   let view;
   try { view = JSON.parse(early.getAttribute('data-rapier-presentation') || ''); } catch (_) { return false; }
   if (!view?.light || !view.dark || typeof view.mark !== 'string' && typeof view.part !== 'string') return false;
-  if (typeof view.gpu === 'boolean' && view.gpu !== !!navigator.gpu) return false;
-  if (Array.isArray(view.viewport) && (view.viewport[0] !== innerWidth || view.viewport[1] !== innerHeight)) return false;
-  if (typeof view.reach === 'number' && innerWidth > view.reach) return false;
+  if (typeof view.gpu === 'boolean' && view.gpu !== !!navigator.gpu ||
+      Array.isArray(view.viewport) && (view.viewport[0] !== innerWidth || view.viewport[1] !== innerHeight) ||
+      typeof view.reach === 'number' && innerWidth > view.reach)
+    return _rapierShowFirstPaint(fonts);
   const theme = view[document.documentElement.classList.contains('rapier-boot-light') ? 'light' : 'dark'];
   const apply = (element, attributes) => {
     for (const [name, value] of Object.entries(attributes || {})) {

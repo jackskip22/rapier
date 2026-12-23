@@ -558,8 +558,10 @@ export function linkRemovalEnd(text, link) {
 	return ['a', 'audio', 'video'].includes(tag.name) ? removalEnds.get(tag.start) ?? null : tag.end;
 }
 
+let scannedText = null, scannedLinks = null;
 export function scanLinks(text) {
 	const s = String(text ?? '');
+	if (s === scannedText) return scannedLinks.slice();
 	if (s.indexOf('[') < 0 && s.indexOf('<') < 0) return [];
 	const start = frontMatterEnd(s);
 	if (s.indexOf('[', start) < 0 && s.indexOf('<', start) < 0) return [];
@@ -604,7 +606,8 @@ export function scanLinks(text) {
 		out.push(linkObj(def.start, def.end, 'reference', def.label, def.dest, def.destStart, def.destEnd, def.anchor, '', {unresolvedDecode: def.unresolvedDecode}));
 	}
 	out.sort((a, b) => a.start - b.start || a.end - b.end);
-	return out;
+	if (s.length <= 65536) { scannedText = s; scannedLinks = out; }
+	return out.slice();
 }
 
 export function linkDest(file, anchor = '') {
@@ -787,21 +790,66 @@ function unique(arr) {
 
 export function resolveLink(link, context = {}) { return resolveLinkWithNames(link, context); }
 
+const linkLookups = new WeakMap();
+function addLookupFile(lookup, file, names) {
+	const key = file.toLowerCase(), values = lookup.folded.get(key);
+	if (values) values.push(file); else lookup.folded.set(key, [file]);
+	for (let slash = key.indexOf('/'); slash >= 0; slash = key.indexOf('/', slash + 1)) {
+		const suffix = key.slice(slash + 1), rows = lookup.tails.get(suffix);
+		if (rows) rows.push(file); else lookup.tails.set(suffix, [file]);
+	}
+	const seen = new Set();
+	for (const name of names || []) {
+		const alias = name.normalize('NFC').toLowerCase();
+		if (seen.has(alias)) continue;
+		seen.add(alias);
+		const rows = lookup.named.get(alias);
+		if (rows) rows.push(file); else lookup.named.set(alias, [file]);
+	}
+}
+function removeLookupFile(lookup, file, names) {
+	const drop = (map, key) => {
+		const rows = map.get(key);
+		if (!rows) return;
+		const next = rows.filter(item => item !== file);
+		if (next.length) map.set(key, next); else map.delete(key);
+	};
+	const key = file.toLowerCase();
+	drop(lookup.folded, key);
+	for (let slash = key.indexOf('/'); slash >= 0; slash = key.indexOf('/', slash + 1)) drop(lookup.tails, key.slice(slash + 1));
+	for (const name of names || []) drop(lookup.named, name.normalize('NFC').toLowerCase());
+}
 function resolutionNames(files, aliases) {
-	const folded = new Map(), named = new Map(), tails = new Map();
-	for (const file of files) {
-		const key = file.toLowerCase(), values = folded.get(key) || []; values.push(file); folded.set(key, values);
-		let slash = key.indexOf('/');
-		while (slash >= 0) {
-			const suffix = key.slice(slash + 1), rows = tails.get(suffix) || [];
-			rows.push(file); tails.set(suffix, rows);
-			slash = key.indexOf('/', slash + 1);
+	const lookup = {folded: new Map(), named: new Map(), tails: new Map()};
+	const aliasMap = aliases instanceof Map ? aliases : new Map(aliases || []);
+	for (const file of files) addLookupFile(lookup, file, aliasMap.get(file));
+	return lookup;
+}
+function indexLookup(index) {
+	let lookup = linkLookups.get(index);
+	if (!lookup) { lookup = resolutionNames(index.files, index.aliases); linkLookups.set(index, lookup); }
+	return lookup;
+}
+function previewLookup(base, file, hadFile, oldNames, names) {
+	const folded = new Map(), tails = new Map(), named = new Map();
+	const touch = (src, dst, key) => { if (!dst.has(key)) dst.set(key, (src.get(key) || []).filter(item => item !== file)); return dst.get(key); };
+	const key = file.toLowerCase();
+	if (hadFile) {
+		touch(base.folded, folded, key);
+		for (let slash = key.indexOf('/'); slash >= 0; slash = key.indexOf('/', slash + 1)) touch(base.tails, tails, key.slice(slash + 1));
+		for (const name of oldNames) touch(base.named, named, name.normalize('NFC').toLowerCase());
+	}
+	if (names) {
+		touch(base.folded, folded, key).push(file);
+		for (let slash = key.indexOf('/'); slash >= 0; slash = key.indexOf('/', slash + 1)) touch(base.tails, tails, key.slice(slash + 1)).push(file);
+		const seen = new Set();
+		for (const name of names) {
+			const alias = name.normalize('NFC').toLowerCase();
+			if (!seen.has(alias)) { seen.add(alias); touch(base.named, named, alias).push(file); }
 		}
 	}
-	for (const [file, names] of aliases || []) if (files.has(file)) for (const key of new Set(names.map(name => name.normalize('NFC').toLowerCase()))) {
-		const values = named.get(key) || []; values.push(file); named.set(key, values);
-	}
-	return {folded, named, tails};
+	const view = (src, dst) => ({get: k => dst.has(k) ? dst.get(k) : src.get(k)});
+	return {folded: view(base.folded, folded), tails: view(base.tails, tails), named: view(base.named, named)};
 }
 
 function resolveLinkWithNames(link, {from, files, sourceFiles = false, aliases} = {}, names = null) {
@@ -819,7 +867,7 @@ function resolveLinkWithNames(link, {from, files, sourceFiles = false, aliases} 
 	const path = joined.path;
 	const asset = ASSET_EXT.test(path) && !/\.md$/i.test(path);
 	if (asset && !sourceFiles) return {unresolved: 'notNote'};
-	const list = files instanceof Set ? files : new Set(files || []);
+	const list = files instanceof Set || typeof files?.has === 'function' ? files : new Set(files || []);
 	const wiki = link.kind === 'wikilink' || link.kind === 'embed';
 	const named = wiki || (link.kind === 'inline' || link.kind === 'reference') && !link.image;
 	const vaultPath = () => {
@@ -950,7 +998,9 @@ export function buildLinkIndex(texts) {
 			if (L.resolved && L.resolved.file) pushIn(inn, L.resolved.file, {from: file, start: L.start, end: L.end});
 		}
 	}
-	return {out, in: inn, files, aliases};
+	const result = {out, in: inn, files, aliases};
+	linkLookups.set(result, names);
+	return result;
 }
 
 function installLinks(out, inn, from, links) {
@@ -1022,21 +1072,24 @@ export function* stageLinkIndex(index) {
 		out.set(from, resolved);
 		if (++work % 64 === 0) { yield; check(); }
 	}
-	check(); return {out, in: inn, files, aliases};
+	check(); const result = {out, in: inn, files, aliases}; linkLookups.set(result, {folded, named, tails}); return result;
 }
 
 export function* stageLinkNote(index, {file, projection, stream = false} = {}) {
 	const revision = linkRevisions.get(index) || 0;
 	const check = () => { if ((linkRevisions.get(index) || 0) !== revision) throw new Error('link_index_changed'); };
-	const names = projection ? projection.aliases : [], before = index.aliases.get(file) || [];
-	const changedNames = projection === null || !index.files.has(file) || names.length !== before.length || names.some((name, i) => name !== before[i]);
+	const hadFile = index.files.has(file), names = projection ? projection.aliases : [], before = index.aliases.get(file) || [];
+	const changedNames = projection === null || !hadFile || names.length !== before.length || names.some((name, i) => name !== before[i]);
 	let rows = null;
 	if (projection) {
-		const files = new Set(index.files).add(file), aliases = new Map(index.aliases).set(file, names), lookup = resolutionNames(files, aliases);
 		rows = [];
-		for (const link of projection.out) {
-			rows.push({...link, resolved: resolveLinkWithNames(link, {from: file, files, aliases}, lookup)});
-			if (rows.length % 64 === 0) { yield; check(); }
+		if (projection.out.length) {
+			const base = indexLookup(index), lookup = changedNames ? previewLookup(base, file, hadFile, before, names) : base;
+			const view = changedNames ? {has: name => name === file || index.files.has(name)} : index.files;
+			for (const link of projection.out) {
+				rows.push({...link, resolved: resolveLinkWithNames(link, {from: file, files: view, aliases: index.aliases}, lookup)});
+				if (rows.length % 64 === 0) { yield; check(); }
+			}
 		}
 	}
 	check();
@@ -1044,24 +1097,40 @@ export function* stageLinkNote(index, {file, projection, stream = false} = {}) {
 	if (projection === null) { files.delete(file); aliases.delete(file); }
 	else { files.add(file); aliases.set(file, names); }
 	installLinks(out, inn, file, rows);
-	if (stream) linkRevisions.set(index, revision + 1);
+	if (stream) {
+		if (changedNames && linkLookups.has(index)) {
+			const cached = linkLookups.get(index);
+			if (hadFile) removeLookupFile(cached, file, before);
+			if (projection !== null) addLookupFile(cached, file, names);
+		}
+		linkRevisions.set(index, revision + 1);
+	}
 	return {index: stream ? index : {out, in: inn, files, aliases}, changedNames};
 }
 
 function installLinkProjection(index, file, projection, stream) {
 	const out = stream ? index.out : new Map(index.out), inn = stream ? index.in : new Map(index.in), files = stream ? index.files : new Set(index.files), aliases = stream ? index.aliases : new Map(index.aliases);
-	const names = projection?.aliases || [], before = aliases.get(file) || [];
-	const changedNames = projection == null || !files.has(file) || names.length !== before.length || names.some((name, i) => name !== before[i]);
+	const hadFile = files.has(file), names = projection?.aliases || [], before = aliases.get(file) || [];
+	const changedNames = projection == null || !hadFile || names.length !== before.length || names.some((name, i) => name !== before[i]);
 	if (projection == null) { files.delete(file); aliases.delete(file); }
 	else { files.add(file); aliases.set(file, names); }
-	installLinks(out, inn, file, projection == null ? null : projection.out.map(L => ({...L, resolved: resolveLink(L, {from: file, files, aliases})})));
-	const resolution = changedNames && !stream ? resolutionNames(files, aliases) : null;
+	if (stream && changedNames && linkLookups.has(index)) {
+		const cached = linkLookups.get(index);
+		if (hadFile) removeLookupFile(cached, file, before);
+		if (projection != null) addLookupFile(cached, file, names);
+	}
+	const lookup = stream ? (projection?.out.length ? indexLookup(index) : null) : (!changedNames ? indexLookup(index) : resolutionNames(files, aliases));
+	installLinks(out, inn, file, projection == null ? null : projection.out.map(L => ({...L, resolved: resolveLinkWithNames(L, {from: file, files, aliases}, lookup)})));
+	const resolution = changedNames && !stream ? lookup : null;
 	if (resolution) for (const [other, links] of out) {
 		if (other === file) continue;
 		const next = resolvedLinks(links, other, files, aliases, resolution);
 		if (next) installLinks(out, inn, other, next);
 	}
-	return stream ? index : {out, in: inn, files, aliases};
+	if (stream) return index;
+	const result = {out, in: inn, files, aliases};
+	if (lookup) linkLookups.set(result, lookup);
+	return result;
 }
 
 export function hydrateLinkIndex(index, reuse, {stream = false, pending = new Set()} = {}) {
@@ -1077,6 +1146,7 @@ export function hydrateLinkIndex(index, reuse, {stream = false, pending = new Se
 export function resolveLinkIndex(index) {
 	linkRevisions.set(index, (linkRevisions.get(index) || 0) + 1);
 	const {out, in: inn, files, aliases} = index, names = resolutionNames(files, aliases);
+	linkLookups.set(index, names);
 	for (const [from, links] of out) {
 		const next = resolvedLinks(links, from, files, aliases, names);
 		if (next) installLinks(out, inn, from, next);

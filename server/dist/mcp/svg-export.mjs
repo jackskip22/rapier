@@ -175,9 +175,7 @@ export async function exportSvgFromMarkdown({text, source, selectionText, filena
   } else if (parsed.mime === 'image/jpeg') {
     decoded = await decodeJpegBytes(parsed.bytes, {signal});
   } else if (parsed.mime === 'image/jxl') {
-    let binary = '';
-    for (let at = 0; at < parsed.bytes.length; at += 16384) binary += String.fromCharCode(...parsed.bytes.subarray(at, at + 16384));
-    decoded = await decodePaintRaster('data:image/jxl;base64,' + btoa(binary), {signal}).catch(() => null);
+    decoded = await decodePaintRaster(parsed.bytes, {signal}).catch(() => null);
   }
   signal?.throwIfAborted();
   if (!decoded || !(decoded.width > 0 && decoded.height > 0) || decoded.width * decoded.height > SVG_EXPORT_LIMITS.pixels || !decoded.data) {

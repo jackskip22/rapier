@@ -1825,7 +1825,9 @@ function readerPlugin(key, label, noun) {
 			this.status = detail?.status || this.status;
 			this.error = detail?.error || null;
 			if (this.installed()) readerCloseDialog($(key + '-plugin-overlay'));
+			if (this.status === 'error' && !$(key + '-plugin-overlay')) readerEnsurePop(key);
 			this.render();
+			if (this.status === 'error' && !this.together) readerOpenDialog($(key + '-plugin-overlay'));
 			readerRenderSettings();
 			if (!before && this.installed() && reader.loaded) void readerRenderDocument();
 		},

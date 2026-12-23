@@ -39,8 +39,7 @@ async function* paths(store) {
 		scratch = await deleteIdleScratch(parseIndex(new TextDecoder('utf-8', {fatal: true}).decode(bytes)), top, name => recoveryBytes(store, name));
 	}
 	for (const name of top) if (!temporary(name) && !scratch.has(name)) yield name;
-	for (const name of await store.attachmentNames()) if (!temporary(name)) yield 'attachments/' + name;
-	for (const name of await store.audioNames()) if (!temporary(name)) yield 'audio/' + name;
+	for (const path of await store.fileNames()) if (!temporary(path.slice(path.lastIndexOf('/') + 1))) yield path;
 	for (const sub of ['manifests', 'texts', 'blobs']) {
 		for (const name of await store.historyNames(sub)) if (!temporary(name)) yield 'history/' + sub + '/' + name;
 	}

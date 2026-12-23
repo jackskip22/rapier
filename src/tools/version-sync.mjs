@@ -15,12 +15,15 @@ export const VERSIONED_FILES = ['.claude-plugin/plugin.json', 'packages/rapier-e
 	'images/jxl/public/skills/rapier-jxl-photography/SKILL.md', 'images/jxl/public/skills/rapier-jxl-single-file-app/SKILL.md'];
 export const ROUTE_FILES = ['draw/draw.js', 'editor/composer.js', 'shell/parts.js', 'shell/plugin-loader.js', 'interchange/pdf-plugin.js',
 	'shell/font-subset-resources.json', 'shell/mermaid-resources.json', 'images/ocr.mjs'];
+export const namesItself = (text, name, version = VERSION) => text.replaceAll(name + '@' + PUBLISHED_NPM_VERSIONS[name], name + '@' + version);
 const ROUTE = /(https:\/\/cdn\.jsdelivr\.net\/gh\/jackskip22\/rapier-plugins@)([^/'"\s]+)/g;
 
 const EMBED_README_HEAD = `Put Rapier's Markdown editor or reader in your web app, each one offline HTML file.
 
 Try the embedded editor at [rapier.website/embed](https://rapier.website/embed).
 Install: \`npm install rapier-embed@${PUBLISHED_NPM_VERSIONS['rapier-embed']}\`.
+
+The helper is MIT. Framing an unmodified \`rapier.html\` or reader in an iframe does not make your page a derivative work of it.
 
 `;
 
@@ -98,7 +101,12 @@ export async function syncVersion({check = false, absent = 'refuse', root = ROOT
 }
 
 export const perthDate = (now = new Date()) => new Intl.DateTimeFormat('en-CA', {timeZone: 'Australia/Perth', year: 'numeric', month: '2-digit', day: '2-digit'}).format(now);
-export async function bumpVersion(next, {root = ROOT, now = new Date(), date = perthDate(now), current = VERSION} = {}) {
+const onNpm = async name => {
+	const response = await fetch('https://registry.npmjs.org/' + name + '/latest', {signal: AbortSignal.timeout(20000)});
+	if (!response.ok) throw new Error('npm answered ' + response.status + ' for ' + name);
+	return (await response.json()).version;
+};
+export async function bumpVersion(next, {root = ROOT, now = new Date(), date = perthDate(now), current = VERSION, published = onNpm} = {}) {
 	if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(next)) throw new Error('--bump wants a version like 1.3.7, not "' + next + '"');
 	if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('--date wants YYYY-MM-DD, not "' + date + '"');
 	const ordered = value => value.split('.').map(Number), before = ordered(current), after = ordered(next);
@@ -111,6 +119,13 @@ export async function bumpVersion(next, {root = ROOT, now = new Date(), date = p
 		if (bumped === versionText) throw new Error('version.mjs has no canonical "export const VERSION" line to write');
 		await writeFile(versionPath, bumped); written.push('version.mjs');
 	}
+	let unread = null;
+	try {
+		const versions = await Promise.all(Object.keys(PUBLISHED_NPM_VERSIONS).map(async name => [name, await published(name)]));
+		const before = await readFile(versionPath, 'utf8');
+		const after = versions.reduce((text, [name, version]) => text.replace(new RegExp("^(  '" + name + "': ')[^']*(',)$", 'm'), (_, open, close) => open + version + close), before);
+		if (after !== before) { await writeFile(versionPath, after); if (!written.includes('version.mjs')) written.push('version.mjs'); }
+	} catch (error) { unread = error.message; }
 	const changelogPath = resolve(root, 'CHANGELOG.md'), changelog = await readFile(changelogPath, 'utf8');
 	if (!changelog.split('\n').some(line => line === '## ' + next || line.startsWith('## ' + next + ' '))) {
 		const top = /^## (\d+\.\d+\.\d+)(?: |$)/m.exec(changelog)?.[1];
@@ -123,7 +138,7 @@ export async function bumpVersion(next, {root = ROOT, now = new Date(), date = p
 	}
 	const sync = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], {cwd: root, encoding: 'utf8'});
 	if (sync.status !== 0) throw new Error('version-sync failed after the bump: ' + (sync.stderr || sync.stdout).trim().split('\n').slice(-3).join(' '));
-	return {version: next, written, synced: JSON.parse(sync.stdout.trim().split('\n').pop()).drifted, unbuilt: !(await releaseBuild(root))};
+	return {version: next, written, synced: JSON.parse(sync.stdout.trim().split('\n').pop()).drifted, unbuilt: !(await releaseBuild(root)), unread};
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -136,6 +151,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 			console.log(wrote.length ? 'bumped to ' + result.version + ': wrote ' + wrote.join(', ') + '. Commit these together and land them, then release ' + result.version + '.'
 				+ (result.unbuilt ? ' This tree has no release build, so skills/embed-rapier/SKILL.md and packages/rapier-embed/README.md keep their plug-in table until the release build writes it.' : '')
 				: 'already at ' + result.version + ': version.mjs, the CHANGELOG section and every synced file say so. Nothing to write.');
+			if (result.unread) console.log('NOTICE: npm was not read (' + result.unread + '), so the install commands keep the versions in version.mjs. Run the same --bump again.');
 		} catch (error) { console.error('refused: ' + error.message); process.exit(1); }
 		process.exit(0);
 	}

@@ -58,7 +58,7 @@ Rapier also opens text, code, TextPack and PDF (PDF import is a free plug-in), a
 
 ## AI agents
 
-An AI agent can edit with you live, and you see its changes and undo any of them. Connect Claude, ChatGPT, Grok Bot, Cursor or another MCP client to ${CURRENT_DOOR} with no account, or use WebMCP in the browser. See the [agent guide](${sitePage('/agents')}).
+An AI agent can edit with you live, and you see its changes and undo any of them. In ChatGPT, use the Rapier app. Connect Claude, Grok Bot, Cursor or another MCP client to ${CURRENT_DOOR} with no account, or use WebMCP in the browser. See the [agent guide](${sitePage('/agents')}).
 
 ## Where it runs
 

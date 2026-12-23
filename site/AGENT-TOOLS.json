@@ -1,5 +1,5 @@
 {
-  "release": "1.3.13",
+  "release": "1.3.14",
   "core": [
     {
       "name": "open",
@@ -34,6 +34,10 @@
             "type": "string",
             "maxLength": 256,
             "description": "Filename."
+          },
+          "revision": {
+            "type": "string",
+            "maxLength": 128
           },
           "note": {
             "type": "string",
@@ -130,6 +134,10 @@
             "type": "string",
             "maxLength": 2048,
             "description": "Literal."
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 24
           },
           "search": {
             "type": "string",
@@ -233,6 +241,7 @@
                     "heading",
                     "lines",
                     "query",
+                    "kind",
                     "search",
                     "as",
                     "versions",
@@ -654,6 +663,10 @@
             "type": "string",
             "maxLength": 128
           },
+          "lines": {
+            "type": "array",
+            "items": {}
+          },
           "agent": {
             "type": "string"
           },
@@ -1001,6 +1014,10 @@
             "maxLength": 256,
             "description": "Filename."
           },
+          "revision": {
+            "type": "string",
+            "maxLength": 128
+          },
           "note": {
             "type": "string",
             "maxLength": 160,
@@ -1022,11 +1039,13 @@
               "resourceUri": {
                 "type": "string",
                 "maxLength": 8192
-              },
-              "file_id": {
-                "type": "string"
               }
-            }
+            },
+            "required": [
+              "name",
+              "resourceUri"
+            ],
+            "additionalProperties": false
           },
           "createToken": {
             "type": "string",
@@ -1039,6 +1058,32 @@
             "type": "string",
             "maxLength": 128,
             "minLength": 1
+          },
+          "chat_file": {
+            "type": "object",
+            "properties": {
+              "download_url": {
+                "type": "string",
+                "maxLength": 8192
+              },
+              "file_id": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "mime_type": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "file_name": {
+                "type": "string",
+                "maxLength": 256
+              }
+            },
+            "required": [
+              "download_url",
+              "file_id"
+            ],
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -1081,7 +1126,15 @@
             "model",
             "app"
           ],
-          "resourceUri": "ui://rapier/editor"
+          "resourceUri": "ui://rapier/editor",
+          "entrypoints": [
+            {
+              "type": "global"
+            },
+            {
+              "type": "thread"
+            }
+          ]
         },
         "openai/ui": {
           "entrypoints": [
@@ -1104,7 +1157,7 @@
         "openai/toolInvocation/invoking": "Opening Rapier",
         "openai/toolInvocation/invoked": "Document opened",
         "openai/fileParams": [
-          "file"
+          "chat_file"
         ]
       }
     },
@@ -1161,6 +1214,10 @@
             "type": "string",
             "maxLength": 2048,
             "description": "Literal."
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 24
           },
           "search": {
             "type": "string",
@@ -1736,6 +1793,10 @@
           "after_return_id": {
             "type": "string",
             "maxLength": 128
+          },
+          "lines": {
+            "type": "array",
+            "items": {}
           },
           "agent": {
             "type": "string"

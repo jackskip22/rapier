@@ -1,6 +1,7 @@
 import {noteFileName} from './model.mjs';
 import {scanLinks, linkRemovalEnd} from './links.mjs';
-import {addSiblingLinkLine, siblingHref, renameSiblings} from './sibling-links.mjs';
+import {addSiblingLinkLine, siblingHref} from './sibling-links.mjs';
+import {fileHref, isRecordingFile, linkSeconds, namedFiles} from './note-files.mjs';
 
 export const RECORDING_TYPES = Object.freeze(['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm', 'audio/mp4']);
 import {streamingRecordingType, inspectRecording} from './recording-container.mjs';
@@ -33,41 +34,31 @@ export function recordingHref(name) {
 	if (!validRecordingName(name)) throw new Error('This recording name is not a sibling file');
 	return siblingHref('audio', name);
 }
-export function recordingFromHref(href) {
-	if (typeof href !== 'string' || !/^(?:\.\/)?audio\//.test(href) || /[?#]/.test(href)) return null;
-	let name;
-	try { name = decodeURIComponent(href.replace(/^\.\//, '').slice(6)); } catch (_) { return null; }
-	return validRecordingName(name) ? name : null;
-}
 let _durationFmt;
 export function durationWords(duration) {
 	if (typeof duration !== 'number' || !Number.isFinite(duration) || duration < 0) return '--:--';
 	const total = Math.floor(duration), hours = Math.floor(total / 3600), minutes = Math.floor((total % 3600) / 60), seconds = total % 60;
 	return (_durationFmt ||= new Intl.DurationFormat(undefined, {style: 'digital', hoursDisplay: 'auto'})).format({hours, minutes, seconds});
 }
-export function recordingLine(entry) {
+export function recordingLine(entry, note = '') {
 	if (entry.duration != null && (typeof entry.duration !== 'number' || !Number.isFinite(entry.duration) || entry.duration < 0)) throw new Error('Recording duration is not known');
 	const duration = entry.duration == null ? '' : ' ' + durationWords(entry.duration);
-	return '[Recording' + duration + '](' + recordingHref(entry.name) + ')';
+	return '[Recording' + duration + '](' + (entry.path ? fileHref(note, entry.path) : recordingHref(entry.name)) + ')';
 }
-export function recordingsOf(text, links = null) {
+export function recordingsOf(text, note = '', {links = null, has} = {}) {
 	const s = String(text ?? ''), out = [];
 	let offset = 0, line = 0;
-	for (const link of Array.isArray(links) ? links : scanLinks(s)) {
-		if (!['inline', 'reference', 'html'].includes(link.kind) || link.image || link.unresolvedDecode || link.anchor) continue;
-		const name = recordingFromHref(link.dest); if (!name) continue;
+	for (const link of namedFiles(s, note, {links, has})) {
+		if (!['inline', 'reference', 'html'].includes(link.kind) || link.image || link.anchor || !isRecordingFile(link.path)) continue;
 		while (offset < link.start) { if (s[offset++] === '\n') line++; }
-		const match = /(?:^|\s)(?:(\d+):)?(\d+):([0-5]\d)$/.exec(link.text);
-		const value = match ? Number(match[1] || 0) * 3600 + Number(match[2]) * 60 + Number(match[3]) : null;
-		const duration = Number.isSafeInteger(value) ? value : null;
-		const end = linkRemovalEnd(s, link) ?? link.end;
-		out.push({...link, end, line, name, duration, label: link.text || name, href: recordingHref(name), raw: s.slice(link.start, end)});
+		const name = link.path.slice(link.path.lastIndexOf('/') + 1), end = linkRemovalEnd(s, link) ?? link.end;
+		out.push({...link, end, line, name, duration: linkSeconds(link.text), label: link.text || name, href: fileHref(note, link.path), raw: s.slice(link.start, end)});
 	}
 	return out;
 }
-export function addRecordingLine(text, entry) { return addSiblingLinkLine(text, recordingLine(entry)); }
-export function bindRecordingStamps(text, stamp, name) {
-	let out = String(text ?? ''); const prefix = stamp + '-t=', href = recordingHref(name), seen = new Set();
+export function addRecordingLine(text, entry, note = '') { return addSiblingLinkLine(text, recordingLine(entry, note)); }
+export function bindRecordingStamps(text, stamp, path, note = '') {
+	let out = String(text ?? ''); const prefix = stamp + '-t=', href = fileHref(note, path), seen = new Set();
 	for (const row of scanLinks(out).sort((a, b) => b.destStart - a.destStart)) {
 		if (row.image || row.unresolvedDecode || row.dest || !['inline', 'reference', 'html'].includes(row.kind)
 			|| !row.anchor.startsWith(prefix) || seen.has(row.destStart)) continue;
@@ -78,21 +69,14 @@ export function bindRecordingStamps(text, stamp, name) {
 	}
 	return out;
 }
-export function removeRecordingLine(text, entry) {
+export function removeRecordingLine(text, entry, note = '', options) {
 	const s = String(text ?? '');
-	const row = recordingsOf(s).find(r => r.name === entry.name && (entry.start == null || r.start === entry.start) && (entry.line == null || r.line === entry.line) && (entry.raw == null || r.raw === entry.raw));
+	const row = recordingsOf(s, note, options).find(r => r.path === entry.path && (entry.start == null || r.start === entry.start) && (entry.line == null || r.line === entry.line) && (entry.raw == null || r.raw === entry.raw));
 	if (!row) return s;
 	if (linkRemovalEnd(s, row) === null) throw new Error('This recording link is incomplete. Edit it in Source; its audio file was kept.');
 	const a = Math.max(s.startsWith('\uFEFF') ? 1 : 0, s.lastIndexOf('\n', row.start - 1) + 1, s.lastIndexOf('\r', row.start - 1) + 1);
 	const eol = /\r\n|\r|\n/g; eol.lastIndex = row.end; const end = eol.exec(s), b = end ? end.index + end[0].length : s.length;
 	return !s.slice(a, row.start).trim() && !s.slice(row.end, b).trim() ? s.slice(0, a) + s.slice(b) : s.slice(0, row.start) + s.slice(row.end);
-}
-export function rewriteRecordingNames(text, mapping) {
-	const s = String(text ?? ''), rows = recordingsOf(s);
-	for (const link of scanLinks(s)) if (link.kind === 'inline' && !link.image && /^t=\d+$/.test(link.anchor || '') && !link.unresolvedDecode) {
-		const name = recordingFromHref(link.dest); if (name) rows.push({...link, name});
-	}
-	return renameSiblings(s, rows, mapping, recordingHref);
 }
 export function recordingBytes(list) {
 	let total = 0;

@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: MIT
 
+import {needFrameYield, pause} from './render-work.mjs';
+
 const familyName = value => value.trim().replace(/^['"]|['"]$/g, '');
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
+function sameBytes(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 function readFont(asset, fontCache) {
   if (fontCache.has(asset)) return fontCache.get(asset);
@@ -95,21 +103,29 @@ function readFont(asset, fontCache) {
   fontCache.set(asset, font); return font;
 }
 
-function shape(value, font, style) {
-  const result = [], preserve = /pre|break-spaces/.test(style.whiteSpace);
-  const segmenter = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
-  for (const {segment, index: start} of segmenter.segment(value)) {
-    const end = start + segment.length, soft = segment === '\u00ad';
-    const text = soft ? '\u00ad' : !preserve && /^[ \t\r\n\f]+$/.test(segment) ? ' ' : segment;
-    const normalized = (soft ? '-' : text).normalize('NFC');
-    let reason = '';
-    if (/[\p{Mark}\p{Format}]/u.test(normalized) || /\p{Letter}/u.test(normalized) &&
-      !/^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Hebrew}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Ethiopic}\p{Script=Cherokee}\p{Script=Canadian_Aboriginal}\p{Script=Runic}\p{Script=Ogham}\p{Script=Tifinagh}\p{Script=Vai}\p{Script=Lisu}\p{Script=Bopomofo}\p{Script=Yi}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+$/u.test(normalized)) reason = 'shaping';
-    let glyph = [...normalized].length === 1 ? font.glyph(normalized.codePointAt(0)) : 0;
-    if (style.fontVariantNumeric === 'tabular-nums') glyph = font.tabular.get(glyph) || glyph;
-    if (!reason && (!glyph || glyph >= font.glyphCount)) reason = 'missing-glyph';
-    result.push({start, end, text, glyph, soft, reason});
+function pushShapedSegment(result, segment, start, font, style, preserve, tabularNums) {
+  if (segment.length === 1) {
+    const code = segment.charCodeAt(0);
+    if (code >= 0x20 && code <= 0x7e) {
+      let glyph = font.glyph(code);
+      if (tabularNums) glyph = font.tabular.get(glyph) || glyph;
+      result.push({start, end: start + 1, text: segment, glyph, soft: false, reason: !glyph || glyph >= font.glyphCount ? 'missing-glyph' : ''});
+      return;
+    }
   }
+  const end = start + segment.length, soft = segment === '\u00ad';
+  const text = soft ? '\u00ad' : !preserve && /^[ \t\r\n\f]+$/.test(segment) ? ' ' : segment;
+  const normalized = (soft ? '-' : text).normalize('NFC');
+  let reason = '';
+  if (/[\p{Mark}\p{Format}]/u.test(normalized) || /\p{Letter}/u.test(normalized) &&
+    !/^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Hebrew}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Ethiopic}\p{Script=Cherokee}\p{Script=Canadian_Aboriginal}\p{Script=Runic}\p{Script=Ogham}\p{Script=Tifinagh}\p{Script=Vai}\p{Script=Lisu}\p{Script=Bopomofo}\p{Script=Yi}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+$/u.test(normalized)) reason = 'shaping';
+  let glyph = [...normalized].length === 1 ? font.glyph(normalized.codePointAt(0)) : 0;
+  if (tabularNums) glyph = font.tabular.get(glyph) || glyph;
+  if (!reason && (!glyph || glyph >= font.glyphCount)) reason = 'missing-glyph';
+  result.push({start, end, text, glyph, soft, reason});
+}
+
+function applyLigatures(result, font, style) {
   if (style.fontVariantLigatures === 'normal' && !(Number.parseFloat(style.letterSpacing) || 0))
     for (const lookup of font.ligatures) for (let i = 0; i < result.length; i++) {
       if (result[i].reason) continue;
@@ -119,9 +135,28 @@ function shape(value, font, style) {
   return result;
 }
 
-export async function collectPdfGlyphs(main, {width, check, faces = [], prepareFont, systemFonts, maskFont, origin = main.getBoundingClientRect()}) {
+function shape(value, font, style) {
+  const result = [], preserve = /pre|break-spaces/.test(style.whiteSpace), tabularNums = style.fontVariantNumeric === 'tabular-nums';
+  for (const {segment, index: start} of GRAPHEME_SEGMENTER.segment(value)) {
+    pushShapedSegment(result, segment, start, font, style, preserve, tabularNums);
+  }
+  return applyLigatures(result, font, style);
+}
+
+async function shapeAsync(value, font, style, work, check) {
+  const result = [], preserve = /pre|break-spaces/.test(style.whiteSpace), tabularNums = style.fontVariantNumeric === 'tabular-nums';
+  let count = 0;
+  for (const {segment, index: start} of GRAPHEME_SEGMENTER.segment(value)) {
+    if (work && (++count & 255) === 0 && needFrameYield(2.5)) { await pause(work); check(); }
+    pushShapedSegment(result, segment, start, font, style, preserve, tabularNums);
+  }
+  return applyLigatures(result, font, style);
+}
+
+export async function collectPdfGlyphs(main, {width, check, faces = [], prepareFont, systemFonts, maskFont, origin = main.getBoundingClientRect(), work = null, shared = null}) {
   const document = main.ownerDocument, window = document.defaultView;
-  const nodes = new Map(), markers = new Map(), painted = [], restoreSteps = [], pending = [], fontCache = new Map(), prepared = new Map();
+  const nodes = new Map(), markers = new Map(), painted = [], restoreSteps = [], pending = [];
+  const fontCache = shared?.fontCache || new Map(), prepared = shared?.prepared || new Map();
   const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
   const context = canvas.getContext('2d', {willReadFrequently: true});
   const restore = () => {for (const undo of restoreSteps.reverse()) undo(); restoreSteps.length = 0; canvas.width = canvas.height = 0;};
@@ -165,14 +200,16 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
     }
     return true;
   };
-  let localFonts;
+  let localFonts = shared?.localFonts || null;
   const prepare = async (asset, style) => {
     const key = faces.indexOf(asset) + ':' + (asset.system ? asset.postscriptName : '') +
       (String(asset.weight).includes(' ') || asset.system ? ':' + style.fontWeight + ':' + style.fontStyle + ':' + style.fontSize : '');
     if (!prepared.has(key)) prepared.set(key, (async () => {
       try {
         const raw = typeof asset.read === 'function' ? await asset.read() : Uint8Array.from(atob(asset.data), c => c.charCodeAt(0));
-        const prepared = prepareFont ? await prepareFont(raw, main.textContent + '0123456789.- ', style, asset) : raw;
+        const fullText = shared?.shapingText || (main.textContent + '0123456789.- ');
+        const compactText = fullText.length > 32768 ? [...new Set(fullText.split(/\s+/))].join(' ') : fullText;
+        const prepared = prepareFont ? await prepareFont(raw, compactText, style, asset) : raw;
         if (!prepared) return null;
         const bytes = prepared.bytes || prepared;
         return readFont({...asset, cids: prepared.cids, postscriptName: prepared.postscriptName || asset.postscriptName, subset: prepared.subset, read: () => bytes}, fontCache);
@@ -195,7 +232,7 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
     return prepare(asset, style);
   };
 
-  const matches = new Map(), aliases = new Map(), systemChoices = new Map(), proofCanvas = document.createElement('canvas');
+  const matches = shared?.matches || new Map(), aliases = new Map(), systemChoices = shared?.systemChoices || new Map(), proofCanvas = document.createElement('canvas');
   proofCanvas.width = 512; proofCanvas.height = 128;
   const proofContext = proofCanvas.getContext('2d', {willReadFrequently: true});
   restoreSteps.push(() => {proofCanvas.width = proofCanvas.height = 0;});
@@ -210,11 +247,16 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
   const fallbackFor = async (text, style) => {
     const key = [text, style.fontFamily, style.fontStyle, style.fontWeight, style.fontSize].join('\n');
     if (matches.has(key)) return matches.get(key);
+    if (work && needFrameYield(2.5)) { await pause(work); check(); }
     const actual = pixels(text, style, style.fontFamily), families = style.fontFamily.split(',').map(familyName);
-    localFonts ??= await systemFonts?.() || [];
+    if (!localFonts) {
+      localFonts = await systemFonts?.() || [];
+      if (shared) shared.localFonts = localFonts;
+    }
     for (const asset of [...faces.filter(face => families.includes(face.family)), ...localFonts]) {
+      if (work && needFrameYield(2.5)) { await pause(work); check(); }
       const candidate = pixels(text, style, '"' + asset.family.replace(/["\\]/g, '\\$&') + '"', actual.width);
-      if (!candidate || !actual.data.every((value, index) => value === candidate.data[index])) continue;
+      if (!candidate || !sameBytes(actual.data, candidate.data)) continue;
       const font = await prepare(asset, style);
       if (!font || shape(text, font, style).some(part => part.reason)) continue;
       if (asset.system) {
@@ -235,7 +277,7 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
         aliases.set(font, alias); restoreSteps.push(() => document.fonts.delete(face));
       }
       const held = pixels(text, style, aliases.get(font), actual.width);
-      if (!held || !asset.system && !actual.data.every((value, index) => value === held.data[index])) continue;
+      if (!held || !asset.system && !sameBytes(actual.data, held.data)) continue;
       matches.set(key, font); return font;
     }
     matches.set(key, null); return null;
@@ -260,8 +302,10 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
       const walker = document.createTreeWalker(svg, 4);
       for (let text; (text = walker.nextNode()) && text !== node;) svgOffset += text.data.length;
     }
-    const shaped = shape(node.data, font || {glyph: () => 0, ligatures: [], tabular: new Map()}, style);
+    const fallbackStub = font || {glyph: () => 0, ligatures: [], tabular: new Map(), glyphCount: 0};
+    const shaped = work && node.data.length > 256 ? await shapeAsync(node.data, fallbackStub, style, work, check) : shape(node.data, fallbackStub, style);
     for (let index = 0; index < shaped.length; index++) {
+      if ((index & 7) === 7 && needFrameYield(2.5)) { await pause(work); check(); }
       let item = shaped[index], face = font;
       if (item.reason === 'missing-glyph') {
         face = await fallbackFor(item.text, style);
@@ -296,8 +340,10 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
   };
   try {
     let visited = 0;
-    for (const element of [main, ...main.querySelectorAll('*')]) {
-      if (++visited % 128 === 0) {await new Promise(resolve => setTimeout(resolve, 0)); check();}
+    const allElements = [main, ...main.querySelectorAll('*')];
+    if (work && needFrameYield(2.5)) { await pause(work); check(); }
+    for (const element of allElements) {
+      if ((++visited & 3) === 0 && needFrameYield(2.5)) { await pause(work); check(); }
       const svg = element.namespaceURI === 'http://www.w3.org/2000/svg';
       if (svg && !['text','tspan'].includes(element.localName) || element.closest('style,script,defs,title,desc,.rapier-will-carrier,.math-rendered')) continue;
       const textNodes = Array.from(element.childNodes).filter(node => node.nodeType === 3 && node.data.length);
@@ -327,6 +373,7 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
       let value = Number(/(?:^|\s)rapier-ol\s+(-?\d+)/.exec(styleOf(list).counterReset)?.[1] || 0);
       for (const item of list.children) {
         if (item.localName !== 'li') continue;
+        if (needFrameYield(2.5)) { await pause(work); check(); }
         value += Number(/(?:^|\s)rapier-ol(?:\s+(-?\d+))?/.exec(styleOf(item).counterIncrement)?.[1] || 1);
         const style = window.getComputedStyle(item, '::before');
         if (style.content !== 'counter(rapier-ol)' || !safe(item) || admit(style)) continue;
@@ -345,6 +392,7 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
     }
     const bulletFonts = new Map();
     for (const item of main.querySelectorAll('ul>li')) {
+      if (needFrameYield(2.5)) { await pause(work); check(); }
       const style = window.getComputedStyle(item, '::before');
       if (style.content !== '""' && style.content !== "''" || !safe(item) || style.transform !== 'none') continue;
       const probe = document.createElement('span');
@@ -382,6 +430,7 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
       let value = list.hasAttribute('start') ? Number(list.getAttribute('start')) : list.hasAttribute('reversed') ? list.children.length : 1;
       for (const item of list.children) {
         if (item.localName !== 'li') continue;
+        if (needFrameYield(2.5)) { await pause(work); check(); }
         if (item.hasAttribute('value')) value = Number(item.getAttribute('value'));
         const ordinal = value; value += list.hasAttribute('reversed') ? -1 : 1;
         if (markers.has(item) || !safe(item)) continue;
@@ -419,16 +468,28 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
       restoreSteps.push(() => old == null ? element.removeAttribute('style') : element.setAttribute('style', old));
     };
     const elements = [main, ...main.querySelectorAll('*')].filter(element => element.namespaceURI === 'http://www.w3.org/1999/xhtml' || ['text','tspan'].includes(element.localName));
-    const originals = elements.map(element => ({element, family: styleOf(element).fontFamily, fill: styleOf(element).webkitTextFillColor, svgFill: styleOf(element).fill,
-      pseudos: ['::before', '::after', '::marker'].map(pseudo => ({pseudo, style: window.getComputedStyle(element, pseudo), fill: window.getComputedStyle(element, pseudo).webkitTextFillColor}))}));
+    const originals = [];
+    for (let index = 0; index < elements.length; index++) {
+      if ((index & 7) === 0 && needFrameYield(2.5)) { await pause(work); check(); }
+      const element = elements[index], elStyle = styleOf(element);
+      const pseudos = [];
+      const pseudoList = elStyle.display.includes('list-item') ? ['::before', '::after', '::marker'] : ['::before', '::after'];
+      for (const pseudo of pseudoList) {
+        const ps = window.getComputedStyle(element, pseudo), content = ps.content;
+        if (content && content !== 'none' && (content !== 'normal' || pseudo === '::marker'))
+          pseudos.push({pseudo, fill: ps.webkitTextFillColor});
+      }
+      originals.push({element, family: elStyle.fontFamily, fill: elStyle.webkitTextFillColor, svgFill: elStyle.fill, pseudos});
+    }
     const inheritedRules = [];
     for (const [index, {element, family, fill, svgFill, pseudos}] of originals.entries()) {
+      if ((index & 7) === 0 && needFrameYield(2.5)) { await pause(work); check(); }
       pin(element, 'font-family', family); pin(element, '-webkit-text-fill-color', fill);
       if (element.namespaceURI === 'http://www.w3.org/2000/svg') pin(element, 'fill', svgFill);
       const old = element.getAttribute('data-rapier-pdf-element'); element.setAttribute('data-rapier-pdf-element', index);
       restoreSteps.push(() => old == null ? element.removeAttribute('data-rapier-pdf-element') : element.setAttribute('data-rapier-pdf-element', old));
-      for (const {pseudo, style, fill} of pseudos) if (style.content && style.content !== 'none' && (style.content !== 'normal' || pseudo === '::marker'))
-        inheritedRules.push('[data-rapier-pdf-element="' + index + '"]' + pseudo + '{-webkit-text-fill-color:' + fill + '!important}');
+      for (const {pseudo, fill: pFill} of pseudos)
+        inheritedRules.push('[data-rapier-pdf-element="' + index + '"]' + pseudo + '{-webkit-text-fill-color:' + pFill + '!important}');
     }
     const byElement = new Map();
     for (const row of pending) {const element = row.node.parentElement; if (!byElement.has(element)) byElement.set(element, []); byElement.get(element).push(row);}
@@ -488,8 +549,11 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
       for (const {node, parts} of rows) nodes.set(node, parts);
     }
     sheet.textContent = [...maskRules, ...inheritedRules, ...markerRules].join('\n');
+    if (work && needFrameYield(1)) { await pause(work); check(); }
     document.head.append(sheet); restoreSteps.push(() => sheet.remove());
-    main.getBoundingClientRect(); await document.fonts.ready;
+    main.getBoundingClientRect();
+    if (work && needFrameYield(2)) { await pause(work); check(); }
+    await document.fonts.ready;
     check(); return {nodes, markers, painted: painted.map(({node, end, ...row}) => row), restore};
   } catch (error) {restore(); throw error;}
 }

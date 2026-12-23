@@ -69,7 +69,7 @@ Rapier is also a free [Android app](https://play.google.com/store/apps/details?i
 
 ## Connect
 
-- `https://mcp.rapier.website/door/mcp`: Streamable HTTP MCP, without OAuth. Supports MCP Apps when the host does.
+- `https://mcp.rapier.website/door/mcp`: Anonymous Streamable HTTP MCP, without OAuth. Supports MCP Apps when the host does.
 - WebMCP: The page registers tools on `document.modelContext` (`navigator.modelContext` where only the older name exists). Embeds need `agent: true`. Inside an MCP App the page registers every tool but `open` for the host, so an agent there can use them directly.
 - In-page: `window.RapierAgentBrowser.invoke(name, input)`.
 

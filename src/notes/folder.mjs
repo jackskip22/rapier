@@ -1,29 +1,33 @@
-import {cloneJSON, equalJSON, equalJSONFields, inheritJSON, inheritJSONField} from './json-custody.mjs';
+import {cloneJSON, equalJSON, equalJSONFields, inheritJSON, inheritJSONField, forkReceiptJSON} from './json-custody.mjs';
 import {deleteIdleScratch} from './delete-intent.mjs';
 import {encodeImportReceipt, isImportReceiptFile, importReceiptMembers} from './import-storage.mjs';
 import {mapImportBatch} from './import-concurrency.mjs';
 import {createOwner, OWNER_JOURNAL_FILE, isStagingFile} from './owner.mjs';
 import {SYNC_STATE_FILE, readSyncStateBytes, syncStateWrite, decodeSyncState, encodeSyncState} from './sync-state.mjs';
 import {createRecordings} from './recording.mjs';
-import {planAttachment, rewriteAttachmentNames, attachmentIntake, attachmentsOf, attachmentLine, ATTACHMENT_MAX_BYTES} from './attachments.mjs';
+import {escapeImageAlt} from '../spec/md-assets.mjs';
+import {isFilePath, isStoredFile, fileHref, filesOf, filePaths, relinkFiles, noteFolder, noteFilePath, planFileMove, linkSeconds, placeImported} from './note-files.mjs';
+import {attachmentIntake} from './attachments.mjs';
 import {exactBytes, sha256, storedFileDigest, checkByteAbort, blobByteChunks, digestByteChunks} from './integrity.mjs';
-import {NOTES_INDEX_FILE, isNoteFile, isMarkdownNote, isCodeFile, codeFileName, isAttachmentName, attachmentFileName, reconcile, noteFileName, admitIdentities, parseIndex, serializeIndex, addSection, admitSection, isBuiltinSectionName, setCollapsed, orderAfter, noteControlValues, setNoteControls, noteControlGroups, noteControlsSnapshot, stampNoteControls, NOTE_CONTROL_GROUPS} from './model.mjs';
+import {NOTES_INDEX_FILE, isNoteFile, isMarkdownNote, isCodeFile, codeFileName, noteNameKey, isAttachmentName, attachmentFileName, reconcile, noteFileName, admitIdentities, parseIndex, serializeIndex, addSection, admitSection, isBuiltinSectionName, setCollapsed, orderAfter, noteControlValues, setNoteControls, noteControlGroups, noteControlsSnapshot, stampNoteControls, NOTE_CONTROL_GROUPS} from './model.mjs';
 import {cardPropertiesOf, setCardProperties} from './frontmatter.mjs';
 import {recoverTrash, runTrash, markTrashed, reviveTrashed, deletionRefusal, syncHistoryReferences, createHistoryReferenceClient} from './trash.mjs';
 import {buildLinkIndex, resolveLinkIndex, renameLinks, renameFiles, scanLinks} from './links.mjs';
 const leafFilename = f => typeof f === 'string' && f.includes('/') ? f.slice(f.lastIndexOf('/') + 1) : f;
 import {inspectTextConflicts, mapTextConflictVariants, canonicalJSON} from './merge.mjs';
 import {appendImportReceipt, finishImportReceipt, importUndoReadiness, planImportUndo, recordImportUndo, importUndoSections, prepareImportWrites, prepareImportHistory, recordImportSections} from './import-receipt.mjs';
-import {validRecordingName, recordingName, audioMime, rewriteRecordingNames, recordingsOf} from './audio.mjs';
+import {recordingName, audioMime} from './audio.mjs';
 import {INPUT_OPERATION, manifestName, parseManifest, parseCanonical, materialize, recordVersion, serializeManifest, readCanonical, freshCanonical, appendCanonical, carryCanonical, ledgerSettledBy, adoptCanonical, canonicalSources, createHistoryPreparation, controlsAct, thin, bindMedia, checkVersionMedia, checkInverseMedia} from './history.mjs';
 import {applyReminderActions, changeReminders} from './model.mjs';
 import {restoreSnapshot as planSnapshot, restoreSnapshotStream as planSnapshotStream} from './restore.mjs';
 import {backupNames} from './backup-folder.mjs';
-import {prepareLockedNote, createPrivateDrafts as privateDraftStorage} from './locked.mjs';
+import {prepareLockedNote, dropConflicts, createPrivateDrafts as privateDraftStorage} from './locked.mjs';
 import {lockReplicaCheckpoint, readReplicaCheckpoint} from './sync-checkpoint.mjs';
+const NOT_ADDED = 'Couldn’t add the file. Try again.';
 export function createPrivateDrafts(options) { return privateDraftStorage(options); }
 
 const copy = cloneJSON;
+const foldedIndexNames = new WeakMap();
 const eq = equalJSON;
 const fail = (code, message) => Object.assign(new Error(message), {code});
 const prepareMutation = async prepare => {
@@ -79,29 +83,26 @@ const sameBytes = (before, after) => {
 	for (let at = 0; at < before.length; at++) if (before[at] !== after[at]) return false;
 	return true;
 };
-function inverseMediaRelocations(expected, actual) {
+const inverseMediaRelocations = note => (expected, actual) => {
 	if (expected.length !== actual.length) return null;
 	const result = new Map();
 	for (let i = 0; i < expected.length; i++) {
 		const before = expected[i], after = actual[i];
 		if (before.pos !== after.pos || before.removed !== after.removed) return null;
 		let text = before.inserted;
-		for (const [directory, scan, rewrite] of [['attachments', attachmentsOf, rewriteAttachmentNames], ['audio', recordingsOf, rewriteRecordingNames]]) {
-			const from = scan(before.inserted), to = scan(after.inserted), mapping = new Map();
-			if (from.length !== to.length) return null;
-			for (let j = 0; j < from.length; j++) if (from[j].name !== to[j].name) {
-				if (mapping.has(from[j].name) && mapping.get(from[j].name) !== to[j].name) return null;
-				mapping.set(from[j].name, to[j].name);
-				const destination = directory + '/' + to[j].name, source = directory + '/' + from[j].name;
-				if (result.has(destination) && result.get(destination) !== source) return null;
-				result.set(destination, source);
-			}
-			text = rewrite(text, mapping);
+		const from = filesOf(before.inserted, note), to = filesOf(after.inserted, note), mapping = new Map();
+		if (from.length !== to.length) return null;
+		for (let j = 0; j < from.length; j++) if (from[j].path !== to[j].path) {
+			if (mapping.has(from[j].path) && mapping.get(from[j].path) !== to[j].path) return null;
+			mapping.set(from[j].path, to[j].path);
+			if (result.has(to[j].path) && result.get(to[j].path) !== from[j].path) return null;
+			result.set(to[j].path, from[j].path);
 		}
+		text = relinkFiles(text, note, mapping);
 		if (text !== after.inserted) return null;
 	}
 	return result;
-}
+};
 const reserved = new Set(['deleteOwner', 'deleteCheckpoint', 'folderGeneration', 'folderDeviceId', 'ownerNotice', 'transaction', 'noteCounters', 'deletions', 'tombstones', 'assetTombstones', 'assetRevivals', 'missingFiles', 'imports']);
 
 function applyCardFromText(index, file, text, {priorText = null, explicitExtra = null, authoritative = false} = {}) {
@@ -203,7 +204,7 @@ export function applyMetadata(base, wanted, fresh) {
 	return merge({value: base}, {value: wanted}, {value: out}).value;
 }
 
-export async function planFolderRename({index, files, bodies}, {file, id, expectedDigest, wanted, linking, ascii = false, now = Date.now(), readHistory, author = {kind: 'human', id: 'notes-local'}} = {}) {
+export async function planFolderRename({index, files, bodies}, {file, id, expectedDigest, wanted, linking, relink = null, ascii = false, now = Date.now(), readHistory, author = {kind: 'human', id: 'notes-local'}} = {}) {
 	let dropped = 0, patched = 0;
 	if (linking === undefined && files.some(name => !bodies.has(name))) throw fail('changed', 'The folder gained a note while its links were being checked. Try renaming again.');
 	if (!bodies.has(file) || index.notes[file]?.id !== id || await digest(bodies.get(file)) !== expectedDigest) throw fail('changed', 'The note changed before it could be renamed. Its words and name were kept.');
@@ -238,7 +239,10 @@ export async function planFolderRename({index, files, bodies}, {file, id, expect
 	}
 	const links = buildLinkIndex(texts); links.files = new Set(files); resolveLinkIndex(links);
 	const patches = [...new Map([...variantPatches, ...renameLinks(links, texts, file, destination).map(patch => [patch.file, patch])]).values()];
-	const self = patches.find(patch => patch.file === file), body = self ? exactBytes(self.text) : bodies.get(file);
+	const self = patches.find(patch => patch.file === file);
+	let body = self ? exactBytes(self.text) : bodies.get(file);
+	const moved = relink && !code ? relink(decode(body), destination) : null, selfText = moved !== null && moved !== decode(body) ? moved : self?.text;
+	if (selfText !== undefined) body = exactBytes(selfText);
 	const caseOnly = destination.normalize('NFC').toLowerCase() === file.normalize('NFC').toLowerCase();
 	const writes = [{file: destination, bytes: body, createOnly: true, ...(caseOnly ? {caseSource: file} : {})}];
 	for (const patch of patches) {
@@ -268,7 +272,7 @@ export async function planFolderRename({index, files, bodies}, {file, id, expect
 		canonical.push({file: row.file, id: entry.id, history: path, ledger: appended.ledger.sha256});
 	}
 	const patchedFiles = patches.filter(patch => patch.file !== file).map(patch => ({file: patch.file, text: patch.text}));
-	return {kind: 'rename', index, file: destination, patched, dropped, patchedFiles, ...(self ? {selfText: self.text} : {}), writes, removes: [{file, expectedDigest, requires: destination}], ...(canonical.length ? {canonical} : {})};
+	return {kind: 'rename', index, file: destination, patched, dropped, patchedFiles, ...(selfText !== undefined ? {selfText} : {}), writes, removes: [{file, expectedDigest, requires: destination}], ...(canonical.length ? {canonical} : {})};
 }
 
 export function createFolder({store, scope = 'notes', locks, channel, shared = true, timeoutMs = 1500, onInvalidate, onPending, admissionGuard, keep = null, clock = Date.now, namespace = () => crypto.randomUUID().replace(/-/g, '')} = {}) {
@@ -364,12 +368,36 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		return next;
 	};
 	const createEntries = (index, rows) => {
-		const fresh = new Set(rows.map(row => row.name)), scanned = reconcile(index, [...Object.keys(index.notes), ...fresh]).index, notes = {};
-		let last = '';
-		for (const [file, entry] of Object.entries(scanned.notes)) if (!fresh.has(file)) { notes[file] = entry; if (entry.order > last) last = entry.order; }
-		const held = new Set(Object.values(notes).map(entry => entry.id).filter(Boolean));
+		const existingKeys = Object.keys(index.notes);
+		let canFastAppend = rows.length > 0, last = '', anyExplicitId = false;
+		const fresh = new Set();
+		for (let i = 0; i < rows.length; i++) {
+			const r = rows[i];
+			if (!isNoteFile(r.name) || r.name.includes('/') || fresh.has(r.name) || Object.hasOwn(index.notes, r.name)) { canFastAppend = false; }
+			fresh.add(r.name);
+			if (typeof r.extra?.id === 'string' && r.extra.id) anyExplicitId = true;
+		}
+		if (canFastAppend) {
+			for (let i = 0; i < existingKeys.length; i++) {
+				const e = index.notes[existingKeys[i]];
+				if (!e?.order) { canFastAppend = false; break; }
+				if (e.order > last) last = e.order;
+			}
+		}
+		let scanned, notes, held;
+		if (canFastAppend) {
+			scanned = index;
+			notes = inheritJSON({...index.notes}, index.notes);
+			held = anyExplicitId ? new Set(existingKeys.map(k => index.notes[k].id).filter(Boolean)) : new Set();
+		} else {
+			scanned = reconcile(index, [...existingKeys, ...fresh]).index;
+			notes = {}; last = '';
+			for (const [file, entry] of Object.entries(scanned.notes)) if (!fresh.has(file)) { notes[file] = entry; if (entry.order > last) last = entry.order; }
+			held = new Set(Object.values(notes).map(entry => entry.id).filter(Boolean));
+		}
 		for (const {name, text = null, extra = {}} of rows) {
-			const entry = inheritJSON({...scanned.notes[name], order: orderAfter(last), ...extra}, scanned.notes[name], extra);
+			const baseEntry = canFastAppend ? {order: '', pinned: false, skill: false, archived: false, trashed: false, colour: ''} : scanned.notes[name];
+			const entry = inheritJSON({...baseEntry, order: orderAfter(last), ...extra}, baseEntry, extra);
 			if (entry.pulledFrom && typeof entry.pulledFrom === 'object') {
 				if (!Object.hasOwn(entry.pulledFrom, 'order')) entry.pulledFrom = {...entry.pulledFrom, order: entry.order || ''};
 				if (entry.category && !Object.hasOwn(entry.pulledFrom, 'category')) entry.pulledFrom = {...entry.pulledFrom, category: entry.category};
@@ -409,7 +437,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		}
 		snapshot ||= await owner.read(scope, options);
 		if (snapshot?.index && !snapshot.pressurePending && !Object.isFrozen(snapshot.index)) identify(snapshot.index);
-		return {...snapshot, recordings: snapshot.pressurePending ? [] : await recordingCustody.recover({snapshot})};
+		return options?.recordings ? {...snapshot, recordings: snapshot.pressurePending ? [] : await recordingCustody.recover({snapshot})} : snapshot;
 	};
 	const rebuildIndex = (backup, options) => tracked(async () => {
 		const lease = await owner.acquire(scope);
@@ -626,7 +654,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 	};
 	const canonicalWrites = async (manifest, {file, text, entry, prior, now, reason = 'save', restoredFrom, history}) => {
 		const details = {file, text, entry, reason, now, ...(restoredFrom === undefined ? {} : {restoredFrom})};
-		if (reason === 'restore') await checkVersionMedia(manifest, restoredFrom, text, {names: mediaNames, digest: path => storedFileDigest(store, path)});
+		if (reason === 'restore') await checkVersionMedia(manifest, restoredFrom, text, {names: mediaNames(manifest.file || ''), digest: path => storedFileDigest(store, path)});
 		const recorded = history ? await history.recordVersion(manifest, details) : await recordVersion(manifest, details);
 		return historyWrites(recorded, {entry, prior, history});
 	};
@@ -696,26 +724,19 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				const undone = ledger.records.findLast(row => row.transaction.operation === 'history.undo' && row.transaction.reverts === inverse.subject);
 				if (undone) inverse.splices = undone.splices.slice().reverse().map(row => ({pos: row.pos, removed: row.inserted, inserted: row.removed}));
 			}
-			const media = {inverse, names: mediaNames, digest: path => storedFileDigest(store, path), relocate: inverseMediaRelocations};
+			const media = {inverse, names: mediaNames(file), digest: path => storedFileDigest(store, path), relocate: inverseMediaRelocations(file)};
 			await checkInverseMedia(manifest, ledger, {...media, recover: async (path, content) => {
-				const [directory, name] = path.split('/');
-				const kept = 'sync-' + content + (/\.[a-z0-9]{1,24}$/i.exec(name)?.[0] || '');
-				const candidates = (await store.list(directory)).sort();
-				if (candidates.includes(kept)) { candidates.splice(candidates.indexOf(kept), 1); candidates.unshift(kept); }
-				for (const candidate of candidates) {
-					if (candidate === name || !(directory === 'audio' ? validRecordingName(candidate) : isAttachmentName(candidate))) continue;
-					if (await storedFileDigest(store, directory + '/' + candidate) === content) { mapping.set(path, candidate); return content; }
-				}
-				if (directory === 'audio') {
-					const recovered = await recordingCustody.restoreOriginal(lease, current, current.id, content, name);
-					if (recovered) { mapping.set(path, recovered.name); return content; }
-				}
+				const folder = path.slice(0, path.lastIndexOf('/') + 1), kept = folder + 'sync-' + content + (/\.[a-z0-9]{1,24}$/i.exec(path)?.[0] || '');
+				const own = (await store.read(NOTES_INDEX_FILE).then(raw => raw && parseIndex(decode(raw)))).notes[file]?.files, near = own ? own + '/' : folder;
+				const rank = candidate => candidate === kept ? 0 : candidate.startsWith(folder) ? 1 : candidate.startsWith(near) ? 2 : 3;
+				const candidates = (await store.list('files')).filter(candidate => candidate !== path && isFilePath(candidate)).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+				for (const candidate of candidates) if (await storedFileDigest(store, candidate) === content) { mapping.set(path, candidate); return content; }
+				const recovered = await recordingCustody.restoreOriginal(lease, current, current.id, content, path);
+				if (recovered) { mapping.set(path, recovered.path); return content; }
 				return null;
 			}});
 			if (mapping.size) inverse.splices = inverse.splices.map(row => ({...row,
-				inserted: rewriteRecordingNames(rewriteAttachmentNames(row.inserted,
-					new Map([...mapping].filter(([path]) => path.startsWith('attachments/')).map(([path, name]) => [path.slice(12), name]))),
-					new Map([...mapping].filter(([path]) => path.startsWith('audio/')).map(([path, name]) => [path.slice(6), name])))}));
+				inserted: relinkFiles(row.inserted, file, mapping)}));
 			await checkInverseMedia(manifest, ledger, {...media, inverse});
 			return eq(original, inverse.splices) ? true : {splices: inverse.splices};
 		});
@@ -843,12 +864,16 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		if (decision.refusal) throw fail('size', decision.refusal);
 		if (await digestByteChunks(blobByteChunks(blob), {size: entry.size}) !== entry.digest)
 			throw fail('verify', 'The shared file did not arrive whole. Its staged original was kept.');
-		let text, media = null;
+		const wanted = noteFileName(entry.name.replace(/\.[^.]*$/, ''), [], {ascii: store.ascii});
+		let text, media = null, folder = '';
 		if (textFile && !caption) text = decode(new Uint8Array(await blob.arrayBuffer()));
 		else {
 			if (!store.streamingAttachments || typeof store.writeBlob !== 'function') throw fail('storage', 'This folder cannot keep a shared file. Its staged original was kept.');
-			const name = attachmentFileName('share-' + await sha256(request) + '-' + entry.name, [], {ascii: store.ascii});
-			media = {path: 'attachments/' + name, digest: entry.digest};
+			const note = available(wanted, caption, before.files), paths = await store.list('files'), own = noteFolder(note, [], {ascii: store.ascii}), markdown = !isFilePath(noteFilePath(own, entry.name, [], {ascii: store.ascii})), first = markdown ? 'attachments' : own;
+			const alone = paths.filter(path => path.startsWith(first + '/')), leaf = noteFilePath(first, entry.name, [], {ascii: store.ascii});
+			const again = (markdown || alone.length === 1 && alone[0] === leaf) && await storedFileDigest(store, leaf) === entry.digest;
+			if (!markdown) folder = again ? first : (await filePlace(before.index, note, entry.name)).folder;
+			media = {path: noteFilePath(folder || first, entry.name, markdown && !again ? paths : [], {ascii: store.ascii}), digest: entry.digest};
 			const existing = await storedFileDigest(store, media.path);
 			if (existing !== null && existing !== entry.digest) throw fail('collision', 'The shared file destination changed. Both copies were kept.');
 			if (existing === null) {
@@ -856,10 +881,9 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				const proof = await store.writeBlob(media.path, blob);
 				if (proof.size !== entry.size || proof.digest !== entry.digest) throw fail('verify', 'The shared file copy could not be verified. Its staged original was kept.');
 			}
-			text = (caption ? caption + '\n\n' : '') + attachmentLine({name, label: entry.name}) + '\n';
+			text = (caption ? caption + '\n\n' : '') + '[' + escapeImageAlt(entry.name.toWellFormed().replace(/[\u0000-\u001f\u007f]/g, ' ')) + '](' + fileHref(note, media.path) + ')\n';
 		}
-		const wanted = noteFileName(entry.name.replace(/\.[^.]*$/, ''), [], {ascii: store.ascii});
-		return createOwned(lease, text, wanted, {sharedDigest: entry.digest}, request, media);
+		return createOwned(lease, text, wanted, {sharedDigest: entry.digest, ...(folder ? {files: folder} : {})}, request, media);
 	});
 	const save = async ({file, id, expectedDigest, expectedLedger, text, ledger, metadata, undo}, options = {}) => {
 		const history = createHistoryPreparation({signal: options.signal});
@@ -908,7 +932,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				const ownInput = inputBefore?.incarnation === owner.incarnation ? inputBefore.bases : null;
 				const settlesInput = !undo && !options.canonical && (carried?.supersededInput || options.input === true && appended) &&
 					ownInput?.some(base => admitted.includes(base.digest) && (!expectedLedgers.length || expectedLedgers.includes(base.ledger)));
-				const inverseMedia = !landed && (ledger || appended) && !isCodeFile(destination) ? await history.checkInverseMedia(manifest || history.parseManifest(prior, {noteId: id, now: clock()}), ledger || appended.ledger, {names: mediaNames, digest: path => storedFileDigest(store, path), relocate: inverseMediaRelocations}) : manifest?.media;
+				const inverseMedia = !landed && (ledger || appended) && !isCodeFile(destination) ? await history.checkInverseMedia(manifest || history.parseManifest(prior, {noteId: id, now: clock()}), ledger || appended.ledger, {names: mediaNames(destination), digest: path => storedFileDigest(store, path), relocate: inverseMediaRelocations(destination)}) : manifest?.media;
 				await active();
 				const stale = !proved || !landed && !settlesInput && (!!carryFault || !admitted.includes(actual) || expectedLedgers.length > 0 && !expectedLedgers.includes(proved.ledger.sha256));
 				if (stale) {
@@ -1008,7 +1032,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				created.push({file: 'history/' + past, bytes, actual: await store.read('history/' + past)});
 		};
 		for (const file of files) {
-			if (/^(?:imports\/[^/\\]+\.json|attachments\/[^/\\]+|audio\/.+|thumbs\/[^/\\]+)$/.test(file?.name || '') && file.bytes) continue;
+			if ((/^(?:imports\/[^/\\]+\.json|thumbs\/[^/\\]+)$/.test(file?.name || '') || isFilePath(file?.name || '')) && file.bytes) continue;
 			const past = /^history\/((?:texts|blobs|manifests)\/[^/]+)$/.exec(file?.name || '')?.[1];
 			if (isNoteFile(file?.sourcePath)) continue;
 			if (!past || !file.bytes) { if (file?.name) unplaced++; continue; }
@@ -1103,40 +1127,123 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			return {...snapshot, stuck};
 		});
 	};
-	const rename = ({file, id, expectedDigest, wanted, linking}, {guard} = {}) => owned(async (lease, before) => {
+	const everyFolder = async (index, except) => {
+		const out = new Set();
+		for (const path of [...await store.list('files'), ...Object.keys(index.notes)]) for (let at = path.indexOf('/'); at > 0; at = path.indexOf('/', at + 1)) out.add(path.slice(0, at));
+		for (const [file, row] of Object.entries(index.notes)) if (row.files && file !== except) out.add(row.files);
+		return out;
+	};
+	const dropFile = async (lease, path, content, history) => {
+		const snapshot = await lease.transact(async ({index}) => ({kind: 'attachment-delete', index: await forgetMedia(index, path, content), removes: [{file: path, expectedDigest: content}], writes: await bindHistoryMedia(history, path, content)}));
+		if (snapshot.dropped?.includes(path) || await store.stat(path) !== null) throw fail('changed', 'The file changed, so it was not deleted.');
+		return snapshot;
+	};
+	const sweepMoved = async lease => {
+		const before = await lease.read({readonly: true}), rows = before.index.movedFiles;
+		if (!rows?.length) return;
+		const refs = (await scanReferences(before)).files;
+		for (const {path, digest: content, to} of rows) {
+			const uses = refs.get(path);
+			if (uses?.live.length || uses?.trash.length || await storedFileDigest(store, path) !== content || await storedFileDigest(store, to) !== content) continue;
+			await dropFile(lease, path, content, uses?.history || []);
+		}
+		await lease.transact(({index}) => { delete index.movedFiles; return {kind: 'moved-files', index}; });
+	};
+	const rename = ({file, id, expectedDigest, wanted, linking, text}, {guard} = {}) => owned(async (lease, before) => {
 		if (linking !== undefined && !Array.isArray(linking)) throw fail('plan', 'A rename needs a list of linking notes.');
-		let destination, dropped = 0, patched = 0, patchedFiles = [], selfText;
+		let destination, dropped = 0, patched = 0, patchedFiles = [], selfText, place = null;
+		const plan = async ({index, files, bodies}, relink) => planFolderRename({index, files, bodies}, {file, id, expectedDigest, wanted, linking, relink, ascii: store.ascii, now: clock(), readHistory: path => store.read(path), author: canonicalAuthor()});
+		const folder = before.index.notes[file]?.files, bodyOf = linking === undefined ? before.files : [file, ...linking];
+		if (folder && text === undefined && isMarkdownNote(file)) {
+			await sweepMoved(lease);
+			const fresh = await lease.read(), refs = (await scanReferences(fresh)).files, bodies = new Map(); let to = '', words = '';
+			for (const name of bodyOf) bodies.set(name, await store.read(name));
+			await plan({index: copy(fresh.index), files: fresh.files.slice(), bodies}, (body, at) => { to = at; words = body; return body; });
+			if (to) {
+				const shared = new Set([...refs].filter(([, uses]) => [...uses.live, ...uses.trash].some(row => row.file !== file) || uses.history.some(row => row.noteId !== id)).map(([path]) => path));
+				place = planFileMove({text: words, note: file, to, folder, folders: await everyFolder(fresh.index, file), shared, ascii: store.ascii});
+				place.rows = [];
+				if (place.moves.size) await store.assertRemovable?.(file);
+				for (const [from, at] of place.moves) {
+					const bytes = await store.read(from);
+					if (bytes == null) { place.moves.delete(from); continue; }
+					const content = await digest(bytes);
+					if (await storedFileDigest(store, at) !== content) {
+						await guard?.(); admissionGuard?.();
+						if (store.streamingAttachments && typeof store.writeBlob === 'function') await store.writeBlob(at, new Blob([bytes]));
+						else await placeFiles(lease, [{path: at, bytes}], {guard});
+					}
+					if (await storedFileDigest(store, at) !== content) throw fail('verify', 'verify');
+					place.rows.push({path: from, to: at, digest: content});
+				}
+			}
+		}
+		const relink = text !== undefined ? () => text : place ? (body, at) => relinkFiles(body, file, place.moves, at) : null;
 		const snapshot = await lease.transact(async ({index, files, bodies}) => {
-			const plan = await planFolderRename({index, files, bodies}, {file, id, expectedDigest, wanted, linking, ascii: store.ascii, now: clock(), readHistory: path => store.read(path), author: canonicalAuthor()});
-			destination = plan.file; dropped = plan.dropped; patched = plan.patched;
-			patchedFiles = plan.patchedFiles || []; selfText = plan.selfText;
-			return plan;
-		}, {bodies: linking === undefined ? before.files : [file, ...linking], admissionGuard: guard});
+			const result = await plan({index, files, bodies}, relink);
+			destination = result.file; dropped = result.dropped; patched = result.patched;
+			patchedFiles = result.patchedFiles || []; selfText = result.selfText;
+			if (place?.moves.size) {
+				result.index.notes[destination] = inheritJSON({...result.index.notes[destination], files: place.folder}, result.index.notes[destination]);
+				result.index.movedFiles = place.rows;
+			}
+			return result;
+		}, {bodies: bodyOf, admissionGuard: guard});
 		if ((snapshot.dropped || []).includes(destination) || (snapshot.dropped || []).includes(file)) throw fail('changed', 'The rename could not finish because a file changed. Open the cards again; no changed file was replaced.');
+		if (place?.moves.size) await sweepMoved(lease).catch(() => {});
 		const droppedSet = new Set(snapshot.dropped || []);
 		const late = (snapshot.dropped || []).filter(name => name !== destination && name !== file).length;
-		return {...snapshot, file: destination, written: patched - late, dropped: dropped + late, patchedFiles: patchedFiles.filter(row => !droppedSet.has(row.file)), ...(selfText === undefined ? {} : {selfText})};
+		return {...snapshot, file: destination, written: patched - late, dropped: dropped + late, patchedFiles: patchedFiles.filter(row => !droppedSet.has(row.file)), moves: [...(place?.moves || [])], ...(selfText === undefined ? {} : {selfText})};
 	});
-	const trash = ({files, mode = 'expiry', expected = null} = {}) => owned(async (lease, before) => {
+	const trash = ({files, mode = 'expiry', expected = null} = {}) => underLease(async lease => {
+		let before = await lease.read(expected ? {bodies: Array.isArray(files) ? files : []} : {readonly: true});
 		const ready = snapshot => {
 			if (snapshot.pressurePending) throw deletionRefusal(snapshot.pressurePending.failure || {message: snapshot.pressurePending.error}, {pending: true});
 		};
 		ready(before);
 		if (expected) {
 			if (!Array.isArray(files)) throw fail('trash', 'Confirmed deletion must name the chosen files.');
-			before = await lease.read({bodies: files}); ready(before);
 			for (const file of files) {
 				const proof = expected.get(file), entry = before.index.notes[file];
 				if (!proof || !entry || entry.id !== proof.id || entry.trashed !== proof.trashed || await digest(before.bodies.get(file)) !== proof.digest) throw fail('changed', 'A selected note changed. It was kept; review it before deleting.');
 			}
+		}
+		const mine = new Set();
+		for (const [file, entry] of Object.entries(before.index.notes)) if (entry.trashed && entry.files && (!files || files.includes(file))) {
+			const body = await store.read(file); if (body) try { for (const path of filePaths(decode(body), file)) mine.add(path); } catch (_) {   }
 		}
 		const admitted = expected && new Map([...expected].map(([file, proof]) => [file, {id: proof.id, content: proof.digest}]));
 		let result;
 		try {
 			result = await runTrash({store, index: before.index, files, mode, expected: admitted, admissionGuard, deviceId: before.index.folderDeviceId, commitIndex: lease.commitIndex, pressureDelete: store.deletePressure ? lease.pressureDelete : null, now: clock(), clock, keep: owner.keepDeletion, checkpoint: (await readSyncStateBytes(store)).state.head?._key || null});
 		} catch (error) { throw deletionRefusal(error); }
+		if (!expected && result.index === before.index && !result.deleted.length && !result.revived.length && !result.missing.length && !result.deferred.length) {
+			const outIndex = copy(before.index);
+			return {...before, index: outIndex, result: {...result, index: outIndex}};
+		}
+		const own = result.deleted.flatMap(file => { const folder = before.index.notes[file]?.files; return folder ? [folder + '/'] : []; });
+		if (own.length) try {
+			const after = await lease.read(), refs = (await scanReferences(after)).files;
+			for (const path of mine) if (own.some(folder => path.startsWith(folder)) && !refs.has(path)) {
+				const content = await storedFileDigest(store, path); if (content) await dropFile(lease, path, content, []);
+			}
+		} catch (error) { result = {...result, filesKept: error.message}; }
 		return {...await lease.read(), result};
 	}, {deletePressure: !!store.deletePressure});
+	const dropGone = index => {
+		const here = new Set([...Object.values(index.notes), ...Object.values(index.missingFiles || {}).map(row => row.entry)].map(entry => entry?.id));
+		return dropConflicts(index, id => !here.has(id));
+	};
+	const sweepBlobs = async (index, wanted = () => true) => {
+		const removes = [];
+		for (const hash of await unreferencedHistoryBlobs(index)) {
+			if (!wanted(hash)) continue;
+			const file = 'history/blobs/' + hash, bytes = await store.read(file);
+			if (bytes == null || await sha256(bytes) !== hash) throw fail('history', 'A retained sync original changed. It was kept.');
+			removes.push({file, expectedDigest: hash});
+		}
+		return {kind: 'lock-cleanup', index, removes};
+	};
 	const finishLockOwned = async (lease, before, {file, id, digest, historyDigest, media = []}) => {
 		const present = await store.read(file), entry = before.index.notes[file];
 		if (present != null && (entry?.id !== id || await sha256(present) !== digest || await storedFileDigest(store, 'history/' + manifestName(id)) !== historyDigest))
@@ -1174,9 +1281,8 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			throw fail('changed', 'Locking did not finish. The encrypted copy was kept.');
 		const after = await lease.read(), references = await scanReferences(after, {}), privatePaths = [file], privateMedia = [];
 		for (const {name: path, digest: expected} of media) {
-			const slash = path.indexOf('/'), kind = path.slice(0, slash), name = path.slice(slash + 1);
-			if (!['audio', 'attachments'].includes(kind) || name.includes('/')) throw fail('name', 'Invalid locked file');
-			if ((kind === 'audio' ? references.recordings : references.attachments).has(name)) continue;
+			if (!isFilePath(path)) throw fail('name', 'Invalid locked file');
+			if (references.files.has(path)) continue;
 			privatePaths.push(path);
 			const digest = await storedFileDigest(store, path);
 			if (digest == null) continue;
@@ -1189,15 +1295,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			await store.remove(path);
 			if (await store.read(path) != null) throw fail('verify', 'A private file could not be removed from Notes.');
 		}
-		await lease.transact(async ({index}) => {
-			const removes = [];
-			for (const hash of await unreferencedHistoryBlobs(index)) {
-				const file = 'history/blobs/' + hash, bytes = await store.read(file);
-				if (bytes == null || await sha256(bytes) !== hash) throw fail('history', 'A retained sync original changed. It was kept.');
-				removes.push({file, expectedDigest: hash});
-			}
-			return {kind: 'lock-cleanup', index, removes};
-		}, {brief: true});
+		await lease.transact(({index}) => { dropGone(index); return sweepBlobs(index); }, {brief: true});
 		if (await store.read(OWNER_JOURNAL_FILE) != null) throw fail('pending', 'Private cleanup is still pending.');
 		for (const name of await store.list()) if (/^\.rapier-sync-stage-[0-9a-f]{64}\.tmp$/.test(name)) {
 			const bytes = await store.read(name);
@@ -1209,8 +1307,16 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		return lease.read();
 	};
 	const resumeLock = target => owned((lease, before) => finishLockOwned(lease, before, target));
+	const sweepLocked = async () => {
+		if (!dropGone(copy((await owner.read(scope)).index)).length) return;
+		await underLease(lease => lease.transact(({index}) => {
+			const named = JSON.stringify(dropGone(index));
+			return sweepBlobs(index, hash => named.includes(hash));
+		}, {brief: true}));
+	};
 	const lockNote = ({file, id, digest}, seal) => owned(async (lease, before) => {
-		const packet = await prepareLockedNote({store, index: before.index, file, id, digest, blobs: await unreferencedHistoryBlobs(before.index)});
+		const without = copy(before.index); dropConflicts(without, note => note === id);
+		const packet = await prepareLockedNote({store, index: before.index, file, id, digest, blobs: await unreferencedHistoryBlobs(without)});
 		const target = {file, id, digest, historyDigest: await storedFileDigest(store, 'history/' + manifestName(id)),
 			media: await Promise.all([...packet.media].map(async name => ({name, digest: await sha256(packet.files.get(name))})))};
 		admissionGuard?.();
@@ -1231,14 +1337,6 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		for (const file of files) { if (!bodies.has(file) || expected && expected.get(file) !== index.notes[file]?.id) throw fail('changed', 'A selected note moved. Open the cards again.'); index = markTrashed(index, file, {digest: await sha256(bodies.get(file)), now: clock()}); }
 		return {kind: 'trash', index};
 	}, {bodies: files});
-	const audioName = (note, mime, wanted, names) => {
-		const taken = new Set(names.map(n => n.normalize('NFC').toLowerCase()));
-		if (validRecordingName(wanted) && !taken.has(wanted.normalize('NFC').toLowerCase()) && !(store.ascii && /[^\x00-\x7f]/.test(wanted))) return wanted;
-		if (store.ascii) note = noteFileName(note.replace(/\.md$/i, ''), [], {ascii: true});
-		if (!wanted || audioMime(mime, wanted)) return recordingName(note, names, mime);
-		const dot = wanted.lastIndexOf('.'), stem = wanted.slice(0, dot > 0 ? dot : wanted.length).replace(/[^a-z0-9 ._-]/gi, '_') || 'recording', ext = dot > 0 ? wanted.slice(dot).replace(/[^a-z0-9.]/gi, '_') : '';
-		let n = 1, name; do { name = stem + ' ' + n++ + ext; } while (taken.has(name.normalize('NFC').toLowerCase())); return name;
-	};
 	const reviveMedia = (index, file, content) => {
 		const same = value => value.normalize('NFC').toLowerCase();
 		const past = index.assetTombstones || {};
@@ -1247,96 +1345,89 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		if (revivals.size) index.assetRevivals = [...revivals].sort();
 		return index;
 	};
-	const createAudio = (note, mime, bytes, wanted = '', {exact = false, guard} = {}) => owned(async lease => {
-		await guard?.();
-		const name = audioName(note, mime, wanted, await store.list('audio'));
-		if (exact && name !== wanted) throw fail('collision', 'The planned recording name is not available in this folder: ' + wanted + '. This recording was not written. Keep the backup and retry Import.');
-		const path = 'audio/' + name, content = await digest(bytes);
-		const snapshot = await lease.transact(({index}) => ({kind: 'recording', index: reviveMedia(index, path, content), writes: [{file: path, bytes, createOnly: true}]}), {admissionGuard: guard});
-		const rescued = snapshot.kept?.find(row => row.file === path), landed = rescued?.name || path;
-		if (snapshot.dropped?.includes(path) && !rescued || await digest(await store.read(landed)) !== content)
-			throw fail('verify', 'The recording copy could not be verified. Keep the original and retry saving.');
-		if (exact && rescued) throw fail('collision', 'Another recording arrived under ' + wanted + '. Your recording was kept as ' + landed.slice(6) + '; retry Import.');
-		return {...snapshot, name: landed.slice(6)};
-	});
-	const keepAttachment = async (lease, wanted, bytes, {exact = false, signal, onProgress, guard} = {}) => {
-		await guard?.();
-		if (bytes instanceof Blob) {
-			const decision = attachmentIntake([{name: wanted, size: bytes.size}], {streaming: store.streamingAttachments === true});
-			if (decision.refusal) throw fail('size', decision.refusal);
-			if (!store.streamingAttachments || typeof store.writeBlob !== 'function') throw fail('storage', 'This store cannot keep a streamed file. Keep the original and open Notes with persistent storage.');
-			checkByteAbort(signal);
-			const name = attachmentFileName(wanted, await store.list('attachments'), {ascii: store.ascii});
-			if (exact && name !== wanted) throw fail('collision', 'The attachment name is already in use: ' + wanted + '. Its file was kept.');
-			await guard?.();
-			admissionGuard?.();
-			const proof = await store.writeBlob('attachments/' + name, bytes, {signal, onProgress});
-			try {
-				const snapshot = await lease.transact(({index}) => ({kind: 'attachment', index: reviveMedia(index, 'attachments/' + name, proof.digest)}));
-				return {...snapshot, name, proof};
-			} catch (error) { throw Object.assign(new Error(name + ' was completely copied and remains in Saved files, but the library could not be refreshed. No link was added.'), {cause: error, keptName: name}); }
-		}
-		const rawBytes = exactBytes(bytes), existing = await store.list('attachments');
-		const plan = exact && isAttachmentName(wanted) && rawBytes.byteLength <= ATTACHMENT_MAX_BYTES && !(store.ascii && /[^\x00-\x7f]/.test(wanted)) && !existing.some(n => n.normalize('NFC').toLowerCase() === wanted.normalize('NFC').toLowerCase())
-			? {name: wanted, path: 'attachments/' + wanted, bytes: rawBytes}
-			: planAttachment(wanted, rawBytes, existing, {ascii: store.ascii});
-		if (exact && plan.name !== wanted) throw fail('collision', 'The attachment name is already in use: ' + wanted + '. Nothing replaced it; keep the source and retry Import.');
-		const snapshot = await lease.transact(async ({index}) => ({kind: 'attachment', index: reviveMedia(index, plan.path, await digest(plan.bytes)), writes: [{file: plan.path, bytes: plan.bytes, createOnly: true}]}), {admissionGuard: guard});
-		const rescued = snapshot.kept?.find(row => row.file === plan.path);
-		const path = rescued?.name || plan.path;
-		if (snapshot.dropped?.includes(plan.path) && !rescued || await digest(await store.read(path)) !== await digest(plan.bytes))
-			throw fail('verify', 'The attachment copy could not be verified. Keep the original; check Saved files before trying again.');
-		if (exact && rescued) throw fail('collision', 'Another file arrived under ' + wanted + '. Your copy was kept as ' + path.slice(12) + ' in Saved files. No note was linked to the competing file. Retry Import.');
-		return {...snapshot, name: path.slice(12)};
+	const filePlace = async (index, note, wanted, {mime = '', folder: given = ''} = {}) => {
+		const files = await store.list('files'), entry = index.notes[note];
+		const folders = await everyFolder(index, note);
+		const folder = entry?.files || given || noteFolder(note, folders, {ascii: store.ascii});
+		const name = wanted && (!mime || audioMime(mime, wanted)) ? wanted : recordingName(note.slice(note.lastIndexOf('/') + 1), files.filter(path => path.startsWith(folder + '/')).map(path => path.slice(folder.length + 1)), mime);
+		const path = noteFilePath(folder, name, files, {ascii: store.ascii});
+		return isFilePath(path) ? {folder, path} : {folder: entry?.files || given, path: noteFilePath('attachments', name, files, {ascii: store.ascii})};
 	};
-	const createAttachment = (wanted, bytes, options) => owned(lease => keepAttachment(lease, wanted, bytes, options));
-	const createPulledMediaBatch = (items, {guard} = {}) => owned(async lease => {
-		if (!Array.isArray(items) || !items.length) return lease.read();
+	const recordPlace = (index, note, folder) => {
+		const entry = note && index.notes[note];
+		if (entry && folder && entry.files !== folder) index.notes[note] = inheritJSON({...entry, files: folder}, entry);
+		return index;
+	};
+	const keepFile = async (lease, note, wanted, bytes, {mime = '', fresh = false, folder: given = '', signal, onProgress, guard} = {}) => {
 		await guard?.();
-		const [attExisting, audExisting] = await Promise.all([store.list('attachments'), store.list('audio')]);
-		const attTaken = attExisting.slice(), audTaken = audExisting.slice(), prepared = [];
-		for (const item of items) {
-			if (item.area === 'audio') {
-				const name = audioName('Recording.md', '', item.file, audTaken);
-				if (name !== item.file) throw fail('collision', 'The planned recording name is not available in this folder: ' + item.file + '.');
-				audTaken.push(name);
-				const raw = exactBytes(item.bytes), content = await digest(raw);
-				prepared.push({path: 'audio/' + name, bytes: raw, content});
-			} else {
-				const plan = planAttachment(item.file, exactBytes(item.bytes), attTaken, {ascii: store.ascii});
-				if (plan.name !== item.file) throw fail('collision', 'The attachment name is already in use: ' + item.file + '.');
-				attTaken.push(plan.name);
-				const content = await digest(plan.bytes);
-				prepared.push({path: plan.path, bytes: plan.bytes, content});
+		const blob = bytes instanceof Blob, raw = blob ? null : exactBytes(bytes), size = blob ? bytes.size : raw.byteLength;
+		const decision = mime ? {refusal: ''} : attachmentIntake([{name: wanted || 'Recording', size}], {streaming: store.streamingAttachments === true});
+		if (decision.refusal) throw fail('size', decision.refusal);
+		const index = (await lease.read({readonly: true})).index;
+		if (!index.notes[note] && !fresh) throw fail('missing', NOT_ADDED);
+		const {folder, path} = await filePlace(index, note, wanted, {mime, folder: given});
+		const name = path.slice(path.lastIndexOf('/') + 1);
+		if (blob) {
+			if (!store.streamingAttachments || typeof store.writeBlob !== 'function') throw fail('storage', 'This store cannot keep a streamed file. Keep the original and open Notes with persistent storage.');
+			checkByteAbort(signal); await guard?.(); admissionGuard?.();
+			const proof = await store.writeBlob(path, bytes, {signal, onProgress});
+			try {
+				const snapshot = await lease.transact(({index}) => ({kind: 'attachment', index: recordPlace(reviveMedia(index, path, proof.digest), note, folder)}));
+				return {...snapshot, path, name, folder, proof};
+			} catch (error) { throw Object.assign(new Error(name + ' was completely copied and remains in Saved files, but the library could not be refreshed. No link was added.'), {cause: error, keptPath: path}); }
+		}
+		const content = await digest(raw);
+		const snapshot = await lease.transact(({index}) => ({kind: 'attachment', index: recordPlace(reviveMedia(index, path, content), note, folder), writes: [{file: path, bytes: raw, createOnly: true}]}), {admissionGuard: guard});
+		const landed = snapshot.kept?.find(row => row.file === path)?.name || path;
+		if (snapshot.dropped?.includes(path) && landed === path || await digest(await store.read(landed)) !== content)
+			throw fail('verify', 'The file copy could not be verified. Keep the original; check Saved files before trying again.');
+		return {...snapshot, path: landed, name: landed.slice(landed.lastIndexOf('/') + 1), folder};
+	};
+	const addFile = (note, wanted, bytes, options) => owned(lease => keepFile(lease, note, wanted, bytes, options));
+	const PLACE_BLOB_BYTES = 4 * 1024 * 1024;
+	const placeFiles = async (lease, rows, {guard} = {}) => {
+		if (!rows.length) return lease.read();
+		await guard?.();
+		const taken = new Set((await store.list('files')).map(noteNameKey)), prepared = [];
+		for (const {path, bytes} of rows) {
+			if (!isStoredFile(path) || store.ascii && /[^\x00-\x7f]/.test(path)) throw fail('name', NOT_ADDED);
+			if (taken.has(noteNameKey(path))) throw fail('collision', NOT_ADDED);
+			taken.add(noteNameKey(path));
+			if (store.streamingAttachments === true && typeof store.writeBlob === 'function' && (bytes instanceof Blob || bytes.byteLength > PLACE_BLOB_BYTES)) {
+				admissionGuard?.();
+				const proof = await store.writeBlob(path, bytes instanceof Blob ? bytes : new Blob([bytes]));
+				prepared.push({path, content: proof.digest}); continue;
 			}
+			const raw = bytes instanceof Blob ? new Uint8Array(await bytes.arrayBuffer()) : exactBytes(bytes); prepared.push({path, bytes: raw, content: await digest(raw)});
 		}
 		const snapshot = await lease.transact(({index}) => {
 			let next = index;
 			for (const row of prepared) next = reviveMedia(next, row.path, row.content);
-			return {kind: 'pulled-media', index: next, writes: prepared.map(row => ({file: row.path, bytes: row.bytes, createOnly: true}))};
+			return {kind: 'pulled-media', index: next, writes: prepared.filter(row => row.bytes).map(row => ({file: row.path, bytes: row.bytes, createOnly: true}))};
 		}, {admissionGuard: guard});
-		if (snapshot.dropped?.length) throw fail('collision', 'A pulled media destination changed during creation: ' + snapshot.dropped[0] + '.');
-		for (const row of prepared) {
-			if (!sameBytes(await store.read(row.path), row.bytes)) throw fail('verify', 'The pulled media copy could not be verified: ' + row.path + '.');
-		}
+		if (snapshot.dropped?.length) throw fail('collision', NOT_ADDED);
+		for (const row of prepared) if (row.bytes && !sameBytes(await store.read(row.path), row.bytes)) throw fail('verify', NOT_ADDED);
 		return snapshot;
-	});
+	};
+	const createFiles = (rows, options) => owned(lease => placeFiles(lease, rows, options));
 	const emptyReferences = () => ({live: [], trash: [], history: []});
 	const scanReferences = async (before, {signal} = {}) => {
-		const refs = {attachments: new Map(), recordings: new Map(), lengths: new Map()}, add = (which, name, kind, row) => {
-			const map = refs[which]; if (!map.has(name)) map.set(name, emptyReferences()); map.get(name)[kind].push(row);
+		const refs = {files: new Map(), lengths: new Map()}, there = new Set(await store.list('files')), has = path => there.has(path);
+		const add = (path, kind, row) => { if (!refs.files.has(path)) refs.files.set(path, emptyReferences()); refs.files.get(path)[kind].push(row); };
+		const namesIn = (text, note) => {
+			const files = new Map(), rows = filesOf(text, note, {has});
+			for (const row of rows) files.set(row.path, (files.get(row.path) || 0) + 1);
+			return {files, lengths: rows.map(row => [row.path, linkSeconds(row.text)]).filter(row => row[1] != null)};
 		};
-		const count = rows => { const names = new Map(); for (const row of rows) names.set(row.name, (names.get(row.name) || 0) + 1); return names; };
-		const namesIn = text => { const recordings = recordingsOf(text); return {attachments: count(attachmentsOf(text)), recordings: count(recordings), lengths: recordings.filter(row => row.duration != null).map(row => [row.name, row.duration])}; };
-		const measure = names => { for (const [name, seconds] of names.lengths) if (!refs.lengths.has(name)) refs.lengths.set(name, seconds); };
+		const measure = names => { for (const [path, seconds] of names.lengths) if (!refs.lengths.has(path)) refs.lengths.set(path, seconds); };
 		for (const file of before.files.slice().sort()) {
 			if (isCodeFile(file)) continue;
 			checkByteAbort(signal); const bytes = await store.read(file);
 			if (bytes === null) throw fail('changed', file + ' disappeared while file references were checked. No file was deleted.');
 			let text;
 			try { text = decode(bytes); } catch (_) { throw fail('unreadable', file + ' could not be read. File references are incomplete; no file was deleted.'); }
-			const kind = before.index.notes[file]?.trashed === true ? 'trash' : 'live', names = namesIn(text);
-			for (const which of ['attachments', 'recordings']) for (const [name, n] of names[which]) add(which, name, kind, {file, count: n});
+			const kind = before.index.notes[file]?.trashed === true ? 'trash' : 'live', names = namesIn(text, file);
+			for (const [path, n] of names.files) add(path, kind, {file, count: n});
 			measure(names);
 		}
 		const checked = new Map(), owners = new Map();
@@ -1351,38 +1442,37 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			} catch (error) { throw fail('unreadable', 'Retained history ' + leaf + ' could not be checked. No file was deleted.'); }
 			const owner = owners.get(id) ?? manifest.file;
 			for (const historical of owner && isCodeFile(owner) ? [] : canonicalSources(manifest)) {
-				const names = namesIn(historical.text);
-				for (const which of ['attachments', 'recordings']) for (const [name, n] of names[which]) add(which, name, 'history', {file: manifest.file, noteId: id, act: historical.act, time: historical.time, count: n});
+				const names = namesIn(historical.text, owner || manifest.file);
+				for (const [path, n] of names.files) add(path, 'history', {file: manifest.file, noteId: id, act: historical.act, time: historical.time, count: n});
 				measure(names);
 			}
 			for (const version of manifest.versions) {
 				if (isCodeFile(version.file)) continue;
 				checkByteAbort(signal);
-				const key = version.hash + JSON.stringify(manifest.objects[version.hash]);
+				const key = version.file + '\0' + version.hash + JSON.stringify(manifest.objects[version.hash]);
 				let names = checked.get(key);
 				if (!names) {
-					try { const past = await materialize(manifest, version.id, path => store.read('history/' + path)); names = namesIn(past.text); }
+					try { const past = await materialize(manifest, version.id, path => store.read('history/' + path)); names = namesIn(past.text, version.file); }
 					catch (error) { throw fail('unreadable', 'Retained version ' + version.id + ' of ' + version.file + ' could not be verified. No file was deleted.'); }
 					checked.set(key, names);
 				}
-				for (const which of ['attachments', 'recordings']) for (const [name, n] of names[which]) add(which, name, 'history', {file: version.file, noteId: id, version: version.id, time: version.time, count: n});
+				for (const [path, n] of names.files) add(path, 'history', {file: version.file, noteId: id, version: version.id, time: version.time, count: n});
 				measure(names);
 			}
 		}
 		return refs;
 	};
-	const attachmentReferences = options => owned(async (lease, before) => (await scanReferences(before, options)).attachments);
 	const fileReferences = options => owned((lease, before) => scanReferences(before, options));
-	const deletionReview = async (name, before, options = {}) => {
-		if (!isAttachmentName(name)) throw fail('name', 'This is not a saved attachment name.');
-		const stat = await store.stat('attachments/' + name);
-		if (!stat) throw fail('missing', name + ' is no longer in Saved files.');
-		const refs = (await scanReferences(before, options)).attachments.get(name) || emptyReferences();
-		const digest = await storedFileDigest(store, 'attachments/' + name, options);
-		if (digest === null || (await store.stat('attachments/' + name))?.size !== stat.size) throw fail('changed', 'The file changed while it was checked. Nothing was deleted.');
-		return {name, size: stat.size, digest, ...refs};
+	const deletionReview = async (path, before, options = {}) => {
+		if (!isFilePath(path)) throw fail('name', 'path');
+		const stat = await store.stat(path);
+		if (!stat) throw fail('missing', path + ' is no longer in Saved files.');
+		const refs = (await scanReferences(before, options)).files.get(path) || emptyReferences();
+		const digest = await storedFileDigest(store, path, options);
+		if (digest === null || (await store.stat(path))?.size !== stat.size) throw fail('changed', 'The file changed while it was checked. Nothing was deleted.');
+		return {path, name: path.slice(path.lastIndexOf('/') + 1), size: stat.size, digest, ...refs};
 	};
-	const reviewAttachmentDeletion = (name, options) => owned((lease, before) => deletionReview(name, before, options));
+	const reviewFileDeletion = (path, options) => owned((lease, before) => deletionReview(path, before, options));
 	const forgetMedia = async (index, path, content) => {
 		const previous = (await readSyncStateBytes(store)).state.head?.assets?.[path], source = previous?.content === content ? previous.source : path;
 		const opId = deviceId + ':' + crypto.randomUUID();
@@ -1390,31 +1480,29 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		return index;
 	};
 
-	const mediaNames = text => [...recordingsOf(text).map(row => 'audio/' + row.name), ...attachmentsOf(text).map(row => 'attachments/' + row.name)];
+	const mediaNames = note => text => filePaths(text, note);
 	const bindHistoryMedia = async (history, path, content) => {
 		const writes = [];
 		for (const id of new Set(history.map(row => row.noteId))) {
 			const name = 'history/' + manifestName(id), prior = await store.read(name), manifest = parseManifest(prior, {noteId: id, now: clock()});
-			const media = manifest.canonical && bindMedia(manifest.canonical, manifest.media, path, content, mediaNames, {close: true});
+			const media = manifest.canonical && bindMedia(manifest.canonical, manifest.media, path, content, mediaNames(manifest.file || ''), {close: true});
 			if (media && media !== manifest.media) writes.push({file: name, bytes: exactBytes(serializeManifest(inheritJSON({...manifest, media}, manifest))), expectedDigest: await digest(prior)});
 		}
 		return writes;
 	};
 	const relocateSyncMedia = ({path, target, expected, content, bytes, notes}, {guard, checkpoint}) => owned(async (lease, before) => {
-		const [area, name, extra] = path.split('/'), [directory, kept, more] = target.split('/');
-		const valid = area === 'attachments' ? isAttachmentName : area === 'audio' ? validRecordingName : () => false;
-		if (extra !== undefined || more !== undefined || area !== directory || path === target || !valid(name) || !valid(kept)) throw fail('name', 'The media names changed.');
+		if (path === target || !isFilePath(path) || !isFilePath(target)) throw fail('name', 'The media names changed.');
 		const original = await store.read(path), held = await store.read(target), incoming = await digest(bytes);
 		if (await digest(original) !== expected || held && await digest(held) !== expected || incoming !== content || incoming === expected) throw fail('changed', 'The media changed before its copies were kept.');
 		const planned = new Map(notes.map(row => [row.file, row]));
 		if (planned.size !== notes.length) throw fail('changed', 'A note was planned twice.');
-		const refs = (await scanReferences(before))[area === 'audio' ? 'recordings' : 'attachments'].get(name) || emptyReferences();
+		const refs = (await scanReferences(before)).files.get(path) || emptyReferences();
 		if (refs.live.some(row => !planned.has(row.file)) || refs.trash.some(row => !planned.has(row.file) && before.index.notes[row.file]?.locked)) throw fail('changed', 'Another note still names the original media.');
-		const rewrite = area === 'audio' ? rewriteRecordingNames : rewriteAttachmentNames;
+		const moved = new Map([[path, target]]), rewrite = (text, note) => relinkFiles(text, note, moved, note);
 		const extraTrash = [];
 		for (const row of refs.trash) if (!planned.has(row.file)) {
 			const proved = await readCanonicalOwned(lease, {file: row.file});
-			const text = rewrite(proved.text, new Map([[name, kept]]));
+			const text = rewrite(proved.text, row.file);
 			if (text === proved.text) throw fail('changed', 'Another note still names the original media.');
 			extraTrash.push({file: row.file, expectedDigest: proved.digest, text});
 		}
@@ -1427,7 +1515,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			for (const row of await bindHistoryMedia(refs.history, path, expected)) writes.set(row.file, {...row, requires: target});
 			for (const row of allNotes) {
 				const body = bodies.get(row.file), current = decode(body);
-				if (await digest(body) !== row.expectedDigest || current === row.text || rewrite(current, new Map([[name, kept]])) !== row.text) throw fail('changed', 'A note changed before its media was kept.');
+				if (await digest(body) !== row.expectedDigest || current === row.text || rewrite(current, row.file) !== row.text) throw fail('changed', 'A note changed before its media was kept.');
 				const plan = await planCanonicalChange(index, {file: row.file, current, next: row.text, operation: 'notes.sync.media', wholeReferences: true});
 				if (index.notes[row.file]?.trashed === true) {
 					const nextRev = index.notes[row.file].revision;
@@ -1435,8 +1523,8 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				}
 				const history = plan.writes.find(item => item.file === 'history/' + manifestName(index.notes[row.file].id));
 				const proof = parseCanonical(history.bytes, {noteId: index.notes[row.file].id, text: row.text, now: clock()});
-				proof.manifest.media = bindMedia(proof.ledger, proof.manifest.media, path, expected, mediaNames, {close: true});
-				proof.manifest.media = bindMedia(proof.ledger, proof.manifest.media, target, expected, mediaNames);
+				proof.manifest.media = bindMedia(proof.ledger, proof.manifest.media, path, expected, mediaNames(row.file), {close: true});
+				proof.manifest.media = bindMedia(proof.ledger, proof.manifest.media, target, expected, mediaNames(row.file));
 				history.bytes = exactBytes(serializeManifest(proof.manifest));
 				writes.set(row.file, {file: row.file, bytes: exactBytes(row.text), expectedDigest: row.expectedDigest, requires: target});
 				for (const item of plan.writes) writes.set(item.file, {...item, requires: target});
@@ -1451,95 +1539,69 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		return result;
 	});
 	const removeSyncedMedia = (path, expectedDigest, {guard} = {}) => owned(async (lease, before) => {
-		const [area, name, extra] = String(path || '').split('/');
-		const valid = area === 'attachments' ? isAttachmentName : area === 'audio' ? validRecordingName : () => false;
-		if (extra !== undefined || !valid(name)) throw fail('name', 'The media name is not valid.');
+		if (!isFilePath(path)) throw fail('name', 'The media name is not valid.');
 		const bytes = await store.read(path);
 		if (bytes == null) return true;
 		if (await digest(bytes) !== expectedDigest) throw fail('changed', 'The media changed before it could be removed.');
-		const refs = (await scanReferences(before))[area === 'audio' ? 'recordings' : 'attachments'].get(name) || emptyReferences();
+		const refs = (await scanReferences(before)).files.get(path) || emptyReferences();
 		if (refs.live.length) return false;
 		const snapshot = await lease.transact(async ({index}) => {
 			await guard?.();
-			return {kind: area === 'audio' ? 'discard-recording' : 'attachment-delete', index: await forgetMedia(index, path, expectedDigest), removes: [{file: path, expectedDigest}], writes: await bindHistoryMedia(refs.history, path, expectedDigest)};
+			return {kind: 'attachment-delete', index: await forgetMedia(index, path, expectedDigest), removes: [{file: path, expectedDigest}], writes: await bindHistoryMedia(refs.history, path, expectedDigest)};
 		}, {admissionGuard: guard});
 		if (snapshot.dropped?.includes(path) || await store.read(path) !== null) throw fail('changed', 'The media changed before it could be removed.');
 		return true;
 	});
-	const deleteAttachment = (reviewed, {confirmed = false, signal} = {}) => {
+	const deleteFile = (reviewed, {confirmed = false, unused = false, signal} = {}) => {
 		if (confirmed !== true) return Promise.reject(fail('confirmation', 'Deleting a file forever needs its explicit confirmation. Nothing was deleted.'));
 		return owned(async (lease, before) => {
-			const current = await deletionReview(reviewed?.name, before, {signal});
+			const current = await deletionReview(reviewed?.path, before, {signal});
+			if (unused && (current.live.length || current.trash.length)) throw fail('referenced', 'A note still uses this recording. It was kept.');
 			if (!eq(current, reviewed)) throw fail('changed', 'This file or the places that name it changed. Review Delete forever again; nothing was deleted.');
 			checkByteAbort(signal);
-			const path = 'attachments/' + current.name;
-			const snapshot = await lease.transact(async ({index}) => ({kind: 'attachment-delete', index: await forgetMedia(index, path, current.digest), removes: [{file: path, expectedDigest: current.digest}], writes: await bindHistoryMedia(current.history, path, current.digest)}));
-			if (snapshot.dropped?.includes('attachments/' + current.name) || await store.stat('attachments/' + current.name) !== null)
-				throw fail('changed', 'The file changed, so it was not deleted.');
-			return {...snapshot, name: current.name};
+			const {path} = current;
+			const snapshot = await dropFile(lease, path, current.digest, current.history);
+			return {...snapshot, path, name: current.name};
 		});
 	};
-
-	const recordingReview = async (name, before, options = {}) => {
-		if (!validRecordingName(name)) throw fail('name', 'This recording name is not a sibling file.');
-		const path = 'audio/' + name, stat = await store.stat(path);
-		if (!stat) throw fail('missing', name + ' is no longer in the notes folder.');
-		const refs = (await scanReferences(before, options)).recordings.get(name) || emptyReferences();
-		const digest = await storedFileDigest(store, path, options);
-		if (digest === null || (await store.stat(path))?.size !== stat.size) throw fail('changed', 'The recording changed while it was checked. Nothing was deleted.');
-		return {name, size: stat.size, digest, ...refs};
-	};
-	const reviewRecordingDeletion = (name, options) => owned((lease, before) => recordingReview(name, before, options));
-	const deleteRecording = (reviewed, {confirmed = false, signal} = {}) => {
-		if (confirmed !== true) return Promise.reject(fail('confirmation', 'Deleting a recording forever needs its explicit confirmation. Nothing was deleted.'));
-		return owned(async (lease, before) => {
-			const current = await recordingReview(reviewed?.name, before, {signal});
-			if (current.live.length || current.trash.length) throw fail('referenced', 'A note still uses this recording. It was kept.');
-			if (!eq(current, reviewed)) throw fail('changed', 'This recording or the places that play it changed. Review Delete forever again; nothing was deleted.');
-			checkByteAbort(signal);
-			const path = 'audio/' + current.name;
-			const snapshot = await lease.transact(async ({index}) => ({kind: 'discard-recording', index: await forgetMedia(index, path, current.digest), removes: [{file: path, expectedDigest: current.digest}], writes: await bindHistoryMedia(current.history, path, current.digest)}));
-			if (snapshot.dropped?.includes(path) || await store.stat(path) !== null) throw fail('changed', 'The recording changed, so it was not deleted.');
-			return {...snapshot, name: current.name};
-		});
-	};
+	const deleteRecording = (reviewed, options) => deleteFile(reviewed, {...options, unused: true});
 	const asset = (file, bytes) => tracked(() => owner.transact(scope, async ({index}) => {
-		if (!/^(?:audio|attachments|thumbs)\//.test(file) && !isImportReceiptFile(file)) throw fail('name', 'This is not a local media or import receipt file.');
+		if (!isStoredFile(file) && !/^thumbs\//.test(file) && !isImportReceiptFile(file)) throw fail('name', 'This is not a local media or import receipt file.');
 		const before = await store.read(file);
 		if (before != null && await digest(before) !== await digest(bytes)) throw fail('collision', 'A file with this name is already here; it was kept.');
 		return {kind: 'media', index: before == null && !isImportReceiptFile(file) ? reviveMedia(index, file, await digest(bytes)) : index, writes: before == null ? [{file, bytes, createOnly: true}] : []};
 	}));
-	const retainedReference = async (name, index, files) => {
+	const retainedReference = async (path, index, files) => {
 		const checked = new Set();
 		for (const file of files) {
 			if (!isNoteFile(file)) continue;
 			const id = index.notes?.[file]?.id;
 			if (typeof id !== 'string' || !id) continue;
-			let path;
-			try { path = manifestName(id); } catch (_) { continue; }
+			let past;
+			try { past = manifestName(id); } catch (_) { continue; }
 			let manifest;
-			try { manifest = parseManifest(await store.read('history/' + path), {noteId: id, now: clock()}); }
+			try { manifest = parseManifest(await store.read('history/' + past), {noteId: id, now: clock()}); }
 			catch (error) { throw fail('unreadable', 'The retained past of ' + file + ' could not be read, so this recording was kept in case one of its old versions plays it.'); }
-			for (const historical of isCodeFile(file) ? [] : canonicalSources(manifest)) if (recordingsOf(historical.text).some(row => row.name === name)) throw fail('referenced', 'Canonical history still uses this recording. It was kept.');
+			for (const historical of isCodeFile(file) ? [] : canonicalSources(manifest)) if (filePaths(historical.text, file).includes(path)) throw fail('referenced', 'Canonical history still uses this recording. It was kept.');
 			for (const version of manifest.versions) {
 				if (checked.has(version.hash)) continue;
 				checked.add(version.hash);
-				let past;
-				try { past = await materialize(manifest, version.id, object => store.read('history/' + object)); }
+				let body;
+				try { body = await materialize(manifest, version.id, object => store.read('history/' + object)); }
 				catch (error) { throw fail('unreadable', 'A retained version of ' + file + ' could not be verified, so this recording was kept in case it plays it.'); }
-				if (recordingsOf(past.text).some(row => row.name === name)) throw fail('referenced', 'A retained version of ' + file + ' still uses this recording. It was kept.');
+				if (filePaths(body.text, version.file).includes(path)) throw fail('referenced', 'A retained version of ' + file + ' still uses this recording. It was kept.');
 			}
 		}
 	};
-	const discardAudio = (name, {expectedDigest} = {}) => owned((lease, before) => lease.transact(async ({index, files, bodies}) => {
-		if (!validRecordingName(name)) throw fail('name', 'This recording name is not a sibling file.');
+	const discardFile = (path, {expectedDigest} = {}) => owned((lease, before) => lease.transact(async ({index, files, bodies}) => {
+		if (!isFilePath(path)) throw fail('name', 'path');
 		if (files.some(file => !bodies.has(file))) throw fail('changed', 'The folder gained a note while its recordings were being checked. The recording was kept.');
-		for (const bytes of bodies.values()) {
+		for (const [note, bytes] of bodies) {
 			let text; try { text = decode(bytes); } catch (_) { throw fail('unreadable', 'A note could not be checked for recordings. The recording was kept.'); }
-			if (recordingsOf(text).some(row => row.name === name)) throw fail('referenced', 'A note still uses this recording. It was kept.');
+			if (filePaths(text, note).includes(path)) throw fail('referenced', 'A note still uses this recording. It was kept.');
 		}
-		await retainedReference(name, index, files);
-		const file = 'audio/' + name, bytes = await store.read(file);
+		await retainedReference(path, index, files);
+		const file = path, bytes = await store.read(file);
 		if (expectedDigest !== undefined && bytes != null && await digest(bytes) !== expectedDigest) throw fail('changed', 'This recording changed; nothing was lost.');
 		const proof = bytes == null ? null : expectedDigest ?? await digest(bytes);
 		return {kind: 'discard-recording', index: proof ? await forgetMedia(index, file, proof) : index, removes: bytes == null ? [] : [{file, expectedDigest: proof}]};
@@ -1551,7 +1613,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		const row = encoded.reference;
 		if (prior && eq(prior, row)) {
 			await readReceipt(receipt.id);
-			return {index, writes: [], removes: [], receiptCheckpoint: {receipt: copy(receipt), reference: copy(row)}};
+			return {index, writes: [], removes: [], receiptCheckpoint: {receipt: forkReceiptJSON(receipt), reference: copy(row)}};
 		}
 		if (prior ? !checkpoint || !eq(prior, checkpoint.reference) : checkpoint)
 			throw fail('changed', 'Import receipt ' + receipt.id + ' changed or was retired. This landing stopped; its files were kept.');
@@ -1563,52 +1625,47 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			for (const member of held.members) if (member.file !== row.file) removes.push({file:member.file, expectedDigest:member.digest});
 		}
 		return {index: next, writes: [{file:row.file,bytes:encoded.bytes,...(prior?.file === row.file ? {expectedDigest:prior.digest,replace:true} : {createOnly:true})}], removes,
-			receiptCheckpoint:{receipt:copy(receipt),reference:copy(row)}};
+			receiptCheckpoint:{receipt:forkReceiptJSON(receipt),reference:copy(row)}};
 	};
-	const checkpointImportReceipt = (receipt, checkpoint) => owned(async lease => {
+	const checkpointImportReceipt = (receipt, checkpoint) => underLease(async lease => {
 		let planned;
 		const snapshot = await lease.transact(async ({index,readImportReceipt}) => {
 			planned = await receiptPlan(index,receipt,checkpoint,readImportReceipt);
 			return {kind:'import-receipt',index:planned.index,writes:planned.writes,removes:planned.removes};
-		});
-		return {...snapshot,receipt:copy(receipt),receiptCheckpoint:planned.receiptCheckpoint};
+		}, {shallowNotes: true});
+		return {...snapshot,receipt:forkReceiptJSON(receipt),receiptCheckpoint:planned.receiptCheckpoint};
 	});
-	const importBatch = build => owned(async (lease, before) => {
-		const result = await build({index: copy(before.index), files: before.files.slice(), bodies: before.bodies, audioNames: await store.list('audio'), attachmentNames: await store.list('attachments'), ascii: store.ascii});
+	const importBatch = build => underLease(async lease => {
+		const before = await lease.read({readonly: true});
+		const buildIndex = inheritJSON({...before.index, notes: inheritJSON({...before.index.notes}, before.index.notes), sections: copy(before.index.sections), collapsed: copy(before.index.collapsed)}, before.index);
+		const present = await store.list('files'), leaves = folder => present.filter(path => path.startsWith(folder)).map(path => path.slice(folder.length));
+		const audioNames = leaves('audio/'), attachmentNames = leaves('attachments/');
+		const result = await build({index: buildIndex, files: before.files.slice(), bodies: before.bodies, audioNames, attachmentNames, ascii: store.ascii});
 		if ((result.alreadyImported || result.repeatConflict) && !result.notes?.length && !result.attachments?.length && !result.audio?.length && !result.backupFiles?.length && !result.sections?.length && !result.index) return {...before, result};
-		const names = new Set(before.files.map(n => n.normalize('NFC').toLowerCase())), writes = new Map();
+		const baseFolded = foldedIndexNames.get(before.index) || (() => { const set = new Set(); for (let i = 0; i < before.files.length; i++) set.add(before.files[i].normalize('NFC').toLowerCase()); foldedIndexNames.set(before.index, set); return set; })();
+		const addedFolded = new Set(), writes = new Map();
 		for (const note of result.notes) {
-			if (!isNoteFile(note.file) || names.has(note.file.normalize('NFC').toLowerCase())) throw fail('collision', 'An import name is occupied. The import was not renamed behind its links.');
-			names.add(note.file.normalize('NFC').toLowerCase());
+			const folded = typeof note.file === 'string' ? note.file.normalize('NFC').toLowerCase() : '';
+			if (!isNoteFile(note.file) || baseFolded.has(folded) || addedFolded.has(folded)) throw fail('collision', 'An import name is occupied. The import was not renamed behind its links.');
+			addedFolded.add(folded);
 		}
 		for (const row of result.backupFiles || []) {
-			if (!isNoteFile(row.name) && !/^(?:audio|attachments|thumbs)\/[^/\\]+$/.test(row.name) && !isImportReceiptFile(row.name)) throw fail('name', 'This backup includes a file this Notes folder cannot safely restore: ' + row.name + '. Nothing from this pick was written.');
+			if (!isNoteFile(row.name) && !isStoredFile(row.name) && !/^thumbs\/[^/\\]+$/.test(row.name) && !isImportReceiptFile(row.name)) throw fail('name', 'This backup includes a file this Notes folder cannot safely restore: ' + row.name + '. Nothing from this pick was written.');
 		}
-		const attachmentMap = new Map();
 		result.createdFiles = [];
-		for (const row of result.attachments || []) {
-			const kept = await keepAttachment(lease, row.name, row.bytes);
-			attachmentMap.set(row.name, kept.name);
-			result.createdFiles.push({file: 'attachments/' + kept.name, bytes: row.bytes});
-		}
-		for (const note of result.notes) if (!note.exactBackup && !isCodeFile(note.file)) note.text = rewriteAttachmentNames(note.text, attachmentMap);
-		const audioMap = new Map(), takenAudio = await store.list('audio');
-		for (const audio of result.audio || []) {
-			const name = audioName(audio.note || 'Recording.md', audio.mime, audio.name, takenAudio); takenAudio.push(name); audioMap.set(audio.name, name);
-			writes.set('audio/' + name, {file: 'audio/' + name, bytes: audio.bytes, createOnly: true});
-		}
-		for (const row of result.backupFiles || []) {
-			if (row.name.startsWith('attachments/')) await keepAttachment(lease, row.name.slice(12), row.bytes, {exact: true});
-			else writes.set(row.name, {file: row.name, bytes: row.bytes, createOnly: true});
-		}
+		const folders = present.concat((result.backupFiles || []).map(row => row.name).filter(isStoredFile), before.files).filter(path => path.includes('/')).map(path => path.slice(0, path.lastIndexOf('/')));
+		for (const row of Object.values(before.index.notes)) if (row.files) folders.push(row.files);
+		const rows = placeImported(result, {present, folders, ascii: store.ascii});
+		await placeFiles(lease, rows.concat((result.backupFiles || []).filter(row => isStoredFile(row.name)).map(row => ({path: row.name, bytes: row.bytes}))));
+		for (const row of rows) result.createdFiles.push({file: row.path, bytes: row.bytes});
+		for (const row of result.backupFiles || []) if (!isStoredFile(row.name)) writes.set(row.name, {file: row.name, bytes: row.bytes, createOnly: true});
 		let receiptCommit; const canonical = [], historyTargets = new Map(), createdHistory = new Map();
 		const snapshot = await lease.transact(async ({index,readImportReceipt}) => {
 			const historyPreparation = createHistoryPreparation();
-			if (result.index) { const generation = index.folderGeneration; index = copy(result.index); if (result.attachments?.length || result.backupFiles?.some(row => row.name.startsWith('attachments/'))) index.folderGeneration = generation; }
+			if (result.index) { const generation = index.folderGeneration; index = copy(result.index); if (result.attachments?.length || result.audio?.length || result.backupFiles?.some(row => isStoredFile(row.name))) index.folderGeneration = generation; }
 			for (const section of result.sections || []) index = addSection(index, section);
 			for (const note of result.notes) {
 				if (note.entry?.category) index = addSection(index, note.entry.category);
-				if (!note.exactBackup && !isCodeFile(note.file)) note.text = rewriteRecordingNames(note.text, audioMap);
 				if (!note.exactBackup || !writes.has(note.file)) writes.set(note.file, {file: note.file, bytes: (note.exactBackup || isCodeFile(note.file)) && note.bytes ? note.bytes : exactBytes(note.text), createOnly: true});
 			}
 			if (result.notes.length) index = createEntries(index, result.notes.map(note => ({name: note.file, extra: note.entry || {}})));
@@ -1656,7 +1713,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				const at = index.sections.findIndex(row => row.name === section.name);
 				if (at >= 0) index.sections[at] = inheritJSON({...index.sections[at], ...copy(section), name: index.sections[at].name, collapsed: section.collapsed === true}, index.sections[at], section);
 			}
-			for (const row of writes.values()) if (/^(?:audio|attachments)\//.test(row.file)) index = reviveMedia(index, row.file, await digest(row.bytes));
+			for (const row of writes.values()) if (isStoredFile(row.file)) index = reviveMedia(index, row.file, await digest(row.bytes));
 			if (result.importReceipt) {
 				let receipt = result.importReceipt;
 				receipt = await prepareImportWrites(receipt, result.notes.map(note => ({note: {...note, bytes: writes.get(note.file).bytes}, entry: index.notes[note.file]})));
@@ -1665,8 +1722,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				receiptCommit = await receiptPlan(index, receipt, result.receiptCheckpoint, readImportReceipt); index = receiptCommit.index;
 			}
 			return {kind: 'import', index, writes: [...writes.values(), ...(receiptCommit?.writes || [])], removes: receiptCommit?.removes || [], ...(canonical.length ? {canonical, historyPreparation} : {})};
-		});
-		for (const row of writes.values()) if (/^audio\//.test(row.file) && !(snapshot.dropped || []).includes(row.file)) result.createdFiles.push({file: row.file, bytes: row.bytes});
+		}, {shallowNotes: true, preRead: !rows.length && !(result.backupFiles || []).some(row => isStoredFile(row.name)) ? before : null});
 		result.createdHistory = await mapImportBatch([...createdHistory.values()], async row => ({file: row.file, bytes: row.bytes, actual: await store.read(row.file)}));
 		result.createdSections = snapshot.index.sections.filter(section => !before.index.sections.some(old => old.name === section.name));
 		return {...snapshot, result, ...(receiptCommit ? {receiptCheckpoint:receiptCommit.receiptCheckpoint} : {})};
@@ -1744,7 +1800,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			let why = !await matches(row) ? 'is absent or changed since this import' : '';
 			if (!why && row.file.startsWith('history/')) { if (shared.has(row.file.split('/').at(-1))) why = 'is retained by note history'; }
 			else if (!why) {
-				const slash = row.file.indexOf('/'), kind = row.file.startsWith('audio/') ? 'recordings' : 'attachments', uses = refs[kind].get(row.file.slice(slash + 1));
+				const uses = refs.files.get(row.file);
 				why = uses?.history.length ? 'is retained by note history' : uses?.live.length || uses?.trash.length ? 'is used by a remaining note' : '';
 			}
 			if (why) kept.push({file: row.file, why}); else removes.push({file: row.file, expectedDigest: row.digest});
@@ -1754,7 +1810,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			const sections = importUndoSections(record, index), removedSections = index.sections.filter(row => !sections.includes(row)).map(row => row.name);
 			index.sections = sections;
 			record = inheritJSON({...record, undo: inheritJSON({...record.undo, cleanup: {requested: removes.map(row => row.file), kept, sections: removedSections}}, record.undo)}, record);
-			for (const row of removes) if (/^(?:attachments|audio)\//.test(row.file)) index = await forgetMedia(index, row.file, row.expectedDigest);
+			for (const row of removes) if (isFilePath(row.file)) index = await forgetMedia(index, row.file, row.expectedDigest);
 			const stored = await receiptPlan(index,record,held,readImportReceipt);
 			return {kind:'import-undo-files',index:stored.index,writes:stored.writes,removes:[...removes,...stored.removes]};
 		});
@@ -1811,8 +1867,8 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 	const captureFiles = async () => {
 		await assertNoPendingDeletion();
 		const rows = [];
-		const names = await backupNames({readBytes: name => store.read(name), list: () => store.list(), attachmentNames: () => store.list('attachments'),
-			audioNames: () => store.list('audio'), historyNames: sub => store.list('history/' + sub),
+		const names = await backupNames({readBytes: name => store.read(name), list: () => store.list(), fileNames: () => store.list('files'),
+			 historyNames: sub => store.list('history/' + sub),
 			importReceiptNames: () => store.list('imports'), thumbNames: () => store.list('thumbs')});
 		if (names.includes(OWNER_JOURNAL_FILE)) throw fail('pending', 'The notes folder has a pending save. Let it finish before making a backup.');
 		for (const path of names) {
@@ -1866,7 +1922,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		catch (error) { if (error.code === 'read-only' && store.writable === false) return readFile(file); throw error; }
 	};
 	const readImportReceipt = async id => (await owner.readImportReceipt(scope, id)).receipt;
-	const recordingCustody = createRecordings({store, owned, underLease, locks, scope, shared: isShared, clock, audioName, discardAudio, admissionGuard,
+	const recordingCustody = createRecordings({store, owned, underLease, locks, scope, shared: isShared, clock, filePlace, recordPlace, discardFile, admissionGuard,
 		canOwn: () => store.writable !== false && (!isShared() || !!(locks?.request && channel?.postMessage)), readSnapshot: () => owner.read(scope)});
 	const moveFiles = moves => owned(async lease => {
 		const pairs = [];
@@ -1935,5 +1991,5 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		return {...result, moves: pairs, movedTexts, patchedFiles};
 	});
 	return {moveFiles, beginRecording: recordingCustody.begin, recoverRecordings: recordingCustody.recover, openRecording: recordingCustody.open, readRecording: recordingCustody.preview, acknowledgeRecording: recordingCustody.acknowledge,
-		admitOpen: owner.admitOpen, admitMutation: () => admissionGuard?.(), captureDeletionRecovery: () => owner.captureDeletion(scope), owner, store, scope, locks, read, readCanonical: readCanonicalNote, planCanonicalChange, checkEditorInverse, rebuildIndex, metadata, controls, controlsUndo, reminderActions, reminderChange, leaveVault, create, createPulledBatch, createShared, receiveOverTrash, save, writeHistory, restoreHistory, recordHistory, historyInventory, tidyHistory, rename, trash, lockNote, resumeLock, discardEmpty, mark, createAudio, createAttachment, createPulledMediaBatch, attachmentReferences, fileReferences, reviewAttachmentDeletion, deleteAttachment, relocateSyncMedia, removeSyncedMedia, reviewRecordingDeletion, deleteRecording, asset, discardAudio, importBatch, checkpointImportReceipt, readImportReceipt, restoreSnapshot, previewImportUndo, undoImport, backupSnapshot, capture, readFile, settle, get deviceId() { return deviceId; }, get pending() { return pending.size + owner.pending; }, close: () => { recordingCustody.close(); owner.close(); channel?.close?.(); }};
+		admitOpen: owner.admitOpen, admitMutation: () => admissionGuard?.(), captureDeletionRecovery: () => owner.captureDeletion(scope), owner, store, scope, locks, read, readCanonical: readCanonicalNote, planCanonicalChange, checkEditorInverse, rebuildIndex, metadata, controls, controlsUndo, reminderActions, reminderChange, leaveVault, create, createPulledBatch, createShared, receiveOverTrash, save, writeHistory, restoreHistory, recordHistory, historyInventory, tidyHistory, rename, trash, lockNote, resumeLock, sweepLocked, discardEmpty, mark, addFile, createFiles, fileReferences, reviewFileDeletion, deleteFile, relocateSyncMedia, removeSyncedMedia, deleteRecording, asset, discardFile, importBatch, checkpointImportReceipt, readImportReceipt, restoreSnapshot, previewImportUndo, undoImport, backupSnapshot, capture, readFile, settle, get deviceId() { return deviceId; }, get pending() { return pending.size + owner.pending; }, close: () => { recordingCustody.close(); owner.close(); channel?.close?.(); }};
 }

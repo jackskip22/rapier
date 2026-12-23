@@ -143,7 +143,7 @@ export function* prepareParagraphCandidateSteps(items, options) {
     const automatic = paragraphHyphens(chunk.words, text, items, offsets, options.language, options.document);
     if (!automatic) return null;
     for (const word of chunk.words) for (const offset of automatic.get(word) || []) {
-      if (!word.breaks.some(cut => cut.offset === offset)) word.breaks.push({offset, kind:'auto', at:word.first});
+      if (!word.breaks.some(cut => cut.offset === offset)) word.breaks.push({offset, kind:'auto', at:word.first, ...(automatic.rescue.has(word) && {rescue: true})});
     }
     yield;
 
@@ -151,7 +151,7 @@ export function* prepareParagraphCandidateSteps(items, options) {
     for (const word of chunk.words) {
       if (word.protected) word.breaks = [];
       word.breaks.sort((a,b) => a.offset-b.offset);
-      const joined = word.breaks.length || /\u00ad/.test(text.slice(word.start, word.end));
+      const joined = word.breaks.some(cut => !cut.rescue) || /\u00ad/.test(text.slice(word.start, word.end));
       const contexts = [];
       let measuredEdges = 0;
       if (joined) {
@@ -189,6 +189,12 @@ export function* prepareParagraphCandidateSteps(items, options) {
         delete cut.at;
       }
       word.breaks = word.breaks.filter(cut => cut.offset > word.start && cut.offset < word.end);
+      if (word.breaks.some(cut => cut.rescue)) {
+        let edge = word.start; word.unsplit = 0;
+        for (const end of [...word.breaks.filter(cut => !cut.rescue).map(cut => cut.offset), word.end]) {
+          word.unsplit = Math.max(word.unsplit, measure(edge, end)); edge = end;
+        }
+      }
       for (const cut of word.breaks) cut.slot = cutCount++;
       word.contexts = contexts.length ? Object.freeze(contexts) : noContexts;
       if (options.hanging && !word.protected) {

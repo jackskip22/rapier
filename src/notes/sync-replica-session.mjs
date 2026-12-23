@@ -5,8 +5,10 @@ import {readSyncState, readSyncStateFrozenOwned, readSyncStateFrozen, updateSync
 import {plainConflicts, writePlainNote} from './sync-plain-conflicts.mjs';
 import {plainMediaChoice, resolvePlainMedia} from './sync-plain-media.mjs';
 import {withWikiPictures} from './plain-wiki-pictures.mjs';
-import {isNoteFile, isMarkdownNote, isAttachmentName, isBuiltinSectionName, cleanAgent, cleanRemind} from './model.mjs';
-import {validRecordingName, recordingsOf} from './audio.mjs';
+import {isFilePath, isRecordingFile, inFixedFolder, travels, filePaths, renamedForm} from './note-files.mjs';
+import {attachmentKind} from './attachments.mjs';
+import {CARDS_AREA, CARDS_ABOUT, cardPart, cardHome} from './sync-card-parts.mjs';
+import {isNoteFile, isMarkdownNote, isBuiltinSectionName, cleanAgent, cleanRemind} from './model.mjs';
 import {recordingStem} from './recording-files.mjs';
 import {markTrashed} from './trash.mjs';
 import {sha256} from './integrity.mjs';
@@ -22,7 +24,7 @@ const nextCardAt = (clock, prev = 0) => { const n = Number(clock), t = Number.is
 const BUILTIN_COLLAPSED = Object.freeze({skills: true, pinned: false, others: false, archive: true, trash: true});
 const REMIND_MAX_DATE = 8_640_000_000_000_000;
 const FIELDS = ['pinned', 'colour', 'category', 'archived', 'order'];
-const SPARSE_NOTE_FIELDS = ['skill', 'kind', 'agent', 'remind', 'remindDone', 'remindDoneFor', 'remindSnoozedUntil', 'by', 'writers'];
+const SPARSE_NOTE_FIELDS = ['skill', 'kind', 'files', 'agent', 'remind', 'remindDone', 'remindDoneFor', 'remindSnoozedUntil', 'by', 'writers'];
 const sameAgent = (a, b) => (!a && !b) || (!!a && !!b && a.by === b.by && a.at === b.at);
 const hasNonDefaultCollapsed = col => !!col && Object.entries(BUILTIN_COLLAPSED).some(([k, def]) => (col[k] ?? def) !== def);
 const notices = {config: 'sync needs the folder and its store.', connection: 'the sync folder changed.', busy: 'let the current sync finish.', cancelled: 'sync stopped. your notes, and what waits to upload, are kept.'};
@@ -56,7 +58,7 @@ function sameMergeMap(a, b) {
 	for (let i = 0; i < ka.length; i++) { const k = ka[i]; if (!Object.hasOwn(b, k) || !equal(a[k], b[k])) return false; }
 	return true;
 }
-const media = name => /^(attachments|audio)\//.test(name);
+const media = isFilePath;
 const pulledFolderCategory = name => { if (!name.includes('/')) return ''; const cat = name.slice(0, name.lastIndexOf('/')); return cat && !isBuiltinSectionName(cat) ? cat : ''; };
 const settingsAsset = name => /^\.rapier-settings\/[a-f0-9]{64}$/.test(name);
 function boundReminder(row) {
@@ -82,12 +84,13 @@ const fields = row => {
 		archived: row?.archived === true,
 		order: row?.order || '',
 		...(row?.skill === true ? {skill: true} : {}),
+		...(row?.files ? {files: row.files} : {}),
 		...(typeof row?.kind === 'string' && row.kind ? {kind: row.kind} : {}),
 		...(agent ? {agent} : {}),
 		...(rem || {}),
 	};
 };
-const sameFields = (a, b) => !!a && !!b && (a.pinned === true) === (b.pinned === true) && (a.colour || '') === (b.colour || '') && (a.category || '') === (b.category || '') && (a.archived === true) === (b.archived === true) && (a.order || '') === (b.order || '') && (a.skill === true) === (b.skill === true) && (a.kind || '') === (b.kind || '') && sameAgent(cleanAgent(a.agent), cleanAgent(b.agent)) && equal(boundReminder(a), boundReminder(b));
+const sameFields = (a, b) => !!a && !!b && (a.pinned === true) === (b.pinned === true) && (a.colour || '') === (b.colour || '') && (a.category || '') === (b.category || '') && (a.archived === true) === (b.archived === true) && (a.order || '') === (b.order || '') && (a.skill === true) === (b.skill === true) && (a.kind || '') === (b.kind || '') && (a.files || '') === (b.files || '') && sameAgent(cleanAgent(a.agent), cleanAgent(b.agent)) && equal(boundReminder(a), boundReminder(b));
 const sameStringList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 const samePlace = (a, b) => !!a && !!b && ['provider', 'place', 'destination'].every(key => a[key] === b[key]) && equal(a.binding, b.binding);
 const sameConnection = (a, b) => samePlace(a, b) && ['device', 'connectionId'].every(key => a[key] === b[key]);
@@ -149,7 +152,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		for (const [name, row] of Object.entries(snapshot.pending || {})) { known.set(row.id, row.hash); if (selected(name)) ids.set(row.id, row.hash); }
 		for (const [id, row] of Object.entries(snapshot.outcomes || {})) { known.set(id, row.operation.hash); if (!row.acknowledged && selected(row.name)) ids.set(id, row.operation.hash); }
 		if (typeof given.outbox === 'function') for (const row of await given.outbox()) {
-			if (!selected(row.area === 'notes' ? row.name : row.area + '/' + row.name)) continue;
+			if (!selected(row.area === 'notes' || row.area === 'files' ? row.name : row.area + '/' + row.name)) continue;
 			if (known.has(row.operationId) && known.get(row.operationId) !== row.sha256) throw fail('authority');
 			if (row.state === 'acknowledged') { ids.delete(row.operationId); continue; }
 			if (!known.has(row.operationId) && !keepUnknown) throw fail('authority');
@@ -231,6 +234,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			allAllowed,
 			allows: name => {
 				if (name === SETTINGS || settingsAsset(name)) return includeSettings;
+				if (cardPart(name)) name = CARDS;
 				if (allAllowed) return true;
 				if ((!includeMedia && media(name)) || (!includeCards && name === CARDS)) return false;
 				return noLocked ? true : locked.allows(name);
@@ -241,10 +245,11 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			transports.add(target);
 			return new Proxy({}, {get(_target, key) {
 				if (key === 'place') return target === store ? given.place : target.place;
-				if (key === 'area') return (includeMedia || includeSettings || allowHiddenAreas) && typeof target.area === 'function' ? name => {
-					if (!includeMedia && name !== SETTINGS_AREA && !String(name || '').startsWith('.rapier/')) throw fail('locked', String(name || ''));
+				if (key === 'area') return (includeMedia || includeCards || includeSettings || allowHiddenAreas) && typeof target.area === 'function' ? name => {
+					if (name === CARDS_AREA && !includeCards || name === 'files' && !includeMedia) return null;
+					if (!includeMedia && ![SETTINGS_AREA, CARDS_AREA].includes(name) && !String(name || '').startsWith('.rapier/')) throw fail('locked', String(name || ''));
 					if (name === SETTINGS_AREA && !includeSettings) throw fail('locked', String(name || ''));
-					return guarded(target.area(name), name + '/', allowHiddenAreas);
+					return guarded(target.area(name), name === 'files' ? '' : name + '/', allowHiddenAreas);
 				} : undefined;
 				const value = target[key];
 				if (typeof value !== 'function') return value;
@@ -254,6 +259,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 						const check = privacy.allows(area + name);
 						if (!(typeof check === 'boolean' ? check : await check)) throw fail('locked', area + name);
 					}
+					if (key === 'put' && args[2]?.copy && !await privacy.allows(area + args[2].copy.name)) { args[2] = {...args[2]}; delete args[2].copy; }
 					const result = await value.apply(target, args); await guard();
 					if (key === 'locate' && result) {
 						const check = privacy.allows(area + result.name);
@@ -300,33 +306,27 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			if (!(bytes instanceof Uint8Array)) throw fail('changed', name);
 			out[name] = {hash: await sha256(bytes), bytes};
 		}
-		const audioList = await folder.store.list('audio'), unkeptAudio = new Set();
-		if (audioList.length) {
-			const rootList = snapshot.listing || await folder.store.list();
-			const markers = rootList.filter(entry => entry.endsWith('.json') && recordingStem(entry));
-			let linkedAudio = null;
-			for (const file of markers) {
-				let marker; try { const raw = await folder.store.read(file); marker = raw && JSON.parse(td.decode(raw)); } catch {}
-				if (!marker || marker.state === 'recording' || !validRecordingName(marker.name) || known['audio/' + marker.name]) continue;
-				if (!linkedAudio) {
-					linkedAudio = new Set();
-					for (const [note, entry] of Object.entries(snapshot.index.notes)) {
-						if (entry.trashed) continue;
-						const body = out[note]?.bytes || await folder.store.read(note);
-						if (body) try { for (const row of recordingsOf(td.decode(body))) linkedAudio.add(row.name); } catch {}
-					}
-				}
-				if (!linkedAudio.has(marker.name)) unkeptAudio.add(marker.name);
+		const fileList = (await folder.store.list('files')).filter(path => isFilePath(path) && !plainIgnoredName(path.slice(path.lastIndexOf('/') + 1)));
+		const waiting = new Set();
+		if (fileList.length) for (const file of (snapshot.listing || await folder.store.list()).filter(entry => entry.endsWith('.json') && recordingStem(entry))) {
+			try { const raw = await folder.store.read(file), marker = raw && JSON.parse(td.decode(raw)); if (marker && marker.state !== 'recording' && marker.path) waiting.add(marker.path); } catch {}
+		}
+		const unsure = fileList.filter(path => !known[path] && (waiting.has(path) || !inFixedFolder(path))), linked = new Set();
+		if (unsure.length) {
+			const there = new Set(fileList);
+			for (const [note, entry] of Object.entries(snapshot.index.notes)) if (!entry.trashed && isMarkdownNote(note)) {
+				const body = out[note]?.bytes || await folder.store.read(note);
+				if (body) try { for (const path of filePaths(td.decode(body), note, path => there.has(path))) linked.add(path); } catch {}
 			}
 		}
+		const folders = new Set(Object.values(snapshot.index.notes).flatMap(row => row.files ? [row.files] : []));
+		const unkept = new Set(unsure.filter(path => waiting.has(path) ? !linked.has(path) : !travels(path, linked, folders)));
 		const revivals = new Set(snapshot.index.assetRevivals || []), tombstoned = new Set();
 		for (const [id, row] of Object.entries(snapshot.index.assetTombstones || {})) {
 			if (row?.file && row.content && !revivals.has(id)) tombstoned.add(row.file.normalize('NFC').toLowerCase() + ':' + row.content);
 		}
-		const attList = await folder.store.list('attachments');
-		for (const [area, names] of [['attachments', attList], ['audio', audioList]]) for (const name of names) {
-			if (plainIgnoredName(name) || !(area === 'audio' ? validRecordingName(name) && !unkeptAudio.has(name) : isAttachmentName(name)) || (!privacy.allAllowed && !await allowedBy(privacy, area + '/' + name))) continue;
-			const path = area + '/' + name;
+		for (const path of fileList) {
+			if (unkept.has(path) || !privacy.allAllowed && !await allowedBy(privacy, path)) continue;
 			if (known[path] && !tombstoned.has(path.normalize('NFC').toLowerCase() + ':' + known[path])) { out[path] = {hash: known[path]}; continue; }
 			const bytes = await folder.store.read(path);
 			if (!(bytes instanceof Uint8Array)) throw fail('changed', path);
@@ -337,7 +337,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			}
 			out[path] = {hash: fileHash};
 		}
-		await guard(); return {snapshot, files: out, attList, audioList};
+		await guard(); return {snapshot, files: out, fileList};
 	}
 	const pendingArrivals = new Map();
 	async function cardBytes(snapshot, prior, privacy, uncheckpointedPulls = null, editedNotes = null, {awaitingFirstCards = false, connectionId: activeConnectionId = null} = {}) {
@@ -500,15 +500,15 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		}
 		return encoded;
 	}
-	async function recordedCaseRename(from, to, hash, entry) {
-		if (!entry?.canonicalHistory || fold(from) !== fold(to)) return false;
-		const bytes = await folder.store.read('history/' + manifestName(entry.id));
-		const {ledger, manifest} = parseCanonical(bytes, {noteId: entry.id, now: now()});
+	const nameAndWords = (file, hash) => file + '\0' + hash;
+	async function renamedFrom(to, entry) {
+		const out = new Set();
+		if (!entry?.canonicalHistory) return out;
+		const {ledger, manifest} = parseCanonical(await folder.store.read('history/' + manifestName(entry.id)), {noteId: entry.id, now: now()});
 		if (ledger.sha256 !== entry.canonicalHistory || manifest.file !== to) throw fail('changed', to);
-		const versions = manifest.versions, before = versions.findLastIndex(row => row.file === from && row.hash === hash);
-		if (before < 0) return false;
-		const moved = versions.findIndex((row, i) => i > before && row.file !== from);
-		return versions[moved]?.reason === 'rename' && versions.slice(moved).every(row => row.file === to);
+		const versions = manifest.versions;
+		if (versions.at(-1)?.file === to) for (let i = versions.length - 2; i >= 0 && (versions[i].file === versions[i + 1].file || versions[i + 1].reason === 'rename'); i--) out.add(nameAndWords(versions[i].file, versions[i].hash));
+		return out;
 	}
 	let deferCards = false, observingSettings = false;
 	async function observe(r, privacy, guard, {settling = false, initialGuardedState = null} = {}) {
@@ -522,14 +522,14 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		}
 		const live1 = typeof r.peek === 'function' ? r.peek() : r.snapshot();
 		const omission = live1.excluded;
-		if (privacy.allAllowed && !includeSettings && !saved?.removedMedia && lastObserved && lastObserved.core === r && lastObserved.seq === live1.seq && !Object.keys(omission).length && (!includeCards || settling || !!live1.base?.[CARDS])) {
+		if (privacy.allAllowed && !includeSettings && !saved?.removedMedia && lastObserved && lastObserved.core === r && lastObserved.seq === live1.seq && !Object.keys(omission).length && (!includeCards || settling || !!live1.base?.[CARDS_ABOUT])) {
 			const seenGen = folder.owner?.contentGeneration ?? 0;
 			const snap = await folder.read({readonly: true});
 			const stepFiles = !Object.keys(snap.index.assetTombstones || {}).length ? traceIndexNoteSteps(lastObserved.index, snap.index) : null;
 			if (stepFiles !== null) {
-				const [attList, audioList] = await Promise.all([folder.store.list('attachments'), folder.store.list('audio')]);
-				const noMarkers = !audioList.length || !(snap.listing || []).some(e => e.endsWith('.json') && recordingStem(e));
-				let canFast = noMarkers && sameStringList(attList, lastObserved.attList) && sameStringList(audioList, lastObserved.audioList);
+				const fileList = (await folder.store.list('files')).filter(path => isFilePath(path) && !plainIgnoredName(path.slice(path.lastIndexOf('/') + 1)));
+				const noMarkers = !fileList.length || !(snap.listing || []).some(e => e.endsWith('.json') && recordingStem(e));
+				let canFast = noMarkers && sameStringList(fileList, lastObserved.fileList);
 				const noteRevs = [];
 				if (canFast) {
 					for (const f of stepFiles) {
@@ -597,7 +597,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 					}
 					const afterFast = typeof r.peek === 'function' ? r.peek() : r.snapshot();
 					if (afterFast.files[CARDS] && cachedCardsPrior) { cachedCardsBlobId = afterFast.files[CARDS]; cachedCardsIndex = snap.index; }
-					lastObserved = {core: r, seq: afterFast.seq, index: snap.index, attList, audioList};
+					lastObserved = {core: r, seq: afterFast.seq, index: snap.index, fileList};
 					return;
 				}
 			}
@@ -605,17 +605,33 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		const prior = {...live1.files}, here = await physical(privacy, guard, prior, saved?.removedMedia, excluded.length === 0);
 		const inclusions = Object.keys(here.files).filter(name => omission[name]);
 		if (inclusions.length && typeof r.saveBatch !== 'function') for (const name of inclusions) await r.include(name);
-		const gone = Object.keys(prior).filter(name => name !== CARDS && name !== SETTINGS && !settingsAsset(name) && !Object.hasOwn(here.files, name));
+		const gone = Object.keys(prior).filter(name => name !== CARDS && !cardPart(name) && name !== SETTINGS && !settingsAsset(name) && !Object.hasOwn(here.files, name));
 		const added = Object.keys(here.files).filter(name => !Object.hasOwn(prior, name));
+		const listed = new Set([...Object.keys(here.snapshot.index.notes), ...here.fileList]), arrived = new Set(added.map(fold));
+		for (const name of gone) if (!listed.has(name) && !arrived.has(fold(name)) && !plainIgnoredName(name.slice(name.lastIndexOf('/') + 1)) && (isNoteFile(name) || isFilePath(name)) && await folder.store.read(name)) throw fail('changed', name);
 		const uncheckpointedPulls = new Set(), editedNotes = new Set(), batchSaves = [];
+		const journaled = r.snapshot().base, kept = Object.entries(here.snapshot.index.notes).filter(([, entry]) =>
+			entry?.pulledFrom && !entry.pulledFrom.kept && entry.pulledFrom.connectionId === saved?.connectionId && journaled[entry.pulledFrom.file || '']).map(([file]) => file);
+		if (kept.length) {
+			const actual = (await folder.read()).index, marked = structuredClone(actual);
+			for (const file of kept) if (marked.notes[file]?.pulledFrom) marked.notes[file].pulledFrom = {...marked.notes[file].pulledFrom, kept: true};
+			const quiet = (folder.owner?.contentGeneration ?? 0) === observedGeneration;
+			await folder.metadata(actual, marked, {guard});
+			if (quiet && (folder.owner?.contentGeneration ?? 0) === observedGeneration + 2) observedGeneration += 2;
+		}
+		const keptNow = new Set(kept);
 		let batchBytes = 0;
 		const MAX_BATCH_MEDIA_BYTES = 4 * 1024 * 1024;
 		deferCards = true;
 		try {
-			for (const from of [...gone]) {
-				if (!isNoteFile(from)) continue;
-				let to = added.find(name => isNoteFile(name) && fold(name) === fold(from));
-				if (!to || !await recordedCaseRename(from, to, prior[from], here.snapshot.index.notes[to])) {
+			const origins = new Map(), goneNotes = gone.filter(isNoteFile);
+			if (goneNotes.length) for (const name of added) if (isNoteFile(name)) {
+				try { for (const key of await renamedFrom(name, here.snapshot.index.notes[name])) if (!origins.has(key)) origins.set(key, name); }
+				catch (error) { if (goneNotes.some(from => fold(from) === fold(name))) throw error; }
+			}
+			for (const from of goneNotes) {
+				let to = origins.get(nameAndWords(from, prior[from]));
+				if (!added.includes(to)) {
 					const matches = added.filter(name => isNoteFile(name) && here.files[name].hash === prior[from]);
 					if (matches.length !== 1 || gone.filter(name => prior[name] === prior[from]).length !== 1) continue;
 					to = matches[0];
@@ -654,7 +670,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 					}
 				}
 				const entry = here.snapshot.index.notes[name];
-				if (!prior[name] && isNoteFile(name) && entry?.pulledFrom?.connectionId === saved?.connectionId && entry?.canonicalHistory && typeof r.recoverPulled === 'function') {
+				if (!prior[name] && isNoteFile(name) && entry?.pulledFrom?.connectionId === saved?.connectionId && !entry.pulledFrom.kept && !keptNow.has(name) && entry?.canonicalHistory && typeof r.recoverPulled === 'function') {
 					const raw = await folder.store.read('history/' + manifestName(entry.id));
 					if (raw) {
 						const {ledger, manifest} = parseCanonical(raw, {noteId: entry.id, now: now()});
@@ -709,7 +725,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				if (typeof r.saveBatch === 'function') inclusions.push(CARDS);
 				else await r.include(CARDS);
 			}
-			const cardsSnap = typeof r.peek === 'function' ? r.peek() : r.snapshot(), cards = cardsSnap.files[CARDS], awaitingFirstCards = !settling && !cardsSnap.base?.[CARDS];
+			const cardsSnap = typeof r.peek === 'function' ? r.peek() : r.snapshot(), cards = cardsSnap.files[CARDS], awaitingFirstCards = !settling && !cardsSnap.base?.[CARDS_ABOUT];
 			const hasPulledHere = awaitingFirstCards && Object.values(here.snapshot.index.notes).some(e => !e?.trashed && e?.pulledFrom?.connectionId === saved?.connectionId);
 			if (cards || typeof given.enqueueBatch !== 'function' || Object.keys(here.files).some(isNoteFile) || here.snapshot.index.sections?.length || hasNonDefaultCollapsed(here.snapshot.index.collapsed)) {
 				const old = cards && await folder.store.read('history/blobs/' + cards);
@@ -770,9 +786,9 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		} finally { deferCards = false; }
 		if (privacy.allAllowed && !includeSettings && !uncheckpointedPulls.size && !saved?.removedMedia) {
 			const afterObs = typeof r.peek === 'function' ? r.peek() : r.snapshot();
-			if (!Object.keys(afterObs.excluded).length && (!includeCards || !!afterObs.base?.[CARDS])) {
+			if (!Object.keys(afterObs.excluded).length && (!includeCards || !!afterObs.base?.[CARDS_ABOUT])) {
 				if (afterObs.files[CARDS] && cachedCardsPrior) { cachedCardsBlobId = afterObs.files[CARDS]; cachedCardsIndex = here.snapshot.index; }
-				lastObserved = {core: r, seq: afterObs.seq, index: here.snapshot.index, attList: here.attList, audioList: here.audioList};
+				lastObserved = {core: r, seq: afterObs.seq, index: here.snapshot.index, fileList: here.fileList};
 			} else lastObserved = null;
 		} else lastObserved = null;
 	}
@@ -883,6 +899,8 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				const curSkill = cur.skill === true, baseSkill = base.skill === true, wantSkill = des.skill === true;
 				if (curSkill !== baseSkill && curSkill !== wantSkill) throw fail('changed', CARDS);
 				wanted.notes[name].skill = wantSkill;
+				const curFiles = cur.files || '', baseFiles = base.files || '', wantFiles = des.files || '';
+				if (wantFiles !== baseFiles && curFiles === baseFiles) { if (wantFiles) wanted.notes[name].files = wantFiles; else delete wanted.notes[name].files; }
 				const curKind = cur.kind || '', baseKind = base.kind || '', wantKind = des.kind || '';
 				if (curKind !== baseKind && curKind !== wantKind) throw fail('changed', CARDS);
 				if (wantKind) wanted.notes[name].kind = wantKind;
@@ -984,8 +1002,8 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			if (sameStringMap(before.files, next.files) && sameMergeMap(before.merges, next.merges)) {
 				const heldRemoved = (knownPlain !== undefined ? knownPlain : (await readSyncStateFrozen(folder.store)).plain)?.removedMedia;
 				if (heldRemoved && Object.keys(heldRemoved).length) {
-					for (const [area, names] of [['attachments', await folder.store.list('attachments')], ['audio', await folder.store.list('audio')]]) for (const leaf of names) {
-						const path = area + '/' + leaf, expected = heldRemoved[await sha256(path)];
+					for (const path of await folder.store.list('files')) {
+						const expected = heldRemoved[await sha256(path)];
 						if (expected && !deferredMedia.has(path)) deferredMedia.set(path, expected);
 					}
 				}
@@ -1003,20 +1021,25 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			const added = Object.keys(next.files).filter(name => isNoteFile(name) && !Object.hasOwn(before.files, name));
 			for (const from of gone) {
 				if (!await allowedBy(privacy, from)) continue;
-				const matches = added.filter(to => next.files[to] === before.files[from]);
+				const wordsAt = async (name, id) => { const bytes = /\.md$/i.test(name) && await bytesOf(id); if (!bytes) return id; try { return renamedForm(td.decode(bytes), name); } catch { return id; } };
+				let matches = added.filter(to => next.files[to] === before.files[from]);
+				if (!matches.length && /\.md$/i.test(from)) {
+					const words = await wordsAt(from, before.files[from]);
+					for (const to of added) if (await wordsAt(to, next.files[to]) === words) matches.push(to);
+				}
 				if (matches.length !== 1 || gone.filter(name => before.files[name] === before.files[from]).length !== 1) continue;
 				const to = matches[0]; if (!await allowedBy(privacy, to)) continue;
 				const state = await folder.read(), source = state.index.notes[from], target = state.index.notes[to];
 				if (source && !source.trashed) {
 					if (target && !target.trashed) throw fail('taken', to);
 					if (await sha256(await folder.store.read(from)) !== before.files[from]) throw fail('changed', from);
-					const receipt = await folder.rename({file: from, id: source.id, expectedDigest: before.files[from], wanted: to}, {guard});
+					const receipt = await folder.rename({file: from, id: source.id, expectedDigest: before.files[from], wanted: to, ...(next.files[to] !== before.files[from] ? {text: td.decode(await bytesOf(next.files[to]))} : {})}, {guard});
 					if (receipt.file !== to) throw fail('taken', to);
 					baseline.set(to, fields(receipt.index.notes[to]));
-				} else if (!target || target.trashed || await sha256(await folder.store.read(to)) !== next.files[to] && !await recordedCaseRename(from, to, before.files[from], target)) throw fail('changed', from);
+				} else if (!target || target.trashed || await sha256(await folder.store.read(to)) !== next.files[to] && !(await renamedFrom(to, target)).has(nameAndWords(from, before.files[from]))) throw fail('changed', from);
 				handled.add(from); handled.add(to);
 			}
-			const changed = Object.keys(next.files).filter(name => name !== CARDS && name !== SETTINGS && !settingsAsset(name) && !handled.has(name) && (next.files[name] !== before.files[name] || !equal(next.merges?.[name], before.merges?.[name])));
+			const changed = Object.keys(next.files).filter(name => name !== CARDS && !cardPart(name) && name !== SETTINGS && !settingsAsset(name) && !handled.has(name) && (next.files[name] !== before.files[name] || !equal(next.merges?.[name], before.merges?.[name])));
 			const mediaChanged = [], noteChanged = [];
 			for (const name of changed) {
 				if (media(name)) mediaChanged.push(name);
@@ -1046,33 +1069,13 @@ export function createReplicaSession({folder, store: given, record, connectionId
 					return {...state, plain: {...state.plain, pulledMedia: {...state.plain.pulledMedia, ...pulledMediaMeta}}};
 				}, {guard, shallowState: true});
 			}
-			if (mediaCreates.length > 1 && typeof folder.createPulledMediaBatch === 'function') {
-				let chunk = [], chunkBytes = 0;
-				const flushMediaChunk = async () => {
-					if (!chunk.length) return;
-					const rows = chunk.splice(0); chunkBytes = 0;
-					if (rows.length === 1) {
-						const {area, file, bytes} = rows[0];
-						if (area === 'audio') await folder.createAudio('Recording.md', '', bytes, file, {exact: true, guard});
-						else await folder.createAttachment(file, bytes, {exact: true, guard});
-					} else {
-						await folder.createPulledMediaBatch(rows, {guard});
-					}
-				};
-				for (const [name, bytes] of mediaCreates) {
-					const [area, file] = name.split('/');
-					if (chunk.length && chunkBytes + bytes.byteLength > 4 * 1024 * 1024) await flushMediaChunk();
-					chunk.push({area, file, bytes});
-					chunkBytes += bytes.byteLength;
-				}
-				await flushMediaChunk();
-			} else {
-				for (const [name, bytes] of mediaCreates) {
-					const [area, file] = name.split('/');
-					if (area === 'audio') await folder.createAudio('Recording.md', '', bytes, file, {exact: true, guard});
-					else await folder.createAttachment(file, bytes, {exact: true, guard});
-				}
+			let chunk = [], chunkBytes = 0;
+			const flushFiles = async () => { if (chunk.length) await folder.createFiles(chunk.splice(0), {guard}); chunkBytes = 0; };
+			for (const [path, bytes] of mediaCreates) {
+				if (chunk.length && chunkBytes + bytes.byteLength > 4 * 1024 * 1024) await flushFiles();
+				chunk.push({path, bytes}); chunkBytes += bytes.byteLength;
 			}
+			await flushFiles();
 			for (const name of gone) {
 				if (handled.has(name) || !await allowedBy(privacy, name)) continue;
 				const actual = (await folder.read()).index, entry = actual.notes[name];
@@ -1178,13 +1181,13 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				}
 			}
 			await flushBatchCreates();
-			for (const name of Object.keys(before.files).filter(name => media(name) && !Object.hasOwn(next.files, name) && !next.excluded?.[name])) {
+			for (const name of Object.keys(before.files).filter(name => media(name) && !plainIgnoredName(name.slice(name.lastIndexOf('/') + 1)) && !Object.hasOwn(next.files, name) && !next.excluded?.[name])) {
 				deferredMedia.set(name, before.files[name]);
 			}
 			const heldRemoved = (await readSyncStateFrozen(folder.store)).plain?.removedMedia;
 			if (heldRemoved && Object.keys(heldRemoved).length) {
-				for (const [area, names] of [['attachments', await folder.store.list('attachments')], ['audio', await folder.store.list('audio')]]) for (const leaf of names) {
-					const path = area + '/' + leaf, expected = heldRemoved[await sha256(path)];
+				for (const path of await folder.store.list('files')) {
+					const expected = heldRemoved[await sha256(path)];
 					if (expected && !deferredMedia.has(path)) deferredMedia.set(path, expected);
 				}
 			}
@@ -1430,6 +1433,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			const locked = await lockedSyncBoundary(folder, () => {});
 			const noLocked = (frozen.lockedFiles || []).length === 0 && !folder.store.deviceOnly;
 			const allows = async name => {
+				if (cardPart(name)) name = CARDS;
 				if ((!includeMedia && media(name)) || (!includeCards && name === CARDS) || (!includeSettings && name === SETTINGS)) return false;
 				if (name === SETTINGS) return true;
 				if (noLocked) return true;
@@ -1440,25 +1444,21 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			for (const [name, entry] of Object.entries(snapshot.index.notes)) {
 				if (entry.trashed || plainIgnoredName(name) || !await allows(name)) continue;
 				const rev = /^sha256:([0-9a-f]{64})$/.exec(entry.revision || '')?.[1] || '';
-				live.set(name, {hash: rev, area: 'notes'});
+				live.set(name, {hash: rev});
 			}
 			if (includeMedia) {
 				const revivals = new Set(snapshot.index.assetRevivals || []), tombstoned = new Set();
 				for (const [id, row] of Object.entries(snapshot.index.assetTombstones || {})) {
 					if (row?.file && row.content && !revivals.has(id)) tombstoned.add(row.file.normalize('NFC').toLowerCase() + ':' + row.content);
 				}
-				for (const [area, names] of [['attachments', await folder.store.list('attachments')], ['audio', await folder.store.list('audio')]]) {
-					for (const leaf of names) {
-						if (plainIgnoredName(leaf) || !(area === 'audio' ? validRecordingName(leaf) : isAttachmentName(leaf))) continue;
-						const path = area + '/' + leaf;
-						if (!await allows(path)) continue;
-						const knownHash = journal.files?.[path];
-						if (knownHash && !tombstoned.has(path.normalize('NFC').toLowerCase() + ':' + knownHash)) {
-							live.set(path, {hash: knownHash, area});
-						} else {
-							live.set(path, {hash: '', area});
-						}
-					}
+				const list = (await folder.store.list('files')).filter(path => isFilePath(path) && !plainIgnoredName(path.slice(path.lastIndexOf('/') + 1))), linked = new Set(), there = new Set(list), folders = new Set(Object.values(snapshot.index.notes).flatMap(row => row.files ? [row.files] : []));
+				if (list.some(path => !inFixedFolder(path) && !journal.files?.[path])) for (const note of live.keys()) if (isMarkdownNote(note)) {
+					const body = await folder.store.read(note); if (body) try { for (const path of filePaths(td.decode(body), note, path => there.has(path))) linked.add(path); } catch {}
+				}
+				for (const path of list) {
+					const knownHash = journal.files?.[path];
+					if (!knownHash && !travels(path, linked, folders) || !await allows(path)) continue;
+					live.set(path, {hash: knownHash && !tombstoned.has(path.normalize('NFC').toLowerCase() + ':' + knownHash) ? knownHash : ''});
 				}
 			}
 			let notes = 0, pictures = 0, recordings = 0, files = 0, removals = 0, bytes = 0;
@@ -1473,15 +1473,13 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				if (journal.base?.[name]?.hash === hash) continue;
 				if (!raw) raw = await folder.store.read(name) || (hash ? await folder.store.read('history/blobs/' + hash) : null);
 				if (raw instanceof Uint8Array) bytes += raw.byteLength;
-				if (info.area === 'audio') recordings++;
-				else if (info.area === 'attachments') {
-					const leaf = name.slice('attachments/'.length);
-					if (/\.(?:png|jpe?g|gif|webp|avif|svg|bmp|ico|heic|heif|jxl|tiff?)$/i.test(leaf)) pictures++; else files++;
-				} else if (isMarkdownNote(name)) notes++;
+				if (isMarkdownNote(name)) notes++;
+				else if (media(name) && isRecordingFile(name)) recordings++;
+				else if (media(name) && attachmentKind(name) === 'Image') pictures++;
 				else files++;
 			}
 			for (const name of Object.keys(journal.base || {})) {
-				if (name === CARDS || name === SETTINGS || settingsAsset(name) || journal.excluded?.[name]) continue;
+				if (name === CARDS || cardPart(name) || name === SETTINGS || settingsAsset(name) || journal.excluded?.[name]) continue;
 				if (!live.has(name) && await allows(name)) removals++;
 			}
 			return {notes, pictures, recordings, files, removals, bytes, total: notes + pictures + recordings + files + removals};
@@ -1521,7 +1519,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				await ctx.guard(); await observe(core, ctx.privacy, ctx.guard);
 				const idle = core.snapshot();
 				if (typeof given.enqueueBatch === 'function' && !idle.batch && !Object.keys(idle.pending).length &&
-					idle.files[CARDS] && !idle.base[CARDS] && Object.keys(idle.base).length) { await core.sync(); await ctx.guard(); }
+					idle.files[CARDS] && !idle.base[CARDS_ABOUT] && Object.keys(idle.base).length) { await core.sync(); await ctx.guard(); }
 				const planningOnly = ['head', 'attention', 'conflict', 'attachment', 'rename', 'revision', 'unconfirmed', 'batch_limit', 'newer', 'unreadable'];
 				try { await handoff(core, ctx); }
 				catch (error) {
@@ -1575,9 +1573,9 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			try {
 				const entry = (await folder.read()).index.notes?.[target.file];
 				if (Number.isFinite(entry?.modified) && entry.modified > 0) localAt = Math.trunc(entry.modified);
-				const remoteCards = await ctx.remote.get(CARDS);
-				if (remoteCards?.bytes) {
-					const parsed = JSON.parse(td.decode(remoteCards.bytes));
+				const kept = ctx.remote.area?.(CARDS_AREA), [about, home] = kept ? await Promise.all([CARDS_ABOUT, cardHome(target.file)].map(name => kept.get(name.slice(CARDS_AREA.length + 1)))) : [];
+				if (about?.bytes || home?.bytes) {
+					const parsed = {...about?.bytes && JSON.parse(td.decode(about.bytes)), notes: home?.bytes ? JSON.parse(td.decode(home.bytes)).notes : {}};
 					const devs = parsed?.devices && typeof parsed.devices === 'object' && !Array.isArray(parsed.devices) ? parsed.devices : {};
 					if (!localFrom && typeof devs[record.device]?.label === 'string') localFrom = devs[record.device].label;
 					const noteRow = parsed?.notes?.[target.file];
@@ -1628,14 +1626,11 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				return resolved;
 			} catch (error) {
 				if (typeof given.enqueueBatch !== 'function' || error?.code !== 'readback') throw error;
-				const [dir, leaf] = String(choice.path || '').split('/'), ext = /\.[a-z0-9]{1,24}$/i.exec(leaf || '')?.[0] || '';
-				const remoteCopy = dir + '/sync-' + choice.remote?.hash + ext;
-				if ((dir === 'attachments' || dir === 'audio') && await allowedBy(ctx.privacy, remoteCopy) && await folder.store.read(remoteCopy) == null) {
-					const got = await ctx.remote.area(dir).get(leaf);
-					if (got?.bytes instanceof Uint8Array && got.rev === choice.remote?.rev && await sha256(got.bytes) === choice.remote?.hash) {
-						if (dir === 'audio') await folder.createAudio('Recording.md', '', got.bytes, remoteCopy.slice(dir.length + 1), {exact: true, guard: ctx.guard});
-						else await folder.createAttachment(remoteCopy.slice(dir.length + 1), got.bytes, {exact: true, guard: ctx.guard});
-					}
+				const path = String(choice.path || ''), ext = /\.[a-z0-9]{1,24}$/i.exec(path)?.[0] || '';
+				const remoteCopy = path.slice(0, path.lastIndexOf('/')) + '/sync-' + choice.remote?.hash + ext;
+				if (isFilePath(path) && await allowedBy(ctx.privacy, remoteCopy) && await folder.store.read(remoteCopy) == null) {
+					const got = await ctx.remote.area('files').get(path);
+					if (got?.bytes instanceof Uint8Array && got.rev === choice.remote?.rev && await sha256(got.bytes) === choice.remote?.hash) await folder.createFiles([{path: remoteCopy, bytes: got.bytes}], {guard: ctx.guard});
 				}
 				await observe(core, ctx.privacy, ctx.guard);
 				const priorBatchId = core.snapshot().batch?.id ?? null;
@@ -1654,9 +1649,9 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			const ctx = await context(ticket, 'connect this folder first.');
 			return readSyncedNoteHistory({folder, store: ctx.historyRemote, rawStore: given, record, privacy: ctx.privacy, guard: ctx.guard, file});
 		}); },
-		restoreNoteHistoryMedia({text, media: mediaRows} = {}) { return once(async ticket => {
+		restoreNoteHistoryMedia({file, text, media: mediaRows} = {}) { return once(async ticket => {
 			const ctx = await context(ticket, 'connect this folder first.');
-			return restoreSyncedHistoryMedia({folder, store: ctx.historyRemote, rawStore: given, record, privacy: ctx.privacy, guard: ctx.guard, text, media: mediaRows});
+			return restoreSyncedHistoryMedia({folder, store: ctx.historyRemote, rawStore: given, record, privacy: ctx.privacy, guard: ctx.guard, file, text, media: mediaRows});
 		}); },
 		removedNotes({limit} = {}) { return once(async ticket => {
 			const ctx = await context(ticket, 'connect this folder first.');

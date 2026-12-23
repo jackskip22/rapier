@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {isNoteFile, isAttachmentName} from './model.mjs';
-import {validRecordingName} from './audio.mjs';
+import {isNoteFile} from './model.mjs';
+import {cardPart} from './sync-card-parts.mjs';
+import {isFilePath} from './note-files.mjs';
 import {plainIgnoredName} from './plain-store.mjs';
 
 const te = new TextEncoder(), td = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
@@ -8,13 +9,13 @@ const ROOT = '.rapier-sync-core/', CARDS = '.rapier-cards.json', SETTINGS = '.ra
 const fail = (code, name = '') => Object.assign(new Error(code), {code, file: name});
 const hash = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(v => v.toString(16).padStart(2, '0')).join('');
 const operationHashes = op => op.merge ? [op.hash, op.merge.from, op.merge.peer] : [op.hash];
-const media = name => /^(attachments|audio)\//.test(name);
+const media = isFilePath;
 const settingsAsset = name => /^\.rapier-settings\/[a-f0-9]{64}$/.test(name);
 
 export function replicaPath(name) {
 	if (typeof name !== 'string') throw fail('name');
 	const parts = name.split('/');
-	if (name === CARDS || name === SETTINGS || settingsAsset(name) || isNoteFile(name) || parts.length === 1 && plainIgnoredName(name) && /\.(?:md|ini)$/i.test(name) || parts.length === 2 && (parts[0] === 'attachments' && isAttachmentName(parts[1]) || parts[0] === 'audio' && validRecordingName(parts[1]))) return name;
+	if (name === CARDS || cardPart(name) || name === SETTINGS || settingsAsset(name) || isNoteFile(name) || parts.length === 1 && plainIgnoredName(name) && /\.(?:md|ini)$/i.test(name) || media(name)) return name;
 	throw fail('name', name);
 }
 export function readReplicaJournal(bytes) {
@@ -45,11 +46,12 @@ export async function replicaMediaCopies(checkpoint, names) {
 export async function lockReplicaCheckpoint(checkpoint, names) {
 	const noteNames = [...names].filter(name => name !== SETTINGS && !settingsAsset(name));
 	if (!checkpoint) return {checkpoint: null, hashes: [], names: noteNames};
-	const next = await readReplicaCheckpoint(checkpoint), selected = new Set([...noteNames.map(replicaPath), CARDS]), hashes = new Set(), hadCards = Boolean(next.base[CARDS] || next.cardsRemote);
+	const next = await readReplicaCheckpoint(checkpoint), parts = [...new Set(['files', 'base', 'pending'].flatMap(map => Object.keys(next[map])))].filter(cardPart),
+		selected = new Set([...noteNames.map(replicaPath), CARDS, ...parts]), hashes = new Set(), hadCards = Boolean(Object.keys(next.base).some(cardPart) || next.cardsRemote);
 	const keep = id => { if (typeof id !== 'string' || !/^[0-9a-f]{64}$/.test(id)) throw fail('journal'); hashes.add(id); };
 	for (const move of next.moves) if (selected.has(move.to) && !next.files[move.from]) selected.add(move.from);
 	if (next.moves.some(move => move.native && [move.from, move.to, move.native.from, move.native.to].some(name => selected.has(name)))) throw fail('retire');
-	if (next.batch?.operations.some(row => selected.has(row.name) || row.operation.dependencies?.some(dep => selected.has(dep.area + '/' + dep.name)))) {
+	if (next.batch?.operations.some(row => selected.has(row.name) || row.operation.dependencies?.some(dep => selected.has((dep.area === 'files' ? dep.name : dep.area + '/' + dep.name))))) {
 		if (next.batch.operations.some(row => !next.outcomes[row.operation.id]?.acknowledged)) throw fail('retire');
 		for (const {name, operation} of next.batch.operations) if (selected.has(name)) operationHashes(operation).forEach(keep);
 		delete next.batch;
@@ -70,5 +72,5 @@ export async function lockReplicaCheckpoint(checkpoint, names) {
 	next.moves = next.moves.filter(row => !selected.has(row.from) && !selected.has(row.to));
 	next.last = 'waiting'; next.seq++;
 	const text = JSON.stringify(next), key = ROOT + 'journal/' + String(next.seq).padStart(16, '0') + '-' + await hash(te.encode(text));
-	return {checkpoint: {key, text}, hashes: [...hashes], names: [...selected].filter(name => name !== CARDS)};
+	return {checkpoint: {key, text}, hashes: [...hashes], names: [...selected].filter(name => name !== CARDS && !cardPart(name))};
 }

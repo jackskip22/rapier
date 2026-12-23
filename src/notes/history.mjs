@@ -1,6 +1,7 @@
+import {isNestedFile} from './opfs-paths.mjs';
 import {parseJSON, stringifyJSON, inheritJSON} from './json-custody.mjs';
 // SPDX-License-Identifier: AGPL-3.0-only
-import {canonicalNote, canonicalIndex, canonicalJSON} from './merge.mjs';
+import {canonicalNote, canonicalIndex, canonicalJSON, canonicalClone} from './merge.mjs';
 import {projectCard, isNoteFile, validNoteId as validId, NOTE_CONTROL_GROUPS, NOTE_CONTROL_FIELDS} from './model.mjs';
 import {sha256, sha256State, sha256Yielding, checkByteAbort} from './integrity.mjs';
 export {sha256};
@@ -25,7 +26,7 @@ const record = o => !!o && typeof o === 'object' && !Array.isArray(o);
 const integer = n => Number.isSafeInteger(n) && n >= 0;
 const fault = (code, message) => Object.assign(new Error(message), {code});
 const requireThat = (ok, message, code = 'corrupt') => { if (!ok) throw fault(code, message); };
-const clone = value => parseJSON(canonicalJSON(value));
+const clone = canonicalClone;
 const equal = (a, b) => canonicalJSON(a) === canonicalJSON(b);
 function freezeData(value) {
 	if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -829,11 +830,11 @@ export function *canonicalSources(manifest) {
  }
 }
 
-const MEDIA_FILE = /^(?:audio|attachments)\/[^/\\\x00-\x1f\x7f]+$/;
+const mediaFile = file => isNestedFile(file) && !/[\x00-\x1f\x7f]/.test(file);
 const mediaKey = row => row.file + '\0' + row.act;
 function validMedia(rows) {
  const keys = new Set();
- return Array.isArray(rows) && rows.every(row => record(row) && Object.keys(row).every(key => ['file', 'act', 'content', 'end'].includes(key)) && MEDIA_FILE.test(row.file) &&
+ return Array.isArray(rows) && rows.every(row => record(row) && Object.keys(row).every(key => ['file', 'act', 'content', 'end'].includes(key)) && mediaFile(row.file) &&
   typeof row.act === 'string' && validHash(row.content) && (row.end === undefined || typeof row.end === 'string') && !keys.has(mediaKey(row)) && keys.add(mediaKey(row)));
 }
 function mediaStretches(ledger, rows, names) {
@@ -859,7 +860,7 @@ function mediaStretches(ledger, rows, names) {
 }
 const sortedMedia = rows => rows.slice().sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.act < b.act ? -1 : a.act > b.act ? 1 : 0);
 export function bindMedia(ledger, rows = [], file, content, names, {close = false} = {}) {
- requireThat(MEDIA_FILE.test(file) && validHash(content) && validMedia(rows), 'Invalid media binding', 'media');
+ requireThat(mediaFile(file) && validHash(content) && validMedia(rows), 'Invalid media binding', 'media');
  const {all, open} = mediaStretches(ledger, rows, names), next = new Map(rows.map(row => [mediaKey(row), row]));
  let changed = false;
  for (const stretch of all) if (stretch.file === file && !stretch.row) { next.set(mediaKey(stretch), {file, act: stretch.act, content}); changed = true; }

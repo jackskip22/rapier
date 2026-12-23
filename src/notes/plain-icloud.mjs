@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createHTTP, jsonBody, fail, refuse, retryAfter} from './provider-http.mjs';
-import {plainConflict, plainName, plainIgnoredName, plainBytes, plainFolder} from './plain-store.mjs';
+import {plainConflict, plainName, areaName, areaPrefix, plainBytes, plainFolder} from './plain-store.mjs';
 import {plainPoll} from './plain-poll.mjs';
 import {createPlainDestination} from './plain-destination.mjs';
 import {
@@ -26,7 +26,7 @@ const RESULTS_LIMIT = 200;
 const MAX_LIST_ROWS = 100000;
 const MARKER = '.rapier-sync';
 const HIDDEN_AREAS = new Set(['.rapier/history', '.rapier/removed']);
-const AREAS = new Set(['attachments', 'audio', '.rapier-settings', ...HIDDEN_AREAS]);
+const AREAS = new Set(['files', '.rapier-cards', '.rapier-settings', ...HIDDEN_AREAS]);
 const CONTAINER_PATTERN = /^iCloud\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 const ZONE_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,254}$/;
 const validApiToken = value => typeof value === 'string' && /^[A-Za-z0-9._-]{8,512}$/.test(value) && !/^PENDING/i.test(value);
@@ -170,7 +170,7 @@ function icloudPlainStore(options, shared = null, area = null, bindEnsure = null
 		}
 	}
 	const rootPrefix = customFolder + '/';
-	const prefix = rootPrefix + (area ? area + '/' : '');
+	const prefix = rootPrefix + areaPrefix(area);
 	const clock = options.now ?? Date.now;
 	const http = shared?.http || createHTTP({fetch: fetchFn, signal, timeoutMs: options.timeoutMs ?? 30000, wait: options.wait, detectBlock: options.detectBlock});
 	const zoneID = Object.freeze({zoneName});
@@ -633,7 +633,7 @@ function icloudPlainStore(options, shared = null, area = null, bindEnsure = null
 			return row ? [{name: MARKER, rev: row.rev, size: row.size}] : [];
 		},
 		area: name => {
-			if (area || !AREAS.has(name)) refuse('authority', 'only attachments and audio are sync areas');
+			if (area || !AREAS.has(name)) refuse('authority', 'area');
 			if (!areas.has(name)) areas.set(name, icloudPlainStore(options, shared, name));
 			return areas.get(name);
 		},
@@ -642,13 +642,7 @@ function icloudPlainStore(options, shared = null, area = null, bindEnsure = null
 			await shared.connect();
 			await shared.poll.read();
 			shared.check();
-			const relative = prefix.slice(rootPrefix.length);
-			return [...shared.rows().values()]
-				.filter(row => row.path.startsWith(relative) &&
-					row.path.slice(relative.length) !== MARKER &&
-					!row.path.slice(relative.length).includes('/') &&
-					!plainIgnoredName(row.path.slice(relative.length)))
-				.map(({path, rev, size}) => ({name: path.slice(relative.length), rev, size}));
+			return [...shared.rows().values()].filter(row => row.path !== MARKER).flatMap(({path, rev, size}) => { const name = areaName(path, area); return name ? [{name, rev, size}] : []; });
 		},
 		async stat(file) {
 			checkedName(file);

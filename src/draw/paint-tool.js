@@ -467,7 +467,7 @@ function _rapierPaintHeadFootprint() {
 }
 function _rapierPaintHeadHover(evt) {
 	const state = _rapierDrawState;
-	if (evt.pointerType !== 'mouse' || state.gesture || _rapierDrawTool() !== 'paint' || state.finishing) return;
+	if ((evt.pointerType !== 'mouse' && evt.pointerType !== 'pen') || state.gesture || _rapierDrawTool() !== 'paint' || state.finishing) return;
 	_rapierPaintHeadAt(evt.clientX, evt.clientY);
 }
 function _rapierPaintHeadShowHover() {
@@ -2271,8 +2271,12 @@ function _rapierPaintPlaceLive(layer = _rapierDrawState.paintLayer) {
 	if (!layer?.mount || !layer.canvas) return;
 	const mount = layer.mount, canvas = layer.canvas, display = layer.gpuDisplay ? layer.displayMeta : null;
 	const w = display?.width ?? canvas.width, h = display?.height ?? canvas.height;
-	mount.setAttribute('width', w); mount.setAttribute('height', h);
-	canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+	const wAttr = String(w), hAttr = String(h);
+	if (mount.getAttribute('width') !== wAttr) mount.setAttribute('width', wAttr);
+	if (mount.getAttribute('height') !== hAttr) mount.setAttribute('height', hAttr);
+	const wPx = w + 'px', hPx = h + 'px';
+	if (canvas.style.width !== wPx) canvas.style.width = wPx;
+	if (canvas.style.height !== hPx) canvas.style.height = hPx;
 	const f = layer.frame;
 	const matrix = f
 		? [f.eux, f.euy, f.evx, f.evy, f.c0[0] - f.pad * f.eux - f.pad * f.evx, f.c0[1] - f.pad * f.euy - f.pad * f.evy]
@@ -2281,13 +2285,18 @@ function _rapierPaintPlaceLive(layer = _rapierDrawState.paintLayer) {
 		const dx = display.toothOX - layer.surface.toothOX, dy = display.toothOY - layer.surface.toothOY;
 		matrix[4] += dx * matrix[0] + dy * matrix[2]; matrix[5] += dx * matrix[1] + dy * matrix[3];
 	}
-	mount.setAttribute('transform', 'matrix(' + matrix.map(n => (Number.isFinite(n) ? n : 0)).join(',') + ')');
+	const nextTransform = 'matrix(' + matrix.map(n => (Number.isFinite(n) ? n : 0)).join(',') + ')';
+	if (mount.getAttribute('transform') !== nextTransform) mount.setAttribute('transform', nextTransform);
 	if (canvas.parentNode?.classList?.contains('rapier-water-direct')) {
 		const svg = _rapierDrawState.svgRoot, ctm = svg?.getScreenCTM(), stage = canvas.parentNode.getBoundingClientRect();
 		if (ctm) {
 			const m = new DOMMatrix([ctm.a, ctm.b, ctm.c, ctm.d, ctm.e - stage.left, ctm.f - stage.top]).multiply(new DOMMatrix(matrix.map(n => (Number.isFinite(n) ? n : 0))));
-			canvas.style.position = 'absolute'; canvas.style.left = canvas.style.top = '0'; canvas.style.transformOrigin = '0 0';
-			canvas.style.transform = 'matrix(' + [m.a, m.b, m.c, m.d, m.e, m.f].join(',') + ')';
+			if (canvas.style.position !== 'absolute') canvas.style.position = 'absolute';
+			if (canvas.style.left !== '0') canvas.style.left = '0';
+			if (canvas.style.top !== '0') canvas.style.top = '0';
+			if (canvas.style.transformOrigin !== '0 0') canvas.style.transformOrigin = '0 0';
+			const nextCssTransform = 'matrix(' + [m.a, m.b, m.c, m.d, m.e, m.f].join(',') + ')';
+			if (canvas.style.transform !== nextCssTransform) canvas.style.transform = nextCssTransform;
 		}
 	}
 }
@@ -3027,7 +3036,7 @@ function _rapierPaintReleaseStroke(gesture, cancel = false) {
 	const saved = gesture.paintRollback, state = _rapierDrawState;
 	if (cancel) { delete gesture.waterQueued; if (state.activeWaterGesture === gesture) state.activeWaterGesture = null; }
 	const unstarted = !gesture.paint || gesture.paint.pending || gesture.paint.discarded;
-	if (gesture.paint?.brush) gesture.paint.brush.inStroke = false;
+	if (gesture.paint?.brush) { gesture.paint.brush.inStroke = false; gesture.paint.brush.capMap = null; }
 	if (!gesture.paint?.mouse) _rapierPaintHeadHide();
 	if (gesture.paint?.pending) gesture.paint.discarded = true;
 	if (gesture.waterStroke && (cancel || gesture.paint?.discarded || !gesture.paint?.lifted)) _rapierPaintWaterFinish(gesture);
@@ -3120,7 +3129,7 @@ async function _rapierPaintInitStroke(evt, gesture, settings, geom) {
 	const holdNeeded = layer.mode === 'water' || _rapierPaintHoldNeeded(brush);
 	const radius = Math.exp(layer.brushRadius + settings.radiusOffset) / RAPIER_PAINT_GRAIN;
 	const reach = layer.mode === 'water' ? globalThis.RapierDrawWater.waterBrushReach({...settings.definition.water, erase:!!settings.clear}, radius) : radius;
-	gesture.paint = { brush, last: p.t, clockOffset: performance.now() - p.t, x: p.x, y: p.y, tiltX: p.tiltX, tiltY: p.tiltY, twist: p.twist, geom, points: 0, brushId: id, scale: layer.scale, q: RAPIER_PAINT_SIM_START, pressure: 0, holdNeeded, pending: false, settings, reached: p.reach, rollback: gesture.paintRollback,
+	gesture.paint = { targetId: layer.id, brush, last: p.t, clockOffset: performance.now() - p.t, x: p.x, y: p.y, tiltX: p.tiltX, tiltY: p.tiltY, twist: p.twist, geom, points: 0, brushId: id, scale: layer.scale, q: RAPIER_PAINT_SIM_START, pressure: 0, holdNeeded, pending: false, settings, reached: p.reach, rollback: gesture.paintRollback,
 		travel: 0, tail: [], drawn: null, drained: false, reach, land: Math.max(RAPIER_PAINT_LAND_MIN, reach * RAPIER_PAINT_LAND),
 		lift: brush.wet ? Math.max(1, reach * RAPIER_PAINT_LIFT_WET) : Math.max(RAPIER_PAINT_LIFT_MIN, reach * RAPIER_PAINT_LIFT * (settings.lift || 1)) };
 	gesture.paint.inputKind = ['pen', 'touch', 'mouse'].includes(evt.pointerType) ? evt.pointerType : 'mouse';
@@ -3355,8 +3364,8 @@ async function _rapierPaintEraseFanRun(gesture, trail, session) {
 	if (gesture.kind === 'paint' && !await _rapierPaintSettled(gesture, alive)) return;
 	if (!alive()) return;
 	if (!('base' in trail)) { trail.base = _rapierDrawHistoryRecipe(); trail.top = RapierLedger.drawingHeadEntry(state); }
-	const first = new Set(), layer = _rapierPaintLayer();
-	if (gesture.kind === 'paint' && layer?.id != null) first.add(layer.id);
+	const first = new Set(), firstId = gesture.kind === 'paint' ? (gesture.paint?.targetId ?? _rapierPaintLayer()?.id) : null;
+	if (firstId != null) first.add(firstId);
 	if (trail.vector) { const cut = _rapierDrawEraseWith(trail.vector); if (cut && typeof cut.then === 'function') await cut; if (!alive()) return; }
 	const settings = _rapierPaintAdmitSettings(!!gesture.eraseInk, gesture.tool), reach = _rapierPaintEraseReach(settings);
 	const points = [trail.down, ...trail.moves, trail.end].filter(Boolean).map(evt => _rapierDrawMapPoint(evt.clientX, evt.clientY, trail.geom.rect, trail.geom.vb));
@@ -4072,7 +4081,7 @@ function _rapierPaintWarmView(geom = _rapierDrawPointerGeometry()) {
 }
 function _rapierPaintWarmTarget() {
 	const state = _rapierDrawState;
-	if (!state.open || !['paint', 'water'].includes(_rapierDrawTool()) || state.gesture || _rapierPaintLayerValid()) return;
+	if (!state.open || !['paint', 'water'].includes(_rapierDrawTool()) || state.gesture || state.paintEraseFan || _rapierPaintLayerValid()) return;
 	const target = _rapierPaintTarget();
 	if (target && _rapierPaintHistoryFor(target)) return;
 	if (!_rapierPaintRemoteNow()) { _rapierPaintStartPainter().then(() => _rapierPaintWarmTarget(), () => {}); return; }

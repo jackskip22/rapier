@@ -201,7 +201,7 @@ Undo. Exact restore keeps source, history and note ids, but renews the folder wr
 and retires old live admission. Later edits to affected choices are kept. Tags and
 source-bearing inverses need the note closed. The encrypted owned adapter has no
 closed-note Undo grant. Its current control route doesn't imply one.
-export {to:"sync"} runs the existing connection. It never signs in or enrolls a store.
+export {to:"sync"} keeps the open document in the connected Notes library (updating that same note on later calls without overwriting changes made elsewhere), or runs the editor page's Notes sync. It never signs in or enrolls a store.
 A locked or unavailable store is not an empty library. Permanent deletion and Skills
 stay the person's decisions.
 

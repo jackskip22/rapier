@@ -513,7 +513,8 @@ function sanitize(value, context, fragment) {
 		if (fragment) options = {...options, RETURN_DOM_FRAGMENT: true};
 		purifyOptions.set(key, options);
 	}
-	if (labels) {
+	const activeLabels = labels && /foreignobject/i.test(String(value == null ? '' : value));
+	if (activeLabels) {
 		DOMPurify.addHook('uponSanitizeElement', diagramLabelElement);
 		DOMPurify.addHook('uponSanitizeAttribute', diagramLabelAttribute);
 		DOMPurify.addHook('afterSanitizeAttributes', diagramLabelContained);
@@ -532,7 +533,7 @@ function sanitize(value, context, fragment) {
 	} finally {
 		scratchSink = outerSink;
 		releaseScratchMedia(scratch, result);
-		if (labels) {
+		if (activeLabels) {
 			DOMPurify.removeHook('uponSanitizeElement', diagramLabelElement);
 			DOMPurify.removeHook('uponSanitizeAttribute', diagramLabelAttribute);
 			DOMPurify.removeHook('afterSanitizeAttributes', diagramLabelContained);

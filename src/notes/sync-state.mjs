@@ -119,7 +119,7 @@ export async function syncStateWrite(state, previous, knownPreviousDigest = null
 	const bytes = encodeSyncState(state);
 	const expectedDigest = previous == null ? null : (knownPreviousDigest || await sha256(previous));
 	const knownDigest = await sha256(bytes);
-	return {file: SYNC_STATE_FILE, bytes, expectedDigest, knownDigest, ...(knownPreviousDigest && previous ? {previousBytes: previous} : {})};
+	return {file: SYNC_STATE_FILE, bytes, expectedDigest, knownDigest, ...(previous ? {previousBytes: previous} : {})};
 }
 export async function readSyncStateFrozenOwned(folder) {
 	const lease = await folder.owner.acquire(folder.scope);

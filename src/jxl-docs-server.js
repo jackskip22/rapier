@@ -648,12 +648,12 @@ async function cliPage(ctx) {
     '<h1>rapier-jxl command line</h1>',
     `<p class="lede">${inline(firstSentence(help.split('\n\n')[1] || 'Encode images to JPEG XL.'))} ${inline((help.split('\n\n')[1] || '').split('\n').slice(1).join(' '))}</p>`,
     contents(toc),
-    section('run', 'run', code('npx rapier-jxl <file|folder...> [options]', 'sh') + (section1 ? markdown(section1.replace(/`--quality[\s\S]*$/m, '').trim(), {level: 3}) : '')),
+    section('run', 'run', code('npx jpegxl <file|folder...> [options]', 'sh') + (section1 ? markdown(section1.replace(/`--quality[\s\S]*$/m, '').trim(), {level: 3}) : '')),
     section('options', 'options', rowList(flags)),
     section('json', 'json', markdown(jsonSection, {level: 3})),
     section('help', 'help text', code(help.trim(), 'text') + (w ? `<p class="meta">${esc(weightLine(w))}.</p>` : '')),
   ];
-  return {slug: 'cli', title: 'rapier-jxl command line | rapier-jxl', description: 'Convert PNG, JPEG and GIF files or folders to JPEG XL with npx rapier-jxl. JPEGs recompress losslessly and restore exactly.', body: parts.join('\n')};
+  return {slug: 'cli', title: 'rapier-jxl command line | rapier-jxl', description: 'Convert PNG, JPEG and GIF files or folders to JPEG XL with npx jpegxl. JPEGs recompress losslessly and restore exactly.', body: parts.join('\n')};
 }
 
 async function pluginPage(ctx, plugin) {
@@ -982,7 +982,7 @@ export function sha256Hex(text) {
 const RENDERER_BEGIN = '// --- renderer begin ---';
 const RENDERER_END = '// --- renderer end ---';
 
-export const DOCS_TEMPLATE_HASH = 'ea5efa930f1c4db1';
+export const DOCS_TEMPLATE_HASH = '2ff922bb941e9982';
 
 export function verifyRendererSourceHash(sourceText) {
   const start = sourceText.indexOf(RENDERER_BEGIN);

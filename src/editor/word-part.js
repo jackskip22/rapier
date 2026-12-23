@@ -108,7 +108,10 @@ async function _rapierBuildDocxHtml(context) {
 	stats.docxDiagramSources = 0;
 	const bodySize = (globalThis.RapierMarkdownSpec?.readDocumentSettings?.(context.canonical)?.fontsize?.unit || 1.1) * 16;
 	const imageFromSvg = async (rendered, alt) => {
-		if (rendered.classList.contains('pele')) _rapierRenderModule('render')._rapierDocxRenderStyles(rendered.parentElement);
+		if (rendered.classList.contains('pele')) {
+			if (work) await _rapierRenderModule('render')._rapierDocxRenderStylesAsync(rendered.parentElement, work);
+			else _rapierRenderModule('render')._rapierDocxRenderStyles(rendered.parentElement);
+		}
 		const svg = rendered.cloneNode(true);
 		const box = (svg.getAttribute('viewBox') || '').trim().split(/[ ,\s]+/).map(Number);
 		const length = name => {
@@ -124,7 +127,7 @@ async function _rapierBuildDocxHtml(context) {
 		svg.style.maxWidth = 'none'; svg.style.maxHeight = 'none';
 		if (rendered.classList.contains('pele')) {
 			if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
-			await globalThis.RapierExportFonts.embedDiagramFonts(svg, globalThis.RapierDocxFonts.DOCX_FONTS);
+			await globalThis.RapierExportFonts.embedDiagramFonts(svg, globalThis.RapierDocxFonts.DOCX_FONTS, work);
 		}
 		const bytes = new TextEncoder().encode(new XMLSerializer().serializeToString(svg));
 		if (bytes.length > globalThis.RapierImageAssets.PICTURE_BYTES) throw new Error('SVG picture is too large');
@@ -134,6 +137,7 @@ async function _rapierBuildDocxHtml(context) {
 		return image;
 	};
 	for (const diagram of semanticRoot.querySelectorAll('.diagram-block[data-diagram-src]')) {
+		if (work?.yield) await work.yield();
 		const source = _rapierDiagramSourceOf(diagram);
 		try {
 			await _rapierFillDiagram(diagram, true);
@@ -150,13 +154,15 @@ async function _rapierBuildDocxHtml(context) {
 	}
 	for (const svg of semanticRoot.querySelectorAll('svg')) {
 		if (svg.closest('.callout__label,.math-rendered[data-math-src],.math-placeholder,[data-rapier-math-source]')) continue;
+		if (work?.yield) await work.yield();
 		const alt = svg.getAttribute('aria-label') || svg.querySelector('title')?.textContent || '';
 		svg.replaceWith(await imageFromSvg(svg, alt));
 	}
 	stats.svgNodes = Array.from(semanticRoot.querySelectorAll('svg')).filter(node => !node.closest('.callout__label,.math-rendered[data-math-src],.math-placeholder,[data-rapier-math-source]')).length;
 	stats.docxMathSources = Array.from(semanticRoot.querySelectorAll('.math-rendered,.math-placeholder,[data-rapier-math-source]'))
 		.filter(node => !node.querySelector('svg')).length;
-	_rapierRenderModule('render')._rapierDocxRenderStyles(semanticRoot);
+	if (work) await _rapierRenderModule('render')._rapierDocxRenderStylesAsync(semanticRoot, work);
+	else _rapierRenderModule('render')._rapierDocxRenderStyles(semanticRoot);
 	const portableOptions = {baseName: context.baseName, keepLayoutData: true, keepMath: true, work};
 	const portableRoot = work ? await renderer._rapierProjectPortableRootAsync(semanticRoot, portableOptions) : _rapierRenderModule('render-markdown')._rapierProjectPortableRoot(semanticRoot, portableOptions);
 	portableRoot.querySelectorAll('img').forEach(_rapierDocxReplaceImage);

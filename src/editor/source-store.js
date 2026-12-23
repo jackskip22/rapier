@@ -1240,11 +1240,14 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		if (failure) throw failure;
 		if (!finished && preparation.signal?.aborted) { cancel(); throw failure; }
 	};
-	let prepTail = [];
+	let prepTail = [], prepTailSynced = false;
 	const flushPrepTail = () => {
 		if (!prepTail.length) return;
-		buckets.push(makeBucket(prepTail));
+		const bucket = makeBucket(prepTail);
+		if (prepTailSynced) buckets[buckets.length - 1] = bucket;
+		else buckets.push(bucket);
 		prepTail = [];
+		prepTailSynced = false;
 	};
 	const advance = () => {
 		check();
@@ -1257,10 +1260,12 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		scanSpan(initial, cursor, end, state, true); cursor = end;
 	};
 	const syncPendingBuckets = () => {
-		const savedLen = buckets.length;
-		if (prepTail.length) buckets.push(makeBucket(prepTail));
+		if (prepTail.length) {
+			const bucket = makeBucket(prepTail);
+			if (prepTailSynced) buckets[buckets.length - 1] = bucket;
+			else { buckets.push(bucket); prepTailSynced = true; }
+		}
 		reindex(false);
-		if (buckets.length > savedLen) buckets.length = savedLen;
 	};
 	const finish = () => {
 		if (finished) return;

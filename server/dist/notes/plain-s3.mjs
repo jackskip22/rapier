@@ -2,7 +2,7 @@
 import {createHTTP, refuse, retryAfter} from './provider-http.mjs';
 import {sha256State} from '../kit/ledger/hash.mjs';
 import {s3Bucket, signV4, encodeObjectKey, canonicalQuery, readS3XML, s3XMLScalar, EMPTY_SHA256} from './s3-wire.mjs';
-import {plainConflict, plainName, plainIgnoredName, plainBytes, plainFolder, sameBytes, PLAIN_MAX_BYTES} from './plain-store.mjs';
+import {copySource, plainConflict, plainName, areaName, plainBytes, plainFolder, sameBytes, PLAIN_MAX_BYTES} from './plain-store.mjs';
 import {plainPoll} from './plain-poll.mjs';
 import {createPlainDestination} from './plain-destination.mjs';
 
@@ -14,7 +14,8 @@ const CHECK = '.rapier-plain-check';
 const MARKER = '.rapier-sync';
 const ETAG = /^"[\x21\x23-\x7e\x80-\xff]{1,200}"$/;
 const MULTIPART_LIMIT = 8 * 1024 * 1024;
-const AREAS = new Set(['attachments', 'audio', '.rapier-settings', '.rapier/history', '.rapier/removed']);
+const COPY_FLOOR = 1024 * 1024;
+const AREAS = new Set(['files', '.rapier-cards', '.rapier-settings', '.rapier/history', '.rapier/removed']);
 
 export function createS3PlainStore(options = {}) { return s3PlainStore(options); }
 
@@ -24,7 +25,7 @@ function s3PlainStore(options, shared = null) {
 	if (typeof accessKeyId !== 'string' || !accessKeyId || typeof secretAccessKey !== 'string' || !secretAccessKey) refuse('auth', 'a bucket key and its secret are required');
 	if (!/^[a-z0-9-]{1,63}$/.test(region || '')) refuse('config', 'enter the bucket\'s region (auto for Cloudflare R2)');
 	const place = s3Bucket(options), prefix = plainFolder(options.folder).join('/') + '/';
-	const area = shared ? prefix.slice(shared.prefix.length).replace(/\/$/, '') : undefined;
+	const area = options.area;
 	const checkedName = value => plainName(value, {area});
 	const http = createHTTP({fetch: fetchFn, signal, timeoutMs: options.timeoutMs ?? 30000, wait: options.wait});
 	async function request(method, name, {body, query = [], headers: extra = {}, read = method === 'GET', max = PLAIN_MAX_BYTES} = {}) {
@@ -47,11 +48,11 @@ function s3PlainStore(options, shared = null) {
 				if (response.status === 401) refuse('auth', 'the bucket refused this key; give it read and write access to the folder');
 				if (response.status === 507) refuse('quota', 'the bucket is full; notes are kept');
 				if (response.status === 413) refuse('too_large', 'the file is too large for this bucket; notes are kept');
-				return response.status === 403 || response.status === 400 || read && response.status === 200;
+				return response.status === 403 || response.status === 400 || response.status === 404 || read && response.status === 200;
 			}}), response => {
 				if (response.status === 429) return {error: Object.assign(new Error('the bucket is slowing requests down; notes are kept'), {code: 'rate'}), delay: retryAfter(response)};
 				if (response.status >= 500 && response.status !== 507) return {error: Object.assign(new Error('the bucket is refusing requests for now; notes are kept'), {code: 'server'}), delay: retryAfter(response)};
-				if (response.status === 403 || response.status === 400) {
+				if (response.status === 403 || response.status === 400 || response.status === 404) {
 					let xmlCode = '';
 					try { xmlCode = s3XMLScalar(readS3XML(td.decode(response.bytes), 'Error'), 'Code') || ''; } catch {}
 					if (xmlCode === 'SlowDown' || xmlCode === 'RequestLimitExceeded') return {error: Object.assign(new Error('the bucket is slowing requests down; notes are kept'), {code: 'rate'}), delay: retryAfter(response)};
@@ -60,6 +61,7 @@ function s3PlainStore(options, shared = null) {
 					if (xmlCode === 'QuotaExceeded') refuse('quota', 'the bucket is full; notes are kept');
 					if (xmlCode === 'EntityTooLarge') refuse('too_large', 'the file is too large for this bucket; notes are kept');
 					if (['InvalidAccessKeyId', 'SignatureDoesNotMatch', 'ExpiredToken', 'InvalidToken', 'TokenRefreshRequired'].includes(xmlCode)) refuse('auth', 'the bucket refused this key; give it read and write access to the folder');
+					if (xmlCode === 'NoSuchBucket') refuse('bucket', 'bucket');
 					if (response.status === 403) refuse('permission', 'the bucket refused this key; give it read and write access to the folder');
 				}
 				return null;
@@ -72,6 +74,32 @@ function s3PlainStore(options, shared = null) {
 		if (res.status === 404) return null;
 		if (res.status !== 200) unconfirmed(res.status);
 		return {bytes: res.bytes, rev: tagOf(res)};
+	}
+	const copyTo = (from, to, rev) => request('PUT', to, {read: true, headers: {'x-amz-copy-source': encodeObjectKey(place.bucket + '/' + prefix + from), 'x-amz-copy-source-if-match': rev, 'if-none-match': '*',
+		...(/\.r2\.cloudflarestorage\.com$/i.test(new URL(place.origin).hostname) ? {'cf-copy-destination-if-none-match': '*'} : {})}});
+	async function proveCopy() {
+		const names = [0, 1].map(() => CHECK + '-' + crypto.randomUUID()), bodies = [new Uint8Array([0, 13, 10]), new Uint8Array([255, 10])], tags = [];
+		try {
+			for (let i = 0; i < 2; i++) {
+				const made = await request('PUT', names[i], {body: bodies[i], headers: {'if-none-match': '*'}});
+				if (![200, 201].includes(made.status)) return false; tags[i] = tagOf(made);
+			}
+			if (![409, 412].includes((await copyTo(names[0], names[1], tags[0])).status)) return false;
+			const kept = await request('GET', names[1]);
+			return kept.status === 200 && tagOf(kept) === tags[1] && sameBytes(kept.bytes, bodies[1]);
+		} catch (error) { if (error?.unanswered === true || ['permission', 'auth'].includes(error?.code)) return false; throw error; }
+		finally {
+			for (const name of names) try { const left = await request('HEAD', name); if (left.status === 200) await request('DELETE', name, {headers: {'if-match': tagOf(left)}}); } catch {}
+		}
+	}
+	async function copied(file, copy) {
+		shared.copies ??= proveCopy(); shared.copies.catch(() => { shared.copies = null; });
+		if (!await shared.copies) return null;
+		const res = await copyTo(copy.name, file, copy.rev);
+		if (res.status !== 200) return null;
+		let tag = ''; try { tag = s3XMLScalar(readS3XML(td.decode(res.bytes), 'CopyObjectResult'), 'ETag') || ''; } catch {}
+		if (!ETAG.test(tag)) return null;
+		return {rev: tag, ...(tag === copy.rev && /^"[0-9a-f]+"$/i.test(tag) ? {same: true} : {})};
 	}
 	const destination = shared?.destination || createPlainDestination({disk: options.disk, place: options.place,
 		identity: () => ['s3', place.endpoint, place.bucket, prefix], read: () => read(MARKER),
@@ -146,7 +174,7 @@ function s3PlainStore(options, shared = null) {
 				const query = [['list-type', '2'], ['encoding-type', 'url'], ['max-keys', '1000'], ['prefix', prefix]];
 				if (cursor) query.push(['continuation-token', cursor]);
 				const res = await request('GET', null, {query, max: 4 * 1024 * 1024});
-				if (res.status === 404) refuse('bucket', 'the bucket was not found');
+				if (res.status === 404) refuse('bucket', 'bucket');
 				if (res.status !== 200) unconfirmed(res.status);
 				let xml; try { xml = readS3XML(td.decode(res.bytes)); } catch (error) { if (error?.code) throw error; refuse('response', 'your storage sent an unreadable folder list. try syncing again'); }
 				const encoded = s3XMLScalar(xml, 'EncodingType') === 'url', decode = value => { try { return encoded ? decodeURIComponent(value.replace(/\+/g, '%20')) : value; } catch { refuse('response', 'your storage listed an unreadable file name'); } };
@@ -181,7 +209,7 @@ function s3PlainStore(options, shared = null) {
 		pause: http.pause, connect, prefix,
 		get place() {
 			if (!shared.admitted()) refuse('connection', 'connect the storage folder first.');
-			return prefix === shared.prefix ? destination.place : JSON.stringify([...JSON.parse(destination.place), prefix.slice(shared.prefix.length)]);
+			return area ? JSON.stringify([...JSON.parse(destination.place), area + '/']) : destination.place;
 		},
 		get marker() { return destination.marker; },
 		async destinationIdentity({create = false} = {}) {
@@ -198,14 +226,13 @@ function s3PlainStore(options, shared = null) {
 		},
 		endPoll() { shared.poll.end(); destination.endPass(); },
 		area: name => {
-			if (area || !AREAS.has(name)) refuse('authority', 'only attachments and audio are sync areas');
-			if (!areas.has(name)) areas.set(name, s3PlainStore({...options, folder: prefix + name}, shared));
+			if (area || !AREAS.has(name)) refuse('authority', 'area');
+			if (!areas.has(name)) areas.set(name, s3PlainStore({...options, area: name, folder: name === 'files' ? options.folder : prefix + name}, shared));
 			return areas.get(name);
 		},
 		async list() {
 			http.check(); await connect(); await shared.poll.read(); http.check();
-			const relative = prefix.slice(shared.prefix.length);
-			return shared.rows().filter(row => row.path !== MARKER && row.path.startsWith(relative) && !row.path.slice(relative.length).includes('/') && !plainIgnoredName(row.path.slice(relative.length))).map(({path, rev, size}) => ({name: path.slice(relative.length), rev, size}));
+			return shared.rows().filter(row => row.path !== MARKER).flatMap(({path, rev, size}) => { const name = areaName(path, area); return name ? [{name, rev, size}] : []; });
 		},
 		async get(file) {
 			checkedName(file);
@@ -219,6 +246,8 @@ function s3PlainStore(options, shared = null) {
 			destination.beginPass();
 			try {
 				await destination.beforeWrite();
+				const copy = copySource(condition), kept = copy && bytes.length >= COPY_FLOOR && await copied(file, copy);
+				if (kept) return kept;
 				if (bytes.length > MULTIPART_LIMIT) {
 					const multipartWrite = async (target, payload, condHeaders) => {
 						const initRes = await request('POST', target, {query: [['uploads', '']], read: true});

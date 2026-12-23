@@ -1490,7 +1490,7 @@ export async function inspectSignatureDocument({kind, filename, bytes}) {
 	throw new TypeError('Unsupported signature format: ' + resolved);
 }
 
-function mergeSignedBoxes(metaBoxes, sigBoxes, isoDate) {
+function mergeSignedBoxes(metaBoxes, sigBoxes, isoDate, signer = '') {
 	const baseMap = new Map((metaBoxes || []).map(b => [b.id, b]));
 	const out = [];
 	for (let i = 0; i < (sigBoxes || []).length; i++) {
@@ -1523,6 +1523,7 @@ function mergeSignedBoxes(metaBoxes, sigBoxes, isoDate) {
 			width,
 			height,
 			date: isoDate,
+			...(signer ? {signer} : {}),
 			strokes,
 		});
 	}
@@ -1644,6 +1645,7 @@ function buildSignedHtml(origBytes, mergedBoxes, isoSignedAt, documentSha256) {
 			height: box.viewH,
 			signed: true,
 			date: box.date,
+			signer: box.signer,
 			strokes: box.strokes,
 		});
 		const style = `margin:1.5em 0;max-width:${box.widthPct || 60}%;${box.offsetPct ? `margin-left:${box.offsetPct}%;` : ''}`;
@@ -1765,6 +1767,7 @@ async function buildSignedWord(origBytes, mergedBoxes, modifiedMs) {
 				height: box.viewH,
 				signed: true,
 				date: box.date,
+				signer: box.signer,
 				strokes: box.strokes,
 			});
 			const svgBytes = encoder.encode(svgText);
@@ -1883,6 +1886,7 @@ async function buildSignedTextPack(origBytes, mergedBoxes, modifiedMs) {
 				height: box.viewH,
 				signed: true,
 				date: box.date,
+				signer: box.signer,
 				strokes: box.strokes,
 			}));
 			const row = {name: assetName, bytes: svgBytes};
@@ -1966,6 +1970,7 @@ async function buildSignedOra(origBytes, mergedBoxes, modifiedMs) {
 				height: bh,
 				signed: true,
 				date: box.date,
+				signer: box.signer,
 				strokes: box.strokes.map(st => st.map(pt => [
 					(pt[0] * bw) / Math.max(1, box.viewW),
 					(pt[1] * bh) / Math.max(1, box.viewH),
@@ -2029,6 +2034,11 @@ async function buildSignedOra(origBytes, mergedBoxes, modifiedMs) {
 	}
 }
 
+function signedByLine(merged, isoSignedAt, documentSha256) {
+	const signer = merged.find(box => box.signer)?.signer;
+	return signer ? `\nSigned by ${signer}, ${isoSignedAt}${documentSha256 ? ', SHA-256 ' + documentSha256 : ''}\n` : '';
+}
+
 export async function buildSignedDocument({
 	kind,
 	filename,
@@ -2037,6 +2047,7 @@ export async function buildSignedDocument({
 	sigBoxes = [],
 	signedAt = '',
 	documentSha256 = '',
+	signerName = '',
 } = {}) {
 	const resolved = isSignatureKind(kind) ? kind : (classifySignatureFormat(filename) || 'pdf');
 	const orig = originalBytes instanceof Uint8Array ? originalBytes : new Uint8Array(originalBytes || 0);
@@ -2047,7 +2058,7 @@ export async function buildSignedDocument({
 	const parsedMs = Date.parse(isoSignedAt);
 	const modifiedMs = Number.isFinite(parsedMs) ? parsedMs : 946684800000;
 	const isoDate = /^\d{4}-\d{2}-\d{2}/.test(isoSignedAt) ? isoSignedAt.slice(0, 10) : '';
-	const merged = mergeSignedBoxes(metaBoxes, sigBoxes, isoDate);
+	const merged = mergeSignedBoxes(metaBoxes, sigBoxes, isoDate, String(signerName || '').replace(/\s+/g, ' ').trim().slice(0, 120));
 
 	if (resolved === 'pdf') {
 		const placements = merged.map(b => ({
@@ -2060,19 +2071,19 @@ export async function buildSignedDocument({
 			svgHeight: b.viewH,
 			strokes: b.strokes,
 		}));
-		const bytes = await writeSignedPdf(orig, placements, {signedAt: isoSignedAt, documentSha256});
+		const bytes = await writeSignedPdf(orig, placements, {signedAt: isoSignedAt, documentSha256, signerName});
 		return {kind: resolved, filename: outName, bytes};
 	}
 
 	if (resolved === 'markdown') {
 		const {bom, text} = decodeUtf8WithBom(orig);
 		const signedMd = await applySignedBoxesToMarkdownText(text, merged);
-		const bytes = encoder.encode((bom ? '\uFEFF' : '') + signedMd);
+		const bytes = encoder.encode((bom ? '\uFEFF' : '') + signedMd + signedByLine(merged, isoSignedAt, documentSha256));
 		return {kind: resolved, filename: outName, bytes};
 	}
 
 	if (resolved === 'text') {
-		const bytes = buildSignedPlainText(orig, merged, isoSignedAt, documentSha256);
+		const bytes = concatBytes([buildSignedPlainText(orig, merged, isoSignedAt, documentSha256), encoder.encode(signedByLine(merged, isoSignedAt, documentSha256))]);
 		return {kind: resolved, filename: outName, bytes};
 	}
 

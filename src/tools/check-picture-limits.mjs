@@ -121,6 +121,7 @@ const NON_PICTURE_SITES = Object.freeze([
   {file: 'images/browser.js', value: PICTURE_BYTES, count: 1, line: 'const PORTABLE_BUDGET = 16 * 1024 * 1024;', why: 'LRU string-length eviction budget for portableCache'},
   {file: 'interchange/docx.mjs', value: PICTURE_BYTES, count: 1, line: 'const DOCX_LIMITS = Object.freeze({xmlBytes: 8 * 1024 * 1024, totalXmlBytes: 12 * 1024 * 1024, recoveryBytes: 16 * 1024 * 1024,', why: 'DOCX embedded Markdown recovery text limit'},
   {file: 'notes/workspace-store.mjs', value: PICTURE_BYTES, count: 1, line: 'const FILE_BYTES = 16 * 1024 * 1024, SOURCE_BYTES = 2 * 1024 * 1024, PAGE_BYTES = 1024 * 1024, FILES = 4096;', why: 'Notes workspace generic file byte ceiling'},
+  {file: 'notes/opfs-worker.mjs', value: PICTURE_BYTES, count: 1, line: 'const WHOLE_DIGEST_BYTES = 16 * 1024 * 1024;', why: 'OPFS deletion whole-file WebCrypto SHA-256 buffer threshold'},
   {file: 'notes/sync-history.mjs', value: PICTURE_BYTES, count: 1, line: 'removedMaxBytes: 16 * 1024 * 1024,', why: 'Synced .rapier/removed/ folder byte cap'},
   {file: 'draw/core.mjs', value: PICTURE_BYTES, count: 1, line: 'const RAPIER_DRAW_SCENE_BYTES = 16 * 1024 * 1024;', why: 'Draw SVG scene markup character budget'},
   {file: 'draw/draw.js', value: PICTURE_BYTES, count: 1, line: "if (Math.max(data.length, plain.length) > 16 * 1024 * 1024) throw new Error('Too large to paste.');", why: 'Draw clipboard text paste limit'},

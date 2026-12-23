@@ -9,7 +9,7 @@ async function _rapierBuildPrintArtifact(capturedDocument = null, progress = nul
 	const context = await _rapierPrepareInterchangeContext({ print: true }, captured, progress);
 	progress?.(null);
 	const willFont = plan ? _rapierRenderModule('render-print')._rapierPrintWillFont(plan.markers) : null;
-	const artifact = await _rapierRenderModule('render')._rapierBuildArtifact({ print: true, willFont, extraCss: plan ? _rapierRenderModule('render-print')._rapierPrintWillPageCss() : '', afterRoot: plan ? root => _rapierRenderModule('render-print')._rapierPrintWillPlace(root, plan) : null }, context);
+	const artifact = await _rapierRenderModule('render')._rapierBuildArtifact({ print: true, skipHtml: !!capturedDocument?.work, willFont, extraCss: plan ? _rapierRenderModule('render-print')._rapierPrintWillPageCss() : '', afterRoot: plan ? root => _rapierRenderModule('render-print')._rapierPrintWillPlace(root, plan) : null }, context);
 	return { ...artifact, filename: context.baseName + '.pdf', willFont };
 }
 
@@ -45,7 +45,32 @@ function _rapierCreatePrintHost(artifact) {
 	const main = document.createElement('main');
 	main.className = artifact.docClass || 'rapier-page md-render';
 	main.setAttribute('data-md-theme', 'light');
-	main.innerHTML = String(artifact.bodyHtml || '');
+	if (artifact.styledRoot?.firstChild) {
+		while (artifact.styledRoot.firstChild) main.appendChild(artifact.styledRoot.firstChild);
+	} else main.innerHTML = String(artifact.bodyHtml || '');
+	host.appendChild(main);
+	return host;
+}
+
+async function _rapierCreatePrintHostAsync(artifact, work = null) {
+	if (!artifact.styledRoot?.firstChild || !work) return _rapierCreatePrintHost(artifact);
+	const host = document.createElement('section');
+	host.id = RAPIER_PRINT_HOST_ID;
+	if (artifact.language) host.lang = artifact.language;
+	host.setAttribute('data-rapier-print-artifact', 'true');
+	host.style.colorScheme = 'light';
+	host.style.setProperty('--color-text-subtle', '#878787');
+
+	const main = document.createElement('main');
+	main.className = artifact.docClass || 'rapier-page md-render';
+	main.setAttribute('data-md-theme', 'light');
+	const clock = globalThis.__rapierFrameClock ||= {began: 0, pending: null};
+	if (clock.began && performance.now() - clock.began >= 1.5) await work.yield();
+	let moved = 0;
+	while (artifact.styledRoot.firstChild) {
+		main.appendChild(artifact.styledRoot.firstChild);
+		if ((++moved & 7) === 0 && clock.began && performance.now() - clock.began >= 2.5) await work.yield();
+	}
 	host.appendChild(main);
 	return host;
 }

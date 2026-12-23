@@ -130,7 +130,14 @@ export function cleanEntry(raw) {
 	if (Number.isFinite(raw.created)) entry.created = raw.created;
 	const agent = cleanAgent(raw.agent);
 	if (agent) entry.agent = agent;
-	for (const key of Object.keys(raw)) if (!NOTE_ENTRY_FIELDS.has(key)) Object.defineProperty(entry, key, {value: raw[key], enumerable: true, configurable: true, writable: true});
+	const keys = Object.keys(raw);
+	for (let i = 0; i < keys.length; i++) {
+		const key = keys[i];
+		if (!NOTE_ENTRY_FIELDS.has(key)) {
+			if (key === '__proto__') Object.defineProperty(entry, key, {value: raw[key], enumerable: true, configurable: true, writable: true});
+			else entry[key] = raw[key];
+		}
+	}
 	return inheritJSON(entry, raw);
 }
 function cleanSection(raw) {
@@ -165,9 +172,11 @@ export function parseIndex(text) {
 	const index = inheritJSON({...raw, ...emptyIndex()}, raw);
 	if (raw.tombstones !== undefined && (!raw.tombstones || typeof raw.tombstones !== 'object' || Array.isArray(raw.tombstones))) throw Object.assign(new Error('invalid note tombstones'), {code: 'corrupt'});
 	if (raw.conflicts !== undefined && !Array.isArray(raw.conflicts)) throw Object.assign(new Error('invalid note conflicts'), {code: 'corrupt'});
-	for (const [file, entry] of Object.entries(raw.notes)) {
+	const noteFiles = Object.keys(raw.notes);
+	for (let i = 0; i < noteFiles.length; i++) {
+		const file = noteFiles[i];
 		if (!isNoteFile(file)) continue;
-		const clean = cleanEntry(entry);
+		const clean = cleanEntry(raw.notes[file]);
 		if (clean) index.notes[file] = clean;
 	}
 	index.sections = cleanSections(raw.sections);
@@ -313,13 +322,29 @@ export function admitIdentities(index, namespace) {
 	if (typeof namespace !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(namespace)) throw Object.assign(new Error('a note identity needs a namespace'), {code: 'identity'});
 	let next = index.noteCounters?.[namespace] ?? 1;
 	if (!Number.isSafeInteger(next) || next < 1) throw Object.assign(new Error('note identity counter is not readable'), {code: 'corrupt'});
-	const files = Object.keys(index.notes).filter(file => !index.notes[file].id);
+	const noteKeys = Object.keys(index.notes), files = [];
+	for (let i = 0; i < noteKeys.length; i++) {
+		const f = noteKeys[i];
+		if (!index.notes[f].id) files.push(f);
+	}
 	if (!files.length) return [];
-	for (const entry of [...Object.values(index.notes), ...Object.keys(index.tombstones || {}).map(id => ({id}))]) {
-		const id = entry && typeof entry.id === 'string' ? entry.id : '';
-		if (!id.startsWith(namespace + ':')) continue;
-		const counter = Number(id.slice(namespace.length + 1));
-		if (Number.isSafeInteger(counter) && counter >= next) next = counter + 1;
+	const prefix = namespace + ':';
+	for (let i = 0; i < noteKeys.length; i++) {
+		const id = index.notes[noteKeys[i]]?.id;
+		if (typeof id === 'string' && id.startsWith(prefix)) {
+			const counter = Number(id.slice(prefix.length));
+			if (Number.isSafeInteger(counter) && counter >= next) next = counter + 1;
+		}
+	}
+	if (index.tombstones) {
+		const tKeys = Object.keys(index.tombstones);
+		for (let i = 0; i < tKeys.length; i++) {
+			const id = tKeys[i];
+			if (id.startsWith(prefix)) {
+				const counter = Number(id.slice(prefix.length));
+				if (Number.isSafeInteger(counter) && counter >= next) next = counter + 1;
+			}
+		}
 	}
 	const assigned = [];
 	for (const file of files.sort()) {
@@ -736,7 +761,7 @@ export function applyReminderActions(index, actions) {
 }
 
 const PICTURE_LINE = /^(?:!\[(?:\\.|[^\]\\])*\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])(?:[ \t]*<!--md-layout:v1[ \t][^>\r\n]*-->)?\s*)+$/;
-const RECORDING_LINE = /^\[(?:\\.|[^\]\\])*\]\(\s*<?(?:audio|attachments)\/[^()<>]*>?\s*(?:"[^"]*"|'[^']*')?\s*\)$/;
+const RECORDING_LINE = /^\[(?:\\.|[^\]\\])*\]\(\s*<?(?![a-z][a-z0-9+.-]*:|\/)[^()<>#?]*\/[^()<>#?/]*\.(?!md\b)[a-z0-9]{1,24}(?:#t=\d+)?>?\s*(?:"[^"]*"|'[^']*')?\s*\)$/i;
 function cardInkWords(line) {
 	return line.includes('<!--') ? stripInkMarkers(line) : line;
 }
@@ -772,8 +797,11 @@ export function noteHead(raws) {
 	}
 	return {title: -1, at: at >= 0 ? at : raws.length};
 }
+let cachedCardRaw = null, cachedCardValue = null;
 export function cardSource(text) {
-	const raw = String(text || ''), pieces = raw.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) || [];
+	const raw = String(text || '');
+	if (raw === cachedCardRaw) return {...cachedCardValue, pieces: cachedCardValue.pieces.slice()};
+	const pieces = raw.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) || [];
 	const lines = pieces.map(line => line.replace(/(?:\r\n|\r|\n)$/, ''));
 	const body = parseFrontMatter(raw).body, frontEnd = frontLineCount(pieces, raw, body);
 	const needsReview = body.includes('<!-- note-conflict:v1 ');
@@ -798,7 +826,9 @@ export function cardSource(text) {
 		if (html) { if (!new RegExp('</' + html[1] + '\\s*>', 'i').test(value)) tag = html[1]; return ''; }
 		return shown;
 	});
-	return {pieces, lines, visible, needsReview, checkable};
+	const result = {pieces, lines, visible, needsReview, checkable};
+	if (raw.length <= 65536) { cachedCardRaw = raw; cachedCardValue = {...result, pieces: pieces.slice()}; }
+	return result;
 }
 export function projectCard(file, text, {bodyLines = 6, taskDepth = false} = {}) {
 	const {visible: lines, lines: rawLines, needsReview, checkable} = cardSource(text);

@@ -17,6 +17,7 @@ function _rapierSyncOffHere() { return globalThis.RapierPlatform?.environment?.a
 function _rapierSyncGrey(button) {
 	if (!button || !_rapierSyncOffHere()) return;
 	button.disabled = true; button.setAttribute('aria-disabled', 'true'); button.style.opacity = '.45';
+	button.setAttribute('aria-label', button.textContent.trim() + ', coming soon');
 }
 globalThis._rapierSyncGrey = _rapierSyncGrey;
 globalThis._rapierSyncOffHere = _rapierSyncOffHere;
@@ -46,7 +47,8 @@ function _rapierNotesShowDoors() {
 	_rapierNotesDoorsShown = true;
 	const android = globalThis.RapierPlatform?.environment?.android === true, reachable = _rapierNotesSyncReachable();
 	const sync = document.getElementById('notes-sync-btn'); if (sync) sync.hidden = !reachable;
-	const beta = document.getElementById('notes-sync-beta'); if (beta) beta.hidden = android;
+	const beta = document.getElementById('notes-sync-beta'); if (beta && android) beta.textContent = 'sync coming soon';
+	if (beta) beta.hidden = false;
 	if (sync && (globalThis.RapierPlatform?.environment?.native !== true || globalThis.RapierPlatform?.environment?.network === true)) sync.style.opacity = '.45';
 	const extra = (!android && globalThis.RapierPlatform?.environment?.native === true && globalThis.RapierPlatform?.environment?.network !== true) || !reachable;
 	const apple = document.getElementById('notes-sync-apple-btn'); if (apple) apple.hidden = extra;

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {attachmentsOf, rewriteAttachmentNames} from './attachments.mjs';
-import {recordingsOf, rewriteRecordingNames, validRecordingName} from './audio.mjs';
+import {isFilePath, filePaths, relinkFiles} from './note-files.mjs';
 import {manifestName, materialize, parseManifest, versionMedia} from './history.mjs';
 import {sha256} from './integrity.mjs';
-import {isAttachmentName, isNoteFile, projectCard} from './model.mjs';
+import {isNoteFile, projectCard} from './model.mjs';
 import {plainIgnoredName} from './plain-store.mjs';
 import {readSyncStateBytes, readSyncStateFrozen, updateSyncState} from './sync-state.mjs';
 import {reviveTrashed} from './trash.mjs';
@@ -31,17 +30,12 @@ export const HISTORY_CAPS = Object.freeze({
 const DAY = 86_400_000;
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX12 = /^[0-9a-f]{12}$/;
-const MEDIA_PATH = /^(?:attachments|audio)\/[^/\\\x00-\x1f\x7f]+$/;
 const SNAPSHOT_RE = /^(.+)--([0-9a-f]{12})--(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z--([0-9a-f]{12})\.md$/;
 const MEDIA_LEAF_RE = /^media--([0-9a-f]{64})--([^/\\\x00-\x1f\x7f]{1,160})$/;
 const te = new TextEncoder();
 const td = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 const fail = (code, message) => Object.assign(new Error(message), {code});
 
-const mediaNames = text => [...new Set([
-	...attachmentsOf(text).map(r => 'attachments/' + r.name),
-	...recordingsOf(text).map(r => 'audio/' + r.name),
-])];
 
 export function coarseDeviceLabel(input) {
 	if (typeof input === 'string' && COARSE_DEVICES.includes(input)) return input;
@@ -155,7 +149,7 @@ function normalizeMediaBindings(media) {
 	if (!Array.isArray(media)) return [];
 	const out = [], seen = new Set();
 	for (const row of media) {
-		if (!row || typeof row !== 'object' || !MEDIA_PATH.test(row.path || '') || !HEX64.test(row.sha256 || '')) continue;
+		if (!row || typeof row !== 'object' || !isFilePath(row.path) || !HEX64.test(row.sha256 || '')) continue;
 		if (!Number.isSafeInteger(row.bytes) || row.bytes < 0 || seen.has(row.path)) continue;
 		seen.add(row.path);
 		out.push({path: row.path, sha256: row.sha256, bytes: row.bytes});
@@ -318,8 +312,7 @@ async function findLocalMediaBytes(folder, path, expectedSha256) {
 		if (blob instanceof Uint8Array && await sha256(blob) === expectedSha256) {
 			return {bytes: blob, sha256: expectedSha256};
 		}
-		const [dir, leaf] = path.split('/');
-		const ext = /\.[a-z0-9]{1,24}$/i.exec(leaf || '')?.[0] || '';
+		const dir = path.slice(0, path.lastIndexOf('/')), ext = /\.[a-z0-9]{1,24}$/i.exec(path)?.[0] || '';
 		const syncCopy = `${dir}/sync-${expectedSha256}${ext}`;
 		const kept = await folder.store.read(syncCopy);
 		if (kept instanceof Uint8Array && await sha256(kept) === expectedSha256) {
@@ -329,11 +322,11 @@ async function findLocalMediaBytes(folder, path, expectedSha256) {
 	return null;
 }
 
-async function collectMediaForVersion({folder, manifest, version, text, liveLinkedPaths, privacy, forcePin = false}) {
-	const paths = mediaNames(text);
+async function collectMediaForVersion({folder, file, manifest, version, text, liveLinkedPaths, privacy, forcePin = false}) {
+	const names = body => filePaths(body, file), paths = names(text);
 	if (!paths.length) return {bindings: [], toPin: []};
 	const expectedMap = manifest?.canonical
-		? versionMedia(manifest.canonical, manifest.media, {...version, text}, mediaNames)
+		? versionMedia(manifest.canonical, manifest.media, {...version, text}, names)
 		: null;
 	const bindings = [], toPin = [];
 	for (const path of paths) {
@@ -482,7 +475,7 @@ export async function syncNoteHistory({folder, store, rawStore, record, privacy,
 		const liveBody = await folder.store.read(file);
 		if (!(liveBody instanceof Uint8Array)) return;
 		const liveText = td.decode(liveBody);
-		const liveLinkedPaths = new Set(mediaNames(liveText));
+		const liveLinkedPaths = new Set(filePaths(liveText, file));
 
 		let manifest = null;
 		const rawManifest = entry.id ? await folder.store.read('history/' + manifestName(entry.id)) : null;
@@ -535,6 +528,7 @@ export async function syncNoteHistory({folder, store, rawStore, record, privacy,
 			if (!exactBytes || text === null) continue;
 
 			const mediaInfo = await collectMediaForVersion({
+				file,
 				folder,
 				manifest,
 				version: v,
@@ -607,6 +601,7 @@ export async function syncNoteHistory({folder, store, rawStore, record, privacy,
 		}
 		const latestVer = manifest?.versions?.findLast(v => v.hash === digest) || {id: manifest?.current || 1, hash: digest, time: at};
 		const mediaInfo = await collectMediaForVersion({
+				file,
 			folder,
 			manifest,
 			version: latestVer,
@@ -848,7 +843,7 @@ export async function readSyncedNoteHistory({store, rawStore, record, privacy, g
 	return out.sort((a, b) => b.time - a.time);
 }
 
-export async function restoreSyncedHistoryMedia({folder, store, rawStore, record, privacy, guard, text, media = []}) {
+export async function restoreSyncedHistoryMedia({folder, store, rawStore, record, privacy, guard, file = '', text, media = []}) {
 	const bindings = normalizeMediaBindings(media);
 	if (!bindings.length || typeof text !== 'string') return {text, restoredMedia: []};
 	await guard();
@@ -877,12 +872,11 @@ export async function restoreSyncedHistoryMedia({folder, store, rawStore, record
 		return got.bytes;
 	};
 
-	const attMap = new Map(), audMap = new Map(), restoredMedia = [];
+	const moves = new Map(), restoredMedia = [];
 	for (const binding of bindings) {
 		await guard();
 		if (!await allowedBy(privacy, binding.path)) continue;
-		const [dir, leaf] = binding.path.split('/');
-		if (!(dir === 'attachments' ? isAttachmentName(leaf) : dir === 'audio' && validRecordingName(leaf))) continue;
+		const slash = binding.path.lastIndexOf('/'), dir = binding.path.slice(0, slash), leaf = binding.path.slice(slash + 1);
 
 		const localBytes = await folder.store.read(binding.path);
 		if (localBytes instanceof Uint8Array && await sha256(localBytes) === binding.sha256) {
@@ -890,53 +884,36 @@ export async function restoreSyncedHistoryMedia({folder, store, rawStore, record
 			continue;
 		}
 
+		const extension = /\.[a-z0-9]{1,24}$/i.exec(leaf)?.[0] || ''; let moved = null;
+		for (const path of await folder.store.list('files')) {
+			if (path === binding.path || !path.endsWith(extension) || !await allowedBy(privacy, path)) continue;
+			const bytes = await folder.store.read(path);
+			if (bytes instanceof Uint8Array && await sha256(bytes) === binding.sha256) { moved = path; break; }
+		}
+		if (moved) { moves.set(binding.path, moved); restoredMedia.push({path: moved, sha256: binding.sha256, relocated: true}); continue; }
 		let verifiedBytes = (await findLocalMediaBytes(folder, binding.path, binding.sha256))?.bytes || null;
 		if (!verifiedBytes && typeof store?.area === 'function') {
 			try {
-				const liveRemote = await store.area(dir).get(leaf);
+				const liveRemote = await store.area('files').get(binding.path);
 				if (liveRemote?.bytes && await sha256(liveRemote.bytes) === binding.sha256) verifiedBytes = liveRemote.bytes;
 			} catch {}
 		}
 		if (!verifiedBytes) verifiedBytes = await getRemoteHistoryMedia(binding.sha256);
 		if (!verifiedBytes) throw fail('notes_media_replaced', `${leaf} is unavailable for this version.`);
 
-		let targetLeaf = leaf;
+		let path = binding.path;
 		if (localBytes !== null) {
-			const dot = leaf.lastIndexOf('.');
-			const stem = dot > 0 ? leaf.slice(0, dot) : leaf;
-			const ext = dot > 0 ? leaf.slice(dot) : '';
-			const existingNames = await folder.store.list(dir);
-			let matchedExisting = null;
-			for (const name of existingNames) {
-				if (name === leaf) continue;
-				const b = await folder.store.read(dir + '/' + name);
-				if (b instanceof Uint8Array && await sha256(b) === binding.sha256) { matchedExisting = name; break; }
-			}
-			if (matchedExisting) {
-				targetLeaf = matchedExisting;
-			} else {
-				let candidate = `${stem}-${binding.sha256.slice(0, 8)}${ext}`;
-				let suffix = 2;
-				while (existingNames.some(n => n.toLowerCase() === candidate.toLowerCase())) {
-					candidate = `${stem}-${binding.sha256.slice(0, 8)}-${suffix++}${ext}`;
-				}
-				targetLeaf = candidate;
-				if (dir === 'audio') await folder.createAudio('Recording.md', '', verifiedBytes, targetLeaf, {exact: true, guard});
-				else await folder.createAttachment(targetLeaf, verifiedBytes, {exact: true, guard});
-			}
-			if (dir === 'attachments') attMap.set(leaf, targetLeaf);
-			else audMap.set(leaf, targetLeaf);
-			restoredMedia.push({path: `${dir}/${targetLeaf}`, sha256: binding.sha256, relocated: true});
-		} else {
-			if (dir === 'audio') await folder.createAudio('Recording.md', '', verifiedBytes, targetLeaf, {exact: true, guard});
-			else await folder.createAttachment(targetLeaf, verifiedBytes, {exact: true, guard});
-			restoredMedia.push({path: binding.path, sha256: binding.sha256, relocated: false});
+			const dot = leaf.lastIndexOf('.'), stem = dot > 0 ? leaf.slice(0, dot) : leaf, ext = dot > 0 ? leaf.slice(dot) : '';
+			const taken = new Set((await folder.store.list('files')).map(name => name.toLowerCase())), base = `${dir}/${stem}-${binding.sha256.slice(0, 8)}`;
+			path = base + ext;
+			for (let n = 2; taken.has(path.toLowerCase()); n++) path = `${base}-${n}${ext}`;
+			moves.set(binding.path, path);
 		}
+		await folder.createFiles([{path, bytes: verifiedBytes}], {guard});
+		restoredMedia.push({path, sha256: binding.sha256, relocated: path !== binding.path});
 	}
 
-	let nextText = text;
-	if (attMap.size) nextText = rewriteAttachmentNames(nextText, attMap);
-	if (audMap.size) nextText = rewriteRecordingNames(nextText, audMap);
+	const nextText = moves.size ? relinkFiles(text, file, moves) : text;
 	return {text: nextText, restoredMedia};
 }
 
@@ -1081,7 +1058,7 @@ export async function restoreSyncedRemovedNote({folder, store, rawStore, record,
 
 	let text = td.decode(noteBytes);
 	if (media.length) {
-		const restoredMedia = await restoreSyncedHistoryMedia({folder, store, rawStore, record, privacy, guard, text, media});
+		const restoredMedia = await restoreSyncedHistoryMedia({folder, store, rawStore, record, privacy, guard, file, text, media});
 		text = restoredMedia.text;
 	}
 

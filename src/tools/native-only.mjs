@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {carriedSource} from './carried-palette.mjs';
-import {iosSplitSource} from './ios-split.mjs';
+import {iosSplitSource, iosValidateAndStripMarkers} from './ios-split.mjs';
 
 export const IOS_FORBIDDEN_PLATFORM_MARKERS = Object.freeze([
 	Object.freeze({category: 'android-bridge', label: 'RapierAndroidWorkerSources', marker: 'RapierAndroidWorkerSources'}),
@@ -43,6 +43,15 @@ export const IOS_FORBIDDEN_PLATFORM_MARKERS = Object.freeze([
 	Object.freeze({category: 'door', label: 'Door grant client', marker: 'rapier-door-grant'}),
 	Object.freeze({category: 'door', label: 'Share with agent row', marker: 'share-agent'}),
 	Object.freeze({category: 'door', label: 'Live share row', marker: 'share-live-document'}),
+	Object.freeze({category: 'door', label: 'MCP Apps bridge object', marker: 'RapierMcpApp'}),
+	Object.freeze({category: 'door', label: 'Export sheet Door help row', marker: 'YOUR AGENT — Hands the document to your AI assistant.'}),
+	Object.freeze({category: 'android-bridge', label: 'Android preferences snapshot', marker: '_androidPreferenceSnapshot'}),
+	Object.freeze({category: 'windows-bridge', label: 'Windows Sync plain fetch', marker: 'createWindowsPlainFetch'}),
+	Object.freeze({category: 'windows-bridge', label: 'Windows Sync folder picker', marker: 'createWindowsFolderPicker'}),
+	Object.freeze({category: 'web-bridge', label: 'Web platform constructor', marker: '_createWebPlatform'}),
+	Object.freeze({category: 'web-bridge', label: 'Speedracer platform constructor', marker: '_createSpeedracerPlatform'}),
+	Object.freeze({category: 'pro-purchase', label: 'Settings Pro section shell', marker: 'settings-pro-section'}),
+	Object.freeze({category: 'pro-purchase', label: 'Commercial checkout config token', marker: 'RAPIER_COMMERCIAL_CHECKOUT_CONFIG'}),
 ]);
 
 function restoreBuildMjsNonIos(text) {
@@ -223,6 +232,7 @@ export function isNativeAppsEnabled(env = process.env) {
 
 export function nativeOnlyShell(path, text) {
 	const rel = String(path || '').replace(/^[\\/]+/, '').replace(/\\/g, '/');
+	text = iosValidateAndStripMarkers(rel, text);
 	if (rel === 'draw/water-pigments.mjs' || rel === 'draw/water-specialty.mjs') return carriedSource(rel, text, 'ios');
 	if (rel === 'draw/water-materials.mjs') return transformWaterMaterials(text);
 	if (rel === 'draw/water-materials-k.mjs') return transformWaterMaterialsK(text);
@@ -239,6 +249,7 @@ export function applyNativeOnly(path, text, {nativeApps = isNativeAppsEnabled(),
 	const rel = String(path || '').replace(/^[\\/]+/, '').replace(/\\/g, '/');
 	if (!iosRapier && rel === 'tools/build.mjs') return restoreBuildMjsNonIos(text);
 	if (iosRapier) return iosSplitSource(rel, text);
-	if (nativeApps) return text;
-	return nativeOnlyShell(path, text);
+	const clean = iosValidateAndStripMarkers(rel, text);
+	if (nativeApps) return clean;
+	return nativeOnlyShell(path, clean);
 }

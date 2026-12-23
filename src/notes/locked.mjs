@@ -3,10 +3,15 @@ import {cloneJSON, parseJSON, stringifyJSON} from './json-custody.mjs';
 import {emptyIndex, serializeIndex, isCodeFile} from './model.mjs';
 import {exactBytes, sha256} from './integrity.mjs';
 import {manifestName, parseManifest, materialize, canonicalSources, readCanonical} from './history.mjs';
-import {attachmentsOf} from './attachments.mjs';
-import {recordingsOf} from './audio.mjs';
+import {filePaths} from './note-files.mjs';
 import {readSyncStateBytes} from './sync-state.mjs';
 import {lockReplicaCheckpoint, replicaMediaCopies} from './sync-checkpoint.mjs';
+
+export function dropConflicts(index, gone) {
+	const rows = index.conflicts || [], dropped = rows.filter(row => row?.path?.[0] === 'notes' && gone(row.path[1]));
+	if (dropped.length === rows.length) delete index.conflicts; else index.conflicts = rows.filter(row => !dropped.includes(row));
+	return dropped;
+}
 
 export async function prepareLockedNote({store, index, file, id, digest, blobs = []}) {
 	for (const leaf of await store.list('imports')) {
@@ -21,12 +26,11 @@ export async function prepareLockedNote({store, index, file, id, digest, blobs =
 	const source = await store.read(file), entry = index.notes[file];
 	if (!entry || entry.id !== id || source == null || await sha256(source) !== digest)
 		throw new Error('This note changed. Open it again before locking it.');
-	const files = new Map([[file, exactBytes(source)]]), media = new Set();
+	const files = new Map([[file, exactBytes(source)]]), media = new Set(), there = new Set(await store.list('files')), has = path => there.has(path);
 	const text = bytes => new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
 	const references = words => {
 		if (isCodeFile(file)) return;
-		for (const row of attachmentsOf(words)) media.add('attachments/' + row.name);
-		for (const row of recordingsOf(words)) media.add('audio/' + row.name);
+		for (const path of filePaths(words, file, has)) media.add(path);
 	};
 	references(text(source));
 	const path = 'history/' + manifestName(id), raw = await store.read(path);
@@ -63,8 +67,10 @@ export async function prepareLockedNote({store, index, file, id, digest, blobs =
 		if (bytes == null || await sha256(bytes) !== hash) throw new Error('The retained sync original could not be verified.');
 		files.set(name, exactBytes(bytes));
 	}
+	const conflicts = dropConflicts({...index}, note => note === id);
 	const privateIndex = {...emptyIndex(), folderDeviceId: index.folderDeviceId, noteCounters: index.noteCounters,
-		notes: {[file]: cloneJSON(entry)}, sections: (index.sections || []).filter(section => section.name === entry.category)};
+		notes: {[file]: cloneJSON(entry)}, sections: (index.sections || []).filter(section => section.name === entry.category),
+		...(conflicts.length ? {conflicts: cloneJSON(conflicts)} : {})};
 	files.set('notes.json', exactBytes(serializeIndex(privateIndex)));
 	return {file, id, files, media, ledger: entry.canonicalHistory};
 }

@@ -104,7 +104,7 @@ export function createNativeByteStore({call, privateStore = false, token = () =>
 		if (!FOLDERS.has(prefix)) throw fail('name', 'This folder is not part of Notes.');
 		const result = await request('list', {prefix});
 		if (!Array.isArray(result.names)) throw fail('protocol', 'The native folder did not return a file listing.');
-		for (const name of result.names) { if (typeof name !== 'string' || name.includes('/')) throw fail('protocol', 'The native folder returned a non-sibling name.'); parts(prefix ? prefix + '/' + name : name); }
+		for (const name of result.names) { if (typeof name !== 'string' || prefix !== 'files' && name.includes('/')) throw fail('protocol', 'The native folder returned a non-sibling name.'); parts(prefix && prefix !== 'files' ? prefix + '/' + name : name); }
 		return result.names;
 	};
 	const stat = async name => {
@@ -119,8 +119,8 @@ export function createNativeByteStore({call, privateStore = false, token = () =>
 		if (!Array.isArray(names) || !Array.isArray(sizes) || !Array.isArray(modified) || sizes.length !== names.length || modified.length !== names.length) throw fail('protocol', 'The native folder did not return a file listing.');
 		const out = new Map();
 		names.forEach((leaf, at) => {
-			if (typeof leaf !== 'string' || leaf.includes('/')) throw fail('protocol', 'The native folder returned a non-sibling name.');
-			parts(prefix ? prefix + '/' + leaf : leaf);
+			if (typeof leaf !== 'string' || prefix !== 'files' && leaf.includes('/')) throw fail('protocol', 'The native folder returned a non-sibling name.');
+			parts(prefix && prefix !== 'files' ? prefix + '/' + leaf : leaf);
 			if (!Number.isSafeInteger(sizes[at]) || sizes[at] < 0) throw fail('protocol', 'The native folder returned an invalid file size.');
 			out.set(leaf, {size: sizes[at], modified: Number.isSafeInteger(modified[at]) ? modified[at] : null});
 		});

@@ -6,49 +6,71 @@ export function fileInput(value) {
   return Object.freeze({name: value.name, resourceUri: value.resourceUri});
 }
 
-export async function readHostFile(request, file, maxBytes) {
-  const result = await request('resources/read', {uri: file.resourceUri,
-    _meta: {'openai/resource': {representation: 'blob'}}});
+async function readResourceRow(request, file, adapter) {
+  const result = await request('resources/read', adapter.readParams(file.resourceUri));
   const rows = result?.contents;
   if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.uri !== file.resourceUri) throw new Error('FILE_INVALID');
-  const row = rows[0];
-  let text;
-  if (typeof row.blob === 'string' && row.text === undefined) {
-    if (row.blob.length > Math.ceil(maxBytes / 3) * 4) throw new Error('FILE_TOO_LARGE');
-    if (row.blob.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(row.blob)) throw new Error('FILE_INVALID');
-    const binary = atob(row.blob);
-    if (binary.length > maxBytes) throw new Error('FILE_TOO_LARGE');
-    text = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(Uint8Array.from(binary, c => c.charCodeAt(0)));
-  } else if (typeof row.text === 'string' && row.blob === undefined) {
-    text = row.text;
-    const bytes = new TextEncoder().encode(text);
-    if (bytes.length > maxBytes) throw new Error('FILE_TOO_LARGE');
-    if (new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes) !== text) throw new Error('FILE_INVALID');
-  } else throw new Error('FILE_INVALID');
-  const meta = row._meta?.['openai/resource'];
-  return Object.freeze({text, writable: meta?.writable === true,
-    etag: typeof meta?.etag === 'string' && meta.etag ? meta.etag : null});
+  return rows[0];
 }
 
-export async function readHostBytes(request, file, maxBytes) {
-  const result = await request('resources/read', {uri: file.resourceUri,
-    _meta: {'openai/resource': {representation: 'blob'}}});
-  const rows = result?.contents;
-  if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.uri !== file.resourceUri) throw new Error('FILE_INVALID');
-  const row = rows[0];
-  if (typeof row.blob !== 'string' || row.text !== undefined) throw new Error('FILE_INVALID');
-  if (row.blob.length > Math.ceil(maxBytes / 3) * 4) throw new Error('FILE_TOO_LARGE');
-  if (row.blob.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(row.blob)) throw new Error('FILE_INVALID');
-  const binary = atob(row.blob);
+function decodeBase64Bytes(blob, maxBytes) {
+  if (blob.length > Math.ceil(maxBytes / 3) * 4) throw new Error('FILE_TOO_LARGE');
+  if (blob.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(blob)) throw new Error('FILE_INVALID');
+  const binary = atob(blob);
   if (binary.length > maxBytes) throw new Error('FILE_TOO_LARGE');
-  const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
-  const meta = row._meta?.['openai/resource'];
-  return Object.freeze({bytes, mimeType: typeof row.mimeType === 'string' ? row.mimeType : '',
-    writable: meta?.writable === true, etag: typeof meta?.etag === 'string' && meta.etag ? meta.etag : null});
+  return Uint8Array.from(binary, c => c.charCodeAt(0));
 }
 
-export function createHostFileBinding({request, file, resource, maxBytes, changed = () => {}, baselineVerified = true}) {
+function decodeResourceText(row, maxBytes) {
+  if (typeof row.blob === 'string' && row.text === undefined) {
+    return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(decodeBase64Bytes(row.blob, maxBytes));
+  }
+  if (typeof row.text === 'string' && row.blob === undefined) {
+    const bytes = new TextEncoder().encode(row.text);
+    if (bytes.length > maxBytes) throw new Error('FILE_TOO_LARGE');
+    if (new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes) !== row.text) throw new Error('FILE_INVALID');
+    return row.text;
+  }
+  throw new Error('FILE_INVALID');
+}
+
+function decodeResourceBytes(row, maxBytes) {
+  if (typeof row.blob !== 'string' || row.text !== undefined) throw new Error('FILE_INVALID');
+  return {
+    bytes: decodeBase64Bytes(row.blob, maxBytes),
+    mimeType: typeof row.mimeType === 'string' ? row.mimeType : '',
+  };
+}
+
+async function readBoundFile(request, file, maxBytes, adapter, selectAdapter) {
+  const row = await readResourceRow(request, file, adapter);
+  const text = decodeResourceText(row, maxBytes);
+  const chosen = selectAdapter ? selectAdapter(row) : adapter;
+  const info = chosen.inspect(row);
+  const resource = Object.freeze({
+    text,
+    writable: info?.writable === true,
+    etag: typeof info?.etag === 'string' && info.etag ? info.etag : null,
+  });
+  return {resource, chosen};
+}
+
+async function readBoundBytes(request, file, maxBytes, adapter, selectAdapter) {
+  const row = await readResourceRow(request, file, adapter);
+  const {bytes, mimeType} = decodeResourceBytes(row, maxBytes);
+  const chosen = selectAdapter ? selectAdapter(row) : adapter;
+  const info = chosen.inspect(row);
+  return Object.freeze({
+    bytes,
+    mimeType,
+    writable: info?.writable === true,
+    etag: typeof info?.etag === 'string' && info.etag ? info.etag : null,
+  });
+}
+
+function bindHostFile({request, file, resource, maxBytes, adapter, selectAdapter, changed = () => {}, baselineVerified = true}) {
   let saved = resource, latest = baselineVerified ? null : resource, uncertain = null, issue = baselineVerified ? '' : 'conflict', disposed = false, busy = 0;
+  let activeAdapter = adapter;
   let queue = Promise.resolve();
   const current = () => { if (disposed) throw new Error('FILE_CLOSED'); };
   const serialized = work => {
@@ -62,9 +84,10 @@ export function createHostFileBinding({request, file, resource, maxBytes, change
     return task;
   };
   const read = async () => {
-    const value = await readHostFile(request, file, maxBytes);
+    const {resource: value, chosen} = await readBoundFile(request, file, maxBytes, activeAdapter, selectAdapter);
     current();
-    if (!baselineVerified) {latest = value; issue = 'conflict';}
+    activeAdapter = chosen;
+    if (!baselineVerified) { latest = value; issue = 'conflict'; }
     else if (uncertain && value.text === uncertain.text) {
       saved = value;
       uncertain = null;
@@ -95,12 +118,12 @@ export function createHostFileBinding({request, file, resource, maxBytes, change
       if (uncertain) await read();
       if (isSaved(text)) return true;
       if (latest) { issue = 'conflict'; return false; }
-      if (!saved.writable) { issue = 'read_only'; return false; }
+      if (!saved.writable || typeof activeAdapter?.save !== 'function') { issue = 'read_only'; return false; }
       if (!saved.etag) { issue = 'unversioned'; return false; }
       const sent = {text, etag: saved.etag};
       uncertain = sent;
       let result;
-      try { result = await request('openai/resources/write', {uri: file.resourceUri, ifMatch: sent.etag, text}); }
+      try { result = await activeAdapter.save(request, file.resourceUri, sent); }
       catch (error) { issue = 'unconfirmed'; throw error; }
       current();
       if (result?.outcome === 'saved' && typeof result.etag === 'string' && result.etag) {
@@ -113,7 +136,7 @@ export function createHostFileBinding({request, file, resource, maxBytes, change
         await read();
         return isSaved(text);
       }
-      if (result?.outcome === 'too-large') {
+      if (result?.outcome === 'too_large') {
         uncertain = null;
         issue = 'too_large';
         return false;
@@ -132,5 +155,75 @@ export function createHostFileBinding({request, file, resource, maxBytes, change
     },
     settled: () => queue,
     dispose: () => { disposed = true; },
+  });
+}
+
+export const standardHostAdapter = Object.freeze({
+  readParams: uri => ({uri}),
+  inspect: () => ({writable: false, etag: null}),
+  save: null,
+});
+
+export const openaiHostAdapter = Object.freeze({
+  matches: row => Boolean(row?._meta && typeof row._meta['openai/resource'] === 'object' && row._meta['openai/resource'] !== null),
+  readParams: uri => ({uri, _meta: {'openai/resource': {representation: 'blob'}}}),
+  inspect: row => {
+    const meta = row?._meta?.['openai/resource'];
+    return {
+      writable: meta?.writable === true,
+      etag: typeof meta?.etag === 'string' && meta.etag ? meta.etag : null,
+    };
+  },
+  save: async (request, uri, {etag, text}) => {
+    const result = await request('openai/resources/write', {uri, ifMatch: etag, text});
+    if (result?.outcome === 'saved' && typeof result.etag === 'string' && result.etag) {
+      return {outcome: 'saved', etag: result.etag};
+    }
+    if (result?.outcome === 'conflict') return {outcome: 'conflict'};
+    if (result?.outcome === 'too-large') return {outcome: 'too_large'};
+    return null;
+  },
+});
+
+export function chooseHostAdapter(row) {
+  return openaiHostAdapter.matches(row) ? openaiHostAdapter : standardHostAdapter;
+}
+
+function resolveHostAdapter(adapter) {
+  if (adapter === 'standard') return {adapter: standardHostAdapter, selectAdapter: chooseHostAdapter};
+  if (adapter && typeof adapter === 'object' && typeof adapter.readParams === 'function') {
+    const builtin = adapter === openaiHostAdapter || adapter === standardHostAdapter;
+    return {adapter, selectAdapter: builtin ? chooseHostAdapter : null};
+  }
+  return {adapter: openaiHostAdapter, selectAdapter: chooseHostAdapter};
+}
+
+const boundAdapters = new WeakMap();
+
+export async function readHostFile(request, file, maxBytes, adapter) {
+  const resolved = resolveHostAdapter(adapter);
+  const {resource, chosen} = await readBoundFile(request, file, maxBytes, resolved.adapter, resolved.selectAdapter);
+  boundAdapters.set(resource, {adapter: chosen, selectAdapter: resolved.selectAdapter});
+  return resource;
+}
+
+export async function readHostBytes(request, file, maxBytes, adapter) {
+  const resolved = resolveHostAdapter(adapter);
+  return readBoundBytes(request, file, maxBytes, resolved.adapter, resolved.selectAdapter);
+}
+
+export function createHostFileBinding({request, file, resource, maxBytes, changed = () => {}, baselineVerified = true, adapter}) {
+  const resolved = adapter !== undefined
+    ? resolveHostAdapter(adapter)
+    : boundAdapters.get(resource) || {adapter: openaiHostAdapter, selectAdapter: chooseHostAdapter};
+  return bindHostFile({
+    request,
+    file,
+    resource,
+    maxBytes,
+    adapter: resolved.adapter,
+    selectAdapter: resolved.selectAdapter,
+    changed,
+    baselineVerified,
   });
 }

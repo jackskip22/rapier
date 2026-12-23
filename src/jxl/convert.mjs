@@ -269,6 +269,7 @@ export async function animationColors(bytes, type) {
 }
 
 const carriedSize = carried => globalThis.RapierImageAssets.imageDimensions(carried.subarray(0, Math.min(carried.length, 4 << 20)), 'image/jxl', true);
+export const lossyBeatsExact = (mode, lossySize, exactSize) => mode === 'high' ? lossySize <= exactSize * 0.95 : lossySize < exactSize;
 const same = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
 
 
@@ -487,7 +488,7 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 			const size = sized ? {width: Math.max(1, Math.round(sized.width ?? picture.width * side / picture.height)), height: Math.max(1, Math.round(sized.height ?? picture.height * side / picture.width))} : {width: picture.width, height: picture.height};
 			const result = {...resultOf(withMetadata(made, meta)), before, exact: false, jpeg: kind === 'jpeg', mode: fallback || madeLossless ? 'lossless' : mode === 'lossless' ? 'high' : mode, fallback, refused, note, ...size,
 				...resize && {side}, located: !!meta?.removed, quality: made.fidelity?.quality ?? (madeLossless ? 100 : quality), ...seen && {look: seen}};
-			return exact ? {...(result.size < exact.size && !result.refused || !fits(exact.size) ? result : {...exact, mode, exactKept: true}), also: exact} : result;
+			return exact ? {...(lossyBeatsExact(mode, result.size, exact.size) && !result.refused || !fits(exact.size) ? result : {...exact, mode, exactKept: true}), also: exact} : result;
 		} catch (error) {
 			if (error?.code === 'JXL_TARGET') throw missed();
 			if (attempt || !picture.options?.icc || error?.name === 'AbortError' || exhausted(error) || !/^JXL_(INPUT|OPTIONS|SIZE|RGBA)$/.test(error?.code || '')) throw error;

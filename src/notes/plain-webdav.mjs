@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createHTTP, refuse, retryAfter} from './provider-http.mjs';
 import {parseWebDAVMultistatus, isStrongWebDAVETag, checkedWebDAVURL, webDAVLanHost} from './webdav-wire.mjs';
-import {plainConflict, plainName, plainProbeName, plainIgnoredName, plainBytes, PLAIN_MAX_BYTES} from './plain-store.mjs';
+import {copySource, plainConflict, plainName, plainProbeName, plainIgnoredName, plainBytes, sameBytes, PLAIN_MAX_BYTES, areaName, plainFilePath} from './plain-store.mjs';
 import {plainPoll} from './plain-poll.mjs';
 import {createPlainDestination} from './plain-destination.mjs';
 
@@ -9,9 +9,10 @@ const te = new TextEncoder();
 const PROP = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:c="http://calendarserver.org/ns/"><d:prop><d:resourcetype/><d:getetag/><d:getcontentlength/><c:getctag/></d:prop></d:propfind>';
 const FILE_ID = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/></d:prop></d:propfind>';
 const CHECK = '.rapier-plain-check';
+const COPY_FLOOR = 1024 * 1024;
 const MARKER = '.rapier-sync';
 const CONDITIONAL_PROOF = 2;
-const AREAS = new Set(['attachments', 'audio', '.rapier-settings', '.rapier/history', '.rapier/removed']);
+const AREAS = new Set(['files', '.rapier-cards', '.rapier-settings', '.rapier/history', '.rapier/removed']);
 
 export function createWebDAVPlainStore(options = {}) { return webDAVPlainStore(options); }
 
@@ -20,11 +21,11 @@ function webDAVPlainStore(options, shared = null) {
 	if (typeof fetchFn !== 'function' || typeof authorizeEndpoint !== 'function') refuse('config', 'an injected HTTP client and an endpoint authorization check are required');
 	if (typeof endpoint !== 'string' || !/^https?:\/\//i.test(endpoint)) refuse('config', 'enter the WebDAV folder for your files');
 	const configured = checkedWebDAVURL(endpoint.endsWith('/') ? endpoint : endpoint + '/'), origin = configured.url.origin, folder = configured.parts;
-	const area = shared ? folder.slice(shared.folder.length).join('/') : undefined;
+	const area = options.area;
 	const checkedName = value => {
 		if (!area && typeof value === 'string' && value.includes('/') && /\.md$/i.test(value)) {
 			const segs = value.split('/');
-			if (segs.length <= 16 && !['attachments', 'audio'].includes(segs[0].toLowerCase())) {
+			if (segs.length <= 16) {
 				for (let i = 0; i < segs.length - 1; i++) plainName(segs[i], {area: 'folder'});
 				plainName(segs.at(-1));
 				return value;
@@ -59,10 +60,37 @@ function webDAVPlainStore(options, shared = null) {
 				throw error;
 			}), classify, method === 'GET' || method === 'HEAD' || method === 'PROPFIND' || method === 'REPORT');
 	}
+	const copyTo = (from, to, rev) => request('COPY', from, {headers: {Destination: urlFor(to), Overwrite: 'F', Depth: '0', 'If-Match': rev}});
+	async function proveCopy() {
+		const names = [0, 1].map(() => CHECK + '-' + crypto.randomUUID()), bodies = [new Uint8Array([0, 13, 10]), new Uint8Array([255, 10])], tags = [];
+		try {
+			for (let i = 0; i < 2; i++) {
+				const made = await request('PUT', at(names[i], names[i]), {headers: {'If-None-Match': '*', 'Content-Type': 'application/octet-stream'}, body: bodies[i]});
+				if (![200, 201, 204].includes(made.status)) return false;
+				tags[i] = (await read(names[i], names[i]))?.rev; if (!tags[i]) return false;
+			}
+			if ((await copyTo(at(names[0], names[0]), at(names[1], names[1]), tags[0])).status !== 412) return false;
+			const kept = await read(names[1], names[1]);
+			return kept?.rev === tags[1] && sameBytes(kept.bytes, bodies[1]);
+		} catch (error) { if (error?.unanswered === true || error?.code === 'permission') return false; throw error; }
+		finally {
+			for (const name of names) try { const left = await read(name, name); if (left) await request('DELETE', at(name, name), {headers: {'If-Match': left.rev}}); } catch {}
+		}
+	}
+	async function copied(file, target, bytes, copy) {
+		shared.copies ??= proveCopy(); shared.copies.catch(() => { shared.copies = null; });
+		if (!await shared.copies) return null;
+		const res = await copyTo([...folder, ...copy.name.split('/')], target, copy.rev);
+		if (![201, 204].includes(res.status)) return null;
+		const back = await read(file);
+		if (!back || !sameBytes(back.bytes, bytes)) throw plainConflict();
+		return {rev: back.rev, same: true};
+	}
 	const unconfirmed = status => refuse(status === 507 ? 'quota' : 'http', `the WebDAV server did not confirm the change (HTTP ${status}); the note is kept`);
 	async function listing(parts, depth) {
 		const res = await request('PROPFIND', parts, {collection: depth === 1, headers: {Depth: String(depth), 'Content-Type': 'application/xml; charset=utf-8'}, body: PROP, read: true, max: 8 * 1024 * 1024});
 		if (res.status === 404) return null;
+		if ([200, 405, 501].includes(res.status)) refuse('collection', 'collection');
 		if (res.status !== 207) unconfirmed(res.status);
 		const rows = parseWebDAVMultistatus(res.bytes), seen = new Set();
 		for (const row of rows) {
@@ -76,7 +104,7 @@ function webDAVPlainStore(options, shared = null) {
 		return rows;
 	}
 	const at = (file, expected) => {
-		if (!expected && !area && typeof file === 'string' && file.includes('/')) {
+		if (!expected && (!area || area === 'files') && typeof file === 'string' && file.includes('/')) {
 			checkedName(file);
 			return [...folder, ...file.split('/')];
 		}
@@ -200,15 +228,20 @@ function webDAVPlainStore(options, shared = null) {
 	}
 	const quoteETag = value => /^[\x21\x23-\x7e\x80-\xff]+$/.test(value || '') ? '"' + value + '"' : value;
 	const isNestedDavNote = parts => parts.length > folder.length + 1 && parts.length <= folder.length + 16 &&
-		!['attachments', 'audio', '.rapier-settings'].includes(parts[folder.length]) &&
 		parts.slice(folder.length, -1).every(p => p && !p.startsWith('.') && !plainIgnoredName(p)) &&
-		/\.md$/i.test(parts.at(-1));
-	const inSyncArea = parts => parts.length === folder.length + 1 || parts.length === folder.length + 2 && ['attachments', 'audio', '.rapier-settings'].includes(parts[folder.length]) ||
+		/\.md$/i.test(parts.at(-1)) && !plainFilePath(parts.slice(folder.length).join('/'));
+	const inSyncArea = parts => parts.length === folder.length + 1 || parts.length === folder.length + 2 && ['.rapier-cards', '.rapier-settings'].includes(parts[folder.length]) || areaName(parts.slice(folder.length).join('/'), 'files') !== null ||
 		parts.length === folder.length + 3 && parts[folder.length] === '.rapier' && ['history', 'removed'].includes(parts[folder.length + 1]) || isNestedDavNote(parts);
 	const files = rows => {
 		const out = [];
 		for (const row of rows) {
 			if (row.collection !== false) continue;
+			if (area === 'files') {
+				const name = areaName(row.parts.slice(folder.length).join('/'), 'files'), etag = quoteETag(row.etag);
+				if (name === null) continue;
+				if (!isStrongWebDAVETag(etag)) refuse('etag', 'etag');
+				out.push({name, rev: etag, ...(Number.isSafeInteger(row.size) ? {size: row.size} : {})}); continue;
+			}
 			const direct = row.parts.length === folder.length + 1;
 			const nested = !area && isNestedDavNote(row.parts);
 			if (!direct && !nested) continue;
@@ -216,7 +249,7 @@ function webDAVPlainStore(options, shared = null) {
 			if (leaf === MARKER || plainIgnoredName(leaf)) continue;
 			const name = direct ? leaf : row.parts.slice(folder.length).join('/');
 			const etag = quoteETag(row.etag);
-			if (!isStrongWebDAVETag(etag)) refuse('etag', 'the WebDAV listing gave no strong ETag for ' + name + '; it cannot be synced safely');
+			if (!isStrongWebDAVETag(etag)) refuse('etag', 'etag');
 			out.push({name, rev: etag, ...(Number.isSafeInteger(row.size) ? {size: row.size} : {})});
 		}
 		return out;
@@ -263,7 +296,7 @@ function webDAVPlainStore(options, shared = null) {
 						} else {
 							if (row.status < 200 || row.status >= 300 || row.collection === null) refuse('listing', 'part of the folder list failed. try syncing again');
 							row.etag = quoteETag(row.etag);
-							if (row.parts.length === folder.length + 1 && ['attachments', 'audio', '.rapier-settings', '.rapier'].includes(row.parts[folder.length]) && row.collection === false) refuse('listing', 'a sync subfolder is a file instead of a folder');
+							if (row.parts.length === folder.length + 1 && ['.rapier-cards', '.rapier-settings', '.rapier'].includes(row.parts[folder.length]) && row.collection === false) refuse('listing', 'a sync subfolder is a file instead of a folder');
 							if (row.parts.length === folder.length + 2 && row.parts[folder.length] === '.rapier' && ['history', 'removed'].includes(row.parts[folder.length + 1]) && row.collection === false) refuse('listing', 'a sync subfolder is a file instead of a folder');
 							if (row.collection === false && inSyncArea(row.parts) && !plainIgnoredName(row.parts.at(-1)) && !isStrongWebDAVETag(row.etag)) refuse('etag', 'the WebDAV listing gave no strong ETag');
 							staged.set(key, row);
@@ -296,7 +329,7 @@ function webDAVPlainStore(options, shared = null) {
 					}
 				}
 			};
-			for (const name of ['attachments', 'audio', '.rapier-settings']) await walkSub([...folder, name], 1, true);
+			for (const sub of ['.rapier-cards', '.rapier-settings']) await walkSub([...folder, sub], 1, true);
 			const rapierKey = [...folder, '.rapier'].join('/');
 			if (staged.has(rapierKey)) {
 				if (staged.get(rapierKey).collection !== true) refuse('listing', 'a sync subfolder is a file instead of a folder');
@@ -307,7 +340,7 @@ function webDAVPlainStore(options, shared = null) {
 			for (const row of root) {
 				if (row.parts.length === folder.length + 1 && row.collection === true) {
 					const sub = row.parts.at(-1);
-					if (sub && !['attachments', 'audio', '.rapier-settings'].includes(sub) && !sub.startsWith('.') && !plainIgnoredName(sub)) await walkSub(row.parts, 1, false);
+					if (sub && !sub.startsWith('.') && !plainIgnoredName(sub)) await walkSub(row.parts, 1, false);
 				}
 			}
 			for (const row of staged.values()) {
@@ -326,7 +359,7 @@ function webDAVPlainStore(options, shared = null) {
 		pause: http.pause, connect,
 		get place() {
 			if (!shared.admitted()) refuse('connection', 'connect the webdav folder first.');
-			return folder.length === shared.folder.length ? destination.place : JSON.stringify([...JSON.parse(destination.place), ...folder.slice(shared.folder.length)]);
+			return area ? JSON.stringify([...JSON.parse(destination.place), ...area.split('/')]) : destination.place;
 		},
 		get marker() { return destination.marker; },
 		async destinationIdentity({create = false} = {}) {
@@ -343,8 +376,8 @@ function webDAVPlainStore(options, shared = null) {
 		},
 		endPoll() { shared.poll.end(); destination.endPass(); },
 		area: name => {
-			if (area || !AREAS.has(name)) refuse('authority', 'only attachments and audio are sync areas');
-			if (!areas.has(name)) areas.set(name, webDAVPlainStore({...options, endpoint: urlFor([...folder, ...name.split('/')], true)}, shared));
+			if (area || !AREAS.has(name)) refuse('authority', 'area');
+			if (!areas.has(name)) areas.set(name, webDAVPlainStore({...options, area: name, endpoint: urlFor(name === 'files' ? folder : [...folder, ...name.split('/')], true)}, shared));
 			return areas.get(name);
 		},
 		async list() {
@@ -375,6 +408,8 @@ function webDAVPlainStore(options, shared = null) {
 				}
 				await destination.beforeWrite();
 				const contentType = area && (!area.startsWith('.rapier/') || String(file).startsWith('media--')) ? 'application/octet-stream' : 'text/markdown; charset=utf-8';
+				const copy = copySource(condition), kept = copy && bytes.length >= COPY_FLOOR && await copied(file, targetParts, bytes, copy);
+				if (kept) return kept;
 				const res = await request('PUT', targetParts, {headers: {...precondition, 'Content-Type': contentType}, body: bytes});
 				if (res.status === 412) throw plainConflict();
 				if (![200, 201, 204].includes(res.status)) unconfirmed(res.status);

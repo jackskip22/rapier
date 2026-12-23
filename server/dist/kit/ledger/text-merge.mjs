@@ -2,6 +2,7 @@
 import {parseWill, stripOneTerminator} from '../../agent/will.mjs';
 import {diff} from '../../packages/rapier-diff/index.mjs';
 import {transposeRecord} from './transport.mjs';
+import {mergeEditedCommentMessage} from './transport-core.mjs';
 import {parseComments, commentThreads, mergeCommentThreads, finalizeMergedComments} from '../../spec/md-comments.mjs';
 import {frontMatterFrame, frontMatterLine} from '../../spec/frontmatter.mjs';
 
@@ -601,16 +602,19 @@ function textRefineGroup({before, av, bv}, options) {
 	return singleLine || singleProse ? textRefineLevel(before, av, bv, options, 'word') : null;
 }
 function charDiffSplices(before, after) {
-  const edits = diff(before, after, {_unit: 'char'}).edits;
-  if (edits.some(row => row.coarse)) return null;
-  let delta = 0;
-  const rows = [];
-  for (const row of edits) {
-    const removed = before.slice(...row.before), inserted = after.slice(...row.after);
-    rows.push({pos: row.before[0] + delta, removed, inserted});
-    delta += inserted.length - removed.length;
+  for (const unit of ['char', 'word', 'line']) {
+    const edits = diff(before, after, {_unit: unit}).edits;
+    if (edits.some(row => row.coarse)) continue;
+    let delta = 0;
+    const rows = [];
+    for (const row of edits) {
+      const removed = before.slice(...row.before), inserted = after.slice(...row.after);
+      rows.push({pos: row.before[0] + delta, removed, inserted});
+      delta += inserted.length - removed.length;
+    }
+    return rows;
   }
-  return rows;
+  return null;
 }
 
 function stripTrailingFooterEnvelope(doc, parsed, referenceBase) {
@@ -643,11 +647,10 @@ function mergeDerivedComments(base, ours, theirs, options) {
     for (const p of [bParsed, oParsed, tParsed]) {
       if (p.reason || p.record && !p.current) return null;
     }
-    if (!oParsed.record && !tParsed.record) return null;
+    if (!bParsed.record && !oParsed.record && !tParsed.record) return null;
     let mergedCleanBody, mergedRecordPos = null, fullMergedBody;
-    let oBodyForDiff, tBodyForDiff;
-    if (bParsed.record) {
-      if (!oParsed.record || !tParsed.record) return null;
+    let oBodyForDiff, tBodyForDiff, targetForDiff;
+    if (bParsed.record && oParsed.record && tParsed.record) {
       const bBefore = base.slice(0, bParsed.record.start), bAfter = base.slice(bParsed.record.end);
       const oBefore = ours.slice(0, oParsed.record.start), oAfter = ours.slice(oParsed.record.end);
       const tBefore = theirs.slice(0, tParsed.record.start), tAfter = theirs.slice(tParsed.record.end);
@@ -664,6 +667,24 @@ function mergeDerivedComments(base, ours, theirs, options) {
       fullMergedBody = mergedCleanBody;
       oBodyForDiff = oParsed.body;
       tBodyForDiff = tParsed.body;
+      targetForDiff = fullMergedBody;
+    } else if (bParsed.record) {
+      const refClean = !oParsed.record ? ours : theirs;
+      const bClean = stripTrailingFooterEnvelope(base, bParsed, refClean);
+      const oClean = oParsed.record ? stripTrailingFooterEnvelope(ours, oParsed, bClean ?? refClean) : ours;
+      const tClean = tParsed.record ? stripTrailingFooterEnvelope(theirs, tParsed, bClean ?? refClean) : theirs;
+      if (bClean === null || oClean === null || tClean === null) return null;
+      const bodyRes = oClean === bClean && tClean === bClean
+        ? {text: bClean, clean: true}
+        : mergeText(bClean, oClean, tClean, options);
+      if (!bodyRes.clean) return null;
+      mergedCleanBody = bodyRes.text;
+      const eol = /\r\n|\n|\r/.exec(mergedCleanBody)?.[0] || '\n';
+      const prefix = !mergedCleanBody || /(?:\r\n|\n|\r){2}$/.test(mergedCleanBody) ? '' : /[\r\n]$/.test(mergedCleanBody) ? eol : eol + eol;
+      fullMergedBody = mergedCleanBody + prefix + eol;
+      oBodyForDiff = oClean;
+      tBodyForDiff = tClean;
+      targetForDiff = mergedCleanBody;
     } else {
       const oClean = stripTrailingFooterEnvelope(ours, oParsed, base);
       const tClean = stripTrailingFooterEnvelope(theirs, tParsed, base);
@@ -678,8 +699,8 @@ function mergeDerivedComments(base, ours, theirs, options) {
       fullMergedBody = mergedCleanBody + prefix + eol;
       oBodyForDiff = oClean;
       tBodyForDiff = tClean;
+      targetForDiff = mergedCleanBody;
     }
-    const targetForDiff = bParsed.record ? fullMergedBody : mergedCleanBody;
     const leftSplices = oBodyForDiff === targetForDiff ? [] : charDiffSplices(oBodyForDiff, targetForDiff);
     const rightSplices = tBodyForDiff === targetForDiff ? [] : charDiffSplices(tBodyForDiff, targetForDiff);
     if (!leftSplices || !rightSplices) return null;
@@ -690,6 +711,7 @@ function mergeDerivedComments(base, ours, theirs, options) {
       leftSplices,
       rightSplices,
       mergedBody: fullMergedBody,
+      mergeMessage: mergeEditedCommentMessage,
     });
     if (!mergedThreads) return null;
     const finalized = finalizeMergedComments(mergedCleanBody, mergedRecordPos, mergedThreads);

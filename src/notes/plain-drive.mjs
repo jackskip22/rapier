@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createHTTP, jsonBody, providerError, retryAfter, pinnedURL, byteCount, refuse, tokenFor, providerId} from './provider-http.mjs';
 import {sha256State} from '../kit/ledger/hash.mjs';
-import {plainConflict, plainName, plainProbeName, plainIgnoredName, plainBytes, plainFolder, sameBytes} from './plain-store.mjs';
+import {copySource, plainConflict, plainName, plainProbeName, plainIgnoredName, plainBytes, plainFolder, sameBytes, areaName as nameIn, plainFilePath, plainFilesArea} from './plain-store.mjs';
 import {plainPoll} from './plain-poll.mjs';
 
 const DRIVE_API_ORIGIN = 'https://www.googleapis.com';
@@ -215,6 +215,24 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 		if (![200, 201].includes(response.status)) refuse('upload_unconfirmed', 'Drive did not confirm the upload');
 		return jsonBody(response);
 	}
+	async function copied(entry, bytes, copy, write) {
+		let at = await shared.root(), row = null;
+		for (const [index, part] of copy.name.split('/').entries()) {
+			row = [...(shared.scopes().get(at)?.values() || [])].find(row => row.name === part && !row.trashed && (row.mimeType === FOLDER) === (index < copy.name.split('/').length - 1));
+			if (!row) return null; at = row.id;
+		}
+		const sum = await digest(bytes), fields = encodeURIComponent(FIELDS + ',sha256Checksum'), asked = await request(FILES + '/' + encodeURIComponent(row.id) + '?fields=' + fields);
+		if (asked.status !== 200) return null;
+		const source = jsonBody(asked);
+		if (source.id !== row.id || revision(source) !== copy.rev || source.sha256Checksum !== sum) return null;
+		await shared.beforeWrite(write);
+		const response = await request(FILES + '/' + encodeURIComponent(row.id) + '/copy?fields=' + fields, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(entry)}, false);
+		if (response.status === 409) throw plainConflict();
+		if (response.status !== 200) return null;
+		const made = jsonBody(response);
+		if (made.sha256Checksum !== sum) refuse('response', 'receipt');
+		return made;
+	}
 	async function exact(id, parent, allowTrashed = false) {
 		const response = await request(FILES + '/' + encodeURIComponent(providerId(id)) + '?fields=' + encodeURIComponent(FIELDS));
 		if (response.status === 404) return null;
@@ -353,7 +371,14 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 		const directChild = (rows, name) => [...(rows?.values() || [])]
 			.filter(row => row.mimeType === FOLDER && !row.trashed && row.name === name && row.appProperties?.rapierPlain === '1')
 			.sort((a, b) => a.id < b.id ? -1 : 1)[0] || null;
-		const childFolders = rows => ['attachments', 'audio', '.rapier-settings', '.rapier'].map(name => directChild(rows, name)).filter(Boolean);
+		const folderTree = (staged, root) => {
+			const out = [root];
+			for (let at = 0; at < out.length; at++) {
+				const names = new Set([...(staged.get(out[at])?.values() || [])].filter(row => row.mimeType === FOLDER && !row.trashed && row.appProperties?.rapierPlain === '1').map(row => row.name));
+				for (const name of [...names].sort()) { const child = directChild(staged.get(out[at]), name); if (child && !out.includes(child.id)) out.push(child.id); }
+			}
+			return out;
+		};
 		const disk = options.disk;
 		if (disk && (typeof disk.get !== 'function' || typeof disk.put !== 'function')) refuse('config', 'Drive cursor storage needs byte get and put');
 		let loaded = false;
@@ -390,11 +415,8 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 				restored.set(parent, rows);
 			}
 			if (!restored.has(root)) refuse('cursor', 'the saved Drive checkpoint has no root listing');
-			const topChildren = childFolders(restored.get(root));
-			const rapierDir = topChildren.find(row => row.name === '.rapier');
-			const nested = rapierDir && restored.has(rapierDir.id) ? ['history', 'removed'].map(n => directChild(restored.get(rapierDir.id), n)).filter(Boolean) : [];
-			const required = new Set([root, ...topChildren.map(row => row.id), ...nested.map(row => row.id)]);
-			if (required.size !== restored.size || [...required].some(id => !restored.has(id))) refuse('cursor', 'the saved Drive checkpoint has incomplete directory views');
+			const required = new Set(folderTree(restored, root));
+			if (required.size !== restored.size || [...required].some(id => !restored.has(id))) { loaded = true; return; }
 			scopes = restored; token = value.token; loaded = true;
 		}
 		async function saveCheckpoint(root, staged, next) {
@@ -456,12 +478,11 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 				if (page.nextPageToken) { if (typeof page.nextPageToken !== 'string') refuse('cursor', 'Drive returned an invalid page token'); cursor = page.nextPageToken; continue; }
 				if (typeof page.newStartPageToken !== 'string' || !page.newStartPageToken) refuse('cursor', 'Drive returned no saved page token');
 				await checkMarker(staged.get(root) || new Map(), root);
-				const children = childFolders(staged.get(root));
-				for (const row of children) if (!staged.has(row.id)) staged.set(row.id, await scan(row.id));
-				const rapierDir = children.find(row => row.name === '.rapier');
-				const nested = rapierDir ? ['history', 'removed'].map(n => directChild(staged.get(rapierDir.id), n)).filter(Boolean) : [];
-				for (const row of nested) if (!staged.has(row.id)) staged.set(row.id, await scan(row.id));
-				const keep = new Set([root, ...children.map(row => row.id), ...nested.map(row => row.id)]);
+				for (let missing = [root]; missing.length;) {
+					missing = folderTree(staged, root).filter(id => !staged.has(id));
+					for (const id of missing) staged.set(id, await scan(id));
+				}
+				const keep = new Set(folderTree(staged, root));
 				for (const id of staged.keys()) if (!keep.has(id)) staged.delete(id);
 				await saveCheckpoint(root, staged, page.newStartPageToken);
 				http.check(); scopes = staged; token = page.newStartPageToken; shared.firstPass = false; return;
@@ -502,10 +523,10 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 			ready.catch(() => { ready = null; });
 			return ready;
 		};
-		Object.assign(shared, {poll: plainPoll(refresh), scopes: () => scopes, childFolders, admit,
+		Object.assign(shared, {root: () => folder(false), poll: plainPoll(refresh), scopes: () => scopes, folderTree, admit,
 			connect: async () => { await shared.ensureMarker(false); return admit(shared.writeContext()); }});
 	}
-	return Object.freeze({
+	const store = {
 		pause: http.pause, connect: shared.connect,
 		async beginPoll() { http.check(); await shared.poll.begin(); if (!shared.pollDepth) shared.writePass = shared.writeContext(); shared.pollDepth++; },
 		endPoll() { shared.poll.end(); if (shared.pollDepth) shared.pollDepth--; if (!shared.pollDepth) shared.writePass = null; },
@@ -515,7 +536,10 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 			if (create && parentFolder) { await shared.guard(); return folder(true, shared.writeContext()); }
 			return folder(create === true);
 		},
-		area: name => { if (!['attachments', 'audio', '.rapier-settings', '.rapier/history', '.rapier/removed'].includes(name) || parentFolder) refuse('authority', 'only the media areas can be opened'); return drivePlainStore({...options, folder: name}, folder, shared); },
+		area: name => {
+			if (parentFolder || !['files', '.rapier-cards', '.rapier-settings', '.rapier/history', '.rapier/removed'].includes(name)) refuse('authority', 'area');
+			return name === 'files' ? files ??= plainFilesArea(store, {at: parts => child(parts.join('/')), list: nested}) : child(name);
+		},
 		async list() {
 			http.check(); await shared.poll.read(); http.check();
 			let parent;
@@ -629,8 +653,9 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 					return {rev: restored.rev};
 				}
 			}
-			let made;
-			try { made = await upload({id: record.id, name: file, mimeType: 'application/octet-stream', parents: [parent], appProperties: {rapierOp: record.operationId, rapierMarker: record.marker}}, bytes, write); }
+			let made, same = false;
+			const entry = {id: record.id, name: file, mimeType: 'application/octet-stream', parents: [parent], appProperties: {rapierOp: record.operationId, rapierMarker: record.marker}}, copy = copySource(condition);
+			try { made = copy && await copied(entry, bytes, copy, write); same = !!made; made ||= await upload(entry, bytes, write); }
 			catch (error) {
 				if (write.failure) throw write.failure;
 				http.check(); const found = await recover(record, parent), unique = await named(file);
@@ -642,7 +667,7 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 			try { unique = await named(file); } catch (error) { if (error.code === 'listing') throw plainConflict(); throw error; }
 			if (!mine || mine.id !== record.id || mine.name !== file || mine.size !== bytes.length || mine.appProperties?.rapierOp !== record.operationId || mine.appProperties?.rapierMarker !== record.marker) refuse('response', 'google drive saved a different file or size than expected. try syncing again');
 			if (!unique || unique.id !== mine.id || unique.rev !== mine.rev) throw plainConflict();
-			return {rev: mine.rev};
+			return {rev: mine.rev, ...(same ? {same: true} : {})};
 		},
 		async remove(file, {ifRev} = {}) {
 			personName(file, areaName); http.check();
@@ -655,6 +680,22 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 			await trash(await conditioned(row, parent), parent, true, write);
 			return true;
 		},
-	});
+	};
+	const child = name => drivePlainStore({...options, folder: name}, folder, shared);
+	let files = null;
+	async function nested() {
+		http.check(); await shared.poll.hold();
+		try {
+			await shared.poll.read(); http.check();
+			const scopes = shared.scopes(), root = await folder(), names = new Map([[root, '']]), out = [];
+			for (const id of shared.folderTree(scopes, root)) for (const row of scopes.get(id)?.values() || []) if (row.mimeType === FOLDER && !names.has(row.id)) names.set(row.id, names.get(id) + row.name + '/');
+			for (const id of shared.folderTree(scopes, root)) {
+				const at = names.get(id);
+				if (at && plainFilePath(at + 'x')) for (const row of await child(at.slice(0, -1)).list()) if (nameIn(at + row.name, 'files')) out.push({...row, name: at + row.name});
+			}
+			return out;
+		} finally { shared.poll.end(); }
+	}
+	return Object.freeze(store);
 }
 

@@ -6,7 +6,9 @@ html.rapier-draw-open{overscroll-behavior:none}
 	--draw-safe-left:max(env(safe-area-inset-left,0px),var(--native-inset-left,0px));
 	--draw-safe-width:calc(100vw - var(--draw-safe-left) - var(--draw-safe-right));
 }
-.rapier-draw-surface{position:fixed;inset:0;z-index:900;display:flex;flex-direction:column;padding:0 var(--draw-safe-right) 0 var(--draw-safe-left);background:var(--color-bg);touch-action:none;overflow:hidden;--draw-cell:44px;--draw-gap:var(--space-1);--draw-tool-w:72px}
+.rapier-draw-surface{position:fixed;inset:0;z-index:900;display:flex;flex-direction:column;padding:0 var(--draw-safe-right) 0 var(--draw-safe-left);background:var(--color-bg);touch-action:none;overflow:hidden;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;--draw-cell:44px;--draw-gap:var(--space-1);--draw-tool-w:72px}
+.rapier-draw-stage,.rapier-draw-hint,.rapier-draw-handles,.rapier-draw-menu{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.rapier-draw-surface input,.rapier-draw-surface textarea{-webkit-touch-callout:default;-webkit-user-select:text;user-select:text}
 .rapier-draw-surface[hidden],.rapier-draw-surface [hidden]{display:none!important}
 .rapier-draw-surface>#toast-root{z-index:6}
 .rapier-draw-surface--notes{transition:opacity 200ms var(--ease-out)}

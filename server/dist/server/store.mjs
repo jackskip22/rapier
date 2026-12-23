@@ -288,6 +288,7 @@ export class FileStore extends WorkspaceStore {
       await fs.mkdir(preserved,{mode:0o700}).catch(error=>{if(error.code!=='EEXIST')throw error;});
       const kept=await fs.lstat(preserved);
       if(!kept.isDirectory() || kept.isSymbolicLink() || (kept.mode & 0o077))throw refusal('STATE_DIRECTORY_REFUSED','Preserved publications need a private directory.',403);
+      await atomicFile(join(this.private,'.gitignore'),'*\n',{create:true}).catch(error=>{if(error.code!=='EEXIST')throw error;});
       await syncDirectory(this.private);
       await this.recover();
       let credentials=await this.readPrivate('credentials.json',true);

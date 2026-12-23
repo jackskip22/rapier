@@ -757,6 +757,7 @@ export async function sendAppleSigningLink({
 	maxDocumentBytes = MAX_APPLE_DOCUMENT_BYTES,
 	maxOpenLinksPerSender = MAX_APPLE_OPEN_LINKS_PER_SENDER,
 	guardLimits = APPLE_CLOUDKIT_GUARD_LIMITS,
+	signerName = '',
 } = {}) {
 	const resolvedKind = isSignatureKind(kind) ? kind : classifySignatureFormat(filename);
 	if (!isSignatureKind(resolvedKind)) throw fail('invalid_kind', 'Unsupported document format.');
@@ -781,7 +782,7 @@ export async function sendAppleSigningLink({
 	rateLimiter.checkSender(senderTag);
 
 	const documentSha256 = await sha256Hex(rawBytes);
-	const links = await makePathwayTwoAppleLinks({baseUrl, filename: cleanName});
+	const links = await makePathwayTwoAppleLinks({baseUrl, filename: cleanName, signerName});
 	const encryptedBytes = await encryptPathwayTwoDocument({
 		key: links.key,
 		id: links.id,
@@ -1236,6 +1237,7 @@ export async function checkAndPickupAppleSignature({
 		sigBoxes: sig.boxes,
 		signedAt: sig.signedAt,
 		documentSha256: sig.documentSha256,
+		signerName: sig.signerName,
 	});
 	const outName = built.filename;
 	const signedBytes = built.bytes;

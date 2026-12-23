@@ -1,31 +1,31 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-import {FOLDERS, isNestedRootNote} from './opfs-paths.mjs';
+import {FOLDERS, isNestedFile, isNestedRootNote} from './opfs-paths.mjs';
 import {stampFor} from './search-store.mjs';
 
-const SKIP_DIRS = new Set(['audio', 'attachments', 'thumbs', 'imports', 'history']);
+const PRIVATE_DIRS = new Set(['thumbs', 'imports', 'history']), SKIP_DIRS = new Set(['audio', 'attachments', ...PRIVATE_DIRS]);
 
-async function collectRootEntries(dir, relPrefix, out, depth) {
+async function* streamNested(dir, admits, skip, relPrefix = '', depth = 0) {
 	for await (const [name, handle] of dir) {
 		const full = relPrefix ? relPrefix + '/' + name : name;
 		if (handle.kind === 'file') {
-			if (!relPrefix || isNestedRootNote(full)) out.push([full, handle]);
-		} else if (handle.kind === 'directory' && depth < 15 && !name.startsWith('.') && !(depth === 0 && SKIP_DIRS.has(name.toLowerCase()))) {
-			await collectRootEntries(handle, full, out, depth + 1);
+			if (admits(full)) yield [full, handle];
+		} else if (handle.kind === 'directory' && depth < 15 && !name.startsWith('.') && !(depth === 0 && skip.has(name.toLowerCase()))) {
+			yield* streamNested(handle, admits, skip, full, depth + 1);
 		}
 	}
 }
 
-export async function directoryEntries(directory, prefix = '') {
+async function* streamEntries(directory, prefix = '') {
 	if (!FOLDERS.has(prefix)) throw Object.assign(new Error('This folder is not part of Notes.'), {code: 'name'});
-	if (!prefix) {
-		const entries = [];
-		await collectRootEntries(directory, '', entries, 0);
-		return entries;
-	}
+	if (!prefix) { yield* streamNested(directory, full => !full.includes('/') || isNestedRootNote(full), SKIP_DIRS); return; }
+	if (prefix === 'files') { yield* streamNested(directory, isNestedFile, PRIVATE_DIRS); return; }
 	let dir = directory;
 	for (const part of prefix.split('/')) dir = await dir.getDirectoryHandle(part);
+	for await (const [name, handle] of dir) if (handle.kind === 'file') yield [name, handle];
+}
+
+export async function directoryEntries(directory, prefix = '') {
 	const entries = [];
-	for await (const [name, handle] of dir) if (handle.kind === 'file') entries.push([name, handle]);
+	for await (const row of streamEntries(directory, prefix)) entries.push(row);
 	return entries;
 }
 
@@ -34,8 +34,7 @@ export async function directoryStamps(directory, prefix = '', names) {
 	const wanted = names ? new Set(names) : null, active = new Set(), stats = [];
 	let failure;
 	try {
-		const entries = await directoryEntries(directory, prefix);
-		for (const [name, handle] of entries) {
+		for await (const [name, handle] of streamEntries(directory, prefix)) {
 			if (failure) throw failure;
 			if (wanted && !wanted.has(name)) continue;
 			const at = stats.length; stats.push(null);

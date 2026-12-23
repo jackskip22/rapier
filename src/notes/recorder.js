@@ -309,7 +309,7 @@ async function _rapierRecorderConclude(d, type) {
 		}
 		try {
 			d.entry = await session.finish(d.duration, {stopped: d.completed && !d.captureFault}); d.session = null;
-			d.name = d.entry.name; d.phase = 'review'; render(); return;
+			d.path = d.entry.path; d.folder = d.entry.folder; d.phase = 'review'; render(); return;
 		} catch (error) {
 			d.session = null; d.phase = 'idle';
 			console.error(error); d.fault = 'Couldn’t finish. Notes offers it back next time.';
@@ -581,10 +581,10 @@ async function _rapierRecorderWrite() {
 	else return;
 	await _rapierNotesStartCapture('note', capture, capture);
 }
-function _rapierRecorderWordsBeneath(text, name, lines) {
-	const row = _rapierRecorderModel().recordingsOf(text).find(r => r.name === name); if (!row) return text;
+function _rapierRecorderWordsBeneath(text, path, lines, note) {
+	const row = _rapierNotesRecordingsIn(text, note).find(r => r.path === path); if (!row) return text;
 	const end = text.indexOf('\n', row.end), at = end < 0 ? text.length : end;
-	return text.slice(0, at) + '\n\n' + globalThis.RapierNotesVoice.wordsMarkdown(name, lines) + '\n' + text.slice(at);
+	return text.slice(0, at) + '\n\n' + globalThis.RapierNotesVoice.wordsMarkdown(path, lines, note) + '\n' + text.slice(at);
 }
 async function _rapierRecorderKeep() {
 	const R = _rapierRecorder, d = R.draft, A = _rapierRecorderModel();
@@ -593,34 +593,36 @@ async function _rapierRecorderKeep() {
 	d.phase = 'saving'; d.fault = ''; _rapierRecorderRender();
 	let words = 'Recording kept';
 	try {
-		if (!d.name) {
-			if (d.entry) d.name = d.entry.name;
-			else { const blob = await _rapierRecorderReviewBytes(d); d.name = await _rapierNotesStore.createAudio(d.note, blob.type, blob, '', {deferSync: true}); }
+		if (!d.path) {
+			if (d.entry) { d.path = d.entry.path; d.folder = d.entry.folder; }
+			else { const blob = await _rapierRecorderReviewBytes(d), kept = await _rapierNotesStore.addFile(d.note, '', blob, {mime: blob.type, deferSync: true, fresh: d.fresh === true}); d.path = kept.path; d.folder = kept.folder; }
 		}
 		const V = globalThis.RapierNotesVoice, said = _rapierRecorderVoiceLines(d);
 		if (d.fresh) {
 			d.request ||= 'recording-' + crypto.randomUUID();
-			const text = said.length ? V.voiceNoteText({name: d.name, duration: d.duration}, said) : A.addRecordingLine('', {name: d.name, duration: d.duration});
-			d.wanted ||= said.length ? _rapierNotesModel().noteFileName(V.voiceTitle(said), Object.keys(_rapierNotes.index?.notes || {})) : d.note;
-			if (!d.file) d.file = await _rapierNotesWriteNew(text, d.wanted, {}, d.request);
+			const text = said.length ? V.voiceNoteText({path: d.path, duration: d.duration}, said, d.note) : A.addRecordingLine('', {path: d.path, duration: d.duration}, d.note);
+			if (!d.file) d.file = await _rapierNotesWriteNew(text, d.note, d.folder ? {files: d.folder} : {}, d.request);
 			_rapierNotesAdmit(d.file, text); d.linked = true;
+			if (d.entry) { await _rapierNotesStore.acknowledgeRecording(d.entry, d.file); d.entry = null; d.acknowledged = true; }
+			if (said.length) d.file = await _rapierRecorderNameNote(d.file, V.voiceTitle(said));
 			R.dialog.close(); await _rapierNotesOpenNote(d.file);
 			if (_rapierNotes.current !== d.file) words = 'Recording kept in ' + String(d.file).replace(/\.md$/i, '');
 		} else {
+			const note = _rapierNotes.current;
 			await _rapierRecorderEdit(d.owner, text => {
-				if (d.stamps) text = A.bindRecordingStamps(text, d.stamps, d.name);
-				if (A.recordingsOf(text).some(r => r.name === d.name)) { d.linked = true; return text; }
-				d.linked = true; text = A.addRecordingLine(text, {name: d.name, duration: d.duration});
-				return said.length ? _rapierRecorderWordsBeneath(text, d.name, said) : text;
+				if (d.stamps) text = A.bindRecordingStamps(text, d.stamps, d.path, note);
+				if (_rapierNotesRecordingsIn(text, note).some(r => r.path === d.path)) { d.linked = true; return text; }
+				d.linked = true; text = A.addRecordingLine(text, {path: d.path, duration: d.duration}, note);
+				return said.length ? _rapierRecorderWordsBeneath(text, d.path, said, note) : text;
 			});
 		}
-		if (d.entry) await _rapierNotesStore.acknowledgeRecording(d.entry, d.fresh ? d.file : null);
-		else await _rapierRecorderDropSession(d, {abandon: true});
+		if (d.entry) await _rapierNotesStore.acknowledgeRecording(d.entry, null);
+		else if (!d.acknowledged) await _rapierRecorderDropSession(d, {abandon: true});
 		_rapierRecorderWordsGone(d); _rapierRecorderFinish(); _rapierRecorderSay(words);
 	} catch (error) {
-		if (d.name && !d.entry && typeof _rapierNotesSyncUi !== 'undefined') _rapierNotesSyncUi.changed('saved');
+		if (d.path && !d.entry && typeof _rapierNotesSyncUi !== 'undefined') _rapierNotesSyncUi.changed('saved');
 		d.phase = 'review'; console.error(error); d.fault = 'Couldn’t save. The recording is still here.';
-		if (d.linked && !d.fresh && _rapierRecorderOwner() === d.owner) d.linked = A.recordingsOf(_rapierSourceText()).some(r => r.name === d.name);
+		if (d.linked && !d.fresh && _rapierRecorderOwner() === d.owner) d.linked = _rapierNotesRecordingsIn(_rapierSourceText(), _rapierNotes.current).some(r => r.path === d.path);
 		_rapierRecorderRender(); if (R.dialog && !R.dialog.open) R.dialog.showModal(); showToast(d.fault, 'error');
 	}
 }
@@ -631,8 +633,8 @@ async function _rapierRecorderDiscard() {
 	_rapierRecorderRelease(R.review);
 	d.phase = 'saving'; _rapierRecorderRender();
 	try {
-		if (d.entry) { const recovered = await _rapierNotesStore.openRecording(d.entry); await recovered.abandon(); d.entry = null; d.name = ''; }
-		else { if (d.name) await _rapierNotesStore.removeAudio(d.name); await _rapierRecorderDropSession(d, {abandon: true}); }
+		if (d.entry) { const recovered = await _rapierNotesStore.openRecording(d.entry); await recovered.abandon(); d.entry = null; d.path = ''; }
+		else { if (d.path) await _rapierNotesStore.discardFile(d.path); await _rapierRecorderDropSession(d, {abandon: true}); }
 		_rapierRecorderWordsGone(d);
 		_rapierRecorderFinish();
 	}
@@ -643,7 +645,7 @@ async function _rapierRecorderSaveFile() {
 	if (!d) return;
 	try {
 		const blob = await _rapierRecorderReviewBytes(d);
-		await _rapierRecorderDownload(blob, d.entry?.name || d.name || A.recordingName('Recording.md', [], blob?.type));
+		await _rapierRecorderDownload(blob, (d.path && _rapierRecorderLeaf(d.path)) || A.recordingName('Recording.md', [], blob?.type));
 	} catch (error) { showToast('Couldn’t save the recording.', 'error', null, error); }
 }
 async function _rapierRecorderDownload(blob, name) {
@@ -687,11 +689,21 @@ function _rapierRecorderView(label, source, duration = null, key = '') {
 	return view;
 }
 function _rapierRecorderKeyOf(href) {
-	const A = _rapierRecorderModel(), clean = String(href || '').split('#')[0], name = A?.recordingFromHref(clean);
-	if (name) return {key: 'audio/' + name, name, source: () => _rapierNotesStore.readAudio(name)};
-	const T = globalThis.RapierNotesAttachments, file = T?.attachmentFromHref(clean);
-	if (file && T.attachmentKind(file) === 'Audio') return {key: 'attachments/' + file, name: file, source: () => _rapierNotesStore.readAttachment(file)};
-	return null;
+	const path = _rapierNotesFileAt(String(href || '').split('#')[0], _rapierNotes.current);
+	if (!path || !globalThis.RapierNotesNoteFiles.isRecordingFile(path) && globalThis.RapierNotesAttachments.attachmentKind(path) !== 'Audio') return null;
+	return {key: path, name: _rapierRecorderLeaf(path), source: () => _rapierNotesStore.readFile(path)};
+}
+const _rapierRecorderLeaf = path => path.slice(path.lastIndexOf('/') + 1);
+async function _rapierRecorderNameNote(file, title) {
+	const state = _rapierNotes, store = _rapierNotesStore, wanted = _rapierNotesModel().noteFileName(title, Object.keys(state.index.notes));
+	try {
+		const text = await store.read(file), renamed = await store.folder.rename({file, id: state.index.notes[file].id, expectedDigest: await globalThis.RapierNotesIntegrity.sha256(new TextEncoder().encode(text)), wanted});
+		_rapierNotesTake(renamed);
+		for (const name of [file, renamed.file]) { state.texts.delete(name); state.titles.delete(name); if (typeof _rapierNotesLibraryTouch === 'function') _rapierNotesLibraryTouch(name, name === file); }
+		_rapierNotesHold(renamed.file, renamed.selfText ?? await store.read(renamed.file));
+		void _rapierNotesSeeFiles();
+		return renamed.file;
+	} catch (error) { console.warn('[rapier] voice note name', error); return file; }
 }
 async function _rapierRecorderLoad(view) {
 	if (view.key) return _rapierRecorderSoundFor(view);
@@ -719,7 +731,7 @@ async function _rapierRecorderSoundFor(view) {
 		return s.audio || await s.loading;
 	}
 	_rapierRecorderSoundClose();
-	const s = R.sound = {key: view.key, name: view.name || view.key.replace(/^[^/]*\//, ''), label: view.label, file: view.file || _rapierNotes.current || '', duration: view.duration, source: view.source, audio: null, url: '', blob: null, loading: null, kept: true};
+	const s = R.sound = {key: view.key, name: view.name || _rapierRecorderLeaf(view.key), label: view.label, file: view.file || _rapierNotes.current || '', duration: view.duration, source: view.source, audio: null, url: '', blob: null, loading: null, kept: true};
 	s.loading = (async () => {
 		const native = globalThis.RapierPlatform?.media?.createAudio;
 		let audio;
@@ -784,7 +796,7 @@ function _rapierRecorderStampNow(view) {
 	const seconds = Math.floor(audio?.currentTime || 0), words = A.durationWords(seconds);
 	const node = getSelection()?.focusNode, host = node && (node.nodeType === 1 ? node : node.parentElement)?.closest('.block-edit');
 	if (!host?.isContentEditable || !_rapierRecorderOwner()) { showToast('Tap where the time goes, then tap the time.', 'info'); return; }
-	const href = (view.key.startsWith('audio/') ? A.recordingHref(s?.name || view.name) : globalThis.RapierNotesAttachments.attachmentHref(s?.name || view.name)) + '#t=' + seconds;
+	const href = globalThis.RapierNotesNoteFiles.fileHref(_rapierNotes.current, view.key) + '#t=' + seconds;
 	if (typeof _rangeInsertHTML === 'function' && !host.closest('.block-wrapper--source-edit')) { _rangeInsertHTML('<a href="' + href.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '">' + words + '</a>'); document.execCommand('insertText', false, ' '); }
 	else document.execCommand('insertText', false, '[' + words + '](' + href + ') ');
 }
@@ -866,7 +878,7 @@ async function _rapierRecorderLinkNow() {
 	R.linkAt = null;
 	if (!s) return;
 	if (!place) { _rapierRecorderStampNow({key: s.key, name: s.name}); return; }
-	const A = _rapierRecorderModel(), href = (s.key.startsWith('audio/') ? A.recordingHref(s.name) : globalThis.RapierNotesAttachments.attachmentHref(s.name)) + '#t=' + seconds;
+	const A = _rapierRecorderModel(), href = globalThis.RapierNotesNoteFiles.fileHref(_rapierNotes.current, s.key) + '#t=' + seconds;
 	try {
 		await _rapierRecorderEdit(place.owner, text => {
 			if (text !== place.source) throw new Error('The note changed before the link was added. Tap where it goes and try again.');
@@ -907,7 +919,7 @@ function _rapierRecorderQuiet(except) {
 	if (R.review && R.review !== except) R.review.audio?.pause();
 }
 function _rapierRecorderCardButton(button, file, take) {
-	const s = _rapierRecorder.sound, playing = !!s && s.key === 'audio/' + take.name && (!s.file || s.file === file) && !!s.audio && !s.audio.paused && !s.audio.ended;
+	const s = _rapierRecorder.sound, playing = !!s && s.key === take.path && (!s.file || s.file === file) && !!s.audio && !s.audio.paused && !s.audio.ended;
 	button.dataset.label = take.label; button.dataset.playing = String(playing);
 	button.replaceChildren(_rapierNotesIcon(RAPIER_RECORDER_GLYPHS[playing ? 'pause' : 'play']));
 	button.setAttribute('aria-label', (playing ? 'Pause ' : 'Play ') + take.label);
@@ -915,17 +927,17 @@ function _rapierRecorderCardButton(button, file, take) {
 function _rapierRecorderCardPaint() {
 	for (const button of document.querySelectorAll('.rapier-notes-card [data-notes-play]')) {
 		const file = button.closest('.rapier-notes-card')?.dataset.notesFile;
-		if (file) _rapierRecorderCardButton(button, file, {name: button.dataset.notesPlay, label: button.dataset.label || button.dataset.notesPlay});
+		if (file) _rapierRecorderCardButton(button, file, {path: button.dataset.notesPlay, label: button.dataset.label || button.dataset.notesPlay});
 	}
 }
-function _rapierRecorderCardToggle(file, name) {
+function _rapierRecorderCardToggle(file, path) {
 	const R = _rapierRecorder;
-	if (R.card && (R.card.file !== file || R.card.name !== name)) _rapierRecorderCardClose();
+	if (R.card && (R.card.file !== file || R.card.key !== path)) _rapierRecorderCardClose();
 	if (!R.card) {
-		const take = _rapierNotesRecordings(file).find(row => row.name === name);
+		const take = _rapierNotesRecordings(file).find(row => row.path === path);
 		if (!take) return;
-		R.card = _rapierRecorderView(take.label, () => _rapierNotesStore.readAudio(name), take.duration, 'audio/' + name);
-		Object.assign(R.card, {file, name});
+		R.card = _rapierRecorderView(take.label, () => _rapierNotesStore.readFile(path), take.duration, path);
+		Object.assign(R.card, {file, name: take.name});
 	}
 	void _rapierRecorderToggle(R.card);
 }
@@ -934,7 +946,7 @@ function _rapierRecorderCardClose() {
 	if (!view) return;
 	R.card = null; _rapierRecorderDrop(view); _rapierRecorderCardPaint();
 }
-function _rapierRecorderShelfView(name, seconds) { const view = Object.assign(_rapierRecorderView(name, () => _rapierNotesStore.readAudio(name), seconds, 'audio/' + name), {name}); _rapierRecorderDeck(view); _rapierRecorderShelfWatch(view); _rapierRecorder.shelf.add(view); return view; }
+function _rapierRecorderShelfView(path, seconds) { const name = _rapierRecorderLeaf(path), view = Object.assign(_rapierRecorderView(name, () => _rapierNotesStore.readFile(path), seconds, path), {name}); _rapierRecorderDeck(view); _rapierRecorderShelfWatch(view); _rapierRecorder.shelf.add(view); return view; }
 function _rapierRecorderShelfClose() { const R = _rapierRecorder; for (const view of R.shelf) _rapierRecorderDrop(view); R.shelf.clear(); }
 async function _rapierRecorderToggle(view) {
 	try {
@@ -1080,9 +1092,8 @@ function _rapierRecorderSaid() {
 	R.saidBlock?.classList.remove('rapier-recording-said-now');
 	R.saidBlock = block; block?.classList.add('rapier-recording-said-now');
 }
-function _rapierRecorderFileView(name, label, rows = null) {
-	const R = _rapierRecorder, k = _rapierRecorderKeyOf(globalThis.RapierNotesAttachments.attachmentHref(name));
-	if (!k) return null;
+function _rapierRecorderFileView(path, label, rows = null) {
+	const R = _rapierRecorder, name = _rapierRecorderLeaf(path), k = {key: path, source: () => _rapierNotesStore.readFile(path)};
 	const view = Object.assign(_rapierRecorderView(label || name, k.source, null, k.key), {name, file: _rapierNotes.current || ''});
 	const box = _rapierNotesEl('span', 'rapier-recording-file'); box.append(_rapierRecorderDeck(view, rows));
 	R.attached.add(view); _rapierRecorderShelfWatch(view);
@@ -1152,8 +1163,8 @@ async function _rapierRecorderDelete(p) {
 }
 function _rapierRecorderLoneBlock(block) {
 	const A = _rapierRecorderModel(), raw = String(block?.raw || '').trim();
-	if (!A || !raw.includes('audio') || !_rapierRecorderOwner()) return false;
-	try { const rows = A.recordingsOf(raw); return rows.length === 1 && rows[0].raw === raw; } catch (_) { return false; }
+	if (!A || !raw.includes('](') || !_rapierRecorderOwner()) return false;
+	try { const rows = _rapierNotesRecordingsIn(raw, _rapierNotes.current); return rows.length === 1 && rows[0].raw === raw; } catch (_) { return false; }
 }
 function _rapierRecorderInit() {
 	const R = _rapierRecorder, host = document.getElementById('editor-blocks');
@@ -1173,18 +1184,18 @@ function _rapierRecorderScan() {
 	R.observer?.disconnect();
 	try {
 		if (!_rapierRecorderOwner()) { _rapierRecorderClosePlayers(); return; }
-		const rows = A.recordingsOf(_rapierSourceText()), byName = new Map(), seen = new Set(), loose = new Map();
-		for (const row of rows) { if (!byName.has(row.name)) byName.set(row.name, []); byName.get(row.name).push(row); }
-		for (const [link, p] of R.players) if (!link.isConnected) { R.players.delete(link); if (!loose.has(p.name)) loose.set(p.name, []); loose.get(p.name).push(p); }
+		const note = _rapierNotes.current, rows = _rapierNotesRecordingsIn(_rapierSourceText(), note), byPath = new Map(), seen = new Set(), loose = new Map();
+		for (const row of rows) { if (!byPath.has(row.path)) byPath.set(row.path, []); byPath.get(row.path).push(row); }
+		for (const [link, p] of R.players) if (!link.isConnected) { R.players.delete(link); if (!loose.has(p.key)) loose.set(p.key, []); loose.get(p.key).push(p); }
 		for (const link of host.querySelectorAll('.block-wrapper:not(.block-wrapper--editing) > .block-read a[href]')) {
-			const name = A.recordingFromHref(link.getAttribute('href')), candidates = byName.get(name);
+			const href = link.getAttribute('href'), path = href.includes('#') ? null : _rapierNotesFileAt(href, note), candidates = byPath.get(path);
 			if (!candidates?.length) continue;
-			const row = candidates.shift(); let p = R.players.get(link);
-			if (p && p.row.name !== name) { _rapierRecorderDrop(p); R.players.delete(link); p = null; }
-			if (!p && loose.get(name)?.length) { p = loose.get(name).shift(); p.link = link; link.classList.add('rapier-recording-link'); link.after(p.ui); R.players.set(link, p); }
+			const row = candidates.shift(), name = row.name; let p = R.players.get(link);
+			if (p && p.row.path !== path) { _rapierRecorderDrop(p); R.players.delete(link); p = null; }
+			if (!p && loose.get(path)?.length) { p = loose.get(path).shift(); p.link = link; link.classList.add('rapier-recording-link'); link.after(p.ui); R.players.set(link, p); }
 			if (!p) {
 				const ui = _rapierNotesEl('span', 'rapier-recording-row'); ui.contentEditable = 'false'; ui.dataset.recordingName = name;
-				p = Object.assign(_rapierRecorderView(row.label || 'the recording', () => _rapierNotesStore.readAudio(name), row.duration, 'audio/' + name), {row, link, ui, name, file: _rapierNotes.current || ''});
+				p = Object.assign(_rapierRecorderView(row.label || 'the recording', () => _rapierNotesStore.readFile(path), row.duration, path), {row, link, ui, name, file: _rapierNotes.current || ''});
 				const I = RAPIER_NOTES_ICONS;
 				_rapierRecorderDeck(p, () => [
 					['Save', I.page, async () => { try { const file = p.blob || await p.source(); if (file) await _rapierRecorderDownload(file.type ? file : new Blob([file], {type: _rapierRecorderModel().audioMime('', p.row.name)}), p.row.name); } catch (error) { showToast('Couldn’t save the recording.', 'error', null, error); } }],
@@ -1250,7 +1261,7 @@ async function _rapierRecorderTranscribe(p) {
 		});
 		if (job.cancelled) return;
 		if (!words.length) { showToast('No words recognized.', 'info'); return; }
-		R.transcript = {owner, name: p.row.name, raw: p.row.raw, line: p.row.line, words: words.map(line => line.text).join(' '), lines: words};
+		R.transcript = {owner, note: _rapierNotes.current, path: p.row.path, raw: p.row.raw, line: p.row.line, words: words.map(line => line.text).join(' '), lines: words};
 		await _rapierRecorderKeepTranscript();
 	} catch (error) { if (!job.cancelled) showToast('Couldn’t transcribe.', 'error', null, error); }
 	finally { job.cleanup?.(); if (R.speech === job) R.speech = null; }
@@ -1260,11 +1271,11 @@ async function _rapierRecorderKeepTranscript() {
 	if (!draft) return;
 	try {
 		await _rapierRecorderEdit(draft.owner, text => {
-			const matches = _rapierRecorderModel().recordingsOf(text).filter(r => r.name === draft.name && r.raw === draft.raw);
+			const matches = _rapierNotesRecordingsIn(text, draft.note).filter(r => r.path === draft.path && r.raw === draft.raw);
 			const row = matches.length === 1 ? matches[0] : matches.find(r => r.line === draft.line);
 			if (!row) throw new Error('The recording link changed. The recognized words are still here; restore the link and retry.');
 			const I = globalThis.RapierNotesImport, A = _rapierRecorderModel();
-			const words = draft.lines?.length ? draft.lines.map(line => '[' + A.durationWords(line.at) + '](' + A.recordingHref(draft.name) + '#t=' + line.at + ') ' + I.literalBlock(line.text)).join('\n\n') : I.literalBlock(draft.words);
+			const words = draft.lines?.length ? draft.lines.map(line => '[' + A.durationWords(line.at) + '](' + globalThis.RapierNotesNoteFiles.fileHref(draft.note, draft.path) + '#t=' + line.at + ') ' + I.literalBlock(line.text)).join('\n\n') : I.literalBlock(draft.words);
 			const end = text.indexOf('\n', row.end), at = end < 0 ? text.length : end;
 			const addition = '\n\n' + words + '\n';
 			if (text.slice(at, at + addition.length) === addition) return text;
@@ -1334,26 +1345,28 @@ async function _rapierRecorderOfferKeep(offer, row) {
 		const entry = await recovered.finish();
 		Object.assign(offer, entry);
 		let file = entry.note && state.index?.notes?.[entry.note] ? entry.note : null, assigned = null;
-		const line = {name: entry.name, duration: entry.duration}, said = _rapierRecorderWordsLoad(offer.id), V = globalThis.RapierNotesVoice;
+		const line = {path: entry.path, duration: entry.duration}, said = _rapierRecorderWordsLoad(offer.id), V = globalThis.RapierNotesVoice;
 		if (file) {
 			if (state.current === file) await _rapierNotesFlush();
 			const text = (await _rapierNotesTexts([file])).get(file);
 			if (text == null) throw new Error('The note could not be read. The recording is kept; try again.');
-			const bound = A.bindRecordingStamps(text, 'rapier-recording-' + entry.stampId, entry.name);
-			const next = A.recordingsOf(bound).some(r => r.name === entry.name) ? bound
-				: said.length ? _rapierRecorderWordsBeneath(A.addRecordingLine(bound, line), entry.name, said) : A.addRecordingLine(bound, line);
+			const bound = A.bindRecordingStamps(text, 'rapier-recording-' + entry.stampId, entry.path, file);
+			const next = _rapierNotesRecordingsIn(bound, file).some(r => r.path === entry.path) ? bound
+				: said.length ? _rapierRecorderWordsBeneath(A.addRecordingLine(bound, line, file), entry.path, said, file) : A.addRecordingLine(bound, line, file);
 			if (next !== text) {
 				if (state.current === file) { if (!await _rapierNotesApplyText(next, 'notes.recording', 'Recording', {settle: true})) throw new Error('The note changed while the recording was being added. The recording is kept; try again.'); await _rapierNotesFlush(); }
 				else await _rapierNotesSave(file, next);
 				_rapierNotesHold(file, next); if (typeof _rapierNotesLibraryTouch === 'function') _rapierNotesLibraryTouch(file);
 			}
 		} else {
-			const text = said.length ? V.voiceNoteText(line, said) : A.addRecordingLine('', line);
-			const wanted = said.length ? M.noteFileName(V.voiceTitle(said), Object.keys(state.index?.notes || {})) : M.isMarkdownNote(entry.originalNote) ? entry.originalNote : 'Recording.md';
-			file = assigned = await _rapierNotesWriteNew(text, wanted);
+			const wanted = M.isMarkdownNote(entry.originalNote) ? entry.originalNote : 'Recording.md';
+			const text = said.length ? V.voiceNoteText(line, said, wanted) : A.addRecordingLine('', line, wanted);
+			file = assigned = await _rapierNotesWriteNew(text, wanted, entry.folder ? {files: entry.folder} : {});
 			_rapierNotesAdmit(file, text);
 		}
-		await store.acknowledgeRecording(entry, assigned); _rapierRecorderWordsDrop(offer.id);
+		await store.acknowledgeRecording(entry, assigned);
+		if (assigned && said.length) file = await _rapierRecorderNameNote(assigned, V.voiceTitle(said));
+		_rapierRecorderWordsDrop(offer.id);
 		_rapierRecorderOfferDone(offer, row); _rapierNotesRender();
 		_rapierRecorderSay('Recording kept in ' + String(file).replace(/\.md$/i, ''));
 	} catch (error) {
@@ -1387,4 +1400,4 @@ async function _rapierRecorderOfferDiscard(offer, row) {
 }
 window.addEventListener('beforeunload', e => { const R = _rapierRecorder; if (R.transcript || R.draft && !['idle', 'requesting'].includes(R.draft.phase)) { e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('pagehide', e => { _rapierRecorderStop(); _rapierRecorderClosePlayers(); if (!e.persisted) _rapierRecorderSoundClose(); });
-Object.defineProperty(globalThis, 'rapierRecordingFacts', {configurable: true, get: () => ({phase: _rapierRecorder.draft?.phase || 'closed', recorderState: _rapierRecorder.draft?.recorder?.state ?? null, name: _rapierRecorder.draft?.name || '', duration: _rapierRecorder.draft?.duration ?? null, bitrate: _rapierRecorder.draft?.bitrate ?? null, bytes: _rapierRecorder.draft?.blob?.size ?? _rapierRecorder.draft?.entry?.size ?? 0, streaming: !!(_rapierRecorder.draft?.session || _rapierRecorder.draft?.entry), saved: _rapierRecorder.draft?.saved ?? 0, level: _rapierRecorder.draft?.meter?.level ?? null, levelPeak: _rapierRecorder.draft?.meter?.peak ?? null, custody: _rapierRecorder.draft?.custody || '', entry: _rapierRecorder.draft?.entry ? {name: _rapierRecorder.draft.entry.name, state: _rapierRecorder.draft.entry.state, size: _rapierRecorder.draft.entry.size} : null, offers: (_rapierNotes.recordingOffers || []).length, recovery: !!_rapierRecorder.offers?.open, players: [..._rapierRecorder.players.values()].map(p => ({name: p.row.name, duration: p.row.duration, playing: !!p.audio && !p.audio.paused, ended: !!p.audio?.ended, at: p.audio?.currentTime ?? 0, url: p.url})), review: _rapierRecorder.review ? {playing: !!_rapierRecorder.review.audio && !_rapierRecorder.review.audio.paused && !_rapierRecorder.review.audio.ended, at: _rapierRecorder.review.audio?.currentTime ?? 0, duration: _rapierRecorder.review.duration} : null, card: _rapierRecorder.card ? {file: _rapierRecorder.card.file, name: _rapierRecorder.card.name, playing: !!_rapierRecorder.card.audio && !_rapierRecorder.card.audio.paused && !_rapierRecorder.card.audio.ended, at: _rapierRecorder.card.audio?.currentTime ?? 0} : null, localSpeech: !!_rapierRecorderLocalSpeech(), transcriptPending: !!_rapierRecorder.transcript, now: _rapierRecorder.sound ? {key: _rapierRecorder.sound.key, file: _rapierRecorder.sound.file, playing: !!_rapierRecorder.sound.audio && !_rapierRecorder.sound.audio.paused && !_rapierRecorder.sound.audio.ended, at: _rapierRecorder.sound.audio?.currentTime ?? 0, rate: _rapierRecorder.sound.audio?.playbackRate ?? null, url: _rapierRecorder.sound.url, bar: !!_rapierRecorder.bar && !_rapierRecorder.bar.el.hidden} : null})});
+Object.defineProperty(globalThis, 'rapierRecordingFacts', {configurable: true, get: () => ({phase: _rapierRecorder.draft?.phase || 'closed', recorderState: _rapierRecorder.draft?.recorder?.state ?? null, name: _rapierRecorder.draft?.path ? _rapierRecorderLeaf(_rapierRecorder.draft.path) : '', duration: _rapierRecorder.draft?.duration ?? null, bitrate: _rapierRecorder.draft?.bitrate ?? null, bytes: _rapierRecorder.draft?.blob?.size ?? _rapierRecorder.draft?.entry?.size ?? 0, streaming: !!(_rapierRecorder.draft?.session || _rapierRecorder.draft?.entry), saved: _rapierRecorder.draft?.saved ?? 0, level: _rapierRecorder.draft?.meter?.level ?? null, levelPeak: _rapierRecorder.draft?.meter?.peak ?? null, custody: _rapierRecorder.draft?.custody || '', entry: _rapierRecorder.draft?.entry ? {name: _rapierRecorder.draft.entry.name, state: _rapierRecorder.draft.entry.state, size: _rapierRecorder.draft.entry.size} : null, offers: (_rapierNotes.recordingOffers || []).length, recovery: !!_rapierRecorder.offers?.open, players: [..._rapierRecorder.players.values()].map(p => ({name: p.row.name, duration: p.row.duration, playing: !!p.audio && !p.audio.paused, ended: !!p.audio?.ended, at: p.audio?.currentTime ?? 0, url: p.url})), review: _rapierRecorder.review ? {playing: !!_rapierRecorder.review.audio && !_rapierRecorder.review.audio.paused && !_rapierRecorder.review.audio.ended, at: _rapierRecorder.review.audio?.currentTime ?? 0, duration: _rapierRecorder.review.duration} : null, card: _rapierRecorder.card ? {file: _rapierRecorder.card.file, name: _rapierRecorder.card.name, playing: !!_rapierRecorder.card.audio && !_rapierRecorder.card.audio.paused && !_rapierRecorder.card.audio.ended, at: _rapierRecorder.card.audio?.currentTime ?? 0} : null, localSpeech: !!_rapierRecorderLocalSpeech(), transcriptPending: !!_rapierRecorder.transcript, now: _rapierRecorder.sound ? {key: _rapierRecorder.sound.key, file: _rapierRecorder.sound.file, playing: !!_rapierRecorder.sound.audio && !_rapierRecorder.sound.audio.paused && !_rapierRecorder.sound.audio.ended, at: _rapierRecorder.sound.audio?.currentTime ?? 0, rate: _rapierRecorder.sound.audio?.playbackRate ?? null, url: _rapierRecorder.sound.url, bar: !!_rapierRecorder.bar && !_rapierRecorder.bar.el.hidden} : null})});

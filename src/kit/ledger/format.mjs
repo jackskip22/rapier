@@ -805,6 +805,11 @@ export function syncDrawingLedgerRecipe(ledger, recipe, options = {}) {
   return next;
 }
 
+function stateNow(state) {
+  const value = typeof state?.now === 'function' ? state.now() : null;
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
 function ensureStateRuntime(state) {
   if (!state || typeof state !== 'object') return null;
   let rt = drawingStateRuntime.get(state);
@@ -946,7 +951,7 @@ function rebuildLedgerFromBranch(state, rt, branchEntries, cursorIndex, afterRec
   for (let i = 0; i < branchEntries.length; i++) {
     const entry = branchEntries[i];
     const id = entry.act?.id || ('draw:' + (state.session || 1) + ':' + (++rt.seq));
-    if (!entry.act) entry.act = {id, actor: {kind: 'human', id: 'local'}, createdAt: state.now(), operation: 'drawing.change'};
+    if (!entry.act) entry.act = {id, actor: {kind: 'human', id: 'local'}, createdAt: stateNow(state), operation: 'drawing.change'};
     const cp = rt.checkpointsById.get(id);
     const afterT = i + 1 === activeCount && activeCount === branchEntries.length ? currentText : (cp?.afterText ?? currentText);
     const splices = fastStringSplice(text, afterT);
@@ -1290,7 +1295,7 @@ export function drawingPushSnapshot(state, snapshot, amend = false, restoreFn = 
     snapshot.act = {
       id: 'draw:' + (state.session || 1) + ':' + (state.historyActSequence = (state.historyActSequence || 0) + 1),
       actor: {kind: 'human', id: 'local'},
-      createdAt: state.now(),
+      createdAt: stateNow(state),
       operation: 'drawing.change',
     };
   }
@@ -1327,7 +1332,7 @@ export function drawingSealSnapshot(state, before, entry, afterRecipe, explicitB
   let id = entry.act?.id || (entry.agent?.transactionId ? 'agent:' + entry.agent.transactionId + ':' + (++rt.seq) : 'draw:' + (state.session || 1) + ':' + (++rt.seq));
   while (state.ledger.records.some(r => r.transaction.id === id)) id = id + ':' + (++rt.seq);
   if (entry.act) entry.act = {...entry.act, id};
-  else if (!entry.agent) entry.act = {id, actor: {kind: 'human', id: 'local'}, createdAt: state.now(), operation: 'drawing.change'};
+  else if (!entry.agent) entry.act = {id, actor: {kind: 'human', id: 'local'}, createdAt: stateNow(state), operation: 'drawing.change'};
   const drawing = drawingPayloadFromDelta(entry, {resources: rt.resources});
   const op = entry.act?.operation && entry.act.operation !== 'drawing.change'
     ? entry.act.operation
@@ -1357,7 +1362,7 @@ export function drawingSealSnapshot(state, before, entry, afterRecipe, explicitB
       parent: state.ledger.records.at(-1)?.transaction.id ?? null,
       reverts: null,
       reapplies: null,
-      createdAt: Number.isSafeInteger(entry.act?.createdAt) ? entry.act.createdAt : state.now(),
+      createdAt: Number.isSafeInteger(entry.act?.createdAt) ? entry.act.createdAt : stateNow(state),
       ...(entry.act?.turnId ? {turnId: entry.act.turnId} : {}),
       ...(entry.act?.turnLabel ? {turnLabel: entry.act.turnLabel} : {}),
     },
@@ -1373,8 +1378,8 @@ export function drawingSealSnapshot(state, before, entry, afterRecipe, explicitB
     const activeIds = navBefore.branch.slice(0, navBefore.cursor);
     const keepIds = activeIds.slice(activeIds.length - 59);
     const keptEntries = keepIds.map(aid => rt.entriesById.get(aid)).filter(Boolean);
-    if (!keptEntries.at(-1)?.act) keptEntries.at(-1).act = {id: keepIds.at(-1), actor: {kind: 'human', id: 'local'}, createdAt: state.now(), operation: 'drawing.change'};
-    if (!entry.act) entry.act = {id, actor, createdAt: state.now(), operation: op};
+    if (!keptEntries.at(-1)?.act) keptEntries.at(-1).act = {id: keepIds.at(-1), actor: {kind: 'human', id: 'local'}, createdAt: stateNow(state), operation: 'drawing.change'};
+    if (!entry.act) entry.act = {id, actor, createdAt: stateNow(state), operation: op};
     keptEntries.push(entry);
     rt.trimBase += (activeIds.length - keepIds.length);
     rebuildLedgerFromBranch(state, rt, keptEntries, keptEntries.length, afterRecipe, false);
@@ -1426,7 +1431,7 @@ export function drawingCoalesceFrom(state, topEntry, entry, afterRecipe) {
   const firstReplaced = active[at + 1];
   const firstId = firstReplaced?._ledgerActId || firstReplaced?.act?.id;
   const id = entry.act?.id || firstId || ('draw:' + (state.session || 1) + ':' + (++rt.seq));
-  entry.act = {...(entry.act || firstReplaced?.act || {actor: {kind: 'human', id: 'local'}, createdAt: state.now(), operation: 'drawing.change'}), id};
+  entry.act = {...(entry.act || firstReplaced?.act || {actor: {kind: 'human', id: 'local'}, createdAt: stateNow(state), operation: 'drawing.change'}), id};
   if (firstId && rt.checkpointsById.has(firstId)) {
     const firstCp = rt.checkpointsById.get(firstId);
     const afterText = canonicalDrawingText(afterRecipe, rt.resources);
@@ -1542,7 +1547,7 @@ export function drawingNavigate(state, redo = false, currentHistoryRecipeFn = nu
       parent: state.ledger.records.at(-1)?.transaction.id ?? null,
       reverts: redo ? null : targetId,
       reapplies: redo ? targetId : null,
-      createdAt: state.now(),
+      createdAt: stateNow(state),
     },
   };
   const nextLedger = exportLedger({

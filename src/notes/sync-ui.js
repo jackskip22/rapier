@@ -269,6 +269,15 @@ const _rapierNotesSyncUi = (() => {
 		[['locked', 'taken', 'changed', 'destination', 'area', 'head', 'head_changed', 'batch_pending', 'pending', 'waiting', 'retired', 'never_dispatched', 'dependencies', 'outbox', 'acknowledgment', 'attention', 'revision', 'receipt', 'batch_receipt', 'disk', 'file', 'missing', 'retire', 'delete', 'notes_media_replaced'], 'sync could not finish that step. try syncing again. your notes are safe here.'],
 		[['config', 'client', 'secret', 'bytes', 'random', 'refresh', 'token', 'unsupported', 'discovery', 'issuer', 'credential', 'installation', 'time', 'replay', 'hash', 'repository', 'relay', 'bucket'], 'sync could not finish with these settings. check your sync settings or sign in again. your notes are safe here.'],
 	].flatMap(([codes, words]) => codes.map(code => [code, words])));
+	const firstTry = (id, code) => {
+		const dav = id === 'webdav';
+		if (navigator.onLine === false) return PLAIN.get('offline');
+		if (code === 'auth') return dav ? 'wrong user name or app password.' : 'wrong access key or secret.';
+		if (['network', 'fetch', 'offline', 'dns', 'timeout'].includes(code)) return 'could not reach that address.';
+		if (dav && code === 'collection') return 'no folder at that address.';
+		if (!dav && code === 'bucket') return 'no bucket with that name.';
+		return '';
+	};
 	const HELD_REASONS = new Set(['auth', 'permission', 'quota', 'too_large', 'clock', 'rate', 'server', 'unconfirmed', 'missing_root', 'newer', 'browser_blocked', 'reply_unreadable', 'cookies_blocked']);
 	let newerFolderBlocked = false;
 	const isWholeFolderNewer = run => Array.isArray(run?.attention) && run.attention.some(row => row?.reason === 'newer' && !row.name);
@@ -416,7 +425,7 @@ const _rapierNotesSyncUi = (() => {
 		return initializing;
 	}
 	async function flush(leaving = false) {
-		const stamp = await _rapierNotesFlush();
+		const stamp = await _rapierNotesFlush({sync: true});
 		if (leaving) {
 			if (['memory', 'fault'].includes(await _rapierNotesStorageKind())) throw Object.assign(new Error('this browser cannot hold your notes during sign-in. back up your notes first.'), {code: 'storage_transient'});
 			if (!(_rapierNotes.current && (_rapierNotes.current === rapier.document.filename || _rapierNotes.current.slice(_rapierNotes.current.lastIndexOf('/') + 1) === rapier.document.filename)) && _rapierIsDirty()) throw Object.assign(new Error('save the document you are editing before you sign in.'), {code: 'dirty_doc'});
@@ -533,16 +542,16 @@ const _rapierNotesSyncUi = (() => {
 		const paths = new Set(heldFiles);
 		try {
 			const text = (await api()?.readSyncState?.(_rapierNotesStore.folder))?.plain?.replica?.text;
-			if (text) for (const name of Object.keys(JSON.parse(text).holds || {})) if (/^(attachments|audio)\//.test(name)) paths.add(name);
+			if (text) for (const name of Object.keys(JSON.parse(text).holds || {})) if (globalThis.RapierNotesNoteFiles.isFilePath(name)) paths.add(name);
 		} catch (_) {}
 		if (!paths.size) return [];
 		const refs = await _rapierNotesStore.fileReferences(), out = [];
 		for (const path of paths) {
-			const [dir, name] = path.split('/'), rows = (dir === 'audio' ? refs.recordings : refs.attachments).get(name)?.live || [];
+			const rows = refs.files.get(path)?.live || [];
 			for (const {file} of rows) {
 				const id = _rapierNotes.index?.notes[file]?.id;
 				if (!id) continue;
-				try { out.push({choice: await own.mediaChoice({file, id, path}), name, note: _rapierNotes.titles?.get(file) || file.replace(/\.md$/i, '')}); }
+				try { out.push({choice: await own.mediaChoice({file, id, path}), name: path.slice(path.lastIndexOf('/') + 1), note: _rapierNotes.titles?.get(file) || file.replace(/\.md$/i, '')}); }
 				catch (error) { if (error?.code !== 'media_stale') throw error; }
 			}
 		}
@@ -970,7 +979,7 @@ const _rapierNotesSyncUi = (() => {
 			}
 			read[name] = el;
 		}
-		const typed = () => Object.fromEntries(Object.entries(read).map(([name, el]) => [name, el.value]));
+		const typed = () => { for (const el of Object.values(read)) if (el.type === 'password') keySecret = el.value; return Object.fromEntries(Object.entries(read).map(([name, el]) => [name, el.value])); };
 		return {values: () => {
 				const values = typed();
 				if (id === 'webdav') {
@@ -1067,7 +1076,7 @@ const _rapierNotesSyncUi = (() => {
 					const replaceFields = keyFields(id);
 					choice('save storage settings', '', async () => {
 						const ticket = epoch;
-						const next = replaceFields.values(); replaceFields.clear();
+						const next = replaceFields.values();
 						await flush(); await drainLocalHandoffs(ticket);
 						if (!admitProvider(id)) return;
 						const run = await keySession.replaceSettings({settings: next});
@@ -1108,10 +1117,13 @@ const _rapierNotesSyncUi = (() => {
 		keyRemember();
 		choice('Sync', '', async () => {
 			const ticket = epoch;
-			const settings = fields.values(); fields.clear();
+			const settings = fields.values();
 			await flush(); active(ticket);
 			if (!admitProvider(id)) return;
-			const run = await keySession.connect({provider: id, place: place.value, settings, onProgress: reportUploadProgress});
+			const run = await keySession.connect({provider: id, place: place.value, settings, onProgress: reportUploadProgress}).catch(error => {
+				const words = firstTry(id, error?.code);
+				throw words ? Object.assign(new Error(words, {cause: error}), {code: 'gate'}) : error;
+			});
 			keyState = await keySession.status(); keyDraft = {}; keySecret = ''; await readSaved(); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle();
 			if (visible) message = runWords(run);
 		}, {key: 'plain-connect', provider: id});
@@ -1267,7 +1279,7 @@ const _rapierNotesSyncUi = (() => {
 		try {
 			const replica = JSON.parse(text);
 			return !!(replica && (replica.last === 'waiting' || Object.keys(replica.pending || {}).length || (replica.moves || []).length ||
-				Object.entries(replica.files || {}).some(([name, id]) => replica.base?.[name]?.hash !== id) ||
+				Object.entries(replica.files || {}).some(([name, id]) => name !== '.rapier-cards.json' && replica.base?.[name]?.hash !== id) ||
 				Object.keys(replica.base || {}).some(name => !replica.files?.[name])));
 		} catch (_) { return false; }
 	};
@@ -1641,10 +1653,10 @@ const _rapierNotesSyncUi = (() => {
 		}
 		try {
 			const own = context?.params?.toString() || '';
-			if (own && api()?.isShareReturn?.(own, localStorage)) {
+			if (own && api()?.isShareReturn?.(own, sessionStorage)) {
 				history.replaceState(null, '', _rapierBootPathAndQuery());
 				const reg = api().OTHER_SYNC.onedrive;
-				void api().finishShareConsent({search: own, storage: localStorage, clientId: reg.clientId, redirectUri: reg.redirectUri}).then(result => {
+				void api().finishShareConsent({search: own, storage: sessionStorage, clientId: reg.clientId, redirectUri: reg.redirectUri}).then(result => {
 					const channel = new BroadcastChannel(api().SHARE_CHANNEL); channel.postMessage(result); channel.close();
 					try { window.close(); } catch (_) {}
 				});
@@ -1753,7 +1765,7 @@ const _rapierNotesSyncUi = (() => {
 		try { if (!sessionStorage.getItem('rapier:github:return' + RapierStorage.scope)) return; } catch (_) { return; }
 		consume({params: new URLSearchParams(), hash: ''});
 	});
-	void booted.then(() => { if (platformId() === 'web') return wake(); }).catch(() => {});
+	void booted.then(() => { if (platformId() === 'web') return wake().then(sayRemovalOwed); }).catch(() => {});
 	async function keptOwner() {
 		await readSaved();
 		const provider = plainKept?.provider;
@@ -1785,14 +1797,19 @@ const _rapierNotesSyncUi = (() => {
 			now: Date.now(),
 		});
 	}
+	async function choiceOwner() {
+		if (!_rapierNotesIsLocked()) return keptOwner();
+		const folder = _rapierNotesStore.folder;
+		return {conflicts: () => api().plainConflicts(folder), resolve: choice => api().writePlainNote({folder, ...choice, choice})};
+	}
 	async function noteConflicts(file) {
-		const own = await keptOwner();
+		const own = await choiceOwner();
 		await refreshLocalCards();
 		return typeof own?.conflicts === 'function' ? (await own.conflicts()).filter(row => row.file === file) : [];
 	}
 	async function keepVersion(row, variant) {
 		const ticket = epoch;
-		const own = await keptOwner();
+		const own = await choiceOwner();
 		if (typeof own?.resolve !== 'function') throw Object.assign(new Error('this note changed. read both versions again before choosing.'), {code: 'merge_stale'});
 		const stamp = await flush();
 		const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -1901,6 +1918,14 @@ const _rapierNotesSyncUi = (() => {
 		})().catch(() => {}).finally(() => { waking = null; wearBox(); });
 		return waking;
 	}
+	async function sayRemovalOwed() {
+		const seen = await api().createRememberedDevice({storage: api().createDeviceStorage({scope: RapierStorage.scope})}).read('');
+		if (!seen.service || !signsIn(seen.service)) return;
+		await _rapierNotesReady(); await _rapierNotesStore.kind();
+		const own = providerOwner(seen.service); await own.inspect();
+		if (/account settings/.test(own.status().notice)) showToast(own.status().notice, 'info');
+		await own.pause();
+	}
 	async function cloudflareSignatureTarget() {
 		if (globalThis.__rapierSignatureCloudflareTarget) {
 			return typeof globalThis.__rapierSignatureCloudflareTarget === 'function'
@@ -1978,7 +2003,7 @@ const _rapierNotesSyncUi = (() => {
 		if (!ask || !api()) return null;
 		const reg = api().OTHER_SYNC.onedrive, popup = window.open('about:blank', '_blank', 'popup,width=520,height=720');
 		if (!popup) return {blocked: true};
-		const {url} = await api().beginShareConsent({clientId: reg.clientId, redirectUri: reg.redirectUri, storage: localStorage});
+		const {url} = await api().beginShareConsent({clientId: reg.clientId, redirectUri: reg.redirectUri, storage: popup.sessionStorage});
 		popup.location.href = url;
 		const result = await new Promise(resolve => {
 			const channel = new BroadcastChannel(api().SHARE_CHANNEL);

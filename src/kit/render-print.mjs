@@ -7,6 +7,7 @@ import {applyPrintCapitals} from './print-capitals.mjs';
 import {stripOneTerminator as _rapierWillStripOneTerminator} from '../agent/will.mjs';
 import {quotedWillSpan} from '../spec/md-marks.mjs';
 import {PDF_SOURCE_DIGEST, pdfSourceDigest} from './pdf-source-digest.mjs';
+import {needFrameYield, pause, yieldToFrame} from './render-work.mjs';
 const RAPIER_WILL_SENTINEL_MARK = '⁣';
 // SPDX-License-Identifier: MIT
 function createPrintRenderer(runtime) {
@@ -227,7 +228,7 @@ function sliceTallDrawings(main, pageHeight) {
 	}
 }
 
-async function _rapierWritePrintPdf({root, css, fontCss = '', canonical, bom = false, filename, title, settings, templatePage = null}, {capture, signal, current, maxBytes = 8 * 1024 * 1024, film, ink} = {}) {
+async function _rapierWritePrintPdf({root, css, fontCss = '', canonical, bom = false, filename, title, settings, templatePage = null}, {capture, signal, current, maxBytes = 8 * 1024 * 1024, film, ink, work = null} = {}) {
 	const refuse = code => { throw Object.assign(new Error(code), {code}); };
 	const spoken = error => {
 		const code = error?.code || error?.message, words = REFUSALS[code];
@@ -246,6 +247,7 @@ async function _rapierWritePrintPdf({root, css, fontCss = '', canonical, bom = f
 	const bodyHeight = Math.floor((height - margins.top - margins.bottom) * 4 / 3);
 	if (bodyWidth < 1 || bodyHeight < 1) refuse('pdf_page_geometry_invalid');
 	const tiled = bodyWidth > CAPTURE_EDGE || bodyHeight > CAPTURE_EDGE || bodyWidth * bodyHeight > CAPTURE_PIXELS;
+	if (work && needFrameYield(1.5)) await pause(work);
 	const frame = document.createElement('iframe');
 	let vectors, backdrop = null, nativeGlyphs, filmSession, typography;
 	const omitted = [];
@@ -291,153 +293,346 @@ async function _rapierWritePrintPdf({root, css, fontCss = '', canonical, bom = f
 		const surface = into.createElement('div'), strip = into.createElement('div');
 		surface.style.cssText = `width:${bodyWidth}px;height:${bodyHeight}px;overflow:hidden;position:relative;background:#fff`;
 		strip.style.cssText = `width:${bodyWidth}px;height:${bodyHeight}px;position:relative`;
-		strip.append(root); surface.append(strip); into.body.append(surface);
+		if (work && needFrameYield(1.5)) await pause(work);
 		const main = root.querySelector('main');
 		if (!main) refuse('pdf_render_unavailable');
 		if (templatePage) for (const image of main.querySelectorAll('img')) if (image.getAttribute('src') === templatePage.url) (image.closest('p,figure') || image).remove();
 		main.setAttribute('data-md-theme', 'light');
-		for (const details of main.querySelectorAll('details')) details.open = true;
-		main.getBoundingClientRect();
-		if (fontCss) await step(waitForFonts(main, {fontCss, css, settings}));
-		await step(into.fonts.ready);
-		for (const image of main.querySelectorAll('img')) {
-			image.loading = 'eager';
-			try { await step(image.decode()); }
-			catch (error) {
-				if (error?.name !== 'EncodingError') throw error;
-				const source = image.getAttribute('src') || '';
-				omitted.push(source.startsWith('data:') ? image.getAttribute('alt') || 'a picture' : source.slice(0, 120));
-				const holder = image.closest('p,figure');
-				image.remove();
-				if (holder && !holder.textContent.trim() && !holder.querySelector('img,svg,math,table,pre')) holder.remove();
-			}
+		let detailsCount = 0;
+		for (const details of main.querySelectorAll('details')) {
+			if (work && (++detailsCount & 31) === 0 && needFrameYield(2.5)) await pause(work);
+			details.open = true;
 		}
-		sliceTallDrawings(main, bodyHeight);
-		wrapMasks(main);
-		check();
-		for (const node of [main, ...main.querySelectorAll('*')]) {
-			const style = into.defaultView.getComputedStyle(node);
-			if (!node.closest('.rapier-will-carrier') && ['absolute', 'fixed'].includes(style.position) && /^rect\(/.test(style.clip)) {
-				const box = style.clip.slice(5, -1).trim().split(/[,\s]+/).map(Number.parseFloat);
-				if (box.length === 4 && box.every(Number.isFinite) && (box[1] <= box[3] || box[2] <= box[0])) {
-					node.style.setProperty('display', 'none', 'important'); continue;
+		const decodeImages = async () => {
+			let decodedCount = 0;
+			for (const image of main.querySelectorAll('img')) {
+				if (work && (++decodedCount & 3) === 0 && needFrameYield(2.5)) await pause(work);
+				image.loading = 'eager';
+				try { await step(image.decode()); }
+				catch (error) {
+					if (error?.name !== 'EncodingError') throw error;
+					const source = image.getAttribute('src') || '';
+					omitted.push(source.startsWith('data:') ? image.getAttribute('alt') || 'a picture' : source.slice(0, 120));
+					const holder = image.closest('p,figure');
+					image.remove();
+					if (holder && !holder.textContent.trim() && !holder.querySelector('img,svg,math,table,pre')) holder.remove();
 				}
 			}
-			for (const name of ['break-before', 'break-after', 'break-inside']) {
-				const value = style.getPropertyValue(name);
-				if (value.includes('page')) node.style.setProperty(name, value.replace('page', 'column'), 'important');
+		};
+		let topChildren = Array.from(main.children);
+		const useWindowedLayout = !!(work && !tiled && topChildren.length > 96);
+		let precomputedWords = '';
+		if (useWindowedLayout) {
+			if (fontCss) await step(waitForFonts(main, {fontCss, css, settings, work, targetDoc: into}));
+			await decodeImages();
+			if (work && needFrameYield(2)) await pause(work);
+			topChildren = Array.from(main.children);
+			const wordSet = new Set(['0123456789.-']);
+			for (let i = 0; i < topChildren.length; i++) {
+				if ((i & 15) === 15 && needFrameYield(2.5)) await pause(work);
+				const txt = topChildren[i].textContent || '';
+				for (const w of txt.split(/\s+/)) if (w) wordSet.add(w);
 			}
+			precomputedWords = [...wordSet].join(' ');
+			let removed = 0;
+			while (main.lastChild) {
+				main.removeChild(main.lastChild);
+				if ((++removed & 15) === 0 && needFrameYield(2.5)) await pause(work);
+			}
+			into.adoptNode(root);
+			for (let i = 0; i < topChildren.length; i++) {
+				into.adoptNode(topChildren[i]);
+				if ((i & 7) === 7 && needFrameYield(2.5)) await pause(work);
+			}
+			strip.append(root); surface.append(strip); into.body.append(surface);
+			main.getBoundingClientRect();
+			await step(into.fonts.ready);
+		} else {
+			strip.append(root); surface.append(strip); into.body.append(surface);
+			main.getBoundingClientRect();
+			if (fontCss) await step(waitForFonts(main, {fontCss, css, settings, work}));
+			await step(into.fonts.ready);
+			await decodeImages();
 		}
+		if (typeof film !== 'function') refuse('pdf_render_unavailable');
 		for (const [name, value] of Object.entries({width: bodyWidth + 'px', height: bodyHeight + 'px',
 			'max-width': 'none', 'min-height': '0', padding: '0', margin: '0', overflow: 'visible',
-			'column-width': bodyWidth + 'px', 'column-gap': '0', 'column-count': 'auto', 'column-fill': 'auto', background: 'none'}))
+			'column-width': bodyWidth + 'px', 'column-gap': '0', 'column-count': 'auto', 'column-fill': 'auto', 'overflow-wrap': 'break-word', background: 'none'}))
 			main.style.setProperty(name, value, 'important');
-		globalThis.RapierMath?.fit(main);
-		applyPrintCapitals(main);
-		typography = printTypography(main, globalThis.RapierArtifactLayoutDependencies);
-		typography?.apply(main, {all: true});
-		ink?.(main);
-		const count = Math.max(1, Math.ceil((main.scrollWidth - 1) / bodyWidth));
-		if (!Number.isSafeInteger(count)) refuse('pdf_page_geometry_invalid');
 		const customFonts = pdfFontSources(fontCss), customFamilies = new Set(customFonts.map(face => face.family.toLowerCase()));
-		const glyphOptions = {width: bodyWidth, check,
+		const glyphOptions = {width: bodyWidth, check, work,
 			prepareFont: globalThis.RapierExportFonts?.preparePdfFont && ((bytes, text, style, face) =>
-				globalThis.RapierExportFonts.preparePdfFont(bytes, text, style, face, {subset: globalThis.RapierFontSubsetPlugin?.subset})),
+				globalThis.RapierExportFonts.preparePdfFont(bytes, text, style, face, {subset: globalThis.RapierFontSubsetPlugin?.subset, work})),
 			systemFonts: globalThis.RapierExportFonts?.systemPdfFonts,
 			maskFont: globalThis.RapierExportFonts?.maskPdfFont,
 			faces: [...customFonts, ...(globalThis.RapierDocxFonts?.DOCX_FONTS || []).filter(face => !customFamilies.has(face.family.toLowerCase())),
 				...pdfFontSources(css).filter(face => !customFamilies.has(face.family.toLowerCase()))]};
 		const collectPdfGlyphs = runtime.collectPdfGlyphs || globalThis.RapierExportFonts.collectPdfGlyphs;
-		nativeGlyphs = await collectPdfGlyphs(main, glyphOptions);
-		const textPages = await _rapierPrintTextPages(main, bodyWidth, count, check, undefined, nativeGlyphs.nodes, nativeGlyphs.markers);
-		const linkPages = _rapierPrintLinkPages(main, bodyWidth, bodyHeight, count);
-		vectors = await collectPdfVectors(main, {width: bodyWidth, height: bodyHeight, count, capture, signal, current, check, maxBytes, underlay: true,
-			sanitizeSvg: globalThis.RapierImageAssets?.sanitizeSvgText,
-            collectText: root => collectPdfGlyphs(root, {...glyphOptions, origin: main.getBoundingClientRect()})});
-        for (const {root, original, text} of vectors.textRoots) {
-            const held = await _rapierPrintTextPages(root, bodyWidth, count, check, main.getBoundingClientRect(), text?.nodes);
-            nativeGlyphs.painted.push(...(text?.painted || []));
-            for (const [page, runs] of held.entries()) {
-                const at = textPages[page].findIndex(run => run.imageRoot === original);
-                if (at >= 0) textPages[page].splice(at, 1, ...runs); else textPages[page].push(...runs);
-            }
-        }
-		const text = textPages.flatMap(page => page.map(run => run.text));
-		const glyphs = new Set();
-		for (const line of text) for (const character of line) {
-			glyphs.add(character);
-			if (glyphs.size > 65000) refuse('pdf_text_glyph_limit');
-		}
-		const font = _rapierPrintWillFont(text, 500);
-		strip.style.width = count * bodyWidth + 'px';
-		strip.style.transform = 'none';
-		if (typeof film !== 'function') refuse('pdf_render_unavailable');
-		const underlay = vectors.pages.some(items => items.some(drawing => drawing.under));
-		if (underlay) surface.style.setProperty('background', 'transparent');
-		let pendingFilm = null, abandonFilm = false;
-		const trackedFilm = Promise.resolve(film({root: surface, signal, current, frame: {width: count * bodyWidth, height: bodyHeight}})).then(session => {
-			if (abandonFilm) session?.close?.();
-			else pendingFilm = session;
-			return session;
-		});
-		try {
-			filmSession = await step(trackedFilm);
-			pendingFilm = null;
-		} catch (error) {
-			abandonFilm = true;
-			pendingFilm?.close?.();
-			pendingFilm = null;
-			throw error;
-		}
-		let share = Math.max(1, Math.min(Math.floor(CAPTURE_EDGE / bodyWidth), Math.floor(CAPTURE_PIXELS / (bodyWidth * bodyHeight))));
-		const pages = [];
 		let imageBytes = 0;
-		const deflate = async bytes => {
-			const packed = new Uint8Array(await step(new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()));
-			imageBytes += packed.byteLength;
-			if (imageBytes > maxBytes) refuse('export_too_large');
-			return packed;
-		};
-		const pack = async (rgb, alpha = null) => pages.push({rgb: await deflate(rgb), ...(alpha && {alpha: await deflate(alpha)})});
-		const tileWidth = Math.min(bodyWidth, CAPTURE_EDGE), tileHeight = Math.min(bodyHeight, CAPTURE_EDGE, Math.floor(CAPTURE_PIXELS / tileWidth));
-		for (let index = 0; tiled && index < count; index++) {
-			const tiles = [];
-			for (let y = 0; y < bodyHeight; y += tileHeight) for (let x = 0; x < bodyWidth; x += tileWidth) {
-				check();
-				const width = Math.min(tileWidth, bodyWidth - x), height = Math.min(tileHeight, bodyHeight - y);
-				const shot = await step(filmSession.raster({x: index * bodyWidth + x, y, width, height}, {transparent: underlay}));
-				if (shot?.width !== width || shot?.height !== height || !(shot.rgb instanceof Uint8Array) || underlay && !(shot.alpha instanceof Uint8Array)) refuse('pdf_render_unavailable');
-				await pack(shot.rgb, shot.alpha);
-				shot.rgb = shot.alpha = null;
-				tiles.push({...pages.pop(), x, y, width, height});
+		const deflateBatch = async list => {
+			if (work && typeof globalThis._rapierExportWorkerCall === 'function') {
+				const copies = list.map(b => b.byteOffset === 0 && b.byteLength === b.buffer.byteLength ? b : new Uint8Array(b));
+				const res = await step(globalThis._rapierExportWorkerCall('deflate', {buffers: copies}, copies.map(b => b.buffer), work));
+				for (const packed of res.buffers) {
+					imageBytes += packed.byteLength;
+					if (imageBytes > maxBytes) refuse('export_too_large');
+				}
+				return res.buffers;
 			}
-			pages.push({tiles});
-		}
-		for (let first = 0; !tiled && first < count;) {
-			check();
-			const span = Math.min(share, count - first);
-			try {
-				const shot = await step(filmSession.raster({x: first * bodyWidth, y: 0, width: span * bodyWidth, height: bodyHeight}, {transparent: underlay}));
-				if (shot?.width !== span * bodyWidth || shot?.height !== bodyHeight || !(shot.rgb instanceof Uint8Array) || underlay && !(shot.alpha instanceof Uint8Array)) refuse('pdf_render_unavailable');
-				if (span === 1) await pack(shot.rgb, shot.alpha);
-				else {
-					const row = bodyWidth * 3;
-					for (let offset = 0; offset < span; offset++) {
-						const rgb = new Uint8Array(bodyWidth * bodyHeight * 3), alpha = shot.alpha ? new Uint8Array(bodyWidth * bodyHeight) : null;
-						for (let y = 0; y < bodyHeight; y++) {
-							const from = (y * shot.width + offset * bodyWidth) * 3;
-							rgb.set(shot.rgb.subarray(from, from + row), y * row);
-							if (alpha) alpha.set(shot.alpha.subarray(y * shot.width + offset * bodyWidth, y * shot.width + (offset + 1) * bodyWidth), y * bodyWidth);
-						}
-						await pack(rgb, alpha);
+			const out = [];
+			for (const b of list) {
+				const packed = new Uint8Array(await step(new Response(new Blob([b]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()));
+				imageBytes += packed.byteLength;
+				if (imageBytes > maxBytes) refuse('export_too_large');
+				out.push(packed);
+			}
+			return out;
+		};
+		const packPair = async (targetPages, rgb, alpha = null) => {
+			const packed = await deflateBatch(alpha ? [rgb, alpha] : [rgb]);
+			targetPages.push({rgb: packed[0], ...(alpha && {alpha: packed[1]})});
+		};
+		const prepareDomConstraints = async () => {
+			let n = 0;
+			for (const node of [main, ...main.querySelectorAll('*')]) {
+				if (work && (++n & 7) === 0 && needFrameYield(2.5)) await pause(work);
+				const style = into.defaultView.getComputedStyle(node);
+				if (!node.closest('.rapier-will-carrier') && ['absolute', 'fixed'].includes(style.position) && /^rect\(/.test(style.clip)) {
+					const box = style.clip.slice(5, -1).trim().split(/[,\s]+/).map(Number.parseFloat);
+					if (box.length === 4 && box.every(Number.isFinite) && (box[1] <= box[3] || box[2] <= box[0])) {
+						node.style.setProperty('display', 'none', 'important'); continue;
 					}
 				}
-				shot.rgb = shot.alpha = null;
-			} catch (error) {
-				if (error?.code === 'visual_too_large' && span > 1) { share = Math.ceil(span / 2); continue; }
-				throw error;
+				for (const name of ['break-before', 'break-after', 'break-inside']) {
+					const value = style.getPropertyValue(name);
+					if (value.includes('page')) node.style.setProperty(name, value.replace('page', 'column'), 'important');
+				}
 			}
-			first += span;
+		};
+		const fitMath = async () => {
+			if (!globalThis.RapierMath?.fit) return;
+			const wraps = Array.from(main.querySelectorAll('.math-display-wrap'));
+			if (wraps.length <= 4 || !work) { globalThis.RapierMath.fit(main); return; }
+			for (const wrap of wraps) {
+				if (needFrameYield(2.5)) await pause(work);
+				globalThis.RapierMath.fit(wrap.parentElement === main ? wrap : main);
+				if (wrap.parentElement !== main) break;
+			}
+		};
+		const captureStripPages = async (winCount, underlay, targetPages) => {
+			strip.style.width = winCount * bodyWidth + 'px';
+			strip.style.transform = 'none';
+			if (underlay) surface.style.setProperty('background', 'transparent');
+			else surface.style.setProperty('background', '#fff');
+			let pendingFilm = null, abandonFilm = false, localFilm = null;
+			const trackedFilm = Promise.resolve(film({root: surface, signal, current, frame: {width: winCount * bodyWidth, height: bodyHeight}})).then(session => {
+				if (abandonFilm) session?.close?.();
+				else pendingFilm = session;
+				return session;
+			});
+			try {
+				localFilm = await step(trackedFilm);
+				pendingFilm = null;
+				let share = Math.max(1, Math.min(useWindowedLayout ? 2 : Infinity, Math.floor(CAPTURE_EDGE / bodyWidth), Math.floor(CAPTURE_PIXELS / (bodyWidth * bodyHeight))));
+				const tileWidth = Math.min(bodyWidth, CAPTURE_EDGE), tileHeight = Math.min(bodyHeight, CAPTURE_EDGE, Math.floor(CAPTURE_PIXELS / tileWidth));
+				for (let index = 0; tiled && index < winCount; index++) {
+					const tiles = [];
+					for (let y = 0; y < bodyHeight; y += tileHeight) for (let x = 0; x < bodyWidth; x += tileWidth) {
+						check();
+						if (work && needFrameYield(2.5)) await pause(work);
+						const w = Math.min(tileWidth, bodyWidth - x), h = Math.min(tileHeight, bodyHeight - y);
+						const shot = await step(localFilm.raster({x: index * bodyWidth + x, y, width: w, height: h}, {transparent: underlay}));
+						if (shot?.width !== w || shot?.height !== h || !(shot.rgb instanceof Uint8Array) || underlay && !(shot.alpha instanceof Uint8Array)) refuse('pdf_render_unavailable');
+						await packPair(targetPages, shot.rgb, shot.alpha);
+						shot.rgb = shot.alpha = null;
+						tiles.push({...targetPages.pop(), x, y, width: w, height: h});
+					}
+					targetPages.push({tiles});
+				}
+				for (let first = 0; !tiled && first < winCount;) {
+					check();
+					if (work && needFrameYield(2.5)) await pause(work);
+					const span = Math.min(share, winCount - first);
+					try {
+						const shot = await step(localFilm.raster({x: first * bodyWidth, y: 0, width: span * bodyWidth, height: bodyHeight}, {transparent: underlay}));
+						if (shot?.width !== span * bodyWidth || shot?.height !== bodyHeight || !(shot.rgb instanceof Uint8Array) || underlay && !(shot.alpha instanceof Uint8Array)) refuse('pdf_render_unavailable');
+						if (span === 1) await packPair(targetPages, shot.rgb, shot.alpha);
+						else {
+							const row = bodyWidth * 3, batchBuffers = [], hasAlpha = !!shot.alpha;
+							for (let offset = 0; offset < span; offset++) {
+								if (work && needFrameYield(2.5)) await pause(work);
+								const rgb = new Uint8Array(bodyWidth * bodyHeight * 3), alpha = hasAlpha ? new Uint8Array(bodyWidth * bodyHeight) : null;
+								for (let y = 0; y < bodyHeight; y++) {
+									const from = (y * shot.width + offset * bodyWidth) * 3;
+									rgb.set(shot.rgb.subarray(from, from + row), y * row);
+									if (alpha) alpha.set(shot.alpha.subarray(y * shot.width + offset * bodyWidth, y * shot.width + (offset + 1) * bodyWidth), y * bodyWidth);
+								}
+								batchBuffers.push(rgb);
+								if (alpha) batchBuffers.push(alpha);
+							}
+							const deflated = await deflateBatch(batchBuffers);
+							for (let offset = 0, bi = 0; offset < span; offset++) {
+								const rgb = deflated[bi++], alpha = hasAlpha ? deflated[bi++] : null;
+								targetPages.push({rgb, ...(alpha && {alpha})});
+							}
+						}
+						shot.rgb = shot.alpha = null;
+					} catch (error) {
+						if (error?.code === 'visual_too_large' && span > 1) { share = Math.ceil(span / 2); continue; }
+						throw error;
+					}
+					first += span;
+				}
+			} catch (error) {
+				abandonFilm = true;
+				pendingFilm?.close?.();
+				pendingFilm = null;
+				throw error;
+			} finally {
+				localFilm?.close?.();
+			}
+		};
+
+		const pages = [], textPages = [], linkPages = [], vectorPages = [], paintedAll = [];
+		let count = 0;
+
+		if (!useWindowedLayout) {
+			sliceTallDrawings(main, bodyHeight);
+			wrapMasks(main);
+			check();
+			await prepareDomConstraints();
+			await fitMath();
+			if (work && needFrameYield(4)) await pause(work);
+			applyPrintCapitals(main);
+			typography = printTypography(main, globalThis.RapierArtifactLayoutDependencies);
+			typography?.apply(main, {all: true});
+			ink?.(main);
+			count = Math.max(1, Math.ceil((main.scrollWidth - 1) / bodyWidth));
+			if (!Number.isSafeInteger(count)) refuse('pdf_page_geometry_invalid');
+			nativeGlyphs = await collectPdfGlyphs(main, glyphOptions);
+			const tp = await _rapierPrintTextPages(main, bodyWidth, count, check, undefined, nativeGlyphs.nodes, nativeGlyphs.markers, work);
+			const lp = _rapierPrintLinkPages(main, bodyWidth, bodyHeight, count);
+			vectors = await collectPdfVectors(main, {width: bodyWidth, height: bodyHeight, count, capture, signal, current, check, maxBytes, underlay: true, work,
+				sanitizeSvg: globalThis.RapierImageAssets?.sanitizeSvgText,
+				collectText: r => collectPdfGlyphs(r, {...glyphOptions, origin: main.getBoundingClientRect()})});
+			for (const {root: textRoot, original, text: vText} of vectors.textRoots) {
+				const held = await _rapierPrintTextPages(textRoot, bodyWidth, count, check, main.getBoundingClientRect(), vText?.nodes, null, work);
+				nativeGlyphs.painted.push(...(vText?.painted || []));
+				for (const [page, runs] of held.entries()) {
+					const at = tp[page].findIndex(run => run.imageRoot === original);
+					if (at >= 0) tp[page].splice(at, 1, ...runs); else tp[page].push(...runs);
+				}
+			}
+			textPages.push(...tp);
+			linkPages.push(...lp);
+			vectorPages.push(...vectors.pages);
+			paintedAll.push(...nativeGlyphs.painted);
+			const underlay = vectors.pages.some(items => items.some(drawing => drawing.under));
+			await captureStripPages(count, underlay, pages);
+		} else {
+			const sharedGlyphs = {fontCache: new Map(), prepared: new Map(), matches: new Map(), systemChoices: new Map(), localFonts: null, shapingText: precomputedWords};
+			const windows = [];
+			let bucket = [], chars = 0;
+			const mustKeepWithNext = (el, next) => {
+				if (!next) return false;
+				if (/^H[1-6]$/.test(el.tagName)) return true;
+				if (el.classList.contains('rapier-will-carrier') || next.classList.contains('rapier-will-carrier')) return true;
+				if (el.classList.contains('rapier-wrap-picture') || el.querySelector?.('.rapier-wrap-picture')) return true;
+				if (next.classList.contains('rapier-table-caption') || next.classList.contains('rapier-figure-caption')) return true;
+				return false;
+			};
+			for (let i = 0; i < topChildren.length; i++) {
+				const el = topChildren[i], next = topChildren[i + 1];
+				bucket.push(el);
+				chars += el.textContent?.length || 0;
+				if ((bucket.length >= 32 || chars >= 10000) && !mustKeepWithNext(el, next)) {
+					windows.push(bucket);
+					bucket = [];
+					chars = 0;
+				}
+			}
+			if (bucket.length) windows.push(bucket);
+			main.replaceChildren();
+			const anchorPositions = new Map(), deferredHashLinks = [];
+			for (let wi = 0; wi < windows.length; wi++) {
+				await pause(work, .25 + .6 * wi / windows.length);
+				if (needFrameYield(0.5)) await yieldToFrame();
+				main.replaceChildren(...windows[wi]);
+				void main.clientWidth;
+				if (into.fonts?.status === 'loading') await step(into.fonts.ready);
+				if (needFrameYield(2)) await pause(work);
+				sliceTallDrawings(main, bodyHeight);
+				wrapMasks(main);
+				check();
+				await prepareDomConstraints();
+				await fitMath();
+				if (needFrameYield(2)) await pause(work);
+				applyPrintCapitals(main);
+				const winTypography = printTypography(main, globalThis.RapierArtifactLayoutDependencies);
+				winTypography?.apply(main, {all: true});
+				ink?.(main);
+				const winCount = Math.max(1, Math.ceil((main.scrollWidth - 1) / bodyWidth));
+				if (!Number.isSafeInteger(winCount)) refuse('pdf_page_geometry_invalid');
+				const origin = main.getBoundingClientRect();
+				for (const idNode of main.querySelectorAll('[id]')) {
+					if (!idNode.id) continue;
+					const box = idNode.getBoundingClientRect(), localPage = Math.floor((box.left - origin.left + .01) / bodyWidth);
+					if (localPage >= 0 && localPage < winCount) {
+						anchorPositions.set(idNode.id, {page: count + localPage, x: box.left - origin.left - localPage * bodyWidth, y: box.top - origin.top});
+					}
+				}
+				const winGlyphOpts = {...glyphOptions, shared: sharedGlyphs};
+				const winGlyphs = await collectPdfGlyphs(main, winGlyphOpts);
+				const winText = await _rapierPrintTextPages(main, bodyWidth, winCount, check, origin, winGlyphs.nodes, winGlyphs.markers, work);
+				const winLinks = Array.from({length: winCount}, () => []);
+				for (const anchor of main.querySelectorAll('a[href]')) {
+					const href = anchor.getAttribute('href');
+					if (!href || /^(?:javascript|vbscript|data):/i.test(href)) continue;
+					let hashId = null, target = null;
+					if (href.startsWith('#')) {
+						try { hashId = decodeURIComponent(href.slice(1)); } catch (_) { continue; }
+					} else target = {uri: encodeURI(href).replace(/%25([a-f0-9]{2})/gi, '%$1')};
+					for (const box of anchor.getClientRects()) {
+						if (!(box.width > 0 && box.height > 0)) continue;
+						const first = Math.max(0, Math.floor((box.left - origin.left + .01) / bodyWidth));
+						const last = Math.min(winCount - 1, Math.floor((box.right - origin.left - .01) / bodyWidth));
+						for (let lp = first; lp <= last; lp++) {
+							const x = Math.max(0, box.left - origin.left - lp * bodyWidth), y = Math.max(0, box.top - origin.top);
+							const right = Math.min(bodyWidth, box.right - origin.left - lp * bodyWidth), bottom = Math.min(bodyHeight, box.bottom - origin.top);
+							if (right > x && bottom > y) {
+								if (target) winLinks[lp].push({x, y, width: right - x, height: bottom - y, target});
+								else deferredHashLinks.push({page: count + lp, x, y, width: right - x, height: bottom - y, hashId});
+							}
+						}
+					}
+				}
+				const winVectors = await collectPdfVectors(main, {width: bodyWidth, height: bodyHeight, count: winCount, capture, signal, current, check, maxBytes, underlay: true, work,
+					sanitizeSvg: globalThis.RapierImageAssets?.sanitizeSvgText,
+					collectText: r => collectPdfGlyphs(r, {...winGlyphOpts, origin})});
+				for (const {root: textRoot, original, text: vText} of winVectors.textRoots) {
+					const held = await _rapierPrintTextPages(textRoot, bodyWidth, winCount, check, origin, vText?.nodes, null, work);
+					winGlyphs.painted.push(...(vText?.painted || []));
+					for (const [lp, runs] of held.entries()) {
+						const at = winText[lp].findIndex(run => run.imageRoot === original);
+						if (at >= 0) winText[lp].splice(at, 1, ...runs); else winText[lp].push(...runs);
+					}
+				}
+				const underlay = winVectors.pages.some(items => items.some(drawing => drawing.under));
+				await captureStripPages(winCount, underlay, pages);
+				winVectors.restore();
+				winGlyphs.restore();
+				winTypography?.retire(into);
+				textPages.push(...winText);
+				linkPages.push(...winLinks);
+				vectorPages.push(...winVectors.pages);
+				paintedAll.push(...winGlyphs.painted);
+				count += winCount;
+				main.replaceChildren();
+			}
+			for (const item of deferredHashLinks) {
+				const target = anchorPositions.get(item.hashId);
+				if (target) linkPages[item.page].push({x: item.x, y: item.y, width: item.width, height: item.height, target});
+			}
 		}
 		check();
 		if (templatePage) {
@@ -451,15 +646,104 @@ async function _rapierWritePrintPdf({root, css, fontCss = '', canonical, bom = f
 				sanitizeSvg: globalThis.RapierImageAssets?.sanitizeSvgText, pictures: true});
 			if (!backdrop.pages[0].length) refuse('pdf_template_border_unavailable');
 		}
-		const bytes = await writeRasterPdf({pages, textPages, linkPages, vectorPages: vectors.pages, canonical, bom, filename, title, font, width, height, margins, backdrop: backdrop?.pages[0] || null,
-			pixelWidth: bodyWidth, pixelHeight: bodyHeight, pageNumbers: settings?.pagestyle === 'plain', maxBytes, check});
+		let bytes;
+		if (work && typeof globalThis._rapierExportWorkerCall === 'function') {
+			const fontMap = new Map(), fonts = [];
+			const fontIdOf = f => {
+				if (!f) return null;
+				if (fontMap.has(f)) return fontMap.get(f);
+				const id = fonts.length;
+				fontMap.set(f, id);
+				fonts.push({
+					outline: f.outline || null,
+					cids: f.cids || null,
+					type3: !!f.type3,
+					units: f.units,
+					weight: f.weight,
+					italic: !!f.italic,
+					italicAngle: f.italicAngle || 0,
+					ascent: f.ascent,
+					descent: f.descent,
+					capHeight: f.capHeight,
+					bbox: f.bbox,
+					commands: f.commands || null,
+					bytes: f.bytes ? new Uint8Array(f.bytes) : null,
+					spaceGlyph: typeof f.glyph === 'function' ? f.glyph(32) : 0,
+					asset: {subset: !!f.asset?.subset, postscriptName: f.asset?.postscriptName || null, family: f.asset?.family || '', style: f.asset?.style || ''},
+				});
+				return id;
+			};
+			const nodeMap = new Map();
+			const nodeIdOf = n => {
+				let id = nodeMap.get(n);
+				if (!id) { id = nodeMap.size + 1; nodeMap.set(n, id); }
+				return id;
+			};
+			const imageMap = new Map(), sharedImages = [];
+			const serializeDrawings = list => (list || []).map(d => ({
+				x: d.x, clip: d.clip, ...(d.under && {under: true}),
+				sequence: d.sequence.map(piece => {
+					if (!piece.image) return piece;
+					let imageId = imageMap.get(piece.image);
+					if (imageId === undefined) {
+						imageId = sharedImages.length;
+						imageMap.set(piece.image, imageId);
+						sharedImages.push({width: piece.image.width, height: piece.image.height, rgb: new Uint8Array(piece.image.rgb), alpha: new Uint8Array(piece.image.alpha)});
+					}
+					return {x: piece.x, y: piece.y, width: piece.width, height: piece.height, imageId};
+				}),
+			}));
+			const serializedTextPages = [];
+			for (let pi = 0; pi < textPages.length; pi++) {
+				if (work && (pi & 3) === 0 && needFrameYield(2.5)) await pause(work);
+				serializedTextPages.push(textPages[pi].map(run => ({
+					text: run.text, x: run.x, y: run.y, width: run.width, height: run.height,
+					carrier: !!run.carrier, math: !!run.math, marker: !!run.marker,
+					tags: (run.tags || []).map(t => ({nodeId: nodeIdOf(t.node), role: t.role})),
+					parts: run.parts ? run.parts.map(part => ({
+						text: part.text, x: part.x, y: part.y, width: part.width, height: part.height,
+						baseline: part.baseline, size: part.size, rgba: part.rgba, skew: part.skew, scaleX: part.scaleX,
+						glyph: part.glyph, soft: !!part.soft, rtl: !!part.rtl,
+						fontId: fontIdOf(part.font),
+					})) : undefined,
+				})));
+			}
+			const serializedVectors = vectorPages.map(serializeDrawings);
+			const serializedBackdrop = backdrop?.pages?.[0] ? serializeDrawings(backdrop.pages[0]) : null;
+			const transfers = [];
+			for (const pg of pages) {
+				for (const tile of pg.tiles || [pg]) {
+					if (tile.rgb?.byteOffset === 0 && tile.rgb.byteLength === tile.rgb.buffer.byteLength) transfers.push(tile.rgb.buffer);
+					if (tile.alpha?.byteOffset === 0 && tile.alpha.byteLength === tile.alpha.buffer.byteLength) transfers.push(tile.alpha.buffer);
+				}
+			}
+			for (const f of fonts) if (f.bytes) transfers.push(f.bytes.buffer);
+			for (const im of sharedImages) transfers.push(im.rgb.buffer, im.alpha.buffer);
+			const out = await globalThis._rapierExportWorkerCall('pdf-write', {
+				pages, textPages: serializedTextPages, linkPages, vectorPages: serializedVectors, backdrop: serializedBackdrop,
+				fonts, sharedImages, bom, filename, title, width, height, margins,
+				pixelWidth: bodyWidth, pixelHeight: bodyHeight, pageNumbers: settings?.pagestyle === 'plain',
+				maxBytes, digestPlaceholder: PDF_SOURCE_DIGEST,
+			}, transfers, work, canonical);
+			bytes = out.bytes;
+		} else {
+			const text = textPages.flatMap(page => page.map(run => run.text));
+			const glyphs = new Set();
+			for (const line of text) for (const character of line) {
+				glyphs.add(character);
+				if (glyphs.size > 65000) refuse('pdf_text_glyph_limit');
+			}
+			const font = _rapierPrintWillFont(text, 500);
+			bytes = await writeRasterPdf({pages, textPages, linkPages, vectorPages, canonical, bom, filename, title, font, width, height, margins, backdrop: backdrop?.pages[0] || null,
+				pixelWidth: bodyWidth, pixelHeight: bodyHeight, pageNumbers: settings?.pagestyle === 'plain', maxBytes, check});
+		}
 		check();
-		return {bytes, pages: count, painted: nativeGlyphs.painted, omitted};
+		return {bytes, pages: count, painted: paintedAll, omitted};
 	} catch (error) { throw spoken(error); }
 	finally { filmSession?.close(); backdrop?.restore(); vectors?.restore(); nativeGlyphs?.restore(); typography?.retire(frame.contentDocument); signal?.removeEventListener('abort', abort); frame.remove(); }
 }
 
-async function _rapierPrintTextPages(main, pageWidth, count, check, origin = main.getBoundingClientRect(), nativeNodes = null, markerNodes = null) {
+async function _rapierPrintTextPages(main, pageWidth, count, check, origin = main.getBoundingClientRect(), nativeNodes = null, markerNodes = null, work = null) {
 	const into = main.ownerDocument;
 	const pages = Array.from({length: count}, () => []), walker = into.createTreeWalker(main, 5);
 	const markerMetrics = _rapierPrintWillMetrics(Array.from(main.querySelectorAll('.rapier-will-carrier'), node => node.textContent));
@@ -467,7 +751,7 @@ async function _rapierPrintTextPages(main, pageWidth, count, check, origin = mai
 	const range = into.createRange(), segmenter = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
 	let nodes = 0, operations = 0;
 	for (let node; (node = walker.nextNode());) {
-		if (++nodes % 128 === 0) { await new Promise(resolve => setTimeout(resolve, 0)); check(); }
+		if (work && (++nodes & 7) === 0 && needFrameYield(2.5)) { await pause(work); check(); }
 		const element = node.nodeType === 1 ? node : node.parentElement;
         if (node.nodeType === 1 && node.localName === 'img') {
             const rect = node.getBoundingClientRect(), page = Math.max(0, Math.min(count - 1, Math.floor((rect.left - origin.left + .01) / pageWidth)));
