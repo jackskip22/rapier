@@ -19,7 +19,7 @@ function fileWorker() {
  return createWorkerExecution({source, name: nativeWorkerName('rapier-notes-files')});
 }
 const errorRecord = error => ({name: String(error?.name || 'Error'), message: String(error?.message || error), ...(error?.code !== undefined ? {code: error.code} : {})});
-function workerPort(directory, createWorker) {
+function workerPort(directory, path, createWorker) {
  let worker, fault, sequence = 0; const pending = new Map();
  const finish = (id, error, value) => {
   const job = pending.get(id); if (!job) return;
@@ -48,22 +48,24 @@ function workerPort(directory, createWorker) {
   };
   return worker;
  };
- return async (operation, value = {}, {signal, onProgress} = {}) => {
-  checkByteAbort(signal); const port = open(), dir = await directory();
+ const send = async (operation, value = {}, {signal, onProgress} = {}) => {
+  checkByteAbort(signal); const port = open(); await directory();
   if (fault) throw fault; checkByteAbort(signal);
   return new Promise((resolve, reject) => {
    const id = ++sequence, cancel = () => { try { port.postMessage({id, operation: 'cancel'}); } catch (error) { stop(error); } };
    pending.set(id, {resolve, reject, signal, cancel, onProgress});
    signal?.addEventListener('abort', cancel, {once: true});
-   try { port.postMessage({id, operation, directory: dir, ...value, ...(onProgress ? {progress: true} : {})}); }
+   try { port.postMessage({id, operation, path, ...value, ...(onProgress ? {progress: true} : {})}); }
    catch (error) { finish(id, error); }
   });
  };
+ send.close = () => worker?.terminate();
+ return send;
 }
 
-export function createByteStore({directory, memory = null, token = () => crypto.randomUUID(), beforeStep = async () => {}, afterStep = async () => {}, createWorker = fileWorker} = {}) {
+export function createByteStore({directory, path = ['notes'], memory = null, token = () => crypto.randomUUID(), beforeStep = async () => {}, afterStep = async () => {}, createWorker = fileWorker} = {}) {
 	let writable = memory ? true : undefined, ascii = false, reason = '';
-	const request = memory ? null : workerPort(directory, createWorker);
+	const request = memory ? null : workerPort(directory, path, createWorker);
 	const locate = async (name, create = false) => {
 		const path = parts(name); let dir = await directory();
 		for (let i = 0; i < path.length - 1; i++) dir = await dir.getDirectoryHandle(path[i], {create});
@@ -189,7 +191,7 @@ export function createByteStore({directory, memory = null, token = () => crypto.
 		removeOwned: (name, digest) => request('deleteRemove', {name, digest}),
 		checkpoint: async (bytes, baseDigest) => request('deleteCheckpoint', {bytes: pressureBytes(bytes), baseDigest, token: token()}),
 	};
-	return {read, readBlob, readChunks, write, writeBlob, remove, list, stat, statAll, prepare, recording, deletePressure, get streamingAttachments() { return !memory && writable === true; }, get writable() { return writable; }, get ascii() { return ascii; }, get reason() { return reason; },
+	return {close: () => request?.close(), read, readBlob, readChunks, write, writeBlob, remove, list, stat, statAll, prepare, recording, deletePressure, get streamingAttachments() { return !memory && writable === true; }, get writable() { return writable; }, get ascii() { return ascii; }, get reason() { return reason; },
 		async removeThumbnails() {}};
 }
 

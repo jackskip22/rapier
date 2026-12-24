@@ -1,4 +1,5 @@
 const _rapierAttachments = {observer: null, frame: 0, rows: new Map(), dialogs: new Set(), intake: Promise.resolve(), batches: new Set(), failures: new Set(), bound: false};
+const RAPIER_ATTACHMENT_GROUND = '#editor-blocks, #rapier-notes-surface, .rapier-image-tools, .rapier-attachment-keeping';
 function _rapierAttachmentsModel() { return globalThis.RapierNotesAttachments; }
 function _rapierAttachmentsOwner() {
 	return _rapierNotes.mode && !_rapierNotes.open && _rapierNotes.current ? rapier.identity.authority || '' : '';
@@ -215,6 +216,7 @@ async function _rapierAttachmentsAdd(files, {fresh = false, owner = _rapierAttac
 	const M = _rapierNotesModel(), kept = [], notes = [], controller = new AbortController();
 	let note = fresh ? '' : _rapierNotes.current, folder = '';
 	const sheet = _rapierAttachmentsDialog('Keeping files'), status = _rapierNotesEl('p', '', 'Preparing the file copy');
+	sheet.className += ' rapier-attachment-keeping';
 	const progress = _rapierNotesEl('progress', ''); sheet.append(status, progress);
 	let settled = false;
 	const cancel = () => { if (!settled) { controller.abort(); status.textContent = 'Canceling the unfinished copy'; } };
@@ -295,11 +297,24 @@ async function _rapierAttachmentsPick() {
 		input.click();
 	} catch (error) { _rapierAttachmentsError(error); }
 }
+function _rapierAttachmentsPictureNext(file) {
+	const S = _rapierAttachments, owner = _rapierAttachmentsOwner();
+	const work = S.intake = S.intake.catch(() => {}).then(async () => {
+		if (!await _rapierPartReady('paste', 'Paste')) return;
+		const now = _rapierAttachmentsOwner(), inSource = rapier.view.mode === 'source';
+		if (!now || owner && owner !== now) throw new Error('Note closed. Add the file again.');
+		if (!inSource && !_resolvePasteTarget().wrapper) _rapierAdoptPasteTarget({target: document.getElementById('editor-blocks')});
+		await new Promise((onEnd, fail) => _rapierReplayQueuedPaste({selectedRaster: file, inSource, onEnd}).then(asked => asked || onEnd(), fail));
+	});
+	void work.catch(_rapierAttachmentsError);
+}
 function _rapierAttachmentsTransferEvent(event) {
-	if (!_rapierNotes.mode || !event.target?.closest?.('#editor-blocks, #rapier-notes-surface')) return;
+	if (!_rapierNotes.mode || !event.target?.closest?.(RAPIER_ATTACHMENT_GROUND)) return;
 	const transfer = event.clipboardData || event.dataTransfer;
 	const directory = Array.from(transfer?.items || []).some(item => item.kind === 'file' && item.webkitGetAsEntry?.()?.isDirectory);
 	const files = _rapierAttachmentsModel()?.attachmentTransfer(transfer) || [];
+	const picture = !directory && !files.length && event.target.closest('.rapier-attachment-keeping') && _rapierRasterClipboardFile(transfer);
+	if (picture) { event.preventDefault(); event.stopImmediatePropagation(); _rapierAttachmentsPictureNext(picture); return; }
 	if (!directory && !files.length) return;
 	event.preventDefault(); event.stopImmediatePropagation();
 	if (directory) { showToast('Can’t add folders. Add their files instead.', 'info'); return; }
@@ -351,7 +366,7 @@ function _rapierAttachmentsBind() {
 	document.addEventListener('paste', _rapierAttachmentsTransferEvent, true);
 	document.addEventListener('drop', _rapierAttachmentsTransferEvent, true);
 	document.addEventListener('dragover', event => {
-		if (_rapierNotes.mode && event.target?.closest?.('#editor-blocks, #rapier-notes-surface') && Array.from(event.dataTransfer?.types || []).includes('Files')) event.preventDefault();
+		if (_rapierNotes.mode && event.target?.closest?.(RAPIER_ATTACHMENT_GROUND) && Array.from(event.dataTransfer?.types || []).includes('Files')) event.preventDefault();
 	}, true);
 }
 _rapierAttachmentsBind();

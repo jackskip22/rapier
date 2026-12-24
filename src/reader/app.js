@@ -2340,18 +2340,24 @@ function readerExportText() {
 
 function readerPrintPrepare() {
 	readerPartsNow();
-	const root = document.documentElement, body = document.body;
-	if (root.dataset.rapierPrinting) return;
-	const hidden = [...$('editor-blocks').children].filter(block => block.hidden), dark = !body.classList.contains('light'), scheme = root.style.colorScheme;
+	const root = document.documentElement, body = document.body, host = $('editor-blocks');
+	if (root.dataset.rapierPrinting || !host) return;
+	const hidden = [...host.children].filter(block => block.hidden), closed = [...host.querySelectorAll('details:not([open])')];
+	const dark = !body.classList.contains('light'), scheme = root.style.colorScheme, mdTheme = host.getAttribute('data-md-theme');
 	for (const block of hidden) block.hidden = false;
+	for (const details of closed) details.open = true;
 	readerCodeAll();
 	root.dataset.rapierPrinting = 'on';
 	body.classList.add('light');
 	root.style.colorScheme = 'light';
+	host.setAttribute('data-md-theme', 'light');
 	addEventListener('afterprint', () => {
 		delete root.dataset.rapierPrinting;
 		if (dark) body.classList.remove('light');
 		root.style.colorScheme = scheme;
+		if (mdTheme == null) host.removeAttribute('data-md-theme');
+		else host.setAttribute('data-md-theme', mdTheme);
+		for (const details of closed) details.open = false;
 		for (const block of hidden) block.hidden = true;
 	}, {once: true});
 }
@@ -2627,7 +2633,9 @@ function readerBind() {
 			if (readerDialogs.length) event.preventDefault();
 			if (readerEscape() || readerDialogs.length) { event.preventDefault(); return; }
 		}
-		if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f' && !readerDialogs.length) { event.preventDefault(); readerFindOpen(true); }
+		if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'o' && !readerDialogs.length) {
+			if (!(_rapierEmbed.active && !_rapierEmbed.capabilities?.includes('open'))) { event.preventDefault(); READER_ACTIONS['open-document'](null, event); }
+		} else if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f' && !readerDialogs.length) { event.preventDefault(); readerFindOpen(true); }
 		else readerPageKeys(event);
 	});
 	addEventListener('hashchange', () => { if (/^#src=/.test(location.hash)) void readerOpenFromHash(); else readerFragment(); });

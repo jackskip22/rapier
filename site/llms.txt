@@ -2,7 +2,7 @@
 
 > Markdown editor for writing, notes, editable diagrams, drawing and painting with your AI assistant.
 
-For people, Rapier is a free online Markdown editor, viewer, notes app and painting studio on Android ([Google Play](https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Dllms)), on the web at https://rapier.website/, and on Windows. Write on the formatted page or in the Markdown source with no split preview. Free and open source. Works offline with no install. No account, no tracking, no ads.
+For people, Rapier is a free online Markdown editor, viewer, notes app and painting studio on Android ([Google Play](https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Dllms)), on the web at https://rapier.website/, on Windows and on Linux. Write on the formatted page or in the Markdown source with no split preview. Free and open source. Works offline with no install. No account, no tracking, no ads.
 
 Connect an MCP client to `https://mcp.rapier.website/door/mcp` (Streamable HTTP, anonymous, without OAuth) and call `open`. No account needed. Read the `rapier://guide` resources if your host supports MCP resources. Otherwise use [Rapier for agents](https://rapier.website/agents) and the tool schemas. Every dedicated page on https://rapier.website/ also answers `Accept: text/markdown` on its canonical URL with `Vary: Accept`. Your host's own tool approval rules still apply.
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {checkCanvas} from '../images/damaged.mjs';
 
 export const FRAME_PIXELS = 80_000_000, PIXELS = 24_000_000;
 export const FRAMES = 3600, DOCUMENT_BYTES = 16 * 1024 * 1024;
@@ -40,6 +41,7 @@ async function rgbaOf(image, width, height) {
 }
 
 function scaledRgba(bitmap) {
+	checkCanvas();
 	const canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d', {willReadFrequently: true});
 	context.drawImage(bitmap, 0, 0);
 	const data = new Uint8Array(context.getImageData(0, 0, bitmap.width, bitmap.height).data.buffer);
@@ -222,6 +224,7 @@ async function readVideoElement(file, {signal, say, progress, start, end, fps, l
 		signal?.throwIfAborted();
 		sound = (video.webkitAudioDecodedByteCount || 0) > 0 || !!video.audioTracks?.length || !!video.mozHasAudio;
 		const stop = Math.min(from + plan.seconds, to, video.currentTime || to);
+		checkCanvas();
 		const frames = [], canvas = new OffscreenCanvas(plan.width, plan.height), context = canvas.getContext('2d', {willReadFrequently: true});
 		for (let at = 0; at < bitmaps.length; at++) {
 			signal?.throwIfAborted();

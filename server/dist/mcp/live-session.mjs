@@ -200,6 +200,11 @@ export class LiveSessions {
     }
     const verdict = await this.admit(head, request.headers.get('X-Rapier-Live-Owner'), this.stopBinding.bind(this), access);
     if (!verdict.ok) return new Response(null, {status: 403});
+    await this.end(head, access);
+    return new Response(JSON.stringify({stopped: true}), {headers: {'Content-Type': 'application/json', 'Cache-Control': 'no-store'}});
+  }
+
+  async end(head, access) {
     const {custody: _custody, rehydrated: _rehydrated, ...current} = head;
     const next = {...current, liveStopped: true, agentAccess: false};
     if (head.parts) {
@@ -211,11 +216,11 @@ export class LiveSessions {
       this.owner.ctx.storage.transactionSync(() => this.owner.ctx.storage.kv.put('head', next));
       await this.owner.ctx.storage.sync();
     }
+    await this.owner.agentsOff?.keep(next);
     for (const socket of this.sockets()) {
       this.send(socket, {type: 'error', reason: 'sharing_stopped'});
       this.close(socket, 1008, 'sharing_stopped');
     }
-    return new Response(JSON.stringify({stopped: true}), {headers: {'Content-Type': 'application/json', 'Cache-Control': 'no-store'}});
   }
 
   append(doc, row) {
@@ -570,6 +575,7 @@ export class LiveSessions {
     const key = request.headers.get('X-Rapier-Live-Key');
     const canReclaim = this.owner.ctx.keepsNothing === true && this.owner.env.ACCESS_PROFILE !== true && this.owner.relay?.enabled();
     if (!head || head.expiresAt <= Date.now()) {
+      if (!head && this.owner.agentsOff?.row()?.stopped) return new Response(null, {status: 410});
       if (!head && canReclaim) {
         const checked = unexpiredEditorKey(this.owner.env.EDITOR_KEY_SECRET, key);
         if (checked) return this.acceptReclaiming(request, key, checked.issuedAt);

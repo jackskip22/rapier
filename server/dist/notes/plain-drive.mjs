@@ -605,7 +605,7 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 					const row = await named(file);
 					const found = await recover(record, parent);
 					if (found && row?.id !== found.id) throw plainConflict();
-					return found ? {bytes: found.bytes, rev: found.rev} : null;
+					if (found || !row || row.id === record.id) return found ? {bytes: found.bytes, rev: found.rev} : null;
 				}
 			}
 			for (let attempt = 0; attempt < 3; attempt++) {

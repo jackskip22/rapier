@@ -38,3 +38,4 @@
 :is(#share-overlay, #export-overlay) .navigator-title-row { align-items: center; margin-bottom: var(--space-3); }
 :is(#share-overlay, #export-overlay) .navigator-title-row .settings-info-btn { margin-right: auto; }
 :is(#share-overlay, #export-overlay) .navigator-title-row .settings-info-btn--hang{margin-right:0;}
+#open-app{width:auto;margin-inline:auto var(--space-4);margin-block-start:var(--space-2)}

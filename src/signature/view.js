@@ -55,6 +55,15 @@
 		btn.append(logo, document.createTextNode(label));
 		return btn;
 	};
+	const makeSoonButton = id => {
+		const from = document.querySelector('#notes-sync-' + id + '-btn'), logo = id === 'cloudflare' ? null : from?.firstElementChild?.cloneNode(true);
+		const btn = make('button', 'settings-action-btn rapier-signature-choice rapier-signature-faded rapier-' + id, 'SIGN IN WITH ' + id.toUpperCase());
+		btn.type = 'button';
+		if (logo) btn.prepend(logo);
+		btn.setAttribute('aria-disabled', 'true');
+		btn.addEventListener('click', () => globalThis._rapierSaySignInSoon?.(id));
+		return btn;
+	};
 	const todayIso = () => new Date().toISOString().slice(0, 10);
 	const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 	const runtime = () => globalThis.RapierSignatureRuntime;
@@ -534,11 +543,10 @@
 		const sendAppleBtn = makeAppleButton('send-apple-signin');
 		const sendMicrosoftBtn = makeMicrosoftButton('send-microsoft-signin');
 		if (!MICROSOFT_SENDING) { sendMicrosoftBtn.classList.add('rapier-signature-faded'); sendMicrosoftBtn.disabled = true; }
-		const sendCloudflareBtn = make('button', 'settings-action-btn rapier-signature-choice rapier-cloudflare rapier-signature-faded', 'SIGN IN WITH CLOUDFLARE');
-		sendCloudflareBtn.type = 'button';
-		sendCloudflareBtn.disabled = true;
+		const sendCloudflareBtn = makeSoonButton('cloudflare');
 		sendCloudflareBtn.dataset.action = 'send-cloudflare-signin';
-		sendPanel.append(sendTitle, sendCloudflareBtn, sendAppleBtn, sendMicrosoftBtn);
+		const soon = ['chatgpt', 'dropbox', 'google'].map(id => { const button = makeSoonButton(id); button.hidden = globalThis._rapierSignInRow?.(button) === false; return button; });
+		sendPanel.append(sendTitle, sendCloudflareBtn, sendAppleBtn, soon[0], sendMicrosoftBtn, soon[1], soon[2]);
 		const sendSourcePanel = make('div', 'rapier-signature-choices rapier-signature-send rapier-signature-send-source');
 		sendSourcePanel.hidden = true;
 		sendSourcePanel.append(make('div', 'rapier-signature-send__title', 'What do you want signed'), writeBtn, pick);
@@ -661,7 +669,9 @@
 		padSheet.append(padSvg, padActions);
 		padWrap.append(padSheet);
 
-		root.append(head, topBar, empty, compose, stage, statusWrap, doneWrap, padWrap);
+		const announcer = make('p', 'sr-only');
+		announcer.setAttribute('data-rapier-announcer', ''); announcer.setAttribute('role', 'status'); announcer.setAttribute('aria-live', 'polite'); announcer.setAttribute('aria-atomic', 'true');
+		root.append(head, topBar, empty, compose, stage, statusWrap, doneWrap, padWrap, announcer);
 		document.body.append(root);
 
 		const state = {
@@ -1093,6 +1103,8 @@
 				child.inert = true;
 				self.inert.push(child);
 			}
+			const notices = document.getElementById('toast-root');
+			if (notices) { self.notices = {root: notices, home: notices.parentElement}; self.root.append(notices); if (typeof _rapierScheduleToastLift === 'function') _rapierScheduleToastLift(); }
 		}
 		if (typeof _rapierRenderModeSelector === 'function') _rapierRenderModeSelector();
 		if (self.themeEl && typeof renderSwitch === 'function' && typeof RapierPreferences !== 'undefined') renderSwitch(self.themeEl, RapierPreferences.look('theme'));
@@ -1115,6 +1127,8 @@
 		view.open = false;
 		view.root.hidden = true;
 		for (const child of view.inert.splice(0)) child.inert = false;
+		if (view.notices?.root.parentElement === view.root) view.notices.home.append(view.notices.root);
+		view.notices = null;
 		if (/^\/signature\/?$/.test(String(location.pathname || ''))) {
 			try { _rapierDoorPathMark?.('signature', false); } catch (_) {}
 		}

@@ -11,7 +11,7 @@ const repo=fileURLToPath(new URL('../../../',import.meta.url));
 const root=resolve(process.argv[2]);
 assert(process.env.DBUS_SESSION_BUS_ADDRESS,'Run in an isolated dbus-run-session');
 await mkdir(root);await mkdir(join(root,'portal'));
-const browserBin=process.env.RAPIER_CHROMIUM||'/usr/bin/chromium';
+const browserBin=process.env.RAPIER_CHROME||process.env.RAPIER_CHROMIUM||'/usr/bin/chromium';
 const port=process.env.RAPIER_CDP_PORT||'9335';assert(/^\d+$/.test(port));
 const endpoint='http://127.0.0.1:'+port;
 const shellQuote=s=>"'"+s.replaceAll("'","'\\''")+"'";

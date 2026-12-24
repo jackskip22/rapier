@@ -574,7 +574,8 @@ const _rapierEmbeddedImages = (() => {
     const nested = nestedJxl(row);
     if (nested) return portableSvg(row, nested, {jpeg: !png});
     if (row.type === 'image/png' || !png && row.type !== 'image/jxl') return row;
-    const image = await nativeImage(row.displayUrl || row.url);
+    globalThis.RapierDamagedPicture.checkCanvas();
+    const image = await _rapierDecodeAdded(new Blob([assets.decodeDataImage(row.url)]), () => nativeImage(row.displayUrl || row.url));
     try {
       return {...row, type: 'image/png', url: await canvasUrl(context => context.drawImage(image, 0, 0, row.width, row.height), row.width, row.height)};
     } finally { image.removeAttribute('src'); }

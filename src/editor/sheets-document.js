@@ -304,7 +304,8 @@ async function _rapierConvertImageFormat(blockId, imageIndex, format, alt) {
         controller.signal.throwIfAborted();
         let bytes = assets.decodeDataImage(row.url), type = row.type;
         if (format === 'jpeg' && type !== 'image/jpeg') {
-            const decoded = await _rapierDecodeRaster(new Blob([bytes], {type}));
+            globalThis.RapierDamagedPicture.checkCanvas();
+            const decoded = await _rapierDecodeAdded(new Blob([bytes], {type}));
             const canvas = document.createElement('canvas');
             canvas.width = row.width; canvas.height = row.height;
             try {

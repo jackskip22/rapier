@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const RapierParts = (() => {
 	const PINS = /* RAPIER_PARTS */ null;
-	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.14/';
+	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.15/';
 	const PART_DIRECTORY = 'parts/';
 	const pins = new Map((PINS || []).map((pin, order) => [pin.id, {...pin, order}]));
 	const carriedOnly = Array.isArray(window.__RAPIER_CARRIED_PARTS) ? new Set(window.__RAPIER_CARRIED_PARTS) : null;
 	if (carriedOnly) for (const id of [...pins.keys()]) if (!carriedOnly.has(id)) pins.delete(id);
 	const runs = new Map(), states = new Map(), kept = new Set();
 	const FORMAT = 1;
+	const STORED_PATIENCE_MS = 1500;
 	const local = () => !!carriedOnly || ['android', 'windows', 'ios', 'linux', 'native'].includes(window.RapierPlatform?.environment.id);
 	let cache = null;
 	const store = () => cache ||= RapierBundleIO.store('parts');
@@ -85,16 +86,30 @@ const RapierParts = (() => {
 			if (packed) { say(pin.id, 'downloading', null, null, {phase: 'waiting'}); await packed; }
 			return fetched(pin);
 		}
-		let bytes = await stored(pin);
+		const copy = stored(pin);
+		let bytes = await Promise.race([copy, new Promise(done => setTimeout(done, STORED_PATIENCE_MS))]);
+		if (bytes === undefined) {
+			say(pin.id, 'downloading');
+			try { bytes = await fetched(pin); }
+			catch (error) { if (!(bytes = await copy)) throw error; return bytes; }
+			void keep(pin, bytes);
+			return bytes;
+		}
 		if (!bytes) {
 			say(pin.id, 'downloading');
 			const early = pin.warmed; pin.warmed = null;
 			bytes = await early?.catch(() => null) || await fetched(pin);
-			if (!await store().put(pin.file, {bytes, savedAt: Date.now(), format: pin.format || FORMAT, sri: pin.sri, size: pin.bytes, release: pin.release}).catch(() => false)) return bytes;
+			await Promise.race([keep(pin, bytes), new Promise(done => setTimeout(done, STORED_PATIENCE_MS))]);
+			return bytes;
 		}
 		kept.add(pin.id);
 		await dropOlder(pin);
 		return bytes;
+	}
+	async function keep(pin, bytes) {
+		if (!await store().put(pin.file, {bytes, savedAt: Date.now(), format: pin.format || FORMAT, sri: pin.sri, size: pin.bytes, release: pin.release}).catch(() => false)) return;
+		kept.add(pin.id);
+		await dropOlder(pin);
 	}
 	const num = release => String(release || '').split('.').map(Number);
 	function earlier(a, b) {

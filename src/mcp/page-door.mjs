@@ -4,6 +4,7 @@ import {WORKER_PRESENCE, resolveCaller} from '../agent/door-identity.mjs';
 import {createCommitFence} from '../agent/commit-fence.mjs';
 import {sha256} from '../kit/ledger/hash.mjs';
 import {LiveSessions} from './live-session.mjs';
+import {pageJournal} from '../kernel/live-merge.mjs';
 import {jsonRecord} from './json-record.mjs';
 import {nameForCall} from '../agent/agent-names.mjs';
 import {viewChanged, sourceHash, boundedDiff, CUSTODY_LIMITS} from './custody-wire.mjs';
@@ -247,7 +248,7 @@ export class PageDoor {
         name: state.compare.name, ...(state.compare.turnId ? {turnId: state.compare.turnId} : {}), changes: state.compare.changes.map(({id, start, end, incomingStart, incomingEnd, removed, inserted}) =>
           ({id, start, end, incomingStart, incomingEnd, removed, inserted}))} : null;
       const snapshot = {documentId: state.documentId, revision: state.revision, text: state.text, filename: state.filename, docKind: state.docKind,
-        journal: state.journal, historyComplete: state.history.complete === true, compare, collaboration, viewIntent: null,
+        journal: pageJournal(state.text, state.journal), historyComplete: state.history.complete === true, compare, collaboration, viewIntent: null,
         ...(this.bearer ? {} : {agentAccess: true})};
       return {structuredContent: {outcome: 'current', unchanged: false, ...agent, documentId: state.documentId, revision: state.revision,
         version: head.version, filename: state.filename, docKind: state.docKind, chars: state.text.length}, _meta: {rapier: {snapshot}}};

@@ -950,8 +950,8 @@
 	height: 16px;
 	transform: translateY(-50%);
 }
-.rapier-signature-faded {
-	opacity: 0.35;
+.rapier-signature-faded.rapier-signature-choice {
+	opacity: .72;
 	cursor: default;
 }
 

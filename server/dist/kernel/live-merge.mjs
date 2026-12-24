@@ -68,6 +68,27 @@ export function parallelSplices(base, edits, {authoredRanges = false} = {}) {
 	return splices;
 }
 
+export function pageJournal(text, journal) {
+	const same = row => row.authored || row.splices.every((piece, index) => {
+		const before = row.splices[index - 1];
+		return !before || piece.pos + piece.removed.length < before.pos;
+	});
+	const first = journal.findIndex(row => !same(row));
+	if (first < 0) return journal;
+	const rows = journal.slice();
+	for (let index = rows.length - 1; index >= first; index--) {
+		const row = rows[index], before = transformSplices(text, row.splices, true);
+		if (before === null) return journal;
+		if (!same(row)) {
+			const {derivedCommentIndex: _, ...rest} = row;
+			rows[index] = {...rest, splices: parallelSplices(before, row.splices, {authoredRanges: true}).reverse()
+				.map(piece => ({pos: piece.at, removed: before.slice(piece.at, piece.at + piece.remove), inserted: piece.insert}))};
+		}
+		text = before;
+	}
+	return rows;
+}
+
 export function createDoc(text = '') {
 	if (typeof text !== 'string') throw new TypeError('source string required');
 	return {text, gen: 0, base: 0, log: [], seen: {}};

@@ -120,16 +120,16 @@
       },
       "note": "Native class/accessor source, with Rapier’s existing browser RegExp grammar and Unicode-table admission unchanged; full agent build retains the upstream validator."
     },
-    "dompurify-3.4.17.es2024.min.js": {
+    "dompurify-3.5.2.es2024.min.js": {
       "package": "dompurify",
-      "version": "3.4.17",
-      "path": "tools/build-import-vendors.mjs; shell/vendor/source/dompurify-3.4.17/SOURCE.json",
+      "version": "3.5.2",
+      "path": "tools/build-import-vendors.mjs; shell/vendor/source/dompurify-3.5.2/SOURCE.json",
       "license": "Apache-2.0 OR MPL-2.0 (the notice is the file's own first comment)",
-      "bytes": 28402,
-      "sha256": "71a80fcb398ce9d3b320ac2a9b46ffee2ab9dd0750aaa6a400d1d6b214838d20",
-      "tarball": "https://registry.npmjs.org/dompurify/-/dompurify-3.4.17.tgz",
-      "integrity": "sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==",
-      "gitHead": "a77a3e78b59f72fa4d1c83f22e121ad9cc7d3575",
+      "bytes": 32070,
+      "sha256": "acbd5744f803fdb06fd270455ab0e3fc122e04b57aabab24fac0cf9fa63a64b2",
+      "tarball": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.2.tgz",
+      "integrity": "sha512-RvrJuC66vrhoj+qX7KJCM8b4831WYkav0NakRZhnAT283CIBYTfl87wAkqO6r9OPKJDoaNcMexNQRIDW94azOg==",
+      "gitHead": "cca1200842c1ceaa4c427ae82a7059f558c60213",
       "build": {
         "compiler": "esbuild",
         "version": "0.28.2",
@@ -138,8 +138,8 @@
         "strictRecipeSha256": "f17d9757fd29a0adc2faeda9e213eea0ed589d473f9d5815b7c818f32b3ddb14",
         "npmLockSha256": "fa1f70a5a0db1ac0490f9201be45689bad0c487b6be2731406db4051f972544c"
       },
-      "note": "Published TypeScript source compiled without Babel; selects native Object.freeze/seal, Reflect.apply/construct and BigInt/Symbol. Captured intrinsics and all sanitizer, DOM, clobbering, capability and hook logic are unchanged.",
-      "gzipBytes": 11018
+      "note": "Published TypeScript source compiled without Babel; selects native BigInt/Symbol. Captured intrinsics and all sanitizer, DOM, clobbering, capability and hook logic are unchanged.",
+      "gzipBytes": 12676
     },
     "markdown-it-15.0.3.es2022.umd.js": {
       "package": "markdown-it",

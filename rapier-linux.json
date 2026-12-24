@@ -1,16 +1,16 @@
 {
   "schema": "rapier-linux/1",
-  "version": "1.3.13",
+  "version": "1.3.15",
   "file": "rapier-linux",
-  "bytes": 49951832,
-  "sha256": "b8a658b7bd731cd04397feb8590fa921cc3fd1d623a1a65f615fd8f0ed06cd21",
-  "payload": "10649797934daef8ca1dc2d81d915bef784acce5bb8815f1ed236a75bdb06590",
-  "pageCertificate": "2d18c9be5b249b296392a90b79622f2fbc19db5bc99ca20fbcc78d4b51c061f0",
+  "bytes": 50025560,
+  "sha256": "5775952eff86a48182c4263d47f28030b531aefd90ace9b2f5e16cf1747c7a2e",
+  "payload": "6e4b33eef80153c4cd54f7919464c350e233e5832f87fb5687d33b7963d7c606",
+  "pageCertificate": "55526c77764a7c24feee816b748c8735d2f0b240d9c618b9092fba29735f06c9",
   "page": [
     [
       "rapier.html",
-      2183767,
-      "59b5a577d7884637f51e474eb5929d5d0ed86706000c7cd30b47d520c61d9cdc"
+      2211832,
+      "4598848d45d8e215d2063ab5067e07583b61d0dcdf82ae236825576b892453a8"
     ],
     [
       "parts/rapier-acorn-b0a23b7c0f0f677d.txt",
@@ -18,119 +18,119 @@
       "b0a23b7c0f0f677d665d9a5ea1ec66eef101def30fadcd62e0f6fb5d8c9dc359"
     ],
     [
-      "parts/rapier-structure-29599c10203508e5.txt",
-      18677,
-      "29599c10203508e5329cd3431c0c16430aa6e97c6a1cb217103d33997b73dbfe"
+      "parts/rapier-structure-b4391717b1eb845e.txt",
+      18705,
+      "b4391717b1eb845e94db580be389d0d9dedb06db5d3e5b59f9e26d493ca09582"
     ],
     [
-      "parts/rapier-sheets-ec0b17af19ef1053.txt",
-      20563,
-      "ec0b17af19ef1053debd855d20cf91a367208c7e1ce262a4b98ed1a034457839"
+      "parts/rapier-sheets-fe4fa884705e5dbc.txt",
+      20598,
+      "fe4fa884705e5dbc3b6d502fed75609a519bed2094d4ecbc34da920197913fbc"
     ],
     [
-      "parts/rapier-document-cca7f71d9d399e24.txt",
-      910017,
-      "cca7f71d9d399e24df1a0702568a4a9a32f83820569447b22b46cb18c5306978"
+      "parts/rapier-document-035935c408a4a149.txt",
+      909580,
+      "035935c408a4a14905bc3876244141699ea45464bd8adfb46f18e16615742440"
     ],
     [
-      "parts/rapier-tables-04b9e6b4f1a6565a.txt",
-      18400,
-      "04b9e6b4f1a6565a135f0e98aa7cea31d218040e98cf667ba7e52bbbf95bf44c"
+      "parts/rapier-tables-92de96610986cb76.txt",
+      18428,
+      "92de96610986cb769f15623f7edf59d46e331541a14906765cfa820ac50c5813"
     ],
     [
-      "parts/rapier-paste-4142b0d15b7ef852.txt",
-      17902,
-      "4142b0d15b7ef8525dfbf72ae41371123703434aac381bf546ab88372d14065c"
+      "parts/rapier-paste-9fbe45d179dda397.txt",
+      17930,
+      "9fbe45d179dda39713f2d67cef813c96fb4b05f092f28953c8ed350476e43689"
     ],
     [
-      "parts/rapier-imagetools-5d552bb372c6370b.txt",
-      11967,
-      "5d552bb372c6370b32568ad73a513ff12eb01d2b43cf5ee77e0a425f20f9d336"
+      "parts/rapier-imagetools-31bfc1278f4ca3eb.txt",
+      12023,
+      "31bfc1278f4ca3ebbf40a4da3d9002904e8cdc093a8f8346212083da5f906a20"
     ],
     [
-      "parts/rapier-zoom-cf999237f7572b35.txt",
+      "parts/rapier-zoom-13b327b2fee9a551.txt",
       4843,
-      "cf999237f7572b350c5553077cdbfd6e18ecaacf66ddcf1cb8c1c69a9a58ddda"
+      "13b327b2fee9a5511c256886ac7d8f391a18da0368b2b0dca1ed3bd7026181a6"
     ],
     [
-      "parts/rapier-partshared-a23fe8f52832d398.txt",
-      62968,
-      "a23fe8f52832d398f63ea9f307302b263addd4b0f5e9050e9c1af503f65756db"
+      "parts/rapier-partshared-2764a21d911f2b18.txt",
+      63626,
+      "2764a21d911f2b1858be60c0e647f07fe470af6e02e54879803fe302085bcb0e"
     ],
     [
-      "parts/rapier-presets-b2f240bf1a7a16be.txt",
-      252901,
-      "b2f240bf1a7a16bef367d345e3801a297957c91d6acfe7baf8d1403fdf43df6d"
+      "parts/rapier-presets-4249fef92fc8492a.txt",
+      252887,
+      "4249fef92fc8492a1f3b7492fc4e504f0b4b47f57191ef7a364caeef78234c29"
     ],
     [
-      "parts/rapier-pen-181241c6ea59f602.txt",
-      11708,
-      "181241c6ea59f6025042024fed18ebd5b0baec4e956fa2cf3c5b9858632b757b"
+      "parts/rapier-pen-04392c4f4d279d2e.txt",
+      11687,
+      "04392c4f4d279d2e47d7b3181133fd7b3fc59f7cdf5045ecabd4b0f1dd718ef1"
     ],
     [
-      "parts/rapier-drawing-d3d4ec9a16edac5e.txt",
-      488133,
-      "d3d4ec9a16edac5e5463e65c09ad7e0532e130f2ef15c80d29e0a3dacfc59ebe"
+      "parts/rapier-drawing-3415bbab7296a76e.txt",
+      488560,
+      "3415bbab7296a76e8843388e5ce620e6809922eafa3e4d01acc36b0592abbf9f"
     ],
     [
-      "parts/rapier-archive-ef183947910c5c22.txt",
-      10823,
-      "ef183947910c5c224a8f3eee3a6fd5601b92dffb61e81fd887c79f1ee86347bb"
+      "parts/rapier-archive-d4b4b460026631fc.txt",
+      10851,
+      "d4b4b460026631fc2cc697cb7a1099457e443d625fdcf66cedd32447986ad528"
     ],
     [
-      "parts/rapier-largephoto-b40d6686a955b17f.txt",
-      17064,
-      "b40d6686a955b17f3346b1e224713869c907ad288a906600afbd112ca0c4a9eb"
+      "parts/rapier-largephoto-3378a40993ce9a3b.txt",
+      17204,
+      "3378a40993ce9a3b231a4d4031a235cafc47cba9af4596a3b96288de0941f3a9"
     ],
     [
-      "parts/rapier-jxl-f298c55da12bf3db.txt",
-      68214,
-      "f298c55da12bf3dbd46e12d8eca6f45e57314590c09c11d501073870065fc08a"
+      "parts/rapier-jxl-bb2bc3782a3b18a1.txt",
+      73473,
+      "bb2bc3782a3b18a13840fb0f90504cf0b1647fd6b0276ecbdf1d83ca7cefdb92"
     ],
     [
-      "parts/rapier-convert-3ef6c028045ade4b.txt",
+      "parts/rapier-convert-2e5f890bfc65ad55.txt",
       10696,
-      "3ef6c028045ade4b54e2a772c4802d6920d9bc530edd861cfa6ece490ad2d310"
+      "2e5f890bfc65ad5512689b898883e7318a5337b7c0d40b1ec0fe6ff9c5ef419e"
     ],
     [
-      "parts/rapier-diff-b3d561c35ff54d51.txt",
-      20633,
-      "b3d561c35ff54d51fc76dc024dac49b9d4a00c2dda2cd1ee342ce915c2ae77b0"
+      "parts/rapier-diff-8c232f5bb2a1d46b.txt",
+      20668,
+      "8c232f5bb2a1d46bce6f43fc1d3d2e551995c64a5ead8f08d8523f24d55931ee"
     ],
     [
-      "parts/rapier-review-b75e45ee5f638ad9.txt",
-      29425,
-      "b75e45ee5f638ad97064abe4c851c37a43b1179458354061b4648126b6c71f0b"
+      "parts/rapier-review-c432ede0168df7dc.txt",
+      29299,
+      "c432ede0168df7dc8b9321dd325083066c70f6574eb8d852ce9b91ca04eab5da"
     ],
     [
-      "parts/rapier-print-b8e203ab911cafd8.txt",
-      21823,
-      "b8e203ab911cafd8301575f4c779ed4b5d6653846ba373136f4e47bd19e72629"
+      "parts/rapier-print-2d1dce827298bfc2.txt",
+      24119,
+      "2d1dce827298bfc2369b89eafbadb8b0da3b788bf49eabf5b1058d2acfddb4c8"
     ],
     [
-      "parts/rapier-word-bf09b770435a5af0.txt",
-      98175,
-      "bf09b770435a5af0ef9dc581398046f1a1f55683786a0e6801c29a773084f457"
+      "parts/rapier-word-2bb0d9b94760eed8.txt",
+      99582,
+      "2bb0d9b94760eed88e915e2ae1f3e9c4404981165fae3282d101340b3bb35f4d"
     ],
     [
-      "parts/rapier-pdf-8548264ab0f6e8b1.txt",
+      "parts/rapier-pdf-f4beae0bece5e194.txt",
       8741,
-      "8548264ab0f6e8b1824fb47cb0383c79ce86d1aac4467fe9d1a244b044ad19fb"
+      "f4beae0bece5e194464bcc974899551d796414c0c06f7ec3c961598845da41b8"
     ],
     [
-      "parts/rapier-ocr-a5da7209241ea3cf.txt",
-      35955,
-      "a5da7209241ea3cff9677e728a1edad506050ec9be0d2ee0a0a3fa8b6e8cb431"
+      "parts/rapier-ocr-6a73bfb0068a1f5b.txt",
+      35997,
+      "6a73bfb0068a1f5bb6e5620337ac4a9cb7fd7e2b923474f8bb91cb4709d4af24"
     ],
     [
-      "parts/rapier-trace-8c3bee2bdaaae9c7.txt",
-      30279,
-      "8c3bee2bdaaae9c715ede92b698b06936f635c03b1764daabb5f54254b1523f8"
+      "parts/rapier-trace-0349068c94d2660d.txt",
+      30420,
+      "0349068c94d2660dc41731d2b9efde98856777e05b5801a6733107d4a0f6e6d4"
     ],
     [
-      "parts/rapier-diagrams-94910a6c2dd96515.txt",
-      6842,
-      "94910a6c2dd96515e0e2475c853034ff1c83b1046f9987cf40971a2b3e04848a"
+      "parts/rapier-diagrams-aa538cbb15359551.txt",
+      6849,
+      "aa538cbb15359551ca2f2f677d06eb2aeecdf500513eca8c871934654e539899"
     ],
     [
       "parts/rapier-diagramtheme-27f5890e53f2629b.txt",
@@ -138,9 +138,9 @@
       "27f5890e53f2629b5e41db2347badd43ae32370d2b63861cdf537dce40d5c59f"
     ],
     [
-      "parts/rapier-jxlcomplete-0538cd8e4becd06c.txt",
-      994974,
-      "0538cd8e4becd06c74e43a004f7cec1f38735607fda6bdf959bb3925e56913e3"
+      "parts/rapier-jxlcomplete-47be9977382f80b8.txt",
+      994575,
+      "47be9977382f80b8ae82ca2628f18e43ec46f0015c08c31a3dcbfc1a60c22d87"
     ],
     [
       "parts/rapier-mediabunny-db4952012b67cd31.txt",
@@ -148,14 +148,14 @@
       "db4952012b67cd31219250ef3dd94e895b0ac219ba0d2275f8b974313c888e06"
     ],
     [
-      "parts/rapier-jxlmax-f8e8a93ece2dcfc5.txt",
-      863931,
-      "f8e8a93ece2dcfc53a28c0b2a5299a6b1a0fd108028fdfbc54b55db5293de9a8"
+      "parts/rapier-jxlmax-bb06e06b826f23b4.txt",
+      864029,
+      "bb06e06b826f23b46c49d3d0e2bfccaa87816ec3cf408b6dae8190493d3684fe"
     ],
     [
-      "parts/rapier-jxlscene-f5f6f4e9dc079b98.txt",
+      "parts/rapier-jxlscene-79a04f9498c4d043.txt",
       6107,
-      "f5f6f4e9dc079b9828191641b57bc2016c17efa42889b6aab324ec4f9b339bd4"
+      "79a04f9498c4d043638933dd0afc6d3d3013d3925fff2d9c3b487bddaf7f3875"
     ],
     [
       "parts/rapier-jxlexample-b5e3946b90186773.txt",
@@ -168,9 +168,9 @@
       "d42595b47f322f18dab5796af636acc6b8d09f39c8b118342e2c6f3413844d3a"
     ],
     [
-      "parts/rapier-jxlglitch-36dc5ac774582141.txt",
-      314422,
-      "36dc5ac7745821419560d43941b9b65346633a43ce4a41fe203777277cb3df86"
+      "parts/rapier-jxlglitch-6c1b47f99529ba7d.txt",
+      314450,
+      "6c1b47f99529ba7d62ccd6f9dce16e750018112cdcc2d6bfbd5993cd0b1ae1c1"
     ],
     [
       "parts/rapier-jxlbig-ce5e6a2c99daa0f0.txt",
@@ -178,69 +178,69 @@
       "ce5e6a2c99daa0f058a358ce71608e3e1caf7078b6d88bba1735c14499120757"
     ],
     [
-      "parts/rapier-mathview-5dfb2b7056b879e9.txt",
+      "parts/rapier-mathview-cef69979f66f1848.txt",
       5581,
-      "5dfb2b7056b879e9d7f3a5e10bd6edbcf431027abd5aa31b10ef9e5b5108a8c0"
+      "cef69979f66f1848897efa301356ab7430ecf0fa8854d173c5df15f56266a334"
     ],
     [
-      "parts/rapier-keystrips-f93b578bf6d47977.txt",
+      "parts/rapier-keystrips-16ab9cb0f116e116.txt",
       3485,
-      "f93b578bf6d47977c2640fef987cf08429c2b9f7a374ff8500bd6a718e44262c"
+      "16ab9cb0f116e1160a8df4d406689b30d142223d5c18179a2cbdbc5cb64ab7c8"
     ],
     [
-      "parts/rapier-speech-e833d6b0b3095fa7.txt",
+      "parts/rapier-speech-7e01c4616cdd8f47.txt",
       2790,
-      "e833d6b0b3095fa74f22d8da07b56c023a4cc6e2a8207b6b991ea7edd0eaa54a"
+      "7e01c4616cdd8f477303af720535c4349466306d925f30fa8845a2007687cf92"
     ],
     [
-      "parts/rapier-find-1811e0edbf916e5b.txt",
-      11906,
-      "1811e0edbf916e5ba07c5132890591e6e73ebc3ef5ec66672a89ff9965498565"
+      "parts/rapier-find-14104539d06e1f54.txt",
+      11850,
+      "14104539d06e1f54b19bdee115d38961665c647827510a9646c56681f427dbd3"
     ],
     [
-      "parts/rapier-fonts-35a988d7af806266.txt",
-      73851,
-      "35a988d7af8062662afc4a00f9e86da53d6a9504fee6da6db81a14ac9867132c"
+      "parts/rapier-fonts-638511760fb18142.txt",
+      73984,
+      "638511760fb1814206321d83609986d7f85c7578dfe4aee9c65998bf1f752f82"
     ],
     [
-      "parts/rapier-notes-0046f44869a6f68a.txt",
-      538635,
-      "0046f44869a6f68ad149fc72f534d177e6dd3d42686ef3e81da786bada2fa8ed"
+      "parts/rapier-notes-942407354772cdf7.txt",
+      558564,
+      "942407354772cdf72867de08ee180e3f943f32d4b35a9e7e80958c7b37ff055a"
     ],
     [
-      "parts/rapier-agent-d0b5dceb24279eab.txt",
-      201807,
-      "d0b5dceb24279eab0a8c2ab21f6c34b08ee6920cc8a4b46097f368f3ca0f2fc3"
+      "parts/rapier-agent-60880110cc3df760.txt",
+      208205,
+      "60880110cc3df760bb9a7e9390a22331bbf6dc99a40abf902e55c3b803f62800"
     ],
     [
-      "parts/rapier-compare-931e3a1533877c98.txt",
-      18727,
-      "931e3a1533877c98065d34f8cf72598f2dee7cdd55fc42bd954a19370d8b4988"
+      "parts/rapier-compare-811192b8df2552a8.txt",
+      18713,
+      "811192b8df2552a8bf9eb3d37d743a793d3f03267162a339cb210854b77ced4a"
     ],
     [
-      "parts/rapier-share-48408dec5a8fc3af.txt",
-      43549,
-      "48408dec5a8fc3afc41971bc7a20257d088bf723107b35421c8a4422ee71e3ed"
+      "parts/rapier-share-7fc24224131f403a.txt",
+      55866,
+      "7fc24224131f403a893a1935531ce488e63826ef9f37eb0be47aab2c0b5a81a7"
     ],
     [
-      "parts/rapier-sourceview-4858b24b3cff0e38.txt",
-      9055,
-      "4858b24b3cff0e387dd44f0231dc2d025ff6c093be327596180ba5d6db0027a5"
+      "parts/rapier-sourceview-6c9cbdba9c19ff0a.txt",
+      9062,
+      "6c9cbdba9c19ff0a8a95629c0b95bc0c298b0ff160b5d611e53f45a548d106ea"
     ],
     [
-      "parts/rapier-embed-fbe06f50eb89c2aa.txt",
-      18419,
-      "fbe06f50eb89c2aa2ce7e26d2c2f8b5f3fa852b2b4d317b8f378592791bdd629"
+      "parts/rapier-embed-26e191c225a92f33.txt",
+      18363,
+      "26e191c225a92f33f391860556845f1d840451f93c1915f95d2b86ae91d12cb2"
     ],
     [
-      "parts/rapier-navigator-8a6978f7138cb660.txt",
-      15401,
-      "8a6978f7138cb660b83150241861f31be295fb3a23caaf0b11f0fe29a73e51bc"
+      "parts/rapier-navigator-0040c2685a8e7b65.txt",
+      15394,
+      "0040c2685a8e7b659557105333bd24b605f45b26e822004c7f81e07c7af5a9c1"
     ],
     [
-      "parts/rapier-signature-76c583a76a29468d.txt",
-      74689,
-      "76c583a76a29468de5d139b791135f32b0548d01f74945af1e40768e8b09aaf1"
+      "parts/rapier-signature-6bf709c9f0199f83.txt",
+      76691,
+      "6bf709c9f0199f837a9d733c8301bea478b83a36d1f10e6a8be149fa30058673"
     ]
   ],
   "resources": [
@@ -2111,8 +2111,8 @@
     ],
     [
       "plugins/rapier-pdf-rapier-pdf-reader.mjs",
-      81684,
-      "28d45962cf176413472f250e15612230bee7b0205a0df0ad96bbd8c4853efe65"
+      81878,
+      "f3924f89b139ca7636a57b1ed06f99bdcfb7e4f852d92db21679a342e2ebe927"
     ]
   ],
   "sourceDigest": "4dcaba7a4d792926752767016fb9296b17e69a033a35417e0b5953f05280c3ff",
@@ -2317,5 +2317,5 @@
     "cc": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
     "node": "v22.23.4"
   },
-  "source": "a9901b44ecf942f1e950d96ed8d8aa2e6cb4af7a"
+  "source": "33d3e7a9309ac46eb88a03ce15102b75eeea610b"
 }

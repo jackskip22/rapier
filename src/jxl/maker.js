@@ -175,6 +175,7 @@
 		if (C.kindOf(head) === 'other' && kind === 'video') return clipOf(self, file);
 		if (C.kindOf(head) === 'jxl') throw shownError('Already JPEG XL.');
 		const bytes = new Uint8Array(await file.arrayBuffer()), animated = M.mediaKind(bytes, file.type);
+		if (C.pictureBroken(bytes)) throw new Error('This picture is damaged.');
 		working(self, true, 'Reading ' + file.name);
 		const signal = (self.controller = new AbortController()).signal;
 		const icc = await C.animationProfileOf?.(bytes).catch(() => null) || null;

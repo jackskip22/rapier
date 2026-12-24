@@ -122,21 +122,23 @@ const _rapierRuntimeFiles = (() => {
     const descriptor = document.querySelector('body > script[type="application/speedracer-app+json"]');
     if (descriptor) descriptor.before(...elements); else document.body.append(...elements);
   };
+  let ready, ask;
+  const rest = new Promise(go => { ask = go; ready = () => setTimeout(go, 10000); });
   let after = begun;
   const files = metas.map((meta, index) => {
     const [file, integrity, ...ids] = meta.content.split(' ');
-    const get = () => fetch(file, {integrity}).then(response => {
+    const get = () => fetch(file, {integrity, ...(index ? {priority: 'low'} : {})}).then(response => {
       if (!response.ok) throw new Error(file, {cause: new Error('Packed resource is missing')});
       return response.text();
     }).then(read(file, ids));
     const retried = () => get().catch(() => new Promise(again => setTimeout(again, 1000)).then(get));
-    const arrived = after.then(() => index ? retried() : retried().catch(reload(file)));
+    const arrived = after.then(() => index ? rest.then(retried) : retried().catch(reload(file)));
     arrived.catch(() => {});
     after = arrived;
     return {ids, arrived};
   });
   files[0].arrived.then(() => { try { sessionStorage.removeItem(RELOADED); } catch (_) {} }, () => {});
-  return {files, begin};
+  return {files, begin, ready, ask};
 })();
 
 function _rapierLoadCodecs() {
@@ -238,6 +240,7 @@ function _rapierRuntimeComplete(id) {
 function _rapierWhenRuntime(id) {
   if (_rapierRuntimeComplete(id)) return Promise.resolve();
   const file = _rapierRuntimeFiles?.files.find(row => row.ids.includes(id));
+  if (file && file !== _rapierRuntimeFiles.files[0]) _rapierRuntimeFiles.ask();
   if (file) return file.arrived.then(() => {
     if (!_rapierRuntimeComplete(id)) throw new Error(id, {cause: new Error('Packed resource is incomplete')});
   });
@@ -420,6 +423,76 @@ const _rapierFirstEarlyStorage = (async () => {
 })().catch(() => false);
 let _rapierFirstEarlyClosed = false;
 
+let _rapierWaterAsked = null;
+function _rapierWaterRuns() {
+  return _rapierWaterAsked ||= (async () => {
+    const adapter = await navigator.gpu?.requestAdapter({powerPreference: 'high-performance'});
+    if (!adapter) return false;
+    const info = adapter.info || {};
+    const software = info.isFallbackAdapter === true || adapter.isFallbackAdapter === true ||
+      /swiftshader|llvmpipe|lavapipe|softpipe|microsoft basic render|\bwarp\b/i.test([info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' '));
+    return !software || globalThis.__rapierWaterSoftwareTest === true;
+  })().catch(() => false);
+}
+
+let _rapierEarlyPicture = null;
+const _RAPIER_EARLY_HELD = ['clientX', 'clientY', 'screenX', 'screenY', 'button', 'buttons', 'detail', 'pointerId', 'pointerType', 'isPrimary',
+  'pressure', 'tiltX', 'tiltY', 'twist', 'width', 'height', 'shiftKey', 'ctrlKey', 'altKey', 'metaKey'];
+function _rapierEarlyPictureHold(surface) {
+  const early = {surface, held: [], down: new Set(), over: new AbortController(), lifted: null}, {held, down} = early;
+  const keep = event => {
+    const {type, pointerId} = event;
+    if (type === 'click' ? event.target.closest('a[href]') : type !== 'pointerdown' && !down.has(pointerId)) return;
+    if (type === 'pointermove' && held.length > 20000) return;
+    if (type === 'pointerdown') {
+      down.add(pointerId);
+      try { event.target.setPointerCapture(pointerId); } catch (_) {}
+    }
+    const row = {type, at: event.timeStamp};
+    for (const name of _RAPIER_EARLY_HELD) row[name] = event[name];
+    if (type === 'click' && !event.detail) {
+      const box = event.target.getBoundingClientRect();
+      row.clientX = box.left + box.width / 2; row.clientY = box.top + box.height / 2;
+    }
+    held.push(row);
+    if (type !== 'pointerup' && type !== 'pointercancel') return;
+    down.delete(pointerId);
+    if (!down.size) setTimeout(() => early.lifted?.(), 0);
+  };
+  for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click']) surface.addEventListener(type, keep, {signal: early.over.signal});
+  surface.addEventListener('contextmenu', event => { if (!event.target.closest('a[href]')) event.preventDefault(); }, {signal: early.over.signal});
+  _rapierEarlyPicture = early;
+}
+async function _rapierEarlyPictureLeave(real) {
+  const early = _rapierEarlyPicture;
+  if (!early) return;
+  _rapierEarlyPicture = null;
+  const frame = () => new Promise(done => requestAnimationFrame(done));
+  if (real) {
+    await frame(); await frame();
+    await Promise.allSettled(real.getAnimations({subtree: true}).filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished));
+    while (early.down.size) await new Promise(done => { early.lifted = done; });
+    for (const node of early.surface.querySelectorAll('*')) if (node.scrollTop) {
+      const twin = real.getElementsByClassName(node.className)[0];
+      if (twin) twin.scrollTop = node.scrollTop;
+    }
+  }
+  early.over.abort(); early.surface.remove();
+  for (const style of document.querySelectorAll('style[data-rapier-early-sheet]')) style.remove();
+  if (!real) return;
+  const targets = new Map();
+  for (const {type, at, ...init} of early.held) {
+    if (type === 'pointerdown' && !targets.size) await frame();
+    const target = type === 'pointerdown' || type === 'click' ? document.elementFromPoint(init.clientX, init.clientY) : targets.get(init.pointerId);
+    if (!target) continue;
+    if (type === 'pointerdown') targets.set(init.pointerId, target);
+    const event = new PointerEvent(type, {...init, bubbles: true, cancelable: type !== 'pointercancel', composed: true, view: window});
+    Object.defineProperty(event, 'timeStamp', {value: at});
+    target.dispatchEvent(event);
+    if (type === 'pointerup' || type === 'pointercancel') targets.delete(init.pointerId);
+  }
+}
+
 globalThis._rapierEarlyKeys = [];
 const _rapierHoldEarlyLoader = (row, event) => {
   if (globalThis._rapierEditorKeysLive || globalThis._rapierEditorKeysOwned) return;
@@ -525,6 +598,7 @@ function _rapierRevealFirstScreen() {
   if (screen?.dataset.rapierEarly !== undefined) { screen.inert = false; delete screen.dataset.rapierEarly; }
   document.body.classList.add('rapier-first-ready');
   try { performance.mark('rapier-first-ready'); } catch (_) {}
+  _rapierRuntimeFiles?.ready();
   _rapierReplayEarlyTap();
 }
 
@@ -570,13 +644,14 @@ async function _rapierShowFirstEarly(fonts) {
   const early = document.getElementById('rapier-first-early');
   if (!early) return false;
   early.remove();
+  let view;
+  try { view = JSON.parse(early.getAttribute('data-rapier-presentation') || ''); } catch (_) { return false; }
+  if (view?.water) void _rapierWaterRuns();
   const eligible = await _rapierFirstEarlyStorage;
   await Promise.race([fonts, new Promise(resolve => setTimeout(resolve, 1500))]);
   const screen = document.getElementById('rapier-first-screen'), host = document.getElementById('editor-blocks');
   if (!eligible || _rapierFirstEarlyClosed || !screen || !host || host.firstElementChild ||
       document.body.matches('.rapier-first-ready, .rapier-boot-failed')) return false;
-  let view;
-  try { view = JSON.parse(early.getAttribute('data-rapier-presentation') || ''); } catch (_) { return false; }
   if (!view?.light || !view.dark || typeof view.mark !== 'string' && typeof view.part !== 'string') return false;
   if (typeof view.gpu === 'boolean' && view.gpu !== !!navigator.gpu ||
       Array.isArray(view.viewport) && (view.viewport[0] !== innerWidth || view.viewport[1] !== innerHeight) ||
@@ -597,7 +672,26 @@ async function _rapierShowFirstEarly(fonts) {
     apply(element, record.attributes);
     if (typeof record.text === 'string') element.textContent = record.text;
   }
-  if (view.part) {
+  if (view.picture) {
+    const light = document.documentElement.classList.contains('rapier-boot-light') ? 'light' : 'dark';
+    const look = water => early.content.querySelector('[data-rapier-early-look~="' + light + (water ? '-water' : '') + '"]');
+    const water = view.water && await Promise.race([_rapierWaterRuns(), new Promise(resolve => setTimeout(resolve, 0))]);
+    const surface = look(water);
+    if (!surface || _rapierFirstEarlyClosed) return false;
+    if (view.water && water === undefined) {
+      surface.setAttribute('data-rapier-early-unknown', '');
+      void _rapierWaterRuns().then(answer => {
+        surface.removeAttribute('data-rapier-early-unknown');
+        if (!answer || !surface.isConnected || _rapierEarlyPicture?.down.size) return;
+        const other = look(true);
+        for (const {name, value} of [...other.attributes]) surface.setAttribute(name, value);
+        surface.replaceChildren(...other.childNodes);
+      });
+    }
+    for (const style of early.content.querySelectorAll('style[data-rapier-early-sheet]')) document.head.append(style);
+    screen.after(surface);
+    _rapierEarlyPictureHold(surface);
+  } else if (view.part) {
     const themed = early.content.querySelector('[data-rapier-early-theme="' + (document.documentElement.classList.contains('rapier-boot-light') ? 'light' : 'dark') + '"]');
     const surface = themed || early.content.querySelector('[data-rapier-early-part]');
     if (!surface) return false;
@@ -630,7 +724,7 @@ async function _rapierShowFirstEarly(fonts) {
   }
   screen.inert = true;
   screen.dataset.rapierEarly = '';
-  _rapierHoldEarlyTap();
+  if (!view.picture) _rapierHoldEarlyTap();
   const sheet = document.createElement('style');
   sheet.id = 'rapier-first-early-style';
   sheet.textContent = 'html.rapier-script.rapier-first-early body:not(.rapier-first-ready):not(.rapier-boot-failed) #rapier-first-screen>*{opacity:1}' +

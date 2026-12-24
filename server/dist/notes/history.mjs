@@ -1,7 +1,7 @@
 import {isNestedFile} from './opfs-paths.mjs';
 import {parseJSON, stringifyJSON, inheritJSON} from './json-custody.mjs';
 // SPDX-License-Identifier: AGPL-3.0-only
-import {canonicalNote, canonicalIndex, canonicalJSON, canonicalClone} from './merge.mjs';
+import {canonicalNote, canonicalIndex, canonicalJSON, canonicalClone, inspectTextConflicts} from './merge.mjs';
 import {projectCard, isNoteFile, validNoteId as validId, NOTE_CONTROL_GROUPS, NOTE_CONTROL_FIELDS} from './model.mjs';
 import {sha256, sha256State, sha256Yielding, checkByteAbort} from './integrity.mjs';
 export {sha256};
@@ -566,6 +566,22 @@ function linesOf(text) {
 		out.push(text.slice(at, end)); at = end;
 	}
 	return out;
+}
+export function placeAfter(before, after, at) {
+	let moved = 0;
+	for (const {before: [start, end], after: [from, to]} of diff(before, after).edits) {
+		if (at <= start) break;
+		if (at >= end) { moved = to - end; continue; }
+		const was = before.slice(start, end), now = after.slice(from, to), into = at - start, left = end - at;
+		if (left <= now.length && now.endsWith(was.slice(into)) && !now.startsWith(was.slice(0, into))) return to - left;
+		let same = 0;
+		while (same < into && same < now.length && was[same] === now[same]) same++;
+		return from + same;
+	}
+	return Math.max(0, Math.min(after.length, at + moved));
+}
+export function placePastVersions(text, at) {
+	return inspectTextConflicts(text).find(row => at >= row.start && at < row.end)?.end ?? at;
 }
 export function diffLines(a, b) {
 	requireThat(typeof a === 'string' && typeof b === 'string', 'A line diff needs two strings', 'text');

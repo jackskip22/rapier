@@ -6077,7 +6077,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (context.rejectedInvocationKey) {
       return finalize(failure('invocation_key_not_allowed', 'invalid'));
     }
-    const recorded = !context.continues && recordedInvocation(name, inputDigest, who);
+    const recorded = !context.continues && !context.again && recordedInvocation(name, inputDigest, who);
     if (recorded) return finalize(recorded, {record: false});
     const descriptor = getTool(name);
     if (!descriptor) return finalize(failure('operation_unknown', 'invalid'));

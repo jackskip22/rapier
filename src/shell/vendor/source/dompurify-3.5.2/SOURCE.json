@@ -1,0 +1,72 @@
+{
+  "package": "dompurify",
+  "version": "3.5.2",
+  "gitHead": "cca1200842c1ceaa4c427ae82a7059f558c60213",
+  "repository": "https://github.com/cure53/DOMPurify",
+  "tarball": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.2.tgz",
+  "integrity": "sha512-RvrJuC66vrhoj+qX7KJCM8b4831WYkav0NakRZhnAT283CIBYTfl87wAkqO6r9OPKJDoaNcMexNQRIDW94azOg==",
+  "note": "The implementation sources and licenses match the published npm tarball byte for byte; the test fixture is from the same gitHead.",
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "package.json",
+      "bytes": 7079,
+      "sha256": "60ba3c5d8bdc64a3a8d5418daacd2c4b9b74b6c1721cdc6dab22639d048f36b7"
+    },
+    {
+      "path": "src/attrs.ts",
+      "bytes": 5421,
+      "sha256": "2c15077a49f25308de8630ec4b29014a3c9eecb3f96cd9b5073809c08200caf4"
+    },
+    {
+      "path": "src/config.ts",
+      "bytes": 7899,
+      "sha256": "e9ffb5ea8e341274590abfc523831d6932d6852d7a485a8f05dc1f8675098ec1"
+    },
+    {
+      "path": "src/in-place.ts",
+      "bytes": 16213,
+      "sha256": "37cbf12060770d323b551d995a70f63c90e44ecd9979530cc20a9eda5d69a8de"
+    },
+    {
+      "path": "src/license_header",
+      "bytes": 192,
+      "sha256": "5803fa925ae1703b9c752921c95a321570e6cabf06fcf2de895ddaf1687cebef"
+    },
+    {
+      "path": "src/purify.ts",
+      "bytes": 99903,
+      "sha256": "f1fb7c58be733e1405922953893aa9d0108521cf01da57e71db6456c6c80b55d"
+    },
+    {
+      "path": "src/regexp.ts",
+      "bytes": 2133,
+      "sha256": "7853ef7994503d8f2b60c7737162404ef932905dfc2f7c79f5e62537d04430eb"
+    },
+    {
+      "path": "src/tags.ts",
+      "bytes": 3742,
+      "sha256": "6eacf386adbc825afce2360a34a6401395451d0a3195571ad14abf79d3ce2a33"
+    },
+    {
+      "path": "src/types.ts",
+      "bytes": 9014,
+      "sha256": "be576a06ec70e903f4c8251753d7bc95023d45513e2fc64dbcf1dc360205ab73"
+    },
+    {
+      "path": "src/utils.ts",
+      "bytes": 9626,
+      "sha256": "4b3f583a928a45482e6b50a45559ee46a9280ddcf7bfda97c380b8362218acd9"
+    },
+    {
+      "path": "test/fixtures/expect.mjs",
+      "bytes": 82332,
+      "sha256": "1c8f8dad1874fcd375665070a8e2be8e011b63a6d6b2ce27ab08585e324eef75"
+    }
+  ],
+  "testSource": "Pinned upstream test data, from the same gitHead as the implementation; used only by tools/probes/import-vendors.mjs."
+}

@@ -135,6 +135,8 @@
 		if (!blob) throw new Error('Couldn’t read that picture.');
 		signal?.throwIfAborted();
 
+		globalThis.RapierDamagedPicture.checkCanvas();
+		await globalThis.RapierDamagedPicture.refuseBroken(blob);
 		let decoded = null;
 		const canvas = document.createElement('canvas');
 		try {
@@ -170,6 +172,9 @@
 			}
 			ctx.drawImage(decoded, 0, 0, width, height);
 			const rgba = ctx.getImageData(0, 0, width, height).data;
+			let seen = false;
+			for (let at = 3; at < rgba.length && !seen; at += 4) seen = rgba[at] > 0;
+			if (!seen) await globalThis.RapierDamagedPicture.refuseEmpty(blob);
 			return {rgba, width, height, naturalWidth: rawW, naturalHeight: rawH};
 		} finally {
 			if (decoded?.close) decoded.close();

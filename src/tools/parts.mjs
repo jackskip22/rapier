@@ -83,7 +83,7 @@ export const PARTS = Object.freeze([
       RapierLiveMerge: 'kernel/live-merge.mjs', RapierLiveSession: 'editor/live-session.mjs'}},
   {id: 'compare', label: 'Compare', needs: ['diff'], scripts: ['editor/compare-block.js'], styles: ['rapier-compare-style'],
     globals: {RapierDiffHtml: 'packages/rapier-diff/html.mjs'}},
-  {id: 'share', label: 'Share', needs: ['partshared'], scripts: ['editor/share-part.js'], styles: ['rapier-share-style'], roots: ['kit/render-html-export.mjs'], globals: {RapierVisualCapture: 'agent/visual-browser.mjs', RapierExportWorker: 'editor/export-worker.mjs', RapierExportDialect: 'editor/export-dialect.mjs', RapierExportFonts: 'editor/export-fonts.mjs'}},
+  {id: 'share', label: 'Share', needs: ['partshared'], scripts: ['editor/share-part.js', 'editor/open-app.js'], styles: ['rapier-share-style'], roots: ['kit/render-html-export.mjs'], globals: {RapierVisualCapture: 'agent/visual-browser.mjs', RapierExportWorker: 'editor/export-worker.mjs', RapierExportDialect: 'editor/export-dialect.mjs', RapierExportFonts: 'editor/export-fonts.mjs', RapierOpenLink: 'agent/open-link.mjs'}},
   {id: 'sourceview', keep: true, label: 'Source view', scripts: ['editor/heavy-window.js', 'editor/source-assets.js'], styles: [], globals: {}},
   {id: 'embed', label: 'Embed', scripts: ['editor/embed-part.js'], styles: [], globals: {RapierEmbedContract: 'packages/rapier-embed/contract.mjs'}},
   {id: 'navigator', keep: true, label: 'Navigation', scripts: ['editor/navigator.js'], styles: [], globals: {}},

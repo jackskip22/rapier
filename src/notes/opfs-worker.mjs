@@ -257,7 +257,7 @@ async function deletion(request) {
   throw new Error('Unknown deletion custody operation');
 }
 
-export function createOPFSWorker({postMessage}) {
+export function createOPFSWorker({postMessage, root = () => navigator.storage.getDirectory()}) {
   const jobs = new Map(); let lastId = 0;
   return async request => {
     const id = request?.id, operation = request?.operation;
@@ -276,6 +276,9 @@ export function createOPFSWorker({postMessage}) {
       checkByteAbort(job.controller.signal);
     };
     try {
+      let directory = await root();
+      for (const part of request.path) directory = await directory.getDirectoryHandle(part, {create: true});
+      request = {...request, directory};
       let value;
       if (operation === 'statAll') value = await directoryStamps(request.directory, request.prefix, request.names);
       else if (operation === 'prepare') value = await prepare(request.directory, request.token);

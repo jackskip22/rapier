@@ -385,8 +385,10 @@ async function _rapierDrawFinishWith(row) {
 		if (!belongs()) throw new Error('Document changed. Try Done again.');
 		if (!kept && typeof _rapierPersistenceRuntime === 'object' && _rapierPersistenceRuntime.recoveryHeld)
 			throw new Error('Saving is paused for the saved draft. Recover it, then try Done again, or ' + verb + ' the drawing.');
+		const same = _rapierDrawSameRecipe(handoff.recipe);
+		if (same) handoff.recovery = _rapierDrawBackupTicket() || handoff.recovery;
 		if (kept) void _rapierDrawBackupClear(handoff.recovery);
-		if (!_rapierDrawSameRecipe(handoff.recipe)) return;
+		if (!same) return;
 		state.finishHandoff = null;
 		await _rapierDrawClose({ landed: true });
 		if (!kept && !state.open) {

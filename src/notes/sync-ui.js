@@ -31,6 +31,8 @@ const _rapierNotesSyncUi = (() => {
 	const oauthGate = () => platformId() === 'windows' ? {ready: false, reason: api()?.SYNC_UNAVAILABLE || 'sign in with cloudflare will be available soon.'} : (api()?.syncAvailability(environment()) || {ready: false, reason: 'Sync didn’t load. Use Backup for now.'});
 	const providerGate = () => providerId === 'cloudflare' ? oauthGate() : api()?.providerGate(providerId, environment(), windowsAccess) || {ready: false, reason: oauthGate().reason};
 	const signsIn = id => id === 'cloudflare' || !!api()?.providerUsesSignIn(id);
+	const offerGate = (id, gate) => id === 'icloud' && plainKept?.provider !== 'icloud' && globalThis._rapierAppleSyncSoon?.() === true
+		? {ready: false, soon: true, reason: 'sign in with apple is coming soon.'} : gate;
 	const soonProvider = id => typeof id === 'string' && id !== 'cloudflare' && !!api()?.PROVIDERS && Object.hasOwn(api().PROVIDERS, id) && !!api().providerGate(id, environment(), windowsAccess)?.soon;
 	const keyProvider = id => (api()?.KEY_PLAIN_PROVIDERS || []).includes(id);
 	const labelOf = id => id === 'cloudflare' ? 'Cloudflare' : id === 'folder' ? 'a folder' : api()?.PROVIDERS?.[id]?.label || api()?.KEY_PLAIN_LABELS?.[id] || String(id);
@@ -303,7 +305,8 @@ const _rapierNotesSyncUi = (() => {
 	const said = (error, otherwise) => {
 		const code = error?.code, raw = cleanWords(error?.message);
 		if (DISTRUSTED.has(code)) {
-			const plain = /\s/.test(raw) && !JARGON_RE.test(raw) ? raw : (DISTRUSTED_FALLBACK.get(code) || 'your storage sent an incomplete reply. try syncing again.');
+			const app = code === 'storage' && globalThis.RapierPlatform?.environment?.native === true;
+			const plain = /\s/.test(raw) && !JARGON_RE.test(raw) ? raw : app ? 'this device could not save sync progress. try again.' : (DISTRUSTED_FALLBACK.get(code) || 'your storage sent an incomplete reply. try syncing again.');
 			return safeLine(plain);
 		}
 		if (proRefusal(error)) return PRO_REQUIRED;
@@ -425,7 +428,8 @@ const _rapierNotesSyncUi = (() => {
 		return initializing;
 	}
 	async function flush(leaving = false) {
-		const stamp = await _rapierNotesFlush({sync: true});
+		let stamp = await _rapierNotesFlush({sync: true});
+		for (let left = 5; !leaving && left && !_rapierMutationStampIsCurrent(stamp); left--) stamp = await _rapierNotesFlush({sync: true});
 		if (leaving) {
 			if (['memory', 'fault'].includes(await _rapierNotesStorageKind())) throw Object.assign(new Error('this browser cannot hold your notes during sign-in. back up your notes first.'), {code: 'storage_transient'});
 			if (!(_rapierNotes.current && (_rapierNotes.current === rapier.document.filename || _rapierNotes.current.slice(_rapierNotes.current.lastIndexOf('/') + 1) === rapier.document.filename)) && _rapierIsDirty()) throw Object.assign(new Error('save the document you are editing before you sign in.'), {code: 'dirty_doc'});
@@ -499,11 +503,13 @@ const _rapierNotesSyncUi = (() => {
 		}
 		const web = webSyncPro();
 		for (const id of platformId() === 'web' ? Object.keys(api().PROVIDERS) : api().OTHER_PROVIDERS) {
-			const gate = api().providerGate(id, environment(), windowsAccess);
+			const gate = offerGate(id, api().providerGate(id, environment(), windowsAccess));
 			if (web && !gate.ready && !gate.soon) continue;
+			if ((id === 'dropbox' || id === 'drive') && globalThis._rapierSignInOff?.(id === 'drive' ? 'google' : id) === false) continue;
 			if (gate.soon) { choice(labelOf(id), 'coming soon', () => comingSoon(gate), {enabled: !acting && !status().busy, key: 'provider:' + id, muted: true}); continue; }
 			choice(labelOf(id), '', () => pickProvider(id), {enabled: !acting && !status().busy, key: 'provider:' + id, provider: id});
 		}
+		if (globalThis._rapierSignInOff?.('chatgpt')) choice('ChatGPT', 'coming soon', () => comingSoon({reason: 'Sign in with ChatGPT is coming soon.'}), {enabled: !acting && !status().busy, key: 'provider:chatgpt', muted: true});
 		if (FOLDER_CHOICE_SHOWN && folderReachable()) choice('a folder', '', async () => { if (await blockedBySignIn('folder', () => visible)) return; await readFolderPlain(); folderMode = true; }, {enabled: !acting && !status().busy, key: 'plain-folder', provider: 'folder'});
 		for (const id of (api().KEY_PLAIN_PROVIDERS || []).filter(keyReachable)) choice(api().KEY_PLAIN_LABELS[id].toLowerCase(), '', async () => { if (await blockedBySignIn(id, () => visible)) return; await readKeyPlain(); keyId = id; keyDraft = {}; keySecret = ''; }, {enabled: !acting && !status().busy, key: 'plain-key:' + id, provider: id});
 		if (workspaceReady()) choice('cloudflare workspace', '', async () => { if (await blockedBySignIn('workspace', () => visible)) return; workspace = true; }, {enabled: !acting, key: 'workspace', provider: 'workspace'});
@@ -617,7 +623,7 @@ const _rapierNotesSyncUi = (() => {
 		const screen = view, ticket = epoch, current = () => ticket === epoch && visible && screen === view;
 		if (!current()) return;
 		await askWindows(); if (!current()) return;
-		const gate = id === 'cloudflare' ? oauthGate() : api().providerGate(id, environment(), windowsAccess);
+		const gate = id === 'cloudflare' ? oauthGate() : offerGate(id, api().providerGate(id, environment(), windowsAccess));
 		if (!gate.ready) { comingSoon(gate); return; }
 		await readSaved(); if (!current()) return;
 		if (plainKept && plainKept.provider !== id) { message = STOP_FIRST; paint(); return; }
@@ -802,9 +808,9 @@ const _rapierNotesSyncUi = (() => {
 			await readSaved();
 			if (!current()) return;
 			if (plainKept) return sheet();
-			const gate = api().providerGate(id, environment(), windowsAccess);
+			const gate = offerGate(id, api().providerGate(id, environment(), windowsAccess));
 			if (!gate?.ready || proLocked(id)) return sheet();
-			if (await blockedBySignIn(id, current)) { if (current()) open({initialize: false}); return; }
+			if (await blockedBySignIn(id, current)) { if (current()) openUnasked(); return; }
 			if (providerId !== id) session = null;
 			providerId = id; keyId = null; folderMode = false; workspace = false; others = true;
 			const own = await owner();
@@ -819,7 +825,7 @@ const _rapierNotesSyncUi = (() => {
 		} catch (error) {
 			if (error?.name === 'AbortError' || !current()) return;
 			message = error?.code === 'busy' ? '' : said(error, 'that did not finish. your notes are unchanged.');
-			open({initialize: false});
+			openUnasked();
 		}
 	}
 	async function startSignIn() {
@@ -1324,7 +1330,7 @@ const _rapierNotesSyncUi = (() => {
 				: provider === 'workspace' ? await workspaceOwner().plainSyncNow(progressOpt)
 				: await session.plainSyncNow(progressOpt);
 			const result = await finishRun(ticket, rawResult);
-			active(ticket);
+			active(ticket); untold = null; firstFailed = false;
 			if (provider === 'folder') folderState = await folderSession.status();
 			if (keyProvider(provider)) { keyState = await keySession.status(); if (result?.attention?.some(row => row?.reason === 'auth')) await openKeyReplacement(); }
 			heldFrom(result);
@@ -1500,7 +1506,7 @@ const _rapierNotesSyncUi = (() => {
 			void handoffLocal().catch(error => { if (ticket === epoch && error?.code !== 'busy') { message = said(error, 'sync is waiting for a connection. your notes are safe here.'); paint(); wearBox(); } });
 		}
 		if (syncing || folderSession?.busy?.() || keySession?.busy?.() || session?.status().busy || workspaceSession?.status().busy) { recordMidSyncChange(kind); return; }
-		message = ''; paint();
+		if (!visible || !firstFailed) { message = ''; paint(); }
 		if (kind !== 'settings') { schedule(1600); return; }
 		if (dueAt && !settingsQuiet && dueAt - monoNow() <= 15000) return;
 		schedule(15000); settingsQuiet = true;
@@ -1526,6 +1532,21 @@ const _rapierNotesSyncUi = (() => {
 	document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshKept(); });
 	document.addEventListener('visibilitychange', () => {
 		if (!document.hidden && visible && mode() === 'companion' && companion) void perform(askCompanion, false);
+	});
+	let untold = null;
+	const writing = () => {
+		const at = document.activeElement;
+		return !!at && at !== document.body && !overlay?.contains?.(at) && (at.isContentEditable === true || at.tagName === 'TEXTAREA' || at.tagName === 'INPUT');
+	};
+	function openUnasked() {
+		if (visible || !writing()) { open({initialize: false}); return; }
+		untold = {ticket: epoch, message, firstFailed};
+	}
+	document.addEventListener('focusout', () => {
+		if (untold) setTimeout(() => {
+			if (untold && untold.ticket !== epoch) untold = null;
+			if (untold && !visible && !writing()) open({initialize: false});
+		}, 300);
 	});
 	function open({initialize = true, others: atOthers = false, provider: atProvider = null, syncNow: now = false} = {}) {
 		if (_rapierNotesIsLocked()) return;
@@ -1557,6 +1578,7 @@ const _rapierNotesSyncUi = (() => {
 		for (const toast of document.querySelectorAll?.('#toast-root > .toast--info:not([hidden])') || []) {
 			if (typeof toast._rapierDismiss === 'function') toast._rapierDismiss({immediate: true}); else toast.remove();
 		}
+		if (untold) { if (untold.ticket === epoch) ({message, firstFailed} = untold); untold = null; }
 		visible = true; const screen = ++view;
 		if ((atOthers || (atProvider && atProvider !== 'cloudflare')) && platformId() !== 'android') { others = true; if (!plainKept) { providerId = null; session = null; keyId = null; folderMode = false; workspace = false; } }
 		if (mode() === 'companion') companion = null;
@@ -1571,7 +1593,7 @@ const _rapierNotesSyncUi = (() => {
 			if (!plainKept && atProvider && platformId() !== 'android') {
 				await askWindows();
 				if (!visible || screen !== view) return;
-				const gate = atProvider === 'cloudflare' ? oauthGate() : api()?.providerGate?.(atProvider, environment(), windowsAccess);
+				const gate = atProvider === 'cloudflare' ? oauthGate() : offerGate(atProvider, api()?.providerGate?.(atProvider, environment(), windowsAccess));
 				if (!gate?.ready) {
 					others = atProvider !== 'cloudflare';
 					message = atProvider === 'icloud' && gate?.soon
@@ -1690,7 +1712,7 @@ const _rapierNotesSyncUi = (() => {
 		history.replaceState(null, '', _rapierBootPathAndQuery());
 		if (storageBlocked) {
 			message = PLAIN.get('cookies_blocked');
-			open({initialize: false});
+			openUnasked();
 			return;
 		}
 		if (!fragment && context.params.has('iss') && workspaceReady()) {
@@ -1712,12 +1734,12 @@ const _rapierNotesSyncUi = (() => {
 		const quiet = !passing && sent.provider !== 'cloudflare';
 		if (!passing && !quiet) open({initialize: false});
 		const screen = view, here = () => passing ? !visible : quiet ? !visible || screen === view : visible && screen === view;
-		if (!providerGate().ready) { message = cleanWords(providerGate().reason).toLowerCase(); if (passing || quiet) open({initialize: false}); else paint(); return; }
+		if (!providerGate().ready) { message = cleanWords(providerGate().reason).toLowerCase(); if (passing || quiet) openUnasked(); else paint(); return; }
 		const finish = async () => {
 			await readSaved();
 			if (providerId !== sent.provider) { providerId = sent.provider; session = null; others = sent.provider !== 'cloudflare'; }
 			const own = await owner();
-			if (!own || !here()) { if (!own && (passing || quiet) && !visible) open({initialize: false}); return; }
+			if (!own || !here()) { if (!own && (passing || quiet) && !visible) openUnasked(); return; }
 			const ticket = epoch;
 			const next = await own.finishSignIn(search, callback);
 			heldLine = '';
@@ -1735,7 +1757,7 @@ const _rapierNotesSyncUi = (() => {
 				await refreshCloudflareStorage(ticket);
 			} else if (quiet && providerId === 'icloud' && own === session && here() && own.status().authorized) {
 				await readICloud();
-				if (own === session && here()) open({initialize: false});
+				if (own === session && here()) openUnasked();
 			} else if (quiet && providerId !== 'icloud' && own === session && here() && own.status().authorized && !own.status().hasConnection && admitProvider(providerId)) {
 				await flush(); active(ticket);
 				const popup = _rapierProgressOpen({label: 'Syncing notes'});
@@ -1747,7 +1769,7 @@ const _rapierNotesSyncUi = (() => {
 				await readSaved(); await _rapierNotesFolderChanged();
 				automatic = true; scheduleIdle();
 				const words = runWords(run);
-				if (run?.state !== 'synced' && words) { firstFailed = true; message = words; open({initialize: false}); }
+				if (run?.state !== 'synced' && words) { firstFailed = true; message = words; openUnasked(); }
 			}
 		};
 		void perform(async () => {
@@ -1756,7 +1778,7 @@ const _rapierNotesSyncUi = (() => {
 				const told = plainKept && plainKept.provider !== sent.provider && error?.code === 'connection'
 					? Object.assign(new Error(STOP_FIRST), {code: 'kept'}) : error;
 				if (!(passing || quiet) || visible) throw told;
-				message = said(told, 'that did not finish. your notes are unchanged.'); open({initialize: false});
+				message = said(told, 'that did not finish. your notes are unchanged.'); openUnasked();
 			}
 		}, true, passing || quiet ? '' : 'Finishing sign-in');
 	}

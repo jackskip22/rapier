@@ -50,10 +50,13 @@ function _rapierYieldStartToExternalFile() {
 	_rapierDrawStartClass(false);
 	try { document.documentElement.classList.remove('rapier-notes-start', 'rapier-jxl-start', 'rapier-signature-start', 'rapier-commercial-start'); } catch (_) {}
 }
-function _rapierDrawStartClass(on) { try { document.documentElement.classList.toggle('rapier-draw-start', on === true); } catch (_) {} }
+function _rapierDrawStartClass(on) {
+	try { document.documentElement.classList.toggle('rapier-draw-start', on === true); } catch (_) {}
+	if (on !== true && typeof _rapierEarlyPictureLeave === 'function') _rapierEarlyPictureLeave(document.querySelector('.rapier-watercolor-page:not([data-rapier-early-part]), #rapier-draw-surface:not([hidden])'));
+}
 if (typeof window !== 'undefined' && RAPIER_DRAW_DOOR_AT_BIRTH && _rapierPartAvailable('drawing')) {
 	_rapierDrawStartClass(true);
-	(RAPIER_DRAW_DOOR_AT_BIRTH === 'paint' && typeof _rapierPartAvailable === 'function' && _rapierPartAvailable('notes') && typeof RapierParts !== 'undefined' && !RapierParts.ready('notes') ? (RapierParts.need('notes').catch(() => {}), _rapierPartWait('drawing')) : _rapierPartWait('drawing')).catch(error => { _rapierDrawStartClass(false); void _rapierPartRetry('drawing', error).then(ok => { if (ok && RAPIER_DRAW_DOOR_AT_BIRTH === 'paint' && _rapierPartAvailable('notes') && !RapierParts.ready('notes')) RapierParts.need('notes').catch(() => {}); }); });
+	_rapierPartWait('drawing').catch(error => { _rapierDrawStartClass(false); void _rapierPartRetry('drawing', error); });
 }
 if (typeof window !== 'undefined' && !RAPIER_DRAW_DOOR_AT_BIRTH && _rapierPartAvailable('drawing') && globalThis.RapierBenchSession?.active !== true &&
 		RAPIER_STORAGE_FORBIDDEN !== true) {

@@ -711,9 +711,10 @@ export function createGitHubPlainStore(options = {}) {
 			return {...walked, ...completed};
 		};
 		const latest = await commitAt(await head()), latestTree = await walkAndComplete(latest.tree.sha); markerAt(latestTree.rows);
-		const pending = [latest.sha], seen = new Set(), found = [];
+		const pending = [latest.sha], seen = new Set(), found = []; let reached = false;
 		while (pending.length) {
 			const oid = pending.shift();
+			reached ||= oid === declared.expectedHead;
 			if (oid === declared.expectedHead || seen.has(oid)) continue;
 			if (seen.size === BATCH_HISTORY_LIMIT) return null;
 			seen.add(oid); const row = await commitAt(oid);
@@ -723,7 +724,7 @@ export function createGitHubPlainStore(options = {}) {
 			}
 			pending.push(...row.parents.map(parent => parent.sha));
 		}
-		if (!found.length) return null;
+		if (!found.length) return reached ? false : null;
 		const visiting = new Set(), checked = new Set();
 		const ancestry = oid => {
 			if (oid === declared.expectedHead || checked.has(oid)) return;

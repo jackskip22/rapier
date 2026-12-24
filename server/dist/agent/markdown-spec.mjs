@@ -7,6 +7,7 @@ import {splitOpeningFrontmatter as _rapierSplitOpeningFrontmatter} from '../spec
 import {readDocumentSettings as _rapierReadDocumentSettings, updateDocumentSettings as _rapierUpdateDocumentSettings, DOCUMENT_LEADING as RAPIER_DOCUMENT_LEADING, documentTitle as _rapierDocumentTitle, documentLanguage as _rapierDocumentLanguage, documentSettingsStyle as _rapierDocumentSettingsStyle, documentSettingsPageRule as _rapierDocumentSettingsPageRule,
 	documentFont as _rapierDocumentFont, writeDocumentFontSetting as _rapierWriteDocumentFontSetting} from '../spec/document-settings.mjs';
 import {isTemplatePage} from '../spec/template-page.mjs';
+import {tableRowPipes} from '../spec/md-source.mjs';
 import {fontDataUrl as rapierFontDataUrl, fontAssetKey as rapierFontAssetKey, readFontAssets as rapierReadFontAssets,
 	writeFontAssets as rapierWriteFontAssets, serializeFontAsset as rapierSerializeFontAsset, documentFontsCss as rapierDocumentFontsCss,
 	documentFontUsage as rapierDocumentFontUsage} from '../spec/document-fonts.mjs';
@@ -61,6 +62,7 @@ function safeCodeFence(body, authored = '```', info = '') {
 export {
 	SPACING_TYPES, SPACING_PRESETS, PAGE_SIZES, documentSpacing, documentSpacingCss, wordDocumentSettings,
 	createMathMatcher, installMathRules,
+	tableRowPipes,
 	safeCodeFence,
 	RAPIER_HIGHLIGHT_COLORS, RAPIER_MARKDOWN_SPEC, _rapierApplyMarkdownSpec as applyMarkdownSpec,
 	_rapierSourceCharEscaped as sourceCharEscaped, _rapierInstallMarkdownMath as installMarkdownMath,

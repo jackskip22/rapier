@@ -307,7 +307,7 @@ export async function buildReader({root = here, unchecked = [], toolchainCanonic
 	};
 	const markdownIt = await vendor(['markdown-it-15.0.3.es2022.umd.js', 'markdown-it-task-lists-2.1.1.min.js', 'markdown-it-footnote-4.0.0.min.js', 'markdown-it-mark-4.0.0.min.js',
 		'markdown-it-sup-2.0.0.min.js', 'markdown-it-emoji-3.1.0-light.min.js', 'markdown-it-abbr-2.0.0.min.js', 'markdown-it-ins-4.0.0.min.js', 'markdown-it-deflist-4.0.0.min.js']);
-	const purify = await vendor(['dompurify-3.4.17.es2024.min.js']);
+	const purify = await vendor(['dompurify-3.5.2.es2024.min.js']);
 
 	const carriesPretext = /agent\/vendor\/pretext\/|Pretext (?:bac1774|1\.0\.0)/.test(scriptPackage);
 	const lazy = licensesSheet(licenses, carriesPretext ? await read('agent/vendor/pretext/LICENSE') : '', await mitNotice(here), carriesPretext);

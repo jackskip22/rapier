@@ -139,19 +139,24 @@ export function markdownTableSources(source, parser, environment, lineStarts = n
   return read(owner);
 }
 
+export function tableRowPipes(row) {
+  const pipes = [];
+  for (let at = 0; at < row.length; at++) {
+    if (row[at] === '\\' && row[at + 1] === '|') at++;
+    else if (row[at] === '|') pipes.push(at);
+  }
+  return pipes;
+}
+
 function tableSource(row, base) {
   const trim = row.trimStart();
   base += row.length - trim.length; row = trim.trimEnd();
   const offsets = [], stops = [];
-  let text = '', cursor = 0, backslashes = 0;
+  let text = '', cursor = 0;
+  const pipes = new Set(tableRowPipes(row));
   for (let at = 0; at < row.length; at++) {
-    if (row[at] === '\\') {
-      if ((backslashes & 1) === 0 && row[at + 1] === '|') { at++; backslashes = 0; }
-      else backslashes++;
-    } else {
-      if (row[at] === '|') stops.push(text.length);
-      backslashes = 0;
-    }
+    if (row[at] === '\\' && row[at + 1] === '|') at++;
+    else if (pipes.has(at)) stops.push(text.length);
     offsets.push(base + at); text += row[at];
   }
   offsets.push(base + row.length);

@@ -283,7 +283,7 @@ export function seoDoorSections(engineSource, uiMarkup) {
 		if (door.h1 && (!door.lead || !door.faq?.length || !door.view || door.related?.some(other => other !== '/' && !SITE_PAGES[other]))) throw new Error('A searched door needs its paragraph, questions, view and known pages: ' + path);
 		const links = pageLinks(path, escape);
 		const picture = door.picture ? '<figure><img src="https://rapier.website/' + escape(door.picture) + '" alt="' + escape(door.imageAlt) +
-			'" width="1200" height="630" style="display:block;max-width:100%;height:auto;background:#fff"><figcaption>' + escape(door.pictureCaption) + '</figcaption></figure>\n' : '';
+			'" width="1200" height="630" loading="lazy" style="display:block;max-width:100%;height:auto;background:#fff"><figcaption>' + escape(door.pictureCaption) + '</figcaption></figure>\n' : '';
 		const section = '<section id="rapier-seo">\n<h1>' + escape(door.h1 || door.name) + '</h1>\n' + picture + searched(door) + (bodies[path] || '') + '<nav aria-label="Rapier pages"><p>' + links + '</p></nav>\n</section>';
 		if (/<(?:svg|script|style|iframe|form|input|button|!--)|data:|RAPIER_/i.test(section) ||
 			[...section.matchAll(/<img\b[^>]*>/g)].some(image => !picture.includes(image[0]))) throw new Error('The door guide must contain only its authored picture, text and links');

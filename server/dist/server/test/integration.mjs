@@ -33,7 +33,7 @@ export async function serverCells({rendering=true}={}) {
   await writeFile(join(root, 'nested', 'second.md'), '# Other\n\nthese words exact\n');
   await writeFile(join(folder, 'outside.md'), 'OUTSIDE THE DOCUMENT ROOT');
   await symlink(join(folder, 'outside.md'), join(root, 'outside.md'));
-  const chromium = process.env.RAPIER_SERVER_CHROMIUM || '/usr/bin/chromium';
+  const chromium = process.env.RAPIER_CHROME || process.env.RAPIER_SERVER_CHROMIUM || '/usr/bin/chromium';
   const chromiumVersion = process.env.RAPIER_SERVER_CHROMIUM_VERSION;
   assert(chromiumVersion, 'Set RAPIER_SERVER_CHROMIUM_VERSION to the exact locally qualified Chromium version; rendering is not silently skipped');
   const options = {root, port: 0, chromium, chromiumVersion, timeoutMs: 120000,

@@ -7,6 +7,15 @@ export function firstScreenKey(parts) {
 
 const escapeAttribute = text => String(text).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 export function firstScreenElement(view, version) {
+	if (view.part?.picture) {
+		const water = Object.keys(view.part.looks).some(name => name.endsWith('-water'));
+		const presentation = JSON.stringify({part: view.part.id, picture: true, ...water ? {water} : {}, light: view.light, dark: view.dark}).replace(/</g, '\\u003c');
+		const names = new Map();
+		for (const [name, html] of Object.entries(view.part.looks)) names.set(html, [...names.get(html) || [], name]);
+		return '<template id="rapier-first-early" data-rapier-presentation="' + escapeAttribute(presentation) + '">' +
+			'<style data-rapier-early-sheet="">' + view.part.css + '</style>' + [...names].map(([html, list]) => html.split('\u0001').join(version)
+				.replace(/^<([a-z]+)/, '<$1 data-rapier-early-part="' + escapeAttribute(view.part.id) + '" data-rapier-early-look="' + list.join(' ') + '"')).join('') + '</template>';
+	}
 	if (view.part) {
 		const sheets = view.part.sheets.map(sheet => '<style data-rapier-early-sheet="' + escapeAttribute(sheet.id) + '">' + sheet.css + '</style>').join('');
 		const presentation = JSON.stringify({part: view.part.id, built: view.part.built || undefined, gpu: view.part.gpu, viewport: view.part.viewport, light: view.light, dark: view.dark}).replace(/</g, '\\u003c');

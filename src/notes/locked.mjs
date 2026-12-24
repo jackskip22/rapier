@@ -2,7 +2,8 @@ import {cloneJSON, parseJSON, stringifyJSON} from './json-custody.mjs';
 // SPDX-License-Identifier: AGPL-3.0-only
 import {emptyIndex, serializeIndex, isCodeFile} from './model.mjs';
 import {exactBytes, sha256} from './integrity.mjs';
-import {manifestName, parseManifest, materialize, canonicalSources, readCanonical} from './history.mjs';
+import {mapImportBatch} from './import-concurrency.mjs';
+import {manifestName, createHistoryPreparation, canonicalSources} from './history.mjs';
 import {filePaths} from './note-files.mjs';
 import {readSyncStateBytes} from './sync-state.mjs';
 import {lockReplicaCheckpoint, replicaMediaCopies} from './sync-checkpoint.mjs';
@@ -35,18 +36,15 @@ export async function prepareLockedNote({store, index, file, id, digest, blobs =
 	references(text(source));
 	const path = 'history/' + manifestName(id), raw = await store.read(path);
 	if (raw != null) {
-		const history = parseManifest(raw, {noteId: id, now: Date.now()});
-		if (entry.canonicalHistory && readCanonical(history, text(source)).ledger.sha256 !== entry.canonicalHistory)
+		const past = createHistoryPreparation(), history = past.parseManifest(raw, {noteId: id, now: Date.now()});
+		if (entry.canonicalHistory && past.readCanonical(history, text(source)).ledger.sha256 !== entry.canonicalHistory)
 			throw new Error('The note’s history could not be verified.');
 		files.set(path, exactBytes(raw));
-		for (const [hash, object] of Object.entries(history.objects)) {
-			for (const name of ['texts/' + hash, ...(object.blobs || []).map(blob => 'blobs/' + blob.hash)]) {
-				const bytes = await store.read('history/' + name);
-				if (bytes == null) throw new Error('The note’s history is incomplete.');
-				files.set('history/' + name, exactBytes(bytes));
-			}
-		}
-		for (const version of history.versions) references((await materialize(history, version.id, name => store.read('history/' + name))).text);
+		const names = [...new Set(Object.entries(history.objects).flatMap(([hash, object]) => ['history/texts/' + hash, ...(object.blobs || []).map(blob => 'history/blobs/' + blob.hash)]))];
+		const held = await mapImportBatch(names, name => store.read(name));
+		if (held.some(bytes => bytes == null)) throw new Error('The note’s history is incomplete.');
+		names.forEach((name, at) => files.set(name, exactBytes(held[at])));
+		for (const version of history.versions) references((await past.materialize(history, version.id, name => files.get('history/' + name))).text);
 		for (const version of canonicalSources(history)) references(version.text);
 	} else if (entry.canonicalHistory) throw new Error('The note’s history is missing.');
 	for (const name of media) {

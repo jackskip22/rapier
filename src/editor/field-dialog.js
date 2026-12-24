@@ -86,6 +86,7 @@ function _openFieldDialog(opts) {
 		preparation?.abort();
 		lifetime.abort();
 		if (typeof onCancel === 'function') onCancel();
+		opts.onEnd?.();
 	});
 
 	const openedAt = Date.now();
@@ -166,6 +167,7 @@ function _openFieldDialog(opts) {
 			try { await onOk(submitted, prepared); }
 			catch (error) { showToast('That didn’t work. Try again.', 'error', null, error); }
 		}
+		opts.onEnd?.();
 	}
 	overlay.addEventListener('keydown', function (event) {
 		if (event.isComposing || event.keyCode === 229) return;

@@ -18,22 +18,19 @@ export function recommendedSize(width, height, side = RECOMMENDED_SIDE) {
 }
 
 import * as RapierHeic from '../images/heic.mjs';
-import {wholeFile} from '../images/jxl/v7/whole-file.mjs';
-
-export async function refuseDamaged(file, signal) {
-	const read = await wholeFile(file, signal).catch(error => { if (error?.name === 'AbortError') throw error; return null; });
-	if (!read || read.opaque || read.sound && !await read.sound()) throw new Error('This picture is damaged and can\u2019t be converted.');
-}
+import {checkCanvas, refuseEmpty} from '../images/damaged.mjs';
 
 export async function pixelsOf(file, options = {}) {
 	const read = await decodedPixels(file, options);
 	for (let at = 3; at < read.data.length; at += 4) if (read.data[at]) return read;
-	await refuseDamaged(file, options.signal);
+	options.signal?.throwIfAborted();
+	await refuseEmpty(file);
 	return read;
 }
 
 async function decodedPixels(file, {raw = false, wide = false, signal = null}) {
 	if (file?.type === 'image/svg+xml') {
+		checkCanvas();
 		const img = new Image(), url = URL.createObjectURL(file);
 		img.decoding = 'async'; img.src = url;
 		try { await img.decode(); } finally { URL.revokeObjectURL(url); }
@@ -48,6 +45,7 @@ async function decodedPixels(file, {raw = false, wide = false, signal = null}) {
 			return {width, height, data: new Uint8Array(context.getImageData(0, 0, width, height).data.buffer)};
 		} finally { canvas.width = canvas.height = 0; img.removeAttribute('src'); }
 	}
+	const decode = () => createImageBitmap(file, {premultiplyAlpha: 'none', ...raw && {colorSpaceConversion: 'none'}});
 	let bitmap;
 	try {
 		if (wide && file && typeof file.arrayBuffer === 'function') {
@@ -60,7 +58,7 @@ async function decodedPixels(file, {raw = false, wide = false, signal = null}) {
 				}
 			}
 		}
-		bitmap = await createImageBitmap(file, {premultiplyAlpha: 'none', ...raw && {colorSpaceConversion: 'none'}});
+		bitmap = await decode();
 	} catch (hostErr) {
 		if (file && typeof file.arrayBuffer === 'function') {
 			const bytes = new Uint8Array(await file.arrayBuffer());
@@ -72,7 +70,9 @@ async function decodedPixels(file, {raw = false, wide = false, signal = null}) {
 		throw hostErr;
 	}
 	try {
+		checkCanvas();
 		const width = bitmap.width, height = bitmap.height;
+		let given = false;
 		if (width * height > PIXELS) throw Object.assign(new Error('Over ' + PIXELS / 1e6 + ' megapixels.'), {shown: true});
 		try {
 			const canvas = document.createElement('canvas'), gl = canvas.getContext('webgl', {premultipliedAlpha: false, alpha: true, antialias: false});
@@ -82,13 +82,14 @@ async function decodedPixels(file, {raw = false, wide = false, signal = null}) {
 				gl.bindTexture(gl.TEXTURE_2D, texture);
 				gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
 			gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+			given = true;
 			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
 				gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
 				gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
 				if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('canvas');
 				const out = new Uint8Array(width * height * 4);
 				gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
-				return {width, height, data: out};
+				if (out.some(Boolean)) return {width, height, data: out};
 			} finally {
 				gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 				gl.bindTexture(gl.TEXTURE_2D, null);
@@ -98,6 +99,7 @@ async function decodedPixels(file, {raw = false, wide = false, signal = null}) {
 				canvas.width = canvas.height = 0;
 			}
 		} catch (error) { if (error.shown || exhausted(error)) throw error; }
+		if (given) { bitmap.close(); bitmap = await decode(); }
 		const canvas = document.createElement('canvas');
 		canvas.width = width; canvas.height = height;
 		try {

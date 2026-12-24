@@ -554,7 +554,7 @@ html[data-rapier-host-features]:not([data-rapier-host-features~="notes"]) #setti
 html[data-rapier-host-features]:not([data-rapier-host-features~="readAloud"]) [data-action="read-aloud"],
 html[data-rapier-host-features]:not([data-rapier-host-features~="share"]) [data-action="open-share-menu"],
 html[data-rapier-host-features]:not([data-rapier-host-features~="find"]) [data-action="find"] { display:none !important; }
-html.rapier-draw-start body>*:not(.rapier-draw-surface):not(#toast-root):not(#confirm-overlay):not(#sr-live){visibility:hidden}
+html.rapier-draw-start body>*:not(.rapier-draw-surface):not([data-rapier-early-part]):not(#toast-root):not(#confirm-overlay):not(#sr-live){visibility:hidden}
 html.rapier-jxl-start body>*:not(.rapier-jxl-view):not(#toast-root):not(#confirm-overlay):not(#sr-live){visibility:hidden}
 .rapier-tool-footer{margin-top:auto;display:flex;flex-direction:column;gap:var(--space-1)}
 .rapier-tool-footer--also{margin-top:var(--space-8)}

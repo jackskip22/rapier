@@ -256,7 +256,8 @@ async function _rapierChooseRasterFile(target, defaultAlt, options) {
 	input.addEventListener('change', async () => {
 		const file = input.files && input.files[0];
 		try {
-			if (file && _rapierMutationStampIsCurrent(stamp)) {
+			if (file && !_rapierMutationStampFollowed(stamp)) showToast('Document changed. Choose the picture again.', 'info');
+			else if (file) {
 				const options = {...target, ...(defaultAlt != null ? {defaultAlt: String(defaultAlt)} : {})};
 				await (_rapierIsVectorFile(file) ? _rapierPasteVectorImage(file, options) : _rapierPasteRasterImage(file, options));
 			}
@@ -429,6 +430,7 @@ async function _rapierNormaliseRaster(file, profile = 'jxl', transform = null, o
         try {
             try { decoded = await _rapierDecodeAdded(new Blob([bytes], {type: mime})); }
             catch (error) {
+                if (error?.code === 'IMAGE_DAMAGED') throw error;
                 if (mime === 'image/heic' || mime === 'image/heif') {
                     if (!globalThis.RapierHeic && typeof _rapierPartReady === 'function') await _rapierPartReady('largephoto').catch(() => {});
                     const heic = globalThis.RapierHeic;
@@ -481,6 +483,7 @@ async function _rapierNormaliseRaster(file, profile = 'jxl', transform = null, o
             }
             if (decoded?.nodeName === 'CANVAS' && !resized) { canvas = decoded; decoded = null; }
             else { canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height; }
+            globalThis.RapierDamagedPicture.checkCanvas();
             const context = canvas.getContext('2d', {alpha: !!transform || mime !== 'image/jpeg'});
             if (!context) throw new Error('Image conversion is unavailable.');
             if (decoded) {
@@ -548,10 +551,11 @@ async function _rapierPasteRasterImage(file, target = {}) {
     const reading = _rapierReadRasterFile(file).then(value => ({value}), error => ({error}));
     const loadToken = rapier.identity.loadToken;
     let stamp, read;
+    const holds = () => { const now = _rapierMutationStampFollowed(stamp); if (now) stamp = now; return !!now; };
     try {
         const settled = await _rapierWithSettledExternalDocument(() => Object.freeze(_rapierMutationStamp()), {quiet: true});
         if (!settled.settled || loadToken !== rapier.identity.loadToken) return false;
-        if (target.nativePasteStamp && !_rapierMutationStampIsCurrent(target.nativePasteStamp)) return false;
+        if (target.nativePasteStamp && !_rapierMutationStampFollowed(target.nativePasteStamp)) return false;
         stamp = settled.value;
         read = await reading;
         if (!target.direct && typeof _openFieldDialog !== 'function' && !await _rapierPartReady('sheets')) {
@@ -559,7 +563,7 @@ async function _rapierPasteRasterImage(file, target = {}) {
             return false;
         }
     } finally { opening?.end(); }
-    if (!_rapierMutationStampIsCurrent(stamp)) return false;
+    if (!holds()) return false;
     if (read.error) { showToast('Couldn’t read that picture.', 'error', null, read.error); return false; }
     const description = _rapierImageDescription(file, target);
     if (!description) return false;
@@ -571,7 +575,7 @@ async function _rapierPasteRasterImage(file, target = {}) {
             const result = await _rapierNormaliseRaster(file, profile, null, {input: read.value, title: current?.image.title || '', maxDimension: 0, signal, progress});
             const normalized = await globalThis.RapierEmbeddedImages.prepare(result, {signal});
             signal?.throwIfAborted();
-            if (!_rapierMutationStampIsCurrent(stamp) || _rapierUserMutationBlocked() || target.direct.fresh && !target.direct.fresh()) { showToast('Picture changed. Open it again.', 'info'); return false; }
+            if (!holds() || _rapierUserMutationBlocked() || target.direct.fresh && !target.direct.fresh()) { showToast('Picture changed. Open it again.', 'info'); return false; }
             const raw = '![' + _rapierEscapeImageAlt(alt.trim()) + '][' + normalized.reference + ']';
             const done = await globalThis.RapierEmbeddedImages.insert(normalized, raw, captured, stamp);
             if (!done) showToast('Document changed. Choose the picture again.', 'info');
@@ -606,7 +610,7 @@ async function _rapierPasteRasterImage(file, target = {}) {
     const retireOriginal = async (discard = false) => {
         const record = nativeIntake ? null : await keeping?.catch(() => null);
         if (nativeIntake ? nativeRetired : !record) return;
-        const fresh = () => discard ? _rapierMutationStampIsCurrent(stamp) : _rapierMutationStampSharesDocument(stamp);
+        const fresh = () => discard ? holds() : _rapierMutationStampSharesDocument(stamp);
         if (!fresh()) {
             if (nativeIntake?.purpose === 'clipboard') { window.RapierPlatform.files.clearIntake(nativeIntake); nativeRetired = true; }
             return;
@@ -634,17 +638,17 @@ async function _rapierPasteRasterImage(file, target = {}) {
         const job = {key, controller: new AbortController(), progress, fraction: 0};
         job.promise = (previous ? previous.promise.catch(() => {}) : Promise.resolve()).then(async () => {
             job.controller.signal.throwIfAborted();
-            if (!_rapierMutationStampIsCurrent(stamp)) throw new Error('Document changed; choose the image again.');
+            if (!holds()) throw new Error('Document changed; choose the image again.');
             if (!read.value.converted) await keepOriginal();
             job.controller.signal.throwIfAborted();
-            if (!_rapierMutationStampIsCurrent(stamp)) throw new Error('Document changed; choose the image again.');
+            if (!holds()) throw new Error('Document changed; choose the image again.');
             const result = await _rapierNormaliseRaster(file, profile, null, {
                 input: read.value, title: current?.image.title || '', maxDimension: size === 'fit' ? fitLimit : 0,
                 signal: job.controller.signal, progress: fraction => { job.fraction = fraction; job.progress?.(fraction); },
             });
             if (read.value.converted) await keepOriginal(result.asset);
             job.controller.signal.throwIfAborted();
-            if (!_rapierMutationStampIsCurrent(stamp)) throw new Error('Document changed; choose the image again.');
+            if (!holds()) throw new Error('Document changed; choose the image again.');
             prepared.set(key, result);
             return result;
         }).finally(() => { if (active === job) active = null; });
@@ -670,7 +674,7 @@ async function _rapierPasteRasterImage(file, target = {}) {
             ]},
         ],
         okLabel: captured.replaceImage ? 'replace' : 'embed', progress: 'Saving picture',
-        initialFocus: 'submit', restoreFocus: false,
+        initialFocus: 'submit', restoreFocus: false, onEnd: target.onEnd,
         async prepare(values, processing) {
             previewVersion++;
             const abort = () => active?.controller.abort(processing.signal?.reason);
@@ -684,14 +688,14 @@ async function _rapierPasteRasterImage(file, target = {}) {
         },
         async onOk(values, normalized) {
             _rapierSettleInput();
-            if (!_rapierMutationStampIsCurrent(stamp) || _rapierUserMutationBlocked()) {
+            if (!holds() || _rapierUserMutationBlocked()) {
                 if (nativeIntake?.purpose === 'clipboard') await retireOriginal(true);
                 if (typeof target.deliver === 'function') target.deliver(null);
                 return;
             }
             const profile = values[1] ? 'original' : _rapierDefaultImageProfile();
             try {
-                if (!_rapierMutationStampIsCurrent(stamp)) {
+                if (!holds()) {
                     showToast('Document changed. Choose the picture again.', 'info');
                     if (typeof target.deliver === 'function') target.deliver(null);
                     return;
@@ -781,14 +785,15 @@ async function _rapierPasteVectorImage(file, target = {}) {
     const loadToken = rapier.identity.loadToken;
     const settled = await _rapierWithSettledExternalDocument(() => Object.freeze(_rapierMutationStamp()), {quiet: true});
     if (!settled.settled || loadToken !== rapier.identity.loadToken) return false;
-        if (target.nativePasteStamp && !_rapierMutationStampIsCurrent(target.nativePasteStamp)) return false;
-    const stamp = settled.value;
+        if (target.nativePasteStamp && !_rapierMutationStampFollowed(target.nativePasteStamp)) return false;
+    let stamp = settled.value;
+    const holds = () => { const now = _rapierMutationStampFollowed(stamp); if (now) stamp = now; return !!now; };
     const read = await reading;
     if (typeof _openFieldDialog !== 'function' && !await _rapierPartReady('sheets')) {
         if (typeof target.deliver === 'function') target.deliver(null);
         return false;
     }
-    if (!_rapierMutationStampIsCurrent(stamp)) return false;
+    if (!holds()) return false;
     if (read.error) { showToast('Couldn’t read that picture.', 'error', null, read.error); return false; }
     const description = _rapierImageDescription(file, target);
     if (!description) return false;
@@ -808,27 +813,27 @@ async function _rapierPasteVectorImage(file, target = {}) {
         ariaLabel: captured.replaceImage ? 'Replace image' : 'Embed image',
         fields: [{label: 'image description', placeholder: 'what the picture shows', value: alt}],
         okLabel: captured.replaceImage ? 'replace' : 'embed', progress: 'Saving picture',
-        initialFocus: 'submit', restoreFocus: false,
+        initialFocus: 'submit', restoreFocus: false, onEnd: target.onEnd,
         async prepare(values, processing) {
-            if (!_rapierMutationStampIsCurrent(stamp)) throw new Error('Document changed; choose the image again.');
+            if (!holds()) throw new Error('Document changed; choose the image again.');
             if (!prepared) {
                 const normalized = await _rapierNormaliseVector(file, {
                     input: read.value, title: current?.image.title || '', signal: processing.signal,
                 });
-                if (!_rapierMutationStampIsCurrent(stamp)) throw new Error('Document changed; choose the image again.');
+                if (!holds()) throw new Error('Document changed; choose the image again.');
                 prepared = await globalThis.RapierEmbeddedImages.prepare(normalized, processing);
             }
             return prepared;
         },
         async onOk(values, normalized) {
             _rapierSettleInput();
-            if (!_rapierMutationStampIsCurrent(stamp) || _rapierUserMutationBlocked()) {
+            if (!holds() || _rapierUserMutationBlocked()) {
                 await retire(true);
                 if (typeof target.deliver === 'function') target.deliver(null);
                 return;
             }
             try {
-                if (!_rapierMutationStampIsCurrent(stamp)) {
+                if (!holds()) {
                     showToast('Document changed. Choose the picture again.', 'info');
                     if (typeof target.deliver === 'function') target.deliver(null);
                     return;

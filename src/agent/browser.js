@@ -387,6 +387,7 @@
     const reason = admission();
     if (reason) throw Object.assign(new Error(reason), {code: reason});
     if (['editor.set_view', 'editor.set_preferences'].includes(options.operation) || drawingContext()?.open) return current();
+    if (composing() && rapier.view.mode !== 'source' && _activeBlockEditContext()) return current();
     const sequence = humanSequence, read = await _rapierWithSettledExternalDocument(current, {quiet: true});
     if (!read.settled) throw Object.assign(new Error('document_not_settled'), {code: 'document_not_settled'});
     checkpointedSequence = sequence;
@@ -838,8 +839,47 @@
     return '';
   }
 
+  function drawnBeside(request) {
+    return request.actor === 'agent' && !request.metadata && !request.carriedLedger && !request.sourceTransactionId &&
+      !request.sourceTransactionIds?.length && !!request.splices.length && rapier.document.docKind === 'markdown' &&
+      rapier.view.mode !== 'source' && !!_activeBlockEditContext() && _rapierProjectSplicesInPlace(request.splices, true);
+  }
+
+  function commitBeside(request) {
+    const refused = admission() || hostFence({...request.fence, splices: request.splices});
+    if (refused) return fail(refused, 'refused');
+    if (!matches(request)) return fail('document_changed', 'conflict');
+    let text = request.beforeText;
+    for (const row of request.splices) {
+      if (_rapierWillRefuses({..._rapierWillParse(text), space: 'source'},
+        {kind: 'document-range', start: row.pos, end: row.pos + row.removed.length}, row.inserted)) return fail('document_law');
+      text = text.slice(0, row.pos) + row.inserted + text.slice(row.pos + row.removed.length);
+    }
+    const ctx = context(request, request.operation), beforeGeneration = Number(rapier.revision.generation);
+    const drafts = request.splices.map(row => ({kind: 'document-range', startBlockId: null, endBlockId: null, beforeText: row.removed,
+      afterText: row.inserted, anchorBefore: row.pos, anchorAfter: row.pos, replacementLength: row.inserted.length}));
+    const affected = new Set();
+    for (const row of request.splices) for (const id of _rapierCanonicalBlocksTouching(row.pos, row.pos + row.removed.length)) affected.add(id);
+    const made = _rapierCommitSplices(request.splices, {context: ctx, operation: ctx.operation || 'document.apply-edits',
+      changeSet: _rapierChangeSetMetadata(ctx, drafts, request.label ?? request.operation, 'change'),
+      affectedBlockIds: [...affected], turnId: request.turnId, turnBaseRevision: request.turnBaseRevision});
+    if (!made) return fail('commit_failed', 'conflict');
+    _rapierProjectSplicesInPlace(made.splices);
+    _bumpDocGeneration(); _rapierArmAutosave(); _notifyHistoryState();
+    const transaction = made.transaction;
+    transactionPrincipals.set(transaction.id, {principal: request.principal, hostAgent: request.hostAgent});
+    _rapierRememberAgentReview(transaction, request.label, {beforeGeneration, afterGeneration: Number(rapier.revision.generation)});
+    void refresh();
+    return {ok: true, revision: Number(rapier.revision.settled), documentId: String(rapier.identity.authority),
+      transactionId: transaction.id, createdAt: transaction.createdAt, metadata: _rapierDocumentMetadata(),
+      author: {...transaction.actor}, affectedBlockIds: [...affected]};
+  }
+
   async function commit(request) {
     abort(request);
+    if (drawnBeside(request)) return commitBeside(request);
+    if (request.actor === 'agent' && _activeBlockEditContext() && Date.now() - lastInputAt < 600 &&
+        !_rapierProjectSplicesInPlace(request.splices, true)) return fail('document_not_settled');
     const restoring = !!request.sourceTransactionId || (Array.isArray(request.sourceTransactionIds) && request.sourceTransactionIds.length > 0);
     if (!_rapierSettlePendingDocumentChange()) {
       return fail('document_not_settled');
@@ -2106,7 +2146,15 @@
         const fact = await resolveStructureFact({mode: 'outline', filename: String(rapier.document.filename)});
         if (fact) world = {structure: fact};
       }
+      const changing = who.actor === 'agent' && (name === 'edit' || name === 'undo');
+      let acts = humanSequence;
       let result = await kernel.invoke(name, args, world ? {...who, world} : who);
+      for (let until = Date.now() + 60000; changing && (humanSequence !== acts || composing() || Date.now() - lastInputAt < 600) && Date.now() < until && !who.signal?.aborted &&
+          ['splice_integrity_failure', 'document_changed', 'document_not_settled', 'human_edit_in_progress'].includes(result.reason);) {
+        while ((composing() || Date.now() - lastInputAt < 600) && Date.now() < until && !who.signal?.aborted) await new Promise(done => setTimeout(done, 50));
+        acts = humanSequence;
+        result = await kernel.invoke(name, args, {...who, again: true, ...(world ? {world} : {})});
+      }
       for (let guard = 0; guard < 4 && result.outcome === 'pending'; guard++) {
         if (result.pending?.kind === 'surface-fact') {
           if (result.pending.requirements?.kind === 'export') {
@@ -3426,6 +3474,7 @@ function _rapierRestoreForegroundSelection(capture, splices, resolvedEdits = nul
 			const block = rapier.document.blocks.find(candidate => candidate.id === activeBlockId);
 			const wrapper = document.querySelector('[data-block-id="' + activeBlockId + '"]');
 			if (!block || !wrapper) return false;
+			if (_rapierCaretLeavesHidden(block)) return true;
 			if (!wrapper.classList.contains('block-wrapper--editing')) {
 				enterBlockEdit(block, wrapper, { preserveScroll: true });
 			}

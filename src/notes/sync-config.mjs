@@ -14,6 +14,7 @@ export const OTHER_SYNC = Object.freeze({
 });
 export const clientRegistered = registration => typeof registration?.clientId === 'string' && /^[A-Za-z0-9._-]{1,512}$/.test(registration.clientId) && !/^PENDING/i.test(registration.clientId);
 export const SYNC_UNAVAILABLE = 'sign in with cloudflare will be available soon.';
+export const SIGN_IN_ON = Object.freeze({chatgpt: false, dropbox: 'soon', google: false});
 export function registrationReady(config = CLOUDFLARE_SYNC) {
 	return clientRegistered(config) &&
 		Array.isArray(config.scopes) && config.scopes.some(scope => scope !== 'openid' && scope !== 'offline_access') &&

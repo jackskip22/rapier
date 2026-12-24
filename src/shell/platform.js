@@ -1,26 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 globalThis.RapierReturnAtBirth = (() => {
 	const search = String(location.search || ''), hash = String(location.hash || '');
+	const returned = /(?:^[?#]?|&)(?:ckSession|ckWebAuthToken|ckError)=/.test(search + '&' + hash.replace(/^#/, ''));
 	try {
-		const asked = Number(sessionStorage.getItem('rapier:icloud-android'));
-		if (asked && Date.now() - asked < 600000 && /(?:^[?#]?|&)(?:ckSession|ckWebAuthToken|ckError)=/.test(search + '&' + hash.replace(/^#/, ''))) {
+		const asked = returned && Number(sessionStorage.getItem('rapier:icloud-android'));
+		if (asked && Date.now() - asked < 600000) {
 			sessionStorage.removeItem('rapier:icloud-android');
 			location.replace('/sync/icloud' + search + hash);
 			return Object.freeze({search: '', hash: '', icloudSent: () => false});
 		}
 	} catch (_) {}
 	try {
-		const asked = Number(sessionStorage.getItem('rapier:icloud-signature'));
-		if (asked && Date.now() - asked < 600000 && /^\/notes\/?$/.test(String(location.pathname || '')) && /(?:^[?#]?|&)(?:ckSession|ckWebAuthToken|ckError)=/.test(search + '&' + hash.replace(/^#/, ''))) {
+		const asked = returned && Number(sessionStorage.getItem('rapier:icloud-signature'));
+		if (asked && Date.now() - asked < 600000 && /^\/notes\/?$/.test(String(location.pathname || ''))) {
 			sessionStorage.removeItem('rapier:icloud-signature');
 			location.replace('/signature' + search + hash);
 			return Object.freeze({search: '', hash: '', icloudSent: () => false});
 		}
 	} catch (_) {}
 	try {
-		const win = JSON.parse(sessionStorage.getItem('rapier:icloud-windows') || 'null');
+		const win = returned && JSON.parse(sessionStorage.getItem('rapier:icloud-windows') || 'null');
 		const at = Number(win && win.at), app = win && (win.app === 'rapier' || win.app === 'watercolor') ? win.app : '';
-		if (app && at && Date.now() - at >= 0 && Date.now() - at < 600000 && /(?:^[?#]?|&)(?:ckSession|ckWebAuthToken|ckError)=/.test(search + '&' + hash.replace(/^#/, ''))) {
+		if (app && at && Date.now() - at >= 0 && Date.now() - at < 600000) {
 			sessionStorage.removeItem('rapier:icloud-windows');
 			const kept = search.replace(/^\?/, '').split('&').filter(part => part && !/^(?:ckSession|ckWebAuthToken|ckError)=/.test(part)).join('&');
 			try { history.replaceState(history.state, '', location.pathname + (kept ? '?' + kept : '')); } catch (_) {}
@@ -2357,7 +2358,11 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				},
 				onAccepted: function () { pending.accepted = true; },
 				onEnding: function () { pending.ended = true; },
-			}), requestId, fingerprint).catch(function (error) {
+			}), requestId, fingerprint).then(function (answer) {
+				if (answer?.picker !== true || _nativePlatformId !== 'linux' || pending.terminal || pending.detached) return;
+				clearTimeout(pending.answer);
+				pending.answer = setTimeout(detachUnanswered, 3600000);
+			}).catch(function (error) {
 			if (!pending.accepted && (error.nativeNeverAccepted === true || error.nativeNotSent === true)) neverAccepted(error);
 			else {
 				if (error && error.name !== 'AbortError') pending.failure = error;
@@ -4149,7 +4154,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			get setDesktopBackground() { return method('setDesktopBackground'); },
 			get requestClose() { return method('requestClose'); },
 			get originalFolder() { return _nativeCapability('originalFolder') ? Object.freeze({
-				choose: () => _nativeHostCall('folder.choose', {}, 120000),
+				choose: () => _nativeHostCall('folder.choose', {}, 3600000),
 				call: (token, method, args) => _nativeHostCall('folder.call', {token, method, args}),
 				close: token => _nativeHostCall('folder.close', {token}),
 			}) : null; },

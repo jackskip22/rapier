@@ -13,13 +13,29 @@ function _rapierNotesSyncReachable() {
 	const environment = globalThis.RapierPlatform?.environment;
 	return environment?.android === true || environment?.network !== false;
 }
+const RAPIER_SIGN_IN_ON = '__RAPIER_SIGN_IN_ON__';
+function _rapierSignInFade(button, id) {
+	if (!button || RAPIER_SIGN_IN_ON[id] === true) return;
+	button.setAttribute('aria-disabled', 'true'); button.style.opacity = '.72';
+}
+globalThis._rapierSignInFade = _rapierSignInFade;
+globalThis._rapierSignInOff = id => ['chatgpt', 'dropbox', 'google'].includes(id) && !RAPIER_SIGN_IN_ON[id];
+globalThis._rapierSignInRow = button => !['chatgpt', 'dropbox', 'google'].some(id => button.classList.contains('rapier-' + id) && _rapierSignInOff(id));
+globalThis._rapierSaySignInSoon = id => showToast('sign in with ' + id + ' will be available soon.', 'info');
+globalThis._rapierSignInSoon = id => {
+	if (!['chatgpt', 'dropbox', 'google'].includes(id) || RAPIER_SIGN_IN_ON[id] === true) return false;
+	_rapierSaySignInSoon(id);
+	return true;
+};
 function _rapierSyncOffHere() { return globalThis.RapierPlatform?.environment?.android === true; }
 function _rapierSyncGrey(button) {
 	if (!button || !_rapierSyncOffHere()) return;
-	button.disabled = true; button.setAttribute('aria-disabled', 'true'); button.style.opacity = '.45';
+	button.disabled = true; button.setAttribute('aria-disabled', 'true'); button.style.opacity = '.72';
 	button.setAttribute('aria-label', button.textContent.trim() + ', coming soon');
 }
 globalThis._rapierSyncGrey = _rapierSyncGrey;
+globalThis._rapierAppleSyncSoon ??= () => false;
+globalThis._rapierAppleSyncWear = button => { if (button && globalThis._rapierAppleSyncSoon()) button.style.opacity = '.72'; };
 globalThis._rapierSyncOffHere = _rapierSyncOffHere;
 let _rapierNotesDoorsShown = false;
 const _rapierNotesSyncKept = (() => {
@@ -49,16 +65,17 @@ function _rapierNotesShowDoors() {
 	const sync = document.getElementById('notes-sync-btn'); if (sync) sync.hidden = !reachable;
 	const beta = document.getElementById('notes-sync-beta'); if (beta && android) beta.textContent = 'sync coming soon';
 	if (beta) beta.hidden = false;
-	if (sync && (globalThis.RapierPlatform?.environment?.native !== true || globalThis.RapierPlatform?.environment?.network === true)) sync.style.opacity = '.45';
+	if (sync && (globalThis.RapierPlatform?.environment?.native !== true || globalThis.RapierPlatform?.environment?.network === true)) sync.style.opacity = '.72';
 	const extra = (!android && globalThis.RapierPlatform?.environment?.native === true && globalThis.RapierPlatform?.environment?.network !== true) || !reachable;
-	const apple = document.getElementById('notes-sync-apple-btn'); if (apple) apple.hidden = extra;
+	const apple = document.getElementById('notes-sync-apple-btn'); if (apple) { apple.hidden = extra; globalThis._rapierAppleSyncWear?.(apple); }
 	const microsoft = document.getElementById('notes-sync-microsoft-btn'); if (microsoft) microsoft.hidden = extra;
 	const other = document.getElementById('notes-sync-other-btn'); if (other) other.hidden = extra;
-	for (const button of [sync, apple, microsoft, other]) _rapierSyncGrey(button);
+	const soon = ['chatgpt', 'dropbox', 'google'].map(id => { const button = document.getElementById('notes-sync-' + id + '-btn'); if (button) { button.hidden = extra || !_rapierSignInRow(button); _rapierSignInFade(button, id); } return button; });
+	for (const button of [sync, apple, microsoft, other, ...soon]) _rapierSyncGrey(button);
 	if (globalThis.RapierPlatform?.environment?.id !== 'web' || !reachable) return;
 	if (_rapierNotesPart) { if (typeof _rapierNotesSyncBoxWear === 'function') _rapierNotesSyncBoxWear(); return; }
 	const kept = typeof globalThis._rapierNotesSyncKeptOnWeb === 'function' ? globalThis._rapierNotesSyncKeptOnWeb() : null;
-	if (kept === undefined || kept) for (const button of [apple, microsoft, other]) if (button) button.hidden = true;
+	if (kept === undefined || kept) for (const button of [apple, microsoft, other, ...soon]) if (button) button.hidden = true;
 	if (!sync) return;
 	if (kept === undefined) { sync.hidden = true; return; }
 	if (!kept) return;
@@ -98,11 +115,13 @@ const _rapierNotesDoor = (() => {
 		const open = evt.target.closest?.('[data-action="notes-open"]'), sync = evt.target.closest?.('[data-action="notes-sync"]'),
 			apple = evt.target.closest?.('[data-action="notes-sync-apple"]'),
 			microsoft = evt.target.closest?.('[data-action="notes-sync-microsoft"]'),
-			other = evt.target.closest?.('[data-action="notes-sync-other"]');
-		if (!open && !sync && !apple && !microsoft && !other) return;
+			other = evt.target.closest?.('[data-action="notes-sync-other"]'),
+			named = evt.target.closest?.('[data-action="notes-sync-chatgpt"], [data-action="notes-sync-dropbox"], [data-action="notes-sync-google"]')?.dataset.action.slice(11);
+		if (!open && !sync && !apple && !microsoft && !other && !named) return;
 		if (!open && _rapierSyncOffHere()) return;
-		if ((apple || microsoft || (other && typeof window?.showDirectoryPicker !== 'function' && typeof window?.RapierPlatform?.host?.originalFolder?.choose !== 'function')) && navigator.onLine === false) { showToast('You\u2019re offline.', 'info'); return; }
-		const options = other ? {others: true} : apple ? {provider: 'icloud'} : microsoft ? {provider: 'onedrive'} : {};
+		if (_rapierSignInSoon(named)) return;
+		if ((apple || microsoft || named || (other && typeof window?.showDirectoryPicker !== 'function' && typeof window?.RapierPlatform?.host?.originalFolder?.choose !== 'function')) && navigator.onLine === false) { showToast('You\u2019re offline.', 'info'); return; }
+		const options = other ? {others: true} : apple ? {provider: 'icloud'} : microsoft ? {provider: 'onedrive'} : named ? {provider: named} : {};
 		void _rapierPartReady('notes').then(done => {
 			if (!done) return;
 			if (open) { try { const overlay = _rapierUi?.refs?.settingsOverlay; if (overlay) closeDialog(overlay); } catch (_) {} void _rapierNotesPart.open(); return; }

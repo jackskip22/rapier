@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const root = resolve(process.argv[2]);
 const elf = process.env.RAPIER_ELF || join(repo, 'dist/linux/rapier-linux');
-const browserBin = process.env.RAPIER_CHROMIUM || '/usr/bin/chromium';
+const browserBin = process.env.RAPIER_CHROME || process.env.RAPIER_CHROMIUM || '/usr/bin/chromium';
 const basePort = Number(process.env.RAPIER_CDP_PORT || '9340');
 const shellQuote = s => "'" + s.replaceAll("'", "'\\''") + "'";
 

@@ -1,3 +1,4 @@
+import {SIGN_IN_ON} from '../notes/sync-config.mjs';
 import {buildObservationActive, runObservedBuild, buildPhase, buildReceiptTimestamp, readBuildShell, readBuildInput, buildMissingPaths, captureBuildGateOutputs, reuseBuildAssembly, finishBuildReuse} from './build-reuse.mjs';
 import {readFile, writeFile, mkdir, cp, readdir, rm} from 'node:fs/promises';
 import {resolve, dirname, relative} from 'node:path';
@@ -441,6 +442,7 @@ globals.RapierSourceWorker = 'editor/source-worker.mjs';
 globals.RapierWorkerExecution = 'shell/worker-execution.mjs';
 globals.RapierPlainPaste = 'editor/plain-paste.mjs';
 globals.RapierImageInspection = 'images/inspection.mjs';
+globals.RapierDamagedPicture = 'images/damaged.mjs';
 globals.RapierRecoveryWorker = 'editor/recovery-worker.mjs';
 globals.RapierRecoveryPolicy = 'editor/recovery-policy.mjs';
 const coreGlobalSlices = {RapierRender: 'kit/render-core.mjs', RapierKernel: 'agent/kernel-core.mjs', RapierAgentCatalog: 'agent/human-message.mjs', RapierAgentMarkdown: 'agent/markdown-headings.mjs', RapierDrawEdit: 'draw/edit-core.mjs', RapierLedger: 'kit/rapier-ledger-core.mjs'};
@@ -536,7 +538,7 @@ const unreadModules = [];
       throw new Error('Removing unread modules changed ' + path + ' beyond its bare imports');
 }
 const VENDOR_GROUPS = {
-  'lib-dompurify': ['dompurify-3.4.17.es2024.min.js'],
+  'lib-dompurify': ['dompurify-3.5.2.es2024.min.js'],
   'lib-turndown': ['turndown-7.2.4.es2024.min.js'],
   'lib-markdownit': ['markdown-it-15.0.3.es2022.umd.js', 'markdown-it-task-lists-2.1.1.min.js', 'markdown-it-footnote-4.0.0.min.js',
     'markdown-it-mark-4.0.0.min.js', 'markdown-it-sup-2.0.0.min.js', 'markdown-it-emoji-3.1.0-light.min.js',
@@ -983,6 +985,11 @@ const extensionText = async paths => (await Promise.all(paths.map(async path => 
     text = text.replace(marker, () => JSON.stringify(PAGE_TOOLS.map(tool => [
       tool.name, tool.title, tool.description, publishedSchema(tool.inputSchema), annotations(tool.effect, 'webmcp'),
     ])));
+  }
+  if (path === 'notes/door.js') {
+    const marker = "'__RAPIER_SIGN_IN_ON__'";
+    if (text.split(marker).length !== 2) throw new Error('notes/door.js needs its sign-in slot');
+    text = text.replace(marker, () => JSON.stringify(SIGN_IN_ON));
   }
   if (path === 'editor/info.js') {
     const regions = [...text.matchAll(notesInfoMarkup)];

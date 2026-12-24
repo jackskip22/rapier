@@ -207,6 +207,20 @@ export function isCodeFile(name) {
 	return !!m && CODE_EXTENSIONS.has(m[2].toLowerCase()) && name !== NOTES_INDEX_FILE && name !== 'rapier-backup.json';
 }
 export function isNoteFile(name) { return isMarkdownNote(name) || isCodeFile(name); }
+export function sameButSpacing(a, b) {
+	const spacing = text => {
+		const out = []; let fence = '', blank = 0;
+		for (const line of String(text).split('\n')) {
+			if (!fence && !line.trim()) { blank++; continue; }
+			if (blank) { out.push(...Array(/^(?: {4}|\t)/.test(line) || fence ? blank : 1).fill('')); blank = 0; }
+			out.push(line);
+			const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+			if (mark && !fence) fence = mark; else if (mark && mark[0] === fence[0] && mark.length >= fence.length && !line.trim().slice(mark.length).trim()) fence = '';
+		}
+		return out.join('\n');
+	};
+	return spacing(a) === spacing(b);
+}
 export function codeFileName(wanted, existing = [], {ascii = false} = {}) {
 	let name = null;
 	try { name = attachmentFileName(wanted, existing, {ascii}); } catch (_) {}

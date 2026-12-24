@@ -694,7 +694,7 @@ export function llmsTxt() {
 		'',
 		'> Markdown editor for writing, notes, editable diagrams, drawing and painting with your AI assistant.',
 		'',
-		'For people, Rapier is a free online Markdown editor, viewer, notes app and painting studio on Android ([Google Play](' + LLMS_PLAY_URL + ')), on the web at ' + ORIGIN + '/, and on Windows. Write on the formatted page or in the Markdown source with no split preview. Free and open source. Works offline with no install. No account, no tracking, no ads.',
+		'For people, Rapier is a free online Markdown editor, viewer, notes app and painting studio on Android ([Google Play](' + LLMS_PLAY_URL + ')), on the web at ' + ORIGIN + '/, on Windows and on Linux. Write on the formatted page or in the Markdown source with no split preview. Free and open source. Works offline with no install. No account, no tracking, no ads.',
 		'',
 		'Connect an MCP client to `' + MCP_URL + '` (Streamable HTTP, with or without OAuth) and call `open`. No account needed. Read the `rapier://guide` resources if your host supports MCP resources. Otherwise use [' + GUIDES['/agents'].name + '](' + ORIGIN + '/agents) and the tool schemas. Every dedicated page on ' + ORIGIN + '/ also answers `Accept: text/markdown` on its canonical URL with `Vary: Accept`. Your host\'s own tool approval rules still apply.',
 		'',

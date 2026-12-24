@@ -1810,8 +1810,17 @@ html[data-readonly="on"] .format-toolbar:not([data-excerpt-only="true"]) { displ
 .rapier-apple__logo{width:16px;height:16px;flex:none;fill:currentColor}
 .settings-action-btn.rapier-microsoft{background:#2f2f2f;color:#fff;gap:var(--space-2)}
 .rapier-microsoft__logo{width:16px;height:16px;flex:none}
-.settings-action-btn.rapier-apple,.settings-action-btn.rapier-microsoft,.settings-action-btn.rapier-notes-sync-other{position:relative;justify-content:center;text-align:center}
-.rapier-apple__logo,.rapier-microsoft__logo{position:absolute;left:var(--space-4);top:50%;transform:translateY(-50%)}
+.settings-action-btn.rapier-chatgpt{background:#fff;color:#000;gap:var(--space-2)}
+.settings-action-btn.rapier-dropbox{background:#0061fe;color:#fff;gap:var(--space-2)}
+.settings-action-btn.rapier-google{background:#f2f2f2;color:#1f1f1f;gap:var(--space-2)}
+.rapier-chatgpt__logo{width:32px;height:32px;flex:none}
+.rapier-dropbox__logo{width:28px;height:28px;flex:none}
+.rapier-google__logo{width:36px;height:36px;flex:none}
+.settings-action-btn.rapier-apple,.settings-action-btn.rapier-chatgpt,.settings-action-btn.rapier-microsoft,.settings-action-btn.rapier-dropbox,.settings-action-btn.rapier-google,.settings-action-btn.rapier-notes-sync-other{position:relative;justify-content:center;text-align:center}
+.rapier-apple__logo,.rapier-chatgpt__logo,.rapier-microsoft__logo,.rapier-dropbox__logo,.rapier-google__logo{position:absolute;left:var(--space-4);top:50%;transform:translateY(-50%)}
+.rapier-chatgpt__logo{left:calc(var(--space-4) - 8px)}
+.rapier-dropbox__logo{left:calc(var(--space-4) - 6px)}
+.rapier-google__logo{left:calc(var(--space-4) - 10px)}
 .settings-action-btn.rapier-notes-sync-other{background:#d4d4d4;color:#000}
 .rapier-notes-sync__when{font-size:var(--text-2xs);line-height:1.3}
 #settings-notes-beside-row{margin-top:var(--space-6);margin-bottom:var(--space-4)}
@@ -1863,4 +1872,4 @@ html[data-arian-mode] :is(#document-main, input, textarea, [contenteditable="tru
 .mode-switch{grid-auto-flow:row;grid-template-columns:repeat(auto-fit,minmax(min(100%,3.6em),1fr))}
 .mode-switch__btn{height:auto;min-height:64px;padding:4px 2px;white-space:normal;text-align:center;overflow-wrap:anywhere}
 .settings-action-btn,.settings-text-action{height:auto;min-height:48px;padding-block:8px;white-space:normal;overflow-wrap:anywhere}
-.settings-action-btn.rapier-apple,.settings-action-btn.rapier-microsoft,.settings-action-btn.rapier-cloudflare{padding-inline:40px}
+.settings-action-btn.rapier-apple,.settings-action-btn.rapier-chatgpt,.settings-action-btn.rapier-microsoft,.settings-action-btn.rapier-dropbox,.settings-action-btn.rapier-google,.settings-action-btn.rapier-cloudflare{padding-inline:40px}

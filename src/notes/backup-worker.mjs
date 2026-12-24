@@ -29,10 +29,10 @@ function syncFile(handle, modified, pause) {
 	}}; }};
 }
 
-export function createBackupWorker({postMessage, now = () => performance.now(), yieldTask = () => new Promise(resolve => setTimeout(resolve, 0))}) {
+export function createBackupWorker({postMessage, root = () => navigator.storage.getDirectory(), now = () => performance.now(), yieldTask = () => new Promise(resolve => setTimeout(resolve, 0))}) {
 	let active = null, lastId = 0;
 	const run = async (request, job) => {
-		const {id, directory, archive, staging, names, options} = request, signal = job.controller.signal;
+		const {id, names, options} = request, signal = job.controller.signal;
 		let access, sink, snapshot, removed = false, closed = false, lastYield = now(), lastProgress = -Infinity, phase;
 		const send = (operation, value = {}) => postMessage({id, operation, ...value});
 		const pause = async () => {
@@ -47,10 +47,13 @@ export function createBackupWorker({postMessage, now = () => performance.now(), 
 		};
 		const close = () => { if (access && !closed) { synchronous(access.close(), 'close'); closed = true; } };
 		try {
+			const at = async parts => { let dir = await root(); for (const part of parts) dir = await dir.getDirectoryHandle(part); return dir; };
+			const directory = await at(request.path), staging = await at(request.staging), archive = await staging.getFileHandle('archive.partial');
 			if (typeof archive?.createSyncAccessHandle !== 'function') { send('unavailable'); return; }
 			if (!Array.isArray(names) || !names.length || names.length > 65533) throw new Error('backup worker needs the complete bounded folder inventory');
-			const path = await staging.resolve(archive);
-			if (path?.length !== 1 || path[0] !== archive.name || await directory.resolve(archive) !== null) throw new Error('backup staging must be its own entry outside the source folder');
+			let inside = null;
+			try { inside = await directory.resolve(archive); } catch (_) {}
+			if (inside?.length) throw new Error('backup staging must be outside the source folder');
 			access = await archive.createSyncAccessHandle();
 			const buffer = new Uint8Array(STAGING_WRITE_BYTES);
 			let buffered = 0, written = 0;

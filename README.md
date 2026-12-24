@@ -6,32 +6,34 @@ Everything is plain Markdown. Pictures, drawings and paintings are embedded insi
 
 - **Write** Markdown, plain text and code, with tables, checklists, footnotes, LaTeX, Mermaid diagrams, comments,
   compare and read aloud. Switch to the Markdown source without losing your place.
-- **Add pictures** that are saved inside the file as JPEG XL by [rapier-jxl 9.0](https://github.com/jackskip22/rapier-jxl),
+- **Add pictures** that are saved inside the file as JPEG XL by [rapier-jxl 9.1](https://github.com/jackskip22/rapier-jxl),
   Rapier's own encoder, so files stay small and pictures stay sharp.
 - **Draw** with a finger or a stylus. Boxes and arrows stay tidy, and drawings are SVGs you can edit later.
 - **Paint** with watercolors that flow, mix and dry, or with oil, pencil and MyPaint brushes.
 - **Keep notes** as cards with colors, pins, checklists, reminders and voice recordings. Rapier documents show in Notes
   as document cards. Import from Google Keep, Apple Notes, Evernote, Notion, Obsidian and Joplin.
-- **Sync** notes, documents and settings as plain files you own. Sign in with Cloudflare for free storage in your own
-  account, or use GitHub, any folder, WebDAV or S3-compatible storage.
+- **Sync** notes, documents and settings as plain files you own. Sign in with Apple, Microsoft or Cloudflare (coming
+  soon) for free storage in your own account, or use GitHub, any folder, WebDAV or S3-compatible storage.
 - **Open and export** Word and PDF, and export an HTML page that opens offline in any browser.
 
 ## Get Rapier
 
-- **Android:** [Google Play](https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Drapier-readme). About 3 MB, no internet permission,
+- **Android:** [Google Play](https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Drapier-readme). Under 5 MB, no internet permission,
   no tracking, no ads.
+- **Windows:** [Microsoft Store](https://apps.microsoft.com/detail/9NMW4RS5L2PL).
+- **VS Code:** [Marketplace](https://marketplace.visualstudio.com/items?itemName=rapier.rapier).
 - **Web:** [rapier.website](https://rapier.website). Add it to your home screen and it works offline.
 - **One HTML file:** [rapier.html](https://github.com/jackskip22/rapier/raw/main/rapier.html) is the whole editor, and
   [rapier-reader.html](https://github.com/jackskip22/rapier/raw/main/rapier-reader.html) just reads. Open either in a browser.
-- **Linux (beta, x86_64):** [rapier-linux](https://github.com/jackskip22/rapier/raw/main/rapier-linux) (version 1.3.13). Run
+- **Linux (beta, x86_64):** [rapier-linux](https://github.com/jackskip22/rapier/raw/main/rapier-linux) (version 1.3.15). Run
   `chmod +x rapier-linux && ./rapier-linux --install` once. [Requirements](src/linux/README.md).
 
 ## More free apps
 
 - **Watercolor:** [in your browser](https://rapier.website/watercolor), [for Windows](https://apps.microsoft.com/detail/9P0C7CK0G1CM)
   or for iPhone and iPad (coming soon). Real watercolor with simulated fluid and spectral color mixing.
-- **JPEG XL Converter:** [for Windows](https://apps.microsoft.com/detail/9N1WNXSD3Z1H) and at [rapier.website/jxl](https://rapier.website/jxl).
-- **Video Shrinker:** [for Android](https://play.google.com/store/apps/details?id=app.videoshrinker), [for Windows](https://apps.microsoft.com/detail/9MZ2ZJMNSP93) and at [shrinker.video](https://shrinker.video).
+- **JPEG XL Converter:** [for Windows](https://apps.microsoft.com/detail/9N1WNXSD3Z1H), [for Obsidian](https://obsidian.md/plugins?id=jpeg-xl), [for VS Code](https://marketplace.visualstudio.com/items?itemName=rapier.jxl) and at [rapier.website/jxl](https://rapier.website/jxl).
+- **Video Shrinker:** [for Android](https://play.google.com/store/apps/details?id=app.videoshrinker), [for Windows](https://apps.microsoft.com/detail/9MZ2ZJMNSP93), [for Obsidian](https://obsidian.md/plugins?id=video-shrinker) and at [shrinker.video](https://shrinker.video).
   Shrink videos on your own device into AV1, H.265 and VP9.
 - **Opus Converter:** [for Android](https://play.google.com/store/apps/details?id=app.opusconverter) and [for Windows](https://apps.microsoft.com/detail/9N5JWRJKDSCQ). Convert audio and video to small Opus files or Opus to MP3 on your own device.
 

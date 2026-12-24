@@ -292,10 +292,12 @@ export function createRecordings({store, owned, underLease, locks, scope, shared
 		}
 		return null;
 	};
+	const restoredMarker = raw => { try { return JSON.parse(dec.decode(raw)).restored === true; } catch (_) { return false; } };
 	const settleRestored = async (proved, snapshot) => {
 		for (const id of [...new Set((snapshot.listing || await store.list()).map(recordingStem).filter(Boolean))]) {
 			const release = await look(id); if (!release) continue;
 			try {
+				if (!restoredMarker(await store.read(id + '.json'))) continue;
 				const record = await load(id), marker = record.marker;
 				if (record.error || marker?.restored !== true || marker.state === 'recording' || marker.noteId !== proved.id ||
 					!filePaths(proved.text, proved.file).includes(marker.path) || await hash(record.final) !== marker.digest) continue;

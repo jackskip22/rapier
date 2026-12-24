@@ -10,6 +10,9 @@
 /rapier.html
   X-Robots-Tag: noindex
 
+/linked
+  X-Robots-Tag: noindex
+
 /rapier-reader.html
   X-Robots-Tag: noindex
 
@@ -59,6 +62,11 @@
 /rapier-editor-*
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
+
+/open*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Robots-Tag: noindex
 
 /.well-known/assetlinks.json
   Content-Type: application/json

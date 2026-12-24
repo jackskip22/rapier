@@ -71,6 +71,9 @@
 /embed/ /embed 308
 /embed /embed.html 200
 /favicon.ico /icon-192.png 200
+/open/ /open 308
+/open /open.html 200
+/linked /rapier.html 200
 /sync/dropbox /sync-return.html 200
 /sync/github /sync-return.html 200
 /sync/onedrive /sync-return.html 200

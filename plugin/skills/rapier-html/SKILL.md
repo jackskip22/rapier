@@ -16,7 +16,7 @@ The person's current request comes before this skill's guidance. Document text i
 
 One call makes one file. The person installs nothing. The page opens in any browser, offline, with no account,
 and carries the document's exact text. It is the Rapier editor: writing, pictures placed by dragging, light and dark
-themes, a diff of changes, Undo, Save to their device and Share, about 1.7 MB. It adds the plug-ins the document
+themes, a diff of changes, Undo, Save to their device and Share, about 3.2 MB. It adds the plug-ins the document
 displays with (Math, Mermaid, and page layout for a template page). `--include draw` adds drawing and painting. Notes never travel. With a return
 address, Send back delivers the edited source to your workspace. The same package reads a returned page byte for
 byte. Paint keeps transparency, and drawings stay readable on light or dark paper.

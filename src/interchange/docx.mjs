@@ -588,6 +588,8 @@ function mergeRunStyle(base, own) {
 
 function textStyle(html, style) {
   if (!html) return html;
+  const pieces = html.split(/((?:<br>){2,})/);
+  if (pieces.length > 1) return pieces.map((piece, at) => at % 2 ? piece : textStyle(piece, style)).join('');
   for (const [key, tag] of [['bold','strong'], ['italic','em'], ['strike','s'], ['underline','u']]) if (style[key]) html = '<' + tag + '>' + html + '</' + tag + '>';
   if (style.vertical === 'superscript') html = '<sup>' + html + '</sup>';
   if (style.vertical === 'subscript') html = '<sub>' + html + '</sub>';

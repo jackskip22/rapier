@@ -137,6 +137,12 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		if (lowPriority) historyRunning = running;
 		return running;
 	};
+	const againWhenMoved = pass => async ticket => {
+		for (let left = 5;; left--) {
+			try { return await pass(ticket); }
+			catch (error) { if (error?.code !== 'changed' || !left) throw error; await active(ticket); }
+		}
+	};
 	async function stop() {
 		epoch++;
 		queuedHandoff = null;
@@ -510,7 +516,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		if (versions.at(-1)?.file === to) for (let i = versions.length - 2; i >= 0 && (versions[i].file === versions[i + 1].file || versions[i + 1].reason === 'rename'); i--) out.add(nameAndWords(versions[i].file, versions[i].hash));
 		return out;
 	}
-	let deferCards = false, observingSettings = false;
+	let scanning = false, observingSettings = false;
 	async function observe(r, privacy, guard, {settling = false, initialGuardedState = null} = {}) {
 		const guardedState = initialGuardedState || await guard();
 		const saved = (guardedState?.v === 1 ? guardedState : await readSyncStateFrozen(folder.store)).plain;
@@ -589,11 +595,11 @@ export function createReplicaSession({folder, store: given, record, connectionId
 						}
 					}
 					if (fastSaves.length) {
-						deferCards = true;
+						scanning = true;
 						try {
 							if (typeof r.saveBatch === 'function') await r.saveBatch(fastSaves, [], []);
 							else for (const [f, b] of fastSaves) await r.save(f, b);
-						} finally { deferCards = false; }
+						} finally { scanning = false; }
 					}
 					const afterFast = typeof r.peek === 'function' ? r.peek() : r.snapshot();
 					if (afterFast.files[CARDS] && cachedCardsPrior) { cachedCardsBlobId = afterFast.files[CARDS]; cachedCardsIndex = snap.index; }
@@ -622,7 +628,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		const keptNow = new Set(kept);
 		let batchBytes = 0;
 		const MAX_BATCH_MEDIA_BYTES = 4 * 1024 * 1024;
-		deferCards = true;
+		scanning = true;
 		try {
 			const origins = new Map(), goneNotes = gone.filter(isNoteFile);
 			if (goneNotes.length) for (const name of added) if (isNoteFile(name)) {
@@ -783,7 +789,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			}
 				if (typeof r.saveBatch === 'function') await r.saveBatch(batchSaves, gone, inclusions);
 			} finally { observingSettings = false; }
-		} finally { deferCards = false; }
+		} finally { scanning = false; }
 		if (privacy.allAllowed && !includeSettings && !uncheckpointedPulls.size && !saved?.removedMedia) {
 			const afterObs = typeof r.peek === 'function' ? r.peek() : r.snapshot();
 			if (!Object.keys(afterObs.excluded).length && (!includeCards || !!afterObs.base?.[CARDS_ABOUT])) {
@@ -1016,6 +1022,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				return;
 			}
 			const saved = activeCtx.saved;
+			const movedOn = name => { if (scanning) throw fail('changed', name); };
 			const baseline = new Map(), handled = new Set();
 			const gone = Object.keys(before.files).filter(name => isNoteFile(name) && !Object.hasOwn(next.files, name));
 			const added = Object.keys(next.files).filter(name => isNoteFile(name) && !Object.hasOwn(before.files, name));
@@ -1031,6 +1038,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				const to = matches[0]; if (!await allowedBy(privacy, to)) continue;
 				const state = await folder.read(), source = state.index.notes[from], target = state.index.notes[to];
 				if (source && !source.trashed) {
+					movedOn(from);
 					if (target && !target.trashed) throw fail('taken', to);
 					if (await sha256(await folder.store.read(from)) !== before.files[from]) throw fail('changed', from);
 					const receipt = await folder.rename({file: from, id: source.id, expectedDigest: before.files[from], wanted: to, ...(next.files[to] !== before.files[from] ? {text: td.decode(await bytesOf(next.files[to]))} : {})}, {guard});
@@ -1054,6 +1062,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				if (!bytes) throw fail('storage', name);
 				if (actual && !same(actual, bytes)) throw fail('taken', name);
 				if (!actual) {
+					movedOn(name);
 					const mb = next.base?.[name];
 					if (mb?.hash === next.files[name]) {
 						pulledMediaMeta[await sha256(name)] = {hash: mb.hash, rev: mb.rev, size: mb.size, ...(mb.id ? {id: mb.id} : {})};
@@ -1080,6 +1089,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				if (handled.has(name) || !await allowedBy(privacy, name)) continue;
 				const actual = (await folder.read()).index, entry = actual.notes[name];
 				if (!entry || entry.trashed) continue;
+				movedOn(name);
 				if (await sha256(await folder.store.read(name)) !== before.files[name]) throw fail('changed', name);
 				const admit = async () => { await guard(); if (await sha256(await folder.store.read(name)) !== before.files[name]) throw fail('changed', name); };
 				const trashed = markTrashed(actual, name, {digest: before.files[name], now: now()});
@@ -1120,6 +1130,8 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				let actual = await folder.store.read(name);
 				if (!bytes) throw fail('storage', name);
 				let entry = currentIndex.notes[name];
+				if (scanning && actual && entry && !entry.trashed && !same(actual, bytes)) continue;
+				if (!same(actual, bytes) || entry?.trashed) movedOn(name);
 				const folded = fold(name);
 				const ciTrashed = !actual && !entry
 					? Object.keys(currentIndex.notes).find(k => k !== name && fold(k) === folded && currentIndex.notes[k]?.trashed === true)
@@ -1196,7 +1208,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				if (!await allowedBy(privacy, name)) continue;
 				if (await folder.removeSyncedMedia(name, expected, {guard})) deferredMedia.delete(name);
 			}
-			if (!deferCards && (next.files[CARDS] !== before.files[CARDS] || gone.length || added.length)) await cardsApply(before, next, baseline);
+			if (!scanning && (next.files[CARDS] !== before.files[CARDS] || gone.length || added.length)) await cardsApply(before, next, baseline);
 			if (!observingSettings && next.files[SETTINGS] !== before.files[SETTINGS]) await settingsApply(before, next);
 			observedGeneration = folder.owner?.contentGeneration ?? 0;
 		}
@@ -1500,7 +1512,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			}, {guard: () => active(ticket)});
 			bound = connected.connectionId; return Object.freeze({...record, connectionId: bound});
 		}); },
-		syncNow({onProgress = null} = {}) { return once(async ticket => {
+		syncNow({onProgress = null} = {}) { return once(againWhenMoved(async ticket => {
 			const ctx = await context(ticket, 'connect this folder first.'); core = await ensureCore(ctx);
 			try {
 				if (ticket !== epoch) throw fail('cancelled');
@@ -1553,7 +1565,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				coreSlot = null;
 				throw error;
 			}
-		}, true); },
+		}), true); },
 		async forget({connectionId} = {}) {
 			const stopped = await retireConnection(connectionId, true); if (!stopped) return;
 			const {saved, guard} = stopped;

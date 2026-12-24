@@ -1,48 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {crc32} from '../images/crc32.mjs';
+import {tiff, cleanExif, cleanXmp, isPlace, jpegWithoutPlace, jxlWithoutPlace} from './place.mjs';
 
-const TYPE_BYTES = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
-const GPS_IFD = 0x8825, ORIENTATION = 0x0112;
+const ORIENTATION = 0x0112;
 const text = (bytes, at, length) => String.fromCharCode(...bytes.subarray(at, at + length));
 const big16 = (bytes, at) => bytes[at] << 8 | bytes[at + 1];
 const big32 = (bytes, at) => (bytes[at] << 24 | bytes[at + 1] << 16 | bytes[at + 2] << 8 | bytes[at + 3]) >>> 0;
-
-function tiff(bytes) {
-	if (bytes.length < 8) return null;
-	const little = bytes[0] === 0x49 && bytes[1] === 0x49;
-	if (!little && !(bytes[0] === 0x4D && bytes[1] === 0x4D)) return null;
-	const u16 = at => little ? bytes[at] | bytes[at + 1] << 8 : bytes[at] << 8 | bytes[at + 1];
-	const u32 = at => (little ? bytes[at] | bytes[at + 1] << 8 | bytes[at + 2] << 16 | bytes[at + 3] << 24 : bytes[at] << 24 | bytes[at + 1] << 16 | bytes[at + 2] << 8 | bytes[at + 3]) >>> 0;
-	if (u16(2) !== 42) return null;
-	const entries = at => {
-		if (!at || at + 2 > bytes.length) return [];
-		const count = u16(at), out = [];
-		for (let n = 0; n < count && at + 2 + n * 12 + 12 <= bytes.length; n++) {
-			const entry = at + 2 + n * 12, type = u16(entry + 2), length = (TYPE_BYTES[type] || 0) * u32(entry + 4);
-			out.push({entry, tag: u16(entry), type, length, value: length > 4 ? u32(entry + 8) : entry + 8});
-		}
-		return out;
-	};
-	return {little, u16, u32, entries, first: u32(4)};
-}
-
-export function blankLocation(bytes) {
-	const read = tiff(bytes);
-	const pointer = read?.entries(read.first).find(entry => entry.tag === GPS_IFD);
-	if (!pointer || pointer.value + 4 > bytes.length) return false;
-	const at = read.u32(pointer.value);
-	if (!at || at + 2 > bytes.length) return false;
-	const entries = read.entries(at);
-	if (!entries.length) return false;
-	for (const entry of entries) {
-		if (entry.length > 4 && entry.value + entry.length <= bytes.length) bytes.fill(0, entry.value, entry.value + entry.length);
-		bytes.fill(0, entry.entry, entry.entry + 12);
-	}
-	bytes.fill(0, at, at + 2);
-	const next = at + 2 + entries.length * 12;
-	if (next + 4 <= bytes.length) bytes.fill(0, next, next + 4);
-	return true;
-}
 
 function upright(bytes) {
 	const read = tiff(bytes), entry = read?.entries(read.first).find(each => each.tag === ORIENTATION && each.type === 3);
@@ -57,15 +20,6 @@ function uprightXmp(bytes) {
 		const pre = match[1] ?? match[4];
 		bytes[match.index + pre.length] = 0x31;
 	}
-}
-
-export function blankXmpLocation(bytes) {
-	let source = '';
-	for (let at = 0; at < bytes.length; at += 32768) source += String.fromCharCode(...bytes.subarray(at, at + 32768));
-	let found = false;
-	for (const pattern of [/<(([\w-]+):GPS\w*)\b[^>]*?(?:\/>|>[\s\S]*?<\/\1\s*>)/g, /\s[\w-]+:GPS\w*\s*=\s*(?:"[^"]*"|'[^']*')/g])
-		for (const match of source.matchAll(pattern)) { bytes.fill(0x20, match.index, match.index + match[0].length); found = true; }
-	return found;
 }
 
 const XMP_JPEG = 'http://ns.adobe.com/xap/1.0/\0';
@@ -91,18 +45,9 @@ function jpegSegments(bytes) {
 	return found;
 }
 
-export function jpegWithoutLocation(bytes) {
-	const out = bytes.slice();
-	let removed = false;
-	for (const segment of jpegSegments(out)) {
-		const part = out.subarray(segment.start, segment.end);
-		if (segment.kind === 'exif' ? blankLocation(part) : blankXmpLocation(part)) removed = true;
-	}
-	return {bytes: removed ? out : bytes, removed};
-}
-
 export function withoutLocation(bytes) {
-	if (bytes[0] === 0xFF && bytes[1] === 0xD8) return jpegWithoutLocation(bytes);
+	if (bytes[0] === 0xFF && bytes[1] === 0xD8) return jpegWithoutPlace(bytes);
+	if (bytes.length >= 12 && SIGNATURE.every((value, at) => bytes[at] === value)) return jxlWithoutPlace(bytes);
 	const png = bytes[0] === 0x89 && text(bytes, 1, 3) === 'PNG', webp = text(bytes, 0, 4) === 'RIFF' && text(bytes, 8, 4) === 'WEBP';
 	if (!png && !webp) return null;
 	const out = bytes.slice(), drop = [];
@@ -113,11 +58,12 @@ export function withoutLocation(bytes) {
 		if (end > out.length || png && next > out.length) break;
 		const data = out.subarray(start, end);
 		let changed = false;
-		if (png ? name === 'eXIf' : name === 'EXIF') changed = blankLocation(data.subarray(!png && text(data, 0, 6) === 'Exif\0\0' ? 6 : 0));
-		else if (!png && name === 'XMP ') changed = blankXmpLocation(data);
-		else if (png && name === 'iTXt' && size > 21 && text(data, 0, 18) === 'XML:com.adobe.xmp\0') {
-			if (data[18] === 0) changed = blankXmpLocation(data);
-			else { drop.push([at, next]); removed = true; }
+		if (png ? name === 'eXIf' : name === 'EXIF') changed = cleanExif(data.subarray(!png && text(data, 0, 6) === 'Exif\0\0' ? 6 : 0));
+		else if (!png && name === 'XMP ') changed = cleanXmp(data);
+		else if (png && /^(?:tEXt|zTXt|iTXt)$/.test(name)) {
+			const word = text(data, 0, Math.max(0, data.subarray(0, 80).indexOf(0)));
+			if (name === 'iTXt' && word === 'XML:com.adobe.xmp' && data[18] === 0) changed = cleanXmp(data.subarray(20));
+			else if (/^XML:com\.adobe\.xmp$|^Raw profile type (?:exif|app1|iptc|8bim|xmp)$/i.test(word) || isPlace(word)) { drop.push([at, next]); removed = true; }
 		}
 		if (changed) { removed = true; if (png) { const sum = crc32(out.subarray(at + 4, end)) >>> 0; out.set([sum >>> 24, sum >>> 16 & 255, sum >>> 8 & 255, sum & 255], end); } }
 		if (png && name === 'IEND') break;
@@ -334,8 +280,8 @@ export async function metadataOf(bytes, {location = true} = {}) {
 	if (exif && !tiff(exif)) exif = null;
 	if (!exif && !xmp) return null;
 	let removed = false;
-	if (exif) { upright(exif); if (!location && blankLocation(exif)) removed = true; }
-	if (xmp) { uprightXmp(xmp); if (!location && blankXmpLocation(xmp)) removed = true; }
+	if (exif) { upright(exif); if (!location && cleanExif(exif)) removed = true; }
+	if (xmp) { uprightXmp(xmp); if (!location && cleanXmp(xmp)) removed = true; }
 	return {exif, xmp, removed};
 }
 

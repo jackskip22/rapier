@@ -7,10 +7,13 @@ import {mediaKind, convertMedia, mediaNote as framesNote} from './frames.mjs';
 import {classify} from './classify.mjs';
 import {readJXL} from '../images/jxl-native.mjs';
 import {isHeic, heicBitDepth, heicCicp} from '../images/heic.mjs';
-import {jpegWithoutLocation, jpegWithoutMetadata, withoutLocation, metadataOf, metadataBytes, withMetadata, encodeRgbaPng, withPngMetadata} from './meta.mjs';
+import {jpegWithoutPlace} from './place.mjs';
+import {jpegWithoutMetadata, withoutLocation, metadataOf, metadataBytes, withMetadata, encodeRgbaPng, withPngMetadata} from './meta.mjs';
 import {isDng, toJxlDng, rawOf} from './dng.mjs';
-export {toJxlDng, rawOf, jpegWithoutLocation, jpegWithoutMetadata, withoutLocation, withPngMetadata, metadataOf, withMetadata, embeddedProfile, isSrgbProfile};
+export {toJxlDng, rawOf, jpegWithoutMetadata, withoutLocation, withPngMetadata, metadataOf, withMetadata, embeddedProfile, isSrgbProfile};
 import {QUALITY, qualityOf, ADVANCED, limitOf, EFFORT, STILL_EFFORT, SLOW_WORDS, effortOf} from './choices.mjs';
+import {pictureBroken} from '../images/whole-picture.mjs';
+export {pictureBroken};
 import {PIXELS, LARGE_PIXELS, RECOMMENDED_SIDE, exhausted, isLargePhoto, recommendedSize, pixelsOf, lossyPng, cropPixels, cropKey} from './large-photo.mjs';
 export {QUALITY, qualityOf, ADVANCED, limitOf, EFFORT, STILL_EFFORT, SLOW_WORDS, effortOf};
 export {createPicture} from './preview.mjs';
@@ -193,7 +196,7 @@ async function convertBack(bytes, {location = true, complete, signal, say, progr
 		say('Restoring the JPEG');
 		try {
 			const restored = await codec('restore', bytes.slice(), {}, {signal, progress});
-			const clean = location ? {bytes: restored, removed: false} : jpegWithoutLocation(restored);
+			const clean = location ? {bytes: restored, removed: false} : jpegWithoutPlace(restored);
 			return {...resultOf(clean.bytes, 'image/jpeg'), before, back: 'jpeg', ext: '.jpg', width: info.width, height: info.height, ...(clean.removed && {located: true})};
 		} catch (error) { if (error?.name === 'AbortError' || exhausted(error)) throw error; }
 	}
@@ -370,6 +373,7 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 		return convertMedia(file, null, 'video', {mode, quality, effortFor, resultOf, signal, say, progress, codec, complete, side, box, maxBytes, mark, ...(budget ? {budget} : {})});
 	}
 	const bytes = new Uint8Array(await file.arrayBuffer());
+	if (to !== 'copy' && pictureBroken(bytes)) throw new Error('This picture is damaged.');
 	const kind = kindOf(bytes), before = bytes.length;
 	if (to === 'copy') { const copy = withoutLocation(bytes); return copy && {...resultOf(copy.bytes, file.type), before, removed: copy.removed}; }
 	if (kind === 'other' && isDng(bytes)) {
@@ -412,7 +416,7 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 	const carryOnly = mode === 'lossless' || !!file._rapierCarryJpeg;
 	const carrySpan = carryOnly ? 1 : 0.12;
 	if (kind === 'jpeg' && before <= CARRY_BYTES && !shrinks && !crop && !mark) {
-		const carry = strip ? jpegWithoutMetadata(bytes) : location ? {bytes, removed: false} : jpegWithoutLocation(bytes);
+		const carry = strip ? jpegWithoutMetadata(bytes) : location ? {bytes, removed: false} : jpegWithoutPlace(bytes);
 		const carryProgress = carryOnly ? progress : value => progress(Math.max(0, Math.min(1, value)) * carrySpan);
 		try {
 			say('Carrying the JPEG');

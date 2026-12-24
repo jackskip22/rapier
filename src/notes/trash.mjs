@@ -1,6 +1,7 @@
 import {cloneJSON, inheritJSON, registerSingleKeySplice} from './json-custody.mjs';
 import {expiredTrash, trashEvidence, isNoteFile, serializeIndex, parseIndex} from './model.mjs';
 import {exactBytes, sha256} from './integrity.mjs';
+import {mapImportBatch} from './import-concurrency.mjs';
 import {manifestName} from './history.mjs';
 import {readSyncStateBytes} from './sync-state.mjs';
 
@@ -312,15 +313,11 @@ function createHistoryErasurePass(candidateIds = []) {
 					toRemove = [...named].filter(hash => !externalShared.has(hash) && !(holders.get(hash)?.size > 0)).sort();
 				}
 			}
-			const removed = [];
-			for (const hash of toRemove) {
-				for (const path of allObjects.get(hash) || []) {
-					if (await store.read(path) == null) continue;
-					await store.remove(path);
-					if (await store.read(path) != null) throw fail('verify', 'The notes folder did not remove a history object of the deleted note. The rest of its history was kept for the next try.');
-					removed.push(path);
-				}
-			}
+			const removed = toRemove.flatMap(hash => allObjects.get(hash) || []);
+			await mapImportBatch(removed, async path => {
+				await store.remove(path);
+				if (await store.read(path) != null) throw fail('verify', 'The notes folder did not remove a history object of the deleted note. The rest of its history was kept for the next try.');
+			});
 			await store.remove(own);
 			if (await store.read(own) != null) throw fail('verify', 'The notes folder did not remove the deleted note\'s history. It is removed on the next try.');
 			settledPaths.add(own);

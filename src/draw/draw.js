@@ -6059,6 +6059,7 @@ async function _rapierDrawReadImage(file, session, work = {}) {
 		const width = decoded.naturalWidth || decoded.width, height = decoded.naturalHeight || decoded.height;
 		if (!globalThis.RapierImageAssets.validAssetDimensions(width, height)) throw new Error('Picture too large (24 MP max).');
 		canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
+		globalThis.RapierDamagedPicture.checkCanvas();
 		const context = canvas.getContext('2d', { alpha: input.mime !== 'image/jpeg' });
 		if (!context) throw new Error('Can’t convert this picture.');
 		context.drawImage(decoded, 0, 0, width, height); releaseDecoded();
@@ -7930,6 +7931,7 @@ async function _rapierDrawOfferRecovery(chosen = false) {
 	}
 	state.backupOffering = true;
 	if (chosen) _rapierDrawBackupOfferSet(null);
+	 let note = null;
 	try {
 		const loadToken = globalThis.RapierDocumentPort.loadToken(), stamp = Object.freeze(globalThis.RapierDocumentPort.stamp());
 		const record = await _rapierDrawBackupRead();
@@ -7939,6 +7941,7 @@ async function _rapierDrawOfferRecovery(chosen = false) {
 		}
 		if (state.open) {
 			if (!chosen) { _rapierDrawBackupOfferShow(); return; }
+			 note = state.notes; state.notes = null;
 			await _rapierDrawClose();
 			if (state.open || state.finishing) return;
 		}
@@ -7967,8 +7970,9 @@ async function _rapierDrawOfferRecovery(chosen = false) {
 			} catch (_) {}
 		}
 		if (state.open || state.finishing || loadToken !== globalThis.RapierDocumentPort.loadToken() || !globalThis.RapierDocumentPort.stampIsCurrent(stamp)) return;
-		_rapierDrawOpenSurface(editing ? { recipe: record.recipe, editing, baselineRecipe, agentPatches: record.agentPatches, recovered: true, keepRasters: record.overKeepLimit } : { recipe: record.recipe, target: globalThis.RapierDocumentPort.imageInsertionTarget(), agentPatches: record.agentPatches, recovered: true, keepRasters: record.overKeepLimit });
+		_rapierDrawOpenSurface(editing ? { recipe: record.recipe, editing, baselineRecipe, agentPatches: record.agentPatches, recovered: true, keepRasters: record.overKeepLimit } : { recipe: record.recipe,  notes: note,  target: globalThis.RapierDocumentPort.imageInsertionTarget(), agentPatches: record.agentPatches, recovered: true, keepRasters: record.overKeepLimit });
 		if (state.open) {
+			 note = null;
 			const owner = _rapierDrawBackupOwner(); owner.files = new Set(record.files); owner.recovered = true;
 			state.backupAt = record.at;
 			const back = 'Unfinished drawing' + (!same && record.filename ? ' from ' + record.filename : '') + ' restored' + (record.waiting ? ' (' + record.waiting + ' more)' : '');
@@ -7980,24 +7984,30 @@ async function _rapierDrawOfferRecovery(chosen = false) {
 			}
 			_rapierDrawBackupTouch(); void _rapierDrawBackupWrite();
 		}
-	} finally { state.backupOffering = false; }
+	} finally { state.backupOffering = false;  void note?.closed?.();  }
 }
 if (typeof window !== 'undefined') {
 	const kick = () => setTimeout(() => { _rapierDrawOfferRecovery().catch(error => console.warn('[rapier] draw recovery', error)); }, 2500);
 	if (document.readyState === 'complete') kick(); else window.addEventListener('load', kick, { once: true });
 }
 function _rapierDrawWaterRuns() {
-	const gpu = globalThis.navigator?.gpu;
-	if (!gpu?.requestAdapter) return Promise.resolve(false);
-	const asked = (async () => {
-		const adapter = await gpu.requestAdapter({powerPreference: 'high-performance'});
-		if (!adapter) return false;
-		const info = adapter.info || {};
-		const software = info.isFallbackAdapter === true || adapter.isFallbackAdapter === true ||
-			/swiftshader|llvmpipe|lavapipe|softpipe|microsoft basic render|\bwarp\b/i.test([info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' '));
-		return !software || globalThis.__rapierWaterSoftwareTest === true;
-	})().catch(() => false);
-	return Promise.race([asked, new Promise(done => setTimeout(() => done(false), 1500))]);
+	return Promise.race([_rapierWaterRuns(), new Promise(done => setTimeout(() => done(false), 1500))]);
+}
+ function _rapierDrawOpenOnItsNote(tool) {
+	let made = null, gone = false, kept = null;
+	const notes = {label: 'New note', fresh: true, alt: 'Drawing', closed: () => { gone = true; return made?.closed() ?? null; },
+		ready: new Promise(done => { kept = done; })};
+	rapierOpenDraw(notes, tool);
+	requestAnimationFrame(() => setTimeout(() => void (async () => {
+		if (await globalThis.RapierDrawDocument?.openNotes()) made = await globalThis.RapierDrawDocument.notesNewDrawing(null, tool, true);
+		if (!made) {
+			notes.fresh = false;
+			if (_rapierDrawState.notes === notes) _rapierDrawState.notes = null;
+			return true;
+		}
+		if (gone) void made.closed();
+		return made.ready;
+	})().then(kept, error => { console.warn('[rapier] the painting\'s note', error); kept(false); })));
 }
 if (typeof window !== 'undefined' && RAPIER_DRAW_DOOR_AT_BIRTH) {
 	const door = () => {
@@ -8007,13 +8017,9 @@ if (typeof window !== 'undefined' && RAPIER_DRAW_DOOR_AT_BIRTH) {
 			if (!_rapierDrawState.open && !_rapierDrawState.finishing) {
 			 if (RAPIER_DRAW_DOOR_AT_BIRTH === 'paint') {
 				const water = RAPIER_DRAW_START_IN_PAINT ? Promise.resolve(false) : _rapierDrawWaterRuns();
-				const notes = !!await globalThis.RapierDrawDocument?.openNotes();
 				const tool = await water ? 'water' : 'paint';
 				_rapierDrawState.painterNext = true;
-				try {
-					if (notes) await globalThis.RapierDrawDocument.notesNewDrawing(null, tool);
-					else rapierOpenDraw(null, tool);
-				} finally { _rapierDrawState.painterNext = false; }
+				try { _rapierDrawOpenOnItsNote(tool); } finally { _rapierDrawState.painterNext = false; }
 				return;
 			}
 			if (_rapierWatercolorPageWanted()) { _rapierWatercolorPageShow(); return; }
@@ -9314,7 +9320,7 @@ async function _rapierDrawTraceSelection(place = 'replace') {
 		const ready = typeof _rapierPartReady === 'function' ? await _rapierPartReady('trace') : !!globalThis.RapierSvgTracePart;
 		controller.signal.throwIfAborted();
 		if (!ready || !globalThis.RapierSvgTracePart) throw new Error('Couldn’t load SVG trace.');
-		const sourceUrl = _rapierPaintShownAs.get(beforeRaster) || beforeRaster;
+		const sourceUrl = _rapierPaintShownAs.get(beforeRaster) || (await globalThis.RapierEmbeddedImages.portable('', beforeRaster, {png: true})).url;
 		const traced = await globalThis.RapierSvgTracePart.traceSource(sourceUrl, {mode, detail}, {
 			signal: controller.signal,
 			progress: fraction => popup?.set(fraction),

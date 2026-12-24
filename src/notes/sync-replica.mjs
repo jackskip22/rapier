@@ -736,7 +736,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			for (let index = 0; index < batch.operations.length; index++) {
 				const {name, operation} = batch.operations[index], receipt = proof.receipts[index];
 				if (!receipt || Object.keys(receipt).sort().join(',') !== 'id,rev,sha256' || receipt.id !== operation.id ||
-					!equal(next.pending[name], operation) || next.excluded[name] || next.outcomes[operation.id]) throw fail('batch_receipt');
+					next.pending[name] && (!equal(next.pending[name], operation) || next.excluded[name]) || next.outcomes[operation.id]) throw fail('batch_receipt');
 				const bytes = await readBlob(operation.hash);
 				if (operation.kind === 'put' ? receipt.sha256 !== operation.hash || receipt.rev !== await gitRevision(bytes) :
 					receipt.rev !== null || receipt.sha256 !== null || operation.ifRev !== await gitRevision(bytes)) throw fail('batch_receipt');
@@ -747,6 +747,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			next.head = {place: next.place, observed: batch.observedHead, current: proof.commit};
 			for (const {name, operation, receipt, size} of verified) {
 				next.outcomes[operation.id] = {name, operation, receipt, cohort: batch.id, disposition: 'verified', acknowledged: typeof store.acknowledgeOutbox !== 'function'};
+				if (!next.pending[name]) continue;
 				delete next.pending[name];
 				if (operation.kind === 'put') next.base[name] = {hash: operation.hash, rev: receipt.rev, size}; else delete next.base[name];
 				if (operation.kind === 'remove') next.moves = next.moves.filter(move => move.from !== name || !verified.some(row => row.name === move.to && row.operation.kind === 'put'));
@@ -773,7 +774,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			for (let index = 0; index < batch.operations.length; index++) {
 				const {name, operation} = batch.operations[index], member = proof.operations[index];
 				if (!member || Object.keys(member).sort().join(',') !== 'id,sha256' || member.id !== operation.id || member.sha256 !== operation.hash ||
-					!equal(next.pending[name], operation) || next.excluded[name] || next.outcomes[operation.id]) throw fail('batch_receipt');
+					next.pending[name] && (!equal(next.pending[name], operation) || next.excluded[name]) || next.outcomes[operation.id]) throw fail('batch_receipt');
 				await readBlob(operation.hash);
 			}
 			await admission(); if (store.place !== next.place) throw fail('destination');
@@ -949,10 +950,31 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 		const {manifest, bodies} = await cohortPayload(held);
 		await admission(); if (store.place !== held.place || state.batch?.id !== held.id) throw fail('destination');
 		let proof;
+		const unsent = () => change(next => {
+			if (next.batch?.id !== held.id) return;
+			delete next.batch; delete next.head;
+			for (const [name, row] of Object.entries(next.pending)) if (row.atomic) delete next.pending[name];
+		});
+		const locked = held.operations.some(row => !state.pending[row.name]);
+		const commit = async () => {
+			try { return await store.commitBatch(manifest, bodies); }
+			catch (error) {
+				if (error?.uncommitted === true && typeof store.acknowledgeOutbox !== 'function') await unsent();
+				throw error;
+			}
+		};
 		if (held.attempted) {
 			if (typeof store.readBatch === 'function') proof = await store.readBatch(manifest, bodies);
-			if (!proof) { await hold('', 'unconfirmed'); return false; }
+			if (!proof && proof !== false) { await hold('', 'unconfirmed'); return false; }
+			if (!proof && locked) { await unsent(); return false; }
+			if (!proof) proof = await commit();
+			if (proof?.reason === 'head_changed') {
+				const late = await store.readBatch(manifest, bodies);
+				if (late === null) { await hold('', 'unconfirmed'); return false; }
+				proof = late || proof;
+			}
 		} else {
+			if (locked || !equal(held.intent, await batchIntent(state))) { await unsent(); return false; }
 			let nameError;
 			await change(async next => {
 				if (!equal(next.batch, held) || !equal(held.intent, await batchIntent(next)) || held.operations.some(row => next.excluded[row.name] || !equal(next.pending[row.name], row.operation))) throw fail('batch_pending');
@@ -964,17 +986,9 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			});
 			if (nameError) throw nameError;
 			await admission(); if (store.place !== held.place) throw fail('destination');
-			try { proof = await store.commitBatch(manifest, bodies); }
-			catch (error) {
-				if (error?.uncommitted === true && typeof store.acknowledgeOutbox !== 'function') await change(next => {
-					if (next.batch?.id !== held.id) return;
-					delete next.batch; delete next.head;
-					for (const [name, row] of Object.entries(next.pending)) if (row.atomic) delete next.pending[name];
-				});
-				throw error;
-			}
-			if (proof?.reason === 'head_changed') { await settleBatchRefusal(proof, true); return false; }
+			proof = await commit();
 		}
+		if (proof?.reason === 'head_changed') { await settleBatchRefusal(proof, true); return false; }
 		await settleBatch(proof);
 		return true;
 	}
@@ -1088,7 +1102,6 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				if (!local && subArea(name) && linked.has(name)) throw fail('attachment', name);
 				const id = local || old.hash; await blobLength(id);
 				const prior = local && !old && Object.values(next.outcomes).findLast(row => row.name === name && row.operation.hash === id && row.receipt.reason === 'unconfirmed' && row.operation.ifAbsent);
-				if (prior?.operation?.retry) throw fail('unconfirmed', name);
 				const row = {id: crypto.randomUUID().replaceAll('-', ''), kind: local ? 'put' : 'remove', hash: id,
 					...(old ? {ifRev: old.rev} : {ifAbsent: true}), dependencies: local ? dependencies.get(name) : [],
 					...(prior ? {retry: true, after: prior.operation.id} : {})};
@@ -1222,6 +1235,11 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			if (!op) return true;
 			if (atomic()) { if (!op.atomic) throw fail('pending', name); return true; }
 			if (courier() && op.courier && !op.attempted) return true;
+			const agreed = landed => confirm([op.id], next => {
+				if (next.excluded[name] || !equal(next.pending[name], op)) throw fail('changed', name);
+				next.base[name] = {...landed}; delete next.pending[name];
+			});
+			if (op.landed) { await agreed(op.landed); return true; }
 			const [target, leaf] = at(name), seen = observed !== undefined ? observed : await get(name);
 			const current = () => { if (state.excluded[name] || !equal(state.pending[name], op)) throw fail('changed', name); };
 			current();
@@ -1231,8 +1249,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 						await change(next => { if (equal(next.pending[name], op)) delete next.pending[name]; });
 						throw fail('conflict', name);
 					}
-					if (op.attempted) {
-						if (op.ifAbsent && op.retry) throw fail('unconfirmed', name);
+					if (op.attempted && !op.retry) {
 						const prior = op;
 						await change(next => {
 							if (!equal(next.pending[name], prior)) throw fail('changed', name);
@@ -1268,10 +1285,15 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 					await guard(); current();
 					if (back?.redacted || back?.hash !== op.hash || back.rev !== receipt?.rev) throw fail('readback', name);
 				}
-				await confirm([op.id], next => {
-					if (next.excluded[name] || !equal(next.pending[name], op)) throw fail('changed', name);
-					next.base[name] = {...remote.get(name)}; delete next.pending[name];
-				});
+				try { await agreed(remote.get(name)); }
+				catch (error) {
+					if (op.merge && ['changed', 'merge_stale'].includes(error?.code)) {
+						await guard();
+						await change(next => { if (equal(next.pending[name], op)) next.pending[name] = {...op, landed: {...remote.get(name)}}; });
+						reload = true;
+					}
+					throw error;
+				}
 			} else {
 				if (seen) {
 					if (seen.rev !== op.ifRev || seen.hash !== op.hash) {
@@ -1312,7 +1334,6 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			if (waited) await deliver(name);
 			if (store.caseInsensitive && was?.id && !was.redacted && state.files[name] === id && typeof store.enqueueBatch === 'function' && !atomic()) return agree(name, was);
 			const prior = Object.values(state.outcomes).findLast(row => row.name === name && row.operation.hash === id && row.receipt.reason === 'unconfirmed' && row.operation.ifAbsent && !was);
-			if (prior?.operation.retry) throw fail('unconfirmed', name);
 			const dependencies = [];
 			if (atomic() || courier()) for (const target of await links(name, id, linkSources(name))) { const [area, leaf] = placed(target); dependencies.push({area, name: leaf, sha256: state.files[target], size: (await readBlob(state.files[target])).length}); }
 			const directBatched = !waited && !prior && !merge && !atomic() && !courier() && (!was || !was.redacted);

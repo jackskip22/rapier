@@ -5,7 +5,7 @@ import {oauthGrantCurrent} from './oauth.mjs';
 import {openCustodyKey} from './editor-keys.mjs';
 import {LIVE_LIMITS} from './live-session.mjs';
 import {relayable, validAck, sourceHash, custodyBytes, CUSTODY_LIMITS} from './custody-wire.mjs';
-import {copyStamp} from './copy-stamp.mjs';
+import {copyStamp, storedText} from './copy-stamp.mjs';
 import {validHandover} from './page-door.mjs';
 import {queueIntent, waitingIntents, acknowledgeIntent, queuedConflict} from './page-queue.mjs';
 import {deleteCheckpoint} from './page-checkpoint.mjs';
@@ -21,6 +21,7 @@ const OLDER_COPY_CLOSED_HINT = 'A Rapier page held a newer revision of this docu
 const noViewPageClosed = {outcome: 'refused', reason: 'page_closed', hint: NO_VIEW_PAGE_CLOSED_HINT};
 const olderCopyClosed = {outcome: 'refused', reason: 'page_closed', hint: OLDER_COPY_CLOSED_HINT};
 const ZERO_HASH = '0'.repeat(64);
+const ROTATE_WAIT_MS = 1000;
 const STATE_FREE = new Set(['document.rotate_capability', 'document.delete']);
 const WORKSPACE_FORMAT = 'rapier-workspace/2';
 
@@ -37,7 +38,23 @@ export function pendingTurnAnswer(operation, args, operationId) {
 export class PageRelay {
   constructor(owner, bind) {
     this.owner = owner; this.bind = bind;
-    this.turns = new Map(); this.recalling = null; this.memory = null; this.granted = null;
+    this.turns = new Map(); this.recalling = null; this.memory = null; this.granted = null; this.editedAt = 0;
+    this.asking = 0; this.waiting = new Set();
+  }
+
+  async ask(work) {
+    this.asking++;
+    try { return await work(); }
+    finally { this.asking--; this.offer(); }
+  }
+  asked(head) {
+    return this.asking > 0 || [head?.viewIntent, head?.editorIntent, head?.visualIntent, head?.exportIntent].some(row =>
+      ['pending', 'waiting'].includes(row?.status) && row.expiresAt > Date.now());
+  }
+  offer() {
+    if (!this.waiting.size || this.asked(this.head())) return;
+    for (const socket of this.waiting) this.owner.live.close(socket, 4001, 'custody_released');
+    this.waiting.clear();
   }
 
   enabled() { return this.owner.env?.DOOR_PAGE_CUSTODY === '1'; }
@@ -110,7 +127,7 @@ export class PageRelay {
     const root = this.owner.env?.ACCESS_PROFILE === true || !secret ? null : sha256(secret);
     for (const socket of this.owner.live.sockets()) {
       const attached = this.attachment(socket), saved = attached?.custodyHead;
-      if (attached?.custody !== true || !plain(saved) || !(attached.expiresAt >= now)) continue;
+      if (attached?.custody !== true || !plain(saved) || !(attached.expiresAt >= now) || this.owner.agentsOff?.shuts(attached.capabilityHash)) continue;
       if (this.owner.env.ACCESS_PROFILE === true) {
         if (attached.access?.kind !== 'browser' || !(this.owner.env.accessLease(attached.access) > now)) continue;
       } else if (!root || attached.root !== root || typeof attached.ownerKey !== 'string' || typeof attached.prefix !== 'string') continue;
@@ -214,6 +231,7 @@ export class PageRelay {
       /^[a-f0-9]{64}$/.test(message.hash || '') && message.hash !== ZERO_HASH;
     const head = this.head();
     if (!head) {
+      if (this.owner.agentsOff?.shuts(candidate.capabilityHash)) return fail('custody_refused');
       if (!validHeld) return fail('custody_unavailable', 'document_forgotten');
       const resumedHead = {...candidate, custody: {since: message.rev, at: now}};
       this.owner.ctx.storage.transactionSync(() => this.owner.ctx.storage.kv.put('head', resumedHead));
@@ -274,6 +292,7 @@ export class PageRelay {
         head = this.head();
       }
     }
+    if (!head.custody && this.asked(head)) { this.waiting.add(socket); return refuse('custody_asked'); }
     if (head.custody) {
       if (!Number.isSafeInteger(message.rev) || message.rev < head.custody.since || !/^[a-f0-9]{64}$/.test(message.hash || '') ||
           message.hash === ZERO_HASH || message.held !== true) return refuse('custody_held');
@@ -345,7 +364,9 @@ export class PageRelay {
       if (!head?.custody) return null;
       if (head.ownerKey !== input.ownerKey || head.capabilityHash !== input.capabilityHash || head.expiresAt <= Date.now()) return null;
     }
-    if (this.recalling) return await this.recalling ? null : this.bind.envelope(input.operation, unavailable, head);
+    const rotates = input.operation === 'document.rotate_capability';
+    const soon = recalled => rotates ? Promise.race([recalled, new Promise(done => setTimeout(done, ROTATE_WAIT_MS, false))]) : recalled;
+    if (this.recalling) return await soon(this.recalling) || rotates ? null : this.bind.envelope(input.operation, unavailable, head);
     const args = input.operation === 'edit' && input.args ? documentEdit(input.args) : input.args;
     const notesTurnUndo = this.owner.env.ACCESS_PROFILE !== true && input.operation === 'undo' &&
       typeof args?.turn_id === 'string' && this.owner.notesUndoLog?.some(row => row.turnId === args.turn_id.slice(0, 160));
@@ -358,7 +379,7 @@ export class PageRelay {
       args?.search !== undefined || args?.to === 'sync' || args?.cursor?.startsWith('notes') || /^notes-(?:controls|source):/.test(args?.act || ''));
     const handBackOpen = !workspaceNotes && input.operation === 'open' && input.handBack === true && !input.page && !input.editorAuthorized;
     if (workspaceNotes || !handBackOpen && !relayable(input, head)) {
-      if (await this.recall()) return null;
+      if (await soon(this.recall())) return null;
       if (workspaceNotes || STATE_FREE.has(input.operation)) return null;
       if (this.owner.ctx.keepsNothing === true && input.editorAuthorized === true) {
         if (input.operation === 'document.restore') return null;
@@ -390,6 +411,7 @@ export class PageRelay {
     const conflict = queuedConflict(this.owner.ctx.storage.kv, {operationId: input.operationId,
       agent: {principal: this.bind.caller(input).principal}, same: {operation: input.operation, args: input.args}});
     if (conflict) return this.bind.envelope(input.operation, conflict, current);
+    if (input.operation === 'edit') this.editedAt = Date.now();
     return this.turn(socket, input, current, signal);
   }
 
@@ -509,7 +531,8 @@ export class PageRelay {
   }
 
   async stamped(value, ack, text) {
-    if (this.owner.ctx.keepsNothing !== true || !plain(value) || text !== null && (typeof text !== 'string' || sourceHash(text) !== ack.hash)) return value;
+    if (this.owner.ctx.keepsNothing !== true || !plain(value) || text !== null && (typeof text !== 'string' || sourceHash(text) !== ack.hash &&
+      (value.complete !== true || sourceHash(await storedText(text, ack.head.filename) ?? '') !== ack.hash))) return value;
     const stamp = await copyStamp(this.owner.env.EDITOR_KEY_SECRET, ack.head.documentId, ack.rev, ack.hash);
     return stamp ? {...value, stamp} : value;
   }
@@ -646,6 +669,7 @@ export class PageRelay {
   }
 
   disconnected(socket) {
+    this.waiting.delete(socket);
     for (const [id, row] of this.turns) if (row.socket === socket) this.settle(id, {pending: true});
     if (socket === this.recallSocket) this.recalled?.(null);
     const granted = this.granted;

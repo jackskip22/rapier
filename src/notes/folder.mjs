@@ -9,12 +9,12 @@ import {escapeImageAlt} from '../spec/md-assets.mjs';
 import {isFilePath, isStoredFile, fileHref, filesOf, filePaths, relinkFiles, noteFolder, noteFilePath, planFileMove, linkSeconds, placeImported} from './note-files.mjs';
 import {attachmentIntake} from './attachments.mjs';
 import {exactBytes, sha256, storedFileDigest, checkByteAbort, blobByteChunks, digestByteChunks} from './integrity.mjs';
-import {NOTES_INDEX_FILE, isNoteFile, isMarkdownNote, isCodeFile, codeFileName, noteNameKey, isAttachmentName, attachmentFileName, reconcile, noteFileName, admitIdentities, parseIndex, serializeIndex, addSection, admitSection, isBuiltinSectionName, setCollapsed, orderAfter, noteControlValues, setNoteControls, noteControlGroups, noteControlsSnapshot, stampNoteControls, NOTE_CONTROL_GROUPS} from './model.mjs';
+import {NOTES_INDEX_FILE, isNoteFile, isMarkdownNote, isCodeFile, codeFileName, noteNameKey, isAttachmentName, attachmentFileName, reconcile, noteFileName, admitIdentities, parseIndex, serializeIndex, addSection, admitSection, isBuiltinSectionName, setCollapsed, orderAfter, noteControlValues, setNoteControls, noteControlGroups, noteControlsSnapshot, stampNoteControls, NOTE_CONTROL_GROUPS, sameButSpacing} from './model.mjs';
 import {cardPropertiesOf, setCardProperties} from './frontmatter.mjs';
 import {recoverTrash, runTrash, markTrashed, reviveTrashed, deletionRefusal, syncHistoryReferences, createHistoryReferenceClient} from './trash.mjs';
 import {buildLinkIndex, resolveLinkIndex, renameLinks, renameFiles, scanLinks} from './links.mjs';
 const leafFilename = f => typeof f === 'string' && f.includes('/') ? f.slice(f.lastIndexOf('/') + 1) : f;
-import {inspectTextConflicts, mapTextConflictVariants, canonicalJSON} from './merge.mjs';
+import {inspectTextConflicts, mapTextConflictVariants, mergeText, canonicalJSON} from './merge.mjs';
 import {appendImportReceipt, finishImportReceipt, importUndoReadiness, planImportUndo, recordImportUndo, importUndoSections, prepareImportWrites, prepareImportHistory, recordImportSections} from './import-receipt.mjs';
 import {recordingName, audioMime} from './audio.mjs';
 import {INPUT_OPERATION, manifestName, parseManifest, parseCanonical, materialize, recordVersion, serializeManifest, readCanonical, freshCanonical, appendCanonical, carryCanonical, ledgerSettledBy, adoptCanonical, canonicalSources, createHistoryPreparation, controlsAct, thin, bindMedia, checkVersionMedia, checkInverseMedia} from './history.mjs';
@@ -329,6 +329,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		return {index, listing};
 	}});
 	const inputReceipts = new Map();
+	const syncedOver = new Map(), wroteOver = (id, digest, ledger) => { syncedOver.set(id, [...(syncedOver.get(id) || []).filter(row => row.digest !== digest || row.ledger !== ledger), {digest, ledger}].slice(-8)); };
 	const pending = new Set();
 	const pendingChanged = () => { try { onPending?.(pending.size + owner.pending); } catch (_) {} };
 	const tracked = job => {
@@ -664,6 +665,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		if (prior == null) throw fail('notes_history_unavailable', 'This note has no canonical history. Its bytes were kept.');
 		const proved = parseCanonical(prior, {noteId: entry.id, now, text: current});
 		if (proved.ledger.sha256 !== entry.canonicalHistory) throw fail('notes_history_unavailable', 'The note identity does not prove this history.');
+		if (operation === 'notes.sync.merge') wroteOver(entry.id, proved.ledger.head.sha256, proved.ledger.sha256);
 		const appended = appendCanonical(proved.manifest, {text: next, metadata: proved.metadata, author: canonicalAuthor(), operation, now,
 			...(wholeReferences ? {spans: source => scanLinks(source).flatMap(row => row.definition
 				? [[row.start, row.end], [row.definition.start, row.definition.end]] : [[row.start, row.end]])} : {})});
@@ -896,14 +898,14 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			options = {...options, ...(options.canonical ? {canonical: copy(options.canonical)} : {})};
 		});
 		return underLease(async lease => {
-			let destination, result, targetIndex, inputReceipt, copied = false;
+			let destination, result, targetIndex, inputReceipt, copied = false, joined = null, over;
 			const active = async () => { checkByteAbort(options.signal); await options.guard?.(); await options.admissionGuard?.(); if (targetIndex) await options.guardTarget?.(targetIndex, destination, id); checkByteAbort(options.signal); };
 			await prepareMutation(active);
 			const admitted = Array.isArray(expectedDigest) ? expectedDigest : [expectedDigest];
 			const expectedLedgers = expectedLedger == null ? [] : Array.isArray(expectedLedger) ? expectedLedger : [expectedLedger];
 			const askedId = id, askedText = text;
 			const snapshot = await lease.transact(({index, files, readBodies}) => prepareMutation(async () => {
-				id = askedId; text = askedText; destination = undefined; result = undefined; targetIndex = undefined; inputReceipt = undefined; copied = false;
+				id = askedId; text = askedText; destination = undefined; result = undefined; targetIndex = undefined; inputReceipt = undefined; copied = false; joined = null;
 				await active();
 				const matches = id ? Object.keys(index.notes).filter(name => index.notes[name].id === id) : [];
 				const found = matches.length === 1 ? matches[0] : !id && index.notes[file] ? file : null;
@@ -919,26 +921,39 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				const manifest = proved?.manifest;
 				const actual = proved ? proved.ledger.head.sha256 : await digest(body);
 				if (proved && index.notes[destination].canonicalHistory !== proved.ledger.sha256) throw fail('notes_history_unavailable', 'The note identity does not prove this history.');
+				over = proved?.ledger.sha256;
 				const context = await canonicalOptions(options), requestDigest = context.requestScope ? await sha256(JSON.stringify({text: text ?? null, base: admitted, metadata: metadata || null, undo: undo || null})) : null;
 				let carried = null, carryFault = null;
 				if (ledger && proved) {
 					try { carried = history.carryCanonical(manifest, ledger, text); }
 					catch (error) { if (error?.code !== 'notes_history_unavailable') throw error; carryFault = error; }
 				}
-				const appended = ledger || !proved ? null : await history.appendCanonical(manifest, {text, metadata, undo, ...context, requestDigest, input: options.input === true});
+				let appended = ledger || !proved ? null : await history.appendCanonical(manifest, {text, metadata, undo, ...context, requestDigest, input: options.input === true});
 				if (appended?.replayed) { result = appended; return {index, historyPreparation: history}; }
 				const landed = !!carried?.unchanged || !undo && !options.canonical && !expectedLedgers.length && !!appended?.unchanged;
 				const inputBefore = inputReceipts.get(id)?.get(proved?.ledger.sha256);
 				const ownInput = inputBefore?.incarnation === owner.incarnation ? inputBefore.bases : null;
 				const settlesInput = !undo && !options.canonical && (carried?.supersededInput || options.input === true && appended) &&
 					ownInput?.some(base => admitted.includes(base.digest) && (!expectedLedgers.length || expectedLedgers.includes(base.ledger)));
-				const inverseMedia = !landed && (ledger || appended) && !isCodeFile(destination) ? await history.checkInverseMedia(manifest || history.parseManifest(prior, {noteId: id, now: clock()}), ledger || appended.ledger, {names: mediaNames(destination), digest: path => storedFileDigest(store, path), relocate: inverseMediaRelocations(destination)}) : manifest?.media;
+				let inverseMedia = !landed && (ledger || appended) && !isCodeFile(destination) ? await history.checkInverseMedia(manifest || history.parseManifest(prior, {noteId: id, now: clock()}), ledger || appended.ledger, {names: mediaNames(destination), digest: path => storedFileDigest(store, path), relocate: inverseMediaRelocations(destination)}) : manifest?.media;
 				await active();
 				const stale = !proved || !landed && !settlesInput && (!!carryFault || !admitted.includes(actual) || expectedLedgers.length > 0 && !expectedLedgers.includes(proved.ledger.sha256));
-				if (stale) {
+				const stood = stale && proved && !undo && !options.canonical && typeof options.base === 'string' && text !== proved.text && syncedOver.get(id)?.find(row => admitted.includes(row.digest) && (!expectedLedgers.length || expectedLedgers.includes(row.ledger)));
+				const spaced = stale && proved && !undo && !options.canonical && typeof options.base === 'string' && sameButSpacing(options.base, proved.text) && !sameButSpacing(text, proved.text);
+				if (spaced || stood && await sha256(options.base) === stood.digest) {
+					const both = spaced ? {text, conflicts: []} : mergeText(options.base, text, proved.text, {oursId: 'here', theirsId: 'files'});
+					if (!both.conflicts.length) {
+						joined = {digest: await sha256(text)}; text = both.text; carried = null; inverseMedia = manifest.media;
+						appended = await history.appendCanonical(manifest, {text, ...context, requestDigest, input: options.input === true});
+					}
+				}
+				if (stale && !joined) {
 					if (options.settleByAncestry === true && !undo && ledger && proved && ledgerSettledBy(proved, ledger, text, admitted)) throw fail('notes_settled', 'The note\u2019s history already holds this window\u2019s saved acts.');
 					if (undo || options.canonical || !ledger && expectedLedgers.length) throw fail('notes_changed', 'The note changed since its exact source and history were read.');
-					if (proved && text === proved.text) { result = {ledger: proved.ledger, manifest, unchanged: true}; return {index, historyPreparation: history}; }
+					if (proved && (text === proved.text || ledger && sameButSpacing(text, proved.text))) {
+						if (text !== proved.text) joined = {digest: await sha256(text)};
+						result = {ledger: proved.ledger, manifest, unchanged: true}; return {index, historyPreparation: history};
+					}
 					const stem = destination.replace(/\.[^./\\]*$/, ''), ext = destination.slice(stem.length);
 					const names = [...new Set([...files, ...Object.keys(index.notes)])];
 					const keptName = isCodeFile(destination) ? codeFileName(stem + ' kept' + ext, names, {ascii: store.ascii}) : noteFileName(stem + ' kept', names, {ascii: store.ascii});
@@ -988,12 +1003,14 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				const kept = proved.ledger.records.find(row => row.transaction.id === result.act?.id);
 				if (proved.ledger.documentAuthority !== result.ledger.documentAuthority || !original || !kept || canonicalJSON(kept) !== canonicalJSON(original)) throw fail('notes_changed', 'The saved act could not be verified.');
 			} else if (proved.ledger.sha256 !== result.ledger.sha256) throw fail('notes_changed', 'The saved history could not be verified.');
+			if (options.canonical?.operation === 'notes.sync.pull' && !result.unchanged) wroteOver(id, admitted[0], over);
+			if (joined) wroteOver(id, joined.digest, proved.ledger.sha256);
 			const ownedInput = inputReceipts.get(id)?.get(proved.ledger.sha256);
 			if (proved.ledger.records.at(-1)?.transaction.operation !== INPUT_OPERATION || ownedInput?.incarnation !== owner.incarnation) inputReceipts.delete(id);
 			else inputReceipts.set(id, new Map([[proved.ledger.sha256, ownedInput]]));
 			await recordingCustody.settleRestored(proved, snapshot);
 			return {...snapshot, index: proved.index, files: proved.files, generation: proved.generation, readOnly: proved.readOnly,
-				file: destination, copied, id, digest: proved.digest, text: proved.text, ledger: proved.ledger, act: result.act, unchanged: !!result.unchanged, replayed: !!result.replayed};
+				file: destination, copied, joined, id, digest: proved.digest, text: proved.text, ledger: proved.ledger, act: result.act, unchanged: !!result.unchanged, replayed: !!result.replayed};
 		});
 	};
 	const recordHistory = ({file, id, expectedDigest, reason = 'save', restoredFrom}) => underLease(async lease => {

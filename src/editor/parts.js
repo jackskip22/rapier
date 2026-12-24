@@ -385,6 +385,11 @@ function _rapierOpenFindPart(mode = 'find', initialStep = 0) {
 			pending.steps.push(event.shiftKey ? -1 : 1);
 			return;
 		}
+		if (event.key === 'Delete' || event.key === 'Tab' || event.key === 'Enter' || event.key === 'Backspace' && (event.ctrlKey || event.metaKey || event.altKey)) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			return;
+		}
 		if (event.key === 'Backspace' && !event.ctrlKey && !event.metaKey && !event.altKey) {
 			event.preventDefault();
 			event.stopImmediatePropagation();
@@ -410,10 +415,10 @@ function _rapierOpenFindPart(mode = 'find', initialStep = 0) {
 			event.preventDefault();
 			event.stopImmediatePropagation();
 			pending[key] += event.data;
-		} else if (type === 'deleteContentBackward') {
+		} else {
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			pending[key] = Array.from(pending[key]).slice(0, -1).join('');
+			if (type === 'deleteContentBackward') pending[key] = Array.from(pending[key]).slice(0, -1).join('');
 		}
 	};
 	const onPaste = event => {
