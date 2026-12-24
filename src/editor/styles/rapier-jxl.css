@@ -37,8 +37,8 @@ html:has(.rapier-jxl-view--alone) #rapier-converter-smaller-jpeg .settings-actio
 .rapier-jxl-view .rapier-jxl-view__field::-webkit-inner-spin-button,.rapier-jxl-view .rapier-jxl-view__field::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .rapier-jxl-view .rapier-jxl-view__field:focus{background:var(--color-surface-hover)}
 .rapier-jxl-view .rapier-jxl-view__field--wide{width:10.5em}
-#rapier-jxl-panel-web [aria-label="Web sizes"]:not([hidden]){display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:4px}
-@media (max-width:520px){#rapier-jxl-panel-web [aria-label="Web sizes"]:not([hidden]){grid-template-columns:repeat(3,minmax(0,1fr))}}
+#rapier-jxl-panel-web :has(>[data-web-width]):not([hidden]){display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:4px}
+@media (max-width:520px){#rapier-jxl-panel-web :has(>[data-web-width]):not([hidden]){grid-template-columns:repeat(3,minmax(0,1fr))}}
 #rapier-jxl-panel-web [data-web-width]{width:100%;min-width:0;padding:0}
 #rapier-jxl-panel-web [data-web-width]:not([data-active]){background:var(--color-surface-2)}
 #rapier-jxl-panel-web [data-web-width]:not([data-active]):is(:hover,:focus-visible){background:var(--color-surface-hover);color:var(--color-accent-text)}

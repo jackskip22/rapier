@@ -10,9 +10,9 @@ import {attachmentKind} from './attachments.mjs';
 import {CARDS_AREA, CARDS_ABOUT, cardPart, cardHome} from './sync-card-parts.mjs';
 import {isNoteFile, isMarkdownNote, isBuiltinSectionName, cleanAgent, cleanRemind} from './model.mjs';
 import {recordingStem} from './recording-files.mjs';
-import {markTrashed} from './trash.mjs';
+import {markTrashed, reviveTrashed} from './trash.mjs';
 import {sha256} from './integrity.mjs';
-import {manifestName, parseCanonical} from './history.mjs';
+import {manifestName, materialize, parseCanonical} from './history.mjs';
 import {getIndexSingleNoteStep} from './owner.mjs';
 import {decodePersonalSettings, encodePersonalSettingsWithAssets, PERSONAL_SETTINGS_INLINE_CAP} from './personal.mjs';
 import {syncNoteHistory, readSyncedNoteHistory, restoreSyncedHistoryMedia, listSyncedRemovedNotes, restoreSyncedRemovedNote} from './sync-history.mjs';
@@ -442,7 +442,8 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			rawNotes[name] = {at: unchanged ? was.at : nextCardAt(now(), was?.at || 0), ...value, ...(by ? {by} : {}), ...(writers && Object.keys(writers).length ? {writers} : {}), ...extra};
 		}
 		for (const [name, row] of Object.entries(oldNotes)) {
-			if (isNoteFile(name)) continue;
+			const from = snapshot.index.notes[row?.was?.file];
+			if (isNoteFile(name) && !(from && !from.trashed && !snapshot.index.notes[name])) continue;
 			const check = privacy.allows(name);
 			if (typeof check === 'boolean' ? check : await check) rawNotes[name] = row;
 		}
@@ -643,7 +644,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 					to = matches[0];
 				}
 				if (inclusions.includes(to)) { await r.include(to); inclusions.splice(inclusions.indexOf(to), 1); }
-				await r.rename(from, to);
+				await r.rename(from, to, {unseen: true});
 				prior[to] = prior[from]; delete prior[from];
 				gone.splice(gone.indexOf(from), 1); added.splice(added.indexOf(to), 1);
 			}
@@ -651,7 +652,17 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				const knownBase = r.snapshot().base;
 				for (const [file, entry] of Object.entries(here.snapshot.index.notes)) {
 					const pf = entry?.pulledFrom;
-					if (!entry?.trashed || pf?.connectionId !== saved.connectionId || !pf.file || prior[pf.file] || knownBase[pf.file] || !await allowedBy(privacy, pf.file)) continue;
+					if (!entry?.trashed || pf?.connectionId !== saved.connectionId || !pf.file || !await allowedBy(privacy, pf.file)) continue;
+					const agreed = knownBase[pf.file];
+					if (agreed && pf.file === file && agreed.hash !== pf.hash && typeof agreed.rev === 'string' && (!prior[file] || gone.includes(file)) && /^sha256:[0-9a-f]{64}$/.test(entry.revision || '')) {
+						const actual = (await folder.read()).index, kept = actual.notes[file];
+						if (kept?.trashed && equal(kept.pulledFrom, pf) && kept.revision === entry.revision) {
+							const next = markTrashed(actual, file, {digest: kept.revision.slice(7), now: kept.trashedAt ?? now()}), {id, ...rest} = pf;
+							next.notes[file].pulledFrom = {...rest, hash: agreed.hash, rev: agreed.rev, size: agreed.size, ...(agreed.id ? {id: agreed.id} : {})};
+							await folder.metadata(actual, next, {guard});
+						}
+					}
+					if (prior[pf.file] || agreed) continue;
 					if (Object.hasOwn(here.files, pf.file) || Object.values(here.snapshot.index.notes).some(other => !other.trashed && other.pulledFrom?.connectionId === saved.connectionId && other.pulledFrom?.file === pf.file)) continue;
 					await r.recoverPulled(pf.file, pf.hash, pf, {remove: true});
 					const actual = (await folder.read()).index, kept = actual.notes[file];
@@ -1034,17 +1045,24 @@ export function createReplicaSession({folder, store: given, record, connectionId
 					const words = await wordsAt(from, before.files[from]);
 					for (const to of added) if (await wordsAt(to, next.files[to]) === words) matches.push(to);
 				}
-				if (matches.length !== 1 || gone.filter(name => before.files[name] === before.files[from]).length !== 1) continue;
+				let said;
+				if (!matches.length && includeCards && next.files[CARDS]) {
+					const rows = JSON.parse(td.decode(await bytesOf(next.files[CARDS]))).notes;
+					said = added.find(to => rows?.[to]?.was?.file === from && rows[to].was.hash === before.files[from]);
+					if (said) matches = [said];
+				}
+				if (matches.length !== 1 || !said && gone.filter(name => before.files[name] === before.files[from]).length !== 1) continue;
 				const to = matches[0]; if (!await allowedBy(privacy, to)) continue;
 				const state = await folder.read(), source = state.index.notes[from], target = state.index.notes[to];
 				if (source && !source.trashed) {
 					movedOn(from);
 					if (target && !target.trashed) throw fail('taken', to);
-					if (await sha256(await folder.store.read(from)) !== before.files[from]) throw fail('changed', from);
-					const receipt = await folder.rename({file: from, id: source.id, expectedDigest: before.files[from], wanted: to, ...(next.files[to] !== before.files[from] ? {text: td.decode(await bytesOf(next.files[to]))} : {})}, {guard});
+					const digest = await sha256(await folder.store.read(from));
+					if (digest !== before.files[from] && next.files[to] !== before.files[from]) throw fail('changed', from);
+					const receipt = await folder.rename({file: from, id: source.id, expectedDigest: digest, wanted: to, ...(next.files[to] !== before.files[from] ? {text: td.decode(await bytesOf(next.files[to]))} : {})}, {guard});
 					if (receipt.file !== to) throw fail('taken', to);
 					baseline.set(to, fields(receipt.index.notes[to]));
-				} else if (!target || target.trashed || await sha256(await folder.store.read(to)) !== next.files[to] && !(await renamedFrom(to, target)).has(nameAndWords(from, before.files[from]))) throw fail('changed', from);
+				} else if (!target || target.trashed || await sha256(await folder.store.read(to)) !== next.files[to] && (next.files[to] !== before.files[from] || !(await renamedFrom(to, target)).has(nameAndWords(from, before.files[from])))) throw fail('changed', from);
 				handled.add(from); handled.add(to);
 			}
 			const changed = Object.keys(next.files).filter(name => name !== CARDS && !cardPart(name) && name !== SETTINGS && !settingsAsset(name) && !handled.has(name) && (next.files[name] !== before.files[name] || !equal(next.merges?.[name], before.merges?.[name])));
@@ -1183,6 +1201,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 						if (proof?.hash === next.files[name]) await writePlainNote({folder, file: name, id: entry.id, digest: exp, text: td.decode(bytes), conflicts: proof.conflicts, guard, now});
 						else await folder.save({file: name, id: entry.id, expectedDigest: exp, text: td.decode(bytes)}, {admissionGuard: guard, canonical: {operation: 'notes.sync.pull'}});
 						currentIndex = (await folder.read()).index;
+						if (wasTrashed && before.files[name] && currentIndex.notes[name]?.trashed) currentIndex = (await folder.metadata(currentIndex, reviveTrashed(currentIndex, name), {guard}), await folder.read()).index;
 						if (wasTrashed) { entry = currentIndex.notes[name]; baseline.set(name, fields(entry)); arrivals.set(name, entry); }
 					}
 				}
@@ -1321,9 +1340,19 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			}
 			const expired = Object.values(index.tombstones || {}).flat().some(row =>
 				row && !row.pending && !row.revivedAt && Number.isSafeInteger(row.deletedAt) && row.file === name && row.digest === hash);
-			if (!expired || await folder.store.read(name) !== null) return false;
+			let moved = false;
+			if (!expired) for (const [file, entry] of Object.entries(notes)) if ((await renamedFrom(file, entry)).has(nameAndWords(name, hash))) { moved = true; break; }
+			if (!expired && !moved || await folder.store.read(name) !== null) return false;
 			await guard();
 			return !(await folder.read()).index.notes[name] && await folder.store.read(name) === null;
+		};
+		const takeBack = async name => {
+			await guard();
+			if (!isNoteFile(name) || !await allowedBy(privacy, name)) return false;
+			const {index} = await folder.read();
+			if (!index.notes[name]) return false;
+			if (index.notes[name].trashed) await folder.metadata(index, reviveTrashed(index, name), {guard});
+			return true;
 		};
 		const canRepublish = async (name, agreed, hash) => {
 			await guard();
@@ -1334,7 +1363,16 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			await guard();
 			return kept.file === name && kept.index.notes[name]?.trashed !== true && kept.digest === hash;
 		};
-		const r = await replica({disk, store: remote, now, guard, allows: name => privacy.allows(name), beforeSettled: () => observe(r, privacy, guard, {settling: true}), canRestore, canRepublish, device: record.device, settingsInlineCap});
+		const earlier = async name => {
+			const entry = (await folder.read()).index.notes[name], texts = [];
+			if (!entry || entry.trashed || !entry.canonicalHistory) return texts;
+			const {ledger, manifest} = parseCanonical(await folder.store.read('history/' + manifestName(entry.id)), {noteId: entry.id, now: now()});
+			if (ledger.sha256 !== entry.canonicalHistory || manifest.file !== name) throw fail('changed', name);
+			if (manifest.thinned.length) texts.push('');
+			for (const version of manifest.versions.slice(0, -1).reverse()) try { texts.push((await materialize(manifest, version.id, path => folder.store.read('history/' + path))).text); } catch { texts.push(''); }
+			return texts;
+		};
+		const r = await replica({disk, store: remote, now, guard, allows: name => privacy.allows(name), beforeSettled: () => observe(r, privacy, guard, {settling: true}), canRestore, canRepublish, takeBack, earlier, device: record.device, settingsInlineCap});
 		return {
 			core: r,
 			get saved() { return activeCtx.saved; },

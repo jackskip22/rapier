@@ -216,7 +216,7 @@ export function documentFontsCss(assets) {
 		const range = weight ? [weight.min, weight.max] : face.weightRange || [face.weight, face.weight];
 		const weightCss = range[0] === range[1] ? String(range[0]) : range.join(' ');
 		const stretchCss = width ? width.min + '% ' + width.max + '%' : face.stretch + '%';
-		rules.push('@font-face{font-family:' + fontFamilyCss(face.family) + ';font-style:' + face.style + ';font-weight:' + weightCss +
+		rules.push('@font-face{font-family:"' + face.family.replace(/[\\"]/g, '\\$&') + '"' + ';font-style:' + face.style + ';font-weight:' + weightCss +
 			';font-stretch:' + stretchCss + ';src:url("' + asset.url + '");font-display:swap}');
 	}
 	return rules.join('');
@@ -230,7 +230,7 @@ function htmlFontFamilies(html, md) {
 			const value = decode(attr[2] ?? attr[3] ?? attr[4]), names = [];
 			if (/^<span(?=[\s>])/i.test(tag[0])) {
 				const family = attr[1].toLowerCase() === 'style' ? typography.parseStyle(value).family : null;
-				if (family?.custom) families.add(family.name);
+				if (family?.custom || family && FONT_STACKS[family.name.toLowerCase()]?.name) families.add(family.name);
 				continue;
 			}
 			if (attr[1].toLowerCase() === 'data-md-font') names.push(value);
@@ -250,12 +250,13 @@ function htmlFontFamilies(html, md) {
 	return families;
 }
 
-export function documentFontUsage(markdown, parser, defaultFont) {
+export function documentFontUsage(markdown, parser, defaultFont, {house = false} = {}) {
 	const source = String(markdown ?? ''), md = parserFor(parser), settings = readDocumentSettings(source), use = new Map();
-	const family = setting => setting?.stack === 'named' ? setting.family : null;
+	const builtin = name => FONT_STACKS[name.toLowerCase()];
+	const family = setting => setting?.stack === 'named' || house && setting && builtin(setting.family)?.name ? setting.family : null;
 	const inherited = defaultFont === undefined ? settings.defaultfont : documentFont(defaultFont);
 	const main = family(settings.mainfont || inherited || settings.sansfont), sans = family(settings.sansfont || settings.mainfont || inherited), mono = family(settings.monofont);
-	const add = (name, text) => { if (name && !Object.hasOwn(FONT_STACKS, name.toLowerCase()) && text) use.set(name, (use.get(name) || '') + text + '\n'); };
+	const add = (name, text) => { if (name && (!Object.hasOwn(FONT_STACKS, name.toLowerCase()) || house && builtin(name).name) && text) use.set(name, (use.get(name) || '') + text + '\n'); };
 	if (!main && !sans && !mono) {
 		if (!source.includes('<')) return use;
 		if (!source.includes('&#') && !/font/i.test(source)) return use;
@@ -285,7 +286,7 @@ export function documentFontUsage(markdown, parser, defaultFont) {
 				if (['text', 'text_special', 'emoji', 'image', 'code_inline'].includes(child.type)) text += child.content;
 				const typed = child.meta?.typography;
 				if (typed && child.nesting === 1) {
-					stack.push(typed.style.family ? typed.style.family.custom ? typed.style.family.name : null : stack.at(-1)); continue;
+					stack.push(typed.style.family ? typed.style.family.custom || builtin(typed.style.family.name)?.name ? typed.style.family.name : null : stack.at(-1)); continue;
 				}
 				if (typed && child.nesting === -1) { if (stack.length > 1) stack.pop(); continue; }
 				if (child.type === 'code_inline') add(mono, child.content);

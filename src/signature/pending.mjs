@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {listApplePendingLinks} from './apple.mjs';
 import {listMicrosoftPendingLinks} from './microsoft.mjs';
+import {listDropboxPendingLinks} from './dropbox.mjs';
 import {listCloudflarePendingLinks} from './cloudflare.mjs';
 
 export const MAX_PENDING_CHECKS = 20;
 const DOOR_ORIGIN = 'https://rapier.website';
-const LISTS = Object.freeze({icloud: listApplePendingLinks, onedrive: listMicrosoftPendingLinks, cloudflare: listCloudflarePendingLinks});
+const LISTS = Object.freeze({icloud: listApplePendingLinks, onedrive: listMicrosoftPendingLinks, dropbox: listDropboxPendingLinks, cloudflare: listCloudflarePendingLinks});
 
 export async function checkPendingSigning({provider, target, doorOrigin = DOOR_ORIGIN, fetch: fetchFn = globalThis.fetch, ...options} = {}) {
 	const list = LISTS[provider];

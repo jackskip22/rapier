@@ -166,9 +166,11 @@ function initMarkdownIt() {
 		for (let at = 0; at < state.tokens.length; at++) {
 			const token = state.tokens[at];
 			if (token.type !== 'inline' || !token.children || token.content.indexOf('\\') < 0) continue;
+			const hash = state.tokens[at - 1]?.type === 'heading_open' && /(?:^|[ \t])\\#+[ \t]*$/.test(token.content)
+				? token.children.findLast(child => child.type === 'text_special' && child.info === 'escape' && child.content === '#') : null;
 			for (let next = 0; next < token.children.length; next++) {
 				const child = token.children[next];
-				if (child.type === 'text_special' && child.info === 'escape' && child.content.length === 1) {
+				if (child !== hash && child.type === 'text_special' && child.info === 'escape' && child.content.length === 1) {
 					const c = child.content.charCodeAt(0);
 					if (c !== 0x5c && c !== 0x2a && c !== 0x60 && c !== 0x5b && c !== 0x5d && c !== 0x5f) child.type = 'rapier_escape';
 				}

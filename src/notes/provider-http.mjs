@@ -44,6 +44,8 @@ export function jsonBody(response) {
 	try { return responseJson(response.bytes); }
 	catch { refuse('response', 'the provider returned unreadable JSON; nothing was acknowledged'); }
 }
+export const oneDriveUploadPlace = url => !!url && url.protocol === 'https:' && !url.port && !url.username && !url.password && !url.hash &&
+	(/^(?:[a-z0-9-]+\.)+up\.1drv\.com$/.test(url.hostname) || url.hostname === 'api.onedrive.com' && url.pathname.startsWith('/rup/'));
 export function providerError(provider, response, code = 'provider') {
 	return fail(code, `${provider} refused the request (HTTP ${response.status})`, {status: response.status});
 }

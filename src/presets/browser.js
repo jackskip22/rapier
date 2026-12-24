@@ -265,7 +265,7 @@ _rapierPresetPart = (() => {
       const groups = _rapierElementGroups(), chosen = groups.find(group => group.name === open && group.items);
       if (!chosen) {
         grid.classList.add('rapier-gallery__grid--large');
-        if (mine.length) grid.append(card(picture(mine[0]), YOURS + ', ' + mine.length, () => enter(YOURS), YOURS));
+        if (mine.length) grid.append(card(picture(mine[0]), yours + ', ' + mine.length, () => enter(YOURS), yours));
         for (const group of groups) {
           const sample = group.items?.[0], preview = !sample && covers.find(row => row.group === group.name);
           let picture;
@@ -310,7 +310,7 @@ _rapierPresetPart = (() => {
         await _rapierComposerPlace(svg, set.name + ' ' + (entry.letter || entry.key), 'width=25% x=50%', target);
       }));
     }
-    const YOURS = 'Yours', blank = !place && rapier.document.docKind === 'markdown' && !/\S/.test(_rapierSourceText());
+    const YOURS = 'Yours', yours = globalThis.RapierWords?.say(YOURS) ?? YOURS, blank = !place && rapier.document.docKind === 'markdown' && !/\S/.test(_rapierSourceText());
     async function importPage() {
       await shelf.ready; await shelf.snapshot(); requireOpen();
       title('Import page');

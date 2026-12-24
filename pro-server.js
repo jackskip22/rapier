@@ -776,6 +776,10 @@ async function admitRestore(db, request, email, nowSec, ctx) {
 	return count(ipId) <= RESTORE_LIMIT_IP && count(emailId) <= RESTORE_LIMIT_EMAIL;
 }
 
+export async function pruneRestoreRates(env, nowMs) {
+	await env?.FEEDBACK_DB?.prepare('DELETE FROM pro_restore_rate WHERE bucket < ?').bind(Math.floor(nowMs / 1000 / RESTORE_WINDOW_SEC)).run().catch(() => {});
+}
+
 const RESTORE_MAX_LICENSES = 20;
 export async function handleProRestore(request, env, ctx) {
 	if (request.method !== 'POST') return jsonAnswer({error: 'method not allowed'}, 405);

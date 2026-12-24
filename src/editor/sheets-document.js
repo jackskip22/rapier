@@ -186,6 +186,7 @@ const _sheetsComments = (() => {
         }));
         article.append(actions); list.append(article);
       }
+      globalThis.RapierChanges?.commentsRead?.(threads.flatMap(thread => thread.messages.map(message => message.id)));
     };
     const mutate = async (args, e) => {
       if (!e.isTrusted || busy || !current()) return;

@@ -1762,7 +1762,8 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		var name = String(error.name || '');
 		var code = (name === 'NoModificationAllowedError' || name === 'NotAllowedError' || name === 'SecurityError' || name === 'InvalidModificationError') ? 'read_only'
 			: name === 'NotFoundError' ? 'file_missing'
-			: name === 'QuotaExceededError' ? 'disk_full' : '';
+			: name === 'QuotaExceededError' ? 'disk_full'
+			: name === 'AbortError' ? 'write_stopped' : '';
 		if (!code) return error;
 		var mapped = new Error(error.message || code);
 		mapped.code = code;
@@ -1799,6 +1800,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			await writable.close();
 		} catch (error) {
 			try { await writable.abort(); } catch (_) {}
+			if (error?.name === 'AbortError' && options.check) options.check();
 			throw _classifyWebWriteError(error);
 		}
 		var written;
@@ -3698,7 +3700,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		}
 	}
 
-	const _rapierKeptRuntime = Object.seal({ bindings: new Map(), dirty: false, timer: 0, saving: false, saveTask: null, stored: true, held: false, told: false, watching: false, owner: null, episode: 0 });
+	const _rapierKeptRuntime = Object.seal({ bindings: new Map(), dirty: false, timer: 0, saving: false, saveTask: null, stored: true, held: false, told: false, watching: false, owner: null, episode: 0, notice: false, next: 0, misses: 0 });
 	function _rapierKeep() {
 		if (globalThis.RapierBenchSession?.active === true) return null;
 		var keep = globalThis.RapierNotesKeep;
@@ -3797,11 +3799,15 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		return status !== 'edit-in-progress' && status !== 'busy' && status !== 'cancelled' && status !== 'superseded';
 	}
 	function _rapierKeptFail(result) {
-		_rapierKeptRuntime.held = true;
-		clearInterval(_rapierKeptRuntime.timer);
-		_rapierKeptRuntime.timer = 0;
+		var code = result && typeof result.errorCode === 'string' ? result.errorCode : '';
+		if (['external_file_changed', 'read_only', 'read_only_folder', 'file_missing', 'destination_unavailable', 'requires_destination', 'disk_full', 'document_too_large', 'too_large'].includes(code) ||
+				result && result.status === 'retained-draft') {
+			_rapierKeptRuntime.held = true;
+			clearInterval(_rapierKeptRuntime.timer);
+			_rapierKeptRuntime.timer = 0;
+		} else _rapierKeptRuntime.next = Date.now() + Math.min(60000, 4000 * 2 ** _rapierKeptRuntime.misses++);
 		if (_rapierKeptRuntime.told) return;
-		_rapierKeptRuntime.told = true;
+		_rapierKeptRuntime.told = _rapierKeptRuntime.notice = true;
 		try { globalThis.RapierKeptSave?.failed?.(result); } catch (_) {}
 	}
 	function _rapierKeptOwner() {
@@ -3833,6 +3839,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		var prev = _rapierKeptRuntime.owner;
 		if (!prev || !active || prev.authority !== active.authority || prev.epoch !== active.epoch || prev.loadToken !== active.loadToken) {
 			_rapierKeptRuntime.owner = active;
+			_rapierKeptRuntime.notice = false; _rapierKeptRuntime.next = 0; _rapierKeptRuntime.misses = 0;
 			_rapierKeptRuntime.held = false;
 			_rapierKeptRuntime.told = false;
 			_rapierKeptRuntime.episode = (_rapierKeptRuntime.episode || 0) + 1;
@@ -3842,11 +3849,12 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		_rapierKeptRuntime.timer = setInterval(function () {
 			var tickAuthority = _engineDocumentAuthority();
 			if (!_rapierKeptAutosaves(tickAuthority) || !_rapierKeptRuntime.dirty || _rapierKeptRuntime.held) { _rapierKeptAutosave(); return; }
-			if (_rapierKeptRuntime.saving || _nativeCloseRuntime.active) return;
+			if (_rapierKeptRuntime.saving || _nativeCloseRuntime.active || Date.now() < (_rapierKeptRuntime.next || 0)) return;
 			var started = _rapierKeptOwner();
 			if (!started || started.authority !== String(tickAuthority)) { _rapierKeptAutosave(); return; }
 			if (!_rapierKeptRuntime.owner || _rapierKeptRuntime.owner.authority !== started.authority || _rapierKeptRuntime.owner.epoch !== started.epoch || _rapierKeptRuntime.owner.loadToken !== started.loadToken) {
 				_rapierKeptRuntime.owner = started;
+				_rapierKeptRuntime.notice = false; _rapierKeptRuntime.next = 0; _rapierKeptRuntime.misses = 0;
 				_rapierKeptRuntime.held = false;
 				_rapierKeptRuntime.told = false;
 				_rapierKeptRuntime.episode = (_rapierKeptRuntime.episode || 0) + 1;
@@ -3861,6 +3869,8 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			}).then(function (result) {
 				if (!_rapierKeptOwns(started)) return;
 				if (result === true || result && result.saved === true) {
+					if (_rapierKeptRuntime.notice) try { globalThis.RapierKeptSave?.through?.(); } catch (_) {}
+					_rapierKeptRuntime.notice = false; _rapierKeptRuntime.next = 0; _rapierKeptRuntime.misses = 0;
 					if ((_rapierKeptRuntime.episode || 0) === episode) _rapierKeptRuntime.told = false;
 					return;
 				}
@@ -3922,6 +3932,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			publishDirty: function (value) {
 				var dirty = value === true;
 				if (!dirty) {
+					_rapierKeptRuntime.next = 0; _rapierKeptRuntime.misses = 0;
 					_rapierKeptRuntime.held = false;
 					_rapierKeptRuntime.told = false;
 					_rapierKeptRuntime.episode = (_rapierKeptRuntime.episode || 0) + 1;
@@ -4174,6 +4185,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			get noteOpened() { return method('noteOpened'); },
 			get noteGone() { return method('noteGone'); },
 			get mediaPlaying() { return method('mediaPlaying'); },
+			get voiceCheck() { return method('voiceCheck'); },
 			get voiceBegin() { return method('voiceBegin'); },
 			get voicePcm() { return method('voicePcm'); },
 			get voicePause() { return method('voicePause'); },
@@ -5090,8 +5102,11 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			get mediaPlaying() {
 				return _nativeCapability('mediaPlaying') && !_nativeCapability('nativeMedia') ? function (playing) { _nativeHostNotify('media.playing', {playing: playing === true}); } : null;
 			},
+			get voiceCheck() {
+				return _nativeCapability('voiceCapture') ? function (lang) { return _nativeHostCall('voice.check', {lang: String(lang || '')}, 20000); } : null;
+			},
 			get voiceBegin() {
-				return _nativeCapability('voiceCapture') ? function (lang) { return _nativeHostCall('voice.begin', {lang: String(lang || '')}, 20000); } : null;
+				return _nativeCapability('voiceCapture') ? function (lang, brief) { return _nativeHostCall('voice.begin', {lang: String(lang || ''), brief: brief === true}, 20000); } : null;
 			},
 			get voicePcm() {
 				return _nativeCapability('voiceCapture') ? function (base64) { _nativeHostNotify('voice.pcm', {data: String(base64)}); } : null;

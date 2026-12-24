@@ -65,6 +65,7 @@ export function readRedirect(search, expectedState) {
 	for (const key of ['code', 'error', 'error_description', 'iss']) if (params.getAll(key).length > 1) refuse('redirect', 'the redirect repeated an authorization field');
 	if (params.has('error') && params.has('code')) refuse('redirect', 'the redirect contains both a code and an error');
 	if (['access_token', 'refresh_token', 'id_token'].some(name => params.has(name))) refuse('redirect', 'the redirect carried a token it was not asked for');
+	if (params.get('error') === 'authorize_error') refuse('app_permission', 'rapier is missing a permission at this service.');
 	if (params.has('error')) refuse('denied', 'sign-in was not completed. try signing in again.');
 	const code = params.get('code');
 	if (!code || /[\x00-\x1f\x7f]/.test(code)) refuse('code', 'the redirect carried no valid authorization code');

@@ -1676,6 +1676,28 @@ function _rapierHtmlTableSource(table) {
 	return globalThis.RapierMarkdownSpec.htmlBlockLines(_rapierRenderModule('render-sanitize').sanitizeRapierHtml(copy.outerHTML, 'source'));
 }
 
+function _rapierHtmlTableSpannedGrid(table) {
+	const grid = [], rows = Array.from(table.querySelectorAll('tr')).filter(row => row.closest('table') === table);
+	const words = node => Array.from(node.childNodes, child => child.nodeType === 3 ? child.nodeValue.replace(/[\s\u00a0]+/g, ' ')
+		: child.nodeType !== 1 ? '' : child.nodeName === 'BR' ? '\n'
+		: /^(?:P|DIV|LI|UL|OL|DL|DT|DD|H[1-6]|PRE|BLOCKQUOTE|SECTION|ARTICLE|FIGURE|HR)$/.test(child.nodeName) ? '\n' + words(child) + '\n' : words(child)).join('');
+	const span = (cell, name, most) => { const value = Number(cell.getAttribute(name)); return value === 0 && name === 'rowspan' && cell.hasAttribute(name) ? most : Math.max(1, Math.min(Number.isInteger(value) ? value : 1, name === 'rowspan' ? most : 1000)); };
+	rows.forEach((row, index) => {
+		let at = 0;
+		for (const cell of row.children) {
+			if (!/^(?:TH|TD)$/.test(cell.tagName)) continue;
+			while (grid[index]?.[at] !== undefined) at++;
+			const wide = span(cell, 'colspan', 1000), tall = span(cell, 'rowspan', rows.length - index);
+			for (let down = 0; down < tall; down++) for (let over = 0; over < wide; over++) (grid[index + down] ||= [])[at + over] ??= '';
+			grid[index][at] = words(cell).split('\n').map(line => line.trim()).filter(Boolean).join('\n');
+			at += wide;
+		}
+		grid[index] ||= [];
+	});
+	const width = _rapierTableMax(grid, row => row.length, 0);
+	return width ? Object.assign(grid.map(row => Array.from({length: width}, (_, index) => row[index] ?? '')), {lines: true}) : null;
+}
+
 function _rapierHtmlTablePasteGrid(table, mapCell = null) {
 	if (!table || _rapierHtmlTableNeedsHtml(table)) return null;
 	const sourceRows = Array.from(table.querySelectorAll('tr')).filter(row => row.closest('table') === table);

@@ -8,9 +8,9 @@ import {classify} from './classify.mjs';
 import {readJXL} from '../images/jxl-native.mjs';
 import {isHeic, heicBitDepth, heicCicp} from '../images/heic.mjs';
 import {jpegWithoutPlace} from './place.mjs';
-import {jpegWithoutMetadata, withoutLocation, metadataOf, metadataBytes, withMetadata, encodeRgbaPng, withPngMetadata} from './meta.mjs';
+import {jpegWithoutMetadata, withoutLocation, metadataOf, metadataBytes, withMetadata, unpackedMetadata, encodeRgbaPng, withPngMetadata} from './meta.mjs';
 import {isDng, toJxlDng, rawOf} from './dng.mjs';
-export {toJxlDng, rawOf, jpegWithoutMetadata, withoutLocation, withPngMetadata, metadataOf, withMetadata, embeddedProfile, isSrgbProfile};
+export {toJxlDng, rawOf, jpegWithoutMetadata, withoutLocation, withPngMetadata, metadataOf, withMetadata, unpackedMetadata, embeddedProfile, isSrgbProfile};
 import {QUALITY, qualityOf, ADVANCED, limitOf, EFFORT, STILL_EFFORT, SLOW_WORDS, effortOf} from './choices.mjs';
 import {pictureBroken} from '../images/whole-picture.mjs';
 export {pictureBroken};
@@ -33,7 +33,7 @@ export const COMPARE = Object.freeze({
 		'This page turns your images, GIFs and videos into JPEG XL files that are smaller and don\'t lose quality.',
 		'It runs on your device, nothing is uploaded.',
 		'rapier-jxl keeps text exact inside a picture while still compressing the photos around it.',
-		'A JPEG becomes a smaller JPEG XL that restores the original exactly.',
+		'With lossless, a JPEG becomes a smaller JPEG XL that restores the original exactly.',
 		'It keeps HDR, transparency and metadata, and turns videos and GIFs into animated JPEG XL.',
 		'At the same look, efforts 7 to 9 make files about 5 to 11% smaller than libjxl 0.13.0. Lossless effort 10 makes files about 1.3% smaller than libjxl\'s effort 11, about 15 times faster.']),
 	basis: 'Measured on 81 photos from quality 90 to 98 with SSIMULACRA 2 and ColorVideoVDP.'});
@@ -73,7 +73,7 @@ export const BIG = Object.freeze({
 export const ABOUT = Object.freeze([
 	'rapier-jxl is the JPEG XL encoder inside Rapier: JavaScript and WebAssembly, WebGPU at high efforts, MIT licensed, no dependencies.',
 	'Rapier is a single HTML file that works offline, free and open source.',
-	'It encodes lossless and lossy pictures, carries a JPEG exactly, and keeps alpha and HDR.',
+	'It encodes lossless and lossy pictures, carries a JPEG exactly with lossless, and keeps alpha and HDR.',
 	'Quality: High looks like the original at normal size. Very high is hard to tell from it even zoomed in, for larger files. Lossless keeps every pixel exactly.',
 	'In your own site or app: npm install jpegxl, then import {encode} from "jpegxl/upload". Read the JPEG XL bytes from (await encode(file)).bytes.']);
 
@@ -188,7 +188,7 @@ export function resultOf(bytes, type = 'image/jxl') {
 	return {blob: new Blob([bytes], {type}), crc: crc >>> 0, size: bytes.length};
 }
 
-async function convertBack(bytes, {location = true, complete, signal, say, progress, codec}) {
+async function convertBack(bytes, {location = true, strip = false, complete, signal, say, progress, codec}) {
 	const assets = globalThis.RapierImageAssets, before = bytes.length;
 	let info = null;
 	try { info = assets.inspectJPEGXL(bytes.subarray(0, Math.min(bytes.length, 4 << 20)), true); } catch (_) {}
@@ -196,8 +196,8 @@ async function convertBack(bytes, {location = true, complete, signal, say, progr
 		say('Restoring the JPEG');
 		try {
 			const restored = await codec('restore', bytes.slice(), {}, {signal, progress});
-			const clean = location ? {bytes: restored, removed: false} : jpegWithoutPlace(restored);
-			return {...resultOf(clean.bytes, 'image/jpeg'), before, back: 'jpeg', ext: '.jpg', width: info.width, height: info.height, ...(clean.removed && {located: true})};
+			const clean = strip ? jpegWithoutMetadata(restored) : location ? {bytes: restored, removed: false} : jpegWithoutPlace(restored);
+			if (clean) return {...resultOf(clean.bytes, 'image/jpeg'), before, back: 'jpeg', ext: '.jpg', width: info.width, height: info.height, ...(clean.removed && {located: true})};
 		} catch (error) { if (error?.name === 'AbortError' || exhausted(error)) throw error; }
 	}
 	say('Reading the picture'); progress(0);
@@ -226,7 +226,8 @@ async function convertBack(bytes, {location = true, complete, signal, say, progr
 		outW = pixels.width; outH = pixels.height;
 		rawPng = await encodeRgbaPng(outW, outH, pixels.data);
 	}
-	const meta = await metadataOf(bytes, {location});
+	const decoder = ['ready', 'carried', 'stored'].includes(globalThis.RapierParts?.status('jxlcomplete')?.status);
+	const meta = strip ? null : await metadataOf(decoder ? await unpackedMetadata(bytes, codec, {complete, signal}) : bytes, {location});
 	const png = withPngMetadata(rawPng, meta);
 	return {...resultOf(png, 'image/png'), before, back: 'png', ext: '.png', width: outW, height: outH, ...(meta?.removed && {located: true})};
 }
@@ -334,9 +335,10 @@ async function traceToSvg(file, bytes, kind, {side = 0, crop = null, trace = '',
 }
 
 const stillJpeg = () => Object.assign(new Error('Choose a still photo to make a smaller JPEG.'), {shown: true});
-async function smallerJpeg(file, bytes, kind, {crop = null, signal, say, progress, codec}) {
+async function smallerJpeg(file, bytes, kind, {crop = null, location = true, signal, say, progress, codec}) {
 	say('Making a smaller JPEG');
-	let input = bytes;
+	const clean = kind === 'jpeg' && !crop && !location ? jpegWithoutPlace(bytes) : null;
+	let input = clean?.bytes ?? bytes;
 	if (kind !== 'jpeg' || crop) {
 		const own = kind === 'png' ? await readPng(bytes, PIXELS) : null;
 		let picture = own?.data && own.bitDepth !== 16 && !Object.keys(own.options || {}).length ? own : await pixelsOf(file);
@@ -346,7 +348,7 @@ async function smallerJpeg(file, bytes, kind, {crop = null, signal, say, progres
 	}
 	try {
 		const made = await codec('smaller', input, {}, {signal, progress});
-		return {...resultOf(made, 'image/jpeg'), before: bytes.length, ext: '.jpg', jpegOut: true};
+		return {...resultOf(made, 'image/jpeg'), before: bytes.length, ext: '.jpg', jpegOut: true, ...(clean?.removed && {located: true})};
 	} catch (error) {
 		if (error?.code === 'JXL_TARGET') throw Object.assign(new Error('No smaller at the same look, so not saved'), {shown: true});
 		throw error;
@@ -397,14 +399,14 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 	const animation = !isSvg && (kind === 'other' || kind === 'png') ? mediaKind(bytes, file.type) : '';
 	if (to === 'jpeg') {
 		if (isSvg || animation || kind === 'jxl' || kind === 'hdr') throw stillJpeg();
-		return smallerJpeg(file, bytes, kind, {crop, signal, say, progress, codec});
+		return smallerJpeg(file, bytes, kind, {crop, location, signal, say, progress, codec});
 	}
 	if (animation && animation !== 'video') {
 		const meta = !strip ? await metadataOf(bytes, {location}) : null;
 		const made = await convertMedia(file, bytes, animation, {mode, quality, effortFor, resultOf: raw => resultOf(withMetadata(raw, meta)), signal, say, progress, codec, complete, side, box, maxBytes, mark, ...(budget ? {budget} : {}), colors: await animationColors(bytes, animation)});
 		if (made) return {...made, ...(meta?.removed && {located: true})};
 	}
-	if (kind === 'jxl') return convertBack(bytes, {location, complete, signal, say, progress, codec});
+	if (kind === 'jxl') return convertBack(bytes, {location, strip, complete, signal, say, progress, codec});
 	const fits = size => !maxBytes || size <= maxBytes;
 	const missed = () => Object.assign(new Error('Cannot fit under ' + bytesWords(maxBytes) + '.'), {shown: true});
 	let jpegSize = null;
@@ -418,7 +420,7 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 	if (kind === 'jpeg' && before <= CARRY_BYTES && !shrinks && !crop && !mark) {
 		const carry = strip ? jpegWithoutMetadata(bytes) : location ? {bytes, removed: false} : jpegWithoutPlace(bytes);
 		const carryProgress = carryOnly ? progress : value => progress(Math.max(0, Math.min(1, value)) * carrySpan);
-		try {
+		if (carry) try {
 			say('Carrying the JPEG');
 			const carried = await codec('recompress', carry.bytes.slice(), {effort, ...effort < 10 && {gainMap: true}}, {signal, progress: carryProgress});
 			say('Checking it restores the original'); progress(carrySpan);
@@ -466,7 +468,7 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 	for (let attempt = 0;; attempt++) {
 		const native = {...picture.bitDepth === 16 && {bitDepth: 16}, ...picture.options};
 		const input = data => ({width: picture.width, height: picture.height, data, ...native});
-		const work = {signal, progress: pixelProgress};
+		const work = {signal, progress: pixelProgress, carried: !!exact};
 		const resize = side && Math.max(picture.width, picture.height) > side;
 		const sized = resize ? {[picture.width >= picture.height ? 'width' : 'height']: side} : null;
 		const encode = async (data, exactly) => {
@@ -478,6 +480,7 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 		try {
 			say('Making the file');
 			let made = await encode(picture.data), fallback = false, refused = false;
+			if (made.moved) return {...exact, mode, also: exact};
 			const madeLossless = made.fidelity ? made.fidelity === 'exact' : lossless;
 			if (shown && !await opens(made)) {
 				if (madeLossless) refused = true;

@@ -609,6 +609,7 @@ static const char *content_type_for(const char *name) {
     if (strcmp(ext, "json") == 0) return "application/json";
     if (strcmp(ext, "wasm") == 0) return "application/wasm";
     if (strcmp(ext, "png") == 0) return "image/png";
+    if (strcmp(ext, "woff2") == 0) return "font/woff2";
     return "application/octet-stream";
 }
 
@@ -2869,8 +2870,13 @@ static char *plugin_path_alloc(const Host *h, const char *resource) {
     return out;
 }
 
-static bool plain_asset_name(const char *file) {
-    return file && file[0] != '\0' && file[0] != '.' && strchr(file, '/') == NULL;
+static bool plain_asset_path(const char *file) {
+    if (!file) return false;
+    for (const char *at = file;; at++) {
+        if (*at == '\0' || *at == '/' || *at == '.') return false;
+        at = strchr(at, '/');
+        if (!at) return true;
+    }
 }
 
 static void serve_request(Host *h, const JsonValue *params) {
@@ -2895,15 +2901,9 @@ static void serve_request(Host *h, const JsonValue *params) {
     char *path = NULL;
     if (strncmp(name, "plugins/", 8) == 0) {
         path = plugin_path_alloc(h, name + 8);
-    } else if (strncmp(name, "parts/", 6) == 0) {
-        if (plain_asset_name(name + 6)) {
-            char *pdir = rapier_path_join(h->app, "parts");
-            path = rapier_path_join(pdir, name + 6);
-            free(pdir);
-        }
     } else if (strcmp(name, "icon-192.png") == 0 || strcmp(name, "icon-512.png") == 0) {
         path = rapier_path_join(h->app, "rapier.png");
-    } else if (plain_asset_name(name)) {
+    } else if (plain_asset_path(name)) {
         path = rapier_path_join(h->app, name);
     }
 

@@ -93,7 +93,7 @@ export function bridgedFrames({framesPort, width, height, loops, window, descrip
 }
 
 export function readerSource(reader) {
-  const source = {width: reader.width, height: reader.height, loops: reader.loops, window: reader.window, description: reader.description,
+  const source = {width: reader.width, height: reader.height, loops: reader.loops, window: reader.window, description: reader.description, bind: reader.bind,
     next: async () => { const frame = await reader.next(); return frame && {data: frame.data, duration: frame.duration, read: frame.read}; },
     restart: () => reader.reopen(), stop: () => reader.stop()};
   FRAME_SOURCES.add(source);

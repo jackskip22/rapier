@@ -110,8 +110,8 @@ function readerFragment() {
 	let id = location.hash.slice(1);
 	try { id = decodeURIComponent(id); } catch (_) {}
 	if (!id || !reader.loaded) return;
-	const host = $('editor-blocks'), portable = _rapierRenderModule('render')._rapierPortableAnchorId(readerAnchorBase(), id);
-	const element = host.querySelector('[id="' + CSS.escape(portable) + '"]') || host.querySelector('[id="' + CSS.escape(id) + '"]');
+	const host = $('editor-blocks'), portable = name => _rapierRenderModule('render')._rapierPortableAnchorId(readerAnchorBase(), name);
+	const element = [portable(id), id, portable('heading-' + id)].map(name => host.querySelector('[id="' + CSS.escape(name) + '"]')).find(Boolean);
 	if (element) readerScrollTo(element);
 	else if (readerPartsPending()) void readerPartsAll().then(readerFragment);
 }
@@ -194,7 +194,7 @@ async function readerRenderDocumentRun(progress) {
 	if (!_rapierPlainLayout()) {
 		const wraps = [...host.querySelectorAll('p[data-md-layout]')].some(element => ['around', 'beside', 'box', 'behind', 'front'].includes(globalThis.RapierMarkdownLayout.parseLayoutAttribute(element.getAttribute('data-md-layout'))?.wrap)) ||
 			[...host.querySelectorAll('img[data-rapier-image-layout]')].some(image => globalThis.RapierMarkdownLayout.parseLayoutAttribute(image.getAttribute('data-rapier-image-layout'))?.rotate);
-		if (wraps) reader.layout = renderer._rapierProjectArtifactLayout(host, modules['spec/md-layout.mjs'], modules['layout/model.mjs'], modules['layout/preparation.mjs']);
+		if (wraps) { renderer._rapierSharedPageLayout(host); reader.layout = renderer._rapierProjectArtifactLayout(host, modules['spec/md-layout.mjs'], modules['layout/model.mjs'], modules['layout/preparation.mjs']); }
 	}
 	readerPictureFind.documentShown();
 	readerFindRun(true);
@@ -598,7 +598,7 @@ function readerPartsFinish(parts) {
 	if (!_rapierPlainLayout()) {
 		const wraps = [...host.querySelectorAll('p[data-md-layout]')].some(element => ['around', 'beside', 'box', 'behind', 'front'].includes(globalThis.RapierMarkdownLayout.parseLayoutAttribute(element.getAttribute('data-md-layout'))?.wrap)) ||
 			[...host.querySelectorAll('img[data-rapier-image-layout]')].some(image => globalThis.RapierMarkdownLayout.parseLayoutAttribute(image.getAttribute('data-rapier-image-layout'))?.rotate);
-		if (wraps) reader.layout = _rapierRenderModule('render')._rapierProjectArtifactLayout(host, modules['spec/md-layout.mjs'], modules['layout/model.mjs'], modules['layout/preparation.mjs']);
+		if (wraps) { _rapierRenderModule('render')._rapierSharedPageLayout(host); reader.layout = _rapierRenderModule('render')._rapierProjectArtifactLayout(host, modules['spec/md-layout.mjs'], modules['layout/model.mjs'], modules['layout/preparation.mjs']); }
 	}
 	readerPictureFind.documentShown();
 	for (const resolve of parts.waiting.splice(0)) resolve(true);
@@ -2624,6 +2624,7 @@ function readerBind() {
 	$('file-input').addEventListener('change', event => { const [file] = event.target.files; event.target.value = ''; void readerOpenFile(file, {generation: reader.generation, base: ''}); });
 	$('find-input').addEventListener('input', () => readerFindRun());
 	$('find-input').addEventListener('keydown', event => {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'Enter') { event.preventDefault(); readerFindStep(event.shiftKey ? -1 : 1); }
 		else if (event.key === 'Escape') { event.preventDefault(); readerFindOpen(false); }
 	});

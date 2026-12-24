@@ -104,7 +104,7 @@ function _rapierAttachmentsRow(entry, {owner = '', unlink = false, link = false,
 	const unlinkRow = () => _rapierAttachmentsEdit(owner, text => A.removeAttachmentLink(text, entry, note, {has: _rapierNotesHasFile}));
 	const details = _rapierNotesEl('span', 'rapier-attachment-details'), name = _rapierNotesEl('strong', 'rapier-attachment-name', entry.label || entry.name);
 	if (entry.label && entry.label !== entry.name) name.title = entry.name;
-	const meta = _rapierNotesEl('span', 'rapier-attachment-meta', A.attachmentKind(entry.name) + ' · Reading size');
+	const meta = _rapierNotesEl('span', 'rapier-attachment-meta', (globalThis.RapierWords?.say(A.attachmentKind(entry.name)) ?? A.attachmentKind(entry.name)) + ' · Reading size');
 	details.append(name, meta); row.appendChild(details);
 	const audio = player && A.attachmentKind(entry.name) === 'Audio' && typeof _rapierRecorderFileView === 'function' ? _rapierRecorderFileView(entry.path, entry.label, unlink && owner ? () => [
 		['Open', RAPIER_NOTES_ICONS.page, () => _rapierAttachmentsOpen(entry.path)],
@@ -128,7 +128,7 @@ function _rapierAttachmentsRow(entry, {owner = '', unlink = false, link = false,
 	});
 	void _rapierNotesStore.fileStat(entry.path).then(stat => {
 		if (!row.isConnected) return;
-		meta.textContent = A.attachmentKind(entry.name) + ' · ' + (stat ? A.attachmentSizeWords(stat.size) : 'Missing file — restore it from a backup');
+		meta.textContent = (globalThis.RapierWords?.say(A.attachmentKind(entry.name)) ?? A.attachmentKind(entry.name)) + ' · ' + (stat ? A.attachmentSizeWords(stat.size) : 'Missing file — restore it from a backup');
 		open.disabled = !stat;
 	}).catch(error => { if (row.isConnected) meta.textContent = 'File unavailable: ' + String(error?.message || error); });
 	return row;

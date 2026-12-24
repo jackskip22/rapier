@@ -638,7 +638,7 @@
 		} catch (_) {}
 	}
 
-	const rowKey = (of, row, quality = of.quality) => [of.to === 'svg' ? 'svg' + (of.trace ? ':' + of.trace : '') : of.to === 'jpeg' ? 'jpeg' : quality, of.to !== 'jxl' ? '' : of.effort, of.to !== 'jxl' ? 0 : of.limit, of.to === 'jpeg' ? 0 : row ? row.side ?? of.side : of.side, of.to !== 'jxl' ? true : (row ? row.location ?? of.location : of.location), row?.crop ? C.cropKey(row.crop) : '', of.to !== 'jxl' ? '' : of.look || ''].join('|');
+	const rowKey = (of, row, quality = of.quality) => [of.to === 'svg' ? 'svg' + (of.trace ? ':' + of.trace : '') : of.to === 'jpeg' ? 'jpeg' : quality, of.to !== 'jxl' ? '' : of.effort, of.to !== 'jxl' ? 0 : of.limit, of.to === 'jpeg' ? 0 : row ? row.side ?? of.side : of.side, of.to === 'svg' ? true : (row ? row.location ?? of.location : of.location), row?.crop ? C.cropKey(row.crop) : '', of.to !== 'jxl' ? '' : of.look || ''].join('|');
 	const settingsOf = of => ({...(of.to === 'svg' ? {to: 'svg', ...(of.trace ? {trace: of.trace} : {})} : of.to === 'jpeg' ? {to: 'jpeg'} : {}), quality: of.quality, effort: of.effort, maxBytes: of.limit, side: of.side, location: of.location});
 	function changed(of, closed = false) {
 		if (of !== view) return;
@@ -823,7 +823,7 @@
 		overlay.addEventListener('pointerdown', event => { if (event.target === overlay) closeDetails(); });
 		overlay.addEventListener('cancel', event => { event.preventDefault(); closeDetails(); });
 		overlay.addEventListener('keydown', event => {
-			if (event.key === 'Enter' && event.target === nameInput) { event.preventDefault(); applyDetails(); }
+			if (event.key === 'Enter' && event.target === nameInput && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); applyDetails(); }
 		});
 		document.body.append(overlay);
 		overlay.showModal?.();
@@ -982,10 +982,12 @@
 	function adopt(fresh) {
 		const early = document.querySelector('[data-rapier-early-part="jxl"]');
 		if (!early) return fresh;
+		_rapierEarlyUnmark();
 		early._rapierEarlyRetire?.();
-		const chosen = [...early.querySelector('input[type="file"]')?.files || []];
+		const field = early.querySelector('input[type="file"]'), chosen = [...field?.files || []];
 		early.remove();
 		fresh.chosen = chosen;
+		field?.addEventListener('change', () => { if (field !== view?.input) add([...field.files]); });
 		for (const sheet of document.querySelectorAll('style[data-rapier-early-sheet]')) sheet.remove();
 		const held = [early, ...early.querySelectorAll('[data-rapier-early-inert]')];
 		for (const node of held) { node.inert = false; delete node.dataset.rapierEarlyInert; }

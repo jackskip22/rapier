@@ -533,7 +533,7 @@ export class PageRelay {
   async stamped(value, ack, text) {
     if (this.owner.ctx.keepsNothing !== true || !plain(value) || text !== null && (typeof text !== 'string' || sourceHash(text) !== ack.hash &&
       (value.complete !== true || sourceHash(await storedText(text, ack.head.filename) ?? '') !== ack.hash))) return value;
-    const stamp = await copyStamp(this.owner.env.EDITOR_KEY_SECRET, ack.head.documentId, ack.rev, ack.hash);
+    const stamp = await copyStamp(this.owner.env.EDITOR_KEY_SECRET, ack.head.documentId, ack.rev, ack.hash, true);
     return stamp ? {...value, stamp} : value;
   }
 

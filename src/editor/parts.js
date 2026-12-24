@@ -73,14 +73,22 @@ function _rapierPartWait(id, said = '') {
 	const needed = load();
 	return needed.finally(() => { removeEventListener('rapier:part', follow); popup?.end(); });
 }
+async function _rapierTakeNewRelease() {
+	const registration = await navigator.serviceWorker.getRegistration().catch(() => null);
+	const changed = new Promise(done => navigator.serviceWorker.addEventListener('controllerchange', done, {once: true}));
+	await registration?.update().catch(() => {});
+	if (registration?.installing || registration?.waiting) await Promise.race([changed, new Promise(done => setTimeout(done, 30000))]);
+}
 async function _rapierPartRetry(id, error, said = '') {
 	const noun = said || (id === 'drawing' ? 'Draw' : RapierParts.pin(id)?.label || id);
 	if (!_rapierUi?.refs && typeof _rapierBootFactsPublished !== 'undefined') await _rapierBootFactsPublished.catch(() => {});
 	if (error?.cause?.code === 'part_not_carried') { void _rapierFullEditorOnly(noun); return false; }
 	if (error?.code === 'part_unavailable' && !error.started) {
 		const line = (/^Google Play /.test(String(error?.message)) ? error.message : 'Couldn’t download ' + noun + '.').replace(/;+/g, '.');
-		if (await rapierConfirm({title: 'Couldn’t download ' + noun, message: line, confirmLabel: 'Try again', plain: true, bare: true}) === true)
+		if (await rapierConfirm({title: 'Couldn’t download ' + noun, message: line, confirmLabel: 'Try again', plain: true, bare: true}) === true) {
+			if (error.cause?.gone && navigator.serviceWorker?.controller) { await _rapierTakeNewRelease(); location.reload(); return false; }
 			return _rapierPartReady(id, said);
+		}
 		return false;
 	}
 	showToast(_rapierErrorWords(error, 'Couldn’t load that part of Rapier.'), 'error');
@@ -223,8 +231,8 @@ function _rapierClosePalettePending() {
 	_rapierPalettePending = null;
 	pending.unbind();
 }
-function _rapierOpenPalettePart(initialQuery = '') {
-	if (_rapierNavigatorPart) return _rapierNavigatorPart.openPalette(initialQuery);
+function _rapierOpenPalettePart(initialQuery = '', plus = false) {
+	if (_rapierNavigatorPart) return _rapierNavigatorPart.openPalette(initialQuery, null, plus);
 	if (!_rapierPartAvailable('navigator')) return false;
 	if (_rapierMutationBarrierActive() || rapier.composition.block || rapier.composition.source) {
 		srAnnounce('Finish the current document edit before opening commands.');
@@ -315,7 +323,7 @@ function _rapierOpenPalettePart(initialQuery = '') {
 			if (active) _rapierRestoreCommandPaletteTarget(pending.capture);
 			return false;
 		}
-		return _rapierNavigatorPart.openPalette(pending.query, pending.capture);
+		return _rapierNavigatorPart.openPalette(pending.query, pending.capture, plus);
 	});
 	return pending.promise;
 }
@@ -518,10 +526,6 @@ function _rapierElementImage(image) {
 	const url = (image && _rapierDrawImageDataUrl(image)) || '';
 	return RapierImageAssets.svgDataPrefix(url).includes('id="rapier-element"');
 }
-function _rapierComposerPaint() {
-	const bar = document.getElementById('fmt-btn-elements');
-	if (bar) bar.hidden = !_rapierComposerOffered();
-}
 function _rapierSyncStartersButton() {
 	const host = document.getElementById('editor-blocks');
 	if (!host) return;
@@ -542,7 +546,7 @@ function _rapierSyncStartersButton() {
 }
 function _rapierComposerCommands() {
 	return !_rapierComposerOffered() ? [] : [
-		{ id: 'insert.elements', label: 'Elements', group: 'insert', icon: 'image', glyph: '❦',
+		{ id: 'insert.elements', label: 'Elements', group: 'insert', icon: 'ornament', glyph: '❦',
 			keywords: ['ornament', 'border', 'frame', 'divider', 'flourish', 'corner', 'fleuron', 'decoration', 'svg'], mutates: true, run: () => _rapierComposerAct('elements') },
 	];
 }
@@ -591,14 +595,12 @@ function _rapierPartCommands() {
 	return [
 	{ id: 'insert.draw', label: 'Draw', group: 'insert', icon: 'pen-tool', glyph: '✎',
 		keywords: ['sketch', 'shape', 'svg', 'picture', 'pen', 'finger', 'circle', 'triangle', 'arrow'], mutates: true, run: () => { _rapierOpenDrawPart(); } },
-	{ id: 'insert.jxl', label: 'JPEG XL converter', group: 'insert', icon: 'image', glyph: 'XL',
-		keywords: ['jxl', 'jpeg xl', 'convert', 'jpg', 'png', 'picture', 'image', 'batch', 'zip', 'compress', 'offline'], run: () => _rapierOpenJxlPart() },
 	{ id: 'insert.starters', label: 'Gallery', group: 'insert', icon: 'book-open', glyph: '▤',
 		keywords: ['starter', 'template', 'border', 'title page', 'frame', 'art', 'classical', 'page'], run: () => _rapierOpenPresets() },
 	];
 }
 function _rapierCommandSet(list) {
-	return Object.freeze(list.concat(_rapierComposerCommands()).filter(command => command.id !== 'insert.draw' || _rapierDrawOffered()).filter(command => command.id !== 'insert.jxl' || _rapierPartAvailable('jxl'))
+	return Object.freeze(list.flatMap(command => command.id === 'insert.starters' ? [command, ..._rapierComposerCommands()] : [command]).filter(command => command.id !== 'insert.draw' || _rapierDrawOffered())
 		.map(command => Object.freeze({ ...command, keywords: Object.freeze(command.keywords.slice()) })));
 }
 document.addEventListener('click', event => {

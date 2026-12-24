@@ -109,7 +109,7 @@ async function _rapierPortableChoices(source, options = {}) {
   const manifest = document.getElementById('rapier-builtin-plugins'), groups = manifest ? JSON.parse(manifest.textContent) : [];
   const optional = new Set(['rapier-builtin-plugins', ...groups.map(group => group.element)]);
   const payloads = _rapierUniquePayloads(Array.from(document.body.children).filter(row => row.tagName === 'SCRIPT' &&
-    _RAPIER_PORTABLE_PAYLOAD_TYPES.has(row.type) && row.id !== 'rapier-apps-runtime' && row.id !== 'rapier-first-paint-runtime' &&
+    _RAPIER_PORTABLE_PAYLOAD_TYPES.has(row.type) && row.id !== 'rapier-apps-runtime' &&
     !optional.has(row.id) && !/^rapier-(?:part|plugin)-/.test(row.id))).map(row => {
     if (!row.hasAttribute?.('inert') && !row.hasAttribute?.('aria-hidden')) return row.outerHTML;
     const copy = row.cloneNode(true);

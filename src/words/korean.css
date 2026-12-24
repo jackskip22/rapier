@@ -1,0 +1,19 @@
+@font-face{font-family:'Rapier Korean';font-weight:400 600;unicode-range:U+AC00-D7A3;src:url(korean.woff2)}
+:root[lang=ko]{--font-sans:'Geist','Rapier Korean',system-ui,sans-serif;--font-mono:'Geist','Rapier Korean',system-ui,sans-serif;--track-caps:0;--track-caps-ui:0}
+:root[lang=ko] .md-render{--md-font-sans:var(--rapier-doc-face,'Geist',system-ui,sans-serif);--md-font-mono:var(--rapier-doc-mono-face,'Geist Mono',monospace)}
+:root[lang=ko] body{word-break:keep-all;overflow-wrap:break-word;line-break:strict}
+@font-face{font-family:'Rapier Korean Titles';font-weight:400;unicode-range:U+AC00-D7A3;src:url(korean-titles.woff2)}
+@font-face{font-family:'Rapier Korean Titles';font-weight:560;unicode-range:U+AC00-D7A3;src:url(korean-tiles.woff2)}
+:root[lang=ko] .settings-section__title:not(#confirm-title,#restore-modal-title,.rapier-pop__title){font-family:'Geist','Rapier Korean Titles','Rapier Korean',system-ui,sans-serif;font-weight:400}
+:root[lang=ko] .mode-switch__btn{font-family:'Geist','Rapier Korean Titles','Rapier Korean',system-ui,sans-serif;font-weight:560}
+:root[lang=ko] :is(#confirm-title,#restore-modal-title,.rapier-pop__title){font-weight:600}
+:root[lang=ko] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-family:'Geist','Rapier Korean Titles','Rapier Korean',system-ui,sans-serif;font-weight:400;font-size:3.125rem;letter-spacing:0}
+:root[lang=ko] :is(.md-render,.rapier-notes-card,input,textarea,[contenteditable]){--font-sans:'Geist',system-ui,sans-serif;--font-mono:'Geist',system-ui,sans-serif}
+:root[lang=ko] :is(.rapier-notes-card,input,textarea){font-family:var(--font-sans)}
+:root[lang=ko][lang] #document-main :is(.rapier-notes-title.block-wrapper--empty>.block-edit,.rapier-notes-slot--title)::before{content:'제목'}
+:root[lang=ko][lang] #document-main :is(.rapier-notes-note.block-wrapper--empty>.block-edit,.rapier-notes-note.block-wrapper--empty:not(.block-wrapper--editing)>.block-read,.rapier-notes-slot--note)::before{content:'노트'}
+:root[lang=ko] .block-wrapper--editing.block-wrapper--table .block-edit th:empty::before{content:'제목'}
+:root[lang=ko] .rapier-signature-beta{letter-spacing:0;text-indent:0}
+@media (max-width:359px){:root[lang=ko] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-size:2.75rem}}
+:root[lang=ko] .md-render :is(strong,b,th){font-weight:600}
+:root[lang=ko] :is(button,button *,[role=option],[role=option] *,.link-dialog__label,.settings-action-btn,.settings-action-btn *):not(.md-render *){text-transform:none}

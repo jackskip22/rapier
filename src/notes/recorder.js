@@ -401,10 +401,7 @@ async function _rapierRecorderEdit(owner, transform) {
 	if (next !== text && !await _rapierNotesApplyText(next, 'notes.recording', 'Recording')) throw new Error('The note changed while the recording was being added. Try again.');
 	await _rapierNotesAutosave(); await _rapierNotesFlush(); _rapierRecorderInit();
 }
-function _rapierRecorderVoiceHost() {
-	const host = globalThis.RapierPlatform?.host;
-	return host?.voiceBegin && host.voicePcm && host.voicePause && host.voiceEnd && globalThis.RapierNotesVoice ? host : null;
-}
+function _rapierRecorderVoiceHost() { return globalThis.RapierNotesVoice ? rapierListenHost() : null; }
 const RAPIER_VOICE_NOTICES = {
 	android: 'Words as you speak need Android 13 or later. The recording goes on.',
 	recognizer: 'This phone has no on-device speech recognizer. The recording goes on.',
@@ -430,29 +427,12 @@ async function _rapierRecorderVoiceStart(d) {
 	_rapierRecorderRender();
 }
 function _rapierRecorderVoiceTap(d, voice, host) {
-	try {
-		const Context = globalThis.AudioContext;
-		if (!Context || !d.stream) return;
-		const context = voice.context = new Context({sampleRate: 16000});
-		const source = context.createMediaStreamSource(d.stream), node = context.createScriptProcessor(4096, 1, 1), mute = context.createGain();
-		mute.gain.value = 0;
-		source.connect(node); node.connect(mute); mute.connect(context.destination);
-		voice.nodes = [source, node, mute];
-		node.onaudioprocess = e => {
-			if (d.phase !== 'recording' || d.voice !== voice) return;
-			const input = e.inputBuffer.getChannelData(0), pcm = new Int16Array(input.length);
-			for (let i = 0; i < input.length; i++) { const v = Math.max(-1, Math.min(1, input[i])); pcm[i] = v < 0 ? v * 32768 : v * 32767; }
-			const chunk = new Uint8Array(pcm.buffer).toBase64();
-			if (voice.ready) host.voicePcm(chunk); else if (voice.backlog.length < 120) voice.backlog.push(chunk);
-		};
-		if (context.state === 'suspended') void context.resume().catch(() => {});
-	} catch (_) { _rapierRecorderVoiceTapStop(voice); }
+	voice.tap = rapierListenTap(d.stream, chunk => {
+		if (d.phase !== 'recording' || d.voice !== voice) return;
+		if (voice.ready) host.voicePcm(chunk); else if (voice.backlog.length < 120) voice.backlog.push(chunk);
+	});
 }
-function _rapierRecorderVoiceTapStop(voice) {
-	for (const node of voice.nodes || []) { try { node.disconnect(); } catch (_) {} }
-	voice.nodes = null;
-	if (voice.context) { try { void voice.context.close().catch(() => {}); } catch (_) {} voice.context = null; }
-}
+function _rapierRecorderVoiceTapStop(voice) { voice.tap?.stop(); voice.tap = null; }
 function _rapierRecorderVoiceEvent(d, e) {
 	const R = _rapierRecorder, voice = d.voice;
 	if (R.draft !== d || !voice) return;
@@ -1123,10 +1103,7 @@ async function _rapierRecorderReviewBytes(d) {
 	if (!bytes) throw new Error('Couldn’t read the recording.');
 	return new Blob([bytes], {type: d.entry.mime || d.mime || ''});
 }
-function _rapierRecorderLocalSpeech() {
-	const C = globalThis.SpeechRecognition;
-	return C && 'processLocally' in C.prototype && typeof C.available === 'function' && typeof HTMLMediaElement.prototype.captureStream === 'function' ? C : null;
-}
+function _rapierRecorderLocalSpeech() { return typeof HTMLMediaElement.prototype.captureStream === 'function' ? rapierListenBrowser() : null; }
 function _rapierRecorderSay(words) {
 	const R = _rapierRecorder, root = document.getElementById('toast-root'), previous = root?.lastElementChild;
 	_rapierRecorderUnsay();
@@ -1239,10 +1216,8 @@ async function _rapierRecorderTranscribe(p) {
 		if (job.cancelled || job.epoch !== R.epoch) return;
 		const stream = audio.captureStream(), track = stream.getAudioTracks()[0];
 		if (!track || track.kind !== 'audio' || track.readyState !== 'live') throw new Error(_rapierNotesWords().Device + ' cannot transcribe a saved recording on-device');
-		const recognition = job.recognition = new C();
-		recognition.processLocally = true;
-		if (recognition.processLocally !== true) throw new Error(_rapierNotesWords().Device + ' could not guarantee on-device transcription');
-		recognition.lang = lang; recognition.continuous = true; recognition.interimResults = true;
+		const recognition = job.recognition = rapierListenRecognizer(C, lang);
+		if (!recognition) throw new Error(_rapierNotesWords().Device + ' could not guarantee on-device transcription');
 		job.cleanup = () => { audio.pause(); for (const t of stream.getTracks()) t.stop(); };
 		const words = await new Promise((resolve, reject) => {
 			const final = new Map(), began = new Map(); let timer;

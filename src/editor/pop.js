@@ -121,7 +121,7 @@ const _rapierProgressOpen = (() => {
 			const ownedFocus = element?.contains(document.activeElement), root = element?.parentElement;
 			element?.remove(); element = null;
 			if (root?.id === 'toast-root' && globalThis.RapierPlatform?.environment?.android !== true &&
-					!root.querySelector(':scope > .toast[data-notice-kind="read-only-file"]:not([hidden]), :scope > .toast[data-notice-kind="android-reinstall"]:not([hidden])')) {
+					!root.querySelector(':scope > .toast[data-notice-kind="read-only-file"]:not([hidden])')) {
 				root.removeAttribute('data-rapier-centered');
 			}
 			if (ownedFocus) restoreFocus();
@@ -178,7 +178,7 @@ const _rapierProgressOpen = (() => {
 	}
 	function open({label = '', after = 0, cancel = null, leaves = false} = {}) {
 		const row = {label: String(label), cancel: typeof cancel === 'function' ? cancel : null, fraction: null, timer: 0};
-		const show = () => { row.timer = 0; carrying.delete(row); if (lingerTimer) { clearTimeout(lingerTimer); lingerTimer = 0; } rows.add(row); paint(); };
+		const show = () => { row.timer = 0; if (document.documentElement.classList.contains('rapier-draft-start') && !document.body.classList.contains('rapier-first-ready')) return; carrying.delete(row); if (lingerTimer) { clearTimeout(lingerTimer); lingerTimer = 0; } rows.add(row); paint(); };
 		const follows = lingerTimer !== 0 || carrying.size > 0;
 		if (follows) { clearTimeout(lingerTimer); lingerTimer = 0; carrying.add(row); }
 		row.timer = setTimeout(show, follows ? HOLD : Math.max(Number(after) || 0, 1000));

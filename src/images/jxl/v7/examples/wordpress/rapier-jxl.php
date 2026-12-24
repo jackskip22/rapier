@@ -949,7 +949,8 @@ function rapier_jxl_handle_file_route(WP_REST_Request $request) {
 		$queued_mode = isset($state['queued_mode']) && in_array($state['queued_mode'], array('keep', 'space_saver'), true)
 			? $state['queued_mode']
 			: $current_mode;
-		$use_space_saver = ($queued_mode === 'space_saver' && $current_mode === 'space_saver');
+		$has_webp = $state['original_mime'] === 'image/webp' || in_array('image/webp', array_column($state['items'], 'mime'), true);
+		$use_space_saver = ($queued_mode === 'space_saver' && $current_mode === 'space_saver' && !$has_webp);
 		if ($use_space_saver && rapier_jxl_core_waiting($id)) {
 			return new WP_Error('rapier_jxl_core_pending', 'WordPress is still finishing this upload.', array('status' => 409));
 		}

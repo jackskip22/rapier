@@ -1,5 +1,5 @@
 (typeof _rapierInstallLive === 'function' ? _rapierInstallLive : impl => (globalThis._rapierLive = impl))((() => {
-  let worker = null, binding = null, epoch = 0, serial = 0, preparing = false, applying = false, loading = false;
+  let worker = null, visit = null, binding = null, epoch = 0, serial = 0, preparing = false, applying = false, loading = false;
   let state = {state: 'closed', ready: false, pending: 0, gen: 0}, peers = [], frame = 0, presenceTimer = 0;
   let latestInput = 0, pendingProjection = null, projectionTimer = 0, clearComposition = 0, lastPresence = null, heldPresence = null;
   let joining = null, resolveJoin, rejectJoin, undoSequence = 0, shareFlight = null;
@@ -252,6 +252,7 @@
       return;
     }
     _rapierSettlePendingDocumentChange();
+    if (_rapierUntouchedEdge()) _rapierLeaveEdgeParagraph();
     if (value.atLocal !== serial || _rapierSourceText() !== value.before) {
       send({type: 'projected', id: value.id, ok: false}); return;
     }
@@ -451,7 +452,7 @@
         try { preferred = localStorage.getItem(slotKey); } catch (_) {}
         const claim = globalThis.RapierLiveSession.claimLiveSlot({indexedDB, locks: navigator.locks,
           name: scope + ':live', url: url.href, preferred, documentId: binding.requestedId, privateId: binding.private?.id,
-          ...(options.fresh === true ? {fresh: true} : {})});
+          ...(options.fresh === true ? {fresh: true, keepOld: options.keepOld === true} : {})});
         slotClaims.set(slotKey, claim);
         claim.catch(() => { if (slotClaims.get(slotKey) === claim) slotClaims.delete(slotKey); });
       }
@@ -483,6 +484,8 @@
       undoRequests.clear();
       loading = false; rejectJoin?.(event.error || new Error(state.error)); resolveJoin = rejectJoin = null; joining = null; publish();
     };
+    if (_rapierUntouchedEdge()) _rapierLeaveEdgeParagraph();
+    visit = null;
     const local = _rapierLedgerCapture();
     const {custodyKey, ...started} = binding;
     send({type: 'start', ...started, ...(bridge ? {custodyKey} : {}), slot, scope,
@@ -512,13 +515,19 @@
   }
   function observe(record) {
     if (loading || !own() || applying || !worker || state.state === 'stopped') return;
+    if (_rapierDirtyMarkOwner.visiting()) { visit = record; return; }
+    const held = visit; visit = null;
+    if (held && rapier.undo.ledger.includes(held)) deliver(held);
+    deliver(record);
+    presenceSoon(); publish();
+  }
+  function deliver(record) {
     const journal = receipt(record);
     movePresence(journal.splices, true);
     send({type: 'local', serial: ++serial, id: record.transaction.id, splices: journal.splices, journal,
       basis: rapier.undo.ledger.slice(0, rapier.undo.ledger.indexOf(record)).map(row => row.transaction.id),
       revision: record.transaction.revision, root: record.afterHash, baseRevision: record.transaction.baseRevision,
       beforeRoot: record.beforeHash});
-    presenceSoon(); publish();
   }
   function prepareRecord(rows, config, beforeSource) {
     if ((!own() && !(loading && binding?.baseline?.documentId === String(rapier.identity.authority))) || applying ||

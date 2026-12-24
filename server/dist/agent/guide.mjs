@@ -237,7 +237,7 @@ New Mermaid diagrams are ordinary mermaid fences and remain authored Markdown.
 \`\`\`rapier-signature id=sig_1 label="Signature"
 \`\`\`
 
-Places a signature box (or pass JSON \`{"id":"sig_1","label":"Signature"}\`, with optional \`<!--md-layout:v1 width=60%-->\` on the next line). Opens \`editor_url\` directly in signing mode, and once signed, \`read\` returns \`"signed": true\`, \`"date"\` and \`"strokes"\`.
+Places a signature box (or pass JSON \`{"id":"sig_1","label":"Signature"}\`, with optional \`<!--md-layout:v1 width=60%-->\` on the next line). Only the person signs it, and a signed document changes only in a copy. Opens \`editor_url\` directly in signing mode, and once signed, \`read\` returns \`"signed": true\`, \`"date"\` and \`"strokes"\`.
 
 \`\`\`rapier-comment id=question on="exact quoted words" by=agent
 Should this say quarterly?

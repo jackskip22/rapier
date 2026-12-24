@@ -81,9 +81,9 @@ function _rapierNextAlignment(align) {
 function _rapierUpdateAlignmentButton(selection) {
   const button = document.getElementById('fmt-btn-alignment');
   if (!button) return;
-  const align = _rapierSelectionAlignment(selection), next = _rapierNextAlignment(align);
-  const tip = 'alignment: ' + align + ' · tap for ' + next,
-    label = 'Alignment: ' + align + '. Change to ' + next + ' alignment';
+  const align = _rapierSelectionAlignment(selection);
+  const [tip, label] = {left: ['alignment: left · tap for center', 'Alignment: left. Change to center alignment'], center: ['alignment: center · tap for right', 'Alignment: center. Change to right alignment'],
+    right: ['alignment: right · tap for justify', 'Alignment: right. Change to justify alignment'], justify: ['alignment: justify · tap for left', 'Alignment: justify. Change to left alignment']}[align];
   if (button.dataset.alignment !== align) button.dataset.alignment = align;
   if (button.dataset.tip !== tip) button.dataset.tip = tip;
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);

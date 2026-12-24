@@ -17,7 +17,8 @@ function _rapierDrawImageDataUrl(imageEl) {
 }
 const _rapierDrawRecipeCache = new WeakMap();
 function _rapierDrawAdoptInspection(resources) {
-	for (const row of resources?.letters || []) globalThis.RapierDrawLetters?.keepLetterGlyph(row.set, row.letter, row.path);
+	for (const row of resources?.letters || []) row.letter.point === undefined ? globalThis.RapierDrawLetters?.keepLetterGlyph(row.set, row.letter, row.path)
+		: globalThis.RapierDrawHouse?.keepHouseGlyph(row.set, row.letter.bold, row.letter.point, row.letter.advance, row.path);
 	for (const row of resources?.stills || []) globalThis.RapierDrawCore?.liquidStillPut(row.key, row.href);
 }
 function _rapierDrawPrimeImageRecipe(imageEl, url, recipe, error, resources, ledger = null) {

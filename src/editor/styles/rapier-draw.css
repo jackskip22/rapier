@@ -492,7 +492,7 @@ body.rapier-draw-open .settings-overlay.restore-modal-overlay{z-index:950}
 .rapier-watercolor-page a.settings-action-btn{text-decoration:none;color:inherit}
 html.rapier-watercolor-app body.rapier-draw-open .settings-overlay{z-index:950}
 html.rapier-watercolor-app .settings-stats-row,html.rapier-watercolor-app .settings-mode-row,html.rapier-watercolor-app #accent-swatches,
-html.rapier-watercolor-app .settings-section__title:has(+ #accent-swatches){display:none}
+html.rapier-watercolor-app .settings-section__title:has(+ :is(#accent-swatches,.settings-mode-row)){display:none}
 html.rapier-watercolor-app .settings-panel__title{font-size:var(--text-xs);line-height:1.25}
 html.rapier-watercolor-app [data-watercolor-hide]{display:none!important}
 #rapier-print-sheet{display:none}

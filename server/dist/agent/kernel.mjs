@@ -20,7 +20,7 @@ import { applyOperations } from '../draw/edit.mjs';
 import {hasRefraction} from '../draw/refraction-rendition.mjs';
 import {requiredRefractionScopes} from '../draw/core.mjs';
 import { parseLayout } from '../layout/markdown.mjs';
-import { buildSignatureSVG, readSignatureSVG, normalizeSignatureFence , markdownHasEmptySignatureBox} from '../signature/box.mjs';
+import { buildSignatureSVG, readSignatureSVG, normalizeSignatureFence, markdownHasEmptySignatureBox, carriesSignature} from '../signature/box.mjs';
 import { getTool as getSurfaceTool, getOwnedOperation as getOperation, PAGE_TOOLS, validateInput, MAX_EXPORT_BYTES, MAX_FILENAME_CHARS, CONVERT_BYTES, CONVERT_DEFAULT_QUALITY, CONVERT_DEFAULT_EFFORT } from './catalog.mjs';
 import {guideResult} from './guide.mjs';
 import {textHead, textBytes, textTargets, textScope, exactMatches, textContext, excerptRow, planTextChanges, looseMatches, dropsMarks, fencedBlocks, blockText, projectSegments, sourcePosition, expandedChanges, keptRangesAfterSplice} from './text-surface.mjs';
@@ -38,8 +38,10 @@ import {editPassage} from './edit-passage.mjs';
 import {materialRequest, materialDescription, materialMatches, admitMaterialResult} from './material.mjs';
 import {waterActionsFault, waterPaperById, waterProFeature} from '../draw/water-data.mjs';
 import {journalOperations} from '../kit/ledger/journal-records.mjs';
-import {imageDeletionSplices, enforceWill, minimalSplice, markerDeletionSplices, safeBoundary, safeInt, semanticMarkers, markerTextOffsets} from './kernel-core.mjs';
-export {imageDeletionSplices, inkDeletionSplices, enforceWillReferences, enforceWill, minimalSplice} from './kernel-core.mjs';
+import {enforceWill, lawReason} from './signed.mjs';
+import {imageDeletionSplices, minimalSplice, markerDeletionSplices, safeBoundary, safeInt, semanticMarkers, markerTextOffsets} from './kernel-core.mjs';
+export {enforceWill, signedRefusal, signedStands, lawReason} from './signed.mjs';
+export {imageDeletionSplices, inkDeletionSplices, enforceWillReferences, minimalSplice} from './kernel-core.mjs';
 import {clipText as clip, clipCodePoints, graphemeStart, graphemeEnd, wholeGraphemeSpan, findWholeMatches, compareNames} from './kernel-text.mjs';
 export {paintUndoChanges};
 
@@ -212,6 +214,9 @@ export const HINTS = {
   filename_extension_change_requires_conversion: 'Rename keeps the current file extension. Export to save in another format.',
   target_over_edit_budget: 'Read the block, then edit it with shapes or operations instead of a whole recipe.',
   document_law: 'The Will protects the source range named by start and end. Keep it and edit another passage.',
+  document_signed: 'This document is signed. Make a copy to change it, with its signature box empty.',
+  signature_person_only: 'Only the person signs. Place an empty box, without signed, date, strokes or paths.',
+  signature_copy: 'This file is signed, so the person opens it themselves in Rapier, at rapier.website. For a new document, place an empty signature box.',
   human_edit_in_progress: 'The person is editing. Wait for their input to settle, then read and retry.',
   visual_render_unavailable: 'The page could not draw this as a picture. It may be showing the source. Read the text, or switch to the formatted view with show {target:"view", view:"formatted"} and inspect again.',
   editor_not_present: 'No editor is paired with this document. open {document} shows Rapier\'s view where the host has one, and editor_url opens it in a browser.',
@@ -2758,7 +2763,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         touchesCommentRecord(beforeText, authoredSplices, options.metadata?.docKind || state.docKind)) return failure('comments_record');
     const law = enforceWill(beforeText, text, authoredSplices, { docKind: state.docKind, actor: who.actor,
       restores: options.restores === true ? options.journal : null, referenceCheck: host.referenceCheck, markerSplices: splices });
-    if (law) return failure('document_law', 'refused', law);
+    if (law) return failure(lawReason(law), 'refused', law);
     const fenced = commitFenceRefusal({...options.fence, splices});
     if (fenced) return fenced;
     if (!law && state.docKind === 'markdown' && who.actor === 'agent' && operation !== 'document.replace' &&
@@ -5456,6 +5461,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         view: observed.view || observed.collaboration?.view || null, collaboration: observed.collaboration, will: observed.law, surface:observed.surface, sourceChanges, observation_cursor:observed.observation_cursor, brief:observed.brief,
         ...(observed.history ? {history: {...observed.history, acts: state.journal.slice(-32).map(publicAct), more: state.journal.length > 32}} : {})};
     })();
+    if (carriesSignature(state.text)) info.signed = HINTS.document_signed;
     if (info.history) while (info.history.acts.length && bytes(JSON.stringify(info.history)) > 3072) {
       info.history.acts.shift(); info.history.more = true;
     }

@@ -159,6 +159,12 @@ export function dataImage(url) {
   }
   return scanDataImage(url);
 }
+const NOT_BASE64 = /[^A-Za-z0-9+\/]/g;
+export function isBase64(text, from) {
+  NOT_BASE64.lastIndex = from;
+  const end = NOT_BASE64.exec(text)?.index ?? text.length, rest = text.length - end;
+  return end > from && (!rest || rest === 1 && text[end] === '=' || rest === 2 && text.endsWith('=='));
+}
 function scanDataImage(url) {
   const prepared = preparedDefinitions.find(row => row.image.url === url)?.image;
   if (prepared) return {codec: prepared.codec, byteLength: prepared.byteLength, payloadStart: url.indexOf(',') + 1,
@@ -174,12 +180,12 @@ function scanDataImage(url) {
     return byteLength && byteLength <= IMAGE_LIMITS.bytes
       ? {codec: 'image/svg+xml', byteLength, payloadStart, encoding: 'percent'} : null;
   }
-  const match = /^data:(image\/(?:jxl|png|jpeg|webp|gif|svg\+xml));base64,([A-Za-z0-9+/]+={0,2})$/i.exec(url);
-  if (!match || match[2].length % 4) return null;
-  const padding = match[2].endsWith('==') ? 2 : match[2].endsWith('=') ? 1 : 0;
-  const byteLength = match[2].length / 4 * 3 - padding;
+  const match = /^data:(image\/(?:jxl|png|jpeg|webp|gif|svg\+xml));base64,/i.exec(url), payloadStart = match?.[0].length;
+  if (!match || !isBase64(url, payloadStart) || (url.length - payloadStart) % 4) return null;
+  const padding = url.endsWith('==') ? 2 : url.endsWith('=') ? 1 : 0;
+  const byteLength = (url.length - payloadStart) / 4 * 3 - padding;
   if (!byteLength || byteLength > IMAGE_LIMITS.bytes) return null;
-  return {codec: match[1].toLowerCase(), byteLength, payloadStart: match[0].length - match[2].length};
+  return {codec: match[1].toLowerCase(), byteLength, payloadStart};
 }
 
 export function parseAssets(source, factory = configured || globalThis.markdownit, bodyOffset = 0) {

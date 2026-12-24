@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { fontAdvance, fontFamily, fontMetrics } from './font.mjs';
+import { houseFace, houseFont, keepHouseGlyph } from './house.mjs';
 import { PAPER_OCTAVES } from './grain.mjs';
 import { advanceFontBytes } from './letter-font.mjs';
 import { keepLetterGlyph, letterGlyph, letterSet, letterSetHeld } from './letters.mjs';
@@ -8,6 +9,7 @@ import { measuredLines } from '../layout/line-plan.mjs';
 const DRAW_TEXT_MAX = 4096;
 const number = n => typeof n === 'number' && Number.isFinite(n);
 const fmt = n => String(Math.round(n * 1000) / 1000);
+const fmt6 = n => String(Math.round(n * 1e6) / 1e6);
 const escape = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const box = (x, y, w, h) => ({ minX: x, minY: y, maxX: x + w, maxY: y + h, w, h });
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
@@ -406,9 +408,39 @@ function letterLine(line, letters, size, tracking, words, family, color) {
 	return (paths ? '<g fill="' + escape(color) + '" fill-rule="evenodd">' + paths + '</g>' : '') + type;
 }
 
+const HOUSE_REST = "'Geist',system-ui,sans-serif";
+function houseLine(line, face, slant, heavy, size, tracking, words, color) {
+	const k = size / face.units;
+	let x = line.x, paths = '', type = '';
+	for (const unit of clusters(line.text)) {
+		const glyphs = Array.from(unit.text, c => face.glyph(c)), whole = glyphs.every(Boolean);
+		const em = whole ? glyphs.reduce((sum, glyph) => sum + glyph.advance, 0) : fallbackAdvance(unit.text, 'sans');
+		if (whole) {
+			let pen = x;
+			const characters = Array.from(unit.text);
+			for (const [at, glyph] of glyphs.entries()) {
+				paths += '<path transform="matrix(' + fmt6(k) + ' 0 ' + fmt6(slant * k) + ' ' + fmt6(-k) + ' ' + fmt(pen) + ' ' + fmt(line.y) + ')" data-c="' + characters[at].codePointAt(0) + '" data-w="' + fmt6(glyph.advance) + '" d="' + glyph.path() + '"/>';
+				pen += glyph.advance * size;
+			}
+		} else if (!/^\s+$/u.test(unit.text)) type += '<text x="' + fmt(x) + '" y="' + fmt(line.y) + '" font-family="' + escape(HOUSE_REST) + '" font-size="' + fmt(size) + '" fill="' + escape(color) + '" textLength="' + fmt(em * size) + '" lengthAdjust="spacingAndGlyphs">' + escape(unit.text) + '</text>';
+		x += (em + tracking + (/^[ \u00a0]$/.test(unit.text) ? words : 0)) * size;
+	}
+	const weight = heavy ? ' stroke="' + escape(color) + '" stroke-width="' + fmt(.03 * face.units) + '"' : '';
+	return (paths ? '<g fill="' + escape(color) + '"' + weight + '>' + paths + '</g>' : '') + type;
+}
+
 function restoreLetters(recipe, svg, restored) {
 	if (typeof svg !== 'string' || !Array.isArray(recipe?.shapes)) return recipe;
 	for (const shape of recipe.shapes) {
+		if (houseFont(shape?.textFont) && typeof shape.id === 'string') {
+			const start = svg.indexOf('<g data-shape-id="' + escape(shape.id) + '"'), end = svg.indexOf('<g data-shape-id="', start + 1);
+			if (start >= 0) for (const [, point, advance, outline] of svg.slice(start, end < 0 ? svg.length : end).matchAll(/ data-c="(\d{1,7})" data-w="([\d.]{1,12})" d="([^"]*)"/g))
+			{
+				const letter = {bold: !!shape.textBold, point: Number(point), advance: Number(advance)};
+				if (keepHouseGlyph(shape.textFont, letter.bold, letter.point, letter.advance, outline)) restored?.(shape.textFont, letter, outline);
+			}
+			continue;
+		}
 		const id = /^letters:([a-z][a-z0-9-]{0,31})$/.exec(shape?.textFont || '')?.[1];
 		if (!id || letterSetHeld(id) || typeof shape.label !== 'string' || typeof shape.id !== 'string') continue;
 		const start = svg.indexOf('<g data-shape-id="' + escape(shape.id) + '"');
@@ -440,8 +472,9 @@ function layoutText(shape, context = {}) {
 	if (typeof text !== 'string' || text.length > DRAW_TEXT_MAX || /[\ud800-\udfff\ufffe\uffff]/u.test(text)) textLimit();
 	const size = shape.textSize ?? (standalone ? 24 : 14), multiplier = shape.lineHeight ?? 1.25, tracking = shape.letterSpacing ?? 0, font = shape.textFont || 'sans', fonts = context.fonts;
 	if (!number(size) || size < 6 || size > 512 || !number(multiplier) || multiplier < 1 || multiplier > 2.5 || !number(tracking) || tracking < -.2 || tracking > .6) textLimit();
-	const lettered = font.startsWith('letters:'), letters = lettered ? letterSet(font.slice(8)) : null;
-	const lineHeight = Math.round(size * multiplier), family = fontFamily(lettered ? 'serif' : font, fonts), metrics = lettered ? { ascent: 1, descent: .1, lineGap: 0 } : fontMetrics(font, fonts) || { ascent: .8, descent: .2, lineGap: 0 };
+	const house = houseFont(font), face = house ? houseFace(font, !!shape.textBold) : null;
+	const lettered = !house && font.startsWith('letters:'), letters = lettered ? letterSet(font.slice(8)) : null;
+	const lineHeight = Math.round(size * multiplier), family = fontFamily(lettered ? 'serif' : house ? 'sans' : font, fonts), metrics = lettered ? { ascent: 1, descent: .1, lineGap: 0 } : face ? { ascent: face.ascent, descent: face.descent, lineGap: 0 } : !house && fontMetrics(font, fonts) || { ascent: .8, descent: .2, lineGap: 0 };
 	const ascent = number(metrics.ascent) && metrics.ascent > 0 ? metrics.ascent : .8, descent = number(metrics.descent) && metrics.descent >= 0 ? metrics.descent : .2;
 	const baseline = (lineHeight - size * (ascent + descent)) / 2 + size * ascent;
 	const ink = metrics.ink, padLeft = Math.max(size * .12, ink && number(ink.minX) ? -ink.minX * size : 0), padRight = Math.max(size * (shape.textItalic ? .32 : .12), ink && number(ink.maxX) ? (ink.maxX - .3) * size : 0);
@@ -452,7 +485,8 @@ function layoutText(shape, context = {}) {
 		return textCase === 'upper' ? shown.toUpperCase() : textCase === 'lower' ? shown.toLowerCase() : shown;
 	};
 	const letterAdvance = value => { let em = 0; for (const c of value) { const glyph = letterGlyph(letters, c); em += glyph ? glyph[0] / letters.em : c === ' ' && letters ? letters.space / letters.em : fallbackAdvance(c, 'serif'); } return em; };
-	const advance = value => { if (lettered) return letterAdvance(value); const precise = fontAdvance(value, font, fonts); return number(precise) && precise >= 0 ? precise : fallbackAdvance(value, font); };
+	const houseAdvance = value => clusters(value).reduce((sum, unit) => { const glyphs = Array.from(unit.text, c => face.glyph(c)); return sum + (glyphs.every(Boolean) ? glyphs.reduce((em, glyph) => em + glyph.advance, 0) : fallbackAdvance(unit.text, 'sans')); }, 0);
+	const advance = value => { if (lettered) return letterAdvance(value); if (house) return face ? houseAdvance(value) : fallbackAdvance(value, 'sans'); const precise = fontAdvance(value, font, fonts); return number(precise) && precise >= 0 ? precise : fallbackAdvance(value, font); };
 	const measure = value => {
 		if (cache.has(value)) return cache.get(value);
 		const shown = display(value);
@@ -462,7 +496,7 @@ function layoutText(shape, context = {}) {
 			for (const c of shown) { if (c !== c.toUpperCase() && c === c.toLowerCase()) small += c.toUpperCase(); else rest += c; }
 			em = advance(rest) + .7 * advance(small);
 		} else em = advance(shown);
-		const width = Math.max(0, em * size * (shape.textBold && !lettered ? 1.04 : 1) + clusters(shown).length * size * tracking + (words ? (shown.match(/[ \u00a0]/g) || []).length * size * words : 0));
+		const width = Math.max(0, em * size * (shape.textBold && !lettered && !house ? 1.04 : 1) + clusters(shown).length * size * tracking + (words ? (shown.match(/[ \u00a0]/g) || []).length * size * words : 0));
 		if (!number(width) || width > 65536) textLimit();
 		cache.set(value, width);
 		return width;
@@ -536,6 +570,7 @@ function layoutText(shape, context = {}) {
 		line.text = display(line.text);
 		if (!line.text) continue;
 		if (lettered) markup += letterLine(line, letters, size, tracking, words, family, color);
+		else if (face) markup += houseLine(line, face, house.slants && shape.textItalic ? .2 : 0, shape.textBold && house.faces.length < 2, size, tracking, words, color);
 		else markup += '<text x="' + fmt(line.x) + '" y="' + fmt(line.y) + '" font-family="' + escape(family) + '" font-size="' + fmt(size) + '" fill="' + escape(color) + '" xml:space="preserve"' +
 			(shape.textBold ? ' font-weight="700"' : '') + (shape.textItalic ? ' font-style="italic"' : '') +
 			(tracking ? ' letter-spacing="' + fmt(tracking) + 'em"' : '') + (words ? ' word-spacing="' + fmt(words) + 'em"' : '') +

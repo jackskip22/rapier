@@ -14,7 +14,6 @@ export const IOS_FORBIDDEN_PLATFORM_MARKERS = Object.freeze([
 	Object.freeze({category: 'android-bridge', label: 'Android companion sync', marker: 'sync.connect'}),
 	Object.freeze({category: 'android-bridge', label: 'Android part packs', marker: 'parts.ensure'}),
 	Object.freeze({category: 'android-bridge', label: 'Android storage handoff', marker: 'platform.appStorage'}),
-	Object.freeze({category: 'android-bridge', label: 'Android reinstall toast', marker: 'rapier.android-reinstall-notice'}),
 	Object.freeze({category: 'android-bridge', label: 'Android Families gate', marker: 'RapierAdultGate'}),
 	Object.freeze({category: 'windows-bridge', label: 'Windows water palettes', marker: '_windowsReadWaterPalettes'}),
 	Object.freeze({category: 'windows-bridge', label: 'Windows accent sheet', marker: 'rapier-windows-accent'}),
@@ -96,6 +95,7 @@ const KEEP_WATER_PRO_FNS = new Set([
 	'_rapierWaterProAvailable',
 	'_rapierWaterProOffered',
 	'_rapierWaterProLocked',
+	'_rapierWaterFreeTier',
 	'_rapierWaterProFree',
 	'_rapierWaterCarriedHost',
 	'_rapierWaterAllPigments',
@@ -207,7 +207,9 @@ function transformWaterPro(text) {
 	}
 	let out = text;
 	for (const name of names) {
-		if (name === '_rapierWaterProAction') {
+		if (name === '_rapierWaterHollow') {
+			out = replaceFnBody(out, name, '{ return true; }');
+		} else if (name === '_rapierWaterProAction') {
 			out = replaceFnBody(out, name, `{
 	if (!['palettes','mix','find','values','video','paletteBack','paletteNew','paletteKeep','paletteEdit','paletteEntryEdit','palettePick','palettePigment'].includes(act)) return false;
 	_rapierWaterProLocked({video:'video', mix:'mixing', find:'mixing', values:'values'}[act] || 'palettes');

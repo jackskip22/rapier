@@ -121,7 +121,7 @@ function mathClosure(bytes, keep, count) {
 function subsetGlyf(tables, keep, count, offsets) {
 	const source = tables.get('glyf'), parts = []; let length = 0;
 	for (let i = 0; i < count; i++) { const bytes = keep.has(i) ? source.subarray(offsets[i], offsets[i + 1]) : new Uint8Array(); parts.push({at: length, bytes}); length += Math.ceil(bytes.length / 2) * 2; }
-	const glyf = new Uint8Array(length), long = length > 131070, loca = new Uint8Array((count + 1) * (long ? 4 : 2)), view = new DataView(loca.buffer);
+	const glyf = new Uint8Array(length || 4), long = length > 131070, loca = new Uint8Array((count + 1) * (long ? 4 : 2)), view = new DataView(loca.buffer);
 	parts.forEach(({at, bytes}, i) => { glyf.set(bytes, at); long ? view.setUint32(i * 4, at) : view.setUint16(i * 2, at / 2); }); long ? view.setUint32(count * 4, length) : view.setUint16(count * 2, length / 2);
 	const head = tables.get('head').slice(); new DataView(head.buffer).setInt16(50, long ? 1 : 0); tables.set('head', head); tables.set('glyf', glyf); tables.set('loca', loca);
 	const sourceGvar = tables.get('gvar'); if (!sourceGvar) return;

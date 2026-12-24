@@ -57,8 +57,9 @@ function acquireStream(input, options, maxPixels) {
       job.then(resolve, reject).finally(() => bridge?.close());
       refusing = reject;
     }),
-    take: async (_control, reserve) => {
+    take: async (control, reserve) => {
       const reader = iterableReader(input);
+      reader.bind(control.signal);
       dimensions(reader.width, reader.height, maxPixels);
       admitWindow(reader.width, reader.height);
       const icc = reader.description?.icc;

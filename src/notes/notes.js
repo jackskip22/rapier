@@ -294,6 +294,8 @@ const _rapierNotesPending = {
 		if (_rapierEditingRuntime.inputPending()) throw new Error('The composing note has no complete insertion boundary.');
 		const idle = _rapierNotesHeadIdle();
 		if (idle != null) return {text: idle};
+		const visit = _rapierUntouchedEdgeMark();
+		if (visit) return {text: visit.source.read()};
 		if (rapier.document.docKind !== 'markdown' || rapier.view.mode === 'source') return {text: _rapierSourceText()};
 		const active = _activeBlockEditContext();
 		if (!active) return {text: _rapierSourceText()};
@@ -328,6 +330,7 @@ const _rapierNotesPending = {
 				_rapierNotesHeadTurn();
 			}
 			const captured = this.text();
+			_rapierNotesOriginals.follow(proof.id, captured.text);
 			return this.retain(proof, _rapierMutationStamp(), captured.text, false, captured.paste);
 		} catch (error) {
 			showToast('Note not saved yet. Keep this page open.', 'error', {outlive: 'save-failed'}, error);
@@ -335,7 +338,7 @@ const _rapierNotesPending = {
 		}
 	},
 	canonical() {
-		const snapshot = rapier.undo.captureTypingPrefix?.() || _rapierCreatePersistenceSnapshot({historyComplete: true});
+		const snapshot = rapier.undo.captureTypingPrefix?.() || _rapierRecoveryBeforeUntouchedEdge(_rapierCreatePersistenceSnapshot({historyComplete: true}));
 		const text = snapshot.canonicalText, rows = (snapshot.history || rapier.undo).ledger, held = this.lastCanonical;
 		const same = held && held.text === text && ['filename', 'docKind', 'documentAuthority', 'documentRevision', 'sourceRootId', 'historyComplete'].every(name => held.snapshot[name] === snapshot[name]) &&
 			held.rows.length === rows.length && held.rows.every((row, i) => row === rows[i]);
@@ -971,7 +974,6 @@ function _rapierNotesAskPersistenceOnce() {
 }
 async function _rapierNotesSave(file, text, ledger, {input = false, exact = false, reason} = {}) {
 	const state = _rapierNotes, store = _rapierNotesStore, H = globalThis.RapierNotesIntegrity;
-	if (file && state.index?.notes?.[file]?.readOnlyFrom === 'icloud') throw Object.assign(new Error('This note is read only here.'), {code: 'read_only', notesMutationStarted: false});
 	const proof = state.current === file ? state.currentProof : null;
 	const id = proof?.id || state.index.notes[file]?.id;
 	let before = state.texts.get(file);
@@ -1214,6 +1216,7 @@ async function _rapierNotesLoadNow() {
 		state.reading = {total: state.sizes.size, done: 0, complete: false};
 		await waitQuiet();
 		if (!cacheCurrent()) return;
+		_rapierNotesOriginals.show();
 		const cache = await _rapierNotesOpenSearchCache();
 		if (!cacheCurrent()) { cache?.close(); return; }
 		state.searchCache = cache;
@@ -1585,6 +1588,7 @@ function _rapierNotesBuildSurface() {
 function _rapierNotesAdoptEarly(fresh, keep) {
 	const early = document.querySelector('[data-rapier-early-part="notes"]');
 	if (!early) return null;
+	_rapierEarlyUnmark();
 	const built = early.dataset.rapierEarlyBuilt;
 	let hash = 2166136261;
 	const markup = fresh.outerHTML;
@@ -1670,9 +1674,10 @@ function _rapierNotesColourModeBtn() {
 function _rapierNotesColourModeWear(b) { b?.setAttribute('aria-pressed', String(_rapierNotesColourMode() === 'page')); }
 function _rapierNotesSyncFacts() {
 	const known = _rapierNotes.syncState === undefined ? globalThis._rapierNotesSyncKeptOnWeb?.() : _rapierNotes.syncState;
-	const app = _rapierNotesIsApp(), S = globalThis.RapierNotesSyncSession, plain = known?.plain;
+	const now = typeof _rapierNotesSyncUi === 'object' ? _rapierNotesSyncUi?.status?.() : null, connecting = !known?.plain && now?.connecting;
+	const app = _rapierNotesIsApp(), S = globalThis.RapierNotesSyncSession, plain = known?.plain || connecting && {provider: connecting};
 	if (!plain) return {app, connected: false, service: null, at: null};
-	return {app, connected: true, plain: true, provider: plain.provider, syncing: typeof _rapierNotesSyncUi === 'object' && _rapierNotesSyncUi?.status?.().busy === true,
+	return {app, connected: true, plain: true, provider: plain.provider, syncing: !!connecting || now?.busy === true,
 		service: {companion: 'Rapier Sync', folder: 'a folder', cloudflare: 'Cloudflare', workspace: 'your workspace', icloud: 'Apple', onedrive: 'Microsoft', drive: 'Google', s3: 'S3'}[plain.provider]
 			|| S?.PROVIDERS?.[plain.provider]?.label || S?.KEY_PLAIN_LABELS?.[plain.provider] || null,
 		at: Number.isSafeInteger(plain.syncedAt) && plain.syncedAt > 0 ? plain.syncedAt : null};
@@ -1723,7 +1728,8 @@ function _rapierNotesSyncBoxWear(b) {
 	if (orange) { b.classList.add('rapier-cloudflare'); b.classList.remove?.('rapier-notes-sync--accent'); }
 	else { b.classList.remove?.('rapier-cloudflare'); b.classList.add('rapier-notes-sync--accent'); }
 	const webSync = globalThis.RapierPlatform?.environment?.native !== true || globalThis.RapierPlatform?.environment?.network === true;
-	b.style.opacity = !facts.connected && webSync && !_rapierNotesIsApp() && globalThis.RapierNotesSyncSession?.syncAvailability?.({url: location.href, native: false, framed: window.top !== window, verification: typeof _rapierNotesSyncUi === 'object' && _rapierNotesSyncUi?.verification?.() === true})?.ready !== true ? '.72' : '';
+	b.style.opacity = !facts.connected && webSync && !_rapierNotesIsApp() && (globalThis.RapierNotesSyncSession?.syncAvailability ? globalThis.RapierNotesSyncSession.syncAvailability({url: location.href, native: false, framed: window.top !== window, verification: typeof _rapierNotesSyncUi === 'object' && _rapierNotesSyncUi?.verification?.() === true})?.ready !== true : globalThis._rapierCloudflareOn?.() !== true) ? '.72' : '';
+	if (b.style.opacity) b.setAttribute?.('aria-disabled', 'true'); else b.removeAttribute?.('aria-disabled');
 	b.replaceChildren(_rapierNotesEl('span', 'rapier-notes-sync__word', !facts.connected ? 'sign in with cloudflare' : facts.service || 'sync'));
 	if (facts.connected) b.appendChild(_rapierNotesEl('span', 'rapier-notes-sync__when', facts.syncing ? 'syncing' : facts.at ? '✓ synced ' + _rapierNotesBackupWhen(facts.at) : 'not synced yet'));
 	if (facts.connected) b.dataset.active = 'true'; else delete b.dataset.active;
@@ -1731,6 +1737,7 @@ function _rapierNotesSyncBoxWear(b) {
 	globalThis._rapierSyncGrey?.(b);
 	const pendingState = _rapierNotes.syncState === undefined;
 	for (const el of document.querySelectorAll?.('.rapier-notes-sync-other, .rapier-apple, .rapier-chatgpt, .rapier-microsoft, .rapier-dropbox, .rapier-google') || []) {
+		if (el.closest?.('.rapier-signature-view')) continue;
 		const allowed = facts.app || webSync;
 		const wait = pendingState && (!!el.closest?.('#rapier-notes-settings-panel') || (!facts.app && !!_rapierNotes.loadRequest));
 		el.hidden = !allowed || facts.connected || wait || !_rapierNotesSyncShown() || globalThis._rapierSignInRow?.(el) === false;
@@ -1741,6 +1748,7 @@ function _rapierNotesSyncPress(options = {}) {
 	if (_rapierNotesIsLocked() || _rapierNotesIsApp()) return;
 	const known = typeof _rapierNotes !== 'object' ? null : _rapierNotes.syncState === undefined ? globalThis._rapierNotesSyncKeptOnWeb?.() : _rapierNotes.syncState;
 	const connected = !!known?.plain;
+	if (!connected && typeof _rapierNotesSyncUi === 'object' && _rapierNotesSyncUi?.status?.().connecting) return;
 	if (globalThis._rapierSignInSoon?.(options?.provider)) return;
 	if (options?.provider === 'icloud' && !connected && globalThis._rapierAppleSyncSoon?.() === true) { showToast('sign in with apple is coming soon.', 'info'); return; }
 	if (!options?.others && !options?.provider && !connected && (globalThis.RapierPlatform?.environment?.native !== true || globalThis.RapierPlatform?.environment?.network === true) && !_rapierNotesIsApp() && globalThis.RapierNotesSyncSession?.syncAvailability?.({url: location.href, native: false, framed: window.top !== window, verification: typeof _rapierNotesSyncUi === 'object' && _rapierNotesSyncUi?.verification?.() === true})?.ready === false) { showToast('sign in with cloudflare will be available soon.', 'info'); return; }
@@ -1748,7 +1756,8 @@ function _rapierNotesSyncPress(options = {}) {
 	const settings = _rapierUi?.refs?.settingsOverlay;
 	if (settings?.classList.contains('open')) closeDialog(settings);
 	const syncNow = !options?.others && !options?.provider && connected;
-	if (options?.provider && typeof _rapierNotesSyncUi === 'object' && typeof _rapierNotesSyncUi.signIn === 'function') { void _rapierNotesSyncUi.signIn(options.provider); return; }
+	const service = options?.provider || (!options?.others && !connected && globalThis.RapierPlatform?.environment?.id === 'web' ? 'cloudflare' : '');
+	if (service && typeof _rapierNotesSyncUi === 'object' && typeof _rapierNotesSyncUi.signIn === 'function') { void _rapierNotesSyncUi.signIn(service); return; }
 	if (typeof _rapierCfToggle === 'function') _rapierCfToggle(syncNow ? {...options, syncNow} : options);
 }
 function _rapierNotesSettingsEl() {
@@ -1793,7 +1802,7 @@ function _rapierNotesSettingsPaint() {
 	body.appendChild(_rapierNotesSettingsFirstRow());
 	if (typeof _rapierCreateModeSelector === 'function') {
 		const modeRow = _rapierCreateModeSelector({host: 'notes'});
-		if (modeRow) body.appendChild(modeRow);
+		if (modeRow) body.append(_rapierNotesSettingsTitle('mode'), modeRow);
 	}
 	if (!_rapierNotesIsLocked() && _rapierNotesSyncShown()) {
 		const syncWrap = _rapierNotesEl('div', 'rapier-notes-settings-sync');
@@ -3869,11 +3878,12 @@ function _rapierNotesHeadClaim(id) {
 }
 function _rapierNotesHeadTurn({typing = false} = {}) {
 	const H = _rapierNotes.head, host = document.getElementById('editor-blocks');
-	if (!host || !_rapierNotesHeadOn() || rapier.composition.block) return;
+	if (!host || !_rapierNotesHeadOn() || rapier.composition.block || _rapierNotesLeftForDocument()) return;
 	const wrapper = host.querySelector(':scope > .block-wrapper--editing.rapier-notes-title');
 	const block = wrapper ? _rapierBoundBlock(wrapper) : null, edit = wrapper?.querySelector(':scope > .block-edit');
 	if (!block || !edit) return;
 	const heading = !!edit.querySelector('h1'), words = !!edit.textContent.trim();
+	if (!heading && /^\s*#+\s*$/.test(edit.textContent)) return;
 	if (typing && !heading && words && /\s$/.test(edit.textContent)) return;
 	if (!heading && words && block.id === H.slot) { if (rapierFmt('h1') !== false) H.slot = null; }
 	else if (heading && !words && _rapierNotesTitleCleared(wrapper) !== false) { const kept = rapier.document.blocks.find(b => b.id === block.id); if (kept) { kept.dirty = true; H.slot = H.fresh = kept.id; } }
@@ -3884,7 +3894,7 @@ function _rapierNotesTitleLeft(block, edit, words) {
 	const raw = String(words() || '').replace(/(?:\s|&nbsp;)+$/, ' ');
 	if (!raw.trim() || /[\r\n]/.test(raw) || edit.querySelector('h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,img,video,audio')) return null;
 	H.slot = null;
-	return '# ' + raw;
+	return _rapierHeadingLine(1, raw);
 }
 function _rapierNotesTitleCleared(wrapper) {
 	if (_rapierUserMutationBlocked()) return false;
@@ -4072,10 +4082,6 @@ async function _rapierNotesOpenNote(...args) {
 		state.noteOpening--; if (typeof _rapierBackHold === 'function') _rapierBackHold();
 	}
 }
-function _rapierNotesICloudHold(on) {
-	if (typeof rapierHold !== 'function' || typeof rapierSetReadOnly !== 'function' || !rapier.access || rapierHolds('icloud') === on) return;
-	rapierHold('icloud', on); rapierSetReadOnly(rapier.access.canEdit === 'preference');
-}
 async function _rapierNotesOpenNoteNow(file, capture = false, expectedId = null, under = null, access = null, throwReadError = false, openingScope = null) {
 	const state = _rapierNotes;
 	let transitioned = false;
@@ -4118,7 +4124,7 @@ async function _rapierNotesOpenNoteNow(file, capture = false, expectedId = null,
 	if (!state.current && typeof rapierFlushDirty === 'function') {
 		let kept = false;
 		try { kept = await rapierFlushDirty({ snapshot: true, durable: true }) === true; } catch (_) {}
-		if (!kept && _rapierIsDirty()) {
+		if (!kept && _rapierIsDirty() && !_rapierNotesBesideHost()) {
 			lift?.drop();
 			showToast('Save your document, then open the note.', 'error');
 			return false;
@@ -4168,14 +4174,13 @@ async function _rapierNotesOpenNoteNow(file, capture = false, expectedId = null,
 		access?.onOpened?.({documentId: String(rapier.identity.authority), epoch: Number(rapier.identity.epoch || 0)});
 	}
 	lift?.bar?.();
-	_rapierNotesICloudHold(opened.index?.notes?.[file]?.readOnlyFrom === 'icloud');
 	_rapierNotesHistory('note');
 	_rapierNotesPublishUrl(file);
 	if (lift) await lift.grown;
 	if (!current() || !_rapierMutationStampIsCurrent(guard)) { lift?.drop(); if (!access) _rapierNotesMode(false); showToast('Document changed. Open the note again.', 'info'); return; }
 	state.scrollKept = state.scroll ? state.scroll.scrollTop : 0;
 	_rapierNotesClose(true, true);
-	if (document.activeElement === focusFrom || document.activeElement === document.body) {
+	if (!_rapierNotesLeftForDocument() && (document.activeElement === focusFrom || document.activeElement === document.body)) {
 		const source = document.getElementById('source-textarea');
 		(source?.getClientRects().length ? source : document.getElementById('editor-blocks'))?.focus({preventScroll: true});
 	}
@@ -4379,6 +4384,7 @@ function _rapierNotesNameByWords(file, text, {settle = false} = {}) {
 	})().finally(() => { state.renaming = null; });
 	return state.renaming;
 }
+function _rapierNotesStayChosen(from, to) { const {selected} = _rapierNotes; if (from !== to && selected?.delete(from)) selected.add(to); }
 async function _rapierNotesMoveToName(file, wanted, text) {
 	const state = _rapierNotes, entry = state.index?.notes[file], proof = state.currentProof;
 	if (!entry || wanted === file || state.current !== file || !proof || proof.file !== file) return;
@@ -4392,7 +4398,7 @@ async function _rapierNotesMoveToName(file, wanted, text) {
 	const finalDigest = finalText === text ? proof.digest : await globalThis.RapierNotesIntegrity.sha256(new TextEncoder().encode(finalText));
 	_rapierNotesTake(renamed);
 	state.texts.delete(file); state.titles.delete(file); state.sizes?.delete?.(file);
-	state.current = renamed.file;
+	state.current = renamed.file; _rapierNotesStayChosen(file, renamed.file);
 	state.renamedLinks = finalText === text ? null : {from: file, moves: new Map(renamed.moves)};
 	state.currentProof = Object.freeze({...proof, file: renamed.file, text, digest: finalDigest, ledger: renamed.index?.notes?.[renamed.file]?.canonicalHistory ?? proof.ledger, settledRevision: Number(rapier.revision?.settled || 0), undoCursor: Number(rapier.undo?.cursor || 0)});
 	if (typeof _rapierNotesModel === 'function') {
@@ -4507,7 +4513,7 @@ async function _rapierNotesDrawStored(file, guard, stored, hold, place) {
 	} finally { state.loadingNote = null; }
 	if (!loaded || !_rapierLoadReceiptIsCurrent(loaded) || state.current !== file || state.currentProof !== proof) return false;
 	_rapierNotesTake(stored, {readOnly: true});
-	state.current = stored.file;
+	state.current = stored.file; _rapierNotesStayChosen(file, stored.file);
 	state.currentProof = Object.freeze({...proof, behind: false, file: stored.file, text: stored.text, digest: stored.digest, ledger: stored.ledger.sha256,
 		authority: stored.documentAuthority, epoch: Number(rapier.identity.epoch || 0), settledRevision: Number(rapier.revision?.settled || 0), undoCursor: Number(rapier.undo?.cursor || 0)});
 	if (typeof _rapierNotesModel === 'function') {
@@ -4715,7 +4721,7 @@ function _rapierNotesInputCapture() {
 	_rapierNotesPending.retain(proof, stamp, captured.text, false, null, canonical);
 	if (_rapierNotes.currentProof !== proof || !_rapierMutationStampIsCurrent(stamp)) return null;
 	if (!canonical) canonical = _rapierNotesPending.canonical();
-	const sourceRootId = rapier.document.source.rootId, sourceContentId = rapier.document.source.contentId;
+	const {rootId: sourceRootId, contentId: sourceContentId} = (_rapierUntouchedEdgeMark() || rapier.document).source;
 	const metadata = Object.freeze(_rapierGetDocumentMetadata());
 	if (captured.text.length >= 65536) {
 		const token = proof.id + ':' + stamp.documentEpoch, held = _rapierNotesPending.held.get(token);
@@ -4791,6 +4797,7 @@ async function _rapierNotesAutosaveNow({settle = false, input = null, replacing 
 	if (!captured || !_rapierMutationStampSharesDocument(requested) || state.current !== file ||
 			!_rapierNotesDocumentBound()) return;
 	const {generation: gen, canonical: text, stamp} = captured;
+	_rapierNotesOriginals.follow(state.currentProof?.id, text);
 	const idleWords = _rapierNotesHeadIdle(), proof = state.currentProof, compared = idleWords ?? text;
 	const sameWords = !!proof && compared === proof.text;
 	const sameLedger = captured.ledger
@@ -4848,7 +4855,7 @@ async function _rapierNotesAutosaveNow({settle = false, input = null, replacing 
 			return;
 		}
 		if (saved.file !== file) {
-			state.texts.delete(file); state.titles.delete(file);
+			state.texts.delete(file); state.titles.delete(file); _rapierNotesStayChosen(file, saved.file);
 			if (typeof _rapierNotesLibraryTouch === 'function') _rapierNotesLibraryTouch(file);
 			if (_rapierMutationStampSharesDocument(stamp) && state.current === file &&
 					_rapierNotesDocumentBound()) {
@@ -4859,6 +4866,7 @@ async function _rapierNotesAutosaveNow({settle = false, input = null, replacing 
 		state.captured?.delete(entry?.id);
 		if (state.restoring?.id === entry?.id && state.restoring.text === text) state.restoring = null;
 		_rapierNotesMarkClean(captured, captured.ledger ? state.currentProof?.ledger : undefined); _rapierNotesHold(kept, saved.text ?? text);
+		_rapierNotesOriginals.landed(entry?.id, saved.text ?? text);
 		if (state.saveFailed) document.getElementById('toast-root')?._rapierDismissNoticeId?.('note-saving');
 		state.saveFailed = false;
 		_rapierNotesPending.forget(proof, stamp, saved.joined?.digest || saved.digest, (saved.joined ? captured : saved).ledger?.sha256);
@@ -5641,7 +5649,7 @@ function _rapierNotesApplyMoveResult(moved) {
 	_rapierNotesTake(moved);
 	for (const {from, to, text} of moved.movedTexts || []) {
 		state.texts.delete(from); state.titles.delete(from); state.sizes?.delete?.(from);
-		_rapierNotesHold(to, text);
+		_rapierNotesHold(to, text); _rapierNotesStayChosen(from, to);
 		if (state.current === from) {
 			state.current = to;
 			if (state.currentProof) state.currentProof = Object.freeze({...state.currentProof, file: to, text, ledger: moved.index?.notes?.[to]?.canonicalHistory ?? state.currentProof.ledger});
@@ -6056,7 +6064,7 @@ async function _rapierNotesAct(act, arg) {
 				_rapierNotesApplyMoveResult(moved);
 				const byFrom = new Map(pairs);
 				state.sheetFiles = files.map(f => byFrom.get(f) || f);
-				if (state.selected?.size) { for (const [a, b] of pairs) if (state.selected.delete(a)) state.selected.add(b); }
+				for (const [a, b] of pairs) _rapierNotesStayChosen(a, b);
 				_rapierNotesRender(); _rapierNotesHeadPaint(); _rapierNotesOpenSheet();
 			} catch (error) { showToast('Couldn’t save the change.', 'error', null, error); _rapierNotesRender(); }
 			return;
@@ -6719,7 +6727,6 @@ function _rapierNotesPlaceAmong(file, shown) {
 async function _rapierNotesApplyText(next, operation, label, {settle = false} = {}) {
 	const before = _rapierSourceText();
 	if (before === next) return true;
-	if (_rapierNotes.current && _rapierNotes.index?.notes?.[_rapierNotes.current]?.readOnlyFrom === 'icloud') return false;
 	const settling = settle ? _rapierNotes.current : null, settlingId = settling && _rapierNotes.index?.notes[settling]?.id;
 	const row = _rapierPrefixSuffixDiff(before, next);
 	const context = { actor: { kind: 'human' }, transport: 'platform', operation };
@@ -7187,7 +7194,7 @@ async function _rapierNotesImportFiles(files, source) {
 		} else if (unoffered?.length) {
 			message = 'Nothing imported. Try another export format.';
 		} else if (skipped.length) {
-			message = 'Nothing imported. Couldn’t read ' + (skipped.length === 1 ? 'the file.' : skipped.length + ' files.');
+			message = skipped.length === 1 ? 'Nothing imported. Couldn’t read the file.' : 'Nothing imported. Couldn’t read ' + skipped.length + ' files.';
 		} else message = 'No notes found. Pick an export or Markdown files.';
 		showToast(message, notes.length || keptFiles ? 'info' : 'error');
 	}
@@ -7291,6 +7298,113 @@ async function _rapierNotesBackupStageHandles() {
 	const archive = await attempt.getFileHandle('archive.partial', {create: true});
 	return {attempt, archive, location: 'rapier-backup-staging/' + id, remove: () => dir.removeEntry(id, {recursive: true})};
 }
+const _rapierNotesOriginals = {
+	folder: 'rapier-picture-originals',
+	async directory(create) {
+		const root = await navigator.storage.getDirectory();
+		try { return await root.getDirectoryHandle(this.folder, {create}); }
+		catch (error) { if (!create && error?.name === 'NotFoundError') return null; throw error; }
+	},
+	async keep(file, about) {
+		const state = _rapierNotes, id = state.currentProof?.id;
+		if (!id || _rapierNotesIsLocked() || _rapierNotesPending.kind() !== 'opfs' || !await _rapierNotesPending.claim()) return null;
+		const name = crypto.randomUUID(), dir = await (await this.directory(true)).getDirectoryHandle(name, {create: true});
+		const store = globalThis.RapierNotesOPFS.createByteStore({directory: async () => dir, path: [this.folder, name]});
+		try {
+			await store.prepare();
+			await store.write('about.json', new TextEncoder().encode(JSON.stringify({...about, note: id, type: file.type, size: file.size, owner: _rapierNotesPending.live.id, at: Date.now()})));
+			await store.writeBlob('original.bin', file);
+		} catch (error) { await this.drop(name); throw error; }
+		finally { store.close(); }
+		return name;
+	},
+	async drop(name) {
+		this.placed.delete(name);
+		try {
+			await (await this.directory(false))?.removeEntry(name, {recursive: true});
+			localStorage.removeItem(this.out + name);
+		}
+		catch (error) { if (error?.name !== 'NotFoundError') console.warn('[rapier] notes: a kept picture could not be removed', error); }
+	},
+	show() { this.shown ||= this.recover().then(changed => changed ? _rapierNotesFolderChanged() : null); },
+	placed: new Map(),
+	place(name, reference) { this.placed.set(name, {note: _rapierNotes.currentProof?.id, reference}); },
+	landed(note, text) {
+		for (const [name, held] of this.placed) if (held.note === note && text.includes('][' + held.reference + ']')) void this.drop(name);
+	},
+	out: 'rapier-notes-original-out:',
+	follow(note, text) {
+		for (const [name, held] of this.placed) if (held.note === note && !text.includes('][' + held.reference + ']')) {
+			try { localStorage.setItem(this.out + name, '1'); } catch (_) {}
+			void this.drop(name);
+		}
+	},
+	async recover() {
+		try { return await this.recoverKept(); }
+		catch (error) { console.warn('[rapier] notes: kept pictures could not be read', error); return false; }
+	},
+	async recoverKept() {
+		if (_rapierNotesIsLocked() || !await _rapierNotesStore.kind() || _rapierNotesPending.kind() !== 'opfs' || !navigator.locks?.request) return false;
+		const dir = await this.directory(false), there = new Set();
+		for await (const name of dir?.keys() || []) there.add(name);
+		for (const key of Object.keys(localStorage)) if (key.startsWith(this.out) && !there.has(key.slice(this.out.length))) localStorage.removeItem(key);
+		if (!dir) return false;
+		const kept = [];
+		for await (const [name, held] of dir.entries()) {
+			try { kept.push({name, held, about: JSON.parse(await (await (await held.getFileHandle('about.json')).getFile()).text())}); }
+			catch (_) {}
+		}
+		const placed = new Map();
+		let changed = false;
+		for (const {name, held, about} of kept.sort((a, b) => a.about.at - b.about.at)) {
+			await navigator.locks.request('rapier-notes-pending-owner:' + about.owner, {mode: 'exclusive', ifAvailable: true}, async lock => {
+				if (!lock) return;
+				if (localStorage.getItem(this.out + name)) { await this.drop(name); return; }
+				const popup = _rapierProgressOpen({label: 'Saving picture', after: 500});
+				try {
+					const place = about.note + '\n' + about.after, blob = await held.getFileHandle('original.bin').then(handle => handle.getFile()).catch(() => null);
+					const tries = about.tries || 0;
+					if (blob?.size === about.size && tries > 1) return;
+					const raw = blob?.size === about.size ? await this.put(blob, {...about, after: placed.get(place) || about.after},
+						count => this.note(name, held, {...about, tries: count})) : '';
+					if (raw) { placed.set(place, raw); changed = true; }
+					await this.drop(name);
+				} catch (error) { showToast('Couldn’t add the picture.', 'error', null, error); }
+				finally { popup.end(); }
+			});
+		}
+		return changed;
+	},
+	async note(name, held, about) {
+		const store = globalThis.RapierNotesOPFS.createByteStore({directory: async () => held, path: [this.folder, name]});
+		try { await store.prepare(); await store.write('about.json', new TextEncoder().encode(JSON.stringify(about))); }
+		finally { store.close(); }
+	},
+	async put(blob, about, tried) {
+		const folder = _rapierNotesStore.folder, notes = (await folder.read()).index.notes;
+		const file = Object.keys(notes).find(key => notes[key].id === about.note);
+		if (!file || notes[file].trashed) return '';
+		if (!await _rapierPartReady('imagetools')) throw new Error('the picture tools did not load');
+		const source = new File([blob], 'picture', {type: about.type});
+		const read = await _rapierReadRasterFile(source);
+		const tries = about.tries || 0;
+		await tried(tries + 1);
+		const asset = tries ? (await _rapierRasterAsIs(read, null))?.asset
+			: (await _rapierNormaliseRaster(source, about.original ? 'original' : _rapierDefaultImageProfile(), null, {input: read, title: '', maxDimension: about.fit ? 1600 : 0})
+				.catch(async error => { const asIs = await _rapierRasterAsIs(read, error); if (asIs) return asIs; throw error; })).asset;
+		if (!asset) throw new Error('the picture could not be made');
+		await tried(tries);
+		const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(await folder.store.read(file));
+		if (text.includes(asset.reference)) return '';
+		const at = about.after ? text.lastIndexOf(about.after) : -1, definitions = text.search(/^\[image-[0-9a-f]+\]: data:/m);
+		const end = at >= 0 ? at + about.after.length : definitions >= 0 ? definitions : text.length;
+		const head = text.slice(0, end).replace(/\n+$/, ''), tail = text.slice(end).replace(/^\n+/, '');
+		const raw = '![' + _rapierEscapeImageAlt(about.alt) + '][' + asset.reference + ']';
+		const next = head + '\n\n' + raw + '\n\n' + (tail ? tail.replace(/\n*$/, '\n\n') : '') + asset.block + '\n';
+		_rapierNotesTake(await folder.save({file, id: about.note, expectedDigest: [await globalThis.RapierNotesIntegrity.sha256(text)], text: next}));
+		return raw;
+	}
+};
 async function _rapierNotesStageStore(directory, work) {
 	const store = globalThis.RapierNotesOPFS.createByteStore({directory: async () => directory, path: ['rapier-backup-staging', directory.name]});
 	try { await store.prepare(); return await work(store); }
@@ -7914,6 +8028,19 @@ async function _rapierNotesCatchResume() {
 	} catch (_) {   }
 	finally { state.catchingUp = false; }
 }
+function _rapierNotesLeftForDocument() {
+	if (window.parent === window || document.hasFocus()) return false;
+	try { return window.frameElement?.id === 'rapier-notes-beside' && window.parent.document.hasFocus(); } catch (_) { return false; }
+}
+async function _rapierNotesCatchPlace() {
+	const held = _rapierNotesCatcher; if (!held || held.arrived || !held.keep() && held.stale) return;
+	const [title, ...lines] = held.box.value.replace(/\r\n?/g, '\n').split('\n');
+	if (!held.box.value) { _rapierNotesCatchRelease(held, true); return; }
+	held.arrived = true;
+	document.removeEventListener('focusin', held.focus, true); document.removeEventListener('beforeinput', held.input, true); held.box.remove();
+	const placed = await _rapierNotesApplyText([title && '# ' + title, ...lines].join('\n\n').trim() + '\n', 'notes.opening', 'Note', {settle: true});
+	_rapierNotesCatchRelease(held, placed);
+}
 async function _rapierNotesNew(kind, capture = false, lift = null, captured = false, opening = null) {
 	if (kind === 'note' && !capture && globalThis.RapierOriginalFolder?.inFolder() && await globalThis.RapierOriginalFolder.create()) { lift?.drop(); return true; }
 	const foreignOpening = opening && opening.record.owner !== _rapierNotesPending.live?.id;
@@ -7950,6 +8077,7 @@ async function _rapierNotesNew(kind, capture = false, lift = null, captured = fa
 	_rapierNotesAdmit(file, text); state.untitled.add(file);
 	const id = state.index.notes[file]?.id; if (captured && id) (state.captured ||= new Set()).add(id);
 	if (!await _rapierNotesOpenNote(file, capture, null, lift, held ? {stamp: held.guard, cards: held.fromCards} : null) || state.current !== file) { _rapierNotesCatchEnd(false); lift?.drop(); return false; }
+	if (kind === 'note' && _rapierNotesLeftForDocument()) { await _rapierNotesCatchPlace(); return true; }
 	if (lift && kind !== 'note') { await lift.grown; if (state.current === file) _rapierNotesDrawOver(lift, () => _rapierNotesTrigger(kind, true)); else lift.drop(); return true; }
 	if (kind === 'note' && typeof rapierInsertBlock === 'function') { try { if (rapier.view.mode !== 'edit' && typeof rapierSetMode === 'function') rapierSetMode('edit', { announce: false }); if (!rapier.document.blocks.length) rapierInsertBlock('paragraph', { immediateFocus: true }); } catch (_) {} }
 	if (kind === 'note') _rapierNotesHeadStart();
@@ -8773,7 +8901,7 @@ function _rapierNotesReturnToCards() {
 		try { fresh.scrollIntoView({block: 'nearest'}); } catch (_) {}
 		back.to(_rapierNotesLiftSnapshot(file, fresh), {warm: true});
 	}
-	fresh.focus({preventScroll: true});
+	if (!_rapierNotesLeftForDocument()) fresh.focus({preventScroll: true});
 	if (_rapierNotesIsApp()) {
 		if (!state.remindTimer) state.remindTimer = setInterval(_rapierNotesRemindTick, RAPIER_NOTES_REMIND_MS);
 		_rapierNotesRemindTick();
@@ -8848,7 +8976,7 @@ async function _rapierNotesOpen(capture = false, {unseen = false, guard, departu
 	_rapierNotesHistory('cards');
 	if (!warm && typeof _rapierRecorderOfferRecovery === 'function') _rapierRecorderOfferRecovery();
 	if (lift) void _rapierNotesLiftShrink(lift, state.current);
-	if (!surface.inert) surface.focus({ preventScroll: true });
+	if (!surface.inert && !(_rapierNotesLeftForDocument() && _rapierNotesBesideHost()?.wentOn())) surface.focus({ preventScroll: true });
 	if (back && !unseen) queueMicrotask(() => globalThis.RapierPlatform?.host?.reviewFinished?.('saved-document-left'));
 	if (_rapierNotesIsApp()) {
 		if (!state.remindTimer) state.remindTimer = setInterval(_rapierNotesRemindTick, RAPIER_NOTES_REMIND_MS);
@@ -8987,9 +9115,14 @@ async function _rapierNotesHostIndex(signal) {
 	const snapshot = await store.folder.read();
 	return signal?.aborted ? null : snapshot.index;
 }
+function _rapierNotesHostLaw(before, after, metadata) {
+	const kernel = globalThis.RapierKernel;
+	const law = !kernel?.enforceWill || !kernel?.minimalSplice ? {} : kernel.enforceWill(before, after, [kernel.minimalSplice(before, after)], {docKind: metadata?.docKind || 'markdown'});
+	if (law) throw Object.assign(new Error('The document instruction refused this change.'), {code: 'notes_' + (law.reason || 'document_law'), notesMutationStarted: false});
+}
 function _rapierNotesHostRefusal(error) {
 	if (error?.name === 'AbortError') return {refused: 'cancelled'};
-	if (error?.code === 'notes_document_law') return {refused: 'document_law'};
+	if (/^notes_(?:document_law|document_signed|signature_person_only)$/.test(error?.code)) return {refused: error.code.slice(6)};
 	if (error?.code === 'notes_locked') return {availability: 'locked', reason: 'notes_locked', hint: 'Unlock the enrolled Notes endpoint and reconnect.'};
 	return {refused: String(error?.code || '').startsWith('notes_') ? error.code : error?.code === 'changed' ? 'notes_changed' : 'notes_folder_unreadable'};
 }
@@ -9025,11 +9158,8 @@ async function _rapierNotesAgentChange(file, next, base, signal, guard, expected
 	catch (error) { return _rapierNotesHostRefusal(error); }
 	const kernel = globalThis.RapierKernel;
 	if (!kernel?.enforceWill || !kernel?.minimalSplice) return {reason: 'notes_law_unavailable'};
-	const sourceGuard = (before, after, metadata) => {
-		if (kernel.enforceWill(before, after, [kernel.minimalSplice(before, after)], {docKind: metadata?.docKind || 'markdown'})) throw Object.assign(new Error('The document instruction refused this change.'), {code: 'notes_document_law', notesMutationStarted: false});
-	};
 	let saved;
-	try { saved = await folder.save({file, id: expectedId, expectedDigest: [base], text: next}, {signal, guard: active, canonical, sourceGuard}); }
+	try { saved = await folder.save({file, id: expectedId, expectedDigest: [base], text: next}, {signal, guard: active, canonical, sourceGuard: _rapierNotesHostLaw}); }
 	catch (error) { return error?.notesMutationStarted === false ? _rapierNotesHostRefusal(error) : {outcome: 'uncertain', reason: 'notes_write_unconfirmed'}; }
 	try { _rapierNotesTake(saved); _rapierNotesHold(saved.file, saved.text); if (typeof _rapierNotesLibraryTouch === 'function') _rapierNotesLibraryTouch(saved.file); }
 	catch (error) { console.warn('[rapier] notes: the saved change could not be presented', error); }
@@ -9101,6 +9231,7 @@ globalThis.rapierNotesHost = Object.freeze({
 			}
 			const mark = {agent: M.cleanAgent({by, at})};
 			if (!mark.agent) return {refused: 'notes_write_invalid'};
+			const law = globalThis.RapierKernel?.signedRefusal('', body); if (law) return {refused: law.reason};
 			submitted = true;
 			const request = requestId ? await globalThis.RapierNotesIntegrity.sha256(JSON.stringify([principal || '', transport || 'platform', requestId])) : undefined;
 			const saved = await _rapierNotesStore.folder.create(body, title || '', mark, request, {signal, guard, canonical});
@@ -9224,8 +9355,7 @@ globalThis.rapierNotesHost = Object.freeze({
 			if (Object.hasOwn(fields, 'tags') && (!author || author.kind !== 'agent' || !author.id)) return {refused: 'notes_author_unavailable'};
 			const canonical = {author, principal, transport, requestId, turn_id, ...(label !== undefined ? {label} : {})};
 			const sourceGuard = (before, after) => {
-				const kernel = globalThis.RapierKernel;
-				if (!kernel?.enforceWill || !kernel?.minimalSplice || kernel.enforceWill(before, after, [kernel.minimalSplice(before, after)])) throw Object.assign(new Error('The document instruction refused this change.'), {code: 'notes_document_law', notesMutationStarted: false});
+				_rapierNotesHostLaw(before, after);
 			};
 			const saved = await store.folder.controls({file, id, fields, expected}, {signal, app, guard, canonical, sourceGuard});
 			_rapierNotesTake(saved); _rapierNotesHold(file, saved.text);
@@ -9262,8 +9392,7 @@ globalThis.rapierNotesHost = Object.freeze({
 			};
 			const sourceGuard = (before, after) => {
 				sourceInverseGuard();
-				const kernel = globalThis.RapierKernel;
-				if (!kernel?.enforceWill || !kernel?.minimalSplice || kernel.enforceWill(before, after, [kernel.minimalSplice(before, after)])) throw Object.assign(new Error('The document instruction refused this change.'), {code: 'notes_document_law', notesMutationStarted: false});
+				_rapierNotesHostLaw(before, after);
 			};
 			const inverseGuard = target => {
 				guard(); if (Object.hasOwn(target.groups, 'reminder') && (!_rapierNotesIsApp() || typeof globalThis.RapierPlatform?.host?.scheduleReminder !== 'function')) throw Object.assign(new Error('Reminders are device-owned.'), {code: 'notes_reminder_app_only'});

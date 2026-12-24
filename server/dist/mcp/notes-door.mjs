@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {sha256} from '../kit/ledger/hash.mjs';
-import {enforceWill, minimalSplice} from '../agent/kernel.mjs';
+import {enforceWill, lawReason, minimalSplice} from '../agent/kernel.mjs';
 import * as M from '../notes/model.mjs';
 import {parseFrontMatter} from '../notes/frontmatter.mjs';
 import * as L from '../notes/links.mjs';
@@ -20,6 +20,10 @@ import {
 } from '../notes/sync-history.mjs';
 import {GRANT_PROVIDERS, openGrantedStore, noteRefForFile} from './notes-grant.mjs';
 
+const lawRefusal = (before, after, options) => {
+	const law = before === after ? null : enforceWill(before, after, [minimalSplice(before, after)], options);
+	return law && {refused: lawReason(law)};
+};
 const DAY_MS = 86_400_000;
 const MAX_PRUNE_PER_CALL = 4;
 const PROVIDER_LABELS = Object.freeze({
@@ -737,7 +741,7 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 				const catalog = await loadCatalog(session, {withHistory: target.kind === 'note'});
 				if (target.kind === 'create') {
 					const body = title && !/^#\s/.test(text) ? '# ' + title + '\n\n' + text : text;
-					if (enforceWill('', body, [minimalSplice('', body)], {docKind: 'markdown'})) return {refused: 'document_law'};
+					{ const law = lawRefusal('', body); if (law) return law; }
 					const existing = [...catalog.noteRows.keys()];
 					let file = M.noteFileName(title || body, existing);
 					plainName(file);
@@ -767,7 +771,7 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 				const beforeText = decodeUtf8(current.bytes);
 				if (beforeText === null) return {refused: 'notes_target_missing'};
 				if (sha256(beforeText) !== base) return {refused: 'notes_changed'};
-				if (enforceWill(beforeText, text, [minimalSplice(beforeText, text)], {docKind: 'markdown'})) return {refused: 'document_law'};
+				{ const law = lawRefusal(beforeText, text); if (law) return law; }
 				const changed = text !== beforeText;
 				if (changed) {
 					const snap = await saveHistorySnapshot(session, resolved.file, current.bytes, {device: by, historyRows: catalog.historyRows, signal: request.signal});
@@ -800,8 +804,7 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 				if (!current) return {refused: 'notes_target_missing'};
 				const currentText = decodeUtf8(current.bytes);
 				if (currentText === null || sha256(currentText) !== entry.afterDigest) return {refused: 'notes_changed'};
-				if (enforceWill(currentText, entry.beforeText, [minimalSplice(currentText, entry.beforeText)], {docKind: 'markdown'}))
-					return {refused: 'document_law'};
+				{ const law = lawRefusal(currentText, entry.beforeText); if (law) return law; }
 				const applied = entry.beforeText !== currentText;
 				if (applied) {
 					const snap = await saveHistorySnapshot(session, entry.file, current.bytes, {device: request.by, signal: request.signal});
@@ -861,8 +864,7 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 				try { updated = M.setNoteControls(catalog.index, resolved.file, fields, {text: beforeText, app: false}); }
 				catch (error) { return {refused: error?.code || 'notes_fields_invalid'}; }
 				const nextText = updated.text;
-				if (nextText !== beforeText && enforceWill(beforeText, nextText, [minimalSplice(beforeText, nextText)], {docKind: 'markdown'}))
-					return {refused: 'document_law'};
+				{ const law = lawRefusal(beforeText, nextText); if (law) return law; }
 				const nextEntry = updated.index.notes[resolved.file];
 				if (!session.cards && ['pinned', 'colour', 'section', 'archived'].some(k => Object.hasOwn(fields, k)))
 					return {refused: 'notes_controls_unavailable'};
@@ -1001,8 +1003,7 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 							hint: syncConflictHint(existingFile, remembered.noteRef),
 						};
 					}
-					if (enforceWill(currentText, body, [minimalSplice(currentText, body)], {docKind: 'markdown'}))
-						return {refused: 'document_law'};
+					{ const law = lawRefusal(currentText, body, {copied: true}); if (law) return law; }
 					const snap = await saveHistorySnapshot(session, existingFile, current.bytes, {device: request.by, historyRows: catalog.historyRows, signal: request.signal});
 					if (!snap.ok) return {refused: 'notes_history_unavailable'};
 					try {
@@ -1079,7 +1080,7 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 					}
 				}
 
-				if (enforceWill('', body, [minimalSplice('', body)], {docKind: 'markdown'})) return {refused: 'document_law'};
+				{ const law = lawRefusal('', body, {copied: true}); if (law) return law; }
 				let file = M.noteFileName(titleSeed, [...catalog.noteRows.keys()]);
 				plainName(file);
 				const bytes = encoder.encode(body);

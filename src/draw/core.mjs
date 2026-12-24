@@ -2400,7 +2400,7 @@ function _rapierDrawPaintPad(shape, recipe) {
 	return Math.max(_rapierDrawStrokeHalf(shape, recipe), extra + 1.3 * _rapierDrawNibScale(shape, recipe));
 }
 function _rapierDrawShapeFilledOnly(shape) {
-	return shape.recognized === 'text' && typeof shape.textFont === 'string' && shape.textFont.startsWith('letters:') && !shape.border && !shape.effect && !shape.textEffect && !shape.authorStyle?.stroke;
+	return shape.recognized === 'text' && typeof shape.textFont === 'string' && shape.textFont.startsWith('letters:') && !shape.textItalic && !shape.border && !shape.effect && !shape.textEffect && !shape.authorStyle?.stroke;
 }
 function _rapierDrawShapePaintedBBoxIn(shape, recipe) {
 	const box = _rapierDrawShapeBBoxIn(shape, recipe);

@@ -21,12 +21,28 @@ Locked notes stay on the device (`repo/notes/sync-state.mjs:46-61`, `repo/notes/
 - Every store write supplies either `{ifAbsent: true}` for a new path or `{ifRev: <rev>}` for an observed revision, and every delete supplies `{ifRev: <rev>}` (`repo/notes/sync-replica.mjs:682`, `repo/notes/sync-replica.mjs:705`, `repo/notes/sync-replica.mjs:721`, `repo/notes/sync-replica.mjs:726`).
 - Batch and companion manifests sort media `put` (`0`) before root `put` (`1`), root `remove` (`2`), and media `remove` (`3`) (`repo/notes/sync-replica.mjs:532`, `repo/notes/sync-replica.mjs:575-576`, `repo/notes/sync-replica.mjs:999`).
 
+## iCloud
+
+iCloud has no folder a website can write to, so the paths above are records in the person's private CloudKit database: container `iCloud.website.rapier`, zone `RapierNotes`, record type `RapierItem` with two encrypted fields, `about` (text) and `data` (bytes) (`repo/notes/plain-icloud-items.mjs`, `repo/android-sync/src/main/java/app/rapier/sync/NativeICloud.kt`).
+
+| Record name | `about` | `data` |
+| --- | --- | --- |
+| `key` | `{v: 1, marker}`, the marker being what `.rapier-sync` holds | 32 random bytes |
+| `f_<64 hex>`, the HMAC-SHA-256 of the path under `key` | `{v: 1, path, hash, size, time, id, ver}` | The first 512 KiB |
+| `p_<64 hex>_<ver>_<n>` | none | Part `n + 1` of a larger file, 512 KiB each |
+
+- Names, hashes, sizes and times are only inside `about`. Apple sees how many records there are, roughly how large, and when each changed.
+- A replacement takes a new random `ver`, saves its parts, then swaps the `f_` record at its `recordChangeTag` and deletes the old parts in one atomic request. A second create of one path is refused, because both devices reach the same record name.
+- `id` is random and stays while a file keeps its record.
+- A file is at most 50 MB. Parts no file names are deleted after a day.
+- A missing zone is a removed destination, never a deletion of notes. `about.v` above 1 asks for a newer Rapier. A record of any other kind is skipped.
+
 ## Destination Marker and Capability Probe
 
 - `.rapier-sync` is exact ASCII `^[0-9a-f]{32}\n$` (33 bytes: 16 random bytes hex-encoded plus LF byte `10`) (`repo/notes/plain-destination.mjs:4`, `repo/notes/plain-destination.mjs:29-31`, `repo/notes/plain-destination.mjs:43-44`).
 - Setup writes `.rapier-sync` with `ifAbsent: true` only when `create: true` and no prior `place` is bound (`repo/notes/plain-destination.mjs:42-46`, `repo/notes/plain-drive.mjs:321-325`, `repo/notes/plain-github.mjs:252-256`).
 - Store `list()` hides `.rapier-sync`, and writing passes verify its revision has not changed before mutating user files (`repo/notes/plain-destination.mjs:59-74`, `repo/notes/plain-cloudflare.mjs:212`, `repo/notes/plain-s3.mjs:190`, `repo/notes/plain-webdav.mjs:175`).
-- `.rapier-plain-check-<uuid>` matches `/^\.rapier-plain-check-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/` (`repo/notes/plain-store.mjs:14`).
+- `.rapier-plain-check-<uuid>` matches `/^\.rapier-plain-check-(?:mp-)?[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/` (`repo/notes/plain-store.mjs:14`). One left behind when the app closed during the check is skipped silently in every census.
 - Dropbox, OneDrive, S3, WebDAV, GitHub, and Drive write tiny probe payloads (`[0, 13, 10]` then `[255, 10, 0]`, WebDAV empty then `"rapier check one"`/`"rapier check two"`, GitHub `[1, 2, 3]` then `[3, 2, 1]`), require `409`/`412` on stale or duplicate conditions, and delete (or Drive-trash) the probe before admitting notes (`repo/notes/plain-dropbox.mjs:200-222`, `repo/notes/plain-onedrive.mjs:217-241`, `repo/notes/plain-s3.mjs:83-118`, `repo/notes/plain-webdav.mjs:115-156`, `repo/notes/plain-github.mjs:534-548`, `repo/notes/plain-drive.mjs:475-501`).
 
 ## Notes, Code Files, and Inline Blocks
@@ -65,6 +81,7 @@ The document each device keeps, and the fields of a card:
   - `"version"`: integer `1` (`repo/notes/sync-replica.mjs:100`, `repo/notes/sync-replica-session.mjs:152`).
   - `"notes"`: object mapping note filename `<Name>` to `{at, pinned?, colour?, category?, archived?, order?, skill?, kind?, agent?, remind?, remindDone?, remindDoneFor?, remindSnoozedUntil?}` where `at` is a safe integer millisecond timestamp, `pinned`, `archived`, and sparse `skill` are booleans, `colour` (`""` or `"red"`, `"orange"`, `"yellow"`, `"green"`, `"teal"`, `"blue"`, `"purple"`, `"pink"`, `"brown"`), `category` (section name or `""`), `order` (base-62 fractional order key over `0-9A-Za-z`), and sparse `kind` (e.g. `"document"`) are strings, sparse `agent` is `{by, at}`, and sparse `remind` (`{at, repeat?, every?, unit?, snoozeMinutes?}`) carries rule-bound `remindDone`, `remindDoneFor`, and `remindSnoozedUntil`.
   - `"sections"`: `{at, list, collapsed?}` where `at` is a safe integer millisecond timestamp, `list` is an array of section-name strings in display order, and sparse `collapsed` maps collapsed section names to `true`. Optional root `"collapsed"` (`{at, skills?, pinned?, others?, archive?, trash?}`) records non-default built-in section collapse choices.
+- A renamed note's row carries `was`: `{file, hash, at}`, the name it had and the SHA-256 the storage held under it. A device that still holds exactly that file renames its own. Of two, the later `at` stands.
 - Merge rule (`mergeCards`): per note field against `base`, a one-sided change wins, two changes compare row `at` (`l.at < r.at` picks remote, else local), a note with no `base` entry takes remote `order` (`r.order ?? l.order`), and `sections` compares `a.sections.at < b.sections.at` when both sides changed `list` (`repo/notes/sync-replica.mjs:109-123`).
 - Trashed notes and locked (`!allows(name)`) notes are omitted when building the document and redacted on remote read, and the part that named one is written again without it (`repo/notes/sync-replica.mjs:54`, `repo/notes/sync-replica.mjs:638-642`, `repo/notes/sync-replica-session.mjs:146`).
 

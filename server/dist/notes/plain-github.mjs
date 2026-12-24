@@ -467,9 +467,11 @@ export function createGitHubPlainStore(options = {}) {
 		if (kept) return {bytes: kept.slice(), rev: row.sha};
 		const listed = view || (pollDepth && listing);
 		if (listed && path !== prefix + MARKER && ++passReads > 2) {
+			let ahead = false;
 			for (const [other, next] of listed.rows) {
 				if (blobsInFlight.size >= BLOB_AHEAD) break;
-				if (other === path || other === prefix + MARKER || next.type !== 'blob' || next.size > MAX_PREFETCH_BYTES || verifiedBytes.has(next.sha) || blobsInFlight.has(next.sha)) continue;
+				if (!ahead) { ahead = other === path; continue; }
+				if (other === prefix + MARKER || next.type !== 'blob' || next.size > MAX_PREFETCH_BYTES || verifiedBytes.has(next.sha) || blobsInFlight.has(next.sha)) continue;
 				blob(next).catch(() => {});
 			}
 		}
@@ -633,13 +635,12 @@ export function createGitHubPlainStore(options = {}) {
 			if (absent ? row.op === 'remove' || revision !== undefined : typeof revision !== 'string' || !SHA.test(revision)) refuse('conditional', 'a file needs exactly one observed write condition');
 			const path = prefix + areaPrefix(row.area === 'notes' ? '' : row.area) + userName(row.name, row.area === 'notes' ? '' : row.area);
 			if (paths.has(path)) refuse('batch', 'the declared batch contains a repeated file');
-			const referenced = new Set();
 			for (const dependency of row.dependencies || []) {
 				if (!dependency || !['files', '.rapier-settings'].includes(dependency.area) || !/^[0-9a-f]{64}$/.test(dependency.sha256 || '') ||
 					!Number.isSafeInteger(dependency.size) || dependency.size < 0 || dependency.size > MAX_BYTES) refuse('batch', 'the declared dependency is invalid');
 				const target = prefix + areaPrefix(dependency.area) + userName(dependency.name, dependency.area), prior = dependencies.get(target);
-				if (referenced.has(target) || prior && (prior.sha256 !== dependency.sha256 || prior.size !== dependency.size)) refuse('batch', 'the declared dependencies disagree');
-				referenced.add(target); dependencies.set(target, {path: target, sha256: dependency.sha256, size: dependency.size});
+				if (prior && (prior.sha256 !== dependency.sha256 || prior.size !== dependency.size)) refuse('batch', 'the declared dependencies disagree');
+				dependencies.set(target, {path: target, sha256: dependency.sha256, size: dependency.size});
 			}
 			ids.add(row.id); paths.add(path);
 			changes.push({path, bytes: row.op === 'put' ? body : null, condition: row.condition});

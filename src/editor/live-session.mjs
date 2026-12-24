@@ -76,7 +76,7 @@ function openLiveDatabase(indexedDB, name) {
   });
 }
 
-export async function claimLiveSlot({indexedDB, locks, name, url, preferred, documentId = null, privateId = null, fresh = false, newSlot = () => crypto.randomUUID()}) {
+export async function claimLiveSlot({indexedDB, locks, name, url, preferred, documentId = null, privateId = null, fresh = false, keepOld = false, newSlot = () => crypto.randomUUID()}) {
   if (!locks?.request) throw new Error('live_store_lock_unavailable');
   const database = await openLiveDatabase(indexedDB, name), candidates = [], stopped = [];
   try {
@@ -88,7 +88,7 @@ export async function claimLiveSlot({indexedDB, locks, name, url, preferred, doc
         const value = cursor.value;
         if (typeof cursor.key !== 'string' || value?.url !== url) return cursor.continue();
         if (value.sharingStopped || value.private?.stopped) { if (!value.pending?.length) stopped.push(cursor.key); }
-        else if (fresh && !privateId && !value.private && (!value.documentId || value.documentId === documentId)) stopped.push(cursor.key);
+        else if (fresh && !privateId && !value.private && (!value.documentId || value.documentId === documentId)) { if (!keepOld) stopped.push(cursor.key); }
         else if ((!documentId || !value.documentId || value.documentId === documentId) &&
             (!privateId ? !value.private : value.private?.id === privateId))
           candidates.push({slot: cursor.key, pending: !!value.pending?.length});

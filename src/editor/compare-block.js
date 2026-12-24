@@ -644,7 +644,9 @@ _rapierEnsureCompareModeDom();
 		}
 		return [...groups].map(([key, indices]) => {
 			const [noun, verb] = key.split('\u0000'), count = indices.length;
-			return { text: count + ' ' + noun + (count === 1 || noun === 'spacing' ? '' : 's') + (verb ? ' ' + verb : ''), indices };
+			const many = noun + (count === 1 || noun === 'spacing' ? '' : 's'), name = globalThis.RapierWords?.say(many) ?? many;
+			return { text: { added: `${count} ${name} added`, removed: `${count} ${name} removed`, moved: `${count} ${name} moved`, renamed: `${count} ${name} renamed`,
+				reformatted: `${count} ${name} reformatted`, changed: `${count} ${name} changed` }[verb] ?? _rapierCountNoun(count, noun), indices };
 		});
 	}
 
@@ -667,17 +669,18 @@ _rapierEnsureCompareModeDom();
 			const units = _rapierCompareUnits(result), sections = units.length, phrases = sections ? _rapierCompareDescribe(units) : [];
 			const parts = [_rapierCountNoun(sections, 'change'), phrases, result.additions || result.deletions ? '+' + result.additions + ' / −' + result.deletions + ' lines' : '', result.bounded ? 'section detail' : ''].filter(part => part.length);
 			counts.replaceChildren();
+			const comma = globalThis.RapierWords?.language === 'ja' ? '、' : ', ';
 			for (const [at, part] of parts.entries()) {
 				if (at) counts.append(' · ');
 				if (typeof part === 'string') { counts.append(part); continue; }
 				for (const [index, phrase] of part.slice(0, 4).entries()) {
-					if (index) counts.append(', ');
+					if (index) counts.append(comma);
 					const button = _rapierTextElement('button', 'compare-summary__phrase', phrase.text);
 					button.type = 'button';
 					button.addEventListener('click', () => _rapierCompareJumpPhrase(result, phrase.indices));
 					counts.append(button);
 				}
-				if (part.length > 4) counts.append(', …');
+				if (part.length > 4) counts.append(comma + '…');
 			}
 		} else counts.textContent = '';
 	}
@@ -974,12 +977,16 @@ _rapierEnsureCompareModeDom();
 		section.dataset.hunkIndex = String(index);
 		section.dataset.current = index === 0 ? 'true' : 'false';
 		section.setAttribute('aria-label', 'change ' + (index + 1));
-		const kind = _rapierCompareNoun(hunk) + (hunk.renamed ? ' · ' + hunk.renamed.from + ' → ' + hunk.renamed.to
+		const noun = _rapierCompareNoun(hunk), kind = (globalThis.RapierWords?.say(noun) ?? noun) + (hunk.renamed ? ' · ' + hunk.renamed.from + ' → ' + hunk.renamed.to
 			: hunk.columns ? ' · ' + hunk.columns.join(', ') : hunk.name && hunk.kind === 'declaration' ? ' ' + hunk.name : '');
-		const change = hunk.change === 'format' ? 'formatting' : (hunk.renamed ? 'renamed ' : { insert: 'added ', delete: 'removed ', move: 'moved ', replace: 'replaced ' }[hunk.change] || '') + kind;
-		section.appendChild(_rapierTextElement('div', 'compare-hunk__label', change + ' · current ' +
-			hunk.oldStart + '–' + Math.max(hunk.oldStart, hunk.oldStart + hunk.oldLines - 1) + ' · selected ' +
-			hunk.newStart + '–' + Math.max(hunk.newStart, hunk.newStart + hunk.newLines - 1)));
+		const was = hunk.oldStart + '–' + Math.max(hunk.oldStart, hunk.oldStart + hunk.oldLines - 1), now = hunk.newStart + '–' + Math.max(hunk.newStart, hunk.newStart + hunk.newLines - 1);
+		section.appendChild(_rapierTextElement('div', 'compare-hunk__label', hunk.change === 'format' ? `formatting · current ${was} · selected ${now}`
+			: hunk.renamed ? `renamed ${kind} · current ${was} · selected ${now}`
+			: hunk.change === 'insert' ? `added ${kind} · current ${was} · selected ${now}`
+			: hunk.change === 'delete' ? `removed ${kind} · current ${was} · selected ${now}`
+			: hunk.change === 'move' ? `moved ${kind} · current ${was} · selected ${now}`
+			: hunk.change === 'replace' ? `replaced ${kind} · current ${was} · selected ${now}`
+			: `${kind} · current ${was} · selected ${now}`));
 		const more = _rapierTextElement('button', 'compare-omitted', 'show more lines');
 		more.type = 'button';
 		let at = 0;
@@ -1028,7 +1035,7 @@ _rapierEnsureCompareModeDom();
 		section.dataset.current = index === 0 ? 'true' : 'false';
 		section.setAttribute('aria-label', 'change ' + (index + 1));
 		const label = _rapierTextElement('div', 'compare-hunk__label compare-block__label');
-		label.append(_rapierTextElement('span', '', { replace: 'changed', insert: 'added', delete: 'removed', move: 'moved', spacing: 'spacing' }[item.kind]),
+		label.append(_rapierTextElement('span', '', item.kind === 'replace' ? 'changed' : item.kind === 'insert' ? 'added' : item.kind === 'delete' ? 'removed' : item.kind === 'move' ? 'moved' : item.kind === 'spacing' ? 'spacing' : undefined),
 			_rapierTextElement('span', '', _rapierCompareBlockLines(item.line)));
 		section.appendChild(label);
 		for (const side of ['before', 'after']) for (const block of item[side]) {

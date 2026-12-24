@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {fail, check, callers, plainCopy, dimensions, PIXELS} from './primitives.mjs';
+import {fail, check, callers, abortable, plainCopy, dimensions, PIXELS} from './primitives.mjs';
 import {arrayBufferBytes, liveView} from './bytes.mjs';
 import {isPlainRecord} from './records.mjs';
 import {record as ownRecord} from './ownership.mjs';
@@ -21,8 +21,16 @@ export function isFrameStream(input) {
     (typeof frames[Symbol.asyncIterator] === 'function' || typeof frames[Symbol.iterator] === 'function');
 }
 
+const streamSteps = reader => {
+  let held = reader;
+  const release = () => { held?.releaseLock(); held = undefined; };
+  return {
+    next: async () => { if (!held) return {done: true}; const step = await held.read(); if (step.done) release(); return step; },
+    return: () => { if (!held) return; const cancelled = held.cancel(); release(); return cancelled; },
+  };
+};
 const iterate = frames => {
-  try { return typeof frames[Symbol.asyncIterator] === 'function' ? frames[Symbol.asyncIterator]() : frames[Symbol.iterator](); }
+  try { if (typeof ReadableStream === 'function' && frames instanceof ReadableStream) return streamSteps(frames.getReader()); return typeof frames[Symbol.asyncIterator] === 'function' ? frames[Symbol.asyncIterator]() : frames[Symbol.iterator](); }
   catch (error) { throw callers(error); }
 };
 const FRAME_KEYS = new Set(['data', 'duration', 'width', 'height']);
@@ -46,11 +54,12 @@ export function iterableReader(input, maxPixels = PIXELS) {
     }
   }
   const size = width * height * 4;
-  let current = iterate(frames), count = 0;
+  let current = iterate(frames), count = 0, signal;
   const reader = {width, height, loops, description,
+    bind(value) { signal = value; },
     next: async () => {
       let step;
-      try { step = await current.next(); } catch (error) { throw callers(error); }
+      try { check(signal); step = await abortable(current.next(), signal); } catch (error) { throw callers(error); }
       if (!step || typeof step !== 'object') throw fail('JXL_INPUT', 'frames iterator: {done, value} step');
       if (step.done) return null;
       const frame = step.value;
@@ -72,7 +81,7 @@ export function iterableReader(input, maxPixels = PIXELS) {
       count++;
       return {data: plainCopy(data), duration: frame.duration};
     },
-    stop: async () => { try { await current.return?.(); } catch {} },
+    stop: async () => { try { const ended = Promise.resolve(current.return?.()).catch(() => {}); if (!signal?.aborted) await ended; } catch {} },
     reopen: async () => {
       await reader.stop();
       const again = iterate(frames);

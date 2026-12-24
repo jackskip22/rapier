@@ -7,7 +7,7 @@ import {Worker} from 'node:worker_threads';
 import {fileURLToPath} from 'node:url';
 import {treeDigest} from './release-digest.mjs';
 import {unobservedBuildIO} from './build-reuse.mjs';
-import {BUILD_CACHE as cache, cachedRecord, keepRecord, runtimeIdentity, sha256} from './build-cache.mjs';
+import {BUILD_CACHE as cache, cachedRecord, codeIdentity, keepRecord, runtimeIdentity, sha256} from './build-cache.mjs';
 
 const VENDOR = fileURLToPath(new URL('./vendor/zopfli/index.js', import.meta.url));
 
@@ -95,9 +95,11 @@ export async function zopfliGzip(bytes) {
 }
 
 export const BROTLI_SETTINGS = Object.freeze(BROTLI);
+let brotliSources = null;
+const brotliIdentity = () => brotliSources ||= codeIdentity([new URL('./brotli-no-dict.mjs', import.meta.url)]);
 export async function brotliPack(bytes) {
   const input = Buffer.from(bytes);
-  const key = cache && !FAST_PACK ? sha256(JSON.stringify({brotli: BROTLI, pass: 'window-no-dict', runtime: await runtimeIdentity(), input: sha256(input)})) : null;
+  const key = cache && !FAST_PACK ? sha256(JSON.stringify({brotli: BROTLI, pass: 'window-no-dict', source: await brotliIdentity(), runtime: await runtimeIdentity(), input: sha256(input)})) : null;
   const decodes = packed => brotliDecompressSync(packed, {maxOutputLength: Math.max(1, input.length)}).equals(input);
   if (key) { const hit = await cached(key, decodes); if (hit) return hit; }
   const packed = Buffer.from(encodeBrotliNoDict(input, {quality: BROTLI.quality, mode: brotliOptions.BROTLI_MODE_TEXT, lgwin: BROTLI.lgwin}));

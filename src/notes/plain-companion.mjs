@@ -80,10 +80,10 @@ function outboxReceipt(row) {
 	return {operationId: row.operationId, op: row.op, size: row.size, sha256: row.sha256, state: row.state, ...batchPosition(row),
 		...(row.rev !== undefined ? {rev: row.rev} : {}), ...(row.code !== undefined ? {code: row.code} : {})};
 }
-const CODES = Object.freeze({READ_ONLY: 'read_only', ICLOUD_EMPTY: 'icloud_empty', NOT_CONFIGURED: 'config', CONFIG: 'config', PRO_REQUIRED: 'pro_required', AUTH: 'auth', PERMISSION: 'permission', RATE: 'rate', DAILY_LIMIT: 'daily_limit', QUOTA: 'quota',
+const CODES = Object.freeze({NOT_CONFIGURED: 'config', CONFIG: 'config', PRO_REQUIRED: 'pro_required', AUTH: 'auth', PERMISSION: 'permission', RATE: 'rate', DAILY_LIMIT: 'daily_limit', QUOTA: 'quota',
 	SERVER: 'server', HTTP: 'http', CASE: 'case', RESPONSE: 'response', NETWORK: 'network', UNCONFIRMED: 'network', VERIFY: 'unconfirmed', PAUSED: 'cancelled', RETIRED: 'retired', BUSY: 'rate',
 	TOO_LARGE: 'too_large', SIZE: 'too_large', DIGEST: 'response', PROTOCOL: 'protocol', CAPABILITY: 'capability', AUTHORITY: 'authority', REDIRECT: 'authority', DEPENDENCY: 'dependency',
-	MISSING_ROOT: 'missing_root', BUCKET: 'missing_root', COLLECTION: 'collection', CONDITIONAL: 'conditional', DELETE_UNAVAILABLE: 'conditional', LISTING: 'listing', CURSOR: 'cursor', PROVIDER: 'provider', STORAGE: 'storage'});
+	MISSING_ROOT: 'missing_root', NEWER: 'newer', BUCKET: 'missing_root', COLLECTION: 'collection', CONDITIONAL: 'conditional', DELETE_UNAVAILABLE: 'conditional', LISTING: 'listing', CURSOR: 'cursor', PROVIDER: 'provider', STORAGE: 'storage'});
 
 export function companionRefusal(error) {
 	if (isProviderRefusal(error)) return error;
@@ -95,9 +95,8 @@ export function companionRefusal(error) {
 }
 
 export function createCompanionPlainStore({call, destination, marker, service, area = 'notes', cancellation, outbox: durableOutbox = false,
-	place, initialCensus, initialResume, readOnly = service === 'icloud'} = {}) {
+	place, initialCensus, initialResume} = {}) {
 	if (typeof call !== 'function') refuse('config', 'this device has no rapier sync seam');
-	const readOnlyRefusal = () => Promise.reject(Object.assign(new Error('icloud is read only here.'), {code: 'read_only'}));
 	if (!ID.test(destination || '') || !ID.test(marker || '')) refuse('config', 'open rapier sync and choose a folder');
 	if (!['notes', 'files', '.rapier-cards', '.rapier-settings', '.rapier/history', '.rapier/removed'].includes(area)) refuse('config', 'only notes, attachments and recordings sync');
 	const checked = name => plainName(name, {area: area === 'notes' ? '' : area});
@@ -239,8 +238,8 @@ export function createCompanionPlainStore({call, destination, marker, service, a
 			return Object.freeze({batchId: prepared.id, committed: true, count: prepared.operations.length});
 		});
 	}
-	const enqueueBatch = (batch, inputs) => readOnly ? readOnlyRefusal() : admitBatch(batch, inputs, false);
-	const enqueue = (operation, input) => readOnly ? readOnlyRefusal() : admitBatch({id: operation?.id, operations: [operation]}, [input], true);
+	const enqueueBatch = (batch, inputs) => admitBatch(batch, inputs, false);
+	const enqueue = (operation, input) => admitBatch({id: operation?.id, operations: [operation]}, [input], true);
 	const custodyPage = () => local(async ticket => {
 		const answer = await ask('plain.outbox.list', {}, ticket, true);
 		if (Object.keys(answer).some(key => key !== 'jobs' && key !== 'retirements' && !(github && ['publications', 'refusals'].includes(key))) ||
@@ -383,7 +382,7 @@ export function createCompanionPlainStore({call, destination, marker, service, a
 		place: github ? JSON.stringify([...JSON.parse(place).slice(0, 4), area]) : `companion:${destination}:${marker}:${area}`,
 		...(github ? {batchReceipts: async () => (await custodyPage()).publications, batchRefusals: async () => (await custodyPage()).refusals} : {}),
 		caseInsensitive: service === undefined ? undefined : caseInsensitive,
-		pause, resume, ...(readOnly ? {readOnly: true} : {}),
+		pause, resume,
 		...(caseInsensitive ? {
 			caseRenameTemp: service === 'dropbox',
 			locate: (id, {operationId} = {}) => run(async ticket => {
@@ -403,7 +402,7 @@ export function createCompanionPlainStore({call, destination, marker, service, a
 		...(durableOutbox === true ? {enqueue, enqueueBatch, receipts, outbox, outboxBytes, acknowledgeOutbox, retireOutbox, retireUnsentBatch} : {}),
 		async beginPoll() { if (!owner.resumed) await resume(); if (github) await run(ticket => census(ticket)); owner.polling = true; owner.resumed = false; },
 		endPoll() { owner.polling = false; owner.resumed = false; owner.census = null; },
-		area: area === 'notes' ? name => createCompanionPlainStore({call, destination, marker, service, area: name, cancellation: owner, outbox: durableOutbox, place, readOnly}) : undefined,
+		area: area === 'notes' ? name => createCompanionPlainStore({call, destination, marker, service, area: name, cancellation: owner, outbox: durableOutbox, place}) : undefined,
 		list: () => run(async ticket => {
 			if (!owner.polling) { if (!owner.resumed) await resume(); owner.resumed = false; }
 			if (github && ['notes', 'files', '.rapier-cards', '.rapier-settings'].includes(area)) return ((await census(ticket)).areas[area] || []).map(row => ({...row}));
@@ -442,7 +441,7 @@ export function createCompanionPlainStore({call, destination, marker, service, a
 				return {bytes, rev: begun.rev, ...(caseInsensitive ? {name: begun.name, id: itemId(begun.id)} : {})};
 			} finally { try { await call('plain.get.end', {transfer}); } catch {} }
 		}),
-		put: (name, bytes, condition = {}) => readOnly ? readOnlyRefusal() : run(async ticket => {
+		put: (name, bytes, condition = {}) => run(async ticket => {
 			checked(name); plainBytes(bytes, MAX_BYTES);
 			const when = writeCondition(condition);
 			const digest = await sha256(bytes);
@@ -457,7 +456,7 @@ export function createCompanionPlainStore({call, destination, marker, service, a
 				return {rev: done.rev};
 			} catch (error) { try { await call('cancel', {transfer}); } catch {} throw error; }
 		}),
-		remove: (name, {ifRev} = {}) => readOnly ? readOnlyRefusal() : run(async ticket => {
+		remove: (name, {ifRev} = {}) => run(async ticket => {
 			checked(name);
 			if (!REV.test(ifRev || '')) refuse('conditional', 'a file is removed only at the revision last read');
 			const done = await ask('plain.remove', {name, ifRev}, ticket);

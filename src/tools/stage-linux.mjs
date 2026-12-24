@@ -8,6 +8,7 @@ import {basename, dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {VERSION} from '../version.mjs';
+import {PAGE_FONTS} from './page-fonts.mjs';
 import {pluginPackFiles, stagePluginPack} from './stage-plugin-pack.mjs';
 import {PART_DIRECTORY, PART_IDS} from './parts.mjs';
 import {checkBuildInputs} from './build-reuse.mjs';
@@ -46,10 +47,11 @@ async function pageFiles() {
   return {files, certificate: built.reuse.digest};
 }
 
-async function pluginFiles() {
+async function resourceFiles() {
   const cache = join(root, 'dist/plugin-pack');
   await stagePluginPack(cache);
-  return Promise.all((await pluginPackFiles()).map(async file => ({name: 'plugins/' + file.id, bytes: await readFile(join(cache, file.id))})));
+  return Promise.all([...(await pluginPackFiles()).map(file => ['plugins/' + file.id, join(cache, file.id)]), ...PAGE_FONTS.map(path => [path, join(root, path)])]
+    .map(async ([name, path]) => ({name, bytes: await readFile(path)})));
 }
 
 async function nativeSources() {
@@ -66,6 +68,9 @@ async function licenses() {
   const notices = [
     'Rapier for Linux\n\n' + await readFile(join(root, 'LICENSE'), 'utf8'),
     'libheif 1.23.7 (LGPL-3.0-or-later)\n' + await readFile(join(root, 'images/vendor/libheif/NOTICES.txt'), 'utf8') + '\n\n' + await readFile(join(root, 'images/vendor/libheif/LGPL-3.0.txt'), 'utf8') + '\n\n' + await readFile(join(root, 'images/vendor/libheif/GPL-3.0.txt'), 'utf8'),
+    ...await Promise.all([['The fonts Rapier offers by name', 'fonts/house/SOURCE.md'], ['M PLUS U', 'fonts/house/OFL-mplus-u.txt'],
+      ['Noto Sans JP and Noto Sans KR', 'fonts/letters/OFL-noto.txt'], ['Carlito', 'shell/fonts/carlito/LICENSE']]
+      .map(async ([name, path]) => name + '\n\n' + await readFile(join(root, path), 'utf8')))
   ];
   return Buffer.from(notices.join('\n\n------------------------------------------------------------\n\n') + '\n');
 }
@@ -88,8 +93,8 @@ export async function verifyLinuxArtifact(file = join(root, 'dist/linux/rapier-l
       built.pageCertificate !== page.certificate || JSON.stringify(built.page) !== JSON.stringify(page.files.map(record)) ||
       built.sourceDigest !== digestRecords(await nativeSources()))
     throw new Error('refused: Linux executable, source, page or manifest is stale');
-  const plugins = await pluginFiles();
-  if (JSON.stringify(built.resources) !== JSON.stringify(plugins.map(record)))
+  const resources = await resourceFiles();
+  if (JSON.stringify(built.resources) !== JSON.stringify(resources.map(record)))
     throw new Error('refused: Linux resources differ from the current resource owner');
   return {built, bytes};
 }
@@ -127,9 +132,9 @@ export async function stageLinuxSingle(file) {
   const dir = await mkdtemp(join(tmpdir(), 'rapier-linux-'));
   try {
     const app = join(dir, 'app');
-    const page = await pageFiles(), plugins = await pluginFiles(), sources = await nativeSources();
+    const page = await pageFiles(), resources = await resourceFiles(), sources = await nativeSources();
     const licenseBytes = await licenses();
-    const files = [...page.files, ...plugins, {name: 'LICENSES.txt', bytes: licenseBytes}];
+    const files = [...page.files, ...resources, {name: 'LICENSES.txt', bytes: licenseBytes}];
     for (const [name, path] of [['rapier.desktop', 'linux/rapier.desktop'], ['rapier-mime.xml', 'linux/rapier-mime.xml'], ['rapier.png', 'icon-512.png']])
       files.push({name, bytes: await readFile(join(root, path))});
     files.sort((a, b) => a.name.localeCompare(b.name));
@@ -178,7 +183,7 @@ export async function stageLinuxSingle(file) {
       return 0;
     }).at(-1);
     const built = {schema: 'rapier-linux/1', version: VERSION, file: basename(file), bytes: bytes.length, sha256: sha256(bytes),
-      payload: payloadSha, pageCertificate: page.certificate, page: page.files.map(record), resources: plugins.map(record),
+      payload: payloadSha, pageCertificate: page.certificate, page: page.files.map(record), resources: resources.map(record),
       sourceDigest: digestRecords(sources), sources, runtime: {...runtime, glibc, kernel: '5.6 or newer (openat2)',
         browser: 'installed Chromium-compatible browser', portal: 'session D-Bus and xdg-desktop-portal with a desktop backend for file choosers'},
       toolchain: {cc: execFileSync(cc, ['--version'], {encoding: 'utf8'}).split('\n')[0].trim(), node: process.version}};
@@ -198,7 +203,7 @@ export async function stageLinuxSingle(file) {
 export async function stageLinuxApp(dir) {
   await mkdir(dir, {recursive: true});
   const {files} = await pageFiles();
-  for (const entry of [...files, ...await pluginFiles()]) {
+  for (const entry of [...files, ...await resourceFiles()]) {
     await mkdir(dirname(join(dir, entry.name)), {recursive: true});
     await writeFile(join(dir, entry.name), entry.bytes);
   }

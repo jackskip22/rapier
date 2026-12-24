@@ -65,8 +65,7 @@ function _rapierFormatToolbarPanEnd(event) {
 	};
 	pan.fling = requestAnimationFrame(step);
 }
-_rapierFormatToolbarFadeSurface?.addEventListener('wheel', event => {
-	const surface = _rapierFormatToolbarFadeSurface;
+for (const surface of [_rapierFormatToolbarFadeSurface, document.getElementById('font-row')]) surface?.addEventListener('wheel', event => {
 	const maximum = surface.scrollWidth - surface.clientWidth;
 	if (maximum <= 0) return;
 	const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
@@ -78,9 +77,9 @@ _rapierFormatToolbarFadeSurface?.addEventListener('wheel', event => {
 });
 function _rapierFormatPanelScroller(target) {
 	if (!target?.closest || target.closest('.format-toolbar__scroll, input[type="range"]')) return null;
-	const panel = target.closest('.color-picker,.highlight-picker,.heading-picker,.hr-style-picker,.font-picker,.ink-strip,.math-strip');
+	const panel = target.closest('.color-picker,.highlight-picker,.heading-picker,.hr-style-picker,.ink-strip,.math-strip');
 	if (!panel || !panel.classList.contains('visible')) return null;
-	const preview = target.closest('.math-strip__preview');
+	const preview = target.closest('.math-strip__preview,.heading-picker__fonts');
 	if (preview && panel.contains(preview) &&
 			(preview.scrollWidth > preview.clientWidth + 1 || preview.scrollHeight > preview.clientHeight + 1)) return preview;
 	return panel;
@@ -206,10 +205,10 @@ function _rapierPositionTouchFormatToolbar(stack, toolbar) {
 	const room = Math.max(48, Math.round(visible - topBar - toolbarRow - 44));
 	const roomValue = room + 'px';
 	if (stack.style.getPropertyValue('--rapier-format-panel-max') !== roomValue) stack.style.setProperty('--rapier-format-panel-max', roomValue);
-	const open = stack.querySelector('.heading-picker.visible,.color-picker.visible,.highlight-picker.visible,.hr-style-picker.visible,.font-picker.visible,.ink-strip.visible,.math-strip.visible');
+	const open = stack.querySelector('.heading-picker.visible,.color-picker.visible,.highlight-picker.visible,.hr-style-picker.visible,.ink-strip.visible,.math-strip.visible');
 	let panelScroll = false;
 	if (open) {
-		for (const panel of stack.querySelectorAll('.heading-picker.visible,.color-picker.visible,.highlight-picker.visible,.hr-style-picker.visible,.font-picker.visible,.ink-strip.visible,.math-strip.visible')) {
+		for (const panel of stack.querySelectorAll('.heading-picker.visible,.color-picker.visible,.highlight-picker.visible,.hr-style-picker.visible,.ink-strip.visible,.math-strip.visible')) {
 			if (panel.scrollHeight > room + 1) { panelScroll = true; break; }
 		}
 	}
@@ -293,14 +292,14 @@ function _rapierShowFormatToolbar(toolbar, excerptCandidate, excerptOnly) {
 function updateFormatToolbarActiveStates(selection, boundary) {
 	const stack = FT.stack();
 	if (!stack) return;
-	stack.querySelectorAll('.fmt-btn[data-active]').forEach(button => button.removeAttribute('data-active'));
-	stack.querySelectorAll('.fmt-btn[aria-pressed]:not([aria-pressed="false"])').forEach(button => button.setAttribute('aria-pressed', 'false'));
-	stack.querySelectorAll('.fmt-btn[role="menuitemradio"]:not([aria-checked="false"])').forEach(button => button.setAttribute('aria-checked', 'false'));
+	stack.querySelectorAll('.fmt-btn[data-active]:not(.fmt-btn--font)').forEach(button => button.removeAttribute('data-active'));
+	stack.querySelectorAll('.fmt-btn[aria-pressed]:not([aria-pressed="false"], #fmt-btn-speak)').forEach(button => button.setAttribute('aria-pressed', 'false'));
+	stack.querySelectorAll('.fmt-btn[role="menuitemradio"]:not([aria-checked="false"], .fmt-btn--font)').forEach(button => button.setAttribute('aria-checked', 'false'));
 
 	_rapierPaintColorLetter(null);
 	_rapierUpdateAlignmentButton(selection);
 	if (!selection || !selection.rangeCount) return;
-	let node = selection.anchorNode;
+	let node = selection.anchorNode, heading = false;
 	if (node && node.nodeType === Node.TEXT_NODE) node = node.parentElement;
 
 	while (node && node !== boundary && node !== document.body) {
@@ -332,11 +331,13 @@ function updateFormatToolbarActiveStates(selection, boundary) {
 			}
 		}
 		if (/^h[1-6]$/.test(tag)) {
+			heading = true;
 			_setActive(`h${tag[1]}`);
 			_setActive('text-style');
 		}
 		node = node.parentElement;
 	}
+	if (!heading) _setActive('p');
 	const pending = boundary && boundary._rapierTypingMarks;
 	if (pending && selection.isCollapsed && selection.rangeCount &&
 			pending.root.contains(selection.getRangeAt(0).startContainer) &&
@@ -353,8 +354,8 @@ function updateFormatToolbarActiveStates(selection, boundary) {
 	}
 }
 function _rapierPaintColorLetter(hex) {
-	const letter = document.getElementById('fmt-btn-color')?.querySelector('.fmt-color-letter');
-	if (letter && letter.style.stroke !== (hex || '')) letter.style.stroke = hex || '';
+	const bar = document.querySelector('#fmt-btn-color .fmt-color-bar');
+	if (bar && bar.style.fill !== (hex || '')) bar.style.fill = hex || '';
 }
 function _rapierFormatToolbarModalityChanged() {
 	refreshFormatToolbar();

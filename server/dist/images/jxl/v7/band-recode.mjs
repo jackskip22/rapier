@@ -5,7 +5,7 @@ import {v6Effort} from '../photo-job.mjs';
 import {photoCoefficientSteps} from '../photo-dct.mjs';
 import {coefficientAnsSteps} from '../coefficient-ans.mjs';
 import {V6} from '../photo-v6-settings.mjs';
-import {admitSampleFormat} from '../admit-samples.mjs';
+import {admitSampleFormat, statedSpace} from '../admit-samples.mjs';
 import {P3_TRANSFORM, spaceTransform} from '../icc-transform.mjs';
 import {fail} from './primitives.mjs';
 import {lowPhotoSteps} from './low-photo.mjs';
@@ -23,14 +23,19 @@ export function* recodeBand({data, width, height, ...description}, settings, {xy
     try { return yield* losslessSteps(data, width, height, {...options, fast: effort < 2}); }
     finally { shapeFloors.delete(data); }
   }
-  if (xyb && !alpha && !gray && colorSpace === 'srgb') {
+  const samples = admitSampleFormat(data, options), space = samples.iccSpace ?? statedSpace(samples) ?? colorSpace;
+  if (xyb && !alpha && !gray && space === 'srgb') {
     const low = lowPhotoSteps(data, width, height, options);
     if (low) return yield* low;
     return yield* photoV6Steps(data, width, height, quality, v6Effort(effort), writer, search);
   }
-  const transform = colorSpace === 'display-p3' ? P3_TRANSFORM : typeof colorSpace === 'object' ? spaceTransform(colorSpace) : undefined;
-  const coefficients = yield* (xyb ? photoXYBSteps(data, width, height, quality, {...V6, filter, fast: !transform, ...(transform && {transform, space: colorSpace})})
-    : photoCoefficientSteps(data, width, height, quality, colorSpace));
+  const transform = space === 'display-p3' ? P3_TRANSFORM : typeof space === 'object' ? spaceTransform(space) : undefined;
+  if (xyb && typeof space === 'object') {
+    if (!transform) throw fail('JXL_INTERNAL', 'band-recode:result');
+    if (!alpha && !gray) return yield* photoV6Steps(data, width, height, quality, v6Effort(effort), writer, search, {transform, space});
+  }
+  const coefficients = yield* (xyb ? photoXYBSteps(data, width, height, quality, {...V6, filter, fast: !transform, ...(transform && {transform, space})})
+    : photoCoefficientSteps(data, width, height, quality, space, space.colorChannels === 1));
   coefficients.alpha = alpha ? data : null;
   return yield* coefficientAnsSteps(coefficients, effort);
 }

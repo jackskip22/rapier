@@ -15,7 +15,7 @@ export async function inspectDrawingBytes(bytes, {kind = 'recipe'} = {}) {
 	if (kind === 'liquid' && !text.includes('data-rapier-effect="liquid"')) return null;
 	const letters = new Map(), stills = new Map();
 	const recipe = _rapierDrawReadRecipeFromSVGText(text, {
-		letter: (set, letter, path) => { const key = set + ':' + letter; if (!letters.has(key)) letters.set(key, {set, letter, path}); },
+		letter: (set, letter, path) => { const key = set + ':' + (letter.point === undefined ? letter : letter.bold + ':' + letter.point); if (!letters.has(key)) letters.set(key, {set, letter, path}); },
 		still: (key, href) => stills.set(key, {key, href}),
 	});
 	if (!recipe) return null;

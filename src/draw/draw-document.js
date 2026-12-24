@@ -416,6 +416,7 @@ async function _rapierDrawFinishWith(row) {
 		if (state.finishHandoff && _rapierDrawSameRecipe(state.finishHandoff.recipe)) { await keep(state.finishHandoff); return; }
 		if (state.finishHandoff && !refreshHandoff(state.finishHandoff)) throw new Error('Its place in the document is gone. ' + (globalThis.RapierPlatform?.environment.native === true ? 'Save' : 'Download') + ' it.');
 		if (notes?.fresh && notes.ready) {
+			notes.write?.();
 			const ok = await notes.ready;
 			if (!sameSession() || !state.open) return;
 			if (!ok) {

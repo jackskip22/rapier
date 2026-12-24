@@ -15,7 +15,7 @@ const INSTANT_PHOTO_PIXELS = 524288, CAPTURE_UNDER_CORE = 1100000;
 export function* coreSteps(data, width, height, options, hdr = null) {
   const colorSpace = options?.colorSpace;
   const exact = (options?.quality ?? 100) >= 100;
-  const samples = admitSampleFormat(data, exact && width * height > FAST_LOSSLESS_MIN_PIXELS && !options?.cutoutFloor ? {...options, fastICC: true} : options);
+  const samples = admitSampleFormat(data, exact && width * height > FAST_LOSSLESS_MIN_PIXELS && !options?.cutoutFloor && !options?.banded ? {...options, fastICC: true} : options);
   const signal = !samples.native8 && exact && exactSignal(samples);
   const plain = !samples.iccSpace && typeof colorSpace !== 'object';
   const space = signal ? signalSpace(samples) : colorSpace;

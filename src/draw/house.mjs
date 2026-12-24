@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {unpackFonts, fontTables, fontCharacterMap} from './font-format.mjs';
+
+export const HOUSE_FONTS = Object.freeze([
+	Object.freeze({name: 'KIMM', units: 1000, ascent: .82, descent: .18, id: 'letters:kimm', slants: false, word: false, faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/kimm-light-4ad29686.woff2', weight: '1 500'}),
+		Object.freeze({path: 'fonts/house/kimm-bold-c9ba881d.woff2', weight: '501 1000'}),
+	])}),
+	Object.freeze({name: '851 Gothic Cut', units: 1024, ascent: .78125, descent: .1953125, chip: '851', id: 'letters:gothic-cut', slants: true, word: true, faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/851-gothic-cut-87552b1f.woff2', weight: '400'}),
+	])}),
+	Object.freeze({name: 'M PLUS U', units: 1000, ascent: 1.16, descent: .288, id: 'letters:mplus', slants: true, word: true, faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/mplus-u-regular-af3f39a1.woff2', weight: '1 500'}),
+		Object.freeze({path: 'fonts/house/mplus-u-bold-eaafff11.woff2', weight: '501 1000'}),
+	])}),
+]);
+export const houseFont = key => HOUSE_FONTS.find(font => font.id === key || font.name === key) || null;
+
+const loading = new Map(), held = new Map(), kept = new Map();
+
+export async function readHouseFace(bytes) {
+	const [sfnt] = await unpackFonts(bytes);
+	const tables = fontTables(sfnt).tables, view = name => {
+		const table = tables.get(name);
+		return new DataView(table.buffer, table.byteOffset, table.byteLength);
+	};
+	const head = view('head'), hhea = view('hhea'), maxp = view('maxp'), hmtx = view('hmtx'), loca = view('loca'), glyf = view('glyf');
+	const units = head.getUint16(18), long = head.getInt16(50) === 1, count = maxp.getUint16(4), metrics = hhea.getUint16(34);
+	const map = fontCharacterMap(tables.get('cmap'), count), cache = new Map();
+	const offset = glyph => long ? loca.getUint32(glyph * 4) : loca.getUint16(glyph * 2) * 2;
+	function contours(glyph, depth = 0) {
+		const start = offset(glyph);
+		if (depth > 6 || glyph >= count || offset(glyph + 1) === start) return [];
+		const total = glyf.getInt16(start);
+		let at = start + 10;
+		if (total < 0) {
+			const out = [];
+			for (let flags = 32; flags & 32;) {
+				flags = glyf.getUint16(at);
+				const part = glyf.getUint16(at + 2);
+				at += 4;
+				const words = flags & 1, xy = flags & 2;
+				const read = () => words ? (at += 2, xy ? glyf.getInt16(at - 2) : glyf.getUint16(at - 2)) : (at += 1, xy ? glyf.getInt8(at - 1) : glyf.getUint8(at - 1));
+				const dx = read(), dy = read(), scale = () => (at += 2, glyf.getInt16(at - 2) / 64 / 256);
+				let a = 1, b = 0, c = 0, d = 1;
+				if (flags & 8) a = d = scale();
+				else if (flags & 64) { a = scale(); d = scale(); }
+				else if (flags & 128) { a = scale(); b = scale(); c = scale(); d = scale(); }
+				for (const contour of contours(part, depth + 1))
+					out.push(contour.map(([x, y, on]) => [a * x + c * y + (xy ? dx : 0), b * x + d * y + (xy ? dy : 0), on]));
+			}
+			return out;
+		}
+		const ends = [];
+		for (let i = 0; i < total; i++, at += 2) ends.push(glyf.getUint16(at));
+		at += 2 + glyf.getUint16(at);
+		const points = total ? ends[total - 1] + 1 : 0, flags = [];
+		while (flags.length < points) {
+			const flag = glyf.getUint8(at++);
+			flags.push(flag);
+			if (flag & 8) for (let n = glyf.getUint8(at++); n > 0; n--) flags.push(flag);
+		}
+		const axis = (short, same) => {
+			let value = 0;
+			return flags.map(flag => {
+				if (flag & short) value += glyf.getUint8(at++) * (flag & same ? 1 : -1);
+				else if (!(flag & same)) { value += glyf.getInt16(at); at += 2; }
+				return value;
+			});
+		};
+		const xs = axis(2, 16), ys = axis(4, 32);
+		let first = 0;
+		return ends.map(end => {
+			const contour = [];
+			for (; first <= end; first++) contour.push([xs[first], ys[first], flags[first] & 1]);
+			return contour;
+		});
+	}
+	const number = value => Math.round(value * 10) / 10;
+	function path(glyph) {
+		if (!cache.has(glyph)) {
+			let out = '';
+			for (const contour of contours(glyph)) {
+				if (contour.length < 2) continue;
+				const middle = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, 1];
+				const from = contour.findIndex(point => point[2]);
+				const ring = from < 0 ? contour : contour.slice(from).concat(contour.slice(0, from));
+				const start = from < 0 ? middle(ring[0], ring.at(-1)) : ring[0];
+				const rest = from < 0 ? ring : ring.slice(1);
+				out += 'M' + number(start[0]) + ' ' + number(start[1]);
+				let control = null;
+				for (const point of [...rest, start]) {
+					if (point[2]) {
+						out += control ? 'Q' + number(control[0]) + ' ' + number(control[1]) + ' ' + number(point[0]) + ' ' + number(point[1]) : 'L' + number(point[0]) + ' ' + number(point[1]);
+						control = null;
+					} else {
+						if (control) { const on = middle(control, point); out += 'Q' + number(control[0]) + ' ' + number(control[1]) + ' ' + number(on[0]) + ' ' + number(on[1]); }
+						control = point;
+					}
+				}
+				out += 'Z';
+			}
+			cache.set(glyph, out);
+		}
+		return cache.get(glyph);
+	}
+	return Object.freeze({
+		units, ascent: hhea.getInt16(4) / units, descent: -hhea.getInt16(6) / units,
+		glyph(character) {
+			const id = map.glyph(character.codePointAt(0));
+			return id ? {advance: hmtx.getUint16(Math.min(id, metrics - 1) * 4) / units, path: () => path(id)} : null;
+		},
+	});
+}
+
+const facePath = (font, bold) => font.faces[bold && font.faces[1] ? 1 : 0].path;
+export function houseLoaded(key, bold) {
+	const font = houseFont(key);
+	return font ? held.has(facePath(font, bold)) : false;
+}
+export function houseFace(key, bold) {
+	const font = houseFont(key);
+	if (!font) return null;
+	const path = facePath(font, bold), letters = kept.get(path);
+	return held.get(path) || (letters ? Object.freeze({units: font.units, ascent: font.ascent, descent: font.descent,
+		glyph: character => letters.get(character.codePointAt(0)) || null}) : null);
+}
+export function keepHouseGlyph(key, bold, point, advance, outline) {
+	const font = houseFont(key);
+	if (!font || !(advance >= 0 && advance <= 8) || !/^[MLQZ0-9 .-]{0,16000}$/.test(outline)) return false;
+	const path = facePath(font, bold);
+	if (!kept.has(path)) kept.set(path, new Map());
+	const letters = kept.get(path);
+	if (!letters.has(point)) letters.set(point, Object.freeze({advance, path: () => outline}));
+	return true;
+}
+
+export function loadHouse(key, bold, read) {
+	const font = houseFont(key);
+	if (!font) return Promise.resolve(null);
+	const path = facePath(font, bold);
+	if (held.has(path)) return Promise.resolve(held.get(path));
+	if (!loading.has(path)) {
+		const pending = Promise.resolve(read(path)).then(readHouseFace).then(face => {
+			held.set(path, face);
+			return face;
+		});
+		loading.set(path, pending);
+		pending.catch(() => loading.delete(path));
+	}
+	return loading.get(path);
+}

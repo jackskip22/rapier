@@ -32,8 +32,8 @@ function escapeXml(value) {
 
 function unescapeXml(value) {
 	return String(value ?? '').replace(/&(?:#(\d+)|#x([0-9a-fA-F]+)|(amp|lt|gt|quot|apos));/g, (_, dec, hex, named) => {
-		if (dec) return String.fromCodePoint(Number(dec));
-		if (hex) return String.fromCodePoint(parseInt(hex, 16));
+		const point = dec ? Number(dec) : hex ? parseInt(hex, 16) : -1;
+		if (point >= 0) return point <= 0x10ffff ? String.fromCodePoint(point) : _;
 		return {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'"}[named] || '';
 	});
 }
@@ -280,6 +280,26 @@ export function markdownHasEmptySignatureBox(source) {
 	}
 	if (!text.includes('data:image/svg+xml')) return false;
 	return findMarkdownSignatureBoxes(text).some(entry => !entry.box.signed);
+}
+
+export function carriesSignature(source) {
+	const raw = String(source || ''), text = /&(?:#|amp|lt|gt|quot|apos|nbsp)/.test(raw) ? raw + '\n' + unescapeXml(raw) : raw;
+	if (!/rapier-signature|data:image\/svg\+xml/i.test(text)) return false;
+	const boxes = part => [...part.matchAll(/<metadata id="rapier-signature">[\s\S]*?<\/metadata>/g)].map(([row]) => readSignatureSVG(row)).filter(Boolean);
+	const signed = svg => { const held = boxes(svg); return held.some(box => box.signed) || held.length > 0 && /<(?:path|poly\w+|image|use|svg|foreignObject)\b|data-signature-ink/i.test(svg.slice(svg.indexOf('<svg') + 4)); };
+	if (boxes(text).some(box => box.signed)) return true;
+	for (const [svg] of text.matchAll(/<svg\b[\s\S]*?<\/svg>/gi)) if (signed(svg)) return true;
+	const urls = new Set();
+	try { for (const asset of documentAssets(raw).assets.values()) urls.add(asset.url); } catch (_) {}
+	for (const match of text.matchAll(/(["']?)(data:image\/svg\+xml(?:;base64,[\w+/=]*|,[^\s"'<>]*))/gi)) {
+		const until = match[1] ? text.indexOf(match[1], match.index + 1) : -1;
+		urls.add(until < 0 ? match[2] : text.slice(match.index + 1, until).replace(/\s+/g, ''));
+	}
+	for (const url of urls) {
+		if (!svgDataPrefix(url, 3200).includes('<metadata id="rapier-signature">')) continue;
+		try { if (signed(decoder.decode(decodeDataImageBytes(url).bytes))) return true; } catch (_) { return true; }
+	}
+	try { return fencedBlocks(raw).some(block => normalizeSignatureFence(block)?.signed === true); } catch (_) { return false; }
 }
 
 export async function addMarkdownSignatureBox(source, spec = {}, {atOffset = null} = {}) {

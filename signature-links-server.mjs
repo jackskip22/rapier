@@ -254,7 +254,7 @@ export async function receiveSignatureLinks(request, env, ctx) {
 					return jsonReply({error: 'invalid_ciphertext', message: 'Invalid encrypted signature.'}, 400);
 				}
 				const row = await db.prepare(
-					'SELECT expires_at, signature_blob FROM signature_links WHERE id = ?'
+					'SELECT expires_at, signed_at, signature_blob FROM signature_links WHERE id = ?'
 				).bind(id).first();
 				if (!row) {
 					return jsonReply({error: 'not_found', message: 'Signing link expired or was deleted.'}, 404);
@@ -264,6 +264,7 @@ export async function receiveSignatureLinks(request, env, ctx) {
 					return jsonReply({error: 'expired', message: 'Signing link expired.'}, 410);
 				}
 				if (row.signature_blob !== null && row.signature_blob !== undefined) {
+					if (row.signature_blob === body.ciphertext) return jsonReply({ok: true, status: 'Signed', signedAt: new Date(Number(row.signed_at)).toISOString()}, 200);
 					return jsonReply({error: 'already_signed', message: 'This document has already been signed.'}, 409);
 				}
 				const updated = await db.prepare(

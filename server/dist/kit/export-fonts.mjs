@@ -188,7 +188,7 @@ function unicodeIncludes(face, character) {
   return false;
 }
 
-function fontSource(bytes) {
+export function fontSource(bytes) {
   const signature = String.fromCharCode(...bytes.subarray(0, 4));
   const format = signature === 'wOFF' ? 'woff' : signature === 'wOF2' ? 'woff2' : signature === 'OTTO' ? 'opentype' : 'truetype';
   const mime = {woff: 'woff', woff2: 'woff2', opentype: 'otf', truetype: 'ttf'}[format];
@@ -479,7 +479,7 @@ export async function requireDocumentFonts(source, {parser, index, root, setting
   for (const family of used) {
     const assets = index.assets.filter(asset => asset.family.toLowerCase() === family);
     if (!assets.length) {
-      const factory = family === 'geist' || family === 'geist mono';
+      const factory = family === 'geist' || family === 'geist mono' || family === 'kimm' || family === '851 gothic cut' || family === 'm plus u';
       const declared = Object.entries(index.references).some(([label, definition]) => {
         if (!label.startsWith('FONT:')) return false;
         if (label === 'FONT:' + family.toUpperCase() || label.startsWith('FONT:' + family.toUpperCase() + '/')) return true;

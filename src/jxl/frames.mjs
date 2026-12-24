@@ -107,6 +107,7 @@ export function videoPlan(width, height, seconds, {fps = FPS, longSide = LONG_SI
 }
 
 const once = (target, name, signal) => new Promise((resolve, reject) => {
+	if (signal?.aborted) return reject(stopped());
 	const done = event => { target.removeEventListener(name, done); target.removeEventListener('error', failed); signal?.removeEventListener('abort', aborted); resolve(event); };
 	const failed = () => { target.removeEventListener(name, done); signal?.removeEventListener('abort', aborted); reject(playbackFailure('This browser cannot play this video.')); };
 	const aborted = () => { target.removeEventListener(name, done); target.removeEventListener('error', failed); reject(stopped()); };
@@ -141,6 +142,7 @@ export async function readVideo(file, {signal, say = () => {}, progress = () => 
 }
 
 async function readVideoElement(file, {signal, say, progress, start, end, fps, longSide, width = 0, height = 0, box = null, budget}) {
+	if (signal?.aborted) throw stopped();
 	const video = document.createElement('video'), url = URL.createObjectURL(file), bitmaps = [];
 	video.muted = true; video.playsInline = true; video.preload = 'auto'; video.disablePictureInPicture = true;
 	video.setAttribute('aria-hidden', 'true');
@@ -179,6 +181,7 @@ async function readVideoElement(file, {signal, say, progress, start, end, fps, l
 				video.currentTime = from; await once(video, 'seeked', signal);
 			}
 		}
+		if (signal?.aborted) throw stopped();
 		times.push(from); next = from + step; attempts = 0; dropped = droppedNow();
 		await new Promise((resolve, reject) => {
 			const end = () => { if (finished) return; finished = true; video.pause(); signal?.removeEventListener('abort', aborted); video.removeEventListener('ended', ended); video.removeEventListener('error', failed); };

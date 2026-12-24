@@ -1,0 +1,8 @@
+[lang=ko]{--font-sans:'Geist','Rapier Korean',system-ui,sans-serif;--font-mono:'Geist','Rapier Korean',system-ui,sans-serif;--track-caps-ui:0;font-family:var(--font-sans);word-break:keep-all;overflow-wrap:break-word;line-break:strict}
+[lang=ko] :is(button,input,textarea,p,li){word-break:keep-all}
+[lang=ko] [data-own-font]{font-family:'Geist',system-ui,sans-serif}
+@font-face{font-family:'Rapier Korean Headline';font-weight:900;size-adjust:85%;src:url(headline-900.woff2)}
+@font-face{font-family:'Rapier Korean Headline';font-weight:200;size-adjust:85%;src:url(headline-200.woff2)}
+[lang=ko] .rapier-jxl-tabs .rapier-jxl-tabs__tab{font-family:'Rapier Korean Headline',var(--font-sans);font-weight:200;letter-spacing:-.038em}
+[lang=ko] .rapier-jxl-tabs .rapier-jxl-tabs__tab[aria-selected=true]{font-weight:900}
+.rapier-jxl-view--alone[lang=ko] .rapier-jxl-tabs:has([data-tab="web"]) .rapier-jxl-tabs__tab{font-size:calc(100cqi/16.15)}

@@ -154,6 +154,7 @@ const _rapierEmbeddedImages = (() => {
         const record = operation === 'variants' ? value?.[0] : value;
         if (!(record?.bytes instanceof Uint8Array)) throw Object.assign(new Error(record?.reason?.message || 'No JPEG XL output'), {code: record?.reason?.code || 'JXL_TARGET'});
         if (operation === 'fit' || operation === 'variants') record.bytes.fidelity = record.fidelity;
+        if (record.kept) record.bytes.kept = record.kept;
         return record.bytes;
       } catch (error) {
         if (error?.code === 'JXL_CLOSED') throw cancelled();
@@ -184,7 +185,36 @@ const _rapierEmbeddedImages = (() => {
     signal?.throwIfAborted();
     return module.read(bytes, options);
   }
-  function codec(operation, input, options = {}, work = {}) {
+  async function codec(operation, input, options = {}, work = {}) {
+    const output = operation === 'variants' ? options.outputs?.[0] : operation === 'encode' && !Array.isArray(input?.frames) ? options : null;
+    const asked = output?.fidelity?.quality;
+    let quality = asked;
+    if (!(asked < 100) || output.maxBytes) return make(operation, input, options, work);
+    let last = null;
+    for (let finer = work;; finer = {...work, progress: undefined}) {
+      let made;
+      try { made = await make(operation, input, options, finer); }
+      catch (error) { if (!last || work.signal?.aborted || error?.code === 'IMAGE_CANCELLED' || error?.name === 'AbortError') throw error; return last; }
+      if (finer !== work) made.fidelity = quality ? {quality} : 'exact';
+      if (made.kept !== 'lossy' || await colorsKept(input, made, asked, work)) return made;
+      if (work.carried) return Object.assign(made, {moved: true});
+      last = made;
+      quality = quality < 90 ? 90 : quality < 95 ? 95 : undefined;
+      const fidelity = quality ? {quality} : 'exact';
+      options = operation === 'variants' ? {...options, outputs: [{...output, fidelity}]} : {...options, fidelity};
+    }
+  }
+  async function colorsKept(input, bytes, quality, {signal, optional}) {
+    try {
+      const shown = await moduleJob('rapier-jxl/decode', 'decode', bytes, {format: 'uint8', maxPixels: 268435456}, {signal, optional}, true);
+      return globalThis.RapierSameColor.keptColors(input, shown, quality) !== false;
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error?.name === 'AbortError') throw error;
+      return true;
+    }
+  }
+  function make(operation, input, options, work) {
     if (operation === 'encode' && Array.isArray(input?.frames)) return moduleJob('rapier-jxl/animation', 'encode', input, options, work);
     if (options?.effort === 10 && (operation === 'encode' || operation === 'recompress'))
       return operation === 'encode' ? moduleJob('rapier-jxl/max', 'encode', input, options, work)

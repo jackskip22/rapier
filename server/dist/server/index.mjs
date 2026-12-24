@@ -98,7 +98,7 @@ export async function createServer(options={}) {
     };
     const environment=scope=>{
       const env={EDITOR_KEY_SECRET:store.credentials.editorKeySecret,UI_ORIGIN:origin,ALLOWED_ORIGINS:origin,LOCAL_EDITOR_PAGE:localDoor,
-        FILE_DOWNLOAD_ORIGINS:'',RETURN_ORIGIN:origin,ASSETS:assetBinding,FEEDBACK_FORWARD:forwardFeedback,...(renderer ? {EXPORT_RENDERER:exportRenderer} : {})};
+        FILE_DOWNLOAD_ORIGINS:'',RETURN_ORIGIN:origin,ASSETS:assetBinding,FEEDBACK_FORWARD:forwardFeedback,...(renderer ? {EXPORT_RENDERER:exportRenderer} : {}),...(scope ? {OWN_SOURCE:true} : {})};
       env.DOCUMENTS=store.binding('document',env,scope);env.BUDGET=store.binding('budget',env);return env;
     };
     const search=new FolderSearch(store,await searchFingerprint());

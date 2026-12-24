@@ -19,7 +19,7 @@
   const SOCKETLESS_SYNC_MS = 2000;
   const LIVE_CHECK_MS = 60000, LIVE_HTTP_MS = 21600000, LIVE_CATCH_UP_MS = 60000, QUIET_DELAYS = [1500, 5000, 15000, 30000, 60000, 120000, 300000];
   const TYPING_CONTEXT_MS = 15000, SETTLED_CONTEXT_MS = 4000;
-  let liveNotice = null, syncedNotice = null, syncWanted = Infinity, catchUpAt = Infinity, lastSyncAt = 0, quietSyncs = 0;
+  let liveNotice = null, syncedNotice = null, syncWanted = Infinity, catchUpAt = Infinity, lastSyncAt = 0, quietSyncs = 0, strangerFor = '';
   let timerAt = Infinity, checkTimer = 0, checkSentAt = 0, liveReady = '';
   let contextSentAt = 0, contextSentBusy = false, contextLeaseMs = 0, httpContextAt = Date.now();
   let unsubscribe, observer, locked = [], status = 'opening', openedLocally = null;
@@ -57,6 +57,7 @@
   const pairedId = window.parent === window && typeof globalThis.RAPIER_PAIRED_DOCUMENT === 'string' &&
     /^w[su]_[A-Za-z0-9_-]{43}$/.test(globalThis.RAPIER_PAIRED_DOCUMENT) ? globalThis.RAPIER_PAIRED_DOCUMENT : null;
   let shareable = '', pairDialog = null, pairEscape = null;
+  let agentsOut = null, agentsShut = false, disconnects = 0;
   let agentAccess = null;
   let strandedDrafts = [];
   const viewed = new Set();
@@ -180,12 +181,12 @@
   async function editorCall(params, timeout = 20000) {
     const transport = editorTransports.get(params.arguments?.document);
     if (!transport) throw new Error('EDITOR_UNBOUND');
-    const response = await fetch(transport.url, {method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeout),
-      headers: {'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + transport.ticket, 'MCP-Protocol-Version': '2025-11-25'},
-      body: JSON.stringify({jsonrpc: '2.0', id: `${nonce}:${++nextId}`, method: 'tools/call', params})});
-    const body = await response.json();
-    if (!response.ok || body.error || !object(body.result)) throw new Error('EDITOR_REQUEST_FAILED');
-    return body.result;
+    const body = JSON.stringify({jsonrpc: '2.0', id: `${nonce}:${++nextId}`, method: 'tools/call', params});
+    const response = await fetch(transport.url, {method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeout), keepalive: leaving && new Blob([body]).size < 60000,
+      headers: {'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + transport.ticket, 'MCP-Protocol-Version': '2025-11-25'}, body});
+    const answer = await response.json();
+    if (!response.ok || answer.error || !object(answer.result)) throw new Error('EDITOR_REQUEST_FAILED');
+    return answer.result;
   }
 
   function editorKeyFor(document) {
@@ -218,6 +219,8 @@
     return current?.active && current.documentId === base?.documentId ? current : null;
   }
 
+  const liveCarries = () => ['live', 'syncing'].includes(joinedLive()?.state);
+
   const LIVE_OFFLINE_MS = 8000, LIVE_RETRY_MS = 60000;
   let liveDownSince = 0, liveRetryAt = 0, freshLive = null, restoredNotice = null;
   let documentForgotten = null;
@@ -229,6 +232,28 @@
     if (ledger?.head.revision === base.revision) heldLedger = {base, ledger};
   }
 
+  async function liveSessions() {
+    const name = (globalThis.RapierStorage?.scope || location.pathname) + ':live';
+    if (!(await indexedDB.databases?.())?.some(each => each.name === name)) return {name, rows: []};
+    const database = await new Promise(resolve => { const at = indexedDB.open(name); at.onsuccess = () => resolve(at.result); at.onerror = () => resolve(null); });
+    if (!database) throw new Error('live_store_failed');
+    const rows = await new Promise((resolve, reject) => {
+      const store = database.transaction('sessions').objectStore('sessions'), keys = store.getAllKeys(), all = store.getAll();
+      all.onsuccess = () => resolve(keys.result.map((key, at) => [key, all.result[at]])); all.onerror = () => reject(all.error);
+    }).finally(() => database.close());
+    return {name, rows};
+  }
+  const savedAhead = async value => Math.max(0, ...(await liveSessions()).rows.filter(([, session]) => session?.documentId === value.documentId && !session.private &&
+    session.gen > value.revision && session.text !== value.text).map(([, session]) => session.gen));
+  async function liveBrings(generation) {
+    await joinLive().catch(failed);
+    for (let tries = 0; tries < 100 && !closed; tries++) {
+      const live = joinedLive();
+      if (live && live.gen >= generation && live.state !== 'connecting') return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  }
+  let owesHere = false;
   async function joinLive() {
     const link = liveBindings.get(token);
     if (!link || !base || flight || Date.now() < liveRetryAt || globalThis.RapierWorkerExecution.workerStartupRefused('rapier-live')) return false;
@@ -244,7 +269,7 @@
     const held = heldLedger?.base === base ? heldLedger.ledger : null;
     if (fresh && !held) return false;
     liveJoinAt = Date.now();
-    liveJoin = window.Rapier.live.join({...link, documentId, filename: base.filename, view: true, ...(fresh ? {fresh: true} : {}),
+    liveJoin = window.Rapier.live.join({...link, documentId, filename: base.filename, view: true, ...(fresh ? {fresh: true, ...(owesHere ? {keepOld: true} : {})} : {}),
       baseline: {documentId, gen: base.revision, source: base.text, ...(held ? {ledger: held} : {})}}).then(value =>
       value?.documentId === documentId && base?.documentId === documentId).then(joined => {
       if (joined && fresh && freshLive === documentId) freshLive = null;
@@ -275,6 +300,7 @@
     const own = globalThis.RapierAgentCatalog?.getTool?.(name)?.visibility?.includes('app') ||
       (human && (['comments.write', 'comments.read', 'document.read'].includes(name) || name === 'comparison.present' && args?.action === 'close'));
     const editorKey = own ? (name === 'document.export_ack' && exportKey ? exportKey : editorKeyFor(args?.document)) : '';
+    const asked = disconnects;
     const run = async () => {
       const visual = name === 'document.visual_ack' ? globalThis.RapierAgentVisual.visualAcknowledgement(args) : null;
       const wire = visual?.arguments || args;
@@ -287,6 +313,10 @@
       }
       const result = own && !pairedId ? await editorCall(params, timeout) : await request('tools/call', params, timeout);
       rememberEditorKey(result, args?.document);
+      if (pairedId && !result?.isError && asked === disconnects && Object.hasOwn(metadata(result), 'agentsOut')) {
+        agentsOut = metadata(result).agentsOut; agentsShut = metadata(result).live?.stopped === true;
+        if (agentAccess === null) withheld = typeof agentsOut === 'string';
+      }
       if (name !== 'document.pair_pending' && name !== 'document.pair_confirm') notePairing(result);
       return result;
     };
@@ -351,10 +381,9 @@
     } else if (value === 'offline') {
       cancelEditorRequests('editor_unavailable', {waitingOnly: true});
     }
-    if (value === 'ready') { void explainImageSupport(); keepPairedCopy(); void keepViewCopy(); }
-    if (['unpaired', 'expired'].includes(value)) dropPairedCopy();
+    if (value === 'ready') { void explainImageSupport(); keepPairedCopy(); }
     if (!notice) return;
-    const strandedText = strandedDrafts.length === 1 ? 'A draft from a document you switched away from is unsaved'
+    const strandedText = strandedDrafts.some(draft => draft.key) ? 'This update needs attention' : strandedDrafts.length === 1 ? 'A draft from a document you switched away from is unsaved'
       : strandedDrafts.length > 1 ? `${strandedDrafts.length} drafts from documents you switched away from are unsaved` : '';
     const fileIssue = activeFile()?.issue;
     const fileText = {
@@ -917,15 +946,21 @@
   }
 
   async function modelText(value) {
-    if (!value) return value;
-    const saved = base ? librarySaved.get(base.documentId) : null;
-    if (saved) value = {...value, file: {file_id: saved.fileId, file_name: saved.fileName, revision: saved.revision}};
+    if (!value || withheld) return value;
+    value = withFile(value);
     if (!modelTextFor.has(token)) return value;
     let local = null;
     try { local = await host.snapshot(); } catch (_) {}
     if (typeof local?.text !== 'string' || local.documentId !== base?.documentId) return value;
-    const cut = local.text.length > MODEL_TEXT_CHARS;
-    return {...value, text: cut ? local.text.slice(0, MODEL_TEXT_CHARS) : local.text, chars: local.text.length, ...(cut ? {truncated: true} : {})};
+    return withText(value, local.text);
+  }
+  function withFile(value) {
+    const saved = base ? librarySaved.get(base.documentId) : null;
+    return saved ? {...value, file: {file_id: saved.fileId, file_name: saved.fileName, revision: saved.revision}} : value;
+  }
+  function withText(value, text) {
+    const cut = text.length > MODEL_TEXT_CHARS;
+    return {...value, text: cut ? text.slice(0, MODEL_TEXT_CHARS) : text, chars: text.length, ...(cut ? {truncated: true} : {})};
   }
 
   function libraryLine(value) {
@@ -962,6 +997,31 @@
     libraryTimer = setTimeout(() => { libraryTimer = 0; void saveToLibrary(true).then(() => publishModelContext()); }, Math.max(0, last.at + LIBRARY_EDIT_MS - Date.now()));
   }
 
+  const contextMessage = value => ({structuredContent: {rapier: value}, content: [{type: 'text',
+    text: value.file ? libraryLine(value) : value.text !== undefined ? (value.truncated
+      ? 'The person\'s view of the Rapier document. text holds the first ' + value.text.length + ' of its ' + value.chars + ' characters: if open {document} cannot show it on this device, call open {text, filename} with text and filename, and say the document continues from its first ' + value.text.length + ' characters while the full text stays on the first device until it comes back.'
+      : 'The person\'s view of the Rapier document. text holds their words: if open {document} cannot show it on this device, call open {text, filename} with text and filename to continue it.') :
+      value.dirty ? 'The person has unsaved edits; edit after they sync.' :
+      'The person\'s view of the Rapier document; selection is a source range. Use read for current text and its revision before editing.',
+    _meta: {'openai/title': value.filename ? 'Rapier: ' + value.filename : 'Rapier document'}}]});
+  function tellLastWords() {
+    if (!initialized || closed || switching || !modelAvailable || !base || composing || withheld || !modelTextFor.has(token) || !_rapierSettlePendingDocumentChange() ||
+        String(rapier.identity.authority) !== base.documentId) return;
+    const value = withText(withFile(modelContext()), _rapierSourceText()), signature = JSON.stringify(value);
+    if (signature === modelSent) return;
+    modelSent = signature;
+    void request('ui/update-model-context', contextMessage(value), 5000).catch(() => {});
+  }
+  let leaving = false;
+  function sendLastWords() {
+    if (pairedId || !initialized || closed || switching || !base || composing || liveCarries() || !editorTransports.has(token)) return;
+    try {
+      const local = host.settled(), acts = local?.documentId === base.documentId ? localSuffix(local, base).slice(0, 1024) : [];
+      if (!acts.length) return;
+      leaving = true;
+      void call('document.commit', {document: token, expectedRevision: base.revision, ...replayLocalActs(base, acts), acts, commitId: crypto.randomUUID()}).catch(() => {});
+    } catch (_) {} finally { leaving = false; }
+  }
   async function publishModelContext() {
     if (!initialized || closed || switching || !modelAvailable || !base) return;
     if (modelFlight) { modelQueued = true; return modelFlight; }
@@ -970,13 +1030,7 @@
     if (!initialized || closed || switching || !modelAvailable || !base) return;
     if (signature === modelSent) return;
     modelQueued = false;
-    modelFlight = request('ui/update-model-context', {structuredContent: {rapier: value}, content: [{type: 'text',
-      text: value.file ? libraryLine(value) : value.text !== undefined ? (value.truncated
-        ? 'The person\'s view of the Rapier document. text holds the first ' + value.text.length + ' of its ' + value.chars + ' characters: if open {document} cannot show it on this device, call open {text, filename} with text and filename, and say the document continues from its first ' + value.text.length + ' characters while the full text stays on the first device until it comes back.'
-        : 'The person\'s view of the Rapier document. text holds their words: if open {document} cannot show it on this device, call open {text, filename} with text and filename to continue it.') :
-        value.dirty ? 'The person has unsaved edits; edit after they sync.' :
-        'The person\'s view of the Rapier document; selection is a source range. Use read for current text and its revision before editing.',
-      _meta: {'openai/title': value.filename ? 'Rapier: ' + value.filename : 'Rapier document'}}]}, 5000)
+    modelFlight = request('ui/update-model-context', contextMessage(value), 5000)
       .then(() => { modelSent = signature; modelFailures = 0; })
       .catch(error => { if (error?.code === -32601 || ++modelFailures >= 3) modelAvailable = false; })
       .finally(() => { modelFlight = null; if (modelQueued) void publishModelContext(); });
@@ -1494,7 +1548,7 @@
   }
 
   function quietDelay(live, now) {
-    if (live) return Math.max(0, Math.min(syncWanted, catchUpAt, lastSyncAt + LIVE_HTTP_MS) - now);
+    if (live) return Math.max(0, Math.min(syncWanted, catchUpAt, lastSyncAt + (pairedId && withheld && joinedLive()?.custody ? 2000 : LIVE_HTTP_MS)) - now);
     const slow = QUIET_DELAYS[Math.min(quietSyncs, QUIET_DELAYS.length - 1)];
     return pairedId ? Math.min(slow, socketlessDelay()) : slow;
   }
@@ -1608,7 +1662,8 @@
     });
   }
   let lineSeen = null;
-  const keepPairedCopy = () => { void keepCopy(base); };
+  const seenLine = copy => lineSeen?.documentId === copy.documentId ? lineSeen.line : undefined;
+  const keepPairedCopy = () => { void (pairedId ? keepCopy(base) : keepViewCopy()); };
   let liveKept = '', liveKeeping = 0;
   function keepLiveCopy() {
     const live = pairedId ? joinedLive() : null;
@@ -1630,6 +1685,7 @@
   let identityAsk = null, identityAskedAt = 0;
   const identityKnown = () => object(pairedIdentity) && !pairedIdentity.empty;
   const taken = new Set();
+  const onDevice = new Set();
   const noteTaken = ids => { for (const id of ids || []) if (typeof id === 'string') { taken.delete(id); taken.add(id); } while (taken.size > 200) taken.delete(taken.values().next().value); };
   let keptLater = null;
   async function keepCopy(value) {
@@ -1640,7 +1696,76 @@
     const row = {documentId: value.documentId, revision: value.revision, filename: value.filename || base.filename, docKind: value.docKind || base.docKind,
       text: value.text, taken: (noteTaken(value.taken || (value.journal || []).map(actId)), [...taken]), ...(line ? {line} : {})};
     if (!identityKnown()) await learnIdentity();
-    return identityKnown() ? pairedCopies('readwrite', store => store.put({...row, identity: pairedIdentity}, pairedId)) : null;
+    if (!identityKnown()) return null;
+    const heard = [...value.taken || (value.journal || []).map(actId)];
+    let beside = false;
+    const kept = await pairedCopies('readwrite', store => {
+      const at = store.get(pairedId), put = {result: null};
+      at.onsuccess = () => {
+        const last = at.result, here = last?.documentId === row.documentId;
+        if (here && (value === base || last.page !== typedKey) && typeof last.text === 'string' && last.own !== false && !(last.newest && heard.includes(last.newest)) &&
+            !holdsAllWords(row.text, last.text) && !grewFrom(value, last.text)) { putAside(store, last); beside = true; }
+        store.put({...row, own: typedHere || here && last.own !== false, newest: heard.at(-1), page: typedKey, identity: pairedIdentity, keptAt: Date.now()}, pairedId);
+        put.result = pairedId;
+      };
+      return put;
+    });
+    if (beside || strandedDrafts.some(draft => draft.key)) void offerAside();
+    if (kept !== null) for (const id of row.taken) onDevice.add(id);
+    return kept;
+  }
+  let typedHere = false;
+  function holdsAllWords(text, copy) {
+    const wordsOf = value => value.match(/\S+/g) || [], lines = text.split('\n').map(wordsOf);
+    let line = 0;
+    return copy.split('\n').map(wordsOf).every(words => {
+      if (!words.length) return true;
+      while (line < lines.length) {
+        let at = 0;
+        for (const word of lines[line++]) if (word === words[at]) at++;
+        if (at === words.length) return true;
+      }
+      return false;
+    });
+  }
+  function grewFrom(value, text) {
+    let at = value.text;
+    for (const act of (value.journal || []).slice(-200).reverse()) {
+      if (at === text) return true;
+      at = act.splices ? RapierLedger._rapierTransformSplices(at, act.splices, true) : null;
+      if (at === null) return false;
+    }
+    return at === text;
+  }
+  const ASIDE_MS = 30 * 86400000, asidePrefix = () => 'kept:aside:' + wordsOwner + ':';
+  const asideKey = text => asidePrefix() + RapierLedger.textRoot(text);
+  const putAside = (store, {documentId, filename, docKind, text}) => {
+    const key = asideKey(text), at = store.get(key);
+    at.onsuccess = () => { if (!at.result) store.put({documentId, filename, docKind, text, aside: true, keptAt: Date.now()}, key); };
+    return at;
+  };
+  async function keepAside(row) {
+    await pairedCopies('readwrite', store => putAside(store, row));
+    if (!object(await pairedCopies('readonly', store => store.get(asideKey(row.text))))) return false;
+    void offerAside();
+    return true;
+  }
+  async function offerAside() {
+    const rows = wordsOwner ? await pairedCopies('readonly', store => store.getAll(IDBKeyRange.bound(asidePrefix(), asidePrefix() + '\uffff'))) : null;
+    if (closed || !base || !rows) return;
+    const left = [];
+    for (const row of rows) {
+      if (row.keptAt < Date.now() - ASIDE_MS || !row.taken && row.documentId === base.documentId && holdsAllWords(base.text, row.text))
+        await pairedCopies('readwrite', store => store.delete(asideKey(row.text)));
+      else if (!row.taken && row.documentId === base.documentId) left.push(row);
+    }
+    const before = strandedDrafts.filter(draft => draft.key);
+    const gone = before.filter(draft => !rows.some(row => asideKey(row.text) === draft.key) && !holdsAllWords(base.text, draft.text));
+    const now = gone.concat(left.filter((row, at) => !left.some((other, index) => index !== at && holdsAllWords(other.text, row.text) && (index < at || !holdsAllWords(row.text, other.text))))
+      .map(row => before.find(draft => draft.key === asideKey(row.text)) || {text: row.text, filename: row.filename, docKind: row.docKind, delivered: false, key: asideKey(row.text)}));
+    if (now.length === before.length && now.every(draft => before.includes(draft))) return;
+    strandedDrafts = [...strandedDrafts.filter(draft => !draft.key), ...now];
+    setStatus(status);
   }
   function learnIdentity() {
     if (identityAsk || Date.now() - identityAskedAt < 10000) return identityAsk;
@@ -1652,9 +1777,23 @@
       if (object(known) && !known.empty && !identityKnown()) pairedIdentity = known;
     })().finally(() => { identityAsk = null; });
   }
-  const dropPairedCopy = () => { if (pairedId) void pairedCopies('readwrite', store => store.delete(IDBKeyRange.bound(pairedId, pairedId + ':\uffff'))); };
+  async function clearOld() {
+    const old = Date.now() - ASIDE_MS, open = ((await navigator.locks?.query())?.held || []).map(lock => lock.name + ':'), left = key => !open.some(name => name.startsWith('rapier-typed:' + key + ':'));
+    await pairedCopies('readwrite', store => {
+      const each = store.openCursor();
+      each.onsuccess = () => {
+        const at = each.result, row = at?.value;
+        if (!at) return;
+        if (row?.keptAt < old && left(at.key)) at.delete();
+        else if (object(row) && (!Number.isFinite(row.keptAt) || row.keptAt < old)) at.update({...row, keptAt: Date.now()});
+        at.continue();
+      };
+      return each;
+    });
+    try { for (const name of Object.keys(localStorage)) if (name.startsWith(LEFT) && left(name.slice(LEFT.length)) && JSON.parse(localStorage.getItem(name))?.at < old) localStorage.removeItem(name); } catch (_) {}
+  }
 
-  const typedKey = pairedId ? pairedId + ':' + crypto.randomUUID() : '';
+  let wordsOwner = pairedId || '', typedKey = pairedId ? pairedId + ':' + crypto.randomUUID() : '';
   let typedTimer = 0, typedStore = null, typedHeld = '';
   const openTyped = () => new Promise(resolve => {
     const open = indexedDB.open('rapier-paired-copy', 1);
@@ -1663,54 +1802,97 @@
     open.onsuccess = () => { typedStore = open.result; typedStore.onclose = typedStore.onversionchange = () => { typedStore?.close(); typedStore = null; }; resolve(); };
   });
   function noteTyped() {
-    if (typedKey && base && !typedTimer) typedTimer = setTimeout(keepTyped, 300);
+    typedHere = true;
+    if (typedKey && base && !typedTimer) typedTimer = setTimeout(() => keepTyped(), 300);
   }
-  function keepTyped() {
+  const LEFT = 'rapier:typed:', LEFT_CHARS = 65536;
+  const throughActs = (text, acts, back) => (back ? acts.toReversed() : acts).reduce((now, act) => now === null ? null : RapierLedger._rapierTransformSplices(now, act.splices, back), text);
+  let storedActs = [], leftRow = false, leftMoved = null, leftCopy = null;
+  const leftKeys = () => { try { return Object.keys(localStorage).filter(name => name.startsWith(LEFT + wordsOwner + ':')).map(name => name.slice(LEFT.length)); } catch (_) { return []; } };
+  function leaveRow({text, ...row}) {
+    let at = 0;
+    while (at < row.acts.length && JSON.stringify(row.acts[at]) === storedActs[at]) at++;
+    const acts = row.acts.slice(at), before = throughActs(text, acts, true);
+    if (!acts.length || before === null) return;
+    const value = JSON.stringify({...row, acts, before: RapierLedger.textRoot(before), at: Date.now()});
+    if (value.length > LEFT_CHARS) return;
+    try { localStorage.setItem(LEFT + typedKey, value); leftRow = true; } catch (_) {}
+  }
+  async function takeLeft(key) {
+    try {
+      const {before, at: _at, ...left} = JSON.parse(localStorage.getItem(LEFT + key)) || {};
+      if (!before) return;
+      const row = await pairedCopies('readonly', store => store.get(key)), copy = await pairedCopies('readonly', store => store.get(wordsOwner));
+      let made = null;
+      for (let k = row?.acts?.length ?? -1, text = row?.text; k >= 0 && typeof text === 'string' && !made; text = k ? throughActs(text, [row.acts[k - 1]], true) : null, k--)
+        if (RapierLedger.textRoot(text) === before) made = {acts: [...row.acts.slice(0, k), ...left.acts], text: throughActs(text, left.acts)};
+      for (const {text} of [copy, leftCopy].filter(object)) if (!made && typeof text === 'string' && RapierLedger.textRoot(text) === before) made = {acts: left.acts, text: throughActs(text, left.acts)};
+      const words = left.acts.flatMap(act => act.splices).map(({inserted}) => inserted).join('').trim();
+      if (typeof made?.text === 'string' ? await pairedCopies('readwrite', store => store.put({...left, ...made}, key)) !== null
+        : !words || await keepAside({documentId: left.documentId, filename: left.filename, docKind: left.docKind, text: words})) localStorage.removeItem(LEFT + key);
+    } catch (_) {}
+  }
+  const moveLeft = () => leftMoved ||= (async () => {
+    const keys = leftKeys();
+    if (keys.length) leftCopy = await pairedCopies('readonly', store => store.get(wordsOwner));
+    for (const key of keys) if (key !== typedKey) await navigator.locks?.request('rapier-typed:' + key, {ifAvailable: true}, lock => lock ? takeLeft(key) : null);
+  })();
+  function keepTyped(leaving = false) {
     clearTimeout(typedTimer); typedTimer = 0;
     if (!typedKey || !base) return;
     let again = true;
     try {
       const settled = _rapierSettlePendingDocumentChange();
-      const known = new Set([...taken, ...(base.journal || []).map(actId)]), rows = rapier.undo.ledger.filter(entry => entry.transaction);
-      const acts = rows.slice(rows.findLastIndex(entry => known.has(actId(entry.transaction))) + 1)
+      const known = pairedId ? onDevice : new Set([...taken, ...(base.journal || []).map(actId)]), rows = rapier.undo.ledger.filter(entry => entry.transaction);
+      const acts = (!pairedId && liveCarries() ? [] : rows.slice(rows.findLastIndex(entry => known.has(actId(entry.transaction))) + 1))
         .map(entry => ({id: actId(entry.transaction), splices: (RapierLedger._rapierRecordSplices(entry, rapier.undo.ledger) || []).map(({pos, removed, inserted}) => ({pos, removed, inserted}))}));
       const held = acts.length ? acts.at(-1).id + ':' + acts.length + ':' + rapier.revision.generation : '';
       again = !settled || acts.length > 0;
+      const row = held && {documentId: base.documentId, filename: rapier.document.filename, docKind: rapier.document.docKind, text: _rapierSourceText(), acts, keptAt: Date.now()};
+      if (leftRow) { leftRow = false; localStorage.removeItem(LEFT + typedKey); }
+      if (leaving && row) leaveRow(row);
       if (held !== typedHeld) {
         if (!typedStore) { void openTyped(); again = true; }
         else {
           const change = typedStore.transaction('copies', 'readwrite'), store = change.objectStore('copies');
-          if (held) store.put({documentId: base.documentId, filename: rapier.document.filename, docKind: rapier.document.docKind, text: _rapierSourceText(), acts}, typedKey);
+          if (row) store.put(row, typedKey);
           else store.delete(typedKey);
+          const acts = (row?.acts || []).map(act => JSON.stringify(act));
           change.onabort = () => { typedHeld = ''; };
+          change.oncomplete = () => { storedActs = acts; };
           change.commit?.();
           typedHeld = held;
         }
       }
     } catch (_) { typedStore = null; }
-    if (again) typedTimer = setTimeout(keepTyped, 600);
+    if (again) typedTimer = setTimeout(() => keepTyped(), 600);
   }
+  const brought = new Set();
   async function bringTyped() {
     if (!typedKey || !navigator.locks) return;
     await openTyped();
+    await moveLeft();
     void navigator.locks.request('rapier-typed:' + typedKey, () => new Promise(() => {}));
-    const keys = await pairedCopies('readonly', store => store.getAllKeys(IDBKeyRange.bound(pairedId + ':', pairedId + ':\uffff')));
+    const keys = new Set([...await pairedCopies('readonly', store => store.getAllKeys(IDBKeyRange.bound(wordsOwner + ':', wordsOwner + ':\uffff'))) || [], ...leftKeys()]);
     const bring = async (key, opening) => {
+      await takeLeft(key);
       const row = await pairedCopies('readonly', store => store.get(key));
       if (!object(row) || typeof row.text !== 'string' || !Array.isArray(row.acts)) return true;
       row.refused = 0;
       while (!closed && !await placeTyped(row, opening)) { if (opening) return false; await new Promise(resolve => setTimeout(resolve, 500)); }
       if (closed) return true;
+      for (const {id} of row.acts) brought.add(id);
       keepTyped();
       await pairedCopies('readwrite', store => store.delete(key));
       return true;
     };
-    for (const key of keys || []) if (key !== typedKey) {
+    for (const key of keys) if (key !== typedKey) {
       const name = 'rapier-typed:' + key;
       if (!await navigator.locks.request(name, {ifAvailable: true}, lock => lock ? bring(key, true) : false)) void navigator.locks.request(name, () => bring(key, false));
     }
   }
   async function laterCopy(kept) {
+    await moveLeft();
     const open = new Set((await navigator.locks?.query())?.held.map(lock => lock.name));
     const range = IDBKeyRange.bound(pairedId + ':', pairedId + ':\uffff'), keys = await pairedCopies('readonly', store => store.getAllKeys(range));
     for (const key of keys || []) {
@@ -1729,16 +1911,16 @@
     while (end < before.length - start && end < after.length - start && before.at(-1 - end) === after.at(-1 - end)) end++;
     return {pos: start, removed: before.slice(start, before.length - end), inserted: after.slice(start, after.length - end)};
   };
-  const keepAside = row => _rapierKeepStrandedCustody({state: {text: row.text, filename: row.filename, documentId: row.documentId}});
   async function placeTyped(row, opening) {
     if (!base || flight || switching || restoring && !opening || liveJoin || composing || contextBusy()) return false;
     const live = joinedLive();
     if (live && !(live.ready && live.state === 'live')) return false;
     let local;
     try { local = await host.snapshot(); } catch (_) { return false; }
-    const known = new Set([...taken, ...(base.journal || []).map(actId), ...local.journal.map(actId)]);
+    const known = new Set([...taken, ...brought, ...(base.journal || []).map(actId), ...local.journal.map(actId)]);
     const acts = row.acts.slice(row.acts.findLastIndex(act => known.has(act.id)) + 1);
-    if (!acts.length || local.text === row.text) return true;
+    if (local.text === row.text) return true;
+    if (!acts.length) return holdsAllWords(local.text, row.text) || grewFrom(local, row.text) || await keepAside(row);
     let before = row.text;
     for (const act of acts.slice().reverse()) before = before === null ? null : RapierLedger._rapierTransformSplices(before, act.splices, true);
     let text = null;
@@ -1762,13 +1944,13 @@
     return placed?.ok === true;
   }
   const VIEW_COPY_MS = 30 * 86400000;
-  const viewCopyKey = async () => token ? 'v:' + Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))),
-    byte => byte.toString(16).padStart(2, '0')).join('') : null;
+  const digestOf = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))), byte => byte.toString(16).padStart(2, '0')).join('');
+  const viewCopyKey = async () => token ? 'v:' + await digestOf(token) : null;
   async function keepViewCopy() {
-    if (pairedId || !base || !token || librarySaveFor.has(token)) return;
+    if (pairedId || !base || !token) return;
     const key = await viewCopyKey();
-    if (key) await pairedCopies('readwrite', store => store.put({documentId: base.documentId, revision: base.revision, filename: base.filename,
-      docKind: base.docKind, text: base.text, keptAt: Date.now()}, key));
+    if (key && base) await pairedCopies('readwrite', store => store.put({documentId: base.documentId, revision: base.revision, filename: base.filename,
+      docKind: base.docKind, text: base.text, line: seenLine(base), taken: [...taken, ...(base.journal || []).map(actId)].slice(-1000), keptAt: Date.now()}, key));
   }
   async function keptViewCopy() {
     if (pairedId || !token) return null;
@@ -1777,10 +1959,44 @@
     if (!(copy.keptAt > Date.now() - VIEW_COPY_MS)) { void pairedCopies('readwrite', store => store.delete(key)); return null; }
     return copy;
   }
+  let viewAsked = false;
+  async function viewWords(value) {
+    if (pairedId || base || viewAsked || !token || !value) return false;
+    viewAsked = true;
+    wordsOwner = 'v:' + value.documentId; typedKey = wordsOwner + ':' + crypto.randomUUID();
+    let kept = await keptViewCopy();
+    if (kept?.documentId !== value.documentId) kept = null;
+    const {name, rows} = await liveSessions().catch(() => { owesHere = true; return {rows: []}; });
+    const sessions = rows.filter(([, session]) => session?.documentId === value.documentId && !session.private && typeof session.base === 'string');
+    for (const [, session] of sessions) {
+      const last = kept || value;
+      if (session.gen > last.revision) kept = {documentId: value.documentId, revision: session.gen, filename: session.filename || last.filename, docKind: last.docKind,
+        text: session.base, line: last.line, log: session.log};
+    }
+    if (sessions.some(([, session]) => session.pending?.length)) kept ||= value;
+    if (!(kept?.revision >= value.revision) || !editorKeyFor(token)) return false;
+    for (const id of [...kept.taken || [], ...(kept.log || []).map(row => row.actId)]) brought.add(id);
+    const open = new Set((await navigator.locks?.query())?.held.map(lock => lock.name));
+    const unsent = await pairedCopies('readonly', store => store.getAll(IDBKeyRange.bound(wordsOwner + ':', wordsOwner + ':\uffff')));
+    const written = new Set((unsent || []).flatMap(row => row.acts || []).map(act => act.id));
+    for (const [slot, session] of sessions) if (session.pending?.some(({actId: id}) => !brought.has(id) && !written.has(id)) && !open.has('rapier:live-store:' + JSON.stringify([name, slot])) &&
+        !await owedRow({documentId: kept.documentId, filename: kept.filename, docKind: kept.docKind, text: session.text}, session.base, session.pending)) owesHere = true;
+    freshLive = value.documentId;
+    await restoreCopy(kept).catch(() => {});
+    if (!base) { incoming = {...value, revision: kept.revision, filename: kept.filename, docKind: kept.docKind, text: kept.text, journal: undefined}; restoredFor = null; failures = 0; }
+    return !!base;
+  }
+  async function owedRow(row, at, rows) {
+    const splice = (text, {at: pos, remove, insert}) => text.slice(0, pos) + insert + text.slice(pos + remove);
+    const acts = rows.map(({actId: id, splices}) => {
+      const before = at; at = splices.toReversed().reduce(splice, at);
+      return {id, splices: splices.map(row => ({pos: row.at, removed: before.slice(row.at, row.at + row.remove), inserted: row.insert})).reverse()};
+    });
+    return at === row.text ? await pairedCopies('readwrite', store => store.put({...row, acts}, wordsOwner + ':' + crypto.randomUUID())) !== null : keepAside(row);
+  }
   async function keptPairedCopy() {
     const copy = pairedId ? await pairedCopies('readonly', store => store.get(pairedId)) : null;
     if (!object(copy) || !object(copy.identity) || typeof copy.text !== 'string') return null;
-    if (Number.isSafeInteger(copy.identity.expiresAt) && copy.identity.expiresAt <= Date.now()) { dropPairedCopy(); return null; }
     return copy;
   }
 
@@ -1945,6 +2161,13 @@
       const {resource} = attempt;
       if (closed || closing || epoch !== fileOpenEpoch) return null;
       const committed = hydration.status === 'pending' ? await call('document.commit', attempt.args) : result;
+      if ((committed.structuredContent?.reason || committed.structuredContent?.code) === 'signature_person_only') {
+        hydratedFiles.add(data.document);
+        fileAttempts.delete(data.document);
+        pendingFileResult = null;
+        host.notify('This file is signed. Choose Open file to see it.', 'info');
+        return result;
+      }
       const value = metadata(committed).currentSnapshot || metadata(committed).snapshot;
       if (committed.isError || !snapshot(value) || value.documentId !== initial.documentId) throw new Error('FILE_OPEN_CONFLICT');
       if (closed || closing || epoch !== fileOpenEpoch) return null;
@@ -2181,9 +2404,15 @@
   }
 
   let firstAgentReport = null, heldIncoming = null;
-  async function loadIncoming(force = false, expected = null, immediate = false) {
-    const first = !base && !!pairedId;
-    if (first && incoming) noteTaken((await keptPairedCopy())?.taken);
+  async function loadIncoming(force = false, expected = null, immediate = false, tries = 0) {
+    const first = !base;
+    if (await viewWords(incoming)) return;
+    if (first && pairedId && !tries && incoming) {
+      await moveLeft();
+      const held = (await keptPairedCopy())?.taken;
+      noteTaken(held);
+      for (const id of held || []) onDevice.add(id);
+    }
     const value = incoming, nextVersion = incomingVersion;
     if (!value || (base && (value.revision < base.revision || nextVersion < version))) { incoming = null; return; }
     if (!force && base && (dirty || flight || composing || contextBusy() || (!immediate && editing()))) return;
@@ -2199,6 +2428,7 @@
     if (!base && openedLocally !== null && local.text !== openedLocally && local.text.trim())
       strandedDrafts.push({text: local.text, filename: local.filename, docKind: local.docKind, delivered: false});
     openedLocally = null;
+    const ahead = !base && !pairedId && liveBindings.has(token) ? await savedAhead(value).catch(() => 0) : 0;
     const beforeFirstPaint = !base && typeof viewPlace !== 'undefined' ? viewPlace.prepareRestore(value) : null;
     const result = await host.replaceDocument(value, {
       expectedDocumentId: local.documentId, expectedRevision: local.revision, expectedText: local.text, expectedMetadata: documentMetadata(local),
@@ -2212,6 +2442,7 @@
         keepPairedCopy();
       }
       dirty = !!base && !acknowledged(await host.snapshot());
+      if (!base && incoming === value && result?.outcome === 'conflict' && tries < 3) return loadIncoming(force, null, immediate, tries + 1);
       if (['conflict', 'yielded'].includes(result?.outcome) || result?.reason === 'draw_session_open' || result?.reason === 'drawing_busy') return;
       failures = 5;
       setStatus('blocked');
@@ -2226,11 +2457,12 @@
     if (!dirty) holdBaseLedger();
     if (!dirty && !(await host.acknowledge(base))?.ok) dirty = true;
     presentationBlocked = result.comparison?.ok === false;
+    if (ahead) await liveBrings(ahead);
     unlock();
     const restoredPlace = typeof viewPlace !== 'undefined' ? viewPlace.finishRestore() : false;
     failures = 0;
     setStatus(presentationBlocked ? 'comparison_refused' : 'ready');
-    if (first) await bringTyped().catch(() => {});
+    if (first) { await bringTyped().catch(() => {}); void offerAside(); }
     if (liveBindings.has(token)) void joinLive().catch(failed);
     contextChanged();
     libraryAfterEdit();
@@ -2251,7 +2483,9 @@
     const args = {document: token}, heard = liveNotice, started = Date.now();
     if (base && !force) { args.afterRevision = base.revision; args.afterVersion = version; }
     const saved = base ? librarySaved.get(base.documentId) : null;
-    const result = joinedLive()?.custody && await globalThis.RapierLiveCustody?.sync(args) || await call('document.sync',
+    const own = joinedLive()?.custody && await globalThis.RapierLiveCustody?.sync(args);
+    if (own && pairedId && agentAccess === null && object(own.structuredContent?.agent)) { agentsOut = null; withheld = false; }
+    const result = own || await call('document.sync',
       saved && Number.isSafeInteger(saved.revision) ? {...args, saved: {file_id: saved.fileId, revision: saved.revision}} : args);
     if (!ensureResult(result)) return false;
     lastSyncAt = started;
@@ -2263,6 +2497,9 @@
     const nextVersion = viewVersion(result.structuredContent?.version);
     if (snapshot(value) && nextVersion !== null && (!base || value.documentId === base.documentId)) {
       captureIncoming(result);
+    }
+    else if (base && value?.documentId && value.documentId !== base.documentId && token && editorKeyFor(token) && !restoring && strangerFor !== value.documentId) {
+      strangerFor = value.documentId; await restoreCopy(); return false;
     }
     else if (result.structuredContent?.unchanged !== true) throw new Error('MISSING_SNAPSHOT');
     failures = 0;
@@ -2331,6 +2568,12 @@
       journal.push({...row, actor: row.author.kind, principal: row.author.id, transport: 'platform',
         baseRevision: revision, revision: ++revision, splices: merged.splices, ...((row.authored || transported) ? {authored} : {}),
         ...(row.turnId ? {turnBaseRevision} : {})});
+    }
+    const stands = later.length ? globalThis.RapierKernel.signedStands(sent.text, beforeText, text, value.journal.filter(row => row.revision > sent.expectedRevision)) : null;
+    if (stands) {
+      journal.push({id: 'change_' + crypto.randomUUID().replaceAll('-', ''), author: {kind: 'human', id: 'local'}, actor: 'human', principal: 'local', transport: 'platform', baseRevision: revision, revision: ++revision,
+        operation: 'document.human_edit', createdAt: Date.now(), label: 'Signed text put back', affectedBlockIds: [], splices: [stands]});
+      text = beforeText;
     }
     const adopted = {...value, text, ...nextMetadata, revision, journal};
     const sameHistory = JSON.stringify(canonicalActs(local)) === JSON.stringify(canonicalActs(adopted));
@@ -2509,6 +2752,15 @@
     return invokeOperation(name, args, true);
   }
 
+  async function openHere(args) {
+    const result = await call('open', args);
+    if (!result?.isError || !/signature_person_only/.test(result.content?.[0]?.text)) return result;
+    const empty = await call('open', {...args, text: ''}), document = toolData(empty)?.document;
+    if (empty.isError || !validToken(document) || !snapshot(metadata(empty).snapshot)) return empty;
+    const written = await call('document.commit', {document, expectedRevision: metadata(empty).snapshot.revision, text: args.text, commitId: crypto.randomUUID()});
+    return written.isError ? written : {...written, structuredContent: {...toolData(written), document}};
+  }
+
   async function openDocument(args = {}, {admission = () => true} = {}) {
     const catalog = globalThis.RapierAgentCatalog;
     catalog.validateInput(catalog.getTool('open').inputSchema, args);
@@ -2528,7 +2780,7 @@
     setStatus('opening');
     running = (async () => {
       await publishHumanContext(true);
-      const result = await call('open', args);
+      const result = await openHere(args);
       const nextToken = toolData(result)?.document;
       const synced = !result.isError && !snapshot(metadata(result).snapshot) && validToken(nextToken) ? await call('document.sync', {document: nextToken}) : null;
       const value = metadata(synced && !synced.isError ? synced : result).snapshot;
@@ -3149,6 +3401,11 @@
     const index = strandedDrafts.indexOf(stranded);
     if (index === -1) return;
     strandedDrafts.splice(index, 1);
+    if (stranded.key) void pairedCopies('readwrite', store => {
+      const at = store.get(stranded.key);
+      at.onsuccess = () => { if (at.result) store.put({...at.result, taken: true}, stranded.key); };
+      return at;
+    }).then(offerAside);
     setStatus(status);
   }
 
@@ -3158,11 +3415,12 @@
     }
   }
 
+  let givenText = null;
   async function downloadDraft() {
-    const stranded = strandedDrafts[0];
+    const stranded = strandedDrafts.find(draft => !draft.key || status === 'ready' || givenText === _rapierSourceText());
     const binding = stranded ? null : boundFile;
     const local = stranded || await host.snapshot();
-    const delivered = () => { rememberFileCopy(binding, local); retireStrandedDraft(stranded); };
+    const delivered = () => { if (!stranded) givenText = local.text; rememberFileCopy(binding, local); retireStrandedDraft(stranded); };
     if (object(capabilities.downloadFile)) {
       const sent = await exportFile(new Blob([local.text], {type: 'text/plain;charset=utf-8'}), local.filename);
       if (sent) delivered();
@@ -3186,7 +3444,7 @@
     }
   }
 
-  async function disconnectAgents(event) {
+  async function disconnectAgents(event, forShare = false) {
     if (event?.isTrusted !== true || !base || switching || closed) return false;
     const target = {document: token, documentId: base.documentId};
     const unseal = globalThis.RapierDoorIdentity?.unsealForEditor;
@@ -3218,13 +3476,15 @@
         return false;
       }
       rememberEditorKey(result, pairedId || next);
+      disconnects++; agentsOut = null; agentsShut = false;
       withheld = true;
       if (Number.isSafeInteger(result.structuredContent.version)) version = result.structuredContent.version;
       if (agentAccess !== null) agentAccess = false;
       if (pairedId) {
         shareable = next;
         modelSent = '';
-        host.notify('Agents disconnected. Share the document to let one back in.', 'success');
+        await pairedCopies('readwrite', store => store.put({value: next, keptAt: Date.now()}, pairedId + ':value'));
+        if (!forShare) host.notify('Agents disconnected. Share the document to let one back in.', 'success');
         return true;
       }
       if (boundFile?.document === target.document && boundFile.documentId === target.documentId) boundFile.document = next;
@@ -3252,8 +3512,23 @@
     return agentAccess === true;
   }
 
+  async function valueToShare(event) {
+    if (!pairedId) return token;
+    if (running) await running;
+    await sync(true).catch(() => {});
+    if (!withheld || closed) { contextChanged(); schedule(0); return ''; }
+    const counts = async value => validToken(value) && !agentsShut && (typeof agentsOut !== 'string' || await digestOf(value) === agentsOut);
+    if (!await counts(shareable)) {
+      const kept = (await pairedCopies('readonly', store => store.get(pairedId + ':value')))?.value;
+      shareable = await counts(kept) ? kept : '';
+    }
+    return shareable || (await disconnectAgents(event, true) ? shareable : '');
+  }
+
   async function shareDocument(event) {
-    if (event?.isTrusted !== true || !base || !withheld || closed) return false;
+    if (event?.isTrusted !== true || !base || !withheld || switching || closed) return false;
+    const value = await valueToShare(event);
+    if (!value) return false;
     return new Promise(resolve => {
       const pop = housePop('rapier-app-share-title', 'Share with an agent');
       const text = document.createElement('p');
@@ -3264,7 +3539,7 @@
       field.type = 'text';
       field.readOnly = true;
       field.className = 'navigator-outline-filter';
-      field.value = pairedId ? shareable : token;
+      field.value = value;
       field.setAttribute('aria-label', 'Workspace ID');
       let settled = false;
       const finish = outcome => { if (settled) return; settled = true; pop.overlay.remove(); resolve(outcome); };
@@ -3623,6 +3898,7 @@
     if (initialized) return Promise.resolve();
     if (connecting) return connecting;
     connecting = (async () => {
+      await clearOld().catch(() => {});
       if (pairedId) {
         capabilities = {serverTools: {}};
         token = pairedId;
@@ -4061,7 +4337,7 @@
       if (visible() && liveNotice?.pairing === true) lookForPairing();
       if (visible()) quietSyncs = 0;
       if (visible()) schedule(0);
-      else { keepTyped(); cancelEditorRequests('editor_unavailable', {waitingOnly: true}); pauseMaterial(); cancelExport('editor_unavailable'); clearTimeout(timer); if (typeof viewPlace !== 'undefined') void viewPlace.hide(); void publishHumanContext(true); void flush(); void saveToLibrary(true).then(() => publishModelContext()); }
+      else { keepTyped(true); cancelEditorRequests('editor_unavailable', {waitingOnly: true}); pauseMaterial(); cancelExport('editor_unavailable'); clearTimeout(timer); if (typeof viewPlace !== 'undefined') void viewPlace.hide(); void publishHumanContext(true); void flush(); void saveToLibrary(true).then(() => publishModelContext()); }
     }, {signal: listeners.signal});
     document.addEventListener('rapier:live-changed', event => heardNotice(event.detail), {signal: listeners.signal});
     document.addEventListener('rapier:live-alive', () => { checkSentAt = 0; }, {signal: listeners.signal});
@@ -4087,13 +4363,13 @@
       }
     }, {signal: listeners.signal});
     window.addEventListener('pagehide', () => {
-      keepTyped();
+      keepTyped(true); tellLastWords(); sendLastWords();
       if (typeof viewPlace !== 'undefined') void viewPlace.hide();
       cancelEditorRequests('editor_unavailable', {forget: true});
       cancelMaterial('editor_unavailable', {forget: true});
       cancelExport('editor_unavailable');
     }, {signal: listeners.signal});
-    window.addEventListener('beforeunload', event => { if (dirty || blockDirty() || joinedLive()?.pending > 0 || flight || strandedDrafts.length > 0 || fileDirty() || uploadRunning || fileHydrations.size) { event.preventDefault(); event.returnValue = ''; } }, {signal: listeners.signal});
+    window.addEventListener('beforeunload', event => { if (dirty || blockDirty() || joinedLive()?.pending > 0 || flight || strandedDrafts.some(draft => !draft.key) || fileDirty() || uploadRunning || fileHydrations.size) { event.preventDefault(); event.returnValue = ''; } }, {signal: listeners.signal});
     if (pairedId) document.addEventListener('input', noteTyped, {capture: true, passive: true, signal: listeners.signal});
     unsubscribe = host.subscribe(event => { if (event?.actor === 'human') humanEdit(); });
     unsubscribeContext = host.subscribeContext(contextChanged);

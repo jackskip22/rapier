@@ -786,11 +786,14 @@ function _rapierCommandFuzzyScore(command, queryValue) {
 	return score;
 }
 
+function _rapierPlusTakes(command) {
+	return command.id === 'document.protection' || command.askChat === true || command.id !== 'document.spacing' && !/^(?:document|navigate)$/.test(command.group);
+}
 function _rapierFilteredCommands(queryValue) {
 	const query = String(queryValue || '').trim();
 	const items = [];
 	_rapierCommandList().forEach((command, index) => {
-		if (command.hidden || command.keyboard && !matchMedia('(pointer: fine)').matches) return;
+		if (command.hidden || _rapierCommandRuntime.palette?.plus && !_rapierPlusTakes(command) || command.keyboard && !matchMedia('(pointer: fine)').matches) return;
 		items.push({ kind: 'leaf', command, index, score: _rapierCommandFuzzyScore(command, query), available: _rapierCommandAvailable(command) });
 	});
 
@@ -836,7 +839,9 @@ function _sheetsCommandGlyph(source, className) {
 	const glyph = document.createElement('span');
 	glyph.className = className;
 	glyph.setAttribute('aria-hidden', 'true');
-	if (source.swatch) {
+	const bar = document.querySelector('#format-toolbar ' + (source.bar || `[data-command="${source.id}"]`) + ' svg');
+	if (bar) glyph.appendChild(bar.cloneNode(true));
+	else if (source.swatch) {
 		const swatch = document.createElement('span');
 		swatch.className = 'highlight-swatch highlight-swatch--' + source.swatch;
 		glyph.appendChild(swatch);
@@ -844,7 +849,7 @@ function _sheetsCommandGlyph(source, className) {
 		const swatch = document.createElement('span');
 		swatch.className = 'color-swatch color-swatch--' + source.colorSwatch;
 		glyph.appendChild(swatch);
-	} else if (source.icon && _RAPIER_COMMAND_ICONS[source.icon]) {
+	} else if (_rapierCommandIconMarkup(source.icon)) {
 		glyph.innerHTML = _rapierCommandIconMarkup(source.icon);
 	} else {
 		glyph.classList.add(className + '--text');
@@ -1036,7 +1041,7 @@ function _rapierSwitcherJumps(queryValue) {
 }
 
 function _rapierPaletteResults(queryValue) {
-	return _rapierFilteredCommands(queryValue).concat(_rapierSwitcherJumps(queryValue));
+	return _rapierCommandRuntime.palette?.plus ? _rapierFilteredCommands(queryValue) : _rapierFilteredCommands(queryValue).concat(_rapierSwitcherJumps(queryValue));
 }
 
 function _rapierSwitcherChoose(row) {
@@ -1215,7 +1220,7 @@ function _sheetsCloseCommandPalette(restoreTarget = true) {
 	return !restoreTarget;
 }
 
-function _sheetsOpenCommandPalette(initialQuery = '', preCaptured = null) {
+function _sheetsOpenCommandPalette(initialQuery = '', preCaptured = null, plus = false) {
 	if (_rapierMutationBarrierActive() || rapier.composition.block || rapier.composition.source) {
 		srAnnounce('Finish the current document edit before opening commands.');
 		return false;
@@ -1247,7 +1252,7 @@ function _sheetsOpenCommandPalette(initialQuery = '', preCaptured = null) {
 				'<label class="command-palette__search-wrap">' +
 					'<svg class="command-palette__search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>' +
 					'<span id="command-palette-title" class="sr-only">commands, notes and documents</span>' +
-					'<input class="command-palette__input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="command-palette-list" aria-label="search commands, notes and documents" placeholder="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">' +
+					'<input class="command-palette__input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="command-palette-list" aria-label="' + (plus ? 'search' : 'search commands, notes and documents') + '" placeholder="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">' +
 				'</label>' +
 				'<button type="button" class="command-palette__close" aria-label="close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg></button>' +
 			'</div>' +
@@ -1263,7 +1268,7 @@ function _sheetsOpenCommandPalette(initialQuery = '', preCaptured = null) {
 	const status = overlay.querySelector('.command-palette__status');
 	input.value = String(initialQuery || '');
 	_rapierCommandRuntime.palette = {
-		overlay, panel, input, list, close, status, capture, record,
+		overlay, panel, input, list, close, status, capture, record, plus,
 		documentGuard: Object.freeze(_rapierMutationStamp()),
 		results: [], activeIndex: -1, inputMethod: 'keyboard', expanded: '', variantIndex: 0,
 	};
@@ -1549,11 +1554,11 @@ function _sheetsRenderNavigator() {
 	const state = _rapierUiNavigator;
 	const outline = state.kind === 'outline';
 	refs.navigatorTitle.textContent = document.body.classList.contains('rapier-draw-open') ? 'comments and agent'
-		: state.structural ? 'declarations' : (outline ? state.sense : 'go to line');
+		: state.structural ? 'declarations' : (outline ? globalThis.RapierWords?.say(state.sense) ?? state.sense : 'go to line');
 	refs.navigatorTools.hidden = !outline;
 	refs.navigatorOutline.hidden = !outline;
-	refs.navigatorFilter.setAttribute('placeholder', 'filter ' + state.sense);
-	refs.navigatorFilter.setAttribute('aria-label', 'filter ' + state.sense);
+	refs.navigatorFilter.setAttribute('placeholder', 'filter ' + (globalThis.RapierWords?.say(state.sense) ?? state.sense));
+	refs.navigatorFilter.setAttribute('aria-label', 'filter ' + (globalThis.RapierWords?.say(state.sense) ?? state.sense));
 	refs.navigatorFold.setAttribute('aria-label',
 		state.collapsed ? 'expand all sections' : 'collapse all sections');
 	refs.navigatorFold.setAttribute('aria-pressed', state.collapsed ? 'true' : 'false');

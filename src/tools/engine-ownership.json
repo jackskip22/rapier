@@ -4,7 +4,7 @@
     "mutableRoots": 69,
     "domSinks": 33,
     "storageKeys": 6,
-    "remainderBytes": 55425
+    "remainderBytes": 55068
   },
   "engineRoots": {
     "_pendingLeaves@module/iife1": {

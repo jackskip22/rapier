@@ -425,6 +425,12 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		if (isCodeFile(wanted)) { const name = codeFileName(wanted, names, {ascii: store.ascii}); if (name) return name; }
 		return noteFileName(text, names, {ascii: store.ascii});
 	};
+	const availableHere = async (wanted, text, names) => {
+		let locked = new Set(), name = available(wanted, text, names);
+		try { locked = new Set((await readSyncStateBytes(store)).state.lockedFiles || []); } catch (_) {}
+		while (locked.size && locked.has(await sha256(name))) name = available(wanted, text, names = [...names, name]);
+		return name;
+	};
 	const withSyncState = async snapshot => {
 		try { snapshot.syncState = (await readSyncStateBytes(store)).state; }
 		catch (_) { snapshot.syncState = null; }
@@ -767,7 +773,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				if (!result.replayed && !result.unchanged) throw fail('notes_request_conflict', 'The creation request names different words.');
 				return {index};
 			}
-			file = available(wanted, text, files);
+			file = await availableHere(wanted, text, files);
 			const now = clock(), next = createEntry(media ? reviveMedia(index, media.path, media.digest) : index, file, inheritJSON({created: now, modified: now, ...extra, ...(request ? {createdByRequest: request} : {})}, extra), text);
 			if (store.externalVault && isMarkdownNote(file)) text = projectEntryToText(text, {order: extra.order ? '' : next.notes[file].order}, next.notes[file]);
 			const id = next.notes[file].id, manifest = freshCanonical(parseManifest(null, {noteId: id, now}), {filename: leafFilename(file), docKind: isCodeFile(file) ? 'code' : 'markdown'});
@@ -871,7 +877,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		if (textFile && !caption) text = decode(new Uint8Array(await blob.arrayBuffer()));
 		else {
 			if (!store.streamingAttachments || typeof store.writeBlob !== 'function') throw fail('storage', 'This folder cannot keep a shared file. Its staged original was kept.');
-			const note = available(wanted, caption, before.files), paths = await store.list('files'), own = noteFolder(note, [], {ascii: store.ascii}), markdown = !isFilePath(noteFilePath(own, entry.name, [], {ascii: store.ascii})), first = markdown ? 'attachments' : own;
+			const note = await availableHere(wanted, caption, before.files), paths = await store.list('files'), own = noteFolder(note, [], {ascii: store.ascii}), markdown = !isFilePath(noteFilePath(own, entry.name, [], {ascii: store.ascii})), first = markdown ? 'attachments' : own;
 			const alone = paths.filter(path => path.startsWith(first + '/')), leaf = noteFilePath(first, entry.name, [], {ascii: store.ascii});
 			const again = (markdown || alone.length === 1 && alone[0] === leaf) && await storedFileDigest(store, leaf) === entry.digest;
 			if (!markdown) folder = again ? first : (await filePlace(before.index, note, entry.name)).folder;
@@ -1170,6 +1176,10 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		if (linking !== undefined && !Array.isArray(linking)) throw fail('plan', 'A rename needs a list of linking notes.');
 		let destination, dropped = 0, patched = 0, patchedFiles = [], selfText, place = null;
 		const plan = async ({index, files, bodies}, relink) => planFolderRename({index, files, bodies}, {file, id, expectedDigest, wanted, linking, relink, ascii: store.ascii, now: clock(), readHistory: path => store.read(path), author: canonicalAuthor()});
+		if (wanted !== file && isNoteFile(wanted)) {
+			const names = before.files.filter(name => name !== file), free = available(wanted, wanted.replace(/\.md$/i, ''), names);
+			if (free === wanted) wanted = await availableHere(wanted, wanted.replace(/\.md$/i, ''), names);
+		}
 		const folder = before.index.notes[file]?.files, bodyOf = linking === undefined ? before.files : [file, ...linking];
 		if (folder && text === undefined && isMarkdownNote(file)) {
 			await sweepMoved(lease);
@@ -1195,7 +1205,13 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				}
 			}
 		}
-		const relink = text !== undefined ? () => text : place ? (body, at) => relinkFiles(body, file, place.moves, at) : null;
+		const candidates = new Set(), present = new Set();
+		if (text === undefined && isMarkdownNote(file)) {
+			const raw = await store.read(file);
+			if (raw != null) relinkFiles(decode(raw), file, new Map(), file, path => { candidates.add(path); return false; });
+			for (const path of candidates) if (await store.read(path) != null) present.add(path);
+		}
+		const relink = text !== undefined ? () => text : isMarkdownNote(file) ? (body, at) => relinkFiles(body, file, place?.moves || new Map(), at, path => present.has(path) || Boolean(place?.moves.has(path))) : null;
 		const snapshot = await lease.transact(async ({index, files, bodies}) => {
 			const result = await plan({index, files, bodies}, relink);
 			destination = result.file; dropped = result.dropped; patched = result.patched;
@@ -1207,6 +1223,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			return result;
 		}, {bodies: bodyOf, admissionGuard: guard});
 		if ((snapshot.dropped || []).includes(destination) || (snapshot.dropped || []).includes(file)) throw fail('changed', 'The rename could not finish because a file changed. Open the cards again; no changed file was replaced.');
+		if (text !== undefined) wroteOver(id, expectedDigest, before.index.notes[file].canonicalHistory);
 		if (place?.moves.size) await sweepMoved(lease).catch(() => {});
 		const droppedSet = new Set(snapshot.dropped || []);
 		const late = (snapshot.dropped || []).filter(name => name !== destination && name !== file).length;
@@ -1265,6 +1282,11 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		const present = await store.read(file), entry = before.index.notes[file];
 		if (present != null && (entry?.id !== id || await sha256(present) !== digest || await storedFileDigest(store, 'history/' + manifestName(id)) !== historyDigest))
 			throw fail('changed', 'This note changed after locking began. Its original and encrypted copy were kept.');
+		const priors = [], prior = await store.read('history/' + manifestName(id));
+		if (prior != null) {
+			const {versions} = parseCanonical(prior, {noteId: id, now: clock()}).manifest;
+			if (versions.at(-1)?.file === file) for (let i = versions.length - 2; i >= 0 && (versions[i].file === versions[i + 1].file || versions[i + 1].reason === 'rename'); i--) if (versions[i].file !== file) priors.push(versions[i]);
+		}
 		const checkpoint = async (names, finished = false) => {
 			let expected;
 			const saved = await lease.transact(async ({index}) => {
@@ -1276,6 +1298,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				}
 				const {state, bytes} = await readSyncStateBytes(store), sync = copy(state);
 				if (sync.plain?.base?.[id]) { paths.push(sync.plain.base[id].name); delete sync.plain.base[id]; }
+				if (priors.length && sync.plain?.replica) { const {base} = await readReplicaCheckpoint(sync.plain.replica); for (const row of priors) if (base[row.file]?.hash === row.hash && !next.notes[row.file]) paths.push(row.file); }
 				const retired = await lockReplicaCheckpoint(sync.plain?.replica, paths);
 				if (retired.checkpoint) sync.plain.replica = retired.checkpoint;
 				for (const path of retired.names) { if (sync.plain?.media) delete sync.plain.media[path]; if (sync.plain?.cards?.notes) delete sync.plain.cards.notes[path]; }
@@ -1974,7 +1997,10 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				if (!entry || !bodies.has(from)) throw fail('notes_changed', 'A moved note is missing.');
 				if (!moveMap.has(to) && (nextNotes[to] || files.includes(to))) throw fail('taken', to);
 				const curText = decode(bodies.get(from));
-				const finalText = patchByFile.get(from) ?? curText;
+				const candidates = new Set(), present = new Set();
+				if (isMarkdownNote(from)) relinkFiles(curText, from, new Map(), from, path => { candidates.add(path); return false; });
+				for (const path of candidates) if (await store.read(path) != null) present.add(path);
+				const finalText = isMarkdownNote(from) ? relinkFiles(patchByFile.get(from) ?? curText, from, new Map(), to, path => present.has(path)) : (patchByFile.get(from) ?? curText);
 				const path = 'history/' + manifestName(entry.id), prior = await store.read(path);
 				const proved = parseCanonical(prior, {noteId: entry.id, now, text: curText});
 				const appended = appendCanonical(proved.manifest, {text: finalText, metadata: {...proved.metadata, filename: leafFilename(to)}, author: canonicalAuthor(), operation: 'notes.rename.links', now});

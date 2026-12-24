@@ -160,7 +160,7 @@
     }
     input.addEventListener('input', schedule, {signal: listeners.signal});
     input.addEventListener('keydown', event => {
-      if (event.isComposing) return;
+      if (event.isComposing || held.composing || event.keyCode === 229) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') close();
       if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && held.target.kind === 'node' && globalThis.RapierFlowchartTouch) {
         event.preventDefault();

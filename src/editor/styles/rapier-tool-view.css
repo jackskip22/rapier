@@ -15,3 +15,6 @@ html:has(.rapier-jxl-view) body.light{color-scheme:dark}
 .rapier-jxl-view__limit.navigator-outline-filter{width:100%;padding:0 var(--space-4);background:var(--color-surface);font:var(--fw-semibold) var(--text-sm)/1 var(--font-mono);letter-spacing:var(--track-caps-ui);text-transform:uppercase}
 .rapier-jxl-view__limit::placeholder{color:var(--color-text-muted);opacity:1}
 .rapier-jxl-view__limit[aria-invalid="true"]{color:var(--color-error)}
+@font-face{font-family:'Rapier Names';font-weight:500;unicode-range:U+0-FF;src:url('../../words/name-en.woff2') format('woff2')}
+@font-face{font-family:'Rapier Names';font-weight:500;unicode-range:U+AC00-D7A3;src:url('../../words/name-ko.woff2') format('woff2')}
+@font-face{font-family:'Rapier Names';font-weight:500;unicode-range:U+4E00-9FFF;src:url('../../words/name-ja.woff2') format('woff2')}

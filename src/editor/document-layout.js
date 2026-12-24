@@ -8,14 +8,15 @@ async function _rapierDocumentSpacingOpen() {
 	let draft = structuredClone(settings.spacing || {preset: 'standard'}), type = 'paragraph';
 	const current = () => _rapierMutationStampIsCurrent(held.stamp) && _rapierSourceText() === before &&
 		!rapier.composition.block && !rapier.composition.source;
+	const spaces = {before: 'Space before (pt)', after: 'Space after (pt)', line: 'Line spacing'};
 	const labels = {paragraph: 'Paragraphs', list: 'Lists', item: 'List items', table: 'Tables', picture: 'Pictures', drawing: 'Drawings',
 		quote: 'Quotes', code: 'Code', rule: 'Rules', footnote: 'Footnotes', toc: 'Contents'};
 	const row = () => spec.documentSpacing({...settings, spacing: draft}, type);
 	const dialog = _openFieldDialog({title: 'Spacing',
 		fields: [
-			{type: 'select', label: 'Preset', value: draft.preset || 'standard', options: Object.keys(spec.SPACING_PRESETS).map(value => ({value, label: value[0].toUpperCase() + value.slice(1)}))},
+			{type: 'select', label: 'Preset', value: draft.preset || 'standard', options: Object.keys(spec.SPACING_PRESETS).map(value => ({value, label: {compact: 'Compact', standard: 'Standard', roomy: 'Roomy'}[value]}))},
 			{type: 'select', label: 'Element', value: type, options: spec.SPACING_TYPES.map(value => ({value, label: labels[value] || 'Heading ' + value.slice(1)}))},
-			...['before', 'after', 'line'].map(field => ({label: field === 'line' ? 'Line spacing' : 'Space ' + field + ' (pt)', value: String(row()[field])}))
+			...['before', 'after', 'line'].map(field => ({label: spaces[field], value: String(row()[field])}))
 		], okLabel: 'Apply', prepare() {
 			remember();
 			if (!current()) throw new Error('Document changed. Open Spacing again.');
@@ -78,8 +79,9 @@ async function _rapierBlockSpacingOpen(wrapper) {
 	const shown = field => own[field] == null ? '' : typeof own[field] === 'number' ? String(Number(own[field].toFixed(2))) : own[field];
 	const hint = field => String(Number(documentRow[field].toFixed(2)));
 	const fields = targets[0].imageOnly ? ['before', 'after'] : ['before', 'after', 'line'];
+	const spaces = {before: 'Space before (pt)', after: 'Space after (pt)', line: 'Line spacing'};
 	const dialog = _openFieldDialog({title: 'Block spacing',
-		fields: fields.map(field => ({label: field === 'line' ? 'Line spacing' : 'Space ' + field + ' (pt)', value: shown(field), placeholder: hint(field)})),
+		fields: fields.map(field => ({label: spaces[field], value: shown(field), placeholder: hint(field)})),
 		okLabel: 'Apply', prepare() {
 			const patch = {};
 			for (const [index, field] of fields.entries()) {

@@ -26,7 +26,9 @@ export function canBeClear(b) {
 	return name(b, 4) !== 'ftyp' || /auxid:1|auxiliary:alpha|auxv/.test(new TextDecoder('latin1').decode(b.subarray(0, 262144)));
 }
 
-const SPARE = 8, SECTOR = 512, RUN = 256;
+const SPARE = 8, SECTOR = 512;
+const DEAR = 4, HOLE = 256;
+
 function jpegBroken(b) {
 	const tables = [], parts = [], end = b.length;
 	let at = 2, wide = 0, high = 0, widest = 1, highest = 1, progressive = false, interval = 0, scans = 0;
@@ -41,7 +43,7 @@ function jpegBroken(b) {
 		return codes;
 	};
 	while (at + 4 <= end) {
-		if (b[at] !== 0xFF) { at++; continue; }
+		if (b[at] !== 0xFF) { if (zeroRun(b, at, Math.min(end, at + SECTOR), SECTOR)) return true; at++; continue; }
 		const mark = b[at + 1];
 		if (mark === 0xFF) { at++; continue; }
 		if (mark === 0xD9) break;
@@ -61,8 +63,8 @@ function jpegBroken(b) {
 			for (let i = 0; i < b[body + 5]; i++) { const p = body + 6 + i * 3; parts.push({id: b[p], h: b[p + 1] >> 4, v: b[p + 1] & 15, seen: null, drawn: false}); }
 			for (const part of parts) { if (!part.h || !part.v) return false; widest = Math.max(widest, part.h); highest = Math.max(highest, part.v); }
 			for (const part of parts) {
-				part.across = Math.ceil(wide / 8 / widest) * part.h; part.down = Math.ceil(high / 8 / highest) * part.v;
-				part.ownAcross = Math.ceil(Math.ceil(wide * part.h / widest) / 8); part.ownDown = Math.ceil(Math.ceil(high * part.v / highest) / 8);
+				part.wide = Math.ceil(wide / 8 / widest) * part.h; part.down = Math.ceil(high / 8 / highest) * part.v;
+				part.full = [Math.ceil(Math.ceil(wide * part.h / widest) / 8), Math.ceil(Math.ceil(high * part.v / highest) / 8)];
 			}
 		} else if (mark === 0xDA) {
 			const own = [];
@@ -86,6 +88,7 @@ function jpegBroken(b) {
 	function scan(at, own, {from, to, first}) {
 		if (!own.length || own.some(({dc, ac}) => (!progressive || !from && first) && !dc || (!progressive || from) && !ac)) return null;
 		if (progressive && from && own.length > 1) return null;
+		const start = at;
 		let held = 0, count = 0, short = 0, run = 0;
 		const fill = () => {
 			while (count <= 16) {
@@ -102,7 +105,7 @@ function jpegBroken(b) {
 		const bits = n => { let value = 0; while (n--) value = value << 1 | bit(); return value; };
 		const read = codes => { if (count < 16) fill(); const hit = codes[held >> count - 16 & 0xFFFF]; if (!hit) throw 0; count -= hit >> 8; return hit & 255; };
 		const alone = own.length === 1, one = own[0].part;
-		const columns = alone ? one.ownAcross : Math.ceil(wide / 8 / widest), rows = alone ? one.ownDown : Math.ceil(high / 8 / highest), total = columns * rows;
+		const columns = alone ? one.full[0] : Math.ceil(wide / 8 / widest), rows = alone ? one.full[1] : Math.ceil(high / 8 / highest), total = columns * rows;
 		const refine = (part, spot, codes) => {
 			const seen = part.seen; let k = from;
 			const walk = zeros => { for (; k <= to; k++) { const word = spot + (k >> 5), mask = 1 << (k & 31); if (seen[word] & mask) bit(); else if (zeros-- === 0) return; } };
@@ -131,11 +134,11 @@ function jpegBroken(b) {
 		};
 		const dcSize = size => { if (size > 16) throw 0; return size; };
 		if (first && own.some(({ac}) => ac && (!progressive || from) && (ac[0] & 15 || (ac[0] & 255) === 0xF0)))
-			if (zeroRun(b, at, codeEnd(at), RUN)) return -1;
+			if (zeroRun(b, at, codeEnd(at), HOLE)) return -1;
 		if (!progressive) return sequential(b, at, alone ? own : own.flatMap(row => Array(row.part.h * row.part.v).fill(row)), total, interval);
-		if (from) one.seen ||= new Uint32Array(one.across * one.down * 2);
+		if (from) one.seen ||= new Uint32Array(one.wide * one.down * 2);
 		const spare = () => {
-			at = codeLeft(b, at - Math.max(0, count - short >> 3)); held = count = 0;
+			at = codeLeft(b, at - Math.max(0, count - short >> 3), start); held = count = 0;
 			return at < 0;
 		};
 		try {
@@ -147,7 +150,7 @@ function jpegBroken(b) {
 					at += 2; short = run = 0; due += interval;
 				}
 				const x = done % columns, y = done / columns | 0;
-				if (alone) block(one, own[0].dc, own[0].ac, (y * one.across + x) * 2);
+				if (alone) block(one, own[0].dc, own[0].ac, (y * one.wide + x) * 2);
 				else for (const {part, dc, ac} of own) for (let i = part.h * part.v; i > 0; i--) block(part, dc, ac, 0);
 				if (short > count) return -1;
 			}
@@ -157,11 +160,11 @@ function jpegBroken(b) {
 }
 
 function sequential(b, at, blocks, total, interval) {
-	const dcs = blocks.map(row => row.dc), acs = blocks.map(row => row.ac), each = blocks.length, end = b.length;
+	const start = at, dcs = blocks.map(row => row.dc), acs = blocks.map(row => row.ac), each = blocks.length, end = b.length;
 	let held = 0, count = 0, short = 0, due = interval || total;
 	for (let done = 0; done < total; done++) {
 		if (done === due) {
-			if (short > count || (at = codeLeft(b, at - Math.max(0, count - short >> 3))) < 0) return -1;
+			if (short > count || (at = codeLeft(b, at - Math.max(0, count - short >> 3), start)) < 0) return -1;
 			while (b[at] === 0xFF && b[at + 1] === 0xFF) at++;
 			if (at + 2 > end || b[at + 1] < 0xD0 || b[at + 1] > 0xD7) return -1;
 			at += 2; held = count = short = 0; due += interval;
@@ -200,12 +203,12 @@ function sequential(b, at, blocks, total, interval) {
 		}
 		if (short > count) return -1;
 	}
-	return codeLeft(b, at - Math.max(0, count - short >> 3));
+	return codeLeft(b, at - Math.max(0, count - short >> 3), start);
 }
-function codeLeft(b, at) {
+function codeLeft(b, at, start) {
 	let code = 0, zeros = 0;
 	while (at < b.length && !(b[at] === 0xFF && b[at + 1] !== 0)) { if (b[at] === 0) zeros++; else if (b[at] !== 0xFF) code++; at += b[at] === 0xFF ? 2 : 1; }
-	return code > SPARE && b[at + 1] !== 0xD9 || zeros >= SECTOR ? -1 : Math.min(at, b.length);
+	return zeros >= SECTOR || code > SPARE && b[at + 1] !== 0xD9 || code + zeros > SPARE && zeroRun(b, start, at, HOLE) ? -1 : Math.min(at, b.length);
 }
 
 const CRC = Uint32Array.from({length: 256}, (_, value) => { for (let i = 0; i < 8; i++) value = value & 1 ? value >>> 1 ^ 0xEDB88320 : value >>> 1; return value; });
@@ -261,18 +264,119 @@ function lzwPixels(b, at) {
 }
 
 function webpBroken(b) {
-	const end = 8 + u32le(b, 4);
-	const chunks = (at, end) => {
+	const chunks = (at, end, size) => {
 		while (at + 8 <= end) {
-			const body = at + 8, next = body + u32le(b, at + 4), kind = name(b, at);
-			if (next > end || kind === 'VP8L' && !(vp8lLeft(b.subarray(body, next)) < 8) || kind === 'ANMF' && chunks(body + 16, next)) return true;
+			const body = at + 8, next = body + u32le(b, at + 4), kind = name(b, at), data = b.subarray(body, next), size24 = p => (b[p] | b[p + 1] << 8 | b[p + 2] << 16) + 1;
+			if (next > end) return false;
+			if (kind === 'VP8X') size = {width: size24(body + 4), height: size24(body + 7)};
+			const left = kind === 'VP8L' ? vp8lLeft(data, body) : kind === 'VP8 ' ? vp8Left(data) : kind === 'ALPH' && size && (data[0] & 3) === 1 ? vp8lLeft(data.subarray(1), body + 1, size) : 0;
+			if (!(left < SPARE) || kind === 'ANMF' && !chunks(body + 16, next, {width: size24(body + 6), height: size24(body + 9)})) return false;
 			at = next + (next & 1);
 		}
-		return false;
+		return true;
 	};
-	return end > b.length || chunks(12, end);
+	return !chunks(12, Math.min(b.length, 8 + u32le(b, 4)));
 }
-function vp8lLeft(b) {
+
+function vp8Left(b) {
+	const headEnd = 10 + ((b[0] | b[1] << 8 | b[2] << 16) >> 5);
+	if (b[0] & 1 || b[3] !== 0x9d || b[4] !== 1 || b[5] !== 0x2a || headEnd > b.length) return NaN;
+	const across = (b[6] | (b[7] & 63) << 8) + 15 >> 4, down = (b[8] | (b[9] & 63) << 8) + 15 >> 4, head = coded(b, 10, headEnd), {bit, uint} = head;
+	const flag = () => bit(128), maybe = n => { if (flag()) uint(n + 1); };
+	uint(2);
+	const segments = flag(), tree = [255, 255, 255];
+	let map = 0;
+	if (segments) {
+		map = flag();
+		if (flag()) { flag(); for (let i = 0; i < 4; i++) maybe(7); for (let i = 0; i < 4; i++) maybe(6); }
+		if (map) for (let i = 0; i < 3; i++) if (flag()) tree[i] = uint(8);
+	}
+	uint(10);
+	if (flag() && flag()) for (let i = 0; i < 8; i++) maybe(6);
+	const count = 1 << uint(2), parts = [];
+	for (let i = 0, at = headEnd + 3 * (count - 1); i < count; i++) {
+		const p = headEnd + 3 * i, end = i === count - 1 ? b.length : at + (b[p] | b[p + 1] << 8 | b[p + 2] << 16);
+		if (end > b.length || at > end) return NaN;
+		parts.push(coded(b, at, end));
+		at = end;
+	}
+	uint(7);
+	for (let i = 0; i < 5; i++) maybe(4);
+	flag();
+	const chances = COEFFICIENTS.slice();
+	for (let i = 0; i < 1056; i++) if (bit(CHANGES[i])) chances[i] = uint(8);
+	const skips = flag(), skip = skips && uint(8);
+	const modesAbove = new Uint8Array(across * 4), fullAbove = new Uint8Array(across * 9), modes = new Uint8Array(4), full = new Uint8Array(9);
+	for (let y = 0; y < down; y++) {
+		const part = parts[y & count - 1];
+		modes.fill(0); full.fill(0);
+		for (let x = 0; x < across; x++) {
+			if (map) bit(tree[0]) ? bit(tree[2]) : bit(tree[1]);
+			const empty = skips && bit(skip), whole = bit(145);
+			if (whole) { const mode = bit(156) ? bit(128) ? 1 : 3 : bit(163) ? 2 : 0; modes.fill(mode); modesAbove.fill(mode, x * 4, x * 4 + 4); }
+			else for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
+				const p = (modesAbove[x * 4 + i] * 10 + modes[j]) * 9;
+				let at = 0; while ((at = MODE_TREE[at + bit(MODES[p + (at >> 1)])]) > 0);
+				modesAbove[x * 4 + i] = modes[j] = -at;
+			}
+			if (bit(142) && bit(114)) bit(183);
+			const above = x * 9;
+			if (empty) { full.fill(0, 0, whole ? 9 : 8); fullAbove.fill(0, above, above + (whole ? 9 : 8)); }
+			else {
+				if (whole) full[8] = fullAbove[above + 8] = part.block(chances, 1, full[8] + fullAbove[above + 8], 0);
+				for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) full[j] = fullAbove[above + i] = part.block(chances, whole ? 0 : 3, full[j] + fullAbove[above + i], whole);
+				for (let c = 4; c < 8; c += 2) for (let j = c; j < c + 2; j++) for (let i = c; i < c + 2; i++) full[j] = fullAbove[above + i] = part.block(chances, 2, full[j] + fullAbove[above + i], 0);
+			}
+			if (part.left() < -SPARE) return NaN;
+		}
+		if (head.left() < -SPARE) return NaN;
+	}
+	return Math.max(...[head, ...parts].map(part => Math.abs(part.left())));
+}
+function coded(b, at, end) {
+	let range = 255, value = 0, held = -8;
+	const bit = chance => {
+		if (held < 0) { value = value << 8 | (at < end ? b[at] : 0); at++; held += 8; }
+		const split = 1 + ((range - 1) * chance >> 8), big = split << held;
+		let one = 0;
+		if (value >= big) { range -= split; value -= big; one = 1; } else range = split;
+		const shift = Math.clz32(range) - 24;
+		range <<= shift; held -= shift;
+		return one;
+	};
+	const uint = n => { let v = 0; while (n--) v = v << 1 | bit(128); return v; };
+	return {bit, uint, left: () => end - at,
+		block(chances, kind, near, n) {
+			let p = (kind * 24 + BANDS[n] * 3 + near) * 11;
+			if (!bit(chances[p])) return 0;
+			for (;;) {
+				let size = 0;
+				n++;
+				if (bit(chances[p + 1])) {
+					size = 1;
+					if (bit(chances[p + 2])) {
+						size = 2;
+						if (!bit(chances[p + 3])) { if (bit(chances[p + 4])) bit(chances[p + 5]); }
+						else if (!bit(chances[p + 6])) { if (bit(chances[p + 7])) { bit(165); bit(145); } else bit(159); }
+						else for (const chance of LARGE[bit(chances[p + 8]) ? 2 + bit(chances[p + 10]) : bit(chances[p + 9])]) bit(chance);
+					}
+					bit(128);
+				}
+				if (n === 16) return 1;
+				p = (kind * 24 + BANDS[n] * 3 + size) * 11;
+				if (size && !bit(chances[p])) return 1;
+			}
+		}};
+}
+const BANDS = [0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7];
+const LARGE = [[173, 148, 140], [176, 155, 140, 135], [180, 157, 141, 134, 130], [254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129]];
+const MODE_TREE = [0, 2, -1, 4, -2, 6, 8, 12, -3, 10, -4, -5, -6, 14, -7, 16, -8, -9];
+const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+const COEFFICIENTS = /* @__PURE__ */ bytes('gICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA/Yj+/+TbgICAgIC9gfL/49X/24CAgGp+4/zW0f//gICAAWL4/+zi//+AgIC1he7+3er/moCAgE6GyvfGtP/bgICAAbn5//P/gICAgIC4lvf/7OCAgICAgE1u2P/s5oCAgICAAWX7//H/gICAgICqi/H87NH//4CAgCV0xPPk////gICAAcz+//X/gICAgIDPoPr/7oCAgICAgGZn5//Tq4CAgICAAZj8//D/gICAgICxh/P/6uGAgICAgFCB0//C4ICAgICAAQH/gICAgICAgID2Af+AgICAgICAgP+AgICAgICAgICAxiPt38G7oqCRmz6DLcbdrLDcnfzdAUQvktCVp92i/9+AAZXx/93g//+AgIC4jer93tz/x4CAgFFjtfKwvvnK//+AAYHo/dbF8sT//4BjedL6ycb/yoCAgBdbo/Kqu/fS//+AAcj2/+r/gICAgIBtsvH/5/X//4CAgCyCyf3NwP//gICAAYTv+9vR/6WAgIBeiOH72r7//4CAgBZkrvW6of/HgICAAbb5/+jrgICAgIB8j/H/4+qAgICAgCNNtfvB0//NgICAAZ33/+zn//+AgIB5jev/4eP//4CAgC1jvPvD2f/ggICAAQH7/9X/gICAgIDLAfj//4CAgICAgIkBsf/g/4CAgICA/Qn4+8/Q/8CAgICvDeDzwbn5xv//gEkRq92hs+yn/+qAAV/3/dS3//+AgIDvWvT609H//4CAgJtNw/i8w///gICAARjv+9rb/82AgIDJM9v/xLqAgICAgEUuvu/J2v/kgICAAb/7//+AgICAgIDfpfn/1f+AgICAgI18+P//gICAgICAARD4//+AgICAgIC+JOb/7P+AgICAgJUB/4CAgICAgICAAeL/gICAgICAgID3wP+AgICAgICAgPCA/4CAgICAgICAAYb8//+AgICAgIDVPvr//4CAgICAgDdd/4CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAyhjV67q/3KDwr/9+Jrboqbjkrv+7gD0uituXsvCq/9iAAXDm+se/95///4CmbeT809f/roCAgCdNouistPWy//+AATTc9sbH+dz//4B8Sr/zt8H63f//gBhHgtuaqvO2//+AAbbh+dvw/+CAgICVluL82M3/q4CAgBxsqvK3wv7f//+AAVHm/MzL/8CAgIB7ZtH3vMT/6YCAgBRfmfOkrf/LgICAAd74/9jVgICAgICor/b8683//4CAgC901//T1P//gICAAXns/dTW//+AgICNVNX8ycr/24CAgCpQoPCiuf/NgICAAQH/gICAgICAgID0Af+AgICAgICAgO4B/4CAgICAgICA');
+const CHANGES = /* @__PURE__ */ bytes('////////////////////////////////////////////sPb////////////f8fz///////////n9/f////////////T8///////////q/v7///////////3///////////////b+///////////v/f7///////////7//v////////////j+///////////7//7///////////////////////////3+///////////7/v7///////////7//v////////////79//7////////6//7//v////////7/////////////////////////////////////////////////////////2f/////////////h/PH9///+/////+r68fr9//3+//////7////////////f/v7//////////+79/v7///////////j+///////////5/v////////////////////////////3////////////3/v////////////////////////////3+///////////8//////////////////////////////7+///////////9//////////////////////////////79///////////6//////////////7/////////////////////////////////////////////////////////uvv6///////////q+/T+//////////v78/3+//7///////3+///////////s/f7///////////v9/f7+//////////7+///////////+/v7///////////////////////////7////////////+/v////////////7////////////////////////////+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////+P/////////////6/vz+//////////j++f3///////////39///////////2/f3///////////z++/7+//////////78///////////4/v3///////////3//v7///////////v+///////////1+/7///////////39/v////////////v9///////////8/f7////////////+//////////////z////////////5//7//////////////v/////////////9///////////6///////////////////////////////////////////+////////////////////////////');
+const MODES = /* @__PURE__ */ bytes('53gwWXNxeJhwmLNAfqp2LkZfr0WPUFVSSJtnODoKq9q9EQ2YchoRoyzDFQqteRhQwxo+LEBVkEcKJqvVkCIaqi43E4igIc5HPxQIcnLQDAniUSgLYLZUHRAkhrdZiWJlaqWUSLtkgp1vIEtQQmanY0o+KOqAKTUJsvGNGghrSisakkmmMRedQSZpoDM0H3OAaE8MG9n/VxEHV0RHLHIzD7oXLykObra3FRHCQi0ZZsW9FxIWWFiTliouLcTNK2G3dVUmI7M9JzXIVxoVK+irOCIzaHJmHV1NJxxVqzqlWmJAIhZ0zhciK6ZJazYgGjMBUSsfRBlqFkCrJOFyIhMVZoS8EEx8PhJOX1U5MjAzwWUjn9dvWS5vPJQfrNvkFRJvcHFNVbP/JnhyKCoBxPXRChltWCsdjKbVJSuaPT8em0MtRAHRZFAIK5oBMxpHjk5OEP+AIsWrKSgFZtO3BAHdMzIRqNHAFxlSih8kqxumJizlQ1c6qVJzGjuzPztatDumXUmaKCgVdI/RIievLw8QtyLfMS23LhEhtwZiDyC3OS4WGIABNhElQSBJcxyAF4DNKAMJczPAEgbfVyUJcztNQBUvaDcs2gk2NYLiQFpGzSgpFxo5NjlwuAUpJqbVHiIahZh0CiCGJxM13RpyIEn/HwlB6gIPAXZJSyAMM8D/oCszWB8jQ2ZVN7pVOBUXbzvNLSXANyZGfElmASJifWIqWGhVda9SX1Q1WYBkcWUtS097LzOAUasBOREFR2Y5NSkxJiENeTlJGgFVKQpDik1uWi9ycxUCCmb/phcGZR0QClWAZcQaORIKZmbVIhQrdRQPJKOARAEaZj1HJSI1H/PARTxHJkl3HN4lRC2AIgEvC/WrPhETRpJVNz5GJSslmmSjVaABPwlciBxAIMlVSw8JCUD/uHcQVgYcBUD/GfgBOAgRhIn/N3SAOg8UUoc5GnkopDIfiZqFGSPaM2csg4N7HwaeVihAh5TgLbeAFhoRg/CaDgHRLRAVW0DeBwHFOBUnmzyKF2bVUwwNNsD/RC8cVRpVVYCAIJKrEgsHP5CrBAT2IxsKkq6rDBqAvlAjY7RQfjYtVX4vV7AzKRQgZUuAi3aSdIBVOCkPsOxVJQk+Rx4Rd3b/ERKKZSY8ijdGKxqOkiQTHqv/YRsUii09PtsBUbxAICkUdZeOFBWjcBMMPcOAMAQY');
+
+function vp8lLeft(b, start, alone) {
 	const end = b.length * 8;
 	let at = 0;
 	const bits = n => {
@@ -338,6 +442,17 @@ function vp8lLeft(b) {
 		return ((2 + (symbol & 1)) << extra) + bits(extra) + 1;
 	};
 
+	const lined = bit => (bit / 8 + start) % SECTOR === 0;
+	const zeroRun = i => {
+		for (i += HOLE - 1; i < b.length; i += HOLE) if (!b[i]) {
+			let first = i, last = i + 1;
+			while (first && !b[first - 1]) first--;
+			while (last < b.length && !b[last]) last++;
+			if (last - first >= HOLE) return [first * 8, last * 8];
+		}
+		return [Infinity];
+	};
+
 	const image = (width, height, keep) => {
 		const cacheBits = bits(1) ? bits(4) : 0, total = width * height;
 		if (cacheBits > 11) throw new RangeError();
@@ -350,12 +465,16 @@ function vp8lLeft(b) {
 		}
 		const codes = Array.from({length: groups}, () => [280 + (cacheBits && 1 << cacheBits), 256, 256, 256, 40].map(readCode));
 		const pixels = new Uint32Array(keep ? total : 0), cache = new Uint32Array(keep && cacheBits ? 1 << cacheBits : 0);
-		let done = 0, x = 0, y = 0;
+		let done = 0, x = 0, y = 0, [from, to] = zeroRun(0), before = 0;
 		const put = v => {
 			pixels[done++] = v;
 			if (cache.length) cache[Math.imul(v, 0x1e35a7bd) >>> (32 - cacheBits)] = v;
 		};
 		while (done < total) {
+			if (at >= from) {
+				if (at < to) before ||= done;
+				else { if (before && (done - before) * DEAR < to - from && lined(from) && lined(to)) throw new RangeError(); [from, to] = zeroRun(to >> 3); before = 0; }
+			}
 			const code = codes[steer ? steer[(y >> steps) * across + (x >> steps)] : 0], symbol = read(code[0]);
 			if (symbol >= 256 && symbol < 280) {
 				const length = extent(symbol - 256), near = extent(read(code[4]));
@@ -375,11 +494,10 @@ function vp8lLeft(b) {
 	};
 
 	try {
-		if (bits(8) !== 0x2f) return NaN;
-		let width = bits(14) + 1;
-		const height = bits(14) + 1, seen = new Set();
-		bits(1);
-		if (bits(3)) return NaN;
+		if (!alone && bits(8) !== 0x2f) return NaN;
+		let width = alone ? alone.width : bits(14) + 1;
+		const height = alone ? alone.height : bits(14) + 1, seen = new Set();
+		if (!alone && bits(4) >> 1) return NaN;
 		while (bits(1)) {
 			const kind = bits(2);
 			if (seen.has(kind)) return NaN;
@@ -394,7 +512,8 @@ function vp8lLeft(b) {
 			}
 		}
 		image(width, height, false);
-		return b.length - Math.ceil(at / 8);
+		const last = Math.ceil(at / 8);
+		return b.subarray(last).every(v => !v) ? b.length - last : NaN;
 	} catch {
 		return NaN;
 	}

@@ -7,7 +7,8 @@ const UNSAFE_SEGMENT = /[/\\<>:"|?*\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2024\u2
 const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(?:\.|$)/i;
 const ONEDRIVE_RESERVED = /^(?:\.lock|desktop\.ini)$|^~\$|_vti_/i;
 const TRANSPORT_NAMES = new Set(['.rapier-sync', '.rapier-cards', '.rapier-cards.json', '.rapier-settings.json', '.rapier-settings']);
-const OWNED_PROBE = /^\.rapier-plain-check-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const OWNED_PROBE = /^\.rapier-plain-check-(?:mp-)?[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const plainOwnProbe = value => OWNED_PROBE.test(value);
 function portableSegment(value) {
 	return typeof value === 'string' && !!value && value.isWellFormed() && value.length <= 255 && te.encode(value).length <= 255 &&
 		value !== '.' && value !== '..' && !/^ |[ .]$/.test(value) && !UNSAFE_SEGMENT.test(value) && !WINDOWS_DEVICE.test(value) && !ONEDRIVE_RESERVED.test(value);
@@ -25,7 +26,7 @@ export function plainIgnoredName(value) {
 const FILE_ROOTS_KEPT = /^(?:thumbs|imports|history)\//i;
 export function plainFilePath(value) {
 	const parts = typeof value === 'string' ? value.split('/') : [];
-	return parts.length > 1 && parts.length <= 16 && !parts.some((part, at) => !part || part.startsWith('.') && at < parts.length - 1) && !FILE_ROOTS_KEPT.test(value) && (!/\.md$/i.test(value) || /^(?:attachments|audio)\//i.test(value));
+	return parts.length > 1 && parts.length <= 16 && !parts.some((part, at) => !part || part.startsWith('.') && at < parts.length - 1) && !FILE_ROOTS_KEPT.test(value);
 }
 export function copySource(condition) {
 	const copy = condition?.ifAbsent === true ? condition.copy : null;

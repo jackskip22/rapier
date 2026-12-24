@@ -15,6 +15,7 @@ import {
 	findMarkdownSignatureBoxes,
 	addMarkdownSignatureBox,
 	updateMarkdownSignatureBox,
+	formatSignatureFence,
 } from './box.mjs';
 import {detectMarkdownSignatures, applyDetectedMarkdownBoxes} from './detect.mjs';
 import {writeSignedPdf} from './pdf-writer.mjs';
@@ -716,7 +717,7 @@ const SIG_LINE_CUE_RE = /^\s*([^:\r\n]{0,48}?\b(?:signatures?|sign\s+here|signed
 
 function cueLabelFromLine(line) {
 	const m = SIG_LINE_CUE_RE.exec(String(line || '').trim());
-	if (!m) return null;
+	if (!m || /\p{L}[.!?,;]$/u.test(m[0].trim())) return null;
 	return m[1].replace(/[*_`~]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Signature';
 }
 
@@ -728,7 +729,20 @@ function safeStageImageUrl(url) {
 		: '';
 }
 
+function styled(node, name) {
+	let said = null;
+	for (const [, key, value] of String(getAttrCI(node, 'style') || '').matchAll(/([a-z-]+)\s*:((?:"[^"]*"|'[^']*'|[^;"'])*)/gi)) if (name.test(key)) said = value.replace(/!\s*important\s*$/i, '').trim();
+	return said;
+}
+
+function markStruck(node, struck = false) {
+	const line = node.type === 'element' ? styled(node, /^text-decoration(?:-line)?$/i) : null;
+	if (struck || (line === null ? /^(?:s|del|strike)$/.test(node.local) : /line-through/i.test(line))) node.struck = struck = true;
+	for (const child of node.children || []) markStruck(child, struck);
+}
+
 function collectHtmlRuns(node, style = {}, runs = [], images = [], sigBoxes = [], rawHtml = '') {
+	if (node.struck && !style.strike) style = {...style, strike: true};
 	if (node.type === 'text') {
 		const txt = style.pre ? node.value : node.value.replace(/\s+/g, ' ');
 		if (txt) runs.push({...style, text: txt});
@@ -779,10 +793,12 @@ function collectHtmlRuns(node, style = {}, runs = [], images = [], sigBoxes = []
 		...(tag === 'strong' || tag === 'b' ? {bold: true} : {}),
 		...(tag === 'em' || tag === 'i' ? {italic: true} : {}),
 		...(tag === 'u' ? {underline: true} : {}),
-		...(tag === 's' || tag === 'del' || tag === 'strike' ? {strike: true} : {}),
 		...(tag === 'code' || tag === 'kbd' || tag === 'samp' ? {code: true} : {}),
 	};
+	const from = runs.length, apart = /^(?:p|div|li|ul|ol|dl|dt|dd|table|tr|blockquote|pre|h[1-6]|section|article|address|figure|figcaption|caption|legend|option)$/.test(tag) ? '\n' : /^t[dh]$/.test(tag) ? ' ' : '';
+	if (apart && from && !/\s$/.test(runs.at(-1).text)) runs.push({text: apart});
 	for (const c of node.children) collectHtmlRuns(c, nextStyle, runs, images, sigBoxes, rawHtml);
+	if (apart && runs.length > from) runs.push({text: apart});
 }
 
 const HTML_BLOCK_CONTAINERS = new Set([
@@ -796,6 +812,7 @@ function extractHtmlStage(htmlText) {
 		const mdText = textOfNode(carriedScript).replace(/^\uFEFF/, '');
 		return extractMarkdownLikeBlocks(mdText, new Map());
 	}
+	markStruck(tree);
 	const bodyEl = findElements(tree, el => el.local === 'body')[0] || tree;
 	const blocks = [];
 	const boxes = [];
@@ -824,7 +841,7 @@ function extractHtmlStage(htmlText) {
 	const walkBlock = node => {
 		if (node.type === 'text') {
 			const trimmed = node.value.replace(/\s+/g, ' ').trim();
-			if (trimmed) blocks.push({type: 'p', runs: [{text: trimmed}]});
+			if (trimmed) blocks.push({type: 'p', runs: [{text: trimmed, ...(node.struck ? {strike: true} : {})}]});
 			return;
 		}
 		if (node.type !== 'element') return;
@@ -877,7 +894,8 @@ function extractHtmlStage(htmlText) {
 					if (c.type === 'element' && (c.local === 'th' || c.local === 'td')) {
 						const runs = [], imgs = [], sigs = [];
 						collectHtmlRuns(c, {}, runs, imgs, sigs, htmlText);
-						cells.push({header: c.local === 'th', runs, sigIds: sigs.map(s => { addRecoveredBox(s); return boxes.at(-1).id; })});
+						const count = name => Math.min(100, parseInt(getAttrCI(c, name), 10) || 1);
+						cells.push({header: c.local === 'th', runs, ...(count('colspan') > 1 ? {colSpan: count('colspan')} : {}), ...(count('rowspan') > 1 ? {rowSpan: count('rowspan')} : {}), sigIds: sigs.map(s => { addRecoveredBox(s); return boxes.at(-1).id; })});
 					}
 				}
 				if (cells.length) rows.push(cells);
@@ -1160,6 +1178,21 @@ async function extractWordStage(bytes) {
 		const bodyEl = findElements(docTree, el => el.local === 'body')[0] || docTree;
 		const blocks = [];
 		const boxes = [];
+		const places = new Map();
+		const cued = [];
+		let waiting = null;
+		const cueBox = (label, widthPct) => {
+			const box = {id: '', label, viewW: DEFAULT_SIGNATURE_WIDTH, viewH: DEFAULT_SIGNATURE_HEIGHT, widthPct, offsetPct: 0, strokes: [], existingPaths: [], signedAt: null};
+			boxes.push(box);
+			return box;
+		};
+		const flushCue = () => {
+			if (!waiting) return;
+			const {label, place} = waiting, box = cueBox(label, 60), slot = {type: 'signature-slot', boxId: ''};
+			blocks.push(slot);
+			cued.push({box, place, name: id => { slot.boxId = id; }});
+			waiting = null;
+		};
 		let autoSeq = 1;
 		let pendingList = null;
 		const flushList = () => {
@@ -1220,7 +1253,8 @@ async function extractWordStage(bytes) {
 								if (mType === 'image/svg+xml') {
 									const sig = readSignatureSVG(looseDecoder.decode(mBytes));
 									if (sig) {
-										sigs.push(sig);
+										const extent = findElements(rc, el => el.local === 'extent')[0];
+										sigs.push({...sig, place: {start: rc.startOffset, end: rc.endOffset, drawing: true, cx: Number(extent && getAttrCI(extent, 'cx')) || 0}});
 										continue;
 									}
 								}
@@ -1244,6 +1278,8 @@ async function extractWordStage(bytes) {
 			if (child.type !== 'element') continue;
 			if (child.local === 'p') {
 				const p = await readParagraph(child);
+				if (p.sigs.length) waiting = null;
+				flushCue();
 				if (p.isList && p.runs.length) {
 					if (!pendingList) pendingList = [];
 					pendingList.push(p.runs);
@@ -1262,6 +1298,7 @@ async function extractWordStage(bytes) {
 				for (const sig of p.sigs) {
 					flushList();
 					const id = sig.id || ('sig-' + (autoSeq++));
+					if (!places.has(id)) places.set(id, sig.place);
 					boxes.push({
 						id,
 						label: sig.label || '',
@@ -1275,30 +1312,31 @@ async function extractWordStage(bytes) {
 					});
 					blocks.push({type: 'signature-slot', boxId: id});
 				}
-				const plain = p.runs.map(r => r.text).join('').trim();
-				const cue = !p.sigs.length ? cueLabelFromLine(plain) : null;
+				const cue = !p.sigs.length ? cueLabelFromLine(p.runs.map(r => r.text).join('').trim()) : null;
 				if (cue) {
 					flushList();
-					const id = 'sig-' + (autoSeq++);
-					boxes.push({id, label: cue, viewW: DEFAULT_SIGNATURE_WIDTH, viewH: DEFAULT_SIGNATURE_HEIGHT, widthPct: 60, offsetPct: 0, strokes: [], existingPaths: [], signedAt: null});
-					blocks.push({type: 'signature-slot', boxId: id});
+					waiting = {label: cue, place: {start: child.endOffset, end: child.endOffset}};
 				}
 			} else if (child.local === 'tbl') {
+				flushCue();
 				flushList();
-				const rows = [];
+				const rows = [], grid = [];
 				const trEls = child.children.filter(c => c.type === 'element' && c.local === 'tr');
 				for (let rIdx = 0; rIdx < trEls.length; rIdx++) {
 					const tcEls = trEls[rIdx].children.filter(c => c.type === 'element' && c.local === 'tc');
-					const cells = [];
+					const cells = [], signable = [];
 					for (const tc of tcEls) {
 						const cellRuns = [];
 						const sigIds = [];
+						const paragraphs = [];
 						for (const tcp of tc.children.filter(c => c.type === 'element' && c.local === 'p')) {
 							const parsedP = await readParagraph(tcp);
 							if (cellRuns.length && parsedP.runs.length) cellRuns.push({text: ' '});
 							cellRuns.push(...parsedP.runs);
+							paragraphs.push({text: parsedP.runs.map(r => r.text).join('').trim(), element: tcp, pictures: parsedP.images.length});
 							for (const sig of parsedP.sigs) {
 								const id = sig.id || ('sig-' + (autoSeq++));
+								if (!places.has(id)) places.set(id, sig.place);
 								boxes.push({
 									id,
 									label: sig.label || '',
@@ -1314,15 +1352,50 @@ async function extractWordStage(bytes) {
 							}
 						}
 						cells.push({header: rIdx === 0 && trEls.length > 1, runs: cellRuns, sigIds});
+						const wide = findElements(tc, el => el.local === 'tcw')[0];
+						const text = paragraphs.map(row => row.text).filter(Boolean).join(' ');
+						signable.push({tc, sigIds, paragraphs, text, room: getAttrCI(wide || tc, 'type') === 'dxa' ? Number(getAttrCI(wide, 'w')) * 635 - 137160 : 0,
+							empty: !sigIds.length && paragraphs.length > 0 && !paragraphs.some(row => row.pictures) && /^(?:X\s*)?_*$/.test(text)});
 					}
-					if (cells.length) rows.push(cells);
+					if (cells.length) { rows.push(cells); grid.push(signable); }
 				}
+				const signHere = (cell, label, after = null) => {
+					const last = cell.paragraphs.at(-1).element, box = cueBox(label, 100);
+					const place = after ? {start: after.endOffset, end: after.endOffset} : {start: last.startOffset, end: cell.text ? last.startOffset : last.endOffset};
+					const at = cell.sigIds.push('') - 1;
+					cell.empty = false;
+					cued.push({box, place: {...place, room: cell.room}, name: id => { cell.sigIds[at] = id; }});
+				};
+				grid.forEach((cells, row) => cells.forEach((cell, col) => {
+					if (cell.sigIds.length) return;
+					const line = cell.paragraphs.find(({text}) => cueLabelFromLine(text)), label = line && cueLabelFromLine(line.text);
+					if (!label) return;
+					const beside = cells[col + 1], below = row === 0 ? grid.slice(1).map(cellsOf => cellsOf[col]) : [];
+					if (/_{3,}/.test(line.text)) signHere(cell, label, line.element);
+					else if (beside?.empty) signHere(beside, label);
+					else if (below.some(found => found?.empty)) below.forEach((found, at) => {
+						if (!found?.empty) return;
+						const who = col ? grid[at + 1][0].text : '';
+						signHere(found, who && who.length <= 40 && !cueLabelFromLine(who) ? who + ' \u2014 ' + label : label);
+					});
+					else if (/:$/.test(line.text) && !beside?.sigIds.length) signHere(cell, label, line.element);
+				}));
 				if (rows.length) blocks.push({type: 'table', rows});
 			}
 		}
+		flushCue();
 		flushList();
+		const taken = new Set(boxes.map(box => box.id));
+		let next = 1;
+		for (const {box, place, name} of cued) {
+			while (taken.has('sig-' + next)) next++;
+			box.id = 'sig-' + next;
+			taken.add(box.id);
+			places.set(box.id, place);
+			name(box.id);
+		}
 		await archive.verify();
-		return {blocks, boxes};
+		return {blocks, boxes, places};
 	} finally {
 		archive.close();
 	}
@@ -1455,6 +1528,37 @@ function extractPlainTextStage(rawText) {
 	return {blocks, boxes};
 }
 
+export async function stageMarkdown({blocks, boxes = []}) {
+	const plain = text => text.replace(/_{3,}|[!-/;-@[-`{-~]/g, mark => mark[2] ? mark : '\\' + mark), coded = text => text.replace(/[!-/;-@[-`{-~]/g, mark => '&#' + mark.charCodeAt(0) + ';');
+	const say = (runs, write) => (runs || []).map(run => run.strike ? run.text.replace(/[^\n]*\S[^\n]*/g, line => '~~' + write(line) + '~~') : write(run.text)).join('');
+	const lines = (runs, lead = '') => say(runs, plain).trim().split(/\s*\n\s*/).map(line => lead + line).join('\n'), rest = new Map(boxes.map(box => [box.id, box]));
+	const slot = id => {
+		if (!rest.delete(id)) return '';
+		const box = boxes.find(row => row.id === id);
+		return formatSignatureFence({id, label: box.label, width: box.viewW, height: box.viewH, signed: false}) + '\n\n';
+	};
+	const write = block => {
+		if (block.type === 'signature-slot') return slot(block.boxId);
+		if (block.type === 'image') return '![picture][paper-picture]';
+		if (block.type === 'hr') return '---';
+		if (block.type === 'heading') return '#'.repeat(block.level) + ' ' + lines(block.runs).replace(/\n/g, ' ');
+		if (block.type === 'pre') {
+			const text = block.runs ? say(block.runs, words => words) : block.text, fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map(ticks => ticks.length + 1)));
+			return fence + '\n' + text + '\n' + fence;
+		}
+		if (block.type === 'list') return block.items.map((runs, at) => (block.ordered ? at + 1 + '. ' : '- ') + lines(runs)).join('\n');
+		if (block.type === 'table') return '<table>\n' + block.rows.map(row => '<tr>' + row.map(cell => {
+			const tag = cell.header ? 'th' : 'td';
+			return `<${tag}${cell.colSpan ? ` colspan="${cell.colSpan}"` : ''}${cell.rowSpan ? ` rowspan="${cell.rowSpan}"` : ''}>${say(cell.runs, coded).trim().replace(/\s*\n\s*/g, '<br>')}</${tag}>`;
+		}).join('') + '</tr>\n').join('') + '</table>\n\n' + block.rows.flat().flatMap(cell => cell.sigIds || []).map(slot).join('');
+		return lines(block.runs, block.type === 'blockquote' ? '> ' : '');
+	};
+	let text = blocks.map(write).join('\n\n') + '\n\n' + [...rest.keys()].map(slot).join('');
+	for (const box of boxes) if (box.strokes.length || box.existingPaths.length)
+		text = (await updateMarkdownSignatureBox(text, box.id, {signed: true, date: box.signedAt || '', signer: box.signer || '', strokes: box.strokes, paths: box.existingPaths})).source;
+	return text;
+}
+
 export async function inspectSignatureDocument({kind, filename, bytes}) {
 	const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
 	const resolved = isSignatureKind(kind) ? kind : (classifySignatureFormat(filename) || 'pdf');
@@ -1522,6 +1626,7 @@ function mergeSignedBoxes(metaBoxes, sigBoxes, isoDate, signer = '') {
 			y,
 			width,
 			height,
+			...(Array.isArray(base.namePlaces) ? {namePlaces: base.namePlaces} : {}),
 			date: isoDate,
 			...(signer ? {signer} : {}),
 			strokes,
@@ -1747,7 +1852,9 @@ async function buildSignedWord(origBytes, mergedBoxes, modifiedMs) {
 		const slash = mainPath.lastIndexOf('/');
 		const mainDir = slash >= 0 ? mainPath.slice(0, slash + 1) : '';
 		const newRels = [];
-		const sigParagraphs = [];
+		const {places} = await extractWordStage(origBytes);
+		const insertAt = findWordBodyInsertOffset(docXml);
+		const writes = [];
 
 		for (let i = 0; i < mergedBoxes.length; i++) {
 			const box = mergedBoxes[i];
@@ -1794,13 +1901,14 @@ async function buildSignedWord(origBytes, mergedBoxes, modifiedMs) {
 
 			const maxContentEmu = 5943600;
 			const targetFrac = Math.max(0.2, Math.min(1, (box.widthPct || 60) / 100));
-			const cx = Math.max(914400, Math.round(Math.min(maxContentEmu * targetFrac, box.viewW * 9525)));
-			const cy = Math.max(342900, Math.round(cx * (box.viewH / Math.max(1, box.viewW))));
+			const place = places.get(box.id);
+			const cx = place?.cx || (place?.room > 0 ? Math.min(place.room, box.viewW * 9525) : Math.max(914400, Math.round(Math.min(maxContentEmu * targetFrac, box.viewW * 9525))));
+			const cy = Math.round(cx * (box.viewH / Math.max(1, box.viewW)));
 			const prId = ++maxPrId;
 			const descr = escapeXml(box.label || 'Signature');
 
-			sigParagraphs.push(
-				`<${wPfx}p><${wPfx}r><${wPfx}drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+			const drawing =
+				`<${wPfx}drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
 				`<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>` +
 				`<wp:docPr id="${prId}" name="Signature ${prId}" descr="${descr}"/>` +
 				`<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
@@ -1811,12 +1919,16 @@ async function buildSignedWord(origBytes, mergedBoxes, modifiedMs) {
 				`<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="${svgRid}"/>` +
 				`</a:ext></a:extLst></a:blip><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
 				`<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
-				`</pic:pic></a:graphicData></a:graphic></wp:inline></${wPfx}drawing></${wPfx}r></${wPfx}p>`,
-			);
+				`</pic:pic></a:graphicData></a:graphic></wp:inline></${wPfx}drawing>`;
+			writes.push({start: place?.start ?? insertAt, end: place?.end ?? insertAt, text: place?.drawing ? drawing : `<${wPfx}p><${wPfx}r>${drawing}</${wPfx}r></${wPfx}p>`});
 		}
 
-		const insertAt = findWordBodyInsertOffset(docXml);
-		docRow.bytes = encoder.encode(docXml.slice(0, insertAt) + sigParagraphs.join('') + docXml.slice(insertAt));
+		let signedXml = '', from = 0;
+		for (const write of writes.sort((a, b) => a.start - b.start)) {
+			signedXml += docXml.slice(from, write.start) + write.text;
+			from = write.end;
+		}
+		docRow.bytes = encoder.encode(signedXml + docXml.slice(from));
 
 		const relClose = relsXml.lastIndexOf('</Relationships>');
 		relsXml = relsXml.slice(0, relClose) + newRels.join('') + relsXml.slice(relClose);
@@ -2058,7 +2170,11 @@ export async function buildSignedDocument({
 	const parsedMs = Date.parse(isoSignedAt);
 	const modifiedMs = Number.isFinite(parsedMs) ? parsedMs : 946684800000;
 	const isoDate = /^\d{4}-\d{2}-\d{2}/.test(isoSignedAt) ? isoSignedAt.slice(0, 10) : '';
-	const merged = mergeSignedBoxes(metaBoxes, sigBoxes, isoDate, String(signerName || '').replace(/\s+/g, ' ').trim().slice(0, 120));
+	const held = resolved === 'pdf' ? [] : resolved === 'markdown' || resolved === 'text' ? findMarkdownSignatureBoxes(decodeUtf8WithBom(orig).text).map(entry => ({id: entry.id, strokes: entry.box.strokes}))
+		: (await inspectSignatureDocument({kind: resolved, filename, bytes: orig})).boxes;
+	const ink = strokes => JSON.stringify(normalizeSignatureStrokes(strokes));
+	const merged = mergeSignedBoxes(metaBoxes, sigBoxes, isoDate, String(signerName || '').replace(/\s+/g, ' ').trim().slice(0, 120))
+		.filter(box => !held.some(row => row.id === box.id && ink(row.strokes) === ink(box.strokes)));
 
 	if (resolved === 'pdf') {
 		const placements = merged.map(b => ({
@@ -2069,6 +2185,7 @@ export async function buildSignedDocument({
 			height: b.height,
 			svgWidth: b.viewW,
 			svgHeight: b.viewH,
+			namePlaces: b.namePlaces,
 			strokes: b.strokes,
 		}));
 		const bytes = await writeSignedPdf(orig, placements, {signedAt: isoSignedAt, documentSha256, signerName});

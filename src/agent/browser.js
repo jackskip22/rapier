@@ -2945,13 +2945,13 @@
           .findLast(entry => entry.transaction?.actor?.kind === 'agent')?.transaction || null;
         sourceApplied = true;
       }
-      const exact = _rapierSourceText() === value.text && String(rapier.identity.authority) === value.documentId &&
-        rapier.document.filename === value.filename && rapier.document.docKind === value.docKind;
+      const held = documentState(), exact = held.text === value.text && held.documentId === value.documentId &&
+        held.filename === value.filename && held.docKind === value.docKind;
       if (exact) {
         comparisonBaseRecord = value.comparisonBase ? {authority: value.documentId, base: globalThis.RapierLedgerCarried.readBase(value.comparisonBase)} : null;
         if (apps) host.presence(value.collaboration?.agentPresence || {active: false, inFlight: 0, pointers: []});
       }
-      const comparison = !exact ? {...fail('document_changed'), visible: false} : await syncComparison(value);
+      const comparison = exact ? await syncComparison(value) : value.compare || remoteComparison ? {...fail('document_changed'), visible: false} : {ok: true, visible: false};
       await refresh();
       if (exact) {
         const fresh = remoteAgentActs(value);
@@ -3415,6 +3415,7 @@
     pointState: () => caret.point ? {...caret.point} : null,
     clearPoint: (id, reason = 'view_changed') => { if (!id || caret.point?.id === id) caretPut(reason); },
     nameAtDoor, noteRemoteCall, doorName: () => doorName, presentCarriedComparison, comparisonExport,
+    settled: () => admission() || !_rapierSettlePendingDocumentChange() ? null : current(),
     replaceDocument, bringWords, acknowledge, humanContext, contextChanged, inspectVisual, exportDocument, prepareMaterial,
     resolveEditorRequest, cancelEditorRequest, editorContext, presentDrawing, closeAgentDrawingTurn, drawingNavigationChanged,
     applyView, readFile, notify, agentRecoveryState,

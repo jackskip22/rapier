@@ -106,8 +106,8 @@ export const PROVIDER_ORIGINS = Object.freeze({
 	github: Object.freeze(['https://api.github.com']),
 	icloud: Object.freeze(['https://api.apple-cloudkit.com', 'https://*.icloud-content.com']),
 	drive: Object.freeze(['https://oauth2.googleapis.com', 'https://www.googleapis.com']),
-	onedrive: Object.freeze(['https://login.microsoftonline.com', 'https://graph.microsoft.com', 'https://*.files.1drv.com', 'https://*.sharepoint.com', 'https://*.microsoftpersonalcontent.com', 'https://api.onedrive.com']),
-	dropbox: Object.freeze(['https://api.dropboxapi.com', 'https://content.dropboxapi.com', 'https://notify.dropboxapi.com']),
+	onedrive: Object.freeze(['https://login.microsoftonline.com', 'https://graph.microsoft.com', 'https://*.files.1drv.com', 'https://*.up.1drv.com', 'https://*.sharepoint.com', 'https://*.microsoftpersonalcontent.com', 'https://api.onedrive.com']),
+	dropbox: Object.freeze(['https://api.dropboxapi.com', 'https://content.dropboxapi.com', 'https://notify.dropboxapi.com', 'https://dl.dropboxusercontent.com']),
 });
 export function providerConnectOrigins({registrations = OTHER_SYNC, listed = []} = {}) {
 	const origins = [];
@@ -124,6 +124,7 @@ export function providerAvailability(provider, {environment = {}, registration =
 	if (!isOtherProvider(provider)) return {ready: false, soon: false, reason: 'Choose a storage service.'};
 	const row = listed.find(entry => entry.id === provider), signs = PROVIDERS[provider].oauth;
 	if (registration?.on === false || !row || row.ready !== true || !registered(provider, registration)) return {ready: false, soon: true, reason: PROVIDERS[provider].soon};
+	if (registration.verified === false && !environment.verification && globalThis._rapierDropboxShown?.() !== true) return {ready: false, soon: true, reason: PROVIDERS[provider].soon};
 	if (environment.native) return {ready: false, soon: false, reason: 'On Android, use Rapier Sync. On a computer, use rapier.website.'};
 	try {
 		const here = new URL(environment.url), site = new URL(signs ? registration.redirectUri : 'https://rapier.website/');

@@ -5,7 +5,7 @@ export const MCP_DOOR = 'https://mcp.rapier.website/mcp';
 export const CURRENT_DOOR = 'https://mcp.rapier.website/door/mcp';
 export const REGISTRY_NAME = 'website.rapier/markdown-editor-draw-paint-jpeg-xl';
 export const RETIRED_REGISTRY_NAME = 'io.github.jackskip22/rapier';
-export const REGISTRY_AUTH = 'v=MCPv1; k=ed25519; p=cWitI+O/mhS26/DGVLNlxo5yv6FNNFk+aRxphsrw378=';
+export const REGISTRY_AUTH = 'v=MCPv1; k=ed25519; p=ustcqZvlJUtzIKpJRyWvhnOQMBlZxQw/rnbMsg1utPA=';
 export const MUSE_DOOR = 'https://mcp.rapier.website/muse';
 export const DISCOVERY_LINKS = '<link rel="describedby" href="https://rapier.website/llms.txt" type="text/plain">\n' +
   '<link rel="ai-catalog" href="https://rapier.website/.well-known/ai-catalog.json" type="application/ai-catalog+json">';

@@ -300,7 +300,7 @@
 			customBrushes,
 			icons: drawIcons(),
 			includeSpecialty: specialtyOffered,
-			freeTier: globalThis.RapierWatercolorOrder ? globalThis.RapierWatercolorOrder.watercolorFreeTier(globalThis.RapierPlatform?.environment) : (carriedIos ? 'ios' : 'watercolor'),
+			freeTier: globalThis.RapierWatercolorOrder ? typeof _rapierWaterFreeTier === 'function' ? _rapierWaterFreeTier() : globalThis.RapierWatercolorOrder.watercolorFreeTier(globalThis.RapierPlatform?.environment) : (carriedIos ? 'ios' : 'watercolor'),
 		});
 
 		const options = {

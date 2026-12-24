@@ -3,7 +3,7 @@ import {authorizeParams, createVerifier, challengeFor, readRedirect, oauthIO, gr
 import {createOAuthClient as dropboxClient, authorizeUrl as dropboxAuthorize, SCOPES as DROPBOX_SCOPES} from './dropbox-oauth.mjs';
 import {createOAuthClient as oneDriveClient, authorizeUrl as oneDriveAuthorize, SCOPES as ONEDRIVE_SCOPES, REVOCATION} from './onedrive-oauth.mjs';
 import {SCOPES as DRIVE_SCOPES, TOKEN_ENDPOINT as GOOGLE_TOKEN, REVOKE_ENDPOINT as GOOGLE_REVOKE, AUTHORIZE_ENDPOINT as GOOGLE_AUTHORIZE} from './drive-oauth.mjs';
-import {fail, refuse, asBytes} from './provider-http.mjs';
+import {fail, refuse, asBytes, oneDriveUploadPlace} from './provider-http.mjs';
 import {publicStorageAddress} from './plain-relay.mjs';
 
 export const WINDOWS_REDIRECTS = Object.freeze({
@@ -83,7 +83,7 @@ export function windowsRequestAllowed(service, value, method, headers = {}) {
 		if (host === 'login.microsoftonline.com') return method === 'POST' && String(value) === 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
 		const auth = new Headers(headers).get('authorization');
 		return ['GET', 'PUT', 'DELETE'].includes(method) && (auth === null || /^Bearer [!-~]+$/.test(auth)) &&
-			(/^(?:[a-z0-9-]+\.)+files\.1drv\.com$/.test(host) || /^[a-z0-9-]+\.sharepoint\.com$/.test(host) || /^[a-z0-9-]+\.microsoftpersonalcontent\.com$/.test(host));
+			(auth === null && oneDriveUploadPlace(url) || /^(?:[a-z0-9-]+\.)+files\.1drv\.com$/.test(host) || /^[a-z0-9-]+\.sharepoint\.com$/.test(host) || /^[a-z0-9-]+\.microsoftpersonalcontent\.com$/.test(host));
 	} catch { return false; }
 }
 function exactId(value) { if (!ID.test(value || '')) refuse('response', 'the native host returned no transfer identity'); return value; }

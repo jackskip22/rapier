@@ -272,7 +272,7 @@ export async function syncPlainFiles({folder, store, base, device, other, listin
 	return result;
 }
 
-export function memoryPlainStore() {
+export function memoryPlainStore(area = '') {
 	const files = new Map(); let counter = 0;
 	const next = () => 'r' + (++counter);
 	const conflict = () => fail('conflict', 'the file changed since it was read');
@@ -281,6 +281,7 @@ export function memoryPlainStore() {
 		async list() { return [...files].map(([name, row]) => ({name, rev: row.rev, size: row.bytes.length})); },
 		async get(name) { const row = files.get(name); return row ? {bytes: row.bytes.slice(), rev: row.rev} : null; },
 		async put(name, bytes, condition = {}) {
+			if (area !== 'files' && name.includes('/')) throw fail('authority', 'area');
 			const row = files.get(name);
 			if (condition.ifAbsent ? !!row : row?.rev !== condition.ifRev) throw conflict();
 			const rev = next(); files.set(name, {bytes: new Uint8Array(bytes), rev}); return {rev};
@@ -294,8 +295,8 @@ export function memoryPlainStore() {
 		delete(name) { files.delete(name); },
 		names() { return [...files.keys()].sort(); },
 	};
-	const areas = new Map(), area = name => areas.get(name) ?? areas.set(name, memoryPlainStore()).get(name);
-	store.area = name => area(name).store;
-	app.area = name => area(name).app;
+	const areas = new Map(), open = name => areas.get(name) ?? areas.set(name, memoryPlainStore(name)).get(name);
+	store.area = name => open(name).store;
+	app.area = name => open(name).app;
 	return {store, app, files};
 }

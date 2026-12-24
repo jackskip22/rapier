@@ -317,6 +317,9 @@ export function documentFont(value) {
 	return Object.freeze(named ? {...named, family} : {family, stack: 'named', css: fontFamilyCss(family), word: family});
 }
 
+const FONT_KEYS = ['mainfont', 'sansfont', 'monofont', 'defaultfont'];
+const houseName = value => documentFont(value)?.name || null;
+
 export function writeDocumentFontSetting(markdown, key, value) {
 	if (!['mainfont', 'sansfont', 'monofont', 'defaultfont'].includes(key)) throw new TypeError('font: unknown document key');
 	const family = value == null ? null : normalizeFontFamily(value);
@@ -340,10 +343,7 @@ export function readDocumentSettings(markdown) {
 	const field = name => { const matches = fields.filter(item => item.key === name); return matches.length === 1 ? matches[0] : null; };
 	const take = name => { const item = field(name); return item && !item.children.length && !item.opaque && !item.invalid && !item.multiline && !item.block ? unquote(source.slice(item.start, item.end)) : null; };
 	const fontsize = fontSize(take('fontsize'));
-	const mainfont = documentFont(take('mainfont'));
-	const sansfont = documentFont(take('sansfont'));
-	const monofont = documentFont(take('monofont'));
-	const defaultfont = documentFont(take('defaultfont'));
+	const [mainfont, sansfont, monofont, defaultfont] = FONT_KEYS.map(key => documentFont(take(key)) || documentFont(houseName(take('rapier-' + key))));
 	const linestretch = leading(take('linestretch'));
 	const papersize = paperOf(take('papersize'));
 	const geometry = take('geometry') != null ? marginOf(take('geometry')) : null;
@@ -369,8 +369,14 @@ export function updateDocumentSettings(markdown, patch) {
 	};
 	const replaceValue = (field, text) => changes.push({start: field.start, end: field.end,
 		text: (source[field.start - 1] === ':' ? ' ' : '') + text + (source[field.end] === '#' ? ' ' : '')});
-	for (const [key, supplied] of Object.entries(patch || {})) {
-		const font = ['mainfont', 'sansfont', 'monofont', 'defaultfont'].includes(key);
+	const entries = Object.entries(patch || {}).flatMap(([key, supplied]) => {
+		if (!FONT_KEYS.includes(key)) return [[key, supplied]];
+		const name = supplied === null ? null : houseName(supplied);
+		const house = name && (key === 'defaultfont' || !new RegExp('^ {0,3}\\[FONT:' + name + '[\\]/]', 'im').test(source)) ? name : null;
+		return [[key, house ? null : supplied], ['rapier-' + key, house]];
+	});
+	for (const [key, supplied] of entries) {
+		const font = FONT_KEYS.includes(key.replace(/^rapier-/, ''));
 		if (!font && !['fontsize', 'linestretch', 'spacing', 'geometry', 'papersize', 'pagestyle'].includes(key)) throw new TypeError('Unknown document setting: ' + key);
 		const matches = fields.filter(item => item.key === key);
 		if (matches.length > 1) throw new RangeError('Duplicate document setting: ' + key);
@@ -378,7 +384,7 @@ export function updateDocumentSettings(markdown, patch) {
 		const value = supplied === null ? null : font ? documentFont(supplied) : key === 'fontsize' ? fontSize(supplied) : key === 'spacing' ? normalizeDocumentSpacing(supplied) : key === 'geometry' ? marginOf(supplied) : key === 'papersize' ? paperOf(supplied) : key === 'pagestyle' ? (['plain', 'empty'].includes(supplied) ? {name: supplied} : null) : leading(supplied);
 		if (supplied !== null && !value) throw new TypeError('Invalid document setting: ' + key);
 		const encoded = value === null ? '' : font ? JSON.stringify(value.family) : key === 'fontsize' ? value.step : key === 'spacing' ? JSON.stringify(value) : key === 'geometry' ? unquote(supplied).trim() : key === 'papersize' || key === 'pagestyle' ? value.name : String(value.factor);
-		if (value !== null && before[key] && (font ? before[key].family === value.family : key === 'fontsize' ? same(before.fontsize.unit, value.unit) : key === 'spacing' ? JSON.stringify(before.spacing) === encoded : key === 'geometry' ? ['top', 'right', 'bottom', 'left'].every(side => before.geometry[side] === value[side]) : key === 'papersize' ? before.papersize.name === value.name : key === 'pagestyle' ? before.pagestyle === value.name : before.linestretch.factor === value.factor)) continue;
+		if (value !== null && field && before[key] && (font ? before[key].family === value.family : key === 'fontsize' ? same(before.fontsize.unit, value.unit) : key === 'spacing' ? JSON.stringify(before.spacing) === encoded : key === 'geometry' ? ['top', 'right', 'bottom', 'left'].every(side => before.geometry[side] === value[side]) : key === 'papersize' ? before.papersize.name === value.name : key === 'pagestyle' ? before.pagestyle === value.name : before.linestretch.factor === value.factor)) continue;
 		if (key === 'fontsize' && value !== null && fontSize(encoded)?.unit !== value.unit) refuse(key);
 		if (!field) { if (value !== null) append.push(key + ': ' + encoded + eol); continue; }
 		if (field.opaque || field.invalid || field.multiline || field.block) refuse(key);

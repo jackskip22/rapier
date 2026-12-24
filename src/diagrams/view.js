@@ -58,7 +58,7 @@
 		out.append(svg, png, copy, edit);
 		const examples = make('div', 'rapier-diagrams-view__part'), kinds = make('div', 'rapier-diagrams-view__grid rapier-diagrams-view__kinds');
 		kinds.setAttribute('role', 'group'); kinds.setAttribute('aria-label', 'Examples');
-		const picks = EXAMPLES.map(([label, text]) => { const pick = button(label); pick.dataset.example = label; pick._rapierSource = text; return pick; });
+		const picks = EXAMPLES.map(([label, text]) => { const pick = button(globalThis.RapierWords?.say(label) ?? label); pick.dataset.example = label; pick._rapierSource = text; return pick; });
 		kinds.append(...picks);
 		const hand = button('Draw by hand');
 		examples.append(make('p', 'rapier-diagrams-view__note', 'Examples'), kinds, hand);

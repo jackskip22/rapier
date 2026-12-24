@@ -6,6 +6,10 @@ const headers = {'content-type':'application/json; charset=utf-8','cache-control
 const answer = (body,status=200) => new Response(JSON.stringify(body),{status,headers});
 const text = (value,length) => typeof value === 'string' && value.length <= length ? value : null;
 
+export async function pruneFeedbackRates(env, nowMs) {
+  await env?.FEEDBACK_DB?.prepare('DELETE FROM feedback_rate WHERE bucket < ?').bind(Math.floor(nowMs / 600000)).run().catch(() => {});
+}
+
 export async function receiveFeedback(request,env,ctx) {
   if (request.method !== 'POST') return answer({error:'method not allowed'},405);
   const origin = request.headers.get('origin');

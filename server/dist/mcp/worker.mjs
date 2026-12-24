@@ -9,7 +9,7 @@ import {sha256} from '../kit/ledger/hash.mjs';
 import {agentActorId} from '../kit/ledger/format.mjs';
 import {_rapierValidAuthored, _rapierValidMetadata, _rapierValidMetadataEffect, _rapierMetadataDelta, _rapierTransformMetadata,
   _rapierReplayMetadata, _rapierHasHistoryEffect} from '../kit/ledger/journal-records.mjs';
-import { createKernel, createState, documentEdit, canonicalJson, serializeJson, admissibleText, minimalSplice, transformSplices, waitTimeout, exportFilename, exportFidelity, admitExportArtifact, showTarget, LIMITS, HINTS } from '../agent/kernel.mjs';
+import { createKernel, createState, documentEdit, canonicalJson, serializeJson, admissibleText, minimalSplice, signedRefusal, signedStands, transformSplices, waitTimeout, exportFilename, exportFidelity, admitExportArtifact, showTarget, LIMITS, HINTS } from '../agent/kernel.mjs';
 import {fencedBlocks} from '../agent/text-surface.mjs';
 import {prepareDoorLetters} from './letters.mjs';
 import {inputErrorResult, modelReply, parseReply} from '../agent/page-result.mjs';
@@ -52,7 +52,7 @@ import {createDoorNotesHost} from './notes-door.mjs';
 import {changeSignal, validWait, waitInObject} from './waited-read.mjs';
 import {oauthStoreRequest} from './oauth-store.mjs';
 import {GrantVerdicts, watchGrant, tellRevoked} from './grant-watch.mjs';
-import { PAIRED_PATH, PAIRED_PREVIEW, PAIR_CODE, PAIR_CODE_MS, PAIR_SESSION_MS, PAGE_CSP, sessionCookie, pendingCookie, readCookie, setCookies, newCode, newSecret, mintSession, verifySession, pageFlagText } from './paired.mjs';
+import { PAIRED_PATH, PAIRED_PREVIEW, PAIR_CODE, PAIR_CODE_MS, PAIR_SESSION_MS, PAIR_ALONE_MS, PAGE_CSP, sessionCookie, pendingCookie, readCookie, setCookies, newCode, newSecret, mintSession, verifySession, pageFlagText } from './paired.mjs';
 import {PairingStore} from './pairing-store.mjs';
 import {DOOR_LIMITS, MAX_RPC_BODY_BYTES, MAX_RPC_DEPTH, RPC_BODY_TIMEOUT_MS, getKnownDoorRows, setKnownDoorRows, peekDoorRows, takeIsolateToolCall, scheduleToolCallWrites} from './limits.mjs';
 export {MAX_RPC_BODY_BYTES} from './limits.mjs';
@@ -376,11 +376,11 @@ async function linkCapability(head, env) {
   const tag = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(head.ownerKey + ':' + head.capabilityHash)));
   return head.prefix + base64url(tag).slice(0, 21) + objectIdSuffix(head);
 }
-const OWNER_DOCUMENT_TOMBSTONE_MS = 30 * DAY, MAX_EXPIRED_OWNER_DOCUMENTS = 256, OWNER_SAVED_COPY_MS = 30 * DAY, SAVED_NOTE_MS = 60000;
+const OWNER_NAME_KEPT_MS = 30 * DAY, MAX_EXPIRED_OWNER_DOCUMENTS = 256, OWNER_SAVED_COPY_MS = 30 * DAY, SAVED_NOTE_MS = 60000;
 const SAVED_FILE_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const savedCopyOf = value => plain(value) && typeof value.fileId === 'string' && SAVED_FILE_ID.test(value.fileId) &&
   Number.isSafeInteger(value.revision) && value.revision >= 0 && Number.isSafeInteger(value.at) ? {fileId: value.fileId, revision: value.revision, at: value.at} : null;
-const ownerRowKeepUntil = row => Math.max((row?.expiredAt ?? row?.expiresAt ?? 0) + OWNER_DOCUMENT_TOMBSTONE_MS,
+const ownerRowKeepUntil = row => Math.max(Number.isSafeInteger(row?.lastUsedAt) ? row.lastUsedAt + OWNER_NAME_KEPT_MS : row?.expiredAt ?? row?.expiresAt ?? 0,
   savedCopyOf(row?.saved) ? Math.max(row.lastUsedAt || 0, row.saved.at) + OWNER_SAVED_COPY_MS : 0);
 const ownerDocumentsObject = (env, ownerKey) =>
   env?.BUDGET?.get && env?.BUDGET?.idFromName && /^[a-f0-9]{64}$/.test(ownerKey || '')
@@ -587,6 +587,7 @@ async function rotatedCapability(capability, env) {
   return capability.slice(0, ADDRESS_CHARS) + base64url(mac).slice(0, 43 - 22) + capability.slice(HANDLE_CHARS);
 }
 const ROTATE = 'document.rotate_capability';
+const OWN_ROUND = new Set(['document.sync', 'document.commit']);
 
 const CREATE_TOKEN = /^[A-Za-z0-9_-]{1,128}$/;
 function createTokenRefusal(token) {
@@ -1027,12 +1028,13 @@ const SAVE_YOUR_WORK = 'Save your work to your own storage with its stamp: Rapie
 const handBackCall = tool => 'call open {document, text, filename, revision} with your own copy of the text and the stamp that came with it, which brings it back under the same document value, then '
   + (tool === 'edit' || tool === 'undo' ? 'read {document} and make the change again' : 'repeat this call') + '. With no copy, ask the person to share the file again.';
 
+const PAGE_NOT_OPEN = 'This change is not saved in the person\'s Rapier yet. Keep the text and its stamp: Rapier holds the document only a short while. If it is gone at your next call, open it again with them. Go on with your work, and at its end ask the person to open Rapier.';
 const PAGE_BEHIND = 'The person\'s page does not hold this change yet. Until it does, the copy this answer proves is the only one, so keep it.';
 const EDIT_WHOLE_CHARS = 16384;
 const EDIT_WHOLE = 'The text below is the whole document at this revision, the text its stamp proves.';
 const EDIT_PART = 'This answer shows only the changed lines. Its stamp proves the whole text at this revision, which read {document, limit:32768} returns, in parts when it is longer.';
 const revisionAhead = revision => 'This document is at revision ' + revision + ', earlier than the revision you passed. If an answer gave you that later revision, the copy that came back did not hold your change: call open {document, text, filename, revision} with that answer\'s text and stamp, which brings it back, then repeat this call. Otherwise pass revision as your latest read or open returned it.';
-const notKeptLine = ({changes, after}) => after !== undefined ? 'This document came back from the person\'s page at revision ' + after + '. A change you were told was applied at a later revision may be missing: look for it in the text, and make it again only if it is not there.' : 'The person\'s page came back with later words than the copy you handed back, so ' + (changes === 1 ? 'the change you made on that copy is' : 'the ' + changes + ' changes you made on that copy are') + ' not in this document. Read it, then make ' + (changes === 1 ? 'it' : 'them') + ' again where ' + (changes === 1 ? 'it still fits' : 'they still fit') + '.';
+const notKeptLine = ({changes, after}) => after !== undefined ? 'This document came back from the person\'s page at revision ' + after + '. Your change may be missing. Make it again only if it is not there.' : 'The person\'s page came back with later words than the copy you handed back, so ' + (changes === 1 ? 'the change you made on that copy is' : 'the ' + changes + ' changes you made on that copy are') + ' not in this document. Read it, then make ' + (changes === 1 ? 'it' : 'them') + ' again where ' + (changes === 1 ? 'it still fits' : 'they still fit') + '.';
 const pageSeen = head => !!(head.pairedAt || head.pageSeen || head.custody);
 const HANDED_BACK = 'Rapier holds this document again, from the text you sent, under the same document value.';
 const HELD_AGAIN = 'Rapier still holds this document, so the text was not used: read it, then edit {document, revision, changes} to change it.';
@@ -1465,7 +1467,7 @@ function observeToolOutcome(observation, result) {
   if (value.hydration && value.hydration.status !== 'complete') { observation.errorCode?.('file_hydration_pending'); observation.outcome('unknown'); return; }
   if (value.receipt?.status === 'declined') { observation.errorCode?.('receipt_declined'); observation.outcome('tool_error', 'permission'); return; }
   if (value.outcome === 'uncertain') { observation.errorCode?.(value.code); observation.outcome('unknown', 'unavailable'); return; }
-  if (value.outcome === 'pending') { observation.errorCode?.(value.reason ?? value.code); observation.outcome(value.reason === 'presentation_pending' ? 'held' : 'unknown'); return; }
+  if (value.outcome === 'pending') { observation.errorCode?.(value.reason ?? value.code); observation.outcome(['presentation_pending', 'page_away'].includes(value.reason) ? 'held' : 'unknown'); return; }
   if (value.outcome === 'cancelled') { observation.outcome('cancelled', 'cancellation'); return; }
   if (result.isError) {
     observation.errorCode?.(value.code ?? value.reason);
@@ -1973,7 +1975,7 @@ async function callTool(name, args, env, request, authority, hostAgent = null, d
         view_note: VIEW_AFTER_REPLY};
     }
   }
-  if (stamp && result.structuredContent?.outcome === 'restored' && !stamp.startsWith('rc1.' + result.structuredContent.documentId + '.'))
+  if (stamp && result.structuredContent?.outcome === 'restored' && !stamp.startsWith(result.structuredContent.documentId + '.', 4))
     result.structuredContent = {...result.structuredContent, message: (typeof result.structuredContent.message === 'string' ? result.structuredContent.message + ' ' : '') + STAMP_UNMATCHED};
   if (heldOnly && !page && ['open', 'edit'].includes(name) && result.structuredContent)
     result.structuredContent = {...result.structuredContent, message: (typeof result.structuredContent.message === 'string' ? result.structuredContent.message + ' ' : '') + SAVE_YOUR_WORK +
@@ -2824,8 +2826,12 @@ async function handleRequest(request, env, authority, observation = null, ctx = 
           const refusal = await takeToolBudget(request, env, acting, params.name, toolArgs, door, meta['rapier/editorKey']);
           if (refusal) throw failure('TOOL_INVOCATION_ADMISSION', 'Tool invocation admission refused.', refusal);
         }
-        if (env.ACCESS_PROFILE !== true && door === 'page' && params.name === ROTATE && result.structuredContent?.rotated === true)
-          cookies.push(...setCookies(authority.id, sessionCookie(authority.id), await mintSession(editorSecret(env), authority.id, result.structuredContent.rotations), PAIR_SESSION_MS / 1000));
+        if (env.ACCESS_PROFILE !== true && door === 'page') {
+          const {pairEpoch, pairExpiresAt} = authority.authority, rotated = params.name === ROTATE && result.structuredContent?.rotated === true;
+          const alone = Number.isSafeInteger(pairEpoch) && !result.isError && typeof result._meta?.rapier?.agentsOut === 'string' && pairExpiresAt > Date.now() + PAIR_SESSION_MS && pairExpiresAt < Date.now() + PAIR_ALONE_MS - PAIR_SESSION_MS;
+          if (rotated || alone) cookies.push(...setCookies(authority.id, sessionCookie(authority.id),
+            await mintSession(editorSecret(env), authority.id, rotated ? result.structuredContent.rotations : pairEpoch, PAIR_ALONE_MS), PAIR_ALONE_MS / 1000));
+        }
         break;
       }
       case 'skills/list': {
@@ -3373,6 +3379,7 @@ export class RapierDocument {
     this.env = env;
     this.grantVerdicts = new GrantVerdicts(env);
     this.pending = Promise.resolve();
+    this.pageAt = -Infinity;
     this.leased = null;
     this.persisted = null;
     this.changes = changeSignal();
@@ -4344,6 +4351,7 @@ export class RapierDocument {
       if (this.env.ACCESS_PROFILE === true) await this.assertAuthority(input);
       const shut = this.shutOut(input);
       if (shut) return json(shut);
+      if (input.page || input.editorAuthorized === true) this.pageAt = Date.now();
       if (input.handBack === true) await this.takeCopy(input);
       if (this.ctx.keepsNothing === true && !input.page && input.create !== true && input.operation !== 'document.restore' &&
           !this.ctx.storage.kv.get('head') && await this.live.wanted(FORGOTTEN_WAIT_MS, lifetime.signal) === false)
@@ -4359,6 +4367,7 @@ export class RapierDocument {
       if (paced) return json(paced);
       const fromPage = await this.exportFromPage(input, lifetime.signal);
       if (fromPage) return fromPage;
+      const mayMove = OWN_ROUND.has(input.operation) && !this.ctx.storage.kv.get('head')?.custody;
       const relayed = await this.relay.route(input, lifetime.signal);
       if (relayed) {
         let answer = relayed;
@@ -4368,7 +4377,7 @@ export class RapierDocument {
         }
         if (input.operation === 'edit') {
           const result = await answer.clone().json();
-          if (['applied', 'rebased'].includes(result.structuredContent?.outcome) && result.structuredContent?.previews?.length)
+          if (result.structuredContent?.previews?.length)
             return json(await this.drawingPreviews(input, lifetime.signal, result));
         }
         return answer;
@@ -4386,7 +4395,12 @@ export class RapierDocument {
       if (input.operation === 'show' && ['view', 'passage', 'block', 'preferences', 'file', 'record', 'attachment', 'read_aloud', 'plugin', 'playback'].includes(input.args.target) || input.operation === 'export' && input.args.to === 'clipboard') return await this.relay.ask(() => this.requestEditor(input, lifetime.signal));
       if (['edit', 'undo'].includes(input.operation) ||
           input.operation === 'document.read' && input.args.paintSample) return await this.requestMaterials(input, lifetime.signal);
-      const answered = await this.exclusive(operate, input.operation === 'read');
+      let answered = await this.exclusive(() => mayMove && this.ctx.storage.kv.get('head')?.custody ? null : operate(), input.operation === 'read');
+      if (!answered) {
+        const moved = await this.relay.route(input, lifetime.signal);
+        if (moved) return moved;
+        answered = await this.exclusive(operate);
+      }
       this.relay.offer();
       return answered;
       };
@@ -4809,7 +4823,7 @@ export class RapierDocument {
 
   async drawingPreviews(input, signal, result) {
     const value = result.structuredContent;
-    if (input.operation !== 'edit' || !['applied', 'rebased'].includes(value?.outcome) || !value.previews?.length) return result;
+    if (input.operation !== 'edit' || !(['applied', 'rebased'].includes(value?.outcome) || value?.page_behind) || !value.previews?.length) return result;
     let recalled = false;
     try { if (!signal?.aborted) recalled = await this.relay.recall(); } catch {   }
     if (!recalled) return {...result, structuredContent: {...value,
@@ -4928,7 +4942,9 @@ export class RapierDocument {
   async takeCopy(input) {
     const back = await handedBack(editorSecret(this.env), input.copyStamp, input.args.text, input.args.filename);
     input.args.text = back.text; input.copyInPart = back.inPart === true;
-    if (back.proven) Object.assign(input.args, back.proven);
+    if (!back.proven) return;
+    const {paged, ...copy} = back.proven;
+    Object.assign(input.args, copy); input.copyPaged = paged;
   }
 
   async requestSurface(input, signal, kind, override = null) {
@@ -5230,7 +5246,7 @@ export class RapierDocument {
 
   async operate(...call) {
     const result = this.notKeptTold(await this.carryOut(...call), call[0]), input = call[0], value = result?.structuredContent;
-    const edited = input.operation === 'edit' && value?.outcome === 'applied';
+    const edited = ['edit', 'undo'].includes(input.operation) && ['applied', 'rebased'].includes(value?.outcome);
     if (this.ctx.keepsNothing !== true || input.page || result.isError || !edited && (!['open', 'read'].includes(input.operation) || typeof value?.text !== 'string')) return result;
     const head = this.ctx.storage.kv.get('head');
     const state = head?.parts ? this.readState(head) : null;
@@ -5238,11 +5254,14 @@ export class RapierDocument {
     const proves = state && state.revision === value.revision && (edited || sent || state.text === value.text ||
       value.complete === true && await storedText(value.text, state.filename) === state.text);
     const stamp = proves
-      ? await copyStamp(editorSecret(this.env), state.documentId, state.revision, sourceHash(state.text)) : null;
+      ? await copyStamp(editorSecret(this.env), state.documentId, state.revision, sourceHash(state.text), pageSeen(head)) : null;
     if (!stamp) return result;
     const whole = edited && !(head.custody && this.relay.holder(head))
       ? state.text.length <= EDIT_WHOLE_CHARS ? {text: state.text, complete: true, message: EDIT_WHOLE} : {message: EDIT_PART} : null;
-    const behind = whole && pageSeen(head) ? {page_behind: true, message: whole.message + ' ' + PAGE_BEHIND} : null;
+    const now = Date.now(), presence = head.collaboration?.presence;
+    const away = !(presence?.active && presence.expiresAt > now || now - this.pageAt < VIEW_LEASE_MS);
+    const behind = whole && pageSeen(head) ? {...(away ? {outcome: 'pending', reason: 'page_away'} : {}), page_behind: true,
+      message: away ? PAGE_NOT_OPEN + ' ' + whole.message : whole.message + ' ' + PAGE_BEHIND} : null;
     result.structuredContent = {...value, stamp, ...(whole ? {...whole, ...behind, message: (typeof value.message === 'string' ? value.message + ' ' : '') + (behind || whole).message} : {})};
     return result;
   }
@@ -5313,6 +5332,7 @@ export class RapierDocument {
       if (!input.page && head.capabilityHash !== capabilityHash) return this.agentsOut(input);
       if (closedCustody) return operationEnvelope('open', {outcome: 'refused', reason: 'page_closed', hint: OPEN_PAGE_HINT}, head, {notesVersions: true});
       const state = this.readState(head);
+      if (input.copyPaged) head.pageSeen = true;
       if (head.agentAccess === false) return this.agentsOut(input);
       const ignored = state.text !== args.text ? ['text', 'filename'].filter(key => Object.hasOwn(args, key)) : null;
       const kernel = createKernel({ state, host: {retainHistory: true, liveSession: true}, clock: Date.now, mintId, invocationJournal: this.readJournal() });
@@ -5368,13 +5388,15 @@ export class RapierDocument {
       if (this.ctx.keepsNothing !== true || !input.page && typeof input.prefix !== 'string') return toolError(failure('DOCUMENT_UNAVAILABLE', DOCUMENT_UNAVAILABLE_RECOVERY));
       const invalid = admissibleText(args.text ?? '');
       if (invalid) throw failure('INVALID_DOCUMENT_INPUT', HINTS[invalid] || invalid);
+      const stamped = handBack && typeof args.documentId === 'string';
+      const unsigned = handBack && !stamped ? signedRefusal('', args.text ?? '') : null;
+      if (unsigned) return toolError(failure(unsigned.reason, HINTS.signature_copy));
       if (handBack) {
         const budget = plain(input.createBudget) ? await takeCreateBudget(this.env, {...input.createBudget, anonymous: input.bearer === true}) : 'no-binding';
         if (budget !== 'ok') return toolError(failure(budget === 'exceeded-day' || budget === 'exceeded' ? 'CREATE_BUDGET_EXCEEDED' : 'WORKSPACE_UNAVAILABLE',
           budget === 'exceeded-day' ? 'The creation budget is full for today, and a hand-back counts as a new document.' : 'The creation budget did not admit this hand-back. Retry later.'));
       }
       let state;
-      const stamped = handBack && typeof args.documentId === 'string';
       try { state = createState(handBack && !stamped ? {documentId: crypto.randomUUID(), revision: 0, filename: args.filename ?? 'Untitled.md', text: args.text, docKind: args.docKind}
         : {documentId: args.documentId, revision: args.revision, filename: args.filename, text: args.text, docKind: args.docKind}); }
       catch (error) { return toolError(failure('INVALID_DOCUMENT_INPUT', String(error?.message || 'The editor copy is not a document.').slice(0, 200))); }
@@ -5385,7 +5407,7 @@ export class RapierDocument {
           pairedAt: priorMeta?.pairedAt || Date.now()}
         : {ownerKey, capabilityHash, ...(input.bearer === true ? {bearer: true} : {}), prefix: input.prefix, pairEpoch: priorMeta?.pairEpoch || 0}),
         ...(decided && !priorMeta ? {pairEpoch: decided.epoch, ...(decided.epoch ? {rotations: decided.epoch} : {}), ...(decided.stopped ? {liveStopped: true, agentAccess: false} : {})} : {}),
-        ...(handBack ? {} : {pageSeen: true}), createdAt: Date.now(), receipts: [], parts: 0, viewIntent: null, ...(handBack && !stamped ? {unproven: true} : {restoredRevision: restored.revision}),
+        ...(handBack && !input.copyPaged ? {} : {pageSeen: true}), createdAt: Date.now(), receipts: [], parts: 0, viewIntent: null, ...(handBack && !stamped ? {unproven: true} : {restoredRevision: restored.revision}),
         line: mintId('line_'), lineBase: restored.revision, lineFrom: handBack ? 'agent' : 'page', ...(notKept ? {notKept} : {})}, 1, collaboration);
       await this.persist(head, restored, kernel.invocationJournal({readonly: true}), false, null, undefined, input);
       const observation = handBack ? await initialObservation(kernel, input) : {};
@@ -5408,6 +5430,8 @@ export class RapierDocument {
       }
       const invalid = admissibleText(args.text ?? '');
       if (invalid) throw failure('INVALID_DOCUMENT_INPUT', HINTS[invalid] || invalid);
+      const unsigned = this.env.OWN_SOURCE === true ? null : signedRefusal('', args.text ?? '');
+      if (unsigned) return toolError(failure(unsigned.reason, HINTS.signature_copy));
       let fenced;
       try { fenced = fencedBlocks(args.text || '').length > 0; }
       catch (error) { return toolError(failure('INVALID_DOCUMENT_INPUT', String(error?.message || 'A Rapier block is malformed.').slice(0, 200))); }
@@ -6084,6 +6108,8 @@ export class RapierDocument {
       if (args.hydration_id !== undefined && (!head.fileHydration || args.hydration_id !== head.fileHydration.id ||
           head.fileHydration.status !== 'pending' || args.expectedRevision !== head.fileHydration.baseRevision || state.revision !== head.fileHydration.baseRevision))
         return toolError(failure('HOST_FILE_HYDRATION_CHANGED', 'This workspace was hydrated or edited already. Its current source was retained.'), head, {snapshot: current()});
+      const unsigned = args.hydration_id === undefined ? null : signedRefusal('', args.text ?? '');
+      if (unsigned) return toolError(failure(unsigned.reason, HINTS.signature_copy), head, {snapshot: current()});
       if (state.journal.some(row => row.principal === who.principal && row.requestId === args.commitId))
         return toolError(failure('COMMIT_RECEIPT_EXPIRED', 'This draft was already committed, but its exact receipt is no longer retained.'), head, { snapshot: current() });
       if (Array.isArray(args.acts) && plain(args.acts[0])) {
@@ -6217,6 +6243,14 @@ export class RapierDocument {
               row.author?.kind === 'human' && row.author?.id === 'local')?.turnBaseRevision ?? state.revision} : {}),
             ...(args.label !== undefined ? {label: args.label} : {}), splices: merged.splices,
             ...(placement ? {authored: placement} : {}), ...(effect ? {metadata: effect} : {})});
+        }
+        const stands = signedStands(original, args.text, text, state.journal.filter(row => row.revision > args.expectedRevision));
+        if (stands) {
+          const id = mintId('change_'), baseRevision = state.revision + entries.length;
+          entries.push({id, ...who, author: entries.at(-1)?.author || {kind: 'human', id: 'local'}, baseRevision, revision: baseRevision + 1,
+            operation: 'document.human_edit', createdAt: Date.now(), label: 'Signed text put back', affectedBlockIds: [], splices: [stands]});
+          draftEdits = [...draftEdits, {client: 'act:' + id, splices: [{at: stands.pos, remove: stands.removed.length, insert: stands.inserted}]}];
+          text = args.text;
         }
       } catch (error) {
         const code = error.message === 'metadata_changed' ? 'DOCUMENT_METADATA_CHANGED' : error.message === 'canonical_act_invalid'

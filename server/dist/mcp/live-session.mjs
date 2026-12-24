@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {createKernel, canonicalJson, admissibleText, transformSplices} from '../agent/kernel.mjs';
+import {createKernel, canonicalJson, admissibleText, transformSplices, signedStands} from '../agent/kernel.mjs';
 import {createDoc, applyEdit, rebasePresence, undoEdit, parallelSplices} from '../kernel/live-merge.mjs';
 import {validateLiveAct, placedLiveAct} from '../kernel/live-act.mjs';
 import {_rapierHistoryEffects, _rapierTransformMetadata, _rapierMetadataState, _rapierMetadataDelta} from '../kit/ledger/journal-records.mjs';
@@ -792,6 +792,19 @@ export class LiveSessions {
     await this.owner.persist(described, next, kernel.invocationJournal({readonly: true}), false, null, undefined,
       attached.access ? {ownerKey: head.ownerKey, access: attached.access} : null);
     this.send(socket, ack);
+    const others = state.journal.filter(row => row.revision > edit.gen);
+    if (!edit.splices.some(row => /rapier-signature|data:image\/svg/.test(row.insert)) || others.some(row => row.live?.client === session.client)) return;
+    let read = state.text;
+    for (const row of others.toReversed()) read = read === null ? null : transformSplices(read, row.splices, true);
+    const signed = read === null ? null : edit.splices.toReversed().reduce((text, row) => text.slice(0, row.at) + row.insert + text.slice(row.at + row.remove), read);
+    const stands = signed && signedStands(read, signed, result.state.text, others);
+    if (!stands) return;
+    const held = this.owner.ctx.storage.kv.get('head'), words = {...who, principal: 'signed', session: 'signed', requestId: act.id}, back = createKernel({state: this.owner.readState(held), clock: Date.now,
+      mintId: prefix => prefix + crypto.randomUUID().replaceAll('-', ''), invocationJournal: this.owner.readJournal(), host: {retainHistory: true, liveSession: true}});
+    back.reconcile({documentId: state.documentId, text: signed, revision: result.gen + 1, ...metadata, journal: [{...words, id: 'change_' + crypto.randomUUID().replaceAll('-', ''),
+      author: {kind: 'human', id: 'local'}, actor: 'human', baseRevision: result.gen, revision: result.gen + 1, operation: 'document.human_edit', createdAt: Date.now(), label: 'Signed text put back', affectedBlockIds: [], splices: [stands]}]}, words);
+    await this.owner.persist(this.owner.describe(back.snapshot(), held, held.version + 1, back.collaboration()), back.snapshot(), back.invocationJournal({readonly: true}), false, null, undefined,
+      attached.access ? {ownerKey: held.ownerKey, access: attached.access} : null);
   }
 
   async message(socket, raw) {

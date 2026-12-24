@@ -27,9 +27,9 @@ function _rapierSourceLineSpan(source, offsets, startLine, endLine) {
 	return { start, end };
 }
 
-function _rapierHeadingSlugBase(text) {
-	return String(text == null ? '' : text).trim().toLowerCase()
-		.replace(/[^\w\s-]/g, '')
+function _rapierHeadingSlugBase(text, plain = false) {
+	return String(text == null ? '' : text).normalize('NFC').trim().toLowerCase()
+		.replace(plain ? /[^\w\s-]/g : /[^\p{L}\p{M}\p{N}_\s-]/gu, '')
 		.replace(/\s+/g, '-')
 		.replace(/-+/g, '-')
 		.replace(/^-|-$/g, '') || 'heading';

@@ -312,7 +312,7 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
         if (face) item = {...item, ...shape(item.text, face, style)[0], start: item.start, end: item.end};
         else item.reason = font ? 'fallback-font-bytes-unavailable' : 'font-bytes-unavailable';
       }
-      const italic = style.fontStyle !== 'normal' && !face?.italic;
+      const italic = style.fontStyle !== 'normal' && !face?.italic && face?.asset.style !== 'italic';
       const skew = italic ? style.fontStyle.startsWith('oblique ') ? Math.tan(parseFloat(style.fontStyle.slice(8)) * Math.PI / 180) : .25 : 0;
       range.setStart(node, item.start); range.setEnd(node, item.end);
       const rects = Array.from(range.getClientRects()).filter(rect => rect.height > 0 && rect.width > .001);

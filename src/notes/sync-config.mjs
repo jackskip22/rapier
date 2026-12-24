@@ -1,8 +1,8 @@
 export const WEB_SYNC_PRO = false;
 export const CLOUDFLARE_SYNC = Object.freeze({
-	clientId: '',
+	clientId: '1c9d9b770636d30d318788fa86b90596',
 	redirectUri: 'https://rapier.website/notes',
-	scopes: Object.freeze([]),
+	scopes: Object.freeze(['workers-scripts.admin', 'account-settings.read', 'offline_access']),
 	browserRoundTripVerified: false,
 });
 export const OTHER_SYNC = Object.freeze({
@@ -10,11 +10,12 @@ export const OTHER_SYNC = Object.freeze({
 	icloud: Object.freeze({containerId: 'iCloud.website.rapier', apiToken: '6ebb60dcaadb3fd08e56889af0381a0e8f4ef46fbfdf96d1a908978c3fcb1ed5', environment: 'production', redirectUri: 'https://rapier.website/notes'}),
 	drive: Object.freeze({clientId: '', redirectUri: 'https://rapier.website/notes', pickerKey: '', appId: ''}),
 	onedrive: Object.freeze({clientId: 'b0277fb9-9b88-40af-ae4a-ce1a8891f6d2', redirectUri: 'https://rapier.website/notes'}),
-	dropbox: Object.freeze({clientId: '', redirectUri: 'https://rapier.website/notes'}),
+	dropbox: Object.freeze({clientId: '4tc2e05elmwfkz3', redirectUri: 'https://rapier.website/notes', verified: false}),
 });
 export const clientRegistered = registration => typeof registration?.clientId === 'string' && /^[A-Za-z0-9._-]{1,512}$/.test(registration.clientId) && !/^PENDING/i.test(registration.clientId);
 export const SYNC_UNAVAILABLE = 'sign in with cloudflare will be available soon.';
 export const SIGN_IN_ON = Object.freeze({chatgpt: false, dropbox: 'soon', google: false});
+export function dropboxButton(config = OTHER_SYNC.dropbox) { return !clientRegistered(config) ? '' : config.verified === true ? 'on' : 'verify'; }
 export function registrationReady(config = CLOUDFLARE_SYNC) {
 	return clientRegistered(config) &&
 		Array.isArray(config.scopes) && config.scopes.some(scope => scope !== 'openid' && scope !== 'offline_access') &&

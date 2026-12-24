@@ -13,7 +13,7 @@ const BASE = [
 	['style-src', ["'unsafe-inline'"]],
 	['img-src', ["'self'", 'data:', 'blob:', 'https:']],
 	['media-src', ["'self'", 'blob:', 'https:']],
-	['font-src', ['data:']],
+	['font-src', ["'self'", 'data:']],
 	['connect-src', ["'self'"]],
 	['worker-src', ["'self'", 'blob:']],
 	['manifest-src', ["'self'"]],

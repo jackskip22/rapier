@@ -1,0 +1,21 @@
+@font-face{font-family:'Rapier Japanese';font-weight:400 600;unicode-range:U+2E80-9FFF,U+F900-FAFF,U+FF00-FFEF;src:url(japanese.woff2)}
+:root[lang=ja]{--font-sans:'Geist','Rapier Japanese',system-ui,sans-serif;--font-mono:'Geist','Rapier Japanese',system-ui,sans-serif;--track-caps:0;--track-caps-ui:0}
+:root[lang=ja] .md-render{--md-font-sans:var(--rapier-doc-face,'Geist',system-ui,sans-serif);--md-font-mono:var(--rapier-doc-mono-face,'Geist Mono',monospace)}
+:root[lang=ja] body{word-break:normal;overflow-wrap:anywhere;line-break:strict}
+:root[lang=ja] :is(button,.settings-action-btn,h1,h2,h3,.link-dialog__title,.settings-section__title){word-break:auto-phrase}
+:root[lang=ja] :is(button,button *,[role=option],[role=option] *,.link-dialog__label,.settings-action-btn,.settings-action-btn *):not(.md-render *){text-transform:none}
+:root[lang=ja] :is(.md-render,.rapier-notes-card,input,textarea,[contenteditable]){--font-sans:'Geist',system-ui,sans-serif;--font-mono:'Geist',system-ui,sans-serif}
+:root[lang=ja] :is(.rapier-notes-card,input,textarea){font-family:var(--font-sans)}
+:root[lang=ja][lang] #document-main :is(.rapier-notes-title.block-wrapper--empty>.block-edit,.rapier-notes-slot--title)::before{content:'タイトル'}
+:root[lang=ja][lang] #document-main :is(.rapier-notes-note.block-wrapper--empty>.block-edit,.rapier-notes-note.block-wrapper--empty:not(.block-wrapper--editing)>.block-read,.rapier-notes-slot--note)::before{content:'ノート'}
+:root[lang=ja] .block-wrapper--editing.block-wrapper--table .block-edit th:empty::before{content:'見出し'}
+:root[lang=ja] .md-render :is(strong,b,th){font-weight:600}
+@font-face{font-family:'Rapier Japanese Titles';font-weight:400;src:url(japanese-titles.woff2)}
+@font-face{font-family:'Rapier Japanese Titles';font-weight:560;src:url(japanese-tiles.woff2)}
+:root[lang=ja] .settings-section__title:not(#confirm-title,#restore-modal-title,.rapier-pop__title){font-family:'Rapier Japanese Titles','Geist','Rapier Japanese',system-ui,sans-serif;font-weight:400}
+:root[lang=ja] .mode-switch__btn{font-family:'Rapier Japanese Titles','Geist','Rapier Japanese',system-ui,sans-serif;font-weight:560;white-space:nowrap}
+:root[lang=ja] .mode-switch__btn[data-mode=jxl]{font-family:'Geist',system-ui,sans-serif}
+:root[lang=ja] :is(#confirm-title,#restore-modal-title,.rapier-pop__title){font-weight:600}
+:root[lang=ja] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-size:2.75rem;letter-spacing:0}
+@media (pointer:fine){:root[lang=ja] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-size:2.625rem}}
+@media (max-width:359px){:root[lang=ja] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-size:2.25rem}}

@@ -34,6 +34,7 @@
 		try { globalThis.RapierDocumentPort?.backHold?.(); } catch (_) {}
 		await new Promise(resolve => setTimeout(resolve, 0));
 		try { platform?.files?.finishBoot?.({documentConsumed}); } catch (_) {}
+		void _rapierEarlyActsPlay();
 	};
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { void start(); }, {once: true});
 	else queueMicrotask(() => { void start(); });

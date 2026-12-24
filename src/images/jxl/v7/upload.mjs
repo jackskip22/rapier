@@ -144,7 +144,7 @@ async function encodeOwned(input, options, helpers, codec, maxPixels, reader, jo
       exact &&= settled.quality === 100; return settled;
     };
     const bytes = await encodeBands({width: source.width, height: source.height, read: (y, rows) => readBand(source, y, rows, hooks.signal)},
-      async (band, bandHooks) => encodePicture(band, await settle(band), bandHooks, helpers), async function* (band, shared) {
+      async (band, bandHooks) => encodePicture(band, {...await settle(band), banded: true}, bandHooks, helpers), async function* (band, shared) {
         return yield* recodeBand(band, await settle(band), shared, HDR);
       }, drain, hooks, run);
     if (exact) resultFacts(options, {kept: 'pixels', measurements: []});
@@ -266,7 +266,7 @@ async function encodeOwned(input, options, helpers, codec, maxPixels, reader, jo
   await kernelsReady();
   check(hooks.signal);
   if (width * height > WHOLE) return encodeBands({width, height, read: (y, rows) => ({...source, data: data.subarray(y * width * 4, (y + rows) * width * 4), width, height: rows})},
-    (band, bandHooks) => encodePicture(band, captured.codec, bandHooks, helpers), (band, target) => recodeBand(band, captured.codec, target, HDR), drain, hooks);
+    (band, bandHooks) => encodePicture(band, {...captured.codec, banded: true}, bandHooks, helpers), (band, target) => recodeBand(band, captured.codec, target, HDR), drain, hooks);
   const forget = !journal ? remember(data) : null;
   try {
     const route = {page: false};

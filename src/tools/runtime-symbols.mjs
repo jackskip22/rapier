@@ -52,6 +52,36 @@ export function restoreSymbols(code, map) {
   return parts.join('') + code.slice(end);
 }
 
+export function sliceSymbols(code, map, from, text, lead) {
+  const offsets = [];
+  for (let i = 0, start = 0, last = 0; i < map.offsets.length; i += 3) {
+    start += map.offsets[i];
+    const at = start - from + lead;
+    if (start < from) continue;
+    if (at + map.offsets[i + 1] > text.length) break;
+    offsets.push(at - last, map.offsets[i + 1], map.offsets[i + 2]);
+    last = at;
+  }
+  return {sha256: hash(text), names: map.names, offsets};
+}
+
+export function filledSymbols(map, before, after) {
+  if (before === after) return map;
+  assert.equal(hash(before), map.sha256, 'symbol metadata belongs to different compiled bytes');
+  let head = 0, tail = 0;
+  while (before[head] === after[head] && head < before.length) head++;
+  while (tail < Math.min(before.length, after.length) - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  const offsets = [], moved = after.length - before.length;
+  for (let i = 0, start = 0, last = 0; i < map.offsets.length; i += 3) {
+    start += map.offsets[i];
+    const length = map.offsets[i + 1], behind = start >= before.length - tail;
+    if (!behind && start + length > head) continue;
+    const at = behind ? start + moved : start;
+    offsets.push(at - last, length, map.offsets[i + 2]); last = at;
+  }
+  return {sha256: hash(after), names: map.names, offsets};
+}
+
 export function prefixSymbols(code, map, slice) {
   assert.equal(hash(code), map.sha256, 'symbol metadata belongs to different compiled bytes');
   assert(code.startsWith(slice.replace(/;$/, '')), 'a slice map needs a leading slice');

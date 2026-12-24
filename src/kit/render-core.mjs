@@ -74,7 +74,7 @@ export function presentNativeFlowchart(drawing) {
 }
 
 function createRenderer(runtime) {
-const {RapierLedgerCarried, RapierPageReturnAddress, RapierTextCodec, _rapierArtifactHighlight, _rapierArtifactPreference, _rapierArtifactStyles, _rapierBlobDataUrl, _rapierBuildInterchangeContext, _rapierDocumentNameIsAdmissible, _rapierLedgerParts, _rapierDrawReadSVGRecipe, _rapierDrawShapeProfileFor, _rapierExportFontCss, _rapierFillDiagram, _rapierFinalizeExportCode, _rapierLanguageClass, _rapierLineStartOffsets, _rapierMarkdownEnvironment, _rapierPortableHtml, _rapierPrepareInterchangeContext, _rapierProjectPortableRoot, _rapierProviders, _rapierSourceCharEscaped, _rapierSourceLineSpan, crypto, document, escapeRapierHtmlText, globalThis, sanitizeRapierHtml} = runtime;
+const {RapierLedgerCarried, RapierPageReturnAddress, RapierTextCodec, _rapierArtifactHighlight, _rapierArtifactPreference, _rapierArtifactStyles, _rapierBlobDataUrl, _rapierBuildInterchangeContext, _rapierDocumentNameIsAdmissible, _rapierLedgerParts, _rapierDrawReadSVGRecipe, _rapierDrawShapeProfileFor, _rapierExportFontCss, _rapierFillDiagram, _rapierFinalizeExportCode, _rapierLanguageClass, _rapierLineStartOffsets, _rapierMarkdownEnvironment = () => ({}), _rapierPortableHtml, _rapierPrepareInterchangeContext, _rapierProjectPortableRoot, _rapierProviders, _rapierSourceCharEscaped, _rapierSourceLineSpan, crypto, document, escapeRapierHtmlText, globalThis, sanitizeRapierHtml} = runtime;
 let md = runtime.md;
   let htmlExportOwner = null;
   function htmlExport() {
@@ -119,7 +119,8 @@ async function _rapierBuildArtifact(options, providedContext) {
 	const language = documentLanguage(settings, globalThis.navigator?.language);
 	const fontIndex = metadata.docKind === 'markdown' ? readFontAssets(context.canonical, md) : null;
 	const fontAssets = fontIndex?.assets || [];
-	const fontCss = documentFontsCss(fontAssets);
+	const houseCss = fontIndex && runtime.houseFontCss ? await runtime.houseFontCss(context.canonical, {parser: md, print: !!opts.print}) : '';
+	const fontCss = documentFontsCss(fontAssets) + houseCss;
 
 	if (opts.kind === 'publishing' || opts.kind === 'fragment') {
 		for (const diagram of context.semanticRoot.querySelectorAll('.diagram-block[data-diagram-native]')) {
@@ -445,7 +446,7 @@ function _rapierPortableAnchorId(baseName, id) {
 function* _rapierPrefixPortableAnchorsSteps(root, baseName, state = null) {
 	const ids = state?.ids || new Map(), svgIds = new Map();
 	const used = state?.used || new Set();
-	const deferDocumentHrefs = state?.deferDocumentHrefs === true;
+	const deferDocumentHrefs = state?.deferDocumentHrefs === true, plain = [];
 	const scopeOf = element => {
 		if (typeof element?.closest !== 'function') return null;
 		let svg = element.closest('svg');
@@ -471,6 +472,19 @@ function* _rapierPrefixPortableAnchorsSteps(root, baseName, state = null) {
 			if (!local.has(oldId)) local.set(oldId, nextId);
 		}
 		element.id = nextId;
+		if (/^h[1-6]$/.test(element.localName)) plain.push([element, nextId, oldId]);
+	}
+	const plainNames = Object.create(null);
+	for (const [heading, id] of plain) { yield;
+		const base = String(heading.textContent || '').normalize('NFC').trim().toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'heading';
+		let name = base;
+		while (Object.hasOwn(plainNames, name)) name = base + '-' + (++plainNames[base]);
+		plainNames[name] = 0;
+		if (!ids.has(name)) ids.set(name, id);
+	}
+	for (const [heading, id, oldId] of plain) {
+		if (!oldId.startsWith('heading-') || /^\s*heading\b/i.test(heading.textContent || '')) continue;
+		if (!ids.has(oldId.slice(8))) ids.set(oldId.slice(8), id);
 	}
 
 	const allElements = root.querySelectorAll('*');

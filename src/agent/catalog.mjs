@@ -369,7 +369,7 @@ export const TOOLS = Object.freeze([
     format: {...string(32), enum: ['markdown', 'html', 'page', 'txt', 'docx', 'pdf', 'plain', 'formatted', 'complete', 'svg']}, to: {...string(32), enum: ['file', 'save', 'clipboard', 'sync']}, text, ...scope, revision, compare_id: string(128),
   }, [], {allOf: [{if: {required: ['to'], properties: {to: {type: 'string', const: 'sync'}}},
     then: lacking(['text', 'block', 'heading', 'revision', 'compare_id'])}]}),
-  tool('convert', 'Convert pictures with Rapier', 'Use this when asked to convert, shrink or resize pictures and video to JPEG XL or SVG, or JXL to JPEG/PNG (a JPEG comes back losslessly). Animations, video, resizing and size fitting use up to effort 9, stills 10. Not for documents or audio.', 'create', {
+  tool('convert', 'Convert pictures with Rapier', 'Use this when asked to convert, shrink or resize pictures and video to JPEG XL or SVG, or JXL to JPEG/PNG (lossless gives the JPEG back). Animations, video, resizing and size fitting use up to effort 9, stills 10. Not for documents or audio.', 'create', {
     files: {type: 'array', items: convertFile, minItems: 1, maxItems: CONVERT_FILES, description: 'Up to ' + CONVERT_BYTES / 1048576 + ' MB and ' + CONVERT_PIXELS / 1e6 + ' MP total.'}, ...convertOptions(false),
   }, ['files']),
   tool('feedback', 'Tell the Rapier team', FEEDBACK_DESCRIPTION, 'report', {
@@ -438,7 +438,7 @@ export function annotations(effect, host = 'mcp', name = '') {
 export const OPEN_WORLD = new Set(['open', 'show', 'export', 'feedback']);
 export const HOSTED_CONVERT_WORDS = convertQualityWords(true) + ' ' + convertEffortWords(true);
 if (HOSTED_CONVERT_WORDS === CONVERT_WORDS) throw new Error('The hosted convert words did not change');
-const HOSTED_CONVERT = 'Use this when asked to convert, shrink or resize pictures and video to JPEG XL or SVG, or JXL to JPEG/PNG in the converter in this app\'s view (a JPEG comes back losslessly, omit files for picker). Animations, video, resizing and size fitting use up to effort 9, stills 10. Not for documents or audio.';
+const HOSTED_CONVERT = 'Use this when asked to convert, shrink or resize pictures and video to JPEG XL or SVG, or JXL to JPEG/PNG in the converter in this app\'s view (lossless gives the JPEG back, omit files for picker). Animations, video, resizing and size fitting use up to effort 9, stills 10. Not for documents or audio.';
 export function mcpDescriptors({uiResource, auth = 'anonymous', editor = false} = {}) {
   if (!['anonymous', 'oauth', 'server-bearer'].includes(auth)) throw new TypeError('Unknown MCP authentication profile');
   return (editor ? EDITOR_TOOLS : TOOLS).map(entry => {

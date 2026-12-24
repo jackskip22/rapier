@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {readFile, readdir, rm, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {unobservedBuildIO} from './build-reuse.mjs';
 import {join} from 'node:path';
 import {DOORS, GUIDES, doorAssetPath, doorPage, llmsTxt, robotsTxt} from '../door-worker.js';
-import {createGroupPacker} from './packed-group.mjs';
 import {guideSection} from './seo-page.mjs';
 import {firstScreenElement} from './first-screen-record.mjs';
 
@@ -65,7 +64,7 @@ export function splitSitePage(text) {
 	return {page, files};
 }
 
-export async function writeDoorAssets(directory, page, guides = null, firstPaint = null, firstScreen = null) {
+export async function writeDoorAssets(directory, page, guides = null, firstScreen = null) {
 	let bytes = page instanceof Uint8Array ? page : new Uint8Array(page), runtimes = null;
 	{
 		const text = new TextDecoder().decode(bytes), named = siteRuntimeFiles(text);
@@ -77,21 +76,11 @@ export async function writeDoorAssets(directory, page, guides = null, firstPaint
 		}
 	}
 	const produced = [];
-	const pictures = createGroupPacker();
 	const sitePage = async (body, path) => {
-		let text = new TextDecoder().decode(body).replace(/<script type="application\/rapier-runtime" id="rapier-first-paint-runtime">[^<]*<\/script>\n?/g, '');
+		let text = new TextDecoder().decode(body);
 		{
 			const anchor = text.indexOf('<div id="rapier-first-screen"></div>'), start = text.lastIndexOf('<template id="rapier-first-early" ', anchor);
 			if (start >= 0 && text.slice(start, anchor).endsWith('</template>')) text = text.slice(0, start) + text.slice(anchor);
-		}
-		const views = firstPaint?.paths?.[path];
-		if (views) {
-			const record = {version: firstPaint.version, css: firstPaint.css || [], paths: {[path]: views}};
-			const element = await pictures.pack('rapier-first-paint-runtime', 'application/rapier-runtime',
-				[{name: 'rapier-first-paint.json', source: JSON.stringify(record)}]);
-			const slot = '<div id="rapier-first-screen"></div>';
-			if (text.split(slot).length !== 2) throw new Error('The site page needs its first-screen anchor');
-			text = text.replace(slot, () => element + slot);
 		}
 		const early = firstScreen?.paths?.[path];
 		if (early) {

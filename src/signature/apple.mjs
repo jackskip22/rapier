@@ -841,6 +841,7 @@ export async function sendAppleSigningLink({
 			viewH: b.viewH || DEFAULT_SIGNATURE_HEIGHT,
 			widthPct: b.widthPct ?? 60,
 			offsetPct: b.offsetPct ?? 0,
+			...(Array.isArray(b.namePlaces) ? {namePlaces: b.namePlaces} : {}),
 		})),
 	};
 	await savePrivateFile({auth, fullPath: originalPath, bytes: rawBytes, nowMs, fetchFn, wait, rateLimiter});

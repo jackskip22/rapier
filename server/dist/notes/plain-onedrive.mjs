@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {createHTTP, jsonBody, providerError, retryAfter, byteCount, refuse, fail, tokenFor, providerId} from './provider-http.mjs';
+import {createHTTP, jsonBody, providerError, retryAfter, byteCount, refuse, fail, tokenFor, providerId, oneDriveUploadPlace} from './provider-http.mjs';
 import {copySource, plainConflict, plainName, plainProbeName, plainIgnoredName, plainBytes, plainFolder, sameBytes, areaName, plainFilesArea} from './plain-store.mjs';
 import {plainPoll} from './plain-poll.mjs';
 import {createPlainDestination} from './plain-destination.mjs';
@@ -75,9 +75,11 @@ function oneDrivePlainStore(options, shared = null) {
 		if (!isDownloadHost(url)) refuse('authority', 'onedrive pointed to an unknown site outside microsoft. nothing was sent there');
 		return url;
 	}
+	const uploadURL = value => { const url = URL.parse(value); return oneDriveUploadPlace(url) ? url : downloadURL(value); };
 	async function fileRequest(url, init = {}) {
 		let response = await http.request(url.href, {...init, origin: url.origin});
 		if (response.status === 401) {
+			if (oneDriveUploadPlace(url)) throw providerError('OneDrive', response, 'server');
 			response = await http.request(url.href, {...init, origin: url.origin, headers: {...init.headers, Authorization: authorization}});
 			if (response.status === 401) throw providerError('OneDrive', response, 'auth');
 		}
@@ -200,7 +202,7 @@ function oneDrivePlainStore(options, shared = null) {
 			}, false);
 			if (!createNew && initRes.status === 404 || initRes.status === 409 || initRes.status === 412) throw plainConflict();
 			if (initRes.status !== 200) throw providerError('OneDrive', initRes);
-			const uploadUrl = downloadURL(jsonBody(initRes)?.uploadUrl);
+			const uploadUrl = uploadURL(jsonBody(initRes)?.uploadUrl);
 			let offset = 0, retries = 0;
 			while (offset < bytes.length) {
 				const end = Math.min(offset + SESSION_CHUNK_BYTES, bytes.length);
@@ -334,6 +336,9 @@ function oneDrivePlainStore(options, shared = null) {
 				}
 				if (page['@odata.nextLink']) { address = link(page['@odata.nextLink'], parent); continue; }
 				const next = link(page['@odata.deltaLink'], parent);
+				if (deltaLink && !reset && [...staged.values()].some(row => row.parentReference.id !== parent && !staged.get(row.parentReference.id)?.folder)) {
+					address = initial; staged = new Map(); reset = true; seen.clear(); continue;
+				}
 				if (admitted) {
 					await destination.check(markerRow(staged));
 					await destination.save(snapshot(staged, next));

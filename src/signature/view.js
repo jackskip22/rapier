@@ -13,6 +13,11 @@
 	let optionsIsReopen = false;
 	let plainRelay = null;
 	const pendingQueue = new Map();
+	const settledUploads = new Map();
+	const uploadsInFlight = new Map();
+	const UPLOAD_RETRY_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000];
+	let uploadRetryTimer = 0;
+	let uploadRetryCount = 0;
 	const encoder = new TextEncoder();
 
 	const make = (tag, cls, text) => {
@@ -55,9 +60,17 @@
 		btn.append(logo, document.createTextNode(label));
 		return btn;
 	};
+	const makeDropboxButton = (action, label = 'SIGN IN WITH DROPBOX') => {
+		const btn = make('button', 'settings-action-btn rapier-signature-choice rapier-signature-dropbox rapier-dropbox');
+		btn.type = 'button';
+		btn.dataset.action = action;
+		btn.append(label);
+		const logo = document.querySelector('#notes-sync-dropbox-btn svg')?.cloneNode(true); if (logo) btn.prepend(logo);
+		return btn;
+	};
 	const makeSoonButton = id => {
 		const from = document.querySelector('#notes-sync-' + id + '-btn'), logo = id === 'cloudflare' ? null : from?.firstElementChild?.cloneNode(true);
-		const btn = make('button', 'settings-action-btn rapier-signature-choice rapier-signature-faded rapier-' + id, 'SIGN IN WITH ' + id.toUpperCase());
+		const btn = make('button', 'settings-action-btn rapier-signature-choice rapier-signature-faded rapier-' + id, {chatgpt: 'SIGN IN WITH CHATGPT', cloudflare: 'SIGN IN WITH CLOUDFLARE', dropbox: 'SIGN IN WITH DROPBOX', google: 'SIGN IN WITH GOOGLE'}[id]);
 		btn.type = 'button';
 		if (logo) btn.prepend(logo);
 		btn.setAttribute('aria-disabled', 'true');
@@ -67,10 +80,11 @@
 	const todayIso = () => new Date().toISOString().slice(0, 10);
 	const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 	const runtime = () => globalThis.RapierSignatureRuntime;
+	const told = words => globalThis.RapierWords?.say(words) ?? words;
 	const appleCloudKitFetch = () => (globalThis._rapierPlatform || globalThis.RapierPlatform)?.host?.icloudFetch || null;
 	const windowsAppleSignIn = () => (globalThis._rapierPlatform || globalThis.RapierPlatform)?.host?.icloudSignIn || null;
 	const windowsAppleTarget = () => (globalThis._rapierPlatform || globalThis.RapierPlatform)?.host?.icloudTarget || null;
-	const CLOUDFLARE_SENDING = false;
+	const cloudflareSending = () => globalThis._rapierCloudflareOn?.() === true || globalThis._rapierSyncVerifying?.() === true || location.hash === '#sync-verify';
 	const MICROSOFT_SENDING = true;
 	const cloneStrokes = strokes => (strokes || []).map(s => s.map(p => p.slice()));
 	const isBrowserOffline = () => globalThis.__rapierForceOffline === true;
@@ -186,7 +200,7 @@
 					window,
 					origin: location.origin,
 				});
-				return plainRelay.fetch(target.href, init);
+				return plainRelay(target.href, init);
 			}
 		}
 		return fetch(target.href, init);
@@ -281,67 +295,121 @@
 		}
 	}
 
+	function readSavedQueue() {
+		try {
+			const items = JSON.parse(localStorage.getItem(QUEUE_STORAGE_KEY) || '[]');
+			return Array.isArray(items) ? items.filter(item => item && typeof item.id === 'string' && typeof item.url === 'string' && typeof item.bodyB64 === 'string') : [];
+		} catch (_) { return []; }
+	}
+
 	function loadSavedQueue() {
+		for (const item of readSavedQueue()) pendingQueue.set(item.id, item);
+	}
+
+	function persistQueue(settledId = '') {
 		try {
-			const raw = localStorage.getItem(QUEUE_STORAGE_KEY);
-			if (!raw) return;
-			const items = JSON.parse(raw);
-			if (!Array.isArray(items)) return;
-			for (const item of items) {
-				if (item && typeof item.id === 'string' && typeof item.url === 'string' && typeof item.bodyB64 === 'string') {
-					pendingQueue.set(item.id, item);
-				}
-			}
+			const saved = new Map(readSavedQueue().map(item => [item.id, item]));
+			for (const item of pendingQueue.values()) saved.set(item.id, item);
+			saved.delete(settledId);
+			if (!saved.size) localStorage.removeItem(QUEUE_STORAGE_KEY);
+			else localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify([...saved.values()]));
 		} catch (_) {}
 	}
 
-	function persistQueue() {
-		try {
-			if (!pendingQueue.size) localStorage.removeItem(QUEUE_STORAGE_KEY);
-			else localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify([...pendingQueue.values()]));
-		} catch (_) {}
-	}
-
-	async function sendQueuedItem(item) {
-		if (isBrowserOffline()) return false;
+	async function putQueuedItem(item) {
+		if (isBrowserOffline() || navigator.onLine === false) return 'offline';
 		const rt = runtime();
-		const body = item.isText ? rt.fromBase64Url(item.bodyB64) : rt.fromBase64Url(item.bodyB64);
-		const payload = item.isText ? new TextDecoder().decode(body) : body;
-		const res = await workerFetch(item.url, {
-			method: 'PUT',
-			headers: {'Content-Type': item.contentType},
-			body: payload,
-		});
-		if (res.status === 200 || res.status === 201 || res.status === 409) {
-			pendingQueue.delete(item.id);
-			persistQueue();
-			return {ok: true, status: res.status};
+		const body = rt.fromBase64Url(item.bodyB64);
+		let res;
+		try {
+			res = await workerFetch(item.url, {
+				method: 'PUT',
+				headers: {'Content-Type': item.contentType},
+				body: item.isText ? new TextDecoder().decode(body) : body,
+			});
+		} catch (_) {
+			return navigator.onLine === false ? 'offline' : 'retry';
 		}
-		if (res.status === 429) {
-			return {ok: false, status: 429, words: rt.SIGNATURE_DAILY_LIMIT_WORDS};
-		}
-		return {ok: false, status: res.status};
+		if (res.status === 200 || res.status === 201) return 'sent';
+		const code = await res.json().then(data => String(data?.error || ''), () => '');
+		if (res.status === 409 && (!code || code === 'already_signed')) return 'already';
+		if (res.status === 429) return code === 'rate_limited' ? 'retry' : 'limit';
+		if ((res.status === 404 || res.status === 410) && (code === 'expired' || code === 'not_found')) return 'expired';
+		if ((res.status === 400 || res.status === 413) && code) return 'refused';
+		return 'retry';
+	}
+
+	function sendQueuedItem(item) {
+		const running = uploadsInFlight.get(item.id);
+		if (running) return running;
+		const sending = (async () => {
+			const outcome = await putQueuedItem(item);
+			if (outcome === 'sent' || outcome === 'already' || outcome === 'expired' || outcome === 'refused') {
+				settledUploads.set(item.id, {item, outcome});
+				pendingQueue.delete(item.id);
+				persistQueue(item.id);
+			}
+			return outcome;
+		})().finally(() => uploadsInFlight.delete(item.id));
+		uploadsInFlight.set(item.id, sending);
+		return sending;
+	}
+
+	function scheduleUploadRetry() {
+		clearTimeout(uploadRetryTimer);
+		uploadRetryTimer = 0;
+		if (!pendingQueue.size) { uploadRetryCount = 0; return; }
+		const wait = UPLOAD_RETRY_MS[Math.min(uploadRetryCount, UPLOAD_RETRY_MS.length - 1)];
+		uploadRetryCount += 1;
+		uploadRetryTimer = setTimeout(() => { void flushPendingQueue(); }, wait);
 	}
 
 	async function flushPendingQueue() {
 		if (isBrowserOffline() || !pendingQueue.size) return false;
 		let deliveredCurrent = false;
 		for (const item of [...pendingQueue.values()]) {
-			try {
-				const res = await sendQueuedItem(item);
-				if (res?.ok && view?.clientDoneId === item.id) {
-					deliveredCurrent = true;
-				}
-			} catch (_) {}
+			const outcome = await sendQueuedItem(item);
+			if (view?.clientDoneId !== item.id || view.mode !== 'status' || view.flow !== 'client-done') continue;
+			renderUploadOutcome(item, outcome);
+			if (outcome === 'sent') deliveredCurrent = true;
 		}
-		if (deliveredCurrent && view?.mode === 'status' && view.statusAlert) {
-			view.statusAlert.hidden = true;
-			view.statusAlert.textContent = '';
+		scheduleUploadRetry();
+		if (deliveredCurrent) {
 			try {
 				window.dispatchEvent(new CustomEvent('rapier:signature-offline-flushed', {detail: {id: view.clientDoneId}}));
 			} catch (_) {}
 		}
 		return deliveredCurrent;
+	}
+
+	function renderUploadOutcome(item, outcome) {
+		const self = ensureShell();
+		const rt = runtime();
+		const sent = outcome === 'sent';
+		self.statusState.textContent = sent ? 'Signed' : outcome === 'already' ? 'Already signed' : outcome === 'expired' || outcome === 'refused' ? 'Not sent' : 'Not sent yet';
+		self.statusTime.textContent = sent && item.signedAt ? formatSignedTimestamp(item.signedAt) : '';
+		self.statusTime.dataset.signedAt = item.signedAt || '';
+		self.statusTime.hidden = !sent || !item.signedAt;
+		if (outcome === 'already') { self.lastSavedPdf = null; self.statusDownloadBtn.hidden = true; }
+		setStatusNote(sent ? 'Your signature was sent. You can close this page.' : '');
+		self.statusAlert.textContent = sent || outcome === 'already' ? '' : {
+			offline: rt.SIGNATURE_OFFLINE_WORDS,
+			limit: rt.SIGNATURE_DAILY_LIMIT_WORDS,
+			expired: rt.SIGNATURE_EXPIRED_WORDS,
+			refused: 'Could not send signature.',
+		}[outcome] || rt.SIGNATURE_RETRY_WORDS;
+		self.statusAlert.hidden = sent || outcome === 'already';
+	}
+
+	function showUploadOutcome(item, outcome) {
+		const self = ensureShell();
+		self.clientDoneId = item.id;
+		showSurface('status', 'client-done');
+		self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = self.statusDropboxSignInBtn.hidden = true;
+		self.statusDownloadBtn.hidden = !self.lastSavedPdf;
+		self.statusRefreshBtn.hidden = true;
+		self.statusDeleteBtn.hidden = true;
+		renderUploadOutcome(item, outcome);
 	}
 
 	const SIGNING_CHECK_NAMES = Object.freeze({android: 'Android', windows: 'Windows', ios: 'iPhone and iPad'});
@@ -433,7 +501,7 @@
 		root.dataset.mode = 'empty';
 		root.setAttribute('role', 'dialog');
 		root.setAttribute('aria-modal', 'true');
-		root.setAttribute('aria-label', 'Signature');
+		root.setAttribute('aria-label', told('Signature'));
 
 		const head = make('div', 'rapier-signature-head');
 		const headInner = make('div', 'rapier-signature-head__inner');
@@ -543,10 +611,12 @@
 		const sendAppleBtn = makeAppleButton('send-apple-signin');
 		const sendMicrosoftBtn = makeMicrosoftButton('send-microsoft-signin');
 		if (!MICROSOFT_SENDING) { sendMicrosoftBtn.classList.add('rapier-signature-faded'); sendMicrosoftBtn.disabled = true; }
-		const sendCloudflareBtn = makeSoonButton('cloudflare');
+		const sendCloudflareBtn = cloudflareSending() ? make('button', 'settings-action-btn rapier-signature-choice rapier-cloudflare', 'SIGN IN WITH CLOUDFLARE') : makeSoonButton('cloudflare');
+		sendCloudflareBtn.type = 'button';
 		sendCloudflareBtn.dataset.action = 'send-cloudflare-signin';
 		const soon = ['chatgpt', 'dropbox', 'google'].map(id => { const button = makeSoonButton(id); button.hidden = globalThis._rapierSignInRow?.(button) === false; return button; });
-		sendPanel.append(sendTitle, sendCloudflareBtn, sendAppleBtn, soon[0], sendMicrosoftBtn, soon[1], soon[2]);
+		const sendDropboxBtn = globalThis._rapierDropboxShown?.() ? makeDropboxButton('send-dropbox-signin') : soon[1];
+		sendPanel.append(sendTitle, sendCloudflareBtn, sendAppleBtn, soon[0], sendMicrosoftBtn, sendDropboxBtn, soon[2]);
 		const sendSourcePanel = make('div', 'rapier-signature-choices rapier-signature-send rapier-signature-send-source');
 		sendSourcePanel.hidden = true;
 		sendSourcePanel.append(make('div', 'rapier-signature-send__title', 'What do you want signed'), writeBtn, pick);
@@ -610,6 +680,8 @@
 		statusAppleSignInBtn.hidden = true;
 		const statusMicrosoftSignInBtn = makeMicrosoftButton('status-microsoft-signin');
 		statusMicrosoftSignInBtn.hidden = true;
+		const statusDropboxSignInBtn = makeDropboxButton('status-dropbox-signin');
+		statusDropboxSignInBtn.hidden = true;
 		const statusRefreshBtn = make('button', 'rapier-signature-nav-btn', 'REFRESH');
 		statusRefreshBtn.type = 'button';
 		statusRefreshBtn.dataset.action = 'status-refresh';
@@ -618,7 +690,7 @@
 		statusDeleteBtn.type = 'button';
 		statusDeleteBtn.dataset.action = 'status-delete';
 		statusDeleteBtn.hidden = true;
-		statusCard.append(statusState, statusTime, statusNote, statusAlert, statusAppleSignInBtn, statusMicrosoftSignInBtn, statusDownloadBtn, statusRefreshBtn, statusDeleteBtn);
+		statusCard.append(statusState, statusTime, statusNote, statusAlert, statusAppleSignInBtn, statusMicrosoftSignInBtn, statusDropboxSignInBtn, statusDownloadBtn, statusRefreshBtn, statusDeleteBtn);
 		statusWrap.append(statusCard);
 
 		const doneWrap = make('div', 'rapier-signature-bar');
@@ -638,10 +710,21 @@
 		nameInput.placeholder = 'Your full name';
 		nameInput.setAttribute('aria-label', 'Your full name');
 		nameInput.hidden = true;
-		nameInput.addEventListener('input', () => { nameInput.removeAttribute('aria-invalid'); });
+		nameInput.addEventListener('input', () => {
+			nameInput.removeAttribute('aria-invalid');
+			clearTimeout(state.lettersTimer);
+			state.lettersTimer = setTimeout(checkLetters, 300);
+		});
+		nameInput.addEventListener('change', () => checkLetters());
+		const lettersNote = make('p', 'rapier-signature-bar-note', 'Some letters can’t be shown in the PDF.');
+		lettersNote.hidden = true;
+		lettersNote.setAttribute('role', 'status');
+		const picturesNote = make('p', 'rapier-signature-bar-note', 'Pictures are left out of the PDF.');
+		picturesNote.hidden = true;
+		picturesNote.setAttribute('role', 'status');
 		const barInfoBtn = makeInfoBtn();
 		barInfoBtn.hidden = true;
-		doneWrap.append(nameInput, barInfoBtn, doneBtn, nextBtn);
+		doneWrap.append(nameInput, lettersNote, picturesNote, barInfoBtn, doneBtn, nextBtn);
 
 		const padWrap = make('div', 'rapier-signature-sheet-wrap');
 		padWrap.hidden = true;
@@ -684,8 +767,8 @@
 			p2Target: null,
 			p2AppleTarget: null,
 			stage,
-			statusWrap, statusState, statusTime, statusNote, statusAlert, statusAppleSignInBtn, statusMicrosoftSignInBtn, statusDownloadBtn, statusRefreshBtn, statusDeleteBtn,
-			doneWrap, nextBtn, doneBtn, nameInput, barInfoBtn,
+			statusWrap, statusState, statusTime, statusNote, statusAlert, statusAppleSignInBtn, statusMicrosoftSignInBtn, statusDropboxSignInBtn, statusDownloadBtn, statusRefreshBtn, statusDeleteBtn,
+			doneWrap, nextBtn, doneBtn, nameInput, lettersNote, picturesNote, barInfoBtn,
 			padWrap, padSheet, padSvg, padUndo, padClear, padSign, pad: null,
 			open: false,
 			mode: 'empty',
@@ -716,18 +799,20 @@
 		};
 
 		sendBtn.addEventListener('click', () => void openSendFlow());
+		if (cloudflareSending()) sendCloudflareBtn.addEventListener('click', () => void handleSendSignIn('cloudflare'));
 		sendAppleBtn.addEventListener('click', () => void handleSendSignIn('icloud'));
 		sendMicrosoftBtn.addEventListener('click', () => void handleSendSignIn('onedrive'));
+		if (sendDropboxBtn !== soon[1]) sendDropboxBtn.addEventListener('click', () => void handleSendSignIn('dropbox'));
 		writeBtn.addEventListener('click', () => openPathwayOneCompose());
 		input.addEventListener('change', () => {
 			const file = input.files && input.files[0];
 			input.value = '';
-			if (file) void intakeFile(file, {pathwayTwo: true});
+			if (file) void openChosen(file, {pathwayTwo: true});
 		});
 		signOwnInput.addEventListener('change', () => {
 			const file = signOwnInput.files && signOwnInput.files[0];
 			signOwnInput.value = '';
-			if (file) void intakeFile(file, {flow: 'sign-own'});
+			if (file) void openChosen(file, {flow: 'sign-own'});
 		});
 		backBtn.addEventListener('click', () => void handleTopBack());
 		addBoxBtn.addEventListener('click', () => void handleTopAddBox());
@@ -739,6 +824,7 @@
 		p2MakeBtn.addEventListener('click', () => void handleMakePathwayTwoLink());
 		statusAppleSignInBtn.addEventListener('click', () => void handleStatusAppleSignIn());
 		statusMicrosoftSignInBtn.addEventListener('click', () => void handleStatusSignIn('onedrive'));
+		statusDropboxSignInBtn.addEventListener('click', () => void handleStatusSignIn('dropbox'));
 		statusDownloadBtn.addEventListener('click', () => {
 			if (state.lastSavedPdf) triggerPdfDownload(state.lastSavedPdf.name, state.lastSavedPdf.bytes, state.lastSavedPdf.kind || '');
 		});
@@ -766,8 +852,8 @@
 			event.preventDefault();
 			event.stopPropagation();
 			const onSignOwn = Boolean(event.target?.closest?.('[data-action="sign-own"]')) || state.flow === 'sign-own';
-			if (onSignOwn) void intakeFile(file, {flow: 'sign-own'});
-			else void intakeFile(file, {pathwayTwo: state.mode === 'empty' || state.flow === 'pathway2'});
+			if (onSignOwn) void openChosen(file, {flow: 'sign-own'});
+			else void openChosen(file, {pathwayTwo: state.mode === 'empty' || state.flow === 'pathway2'});
 		});
 		nextBtn.addEventListener('click', () => {
 			const next = state.boxes.find(b => !isBoxSigned(b));
@@ -783,7 +869,7 @@
 			if (file) {
 				event.preventDefault();
 				event.stopPropagation();
-				void intakeFile(file);
+				void openChosen(file);
 				return;
 			}
 			if (state.mode !== 'empty') return;
@@ -791,16 +877,16 @@
 			if (!text.trim()) return;
 			event.preventDefault();
 			event.stopPropagation();
-			void intakeFile(new File([text], 'document.md', {type: 'text/markdown'}));
+			void openChosen(new File([text], 'document.md', {type: 'text/markdown'}));
 		});
 		doneBtn.addEventListener('click', () => {
 			if (doneBtn.dataset.state === 'done') {
 				if (!nameInput.hidden && !nameInput.value.trim() && (state.flow === 'client-link' || state.boxes.some(isBoxSigned))) { nameInput.setAttribute('aria-invalid', 'true'); nameInput.focus(); return; }
-				void finishSigning();
+				finishFromButton();
 				return;
 			}
 			const next = state.boxes.find(b => !isBoxSigned(b));
-			if (next) openPad(next, {scroll: true}); else void finishSigning();
+			if (next) openPad(next, {scroll: true}); else finishFromButton();
 		});
 		padWrap.addEventListener('pointerdown', event => { if (event.target === padWrap) closePad(); });
 		padUndo.addEventListener('click', () => {
@@ -1171,7 +1257,7 @@
 			view.editor.focus();
 			return;
 		}
-		await addBox({label: 'Signature', open: false});
+		await addBox({label: told('Signature'), open: false});
 	}
 
 	async function togglePathwayOnePreview() {
@@ -1220,8 +1306,8 @@
 		self.sendSourcePanel.hidden = step !== 'source';
 	}
 	async function senderSignedIn() {
-		const [cf, apple, microsoft] = await Promise.all([resolveCloudflareTarget(), resolveICloudTarget(), MICROSOFT_SENDING ? resolveOneDriveTarget() : null]);
-		return Boolean((cf?.endpoint && cf?.accessToken) || (apple?.apiToken && apple?.webAuthToken) || (microsoft?.accessToken));
+		const [cf, apple, microsoft, dropbox] = await Promise.all([resolveCloudflareTarget(), resolveICloudTarget(), MICROSOFT_SENDING ? resolveOneDriveTarget() : null, resolveDropboxTarget()]);
+		return Boolean((cf?.endpoint && cf?.accessToken) || (apple?.apiToken && apple?.webAuthToken) || microsoft?.accessToken || dropbox?.accessToken);
 	}
 	async function openSendFlow() {
 		const self = ensureShell();
@@ -1360,9 +1446,39 @@
 			return;
 		}
 		if (provider === 'onedrive' && globalThis.__rapierSignatureOneDriveTarget) { await done(); return; }
+		if (provider === 'cloudflare' && globalThis.__rapierSignatureCloudflareTarget) { await done(); return; }
+		if (provider === 'dropbox' && globalThis.__rapierSignatureDropboxTarget) { await done(); return; }
 		await openSyncOverlayAndWait({provider}, done);
 		await done();
 	}
+
+	async function resolveDropboxTarget() {
+		if (globalThis.__rapierSignatureDropboxTarget) {
+			return typeof globalThis.__rapierSignatureDropboxTarget === 'function'
+				? await globalThis.__rapierSignatureDropboxTarget()
+				: globalThis.__rapierSignatureDropboxTarget;
+		}
+		if (!globalThis._rapierDropboxShown?.()) return null;
+		if (typeof _rapierNotesSyncUi === 'undefined' && typeof _rapierPartReady === 'function') {
+			await _rapierPartReady('notes', 'Sync');
+		}
+		return typeof _rapierNotesSyncUi?.dropboxSignatureTarget === 'function' ? await _rapierNotesSyncUi.dropboxSignatureTarget() : null;
+	}
+	async function resolveDropboxShare(ask) {
+		if (globalThis.__rapierSignatureDropboxShare) {
+			return typeof globalThis.__rapierSignatureDropboxShare === 'function'
+				? await globalThis.__rapierSignatureDropboxShare({ask})
+				: globalThis.__rapierSignatureDropboxShare;
+		}
+		if (typeof _rapierNotesSyncUi === 'undefined' && typeof _rapierPartReady === 'function') {
+			await _rapierPartReady('notes', 'Sync');
+		}
+		return typeof _rapierNotesSyncUi?.dropboxShareToken === 'function' ? await _rapierNotesSyncUi.dropboxShareToken({ask}) : null;
+	}
+	const OWN_STORAGE = Object.freeze({
+		onedrive: Object.freeze({folder: 'OneDrive', target: () => resolveOneDriveTarget(), share: ask => resolveOneDriveShare(ask), send: 'sendMicrosoftSigningLink', read: 'readMicrosoftClientDocument', words: 'MICROSOFT_SIGNING_WORDS', ttl: 'MAX_MICROSOFT_TTL_SECONDS'}),
+		dropbox: Object.freeze({folder: 'Dropbox', target: () => resolveDropboxTarget(), share: ask => resolveDropboxShare(ask), send: 'sendDropboxSigningLink', read: 'readDropboxClientDocument', words: 'DROPBOX_SIGNING_WORDS', ttl: 'MAX_DROPBOX_TTL_SECONDS'}),
+	});
 
 	async function resolveCloudflareTarget() {
 		if (globalThis.__rapierSignatureCloudflareTarget) {
@@ -1429,31 +1545,35 @@
 
 	function applyPathwayTwoProviderUi(provider) {
 		if (!view) return;
-		const signedIn = provider === 'cloudflare' || provider === 'icloud' || provider === 'onedrive';
-		const isStore = provider === 'icloud' || provider === 'onedrive';
+		const signedIn = provider === 'cloudflare' || provider === 'icloud' || Boolean(OWN_STORAGE[provider]);
+		const isStore = provider === 'icloud' || Boolean(OWN_STORAGE[provider]);
 		view.p2Provider = provider;
 		view.p2SignInBtn.hidden = signedIn;
 		view.p2AppleSignInBtn.hidden = signedIn;
 		view.p2AuthedWrap.hidden = !signedIn;
 		view.p2ApplePrivacy.hidden = !isStore;
-		view.p2ApplePrivacy.textContent = provider === 'onedrive' ? 'Your file stays in your OneDrive.' : 'Your file stays in your iCloud.';
+		view.p2ApplePrivacy.textContent = 'Your file stays in your ' + (OWN_STORAGE[provider]?.folder || 'iCloud') + '.';
 	}
 
 	async function refreshPathwayTwoAuthState() {
 		if (!view || view.flow !== 'pathway2') return;
-		const [cfTarget, appleTarget, msTarget] = await Promise.all([resolveCloudflareTarget(), resolveICloudTarget(), resolveOneDriveTarget()]);
+		const [cfTarget, appleTarget, msTarget, dbxTarget] = await Promise.all([resolveCloudflareTarget(), resolveICloudTarget(), resolveOneDriveTarget(), resolveDropboxTarget()]);
 		view.p2Target = cfTarget;
 		view.p2AppleTarget = appleTarget;
 		view.p2MicrosoftTarget = msTarget;
+		view.p2DropboxTarget = dbxTarget;
 		const cfOk = Boolean(cfTarget?.endpoint && cfTarget?.accessToken);
 		const appleOk = Boolean(appleTarget?.apiToken && appleTarget?.webAuthToken);
 		const msOk = Boolean(msTarget?.accessToken);
+		const dbxOk = Boolean(dbxTarget?.accessToken);
 		let provider = null;
 		if (view.p2PreferredProvider === 'icloud' && appleOk) provider = 'icloud';
 		else if (view.p2PreferredProvider === 'onedrive' && msOk) provider = 'onedrive';
+		else if (view.p2PreferredProvider === 'dropbox' && dbxOk) provider = 'dropbox';
 		else if (view.p2PreferredProvider === 'cloudflare' && cfOk) provider = 'cloudflare';
 		else if (appleOk) provider = 'icloud';
 		else if (msOk) provider = 'onedrive';
+		else if (dbxOk) provider = 'dropbox';
 		else if (cfOk) provider = 'cloudflare';
 		applyPathwayTwoProviderUi(provider);
 		void keepSigningLinksOnWindows();
@@ -1498,7 +1618,7 @@
 			return;
 		}
 		if (provider === 'icloud' && windowsAppleSignIn()) {
-			try { await windowsAppleSignIn()(); } catch (err) { if (view?.p2Alert) setComposeAlert(view.p2Alert, err?.message || 'Apple sign-in was not completed.'); }
+			try { await windowsAppleSignIn()(); } catch (err) { if (view?.p2Alert) setComposeAlert(view.p2Alert, told(err?.message) || 'Apple sign-in was not completed.'); }
 			await refreshPathwayTwoAuthState();
 			return;
 		}
@@ -1507,7 +1627,7 @@
 			return;
 		}
 		await openSyncOverlayAndWait(
-			provider === 'cloudflare' ? {} : {provider},
+			{provider},
 			refreshPathwayTwoAuthState,
 		);
 		await refreshPathwayTwoAuthState();
@@ -1520,10 +1640,13 @@
 		if (provider === 'onedrive') return {name: 'Microsoft', signInText: 'Sign in with Microsoft', target: resolveOneDriveTarget, ok: t => Boolean(t?.accessToken),
 			signInBtn: self => self.statusMicrosoftSignInBtn, saved: rt => rt.MICROSOFT_SIGNING_WORDS.savedToOneDrive, auth: rt => rt.MICROSOFT_SIGNING_WORDS.authRequired,
 			pickup: 'checkAndPickupMicrosoftSignature', remove: 'deleteMicrosoftSigningLink'};
+		if (provider === 'dropbox') return {name: 'Dropbox', signInText: 'Sign in with Dropbox', target: resolveDropboxTarget, ok: t => Boolean(t?.accessToken),
+			signInBtn: self => self.statusDropboxSignInBtn, saved: rt => rt.DROPBOX_SIGNING_WORDS.savedToDropbox, auth: rt => rt.DROPBOX_SIGNING_WORDS.authRequired,
+			pickup: 'checkAndPickupDropboxSignature', remove: 'deleteDropboxSigningLink'};
 		return null;
 	}
 	async function handleStatusSignIn(provider) {
-		const globalTarget = provider === 'onedrive' ? globalThis.__rapierSignatureOneDriveTarget : globalThis.__rapierSignatureICloudTarget;
+		const globalTarget = provider === 'onedrive' ? globalThis.__rapierSignatureOneDriveTarget : provider === 'dropbox' ? globalThis.__rapierSignatureDropboxTarget : globalThis.__rapierSignatureICloudTarget;
 		if (globalTarget) { await refreshStatusLink(); return; }
 		if (provider === 'icloud' && windowsAppleSignIn()) { try { await windowsAppleSignIn()(); } catch (_) {} await refreshStatusLink(); return; }
 		await openSyncOverlayAndWait({provider}, refreshStatusLink);
@@ -1555,18 +1678,18 @@
 		self.p2Links.clear();
 		await refreshPathwayTwoAuthState();
 
-		if (self.p2Provider === 'icloud' || self.p2Provider === 'onedrive') {
-			const isMs = self.p2Provider === 'onedrive';
-			const appleTarget = isMs ? self.p2MicrosoftTarget : self.p2AppleTarget;
+		if (self.p2Provider === 'icloud' || OWN_STORAGE[self.p2Provider]) {
+			const own = OWN_STORAGE[self.p2Provider], isMs = Boolean(own);
+			const appleTarget = own ? (self.p2Provider === 'dropbox' ? self.p2DropboxTarget : self.p2MicrosoftTarget) : self.p2AppleTarget;
 			if (isMs ? !appleTarget?.accessToken : (!appleTarget?.apiToken || !appleTarget?.webAuthToken)) {
 				await refreshPathwayTwoAuthState();
 				return;
 			}
 			let shareToken = '';
 			if (isMs) {
-				const got = await resolveOneDriveShare(true);
+				const got = await own.share(true);
 				if (!got?.accessToken) {
-					setComposeAlert(self.p2Alert, got?.blocked ? 'Allow pop-ups for this page, then press the button again to approve sharing.' : rt.MICROSOFT_SIGNING_WORDS.shareNeeded);
+					setComposeAlert(self.p2Alert, got?.blocked ? 'Allow pop-ups for this page, then press the button again to approve sharing.' : rt[own.words].shareNeeded);
 					return;
 				}
 				shareToken = got.accessToken;
@@ -1596,6 +1719,7 @@
 						height: b.hPt,
 						viewW: b.viewW,
 						viewH: b.viewH,
+						...(kind === 'pdf' ? {namePlaces: namePlacesFor(b)} : {}),
 					}))
 					: self.boxes.map(b => ({
 						id: b.id,
@@ -1605,8 +1729,8 @@
 						widthPct: b.widthPct ?? 60,
 						offsetPct: b.offsetPct ?? 0,
 					}));
-				const ttlSeconds = isMs ? rt.MAX_MICROSOFT_TTL_SECONDS : rt.MAX_APPLE_TTL_SECONDS;
-				const out = await (isMs ? rt.sendMicrosoftSigningLink : rt.sendAppleSigningLink)({
+				const ttlSeconds = own ? rt[own.ttl] : rt.MAX_APPLE_TTL_SECONDS;
+				const out = await (own ? rt[own.send] : rt.sendAppleSigningLink)({
 					target: appleTarget,
 					...(isMs ? {shareToken} : {}),
 					kind,
@@ -1619,13 +1743,13 @@
 					...(!isMs && appleCloudKitFetch() ? {fetch: appleCloudKitFetch()} : {}),
 				});
 				self.p2Links.setLinks(out.clientLink, out.statusLink);
-				void rt.handSigningLinkToApps?.({id: out.id, provider: isMs ? 'onedrive' : 'icloud', senderToken: out.senderToken, filename, expiresAt: out.expiresAt});
+				void rt.handSigningLinkToApps?.({id: out.id, provider: own ? self.p2Provider : 'icloud', senderToken: out.senderToken, filename, expiresAt: out.expiresAt});
 			} catch (err) {
 				if (!isMs && appleTarget?.__ownSigningApple && err?.code === 'auth') {
 					saveOwnAppleSession(null);
 					await refreshPathwayTwoAuthState();
 				}
-				setComposeAlert(self.p2Alert, err?.message || (isMs ? 'Could not make the signing link in your OneDrive.' : 'Could not publish locked signing copy to iCloud.'));
+				setComposeAlert(self.p2Alert, told(err?.message) || (own ? 'Could not make the signing link in your ' + own.folder + '.' : 'Could not publish locked signing copy to iCloud.'));
 			} finally {
 				self.p2MakeBtn.disabled = false;
 			}
@@ -1663,6 +1787,7 @@
 					height: b.hPt,
 					viewW: b.viewW,
 					viewH: b.viewH,
+					...(kind === 'pdf' ? {namePlaces: namePlacesFor(b)} : {}),
 				}))
 				: self.boxes.map(b => ({
 					id: b.id,
@@ -1746,16 +1871,18 @@
 		const rt = runtime();
 		if (typeof keep !== 'function' || typeof rt?.handPendingToHost !== 'function') return null;
 		try {
-			const [cloudflare, icloud, onedrive] = await Promise.all([resolveCloudflareTarget(), resolveICloudTarget(), resolveOneDriveTarget()].map(task => task.catch(() => null)));
+			const [cloudflare, icloud, onedrive, dropbox] = await Promise.all([resolveCloudflareTarget(), resolveICloudTarget(), resolveOneDriveTarget(), resolveDropboxTarget()].map(task => task.catch(() => null)));
 			return await rt.handPendingToHost({
 				targets: {
 					cloudflare: cloudflare?.endpoint && cloudflare?.accessToken ? cloudflare : null,
 					icloud: icloud?.apiToken && icloud?.webAuthToken ? icloud : null,
 					onedrive: onedrive?.accessToken ? onedrive : null,
+					dropbox: dropbox?.accessToken ? dropbox : null,
 				},
 				lists: {
 					icloud: rt.listApplePendingLinks,
 					onedrive: rt.listMicrosoftPendingLinks,
+					dropbox: rt.listDropboxPendingLinks,
 					cloudflare: options => rt.listCloudflarePendingLinks({...options, fetch: workerFetch}),
 				},
 				keep,
@@ -1806,7 +1933,7 @@
 		showSurface('status', 'cloudflare-inbox');
 		self.linkSession = {pathway: 2, provider: 'cloudflare', role: 'inbox', id: entry.id};
 		self.statusAlert.hidden = true;
-		self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = true;
+		self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = self.statusDropboxSignInBtn.hidden = true;
 		self.statusRefreshBtn.hidden = true;
 
 		const loaded = await rt.readCloudflareSignedCopy({target, id: entry.id, fetch: workerFetch});
@@ -1833,24 +1960,9 @@
 		return true;
 	}
 
-	function blocksToMarkdownSummary(blocks) {
-		const out = [];
-		const runsText = runs => (runs || []).map(r => {
-			let t = String(r.text || '');
-			if (r.code) t = '`' + t + '`';
-			if (r.bold) t = '**' + t + '**';
-			if (r.italic) t = '*' + t + '*';
-			return t;
-		}).join('');
-		for (const b of blocks || []) {
-			if (b.type === 'heading') out.push('#'.repeat(clamp(b.level || 1, 1, 3)) + ' ' + runsText(b.runs));
-			else if (b.type === 'p') out.push(runsText(b.runs));
-			else if (b.type === 'pre') out.push('```\n' + String(b.text || '') + '\n```');
-			else if (b.type === 'blockquote') out.push('> ' + runsText(b.runs));
-			else if (b.type === 'list') out.push((b.items || []).map((it, idx) => (b.ordered ? (idx + 1) + '. ' : '- ') + runsText(it)).join('\n'));
-			else if (b.type === 'signature-slot') out.push('```rapier-signature id=' + b.boxId + '\n```');
-		}
-		return out.join('\n\n') + '\n';
+	async function openChosen(file, options) {
+		try { await intakeFile(file, options); }
+		catch (error) { if (error?.name !== 'AbortError') showToast(_rapierErrorWords(error, 'Couldn’t open that file.'), 'error'); }
 	}
 
 	async function intakeFile(file, {pathwayTwo = false, flow: explicitFlow = null} = {}) {
@@ -1894,7 +2006,7 @@
 			return;
 		}
 
-		const openConvertedForOwn = async markdownText => {
+		const openConvertedForOwn = async (markdownText, pictures = false) => {
 			let md = String(markdownText || '');
 			const found = rt.findMarkdownSignatureBoxes(md);
 			if (!found.length) {
@@ -1902,7 +2014,8 @@
 				if (candidates.length) md = await rt.applyDetectedMarkdownBoxes(md, candidates);
 			}
 			const stem = String(name || 'document').replace(/\.[^.]+$/, '') || 'document';
-			const base = rt.renderMarkdownBasePdf(md, null, {title: stem});
+			const base = await rt.renderMarkdownBasePdf(md, null, {title: stem});
+			ensureShell().lettersBase = {bytes: base.pdfBytes, boxed: base.boxed, pictures: base.pictures || pictures};
 			await openPdf(base.pdfBytes, stem + '.pdf', {flow: 'sign-own', presetBoxes: base.placements});
 		};
 		const importKind = typeof _rapierImportKind === 'function' ? _rapierImportKind(lower, type) : null;
@@ -1920,7 +2033,8 @@
 		}
 		if (kind && kind !== 'markdown') {
 			const inspected = await rt.inspectSignatureDocument({kind, filename: name, bytes: rawBytes});
-			await openConvertedForOwn(blocksToMarkdownSummary(inspected.blocks || []));
+			const pictured = kind === 'html' && /<(?:img|video|canvas|object|embed|iframe)\b/i.test(new TextDecoder().decode(rawBytes).replace(/<svg\b[^]*?<\/svg>/gi, svg => svg.includes('id="rapier-signature"') ? '' : '<img>'));
+			await openConvertedForOwn(await rt.stageMarkdown(inspected), pictured);
 			return;
 		}
 		const decoded = new TextDecoder('utf-8', {fatal: false}).decode(rawBytes);
@@ -1974,6 +2088,14 @@
 			if (Math.abs(dx) > 12) view.stage.scrollLeft += dx;
 		}
 	}
+	function namePlacesFor(box) {
+		const page = view.pdfPages[box.pageIndex ?? 0];
+		if (!page) return null;
+		const rect = item => ({x: item.xPt, y: item.yPt, width: item.wPt, height: item.hPt}), here = item => item !== box && (item.pageIndex ?? 0) === page.pageIndex;
+		const typed = (view.textBoxes || []).filter(item => here(item) && String(item.text || '').trim());
+		return runtime().namePlaces(rect(box), [...page.marks || [], ...view.boxes.filter(here).map(rect), ...typed.map(item => ({...rect(item), str: item.text}))], page.heightPt, page.widthPt);
+	}
+
 	function redrawBoxSvg(box) {
 		const rt = runtime();
 		const isPdf = isPageMode(view?.mode);
@@ -1993,8 +2115,26 @@
 		updateBar();
 	}
 
+	async function checkLetters() {
+		const self = view;
+		if (!self) return;
+		const signs = self.flow === 'client-link' || self.flow === 'sign-own', short = self.flow === 'client-link' && self.linkSession?.pathway === 1;
+		const texts = signs && (short || self.docKind === 'pdf') ? [self.nameInput.value, ...(self.flow === 'sign-own' ? self.textBoxes || [] : []).map(item => item.text)] : [];
+		const key = JSON.stringify([texts, short && self.linkSession.id, self.pdfBytes === self.lettersBase?.bytes]);
+		if (self.lettersKey === key) return;
+		self.lettersKey = key;
+		let boxed = [], pictures = false;
+		try {
+			boxed = (await runtime().lettersFor(texts)).boxed();
+			const base = short ? await runtime().renderMarkdownBasePdf(self.linkSession.markdown) : self.flow === 'sign-own' && self.lettersBase?.bytes === self.pdfBytes ? self.lettersBase : null;
+			if (base) { boxed.push(...base.boxed); pictures = base.pictures; }
+		} catch { if (self.lettersKey === key) self.lettersKey = ''; return; }
+		if (self.lettersKey === key) { self.lettersNote.hidden = !boxed.length; self.picturesNote.hidden = !pictures; }
+	}
+
 	function updateBar() {
 		if (!view) return;
+		void checkLetters();
 		const left = view.boxes.some(b => !isBoxSigned(b));
 		if (view.flow === 'sign-own') {
 			const hasEdits = view.boxes.some(isBoxSigned) ||
@@ -2789,6 +2929,7 @@
 		let md = typeof options.markdown === 'string'
 			? options.markdown
 			: (typeof _rapierSourceText === 'function' ? _rapierSourceText() : '');
+		const opened = typeof options.markdown === 'string' ? null : md;
 		self.docKind = 'markdown';
 		self.rawBytes = options.rawBytes instanceof Uint8Array ? options.rawBytes : null;
 		const editorFname = !self.fromCompose && typeof rapier !== 'undefined' && rapier?.document?.filename !== 'welcome.md' ? rapier?.document?.filename : '';
@@ -2833,6 +2974,7 @@
 			found = rt.findMarkdownSignatureBoxes(md);
 		}
 		const presetMap = new Map((options.presetBoxes || []).map(b => [b.id, b]));
+		self.opened = opened;
 		self.markdown = md;
 		self.boxes = found.map(entry => {
 			const ov = presetMap.get(entry.id);
@@ -2957,10 +3099,11 @@
 
 			let pageBoxes = [];
 			let pageTextFields = [];
+			const primitives = flow === 'client-link' ? null : await rt.extractPdfPagePrimitives(page, session.api.OPS);
+			pageRecord.marks = rt.printedMarks(primitives);
 			if (presetBoxes) {
 				pageBoxes = presetBoxes.filter(b => (b.pageIndex ?? 0) === p - 1);
-			} else if (!optionsIsReopen) {
-				const primitives = await rt.extractPdfPagePrimitives(page, session.api.OPS);
+			} else if (primitives && !optionsIsReopen) {
 				pageBoxes = rt.detectPdfPageSignatureBoxes(primitives, p - 1, boxSeq);
 				boxSeq += pageBoxes.length;
 				if (flow === 'sign-own' && typeof rt.detectPdfPageTextFields === 'function') {
@@ -3585,6 +3728,22 @@
 		return true;
 	}
 
+	async function withOthersSince(next, opened, now) {
+		if (opened === null || now === opened) return next;
+		const rt = runtime(), boxes = text => new Map(rt.findMarkdownSignatureBoxes(text).map(row => [row.id, row]));
+		const words = text => { for (const id of boxes(text).keys()) text = rt.removeMarkdownSignatureBox(text, id).source; return text; };
+		const ink = row => JSON.stringify([row.box.signed === true, row.box.strokes || [], row.box.paths || []]), all = row => JSON.stringify([row.box, row.layout]);
+		const was = boxes(opened), is = boxes(now), mine = boxes(next);
+		if (words(now) !== words(opened) || is.size !== was.size) return null;
+		for (const [id, row] of is) {
+			if (!was.has(id)) return null;
+			const signedHere = !mine.has(id) || ink(mine.get(id)) !== ink(was.get(id));
+			if (signedHere && ink(row) !== ink(was.get(id))) return null;
+			if (!signedHere && all(row) !== all(was.get(id))) next = (await rt.updateMarkdownSignatureBox(next, id, {...row.box, layout: row.layout})).source;
+		}
+		return next;
+	}
+
 	async function syncCurrentMarkdownBoxes(md) {
 		const rt = runtime();
 		let next = md;
@@ -3631,9 +3790,8 @@
 				signedAt,
 				documentSha256: session.documentSha256,
 				signerName,
-			});
-			const outName = 'signed-document.pdf';
-			self.lastSavedPdf = {name: outName, bytes: signedBytes};
+			}).catch(error => { if (error?.code === 'font_unavailable') return null; throw error; });
+			self.lastSavedPdf = signedBytes ? {name: 'signed-document.pdf', bytes: signedBytes} : null;
 
 			const ciphertext = await rt.encryptSignaturePayload({
 				key: session.key,
@@ -3685,7 +3843,7 @@
 		});
 		self.lastSavedPdf = {name: built.filename, bytes: built.bytes, kind: built.kind};
 
-		if (session.provider === 'icloud' || session.provider === 'onedrive') {
+		if (session.provider === 'icloud' || session.provider === 'onedrive' || session.provider === 'dropbox') {
 			const ciphertext = await rt.encryptSignaturePayload({
 				key: session.key,
 				id: session.id,
@@ -3729,42 +3887,60 @@
 	}
 
 	async function deliverOrQueueClientUpload(queueItem, signedAt) {
-		const self = ensureShell();
-		const rt = runtime();
-		self.clientDoneId = queueItem.id;
-		pendingQueue.set(queueItem.id, queueItem);
+		const item = {...queueItem, signedAt};
+		settledUploads.delete(item.id);
+		pendingQueue.set(item.id, item);
 		persistQueue();
+		uploadRetryCount = 0;
+		showUploadOutcome(item, await sendQueuedItem(item));
+		scheduleUploadRetry();
+	}
 
-		let sent = false;
-		let errorWords = rt.SIGNATURE_OFFLINE_WORDS;
-		if (!isBrowserOffline()) {
-			try {
-				const res = await sendQueuedItem(queueItem);
-				if (res?.ok) sent = true;
-				else if (res?.words) errorWords = res.words;
-			} catch (_) {
-				sent = false;
-			}
-		}
+	async function resumeClientUpload(session) {
+		const settled = settledUploads.get(session.id);
+		const item = settled?.item || pendingQueue.get(session.id);
+		if (!item) return false;
+		const self = ensureShell();
+		if (self.clientDoneId !== item.id || !self.lastSavedPdf) self.lastSavedPdf = await rebuildSignedCopy(session, item).catch(() => null);
+		showUploadOutcome(item, settledUploads.get(item.id)?.outcome || await sendQueuedItem(item));
+		scheduleUploadRetry();
+		return true;
+	}
 
-		showSurface('status', 'client-done');
-		self.statusState.textContent = 'Signed';
-		self.statusTime.textContent = formatSignedTimestamp(signedAt);
-		self.statusTime.dataset.signedAt = signedAt;
-		self.statusTime.hidden = false;
-		self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = true;
-		self.statusDownloadBtn.hidden = !self.lastSavedPdf;
-		self.statusRefreshBtn.hidden = true;
-		self.statusDeleteBtn.hidden = true;
-		if (!sent) {
-			setStatusNote('');
-			self.statusAlert.textContent = errorWords;
-			self.statusAlert.hidden = false;
-		} else {
-			setStatusNote('Your signature was sent. You can close this page.');
-			self.statusAlert.hidden = true;
-			self.statusAlert.textContent = '';
+	async function rebuildSignedCopy(session, item) {
+		const rt = runtime();
+		const body = rt.fromBase64Url(item.bodyB64);
+		if (!item.isText) {
+			const copy = await rt.decryptPathwayTwoSignedCopy({key: session.key, id: session.id, encryptedBytes: body});
+			return {name: copy.filename, bytes: copy.signedBytes || copy.signedPdfBytes, kind: copy.kind || ''};
 		}
+		const {ciphertext} = JSON.parse(new TextDecoder().decode(body));
+		const signed = await rt.decryptSignaturePayload({key: session.key, id: session.id, ciphertext});
+		const facts = {signedAt: signed.signedAt, documentSha256: signed.documentSha256, signerName: signed.signerName};
+		if (session.pathway === 1) {
+			return {name: 'signed-document.pdf', bytes: await rt.buildSignedMarkdownPdf({markdown: session.markdown, boxes: signed.boxes, ...facts})};
+		}
+		const doc = await readProviderDocument(session);
+		const built = await rt.buildSignedDocument({kind: doc.kind, filename: doc.filename, originalBytes: doc.bytes || doc.pdfBytes,
+			metaBoxes: doc.boxes || [], sigBoxes: signed.boxes, ...facts});
+		return {name: built.filename, bytes: built.bytes, kind: built.kind};
+	}
+
+	function readProviderDocument(session) {
+		const rt = runtime();
+		return session.provider === 'icloud'
+			? rt.readAppleClientDocument({id: session.id, key: session.key, ...(appleCloudKitFetch() ? {fetch: appleCloudKitFetch()} : {})})
+			: rt[OWN_STORAGE[session.provider].read]({id: session.id, key: session.key, share: session.share, expiresAt: session.expiresAt});
+	}
+
+	function finishFromButton() { sayFontTrouble(finishSigning()); }
+
+	function sayFontTrouble(work) {
+		work.catch(error => {
+			if (error?.code !== 'font_unavailable') throw error;
+			if (typeof showToast === 'function') showToast(error.message, 'error');
+			announce(told(error.message));
+		});
 	}
 
 	async function finishSigning() {
@@ -3829,6 +4005,7 @@
 				height: box.hPt,
 				svgWidth: box.viewW,
 				svgHeight: box.viewH,
+				namePlaces: namePlacesFor(box),
 				strokes: box.strokes,
 			}));
 			const textPlacements = (view.textBoxes || [])
@@ -3870,26 +4047,36 @@
 		}
 
 		if (view.mode === 'markdown') {
-			const next = await syncCurrentMarkdownBoxes(view.markdown);
-			const before = typeof _rapierSourceText === 'function' ? _rapierSourceText() : '';
+			const now = () => typeof _rapierSourceText === 'function' ? _rapierSourceText() : '';
 			const door = _rapierSignatureDoor;
+			let next, committed = true;
 			if (door) door.committing = true;
 			try {
-				if (next !== before) {
+				for (;;) {
+					const before = now(), {opened} = view;
+					next = await withOthersSince(await syncCurrentMarkdownBoxes(view.markdown), opened, before);
+					if (now() !== before) continue;
+					if (next === null) {
+						await openMarkdown({flow: view.flow});
+						showToast('The text changed. Read it again before you sign.', 'info');
+						return false;
+					}
+					if (next === before) break;
 					let pfx = 0;
 					const minLen = Math.min(before.length, next.length);
 					while (pfx < minLen && before.charCodeAt(pfx) === next.charCodeAt(pfx)) pfx++;
 					let sfx = 0;
 					while (sfx < minLen - pfx && before.charCodeAt(before.length - 1 - sfx) === next.charCodeAt(next.length - 1 - sfx)) sfx++;
 					const diff = {pos: pfx, removed: before.slice(pfx, before.length - sfx), inserted: next.slice(pfx, next.length - sfx)};
-					let committed = false;
+					committed = false;
 					if (typeof _rapierCommitSourceProjection === 'function') {
 						try { committed = await _rapierCommitSourceProjection([diff], 'document.signature') === true; } catch (_) { committed = false; }
 					}
-					if (!committed && typeof rapierOpenPlatformPayload === 'function') {
-						const curName = typeof rapier !== 'undefined' ? rapier?.document?.filename || 'signed.md' : 'signed.md';
-						await rapierOpenPlatformPayload({text: next, name: curName, transient: true});
-					}
+					if (committed || now() === before) break;
+				}
+				if (!committed && typeof rapierOpenPlatformPayload === 'function') {
+					const curName = typeof rapier !== 'undefined' ? rapier?.document?.filename || 'signed.md' : 'signed.md';
+					await rapierOpenPlatformPayload({text: next, name: curName, transient: true});
 				}
 				if (typeof rapierFlushDirty === 'function') {
 					try { await rapierFlushDirty({snapshot: true, durable: true}); } catch (_) {}
@@ -3921,7 +4108,7 @@
 		showSurface('status', 'status-link');
 		self.statusAlert.hidden = true;
 		setStatusNote('');
-		self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = true;
+		self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = self.statusDropboxSignInBtn.hidden = true;
 
 		const store = session.pathway === 2 ? senderStore(session.provider) : null;
 		if (store) {
@@ -3982,7 +4169,7 @@
 					self.statusDownloadBtn.hidden = true;
 					self.statusRefreshBtn.hidden = true;
 					self.statusDeleteBtn.hidden = true;
-					self.statusAlert.textContent = err?.message || store.auth(rt);
+					self.statusAlert.textContent = told(err?.message) || store.auth(rt);
 					self.statusAlert.hidden = false;
 					return false;
 				}
@@ -3994,7 +4181,10 @@
 					self.statusDeleteBtn.hidden = true;
 					return false;
 				}
-				self.statusAlert.textContent = err?.message || 'Could not check status.';
+				self.statusState.textContent = 'Unavailable';
+				self.statusTime.hidden = true;
+				self.statusDownloadBtn.hidden = true;
+				self.statusAlert.textContent = told(err?.message) || 'Could not check status.';
 				self.statusAlert.hidden = false;
 				self.statusRefreshBtn.hidden = false;
 				return false;
@@ -4041,6 +4231,7 @@
 				self.statusDeleteBtn.hidden = true;
 				return false;
 			}
+			if (!res.ok) throw new Error('Could not check status.');
 			const data = await res.json();
 			if (data.status !== 'Signed') {
 				self.statusState.textContent = 'Waiting';
@@ -4094,7 +4285,10 @@
 			self.statusDeleteBtn.hidden = false;
 			return true;
 		} catch (err) {
-			self.statusAlert.textContent = err?.message || 'Could not check status.';
+			self.statusState.textContent = 'Unavailable';
+			self.statusTime.hidden = true;
+			self.statusDownloadBtn.hidden = true;
+			self.statusAlert.textContent = told(err?.message) || 'Could not check status.';
 			self.statusAlert.hidden = false;
 			self.statusRefreshBtn.hidden = false;
 			return false;
@@ -4149,7 +4343,7 @@
 					self.lastSavedPdf = null;
 					self.statusState.textContent = 'Deleted';
 					self.statusTime.hidden = true;
-					self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = true;
+					self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = self.statusDropboxSignInBtn.hidden = true;
 					self.statusDownloadBtn.hidden = true;
 					self.statusRefreshBtn.hidden = true;
 					self.statusDeleteBtn.hidden = true;
@@ -4196,7 +4390,7 @@
 			self.statusDownloadBtn.hidden = true;
 			self.statusRefreshBtn.hidden = true;
 			self.statusDeleteBtn.hidden = true;
-			self.statusAlert.textContent = err?.message || 'Unreadable link.';
+			self.statusAlert.textContent = told(err?.message) || 'Unreadable link.';
 			self.statusAlert.hidden = false;
 			return false;
 		}
@@ -4209,23 +4403,23 @@
 			return await refreshStatusLink();
 		}
 
+		if (await resumeClientUpload(parsed)) return true;
+
 		if (parsed.pathway === 1) {
 			return await openMarkdown({markdown: parsed.markdown, flow: 'client-link'});
 		}
 
 		try {
 			let doc;
-			if (parsed.provider === 'icloud') {
-				doc = await rt.readAppleClientDocument({id: parsed.id, key: parsed.key, ...(appleCloudKitFetch() ? {fetch: appleCloudKitFetch()} : {})});
-			} else if (parsed.provider === 'onedrive') {
-				doc = await rt.readMicrosoftClientDocument({id: parsed.id, key: parsed.key, share: parsed.share, expiresAt: parsed.expiresAt});
+			if (parsed.provider === 'icloud' || OWN_STORAGE[parsed.provider]) {
+				doc = await readProviderDocument(parsed);
 			} else {
 				const res = await workerFetch(`${parsed.workerOrigin}/signature/s/${parsed.id}`);
 				if (res.status === 409) {
 					showSurface('status', 'client-done');
 					self.statusState.textContent = 'Signed';
 					self.statusTime.hidden = true;
-					self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = true;
+					self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = self.statusDropboxSignInBtn.hidden = true;
 					self.statusDownloadBtn.hidden = true;
 					self.statusRefreshBtn.hidden = true;
 					self.statusDeleteBtn.hidden = true;
@@ -4278,11 +4472,11 @@
 			showSurface('status', errorFlow);
 			self.statusState.textContent = err?.code === 'expired' || err?.code === 'not_found' ? 'Expired' : 'Unavailable';
 			self.statusTime.hidden = true;
-			self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = true;
+			self.statusAppleSignInBtn.hidden = self.statusMicrosoftSignInBtn.hidden = self.statusDropboxSignInBtn.hidden = true;
 			self.statusDownloadBtn.hidden = true;
 			self.statusRefreshBtn.hidden = true;
 			self.statusDeleteBtn.hidden = true;
-			self.statusAlert.textContent = err?.message || 'Could not load document.';
+			self.statusAlert.textContent = told(err?.message) || 'Could not load document.';
 			self.statusAlert.hidden = false;
 			return false;
 		}
@@ -4383,7 +4577,7 @@
 		moveTextBox,
 		resizeTextBox,
 		deleteTextBox,
-		openSignOwnFile: file => intakeFile(file, {flow: 'sign-own'}),
+		openSignOwnFile: file => openChosen(file, {flow: 'sign-own'}),
 		openEmpty: () => showSurface('empty'),
 		openPathwayOne: openPathwayOneCompose,
 		openFromLocationHash,

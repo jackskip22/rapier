@@ -25,7 +25,7 @@ export function custodySocket(RealSocket, {store, key, rules, host = {}, events 
         this.readyState = 3;
         this.stopCheckpoints?.();
         this.local?.close(1000, 'left');
-        if (event.code === 4001) void store.clear?.();
+        if (event.code === 4001 && !this.leaving) void store.clear?.();
         this.onclose?.(event);
       };
     }
@@ -158,7 +158,8 @@ export function custodySocket(RealSocket, {store, key, rules, host = {}, events 
     close(code = 1000, reason = '') {
       this.stopCheckpoints?.();
       const closing = () => { try { this.real.close(code, reason); } catch (_) {} };
-      if (this.mode === 'custody' && this.real.readyState === 1 && !this.keep) return void this.release().then(closing, closing);
+      this.leaving = this.keep === true && reason === 'left';
+      if (this.mode === 'custody' && this.real.readyState === 1 && (!this.keep || this.leaving)) return void this.release().then(closing, closing);
       closing();
     }
   };

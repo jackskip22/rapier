@@ -22,6 +22,8 @@ export const MAX_SIGNING_LINK_LENGTH = 2000;
 export const SIGNATURE_LINK_TOO_LONG_WORDS = 'Too long for a link. Shorten the document or use your own file.';
 export const SIGNATURE_DAILY_LIMIT_WORDS = 'Daily free signing limit reached. Try again tomorrow.';
 export const SIGNATURE_OFFLINE_WORDS = 'Offline. Sends when back online.';
+export const SIGNATURE_RETRY_WORDS = 'Trying again.';
+export const SIGNATURE_EXPIRED_WORDS = 'This link has expired. Ask for a new one.';
 export const SIGNATURE_PRIVACY_WORDS = 'The signature waits locked on rapier.website for the chosen time and nobody, Rapier included, can read it.';
 export const SIGNATURE_APPLE_PRIVACY_WORDS = 'Your file stays in your iCloud. A locked copy waits up to 7 days until signed, and nobody, Rapier included, can read it.';
 export const SIGNATURE_MICROSOFT_PRIVACY_WORDS = 'Your file stays in your OneDrive. The signature is stored encrypted for up to 7 days and is not readable by Rapier or OneDrive.';
@@ -382,6 +384,7 @@ export async function encryptPathwayTwoDocument({
 			viewH: b.viewH || DEFAULT_SIGNATURE_HEIGHT,
 			widthPct: b.widthPct ?? 60,
 			offsetPct: b.offsetPct ?? 0,
+			...(Array.isArray(b.namePlaces) ? {namePlaces: b.namePlaces} : {}),
 		})),
 	};
 	return packEncryptedBinaryEnvelope({
@@ -613,6 +616,25 @@ export async function makePathwayTwoMicrosoftLinks({baseUrl = 'https://rapier.we
 	};
 }
 
+export async function makePathwayTwoDropboxLinks({baseUrl = 'https://rapier.website/signature', filename = 'document.pdf', creds = null, share, expiresAt = 0, signerName = ''} = {}) {
+	const c = creds || await generateLinkCredentials();
+	const base = normalizeSignaturePageBase(baseUrl);
+	const cleanName = String(filename || 'document.pdf').slice(0, 120);
+	const clientPayload = toBase64Url(await deflateRaw(JSON.stringify({v: 2, p: 'dropbox', id: c.id, k: c.key, s: share, x: Number(expiresAt) || 0, ...givenName(signerName)})));
+	const statusPayload = toBase64Url(await deflateRaw(JSON.stringify({v: 2, p: 'dropbox', id: c.id, k: c.key, t: c.senderToken, n: cleanName})));
+	return {
+		id: c.id,
+		key: c.key,
+		senderToken: c.senderToken,
+		senderHash: c.senderHash,
+		provider: 'dropbox',
+		clientFragment: '#p2=' + clientPayload,
+		statusFragment: '#st2=' + statusPayload,
+		clientLink: `${base}#p2=${clientPayload}`,
+		statusLink: `${base}#st2=${statusPayload}`,
+	};
+}
+
 export async function parseSignatureLinkFragment(rawHash) {
 	const hash = String(rawHash || '').replace(/^#/, '');
 	if (!hash) return null;
@@ -664,10 +686,10 @@ export async function parseSignatureLinkFragment(rawHash) {
 	if (isStatus && (typeof data.t !== 'string' || data.t.length < 16)) {
 		throw Object.assign(new Error('Status link is missing its sender token.'), {code: 'invalid_fragment'});
 	}
-	if (data.p === 'onedrive') {
+	if (data.p === 'onedrive' || data.p === 'dropbox') {
 		return {
 			pathway: 2,
-			provider: 'onedrive',
+			provider: data.p,
 			role: isStatus ? 'status' : 'sign',
 			id: data.id,
 			key: data.k,

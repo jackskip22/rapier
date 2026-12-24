@@ -82,25 +82,26 @@ function _rapierSelectRestoreCandidate(admission) {
 		|| Number(b.verified) - Number(a.verified)
 		|| b.ts - a.ts
 		|| (priority[b.kind] || 0) - (priority[a.kind] || 0));
-	const candidate = candidates[0];
-	const peers = candidates.filter(item => item.generation === candidate.generation);
+	const peers = candidates.filter(item => item.generation === candidates[0].generation);
+	const saved = item => Number(item.savedGeneration ?? -1);
+	const rank = item => item.historyShort === true ? 0 : 1;
+	const candidate = peers.reduce((best, item) => (rank(item) - rank(best) || saved(item) - saved(best)) > 0 ? item : best);
 	const textIdentity = item => item.contentIntegrity
 		? [item.contentIntegrity.chars, item.contentIntegrity.fnv, item.contentIntegrity.adler].join(':') : item.text;
 	const divergentPeers = peers.some(item => textIdentity(item) !== textIdentity(candidate) ||
 		item.filename !== candidate.filename ||
 		item.documentAuthority !== candidate.documentAuthority ||
 		item.documentRevision !== candidate.documentRevision ||
-		item.savedGeneration !== candidate.savedGeneration ||
-		JSON.stringify(item.savedBaseline) !== JSON.stringify(candidate.savedBaseline) ||
+		saved(item) === saved(candidate) && (JSON.stringify(item.savedBaseline) !== JSON.stringify(candidate.savedBaseline) ||
+			item.saveAsRequired !== candidate.saveAsRequired) ||
 		item.nextBlockId !== candidate.nextBlockId ||
 		JSON.stringify(item.segmentIdentity || []) !== JSON.stringify(candidate.segmentIdentity || []) ||
 		item.docKind !== candidate.docKind ||
-		item.historyComplete !== candidate.historyComplete ||
 		(item.bom === true) !== (candidate.bom === true) ||
 		(item.encoding === 'windows-1252') !== (candidate.encoding === 'windows-1252') ||
-		(item.historyDigest || item.carriedLedger?.sha256 || null) !== (candidate.historyDigest || candidate.carriedLedger?.sha256 || null) ||
-		item.virtualDocumentKind !== candidate.virtualDocumentKind ||
-		item.saveAsRequired !== candidate.saveAsRequired);
+		item.historyShort !== true && candidate.historyShort !== true && (item.historyComplete !== candidate.historyComplete ||
+			(item.historyDigest || item.carriedLedger?.sha256 || null) !== (candidate.historyDigest || candidate.carriedLedger?.sha256 || null)) ||
+		item.virtualDocumentKind !== candidate.virtualDocumentKind);
 	const metadataUnverified = candidate.metadataVerified !== true || !_rapierSavedBaselineValid(candidate.savedBaseline);
 	const integrityIssue = divergentPeers || metadataUnverified
 		|| candidate.kind === 'idb-salvage'
@@ -128,5 +129,74 @@ function _rapierRecoveryStamp(meta) {
 	return meta && meta.encoding === 'windows-1252' ? base + ':' + String(meta.encodingIntegrity?.fnv || '') : base;
 }
 
+function _rapierTypedKeeper(storage, root, epochNow, unsaved, read) {
+	const prefix = 'rapier:recovery:typed:', own = prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + ':';
+	let typed = null, timer = 0;
+	const keep = () => {
+		clearTimeout(timer);
+		if (typed !== epochNow() || !unsaved()) return;
+		try { const {filename, text} = read(); storage().setItem(own + typed, JSON.stringify({filename, text, at: Date.now()})); }
+		catch (error) { console.warn('[rapier] the typed words could not be kept', error); }
+	};
+	root?.addEventListener('input', event => {
+		if (!event.isTrusted || !event.target?.closest?.('#editor-blocks, #editor-source')) return;
+		typed = epochNow(); clearTimeout(timer); timer = setTimeout(keep, 250);
+	}, true);
+	const tailKey = authority => 'rapier:recovery:tail:' + authority;
+	let whole = null, soon = 0;
+	const tailKeep = (read, integrityOf) => {
+		soon = 0;
+		try {
+			const {authority, text} = read(), base = whole?.text;
+			if (whole?.authority !== authority) return;
+			if (text === base) { storage().removeItem(tailKey(authority)); return; }
+			let start = 0, end = 0;
+			const most = Math.min(base.length, text.length);
+			while (start < most && base.charCodeAt(start) === text.charCodeAt(start)) start++;
+			while (end < most - start && base.charCodeAt(base.length - 1 - end) === text.charCodeAt(text.length - 1 - end)) end++;
+			const inserted = text.slice(start, text.length - end);
+			if (inserted.length > 65536) return;
+			whole.integrity ||= integrityOf(base);
+			storage().setItem(tailKey(authority), JSON.stringify({base: whole.integrity, start, removed: base.length - start - end, inserted}));
+		} catch (error) { console.warn('[rapier] the newest words could not be kept', error); }
+	};
+	return {
+		written(authority, text) {
+			whole = {authority, text};
+			try { storage().removeItem(tailKey(authority)); }
+			catch (error) { console.warn('[rapier] the newest words kept aside could not be cleared', error); }
+		},
+		soon(read, integrityOf) { if (!soon && whole) soon = setTimeout(tailKeep, 1000, read, integrityOf); },
+		now(read, integrityOf) { clearTimeout(soon); if (whole) tailKeep(read, integrityOf); },
+		tail(authority, base, matches) {
+			try {
+				const kept = JSON.parse(storage().getItem(tailKey(authority)));
+				return kept && matches(kept.base, base) ? base.slice(0, kept.start) + kept.inserted + base.slice(kept.start + kept.removed) : null;
+			} catch (error) { console.warn('[rapier] the newest words could not be read', error); return null; }
+		},
+		keep,
+		saved() {
+			try { if (typed === epochNow()) storage().removeItem(own + typed); }
+			catch (error) { console.warn('[rapier] the typed words kept aside could not be cleared', error); }
+		},
+		records(integrityOf, textIntegrity) {
+			let keys = [];
+			try { keys = Object.keys(storage()).filter(key => key.startsWith(prefix) && !key.startsWith(own)); }
+			catch (error) { console.warn('[rapier] kept typed words could not be read', error); }
+			return keys.flatMap(key => {
+				try {
+					const kept = JSON.parse(storage().getItem(key));
+					const record = {typedKey: key, filename: kept.filename, canonicalText: kept.text, integrity: integrityOf(kept.text),
+						setAside: true, updatedAt: kept.at, bom: false, encoding: 'utf-8'};
+					record.bomIntegrity = textIntegrity(_rapierRecoveryBomManifest(record));
+					record.encodingIntegrity = textIntegrity(_rapierRecoveryEncodingManifest(record));
+					return [record];
+				} catch (error) { console.warn('[rapier] a kept row of typed words could not be read', error); return []; }
+			}).sort((a, b) => b.updatedAt - a.updatedAt);
+		},
+		drop(key) { storage().removeItem(key); },
+	};
+}
 export { _rapierSelectRestoreCandidate, _rapierRecoveryLedger, _rapierRecoveryBomManifest, _rapierRecoveryEncodingManifest, _rapierRecoveryStateFields, _rapierRecoveryStamp,
-	_rapierSavedBaselineValid, _rapierSavedBaseline };
+	_rapierSavedBaselineValid, _rapierSavedBaseline,
+	_rapierTypedKeeper };

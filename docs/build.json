@@ -71,30 +71,26 @@
     "bindingBytes": 250,
     "bindingSha256": "393384c7d73685b2ba7ab8dfbb1922395b353a5149381d3e258bdeae90de8c80"
   },
-  "firstPaint": {
-    "key": "4fa802728c525c52bb7c69a361529bdb953c5ce20fb560d4f1e88d673e8266fa",
-    "current": true
-  },
   "firstScreen": {
-    "key": "1gmosep:7957549",
+    "key": "diifnv:8058042",
     "current": true
   },
   "phoneBench": {
     "path": "rapier-bench.html",
-    "bytes": 6974696,
-    "sha256": "0ab42d5d2fb9e65c7b6aaaab0ca35eccfea352112d8abf09b3de37d448260b2e",
-    "editorPageSha256": "4598848d45d8e215d2063ab5067e07583b61d0dcdf82ae236825576b892453a8",
+    "bytes": 7011365,
+    "sha256": "54a2f66d7eaeb4997d6412c3018965f848a6635540b976f12a1d67f48f7b3b79",
+    "editorPageSha256": "113a9d8e29cd0709d419f0c36d0782b0cfe323da46fe5d6dcd70915bcf8db97c",
     "spans": [
       {
         "element": "rapier-phone-bench-runtime",
         "name": "rapier-phone-bench.js",
         "bytes": 5687459,
-        "sha256": "8f7bdc7107072a170ce22fa884f35c0f8a3186830fdb0da954023ebc145fbfa3"
+        "sha256": "8025f184621d9e061f86b24e4b21af781e7d7dfd2b4f6304f9eda4f8b24b99dc"
       }
     ]
   },
-  "release": "1.3.15",
-  "builtAt": "2026-12-24T00:54:12.216Z",
+  "release": "1.3.16",
+  "builtAt": "2026-12-24T16:51:01.695Z",
   "node": "v22.23.4",
   "mode": "release",
   "packing": "zopfli",
@@ -169,35 +165,35 @@
   "profiles": {
     "reader": {
       "path": "rapier-reader.html",
-      "bytes": 484447,
-      "sha256": "869b26d81539c333fe90d85cfbba2bd37722b0b3d0c9e7f08891532f5d571f07",
-      "gzip": 466920,
+      "bytes": 487233,
+      "sha256": "3ffc6e6862001d8e11f285f39b451b1070dea9cc90a7aba80f4d36c2b27afa77",
+      "gzip": 469535,
       "budget": {
         "warn": 1200000,
         "refuse": 1250000
       },
-      "builtAt": "2026-12-24T00:51:47.371Z",
+      "builtAt": "2026-12-24T16:47:08.762Z",
       "node": "v22.23.4",
       "mode": "release",
       "packing": "zopfli",
       "canonical": true,
       "parts": {
         "core": {
-          "raw": 1183221,
-          "gzip": 386886,
-          "base124": 378338
+          "raw": 1192376,
+          "gzip": 389367,
+          "base124": 381065
         },
         "licenses": {
           "raw": 134459,
-          "gzip": 38023,
-          "base124": 37188
+          "gzip": 38029,
+          "base124": 37213
         }
       }
     },
     "full": {
       "path": "rapier.html",
-      "bytes": 2211832,
-      "sha256": "4598848d45d8e215d2063ab5067e07583b61d0dcdf82ae236825576b892453a8",
+      "bytes": 2248508,
+      "sha256": "113a9d8e29cd0709d419f0c36d0782b0cfe323da46fe5d6dcd70915bcf8db97c",
       "budget": {
         "warn": 1800000,
         "refuse": 2575000
@@ -212,8 +208,8 @@
         {
           "element": "lib-markdownit",
           "name": "turndown-7.2.4.es2024.min.js",
-          "bytes": 10463,
-          "sha256": "3290b5aec1114d1523ca99aef6d5a07e5825cdabd9193fb765186856411cb741"
+          "bytes": 10596,
+          "sha256": "6ced13306985968d9788342fa98a4b904c5355c0b53d0a520ca65b8aabc6d82d"
         },
         {
           "element": "lib-markdownit",
@@ -266,8 +262,8 @@
         {
           "element": "rapier-platform-runtime",
           "name": "rapier-preferences.js",
-          "bytes": 4077,
-          "sha256": "94ae9d90859728092f011a0f4d9a04545a9dfd886837c2f4724dfb8261d1cbff"
+          "bytes": 4228,
+          "sha256": "6f080a8b7b3cf29b4441af7d5339fda4cbb5039555b87f067486d92337e85984"
         },
         {
           "element": "rapier-platform-runtime",
@@ -278,8 +274,8 @@
         {
           "element": "rapier-platform-runtime",
           "name": "rapier-platform.js",
-          "bytes": 163007,
-          "sha256": "c79c699c92c10084f5abcb0010e5ede3cce480defd79755873c6188d78d63761"
+          "bytes": 163839,
+          "sha256": "7bd44abcd3b2ab624400da08f44da0f6b9fb391e3b8a699fc4fbc3950b17e43b"
         },
         {
           "element": "rapier-platform-runtime",
@@ -308,8 +304,8 @@
         {
           "element": "rapier-platform-runtime",
           "name": "rapier-parts.js",
-          "bytes": 18492,
-          "sha256": "4dfec1fa706c8a42030ca67f141b536ba09c8d247f9fbd6923fdda044e833069"
+          "bytes": 18965,
+          "sha256": "8dc7e1de06ff52365787335befae7a471874135f902046e3cf3b8c06c271d2f3"
         },
         {
           "element": "rapier-styles-runtime",
@@ -320,38 +316,38 @@
         {
           "element": "rapier-styles-runtime",
           "name": "rapier-styles.json",
-          "bytes": 187334,
-          "sha256": "4ac4a98b64bb5f567cef26ba01c57d62839edaf2ca75c76e3fcad85bde2decf9"
+          "bytes": 193610,
+          "sha256": "a4cacbdb52982a8ac5d1d9f4b92054d005a2a783998429f5f5e66e051d98edc9"
         },
         {
           "element": "rapier-styles-runtime",
           "name": "rapier-first-screen.html",
-          "bytes": 38435,
-          "sha256": "73df290c8631c6fe5ee71579c5301567f471078208a4aebf63a915708737f679"
+          "bytes": 37297,
+          "sha256": "1ca6e7bde153effaf0a5ebe6ea023bb93e6c9bd1481f3d83195b6c2ad9698cbc"
         },
         {
           "element": "rapier-codec-runtime",
           "name": "rapier-codecs.js",
-          "bytes": 119833,
-          "sha256": "db80768f2ee1555e60aa4fc66e0ecf30e9a73e6d73d792350f56cd3524fa1e99"
+          "bytes": 118152,
+          "sha256": "55377a263f6c286a0bfed1c063594e28980a0637b4d4dba38c554f00dae386fd"
         },
         {
           "element": "rapier-editor-runtime",
           "name": "rapier-ui.html",
-          "bytes": 182014,
-          "sha256": "6b91ea9ff70fb416980929a2337f7a0afe50ef97e09a7e3d4553a20c0711487b"
+          "bytes": 184510,
+          "sha256": "67bdf73ab57bdf363a3b5913eea36f738a954d834fb4b407ffa4a1a7723134a1"
         },
         {
           "element": "rapier-editor-runtime",
           "name": "rapier-shared.js",
-          "bytes": 1680731,
-          "sha256": "61f074314351ea0f5e7b2f663973fc44acc3a514b28ec42d8b6fa906ce465af3"
+          "bytes": 1702998,
+          "sha256": "3a9b21075f46f90d9330539b15a1130c8319b5646300c924d6cd4fec9842d10c"
         },
         {
           "element": "rapier-editor-runtime",
           "name": "rapier-editor.js",
-          "bytes": 1897234,
-          "sha256": "89f6383af346887ab9d87022233492cfaa1b66f59abd3296640d717105c42786"
+          "bytes": 1936024,
+          "sha256": "d32b43ede5115e8a24e6df807666dfb3b93e07df58ed1a140b992d43e193c38c"
         }
       ],
       "parts": [
@@ -368,9 +364,9 @@
         },
         {
           "id": "structure",
-          "file": "rapier-structure-b4391717b1eb845e.txt",
-          "bytes": 18705,
-          "sri": "pq0L6kOYDwk6tDxK6yXzmzyPosVL4CFGobya4eUL2y5M0cro1jtn63VgMTPliydw",
+          "file": "rapier-structure-80ae78fb93b52848.txt",
+          "bytes": 18691,
+          "sri": "H6i5bvIp6+Cy0NF09E83vFSvRxDcI4T+pM2SMLrr9yPR9P+vbWlu4hfjE+tC4gdN",
           "scripts": [
             "editor/structure-worker.js"
           ],
@@ -379,9 +375,9 @@
         },
         {
           "id": "sheets",
-          "file": "rapier-sheets-fe4fa884705e5dbc.txt",
-          "bytes": 20598,
-          "sri": "Y6EVrcp9qootXGfweuR6k0cCbNlut3TeqoZ1J7KbJfaolVllomPcFLUiSsdxc5wn",
+          "file": "rapier-sheets-cb4cd2a2541f4845.txt",
+          "bytes": 20654,
+          "sri": "8+h0gvVqByHbDwqDoWBQST+tSYY/1EM0QAd9MKW5v9pJn4evt845X2FxBP/klQLE",
           "scripts": [
             "editor/sheets.js",
             "editor/sheets-plugins.js",
@@ -394,9 +390,9 @@
         },
         {
           "id": "document",
-          "file": "rapier-document-035935c408a4a149.txt",
-          "bytes": 909580,
-          "sri": "5VQn/8UKiT4BagGbBcGxiXY+xhEgv5dFSWtcDJVkDQxGrpE92VLpMatSQ4mA7RhP",
+          "file": "rapier-document-5a58407a7a93783e.txt",
+          "bytes": 910017,
+          "sri": "Y8BGXseP5bCC1YwSrPH63LJAh37l5zUsTSbynijscSFgU6p37L4d1qfJa24yf+nq",
           "scripts": [
             "editor/document-layout.js"
           ],
@@ -409,9 +405,9 @@
         },
         {
           "id": "tables",
-          "file": "rapier-tables-92de96610986cb76.txt",
-          "bytes": 18428,
-          "sri": "OzW5Yuxd+ZxjXhJI2yXkBnF1tBTduHFNIbCl7bSyA0XYxlPZjJGRRkatCqIz9Sei",
+          "file": "rapier-tables-b03222e159989798.txt",
+          "bytes": 18792,
+          "sri": "4XtpRE7v2bZ65LZ4LtP1+9YAxu++MszlHEfULrLYhkPQsHsJ9w3Sbp5jH78N3/1h",
           "scripts": [
             "editor/tables.js"
           ],
@@ -420,9 +416,9 @@
         },
         {
           "id": "paste",
-          "file": "rapier-paste-9fbe45d179dda397.txt",
-          "bytes": 17930,
-          "sri": "worbrwUlDaWV0Lqj4Qyu51Ppp/+N/m/J05wUmi3/GOJxSK4aZj11WEIEl6bfkg3d",
+          "file": "rapier-paste-93dfe06ddbdfd31d.txt",
+          "bytes": 18329,
+          "sri": "ZNL0Hu0Qu9r/X3k3hKKy2ygoVWHR6azEX8gSw5tFBDlyVH7ziqD7DeL63HV1+aK3",
           "scripts": [
             "editor/paste.js"
           ],
@@ -431,9 +427,9 @@
         },
         {
           "id": "imagetools",
-          "file": "rapier-imagetools-31bfc1278f4ca3eb.txt",
-          "bytes": 12023,
-          "sri": "5+77E3v/CXBEq416i1J2wyZgCHmjFrH/EjCgaKKJ22AyHbNhxJhCsusJHJEVPm/q",
+          "file": "rapier-imagetools-8e2f200db26857e0.txt",
+          "bytes": 12408,
+          "sri": "ShwupPgMba7Hc0VppYJ67/1bblwAwCA+YSso5cNV/Wi6c7IaU2HriscG4U8M7jv+",
           "scripts": [
             "interchange/raster.js",
             "editor/imagetools.js"
@@ -443,9 +439,9 @@
         },
         {
           "id": "zoom",
-          "file": "rapier-zoom-13b327b2fee9a551.txt",
-          "bytes": 4843,
-          "sri": "WAIi4hg/VTGLn5gH8EPQnsfTMKYeDmUNeDGbUR6MIORiHO0M9zTcY23NoB5SmS3I",
+          "file": "rapier-zoom-e940d6b5a3792f04.txt",
+          "bytes": 4844,
+          "sri": "+X9QosrAOO3MNMzyQaHrD+lvS/fI0s2ztYPCDLa6Sv2DSaX8bziLp6EPfUO1inuX",
           "scripts": [
             "editor/pinch-zoom.js"
           ],
@@ -454,9 +450,9 @@
         },
         {
           "id": "partshared",
-          "file": "rapier-partshared-2764a21d911f2b18.txt",
-          "bytes": 63626,
-          "sri": "4Q19v6l55tzx6CRko6FQzozQmSCE0XBJeE/fLBlZzmtdqWYJ+3gCBRk54Tcd95CM",
+          "file": "rapier-partshared-b78d51cfd5c994e8.txt",
+          "bytes": 62625,
+          "sri": "yDR0Xd+YEh3nWfR3RU5vqlt8vfeCXAJnjbDdSzYYceJsqiHaKe7V3X6lgNQzQtZb",
           "scripts": [
             "editor/shared-glyphs.js",
             "editor/field-dialog.js"
@@ -480,8 +476,6 @@
             "notes/plain-icloud.mjs",
             "notes/provider-http.mjs",
             "notes/plain-store.mjs",
-            "notes/plain-poll.mjs",
-            "notes/plain-destination.mjs",
             "notes/icloud-auth.mjs",
             "notes/provider-oauth.mjs"
           ],
@@ -496,9 +490,9 @@
         },
         {
           "id": "presets",
-          "file": "rapier-presets-4249fef92fc8492a.txt",
-          "bytes": 252887,
-          "sri": "pmkWnMTl/M6eBpv5CWRp6tp8PRiFleMeuXwcUvzXOhpgIGQgET+9Tp/2VfCRdfNt",
+          "file": "rapier-presets-8d8040c4e1482861.txt",
+          "bytes": 252971,
+          "sri": "mQIG1K0hdrvWEqtmBefAV2BxgNkIs1bxQ4sHjK/O8odkGwhUSZ3xBBOHuWO7MsA+",
           "scripts": [
             "presets/browser.js",
             "editor/composer.js"
@@ -518,9 +512,9 @@
         },
         {
           "id": "pen",
-          "file": "rapier-pen-04392c4f4d279d2e.txt",
-          "bytes": 11687,
-          "sri": "mrOnnZ6+T4ZUtpZ38rhEfuawwfzB/qxnog/mWI9kPAsY/VO05A5EYjyLZAbv7QHm",
+          "file": "rapier-pen-d8c3efd9fb095f35.txt",
+          "bytes": 11673,
+          "sri": "/yta2o/50Pl1QeB+Pce/xkTCNY9Hc3XtuV46cU3RCrQLsZVq7JNtO3+6EAmF1D+t",
           "scripts": [
             "editor/ink-pen.js"
           ],
@@ -529,9 +523,9 @@
         },
         {
           "id": "drawing",
-          "file": "rapier-drawing-3415bbab7296a76e.txt",
-          "bytes": 488560,
-          "sri": "LXaOLq+hw2HGgUDsN/1+Ww4VxcpYyvzSrNNB6D73ZcB7hVO64+nJpYGhwmQEaiSC",
+          "file": "rapier-drawing-e298e2b565dd868a.txt",
+          "bytes": 489330,
+          "sri": "qU0GD3ew8yw5iB+48yhAh1L6l5BtpdwyavUuRVApbDyuiX/V49u9rnbWiJfkwfiA",
           "scripts": [
             "draw/flowchart-editor.js",
             "draw/flowchart-touch.js",
@@ -637,9 +631,9 @@
         },
         {
           "id": "largephoto",
-          "file": "rapier-largephoto-3378a40993ce9a3b.txt",
-          "bytes": 17204,
-          "sri": "14qVt738LsUzQFHZvPm52ijW2GdtbjN2947xlISkiulaUY+L52/exy6aWj2V5Q4n",
+          "file": "rapier-largephoto-a6901ba2c68c57d2.txt",
+          "bytes": 17246,
+          "sri": "gbTNT/EziD/nm5ahk5/ip8qbJ457mVJ+huafhq702mU7ITqHndmScQnol0QlpjjC",
           "scripts": [
             "jxl/large-photo.js"
           ],
@@ -654,9 +648,9 @@
         },
         {
           "id": "jxl",
-          "file": "rapier-jxl-bb2bc3782a3b18a1.txt",
-          "bytes": 73473,
-          "sri": "agsMRePpcn9+2lLso7tcvizR34biBm397wiz4u7Pf4yIqJKWowQidXTrRUv4G4hs",
+          "file": "rapier-jxl-0dd485eabdb594e8.txt",
+          "bytes": 75237,
+          "sri": "QBiFJS3xO8x8i6lUbVKxEnRKLM04kWr6SiGR6EhUDPI2Z+0MwtkGu3trULeFYCF+",
           "scripts": [
             "jxl/crop.js",
             "jxl/maker.js",
@@ -682,9 +676,9 @@
         },
         {
           "id": "convert",
-          "file": "rapier-convert-2e5f890bfc65ad55.txt",
-          "bytes": 10696,
-          "sri": "Jy5lqxtF6J1HcZbebFzIF2hlcaGPvxRSpqb2QpOEmi92muWf8FSlbwW7LGCA8mEB",
+          "file": "rapier-convert-0e54dda47e35b48f.txt",
+          "bytes": 10682,
+          "sri": "d26R2jks1MjVDpAaMd+j8CsfxMZgchA1IHY+KIiwhweIl9Nsjl8PenFWBt4W0L8P",
           "scripts": [
             "interchange/convert-import.js",
             "interchange/convert-view.js"
@@ -694,9 +688,9 @@
         },
         {
           "id": "diff",
-          "file": "rapier-diff-8c232f5bb2a1d46b.txt",
-          "bytes": 20668,
-          "sri": "jsheuim5IdhTWa8tdHZtAv/kKl/xLDhp2bd9N/bUUtLAqfXOueWyjxya7b1vg0h5",
+          "file": "rapier-diff-064806d18f414eb6.txt",
+          "bytes": 20647,
+          "sri": "qGPvMcy5jQX9RrkS1TWH8zfkYXeGeyledId0QrilTw4IXvPMEe2GuFit7wYykeqe",
           "scripts": [
             "editor/diff-view.js"
           ],
@@ -715,9 +709,9 @@
         },
         {
           "id": "review",
-          "file": "rapier-review-c432ede0168df7dc.txt",
-          "bytes": 29299,
-          "sri": "mme3eCBBtBjBQ9KG4Ugy2c8l5KBcV8c+KlPGnOaC1hzEvdMnTeYgNSY1giqu2P2t",
+          "file": "rapier-review-fc80813eaa295ab3.txt",
+          "bytes": 29670,
+          "sri": "YpbHA5aiMdk0ow29Y18Rg8hVumyWPXB2L0YJ5OmGbs5jp5uSKAzYu09BXdiSQheg",
           "scripts": [
             "agent/comments-ui.js",
             "editor/changes-draw.js",
@@ -736,9 +730,9 @@
         },
         {
           "id": "print",
-          "file": "rapier-print-2d1dce827298bfc2.txt",
-          "bytes": 24119,
-          "sri": "z8EmfU6lq/vAyv3roqCUP6SapWpY3xGUuwUcngyl62zq4xMErkZre3Njak6vBmzw",
+          "file": "rapier-print-cd8355f5532c4b19.txt",
+          "bytes": 24175,
+          "sri": "4+VApWsccWnunKWQCaUSi6uovTSy77orTqhsDrHmnO2TKgiFgF+ui68QQqQudfnj",
           "scripts": [
             "editor/print-part.js"
           ],
@@ -752,9 +746,9 @@
         },
         {
           "id": "word",
-          "file": "rapier-word-2bb0d9b94760eed8.txt",
-          "bytes": 99582,
-          "sri": "IEiSdgqtCwBHcmUkvvPi6RDlD335YK0jLCovippCEVxCf1avPUi1HsYr9n+J2yvK",
+          "file": "rapier-word-1d47bdfe739bf4f4.txt",
+          "bytes": 100492,
+          "sri": "gjYNuseSSNN0sHoo6ioijTT3QLK/Nq9twzIStQnK2fV8+RDgE1qgis0vhGbxsvX8",
           "scripts": [
             "editor/word-part.js"
           ],
@@ -769,9 +763,9 @@
         },
         {
           "id": "pdf",
-          "file": "rapier-pdf-f4beae0bece5e194.txt",
+          "file": "rapier-pdf-eb43b05f74eabcd7.txt",
           "bytes": 8741,
-          "sri": "gBj/ps3qW8aSMp4VchA1VzptbLSwLXTwNk/Bx40BNFljpdvNQ9RAGkF6mes3Pnux",
+          "sri": "rPw7pitaxWPnjh9rshMkAfJdjBf+G45dQM+UdWY2ULkkNjwg6yKrQGs2bSsnvLMC",
           "scripts": [
             "interchange/pdf-plugin.js",
             "interchange/pdf-part.js"
@@ -787,9 +781,9 @@
         },
         {
           "id": "ocr",
-          "file": "rapier-ocr-6a73bfb0068a1f5b.txt",
+          "file": "rapier-ocr-c1d3a380d45359c9.txt",
           "bytes": 35997,
-          "sri": "QmuGCMKRk/rHI9kH6lf/8NTZ8oBfX+ZS0BzvQn8LoS7nBre8Rn5u1PbBZi0VFNd7",
+          "sri": "7VTFHlBHBtVrqX9TBMDAy9mZyF2Ub4h4xDSC39prNrCCOGWDzYyErQlr2YVipZSa",
           "scripts": [
             "images/ocr.js"
           ],
@@ -818,9 +812,9 @@
         },
         {
           "id": "diagrams",
-          "file": "rapier-diagrams-aa538cbb15359551.txt",
-          "bytes": 6849,
-          "sri": "0viDiK/28MWAfdR6Fblaypiy1ytt7lRviE/LxfHCvtot3I06TUNCsuCYLvN3m2dP",
+          "file": "rapier-diagrams-0fbd2f88a7e0a294.txt",
+          "bytes": 6863,
+          "sri": "Y9rc1wjjFCLJPZp7fr9C1YApgGstGZwpvLzcjIFC98EVLyGdsQHbOmMZ7386W1cr",
           "scripts": [
             "diagrams/view.js"
           ],
@@ -842,9 +836,9 @@
         },
         {
           "id": "jxlcomplete",
-          "file": "rapier-jxlcomplete-47be9977382f80b8.txt",
-          "bytes": 994575,
-          "sri": "YtdzkJCXtMcGbfM+HaRcFlJGWLTDC2EOPTO5mgMXbEtYV2Bo8sYOj4JVoLcmoqGq",
+          "file": "rapier-jxlcomplete-6ee2334ff6628bee.txt",
+          "bytes": 995079,
+          "sri": "hxkc4ezpugvj7defOVLHboPwsKgINQhGgbGfIX1aCx5NkfXr83uWLP3B1XBX2Z3I",
           "scripts": [
             "jxl/complete.js"
           ],
@@ -872,9 +866,9 @@
         },
         {
           "id": "jxlmax",
-          "file": "rapier-jxlmax-bb06e06b826f23b4.txt",
-          "bytes": 864029,
-          "sri": "Tzq4wwKZBLuQ7U2BEbyhqBbb6qyZYCgtSeHq6S2iSrUmHecTAr3Rm28gb5zGBrzQ",
+          "file": "rapier-jxlmax-f2ec6e2db3c2f2df.txt",
+          "bytes": 863966,
+          "sri": "IB5Jpcq/IYpYCPxdQ4OIGmfb0gflI2gKQCfLFzumdO4O/bR6xXKrrRxX8WHF1XIB",
           "scripts": [
             "jxl/max.js"
           ],
@@ -883,9 +877,9 @@
         },
         {
           "id": "jxlscene",
-          "file": "rapier-jxlscene-79a04f9498c4d043.txt",
-          "bytes": 6107,
-          "sri": "kHb+ezKAWib0xo8OLaYjktsr52rgrzPUXkPKoddWMT7P0M4Zyn/aA2VnhlmDbUMy",
+          "file": "rapier-jxlscene-c3b44a32f533caa9.txt",
+          "bytes": 6100,
+          "sri": "LLD5IGtHDohYKVTdZiY/dCVh1AKDrFKHiGYn3du3rcyf4467rowH0o5xVvtn9Ahh",
           "scripts": [
             "jxl/scene.js"
           ],
@@ -924,9 +918,9 @@
         },
         {
           "id": "jxlglitch",
-          "file": "rapier-jxlglitch-6c1b47f99529ba7d.txt",
-          "bytes": 314450,
-          "sri": "ZmFLgJdUUl4fMkMihBZckno7sy9f3kc+qp0/nnr80dSJwgbkCy7X8Zdds+Yx5QZe",
+          "file": "rapier-jxlglitch-70cb055c615509f9.txt",
+          "bytes": 314681,
+          "sri": "iyTxbKQ22+Sn7keXupC404p503+DIVACFsv4AzkKd1nHy9U820/+Iz7t9BMs9p85",
           "scripts": [
             "jxl/glitch.js"
           ],
@@ -952,9 +946,9 @@
         },
         {
           "id": "mathview",
-          "file": "rapier-mathview-cef69979f66f1848.txt",
-          "bytes": 5581,
-          "sri": "W1/PU3cCKyYP23b0DKGKOOrpSlVaLhceJs2cHNfoz49fklrzdYJx17U/O6kVJuB4",
+          "file": "rapier-mathview-220efabec163acff.txt",
+          "bytes": 5588,
+          "sri": "JdqF/DMgvH46ZiY0JTazc3TSEyv2DQkEcneHv16vD7Ldk1mSUfynyc6euPmWkbQU",
           "scripts": [
             "editor/math-view.js"
           ],
@@ -963,9 +957,9 @@
         },
         {
           "id": "keystrips",
-          "file": "rapier-keystrips-16ab9cb0f116e116.txt",
+          "file": "rapier-keystrips-bce89870fd992ad7.txt",
           "bytes": 3485,
-          "sri": "ESHKYJmepbQFA3mmcf4ONuLSxQyJLsSqayihNZObV4I0zDVFx0BgJ/vD81F5f+7w",
+          "sri": "psftn88ubbgjs0C+TsdDNgJI2ZBE5TKa6CcCe3+lXN49jEzSStlq2iB2eQcJiW4P",
           "scripts": [
             "editor/math-keys.js",
             "editor/code-keys.js"
@@ -975,9 +969,9 @@
         },
         {
           "id": "speech",
-          "file": "rapier-speech-7e01c4616cdd8f47.txt",
+          "file": "rapier-speech-ba213fe77a613d54.txt",
           "bytes": 2790,
-          "sri": "J1SVB52q5odyc95fmMx8XflSS5R46mgMfA+q0JgQra7hQ/nryTjg4iq+GLYef2Eu",
+          "sri": "bfTVYlAK4wXxAx1aTOa7KD96Q/EEI+h2ScbxYPhwdVMdnpjgOLUT1UU7HqLl/s1O",
           "scripts": [
             "editor/speech.js"
           ],
@@ -986,9 +980,9 @@
         },
         {
           "id": "find",
-          "file": "rapier-find-14104539d06e1f54.txt",
-          "bytes": 11850,
-          "sri": "nxKtgt3WtYCYY3Glg9vGkuhOMfGwnieQv9WyMwxFSX/jAKC7kARduzs/mXjEezH5",
+          "file": "rapier-find-ab87ae6d8eff2a3d.txt",
+          "bytes": 11885,
+          "sri": "MNVt7h7n7UsbzNusUnYvf0ieU2vGWgIR868n5p2zMf1+FbfP+DA40KOasZ588HiQ",
           "scripts": [
             "editor/find-controller.js",
             "images/picture-find.js"
@@ -1002,9 +996,9 @@
         },
         {
           "id": "fonts",
-          "file": "rapier-fonts-638511760fb18142.txt",
-          "bytes": 73984,
-          "sri": "hbZq/OVzet2rM0iqk3JAyPckE4aMQOvVhBcRVp1di0czl5Tl5AwZWtrhKjOPBXKF",
+          "file": "rapier-fonts-49760f990126dcf5.txt",
+          "bytes": 73865,
+          "sri": "GFf2B3/b4sg4zl2UXyqo0yxKkpF8GYDTtqS/A8ol3i15tqdUqTnZes/OEhl7FLzx",
           "scripts": [
             "editor/font-library.js"
           ],
@@ -1025,9 +1019,9 @@
         },
         {
           "id": "notes",
-          "file": "rapier-notes-942407354772cdf7.txt",
-          "bytes": 558564,
-          "sri": "qMCJryt45jQsc6/N18ti80EhIF3SZ2V37m9WqH/JqNrpouuMUQdoXb7SzZclF7sO",
+          "file": "rapier-notes-80240c02a1581260.txt",
+          "bytes": 571304,
+          "sri": "5EISjdX7deJOAVvTvzaiST+ZcQfVoPpg0C9NXIPs0lt40JF4FcYcBCGo/jpmMPyH",
           "scripts": [
             "editor/live.js",
             "notes/notes.js",
@@ -1127,6 +1121,8 @@
             "notes/sync-device.mjs",
             "notes/plain-stores.mjs",
             "notes/plain-dropbox.mjs",
+            "notes/plain-poll.mjs",
+            "notes/plain-destination.mjs",
             "notes/plain-drive.mjs",
             "notes/plain-onedrive.mjs",
             "notes/plain-webdav.mjs",
@@ -1136,12 +1132,12 @@
             "notes/plain-cloudflare.mjs",
             "notes/workspace-origin.mjs",
             "notes/plain-github.mjs",
+            "notes/plain-icloud-items.mjs",
             "notes/door-grant-client.mjs",
             "notes/plain-relay.mjs",
             "notes/sync-plain-folder.mjs",
             "notes/plain-folder.mjs",
             "notes/sync-plain-companion.mjs",
-            "notes/sync-icloud-read.mjs",
             "notes/plain-companion.mjs",
             "notes/sync-provider-session.mjs",
             "notes/sync-config.mjs",
@@ -1208,9 +1204,9 @@
         },
         {
           "id": "agent",
-          "file": "rapier-agent-60880110cc3df760.txt",
-          "bytes": 208205,
-          "sri": "QsUOU2ZoHzg5fzYWSj0V2Fd4DuLm4p8NnXnm85tsLulWtMq156N/tHB1pyZfPFjT",
+          "file": "rapier-agent-53ecaddc90fc7509.txt",
+          "bytes": 209129,
+          "sri": "QMukkveQ/OWOY7hzBCMKvzZb9RhvZsSa1sIyonZtkRWzLwpLPcVvpWobknWldEQU",
           "scripts": [
             "editor/agent-bar.js",
             "agent/presence.js",
@@ -1234,6 +1230,7 @@
             "agent/paint-summary.mjs",
             "agent/edit-passage.mjs",
             "agent/material.mjs",
+            "agent/signed.mjs",
             "editor/page-rules.mjs",
             "agent/cursor-motion.mjs",
             "agent/door-identity.mjs",
@@ -1274,9 +1271,9 @@
         },
         {
           "id": "compare",
-          "file": "rapier-compare-811192b8df2552a8.txt",
-          "bytes": 18713,
-          "sri": "J/Uv7+UetH4MQgMAnMuHHjLTV//lYuN+4X/QfoFA6967E9lOQ+fL2Cydn6vokvPT",
+          "file": "rapier-compare-a2bc21168737c909.txt",
+          "bytes": 18874,
+          "sri": "jvA/URYtExgSHXxkfSfNeeDdhfP9enM125svqVzncBmE5fiy2pRZ7FYZuGeTZQXG",
           "scripts": [
             "editor/compare-block.js"
           ],
@@ -1289,9 +1286,9 @@
         },
         {
           "id": "share",
-          "file": "rapier-share-7fc24224131f403a.txt",
-          "bytes": 55866,
-          "sri": "iY8LryPT1i0vZ66NV1QkfR3rcJZhjOkabioNV/egAxYAO/LUJsTVtGUaXWF5S7q6",
+          "file": "rapier-share-620e33599112469a.txt",
+          "bytes": 56307,
+          "sri": "l5zOZzZ1eAjNKvBIpWwx4a19Y709PwQx2TIC3nRzdKbNpqbQGiR5pUuuPDEbpmm0",
           "scripts": [
             "editor/share-part.js",
             "editor/open-app.js"
@@ -1317,9 +1314,9 @@
         },
         {
           "id": "sourceview",
-          "file": "rapier-sourceview-6c9cbdba9c19ff0a.txt",
-          "bytes": 9062,
-          "sri": "n5VFn3PbElgNO2CsN8KEpfUy8gWVK6HxZ6ZEayS2DM818DVMTIgZxDHKjSdr583K",
+          "file": "rapier-sourceview-73d03dc14abf21a6.txt",
+          "bytes": 9069,
+          "sri": "PAKK32838sWFEfQbGtaqHCyZ+xi2QlsWjDOEbyEJ8dgKQFfAdzWC7YRtGm10hSpe",
           "scripts": [
             "editor/heavy-window.js",
             "editor/source-assets.js"
@@ -1329,9 +1326,9 @@
         },
         {
           "id": "embed",
-          "file": "rapier-embed-26e191c225a92f33.txt",
-          "bytes": 18363,
-          "sri": "epU53LT3CPz/XM9KTTGzSeULE01V9yXtUkRXP+D3letb5lJ5TQFVApIEqwC1Y+el",
+          "file": "rapier-embed-8db3183b7b6d94b9.txt",
+          "bytes": 18398,
+          "sri": "wlUJB+Ykp/86RINvJNFDfeOKki+6V1sgH7jNaH5mh6RONmvhNOP9R/JZB5HX2CMO",
           "scripts": [
             "editor/embed-part.js"
           ],
@@ -1344,9 +1341,9 @@
         },
         {
           "id": "navigator",
-          "file": "rapier-navigator-0040c2685a8e7b65.txt",
-          "bytes": 15394,
-          "sri": "w6gziFYECUI1z79N3o9qLYWIsBuA/E/8b7uyS+sSisYnptV9tG/v9H7AiZ+fPPBh",
+          "file": "rapier-navigator-5ae6209334e3dae1.txt",
+          "bytes": 15611,
+          "sri": "YTnyeKwnImWAISUat9fttJhV+AI5k4Y05KKvGTO0Zp8wgOnmazqXbMkOBxc4zqVl",
           "scripts": [
             "editor/navigator.js"
           ],
@@ -1355,9 +1352,9 @@
         },
         {
           "id": "signature",
-          "file": "rapier-signature-6bf709c9f0199f83.txt",
-          "bytes": 76691,
-          "sri": "n/pKoj4wK9GWA/bajgBjiNzpnzoVYAbXc93a7zHyUKllIU8lGAkx1CkA0lJMyTbR",
+          "file": "rapier-signature-82508f21ce6a28f7.txt",
+          "bytes": 89718,
+          "sri": "LiQyf6DgDHQ43D+y0Cwbwoudr2+1XrMXct27WL29+OFwVWXUCareZqDVcUSt8CXY",
           "scripts": [
             "signature/view.js"
           ],
@@ -1366,10 +1363,15 @@
             "signature/hand-over.mjs",
             "signature/detect.mjs",
             "signature/pdf-writer.mjs",
+            "signature/pdf-letters.mjs",
+            "kit/pdf-face.mjs",
+            "signature/letter-slices.mjs",
             "signature/formats.mjs",
             "signature/links.mjs",
             "signature/apple.mjs",
             "signature/microsoft.mjs",
+            "signature/own-storage.mjs",
+            "signature/dropbox.mjs",
             "signature/cloudflare.mjs",
             "signature/pending.mjs",
             "signature/native-check.mjs"
@@ -1393,6 +1395,10 @@
           "carry",
           "portableNeeds"
         ],
+        "images/same-color.mjs": [
+          "limits",
+          "colorsMoved"
+        ],
         "kit/render-sanitize.mjs": [
           "createInertHtmlSanitizer",
           "options"
@@ -1400,14 +1406,34 @@
         "signature/native-check.mjs": [
           "hostEntries"
         ],
+        "signature/dropbox.mjs": [
+          "DROPBOX_API_ORIGIN",
+          "DROPBOX_CONTENT_ORIGIN",
+          "DROPBOX_PUBLIC_ORIGIN",
+          "ALLOWED_DROPBOX_TTL_SECONDS",
+          "dropboxShareUrl"
+        ],
         "signature/microsoft.mjs": [
           "MICROSOFT_GRAPH_ORIGIN",
           "MICROSOFT_SHARES_ORIGIN",
           "ALLOWED_MICROSOFT_TTL_SECONDS",
           "ownerTagForMicrosoftSender"
         ],
+        "signature/own-storage.mjs": [
+          "ALLOWED_TTL_SECONDS",
+          "defaultWait"
+        ],
         "signature/links.mjs": [
           "MAX_SIGNER_NAME_LENGTH"
+        ],
+        "signature/pdf-letters.mjs": [
+          "LATIN_FACES",
+          "SLICE_FACES",
+          "LETTER_FILES",
+          "winAnsiByte",
+          "drawnText",
+          "setLetterReader",
+          "SIGNATURE_FONT_WORDS"
         ],
         "signature/hand-over.mjs": [
           "signingHandOver"
@@ -1522,6 +1548,7 @@
           "sealForEditor"
         ],
         "agent/kernel.mjs": [
+          "lawReason",
           "showTarget",
           "REVISION_FORMS",
           "convertAdmission",
@@ -1635,6 +1662,7 @@
         ],
         "notes/onedrive-share-consent.mjs": [
           "SHARE_SCOPE",
+          "DROPBOX_SHARE_SCOPE",
           "SHARE_PENDING_KEY"
         ],
         "notes/sync-provider-session.mjs": [
@@ -1684,18 +1712,14 @@
           "checkedGitHubToken"
         ],
         "notes/dropbox-oauth.mjs": [
-          "AUTHORIZE_ENDPOINT",
-          "TOKEN_ENDPOINT",
           "REVOKE_ENDPOINT"
         ],
         "notes/onedrive-oauth.mjs": [
           "REVOKE_ENDPOINT"
         ],
         "notes/sync-config.mjs": [
-          "SIGN_IN_ON"
-        ],
-        "notes/sync-icloud-read.mjs": [
-          "ICLOUD_READ_FROM"
+          "SIGN_IN_ON",
+          "dropboxButton"
         ],
         "notes/sync-plain-folder.mjs": [
           "folderHandleStore"
@@ -1709,6 +1733,16 @@
         ],
         "notes/door-grant-client.mjs": [
           "DEFAULT_DOOR_ORIGIN"
+        ],
+        "notes/plain-icloud-items.mjs": [
+          "ITEM_ZONE",
+          "ITEM_TYPE",
+          "KEY_RECORD",
+          "PART_BYTES",
+          "ITEM_MAX_BYTES",
+          "partCount",
+          "partNames",
+          "createItemNames"
         ],
         "notes/plain-github.mjs": [
           "parseRepositorySlug",
@@ -2100,16 +2134,16 @@
         ],
         "notes/plain-icloud.mjs": [
           "DEFAULT_ZONE_NAME",
-          "RECORD_TYPE",
-          "ICLOUD_READ_ONLY_TITLE",
-          "ICLOUD_READ_ONLY_LINE",
-          "CLOUDKIT_ASSET_MAX_BYTES"
+          "RECORD_TYPE"
         ],
         "notes/icloud-auth.mjs": [
           "REVOKE_ENDPOINT",
           "isAppleSignInUrl",
           "resolveICloudRegistration",
           "readICloudPostMessage"
+        ],
+        "notes/plain-store.mjs": [
+          "plainFilePath"
         ],
         "notes/provider-http.mjs": [
           "pinnedURL",
@@ -2212,6 +2246,9 @@
         "draw/letters.mjs": [
           "LETTER_LIMITS"
         ],
+        "draw/house.mjs": [
+          "readHouseFace"
+        ],
         "spec/md-comments.mjs": [
           "commentBodyDigest"
         ],
@@ -2226,6 +2263,9 @@
         ],
         "kit/ledger/data.mjs": [
           "documentBytes"
+        ],
+        "spec/md-assets.mjs": [
+          "isBase64"
         ],
         "kit/ledger/source.mjs": [
           "sourceText"
@@ -3048,7 +3088,7 @@
           }
         }
       },
-      "builtAt": "2026-12-24T00:54:12.216Z",
+      "builtAt": "2026-12-24T16:51:01.695Z",
       "node": "v22.23.4",
       "mode": "release",
       "packing": "zopfli",
@@ -3067,14 +3107,14 @@
   },
   "editor": {
     "path": "rapier.html",
-    "bytes": 2211832,
+    "bytes": 2248508,
     "ceiling": 2575000,
-    "sha256": "4598848d45d8e215d2063ab5067e07583b61d0dcdf82ae236825576b892453a8"
+    "sha256": "113a9d8e29cd0709d419f0c36d0782b0cfe323da46fe5d6dcd70915bcf8db97c"
   },
   "apps": {
     "path": "dist/chatgpt/rapier-app.html",
-    "bytes": 2582608,
-    "sha256": "e15fff5ec1308c9fcd87d19b8c79db2b47042499a33779132a761de35a92804c",
+    "bytes": 2622613,
+    "sha256": "b53c5b4fcc724e1598a077a3c77185523f6eb1b4e30226abb6819cc44b81d96a",
     "spans": [
       {
         "element": "lib-markdownit",
@@ -3085,8 +3125,8 @@
       {
         "element": "lib-markdownit",
         "name": "turndown-7.2.4.es2024.min.js",
-        "bytes": 10463,
-        "sha256": "3290b5aec1114d1523ca99aef6d5a07e5825cdabd9193fb765186856411cb741"
+        "bytes": 10596,
+        "sha256": "6ced13306985968d9788342fa98a4b904c5355c0b53d0a520ca65b8aabc6d82d"
       },
       {
         "element": "lib-markdownit",
@@ -3127,8 +3167,8 @@
       {
         "element": "rapier-part-partshared",
         "name": "rapier-part-partshared-shared.js",
-        "bytes": 182512,
-        "sha256": "4fa4dec8f54ab67ca5f432078ddd877cd6ed0b224a6466cefe1ce473849e1318"
+        "bytes": 176673,
+        "sha256": "0f372fcd9c227f5aa030d520fa3fea0b791c3c5304d348cb1c246023e9262b66"
       },
       {
         "element": "rapier-part-partshared",
@@ -3140,7 +3180,7 @@
         "element": "rapier-part-partshared",
         "name": "rapier-part-partshared.js",
         "bytes": 8443,
-        "sha256": "3c973ddc19ae4903f012a44d9aa2606966e39f556577c7415b50a8a0f672ff83"
+        "sha256": "bd49e4abc7e3fb0cc2b3259049c95aa9cafbcb9c6fcbe8349ab61132bccbba9b"
       },
       {
         "element": "rapier-part-diff",
@@ -3158,7 +3198,7 @@
         "element": "rapier-part-diff",
         "name": "rapier-part-diff.js",
         "bytes": 9204,
-        "sha256": "4685156fbeedd2d3dbd951c9d31c65e1d7810fe9c6397d6b08f2de33773351e9"
+        "sha256": "9e30b4653ef506c01a21976cd44b1d2090b72551b19931d071a9499c73525dbe"
       },
       {
         "element": "rapier-part-review",
@@ -3175,14 +3215,14 @@
       {
         "element": "rapier-part-review",
         "name": "rapier-part-review.js",
-        "bytes": 59452,
-        "sha256": "e55aee3c7b22163e31d2e76ac6b1070accb11952ff01601f95afc1c89d38d170"
+        "bytes": 60747,
+        "sha256": "68416b6fa3954f42585b4346d677cae105df4aa909f6f889991344ffc83f42cd"
       },
       {
         "element": "rapier-part-agent",
         "name": "rapier-part-agent-shared.js",
-        "bytes": 553077,
-        "sha256": "6be89f0fd4d03396f6c29749a636ee9d79e9c1a7dd8846ecc65259a87a742246"
+        "bytes": 556089,
+        "sha256": "c4236d5688e12bbdc4478f66eb25e9b5b0e696f3e5d7e0e5d93cdf1bd45c1ce1"
       },
       {
         "element": "rapier-part-agent",
@@ -3193,8 +3233,8 @@
       {
         "element": "rapier-part-agent",
         "name": "rapier-part-agent.js",
-        "bytes": 197759,
-        "sha256": "37a8e56338543ad658889fe109519bd144a839d92c2dd67d48a6754614ab601c"
+        "bytes": 197839,
+        "sha256": "bef4193e590d222edb06ec2b2ebd1bf654b08e2168e1ca64e361dde7d1493c9d"
       },
       {
         "element": "rapier-platform-runtime",
@@ -3211,8 +3251,8 @@
       {
         "element": "rapier-platform-runtime",
         "name": "rapier-preferences.js",
-        "bytes": 4077,
-        "sha256": "94ae9d90859728092f011a0f4d9a04545a9dfd886837c2f4724dfb8261d1cbff"
+        "bytes": 4228,
+        "sha256": "6f080a8b7b3cf29b4441af7d5339fda4cbb5039555b87f067486d92337e85984"
       },
       {
         "element": "rapier-platform-runtime",
@@ -3223,8 +3263,8 @@
       {
         "element": "rapier-platform-runtime",
         "name": "rapier-platform.js",
-        "bytes": 163007,
-        "sha256": "c79c699c92c10084f5abcb0010e5ede3cce480defd79755873c6188d78d63761"
+        "bytes": 163839,
+        "sha256": "7bd44abcd3b2ab624400da08f44da0f6b9fb391e3b8a699fc4fbc3950b17e43b"
       },
       {
         "element": "rapier-platform-runtime",
@@ -3253,14 +3293,14 @@
       {
         "element": "rapier-platform-runtime",
         "name": "rapier-parts.js",
-        "bytes": 18492,
-        "sha256": "4dfec1fa706c8a42030ca67f141b536ba09c8d247f9fbd6923fdda044e833069"
+        "bytes": 18965,
+        "sha256": "8dc7e1de06ff52365787335befae7a471874135f902046e3cf3b8c06c271d2f3"
       },
       {
         "element": "rapier-apps-runtime",
         "name": "rapier-apps.js",
-        "bytes": 142955,
-        "sha256": "5fcbb9584daf74157c98cc8620a3bc08cc41fc21cf25dfce7316277933b14757"
+        "bytes": 153285,
+        "sha256": "8b0fb44dca13fa4cd28ab4a5fe945260a5ff48380808aaa538fa3d0dfbeafc57"
       },
       {
         "element": "rapier-styles-runtime",
@@ -3271,38 +3311,38 @@
       {
         "element": "rapier-styles-runtime",
         "name": "rapier-styles.json",
-        "bytes": 187334,
-        "sha256": "4ac4a98b64bb5f567cef26ba01c57d62839edaf2ca75c76e3fcad85bde2decf9"
+        "bytes": 193610,
+        "sha256": "a4cacbdb52982a8ac5d1d9f4b92054d005a2a783998429f5f5e66e051d98edc9"
       },
       {
         "element": "rapier-styles-runtime",
         "name": "rapier-first-screen.html",
-        "bytes": 38435,
-        "sha256": "73df290c8631c6fe5ee71579c5301567f471078208a4aebf63a915708737f679"
+        "bytes": 37297,
+        "sha256": "1ca6e7bde153effaf0a5ebe6ea023bb93e6c9bd1481f3d83195b6c2ad9698cbc"
       },
       {
         "element": "rapier-codec-runtime",
         "name": "rapier-codecs.js",
-        "bytes": 119833,
-        "sha256": "db80768f2ee1555e60aa4fc66e0ecf30e9a73e6d73d792350f56cd3524fa1e99"
+        "bytes": 118152,
+        "sha256": "55377a263f6c286a0bfed1c063594e28980a0637b4d4dba38c554f00dae386fd"
       },
       {
         "element": "rapier-editor-runtime",
         "name": "rapier-ui.html",
-        "bytes": 182014,
-        "sha256": "6b91ea9ff70fb416980929a2337f7a0afe50ef97e09a7e3d4553a20c0711487b"
+        "bytes": 184510,
+        "sha256": "67bdf73ab57bdf363a3b5913eea36f738a954d834fb4b407ffa4a1a7723134a1"
       },
       {
         "element": "rapier-editor-runtime",
         "name": "rapier-shared.js",
-        "bytes": 1680731,
-        "sha256": "61f074314351ea0f5e7b2f663973fc44acc3a514b28ec42d8b6fa906ce465af3"
+        "bytes": 1702998,
+        "sha256": "3a9b21075f46f90d9330539b15a1130c8319b5646300c924d6cd4fec9842d10c"
       },
       {
         "element": "rapier-editor-runtime",
         "name": "rapier-editor.js",
-        "bytes": 1897234,
-        "sha256": "89f6383af346887ab9d87022233492cfaa1b66f59abd3296640d717105c42786"
+        "bytes": 1936024,
+        "sha256": "d32b43ede5115e8a24e6df807666dfb3b93e07df58ed1a140b992d43e193c38c"
       }
     ],
     "plugins": [
@@ -3490,80 +3530,80 @@
       },
       {
         "id": "structure",
-        "path": "editor-assets/rapier-structure-b4391717b1eb845e.txt",
-        "bytes": 18705,
-        "sha256": "b4391717b1eb845e94db580be389d0d9dedb06db5d3e5b59f9e26d493ca09582",
-        "sri": "pq0L6kOYDwk6tDxK6yXzmzyPosVL4CFGobya4eUL2y5M0cro1jtn63VgMTPliydw"
+        "path": "editor-assets/rapier-structure-80ae78fb93b52848.txt",
+        "bytes": 18691,
+        "sha256": "80ae78fb93b52848d423fb485e44f069f062bed63b35a257ec7d285f2443c385",
+        "sri": "H6i5bvIp6+Cy0NF09E83vFSvRxDcI4T+pM2SMLrr9yPR9P+vbWlu4hfjE+tC4gdN"
       },
       {
         "id": "sheets",
-        "path": "editor-assets/rapier-sheets-fe4fa884705e5dbc.txt",
-        "bytes": 20598,
-        "sha256": "fe4fa884705e5dbc3b6d502fed75609a519bed2094d4ecbc34da920197913fbc",
-        "sri": "Y6EVrcp9qootXGfweuR6k0cCbNlut3TeqoZ1J7KbJfaolVllomPcFLUiSsdxc5wn"
+        "path": "editor-assets/rapier-sheets-cb4cd2a2541f4845.txt",
+        "bytes": 20654,
+        "sha256": "cb4cd2a2541f48455dd6aea831295fb23c3fcc62a0da9d2d9d04792657930be6",
+        "sri": "8+h0gvVqByHbDwqDoWBQST+tSYY/1EM0QAd9MKW5v9pJn4evt845X2FxBP/klQLE"
       },
       {
         "id": "document",
-        "path": "editor-assets/rapier-document-035935c408a4a149.txt",
-        "bytes": 909580,
-        "sha256": "035935c408a4a14905bc3876244141699ea45464bd8adfb46f18e16615742440",
-        "sri": "5VQn/8UKiT4BagGbBcGxiXY+xhEgv5dFSWtcDJVkDQxGrpE92VLpMatSQ4mA7RhP"
+        "path": "editor-assets/rapier-document-5a58407a7a93783e.txt",
+        "bytes": 910017,
+        "sha256": "5a58407a7a93783e6991938ebaf2703f053ce9984d1970ccf7c751f10569baf0",
+        "sri": "Y8BGXseP5bCC1YwSrPH63LJAh37l5zUsTSbynijscSFgU6p37L4d1qfJa24yf+nq"
       },
       {
         "id": "tables",
-        "path": "editor-assets/rapier-tables-92de96610986cb76.txt",
-        "bytes": 18428,
-        "sha256": "92de96610986cb769f15623f7edf59d46e331541a14906765cfa820ac50c5813",
-        "sri": "OzW5Yuxd+ZxjXhJI2yXkBnF1tBTduHFNIbCl7bSyA0XYxlPZjJGRRkatCqIz9Sei"
+        "path": "editor-assets/rapier-tables-b03222e159989798.txt",
+        "bytes": 18792,
+        "sha256": "b03222e159989798adcea799f4105c2307923837a5abd5b0e703ccc822e019a5",
+        "sri": "4XtpRE7v2bZ65LZ4LtP1+9YAxu++MszlHEfULrLYhkPQsHsJ9w3Sbp5jH78N3/1h"
       },
       {
         "id": "paste",
-        "path": "editor-assets/rapier-paste-9fbe45d179dda397.txt",
-        "bytes": 17930,
-        "sha256": "9fbe45d179dda39713f2d67cef813c96fb4b05f092f28953c8ed350476e43689",
-        "sri": "worbrwUlDaWV0Lqj4Qyu51Ppp/+N/m/J05wUmi3/GOJxSK4aZj11WEIEl6bfkg3d"
+        "path": "editor-assets/rapier-paste-93dfe06ddbdfd31d.txt",
+        "bytes": 18329,
+        "sha256": "93dfe06ddbdfd31d4b79d5dcfb066c3c9b76177542bfa8c75dbb2461d3f8cd24",
+        "sri": "ZNL0Hu0Qu9r/X3k3hKKy2ygoVWHR6azEX8gSw5tFBDlyVH7ziqD7DeL63HV1+aK3"
       },
       {
         "id": "imagetools",
-        "path": "editor-assets/rapier-imagetools-31bfc1278f4ca3eb.txt",
-        "bytes": 12023,
-        "sha256": "31bfc1278f4ca3ebbf40a4da3d9002904e8cdc093a8f8346212083da5f906a20",
-        "sri": "5+77E3v/CXBEq416i1J2wyZgCHmjFrH/EjCgaKKJ22AyHbNhxJhCsusJHJEVPm/q"
+        "path": "editor-assets/rapier-imagetools-8e2f200db26857e0.txt",
+        "bytes": 12408,
+        "sha256": "8e2f200db26857e02279ca6bf517436d461f94bc6540d710a2213fa75cf07d2c",
+        "sri": "ShwupPgMba7Hc0VppYJ67/1bblwAwCA+YSso5cNV/Wi6c7IaU2HriscG4U8M7jv+"
       },
       {
         "id": "zoom",
-        "path": "editor-assets/rapier-zoom-13b327b2fee9a551.txt",
-        "bytes": 4843,
-        "sha256": "13b327b2fee9a5511c256886ac7d8f391a18da0368b2b0dca1ed3bd7026181a6",
-        "sri": "WAIi4hg/VTGLn5gH8EPQnsfTMKYeDmUNeDGbUR6MIORiHO0M9zTcY23NoB5SmS3I"
+        "path": "editor-assets/rapier-zoom-e940d6b5a3792f04.txt",
+        "bytes": 4844,
+        "sha256": "e940d6b5a3792f0409e729ce4965104e2b594384c8260cd250d1a52f342f188e",
+        "sri": "+X9QosrAOO3MNMzyQaHrD+lvS/fI0s2ztYPCDLa6Sv2DSaX8bziLp6EPfUO1inuX"
       },
       {
         "id": "partshared",
-        "path": "editor-assets/rapier-partshared-2764a21d911f2b18.txt",
-        "bytes": 63626,
-        "sha256": "2764a21d911f2b1858be60c0e647f07fe470af6e02e54879803fe302085bcb0e",
-        "sri": "4Q19v6l55tzx6CRko6FQzozQmSCE0XBJeE/fLBlZzmtdqWYJ+3gCBRk54Tcd95CM"
+        "path": "editor-assets/rapier-partshared-b78d51cfd5c994e8.txt",
+        "bytes": 62625,
+        "sha256": "b78d51cfd5c994e8d530c46fc0d284d3be117bbfd05445472811eda16851696d",
+        "sri": "yDR0Xd+YEh3nWfR3RU5vqlt8vfeCXAJnjbDdSzYYceJsqiHaKe7V3X6lgNQzQtZb"
       },
       {
         "id": "presets",
-        "path": "editor-assets/rapier-presets-4249fef92fc8492a.txt",
-        "bytes": 252887,
-        "sha256": "4249fef92fc8492a1f3b7492fc4e504f0b4b47f57191ef7a364caeef78234c29",
-        "sri": "pmkWnMTl/M6eBpv5CWRp6tp8PRiFleMeuXwcUvzXOhpgIGQgET+9Tp/2VfCRdfNt"
+        "path": "editor-assets/rapier-presets-8d8040c4e1482861.txt",
+        "bytes": 252971,
+        "sha256": "8d8040c4e1482861a89935fbb10cb203b17d11cf63521622316fce13ac8a2ad3",
+        "sri": "mQIG1K0hdrvWEqtmBefAV2BxgNkIs1bxQ4sHjK/O8odkGwhUSZ3xBBOHuWO7MsA+"
       },
       {
         "id": "pen",
-        "path": "editor-assets/rapier-pen-04392c4f4d279d2e.txt",
-        "bytes": 11687,
-        "sha256": "04392c4f4d279d2e47d7b3181133fd7b3fc59f7cdf5045ecabd4b0f1dd718ef1",
-        "sri": "mrOnnZ6+T4ZUtpZ38rhEfuawwfzB/qxnog/mWI9kPAsY/VO05A5EYjyLZAbv7QHm"
+        "path": "editor-assets/rapier-pen-d8c3efd9fb095f35.txt",
+        "bytes": 11673,
+        "sha256": "d8c3efd9fb095f35f77124ef10c977819c8c3c3844b89699a1a3aa7c3a9e6226",
+        "sri": "/yta2o/50Pl1QeB+Pce/xkTCNY9Hc3XtuV46cU3RCrQLsZVq7JNtO3+6EAmF1D+t"
       },
       {
         "id": "drawing",
-        "path": "editor-assets/rapier-drawing-3415bbab7296a76e.txt",
-        "bytes": 488560,
-        "sha256": "3415bbab7296a76e8843388e5ce620e6809922eafa3e4d01acc36b0592abbf9f",
-        "sri": "LXaOLq+hw2HGgUDsN/1+Ww4VxcpYyvzSrNNB6D73ZcB7hVO64+nJpYGhwmQEaiSC"
+        "path": "editor-assets/rapier-drawing-e298e2b565dd868a.txt",
+        "bytes": 489330,
+        "sha256": "e298e2b565dd868a2b86610436f6e1758486cfec0f9ec1c738af9a6d75bb8570",
+        "sri": "qU0GD3ew8yw5iB+48yhAh1L6l5BtpdwyavUuRVApbDyuiX/V49u9rnbWiJfkwfiA"
       },
       {
         "id": "archive",
@@ -3574,66 +3614,66 @@
       },
       {
         "id": "largephoto",
-        "path": "editor-assets/rapier-largephoto-3378a40993ce9a3b.txt",
-        "bytes": 17204,
-        "sha256": "3378a40993ce9a3b231a4d4031a235cafc47cba9af4596a3b96288de0941f3a9",
-        "sri": "14qVt738LsUzQFHZvPm52ijW2GdtbjN2947xlISkiulaUY+L52/exy6aWj2V5Q4n"
+        "path": "editor-assets/rapier-largephoto-a6901ba2c68c57d2.txt",
+        "bytes": 17246,
+        "sha256": "a6901ba2c68c57d27ba8c050262ade2fadd59b5951b57df8e56b0ef5c80b5221",
+        "sri": "gbTNT/EziD/nm5ahk5/ip8qbJ457mVJ+huafhq702mU7ITqHndmScQnol0QlpjjC"
       },
       {
         "id": "jxl",
-        "path": "editor-assets/rapier-jxl-bb2bc3782a3b18a1.txt",
-        "bytes": 73473,
-        "sha256": "bb2bc3782a3b18a13840fb0f90504cf0b1647fd6b0276ecbdf1d83ca7cefdb92",
-        "sri": "agsMRePpcn9+2lLso7tcvizR34biBm397wiz4u7Pf4yIqJKWowQidXTrRUv4G4hs"
+        "path": "editor-assets/rapier-jxl-0dd485eabdb594e8.txt",
+        "bytes": 75237,
+        "sha256": "0dd485eabdb594e8c75174b1e638b2a5335708eaab9202eeb52f80fb0dadfa57",
+        "sri": "QBiFJS3xO8x8i6lUbVKxEnRKLM04kWr6SiGR6EhUDPI2Z+0MwtkGu3trULeFYCF+"
       },
       {
         "id": "convert",
-        "path": "editor-assets/rapier-convert-2e5f890bfc65ad55.txt",
-        "bytes": 10696,
-        "sha256": "2e5f890bfc65ad5512689b898883e7318a5337b7c0d40b1ec0fe6ff9c5ef419e",
-        "sri": "Jy5lqxtF6J1HcZbebFzIF2hlcaGPvxRSpqb2QpOEmi92muWf8FSlbwW7LGCA8mEB"
+        "path": "editor-assets/rapier-convert-0e54dda47e35b48f.txt",
+        "bytes": 10682,
+        "sha256": "0e54dda47e35b48fbb8363493fd7318f98360d9f007b890b6193fc5b12dd7e64",
+        "sri": "d26R2jks1MjVDpAaMd+j8CsfxMZgchA1IHY+KIiwhweIl9Nsjl8PenFWBt4W0L8P"
       },
       {
         "id": "diff",
-        "path": "editor-assets/rapier-diff-8c232f5bb2a1d46b.txt",
-        "bytes": 20668,
-        "sha256": "8c232f5bb2a1d46bce6f43fc1d3d2e551995c64a5ead8f08d8523f24d55931ee",
-        "sri": "jsheuim5IdhTWa8tdHZtAv/kKl/xLDhp2bd9N/bUUtLAqfXOueWyjxya7b1vg0h5"
+        "path": "editor-assets/rapier-diff-064806d18f414eb6.txt",
+        "bytes": 20647,
+        "sha256": "064806d18f414eb6bc9041a718c15b6041147d94464e2dfd0d155195e518c8de",
+        "sri": "qGPvMcy5jQX9RrkS1TWH8zfkYXeGeyledId0QrilTw4IXvPMEe2GuFit7wYykeqe"
       },
       {
         "id": "review",
-        "path": "editor-assets/rapier-review-c432ede0168df7dc.txt",
-        "bytes": 29299,
-        "sha256": "c432ede0168df7dc8b9321dd325083066c70f6574eb8d852ce9b91ca04eab5da",
-        "sri": "mme3eCBBtBjBQ9KG4Ugy2c8l5KBcV8c+KlPGnOaC1hzEvdMnTeYgNSY1giqu2P2t"
+        "path": "editor-assets/rapier-review-fc80813eaa295ab3.txt",
+        "bytes": 29670,
+        "sha256": "fc80813eaa295ab3a571bc1fadd013a329f0eecdd8bffb594e9801af7f46def3",
+        "sri": "YpbHA5aiMdk0ow29Y18Rg8hVumyWPXB2L0YJ5OmGbs5jp5uSKAzYu09BXdiSQheg"
       },
       {
         "id": "print",
-        "path": "editor-assets/rapier-print-2d1dce827298bfc2.txt",
-        "bytes": 24119,
-        "sha256": "2d1dce827298bfc2369b89eafbadb8b0da3b788bf49eabf5b1058d2acfddb4c8",
-        "sri": "z8EmfU6lq/vAyv3roqCUP6SapWpY3xGUuwUcngyl62zq4xMErkZre3Njak6vBmzw"
+        "path": "editor-assets/rapier-print-cd8355f5532c4b19.txt",
+        "bytes": 24175,
+        "sha256": "cd8355f5532c4b19a568d4b4ce0e19e328c0cf884b706f1df1e8e53092c401ea",
+        "sri": "4+VApWsccWnunKWQCaUSi6uovTSy77orTqhsDrHmnO2TKgiFgF+ui68QQqQudfnj"
       },
       {
         "id": "word",
-        "path": "editor-assets/rapier-word-2bb0d9b94760eed8.txt",
-        "bytes": 99582,
-        "sha256": "2bb0d9b94760eed88e915e2ae1f3e9c4404981165fae3282d101340b3bb35f4d",
-        "sri": "IEiSdgqtCwBHcmUkvvPi6RDlD335YK0jLCovippCEVxCf1avPUi1HsYr9n+J2yvK"
+        "path": "editor-assets/rapier-word-1d47bdfe739bf4f4.txt",
+        "bytes": 100492,
+        "sha256": "1d47bdfe739bf4f43128e2ca3181c300056eb5d3cdac81cc77955782bb7e4ec0",
+        "sri": "gjYNuseSSNN0sHoo6ioijTT3QLK/Nq9twzIStQnK2fV8+RDgE1qgis0vhGbxsvX8"
       },
       {
         "id": "pdf",
-        "path": "editor-assets/rapier-pdf-f4beae0bece5e194.txt",
+        "path": "editor-assets/rapier-pdf-eb43b05f74eabcd7.txt",
         "bytes": 8741,
-        "sha256": "f4beae0bece5e194464bcc974899551d796414c0c06f7ec3c961598845da41b8",
-        "sri": "gBj/ps3qW8aSMp4VchA1VzptbLSwLXTwNk/Bx40BNFljpdvNQ9RAGkF6mes3Pnux"
+        "sha256": "eb43b05f74eabcd77122e0ff49e092431366bd9edce513aca29fd165e5740da0",
+        "sri": "rPw7pitaxWPnjh9rshMkAfJdjBf+G45dQM+UdWY2ULkkNjwg6yKrQGs2bSsnvLMC"
       },
       {
         "id": "ocr",
-        "path": "editor-assets/rapier-ocr-6a73bfb0068a1f5b.txt",
+        "path": "editor-assets/rapier-ocr-c1d3a380d45359c9.txt",
         "bytes": 35997,
-        "sha256": "6a73bfb0068a1f5bb6e5620337ac4a9cb7fd7e2b923474f8bb91cb4709d4af24",
-        "sri": "QmuGCMKRk/rHI9kH6lf/8NTZ8oBfX+ZS0BzvQn8LoS7nBre8Rn5u1PbBZi0VFNd7"
+        "sha256": "c1d3a380d45359c962ea19554eec404040b263998f4d3239132ece3cd34a83f3",
+        "sri": "7VTFHlBHBtVrqX9TBMDAy9mZyF2Ub4h4xDSC39prNrCCOGWDzYyErQlr2YVipZSa"
       },
       {
         "id": "trace",
@@ -3644,10 +3684,10 @@
       },
       {
         "id": "diagrams",
-        "path": "editor-assets/rapier-diagrams-aa538cbb15359551.txt",
-        "bytes": 6849,
-        "sha256": "aa538cbb15359551ca2f2f677d06eb2aeecdf500513eca8c871934654e539899",
-        "sri": "0viDiK/28MWAfdR6Fblaypiy1ytt7lRviE/LxfHCvtot3I06TUNCsuCYLvN3m2dP"
+        "path": "editor-assets/rapier-diagrams-0fbd2f88a7e0a294.txt",
+        "bytes": 6863,
+        "sha256": "0fbd2f88a7e0a29492e8a8a5236fa738b4006d729a4a58aed1fe578f75099461",
+        "sri": "Y9rc1wjjFCLJPZp7fr9C1YApgGstGZwpvLzcjIFC98EVLyGdsQHbOmMZ7386W1cr"
       },
       {
         "id": "diagramtheme",
@@ -3658,10 +3698,10 @@
       },
       {
         "id": "jxlcomplete",
-        "path": "editor-assets/rapier-jxlcomplete-47be9977382f80b8.txt",
-        "bytes": 994575,
-        "sha256": "47be9977382f80b8ae82ca2628f18e43ec46f0015c08c31a3dcbfc1a60c22d87",
-        "sri": "YtdzkJCXtMcGbfM+HaRcFlJGWLTDC2EOPTO5mgMXbEtYV2Bo8sYOj4JVoLcmoqGq"
+        "path": "editor-assets/rapier-jxlcomplete-6ee2334ff6628bee.txt",
+        "bytes": 995079,
+        "sha256": "6ee2334ff6628beeebd63a68d56407f4abaec2b3121632fde1123db64c46b91b",
+        "sri": "hxkc4ezpugvj7defOVLHboPwsKgINQhGgbGfIX1aCx5NkfXr83uWLP3B1XBX2Z3I"
       },
       {
         "id": "mediabunny",
@@ -3672,17 +3712,17 @@
       },
       {
         "id": "jxlmax",
-        "path": "editor-assets/rapier-jxlmax-bb06e06b826f23b4.txt",
-        "bytes": 864029,
-        "sha256": "bb06e06b826f23b46c49d3d0e2bfccaa87816ec3cf408b6dae8190493d3684fe",
-        "sri": "Tzq4wwKZBLuQ7U2BEbyhqBbb6qyZYCgtSeHq6S2iSrUmHecTAr3Rm28gb5zGBrzQ"
+        "path": "editor-assets/rapier-jxlmax-f2ec6e2db3c2f2df.txt",
+        "bytes": 863966,
+        "sha256": "f2ec6e2db3c2f2dfc4413b15de12cc1bab3880f1129619e4881f2732db39edc0",
+        "sri": "IB5Jpcq/IYpYCPxdQ4OIGmfb0gflI2gKQCfLFzumdO4O/bR6xXKrrRxX8WHF1XIB"
       },
       {
         "id": "jxlscene",
-        "path": "editor-assets/rapier-jxlscene-79a04f9498c4d043.txt",
-        "bytes": 6107,
-        "sha256": "79a04f9498c4d043638933dd0afc6d3d3013d3925fff2d9c3b487bddaf7f3875",
-        "sri": "kHb+ezKAWib0xo8OLaYjktsr52rgrzPUXkPKoddWMT7P0M4Zyn/aA2VnhlmDbUMy"
+        "path": "editor-assets/rapier-jxlscene-c3b44a32f533caa9.txt",
+        "bytes": 6100,
+        "sha256": "c3b44a32f533caa9b40a52248eb9c73eb2f6d5df35c3a39802b57335559ac230",
+        "sri": "LLD5IGtHDohYKVTdZiY/dCVh1AKDrFKHiGYn3du3rcyf4467rowH0o5xVvtn9Ahh"
       },
       {
         "id": "jxlexample",
@@ -3700,10 +3740,10 @@
       },
       {
         "id": "jxlglitch",
-        "path": "editor-assets/rapier-jxlglitch-6c1b47f99529ba7d.txt",
-        "bytes": 314450,
-        "sha256": "6c1b47f99529ba7d62ccd6f9dce16e750018112cdcc2d6bfbd5993cd0b1ae1c1",
-        "sri": "ZmFLgJdUUl4fMkMihBZckno7sy9f3kc+qp0/nnr80dSJwgbkCy7X8Zdds+Yx5QZe"
+        "path": "editor-assets/rapier-jxlglitch-70cb055c615509f9.txt",
+        "bytes": 314681,
+        "sha256": "70cb055c615509f9bf51f565dc41d3a71bf15a29561638a61932c9c4221633e8",
+        "sri": "iyTxbKQ22+Sn7keXupC404p503+DIVACFsv4AzkKd1nHy9U820/+Iz7t9BMs9p85"
       },
       {
         "id": "jxlbig",
@@ -3714,94 +3754,94 @@
       },
       {
         "id": "mathview",
-        "path": "editor-assets/rapier-mathview-cef69979f66f1848.txt",
-        "bytes": 5581,
-        "sha256": "cef69979f66f1848897efa301356ab7430ecf0fa8854d173c5df15f56266a334",
-        "sri": "W1/PU3cCKyYP23b0DKGKOOrpSlVaLhceJs2cHNfoz49fklrzdYJx17U/O6kVJuB4"
+        "path": "editor-assets/rapier-mathview-220efabec163acff.txt",
+        "bytes": 5588,
+        "sha256": "220efabec163acff646e212b69d61ce58b6a20ec719a52985c1d5539dd6b7f6b",
+        "sri": "JdqF/DMgvH46ZiY0JTazc3TSEyv2DQkEcneHv16vD7Ldk1mSUfynyc6euPmWkbQU"
       },
       {
         "id": "keystrips",
-        "path": "editor-assets/rapier-keystrips-16ab9cb0f116e116.txt",
+        "path": "editor-assets/rapier-keystrips-bce89870fd992ad7.txt",
         "bytes": 3485,
-        "sha256": "16ab9cb0f116e1160a8df4d406689b30d142223d5c18179a2cbdbc5cb64ab7c8",
-        "sri": "ESHKYJmepbQFA3mmcf4ONuLSxQyJLsSqayihNZObV4I0zDVFx0BgJ/vD81F5f+7w"
+        "sha256": "bce89870fd992ad72e26b525a26e4e79cf90c840f2ad77454a542f98c691dfe8",
+        "sri": "psftn88ubbgjs0C+TsdDNgJI2ZBE5TKa6CcCe3+lXN49jEzSStlq2iB2eQcJiW4P"
       },
       {
         "id": "speech",
-        "path": "editor-assets/rapier-speech-7e01c4616cdd8f47.txt",
+        "path": "editor-assets/rapier-speech-ba213fe77a613d54.txt",
         "bytes": 2790,
-        "sha256": "7e01c4616cdd8f477303af720535c4349466306d925f30fa8845a2007687cf92",
-        "sri": "J1SVB52q5odyc95fmMx8XflSS5R46mgMfA+q0JgQra7hQ/nryTjg4iq+GLYef2Eu"
+        "sha256": "ba213fe77a613d548dcc1300e14ffa8a18b04c1cca8f5366fb58a5c6541c3188",
+        "sri": "bfTVYlAK4wXxAx1aTOa7KD96Q/EEI+h2ScbxYPhwdVMdnpjgOLUT1UU7HqLl/s1O"
       },
       {
         "id": "find",
-        "path": "editor-assets/rapier-find-14104539d06e1f54.txt",
-        "bytes": 11850,
-        "sha256": "14104539d06e1f54b19bdee115d38961665c647827510a9646c56681f427dbd3",
-        "sri": "nxKtgt3WtYCYY3Glg9vGkuhOMfGwnieQv9WyMwxFSX/jAKC7kARduzs/mXjEezH5"
+        "path": "editor-assets/rapier-find-ab87ae6d8eff2a3d.txt",
+        "bytes": 11885,
+        "sha256": "ab87ae6d8eff2a3d3ab11f123a6462e25f6014b0bc038a7b682c115b26413ec6",
+        "sri": "MNVt7h7n7UsbzNusUnYvf0ieU2vGWgIR868n5p2zMf1+FbfP+DA40KOasZ588HiQ"
       },
       {
         "id": "fonts",
-        "path": "editor-assets/rapier-fonts-638511760fb18142.txt",
-        "bytes": 73984,
-        "sha256": "638511760fb1814206321d83609986d7f85c7578dfe4aee9c65998bf1f752f82",
-        "sri": "hbZq/OVzet2rM0iqk3JAyPckE4aMQOvVhBcRVp1di0czl5Tl5AwZWtrhKjOPBXKF"
+        "path": "editor-assets/rapier-fonts-49760f990126dcf5.txt",
+        "bytes": 73865,
+        "sha256": "49760f990126dcf5fbf18466a4046d290d237d4deeec94fb15377539fbefc8f3",
+        "sri": "GFf2B3/b4sg4zl2UXyqo0yxKkpF8GYDTtqS/A8ol3i15tqdUqTnZes/OEhl7FLzx"
       },
       {
         "id": "notes",
-        "path": "editor-assets/rapier-notes-942407354772cdf7.txt",
-        "bytes": 558564,
-        "sha256": "942407354772cdf72867de08ee180e3f943f32d4b35a9e7e80958c7b37ff055a",
-        "sri": "qMCJryt45jQsc6/N18ti80EhIF3SZ2V37m9WqH/JqNrpouuMUQdoXb7SzZclF7sO"
+        "path": "editor-assets/rapier-notes-80240c02a1581260.txt",
+        "bytes": 571304,
+        "sha256": "80240c02a15812601c075647b95d0e6fadcf34032ed3e9ff005cb43a3fd1cc46",
+        "sri": "5EISjdX7deJOAVvTvzaiST+ZcQfVoPpg0C9NXIPs0lt40JF4FcYcBCGo/jpmMPyH"
       },
       {
         "id": "agent",
-        "path": "editor-assets/rapier-agent-60880110cc3df760.txt",
-        "bytes": 208205,
-        "sha256": "60880110cc3df760bb9a7e9390a22331bbf6dc99a40abf902e55c3b803f62800",
-        "sri": "QsUOU2ZoHzg5fzYWSj0V2Fd4DuLm4p8NnXnm85tsLulWtMq156N/tHB1pyZfPFjT"
+        "path": "editor-assets/rapier-agent-53ecaddc90fc7509.txt",
+        "bytes": 209129,
+        "sha256": "53ecaddc90fc75098da557bd9e20c9c9aee5301ff45ea83b884cb67e9bf920b5",
+        "sri": "QMukkveQ/OWOY7hzBCMKvzZb9RhvZsSa1sIyonZtkRWzLwpLPcVvpWobknWldEQU"
       },
       {
         "id": "compare",
-        "path": "editor-assets/rapier-compare-811192b8df2552a8.txt",
-        "bytes": 18713,
-        "sha256": "811192b8df2552a8bf9eb3d37d743a793d3f03267162a339cb210854b77ced4a",
-        "sri": "J/Uv7+UetH4MQgMAnMuHHjLTV//lYuN+4X/QfoFA6967E9lOQ+fL2Cydn6vokvPT"
+        "path": "editor-assets/rapier-compare-a2bc21168737c909.txt",
+        "bytes": 18874,
+        "sha256": "a2bc21168737c909c73bf89a6111968965ae9036d56e7658dff15c20c5cd23cc",
+        "sri": "jvA/URYtExgSHXxkfSfNeeDdhfP9enM125svqVzncBmE5fiy2pRZ7FYZuGeTZQXG"
       },
       {
         "id": "share",
-        "path": "editor-assets/rapier-share-7fc24224131f403a.txt",
-        "bytes": 55866,
-        "sha256": "7fc24224131f403a893a1935531ce488e63826ef9f37eb0be47aab2c0b5a81a7",
-        "sri": "iY8LryPT1i0vZ66NV1QkfR3rcJZhjOkabioNV/egAxYAO/LUJsTVtGUaXWF5S7q6"
+        "path": "editor-assets/rapier-share-620e33599112469a.txt",
+        "bytes": 56307,
+        "sha256": "620e33599112469a163320f70c7019d0757be361ad53c18237c9e3def67ff160",
+        "sri": "l5zOZzZ1eAjNKvBIpWwx4a19Y709PwQx2TIC3nRzdKbNpqbQGiR5pUuuPDEbpmm0"
       },
       {
         "id": "sourceview",
-        "path": "editor-assets/rapier-sourceview-6c9cbdba9c19ff0a.txt",
-        "bytes": 9062,
-        "sha256": "6c9cbdba9c19ff0a8a95629c0b95bc0c298b0ff160b5d611e53f45a548d106ea",
-        "sri": "n5VFn3PbElgNO2CsN8KEpfUy8gWVK6HxZ6ZEayS2DM818DVMTIgZxDHKjSdr583K"
+        "path": "editor-assets/rapier-sourceview-73d03dc14abf21a6.txt",
+        "bytes": 9069,
+        "sha256": "73d03dc14abf21a6dc72e7a09e5c8d1d1a651b45311586343e09b5812180c31a",
+        "sri": "PAKK32838sWFEfQbGtaqHCyZ+xi2QlsWjDOEbyEJ8dgKQFfAdzWC7YRtGm10hSpe"
       },
       {
         "id": "embed",
-        "path": "editor-assets/rapier-embed-26e191c225a92f33.txt",
-        "bytes": 18363,
-        "sha256": "26e191c225a92f33f391860556845f1d840451f93c1915f95d2b86ae91d12cb2",
-        "sri": "epU53LT3CPz/XM9KTTGzSeULE01V9yXtUkRXP+D3letb5lJ5TQFVApIEqwC1Y+el"
+        "path": "editor-assets/rapier-embed-8db3183b7b6d94b9.txt",
+        "bytes": 18398,
+        "sha256": "8db3183b7b6d94b9891db8fe7022f76471a7bb2d981bb2cc16fe14271efd2dc5",
+        "sri": "wlUJB+Ykp/86RINvJNFDfeOKki+6V1sgH7jNaH5mh6RONmvhNOP9R/JZB5HX2CMO"
       },
       {
         "id": "navigator",
-        "path": "editor-assets/rapier-navigator-0040c2685a8e7b65.txt",
-        "bytes": 15394,
-        "sha256": "0040c2685a8e7b659557105333bd24b605f45b26e822004c7f81e07c7af5a9c1",
-        "sri": "w6gziFYECUI1z79N3o9qLYWIsBuA/E/8b7uyS+sSisYnptV9tG/v9H7AiZ+fPPBh"
+        "path": "editor-assets/rapier-navigator-5ae6209334e3dae1.txt",
+        "bytes": 15611,
+        "sha256": "5ae6209334e3dae18c7174ab07bd3941ee02591a4b906142be0694a0eaa356c6",
+        "sri": "YTnyeKwnImWAISUat9fttJhV+AI5k4Y05KKvGTO0Zp8wgOnmazqXbMkOBxc4zqVl"
       },
       {
         "id": "signature",
-        "path": "editor-assets/rapier-signature-6bf709c9f0199f83.txt",
-        "bytes": 76691,
-        "sha256": "6bf709c9f0199f837a9d733c8301bea478b83a36d1f10e6a8be149fa30058673",
-        "sri": "n/pKoj4wK9GWA/bajgBjiNzpnzoVYAbXc93a7zHyUKllIU8lGAkx1CkA0lJMyTbR"
+        "path": "editor-assets/rapier-signature-82508f21ce6a28f7.txt",
+        "bytes": 89718,
+        "sha256": "82508f21ce6a28f7299b62bda523fbdc9c81f83de5aaeaf5eb59320b316d66eb",
+        "sri": "LiQyf6DgDHQ43D+y0Cwbwoudr2+1XrMXct27WL29+OFwVWXUCareZqDVcUSt8CXY"
       },
       {
         "id": "math",
@@ -3842,8 +3882,8 @@
   },
   "offline": {
     "path": "dist/chatgpt/rapier.html",
-    "bytes": 8282703,
-    "sha256": "c8a9342da3fe0d357285f1a2456c0c14b41473ded833e64883b40ca422c9519b",
+    "bytes": 8351940,
+    "sha256": "5c4813f40d9e3cf5fbd13cef006fddc02601e9a3a21b07eb6252f929a8596968",
     "plugins": [
       {
         "id": "math",
@@ -3996,10 +4036,10 @@
     ]
   },
   "shell": {
-    "sha256": "3d93105f71a76ca78bbf9c97a86dfbd371e893be00571d790b0271af0caff0cb"
+    "sha256": "d95a2818ecc26ee3c00d331203cf6d52d5f85298b9f1b2825bd61a681320aff7"
   },
   "htmlSinks": {
-    "named": 157,
+    "named": 158,
     "files": 41,
     "inventory": "security/html-sinks.json"
   },

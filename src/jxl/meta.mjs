@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {crc32} from '../images/crc32.mjs';
-import {tiff, cleanExif, cleanXmp, isPlace, jpegWithoutPlace, jxlWithoutPlace} from './place.mjs';
+import {tiff, cleanBlock, cleanXmp, isPlace, jpegWithoutPlace, jxlWithoutPlace, joined as join} from './place.mjs';
 
 const ORIENTATION = 0x0112;
 const text = (bytes, at, length) => String.fromCharCode(...bytes.subarray(at, at + length));
@@ -48,6 +48,7 @@ function jpegSegments(bytes) {
 export function withoutLocation(bytes) {
 	if (bytes[0] === 0xFF && bytes[1] === 0xD8) return jpegWithoutPlace(bytes);
 	if (bytes.length >= 12 && SIGNATURE.every((value, at) => bytes[at] === value)) return jxlWithoutPlace(bytes);
+	if (bytes[0] === 0xFF && bytes[1] === 0x0A) return {bytes, removed: false};
 	const png = bytes[0] === 0x89 && text(bytes, 1, 3) === 'PNG', webp = text(bytes, 0, 4) === 'RIFF' && text(bytes, 8, 4) === 'WEBP';
 	if (!png && !webp) return null;
 	const out = bytes.slice(), drop = [];
@@ -58,7 +59,7 @@ export function withoutLocation(bytes) {
 		if (end > out.length || png && next > out.length) break;
 		const data = out.subarray(start, end);
 		let changed = false;
-		if (png ? name === 'eXIf' : name === 'EXIF') changed = cleanExif(data.subarray(!png && text(data, 0, 6) === 'Exif\0\0' ? 6 : 0));
+		if (png ? name === 'eXIf' : name === 'EXIF') changed = cleanBlock(data.subarray(!png && text(data, 0, 6) === 'Exif\0\0' ? 6 : 0));
 		else if (!png && name === 'XMP ') changed = cleanXmp(data);
 		else if (png && /^(?:tEXt|zTXt|iTXt)$/.test(name)) {
 			const word = text(data, 0, Math.max(0, data.subarray(0, 80).indexOf(0)));
@@ -78,23 +79,63 @@ export function withoutLocation(bytes) {
 	return {bytes: join(kept), removed};
 }
 
-export function jpegWithoutMetadata(bytes) {
-	const kept = [bytes.subarray(0, 2)];
-	let at = 2, removed = false, turn = 1;
-	while (at + 4 <= bytes.length && bytes[at] === 0xFF && bytes[at + 1] !== 0xDA) {
-		const marker = bytes[at + 1], end = at + 2 + big16(bytes, at + 2);
-		if (end > bytes.length) break;
-		if (marker === 0xE1 && text(bytes, at + 4, 6) === 'Exif\0\0') {
-			const read = tiff(bytes.subarray(at + 10, end)), entry = read?.entries(read.first).find(each => each.tag === ORIENTATION && each.type === 3);
-			if (entry) turn = read.u16(entry.value) || 1;
+const ICC = 'ICC_PROFILE\0', ISO_GAIN = 'urn:iso:std:iso:ts:21496:-1\0';
+const GAIN = /hdrgm:|HDRGainMap:/;
+const gainXmp = xmp => xmp.replace(/\s(?!(?:xmlns|rdf|hdrgm|HDRGainMap|apdi|x|xml):)[\w-]+:[\w.-]+\s*=\s*(?:"[^"]*"|'[^']*')|<((?!(?:rdf|hdrgm|HDRGainMap|apdi|x):)[\w-]+:[\w.-]+)(?=[\s>\/])(?:[^>]*\/>|[^]*?<\/\1\s*>)/g, part => ' '.repeat(part.length));
+function onePicture(bytes, at) {
+	const kept = [bytes.subarray(at, at += 2)];
+	let gain = false, turn = 1, scanned = false;
+	while (at + 2 <= bytes.length) {
+		const from = at, marker = bytes[at + 1];
+		if (bytes[at] !== 0xFF) return null;
+		if (marker === 0xFF) { at++; continue; }
+		if (marker === 0xD9) return scanned ? {kept: [...kept, bytes.subarray(at, at + 2)], gain, turn, end: at + 2} : null;
+		if (marker === 0x01 || marker >= 0xD0 && marker <= 0xD7) { kept.push(bytes.subarray(at, at += 2)); continue; }
+		at += 2 + big16(bytes, at + 2);
+		if (at > bytes.length || !(at >= from + 4)) return null;
+		if (marker === 0xDA) {
+			scanned = true;
+			while (at + 1 < bytes.length && (bytes[at] !== 0xFF || bytes[at + 1] === 0 || bytes[at + 1] >= 0xD0 && bytes[at + 1] <= 0xD7)) at++;
 		}
-		if (marker === 0xE1 || marker === 0xED || marker === 0xFE) removed = true; else kept.push(bytes.subarray(at, end));
-		at = end;
+		const body = from + 4, is = head => at - body >= head.length && text(bytes, body, head.length) === head;
+		if (marker === 0xE1 && is('Exif\0\0')) {
+			const read = tiff(bytes.subarray(body + 6, at)), entry = read?.entries(read.first).find(each => each.tag === ORIENTATION && each.type === 3);
+			if (entry) turn = read.u16(entry.value) || 1;
+		} else if (marker === 0xE1 && is(XMP_JPEG)) {
+			const xmp = text(bytes, body, at - body);
+			if (GAIN.test(xmp)) { gain = true; const out = bytes.slice(from, at), trimmed = gainXmp(xmp); for (let n = 0; n < trimmed.length; n++) out[n + 4] = trimmed.charCodeAt(n); kept.push(Object.assign(out, {gain})); }
+		} else if (marker === 0xE2 && is(ISO_GAIN)) { gain = true; kept.push(Object.assign(bytes.slice(from, at), {gain})); }
+		else if (marker < 0xE0 || marker > 0xEF && marker !== 0xFE || marker === 0xE0 && is('JFIF\0') || marker === 0xE2 && is(ICC) || marker === 0xEE && is('Adobe')) kept.push(bytes.subarray(from, at));
 	}
-	if (!removed) return {bytes, removed};
-	if (turn !== 1) kept.splice(1, 0, Uint8Array.of(0xFF, 0xE1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4D, 0x4D, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, turn, 0, 0, 0, 0, 0, 0));
-	kept.push(bytes.subarray(at));
-	return {bytes: join(kept), removed};
+	return scanned ? {kept: [...kept, bytes.subarray(at)], gain, turn, end: bytes.length} : null;
+}
+function picturesIndex(first, second, back) {
+	const out = new Uint8Array(90), view = new DataView(out.buffer);
+	out.set([0xFF, 0xE2, 0, 88, 0x4D, 0x50, 0x46, 0, 0x4D, 0x4D, 0, 42, 0, 0, 0, 8, 0, 3]);
+	const row = (n, tag, type, count, value) => { const at = 18 + n * 12; view.setUint16(at, tag); view.setUint16(at + 2, type); view.setUint32(at + 4, count); view.setUint32(at + 8, value); };
+	row(0, 0xB000, 7, 4, 0x30313030); row(1, 0xB001, 4, 1, 2); row(2, 0xB002, 7, 32, 50);
+	view.setUint32(58, 0x030000); view.setUint32(62, first); view.setUint32(78, second); view.setUint32(82, back);
+	return out;
+}
+export function jpegWithoutMetadata(bytes) {
+	const main = onePicture(bytes, 0);
+	if (!main) return null;
+	let map = null;
+	for (let at = main.end; !map && (at = bytes.indexOf(0xFF, at)) >= 0 && at + 4 <= bytes.length;) {
+		const next = bytes[at + 1] === 0xD8 && bytes[at + 2] === 0xFF ? onePicture(bytes, at) : null;
+		if (next?.gain) map = join(next.kept);
+		at = next ? next.end : at + 1;
+	}
+	const kept = main.kept.filter(part => !part.gain);
+	if (map) {
+		const at = kept.findIndex((part, n) => n && (part[1] < 0xE0 || part[1] > 0xEF)), turned = main.turn > 1 ? 36 : 0;
+		const before = turned + kept.slice(0, at).reduce((sum, part) => sum + part.length, 0), first = turned + 90 + kept.reduce((sum, part) => sum + part.length, 0);
+		kept.splice(at, 0, picturesIndex(first, map.length, first - before - 8));
+		kept.push(map);
+	}
+	if (main.turn > 1) kept.splice(1, 0, Uint8Array.of(0xFF, 0xE1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4D, 0x4D, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, main.turn, 0, 0, 0, 0, 0, 0));
+	const out = join(kept);
+	return out.length === bytes.length && out.every((byte, at) => byte === bytes[at]) ? {bytes, removed: false} : {bytes: out, removed: true};
 }
 
 function pngChunks(bytes) {
@@ -280,7 +321,7 @@ export async function metadataOf(bytes, {location = true} = {}) {
 	if (exif && !tiff(exif)) exif = null;
 	if (!exif && !xmp) return null;
 	let removed = false;
-	if (exif) { upright(exif); if (!location && cleanExif(exif)) removed = true; }
+	if (exif) { upright(exif); if (!location && cleanBlock(exif)) removed = true; }
 	if (xmp) { uprightXmp(xmp); if (!location && cleanXmp(xmp)) removed = true; }
 	return {exif, xmp, removed};
 }
@@ -297,7 +338,6 @@ function box(type, ...parts) {
 }
 const SIGNATURE = Uint8Array.of(0, 0, 0, 12, 0x4A, 0x58, 0x4C, 0x20, 0x0D, 0x0A, 0x87, 0x0A);
 const FTYP = box('ftyp', Uint8Array.of(0x6A, 0x78, 0x6C, 0x20, 0, 0, 0, 0, 0x6A, 0x78, 0x6C, 0x20));
-const join = parts => { const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0)); let at = 0; for (const part of parts) { out.set(part, at); at += part.length; } return out; };
 
 function makePngChunk(type, data) {
 	const out = new Uint8Array(12 + data.length);
@@ -349,11 +389,22 @@ export function withMetadata(jxl, meta) {
 	if (!(jxl.length >= 12 && SIGNATURE.every((value, at) => jxl[at] === value))) return jxl;
 	const head = [SIGNATURE], tail = [];
 	let end = 12;
-	for (const [type, , to, at] of isoBoxes(jxl, 12, jxl.length)) {
+	for (const [type, from, to, at] of isoBoxes(jxl, 12, jxl.length)) {
 		end = to;
 		const whole = jxl.subarray(at, to);
 		if (type === 'ftyp' || type === 'jxll') head.push(whole);
-		else if (type !== 'Exif' && type !== 'xml ') tail.push(whole);
+		else if (!/^(?:Exif|xml )$/.test(type === 'brob' ? text(jxl, from, 4) : type)) tail.push(whole);
 	}
 	return end === jxl.length ? join([...head, ...added, ...tail]) : jxl;
+}
+
+const PIXEL = Uint8Array.of(0xFF, 0x0A, 0, 0x10, 0x10, 0x14, 0x37, 2, 8, 6, 1, 0, 0x20, 0, 0x4B, 0x10, 0x25, 0x60, 5, 8, 0xE2, 0);
+export async function unpackedMetadata(jxl, codec, {complete, signal} = {}) {
+	if (!(jxl.length >= 12 && SIGNATURE.every((value, at) => jxl[at] === value))) return jxl;
+	const packed = [...isoBoxes(jxl, 12, jxl.length)].filter(([type, from]) => type === 'brob' && /^(?:Exif|xml )$/.test(text(jxl, from, 4)));
+	if (!packed.length) return jxl;
+	await complete?.();
+	const {exif, xmp} = await codec('decode', join([SIGNATURE, FTYP, ...packed.map(([, , to, at]) => jxl.subarray(at, to)), box('jxlc', PIXEL)]), {format: 'uint8'}, {signal});
+	const own = await metadataOf(jxl) ?? {};
+	return withMetadata(jxl, {exif: exif?.[0] ? exifPayloadTiff(exif[0]) : own.exif, xmp: xmp?.[0] ?? own.xmp});
 }

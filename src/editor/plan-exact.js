@@ -155,12 +155,18 @@ function _rapierPlanExactSourceHighlight(raw, selectedText, color, targetStart, 
 		}
 	}
 
+	const idle = text => {
+		const open = [];
+		let count = 0;
+		for (const tag of text.matchAll(/<\/?mark\b[^>]*>/g)) if (tag[0][1] !== '/') open.push(tag.index + tag[0].length); else if (!open.length || open.pop() === tag.index) count++;
+		return count + open.length;
+	};
 	const before = _rapierRenderedHighlightProbe(source);
 	const otherBefore = _rapierOtherSemanticsFingerprint(source, 'highlight');
 	if (!before || otherBefore == null || before.text.slice(targetStart, targetEnd) !== selected) return null;
 	const wanted = JSON.stringify(_rapierOverlayHighlightRuns(before.runs, targetStart, targetEnd, color, color === 'none' ? before.text : ''));
 	const valid = Array.from(candidates.keys()).filter(next => {
-		if (!next || next === source) return false;
+		if (!next || next === source || idle(next) > idle(source)) return false;
 		const after = _rapierRenderedHighlightProbe(next);
 		if (!after || after.nestedMarks || before.text !== after.text) return false;
 		return JSON.stringify(after.runs) === wanted && _rapierOtherSemanticsFingerprint(next, 'highlight') === otherBefore;

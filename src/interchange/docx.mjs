@@ -4,7 +4,7 @@ import {openArchive, createImportWork, ARCHIVE_LIMITS, crc32} from '../images/ar
 import {zipStored, zipStoredAsync, zipStoredSize} from '../notes/zip-records.mjs';
 import {finish, finishAsync, cloneTree, encodeUtf8Steps, pause, check, needFrameYield} from '../kit/render-work.mjs';
 import {formatLayout, parseLayout, decodeLayoutAttribute, indentLevel, textStyle as indentStyle, textLayout, wrapColumnFloor} from '../spec/md-layout.mjs';
-import {parseInkBody, normalizeFontFamily, fontFamilyCss, FONT_STACKS, typography} from '../spec/md-marks.mjs';
+import {parseInkBody, normalizeFontFamily, fontFamilyCss, FONT_STACKS, houseFontName, typography} from '../spec/md-marks.mjs';
 import {readDocumentSettings, normalizeDocumentSpacing, documentSpacing, wordDocumentSettings, documentHeadingSize, DOCUMENT_LEADING, documentLanguage, languageTag} from '../spec/document-settings.mjs';
 import {writeFontAssets, documentFontUsage} from '../spec/document-fonts.mjs';
 import {DOCX_FONT_TYPE, writeDocxFonts, readDocxFontPart, obfuscateDocxFont} from './docx-fonts.mjs';
@@ -588,7 +588,7 @@ function mergeRunStyle(base, own) {
 
 function textStyle(html, style) {
   if (!html) return html;
-  const pieces = html.split(/((?:<br>){2,})/);
+  const pieces = html.split(/(^(?:<br>)+|(?:<br>){2,}|(?:<br>)+$)/);
   if (pieces.length > 1) return pieces.map((piece, at) => at % 2 ? piece : textStyle(piece, style)).join('');
   for (const [key, tag] of [['bold','strong'], ['italic','em'], ['strike','s'], ['underline','u']]) if (style[key]) html = '<' + tag + '>' + html + '</' + tag + '>';
   if (style.vertical === 'superscript') html = '<sup>' + html + '</sup>';
@@ -1123,11 +1123,13 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   for (const node of children(stylesRoot, 'w', 'style')) {
     if ((styles.size & 127) === 0) await work.checkpoint();
     const id = attr(node, 'w', 'styleId');
-    if (!id || styles.has(id) || styles.size >= DOCX_LIMITS.styles) return fail('DOCX style definitions exceed the import limit or are ambiguous.');
+    if (!id) continue;
+    if (styles.size >= DOCX_LIMITS.styles) return fail('DOCX style definitions exceed the import limit.');
     styles.set(id, node);
     if (attr(node, 'w', 'type') === 'paragraph' && ['1','true','on'].includes(attr(node, 'w', 'default'))) defaultStyle = id;
   }
-  const fontsPath = await related(mainPath, 'fontTable'), fontAssets = [], seenFonts = new Set(), builtinFontFamilies = new Set(), fontKinds = new Map();
+  const fontsPath = await related(mainPath, 'fontTable'), fontAssets = [], seenFonts = new Set(), fontKinds = new Map();
+  const builtinFontFamilies = new Set(Object.values(FONT_STACKS).map(stack => stack.name).filter(Boolean));
   if (fontsPath) {
     const fontRelations = await relationships(fontsPath);
     for (const font of children(await readXml(fontsPath, 'w', 'fonts'), 'w', 'font')) {
@@ -2023,7 +2025,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   const foreignPresentation = canonical === null && base === null;
   const baseFamily = mergeRunStyle(defaultRun, style(defaultStyle).r).family;
   const mainfont = (base !== null && ['serif', 'mono', 'hand'].includes(importedSettings.mainfont?.stack) ? importedSettings.mainfont.stack : null) ||
-    (baseFamily && !fontAssets.some(font => font.family === baseFamily) && !builtinFontFamilies.has(baseFamily) ? fontKinds.get(baseFamily) : null);
+    (FONT_STACKS[baseFamily?.toLowerCase()]?.name || (baseFamily && !fontAssets.some(font => font.family === baseFamily) && !builtinFontFamilies.has(baseFamily) ? fontKinds.get(baseFamily) : null));
   const inline = async (container, context, inherited = {}, pieces = []) => {
     const fieldText = html => {
       const field = context.fields?.findLast(field => field.href);
@@ -2055,7 +2057,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
           continue;
         }
         if (direct.halfPoints == null && named.r.halfPoints == null || context.initial || context.rapierTable && formatting.halfPoints === 21) projected.halfPoints = null;
-        if (formatting.family === defaultRun.family && builtinFontFamilies.has(defaultRun.family)) projected.family = null;
+        if (projected.family && projected.family === mainfont || formatting.family === defaultRun.family && builtinFontFamilies.has(defaultRun.family)) projected.family = null;
         else if (projected.family && !fontAssets.some(font => font.family === projected.family) && !builtinFontFamilies.has(projected.family)) {
           const kind = projected.family === baseFamily ? null : fontKinds.get(projected.family) || null;
           projected.family = kind === mainfont ? null : kind;
@@ -2299,7 +2301,8 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         }
         if (shared) {
           const [key, tag] = shared;
-          html += '<' + tag + '>' + formatted(runs.slice(at, at + length).map(run => ({...run, formatting: {...run.formatting, [key]: false}}))) + '</' + tag + '>';
+          const [, before, inner, after] = /^((?:<br>)*)([\s\S]*?)((?:<br>)*)$/.exec(formatted(runs.slice(at, at + length).map(run => ({...run, formatting: {...run.formatting, [key]: false}}))));
+          html += before + (inner && '<' + tag + '>' + inner + '</' + tag + '>') + after;
         } else {
           const run = runs[at], value = textStyle(run.words, run.formatting);
           const auto = run.autolink || run.title == null && canonical === null && base === null && value === run.words &&
@@ -3039,7 +3042,8 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   if (rejectedHtml !== null) rejectedHtml = guardMathFences(rejectedHtml);
   if ((guardedDetails || mathFences.tails.length) && (html.length > ARCHIVE_LIMITS.bytes || new Blob([html]).size > ARCHIVE_LIMITS.bytes)) return fail('Converted DOCX exceeds 128 MiB.');
   const acceptedHtml = html;
-  for (const row of revisions) for (const edge of ['S', 'E']) html = html.replaceAll(sourceToken(reviewMarker + row.id + edge + reviewMarker), '');
+  if (revisions.length) html = html.replace(new RegExp([sourceToken(reviewMarker + '0S' + reviewMarker), encodeURIComponent(reviewMarker + '0S' + reviewMarker), reviewMarker + '0S' + reviewMarker]
+    .map(mark => mark.replaceAll('0S', '\\d+[SE]')).join('|'), 'g'), '');
   progress(1, 'complete');
   const finalSect = child(body, 'w', 'sectPr'), pgSz = child(finalSect, 'w', 'pgSz'), pgMar = child(finalSect, 'w', 'pgMar');
   const pgW = integer(attr(pgSz, 'w', 'w'), 12240, 1, 31680), pgH = integer(attr(pgSz, 'w', 'h'), 15840, 1, 31680);
@@ -3375,14 +3379,14 @@ function finishDocxText(source, result, {convertHtml} = {}) {
   if (typeof result?.canonical === 'string') return result.canonical;
   const finishFonts = value => {
     if (!result?.fontAssets?.length) return value;
-    const usage = new Set([...documentFontUsage(value).keys()].map(name => name.toLowerCase()));
-    return writeFontAssets(value, result.fontAssets.filter(font => usage.has(font.family.toLowerCase())));
+    const usage = new Set([...documentFontUsage(value, undefined, undefined, {house: true}).keys()].map(name => name.toLowerCase()));
+    return writeFontAssets(value, result.fontAssets.filter(font => usage.has(font.family.toLowerCase()) && !(font.subsetted && houseFontName(font.family))));
   };
   const language = languageTag(result?.language), settings = readDocumentSettings(source), spacing = normalizeDocumentSpacing(result?.spacing);
   const fields = (result?.title && !settings.title ? 'title: ' + JSON.stringify(result.title) + '\n' : '') +
     (result?.subtitle && !settings.subtitle ? 'subtitle: ' + JSON.stringify(result.subtitle) + '\n' : '') +
     (language && !settings.lang ? 'lang: ' + language + '\n' : '') +
-    (result?.mainfont && !settings.mainfont ? 'mainfont: ' + result.mainfont + '\n' : '') +
+    (result?.mainfont && !settings.mainfont ? (FONT_STACKS[result.mainfont.toLowerCase()]?.name ? 'rapier-mainfont: ' : 'mainfont: ') + result.mainfont + '\n' : '') +
     (result?.papersize && !settings.papersize ? 'papersize: ' + result.papersize + '\n' : '') +
     (result?.geometry && !settings.geometry ? 'geometry: ' + result.geometry + '\n' : '') +
     (spacing && !settings.spacing ? 'spacing: ' + JSON.stringify(spacing) + '\n' : '');
@@ -3546,6 +3550,28 @@ function wordRange(from, to, map, length) {
   for (let i = from; i < to; i++) if (map[i] !== start + i - from) return null;
   return [start, end];
 }
+function wordRangeNear(text, from, to, map, saved, before) {
+  const lost = (from, to) => /^\s*$/.test(text.slice(from, to));
+  let first = from, last = to;
+  while (first < last && map[first] < 0) first++;
+  while (last > first && map[last - 1] < 0) last--;
+  if (!lost(from, first) || !lost(last, to)) return null;
+  if (first < last) {
+    const range = wordRange(first, last, map, saved.length);
+    return range && {from: range[0], to: range[1], before};
+  }
+  let left = from, right = to;
+  while (left > 0 && map[left - 1] < 0) left--;
+  while (right < text.length && map[right] < 0) right++;
+  const at = left ? map[left - 1] + 1 : 0, next = right < text.length ? map[right] : saved.length;
+  if (!lost(left, from) || !lost(to, right) || !/^\s*$/.test(saved.slice(at, next))) return null;
+  if (before) {
+    const gap = (from, to) => text.slice(from, to).includes('\n') ? text.slice(from, to) : ' ';
+    if (left < from && /\S/.test(saved.slice(at - 1, at)) && /^\S/.test(before)) before = gap(left, from) + before;
+    if (right > to && /\S/.test(saved.slice(at, at + 1)) && /\S$/.test(before)) before += gap(to, right);
+  }
+  return {from: at, to: at, before};
+}
 export function wordReview(source) {
   const {body, record} = readWordSidecar(String(source)), pending = record?.review;
   if (!pending) return {body, base: body, changes: []};
@@ -3644,18 +3670,21 @@ export function finishDocxMarkdown(source, result, options = {}) {
         for (const row of one.edges.values()) for (const key of ['S','E']) if (row[key] > at) row[key] -= Math.min(2, row[key] - at);
       }
     };
-    const place = text => {
+    const place = (text, near = false) => {
       const accepted = clone(acceptedOriginal), rejected = clone(rejectedOriginal);
       emptyParagraphs(accepted, rejected); emptyParagraphs(rejected, accepted);
       if (!text.includes('<u>')) { stripDecorativeLinkUnderline(accepted); stripDecorativeLinkUnderline(rejected); }
       const map = alignedText(accepted.text, text);
       const changes = [];
       for (const row of result.review.changes) {
-        const a = accepted.edges.get(row.id), b = rejected.edges.get(row.id), range = a && wordRange(a.S, a.E, map, text.length);
-        if (!range || !b || b.E < b.S) return null;
-        changes.push({...row, from: range[0], to: range[1], before: rejected.text.slice(b.S, b.E)});
+        const a = accepted.edges.get(row.id), b = rejected.edges.get(row.id);
+        if (!a || !b || b.E < b.S) return null;
+        const before = rejected.text.slice(b.S, b.E), exact = wordRange(a.S, a.E, map, text.length);
+        const at = exact ? {from: exact[0], to: exact[1], before} : near && wordRangeNear(accepted.text, a.S, a.E, map, text, before);
+        if (!at) return null;
+        if (exact || at.from < at.to || at.before) changes.push([{...row, ...at}, b.S]);
       }
-      return changes.sort((a, b) => a.from - b.from || a.to - b.to);
+      return changes.sort(([a, x], [b, y]) => a.from - b.from || a.to - b.to || x - y).map(([row]) => row);
     };
     let changes = place(body);
     if (!changes && typeof result.base === 'string') {
@@ -3668,8 +3697,9 @@ export function finishDocxMarkdown(source, result, options = {}) {
       const scoped = hybrid && place(hybrid);
       if (scoped) { body = hybrid; changes = scoped; if (record.style) record.style.source = body; }
     }
-    if (!changes) return fail('Word revision boundaries could not be preserved.', 'docx_revision_invalid');
-    record.review = {source: body, changes};
+    changes ||= place(body, true);
+    if (changes) record.review = {source: body, changes};
+    else result.warnings?.push('Revision history was removed; current text was retained.');
   }
   return Object.keys(record).length ? writeWordSidecar(body, record) : body;
 }
@@ -3813,7 +3843,8 @@ function restoreWordStyle(currentXml, baselineXml, house) {
   return wordXml(current);
 }
 function wordTemplateProjection(xml, source) {
-  if (readDocumentSettings(source).mainfont || [...documentFontUsage(source).keys()].some(name => name.toLowerCase() === 'geist')) return xml;
+  const settings = readDocumentSettings(source);
+  if (settings.mainfont || settings.defaultfont || [...documentFontUsage(source).keys()].some(name => name.toLowerCase() === 'geist')) return xml;
   return xml.replace(/<w:rFonts\b[^>]*\/>/g, tag =>
     ['ascii','hAnsi','eastAsia','cs'].every(name => tag.includes('w:' + name + '="Geist"')) ? '' : tag);
 }
@@ -3977,13 +4008,14 @@ function trackedWordXml(currentXml, beforeXml, options, review, source, projectS
     return ' w:id="' + id++ + '" w:author="' + escape(author) + '"' + (date ? ' w:date="' + escape(date) + '"' : '');
   };
   const revision = (kind, value, start, end) => value ? '<w:' + kind + attributes(start, end) + '>' + value + '</w:' + kind + '>' : '';
+  const seat = node => JSON.stringify([wordText(node), context(node)]), aSeats = a.map(seat), bSeats = b.map(seat);
   const pairs = []; let ai = 0, bi = 0;
   while (ai < a.length || bi < b.length) {
-    if (ai < a.length && bi < b.length && wordText(a[ai]) === wordText(b[bi])) { pairs.push([ai++, bi++]); continue; }
+    if (ai < a.length && bi < b.length && aSeats[ai] === bSeats[bi]) { pairs.push([ai++, bi++]); continue; }
     let anchor = null;
     for (let span = 1; span <= 32 && !anchor; span++) for (let x = 0; x <= span && !anchor; x++) {
       const y = span - x;
-      if (ai + x < a.length && bi + y < b.length && wordText(a[ai + x]) === wordText(b[bi + y])) anchor = [ai + x, bi + y];
+      if (ai + x < a.length && bi + y < b.length && aSeats[ai + x] === bSeats[bi + y]) anchor = [ai + x, bi + y];
     }
     const [ae, be] = anchor || [a.length, b.length];
     while (ai < ae || bi < be) pairs.push([ai < ae ? ai++ : null, bi < be ? bi++ : null]);
@@ -4287,7 +4319,7 @@ function commentProjection(blocks) {
 function alignedText(a, b) {
   const kept = new Int32Array(a.length).fill(-1), split = text => {
     const parts = []; let at = 0;
-    for (const part of text.split(/[\u2029\n]/)) { parts.push({part, at}); at += part.length + 1; }
+    for (const part of text.split(/[\u2029\n]/)) { parts.push({part, words: part.replace(/[ \t\u00a0]+/g, ' ').trim(), at}); at += part.length + 1; }
     return parts;
   };
   const pa = split(a), pb = split(b);
@@ -4298,15 +4330,22 @@ function alignedText(a, b) {
     while (tail < x.length - head && tail < y.length - head && x[x.length - 1 - tail] === y[y.length - 1 - tail]) { tail++; kept[to - tail] = end - tail; }
     for (const [i, j] of editPairs(x.slice(head, x.length - tail), y.slice(head, y.length - tail), 512)) kept[from + head + i] = start + head + j;
   };
+  const anchor = key => {
+    for (let span = 1; span <= 32; span++) for (let p = 0; p <= span; p++) {
+      const q = span - p;
+      if (i + p < pa.length && j + q < pb.length && pa[i + p][key] && pa[i + p][key] === pb[j + q][key]) return [i + p, j + q];
+    }
+    return null;
+  };
+  const blanks = (rows, at) => { let end = at + 1; while (end < rows.length && !rows[end].part) end++; return end - at; };
   let i = 0, j = 0;
   while (i < pa.length || j < pb.length) {
-    if (i < pa.length && j < pb.length && pa[i].part === pb[j].part) { pair(pa[i].at, pa[i].at + pa[i].part.length + 1, pb[j].at, pb[j].at + pb[j].part.length + 1); i++; j++; continue; }
-    let next = null;
-    for (let span = 1; span <= 32 && !next; span++) for (let p = 0; p <= span && !next; p++) {
-      const q = span - p;
-      if (i + p < pa.length && j + q < pb.length && pa[i + p].part && pa[i + p].part === pb[j + q].part) next = [i + p, j + q];
+    const line = i < pa.length && j < pb.length, exact = line && pa[i].part === pb[j].part;
+    let next = exact ? null : anchor('part');
+    if (exact || !next && line && pa[i].words === pb[j].words && blanks(pa, i) === blanks(pb, j)) {
+      pair(pa[i].at, pa[i].at + pa[i].part.length + 1, pb[j].at, pb[j].at + pb[j].part.length + 1); i++; j++; continue;
     }
-    next ||= [pa.length, pb.length];
+    next ||= anchor('words') || [pa.length, pb.length];
     pair(pa[i]?.at ?? a.length, next[0] < pa.length ? pa[next[0]].at : a.length, pb[j]?.at ?? b.length, next[1] < pb.length ? pb[next[1]].at : b.length);
     [i, j] = next;
   }
@@ -5424,11 +5463,15 @@ function referenceSpacing(settings) {
     heading: [nativeDocumentSpacing(settings, 'h1').before, nativeDocumentSpacing(settings, 'h1').after]};
 }
 
+function wordBodyFace(settings) {
+  return (settings?.mainfont || settings?.defaultfont || settings?.sansfont)?.word;
+}
+
 function documentDefaultsXml(settings, hyphens) {
   if (!settings && !hyphens) return '';
   const type = referenceType(settings), half = integer(Math.max(1, Math.round(type.body * 2)));
   const run = [];
-  const family = settings?.mainfont?.word || settings?.sansfont?.word || 'Geist';
+  const family = wordBodyFace(settings) || 'Geist';
   if (family) run.push(fontFamilyXml(family));
   run.push('<w:sz w:val="' + half + '"/><w:szCs w:val="' + half + '"/>');
   if (languageTag(settings?.lang)) run.push('<w:lang w:val="' + documentLanguage(settings) + '"/>');
@@ -5475,7 +5518,7 @@ function corePropertiesXml(settings) {
 
 export function writeDocx(input, options = {}) { return buildDocx(input, options); }
 
-async function buildDocx(input, {convertImage, rewriteDocument, canonical, comparison, bom = false, work, wordLayout = false} = {}, native = false, finalParts = false) {
+async function buildDocx(input, {convertImage, rewriteDocument, canonical, comparison, bom = false, work, wordLayout = false, houseFonts = []} = {}, native = false, finalParts = false) {
   check(work);
   const carriedWord = typeof canonical === 'string' ? readWordSidecar(canonical) : null;
   if (carriedWord?.record?.style) admitWordStyle(carriedWord.record.style);
@@ -5498,7 +5541,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
     ({id, resolved: thread.resolved, messages: thread.messages, attached: false})) : []);
   const authored = typeof canonical === 'string' ? readDocumentSettings(canonical) : null;
   const settings = wordLayout ? wordDocumentSettings(authored) : authored;
-  const fonts = await writeDocxFonts(canonical, {check: () => check(work)});
+  const fonts = await writeDocxFonts(canonical, {check: () => check(work), house: houseFonts});
   const authoredFamilies = new Set(fonts.map(font => font.family.toLowerCase()));
   const baseFamilies = new Map();
   const deferBaseFontObfuscation = !!(work && typeof globalThis._rapierExportWorkerCall === 'function' && !native && !finalParts && !carriedWord?.record?.style && !comparison && !(typeof canonical === 'string' && wordReview(canonical).changes.length));
@@ -5522,7 +5565,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
   const codeLanguages = new Map();
   const bodyPointSize = referenceType(settings).body;
   const emPoints = Math.max(1, Math.round(bodyPointSize * 2)) / 2;
-  const bodyFace = settings?.mainfont?.word || settings?.sansfont?.word || 'Geist';
+  const bodyFace = wordBodyFace(settings) || 'Geist';
   const lineTwips = integer(Math.max(1, Math.round(referenceType(settings).line * 20)));
   const blockSpace = referenceSpacing(settings);
   const page = wordPage(settings), contentWidth = page.width - page.margins.left - page.margins.right;
@@ -5786,7 +5829,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
     const [letter, rest] = splitTextRuns(runs, initial.end), type = referenceType(settings);
     const halfPoints = block.initialHalfPoints || Math.min(3276, Math.max(1, Math.round(((block.layout.lines - 1) * type.line / .7 + type.body) * 2)));
     const enlarged = letter.map(run => run.type === 'text' ? {...run, smallCaps: false, halfPoints,
-      family: block.initialFont || run.family || settings?.mainfont?.word || settings?.sansfont?.word || null} : run);
+      family: block.initialFont || run.family || wordBodyFace(settings) || null} : run);
     const initialInner = await emitRuns(enlarged, targets, availableWidth, runDefaults);
     return {...paragraph(prefix + await emitRuns(rest, targets, availableWidth, runDefaults), props),
       initial: {inner: initialInner, props: {frame: block.layout.lines, ind: props.ind, direction: props.direction}}};
@@ -6242,7 +6285,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
   }
   await tick();
   const sectPr = sectionPropertiesXml(settings, footerId, headerId);
-  const documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+  let documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
     '<w:document xmlns:w="' + NS.w[0] + '" xmlns:r="' + NS.r[0] + '" xmlns:a="' + NS.a[0] +
     '" xmlns:wp="' + NS.wp[0] + '" xmlns:pic="' + NS.pic[0] + '">\n<w:body>' +
     bodyXml + sectPr + '</w:body></w:document>';
@@ -6269,7 +6312,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       '<w:rPr><w:b/></w:rPr></w:style>' : '') +
     (tableStyle ? '<w:style w:type="table" w:customStyle="1" w:styleId="RapierTable"><w:name w:val="Rapier table"/>' +
       '<w:rPr><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr></w:style>' : '');
-  const stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles xmlns:w="' + NS.w[0] + '">' +
+  let stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles xmlns:w="' + NS.w[0] + '">' +
     documentDefaultsXml(settings, hyphenation) +
     '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>' +
     (settings && !languageTag(settings.lang) ? '<w:rPr><w:lang w:val="' + documentLanguage(settings) + '"/></w:rPr>' : '') + '</w:style>' + emphasisStyles + headingStyles +
@@ -6292,16 +6335,23 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
   const overrideXml = ([ilvl, start]) => '<w:lvlOverride w:ilvl="' + ilvl + '"><w:startOverride w:val="' + start + '"/></w:lvlOverride>';
   const nums = numbering.nums.map(row => '<w:num w:numId="' + row.id + '"><w:abstractNumId w:val="' + row.abstract + '"/>' +
     [...row.starts].sort((a, b) => a[0] - b[0]).map(overrideXml).join('') + '</w:num>').join('');
-  const numberingXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:numbering xmlns:w="' + NS.w[0] + '">' +
+  let numberingXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:numbering xmlns:w="' + NS.w[0] + '">' +
     abstracts + nums + '</w:numbering>';
 
   const notesXml = kind => noteXml[kind].length ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:' + kind + 's xmlns:w="' + NS.w[0] +
     '" xmlns:r="' + NS.r[0] + '" xmlns:a="' + NS.a[0] + '" xmlns:wp="' + NS.wp[0] + '" xmlns:pic="' + NS.pic[0] + '">' +
     noteXml[kind].join('') + '</w:' + kind + 's>' : null;
-  const footnoteXml = notesXml('footnote'), endnoteXml = notesXml('endnote');
-  const commentsXml = commentXml.length ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:comments xmlns:w="' + NS.w[0] +
+  let footnoteXml = notesXml('footnote'), endnoteXml = notesXml('endnote');
+  let commentsXml = commentXml.length ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:comments xmlns:w="' + NS.w[0] +
     '" xmlns:r="' + NS.r[0] + '" xmlns:a="' + NS.a[0] + '" xmlns:wp="' + NS.wp[0] + '" xmlns:pic="' + NS.pic[0] +
     '" xmlns:w14="' + NS.w14[0] + '" xmlns:mc="' + NS.mc[0] + '" mc:Ignorable="w14">' + commentXml.join('') + '</w:comments>' : null;
+  const renamed = fonts.filter(font => font.shown);
+  if (renamed.length) {
+    const rename = xml => xml && renamed.reduce((out, font) => out.split('="' + font.family + '"').join('="' + escape(font.shown) + '"'), xml);
+    [documentXml, stylesXml, numberingXml, footnoteXml, endnoteXml, headerXml, commentsXml] =
+      [documentXml, stylesXml, numberingXml, footnoteXml, endnoteXml, headerXml, commentsXml].map(rename);
+    for (const font of renamed) font.family = font.shown;
+  }
   const commentsExtendedXml = commentsXml ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w15:commentsEx xmlns:w15="' +
     NS.w15[0] + '">' + commentExXml.join('') + '</w15:commentsEx>' : null;
 

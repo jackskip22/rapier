@@ -3,11 +3,11 @@ import * as M from './model.mjs';
 import * as H from './history.mjs';
 import {buildSearchIndex, search, confirmSearch} from './search.mjs';
 import {sha256} from '../kit/ledger/hash.mjs';
-import {enforceWill, minimalSplice} from '../agent/kernel.mjs';
+import {enforceWill, signedRefusal, lawReason, minimalSplice} from '../agent/kernel.mjs';
 
 const decode = bytes => bytes == null ? null : new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
 const fail = code => Object.assign(new Error(code), {code, notesMutationStarted: false});
-const refusal = error => ({refused: error?.name === 'AbortError' ? 'cancelled' : error?.code === 'notes_document_law' ? 'document_law' :
+const refusal = error => ({refused: error?.name === 'AbortError' ? 'cancelled' : /^notes_(?:document_law|document_signed|signature_person_only)$/.test(error?.code) ? error.code.slice(6) :
 	String(error?.code || '').startsWith('notes_') ? error.code : error?.code === 'changed' ? 'notes_changed' : 'notes_folder_unreadable'});
 const canonicalOf = ({author, transport, principal, requestId, turn_id, label}, operation) => ({author, transport, principal,
 	requestId, turn_id, ...(label !== undefined ? {label} : {}), ...(operation ? {operation} : {})});
@@ -40,7 +40,8 @@ export function createNotesAgentHost({folder, store = folder?.store, refs = new 
 	};
 	const authorAvailable = request => request.author?.kind === 'agent' && typeof request.author.id === 'string' && request.author.id;
 	const sourceGuard = (before, after, metadata) => {
-		if (enforceWill(before, after, [minimalSplice(before, after)], {docKind: metadata?.docKind || 'markdown'})) throw fail('notes_document_law');
+		const law = enforceWill(before, after, [minimalSplice(before, after)], {docKind: metadata?.docKind || 'markdown'});
+		if (law) throw fail('notes_' + lawReason(law));
 	};
 	const historyOf = async (entry, request) => {
 		const manifest = H.parseManifest(await store.read('history/' + H.manifestName(entry.id)), {noteId: entry.id, now: Date.now()});
@@ -107,6 +108,7 @@ export function createNotesAgentHost({folder, store = folder?.store, refs = new 
 					const agent = M.cleanAgent({by, at: Date.now()}); if (!agent) return {refused: 'notes_write_invalid'};
 					const body = title && !/^#\s/.test(text) ? '# ' + title + '\n\n' + text : text;
 					const key = request.requestId ? sha256(JSON.stringify([request.principal || '', request.transport || 'platform', request.requestId])) : undefined;
+					const law = signedRefusal('', body); if (law) return {refused: lawReason(law)};
 					submitted = true; saved = await folder.create(body, title, {agent}, key, options);
 				}
 				return {file: saved.file, note_ref: refFor(saved.file, saved.index), applied: true, original_changed: !!selected && !saved.unchanged,

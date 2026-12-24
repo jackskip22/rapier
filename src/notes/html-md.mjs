@@ -330,7 +330,8 @@ function colored(node) {
 	const typed = typography.parseStyle(attrText(node, 'style'));
 	if (!hex && !light && !Object.keys(typed).length) return null;
 	const words = light ? highlighted(node, inlineText(node.children || []), light) : inlineText(node.children || []);
-	return typography.wrap({...typed, ...(hex ? {color: hex} : {})}, words);
+	const style = {...typed, ...(hex ? {color: hex} : {})};
+	return words.split(/((?:^(?:[^\S\n]*\n)+)|[ \t]*\n[ \t]*\n(?:[^\S\n]*\n)*)/).map((piece, at) => at % 2 ? piece : typography.wrap(style, piece)).join('');
 }
 function inlineText(children) {
 	let out = '';

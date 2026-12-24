@@ -273,7 +273,12 @@ async function _rapierConvertPortableHtmlToDocx(prepared) {
 	if (!globalThis.RapierDocxImport && typeof RapierParts !== 'undefined') await RapierParts.need('word');
 	const docx = globalThis.RapierDocxImport;
 	const marked = prepared.willMarkers && prepared.willMarkers.length;
-	const packed = await docx.writeDocx(prepared.blocks, {convertImage: _rapierDocxRasterImage, canonical: prepared.canonical, bom: prepared.bom, work: prepared.work, wordLayout: prepared.wordLayout,
+	let houseFonts = [];
+	if (/851 gothic cut|m plus u/i.test(prepared.canonical || '')) {
+		if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
+		houseFonts = await globalThis.RapierExportFonts.houseWordFonts(prepared.canonical, {subset: (bytes, characters) => globalThis.RapierFontSubsetPlugin.subset(bytes, characters)});
+	}
+	const packed = await docx.writeDocx(prepared.blocks, {houseFonts, convertImage: _rapierDocxRasterImage, canonical: prepared.canonical, bom: prepared.bom, work: prepared.work, wordLayout: prepared.wordLayout,
 		comparison: prepared.comparison,
 		...(marked ? {rewriteDocument: xml => _rapierCarryWillMarkersXml(xml, prepared.willMarkers, prepared.willSentinel)} : {})});
 	return new Blob([packed], {type: RAPIER_DOCX_MIME});

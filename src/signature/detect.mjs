@@ -69,7 +69,7 @@ export function detectMarkdownSignatures(source) {
 	const lines = [];
 	let offset = 0;
 	for (const rawLine of body.split(/\n/)) {
-		const content = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+		const content = (rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine).replace(/\\_/g, '__');
 		const eolLen = rawLine.endsWith('\r') ? 2 : 1;
 		const end = Math.min(body.length, offset + content.length);
 		lines.push({index: lines.length, text: content, start: offset, end, nextLineStart: Math.min(body.length, offset + content.length + eolLen)});
@@ -574,6 +574,44 @@ export function detectPdfPageTextFields(primitives, pageIndex = 0, startIndex = 
 		});
 	}
 	return fields;
+}
+
+const BLANK = /_{3}|\.{5}/;
+export const printedMarks = primitives => [...(primitives?.textLines || []).flatMap(line => line.runs.map(run => ({...run, blank: BLANK.test(line.text)}))),
+	...(primitives?.lines || []).map(line => ({...line, rule: true, blank: primitives.textLines.some(({runs}) => runs.some(run =>
+		run.x + run.width < line.x + 8 && line.y - run.baselineY > -2 && line.y - run.baselineY < 5))}))];
+
+export function namePlaces(box, taken, pageHeight, pageWidth = 0) {
+	const left = box.x + 2, right = left + Math.max(box.width, 180) - 4, bottom = box.y + box.height;
+	const ink = taken.map(item => { const over = !item.str ? 0 : item.height * (/^[_.\s]+$/.test(item.str) ? 0.7 : 0.1); return {...item, y: item.y + over, height: item.height - over}; });
+	const within = (from, to, x1, x2) => ink.filter(item => item.x < x2 && item.x + item.width > x1 && item.y < to && item.y + item.height > from);
+	const inTheWay = (from, to) => within(from, to, left, right).filter(item => !item.rule);
+	const others = item => !item.str || item.blank || BLANK.test(item.str), round = number => Math.round(number * 10) / 10;
+	return [1, 2, 3].map(lines => {
+		const tall = lines * 10, onTheirs = ink.some(item => item.rule && item.blank && item.x < right && item.x + item.width > left && item.y > bottom + 1 && item.y < bottom + 9 + tall);
+		for (let offset = 1; !onTheirs && offset <= 44 && bottom + offset + tall < pageHeight - 4;) {
+			const top = bottom + offset + 1, [item] = inTheWay(top, top + tall);
+			if (offset > 1 && within(bottom + 1, top + tall, left, right).some(others)) break;
+			if (!item) return round(offset);
+			offset = item.y + item.height - bottom + 0.5;
+		}
+		const onLine = x => {
+			const own = item => item.y + item.height > bottom - 6 && (item.rule || item.x < x && /^[^_.]*(_{3,}|\.{5,})\s*$/.test(item.str || ''));
+			for (let rows = 1; rows <= lines * 2; rows++) {
+				const room = Math.min(pageWidth - 24, ...within(bottom - 3 - rows * 10, bottom - 3, x, Infinity).filter(item => !own(item)).map(item => item.x - 6)) - x;
+				if (rows * room >= lines * 190) return [round(x - box.x), round(Math.min(room, lines * 190))];
+			}
+			return null;
+		};
+		const beside = onLine(box.x + box.width + 6);
+		if (beside) return beside;
+		if (box.y - tall - 2 > 4 && !inTheWay(box.y - tall - 1, box.y).length && !within(box.y - tall - 12, bottom, left, right).some(item => others(item) && item.y + item.height < bottom - 6)) return -(box.height + tall + 2);
+		const line = onLine(box.x);
+		if (line) return line;
+		if (!within(box.y - 12, box.y + tall, left, right).length) return -box.height;
+		for (let up = tall + 5; up <= box.height; up += 1) if (!inTheWay(bottom - up + 1, bottom - up + 1 + tall).length) return -up;
+		return -(tall + 5);
+	});
 }
 
 export function detectPdfPageSignatureBoxes(primitives, pageIndex = 0, startIndex = 1) {

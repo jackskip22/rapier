@@ -484,7 +484,7 @@ async function _rapierNormaliseRaster(file, profile = 'jxl', transform = null, o
             if (decoded?.nodeName === 'CANVAS' && !resized) { canvas = decoded; decoded = null; }
             else { canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height; }
             globalThis.RapierDamagedPicture.checkCanvas();
-            const context = canvas.getContext('2d', {alpha: !!transform || mime !== 'image/jpeg'});
+            const context = canvas.getContext('2d', {alpha: !!transform || mime !== 'image/jpeg', willReadFrequently: true});
             if (!context) throw new Error('Image conversion is unavailable.');
             if (decoded) {
                 if (resized) { context.imageSmoothingEnabled = true; context.imageSmoothingQuality = 'high'; }
@@ -529,6 +529,21 @@ async function _rapierNormaliseRaster(file, profile = 'jxl', transform = null, o
     } finally {
         popup?.end(); supplied.signal?.removeEventListener('abort', abort);
     }
+}
+
+async function _rapierRasterAsIs(read, error) {
+    if (read.converted || error?.name === 'AbortError' || error?.code === 'IMAGE_DAMAGED') return null;
+    try {
+        let bytes = read.bytes;
+        if (RapierPreferences.read('jxlRemoveLocation') === true) {
+            if (!await _rapierPartReady('jxl')) return null;
+            try { bytes = globalThis.RapierJxlConvert.withoutLocation(bytes)?.bytes || bytes; }
+            catch (cannot) { console.warn('[rapier] the location could not be taken out', cannot); }
+        }
+        const asset = await globalThis.RapierImageAssets.createAsset(bytes, null, {title: ''});
+        console.warn('[rapier] the picture is kept as it is', error);
+        return {asset, reference: asset.label, dataUrl: asset.url, bytes: asset.byteLength, width: asset.width, height: asset.height};
+    } catch (_) { return null; }
 }
 
 function _rapierImageDescription(file, target) {
@@ -589,7 +604,8 @@ async function _rapierPasteRasterImage(file, target = {}) {
     const nativeIntake = window.RapierPlatform?.environment?.native === true && Number.isSafeInteger(Number(target.nativeIntake?.nativeIntakeId)) &&
         Number(target.nativeIntake?.nativeIntakeId) > 0 ? target.nativeIntake : null;
     const keepHere = !nativeIntake && !_rapierEmbed.active && !_rapierNotesOwnTheDocument() && window.RapierPlatform?.recovery?.ownsStore !== true;
-    let nativeRetired = false;
+    const keepInNote = !nativeIntake && !_rapierEmbed.active && !captured.replaceImage && _rapierNotesOwnTheDocument();
+    let nativeRetired = false, inNote = null, inNoteReference = '';
     let keeping = null;
     const keepOriginal = (convertedAsset = null) => {
         if (!keepHere) return Promise.resolve(null);
@@ -608,6 +624,12 @@ async function _rapierPasteRasterImage(file, target = {}) {
         return keeping;
     };
     const retireOriginal = async (discard = false) => {
+        if (inNote) {
+            const name = inNote; inNote = null;
+            if (discard) await _rapierNotesOriginals.drop(name);
+            else _rapierNotesOriginals.place(name, inNoteReference);
+            return;
+        }
         const record = nativeIntake ? null : await keeping?.catch(() => null);
         if (nativeIntake ? nativeRetired : !record) return;
         const fresh = () => discard ? holds() : _rapierMutationStampSharesDocument(stamp);
@@ -681,15 +703,24 @@ async function _rapierPasteRasterImage(file, target = {}) {
             processing.signal?.throwIfAborted();
             processing.signal?.addEventListener('abort', abort, {once: true});
             try {
+                if (keepInNote && !inNote) inNote = await _rapierNotesOriginals.keep(file, {alt: String(values[0] || '').trim(), original: !!values[1], fit: values[2] === 'fit',
+                    after: rapier.document.blocks.find(block => block.id === captured.afterId)?.raw || ''}).catch(() => null);
+                processing.signal?.throwIfAborted();
                 const normalized = await prepareChoice(values[1] ? 'original' : _rapierDefaultImageProfile(), values[2], processing.progress);
                 processing.signal?.throwIfAborted();
                 return await globalThis.RapierEmbeddedImages.prepare(normalized, processing);
+            } catch (error) {
+                const asIs = keepInNote && !processing.signal?.aborted && holds() ? await _rapierRasterAsIs(read.value, error) : null;
+                if (asIs) return globalThis.RapierEmbeddedImages.prepare(asIs, processing);
+                if (inNote) await retireOriginal(true);
+                throw error;
             } finally { processing.signal?.removeEventListener('abort', abort); }
         },
         async onOk(values, normalized) {
+            inNoteReference = normalized.reference;
             _rapierSettleInput();
             if (!holds() || _rapierUserMutationBlocked()) {
-                if (nativeIntake?.purpose === 'clipboard') await retireOriginal(true);
+                if (nativeIntake?.purpose === 'clipboard' || inNote) await retireOriginal(true);
                 if (typeof target.deliver === 'function') target.deliver(null);
                 return;
             }

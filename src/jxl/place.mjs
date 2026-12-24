@@ -10,11 +10,16 @@ export function placeNames() {
 		return /^(?:geo|georss)$/i.test(prefix) || POSITION.test(own) || NAMED.test(own) || own === 'State' || LOCATION.test(own) && !OTHER_LOCATION.test(own);
 	};
 	const spots = text => {
-		const TAG = /<!--[^]*?-->|<!\[CDATA\[[^]*?\]\]>|<\?[^]*?\?>|<(\/?)([^\s<>/="']+)((?:[^"'<>]|"[^"]*"|'[^']*')*)>/g;
-		const out = [];
+		const TAG = /<!--|<!\[CDATA\[|<\?|<(\/?)([^\s<>/="']+)(?=[\s<>/="'])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/g;
+		const ENDS = {'<!--': '-->', '<![CDATA[': ']]>', '<?': '?>'}, out = [];
 		let open = null;
-		for (const {0: tag, 1: closing, 2: name, 3: rest, index} of text.matchAll(TAG)) {
-			if (!name) continue;
+		for (let found; (found = TAG.exec(text));) {
+			const {0: tag, 1: closing, 2: name, 3: rest, index} = found;
+			if (!name) {
+				const end = ENDS[tag] ? text.indexOf(ENDS[tag], TAG.lastIndex) : -1;
+				if (end < 0) ENDS[tag] = ''; else TAG.lastIndex = end + ENDS[tag].length;
+				continue;
+			}
 			const empty = rest.endsWith('/');
 			if (open) {
 				if (name !== open.name || !closing && empty) continue;
@@ -25,8 +30,8 @@ export function placeNames() {
 				if (empty) out.push([index, index + tag.length]); else open = {name, from: index, depth: 1};
 			} else {
 				const start = index + 1 + name.length;
-				for (const pair of rest.matchAll(/([^\s=/"']+)\s*=\s*(?:"[^"]*"|'[^']*')/g))
-					if (isPlace(pair[1])) out.push([start + pair.index, start + pair.index + pair[0].length]);
+				for (const pair of rest.matchAll(/([^\s=/"']+)(?:\s*=\s*("[^"]*"|'[^']*'))?/g))
+					if (pair[2] && isPlace(pair[1])) out.push([start + pair.index, start + pair.index + pair[0].length]);
 			}
 		}
 		if (open) out.push([open.from, text.length]);
@@ -128,34 +133,36 @@ function cleanPhotoshop(bytes) {
 	return removed;
 }
 
+const within = left => length => (left -= length) >= 0;
 const zero = bytes => { const told = bytes.some(value => value > 0x20 && value !== 0x2D && value !== 0xFF); if (told) bytes.fill(0); return told; };
 const PANASONIC_PLACES = [0x67, 0x69, 0x6B, 0x6D, 0x6F, 0x80];
 function cleanMaker(note, base, at) {
-	const maker = text(note, 0, 10), skip = maker.startsWith('Panasonic') ? 12 : maker.startsWith('LEICA\0\0\0') ? 8 : 0;
+	const fits = within((base ?? note).length), maker = text(note, 0, 10), skip = maker.startsWith('Panasonic') ? 12 : maker.startsWith('LEICA\0\0\0') ? 8 : 0;
 	let removed = false;
 	if (skip && base) {
 		for (const {tag, length, value} of tiff(base).entries(at + skip))
-			if (PANASONIC_PLACES.includes(tag) && length > 4 && value + length <= base.length && zero(base.subarray(value, value + length))) removed = true;
+			if (PANASONIC_PLACES.includes(tag) && length > 4 && value + length <= base.length && fits(length) && zero(base.subarray(value, value + length))) removed = true;
 	} else if (maker.startsWith('Nikon\0\x02')) {
 		const own = note.subarray(10), read = tiff(own);
 		for (const {tag, length, value} of read?.entries(read.first) ?? [])
-			if (tag === 0x39 && length > 9 && value + length <= own.length && zero(own.subarray(value + 5, value + length))) removed = true;
+			if (tag === 0x39 && length > 9 && value + length <= own.length && fits(length) && zero(own.subarray(value + 5, value + length))) removed = true;
 	}
 	return removed;
 }
 
 export const cleanTag = (tag, value, base, at) => tag === 0x02BC ? cleanXmp(value) : tag === 0x83BB ? cleanIptc(value)
 	: tag === 0x8649 ? cleanPhotoshop(value) : tag === 0x927C && cleanMaker(value, base, at);
+const PLACE_TAGS = [0x02BC, 0x83BB, 0x8649, 0x927C];
 export const MAP_TAGS = [0x830E, 0x8480, 0x8482, 0x85D8, 0x87AF, 0x87B0, 0x87B1];
 
-export function cleanExif(bytes) {
-	const read = tiff(bytes), seen = new Set();
+function cleanExif(bytes) {
+	const read = tiff(bytes), seen = new Set(), fits = within(bytes.length), listed = within(2 * bytes.length), queue = [];
 	let removed = false;
 	const emptied = at => {
 		const entries = read.entries(at);
 		if (!entries.length) return;
 		for (const {entry, length, value} of entries) {
-			if (length > 4 && value + length <= bytes.length) bytes.fill(0, value, value + length);
+			if (length > 4 && value + length <= bytes.length && fits(length)) bytes.fill(0, value, value + length);
 			bytes.fill(0, entry, entry + 12);
 		}
 		bytes.fill(0, at, at + 2);
@@ -163,21 +170,22 @@ export function cleanExif(bytes) {
 		if (next + 4 <= bytes.length) bytes.fill(0, next, next + 4);
 		removed = true;
 	};
-	const walk = at => {
-		if (!at || seen.has(at) || at + 2 > bytes.length) return;
+	const once = (value, length) => !seen.has(value) && !!seen.add(value) && fits(length);
+	if (read) queue.push(read.first);
+	for (const at of queue) {
+		if (!at || seen.has(at) || at + 2 > bytes.length || !listed(2 + 12 * Math.min(read.u16(at), (bytes.length - at) / 12))) continue;
 		seen.add(at);
 		const next = read.next(at);
 		for (const {tag, length, value} of read.entries(at)) {
 			if (value + 4 > bytes.length) continue;
 			if (tag === 0x8825) emptied(read.u32(value));
-			else if (tag === 0x8769 || tag === 0x014A) for (let n = 0; n < Math.max(4, length) && value + n + 4 <= bytes.length; n += 4) walk(read.u32(value + n));
+			else if (tag === 0x8769 || tag === 0x014A) { if (length <= 4 || once(value, length)) for (let n = 0; n < Math.max(4, length) && value + n + 4 <= bytes.length; n += 4) queue.push(read.u32(value + n)); }
 			else if (value + length > bytes.length) continue;
-			else if (MAP_TAGS.includes(tag)) { if (zero(bytes.subarray(value, value + length))) removed = true; }
-			else if (cleanTag(tag, bytes.subarray(value, value + length), bytes, value)) removed = true;
+			else if (MAP_TAGS.includes(tag)) { if (once(value, length) && zero(bytes.subarray(value, value + length))) removed = true; }
+			else if (PLACE_TAGS.includes(tag) && once(value, length) && cleanTag(tag, bytes.subarray(value, value + length), bytes, value)) removed = true;
 		}
-		walk(next);
-	};
-	if (read) walk(read.first);
+		queue.push(next);
+	}
 	return removed;
 }
 
@@ -198,8 +206,9 @@ function cleanUnknown(bytes) {
 	return {removed, clean: !tells(bytes)};
 }
 
-export function cleanFilm(bytes, from = 0, to = bytes.length) {
+export function cleanFilm(bytes, from = 0, to = bytes.length, depth = 0) {
 	let removed = false, names = [];
+	if (depth > 16) return false;
 	const free = box => { bytes.set([0x66, 0x72, 0x65, 0x65], box.at + 4); bytes.fill(0, box.from, box.to); removed = true; };
 	for (const box of boxes(bytes, from, to)) {
 		const {type} = box, body = bytes.subarray(box.from, box.to);
@@ -210,8 +219,8 @@ export function cleanFilm(bytes, from = 0, to = bytes.length) {
 		else if (type === 'ilst') for (const item of boxes(bytes, box.from, box.to)) {
 			if (item.type === '\xA9xyz' || isPlace(names[big32(bytes, item.at + 4) - 1] ?? '')) free(item);
 		}
-		else if (type === 'meta') { if (cleanFilm(bytes, box.from + (text(bytes, box.from + 4, 4) === 'hdlr' ? 0 : 4), box.to)) removed = true; }
-		else if (/^(?:moov|udta|trak|mdia)$/.test(type) && cleanFilm(bytes, box.from, box.to)) removed = true;
+		else if (type === 'meta') { if (cleanFilm(bytes, box.from + (text(bytes, box.from + 4, 4) === 'hdlr' ? 0 : 4), box.to, depth + 1)) removed = true; }
+		else if (/^(?:moov|udta|trak|mdia)$/.test(type) && cleanFilm(bytes, box.from, box.to, depth + 1)) removed = true;
 	}
 	return removed;
 }
@@ -224,7 +233,8 @@ function cleanSamsung(bytes) {
 		if (bytes[at + 1] !== 0x45 || bytes[at + 2] !== 0x46 || bytes[at + 3] !== 0x48) continue;
 		const close = at + 12 + 12 * little(at + 8);
 		if (close + 8 > bytes.length || little(close) !== close - at || text(bytes, close + 4, 4) !== 'SEFT') continue;
-		for (let row = at + 12; row < close; row += 12) {
+		const fits = within(at);
+		for (let row = at + 12; row < close && fits(little(row + 8)); row += 12) {
 			const start = at - little(row + 4), end = start + little(row + 8), value = start + 8 + little(start + 4);
 			if ((bytes[row + 2] | bytes[row + 3] << 8) === MCC && start >= 0 && value < end && end <= at && zero(bytes.subarray(value, end))) removed = true;
 		}
@@ -237,15 +247,18 @@ const EXIF = 'Exif\0\0', XMP = 'http://ns.adobe.com/xap/1.0/\0', MORE_XMP = 'htt
 const PHOTOSHOP = 'Photoshop 3.0\0';
 function segments(bytes) {
 	const out = [];
+	let around = [];
 	for (let at = bytes.indexOf(0xFF); at >= 0 && at + 10 <= bytes.length; at = bytes.indexOf(0xFF, at + 1)) {
 		const marker = bytes[at + 1];
 		if (marker !== 0xE1 && marker !== 0xEB && marker !== 0xED) continue;
-		const start = at + 4, end = at + 2 + big16(bytes, at + 2), is = head => text(bytes, start, head.length) === head;
+		const start = at + 4, end = at + 2 + big16(bytes, at + 2), is = head => { let n = 0; while (n < head.length && bytes[start + n] === head.charCodeAt(n)) n++; return n === head.length; };
 		if (end > bytes.length || end < at + 10) continue;
 		const [kind, head] = marker === 0xED ? is(PHOTOSHOP) ? ['photoshop', PHOTOSHOP.length] : []
 			: marker === 0xEB ? is('JP') ? ['jumbf', 8] : []
 			: is(EXIF) ? ['exif', EXIF.length] : is(XMP) ? ['xmp', XMP.length] : is(MORE_XMP) ? ['more', MORE_XMP.length + 40] : [];
-		if (kind && start + head <= end) out.push({kind, at, start: start + head, end});
+		if (!kind || start + head > end) continue;
+		around = around.filter(to => to > at);
+		if (around.length < 3 && around.push(end)) out.push({kind, at, start: start + head, end});
 	}
 	return out;
 }
@@ -275,38 +288,65 @@ function cleanJpeg(bytes) {
 	for (const parts of more.values()) if (together(bytes, parts.sort((a, b) => a.offset - b.offset), cleanXmp)) removed = true;
 	for (const {kind, parts} of runs)
 		if (together(bytes, parts, kind === 'photoshop' ? cleanPhotoshop : whole => tells(whole) && !!whole.fill(0))) removed = true;
-	for (let at = bytes.indexOf(0x66); at >= 0; at = bytes.indexOf(0x66, at + 1))
-		if (at >= 4 && bytes[at + 1] === 0x74 && bytes[at + 2] === 0x79 && bytes[at + 3] === 0x70 && big32(bytes, at - 4) >= 8 && big32(bytes, at - 4) <= 256 && cleanFilm(bytes, at - 4)) removed = true;
+	for (let at = bytes.indexOf(0x66); at >= 0; at = bytes.indexOf(0x66, at + 1)) {
+		if (at < 4 || text(bytes, at, 4) !== 'ftyp' || big32(bytes, at - 4) < 8 || big32(bytes, at - 4) > 256) continue;
+		let end = at + 1;
+		for (const box of boxes(bytes, at - 4)) end = box.to;
+		if (cleanFilm(bytes, at - 4, end)) removed = true;
+		at = Math.max(at, end - 1);
+	}
 	return cleanSamsung(bytes) || removed;
 }
 
 const cleaned = (bytes, cleaner) => { const out = new Uint8Array(bytes), removed = cleaner(out); return {bytes: removed ? out : bytes, removed}; };
 export const jpegWithoutPlace = bytes => cleaned(bytes, cleanJpeg);
-export const exifWithoutPlace = bytes => { const {bytes: exif, removed} = cleaned(bytes, cleanExif); return {exif, removed}; };
+export const cleanBlock = bytes => { const own = cleanExif(bytes); return cleanJpeg(bytes) || own; };
+export const exifWithoutPlace = bytes => { const {bytes: exif, removed} = cleaned(bytes, cleanBlock); return {exif, removed}; };
 export function xmpWithoutPlace(xmp) {
 	if (typeof xmp === 'string') { const out = clean(xmp); return {xmp: out, removed: out !== xmp}; }
 	const {bytes, removed} = cleaned(xmp, cleanXmp);
 	return {xmp: bytes, removed};
 }
+const CARRIED = [0x41, 0x59, 0xD6, 0x83, 0xEF, 0xFB, 0x49, 0x73, 0x8F, 0x6D, 0x8D, 0xDF, 0x8A, 0x63, 0x7D, 0xDC, 1];
+function cleanCarried(body) {
+	const parts = [], packed = new Set();
+	for (let at = CARRIED.length; at < body.length;) {
+		const from = at, words = [];
+		for (let n = 0; n < 2; n++) { const size = big16(body, at); words.push(text(body, at + 2, size)); at += 2 + size; }
+		const form = body[at + 8], stored = big32(body, at + 9) * 2 ** 32 + big32(body, at + 13);
+		at += form ? 25 : 17;
+		if (!(at + stored <= body.length)) return null;
+		if (form || !/^(?:APP\d+|COM|end)$/.test(words[0])) packed.add(words[0]);
+		parts.push({name: words[0], from, start: at, end: at += stored});
+	}
+	const left = parts.filter(({name}) => !packed.has(name)), removed = together(body, left, cleanJpeg);
+	const kept = left.filter(({start, end}) => !tells(body.subarray(start, end)));
+	return {removed: removed || kept.length < parts.length, body: kept.length ? joined([body.subarray(0, CARRIED.length), ...kept.map(({from, end}) => body.subarray(from, end))]) : null};
+}
+export const joined = parts => { const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0)); let at = 0; for (const part of parts) { out.set(part, at); at += part.length; } return out; };
 export function jxlWithoutPlace(bytes) {
 	if (big32(bytes, 0) !== 12 || text(bytes, 4, 4) !== 'JXL ') return {bytes, removed: false};
 	const out = new Uint8Array(bytes), kept = [];
-	let removed = false, end = 0, size = 0;
+	let removed = false, end = 0, whole = false;
 	for (const {type, at, from, to} of boxes(out)) {
 		const body = out.subarray(from, to);
 		let stays = true;
-		if (type === 'Exif') { if (cleanExif(body.subarray(4 + big32(body, 0)))) removed = true; }
+		if (type === 'Exif') { const exif = body.subarray(4 + big32(body, 0)); if (!tiff(exif)) stays = false; else if (cleanBlock(exif)) removed = true; }
 		else if (type === 'xml ') { if (cleanXmp(body)) removed = true; }
+		else if (type === 'uuid' && CARRIED.slice(0, 16).every((byte, n) => body[n] === byte)) {
+			const made = body[16] === CARRIED[16] ? cleanCarried(body) : null, size = made?.body && made.body.length + 8;
+			if (size && made.removed) kept.push(Uint8Array.of(size >>> 24, size >>> 16, size >>> 8, size, 0x75, 0x75, 0x69, 0x64), made.body);
+			stays = !!made && !made.removed;
+		}
 		else if (type === 'uuid') { const {removed: some, clean} = cleanUnknown(body.subarray(16)); stays = clean; if (some) removed = true; }
-		else if (type === 'jumb') stays = !tells(body);
-		else if (type === 'brob') stays = !/^(?:Exif|xml |jumb|uuid)$/.test(text(body, 0, 4));
+		else if (type === 'brob') stays = text(body, 0, 4) === 'jhgm';
 		else if (type === 'jbrd') stays = false;
-		if (stays) { kept.push(out.subarray(at, to)); size += to - at; } else removed = true;
+		else if (type === 'jxlc' || type === 'jxlp') whole ||= type === 'jxlc' || body[0] > 127;
+		else if (tells(body)) stays = false;
+		else if (cleanFilm(out, at, to)) removed = true;
+		if (stays) kept.push(out.subarray(at, to)); else removed = true;
 		end = to;
 	}
-	if (end !== out.length || !removed) return {bytes, removed: false};
-	const joined = new Uint8Array(size);
-	let at = 0;
-	for (const part of kept) { joined.set(part, at); at += part.length; }
-	return {bytes: joined, removed};
+	if (end !== out.length) { if (!whole) return {bytes, removed: false, unread: true}; removed = true; }
+	return removed ? {bytes: joined(kept), removed} : {bytes, removed};
 }

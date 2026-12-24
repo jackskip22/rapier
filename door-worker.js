@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {receiveFeedback} from './feedback-server.js';
+import {receiveFeedback, pruneFeedbackRates} from './feedback-server.js';
 import {serveJxlDocs} from './jxl-docs-server.js';
-import {receivePro} from './pro-server.js';
+import {receivePro, pruneRestoreRates} from './pro-server.js';
+import {pruneAppleSignatures} from './signature/apple-clean-up.mjs';
 import {receiveGitHubAuth} from './github-auth-server.mjs';
 import {receiveCloudflareSetup} from './cloudflare-setup-server.mjs';
 import {receiveSignatureLinks, pruneExpiredSignatureLinks} from './signature-links-server.mjs';
@@ -68,17 +69,17 @@ export const DOORS = Object.freeze({
 			Object.freeze(['Can I save my painting?', saved + ' as an editable drawing.']),
 		])}),
 	'/signature': Object.freeze({name: 'Signature', title: 'Sign a PDF free online: private PDF and document signer | Rapier',
-		description: 'Sign a PDF free online in your browser. Private, no account, nothing uploaded. Draw your signature with a finger, mouse or pen and save the PDF.',
+		description: 'Sign a PDF free online in your browser. Private, no account needed to sign. Draw your signature with a finger, mouse or pen and save the PDF.',
 		image: 'og-signature.png', imageSize: [1200, 630], imageAlt: 'Handwritten rapier on a signature line',
 		h1: 'Sign a PDF free online', view: 'signature', related: ['/pdf-to-markdown', '/markdown-to-pdf', '/draw', '/agents'],
-		lead: 'Open or drop a PDF or Markdown document, tap a signature box, and sign with your finger, mouse or pen. Private, free, and no account. Your file stays in your browser and nothing is uploaded.',
+		lead: 'Open or drop a PDF, Word, Markdown, text or HTML document, tap a signature box, and sign with your finger, mouse or pen. Private and free. Signing needs no account. Nothing is uploaded unless you send a link.',
 		howTo: Object.freeze(['How to sign a PDF free online', Object.freeze([
-			'Open this page and choose or drop a PDF or Markdown file.',
+			'Open this page and choose or drop a PDF, Word, Markdown, text or HTML file.',
 			'Rapier highlights the signature boxes on the page. Tap a box and draw your signature.',
-			'Press Done to save your signed PDF with your vector signature appended to the original file.'])]),
+			'Press Done to save your signed file.'])]),
 		faq: Object.freeze([
-			Object.freeze(['Is it free?', free]),
-			Object.freeze(['Is my PDF uploaded?', local]),
+			Object.freeze(['Is it free?', 'Yes. Free and open source, with no tracking and no ads. Signing needs no account.']),
+			Object.freeze(['Is my PDF uploaded?', 'Nothing is uploaded unless you send a link.']),
 			Object.freeze(['Does the signed PDF keep my original file intact?', 'Yes. Rapier appends your vector signature as an incremental PDF update so the original bytes stay intact at the start of the file.']),
 			Object.freeze(['Does it work on a phone?', 'Yes. Sign with your finger or a stylus on a phone, or a mouse or pen on a computer.']),
 			Object.freeze(['Can an AI agent send a document link to sign?', 'Yes. An agent can add signature boxes through the Rapier Door, send you the link to sign, and read the signed revision back.']),
@@ -127,14 +128,14 @@ export const DOORS = Object.freeze({
 			Object.freeze(['Is animated JPEG XL smaller than a GIF?', 'Yes. Lossless keeps every frame of a GIF exactly and the file is smaller. High and Very high are smaller still.']),
 		]),
 		sections: Object.freeze([
-			Object.freeze(['How it works', 'The JPEG XL encoder is part of Rapier, which is one offline HTML file. Your browser reads each picture, or plays each video frame by frame, and the encoder writes the JPEG XL file on your device. Nothing is uploaded. A JPEG is carried into JPEG XL without decoding it, then restored and checked against the original before you download.']),
+			Object.freeze(['How it works', 'The JPEG XL encoder is part of Rapier, which is one offline HTML file. Your browser reads each picture, or plays each video frame by frame, and the encoder writes the JPEG XL file on your device. Nothing is uploaded. With lossless, a JPEG is carried into JPEG XL without decoding it, then restored and checked against the original before you download.']),
 			Object.freeze(['Why JPEG XL', 'In Lossless mode a JPEG converts to a smaller file and restores the exact original. Other pictures come out smaller at the same quality. JPEG XL also holds transparency, high dynamic range and animation.']),
-			Object.freeze(['What is rapier-jxl?', 'This page turns your images, GIFs and videos into JPEG XL files that are smaller and don\'t lose quality. It runs on your device, nothing is uploaded. rapier-jxl keeps text exact inside a picture while still compressing the photos around it. A JPEG becomes a smaller JPEG XL that restores the original exactly. It keeps HDR, transparency and metadata, and turns videos and GIFs into animated JPEG XL. At the same look, efforts 7 to 9 make files about 5 to 11% smaller than libjxl 0.13.0. Lossless effort 10 makes files about 1.3% smaller than libjxl\'s effort 11, about 15 times faster. Measured on 81 photos from quality 90 to 98 with SSIMULACRA 2 and ColorVideoVDP.']),
+			Object.freeze(['What is rapier-jxl?', 'This page turns your images, GIFs and videos into JPEG XL files that are smaller and don\'t lose quality. It runs on your device, nothing is uploaded. rapier-jxl keeps text exact inside a picture while still compressing the photos around it. With lossless, a JPEG becomes a smaller JPEG XL that restores the original exactly. It keeps HDR, transparency and metadata, and turns videos and GIFs into animated JPEG XL. At the same look, efforts 7 to 9 make files about 5 to 11% smaller than libjxl 0.13.0. Lossless effort 10 makes files about 1.3% smaller than libjxl\'s effort 11, about 15 times faster. Measured on 81 photos from quality 90 to 98 with SSIMULACRA 2 and ColorVideoVDP.']),
 			Object.freeze(['Save a 3D scene', 'A WebGL scene saved as JPEG XL while it keeps drawing, on this device: the view on screen or the whole world as a 4096 by 2048 panorama, exact, fast or smallest. Each file is opened again and compared with the scene. With a VR headset, the panorama surrounds you.']),
 			Object.freeze(['Large pictures and panoramas', 'With the full encoder, firstRegion puts a chosen rectangle earlier in the file so it can appear sooner. Use it for the first view of a large picture or panorama. It does not track the viewer or stream separate tiles.']),
 			Object.freeze(['Keep HDR image data', 'The full encoder accepts floating-point image data, keeping bright lighting values for later rendering instead of flattening them into an 8-bit screenshot. Describe the color space correctly. Showing HDR brightness still needs a compatible display and viewer.']),
 			Object.freeze(['Save a GPU texture', 'Pass a supported WebGPU texture and its device to the full encoder. The texture needs COPY_SRC usage. This avoids an intermediate PNG or JPEG, not GPU readback. Keep the texture alive until encoding finishes. The upload module does not accept GPU textures.']),
-			Object.freeze(['Use rapier-jxl in your site or app', 'rapier-jxl is the JPEG XL encoder inside Rapier: JavaScript and WebAssembly, WebGPU at high efforts, MIT licensed, no dependencies. It encodes lossless and lossy pictures and animations, carries a JPEG exactly, and keeps alpha and HDR. Its npm package is jpegxl. In Node it needs version 22.3 or later. Run npm install jpegxl, then import {encode} from jpegxl/upload. encode(file) returns a result, and result.bytes holds the JPEG XL file.', Object.freeze([Object.freeze(['rapier-jxl on GitHub', 'https://github.com/jackskip22/rapier-jxl']), Object.freeze(['jpegxl on npm', 'https://www.npmjs.com/package/jpegxl']), Object.freeze(['SnapDOM JPEG XL plugin', 'https://snapdom.dev/plugins/jxl/']), Object.freeze(['EmDash JPEG XL Image Optimizer plugin', 'https://plugins.emdashcms.com/plugins/@rapier.website/jxl'])])]),
+			Object.freeze(['Use rapier-jxl in your site or app', 'rapier-jxl is the JPEG XL encoder inside Rapier: JavaScript and WebAssembly, WebGPU at high efforts, MIT licensed, no dependencies. It encodes lossless and lossy pictures and animations, carries a JPEG exactly with lossless, and keeps alpha and HDR. Its npm package is jpegxl. In Node it needs version 22.3 or later. Run npm install jpegxl, then import {encode} from jpegxl/upload. encode(file) returns a result, and result.bytes holds the JPEG XL file.', Object.freeze([Object.freeze(['rapier-jxl on GitHub', 'https://github.com/jackskip22/rapier-jxl']), Object.freeze(['jpegxl on npm', 'https://www.npmjs.com/package/jpegxl']), Object.freeze(['SnapDOM JPEG XL plugin', 'https://snapdom.dev/plugins/jxl/']), Object.freeze(['EmDash JPEG XL Image Optimizer plugin', 'https://plugins.emdashcms.com/plugins/@rapier.website/jxl'])])]),
 		])}),
 	'/diff': Object.freeze({name: 'Compare documents', title: 'Compare text, Word and PDF files online, free | Rapier',
 		description: 'A free diff checker: compare two texts, Word documents or PDFs and see every change, word by word. Moved paragraphs show as moves. Nothing uploaded.',
@@ -1184,7 +1185,9 @@ export default {
 		} catch (_) { return plain(); }
 	},
 	async scheduled(_controller, env, ctx) {
-		const task = pruneExpiredSignatureLinks(env);
+		const now = typeof env?.__now === 'function' ? env.__now() : Date.now();
+		const task = Promise.all([pruneExpiredSignatureLinks(env), pruneRestoreRates(env, now), pruneFeedbackRates(env, now),
+			pruneAppleSignatures(env, now).catch(error => console.error('Apple signing clean-up: ' + error.message))]);
 		if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(task);
 		else await task;
 	},

@@ -13,6 +13,7 @@ async function _rapierCommitSourceProjection(splices, operation, selection = nul
   const textarea = document.getElementById('source-textarea');
   const mode = rapier.view.mode;
   const selectionContext = mode !== 'source' && _rapierSelectionContext(window.getSelection());
+  const writing = mode !== 'source' && !!_activeBlockEditContext() && document.activeElement === _editorHostEl();
   const bookmark = selectionContext ? _rapierSelectionBookmark({...selectionContext, selection: window.getSelection()}) : null;
   const before = _rapierSourceText(), stamp = Object.freeze(_rapierMutationStamp());
   const selectionBefore = mode === 'source' && textarea ? {
@@ -144,7 +145,8 @@ async function _rapierCommitSourceProjection(splices, operation, selection = nul
       _rapierFlatSelectAndReveal(selection.start, selection.end, false);
       surface.setSelectionRange(_rapierTaPos(selection.start), _rapierTaPos(selection.end), selection.direction || 'none');
     }
-  } else if (retainSelection) _rapierRestoreSelectionBookmark(bookmark);
+  } else if (retainSelection && _rapierRestoreSelectionBookmark(bookmark) && writing && document.activeElement === _editorHostEl())
+    _rapierOpenBlockUnderSelection();
   _rapierRestoreEditorViewport(viewport, splices, {hold: true});
   return true;
   } catch (error) {

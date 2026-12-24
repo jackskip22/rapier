@@ -48,7 +48,7 @@ import {arenaLeased, withArenaLease, dropTransientPools} from '../call-scope.mjs
 import {CAPTURE_PROTECTION} from '../capture-protection.mjs';
 import {exactSignal, signalSpace} from '../color-signal.mjs';
 import {isFastLosslessPhoto, encodeFastLossless} from '../fast-lossless.mjs';
-import {headerOf} from '../icc-write.mjs';
+import {headerOf, prepareICC} from '../icc-write.mjs';
 import {kernelsSupported, shrinkSharedKernels} from '../kernel-runtime.mjs';
 import {admitSmallHost} from '../memory-device.mjs';
 import {hasWasmModule} from '../wasm-modules.mjs';
@@ -199,7 +199,7 @@ async function encodeOwned(input, options, helpers, {codec, target, webgpu, maxP
     const read = book.read((y, rows) => readBand(source, y, rows, hooks.signal));
     if (target !== undefined) return bandedScore({width: source.width, height: source.height, read}, settle, target, hooks, webgpu, options, run);
     const bytes = await encodeBands({width: source.width, height: source.height, read},
-      async (band, bandHooks) => { const s = await settle(band); return encodePicture(band, s, {...bandHooks, banded: true}, helpers, deviceSetting(s, webgpu), book.intent, book.intent === undefined ? undefined : book.selected(band), null); }, recode, drain, hooks, run);
+      async (band, bandHooks) => { const s = await settle(band); return encodePicture(band, {...s, banded: true}, {...bandHooks, banded: true}, helpers, deviceSetting(s, webgpu), book.intent, book.intent === undefined ? undefined : book.selected(band), null); }, recode, drain, hooks, run);
     const record = book.record();
     if (record) resultFacts(options, record);
     else if (exact) resultFacts(options, {kept: 'pixels', measurements: []});
@@ -481,7 +481,7 @@ async function encodeOwned(input, options, helpers, {codec, target, webgpu, maxP
   if (needsBands(width, height, settings, data)) {
     const book = bandBook(captured.codec, codec.qualityIntent, {width, height});
     const bytes = await encodeBands({width, height, read: book.read((y, rows) => ({...source, data: data.subarray(y * width * 4, (y + rows) * width * 4), width, height: rows}))},
-      (band, bandHooks) => encodePicture(band, captured.codec, {...bandHooks, banded: true}, helpers, deviceSetting(captured.codec, webgpu), book.intent, book.selected(band)),
+      (band, bandHooks) => encodePicture(band, {...captured.codec, banded: true}, {...bandHooks, banded: true}, helpers, deviceSetting(captured.codec, webgpu), book.intent, book.selected(band)),
       (band, target) => book.recode(band, target, (quality, exact) => recodeBand(band, {...captured.codec, quality}, {...target, exact}, HDR, ...bandCoders(captured.codec)), hooks.signal), drain, hooks);
     const record = book.record();
     if (record) resultFacts(options, record);
@@ -626,10 +626,10 @@ async function codedPicture(captured, settings, hooks, fit, helpers, webgpu, cod
 const bandCoders = codec => [codec.effort >= 6 ? photoAnsSteps : undefined, codec.effort >= 8 ? searchV6 : undefined];
 
 function bandBook(settings, intent, picture) {
-  const rows = new WeakMap(), facts = new Map(), recoded = new Map();
+  const rows = new WeakMap(), all = new Set(), facts = new Map(), recoded = new Map();
   const measuring = settings.effort >= STILL_MEASURED_EFFORT && settings.quality < 100 && intent !== undefined;
   const floor = measuring ? keptFloor(intent, picture) : undefined;
-  const tag = y => band => { rows.set(band, y); return band; };
+  const tag = y => band => { rows.set(band, y); all.add(y); return band; };
   return {
     intent,
     read: read => (y, count) => { const band = read(y, count); return typeof band?.then === 'function' ? band.then(tag(y)) : tag(y)(band); },
@@ -658,7 +658,7 @@ function bandBook(settings, intent, picture) {
       const shown = [...facts].flatMap(([y, fact]) => !recoded.has(y) ? fact.measurements ?? [] : recoded.get(y)
         ?? (settings.quality < 100 && stated !== undefined ? [{metric: 'ssimulacra2', domain: 'predicted', floor: stated}] : []));
       const exactAgain = y => !recoded.has(y) || settings.quality >= 100 || measuring && recoded.get(y)?.length === 0;
-      return {kept: [...facts].every(([y, fact]) => fact.kept === 'pixels' && exactAgain(y)) ? 'pixels' : 'lossy', measurements: shown};
+      return {kept: facts.size === all.size && [...facts].every(([y, fact]) => fact.kept === 'pixels' && exactAgain(y)) ? 'pixels' : 'lossy', measurements: shown};
     },
   };
 }
@@ -684,7 +684,7 @@ async function encodePicture(picture, codec, hooks, helpers, webgpu, intent, sel
   }
   if (read(bytes)) { selected?.(facts ?? {kept: 'pixels', measurements: []}); return bytes; }
   if (route === null) {
-    const {image: own, frames} = readStill(bytes);
+    const {image: own, frames} = readStill(bytes, picture.icc && {iccBits: prepareICC(picture.icc).iccData.bitLength});
     if (!own.xyb && frames.length > 1) { selected?.({kept: 'pixels', measurements: []}); return bytes; }
   }
   const floor = keptFloor(intent, picture);

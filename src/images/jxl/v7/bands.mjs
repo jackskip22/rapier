@@ -1,6 +1,7 @@
 import {encodeLayersSteps} from '../layers-core.mjs';
 import {readStill, compositionMetadataKey} from '../framing.mjs';
 import {prepareICC} from '../icc-write.mjs';
+import {profileFields} from '../icc-transform.mjs';
 import {exactAnswer} from '../effort-job.mjs';
 import {check, fail} from './primitives.mjs';
 
@@ -29,7 +30,7 @@ export async function encodeBands({width, height, read}, encodeBand, recode, dra
       bands.push({y, h, bytes, shape: shapeOf(bytes, frameRead)});
     });
   }
-  const target = {xyb: !bands.some(b => b.shape.text) && (float ? bands.every(b => b.shape.xyb) : bands.some(b => b.shape.xyb)),
+  const target = {xyb: !(icc && !profileFields(icc)) && !bands.some(b => b.shape.text) && (float ? bands.every(b => b.shape.xyb) : bands.some(b => b.shape.xyb)),
     alpha: bands.some(b => b.shape.alpha), gray: bands.every(b => b.shape.gray)};
   for (const band of bands) {
     if (band.shape.one && band.shape.xyb === target.xyb && band.shape.alpha === target.alpha && band.shape.gray === target.gray) continue;

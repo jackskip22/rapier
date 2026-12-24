@@ -132,8 +132,7 @@ export function enforceWillReferences(beforeText, afterText, {before = parseWill
 }
 const lawBounds = region => ({start: region.start, end: region.end});
 const willFaults = will => will.faults.slice(0, 4).map(fault => ({ mode: fault.mode, line: fault.line }));
-export function enforceWill(beforeText, afterText, splices, {docKind = 'markdown', actor = 'agent', restores = null, referenceCheck, markerSplices = splices} = {}) {
-  if (actor !== 'agent' || docKind !== 'markdown') return null;
+export function willRefusal(beforeText, afterText, splices, {restores = null, referenceCheck, markerSplices = splices} = {}) {
   const restored = new Map();
   const refusal = willTransition(beforeText, afterText, splices, markerSplices, {restores, restored});
   if (refusal) return refusal;

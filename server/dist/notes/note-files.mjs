@@ -103,15 +103,15 @@ export function relinkFiles(text, note, moves, to = note, has) {
 	});
 }
 
-export function planFileMove({text, note, to, folder, folders = [], shared = new Set(), ascii = false}) {
-	if (!folder || noteNameKey(note) === noteNameKey(to)) return {folder: folder || null, moves: new Map(), text: relinkFiles(text, note, new Map(), to)};
-	const paths = [...new Set(filesOf(text, note).map(row => row.path))].filter(path => path.startsWith(folder + '/') && !shared.has(path));
+export function planFileMove({text, note, to, folder, folders = [], shared = new Set(), ascii = false, has}) {
+	if (!folder || noteNameKey(note) === noteNameKey(to)) return {folder: folder || null, moves: new Map(), text: relinkFiles(text, note, new Map(), to, has)};
+	const paths = [...new Set(filesOf(text, note, {has}).map(row => row.path))].filter(path => path.startsWith(folder + '/') && !shared.has(path));
 	const next = noteFolder(to, folders, {ascii}), moves = new Map(), placed = [];
 	for (const path of paths) {
 		const target = noteFilePath(next, path.slice(folder.length + 1).replaceAll('/', ' '), placed, {ascii});
 		placed.push(target); moves.set(path, target);
 	}
-	return {folder: paths.length ? next : folder, moves, text: relinkFiles(text, note, moves, to)};
+	return {folder: paths.length ? next : folder, moves, text: relinkFiles(text, note, moves, to, has)};
 }
 
 export function renamedForm(text, note) {

@@ -51,6 +51,7 @@ html.rapier-host-accent #accent-swatches,html.rapier-host-accent .settings-secti
 
 #editor-blocks :is(.rapier-table-caption,.rapier-figure-caption){margin-top:calc(var(--md-space-1) - var(--md-line))}
 
+@media print{#editor-blocks{display:flow-root}#editor-blocks>:is(pre,table,hr,figure,.table-scroll-wrap,.math-display-wrap,.rapier-hscroll){clear:both}}
 #editor-blocks>*{max-width:var(--md-measure,39.6rem);margin-inline:auto}
 
 #editor-blocks .rapier-image-missing{display:block;color:var(--color-text-muted);font-size:.875em}

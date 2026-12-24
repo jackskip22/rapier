@@ -131,9 +131,12 @@ function _rapierDangerousSmilAttribute(tag, key, value, allowRemote = true) {
 	return false;
 }
 
+function _rapierSrcsetUrls(value) {
+	return Array.from(String(value || '').matchAll(/[\t\n\f\r ,]*([^\t\n\f\r ]+)(?:(?<!,)[\t\n\f\r ]+(?:\([^)]*\)|[^,(])*)?/g), match => match[1].replace(/,+$/, ''));
+}
+
 function _rapierSrcsetAllowed(value, verifyRaster, checkRemote) {
-	for (const candidate of String(value || '').split(',')) {
-		const url = candidate.trim().split(/\s+/)[0] || '';
+	for (const url of _rapierSrcsetUrls(value)) {
 		const compact = url.replace(/[\u0000-\u0020\u00a0\u1680\u180e\u2000-\u2029\u205f\u3000]+/g, '');
 		if (!compact) continue;
 		if (/^(?:javascript|vbscript|livescript|mocha):/i.test(compact)) return false;
@@ -411,7 +414,11 @@ function _rapierInstallDocumentSanitizeHooks() {
 		const allowRemote = !!(_rapierRemoteContent.allowed || _rapierSanitizeRuntime.context === 'source');
 		if (_rapierDangerousSmilAttribute(elemLc, attrLc, data.attrValue, allowRemote)) { data.keepAttr = false; return; }
 		if (attrLc === 'srcset') {
-			if (!_rapierSrcsetAllowed(data.attrValue, _rapierSafeRasterDataUrl, allowRemote ? null : _rapierRemoteSubresourceOrigin)) data.keepAttr = false;
+			if (!_rapierSrcsetAllowed(data.attrValue, _rapierSafeRasterDataUrl, allowRemote ? null : _rapierRemoteSubresourceOrigin)) { data.keepAttr = false; return; }
+			const urls = _rapierSrcsetUrls(data.attrValue);
+			if ((elemLc === 'img' || elemLc === 'source') && /^(?:paste|render|export|raw|source)$/.test(_rapierSanitizeRuntime.context) &&
+				urls.some(url => /^data:/i.test(url)) && urls.every(url => /^(?:data:|https?:)|^[^:]*(?:[/?#]|$)/i.test(url)) &&
+				!/(--!?|\])>|<\/(style|script|title|xmp|textarea|noscript|iframe|noembed|noframes)/i.test(String(data.attrValue))) data.forceKeepAttr = true;
 			return;
 		}
 		if (!/^(?:src|href|xlink:href)$/i.test(attrLc)) return;
@@ -607,14 +614,16 @@ function _rapierSafeRasterDataUrl(value) {
 	}
 	const match = RAPIER_RASTER_DATA_URL_RE.exec(value);
 	if (!match) return false;
+	const payload = value.slice(match[0].length), end = payload.search(/[^a-z0-9+\/]/i);
+	if (end < 0 ? !payload : !end || !/^={1,2}$/.test(payload.slice(end))) return false;
 	try {
 		const mime = match[1].toLowerCase();
 
 
 		const decodeBytes = encoded => { const text = atob(encoded); return Uint8Array.from(text, char => char.charCodeAt(0)); };
 
-		if (_rapierVerifyRasterBytes(decodeBytes(match[2].slice(0, 344)), mime)) return true;
-		return mime === 'image/svg+xml' && match[2].length > 344 && _rapierVerifyRasterBytes(decodeBytes(match[2]), mime);
+		if (_rapierVerifyRasterBytes(decodeBytes(payload.slice(0, 344)), mime)) return true;
+		return mime === 'image/svg+xml' && payload.length > 344 && _rapierVerifyRasterBytes(decodeBytes(payload), mime);
 	} catch (_) { return false; }
 }
 

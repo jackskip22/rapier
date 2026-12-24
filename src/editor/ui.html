@@ -153,17 +153,21 @@
 		<button type="button" class="fmt-btn" id="fmt-btn-alignment" data-cmd="alignment" data-action="command" data-command="format.align-cycle" data-alignment="left" data-tip="alignment: left · tap for center" aria-label="Alignment: left. Change to center alignment"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 10H3M21 6H3M21 14H3M17 18H3"/></svg></button>
 		<button type="button" class="fmt-btn fmt-btn--mobile-secondary" data-cmd="text-style"
 						id="fmt-btn-text-style"
-						data-tip="text style (paragraph or heading)" aria-label="text style" aria-haspopup="menu"
+						data-tip="size and font" aria-label="size and font" aria-haspopup="menu"
 						aria-controls="heading-picker"
-						aria-expanded="false">
-			<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M3 7v-2h13v2"/><path d="M10 5v14"/><path d="M12 19h-4"/><path d="M15 13v-1h6v1"/><path d="M18 12v7"/><path d="M17 19h2"/></svg>
-		</button>
-		<button type="button" class="fmt-btn" id="fmt-btn-font" data-action="command" data-command="document.font" data-tip="fonts" aria-label="Fonts" aria-controls="font-picker" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg></button>
+						aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v-2h13v2"/><path d="M10 5v14"/><path d="M12 19h-4"/><path d="M15 13v-1h6v1"/><path d="M18 12v7"/><path d="M17 19h2"/></svg></button>
 		<button type="button" class="fmt-btn" data-cmd="color-picker" id="fmt-btn-color"
 						data-tip="text color" aria-label="text color" aria-haspopup="menu"
 						aria-controls="color-picker"
 						aria-expanded="false">
-			<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="fmt-color-letter"><path d="M9.6 20.6 15 3.6l5.4 17M11.7 14.7h6.6"/></g><g transform="translate(-0.9 6.7) scale(.6)" stroke-width="3"><path d="M12 21a9 9 0 0 1 0-18c4.97 0 9 3.582 9 8c0 1.06-.474 2.078-1.318 2.828c-.844.75-1.989 1.172-3.182 1.172h-2.5a2 2 0 0 0-1 3.75a1.3 1.3 0 0 1-1 2.25"/><circle cx="8.5" cy="10.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="12.5" cy="7.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="16.5" cy="10.5" r="1.15" fill="currentColor" stroke="none"/></g></svg>
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5.5V3h14v2.5M12 3v12M9.5 15h5"/><rect class="fmt-color-bar" x="3" y="18.5" width="18" height="4" stroke="none"/></svg>
+		</button>
+		<button type="button" class="fmt-btn fmt-btn--desktop-secondary" data-cmd="clear" data-action="command" data-command="format.clear" data-tip="clear format" aria-label="clear formatting">
+			<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24"
+					 fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+					 stroke-linejoin="round" aria-hidden="true">
+				<path d="M4 7V4h16v3"/><path d="M5 20h6"/><path d="M13 4 7 20"/><line x1="22" y1="2" x2="2" y2="22"/>
+			</svg>
 		</button>
 		<button type="button" class="fmt-btn" data-cmd="highlight-picker" id="fmt-btn-highlight"
 						data-tip="highlight" aria-label="highlight" aria-haspopup="menu"
@@ -172,13 +176,6 @@
 						aria-keyshortcuts="Meta+Alt+H Control+Alt+H"
 						aria-expanded="false">
 			<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-7.5 7.5-10-10L12 2l10 10Z"/><path d="m6 15 3 3"/></svg>
-		</button>
-		<button type="button" class="fmt-btn fmt-btn--desktop-secondary" data-cmd="clear" data-action="command" data-command="format.clear" data-tip="clear format" aria-label="clear formatting">
-			<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24"
-					 fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
-					 stroke-linejoin="round" aria-hidden="true">
-				<path d="M4 7V4h16v3"/><path d="M5 20h6"/><path d="M13 4 7 20"/><line x1="22" y1="2" x2="2" y2="22"/>
-			</svg>
 		</button>
 		<button type="button" class="fmt-btn fmt-btn--mobile-secondary" data-cmd="ul" data-action="command" data-command="format.bullet-list" data-tip="bullet list" aria-label="bullet list">
 			<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
@@ -210,9 +207,6 @@
 		<button type="button" class="fmt-btn" data-action="command" data-command="insert.image" data-tip="image" aria-label="insert image">
 			<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
 		</button>
-		<button type="button" class="fmt-btn" data-action="ink-pen" data-tip="annotate document" aria-label="annotate document" aria-controls="ink-strip" aria-pressed="false">
-			<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2v6h6M10 22H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8l6 6v4M8 12h4M8 16h2M16 22l5-5a2.12 2.12 0 0 0-3-3l-5 5v3zM17 15l3 3"/></svg>
-		</button>
 		<button type="button" class="fmt-btn" data-action="command" data-command="insert.table" data-tip="table" aria-label="insert table">
 			<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
 		</button>
@@ -226,6 +220,9 @@
 		<button type="button" class="fmt-btn" data-action="command" data-command="insert.draw" data-tip="draw" aria-label="draw a picture">
 			<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21v-4a4 4 0 1 1 4 4h-4"/><path d="M21 3a16 16 0 0 0-12.8 10.2"/><path d="M21 3a16 16 0 0 1-10.2 12.8"/><path d="M10.6 9a9 9 0 0 1 4.4 4.4"/></svg>
 		</button>
+		<button type="button" class="fmt-btn" data-action="ink-pen" data-tip="annotate document" aria-label="annotate document" aria-controls="ink-strip" aria-pressed="false">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18M3 20h7M3 12h1.5M12 12h5"/><path d="M20 8.2C14.5 6 7.8 8 7.8 12.2c0 3.3 3.4 4.8 7 4.8s6.7-1.7 6.7-4.8S18.5 7.5 14 7.4"/></svg>
+		</button>
 		<button type="button" class="fmt-btn fmt-btn--expand" id="fmt-btn-expand" data-action="toolbar-expand"
 						aria-expanded="false"
 						aria-label="show more formatting controls"
@@ -235,23 +232,21 @@
 		</div>
 
 		<div class="format-toolbar__expanded" id="format-toolbar-expanded" role="presentation">
-		<button type="button" class="fmt-btn" id="fmt-btn-elements" data-action="command" data-command="insert.elements" data-tip="elements: borders and ornaments" aria-label="insert element" aria-haspopup="dialog" hidden>
-			<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2"/><circle cx="12" cy="5.5" r="2.5"/><circle cx="12" cy="18.5" r="2.5"/><circle cx="5.5" cy="12" r="2.5"/><circle cx="18.5" cy="12" r="2.5"/></svg>
-		</button>
-		<button type="button" class="fmt-btn" id="fmt-btn-block" data-action="command" data-command="format.block" data-tip="block tools" aria-label="block tools"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10h18v10H3zM6 5h4v5H6zm8 0h4v5h-4z"/></svg></button>
+		<button type="button" class="fmt-btn" id="fmt-btn-block" data-action="command" data-command="format.block" data-tip="block tools" aria-label="block tools"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/></svg></button>
 		<button type="button" class="fmt-btn fmt-btn--complete-excerpt" id="fmt-complete-excerpt"
 						data-action="excerpt"
 						data-tip="copy complete Markdown excerpt" aria-label="copy complete Markdown excerpt" hidden>complete excerpt</button>
 		</div>
+		<button type="button" class="fmt-btn" id="fmt-btn-speak" data-tip="speak" aria-label="speak" aria-pressed="false" hidden>
+			<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+		</button>
 		<button type="button" class="fmt-btn fmt-btn--search fmt-btn--plus" data-action="command-palette" aria-label="all formatting" aria-haspopup="dialog" data-tip="all formatting"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
 	</div>
 </div>
 
-<div class="font-picker" id="font-picker" popover="auto" role="group" aria-label="font">
-	<select id="font-picker-select" aria-label="Font for selected text" tabindex="-1"></select>
-</div>
-
-<div class="heading-picker" id="heading-picker" popover="auto" role="menu" aria-label="text style">
+<div class="heading-picker" id="heading-picker" popover="auto" role="menu" aria-label="size and font">
+	<div class="heading-picker__fonts" id="font-row" role="group" aria-label="font"></div>
+	<div class="heading-picker__sizes" role="group" aria-label="size">
 	<button type="button" tabindex="-1" role="menuitem" class="fmt-btn fmt-btn--sm" data-cmd="p" data-action="pick-style" data-command="format.paragraph" data-tip="paragraph" aria-label="paragraph">P</button>
 	<button type="button" tabindex="-1" role="menuitem" class="fmt-btn fmt-btn--sm" data-cmd="h1" data-action="pick-style" data-command="format.heading-1" data-tip="heading 1" aria-label="heading 1">H1</button>
 	<button type="button" tabindex="-1" role="menuitem" class="fmt-btn fmt-btn--sm" data-cmd="h2" data-action="pick-style" data-command="format.heading-2" data-tip="heading 2" aria-label="heading 2">H2</button>
@@ -259,6 +254,7 @@
 	<button type="button" tabindex="-1" role="menuitem" class="fmt-btn fmt-btn--sm" data-cmd="h4" data-action="pick-style" data-command="format.heading-4" data-tip="heading 4" aria-label="heading 4">H4</button>
 	<button type="button" tabindex="-1" role="menuitem" class="fmt-btn fmt-btn--sm" data-cmd="h5" data-action="pick-style" data-command="format.heading-5" data-tip="heading 5" aria-label="heading 5">H5</button>
 	<button type="button" tabindex="-1" role="menuitem" class="fmt-btn fmt-btn--sm" data-cmd="h6" data-action="pick-style" data-command="format.heading-6" data-tip="heading 6" aria-label="heading 6">H6</button>
+	</div>
 </div>
 
 <div class="color-picker" id="color-picker" popover="auto" role="menu" aria-label="text color">
@@ -480,6 +476,14 @@
 				<!-- RAPIER_EDITOR_ONLY_END -->
 			</div>
 
+			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
+			<div class="settings-section__title">read only</div>
+			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-read-only" data-switch="readOnly" role="group" aria-label="read only">
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="off">OFF</button>
+				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="on">ON</button>
+			</div>
+			<!-- RAPIER_EDITOR_ONLY_END -->
+
 			<div class="theme-switcher theme-switcher--full" id="switch-theme" data-switch="theme" role="group" aria-label="theme">
 				<button type="button" class="theme-switcher__btn" data-theme-val="system"
 								data-action="switch" data-value="system"
@@ -513,12 +517,7 @@
 			</div>
 
 			<!-- RAPIER_EDITOR_ONLY_BEGIN -->
-			<div class="settings-section__title">read only</div>
-			<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-read-only" data-switch="readOnly" role="group" aria-label="read only">
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="off">OFF</button>
-				<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="on">ON</button>
-			</div>
-
+			<div class="settings-section__title">mode</div>
 			<div class="settings-mode-row" id="settings-mode-row">
 				<div class="mode-switch" role="radiogroup" aria-label="mode">
 					<button type="button" class="mode-switch__btn" id="settings-docs-btn"
@@ -542,13 +541,13 @@
 					<button type="button" class="mode-switch__btn" id="settings-sign-btn"
 									role="radio" aria-checked="false" tabindex="-1"
 									data-action="open-sign" data-mode="sign">
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 15.5c1.6-.4 2.6-7.2 4.2-8.4 1.3-1 .6 7.4 2.4 6.8 1.3-.4 1.7-4.4 3-4.4 1 0 .9 3.6 2.1 3.6 1.2 0 2-2.3 3.4-2.6"/><path d="M4 19.5h16"/></svg>
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 15.5C5.2 14.5 6.2 3 8.6 3C10.9 3 7.4 15.8 10 15.8C12 15.8 12.6 8.4 14.4 8.4C16 8.4 14.6 14.8 16.6 14.8C18.2 14.8 19 12.6 21 12"/><path d="M3 21h18"/></svg>
 						<span>sign</span>
 					</button>
 					<button type="button" class="mode-switch__btn" id="settings-jxl-btn"
 									role="radio" aria-checked="false" tabindex="-1"
 									data-action="open-jxl" data-mode="jxl">
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+						<svg class="mode-switch__jxl" aria-hidden="true" viewBox="50 340 832 350"><path fill="#12A594" d="M 54 631 A 39 39 0 1 1 132 631 A 39 39 0 1 1 54 631 Z"/><path fill="currentColor" d="M 300 358 L 354 358 A 6 6 0 0 1 360 364 L 360 570 A 102 102 0 0 1 156 570 L 156 562 A 6 6 0 0 1 162 556 L 216 556 A 6 6 0 0 1 222 562 L 222 570 A 36 36 0 0 0 294 570 L 294 364 A 6 6 0 0 1 300 358 Z"/><path fill="currentColor" d="M 394.84 366.873 A 6 6 0 0 1 400.107 358 L 462.438 358 A 6 6 0 0 1 467.706 361.127 L 508.488 435.895 A 4 4 0 0 0 515.512 435.895 L 556.294 361.127 A 6 6 0 0 1 561.562 358 L 623.893 358 A 6 6 0 0 1 629.16 366.873 L 551.045 510.085 A 4 4 0 0 0 551.045 513.915 L 629.16 657.127 A 6 6 0 0 1 623.893 666 L 561.562 666 A 6 6 0 0 1 556.294 662.873 L 515.512 588.105 A 4 4 0 0 0 508.488 588.105 L 467.706 662.873 A 6 6 0 0 1 462.438 666 L 400.107 666 A 6 6 0 0 1 394.84 657.127 L 472.955 513.915 A 4 4 0 0 0 472.955 510.085 Z"/><path fill="currentColor" d="M 668 364 A 6 6 0 0 1 674 358 L 728 358 A 6 6 0 0 1 734 364 L 734 598 A 6 6 0 0 0 740 604 L 871 604 A 6 6 0 0 1 877 610 L 877 660 A 6 6 0 0 1 871 666 L 674 666 A 6 6 0 0 1 668 660 Z"/></svg>
 						<span>JPEG XL</span>
 					</button>
 				</div>
@@ -646,6 +645,11 @@
 							</div>
 							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-invert-image-alpha" data-switch="invertImageAlpha" data-switch-label="Invert image alpha in dark" data-on="true" data-off="false" role="group" aria-label="invert image alpha in dark">
 								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="false" role="switch" aria-checked="true">INVERT IMAGE ALPHA IN DARK: ON</button>
+							</div>
+							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-language" data-switch="language" role="group" aria-label="language" hidden>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="en" lang="en">English</button>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="ko" lang="ko">한국어</button>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="ja" lang="ja">日本語</button>
 							</div>
 						</div>
 					</div>
@@ -1920,9 +1924,14 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.</pre>
 				<details class="license-entry"><summary><span class="license-name">acorn 8.19.0</span><span class="license-id">MIT</span></summary>
 					<pre class="license-text" data-license="rapier-mit"></pre>
 				</details>
-				<details class="license-entry"><summary><span class="license-name">Geist · Geist Mono · Carlito</span><span class="license-id">OFL-1.1</span></summary>
+				<details class="license-entry"><summary><span class="license-name">Geist · Geist Mono · Carlito · Pretendard · M PLUS U · Gothic Web</span><span class="license-id">OFL-1.1</span></summary>
 					<pre class="license-text">Copyright (c) 2023 Vercel, in collaboration with basement.studio
 Copyright (c) 2010–2013 tyPoland Lukasz Dziedzic, with Reserved Font Name “Carlito”.
+Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard), with Reserved Font Name 'Pretendard'.
+Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. Source is a trademark of Adobe in the United States and/or other countries.
+Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Copyright 2021 The M+ FONTS Project Authors (https://github.com/coz-m/MPLUS_FONTS)
+Copyright 2026 The Gothic Web Project Authors
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
@@ -2014,6 +2023,12 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.</pre>
+				</details>
+				<details class="license-entry"><summary><span class="license-name">KIMM</span><span class="license-id">KIMM</span></summary>
+					<pre class="license-text">출처 – 한국기계연구원, kimm.re.kr
+Source: Korea Institute of Machinery and Materials (KIMM), https://www.kimm.re.kr/webfont
+
+The Korean headline is cut from KIMM Bold and KIMM Light, copyright (c) 2021 FONTLAB Co., Ltd. Only the letters we use are kept, and the font has a name of its own.</pre>
 				</details>
 				<!-- RAPIER_EDITOR_ONLY_END -->
 				<details class="license-entry"><summary><span class="license-name">Feather icons</span><span class="license-id">MIT</span></summary>

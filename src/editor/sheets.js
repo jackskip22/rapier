@@ -139,7 +139,7 @@ function _sheetsShowInfo(title, linesOrList) {
 	}
 	if (!overlay) return list;
 	const sheet = overlay.querySelector('.info-action-sheet');
-	overlay.querySelector('#info-sheet-title').textContent = title;
+	overlay.querySelector('#info-sheet-title').textContent = globalThis.RapierWords?.say(title) ?? title;
 	overlay.querySelector('.info-action-body').replaceChildren(list);
 	sheet.scrollTop = 0;
 	openDialog(overlay, {panel: '.info-action-sheet', noautofocus: true});

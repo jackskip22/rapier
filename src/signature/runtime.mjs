@@ -31,6 +31,8 @@ export {
   applyDetectedMarkdownBoxes,
   extractPdfPagePrimitives,
   detectPdfPageSignatureBoxes,
+  namePlaces,
+  printedMarks,
   detectPdfPageTextFields,
   detectPdfDocumentSignatures,
 } from './detect.mjs';
@@ -58,6 +60,7 @@ export {
   renderSignaturePng,
   parseMarkupTree,
   inspectSignatureDocument,
+  stageMarkdown,
   buildSignedDocument,
 } from './formats.mjs';
 
@@ -66,6 +69,8 @@ export {
   SIGNATURE_LINK_TOO_LONG_WORDS,
   SIGNATURE_DAILY_LIMIT_WORDS,
   SIGNATURE_OFFLINE_WORDS,
+  SIGNATURE_RETRY_WORDS,
+  SIGNATURE_EXPIRED_WORDS,
   SIGNATURE_PRIVACY_WORDS,
   SIGNATURE_APPLE_PRIVACY_WORDS,
   SIGNATURE_MICROSOFT_PRIVACY_WORDS,
@@ -92,6 +97,7 @@ export {
   makePathwayTwoLinks,
   makePathwayTwoAppleLinks,
   makePathwayTwoMicrosoftLinks,
+  makePathwayTwoDropboxLinks,
   parseSignatureLinkFragment,
 } from './links.mjs';
 
@@ -143,6 +149,19 @@ export {
 } from './microsoft.mjs';
 
 export {
+  DROPBOX_SIGNING_FOLDER,
+  MAX_DROPBOX_DOCUMENT_BYTES,
+  MAX_DROPBOX_OPEN_LINKS_PER_SENDER,
+  MAX_DROPBOX_TTL_SECONDS,
+  DROPBOX_SIGNING_WORDS,
+  sendDropboxSigningLink,
+  readDropboxClientDocument,
+  submitDropboxClientSignature,
+  checkAndPickupDropboxSignature,
+  deleteDropboxSigningLink,
+} from './dropbox.mjs';
+
+export {
   CLOUDFLARE_SIGNING_INDEX_PATH,
   CLOUDFLARE_SIGNING_STORAGE_KEY,
   CLOUDFLARE_SIGNING_WORDS,
@@ -156,5 +175,8 @@ export {
 export {MAX_PENDING_CHECKS, checkPendingSigning} from './pending.mjs';
 export {listApplePendingLinks} from './apple.mjs';
 export {listMicrosoftPendingLinks} from './microsoft.mjs';
+export {listDropboxPendingLinks} from './dropbox.mjs';
 export {listCloudflarePendingLinks} from './cloudflare.mjs';
 export {handPendingToHost} from './native-check.mjs';
+
+export {lettersFor} from './pdf-letters.mjs';

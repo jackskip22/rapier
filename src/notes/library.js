@@ -739,9 +739,9 @@ function _rapierNotesLibraryConnectionsFace(sheet, file) {
 		}
 	}
 }
-function _rapierNotesAsciiHeadingSlug(text) {
-	return String(text == null ? '' : text).trim().toLowerCase()
-		.replace(/[^\w\s-]/g, '').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'heading';
+function _rapierNotesRenderedHeadingSlug(text) {
+	return String(text == null ? '' : text).normalize('NFC').trim().toLowerCase()
+		.replace(/[^\p{L}\p{M}\p{N}_\s-]/gu, '').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'heading';
 }
 function _rapierNotesJumpToAnchor(anchor) {
 	if (!anchor || typeof _rapierJumpToHash !== 'function') return false;
@@ -774,7 +774,7 @@ function _rapierNotesJumpToAnchor(anchor) {
 		const L = _rapierNotesLinksModule();
 		const slug = typeof L?.headingSlug === 'function' ? L.headingSlug(decoded) : '';
 		if (slug && slug !== decoded && _rapierJumpToHash('#' + slug)) return true;
-		const ascii = _rapierNotesAsciiHeadingSlug(decoded);
+		const ascii = _rapierNotesRenderedHeadingSlug(decoded);
 		if (ascii && ascii !== slug && _rapierJumpToHash('#' + ascii)) return true;
 	}
 	if (host) {
@@ -785,7 +785,7 @@ function _rapierNotesJumpToAnchor(anchor) {
 		for (const part of parts) {
 			const want = part.normalize('NFC').toLowerCase();
 			const wantSlug = typeof L?.headingSlug === 'function' ? L.headingSlug(part) : '';
-			const wantAscii = _rapierNotesAsciiHeadingSlug(part);
+			const wantAscii = _rapierNotesRenderedHeadingSlug(part);
 			const nextIdx = heads.findIndex((h, k) => {
 				const level = Number(h.tagName.slice(1)) || 6;
 				if (k <= idx || (minLevel > 0 && level <= minLevel)) return false;
@@ -798,7 +798,7 @@ function _rapierNotesJumpToAnchor(anchor) {
 		}
 		if (idx >= 0) {
 			const target = heads[idx];
-			if (!target.id) target.id = _rapierNotesAsciiHeadingSlug(target.textContent);
+			if (!target.id) target.id = _rapierNotesRenderedHeadingSlug(target.textContent);
 			return !!_rapierJumpToHash('#' + encodeURIComponent(target.id));
 		}
 	}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const DOOR_ORIGIN = 'https://rapier.website';
-const PROVIDERS = Object.freeze(['icloud', 'onedrive', 'cloudflare']);
+const PROVIDERS = Object.freeze(['icloud', 'onedrive', 'dropbox', 'cloudflare']);
 
 function transport(platform) {
 	const call = platform?.host?.syncTransport;

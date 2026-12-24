@@ -568,21 +568,45 @@ function _rapierTsvRows(body) {
 		at++;
 	}
 }
+function _rapierPastedTable(html) {
+	const root = document.createElement('div');
+	root.innerHTML = _rapierPreparePasteHtml(html);
+	const table = root.querySelector('table'), rest = root.cloneNode(true);
+	rest.querySelector('table')?.remove();
+	return {table, alone: !!table && !(rest.textContent || '').trim() && !rest.querySelector('img,svg,table,hr')};
+}
+function _rapierPasteTableBelow(editDiv, payload) {
+	const wrapper = editDiv?.closest('.block-wrapper--editing.block-wrapper--table');
+	if (!wrapper || !/<table\b/i.test(String(payload?.html || '')) || _rapierUserMutationBlocked(false)) return false;
+	const {table, alone} = _rapierPastedTable(payload.html);
+	if (!alone || !table.querySelector('caption,table')) return false;
+	const markdown = String(_rapierResolveRichPastePayload(payload)?.markdown || '').trim();
+	if (!markdown) return false;
+	_rapierCheckpointEdit(editDiv);
+	const block = rapier.document.blocks.find(row => row.id === Number(wrapper.dataset.blockId));
+	if (!block) return false;
+	_clearActiveBlock();
+	return _replaceOneBlockWithRawSet(block, [block.raw, markdown], 1, Infinity, {preserveRaw: true});
+}
 function _rapierTabularPasteGrid(payload) {
 	const html = String(payload?.html || '');
 	let table = null;
 	if (/<table\b/i.test(html)) {
 		try {
-			const root = document.createElement('div');
-			root.innerHTML = _rapierPreparePasteHtml(html);
-			table = root.querySelector('table');
-			if (_rapierHtmlTableNeedsHtml(table)) return null;
+			const paste = _rapierPastedTable(html);
+			table = paste.table;
+			if (_rapierHtmlTableNeedsHtml(table)) return paste.alone && !table.querySelector('caption,table') ? _rapierHtmlTableSpannedGrid(table) : null;
+			if (!paste.alone && !String(payload?.plain || '').includes('\t')) return null;
 		} catch (_) { return null; }
 	}
 	const plain = String(payload?.plain || '').replace(/\r\n?/g, '\n');
 	if (plain.includes('\t')) {
 		const rows = _rapierTsvRows(plain.replace(/\n+$/g, ''));
 		if (rows.length && rows.some(row => row.length > 1)) return rows;
+	}
+	if (!table && _isTableBlock(plain)) {
+		const info = _tableInfo(plain.trim());
+		return Object.assign(info.rowLines.map(index => _tableSplitRow(info.lines[index]) || []), {source: true});
 	}
 	return _rapierHtmlTablePasteGrid(table) || _rapierTableDelimitedGrid(plain);
 }
@@ -609,10 +633,11 @@ function _rapierPasteGridIntoTable(editDiv, grid) {
 
 	const escapePlain = value => turndown.escape(String(value == null ? '' : value)
 		.replace(/\u00a0/g, ' ').replace(/[\t\r\n]+/g, ' '));
+	const written = value => grid.source ? value : grid.lines ? String(value).split('\n').map(escapePlain).join('<br>') : escapePlain(value);
 	grid.forEach((incoming, rowOffset) => {
 		if (!Array.isArray(incoming)) return;
 		incoming.forEach((value, colOffset) => {
-			rows[position.rowIndex + rowOffset][position.cellIndex + colOffset] = escapePlain(value);
+			rows[position.rowIndex + rowOffset][position.cellIndex + colOffset] = written(value);
 		});
 	});
 	const alignments = Array.from({ length: requiredCols }, (_unused, index) => info.alignments[index] || '');
@@ -894,6 +919,15 @@ function _rapierCapturePasteContext(range) {
 	const startPoint = startLive && pointOf(startWrapper, startLive, false);
 	const endPoint = endLive && pointOf(endWrapper, endLive, true);
 	if (!startLive || !endLive || !startPoint || !endPoint) return null;
+	for (let mark; (mark = _nodeAsElement(endPoint.node)) && mark !== endLive && /^(?:A|SPAN|STRONG|B|EM|I|U|INS|S|DEL|STRIKE|MARK|SUB|SUP)$/.test(mark.tagName);) {
+		const rest = document.createRange(), whole = document.createRange();
+		rest.selectNodeContents(mark); rest.setStart(endPoint.node, endPoint.offset);
+		whole.selectNodeContents(mark);
+		if (range.collapsed || rest.toString() || whole.comparePoint(startPoint.node, startPoint.offset) >= 0 && _rapierRangeShows([mark, 0], [startPoint.node, startPoint.offset])) break;
+		const next = mark.nextSibling;
+		endPoint.node = next?.nodeType === Node.TEXT_NODE ? next : mark.parentNode;
+		endPoint.offset = next?.nodeType === Node.TEXT_NODE ? 0 : Array.prototype.indexOf.call(mark.parentNode.childNodes, mark) + 1;
+	}
 
 	const prefix = _cloneRangeTo(startLive, startPoint.node, startPoint.offset);
 	const suffix = _cloneRangeFrom(endLive, endPoint.node, endPoint.offset);
@@ -1756,7 +1790,7 @@ _rapierPastePart = Object.freeze({
 	noteTableArrival: _rapierTableHtmlPaste,
 	pasteIntoTable(editDiv, payload) {
 		const grid = _rapierTabularPasteGrid(payload);
-		return !!(grid && _rapierPasteGridIntoTable(editDiv, grid));
+		return !!(grid && _rapierPasteGridIntoTable(editDiv, grid)) || _rapierPasteTableBelow(editDiv, payload);
 	},
 	pasteRasterIntoSource: _pasteRasterIntoSource,
 	pastePicture: _rapierPastePicture,

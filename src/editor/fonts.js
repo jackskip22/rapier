@@ -1,9 +1,40 @@
+const _rapierHouseFaces = [];
+function _rapierHouseShadow(assets) {
+	const own = new Set(assets.map(asset => String(asset.family).toLowerCase()));
+	for (const [name, face] of _rapierHouseFaces) own.has(name) ? document.fonts.delete(face) : document.fonts.add(face);
+}
+if (typeof FontFace === 'function' && globalThis.__rapierServerRenderHost !== true && globalThis.location?.protocol !== 'file:') for (const font of globalThis.RapierDrawHouse?.HOUSE_FONTS || [])
+	for (const face of font.faces) for (const style of font.slants ? ['normal'] : ['normal', 'italic'])
+		_rapierHouseFaces.push([font.name.toLowerCase(), new FontFace(font.name, 'url(' + face.path + ')', {weight: face.weight, style, display: 'swap'})]);
+async function _rapierHouseBytes(path) {
+	const response = await fetch(new URL(path, document.baseURI));
+	if (!response.ok) throw new Error('font_unavailable');
+	return new Uint8Array(await response.arrayBuffer());
+}
+const _RAPIER_HOUSE_NAMES = Object.freeze({
+	KIMM: 'd09GMgABAAAAAAHAAAsAAAAAAzgAAAF0AAEAQgAAAAAAAAAAAAAAAAAAAAAAAAAABmAAPBEQCoEMfAE2AiQDEAsKAAQgBYEKByAbWwIALgpjItOHq5Q2OblS/7KXdpupfRFQIrCGbXPJ/1O6b+Nbta0JjdEojzI4jEGjEBZLfP7HvfdbiS9+uAkYwLizBrWVQtcKVg16RnsalETo0+MsUG0BJgGmAWBxEEjzgIITy/WGNYdrQrMUZB6OFww1dkYD8FKX4g2OAEMCEADwehUiCEjKZun/EvKBwgIB8T1gBxBSYEk5BHPmDDxJy3bLjf3Z932HAoA0Z1hD6ZagwBwSm2AXQAFCiOILqgweHZ46zhsZ5Y5VwHhymkfnMjrcHj2geN99xxWT1ZOVt24if3pV6XCLbB61LU3r8arSH8kxACAQrr+8EX9f5PljKzP8/tPeu9v98P9ZR3kM5g0Q5GlnoD4c2O9fjQIAKA2xgqu0CpVTCAUVVl5AAAAgbKCJ4oB3cGPegk1LJo2bsILQGaZHONg42BFDNhExeTkVGUEhRNg8C5OMFSMsLIigGTPIT15WaDRgVNaM+p/RgL7l0AAAAA==',
+	'851 Gothic Cut': 'd09GMgABAAAAAAKAAA4AAAAABggAAAItAAkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHBoGVgB0EQwKhVSDYAE2AiQDNAscAAQgBSYHIBckGBwbAwQgHoNtu3F5rDWc88i0yVPTl0cET/u1ebt7h0s6z4hXWjFPhUTIhKRNLCRopMT3H/b3ni9tUUygb5rEJjikOestZIj5Hw7w96dqNgfwJxTCkAdorJeftc+nBiyUdKCn2KtwrQRLe75sU0OzdbD4noaCY68qMGjWvDiMz4mHEECkqehQ05+QEGeC7q2FsEvqRB60v5TuhgtN11nz34bcwCfs14UsMKzYA7PGZXUNy9Zt2eUtUbpcxdV/SmQaUfSu7MiBPbu2zJgwrL/An5v0S5UyGAGL6OEWfwBKE9QUzmbMkuIeX+R0YqwkKkNHppkYKQkrYCFMR16zhMwC4zLIaJdcGmJ4V1EI4vYqRUd2VBfERBaQiRpBHnSIDZUEhaU0CBmhhdpoCG3TWv2ksi8r9QIdUzdGb8n4ZEV4bqsFMho1KyzoMZfPFSKnqYRP4zRzR/WEZzDmvf1sZD/FV/l+Wub6nb6cgl5a51MnPpg9tVIgV8JzGDGRT1ejQP0Xb1QoUC2tKKy4MVqC8D5BLIM+jlUDGbPLXetIjxXCMzOR/YT4tr05RSpEFtpK94rRJnbBRd0YEBjgeX/1K3bM4bU/cwE/jrb+AL8dsf7/NaxLfy4B9AkQrGtcXgDE2fw6vW6kIG4SyA18cxpomKEZoTB1xUac23qxwIg787Ci/z9MyqKIwDS27Fi3bMeKFQ1nsnGAaqIlxjxb8o+iWuKYL69z4wNaLKg4hA4535yHEAAAAA==',
+	'M PLUS U': 'd09GMgABAAAAAAR0ABIAAAAACPQAAAQUAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGYFSGhwbgkAcKgZgP1NUQVQqAFQRCAqCbIJAATYCJAMcCxAABCAFhBwHIBckGBAbgwconoNx41wixCkOUcwc/3ttsfZT6iOo9vvs2d2PqO7CJBSxTCSiBZYoUxGKnQP0qQiX2Hs/n2e9YJTOeoQ/gpMOGRRKujJPAtsudCRORQP8mwvuCUTdfz/cL/V/ugo6rwY+0hOKfpcV24RmhcNZFMjZAvBojbplbnYN7NFGPZc/SqDpvD6k+v5KugUiL0wcpYfsK6MUOsi+yooaiLzBiixE3mTHiJDNGSTFMqEirVIHWdE15GGGqBK5EFapmCOv8UrOOjrmlwlnMUoyiBzlxyI+ONuQs+9AuAtDFxBCTVDuCrRtUoiQAjw4gwdPugdS9yX+z24oRongiiLJCEXbK5/hNyRNoSk5jsQpas5qqlT1o//AcC8kADZ6HtgP/lUSQh2A5s6ahOJA2JA3JZKQ4+EhwDLJnBStVZsUqakv1iEBZCg4kZB1OXmIWJvzg0lFT8xvInOdaDgM3j6Mz0sAKPlBOg810gu8A8AxcJU4DamRraKEP8bJg+VyQJDWbHRIeYYhICA18VdYgRJCU2AKwwL8jko9BgMkAdHDzwMkZEwRAlOk3UDX3atYgdGgWWs1VqDRnu6d6FhHOiw4B0CIagOEBuijhtvAG0ABhH+j+nCa7CFzkpGDoO3vlHXDPoqgOqguCqc+N2ixCZ5+pyhMttiCzTQnoyS7yFzbfsZkSvsO3jVX3jQ/NbsGi8swmTJa6qlFz+HppzMUww1bhaBcVMIIGT4jBAuh7znzann/28k68WN3N+MNmWOvltjx/R3PHMne983IvTtmzJ65YfaGZxOu9LWW1dS0lvZN5qC21bA+yC94cnG3f9/guCNMQryP0bXW039b79o/oeUJ3A716xSW6vAICp5cNdOniGYiY737X5Z7Wn+ciyxNDS1LFHaJZra27Jg78+2Sq3lhNfKQwiImBOTzri55OzM9AMBDGILv8/cXnxmS/9+VID7Cn+tXNwL+WvVzjLdvZh/55UKqwn7lmf0Dk59TUJtq6THVR2vEX6lpI5zIG+BEOgYn0knYmUk4EMOAQMNvWERzEQAgC9TsRYjiBryFwk6a3rJ6EWq/GAa68RAGTfxb+0iMJhpFQ0VtDCRVslQZkBZqCggjDlKpnlyLZkiDUSRaCrwxkBJjjaEmGWU0JJraGGMYjZYrSRIVTXD3WJxEPIlBEghNkkBRXXCEPq1ZP8fRGKUkeoJMoOFRqiQRuRuaIY6yNB5rlMSaaa/V0+ApiEZTECBjiQQKoyBjtONvVoOGLhopiPjHaRw0HtowQqNpJpaQFIkt9Wat5q6TaT/WOCwNPRZHTwEZvymqKSo3VKKRcvkYudAWWiQ5zcpgGTdI3PyaSjvFYboIlcJqi136Ywj7t9QlPvrXXKqNYuIDUQ27rHMMr0JnNgIA',
+});
+if (typeof FontFace === 'function' && globalThis.__rapierServerRenderHost !== true) for (const [name, data] of Object.entries(_RAPIER_HOUSE_NAMES))
+	document.fonts.add(new FontFace(name + ' name', 'url(data:font/woff2;base64,' + data + ')', {weight: '1 1000'}));
+function _rapierHouseChipCss(name) { return "'" + name + " name',sans-serif"; }
+_rapierHouseShadow([]);
+
+function _rapierFontSplices(before, after) {
+	const head = source => /^---\r?\n(?:[\s\S]*?\r?\n)?---\r?\n/.exec(source)?.[0] || '';
+	const was = head(before), now = head(after);
+	if (was === now || before.slice(was.length) === after.slice(now.length)) return [_rapierPrefixSuffixDiff(before, after)];
+	const between = now + before.slice(was.length);
+	return [_rapierPrefixSuffixDiff(before, between), _rapierPrefixSuffixDiff(between, after)];
+}
+
 const _rapierDocumentFonts = (() => {
 	const spec = globalThis.RapierMarkdownSpec, fonts = globalThis.RapierDrawFonts;
 	const previewFaces = new Map();
 	let documentFaces = [], documentFonts = [], documentAssets = [], authority = '', prepared = null, materialized = null, refreshSource = null, ticket = 0, choiceTicket = 0, libraryRevision = 0;
 	let libraryReady = !_rapierPersonalStore;
-	const preference = 'defaultDocumentFont', builtins = Object.freeze({serif: 'Serif', mono: 'Mono', hand: 'Hand'});
+	const preference = 'defaultDocumentFont', builtins = Object.freeze({serif: 'Serif', mono: 'Mono', hand: 'Hand', KIMM: 'KIMM', '851 Gothic Cut': '851 Gothic Cut', 'M PLUS U': 'M PLUS U'});
 	const shelf = () => _rapierPersonalStore ? Object.values(_rapierPersonalStore.values('font/')).filter(Boolean) : [];
 	const available = () => [...new Map([...shelf(), ...documentFonts].map(font => [font.id, font])).values()];
 	const documentKey = () => JSON.stringify([rapier.identity.authority, rapier.identity.epoch, rapier.identity.loadToken]);
@@ -71,7 +102,7 @@ const _rapierDocumentFonts = (() => {
 	}
 	async function chooseDefault(value, {current = () => true} = {}) {
 		if (!_rapierRequireFeature('defaultDocumentFont', {source: 'default-document-font'})) return false;
-		if (typeof value !== 'string' || !/^(?:|serif|mono|hand|f[0-9a-f]{24})$/.test(value))
+		if (typeof value !== 'string' || !/^(?:|serif|mono|hand|KIMM|851 Gothic Cut|M PLUS U|f[0-9a-f]{24})$/.test(value))
 			throw new TypeError('Choose a font from your library or reset to the factory default.');
 		const mine = ++choiceTicket, stamp = Object.freeze(_rapierMutationStamp());
 		const active = () => mine === choiceTicket && current() === true && _rapierMutationStampIsCurrent(stamp) &&
@@ -203,6 +234,7 @@ const _rapierDocumentFonts = (() => {
 			authority = key; prepared = null; materialized = null; refreshSource = null; ticket++;
 			for (const face of documentFaces) document.fonts.delete(face);
 			documentFaces = []; documentFonts = []; documentAssets = [];
+			_rapierHouseShadow([]);
 			prunePreviews();
 		}
 		const parsed = rapier.document.docKind === 'markdown' ? spec.readFontAssets(source, md) : {assets: [], refused: []};
@@ -250,6 +282,7 @@ const _rapierDocumentFonts = (() => {
 			for (const face of nextFaces) document.fonts.add(face);
 			for (const face of documentFaces) document.fonts.delete(face);
 			documentFaces = nextFaces; documentFonts = records; documentAssets = assetMap;
+			_rapierHouseShadow(assets);
 			prunePreviews();
 		} catch (error) {
 			if (active()) { refreshSource = null; showToast(_rapierErrorWords(error, 'Couldn’t load the font.'), 'error'); }
@@ -260,8 +293,10 @@ const _rapierDocumentFonts = (() => {
 		if (!libraryReady) return false;
 		if (prepared?.source === source && prepared.document === documentKey() && prepared.state === stateKey()) return true;
 		const parsed = spec.readFontAssets(source, md);
+		const own = new Set(shelf().map(font => String(font.family || font.name).toLowerCase()));
 		return defaultChoice() == null && !spec.readDocumentSettings(source).defaultfont &&
-			!spec.documentFontUsage(source, md).size && !parsed.assets.length && !parsed.refused.length;
+			![...spec.documentFontUsage(source, md, undefined, {house: true}).keys()].some(name => !spec.houseFontName(name) || own.has(name.toLowerCase())) &&
+			!parsed.assets.length && !parsed.refused.length;
 	}
 	async function materialize(source, {force = false, comparison = false} = {}) {
 		if (comparison) source = RapierLedgerCarried.readBase(source);
@@ -296,16 +331,19 @@ const _rapierDocumentFonts = (() => {
 		const requested = documentKey();
 		await _rapierPersonalStore?.ready;
 		if (documentKey() !== requested) return false;
-		const captured = await _rapierCaptureSettledExternalDocument();
+		const captured = await _rapierCaptureSettledExternalDocument({openWord: true});
 		if (!captured || documentKey() !== requested) return false;
 		const state = stateKey(), key = documentKey();
-		const current = () => _rapierMutationStampIsCurrent(captured.stamp) && stateKey() === state &&
-			_rapierSourceText() === captured.canonical && !rapier.composition.block && !rapier.composition.source;
+		const same = () => _rapierMutationStampIsCurrent(captured.stamp) && stateKey() === state && _rapierSourceText() === captured.canonical;
+		const current = () => same() && !rapier.composition.block && !rapier.composition.source;
 		const next = await materialize(captured.canonical);
-		if (!current()) return false;
+		if (!same()) return false;
 		if (next === captured.canonical) { prepared = {source: next, document: key, state}; return true; }
-		const done = await _rapierCommitSourceProjection([_rapierPrefixSuffixDiff(captured.canonical, next)],
-			'document.embed-fonts', null, null, _rapierCaptureEditorViewport(), null, current);
+		if (!current()) return false;
+		const splices = _rapierFontSplices(captured.canonical, next);
+		const done = !captured.canonical.includes('md-comments:') && !_rapierUserMutationBlocked(false) && _rapierProjectSplicesInPlace(splices, true)
+			? !!await _rapierApplyCanonicalSplices(splices, {operation: 'document.embed-fonts', derive: false})
+			: await _rapierCommitSourceProjection(splices, 'document.embed-fonts', null, null, _rapierCaptureEditorViewport(), null, current);
 		const after = _rapierSourceText();
 		if (done && documentKey() === key && stateKey() === state &&
 				(after === next || Number(rapier.revision.settled) === captured.stamp.documentRevision + 1))
@@ -410,59 +448,54 @@ function _rapierPlanFont(raw, family, start, end, options = null) {
 
 const _rapierFontPicker = (() => {
 	let session = null;
-	const select = () => document.getElementById('font-picker-select');
+	const row = () => document.getElementById('font-row');
+	const wait = on => row()?.toggleAttribute('inert', on);
 	const chosen = held => session === held && _rapierMutationStampIsCurrent(held.stamp) && _rapierSourceText() === held.before &&
 		rapier.view.restoreToken === held.intent && !rapier.composition.block && !rapier.composition.source;
-	const current = held => chosen(held) && _rapierUi.picker === 'font';
+	const current = held => chosen(held) && _rapierUi.picker === 'heading';
 	function cancel() {
 		if (session?.busy) { session.closed = true; return; }
-		session = null;
-		const control = select();
-		if (control) { control.disabled = false; control.removeAttribute('aria-busy'); }
+		session = null; wait(false);
+	}
+	function family(held, records) {
+		const spec = globalThis.RapierMarkdownSpec, names = new Set();
+		const read = node => {
+			const css = getComputedStyle(node).fontFamily, name = spec.typography.familyCss(css)?.name || css, own = records.find(font => 'rapier-' + font.id === name);
+			names.add(own ? own.family || own.name : name);
+		};
+		if (held.whole) {
+			const named = spec.readDocumentSettings(held.before)?.mainfont?.family;
+			if (named) return named;
+			read(_editorHostEl());
+			return [...names][0];
+		}
+		const range = held.format.range, common = range.commonAncestorContainer, walker = document.createTreeWalker(common, NodeFilter.SHOW_TEXT);
+		for (let node = common.nodeType === Node.TEXT_NODE ? common : walker.nextNode(); node; node = walker.nextNode()) {
+			if (range.intersectsNode(node) && node.data.slice(node === range.startContainer ? range.startOffset : 0, node === range.endContainer ? range.endOffset : node.length).trim()) read(node.parentElement);
+		}
+		return names.size === 1 ? [...names][0] : '';
 	}
 	function paint(held) {
-		const control = select(), spec = globalThis.RapierMarkdownSpec;
-		control.replaceChildren();
-		const row = (value, label, disabled = false) => {
-			const option = document.createElement('option');
-			option.value = value; option.textContent = label; option.disabled = disabled; control.append(option);
-		};
-		for (const [value, label] of [['', 'Inherit'], ['sans', 'Sans'], ['serif', 'Serif'], ['mono', 'Mono'], ['system', 'System'], ['hand', 'Hand']]) row(value, label);
-		const records = [];
+		const spec = globalThis.RapierMarkdownSpec, records = [];
 		for (const raw of _rapierDocumentFonts.fonts()) {
 			try { records.push(globalThis.RapierDrawFonts.admitFonts([raw])[0]); }
 			catch (_) {   }
 		}
-		for (const family of [...new Set(records.map(font => font.family || font.name))].sort((a, b) => a.localeCompare(b))) row(family, family);
-		control.setAttribute('aria-label', held.whole ? 'Font for the document' : 'Font for selected text');
-		if (held.whole) {
-			const named = spec.readDocumentSettings(held.before)?.mainfont?.family || '';
-			const value = Object.hasOwn({sans: 1, serif: 1, mono: 1, system: 1, hand: 1}, named.toLowerCase()) ? named.toLowerCase() : named;
-			if (![...control.options].some(option => option.value === value)) row(value, value, true);
-			control.value = value;
-			return;
-		}
-		const range = held.format.range, common = range.commonAncestorContainer, names = new Set();
-		const walker = document.createTreeWalker(common, NodeFilter.SHOW_TEXT);
-		let node = common.nodeType === Node.TEXT_NODE ? common : walker.nextNode();
-		for (; node; node = walker.nextNode()) {
-			if (!range.intersectsNode(node)) continue;
-			const from = node === range.startContainer ? range.startOffset : 0;
-			const to = node === range.endContainer ? range.endOffset : node.length;
-			if (!node.data.slice(from, to).trim()) continue;
-			const css = getComputedStyle(node.parentElement).fontFamily;
-			let family = spec.typography.familyCss(css)?.name || css;
-			const inherited = records.find(font => 'rapier-' + font.id === family);
-			if (inherited) family = inherited.family || inherited.name;
-			names.add(family);
-		}
-		const family = names.size === 1 ? [...names][0] : '';
-		if (names.size > 1) { row('__mixed__', 'Mixed fonts', true); control.value = '__mixed__'; return; }
-		if (![...control.options].some(option => option.value === family)) row(family, family, true);
-		control.value = family;
+		const own = new Map(records.map(font => [font.family || font.name, font])), house = Object.keys(_RAPIER_HOUSE_NAMES).filter(name => !own.has(name)), now = family(held, records).toLowerCase();
+		const choices = [['sans', 'Sans'], ['serif', 'Serif'], ['mono', 'Mono'], ['hand', 'Hand'], ['system', 'System'], ...house.map(name => [name, name]), ...[...own.keys()].sort((a, b) => a.localeCompare(b)).map(name => [name, name])];
+		row().setAttribute('aria-label', held.whole ? 'font for the document' : 'font for the selected text');
+		row().replaceChildren(...choices.map(([value, label]) => {
+			const button = document.createElement('button'), on = value.toLowerCase() === now;
+			Object.assign(button, {type: 'button', className: 'fmt-btn fmt-btn--font', tabIndex: -1, textContent: label});
+			Object.assign(button.dataset, {action: 'pick-font', value});
+			button.setAttribute('role', 'menuitemradio'); button.setAttribute('aria-checked', String(on));
+			button.toggleAttribute('data-active', on);
+			button.style.fontFamily = own.has(value) ? 'rapier-' + own.get(value).id + ',' + spec.fontFamilyCss(value) : house.includes(value) ? _rapierHouseChipCss(value) : spec.fontFamilyCss(value);
+			return button;
+		}));
 	}
 	function open(event = null) {
-		if (_rapierUi.picker === 'font') { _rapierUiClosePicker('font', false); return true; }
+		if (_rapierUi.picker === 'heading') { _rapierUiClosePicker('heading', false); return true; }
 		if (_rapierUserMutationBlocked() || rapier.document.docKind !== 'markdown') return false;
 		_rapierRestoreToolbarSelection();
 		const format = _rapierFormatSelectionState({marks: true}), segments = format && _rapierHighlightSegments(format);
@@ -476,28 +509,30 @@ const _rapierFontPicker = (() => {
 		session = held;
 		paint(held);
 		refreshFormatToolbar();
-		_rapierUiOpenPicker('font', event);
+		_rapierUiOpenPicker('heading', event);
+		const on = row().querySelector('[data-active]');
+		if (on) row().scrollLeft = on.offsetLeft - row().offsetLeft - (row().clientWidth - on.offsetWidth) / 2;
 		void _rapierPersonalStore.ready.then(() => { if (current(held) && !held.busy) paint(held); });
 		return true;
 	}
 	function selectionChanged(selection) {
-		if (!session || _rapierUi.picker !== 'font') return;
+		if (!session || _rapierUi.picker !== 'heading') return;
 		const range = _rapierSelectionContext(selection)?.range, held = session.range;
-		const nativeCollapse = range?.collapsed && (select() === document.activeElement || session.busy);
+		const nativeCollapse = range?.collapsed && session.busy;
 		if (!current(session) || range && !nativeCollapse && (range.startContainer !== held.startContainer || range.startOffset !== held.startOffset ||
-			range.endContainer !== held.endContainer || range.endOffset !== held.endOffset)) _rapierUiClosePicker('font', false);
+			range.endContainer !== held.endContainer || range.endOffset !== held.endOffset)) _rapierUiClosePicker('heading', false);
 	}
-	async function choose() {
-		const held = session, control = select();
-		if (!held || held.busy || control.selectedOptions[0]?.disabled || _rapierUserMutationBlocked()) return false;
+	async function choose(button) {
+		const held = session;
+		if (!held || held.busy || _rapierUserMutationBlocked()) return false;
 		if (!current(held)) { showToast('Document changed. Open Fonts again.', 'error'); return false; }
-		const family = control.value || null, fontState = _rapierDocumentFonts.stateKey();
-		held.busy = true; control.disabled = true; control.setAttribute('aria-busy', 'true');
+		const family = button.hasAttribute('data-active') ? null : button.dataset.value, fontState = _rapierDocumentFonts.stateKey();
+		held.busy = true; wait(true);
 		if (held.whole) try {
 			const candidate = globalThis.RapierMarkdownSpec.writeDocumentFontSetting(held.before, 'mainfont', family);
 			const portable = await _rapierDocumentFonts.materialize(candidate, {force: true});
 			if (!chosen(held) || fontState !== _rapierDocumentFonts.stateKey()) return false;
-			_rapierUiClosePicker('font', false);
+			_rapierUiClosePicker('heading', false);
 			rapierFocusEditingHost();
 			if (held.range.startContainer?.isConnected) { const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(held.range); }
 			if (portable === held.before) return true;
@@ -509,7 +544,7 @@ const _rapierFontPicker = (() => {
 			_rapierRestoreEditorViewport(held.viewport);
 			return true;
 		} catch (error) { if (_rapierMutationStampSharesDocument(held.stamp)) showToast(_rapierErrorWords(error, 'Couldn’t change the font.'), 'error'); return false; }
-		finally { held.busy = false; if (session === held && held.closed) session = null; if (!session?.busy) { control.disabled = false; control.removeAttribute('aria-busy'); } }
+		finally { held.busy = false; if (session === held && held.closed) session = null; if (!session?.busy) wait(false); }
 		try {
 			if (held.segments.some(segment => segment.cells) && typeof _rapierPlanTableCells !== 'function' && !await _rapierPartReady('tables', 'Tables')) return false;
 			const splices = [], spans = _rapierCurrentBodyBlockSpans();
@@ -531,7 +566,7 @@ const _rapierFontPicker = (() => {
 			const admitted = () => _rapierMutationStampIsCurrent(held.stamp) && _rapierSourceText() === held.before &&
 				rapier.view.restoreToken === held.intent &&
 				fontState === _rapierDocumentFonts.stateKey() && !rapier.composition.block && !rapier.composition.source;
-			_rapierUiClosePicker('font', false);
+			_rapierUiClosePicker('heading', false);
 			rapierFocusEditingHost();
 			_rapierRestoreSelectionBookmark(held.bookmark);
 			if (splices.length && !await _rapierCommitSourceProjection(splices, 'document.typography', null, null, held.viewport, null, admitted)) return false;
@@ -543,14 +578,13 @@ const _rapierFontPicker = (() => {
 			}
 			return true;
 		} catch (error) { if (_rapierMutationStampSharesDocument(held.stamp)) showToast(_rapierErrorWords(error, 'Couldn’t change the font.'), 'error'); return false; }
-		finally { held.busy = false; if (session === held && held.closed) session = null; if (!session?.busy) { control.disabled = false; control.removeAttribute('aria-busy'); } }
+		finally { held.busy = false; if (session === held && held.closed) session = null; if (!session?.busy) wait(false); }
 	}
-	return Object.freeze({open, choose, cancel, selectionChanged, ownsFocus: () => !!session && _rapierUi.picker === 'font' &&
-		current(session) && (session.busy || select() === document.activeElement)});
+	return Object.freeze({open, choose, cancel, selectionChanged, ownsFocus: () => !!session?.busy && current(session)});
 })();
 
 function _rapierFontCommand() {
-	return { id: 'document.font', label: 'Fonts', group: 'format', icon: 'type', keywords: ['typeface', 'family'],
+	return { id: 'document.font', label: 'Font', family: 'size', group: 'format', glyph: 'T', keywords: ['typeface', 'family'],
 		section: true, run: () => _rapierFontPicker.open() };
 }
 
@@ -606,7 +640,7 @@ function _rapierFontSheetOpen(options = null) {
 		const row = (id, label, font, parent) => {
 			const button = el('button', 'rapier-draw-chip rapier-font-choice'); button.type = 'button'; button.dataset.fontId = id;
 			const name = el('span', 'rapier-font-name', label); button.append(name);
-			name.style.fontFamily = font ? globalThis.RapierDrawFonts.fontFaceFamily(font) : globalThis.RapierMarkdownSpec.fontFamilyCss(id || 'sans');
+			name.style.fontFamily = font ? globalThis.RapierDrawFonts.fontFaceFamily(font) : globalThis.RapierDrawHouse?.houseFont(id) ? _rapierHouseChipCss(id) : globalThis.RapierMarkdownSpec.fontFamilyCss(id || 'sans');
 			if (font) {
 				void _rapierDocumentFonts.preview(font).catch(() => {});
 				button.append(el('span', 'rapier-font-detail', (font.axes?.length ? 'Variable' : font.subfamily || String(font.weight || 400)) + ' · ' + font.id.slice(-6)));
@@ -622,7 +656,7 @@ function _rapierFontSheetOpen(options = null) {
 			parent.append(wrap);
 		};
 		const defaults = el('div', 'rapier-font-defaults');
-		for (const [id, label] of [['', 'Factory default'], ['serif', 'Serif'], ['mono', 'Mono'], ['hand', 'Hand']]) row(id, label, null, defaults);
+		for (const [id, label] of [['', 'Factory default'], ['serif', 'Serif'], ['mono', 'Mono'], ['hand', 'Hand'], ['KIMM', 'KIMM'], ['851 Gothic Cut', '851 Gothic Cut'], ['M PLUS U', 'M PLUS U']]) row(id, label, null, defaults);
 		list.append(defaults);
 		const records = [];
 		for (const raw of _rapierDocumentFonts.fonts()) {

@@ -85,7 +85,15 @@ export const FONT_STACKS = Object.freeze({
 	mono: Object.freeze({stack: 'mono', css: "ui-monospace,'Courier New',Courier,monospace", word: 'Courier New'}),
 	system: Object.freeze({stack: 'system', css: 'system-ui,sans-serif', word: 'Calibri'}),
 	hand: Object.freeze({stack: 'hand', css: 'cursive', word: 'Segoe Print'}),
+	kimm: Object.freeze({stack: 'kimm', name: 'KIMM', css: "'KIMM','Geist',system-ui,sans-serif", word: 'KIMM'}),
+	'851 gothic cut': Object.freeze({stack: 'gothic', name: '851 Gothic Cut', css: "'851 Gothic Cut','Geist',system-ui,sans-serif", word: '851 Gothic Cut'}),
+	'm plus u': Object.freeze({stack: 'mplus', name: 'M PLUS U', css: "'M PLUS U','Geist',system-ui,sans-serif", word: 'M PLUS U'}),
 });
+
+export function houseFontName(value) {
+	const name = typeof value === 'string' ? value.trim().toLowerCase() : '';
+	return Object.hasOwn(FONT_STACKS, name) && FONT_STACKS[name].name || null;
+}
 
 export function normalizeFontFamily(value) {
 	if (typeof value !== 'string') return null;
@@ -132,7 +140,7 @@ export function createTypography({normalizeFontFamily, fontFamilyCss, FONT_STACK
 		const css = value.trim();
 		const stackKey = text => text.replace(/'/g, '"').replace(/"([\w-]+)"/g, '$1').replace(/\s*,\s*/g, ',');
 		for (const [name] of Object.entries(FONT_STACKS)) if ((!/^["']/.test(css) || css.includes(',')) && stackKey(css) === stackKey(fontFamilyCss(name)))
-			return Object.freeze({name, css: fontFamilyCss(name), custom: false});
+			return Object.freeze({name: FONT_STACKS[name].name || name, css: fontFamilyCss(name), custom: false});
 		if (Object.hasOwn(generics, css.toLowerCase())) return Object.freeze({name: generics[css.toLowerCase()], css: css.toLowerCase(), custom: false});
 		let name = css;
 		if (css[0] === '"' || css[0] === "'") {
@@ -149,7 +157,8 @@ export function createTypography({normalizeFontFamily, fontFamilyCss, FONT_STACK
 			}
 		} else if (!/^[\p{L}_-][\p{L}\p{N}_ -]*$/u.test(css) || /^(?:inherit|initial|unset|revert|revert-layer)$/i.test(css)) return null;
 		name = normalizeFontFamily(name);
-		if (name && Object.hasOwn(FONT_STACKS, name.toLowerCase())) return null;
+		const stack = name && Object.hasOwn(FONT_STACKS, name.toLowerCase()) ? FONT_STACKS[name.toLowerCase()] : null;
+		if (stack) return stack.name ? Object.freeze({name: stack.name, css: stack.css, custom: false}) : null;
 		return name ? Object.freeze({name, css: '"' + name.replace(/[\\"]/g, '\\$&') + '"', custom: true}) : null;
 	}
 	function family(value) {

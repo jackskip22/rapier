@@ -26,6 +26,7 @@ const RETRY_FIRST_MS = 10 * 60 * 1000;
 const RETRY_MOST_MS = 24 * 60 * 60 * 1000;
 
 const SHARE_CACHE = `rapier-share:${CACHE_SCOPE}:v1`;
+const FONT_CACHE = `rapier-fonts:${CACHE_SCOPE}:v1`;
 const MAX_SHARED_BYTES = 64 * 1024 * 1024;
 const MAX_SHARED_REQUEST_BYTES = MAX_SHARED_BYTES + 1024 * 1024;
 const MAX_SHARED_FILENAME_BYTES = 255;
@@ -132,6 +133,17 @@ self.addEventListener('fetch', event => {
         });
       }
     })());
+    return;
+  }
+
+  if (/^\/(?:fonts\/(?:house|letters)|shell\/fonts\/carlito)\//.test(scopePath(url) || '')) {
+    event.respondWith(caches.open(FONT_CACHE).then(async cache => {
+      const copy = await cache.match(req);
+      if (copy) return copy;
+      const response = await fetch(req);
+      if (response.ok) await cache.put(req, response.clone()).catch(() => {});
+      return response;
+    }));
     return;
   }
 
@@ -254,10 +266,14 @@ async function keepParts() {
       return {pin, bytes, earlier};
     }));
     const kept = fetched.filter(Boolean);
+    const held = new Set(((await self.navigator?.locks?.query().catch(() => null))?.held || []).map(lock => lock.name));
+    const order = (a, b) => a.localeCompare(b, undefined, {numeric: true});
     if (kept.length) await run('readwrite', store => {
       let last;
       for (const {pin, bytes, earlier} of kept) {
-        for (const [key, release] of earlier) if (!release || release.localeCompare(pin.release, undefined, {numeric: true}) < 0) store.delete(key);
+        const older = earlier.filter(([, release]) => release && order(release, pin.release) < 0).sort((a, b) => order(b[1], a[1]));
+        for (const [key, release] of earlier) if (!release) store.delete(key);
+        for (const [key, release] of older.slice(1)) if (!held.has('rapier-release:' + release)) store.delete(key);
         last = store.put({bytes, savedAt: Date.now(), format: PART_FORMAT, sri: pin.sri, size: pin.bytes, release: pin.release}, 'parts/' + pin.file);
       }
       return last;

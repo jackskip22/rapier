@@ -50,6 +50,7 @@
           Number.isSafeInteger(span.from) && span.from >= 0 && Number.isSafeInteger(span.to) && span.to >= span.from) : []};
     } catch (_) { return {keys: new Set(), spans: []}; }
   }
+  function commentKey(id) { return JSON.stringify(['comment', id]); }
   function isSeen(place) {
     if (place.wordId != null) return false;
     return seen.keys.has(place.key) || (place.kind === 'text' && place.coverage?.length > 0 &&
@@ -60,7 +61,7 @@
     for (const key of seen.keys) combined.keys.add(key);
     combined.spans.push(...seen.spans);
     for (const place of rows) {
-      combined.keys.add(place.key);
+      for (const key of place.commentKeys || [place.key]) combined.keys.add(key);
       combined.spans.push(...(place.coverage || []));
     }
     combined.spans.sort((a, b) => a.actId.localeCompare(b.actId) || a.from - b.from || a.to - b.to);
@@ -392,7 +393,10 @@
           createdAt: row.date ? Date.parse(row.date) : null});
       }
       if (!valid()) { dirty = true; schedule(); return {ok: false, reason: 'document_changed'}; }
+      let commented = false;
       for (const block of projected.blocks) {
+        if (/^<!-- md-comments:v1 [^\r\n]*-->\s*$/.test(block.source))
+          commented ||= block.acts.some(act => otherAuthor(act.actor) && !projected.reversed.includes(act.id));
         if (globalThis.RapierImageAssets.isAssetBlock(block.source) || /^<!-- md-comments:v1 [^\r\n]*-->\s*$/.test(block.source)) continue;
         const groups = new Map();
         let humanRun = 0, lastHumanRun = null;
@@ -428,10 +432,21 @@
       for (const place of drawing) {
         place.actIds ||= [place.actId]; place.actor ||= place.act?.actor; place.createdAt ||= place.act?.createdAt;
       }
+      const comments = commented ? globalThis.RapierComments : null, parsed = comments?.parseComments(source);
+      for (const thread of parsed && !parsed.reason ? comments.commentThreads(source, parsed) : []) {
+        const ids = thread.messages.filter(message => message.author.kind === 'agent').map(message => message.id)
+          .filter(id => !seen.keys.has(commentKey(id)));
+        if (!ids.length) continue;
+        const at = comments.commentSourceRange(thread.anchor, parsed)?.start ?? 0, blocks = blockRows();
+        const block = blocks.find(block => block.from <= at && at < block.to) || blocks[0];
+        const message = thread.messages.find(message => message.id === ids.at(-1));
+        next.push({kind: 'comment', key: commentKey(ids.at(-1)), commentKeys: ids.map(commentKey), blockId: block.id,
+          from: block.from, to: block.to, actor: message.author, createdAt: message.createdAt});
+      }
       const drawingBlocks = new Set(drawing.map(place => place.blockId));
       const imageOnlyBlocks = new Map();
       places = [...next.filter(place => {
-        if (!drawingBlocks.has(place.blockId)) return true;
+        if (place.kind === 'comment' || !drawingBlocks.has(place.blockId)) return true;
         if (!imageOnlyBlocks.has(place.blockId)) imageOnlyBlocks.set(place.blockId, imageOnly(place.current));
         return !imageOnlyBlocks.get(place.blockId);
       }), ...drawing]
@@ -477,13 +492,13 @@
     rows.forEach((place, index) => {
       let mark = marks.get(place.key);
       if (!mark) {
-        mark = button('', 'Show the before of change ' + (index + 1));
+        mark = button('', '');
         mark.className = 'rapier-changes-mark';
         mark.append(document.createElement('span'));
-        mark.addEventListener('click', event => { event.stopPropagation(); void show(place.key, {focus: event.detail === 0}); });
+        mark.addEventListener('click', event => { event.stopPropagation(); void show(place.key, {focus: event.detail === 0, event}); });
         marks.set(place.key, mark); layer.append(mark);
       }
-      const number = String(index + 1), label = 'Show the before of change ' + (index + 1), expanded = String(active?.key === place.key);
+      const number = String(index + 1), label = (place.kind === 'comment' ? 'Show comment ' : 'Show the before of change ') + number, expanded = String(active?.key === place.key);
       if (mark.firstChild.textContent !== number) mark.firstChild.textContent = number;
       if (mark.getAttribute('aria-label') !== label) mark.setAttribute('aria-label', label);
       if (mark.getAttribute('aria-expanded') !== expanded) mark.setAttribute('aria-expanded', expanded);
@@ -529,20 +544,26 @@
     }
     away.style.left = left + 'px'; away.style.top = top + 'px';
     away.style.width = Math.max(0, right - left) + 'px';
-    const occupied = [];
-    rows.forEach(place => {
-      const mark = marks.get(place.key); if (!mark) return;
-      const box = rect(place);
-      const visible = !obscured && box && box.height >= 0 && box.bottom > bounds.top + 2 && box.top < bounds.bottom - 2;
-      if (!visible) { mark.toggleAttribute('hidden', true); return; }
+    const boxes = new Map(), boxOf = place => {
+      if (place.kind === 'drawing' || place.blockId == null) return rect(place);
+      if (!boxes.has(place.blockId)) boxes.set(place.blockId, rect(place));
+      return boxes.get(place.blockId);
+    };
+    const occupied = [], spots = rows.map(place => {
+      const mark = marks.get(place.key); if (!mark) return null;
+      const box = boxOf(place);
+      if (obscured || !box || box.height < 0 || box.bottom <= bounds.top + 2 || box.top >= bounds.bottom - 2) return {mark};
       let y = Math.max(bounds.top + (inDraw() ? 4 : 42), box.top);
-      const x = Math.max(bounds.left, box.left - 20);
-      while (occupied.some(prior => Math.abs(prior.x - x) < 18 && Math.abs(prior.y - y) < 22)) y += 23;
-      mark.toggleAttribute('hidden', y + 24 > bounds.bottom);
-      if (mark.hidden) return;
+      const x = Math.max(bounds.left, box.left - 20), first = y;
+      while (y + 24 <= bounds.bottom && occupied.some(prior => Math.abs(prior.x - x) < 18 && Math.abs(prior.y - y) < 22)) y += 23;
+      if (y + 24 > bounds.bottom || y > first && y >= box.bottom) return {mark};
       occupied.push({x, y});
-      mark.style.left = x + 'px'; mark.style.top = y + 'px';
+      return {mark, x, y};
     });
+    for (const spot of spots) if (spot) {
+      spot.mark.toggleAttribute('hidden', spot.x == null);
+      if (spot.x != null) { spot.mark.style.left = spot.x + 'px'; spot.mark.style.top = spot.y + 'px'; }
+    }
     globalThis.RapierChangesDraw?.updateBefore();
     if (active?.place.kind === 'drawing') {
       const box = rect(active.place), controls = active.controls;
@@ -669,6 +690,10 @@
     if (!place || documentId !== identity()) return {ok: false, reason: 'act_unavailable'};
     close();
     const home = wrapper(place); if (!home) return {ok: false, reason: 'place_unavailable'};
+    if (place.kind === 'comment') {
+      if (options.scroll) home.scrollIntoView({block: 'center', behavior: 'instant'});
+      return {ok: await globalThis.RapierCommentsUI.open(options.event) !== false, key};
+    }
     if (home.classList.contains('block-wrapper--editing') || home.querySelector('.block-edit:focus'))
       return {ok: false, reason: 'editing_in_progress'};
     const selected = {documentId, revision, generation, ticket, viewTicket};
@@ -709,7 +734,7 @@
     })();
     const rows = currentRows(), index = rows.findIndex(row => row.key === key);
     who.append(name, document.createTextNode(when + ' · ' + String(index + 1).padStart(2, '0') + ' / ' + String(rows.length).padStart(2, '0')));
-    who.title = place.act?.turnLabel || place.act?.label || place.change?.name || '';
+    who.title = place.act?.turnLabel || (globalThis.RapierWords?.say(place.act?.label || '') ?? place.act?.label) || place.change?.name || '';
     const undoButton = button('Undo', place.act?.turnId ? 'Undo this turn, keeping later edits' : 'Undo this change, keeping later edits');
     const doneButton = button('Done', place.wordId != null ? 'Accept this Word change' : 'Mark this change seen');
     if (place.wordId != null) undoButton.setAttribute('aria-label', 'Reject this Word change');
@@ -805,8 +830,12 @@
     return result;
   }
   function presence(value) { presenceValue = value; scheduleLocate(); }
+  function commentsRead(ids) {
+    const keys = ids.map(commentKey).filter(key => !seen.keys.has(key));
+    if (keys.length) { remember(keys.map(key => ({key}))); renderMarks(); }
+  }
   function cancelHold() { if (hold) clearTimeout(hold.timer); hold = null; }
-  nextButton.addEventListener('click', event => void next({focus: event.detail === 0}));
+  nextButton.addEventListener('click', event => void next({focus: event.detail === 0, event}));
   edge.addEventListener('click', () => { if (typeof _rapierAgentBarJump === 'function') void _rapierAgentBarJump(); else void RapierParts.need('agent').then(() => { if (typeof _rapierAgentBarJump === 'function') void _rapierAgentBarJump(); }, () => {}); });
   document.addEventListener('pointerdown', event => {
     const target = event.target;
@@ -852,7 +881,7 @@
   new ResizeObserver(scheduleLocate).observe(host);
   new MutationObserver(() => { if (active && !active.preview?.isConnected && active.place.kind !== 'drawing') close(); schedule(); })
     .observe(host, {childList: true});
-  globalThis.RapierChanges = Object.freeze({current: refresh, show, next, done, undo, close, schedule, reset, presence,
+  globalThis.RapierChanges = Object.freeze({current: refresh, show, next, done, undo, close, schedule, reset, presence, commentsRead,
     locate: scheduleLocate});
   reset();
 }());

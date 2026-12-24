@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {clientRegistered, OTHER_SYNC} from '../notes/sync-config.mjs';
 import {createRequire} from 'node:module';
 import acorn from '../agent/vendor/acorn.mjs';
 const {minify} = createRequire(import.meta.url)('./vendor/terser/bundle.min.js');
@@ -91,7 +92,7 @@ export const PARTS = Object.freeze([
 ]);
 export const PART_IDS = Object.freeze(PARTS.map(part => part.id));
 
-export const PAGE_ABSENT = Object.freeze(['notes/plain-drive.mjs', 'notes/plain-dropbox.mjs', 'draw/paint-layer-encoder.mjs']);
+export const PAGE_ABSENT = Object.freeze(['notes/plain-drive.mjs', ...(clientRegistered(OTHER_SYNC.dropbox) ? [] : ['notes/plain-dropbox.mjs']), 'draw/paint-layer-encoder.mjs']);
 export function pageAbsentStub(path, tree) {
   const names = [];
   for (const node of tree.body) if (node.type === 'ExportNamedDeclaration') {

@@ -40,11 +40,11 @@ const faceStretchDistance = face => {
   return high < 100 ? 100 - high : 1000 + low - 100;
 };
 
-export async function writeDocxFonts(canonical, {check = () => {}} = {}) {
+export async function writeDocxFonts(canonical, {check = () => {}, house = []} = {}) {
   if (typeof canonical !== 'string') return [];
   const assets = readFontAssets(canonical).assets;
-  if (!assets.length) return [];
-  const usage = new Set([...documentFontUsage(canonical).keys()].map(name => name.toLowerCase()));
+  if (!assets.length && !house.length) return [];
+  const usage = new Set([...documentFontUsage(canonical, undefined, undefined, {house: true}).keys()].map(name => name.toLowerCase()));
   const groups = new Map(), session = fontSession();
   for (const asset of assets) {
     check();
@@ -59,7 +59,22 @@ export async function writeDocxFonts(canonical, {check = () => {}} = {}) {
     if (!groups.has(record.family)) groups.set(record.family, []);
     groups.get(record.family).push(record);
   }
+  for (const face of house) {
+    check();
+    const font = await admitted(face.family, face.bytes);
+    if (!groups.has(face.family)) groups.set(face.family, []);
+    groups.get(face.family).push({font, family: face.family, style: 'normal', weight: face.weight, stretch: 100, subsetted: true});
+  }
   const resources = new Map(), result = [];
+  const taken = new Set([...groups.keys(), 'Geist', 'Geist Mono'].map(name => name.toLowerCase()));
+  const shownName = (family, font) => {
+    const name = /^rapier-f[0-9a-f]{24}$/.test(family) && normalizeFontFamily(font.family);
+    if (!name) return null;
+    let shown = name;
+    for (let next = 2; taken.has(shown.toLowerCase()); next++) shown = name + ' ' + next;
+    taken.add(shown.toLowerCase());
+    return shown;
+  };
   for (const [family, faces] of groups) {
     const embeddings = [];
     for (const [slot, italic, weight] of [['Regular', false, 400], ['Bold', false, 700], ['Italic', true, 400], ['BoldItalic', true, 700]]) {
@@ -79,7 +94,8 @@ export async function writeDocxFonts(canonical, {check = () => {}} = {}) {
       }
       embeddings.push({slot, resource});
     }
-    result.push({family, embeddings});
+    const shown = shownName(family, faces[0].font);
+    result.push({family, embeddings, ...(shown ? {shown} : {})});
   }
   return result;
 }

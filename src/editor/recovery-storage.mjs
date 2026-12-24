@@ -27,6 +27,7 @@ export function recoveryHeaderIntegrity(row) {
     Number(row.updatedAt || row.ts || 0)];
   if (row.encoding !== undefined || row.encodingIntegrity !== undefined)
     fields.push(row.encoding === 'windows-1252' ? 'windows-1252' : 'utf-8', row.encodingIntegrity || null);
+  if (row.historyShort !== undefined) fields.push('historyShort', row.historyShort === true);
   return integrity(JSON.stringify(fields));
 }
 export function recoveryHeaderMatches(row) {

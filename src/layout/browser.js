@@ -1395,6 +1395,7 @@ const _rapierImageFlow = (() => {
 
   let staleWhileHidden = false;
   function layout(anchorWrapper = null) {
+    if (document.body.classList.contains('rapier-first-ready')) document.getElementById('rapier-first-early-flow')?.remove();
     if (host && !host.clientWidth) { staleWhileHidden = true; frame = 0; return; }
     laidHeights = new WeakMap();
     syncPreparationDocument();

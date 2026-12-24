@@ -5,7 +5,7 @@ import {PROVIDERS, OTHER_PROVIDERS, providerAvailability, providerSoon, isOtherP
  revokeProviderGrant} from './sync-providers.mjs';
 import {availability as listedProviders} from './cloud-providers.mjs';
 import {createVerifier, challengeFor, authorizeUrl, readRedirect, createOAuthClient} from './cloudflare-oauth.mjs';
-import {CLOUDFLARE_SETUP_ORIGIN, CLOUDFLARE_R2_SCOPE, enableCloudflareSyncR2, requestCloudflareSyncStorage, RAPIER_SYNC_WORKER_VERSION, isCloudflareDeviceKey, listCloudflareAccounts, ensureCloudflareSyncWorker, readCloudflareSyncHealth, readCloudflareSyncIdentity, mintCloudflareDeviceKey, listCloudflareDevices, removeCloudflareDevice, cloudflareSyncTarget} from './cloudflare-setup.mjs';
+import {CLOUDFLARE_SETUP_ORIGIN, CLOUDFLARE_R2_SCOPE, enableCloudflareSyncR2, requestCloudflareSyncStorage, RAPIER_SYNC_WORKER_VERSION, isCloudflareDeviceKey, listCloudflareAccounts, ensureCloudflareSyncWorker, readCloudflareSyncHealth, awaitCloudflareSyncIdentity, readCloudflareSyncIdentity, mintCloudflareDeviceKey, listCloudflareDevices, removeCloudflareDevice, cloudflareSyncTarget} from './cloudflare-setup.mjs';
 import {SCOPES as DRIVE_SCOPES} from './drive-oauth.mjs';
 import {SCOPES as DROPBOX_SCOPES} from './dropbox-oauth.mjs';
 import {SCOPES as ONEDRIVE_SCOPES} from './onedrive-oauth.mjs';
@@ -16,7 +16,7 @@ import {HISTORY_PROVIDERS} from './sync-history.mjs';
 import {plainStore, plainPlace} from './plain-stores.mjs';
 import {cloudflareStorePlace} from './plain-cloudflare.mjs';
 import {createProviderMetadata} from './sync-provider-metadata.mjs';
-import {refuse as refuseProvider} from './provider-http.mjs';
+import {refuse as refuseProvider, oneDriveUploadPlace} from './provider-http.mjs';
 import {MICROSOFT_IDENTITY_SCOPES, plainScope} from './provider-oauth.mjs';
 import {readSyncState, readSyncStateBytes, updateSyncState} from './sync-state.mjs';
 import {sha256} from './integrity.mjs';
@@ -248,6 +248,18 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
   const settled = () => issuances.delete(pending); pending.then(settled, settled);
   return pending;
  }
+ function afterLocal(action) {
+  const only = () => localWorks.size && !stopping && !locking && !revoking && !cancelling && !forgetting && !issuances.size;
+  if (!only()) return action();
+  const entry = epoch;
+  return (async () => {
+   while (only()) {
+    await Promise.allSettled([...localWorks]);
+    if (entry !== epoch || needsRevoke) throw Object.assign(fail('cancelled', 'sync stopped. your notes are kept.'), {notesSyncStarted: false});
+   }
+   return action();
+  })();
+ }
  async function drainIssuances() { while (issuances.size) await Promise.allSettled([...issuances]); }
  async function authority(ticket, {forceRefresh = false} = {}) {
   active(ticket);
@@ -332,7 +344,7 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
     return response;
    }
    const carriesBearer = headers.has('authorization') || (!other && allowedOrigins.has(target.origin));
-   if ((!other || carriesBearer) && !allowedOrigins.has(target.origin) && !(service === 'onedrive' && oneDriveFileOrigin(target))) throw fail('authority', 'the request is outside the pinned provider authority');
+   if ((!other || carriesBearer) && !allowedOrigins.has(target.origin) && !(service === 'onedrive' && (oneDriveFileOrigin(target) || !carriesBearer && oneDriveUploadPlace(target)))) throw fail('authority', 'the request is outside the pinned provider authority');
    const dispatch = async currentHeaders => {
     await check();
     const response = await (native ? native.fetch(grant) : !other && !API_ORIGINS.cloudflare.includes(target.origin) ? storageFetch : fetchFn)(input, {...init, headers: currentHeaders});
@@ -437,7 +449,8 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
   active(ticket);
   allowedOrigins.add(setup.endpoint);
   let workspaceId;
-  try { workspaceId = await readCloudflareSyncIdentity(setup, {fetch: authFetch, authorizedFetch: true}); }
+  const wait = async ms => { await new Promise(done => setTimeout(done, ms)); active(ticket); };
+  try { workspaceId = await (connect ? awaitCloudflareSyncIdentity : readCloudflareSyncIdentity)(setup, {fetch: authFetch, authorizedFetch: true}, {wait}); }
   catch (error) { allowedOrigins.delete(setup.endpoint); throw error; }
   active(ticket);
   selectedAccountId = setup.accountId;
@@ -503,6 +516,14 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
      identityBinding = await store.destinationIdentity({create: connect && !kept});
      await store.connect();
      await checkConnection();
+     if (cloudflareTarget && isDeviceGrant(grant)) {
+      const health = await readCloudflareSyncHealth(setup, {fetch: storeFetch, authorizedFetch: true, minVersion: '3'});
+      active(ticket);
+      if (Number(health.version) < Number(RAPIER_SYNC_WORKER_VERSION)) {
+       grantValid = false; await keepDevice(ticket); announce('signed-out');
+       throw fail('auth', 'sign in with ' + who + ' again.');
+      }
+     }
      if (!isDeviceGrant(grant)) {
       const minted = await mintCloudflareDeviceKey(setup, setup.workspaceId, {
        fetch: storeFetch, authorizedFetch: true, name: browserDeviceName(),
@@ -516,7 +537,7 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
      store = plainStore(service, {place: where, token, fetch: storeFetch,
       settings: {...(selected || {}), binding: kept?.binding, place: kept?.binding?.storePlace,
        disk: metadata.disk, operations: metadata.operations, ...(detectBlock ? {detectBlock} : {}),
-       ...(service === 'icloud' ? {containerId: registration.containerId, environment: registration.environment, authorizedFetch: true, now, ...(registration.readOnly === false ? {readOnly: false} : {})} : {})}}); transports.add(store);
+       ...(service === 'icloud' ? {containerId: registration.containerId, environment: registration.environment, authorizedFetch: true, now} : {})}}); transports.add(store);
      const identity = await store.destinationIdentity({create: connect && !kept});
      await checkConnection();
      destination = await sha256(JSON.stringify([service, identity]));
@@ -832,7 +853,7 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
   },
   inspect() { return run(async ticket => { await readLocal(); if (ticket !== epoch) throw fail('cancelled', 'sync stopped.'); return status(); }, {allowRevocation: true}); },
   async plainConnection() { return publicConnection((await readSyncState(folder)).plain); },
-  beginSignIn({r2 = false, install = false} = {}) { return run(async ticket => {
+  beginSignIn({r2 = false, install = false} = {}) { return afterLocal(() => run(async ticket => {
    if (r2 && other) throw fail('config', 'only Cloudflare sign-in adds R2 storage.');
    if (!r2 && grant && grantValid && !locked && !lapsed()) throw fail('auth', 'this page is already signed in.');
    if (native) {
@@ -862,7 +883,7 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
     ...(service === 'github' ? {phase: begun.phase, ...(connection?.binding?.installationId ? {installationId: connection.binding.installationId} : {})} : {})};
    await keepSignInProof(proof, ticket);
    announce('signing-in'); return begun.url;
-  }, {network: true}); },
+  }, {network: true})); },
   finishSignIn(search, callbackUrl) { return run(async ticket => {
    if (native) throw fail('redirect', 'Windows owns this sign-in return.');
    const returned = URL.parse(callbackUrl);
@@ -1041,17 +1062,7 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
    const runNow = () => run(async ticket => {
     const kept = await current(ticket); return plainRun(ticket, kept.place, plain => plain.syncNow({onProgress}));
    }, {network: true});
-   if (localWorks.size && !stopping && !locking && !revoking && !cancelling && !forgetting && !issuances.size) {
-    const entry = epoch;
-    return (async () => {
-     while (localWorks.size && !stopping && !locking && !revoking && !cancelling && !forgetting && !issuances.size) {
-      await Promise.allSettled([...localWorks]);
-      if (entry !== epoch || needsRevoke) throw Object.assign(fail('cancelled', 'sync stopped. your notes are kept.'), {notesSyncStarted: false});
-     }
-     return runNow();
-    })();
-   }
-   return runNow();
+   return afterLocal(runNow);
   },
   handoffLocal() {
    if (locked || stopping || locking || revoking || cancelling || forgetting) return Promise.reject(fail('cancelled', 'sync stopped. your notes are kept.'));
@@ -1267,12 +1278,18 @@ export function createProviderSession({folder, fetch: fetchFn, storageFetch = fe
    }, {network: false});
   },
   onedriveSignatureTarget() {
-   if (service !== 'onedrive') return Promise.resolve(null);
+   return this.ownStorageSignatureTarget('onedrive');
+  },
+  dropboxSignatureTarget() {
+   return this.ownStorageSignatureTarget('dropbox');
+  },
+  ownStorageSignatureTarget(provider) {
+   if (service !== provider) return Promise.resolve(null);
    return run(async ticket => {
     if (!grantValid || !grant || locked) return null;
     const token = await authority(ticket); active(ticket);
     return Object.freeze({
-     provider: 'onedrive',
+     provider,
      get accessToken() { return grant?.accessToken || token.accessToken; },
     });
    }, {network: false});

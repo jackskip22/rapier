@@ -1,15 +1,14 @@
 
 body.rapier-notes-mode .md-render li.task-list-item:not(.rapier-ink-leaving){min-height:48px}
 body.rapier-notes-mode .md-render li.task-list-item>:is(ul,ol){margin-top:max(calc(var(--md-line) / 4),calc(48px - 1lh))}
-body.rapier-notes-mode .md-render li.rapier-todo-item>:is(ul,ol){margin-top:max(0px,calc(48px - 1lh - var(--space-1)))}
+body.rapier-notes-mode .md-render li.rapier-todo-item>:is(ul,ol){margin-top:max(var(--space-1),calc(48px - 1lh))}
 
-li.rapier-todo-item{display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--space-1);list-style:none;min-height:48px}
-li.rapier-todo-item>ul,li.rapier-todo-item>ol{flex:0 0 calc(100% - 2em);margin-inline-start:2em;margin-block:0}
+.md-render li.rapier-todo-item{--md-task-box:clamp(21px,1.38em,36px);--rapier-todo-indent:calc(60px + var(--space-1) + var(--md-task-box) / 2);position:relative;padding-inline-start:var(--rapier-todo-indent);list-style:none;min-height:48px}
+.md-render li.rapier-todo-item>ul,.md-render li.rapier-todo-item>ol{margin-inline-start:calc(2em - var(--rapier-todo-indent));margin-block:var(--space-1) 0}
 li.rapier-todo-item::before{content:none!important}
-.md-render li.rapier-todo-item input[type="checkbox"]{--md-task-box:clamp(21px,1.38em,36px);left:0;flex:none;margin:calc(.5lh - 24px) 0 calc(.5lh - 24px) calc(-1 * var(--space-1) - (48px - var(--md-task-box)) / 2)}
-.md-render li.rapier-todo-item>.rapier-todo-handle{font:inherit;margin-top:calc(.5lh - 22px);margin-bottom:calc(.5lh - 22px)}
-.md-render li.rapier-todo-item>.rapier-todo-label{flex:0 1 auto;min-width:0;white-space:pre-wrap}
-.md-render li.rapier-todo-item>.rapier-todo-label:last-child{flex:1 1 auto}
+.md-render li.rapier-todo-item>input[type="checkbox"],.md-render li.rapier-todo-item>p>input[type="checkbox"]{--md-task-box:inherit;position:absolute;left:auto;inset-inline-start:calc(12px + var(--md-task-box) / 2);top:calc(.5lh - 24px);margin:0}
+.md-render li.rapier-todo-item>.rapier-todo-handle{font:inherit;position:absolute;inset-inline-start:calc(-1 * var(--space-2));top:calc(.5lh - 22px);margin:0}
+.md-render li.rapier-todo-item>.rapier-todo-label{white-space:pre-wrap}
 .rapier-todo-handle{position:relative;z-index:1}
 .rapier-todo-handle{appearance:none;box-sizing:border-box;flex:none;width:44px;height:44px;margin:0 0 0 calc(-1 * var(--space-2));padding:0;border:0;background:transparent;color:var(--color-text-muted);display:inline-flex;align-items:center;justify-content:center;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none}
 .rapier-todo-handle:active{cursor:grabbing}

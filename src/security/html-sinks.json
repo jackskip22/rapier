@@ -376,15 +376,20 @@
 			}
 		},
 		"tools/runtime-loader.js": {
+			"_rapierSayOpening": {
+				"count": 1,
+				"kind": "static-template",
+				"reason": "The opening of Welcome in Korean or Japanese: the build makes this markup from its own first screen and words/welcome-ko.md or welcome-ja.md (tools/words-page.mjs welcomeOpening), the page pins the file by SHA-384 and the browser refuses any other bytes. It replaces early blocks the editor discards, and no document or user text enters it."
+			},
+			"_rapierSayScreen": {
+				"count": 1,
+				"kind": "static-template",
+				"reason": "An inert template parses the build's own first-screen markup twice, as packed and with the build's own words (tools/words-page.mjs, pinned by SHA-384) put in, only to compare the two; live nodes get attributes and text alone, and no document or user text enters it."
+			},
 			"_rapierStartRuntime": {
 				"count": 1,
 				"kind": "static-template",
 				"reason": "template.innerHTML receives the build's own packed UI source (the editor/ui.html the build embedded and verified by digest), inflated at boot; no document or network text ever reaches it."
-			},
-			"_rapierShowFirstPaint": {
-				"count": 1,
-				"kind": "static-template",
-				"reason": "The first visit's picture (editor/first-paint.json, taken by tools/first-paint.mjs from the build's own editor) is the build's own packed record, inflated at boot and written into a closed, inert shadow root; no document or network text ever reaches it."
 			},
 			"_rapierLoadPaintStyles": {
 				"count": 1,
@@ -627,7 +632,7 @@
 				"kind": "sanitized-document",
 				"reason": "Detached div parses already-sanitized paste HTML when invoked with a string; wrapper unwrapping uses replaceChildren without re-parsing."
 			},
-			"_rapierTabularPasteGrid": {
+			"_rapierPastedTable": {
 				"count": 1,
 				"kind": "sanitized-document",
 				"reason": "root.innerHTML = _rapierPreparePasteHtml(html), sanitized via sanitizeRapierHtml(html,'paste') before this assignment."

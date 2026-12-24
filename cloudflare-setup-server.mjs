@@ -4,10 +4,12 @@ import {SYNC_SQLITE_WORKER_SOURCE} from './workspace/sync-sqlite-source.mjs';
 
 export const CLOUDFLARE_API_ORIGIN = 'https://api.cloudflare.com';
 export const RAPIER_SYNC_SCRIPT = 'rapier-sync';
-export const RAPIER_SYNC_WORKER_VERSION = '6';
+export const RAPIER_SYNC_WORKER_VERSION = '7';
 export const cloudflareR2BucketName = accountId => `rapier-sync-${accountId.slice(0, 16)}`;
 
-function r2ErrorCode(response) {
+const NOT_THERE = 10007, NAME_TAKEN = 10031;
+const missing = response => response.status === 404 || errorCode(response) === NOT_THERE;
+function errorCode(response) {
 	try {
 		const code = jsonBody(response)?.errors?.[0]?.code;
 		return Number.isInteger(code) ? code : null;
@@ -152,7 +154,7 @@ export async function ensureCloudflareSyncWorker(options = {}) {
 	const scriptBase = `/client/v4/accounts/${accountId}/workers/scripts/${RAPIER_SYNC_SCRIPT}`;
 	const settingsResp = await api.request('GET', `${scriptBase}/settings`);
 	if (settingsResp.status === 403) refuse('permission', 'Cloudflare did not grant Workers script access.');
-	if (![200, 404].includes(settingsResp.status)) throw providerError('Cloudflare Workers', settingsResp);
+	if (settingsResp.status !== 200 && !missing(settingsResp)) throw providerError('Cloudflare Workers', settingsResp);
 	const existing = settingsResp.status === 200 ? ownedWorkerInfo(readEnvelope(settingsResp, 'Worker settings'), accountId) : null;
 	const existingVersion = existing?.version ?? null;
 	if (settingsResp.status === 200 && !existing) refuse('connection', 'the existing rapier-sync Worker is not a recognized Rapier setup. no account resources were changed.');
@@ -162,12 +164,13 @@ export async function ensureCloudflareSyncWorker(options = {}) {
 	const subdomainPath = `/client/v4/accounts/${accountId}/workers/subdomain`;
 	let subResp = await api.request('GET', subdomainPath);
 	if (subResp.status === 403) refuse('permission', 'Cloudflare did not grant Workers setup access.');
-	if (![200, 404].includes(subResp.status)) throw providerError('Cloudflare Workers', subResp);
+	const unnamed = missing(subResp);
+	if (subResp.status !== 200 && !unnamed) throw providerError('Cloudflare Workers', subResp);
 	let subdomain = subResp.status === 200 ? readEnvelope(subResp, 'Workers subdomain')?.subdomain : null;
 	if (subResp.status === 200 && (typeof subdomain !== 'string' || !SUBDOMAIN.test(subdomain))) refuse('response', 'Cloudflare returned an unreadable workers.dev subdomain.');
-	if (subResp.status === 404 && !create) refuse('missing_root', 'the connected Cloudflare Workers subdomain is missing; reconnect before syncing.');
+	if (unnamed && !create) refuse('missing_root', 'the connected Cloudflare Workers subdomain is missing; reconnect before syncing.');
 
-	if (subResp.status === 404) {
+	if (unnamed) {
 		for (const candidate of [`rapier-${accountId.slice(0, 12)}`, `rapier-${accountId.slice(0, 20)}`]) {
 			subResp = await api.request('PUT', subdomainPath, {
 				headers: {'Content-Type': 'application/json'},
@@ -178,7 +181,7 @@ export async function ensureCloudflareSyncWorker(options = {}) {
 				subdomain = readEnvelope(subResp, 'Workers subdomain')?.subdomain;
 				break;
 			}
-			if (subResp.status !== 409) break;
+			if (subResp.status !== 409 && errorCode(subResp) !== NAME_TAKEN) break;
 		}
 	}
 	if (subResp.status === 403) refuse('permission', 'Cloudflare did not grant Workers setup access.');
@@ -245,26 +248,26 @@ export async function enableCloudflareSyncR2(options = {}) {
 	const scriptBase = `/client/v4/accounts/${accountId}/workers/scripts/${RAPIER_SYNC_SCRIPT}`;
 	const settingsResp = await api.request('GET', `${scriptBase}/settings`);
 	if (settingsResp.status === 403) refuse('permission', 'Cloudflare did not grant Workers script access.');
-	if (settingsResp.status === 404) refuse('missing_root', 'the connected Cloudflare sync Worker needs setup; reconnect before syncing.');
+	if (missing(settingsResp)) refuse('missing_root', 'the connected Cloudflare sync Worker needs setup; reconnect before syncing.');
 	if (settingsResp.status !== 200) throw providerError('Cloudflare Workers', settingsResp);
 	const existing = ownedWorkerInfo(readEnvelope(settingsResp, 'Worker settings'), accountId);
 	if (!existing) refuse('connection', 'the existing rapier-sync Worker is not a recognized Rapier setup. no account resources were changed.');
 	const subResp = await api.request('GET', `/client/v4/accounts/${accountId}/workers/subdomain`);
 	if (subResp.status === 403) refuse('permission', 'Cloudflare did not grant Workers setup access.');
-	if (subResp.status === 404) refuse('missing_root', 'the connected Cloudflare Workers subdomain is missing; reconnect before syncing.');
+	if (missing(subResp)) refuse('missing_root', 'the connected Cloudflare Workers subdomain is missing; reconnect before syncing.');
 	if (subResp.status !== 200) throw providerError('Cloudflare Workers', subResp);
 	let subdomain = readEnvelope(subResp, 'Workers subdomain')?.subdomain;
 	if (typeof subdomain !== 'string' || !SUBDOMAIN.test(subdomain)) refuse('response', 'Cloudflare returned an unreadable workers.dev subdomain.');
 	subdomain = subdomain.toLowerCase();
 
 	const bucketName = cloudflareR2BucketName(accountId), bucketsBase = `/client/v4/accounts/${accountId}/r2/buckets`;
-	const got = await api.request('GET', `${bucketsBase}/${bucketName}`), gotCode = r2ErrorCode(got);
+	const got = await api.request('GET', `${bucketsBase}/${bucketName}`), gotCode = errorCode(got);
 	if (gotCode === 10042) refuse('r2_not_enabled', 'enable r2 in your cloudflare dashboard first.');
 	if (got.status === 403) refuse('r2_scope_required', 'sign in with cloudflare to allow r2 setup.');
 	if (got.status === 404 || gotCode === 10006) {
 		const made = await api.request('POST', bucketsBase, {headers: {'Content-Type': 'application/json'},
 			body: JSON.stringify({name: bucketName, storageClass: 'Standard'}), safe: false});
-		const madeCode = r2ErrorCode(made);
+		const madeCode = errorCode(made);
 		if (madeCode === 10042) refuse('r2_not_enabled', 'enable r2 in your cloudflare dashboard first.');
 		if (made.status === 403) refuse('r2_scope_required', 'sign in with cloudflare to allow r2 setup.');
 		if (made.status !== 409 && madeCode !== 10004) {

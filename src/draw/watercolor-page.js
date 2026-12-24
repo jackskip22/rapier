@@ -55,12 +55,14 @@ function _rapierWatercolorPageShow() {
 	const leave = () => {
 		close();
 		try { history.replaceState(history.state, '', '/' + location.search); } catch (_) {}
+		_rapierDrawOfferArrival();
 	};
 	shut.addEventListener('click', leave);
 	paint.addEventListener('click', () => {
 		close();
 		_rapierDrawState.painterNext = true;
 		try { rapierOpenDraw( null,  'water'); } finally { _rapierDrawState.painterNext = false; }
+		_rapierDrawOfferArrival();
 	});
 	document.addEventListener('keydown', escape, true);
 	document.body.append(root);

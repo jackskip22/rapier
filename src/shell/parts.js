@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const RapierParts = (() => {
 	const PINS = /* RAPIER_PARTS */ null;
-	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.15/';
+	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.16/';
 	const PART_DIRECTORY = 'parts/';
 	const pins = new Map((PINS || []).map((pin, order) => [pin.id, {...pin, order}]));
 	const carriedOnly = Array.isArray(window.__RAPIER_CARRIED_PARTS) ? new Set(window.__RAPIER_CARRIED_PARTS) : null;
@@ -46,7 +46,7 @@ const RapierParts = (() => {
 		const primary = RapierBundleIO.sameOriginUrl(PART_DIRECTORY + pin.file);
 		const urls = hosted ? [hosted] : [primary, CDN + PART_DIRECTORY + pin.file].filter(Boolean);
 		const badPin = err => /SHA-384|unexpected size/.test(String(err?.message));
-		let failure = null;
+		let failure = null, gone = false;
 		for (const url of urls) {
 			const onBytes = quiet ? undefined : at => say(pin.id, 'downloading', null, at / pin.bytes);
 			const attempt = cache => RapierBundleIO.fetchBytes(url, 60000, {length: pin.bytes, cache, onBytes}).then(bytes => verified(pin, bytes, RapierBundleIO.shortUrl(url)));
@@ -56,8 +56,10 @@ const RapierParts = (() => {
 			}); }
 			catch (error) {
 				if (!badPin(failure)) failure = error;
+				if (url === primary && /HTTP 404/.test(String(error?.message))) gone = true;
 			}
 		}
+		if (gone && failure) failure.gone = true;
 		throw failure || new Error('could not download ' + pin.id);
 	}
 	async function body(pin, availableOnly = false) {
@@ -119,11 +121,19 @@ const RapierParts = (() => {
 	}
 	const otherKeys = async pin => (await store().keys().catch(() => [])).filter(key => String(key).startsWith('rapier-' + pin.id + '-') && key !== pin.file);
 	async function dropOlder(pin) {
+		const older = [], drop = [];
 		for (const key of await otherKeys(pin)) {
 			const record = await store().get(key).catch(() => null);
-			if (!record?.release || earlier(record.release, pin.release)) await store().remove(key).catch(() => {});
+			if (!record?.release) drop.push(key); else if (earlier(record.release, pin.release)) older.push([key, record.release]);
 		}
+		if (older.length > 1) {
+			older.sort((a, b) => earlier(a[1], b[1]) ? 1 : -1);
+			const held = new Set(((await navigator.locks?.query().catch(() => null))?.held || []).map(lock => lock.name));
+			for (const [key, release] of older.slice(1)) if (!held.has('rapier-release:' + release)) drop.push(key);
+		}
+		for (const key of drop) await store().remove(key).catch(() => {});
 	}
+	if (PINS?.[0]?.release) navigator.locks?.request('rapier-release:' + PINS[0].release, {mode: 'shared'}, () => new Promise(() => {})).catch(() => {});
 	function warmNeeds(pin) {
 		if (sealed() && !carried(pin)) return null;
 		const letters = pin.id === 'drawing' && typeof RapierBundledPlugins !== 'undefined'

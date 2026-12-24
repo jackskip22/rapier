@@ -7,8 +7,8 @@
       "version": "7.2.4",
       "path": "tools/build-import-vendors.mjs; shell/vendor/source/turndown-7.2.4/SOURCE.json",
       "license": "MIT (agent/vendor/NOTICE.txt)",
-      "bytes": 10463,
-      "sha256": "3290b5aec1114d1523ca99aef6d5a07e5825cdabd9193fb765186856411cb741",
+      "bytes": 10596,
+      "sha256": "6ced13306985968d9788342fa98a4b904c5355c0b53d0a520ca65b8aabc6d82d",
       "tarball": "https://registry.npmjs.org/turndown/-/turndown-7.2.4.tgz",
       "integrity": "sha512-I8yFsfRzmzK0WV1pNNOA4A7y4RDfFxPRxb3t+e3ui14qSGOxGtiSP6GjeX+Y6CHb7HYaFj7ECUD7VE5kQMZWGQ==",
       "gitHead": "fb7a865ef5eba4081dfd4e20a894a61ef7a2edca",
@@ -20,8 +20,8 @@
         "strictRecipeSha256": "f17d9757fd29a0adc2faeda9e213eea0ed589d473f9d5815b7c818f32b3ddb14",
         "npmLockSha256": "fa1f70a5a0db1ac0490f9201be45689bad0c487b6be2731406db4051f972544c"
       },
-      "note": "Source from the published package gitHead, with native block scope. The HTML parser import selects globalThis.DOMParser; conversion rules are unchanged.",
-      "gzipBytes": 4032
+      "note": "Source from the published package gitHead, with native block scope. The HTML parser import selects globalThis.DOMParser, and the output is joined without reading it again for each node; conversion rules are unchanged.",
+      "gzipBytes": 4107
     },
     "markdown-it-task-lists-2.1.1.min.js": {
       "package": "markdown-it-task-lists",

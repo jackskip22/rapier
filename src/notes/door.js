@@ -13,9 +13,16 @@ function _rapierNotesSyncReachable() {
 	const environment = globalThis.RapierPlatform?.environment;
 	return environment?.android === true || environment?.network !== false;
 }
+const RAPIER_DROPBOX_BUTTON = '__RAPIER_DROPBOX_BUTTON__';
+let _rapierDropboxVerifying = false;
+try { if (location.hash === '#sync-verify') sessionStorage.setItem('rapier.sync.verify', '1'); _rapierDropboxVerifying = sessionStorage.getItem('rapier.sync.verify') === '1'; } catch (_) {}
+function _rapierDropboxShown() { return RAPIER_DROPBOX_BUTTON === 'on' || RAPIER_DROPBOX_BUTTON === 'verify' && _rapierDropboxVerifying; }
+globalThis._rapierDropboxShown = _rapierDropboxShown;
+globalThis._rapierSyncVerifying = () => _rapierDropboxVerifying;
 const RAPIER_SIGN_IN_ON = '__RAPIER_SIGN_IN_ON__';
+const _rapierSignInWorks = id => RAPIER_SIGN_IN_ON[id] === true || id === 'dropbox' && _rapierDropboxShown();
 function _rapierSignInFade(button, id) {
-	if (!button || RAPIER_SIGN_IN_ON[id] === true) return;
+	if (!button || _rapierSignInWorks(id)) return;
 	button.setAttribute('aria-disabled', 'true'); button.style.opacity = '.72';
 }
 globalThis._rapierSignInFade = _rapierSignInFade;
@@ -23,10 +30,14 @@ globalThis._rapierSignInOff = id => ['chatgpt', 'dropbox', 'google'].includes(id
 globalThis._rapierSignInRow = button => !['chatgpt', 'dropbox', 'google'].some(id => button.classList.contains('rapier-' + id) && _rapierSignInOff(id));
 globalThis._rapierSaySignInSoon = id => showToast('sign in with ' + id + ' will be available soon.', 'info');
 globalThis._rapierSignInSoon = id => {
-	if (!['chatgpt', 'dropbox', 'google'].includes(id) || RAPIER_SIGN_IN_ON[id] === true) return false;
+	if (!['chatgpt', 'dropbox', 'google'].includes(id) || _rapierSignInWorks(id)) return false;
 	_rapierSaySignInSoon(id);
 	return true;
 };
+function _rapierSyncBoxFade(box, faded) {
+	box.style.opacity = faded ? '.72' : '';
+	if (faded) box.setAttribute?.('aria-disabled', 'true'); else box.removeAttribute?.('aria-disabled');
+}
 function _rapierSyncOffHere() { return globalThis.RapierPlatform?.environment?.android === true; }
 function _rapierSyncGrey(button) {
 	if (!button || !_rapierSyncOffHere()) return;
@@ -51,6 +62,8 @@ const _rapierNotesSyncKept = (() => {
 let _rapierNotesSyncKeptState;
 void _rapierNotesSyncKept.then(state => { _rapierNotesSyncKeptState = state; if (_rapierNotesDoorsShown) _rapierNotesShowDoors(); });
 globalThis._rapierNotesSyncKeptOnWeb = () => globalThis.RapierPlatform?.environment?.id === 'web' ? _rapierNotesSyncKeptState : undefined;
+const _RAPIER_CLOUDFLARE_ON = false;
+globalThis._rapierCloudflareOn = () => _RAPIER_CLOUDFLARE_ON && location.origin === 'https://rapier.website' && window.top === window;
 const _RAPIER_SYNC_SERVICE = Object.freeze({companion: 'Rapier Sync', folder: 'a folder', cloudflare: 'Cloudflare', workspace: 'your workspace', icloud: 'Apple',
 	onedrive: 'Microsoft', drive: 'Google', s3: 'S3', github: 'GitHub', dropbox: 'Dropbox', webdav: 'WebDAV'});
 function _rapierNotesShowDoors() {
@@ -65,7 +78,7 @@ function _rapierNotesShowDoors() {
 	const sync = document.getElementById('notes-sync-btn'); if (sync) sync.hidden = !reachable;
 	const beta = document.getElementById('notes-sync-beta'); if (beta && android) beta.textContent = 'sync coming soon';
 	if (beta) beta.hidden = false;
-	if (sync && (globalThis.RapierPlatform?.environment?.native !== true || globalThis.RapierPlatform?.environment?.network === true)) sync.style.opacity = '.72';
+	if (sync && (globalThis.RapierPlatform?.environment?.native !== true || globalThis.RapierPlatform?.environment?.network === true)) _rapierSyncBoxFade(sync, !globalThis._rapierCloudflareOn?.());
 	const extra = (!android && globalThis.RapierPlatform?.environment?.native === true && globalThis.RapierPlatform?.environment?.network !== true) || !reachable;
 	const apple = document.getElementById('notes-sync-apple-btn'); if (apple) { apple.hidden = extra; globalThis._rapierAppleSyncWear?.(apple); }
 	const microsoft = document.getElementById('notes-sync-microsoft-btn'); if (microsoft) microsoft.hidden = extra;
@@ -81,7 +94,7 @@ function _rapierNotesShowDoors() {
 	if (!kept) return;
 	const provider = kept.plain.provider, word = document.createElement('span');
 	word.className = 'rapier-notes-sync__word'; word.textContent = _RAPIER_SYNC_SERVICE[provider] || 'sync';
-	sync.replaceChildren(word); sync.dataset.active = 'true'; sync.style.opacity = ''; sync.hidden = false;
+	sync.replaceChildren(word); sync.dataset.active = 'true'; _rapierSyncBoxFade(sync, false); sync.hidden = false;
 	sync.classList.toggle('rapier-cloudflare', provider === 'cloudflare'); sync.classList.toggle('rapier-notes-sync--accent', provider !== 'cloudflare');
 	void RapierParts.need('notes').catch(() => {});
 }
@@ -145,6 +158,7 @@ function _rapierNotesBeside(on, now = false) {
 		made.id = 'rapier-notes-beside'; made.title = 'notes';
 		made.src = location.pathname + location.search + '#v/notes';
 		document.documentElement.append(made);
+		for (const act of ['pointerdown', 'keydown', 'beforeinput']) addEventListener(act, () => { made._rapierWentOn = true; }, {capture: true, once: true});
 	}
 	if (!on) frame?.remove();
 	document.body.classList.toggle('rapier-notes-beside', on);
@@ -153,6 +167,7 @@ function _rapierNotesBeside(on, now = false) {
 function _rapierNotesBesideHost() { try { return window.frameElement?.id === 'rapier-notes-beside' ? parent.RapierNotesBeside : null; } catch (_) { return null; } }
 globalThis.RapierNotesBeside = Object.freeze({
 	leave: () => typeof _rapierNotesEditor === 'function' ? _rapierNotesEditor() : _rapierNotesBesideHost()?.close(window),
+	wentOn: () => !!document.getElementById('rapier-notes-beside')?._rapierWentOn,
 	close: from => { const frame = document.getElementById('rapier-notes-beside'); if (!frame || frame.contentWindow !== from) return false; _rapierNotesBeside(false, true); return true; },
 	activeDocumentAuthority: () => String(rapier.identity.authority || ''),
 	open: payload => payload?.rapierKept?.file && window.RapierPlatform?.files?.keptFile?.(rapier.identity.authority) === payload.rapierKept.file

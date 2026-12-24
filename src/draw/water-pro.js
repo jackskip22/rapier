@@ -57,13 +57,14 @@ function _rapierWaterProAvailable() {
 	const env = globalThis.RapierPlatform?.environment;
 	return env?.app === 'watercolor' && env?.store === true && typeof _rapierWatercolorDemo === 'function' && !_rapierWatercolorDemo();
 }
+function _rapierWaterHollow() { return true; }
 function _rapierWaterProOffered() {
 	const env = globalThis.RapierPlatform?.environment;
-	return typeof _rapierWaterOwner()?.authorize === 'function' || (env?.app === 'watercolor' && env?.store === true) || (env?.id === 'web' && globalThis.RapierPlatform?.pro?.offered === true);
+	return _rapierWaterHollow() || typeof _rapierWaterOwner()?.authorize === 'function' || (env?.app === 'watercolor' && env?.store === true) || (env?.id === 'web' && globalThis.RapierPlatform?.pro?.offered === true);
 }
 function _rapierWaterProLocked(feature) {
 	if (!_rapierWaterProOffered() || _rapierWaterProAvailable()) return false;
-	if (globalThis.RapierPlatform?.environment?.id === 'web') {
+	if (globalThis.RapierPlatform?.environment?.id === 'web' || _rapierWaterHollow() && typeof _rapierWaterOwner()?.authorize !== 'function') {
 		if (typeof _rapierWaterMoreInApps === 'function') _rapierWaterMoreInApps();
 		return true;
 	}
@@ -72,13 +73,14 @@ function _rapierWaterProLocked(feature) {
 	if (typeof _rapierUiOpenProSheet === 'function') _rapierUiOpenProSheet(detail);
 	return true;
 }
+function _rapierWaterFreeTier() { return _rapierWaterHollow() ? 'web' : globalThis.RapierWatercolorOrder.watercolorFreeTier(globalThis.RapierPlatform?.environment); }
 function _rapierWaterProFree(key, value) {
 	if (_rapierWaterProAvailable() || !_rapierWaterProOffered()) return true;
 	const order = globalThis.RapierWatercolorOrder, engine = _rapierWaterEngine();
-	const tier = order.watercolorFreeTier(globalThis.RapierPlatform?.environment);
+	const tier = _rapierWaterFreeTier();
 	if (key === 'pigment') return typeof value === 'string' ? order.watercolorFreeColors(engine.WATER_PIGMENTS, tier).has(value) : !value?.finish;
 	if (key === 'brush') return !engine.WATER_BRUSHES.some(row => row.id === value) || order.watercolorFreeBrushes(engine.WATER_BRUSHES, tier).has(value);
-	if (key === 'paper') return globalThis.RapierPlatform?.environment?.id === 'web' ? value === 'cold-press' : !engine.waterPaperById(value)?.pro;
+	if (key === 'paper') return _rapierWaterHollow() || globalThis.RapierPlatform?.environment?.id === 'web' ? value === 'cold-press' : !engine.waterPaperById(value)?.pro;
 	return true;
 }
 function _rapierWaterCarriedHost() {

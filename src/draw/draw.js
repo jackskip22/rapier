@@ -1983,8 +1983,9 @@ function _rapierDrawPlaceTextInput() {
 	input.style.lineHeight = (layout.lineHeight * scale / innerScale) + 'px';
 	input.style.width = (widthPx / innerScale) + 'px'; input.style.height = (heightPx / innerScale) + 'px';
 	input.style.transform = innerScale < 1 ? 'scale(' + innerScale + ')' : 'none';
-	const lettered = /^letters:/.test(shape.textFont), letterFamily = lettered && _rapierDrawLetterInputFamily(shape.textFont.slice(8));
-	const serif = globalThis.RapierDrawFonts.fontFamily(lettered ? 'serif' : shape.textFont || 'sans', state.recipe.fonts);
+	const house = _rapierDrawHouseFont(shape.textFont);
+	const lettered = !house && /^letters:/.test(shape.textFont), letterFamily = lettered && _rapierDrawLetterInputFamily(shape.textFont.slice(8));
+	const serif = house ? globalThis.RapierMarkdownSpec.fontFamilyCss(house.name) : globalThis.RapierDrawFonts.fontFamily(lettered ? 'serif' : shape.textFont || 'sans', state.recipe.fonts);
 	input.style.fontFamily = letterFamily ? letterFamily + ', ' + serif : serif;
 	input.style.fontWeight = shape.textBold && !lettered ? '700' : '400'; input.style.fontStyle = shape.textItalic && !lettered ? 'italic' : 'normal';
 	const shownCase = lettered ? '' : shape.textCase;
@@ -2294,6 +2295,13 @@ function _rapierDrawSyncFonts() {
 async function _rapierDrawLoadFonts(recipe, session) {
 	const state = _rapierDrawState, fonts = globalThis.RapierDrawFonts;
 	if (!state.open || state.session !== session) return;
+	const house = globalThis.RapierDrawHouse, wanted = [...(recipe?.shapes || []), state.textDefaults || {}]
+		.filter(row => house?.houseFont(row.textFont) && !house.houseLoaded(row.textFont, row.textBold));
+	if (wanted.length) await Promise.all(wanted.map(row => house.loadHouse(row.textFont, row.textBold, _rapierHouseBytes).catch(() => null))).then(() => {
+		if (!state.open || state.session !== session) return;
+		state.shapeMarkupCache = null;
+		_rapierDrawRenderAll();
+	});
 	await Promise.all(_rapierDrawSyncFonts().map(font => {
 		if (state.fontFaces.get(font.id)?.font.data === font.data) return;
 		const prior = state.fontLoads.get(font.id);
@@ -2562,7 +2570,7 @@ function _rapierDrawSyncCanvasMenu() {
 	}
 	menu.querySelector('[data-draw-act="timelapse"]').hidden = !_rapierWaterProOffered() || !globalThis.RapierPlatform?.water?.shareVideo;
 	const note = menu.querySelector('[data-draw-background-note]'), kind = (typeof _rapierBgCurrent === 'function' ? _rapierBgCurrent() : state.recipe.background)?.kind;
-	if (note) note.textContent = kind ? kind[0].toUpperCase() + kind.slice(1) : 'None';
+	if (note) note.textContent = kind ? (typeof RAPIER_BG_KINDS === 'undefined' ? null : RAPIER_BG_KINDS.find(row => row[0] === kind)?.[1]) || kind[0].toUpperCase() + kind.slice(1) : 'None';
 }
 function _rapierDrawStartFrame(recipe = _rapierDrawState.recipe) {
 	if (recipe.frame) return { ...recipe.frame };
@@ -2910,7 +2918,7 @@ function _rapierDrawRecoverGpu() {
 			if (holder?.remote && !holder.remote.failure) holder.remote.close();
 			else { state.paintLayer.mount?.remove(); state.paintLayer = null; }
 		}
-		if (typeof document !== 'undefined') for (const node of document.querySelectorAll('#toast-root .toast')) if (node.textContent?.includes('The GPU stopped.')) node.remove();
+		if (typeof document !== 'undefined') for (const node of document.querySelectorAll('#toast-root .toast')) if (node.textContent?.includes('The GPU stopped. Paint again to continue.')) node.remove();
 	}
 	if (liquidLost) _rapierDrawLiquidSync();
 	if (copierLost) { _rapierDrawRenderAll(); _rapierDrawCopierSync(); }
@@ -3784,7 +3792,8 @@ function _rapierDrawLetterSets() {
 	return out;
 }
 function _rapierDrawAnyLetterSet(font) { return (globalThis.RapierDrawLetters?.LETTER_SETS || []).find(set => 'letters:' + set.id === font) || null; }
-function _rapierDrawLetterFont(id) { return /^letters:/.test(id) && !!_rapierDrawAnyLetterSet(id); }
+function _rapierDrawHouseFont(id) { return globalThis.RapierDrawHouse?.houseFont(id) || null; }
+function _rapierDrawLetterFont(id) { return /^letters:/.test(id) && !!(_rapierDrawAnyLetterSet(id) || _rapierDrawHouseFont(id)); }
 function _rapierDrawLetterGlyph(set) {
 	const sample = set && globalThis.RapierDrawLetterPreviews.LETTER_PREVIEWS[set.id];
 	return sample ? '<svg class="rapier-draw-glyph" viewBox="0 0 ' + sample.glyph[0] + ' ' + sample.em + '" aria-hidden="true"><path fill="currentColor" transform="translate(' + sample.bearing + ',0)" d="' + sample.glyph[1] + '"/></svg>' : '';
@@ -3900,8 +3909,12 @@ function _rapierDrawFontControls(style, selection = false, effects = true) {
 	const fonts = _rapierDrawOfferedFonts(), chosen = style.textFont || 'sans', sets = _rapierDrawLetterSets();
 	const attr = id => selection ? 'data-draw-menu-act="property" data-draw-property="textFont" data-draw-value="' + _rapierDrawEscapeAttr(id) + '"' : 'data-draw-text-font="' + _rapierDrawEscapeAttr(id) + '"';
 	const fontButton = (id, word) => '<button type="button" class="rapier-draw-chip rapier-draw-font-choice" ' + attr(id) + ' aria-pressed="' + (id === chosen) + '" style="font-family:' + _rapierDrawEscapeAttr(globalThis.RapierDrawFonts.fontFamily(id, fonts)) + '">' + _rapierDrawEscapeAttr(word) + '</button>';
+	const houseButtons = (globalThis.RapierDrawHouse?.HOUSE_FONTS || []).map(font => {
+		const face = typeof _rapierHouseChipCss === 'function' ? _rapierHouseChipCss(font.name) : '';
+		return '<button type="button" class="rapier-draw-chip rapier-draw-font-choice" ' + attr(font.id) + ' aria-pressed="' + (font.id === chosen) + '"' + (face ? ' style="font-family:' + _rapierDrawEscapeAttr(face) + '"' : '') + (font.chip ? ' aria-label="' + _rapierDrawEscapeAttr(font.name) + '"' : '') + '>' + _rapierDrawEscapeAttr(font.chip || font.name) + '</button>';
+	}).join('');
 	const add = '<button type="button" class="rapier-draw-chip rapier-draw-font-add" ' + (selection ? 'data-draw-menu-act="font-upload"' : 'data-draw-act="fontUpload"') + '>' + RAPIER_DRAW_ICONS.upload + '<span>Add</span></button>';
-	return '<div class="rapier-draw-font-controls"><div class="rapier-draw-font-grid">' + [['sans', 'Sans'], ['serif', 'Serif'], ['mono', 'Mono']].map(([id, word]) => fontButton(id, word)).join('') +
+	return '<div class="rapier-draw-font-controls"><div class="rapier-draw-font-grid">' + [['sans', 'Sans'], ['serif', 'Serif'], ['mono', 'Mono']].map(([id, word]) => fontButton(id, word)).join('') + houseButtons +
 		(fonts.length ? '<details class="rapier-draw-my-fonts"><summary class="rapier-draw-chip"' + (fonts.some(font => font.id === chosen) ? ' aria-current="true"' : '') + '>My Fonts<span class="rapier-draw-font-chevron">' + RAPIER_DRAW_ICONS.chevron + '</span></summary><div class="rapier-draw-font-menu">' + fonts.map(font => fontButton(font.id, font.name)).join('') + add + '</div></details>' : add) + '</div>' +
 		(sets.length ? '<div class="rapier-draw-letters" role="group" aria-label="Letter sets"><span class="rapier-draw-chip-head">Letter sets</span>' + sets.map(set => '<button type="button" class="rapier-draw-chip rapier-draw-chip--glyph rapier-draw-letter" ' + attr('letters:' + set.id) + ' aria-label="' + _rapierDrawEscapeAttr(set.name) + '" aria-pressed="' + ('letters:' + set.id === chosen) + '">' + _rapierDrawLetterGlyph(set) + '<span class="rapier-draw-chip-name">' + _rapierDrawEscapeAttr(set.name) + '</span></button>').join('') + '</div>' : '') +
 		(effects ? '<div class="rapier-draw-effects" role="group" aria-label="Effects"><span class="rapier-draw-chip-head">Effects</span><button type="button" class="rapier-draw-chip rapier-draw-chip--glyph rapier-draw-effect" ' + (selection ? 'data-draw-menu-act="property" data-draw-property="textEffect" data-draw-value="' + (style.textEffect === 'pressed' ? '' : 'pressed') + '"' : 'data-draw-text-effect="pressed"') + ' aria-label="Pressed" aria-pressed="' + (style.textEffect === 'pressed') + '">' + _rapierDrawEffectGlyph() + '<span class="rapier-draw-chip-name">Pressed</span></button>' +
@@ -4017,7 +4030,7 @@ function _rapierDrawSetTextDefault(key, value, asked = false) {
 	else if (key === 'labelAlign' && ['start', 'middle', 'end'].includes(value)) style.labelAlign = value;
 	_rapierDrawRemember('textDefaults', JSON.stringify(style));
 	_rapierDrawSyncTextPanels();
-	if (key === 'textFont') { state.fontReady = _rapierDrawLoadFonts(state.recipe, state.session); state.fontReady.catch(error => showToast('Couldn’t load the font.', 'error', null, error)); }
+	if (key === 'textFont' || key === 'textBold') { state.fontReady = _rapierDrawLoadFonts(state.recipe, state.session); state.fontReady.catch(error => showToast('Couldn’t load the font.', 'error', null, error)); }
 }
 
 function _rapierDrawEraseSoftness() { return _rapierDrawClamp(Math.round(Number(_rapierDrawState.eraseSoftness) || 0), 0, 100); }
@@ -5792,7 +5805,7 @@ function _rapierDrawSetProperty(key, value, asked = false) {
 			globalThis.RapierDrawEdit.setProperties(shape, state.recipe, {[key]: next, ...(key === 'textEffect' && value === 'garden' ? _rapierDrawGardenProperties(shape, _rapierDrawTextDefaults()) : {})});
 		}
 	});
-	if (key === 'textFont') { state.fontReady = _rapierDrawLoadFonts(state.recipe, state.session); state.fontReady.catch(error => showToast('Couldn’t load the font.', 'error', null, error)); }
+	if (key === 'textFont' || key === 'textBold') { state.fontReady = _rapierDrawLoadFonts(state.recipe, state.session); state.fontReady.catch(error => showToast('Couldn’t load the font.', 'error', null, error)); }
 }
 function _rapierDrawMenuAction(evt) {
 	const state = _rapierDrawState;
@@ -6276,7 +6289,7 @@ function _rapierDrawBuildSurface() {
 		'<button type="button" class="rapier-draw-btn rapier-draw-btn--clear" data-draw-act="clear">Clear</button></span>' +
 		'<button type="button" class="rapier-draw-btn rapier-draw-btn--done" data-draw-act="done">Done</button>' +
 		'<button type="button" class="rapier-draw-btn rapier-draw-btn--stowed" data-draw-act="close">Close</button></span></div>' +
-		'<div class="rapier-draw-tool-menu" popover="manual" role="menu" aria-label="Drawing tools" hidden>' + RAPIER_DRAW_TOOL_SECTIONS.filter(([title]) => title !== 'Raster' || _rapierPaints()).map(([title, names]) =>
+		'<div class="rapier-draw-tool-menu" popover="manual" role="menu" aria-label="Drawing tools" hidden>' + RAPIER_DRAW_TOOL_SECTIONS.filter(([title]) => title !== 'Raster' || _rapierPaints()).map(([title, names]) => [globalThis.RapierWords?.say(title) ?? title, names]).map(([title, names]) =>
 			'<div class="rapier-draw-tool-menu-section" role="group" aria-label="' + title + '"><div class="rapier-draw-tool-menu-head" role="presentation">' + title + '</div>' + names.filter(name => name !== 'gallery' || _rapierDrawGalleryOffered()).map(name => name === 'image' || name === 'gallery'
 			? '<button type="button" class="rapier-draw-tool-menu-item" role="menuitem" data-draw-act="' + name + '" aria-label="' + RAPIER_DRAW_TOOL_SAYS[name] + '">' + RAPIER_DRAW_ICONS[name] + '<span>' + _rapierDrawToolWord(name, false) + '</span></button>'
 			: '<button type="button" class="rapier-draw-tool-menu-item" role="menuitemradio" data-draw-act="tool" data-draw-tool="' + name + '" aria-checked="false" aria-label="' + RAPIER_DRAW_TOOL_SAYS[name] + '">' + _rapierDrawToolIcon(name) + '<span>' + _rapierDrawToolWord(name, false) + '</span></button>').join('') + '</div>').join('') +
@@ -7517,8 +7530,9 @@ function _rapierDrawBackupTouch(soon = false, delay = RAPIER_DRAW_BACKUP_MS) {
 	if (globalThis.RapierBenchSession?.active === true) return;
 	const state = _rapierDrawState;
 	if (!state.open) return;
-	_rapierDrawBackupOfferSet(null);
-	state.backupDirty = true;
+	_rapierDrawBackupOfferSet(null); document.getElementById('toast-root')?._rapierDismissNoticeId?.('unfinished-drawing');
+	 state.notes?.write?.();
+	 state.backupDirty = true;
 	if (!_rapierDrawBackupHere()) { _rapierDrawBackupProblem('Not backed up here. Add or ' + (globalThis.RapierPlatform?.environment.native === true ? 'save' : 'download') + ' it.'); return; }
 	_rapierDrawBackupOwner().change++;
 	if (soon) {
@@ -7791,6 +7805,7 @@ function _rapierDrawBackupFlush(event) {
 if (typeof window !== 'undefined') {
 	window.addEventListener('pagehide', _rapierDrawBackupFlush);
 	window.addEventListener('rapier:checkpoint-requested', _rapierDrawBackupFlush);
+	window.addEventListener('rapier:language-turn', () => { if (_rapierDrawState.open && _rapierDrawHasContent(_rapierDrawState.recipe)) _rapierDrawBackupTouch(); });
 }
 function _rapierDrawBackupTicket() {
 	const state = _rapierDrawState, owner = state.backupRecovery;
@@ -7833,7 +7848,7 @@ async function _rapierDrawBackupRead() {
 	const ours = record => !!record.authority && record.authority === authority;
 	const consider = record => {
 		count++;
-		if (!best || ours(record) > ours(best) || ours(record) === ours(best) && (record.at < best.at || record.at === best.at && record.drawing < best.drawing)) best = record;
+		if (!best || ours(record) > ours(best) || ours(record) === ours(best) && (record.at > best.at || record.at === best.at && record.drawing < best.drawing)) best = record;
 	};
 	for (const [drawing, rows] of groups) {
 		rows.sort((a, b) => b.revision - a.revision);
@@ -7884,7 +7899,7 @@ function _rapierDrawBackupOfferShow() {
 		return;
 	}
 	_rapierDrawBackupOfferSet(null);
-	showToast(RAPIER_DRAW_BACKUP_OFFER_MESSAGE, 'info', { label: RAPIER_DRAW_BACKUP_OFFER_ACTION, fn: () => { void _rapierDrawOfferRecovery(true); } });
+	showToast(RAPIER_DRAW_BACKUP_OFFER_MESSAGE, 'info', { id: 'unfinished-drawing', label: RAPIER_DRAW_BACKUP_OFFER_ACTION, fn: () => { void _rapierDrawOfferRecovery(true); } });
 }
 const RAPIER_DRAW_NATIVE_NOTICE_MS = 4500;
 function _rapierDrawNativeNoticeSet(message) {
@@ -7923,11 +7938,12 @@ function _rapierDrawNativeNoticeShow(message) {
 async function _rapierDrawOfferRecovery(chosen = false) {
 	if (globalThis.RapierBenchSession?.active === true) return;
 	const state = _rapierDrawState;
+	if (!chosen && (state.gesture || document.documentElement.classList.contains('rapier-draw-start'))) return 'wait';
 	const blank = () => state.open && !state.editing && !RapierLedger.drawingHasHistory(state) &&
 		(_rapierDrawCanvasBlank(true) || state.watercolorSaved?.session === state.session && !_rapierDrawChangedSinceOpen());
 	if ((state.open && !blank()) || state.finishing || state.backupOffering) {
 		if (chosen && !state.backupOffering) _rapierDrawBackupOfferSet(null);
-		return;
+		return state.open && !state.finishing && !state.recipe?.shapes?.length && state.paintLayer?.surface?.settled === false ? 'wait' : undefined;
 	}
 	state.backupOffering = true;
 	if (chosen) _rapierDrawBackupOfferSet(null);
@@ -7937,8 +7953,9 @@ async function _rapierDrawOfferRecovery(chosen = false) {
 		const record = await _rapierDrawBackupRead();
 		if (!record || (state.open && !blank()) || state.finishing || loadToken !== globalThis.RapierDocumentPort.loadToken() || !globalThis.RapierDocumentPort.stampIsCurrent(stamp)) {
 			_rapierDrawBackupOfferSet(null);
-			return;
+			return record && !state.finishing ? 'wait' : undefined;
 		}
+		if (globalThis.RapierWords?.turned?.drawing) { globalThis.RapierWords.turned.drawing = false; chosen = true; }
 		if (state.open) {
 			if (!chosen) { _rapierDrawBackupOfferShow(); return; }
 			 note = state.notes; state.notes = null;
@@ -7986,28 +8003,35 @@ async function _rapierDrawOfferRecovery(chosen = false) {
 		}
 	} finally { state.backupOffering = false;  void note?.closed?.();  }
 }
+function _rapierDrawOfferArrival() {
+	if (_rapierDrawState.arrivalOffered) return;
+	_rapierDrawState.arrivalOffered = true;
+	(async () => { for (let turn = 0; turn < 60 && await _rapierDrawOfferRecovery() === 'wait'; turn++) await new Promise(done => setTimeout(done, 750)); })()
+		.catch(error => console.warn('[rapier] draw recovery', error));
+}
 if (typeof window !== 'undefined') {
-	const kick = () => setTimeout(() => { _rapierDrawOfferRecovery().catch(error => console.warn('[rapier] draw recovery', error)); }, 2500);
+	const kick = () => setTimeout(() => { if (turned || !_rapierWatercolorPageWanted()) _rapierDrawOfferArrival(); }, turned ? 0 : 2500), turned = globalThis.RapierWords?.turned?.drawing;
 	if (document.readyState === 'complete') kick(); else window.addEventListener('load', kick, { once: true });
 }
 function _rapierDrawWaterRuns() {
 	return Promise.race([_rapierWaterRuns(), new Promise(done => setTimeout(() => done(false), 1500))]);
 }
  function _rapierDrawOpenOnItsNote(tool) {
-	let made = null, gone = false, kept = null;
-	const notes = {label: 'New note', fresh: true, alt: 'Drawing', closed: () => { gone = true; return made?.closed() ?? null; },
-		ready: new Promise(done => { kept = done; })};
+	let made = null, writing = null, kept = null;
+	const without = () => {
+		notes.fresh = false;
+		if (_rapierDrawState.notes === notes) _rapierDrawState.notes = null;
+		kept(true);
+	};
+	const notes = {label: 'New note', fresh: true, alt: 'Drawing', ready: new Promise(done => { kept = done; }),
+		write: () => writing ??= Promise.resolve(globalThis.RapierDrawDocument?.openNotes()).then(async open => {
+			if (open) made = await globalThis.RapierDrawDocument.notesNewDrawing(null, tool, true);
+			if (!made) return without();
+			made.ready.then(kept);
+		}).catch(error => { console.warn('[rapier] the painting\'s note', error); kept(false); }),
+		closed: () => notes.write().then(() => made && made.ready.then(() => made.closed()))};
 	rapierOpenDraw(notes, tool);
-	requestAnimationFrame(() => setTimeout(() => void (async () => {
-		if (await globalThis.RapierDrawDocument?.openNotes()) made = await globalThis.RapierDrawDocument.notesNewDrawing(null, tool, true);
-		if (!made) {
-			notes.fresh = false;
-			if (_rapierDrawState.notes === notes) _rapierDrawState.notes = null;
-			return true;
-		}
-		if (gone) void made.closed();
-		return made.ready;
-	})().then(kept, error => { console.warn('[rapier] the painting\'s note', error); kept(false); })));
+	requestAnimationFrame(() => setTimeout(() => void globalThis.RapierParts?.need('notes').catch(() => {})));
 }
 if (typeof window !== 'undefined' && RAPIER_DRAW_DOOR_AT_BIRTH) {
 	const door = () => {
@@ -8665,9 +8689,9 @@ function _rapierWatercolorSettingsOwn(body) {
 	const own = new Set(['switch-theme', 'settings-watercolor-print', 'settings-desktop-section', 'settings-about-section']);
 	const kids = [...body.children];
 	kids.forEach((node, at) => {
-		const title = node.classList?.contains('settings-section__title') ? (node.textContent || '').trim().toLowerCase() : '';
+		const isTitle = node.classList?.contains('settings-section__title');
 		const afterOwnTitle = kids[at - 1]?.classList?.contains('settings-section__title') && ['theme', 'feedback'].includes((kids[at - 1].textContent || '').trim().toLowerCase());
-		const keep = own.has(node.id) || ['theme', 'feedback'].includes(title) || afterOwnTitle;
+		const keep = own.has(node.id) || isTitle && ['theme', 'feedback'].includes((node.textContent || '').trim().toLowerCase()) || afterOwnTitle;
 		if (!keep) node.setAttribute('data-watercolor-hide', '');
 	});
 	for (const guide of body.querySelectorAll('#settings-about-section button, #settings-about-section a'))

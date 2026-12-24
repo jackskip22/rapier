@@ -2,13 +2,21 @@
 import {admitFonts, fontSession, fontAsset, fontMetadata, fontFaceFamily} from '../draw/font.mjs';
 import {readFontAssets, writeFontAssets, documentFontUsage, fontAssetKey} from '../spec/document-fonts.mjs';
 import {readDocumentSettings, writeDocumentFontSetting} from '../spec/document-settings.mjs';
+import {houseFontName} from '../spec/md-marks.mjs';
 import {readBase} from '../kit/ledger/carried.mjs';
 
 function fail(message, code = 'export_font_invalid') { throw Object.assign(new Error(message), {code}); }
 
 export async function materializeDocumentFonts(source, options = {}) {
   const snapshot = await resolveDocumentFonts(source, options);
-  return snapshot.assets ? writeFontAssets(snapshot.source, snapshot.assets, options.parser) : snapshot.source;
+  if (!snapshot.assets) return snapshot.source;
+  let next = writeFontAssets(snapshot.source, snapshot.assets, options.parser);
+  const settings = readDocumentSettings(next);
+  for (const key of ['mainfont', 'sansfont', 'monofont', 'defaultfont']) {
+    const name = houseFontName(settings[key]?.family);
+    if (name && snapshot.assets.some(asset => asset.family.toLowerCase() === name.toLowerCase())) next = writeDocumentFontSetting(next, key, settings[key].family);
+  }
+  return next;
 }
 
 export async function materializeComparisonFonts(base, {parser, catalog = []} = {}) {
@@ -57,7 +65,7 @@ async function resolveDocumentFonts(source, {parser, catalog = [], defaultFont, 
   let selected = null;
   if (defaultFont !== undefined) {
     let family = defaultFont;
-    if (defaultFont !== null && !['serif', 'mono', 'hand'].includes(defaultFont)) {
+    if (defaultFont !== null && !['serif', 'mono', 'hand', 'KIMM', '851 Gothic Cut', 'M PLUS U'].includes(defaultFont)) {
       if (typeof defaultFont !== 'string' || !/^f[0-9a-f]{24}$/.test(defaultFont)) fail('Choose a font from the library.', 'export_font_missing');
       selected = exact(defaultFont);
       if (!selected) {
@@ -75,7 +83,7 @@ async function resolveDocumentFonts(source, {parser, catalog = [], defaultFont, 
   const inherited = readDocumentSettings(source).defaultfont;
   const inheritedId = inherited?.stack === 'named' ? /^rapier-(f[0-9a-f]{24})$/.exec(inherited.family)?.[1] : null;
   if (inherited?.stack === 'named' && !inheritedId) fail('The inherited font must name its exact font asset.');
-  const usage = documentFontUsage(source, parser);
+  const usage = documentFontUsage(source, parser, undefined, {house: true});
   if (inheritedId && !usage.has(inherited.family)) usage.set(inherited.family, '');
   if (!usage.size && !existing.length) return {source, assets: null};
   const familyKey = value => String(value || '').toLowerCase(), used = new Map();
@@ -98,7 +106,7 @@ async function resolveDocumentFonts(source, {parser, catalog = [], defaultFont, 
     })) : inheritedFace ? [{font: selected || exact(inheritedId)}].filter(row => row.font)
       : catalog.filter(font => familyKey(font?.family || font?.name) === key).map(font => ({font: exact(font.id)}));
     if (!candidates.length) {
-      if (!inheritedFace && !carried.length && (key === 'geist' || key === 'geist mono')) continue;
+      if (!inheritedFace && !carried.length && (key === 'geist' || key === 'geist mono' || houseFontName(key))) continue;
       fail('Font ' + family + ' is missing. Add its original file before saving.', 'export_font_missing');
     }
     const seen = new Map();

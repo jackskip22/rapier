@@ -6,7 +6,7 @@ import {createWebDAVPlainStore} from './plain-webdav.mjs';
 import {createS3PlainStore} from './plain-s3.mjs';
 import {createCloudflarePlainStore} from './plain-cloudflare.mjs';
 import {createGitHubPlainStore} from './plain-github.mjs';
-import {createICloudPlainStore} from './plain-icloud.mjs';
+import {createICloudPlainStore} from './plain-icloud-items.mjs';
 
 const fail = (code, message) => Object.assign(new Error(message), {code});
 export function plainPlace(provider, value) {
@@ -19,7 +19,7 @@ const bearerOf = (provider, token) => token && typeof token === 'object' && !Arr
 	? {provider, tokenType: 'Bearer', accessToken: token.accessToken} : token;
 export function plainStore(provider, {place, token, settings, fetch, authorizeEndpoint} = {}) {
 	if (provider === 'github') return createGitHubPlainStore({...settings, fetch, token: bearerOf(provider, token), folder: place});
-	if (provider === 'icloud') return createICloudPlainStore({...settings, fetch, token, folder: place, readOnly: settings?.readOnly !== false});
+	if (provider === 'icloud') return createICloudPlainStore({...settings, fetch, token});
 	if (provider === 'dropbox') return createDropboxPlainStore({...settings, fetch, token: bearerOf(provider, token), folder: place});
 	if (provider === 'drive') return createDrivePlainStore({...settings, fetch, token: bearerOf(provider, token), folder: place});
 	if (provider === 'onedrive') return createOneDrivePlainStore({...settings, fetch, token: bearerOf(provider, token), folder: place});

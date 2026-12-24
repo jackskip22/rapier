@@ -148,7 +148,7 @@ export const DOOR_ERROR_CODES = values(
   'notes_target_missing', 'notes_text_required', 'notes_unavailable', 'notes_undo_unavailable', 'notes_undo_unconfirmed',
   'notes_write_unconfirmed', 'nothing_to_undo', 'oauth_authority_revoked', 'object_layout_dropped', 'object_missing',
   'observation_changed', 'old_empty', 'open', 'operation_failed', 'operation_id_reused', 'operation_retry_expired',
-  'operation_unknown', 'outline_changed', 'page_closed', 'page_queue_full', 'paint_history_full', 'paint_kept_recipe_changed',
+  'operation_unknown', 'outline_changed', 'page_away', 'page_closed', 'page_queue_full', 'paint_history_full', 'paint_kept_recipe_changed',
   'paint_layer_full', 'paint_mode_mismatch', 'paint_raster_decoder_unavailable', 'paint_raster_invalid', 'paint_replay_changed',
   'paint_replay_unavailable', 'paint_sample_invalid', 'paint_sample_unavailable', 'paint_sheet_invalid',
   'paint_strokes_invalid', 'paint_target_changed', 'paint_target_invalid', 'paint_target_locked', 'paint_too_large_for_server',

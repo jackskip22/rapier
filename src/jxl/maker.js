@@ -167,7 +167,7 @@
 					say(self, notes.join(' · '), true);
 				}
 			}
-		} finally { self.batchNotes = null; self.reading = false; working(self, false); if (notes.length) say(self, notes.join(' · ')); }
+		} finally { self.batchNotes = null; self.reading = false; if (!self.making) working(self, false); if (notes.length) say(self, notes.join(' · ')); }
 	}
 	async function addOne(self, file) {
 		const head = new Uint8Array(await file.slice(0, 64).arrayBuffer());
@@ -272,7 +272,7 @@
 		const chosen = self.frames.filter(frame => self.selected.has(frame.id));
 		const shownDelay = (chosen.length ? chosen : self.frames)[0]?.duration;
 		if (shownDelay && document.activeElement !== self.delay) self.delay.value = String(shownDelay);
-		self.go.disabled = !M.timeline(self.frames).count || self.making;
+		self.go.disabled = !M.timeline(self.frames).count || !!self.making;
 		stale(self);
 		play(self);
 	}
@@ -419,7 +419,9 @@
 		self.beforeNote.textContent = kinds.join(' + ') + ' · ' + size(total);
 	}
 	function stale(self) {
-		if (!self.result || self.result.key === keyOf(self)) return;
+		const key = keyOf(self);
+		if (self.making && !self.making.signal.aborted && self.making.key !== key) { self.making.again = true; self.making.abort(); }
+		if (!self.result || self.result.key === key) return;
 		URL.revokeObjectURL(self.result.url); self.result = null; self.shown?.end(); self.shown = null;
 		self.after.hidden = true; self.download.hidden = true; self.afterSlot.replaceChildren();
 	}
@@ -439,32 +441,36 @@
 	}
 	async function makeIt(self) {
 		if (self.making) return;
-		const canvas = M.canvasOf(self.frames, self.settings), room = M.fits(self.frames, canvas);
+		const {frames, settings, mode} = self, effort = self.effortValue, loops = self.loops.value;
+		const canvas = M.canvasOf(frames, settings), room = M.fits(frames, canvas);
 		if (!room.ok) { say(self, room.why === 'pixels' ? 'Over 24 megapixels a frame.' : 'Too many frames for this device: at most ' + room.most + ' at this size.', true); return; }
-		self.making = true; self.go.disabled = true;
-		const key = keyOf(self), signal = (self.controller = new AbortController()).signal;
+		const making = self.making = self.controller = Object.assign(new AbortController(), {key: keyOf(self), again: false}), {signal} = making;
+		self.go.disabled = true;
 		working(self, true, 'Making the file');
 		try {
 			await complete(self);
-			const animation = await M.animationOf(self.frames, {...self.settings, loops: self.loops.value}, drawer(), {signal});
+			const animation = await M.animationOf(frames, {...settings, loops}, drawer(), {signal});
 			const firstIcc = self.sources[0]?.icc;
 			const sharedIcc = firstIcc && self.sources.every(s => s.icc && s.icc.length === firstIcc.length && s.icc.every((b, i) => b === firstIcc[i])) ? firstIcc : null;
-			const count = animation.frames.length, lossless = self.mode === 'lossless';
-			const options = lossless ? {fidelity: 'exact', effort: self.effortValue} : {fidelity: {quality: C.QUALITY[self.mode]}, effort: self.effortValue};
+			const count = animation.frames.length, lossless = mode === 'lossless';
+			const options = lossless ? {fidelity: 'exact', effort} : {fidelity: {quality: C.QUALITY[mode]}, effort};
 			const rawMade = await globalThis.RapierEmbeddedImages.codec('encode', sharedIcc ? {...animation, icc: sharedIcc} : animation, options, {signal, progress: value => { say(self, 'Making frame ' + Math.min(count, Math.max(1, Math.ceil(value * count))) + ' of ' + count); progressTo(self, value); }});
+			signal.throwIfAborted();
 			animation.frames.length = 0;
 			const firstMeta = self.sources.find(s => s.meta && (s.meta.exif || s.meta.xmp))?.meta;
 			const made = firstMeta && C.withMetadata ? C.withMetadata(rawMade, firstMeta) : rawMade;
 			if (!self.live) return;
 			const blob = new Blob([made], {type: 'image/jxl'}), before = self.sources.reduce((sum, each) => sum + each.size, 0);
 			self.result && URL.revokeObjectURL(self.result.url);
-			self.result = {blob, url: URL.createObjectURL(blob), key, size: made.length, before, exact: lossless && M.exactOf(self.frames, self.settings)};
+			self.result = {blob, url: URL.createObjectURL(blob), key: making.key, size: made.length, before, exact: lossless && M.exactOf(frames, settings)};
 			await showResult(self, made);
 			say(self, '');
 			document.getElementById?.('sr-live')?.replaceChildren?.(document.createTextNode('Converted ' + (self.afterNote.textContent || 'animated JPEG XL')));
 		} catch (error) {
-			say(self, error?.name === 'AbortError' ? 'Canceled' : C.exhausted(error) ? 'This device ran out of memory. Try fewer frames or a smaller scale.' : C.refusal(error), error?.name !== 'AbortError');
-		} finally { self.making = false; working(self, false); self.go.disabled = !M.timeline(self.frames).count; }
+			if (making.again) say(self, '');
+			else say(self, error?.name === 'AbortError' ? 'Canceled' : C.exhausted(error) ? 'This device ran out of memory. Try fewer frames or a smaller scale.' : C.refusal(error), error?.name !== 'AbortError');
+		} finally { self.making = null; working(self, false); self.go.disabled = !M.timeline(self.frames).count; }
+		if (making.again && self.live && !self.go.disabled) return makeIt(self);
 	}
 	async function showResult(self) {
 		const r = self.result, change = Math.round((1 - r.size / r.before) * 100);
@@ -583,7 +589,10 @@
 		panel.append(self.root);
 		for (const each of [self.sizes, self.fits, self.scales, self.modes]) _rapierSwitchSlide(each.group);
 		self.input.addEventListener('change', () => { add(self, [...self.input.files]); self.input.value = ''; });
-		self.cancel.addEventListener('click', () => { self.controller?.abort(); self.waiting.length = 0; });
+		self.cancel.addEventListener('click', () => {
+			if (self.making) { self.making.again = false; self.making.abort(); }
+			self.controller?.abort(); self.waiting.length = 0;
+		});
 		self.strip.addEventListener('pointerdown', event => press(self, event));
 		self.strip.addEventListener('keydown', event => keys(self, event));
 		self.strip.addEventListener('contextmenu', event => { if (event.target.closest('.rapier-jxl-maker__frame')) event.preventDefault(); });

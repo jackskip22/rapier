@@ -119,7 +119,7 @@ function _rapierWaterAdmitSettings(erasing = false) {
 		held: water.follow ? null : water.angle, clear: erasing};
 }
 function _rapierWaterToolbarHTML() {
-	return [['waterBrushes','brush','brush'],['waterLoad','water','water'],['waterPigments','pigment',''],['waterTools','tool','tool']].map(([act,word,icon]) =>
+	return [{act: 'waterBrushes', label: 'brush', icon: 'brush'}, {act: 'waterLoad', label: 'water', icon: 'water'}, {act: 'waterPigments', label: 'pigment', icon: ''}, {act: 'waterTools', label: 'tool', icon: 'tool'}].map(({act, label: word, icon}) =>
 		'<button type="button" class="rapier-draw-btn rapier-draw-btn--icon" data-draw-setting="' + act + '" data-draw-act="' + act + '" aria-label="' + word + '" data-tip="' + word + '" aria-expanded="false">' +
 		(icon ? RAPIER_DRAW_ICONS[icon] : '<span class="rapier-draw-ink-dot" data-water-pigment-dot></span>') + '<span class="rapier-draw-btn-name">' + word + '</span></button>').join('');
 }
@@ -199,7 +199,7 @@ function _rapierWaterUpdate() {
 	const toolButton = surface.querySelector('[data-draw-act="waterTools"]');
 	if (toolButton && toolButton.dataset.waterShown !== settings.tool) {
 		toolButton.innerHTML = RAPIER_DRAW_ICONS.tool + '<span class="rapier-draw-btn-name">tool</span>';
-		toolButton.dataset.waterShown = settings.tool; toolButton.setAttribute('aria-label','Tool: ' + settings.tool);
+		toolButton.dataset.waterShown = settings.tool; toolButton.setAttribute('aria-label','Tool: ' + (globalThis.RapierWords?.say(settings.tool) ?? settings.tool));
 	}
 	const sizeButton = surface.querySelector('[data-draw-act="nib"]'); if (sizeButton) { sizeButton.querySelector('.rapier-draw-btn-name').textContent = 'size'; sizeButton.setAttribute('aria-label','size'); sizeButton.dataset.tip = 'size'; }
 	const dot = surface.querySelector('[data-water-pigment-dot]'); if (dot) dot.style.backgroundColor = _rapierWaterPigmentColour();
@@ -463,7 +463,7 @@ async function _rapierWaterSaveBrush() {
 
 
 function _rapierWaterWebSite() {
-	return globalThis.RapierPlatform?.environment?.id === 'web' && globalThis.RapierPlatform?.pro?.offered === true;
+	return _rapierWaterHollow() || globalThis.RapierPlatform?.environment?.id === 'web' && globalThis.RapierPlatform?.pro?.offered === true;
 }
 
 function _rapierWaterMoreInApps() {

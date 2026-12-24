@@ -1,45 +1,45 @@
 {
   "schema": 1,
-  "release": "1.3.15",
+  "release": "1.3.16",
   "directory": "Put every file in one directory, keeping each file's folder, and give the page its address with `plugins`. The reader and the full editor read the same directory; `builds` says which use a plug-in.",
   "plugins": [
     {
       "name": "flowchart",
-      "rapier": "1.3.15",
+      "rapier": "1.3.16",
       "adds": "Draws Mermaid flowcharts and graphs natively, in the editor's own style.",
       "builds": [
         "reader"
       ],
       "files": [
         {
-          "file": "rapier-flowchart-1.3.15.js",
-          "bytes": 689463,
-          "sha384": "d8a369f9cf23427700158d1da3b21aab783fe028b34222cf5f17633e8aaafd2140fe9edccb4a3a8585356396195068d6",
-          "sri": "2KNp+c8jQncAFY0do7Iaq3g/4CizQiLPXxdjPoqq/SFA/p7cy0o6hYU1Y5YZUGjW",
-          "url": "https://rapier.website/plugins/flowchart/rapier-flowchart-1.3.15.js"
+          "file": "rapier-flowchart-1.3.16.js",
+          "bytes": 693272,
+          "sha384": "9dfab2742893b01cbc6a5ac17cd8ab8720dfdbdc1b3c774b6c939950caea4596fd7197000288bd1034ffda43a0afbf08",
+          "sri": "nfqydCiTsBy8alrBfNirhyDf29wbPHdLbJOZUMrqRZb9cZcAAoi9EDT/2kOgr78I",
+          "url": "https://rapier.website/plugins/flowchart/rapier-flowchart-1.3.16.js"
         }
       ]
     },
     {
       "name": "docx",
-      "rapier": "1.3.15",
+      "rapier": "1.3.16",
       "adds": "Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments.",
       "builds": [
         "reader"
       ],
       "files": [
         {
-          "file": "rapier-docx-1.3.15.js",
-          "bytes": 1001949,
-          "sha384": "cd0f0cc7c2ceede95a6d56abcd5b50fe71533c25c4db315fde7b983a8f583c8212e486e89847c2749c9a8c0a82792768",
-          "sri": "zQ8Mx8LO7elabVarzVtQ/nFTPCXE2zFf3nuYOo9YPIIS5IbomEfCdJyajAqCeSdo",
-          "url": "https://rapier.website/plugins/docx/rapier-docx-1.3.15.js"
+          "file": "rapier-docx-1.3.16.js",
+          "bytes": 1008422,
+          "sha384": "22d104c224fafdcbfaa2d288d6701615ec36297cfb546880f43b40c92eae8733104257cce36d4c8d08c1f42798ca538d",
+          "sri": "ItEEwiT6/cv6otKI1nAWFew2KXz7VGiA9DtAyS6uhzMQQlfM421MjQjB9CeYylON",
+          "url": "https://rapier.website/plugins/docx/rapier-docx-1.3.16.js"
         }
       ]
     },
     {
       "name": "math",
-      "rapier": "1.3.15",
+      "rapier": "1.3.16",
       "adds": "Typesets TeX math ($...$ and $$...$$) as SVG.",
       "builds": [
         "reader",
@@ -57,7 +57,7 @@
     },
     {
       "name": "diagrams",
-      "rapier": "1.3.15",
+      "rapier": "1.3.16",
       "adds": "Draws every other Mermaid diagram: sequence, class, state, ER, Gantt, pie and more.",
       "builds": [
         "reader",
@@ -82,7 +82,7 @@
     },
     {
       "name": "pdf",
-      "rapier": "1.3.15",
+      "rapier": "1.3.16",
       "adds": "Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself.",
       "builds": [
         "reader",
@@ -90,11 +90,11 @@
       ],
       "files": [
         {
-          "file": "rapier-pdf-1.3.15.js",
-          "bytes": 51303,
-          "sha384": "676f8d4eb89ce648c853da5dfa2ddce894cc33801ec881f324b7b33269ae86600b512d7548510613ef41ebe06daa0b34",
-          "sri": "Z2+NTric5kjIU9pd+i3c6JTMM4AeyIHzJLezMmmuhmALUS11SFEGE+9B6+Btqgs0",
-          "url": "https://rapier.website/plugins/pdf/rapier-pdf-1.3.15.js",
+          "file": "rapier-pdf-1.3.16.js",
+          "bytes": 52046,
+          "sha384": "ad9b658b69f8d95fde0543de319ae58663bb438d7e27de74457c2ceb87d23d0b1c0cd9c184cbbcca145cc46b83d3ee55",
+          "sri": "rZtli2n42V/eBUPeMZrlhmO7Q41+J950RXws64fSPQscDNnBhMu8yhRcxGuD0+5V",
+          "url": "https://rapier.website/plugins/pdf/rapier-pdf-1.3.16.js",
           "builds": [
             "reader"
           ]
@@ -1482,7 +1482,7 @@
     },
     {
       "name": "heic",
-      "rapier": "1.3.15",
+      "rapier": "1.3.16",
       "adds": "Opens HEIC and HEIF photos on hosts without a built-in HEVC decoder (libheif 1.23.7 WebAssembly, LGPL-3.0-or-later).",
       "builds": [
         "full"
@@ -1506,7 +1506,7 @@
     },
     {
       "name": "ocr",
-      "rapier": "1.3.15",
+      "rapier": "1.3.16",
       "adds": "Reads the words in pictures on the device (PP-OCRv6 tiny on ONNX Runtime Web), so search finds them. About 21 MB.",
       "builds": [
         "reader",
@@ -1566,7 +1566,7 @@
     },
     {
       "name": "font-subset",
-      "rapier": "1.3.15",
+      "rapier": "1.3.16",
       "adds": "Keeps the used characters in fonts embedded in exported pages.",
       "builds": [
         "full"
@@ -1583,7 +1583,7 @@
     },
     {
       "name": "letters",
-      "rapier": "1.3.15",
+      "rapier": "1.3.16",
       "adds": "Draw's ornamental letter sets: Field, Relief, Leaf, Arabesque, Silhouette, Gothic, Sugar, Illuminated 1490, Tuscan 1845, Renaissance alphabet.",
       "builds": [
         "full"
@@ -1663,7 +1663,7 @@
     },
     {
       "name": "templates",
-      "rapier": "1.3.15",
+      "rapier": "1.3.16",
       "adds": "Starters' traced page borders: 72 borders from the ornament book.",
       "builds": [
         "full"
@@ -2177,7 +2177,7 @@
     },
     {
       "name": "elements",
-      "rapier": "1.3.15",
+      "rapier": "1.3.16",
       "adds": "The Elements sheet's traced ornaments: 3,155 pieces from the ornament book.",
       "builds": [
         "full"
@@ -2544,7 +2544,7 @@
     },
     {
       "name": "lettersets",
-      "rapier": "1.3.15",
+      "rapier": "1.3.16",
       "adds": "The Gallery's letter sets: 31 sets of ornamental capitals.",
       "builds": [
         "full"

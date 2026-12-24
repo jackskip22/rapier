@@ -62,10 +62,11 @@ if (typeof window !== 'undefined' && !RAPIER_DRAW_DOOR_AT_BIRTH && _rapierPartAv
 		RAPIER_STORAGE_FORBIDDEN !== true) {
 	const kept = async () => {
 		if (_rapierNotesDoor?.born) return false;
-		if (typeof indexedDB.databases === 'function') {
+		const native = globalThis.RapierPlatform?.recovery?.binaryStore;
+		if (!native && typeof indexedDB.databases === 'function') {
 			try { if (!(await indexedDB.databases()).some(db => db.name === 'rapier-draw')) return false; } catch (_) {}
 		}
-		const keys = await new Promise(done => {
+		const keys = native ? (await native.list()).map(name => String(name).replace(/^drawing-([0-9a-f-]{36})-([1-9]\d*)\.body$/, 'pending.$1.$2.json')) : await new Promise(done => {
 		const request = indexedDB.open('rapier-draw');
 		request.onupgradeneeded = () => request.transaction.abort();
 		request.onerror = () => done(null);
